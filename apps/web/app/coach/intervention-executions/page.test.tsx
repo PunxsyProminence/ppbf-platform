@@ -1144,10 +1144,12 @@ describe('INTERV-1 PR a: picker, start key, saved close-out', () => {
     rowsAfterStart?: 'fail';
     patch?: { ok: boolean; status: number; body: unknown };
     rereadFails?: boolean;
+    staysInProgress?: boolean;
   } = {}) {
     const starts: Array<Record<string, unknown>> = [];
     const patches: Array<Record<string, unknown>> = [];
     let started = false;
+    let failedOnce = false;
     let closed = false;
     const responses = [...(opts.startResponses ?? [{ ok: true, body: { item: EXECUTION } }])];
     const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1161,11 +1163,15 @@ describe('INTERV-1 PR a: picker, start key, saved close-out', () => {
       if (url.includes('/intervention-executions') && init?.method === 'PATCH') {
         patches.push(JSON.parse(String(init.body)));
         const reply = opts.patch ?? { ok: true, status: 200, body: { item: { ...EXECUTION, status: 'completed' } } };
-        closed = true; // saved, or already closed by someone else: either way the next read holds it closed
+        if (!opts.staysInProgress) closed = true; // saved, or already closed by someone else: either way the next read holds it closed
         return { ok: reply.ok, status: reply.status, json: async () => reply.body } as Response;
       }
       if (url.includes('/intervention-executions')) {
-        if ((started && opts.rowsAfterStart === 'fail') || (closed && opts.rereadFails)) {
+        if (started && opts.rowsAfterStart === 'fail' && !failedOnce) {
+          failedOnce = true;
+          return { ok: false, status: 500, json: async () => ({}) } as Response;
+        }
+        if (closed && opts.rereadFails) {
           return { ok: false, status: 500, json: async () => ({}) } as Response;
         }
         const items = [closed ? { ...EXECUTION, status: 'completed' } : EXECUTION];
@@ -1267,11 +1273,63 @@ describe('INTERV-1 PR a: picker, start key, saved close-out', () => {
     global.fetch = s.fetchMock;
     await openPage();
     await screen.findByText('in progress');
-    await closeOut();
+    await clickButton('Close out');
+    await change('Notes', 'typed by the second coach');
+    await press('Record close-out');
     const text = document.body.textContent ?? '';
-    expect(text).toContain('This run is already closed.');
+    expect(text).toContain('This run is already closed, so this close-out was not saved again.');
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByText('completed')).toBeTruthy();
+    // 30D-F1: the form and what was typed stay.
+    expect(valueOf('Notes')).toBe('typed by the second coach');
+    expect(screen.getByRole('button', { name: 'Record close-out' })).toBeTruthy();
+  });
+
+  test('a close refused because the run changed (still open) says it was not saved and keeps the typed text', async () => {
+    const s = server({
+      staysInProgress: true,
+      patch: { ok: false, status: 409, body: { error: 'This record has changed since you opened it', code: 'INTERVENTION_RECORD_CHANGED' } },
+    });
+    global.fetch = s.fetchMock;
+    await openPage();
+    await screen.findByText('in progress');
+    await clickButton('Close out');
+    await change('Notes', 'my notes');
+    await press('Record close-out');
+    expect(screen.getByRole('alert').textContent).toContain('Your close-out was not saved: the run changed after you opened this form.');
+    expect(screen.getByRole('alert').textContent).toContain('open Close out again');
+    expect(valueOf('Notes')).toBe('my notes');
+    expect(screen.getByRole('button', { name: 'Record close-out' })).toBeTruthy();
+  });
+
+  test('a start the server answers as replayed says so, and makes no claim of a new run', async () => {
+    const s = server({ startResponses: [{ ok: true, body: { item: EXECUTION, replayed: true } }] });
+    global.fetch = s.fetchMock;
+    await openPage();
+    await pick('ath-1', 'p-mine');
+    await clickButton('Start execution');
+    expect(document.body.textContent).toContain('This start was already recorded by your earlier try, so no new run was made.');
+  });
+
+  test('a replayed start whose re-read fails keeps its notice through Retry', async () => {
+    const s = server({ rowsAfterStart: 'fail', startResponses: [{ ok: true, body: { item: EXECUTION, replayed: true } }] });
+    global.fetch = s.fetchMock;
+    await openPage();
+    await pick('ath-1', 'p-mine');
+    await clickButton('Start execution');
+    expect(screen.getByRole('alert').textContent).toContain('Saved');
+    await clickButton('Retry');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.body.textContent).toContain('no new run was made');
+  });
+
+  test('a first start is not called a replay', async () => {
+    const s = server({ startResponses: [{ ok: true, body: { item: EXECUTION } }] });
+    global.fetch = s.fetchMock;
+    await openPage();
+    await pick('ath-1', 'p-mine');
+    await clickButton('Start execution');
+    expect(document.body.textContent).not.toContain('already recorded');
   });
   test('a close refused as out of date whose re-read also fails says NOT saved and keeps the form open', async () => {
     const s = server({
@@ -1295,9 +1353,9 @@ describe('INTERV-1 PR a: picker, start key, saved close-out', () => {
     await openPage();
     await screen.findByText('in progress');
     await closeOut();
-    expect(document.body.textContent).toContain('This run is already closed.');
+    expect(document.body.textContent).toContain('This run is already closed, so');
     await pick('ath-2');
-    expect(document.body.textContent).not.toContain('This run is already closed.');
+    expect(document.body.textContent).not.toContain('This run is already closed, so');
   });
 
   test('switching athlete and back before a start is confirmed keeps the same key', async () => {
@@ -1310,5 +1368,21 @@ describe('INTERV-1 PR a: picker, start key, saved close-out', () => {
     await pick('ath-1', 'p-mine');
     await clickButton('Start execution');
     expect(s.starts[1].request_key).toBe(s.starts[0].request_key);
+  });
+  test('a refused close stays NOT saved when Retry also fails', async () => {
+    const s = server({
+      rereadFails: true,
+      patch: { ok: false, status: 409, body: { error: 'changed', code: 'INTERVENTION_RECORD_CHANGED' } },
+    });
+    global.fetch = s.fetchMock;
+    await openPage();
+    await screen.findByText('in progress');
+    await closeOut();
+    await clickButton('Retry');
+    const alert = screen.getByRole('alert').textContent ?? '';
+    expect(alert).toContain('Failed');
+    expect(alert).toContain('not saved');
+    expect(alert).not.toContain('Saved');
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
   });
 });
