@@ -3896,6 +3896,32 @@ describe('the contact levels at End session (lane SP14)', () => {
     expect(screen.getByTestId('levels-not-shown')).toBeInTheDocument();
   });
 
+  // Codex P2 on #2644: dismissing the refusal line does not drop the check.
+  it('after the refusal, "Keep delivering" and a list still unreadable: the next finish still says who the list last showed and is refused again', async () => {
+    let reads = 0;
+    let sends = 0;
+    const { fetchMock, onSettled } = await renderLive(liveRun(), {
+      presence: () => {
+        reads += 1;
+        return reads === 1 ? jsonResponse(MARKED) : jsonResponse({ error: 'boom' }, false, 500);
+      },
+      patch: () => {
+        sends += 1;
+        return jsonResponse({ error: 'SESSION_RUN_PRESENT_NOT_SHOWN', athlete_ids: ['ath-3'] }, false, 409);
+      },
+    });
+    await openPanel();
+    await finish();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Keep delivering' })); });
+    await openPanel();
+    expect(screen.queryByTestId('levels-not-shown')).toBeNull();
+    await finish();
+    expect(sends).toBe(2);
+    expect(finishes(fetchMock)[1].levels_shown).toEqual(['ath-1', 'ath-2']);
+    expect(onSettled).not.toHaveBeenCalled();
+    expect(screen.getByTestId('levels-not-shown')).toBeInTheDocument();
+  });
+
   it('an abandoned finish is checked the same way; closing the panel takes the refusal line with it', async () => {
     const { fetchMock, onSettled } = await renderLive(liveRun(), {
       presence: () => jsonResponse(MARKED),

@@ -400,6 +400,40 @@ test('text typed while a save is in flight is kept when the save lands', async (
   expect(draftField().value).toBe('first, and the next one');
 });
 
+test('a lost reply after the coach typed on drops the "no second copy" promise', async () => {
+  let fail: (e: Error) => void = () => {};
+  serve(
+    () => respond({ ok: true, note_max: 2000, notes: [] }),
+    () => new Promise<Response>((_resolve, reject) => { fail = reject; }),
+  );
+  openPanel();
+  await screen.findByText('No capacity notes yet for this athlete.');
+  fireEvent.change(draftField(), { target: { value: 'first' } });
+  fireEvent.click(addButton());
+  fireEvent.change(draftField(), { target: { value: 'first, and more' } });
+  fail(new Error('network'));
+  await screen.findByText(/adding it again would make a new note/);
+  expect(screen.queryByText(/second copy/)).toBeNull();
+  expect(draftField().value).toBe('first, and more');
+});
+
+test('typing on and then back to the sent text still drops the promise, because the id was renewed', async () => {
+  let fail: (e: Error) => void = () => {};
+  serve(
+    () => respond({ ok: true, note_max: 2000, notes: [] }),
+    () => new Promise<Response>((_resolve, reject) => { fail = reject; }),
+  );
+  openPanel();
+  await screen.findByText('No capacity notes yet for this athlete.');
+  fireEvent.change(draftField(), { target: { value: 'first' } });
+  fireEvent.click(addButton());
+  fireEvent.change(draftField(), { target: { value: 'first!' } });
+  fireEvent.change(draftField(), { target: { value: 'first' } });
+  fail(new Error('network'));
+  await screen.findByText(/adding it again would make a new note/);
+  expect(screen.queryByText(/second copy/)).toBeNull();
+});
+
 test('a refusal the server clearly answered still says NOT SAVED', async () => {
   serve(() => respond({ ok: true, note_max: 2000, notes: [] }), () => respond({ error: 'The note is empty.' }, 400));
   openPanel();

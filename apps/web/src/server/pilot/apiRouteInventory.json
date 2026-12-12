@@ -9016,6 +9016,64 @@
     }
   },
   {
+    "id": "app/api/pilot/competence-cohorts/signoffs/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/competence-cohorts/signoffs",
+    "gate": "requirePrincipal + requireRole(STAFF_ROLES: coach/admin/organization_admin, before the body is read) + recordCohortSignoff (competenceCohorts.ts: its own role check, then assertActorCanAccessAthlete, then the athlete row locked and re-checked not deleted)",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Records a coach's sign-off of one athlete into a cohort that requires coach approval (lane COHORT-1 PR b, 25F-F2): only into an active cohort of this gym that the athlete fits; one standing sign-off per athlete per cohort; one audit row (create) on the same transaction. Returns the refreshed cohort report. Nothing gates on a sign-off; it is read only inside the staff-gated athlete cohort report.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/competence-cohorts/signoffs/route.ts#PATCH",
+    "method": "PATCH",
+    "path": "/api/pilot/competence-cohorts/signoffs",
+    "gate": "requirePrincipal + requireRole(STAFF_ROLES: coach/admin/organization_admin, before the body is read) + withdrawCohortSignoff (competenceCohorts.ts: its own role check, then assertActorCanAccessAthlete, then the athlete row locked and re-checked not deleted)",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Withdraws the standing sign-off of one athlete from a cohort (lane COHORT-1 PR b, 25F-F2): the row is kept with who and when (history in place, D6); one audit row (update, action withdrawn) on the same transaction; writes nothing when none stands. Returns the refreshed cohort report.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/compliance/escalate/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/compliance/escalate",
@@ -13388,7 +13446,7 @@
     "id": "app/api/pilot/publications/create/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/publications/create",
-    "gate": "requirePrincipal + requireRole + athleteIdsForCoach scope",
+    "gate": "requirePrincipal + requireRole + organizationActionableRoster scope",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -13400,14 +13458,13 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "requireRole(['coach','admin','organization_admin']); readableAthleteScope() returns undefined for org admin, athleteIdsForCoach(...) for coach, [] otherwise, passed into getOrganizationPublications. Lists per-athlete video publications.",
+    "notes": "requireRole(['coach','admin','organization_admin']); readableAthleteScope() returns undefined for org admin, the ids of organizationActionableRoster(principal.organizationId) for coach (every live athlete of the gym, OD-2026-10-11-007, issue #1480; COACHREACH-1 PR b), [] otherwise, passed into getOrganizationPublications with orSubmittedBy for a coach. Lists per-athlete video publications.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
       ],
       "authorizationGates": [
-        "requireRole",
-        "athleteIdsForCoach"
+        "requireRole"
       ],
       "roleLiterals": [
         "admin,coach,organization_admin"

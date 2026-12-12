@@ -125,7 +125,7 @@ const REFERENCE_LINEAGE_ID = 'lib-jab-catch';
 const NEVER_READ_KEYS = [ASSIGNED_OPERATIONAL_ID, REFERENCE_LINEAGE_HEAD_ID, REFERENCE_LINEAGE_ID] as const;
 
 /** The exact top-level keys of a coach 'available' answer. athlete_can_open is gone. */
-const COACH_AVAILABLE_KEYS = ['athlete_access', 'audience', 'drill', 'operational_lifecycle', 'state'];
+const COACH_AVAILABLE_KEYS = ['athlete_access', 'audience', 'drill', 'gym_cues', 'operational_lifecycle', 'state'];
 
 type AssignmentStatus = DrillAssignment['status'];
 
@@ -178,7 +178,7 @@ function operationalRow(overrides: Partial<PilotDrill> = {}): PilotDrill {
     name: 'Catch and Return',
     category: 'Defense',
     focus: 'Catch the jab on the rear glove and fire back.',
-    cues: ['Glove meets the punch'],
+    cues: ['Glove meets the punch', 'Eyes on the chest'],
     difficulty: 'beginner',
     active: true,
     created_at: '2026-09-16T12:00:00.000Z',
@@ -366,7 +366,7 @@ describe('resolveAssignmentDrillInstruction: nothing to open', () => {
 
       const result = await resolveAssignmentDrillInstruction(ORG, work(status), audience);
 
-      expect(result).toStrictEqual(audience === 'athlete' ? athleteNothingToOpen() : { state: 'gym_written' });
+      expect(result).toStrictEqual(audience === 'athlete' ? athleteNothingToOpen() : { state: 'gym_written', gym_cues: ['Glove meets the punch', 'Eyes on the chest'] });
       expect(mockGetDrill).toHaveBeenCalledWith(ORG, ASSIGNED_OPERATIONAL_ID);
       expectNoAthleteRead();
       expect(mockGetDrillWithDetail).not.toHaveBeenCalled();
@@ -390,7 +390,7 @@ describe('resolveAssignmentDrillInstruction: nothing to open', () => {
 
     expect([legacy, gymWritten, withdrawn]).toStrictEqual([
       { state: 'no_drill' },
-      { state: 'gym_written' },
+      { state: 'gym_written', gym_cues: ['Glove meets the punch', 'Eyes on the chest'] },
       { state: 'unavailable' },
     ]);
   });
@@ -683,6 +683,7 @@ describe('resolveAssignmentDrillInstruction: coach', () => {
         drill: detail,
         operational_lifecycle: lifecycle,
         athlete_access: 'all_work',
+        gym_cues: ['Glove meets the punch', 'Eyes on the chest'],
       });
       expect(mockGetDrill.mock.calls).toEqual([[ORG, ASSIGNED_OPERATIONAL_ID]]);
       // Status only: whatever the lineage says, the content stays the pinned
@@ -742,6 +743,7 @@ describe('resolveAssignmentDrillInstruction: coach', () => {
         drill: detail,
         operational_lifecycle: expected,
         athlete_access: 'all_work',
+        gym_cues: ['Glove meets the punch', 'Eyes on the chest'],
       });
       expect(mockGetOperationalDrillLifecycle.mock.calls).toEqual([[ORG, ASSIGNED_OPERATIONAL_ID]]);
       expectNoDatabaseAccess();
@@ -833,6 +835,7 @@ describe('resolveAssignmentDrillInstruction: coach athlete_access', () => {
         drill: detail,
         operational_lifecycle: 'current',
         athlete_access: access,
+        gym_cues: ['Glove meets the punch', 'Eyes on the chest'],
       });
       expect(Object.keys(result).sort()).toEqual(COACH_AVAILABLE_KEYS);
       expect(result).not.toHaveProperty('athlete_can_open');
@@ -880,6 +883,7 @@ describe('resolveAssignmentDrillInstruction: coach athlete_access', () => {
         audience: 'coach',
         operational_lifecycle: lifecycle,
         athlete_access: access,
+        gym_cues: ['Glove meets the punch', 'Eyes on the chest'],
       });
     },
   );
@@ -1098,5 +1102,62 @@ describe('getAthleteDrillDetailForOpenWork is reachable only through the assignm
       'resolveAssignmentDrillInstruction',
       'withoutReferencePointer',
     ]);
+  });
+});
+
+// DRILLCUE-1 PR a (26A-F2, 26E-F6): the opened instruction shows the cues the
+// card shows -- the gym's own drill row's -- while the catalog pointer stays.
+describe('opened instruction shows the gym drill\'s cues (DRILLCUE-1a)', () => {
+  const REFINED = ['Rear glove stays high', '  ', 'Return the jab at once'];
+
+  test.each(ALL_STATUSES)('athlete: a refined drill\'s cues replace the catalog\'s, in order, blanks dropped (%s work)', async (status) => {
+    mockGetDrill.mockResolvedValue(operationalRow({ cues: REFINED }));
+    athleteReadsFor(status).chosen.mockResolvedValue(athleteDetail());
+
+    const result = await resolveAssignmentDrillInstruction(ORG, work(status), 'athlete');
+
+    expect(result).toMatchObject({ state: 'available', audience: 'athlete' });
+    expect((result as { drill: { cues: string[] } }).drill.cues).toStrictEqual(['Rear glove stays high', 'Return the jab at once']);
+    // The pointer stays the catalog's, and the rest of the instruction is untouched.
+    expect(athleteReadsFor(status).chosen).toHaveBeenCalledWith(ORG, PINNED_REFERENCE_ID);
+    expect((result as { drill: { name: string } }).drill.name).toBe('Catch and Return (v1 wording)');
+    expect(JSON.stringify(result)).not.toContain(PINNED_REFERENCE_ID);
+  });
+
+  test('coach: gym_cues carries the gym\'s cues in the order written; the reference detail is unchanged', async () => {
+    mockGetDrill.mockResolvedValue(operationalRow({ cues: REFINED }));
+    mockGetDrillWithDetail.mockResolvedValue(coachDetail());
+    mockGetOperationalDrillLifecycle.mockResolvedValue('current');
+    mockGetAthleteDrillDetail.mockResolvedValue(athleteDetail());
+    mockGetAthleteDrillDetailForOpenWork.mockResolvedValue(athleteDetail());
+
+    const result = await resolveAssignmentDrillInstruction(ORG, work('assigned'), 'coach');
+
+    expect(result).toMatchObject({ state: 'available', audience: 'coach', gym_cues: ['Rear glove stays high', 'Return the jab at once'] });
+    expect(mockGetDrillWithDetail).toHaveBeenCalledWith(ORG, PINNED_REFERENCE_ID);
+  });
+
+  test.each([[[]], [['', '   ']]])('a drill row with no usable cues leaves the catalog\'s cues as they were (%j)', async (cues) => {
+    mockGetDrill.mockResolvedValue(operationalRow({ cues }));
+    mockGetAthleteDrillDetailForOpenWork.mockResolvedValue(athleteDetail());
+    mockGetDrillWithDetail.mockResolvedValue(coachDetail());
+    mockGetOperationalDrillLifecycle.mockResolvedValue('current');
+    mockGetAthleteDrillDetail.mockResolvedValue(athleteDetail());
+
+    const athlete = await resolveAssignmentDrillInstruction(ORG, work('assigned'), 'athlete');
+    const coach = await resolveAssignmentDrillInstruction(ORG, work('assigned'), 'coach');
+
+    expect((athlete as { drill: { cues: string[] } }).drill.cues).toStrictEqual(['Glove meets the punch', 'Eyes on the chest']);
+    expect(coach).toMatchObject({ gym_cues: null });
+  });
+
+  test('gym-written drill: staff get the gym\'s cues, an athlete still gets only unavailable', async () => {
+    mockGetDrill.mockResolvedValue(operationalRow({ reference_drill_id: null, cues: REFINED }));
+
+    const coach = await resolveAssignmentDrillInstruction(ORG, work('assigned'), 'coach');
+    const athlete = await resolveAssignmentDrillInstruction(ORG, work('assigned'), 'athlete');
+
+    expect(coach).toStrictEqual({ state: 'gym_written', gym_cues: ['Rear glove stays high', 'Return the jab at once'] });
+    expect(athlete).toStrictEqual(athleteNothingToOpen());
   });
 });

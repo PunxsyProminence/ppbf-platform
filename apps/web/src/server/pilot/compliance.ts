@@ -617,11 +617,11 @@ export async function getOrganizationViolations(
   }
 
   if (filters?.athleteIds) {
-    // A coach's view: the caller passes athleteIdsForCoach -- coach of record
-    // UNION active coverage, deleted athletes already left out (a deleted
-    // athlete's rows are marked deleted with them, scope B). The org-admin
-    // view passes no list and keeps a deleted athlete's OPEN violations (the
-    // filter above).
+    // A coach's view: the caller passes every live athlete of the gym
+    // (organizationActionableRoster; OD-2026-10-11-007, COACHREACH-1), so
+    // deleted athletes are already left out (a deleted athlete's rows are
+    // marked deleted with them, scope B). The org-admin view passes no list
+    // and keeps a deleted athlete's OPEN violations (the filter above).
     sql += ` and athlete_id = any($${params.length + 1}::text[])`;
     params.push(filters.athleteIds);
   }
