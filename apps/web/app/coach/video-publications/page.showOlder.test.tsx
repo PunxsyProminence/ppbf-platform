@@ -77,6 +77,52 @@ afterEach(() => {
 });
 
 describe('Coach Video Publications -- the publish picker pages back', () => {
+  test('COACHREACH-1: a re-read that lands after Show older does not cut the older clip back off', async () => {
+    let releaseReread: (() => void) | null = null;
+    let rereadStarted = false;
+    let firstListRead = true;
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith(SESSION_PATH)) {
+        return { ok: true, json: async () => ({ authenticated: true, role: 'coach', account_id: 'coach-1', organization_id: 'org-1' }) } as Response;
+      }
+      if (url.includes('/api/pilot/video/list')) {
+        const params = new URL(url, 'http://localhost').searchParams;
+        if (params.get('before_at')) return { ok: true, json: async () => ({ items: [olderReady], has_more: false }) } as Response;
+        if (firstListRead) {
+          firstListRead = false;
+          return { ok: true, json: async () => ({ items: [unassigned, held], has_more: true }) } as Response;
+        }
+        // The return's re-read: held in flight until released.
+        rereadStarted = true;
+        await new Promise<void>((resolve) => { releaseReread = resolve; });
+        return { ok: true, json: async () => ({ items: [unassigned, held, olderReady], has_more: false }) } as Response;
+      }
+      return { ok: true, json: async () => ({ items: [] }) } as Response;
+    }) as unknown as typeof fetch;
+
+    const picker = await openForm();
+    await screen.findByRole('button', { name: 'Show older' });
+
+    // Come back to the screen: the re-read starts and hangs.
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 5000);
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await waitFor(() => expect(rereadStarted).toBe(true));
+
+    // Show older lands first.
+    fireEvent.click(screen.getByRole('button', { name: 'Show older' }));
+    await within(picker).findByRole('option', { name: /Older pad work/ });
+
+    // Then the re-read lands; the older clip stays.
+    await act(async () => {
+      releaseReread!();
+    });
+    expect(within(picker).getByRole('option', { name: /Older pad work/ })).toBeTruthy();
+  });
+
   test('COACHREACH-1: a cut list with nothing publishable says so, never "No videos linked to an athlete yet"', async () => {
     global.fetch = pagedFetch().fetchMock as unknown as typeof fetch;
 

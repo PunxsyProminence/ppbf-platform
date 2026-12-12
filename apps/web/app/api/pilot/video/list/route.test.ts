@@ -662,6 +662,7 @@ describe('GET /api/pilot/video/list -- the coach list pages back', () => {
     ['a parent', principal({ role: 'parent' }), '&athlete_id=ath-1'],
     ['a coach naming an athlete', principal({ role: 'coach' }), '&athlete_id=ath-1'],
     ['an organization admin', principal({ role: 'organization_admin' }), ''],
+    ['an organization admin listing refused team clips', principal({ role: 'organization_admin' }), '&scope=all&filter=refused_team'],
   ])('COACHREACH-1: a cursor from %s is refused, never answered with a first page again', async (_label, who, extra) => {
     mockRequirePrincipal.mockResolvedValueOnce(who);
     const res = await GET(request(`http://localhost/api/pilot/video/list?before_at=2026-11-01T00:00:00.000Z&before_id=v1${extra}`));

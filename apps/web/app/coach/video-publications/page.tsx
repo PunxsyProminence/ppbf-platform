@@ -181,9 +181,10 @@ export default function CoachVideoPublicationsPage() {
     try {
       // The videos are read down to the oldest one already held, so a
       // return never drops the older clips the coach paged back to.
+      const heldVideos = videosRef.current;
       const [pubRes, vidPage] = await Promise.all([
         fetch(`${apiBase()}/api/pilot/publications/create`, { credentials: 'include', signal }),
-        readCoachVideosThrough<VideoSession>(videosRef.current, signal),
+        readCoachVideosThrough<VideoSession>(heldVideos, signal),
       ]);
 
       if (pubRes.ok) {
@@ -198,9 +199,15 @@ export default function CoachVideoPublicationsPage() {
 
       if (vidPage !== null) {
         if (signal.aborted) return;
-        videosRef.current = vidPage.items;
-        setVideos(vidPage.items);
-        setVideosMore(vidPage.more);
+        // "Show older" appended while this was in flight: keep what it
+        // showed rather than cut it back to the old end; the next re-read
+        // covers it.
+        if (videosRef.current === heldVideos) {
+          videosRef.current = vidPage.items;
+          setVideos(vidPage.items);
+          setVideosMore(vidPage.more);
+          setOlderVideosFailed(false);
+        }
         setVideosUnreadable(false);
       } else if (!signal.aborted) {
         setVideosUnreadable(true);

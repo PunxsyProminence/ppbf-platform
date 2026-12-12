@@ -729,11 +729,21 @@ export default function CoachVideoAnalysisPage() {
       try {
         // Down to the oldest clip already shown, so an upload or a release
         // never drops the older clips the coach paged back to.
-        const page = await readCoachVideosThrough<VideoSession>(videosRef.current);
+        // If "Show older" appended while a read was in flight, that read
+        // stops at the old end: read again down to the new one rather than
+        // drop what was just shown (at most three times).
+        let held = videosRef.current;
+        let page = await readCoachVideosThrough<VideoSession>(held);
+        for (let again = 0; page !== null && videosRef.current !== held && again < 3; again += 1) {
+          held = videosRef.current;
+          page = await readCoachVideosThrough<VideoSession>(held);
+        }
         if (page === null) throw new Error('Failed to load video library');
+        if (videosRef.current !== held) return;
         videosRef.current = page.items;
         setVideos(page.items);
         setVideosMore(page.more);
+        setOlderVideosFailed(false);
         setVideosUnreadable(false);
         setVideoError('');
       } catch (err) {
@@ -1162,7 +1172,7 @@ export default function CoachVideoAnalysisPage() {
           )}
           {/* The list is cut: say so, and offer the older clips. A failed
               older page keeps the clips already shown. */}
-          {videos.length > 0 && videosMore ? (
+          {!videosUnreadable && videos.length > 0 && videosMore ? (
             <div className="mt-[var(--s3)]" data-testid="videos-cut">
               <p className="t-muted text-[color:var(--bone-300)]">
                 Showing the newest {videos.length} videos. Older videos are not listed until you show them.

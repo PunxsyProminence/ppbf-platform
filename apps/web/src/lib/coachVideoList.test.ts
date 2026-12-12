@@ -62,7 +62,6 @@ describe('readCoachVideosThrough', () => {
 
   test('COACHREACH-1: a re-read keeps every older row the coach paged back to, and shows a new clip on top', async () => {
     const rows = Array.from({ length: 400 }, (_, i) => row(i));
-    global.fetch = serve(rows) as unknown as typeof fetch;
     // The coach had paged back to the 230th newest clip.
     const held = [...rows].reverse().slice(0, 230);
 
@@ -73,6 +72,33 @@ describe('readCoachVideosThrough', () => {
     expect(page?.items[0].video_session_id).toBe('v999');
     const ids = page!.items.map((r) => r.video_session_id);
     for (const r of held) expect(ids).toContain(r.video_session_id);
+    // And no further: exactly the held rows plus the new one, older ones still offered.
+    expect(page?.items).toHaveLength(231);
+    expect(page?.more).toBe(true);
+  });
+
+  test('COACHREACH-1: a re-read never grows the list by itself (an upload adds one, not another page)', async () => {
+    const rows = Array.from({ length: 120 }, (_, i) => row(i));
+    const held = [...rows].reverse().slice(0, 50); // the first page, nothing paged back
+    rows.push(row(999, 999));
+    global.fetch = serve(rows) as unknown as typeof fetch;
+
+    const page = await readCoachVideosThrough<Row>(held);
+
+    expect(page?.items).toHaveLength(51);
+    expect(page?.items[50].video_session_id).toBe(held[49].video_session_id);
+    expect(page?.more).toBe(true);
+  });
+
+  test('a re-read stops exactly at the held row when it shares a timestamp with the next one', async () => {
+    // v010 and v011 share a time; the list orders them v011, v010 (id descending).
+    const rows = [...Array.from({ length: 10 }, (_, i) => row(i + 20)), row(10, 5), row(11, 5), row(1, 1)];
+    global.fetch = serve(rows) as unknown as typeof fetch;
+    const held = [...rows.slice(0, 10)].reverse().concat([row(11, 5)]); // paged back to v011
+
+    const page = await readCoachVideosThrough<Row>(held);
+
+    expect(page?.items.map((r) => r.video_session_id).slice(-2)).toEqual(['v020', 'v011']);
     expect(page?.more).toBe(true);
   });
 

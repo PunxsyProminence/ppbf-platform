@@ -13,4 +13,4 @@ PR; this file only records that it exists and where it is read.
 - Ruling applied: OD-2026-10-11-007 ("lets make it coaches to whole gym",
   issue #1480).
 - Later (PR d): the two scheduler routes, after SCHED-1 PR c (#2597) merges.
-- No migration. No build until a comment starting "OVERWATCH: GO".
+- No migration. Built after "OVERWATCH: GO" (comment 7649495931); see the PR body.

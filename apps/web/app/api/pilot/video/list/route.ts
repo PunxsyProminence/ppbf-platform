@@ -142,29 +142,6 @@ export async function GET(request: NextRequest) {
     const mediaFilter = scope === 'all' ? '' : FILM_STUDY_ONLY;
 
     /*
-     * filter=refused_team: the refused team clips no administrator has decided
-     * yet, and nothing else (#1445; refusedTeamClips.ts). The same predicate as
-     * the top bar's count route, so the review page behind the badge shows
-     * exactly the clips the badge counted. Only with scope=all, which already
-     * admits organization admins alone.
-     */
-    const filter = searchParams.get('filter');
-    if (filter !== null && filter !== 'refused_team') {
-      return NextResponse.json({ error: 'Invalid filter parameter' }, { status: 400 });
-    }
-    if (filter === 'refused_team') {
-      if (scope !== 'all') {
-        return NextResponse.json({ error: 'Invalid filter parameter: refused_team needs scope=all' }, { status: 400 });
-      }
-      // One past the review page's 100, so it can tell "more than 100" from
-      // "exactly 100" (admin/video-review REFUSED_TEAM_LIMIT). Local to this
-      // branch: the general list keeps its ceiling.
-      const refusedLimit = parseSafeLimit(searchParams.get('limit'), 50, REFUSED_TEAM_LIST_MAX);
-      const refused = await listRefusedTeamClips(principal.organizationId, refusedLimit ?? limit);
-      return NextResponse.json({ items: await withFilmerNames(principal.organizationId, refused) });
-    }
-
-    /*
      * "SHOW OLDER" ON THE COACH LIST (COACHREACH-1 PR c; REVIEW-3P 30C-F2).
      * The coach list with no athlete is every live athlete's and every
      * unassigned clip of the gym, newest first, cut at `limit`. The cursor is
@@ -189,6 +166,29 @@ export async function GET(request: NextRequest) {
         throw new ValidationError('before_at and before_id are only for the coach video list.');
       }
       before = { createdAt: when.toISOString(), videoSessionId: beforeId };
+    }
+
+    /*
+     * filter=refused_team: the refused team clips no administrator has decided
+     * yet, and nothing else (#1445; refusedTeamClips.ts). The same predicate as
+     * the top bar's count route, so the review page behind the badge shows
+     * exactly the clips the badge counted. Only with scope=all, which already
+     * admits organization admins alone.
+     */
+    const filter = searchParams.get('filter');
+    if (filter !== null && filter !== 'refused_team') {
+      return NextResponse.json({ error: 'Invalid filter parameter' }, { status: 400 });
+    }
+    if (filter === 'refused_team') {
+      if (scope !== 'all') {
+        return NextResponse.json({ error: 'Invalid filter parameter: refused_team needs scope=all' }, { status: 400 });
+      }
+      // One past the review page's 100, so it can tell "more than 100" from
+      // "exactly 100" (admin/video-review REFUSED_TEAM_LIMIT). Local to this
+      // branch: the general list keeps its ceiling.
+      const refusedLimit = parseSafeLimit(searchParams.get('limit'), 50, REFUSED_TEAM_LIST_MAX);
+      const refused = await listRefusedTeamClips(principal.organizationId, refusedLimit ?? limit);
+      return NextResponse.json({ items: await withFilmerNames(principal.organizationId, refused) });
     }
 
     let rows: VideoSessionRow[];

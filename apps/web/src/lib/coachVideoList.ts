@@ -51,18 +51,21 @@ export async function fetchCoachVideoPage<T extends CoachVideoCursorRow>(
   return { items: data.items ?? [], more: data.has_more === true };
 }
 
-/** Whether `row` is at or past `target` in the list's order (newest first, id breaks ties). */
-function reaches(row: CoachVideoCursorRow, target: CoachVideoCursorRow): boolean {
+/** Whether `row` comes after `target` in the list's order (newest first, id breaks ties). */
+function olderThan(row: CoachVideoCursorRow, target: CoachVideoCursorRow): boolean {
   const rowAt = new Date(row.created_at).getTime();
   const targetAt = new Date(target.created_at).getTime();
-  return rowAt < targetAt || (rowAt === targetAt && row.video_session_id <= target.video_session_id);
+  return rowAt < targetAt || (rowAt === targetAt && row.video_session_id < target.video_session_id);
 }
 
 /**
- * The newest rows again, down to the oldest row the reader already holds, so
- * a re-read (a return to the screen, an upload, a decision) never drops the
- * older rows the coach paged back to and shows a change to any of them. With
- * nothing held it is one ordinary first page. `null` as fetchCoachVideoPage.
+ * The newest rows again, down to the oldest row the reader already holds and
+ * no further, so a re-read (a return to the screen, an upload, a decision)
+ * neither drops the older rows the coach paged back to nor grows the list by
+ * itself, and shows a change to any of them. With nothing held it is one
+ * ordinary first page. Bounded at RELOAD_PAGES x RELOAD_PAGE rows: a coach who
+ * paged back further keeps the newest of those on a re-read, still with "Show
+ * older". `null` as fetchCoachVideoPage.
  */
 export async function readCoachVideosThrough<T extends CoachVideoCursorRow>(
   held: readonly CoachVideoCursorRow[],
@@ -81,7 +84,13 @@ export async function readCoachVideosThrough<T extends CoachVideoCursorRow>(
     rows = [...rows, ...page.items];
     more = page.more;
     const last = rows[rows.length - 1];
-    if (!more || !target || !last || reaches(last, target)) break;
+    if (!more || !target || !last || !olderThan(target, last)) break;
+  }
+  if (target) {
+    // Back to where the reader was: rows past the oldest held one were read
+    // only to cover it, and are offered again by "Show older".
+    const kept = rows.filter((row) => !olderThan(row, target));
+    if (kept.length < rows.length) return { items: kept, more: true };
   }
   return { items: rows, more };
 }
