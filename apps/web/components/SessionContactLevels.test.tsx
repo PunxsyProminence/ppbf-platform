@@ -15,6 +15,7 @@ import SessionContactLevels, {
   SessionContactLevelsOutcome,
   contactLevelsBody,
   rowLevel,
+  notShownWords,
   sentLevels,
   sentSparringMember,
   settledLevelsOf,
@@ -85,7 +86,8 @@ describe('the fields at End session', () => {
     expect(shown('Contact level: Ada Reyes')).toBe('Not set');
     expect(shown('Contact level: Ben Ortiz')).toBe('Not set');
     expect((screen.getByLabelText('Contact level reached') as HTMLSelectElement).value).toBe('');
-    expect(sent()).toEqual({});
+    // No level is sent; who the list showed still goes (FLOOR-1, 27D-F3).
+    expect(sent()).toEqual({ levels_shown: ['ath-1', 'ath-2'] });
   });
 
   it('offers six choices: "Not set" first, then the five levels in their own words', () => {
@@ -119,6 +121,7 @@ describe('the fields at End session', () => {
         { athlete_id: 'ath-1', contact_level: 'light_technical' },
         { athlete_id: 'ath-2', contact_level: 'open_sparring' },
       ],
+      levels_shown: ['ath-1', 'ath-2'],
     });
   });
 
@@ -130,6 +133,7 @@ describe('the fields at End session', () => {
     expect(sent()).toEqual({
       contact_level_reached: 'controlled_sparring',
       athlete_contact_levels: [{ athlete_id: 'ath-2', contact_level: 'controlled_sparring' }],
+      levels_shown: ['ath-1', 'ath-2'],
     });
   });
 
@@ -137,7 +141,7 @@ describe('the fields at End session', () => {
     draw([ADA, BEN]);
     pick('Contact level: Ben Ortiz', 'none');
     expect(shown('Contact level reached')).toBe('Not set');
-    expect(sent()).toEqual({ athlete_contact_levels: [{ athlete_id: 'ath-2', contact_level: 'none' }] });
+    expect(sent()).toEqual({ athlete_contact_levels: [{ athlete_id: 'ath-2', contact_level: 'none' }], levels_shown: ['ath-1', 'ath-2'] });
   });
 
   it('the rows are who the list says is marked now: a member marked since gets a row, one taken back loses it', () => {
@@ -146,13 +150,17 @@ describe('the fields at End session', () => {
     redraw([BEN]);
     expect(screen.queryByLabelText('Contact level: Ada Reyes')).not.toBeInTheDocument();
     expect(shown('Contact level: Ben Ortiz')).toBe('Open sparring');
-    expect(sent()).toEqual({ contact_level_reached: 'open_sparring', athlete_contact_levels: [{ athlete_id: 'ath-2', contact_level: 'open_sparring' }] });
+    expect(sent()).toEqual({
+      contact_level_reached: 'open_sparring',
+      athlete_contact_levels: [{ athlete_id: 'ath-2', contact_level: 'open_sparring' }],
+      levels_shown: ['ath-2'],
+    });
   });
 
   it('sends only who and the level: names stay on the screen', () => {
     draw([ADA]);
     pick('Contact level: Ada Reyes', 'conditioned');
-    expect(sent()).toEqual({ athlete_contact_levels: [{ athlete_id: 'ath-1', contact_level: 'conditioned' }] });
+    expect(sent()).toEqual({ athlete_contact_levels: [{ athlete_id: 'ath-1', contact_level: 'conditioned' }], levels_shown: ['ath-1'] });
     expect(screen.getByTestId('body').textContent).not.toContain('Ada');
   });
 
@@ -177,7 +185,7 @@ describe('the fields at End session', () => {
     draw([], { session: 'none', own: {} });
     expect(screen.queryByRole('list')).not.toBeInTheDocument();
     expect(screen.queryByTestId('contact-levels-unread')).not.toBeInTheDocument();
-    expect(sent()).toEqual({ contact_level_reached: 'none' });
+    expect(sent()).toEqual({ contact_level_reached: 'none', levels_shown: [] });
   });
 
   it('sits on the floor surface: every select is 55px tall with 19.1px text, and so is every line', () => {
@@ -212,12 +220,42 @@ describe('the fields at End session', () => {
   });
 });
 
+describe('End session refused for someone the list did not show (FLOOR-1, 27D-F3)', () => {
+  const TAIL = 'Set their contact level below (or leave it Not set), then end the session again.';
+  it('names them from the list as now read, and says only what is known', () => {
+    expect(notShownWords(['ath-2'], [ADA, BEN])).toBe(
+      `The session has not ended. Ben Ortiz is marked here and this list had not shown them. ${TAIL}`,
+    );
+    expect(notShownWords(['ath-1', 'ath-2'], [ADA, BEN])).toContain('Ada Reyes, Ben Ortiz are marked here');
+    expect(notShownWords(['ath-2'], [ADA, BEN])).not.toMatch(/device|tab/);
+  });
+  it('counts one the list does not name yet, never leaving them out', () => {
+    expect(notShownWords(['ath-2', 'ath-9'], [ADA, BEN])).toContain('Ben Ortiz and 1 more are marked here');
+    expect(notShownWords(['ath-9'], [])).toBe(`The session has not ended. Someone is marked here and this list had not shown them. ${TAIL}`);
+  });
+  it('while the list is read again, or when it could not be, it does not offer a row that is not there', () => {
+    expect(notShownWords(['ath-9'], 'reading')).toBe(
+      'The session has not ended. Someone is marked here whom this list had not shown. '
+      + 'The list is being read again; set their contact level once it shows them (or leave it Not set), then end the session again.',
+    );
+    expect(notShownWords(['ath-9'], 'unreadable')).toBe(
+      'The session has not ended. Someone is marked here whom this list had not shown. '
+      + 'Who is marked here could not be read again, so they cannot be shown yet. Try ending the session again; it will not end without them.',
+    );
+  });
+});
+
 describe('what the finish body carries', () => {
-  it('nothing set sends nothing, whatever is marked', () => {
+  it('nothing set sends no level, whatever is marked; who the list showed goes whenever it was read', () => {
     expect(contactLevelsBody(NO_CHOICES, 'reading')).toEqual({});
     expect(contactLevelsBody(NO_CHOICES, 'unreadable')).toEqual({});
-    expect(contactLevelsBody(NO_CHOICES, [ADA, BEN])).toEqual({});
-    expect(contactLevelsBody({ session: null, own: { 'ath-1': null } }, [ADA])).toEqual({});
+    expect(contactLevelsBody(NO_CHOICES, [ADA, BEN])).toEqual({ levels_shown: ['ath-1', 'ath-2'] });
+    expect(contactLevelsBody({ session: null, own: { 'ath-1': null } }, [ADA])).toEqual({ levels_shown: ['ath-1'] });
+    expect(contactLevelsBody(NO_CHOICES, [])).toEqual({ levels_shown: [] });
+  });
+
+  it('levels_shown alone is not "levels sent": the finish answers no levels for it', () => {
+    expect(sentLevels(contactLevelsBody(NO_CHOICES, [ADA]))).toBe(false);
   });
 
   it('no athlete goes while the list is reading or unreadable, whatever the rows were set to', () => {
@@ -233,7 +271,7 @@ describe('what the finish body carries', () => {
   });
 
   it('a row the coach changed for someone no longer marked here is not sent', () => {
-    expect(contactLevelsBody({ session: null, own: { 'ath-2': 'open_sparring' } }, [ADA])).toEqual({});
+    expect(contactLevelsBody({ session: null, own: { 'ath-2': 'open_sparring' } }, [ADA])).toEqual({ levels_shown: ['ath-1'] });
   });
 
   it('rowLevel: the row\'s own when the coach changed it (even to "Not set"), else the session\'s', () => {

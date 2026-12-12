@@ -35,6 +35,8 @@ interface AttemptRow {
   attempt_id: string;
   athlete_name: string;
   context_type: string;
+  // ATTEMPTS-1: the record the attempt was for (a drill assignment's id), or null.
+  context_id?: string | null;
   metric_kind: string;
   direction: string;
   target_value: string | null;
@@ -67,6 +69,22 @@ interface AthleteOption {
   athlete_id: string;
   full_name: string;
 }
+
+// ATTEMPTS-1 (26E-F3): one of the athlete's drill assignments, as the
+// progression assignments read gives it to staff.
+interface AssignmentOption {
+  assignment_id: string;
+  drill_name: string;
+  drill_display_name?: string;
+  status: string;
+  due_date: string | null;
+}
+
+// "Open" is what the picker lists; the server takes any of the athlete's own
+// assignments (OVERWATCH on #2645, Q3 A), so a finished one still names below.
+const OPEN_ASSIGNMENT_STATUSES: ReadonlySet<string> = new Set(['assigned', 'in_progress']);
+
+const assignmentName = (a: AssignmentOption) => a.drill_display_name || a.drill_name;
 
 const METRICS: Array<{ kind: string; label: string; unit: string }> = [
   { kind: 'reps', label: 'Reps', unit: 'reps' },
@@ -124,7 +142,7 @@ function recorderLabel(role: string | null): string {
 // One attempt: its athlete-source facts, the coach's current review beside
 // them (never over them), the confirm/correct/dispute controls, and the
 // review history so disagreement stays visible.
-function AttemptCard({ attempt, canReview, onReviewed }: { attempt: AttemptRow; canReview: boolean; onReviewed: () => Promise<void> }) {
+function AttemptCard({ attempt, contextLabel, canReview, onReviewed }: { attempt: AttemptRow; contextLabel: string; canReview: boolean; onReviewed: () => Promise<void> }) {
   const [mode, setMode] = useState<'idle' | 'correct' | 'dispute'>('idle');
   const [reason, setReason] = useState('');
   const [correctedAchieved, setCorrectedAchieved] = useState('');
@@ -234,7 +252,7 @@ function AttemptCard({ attempt, canReview, onReviewed }: { attempt: AttemptRow; 
           {attempt.target_value ? ` / target ${attempt.target_value}${spokenUnit(unit)}` : ''}
         </span>
         <span className="t-data" style={{ fontSize: 'var(--t-xs)' }}>
-          {attempt.metric_kind === unit ? '' : `${attempt.metric_kind.replaceAll('_', ' ')} · `}{attempt.context_type.replaceAll('_', ' ')} · {formatGymDateTimeShort(attempt.attempted_at) ?? attempt.attempted_at}
+          {attempt.metric_kind === unit ? '' : `${attempt.metric_kind.replaceAll('_', ' ')} · `}{contextLabel} · {formatGymDateTimeShort(attempt.attempted_at) ?? attempt.attempted_at}
         </span>
         <span className="t-muted" style={{ fontSize: 'var(--t-xs)' }}>{recorderLabel(attempt.recorded_by_role)}</span>
       </div>
@@ -362,6 +380,9 @@ export default function AttemptLogPage() {
   const [partly, setPartly] = useState(false);
   const [held, setHeld] = useState('');
   const [didNotHold, setDidNotHold] = useState('');
+  // ATTEMPTS-1 (26E-F3): which assignment a "Drill assignment" attempt was for.
+  // Required on this form (OVERWATCH on #2645, Q2 A); cleared on an athlete switch.
+  const [assignmentId, setAssignmentId] = useState('');
 
   // The authoritative normalized role for the signed-in actor, from the same
   // session store the admin pages read. BASE-06 authorizes the review mutation
@@ -400,6 +421,47 @@ export default function AttemptLogPage() {
   // server refuses: the picker lists the whole gym, attempts are per athlete.
   const currentAthlete = useRef('');
 
+  // ATTEMPTS-1: the athlete's assignments, read only when the form is on "Drill
+  // assignment" or a listed attempt names one. Kept with the athlete it was read
+  // for, so another athlete's list is never shown or used. A failed read is
+  // said, with a retry, never shown as "no assignments".
+  const [assignmentRead, setAssignmentRead] = useState<{ athleteId: string; items: AssignmentOption[] | null; failed: boolean } | null>(null);
+  const needAssignments = form.context_type === 'drill_assignment'
+    || attempts.some((a) => a.context_type === 'drill_assignment' && !!a.context_id);
+  const readAssignments = useCallback(async (signal: AbortSignal) => {
+    if (!athleteId || !needAssignments) return;
+    try {
+      const response = await fetch(
+        `${apiBase()}/api/pilot/progression/assignments?athlete_id=${encodeURIComponent(athleteId)}`,
+        { credentials: 'include', signal },
+      );
+      if (!response.ok) throw new Error('assignments');
+      const payload = (await response.json()) as { items?: AssignmentOption[] };
+      if (signal.aborted) return;
+      setAssignmentRead({ athleteId, items: payload.items ?? [], failed: false });
+    } catch {
+      if (signal.aborted) return;
+      // A failed re-read keeps the list already read for this athlete, and says
+      // the read failed, so an out-of-date list is never shown as current.
+      setAssignmentRead((prev) => ({
+        athleteId,
+        items: prev && prev.athleteId === athleteId ? prev.items : null,
+        failed: true,
+      }));
+    }
+  }, [athleteId, needAssignments]);
+  const reloadAssignments = useRereadOnReturn(readAssignments);
+  const assignments = assignmentRead && assignmentRead.athleteId === athleteId ? assignmentRead : null;
+  const openAssignments = (assignments?.items ?? []).filter((a) => OPEN_ASSIGNMENT_STATUSES.has(a.status));
+
+  const contextLabelFor = (attempt: AttemptRow) => {
+    const base = attempt.context_type.replaceAll('_', ' ');
+    if (attempt.context_type !== 'drill_assignment' || !attempt.context_id) return base;
+    if (!assignments?.items) return assignments?.failed ? `${base} (name could not be read)` : base;
+    const found = assignments.items.find((a) => a.assignment_id === attempt.context_id);
+    return found ? `${base}: ${assignmentName(found)}` : `${base} (assignment not found)`;
+  };
+
   const selectAthlete = (id: string) => {
     // WRONGREC-1 (14E-F1): the values typed for the athlete before (target,
     // achieved, note, the partly-done parts) are not carried to this one. The
@@ -411,6 +473,7 @@ export default function AttemptLogPage() {
       setHeld('');
       setDidNotHold('');
     }
+    setAssignmentId('');
     currentAthlete.current = id;
     setAttempts([]);
     attemptsRef.current = [];
@@ -536,6 +599,14 @@ export default function AttemptLogPage() {
       }
       partial = { held: heldText, did_not_hold: didNotHoldText };
     }
+    let contextId: string | null = null;
+    if (form.context_type === 'drill_assignment') {
+      if (!assignmentId || !openAssignments.some((a) => a.assignment_id === assignmentId)) {
+        setErrorMessage('Pick which drill assignment this attempt was for.');
+        return;
+      }
+      contextId = assignmentId;
+    }
     setBusy(true);
     try {
       const response = await fetch(`${apiBase()}/api/pilot/training-attempts`, {
@@ -546,6 +617,7 @@ export default function AttemptLogPage() {
           athlete_id: athleteId,
           metric_kind: form.metric_kind,
           context_type: form.context_type,
+          ...(contextId ? { context_id: contextId } : {}),
           target_value: target,
           achieved_value: achieved,
           note: form.note,
@@ -638,6 +710,42 @@ export default function AttemptLogPage() {
                   ))}
                 </select>
               </div>
+              {form.context_type === 'drill_assignment' && athleteId && (
+                <div className="field md:col-span-2">
+                  {assignments?.failed && (
+                    <div className="mb-[var(--s2)]">
+                      <p className="alert-msg" role="alert">
+                        {assignments.items
+                          ? 'Could not read this athlete\'s drill assignments again; the list below may be out of date.'
+                          : 'Could not read this athlete\'s drill assignments.'}
+                      </p>
+                      <button type="button" className="btn btn--ghost min-h-[var(--tap)]" onClick={() => reloadAssignments()}>
+                        Try again
+                      </button>
+                    </div>
+                  )}
+                  {!assignments?.items ? (
+                    assignments?.failed ? null : <span className="working">Reading drill assignments…</span>
+                  ) : openAssignments.length === 0 ? (
+                    <p className="t-body" role="status">
+                      This athlete has no open drill assignments. Pick another context.
+                    </p>
+                  ) : (
+                    <>
+                      <label className="t-label" htmlFor="attempt-assignment">Which assignment</label>
+                      <select id="attempt-assignment" className="select" value={assignmentId} disabled={busy}
+                        onChange={(e) => setAssignmentId(e.target.value)}>
+                        <option value="">Choose an assignment</option>
+                        {openAssignments.map((a) => (
+                          <option key={a.assignment_id} value={a.assignment_id}>
+                            {assignmentName(a)}{a.due_date ? ` · due ${a.due_date.slice(0, 10)}` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </>
+                  )}
+                </div>
+              )}
               <div className="field">
                 <label className="t-label" htmlFor="attempt-target">Target (optional — no target means a measurement)</label>
                 <input id="attempt-target" className="input" inputMode="decimal" value={form.target_value}
@@ -704,6 +812,7 @@ export default function AttemptLogPage() {
                   <AttemptCard
                     key={attempt.attempt_id}
                     attempt={attempt}
+                    contextLabel={contextLabelFor(attempt)}
                     canReview={canReview}
                     onReviewed={() => reloadAttempts(athleteId)}
                   />

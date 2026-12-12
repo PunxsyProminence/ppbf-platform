@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { query, queryOne } from './db';
+import { resolveProgramName } from './programs';
 
 // Program phases (register module 129): which block a program is in,
 // declared by a human. Starting a new phase closes the previous one on
@@ -58,14 +59,18 @@ export async function startPhase(input: {
   notes?: string;
   createdByAccountId: string;
 }): Promise<ProgramPhaseRow | null> {
-  const open = await queryOne<{ phase_id: string; started_on: string }>(
+  // Names come from the gym's program list; an unknown one is refused.
+  const programName = await resolveProgramName(input.organizationId, input.programName, { refuseArchived: false });
+  // Older rows may hold a variant spelling ('junior boxing'); every open
+  // phase of this program by the catalog's own key is the one being replaced.
+  const openPhases = await query<{ phase_id: string; started_on: string }>(
     `select phase_id, started_on::text as started_on from pilot.program_phases
-     where organization_id = $1 and program_name = $2 and ended_on is null`,
-    [input.organizationId, input.programName],
+     where organization_id = $1 and lower(btrim(program_name)) = lower(btrim($2)) and ended_on is null`,
+    [input.organizationId, programName],
   );
 
-  if (open) {
-    if (input.startedOn <= open.started_on) return null;
+  if (openPhases.some((open) => input.startedOn <= open.started_on)) return null;
+  for (const open of openPhases) {
     await queryOne(
       `update pilot.program_phases
        set ended_on = ($3::date - 1), updated_at = now()
@@ -84,7 +89,7 @@ export async function startPhase(input: {
     [
       input.organizationId,
       phaseId,
-      input.programName,
+      programName,
       input.phaseName,
       input.focus ?? '',
       input.startedOn,

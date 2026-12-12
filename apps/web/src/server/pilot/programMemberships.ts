@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 
 import { query, queryOne } from './db';
+import { resolveProgramName } from './programs';
 
 // Program memberships with scholarship-as-discount. The payment slot's rule,
 // made a stored fact: a scholarship is a DISCOUNT PERCENTAGE on a real
@@ -80,6 +81,8 @@ export async function createMembership(input: {
   );
   if (!athlete) return null;
 
+  const programName = await resolveProgramName(input.organizationId, input.programName, { refuseArchived: true });
+
   const membershipId = randomUUID();
   try {
     await queryOne(
@@ -92,7 +95,7 @@ export async function createMembership(input: {
         input.organizationId,
         membershipId,
         input.athleteId,
-        input.programName,
+        programName,
         input.startedOn,
         input.scholarshipPercent ?? 0,
         input.scholarshipNote ?? '',

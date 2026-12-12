@@ -18,6 +18,7 @@ import {
   getComplianceRulesByCategory,
   getOrganizationViolations,
   getOrganizationViolationSummary,
+  listFilmStudyProposalEscalations,
   transitionComplianceViolation,
 } from './compliance';
 import { query, queryOne } from './db';
@@ -495,5 +496,40 @@ describe('getOrganizationViolations', () => {
     expect(sql).toContain('athlete_id = any($2::text[])');
     expect(sql).toContain('status = $3');
     expect(params).toEqual(['org-1', ['ath-own'], 'dismissed', 50]);
+  });
+});
+
+// VIDSTATE-1 (14E-F5): the filings already made from Film Study proposals,
+// read back so a reload does not offer Escalate again.
+describe('listFilmStudyProposalEscalations', () => {
+  test('no proposal ids reads nothing', async () => {
+    const result = await listFilmStudyProposalEscalations('org-1', []);
+    expect(result.size).toBe(0);
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  test('reads this organization\'s Film Study filings for the given proposals only, rule name matched on the same organization', async () => {
+    mockQuery.mockResolvedValueOnce([
+      { proposal_id: 'p1', rule_name: 'Guard drops', severity: 'high' },
+      { proposal_id: 'p1', rule_name: 'Injury', severity: 'critical' },
+      { proposal_id: 'p2', rule_name: null, severity: 'low' },
+    ]);
+
+    const result = await listFilmStudyProposalEscalations('org-1', ['p1', 'p2', 'p1']);
+
+    const [sql, params] = mockQuery.mock.calls[0];
+    expect(params).toEqual(['org-1', 'film_study_proposal', ['p1', 'p2']]);
+    expect(sql).toMatch(/v\.organization_id = \$1/);
+    expect(sql).toMatch(/details->>'source' = \$2/);
+    expect(sql).toMatch(/details->>'proposal_id' = any\(\$3::text\[\]\)/);
+    expect(sql).toMatch(/r\.organization_id = v\.organization_id and r\.rule_id = v\.rule_id/);
+    expect(sql).toMatch(/order by v\.created_at asc/);
+    expect(result.get('p1')).toEqual([
+      { rule_name: 'Guard drops', severity: 'high' },
+      { rule_name: 'Injury', severity: 'critical' },
+    ]);
+    expect(result.get('p2')).toEqual([{ rule_name: null, severity: 'low' }]);
+    // Only rule name and severity travel: no athlete, video or violation id.
+    expect(Object.keys(result.get('p1')![0]).sort()).toEqual(['rule_name', 'severity']);
   });
 });
