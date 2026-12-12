@@ -434,6 +434,48 @@ describe('a Private Archive already on the shelf is not in the library answer', 
     },
   );
 
+  test('the publish claim refuses a cleared Private Archive in real SQL: no status change, no shelf row', async () => {
+    const setup = new Client({ connectionString: connectionStringFor(SHELF_DB) });
+    await setup.connect();
+    let clearedArchiveId: string;
+    try {
+      clearedArchiveId = await insertPublication(setup, 'approved', 'private_archive');
+      await setup.query(
+        `update pilot.video_publications set compliance_check_status = 'passed'
+          where organization_id = $1 and publication_id = $2`,
+        [ORG_ID, clearedArchiveId],
+      );
+    } finally {
+      await setup.end();
+    }
+    const { publishToResearchLibrary } = await import('./publication');
+    const libraryId = await publishToResearchLibrary({
+      verifyBeforeCommit: async () => {},
+      organizationId: ORG_ID,
+      publicationId: clearedArchiveId,
+      videoSessionId: 'vs-ret-1',
+      title: 'Jab mechanics',
+      description: 'Six rounds.',
+    });
+    expect(libraryId).toBeNull();
+    const check = new Client({ connectionString: connectionStringFor(SHELF_DB) });
+    await check.connect();
+    try {
+      const pub = await check.query(
+        'select status from pilot.video_publications where organization_id = $1 and publication_id = $2',
+        [ORG_ID, clearedArchiveId],
+      );
+      expect(pub.rows).toEqual([{ status: 'approved' }]);
+      const shelf = await check.query(
+        'select 1 from pilot.research_library where organization_id = $1 and publication_id = $2',
+        [ORG_ID, clearedArchiveId],
+      );
+      expect(shelf.rows).toHaveLength(0);
+    } finally {
+      await check.end();
+    }
+  });
+
   test('nothing on the Private Archive rows was changed: still published, still on the shelf table', async () => {
     const client = new Client({ connectionString: connectionStringFor(SHELF_DB) });
     await client.connect();
@@ -449,6 +491,36 @@ describe('a Private Archive already on the shelf is not in the library answer', 
         [ORG_ID],
       );
       expect(shelf.rows).toEqual([{ suppressed_at: null, archived_at: null }]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  // Runs last: it changes the hidden row. Admin Retract still works on a
+  // Private Archive the library already hides (Overwatch ruling C).
+  test('an admin can still retract the hidden Private Archive, and its shelf row is suppressed', async () => {
+    const { retractPublication } = await import('./publication');
+    const applied = await retractPublication({
+      organizationId: ORG_ID,
+      publicationId: archivePubId,
+      suppressedByAccountId: COACH_ID,
+      reason: 'private_archive_cleanup',
+    });
+    expect(applied).toBe(true);
+    const client = new Client({ connectionString: connectionStringFor(SHELF_DB) });
+    await client.connect();
+    try {
+      const pub = await client.query(
+        'select status from pilot.video_publications where organization_id = $1 and publication_id = $2',
+        [ORG_ID, archivePubId],
+      );
+      expect(pub.rows).toEqual([{ status: 'retracted' }]);
+      const shelf = await client.query(
+        `select suppressed_reason from pilot.research_library
+          where organization_id = $1 and library_id = 'lib-archive'`,
+        [ORG_ID],
+      );
+      expect(shelf.rows).toEqual([{ suppressed_reason: 'private_archive_cleanup' }]);
     } finally {
       await client.end();
     }

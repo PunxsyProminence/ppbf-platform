@@ -77,17 +77,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // A Private Archive never reaches the gym-wide research library
-    // (VIDPRIV-1 10E-F1; Overwatch: footage of minors is hard-floor). Refused
-    // before any consent read: no consent can make it publishable. The claim
-    // below holds the same predicate.
-    if (publication.publication_type === 'private_archive') {
-      throw new ConflictError(
-        'This publication is a Private Archive, so it stays off the research library.',
-        'PRIVATE_ARCHIVE_NOT_PUBLISHABLE',
-      );
-    }
-
     if (publication.video_session_id !== videoSessionId) {
       return NextResponse.json(
         { error: 'That video session does not belong to this publication.' },
@@ -144,6 +133,17 @@ export async function POST(request: NextRequest) {
       if (await assertNewPublicationConsentPath(principal.organizationId, publication.athlete_id) === 'guardian_consent') {
         await assertConsentCoversVideo(principal.organizationId, publication.athlete_id);
         await assertGuardianMediaConsent(principal.organizationId, publication.athlete_id);
+      }
+
+      // A Private Archive never reaches the gym-wide research library
+      // (VIDPRIV-1 10E-F1; Overwatch: footage of minors is hard-floor). After
+      // the consent checks, so a consent refusal is still audited as one; this
+      // refusal writes no audit row. The claim holds the same predicate.
+      if (publication.publication_type === 'private_archive') {
+        throw new ConflictError(
+          'This publication is a Private Archive, so it stays off the research library.',
+          'PRIVATE_ARCHIVE_NOT_PUBLISHABLE',
+        );
       }
 
       libraryId = await publishToResearchLibrary({

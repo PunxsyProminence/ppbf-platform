@@ -486,6 +486,20 @@ describe('POST /api/pilot/admin/video-compliance', () => {
       },
     );
 
+    test('a consent refusal on footage that is not released is still audited as a consent block', async () => {
+      mockRequirePrincipal.mockResolvedValueOnce(principal('organization_admin'));
+      mockGetVideoSession.mockResolvedValueOnce({ video_session_id: 'vs-1', organization_id: 'org-a', athlete_id: 'ath-1', blob_path: '/blob/vs-1.mp4', status: 'quarantined' } as never);
+      mockAssertConsent.mockRejectedValueOnce(new GuardianConsentMissingError('ath-1', ['parent-1']));
+
+      const response = await POST(jsonRequest({ publication_id: 'pub-1', decision: 'approve' }));
+
+      expect(response.status).toBe(409);
+      expect(mockDecide).not.toHaveBeenCalled();
+      expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({
+        details: expect.objectContaining({ action: 'publication_compliance_approve_blocked_by_consent' }),
+      }));
+    });
+
     test('reject of a video that is not released still goes through', async () => {
       mockRequirePrincipal.mockResolvedValueOnce(principal('organization_admin'));
       mockGetVideoSession.mockResolvedValue({ video_session_id: 'vs-1', organization_id: 'org-a', athlete_id: 'ath-1', blob_path: '/blob/vs-1.mp4', status: 'quarantined' } as never);

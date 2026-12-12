@@ -436,8 +436,11 @@ export async function POST(request: NextRequest) {
     // it cannot clear footage attributed to nobody (audit CL-B4) -- nor footage
     // whose attribution cannot be read at all. Reject and request_changes
     // publish nothing and stay open, so the item can still leave the queue.
+    // Read once for approve; its release state is checked after consent below.
+    let approveVideoStatus: string | null = null;
     if (decision === 'approve') {
       const videoSession = await getVideoSessionById(principal.organizationId, publication.video_session_id);
+      approveVideoStatus = videoSession?.status ?? null;
       if (!videoSession?.athlete_id) {
         throw new ConflictError("This video isn't linked to an athlete, so it can't be published. Link it to an athlete in Video Analysis first.", 'VIDEO_NOT_ATTRIBUTED');
       }
@@ -446,17 +449,6 @@ export async function POST(request: NextRequest) {
       // child's video, and every consent check reads the child it names.
       if (videoSession.athlete_id !== publication.athlete_id) {
         throw new ConflictError("This video is linked to a different athlete than the one this publication names, so it can't be published. Create a new publication for the athlete on the video instead.", 'VIDEO_ATHLETE_MISMATCH');
-      }
-      // VIDPRIV-1 10B-F8: approval clears footage for publication, so the
-      // footage has to be released ('ready') Film Study media, the same
-      // predicate publish holds. Unscanned or quarantined footage is never
-      // approved. The full check (teaching footage too) runs again inside the
-      // transaction below.
-      if (videoSession.status !== 'ready') {
-        throw new ConflictError(
-          "This video is no longer released for viewing, so it can't be published. Check its status in Video Analysis.",
-          'VIDEO_NOT_PUBLISHABLE',
-        );
       }
     }
 
@@ -487,6 +479,17 @@ export async function POST(request: NextRequest) {
         if (await assertNewPublicationConsentPath(principal.organizationId, publication.athlete_id) === 'guardian_consent') {
           await assertGuardianMediaConsent(principal.organizationId, publication.athlete_id);
           await assertConsentCoversVideo(principal.organizationId, publication.athlete_id);
+        }
+        // VIDPRIV-1 10B-F8: approval clears footage for publication, so it
+        // has to be released ('ready') Film Study media, the predicate publish
+        // holds; unscanned or quarantined footage is never approved. After the
+        // consent checks, so a consent refusal is still audited as one. The
+        // full check (teaching footage too) runs again inside the transaction.
+        if (approveVideoStatus !== 'ready') {
+          throw new ConflictError(
+            "This video is no longer released for viewing, so it can't be published. Check its status in Video Analysis.",
+            'VIDEO_NOT_PUBLISHABLE',
+          );
         }
       }
 

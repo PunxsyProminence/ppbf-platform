@@ -382,12 +382,13 @@ export default function VideoCompliancePage() {
                         <dd>{formatDate(item.created_at)}</dd>
                       </dl>
                       <div className="mt-[var(--s4)] flex flex-wrap gap-[var(--s2)]">
-                        {/* Approve only footage the admin can watch here. No
-                            playback link means consent stopped playback (owner
-                            ruling 2026-10-05, option B), the footage is not
-                            released yet, or it is a tagged clip; approve would
-                            be refused for each (VIDPRIV-1 10B-F8). The admin
-                            can still reject or send it back. */}
+                        {/* Approve only footage the admin can watch here
+                            (VIDPRIV-1 10B-F8). No playback link means consent
+                            stopped playback (owner ruling 2026-10-05, option
+                            B), the footage is not released yet (the server
+                            refuses that approve too), or it is a tagged clip,
+                            which publish refuses. The admin can still reject
+                            or send it back. */}
                         {!item.stream_url ? null : (
                           <button
                             type="button"

@@ -572,13 +572,24 @@ describe('a Private Archive is never published to the research library', () => {
       expect(body.code).toBe('PRIVATE_ARCHIVE_NOT_PUBLISHABLE');
       expect(body.error).toContain('Private Archive');
       expect(mockPublish).not.toHaveBeenCalled();
-      // Refused before any consent read: no consent can make it publishable.
-      expect(mockConsentPath).not.toHaveBeenCalled();
-      expect(mockAssertConsent).not.toHaveBeenCalled();
       // Not a consent block, so no consent-block audit row; and no publish row.
       expect(mockAudit).not.toHaveBeenCalled();
     },
   );
+
+  test('a Private Archive whose guardian consent is missing is still audited as a consent block', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockGetPublication.mockResolvedValueOnce(publicationRow({ publication_type: 'private_archive' }));
+    mockAssertConsent.mockRejectedValueOnce(new GuardianConsentMissingError('ath-1', ['parent-1']));
+
+    const res = await POST(postRequest(validBody));
+
+    expect(res.status).toBe(409);
+    expect(mockPublish).not.toHaveBeenCalled();
+    expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({
+      details: expect.objectContaining({ action: 'publication_publish_blocked_by_consent' }),
+    }));
+  });
 
   test('a cleared Research Library publication still publishes', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal({}));
