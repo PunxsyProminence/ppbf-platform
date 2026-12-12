@@ -107,6 +107,16 @@ describe.each(handlers)('%s /api/pilot/competence-cohorts/signoffs', (method, ha
     },
   );
 
+  it.each(['not json', '{}'])(
+    'refuses a parent with 403, not 400, even when the body (%s) is broken: the role gate runs before the body is read',
+    async (body) => {
+      mockRequirePrincipal.mockResolvedValue(principal({ role: 'parent' }));
+      const response = await handler(request(method, body));
+      expect(response.status).toBe(403);
+      expect(writer()).not.toHaveBeenCalled();
+    },
+  );
+
   it('answers 401 when there is no session, and writes nothing', async () => {
     // What requirePrincipal throws without a session (http.ts).
     mockRequirePrincipal.mockRejectedValue(new Error('Unauthorized'));

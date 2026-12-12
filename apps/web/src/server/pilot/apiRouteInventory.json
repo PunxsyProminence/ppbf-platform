@@ -9032,7 +9032,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Records a coach's sign-off of one athlete into a cohort that requires coach approval (lane COHORT-1 PR b, 25F-F2): only into an active cohort of this gym that the athlete fits; one standing sign-off per athlete per cohort; one audit row (create) on the same transaction. Returns the refreshed cohort report. Nothing else reads a sign-off.",
+    "notes": "Records a coach's sign-off of one athlete into a cohort that requires coach approval (lane COHORT-1 PR b, 25F-F2): only into an active cohort of this gym that the athlete fits; one standing sign-off per athlete per cohort; one audit row (create) on the same transaction. Returns the refreshed cohort report. Nothing gates on a sign-off; it is read only inside the staff-gated athlete cohort report.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
