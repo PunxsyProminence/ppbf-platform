@@ -551,8 +551,10 @@ describe('what the sweep leaves alone', () => {
         [ORG_A, NOW],
       );
 
-      // The athlete reopens it (completed_flag back to false) through the
-      // store, which clears the close record; that write is itself activity.
+      // Reopened (completed_flag back to false) through the store's explicit
+      // reopen option, which clears the close record; that write is itself
+      // activity. No route passes reopen (SESSNOTE-1, Overwatch ruling A on
+      // #2656): an ordinary write keeps a closed row closed.
       const reopenedAt = minutesAfter(5);
       await upsertSession(
         ORG_A,
@@ -568,7 +570,7 @@ describe('what the sweep leaves alone', () => {
           updated_at: reopenedAt.toISOString(),
         },
         { mode: 'update', expectedAthleteId: ATHLETE_A1, noteWriter: true },
-        { closedBy: 'athlete' },
+        { closedBy: 'athlete', reopen: true },
       );
       const reopened = await readSession(client, ORG_A, 'sess-re');
       expectOpen(reopened);

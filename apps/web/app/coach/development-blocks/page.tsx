@@ -11,7 +11,7 @@ import {
   type DevelopmentBlockStatusValue,
 } from '@/components/developmentBlockDomains';
 import { apiBase } from '@/lib/apiBase';
-import { formatGymDay } from '@/src/lib/gymTime';
+import { formatGymDay, formatGymTimeOfDay } from '@/src/lib/gymTime';
 import {
   deriveRouteChangeProposals,
   type ProposalGap,
@@ -192,6 +192,33 @@ interface SelectableRun {
   script_name: string;
   delivered_on: string;
   run_state: string | null;
+  // What tells two runs of one plan on one day apart (26C-F5). started_at is null on a legacy
+  // row, which is then shown with no time rather than a made-up one.
+  started_at?: string | null;
+  class_title?: string | null;
+  delivered_by_name?: string;
+  delivered_by_me?: boolean;
+}
+
+function runOptionsUrl(onOrBefore: string, before?: string): string {
+  const params = new URLSearchParams({ runs: 'options' });
+  if (onOrBefore) params.set('on_or_before', onOrBefore);
+  if (before) params.set('before', before);
+  return `${apiBase()}/api/pilot/coach/session-block-links?${params.toString()}`;
+}
+
+/** One picker option's words: plan, gym day and start time, class, who ran it (26C-F5). */
+function selectableRunLabel(run: SelectableRun): string {
+  // Day and time both from the start instant, in gym time, when there is one: delivered_on on a
+  // live start is the database's date, which can be the next day for an evening class (review of
+  // RUNS-1). A legacy row with no start shows delivered_on and no time.
+  const time = formatGymTimeOfDay(run.started_at ?? null);
+  const day = (time ? formatGymDay(run.started_at ?? null) : null) ?? formatGymDay(run.delivered_on) ?? run.delivered_on;
+  const parts = [`${run.script_name} — ${time ? `${day}, ${time}` : day}`];
+  if (run.class_title) parts.push(run.class_title);
+  if (run.delivered_by_me) parts.push('You');
+  else if (run.delivered_by_name) parts.push(`Run by ${run.delivered_by_name}`);
+  return parts.join(' · ');
 }
 
 /* The lifecycle vocabulary and its badges are shared with the athlete's and
@@ -401,6 +428,11 @@ export default function CoachDevelopmentBlocksPage() {
      the same reasoning the competition picker records. */
   const [runOptions, setRunOptions] = useState<SelectableRun[]>([]);
   const [runOptionsState, setRunOptionsState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
+  /* Paging and the date filter (26C-F6): the route answers fifty at a time, newest first. "Show
+     older" appends the next page after the last run shown; the date filter reloads from the top. */
+  const [runOptionsHasMore, setRunOptionsHasMore] = useState(false);
+  const [runOptionsOnOrBefore, setRunOptionsOnOrBefore] = useState('');
+  const [runOptionsOlder, setRunOptionsOlder] = useState<'idle' | 'loading' | 'failed'>('idle');
   const [linkBusyBlockId, setLinkBusyBlockId] = useState<string | null>(null);
   /* The block's objectives and the links against them, per block and with
      their own state, for the same reason the sessions have one: one block's
@@ -569,29 +601,61 @@ export default function CoachDevelopmentBlocksPage() {
     return () => controller.abort();
   }, []);
 
+  /* The filter the list on screen was read under; a "show older" answer for another filter is
+     dropped. Set by the effect that reads the first page, not during render. */
+  const runOptionsFilterRef = useRef('');
+
   useEffect(() => {
     const controller = new AbortController();
+    runOptionsFilterRef.current = runOptionsOnOrBefore;
     void (async () => {
       try {
-        const response = await fetch(`${apiBase()}/api/pilot/coach/session-block-links?runs=options`, {
+        const response = await fetch(runOptionsUrl(runOptionsOnOrBefore), {
           method: 'GET',
           credentials: 'include',
           signal: controller.signal,
         });
         if (!response.ok) throw new Error('runs');
-        const payload = (await response.json()) as { runs?: SelectableRun[] };
+        const payload = (await response.json()) as { runs?: SelectableRun[]; has_more?: boolean };
         setRunOptions(payload.runs ?? []);
+        setRunOptionsHasMore(payload.has_more === true);
         setRunOptionsState('loaded');
       } catch (error) {
         if ((error as { name?: string }).name === 'AbortError') return;
         // Not "no sessions have been delivered here" -- this read did not
         // establish that, and a coach reading it would stop looking.
         setRunOptions([]);
+        setRunOptionsHasMore(false);
         setRunOptionsState('unavailable');
       }
     })();
     return () => controller.abort();
-  }, []);
+  }, [runOptionsOnOrBefore]);
+
+  /* The next page, after the last run shown. A failed read says so and keeps the runs already
+     listed; the filter it was read under is checked again so a page for an old filter is dropped. */
+  const showOlderRuns = async () => {
+    const last = runOptions[runOptions.length - 1];
+    if (!last || runOptionsOlder === 'loading') return;
+    const filter = runOptionsOnOrBefore;
+    setRunOptionsOlder('loading');
+    try {
+      const response = await fetch(runOptionsUrl(filter, last.run_id), { method: 'GET', credentials: 'include' });
+      if (!response.ok) throw new Error('runs');
+      const payload = (await response.json()) as { runs?: SelectableRun[]; has_more?: boolean };
+      if (runOptionsFilterRef.current !== filter) return;
+      const older = payload.runs ?? [];
+      setRunOptions((shown) => {
+        const seen = new Set(shown.map((run) => run.run_id));
+        return [...shown, ...older.filter((run) => !seen.has(run.run_id))];
+      });
+      setRunOptionsHasMore(payload.has_more === true);
+      setRunOptionsOlder('idle');
+    } catch {
+      if (runOptionsFilterRef.current !== filter) return;
+      setRunOptionsOlder('failed');
+    }
+  };
 
   /* The sessions one block was worked in.
    *
@@ -2029,10 +2093,15 @@ export default function CoachDevelopmentBlocksPage() {
                         </div>
                       )}
 
+                      {runOptionsState === 'loading' && (
+                        <p className="t-muted m-0" role="status">Loading delivered sessions…</p>
+                      )}
+
                       {runOptionsState === 'loaded' && runOptions.length === 0 && (
                         <p className="t-muted m-0">
-                          No session has been delivered and finished in this gym yet, so there is
-                          nothing to link.
+                          {runOptionsOnOrBefore
+                            ? 'No finished session was delivered on or before that day, so there is nothing to link.'
+                            : 'No session has been delivered and finished in this gym yet, so there is nothing to link.'}
                         </p>
                       )}
 
@@ -2058,14 +2127,53 @@ export default function CoachDevelopmentBlocksPage() {
                             <option value="">Choose a delivered session</option>
                             {runOptions.map((run) => (
                               <option key={run.run_id} value={run.run_id}>
-                                {run.script_name}
-                                {' — '}
-                                {formatGymDay(run.delivered_on) ?? run.delivered_on}
+                                {selectableRunLabel(run)}
                               </option>
                             ))}
                           </select>
+                          {runOptionsHasMore && (
+                            <button
+                              type="button"
+                              className="btn btn--ghost mt-[var(--s2)]"
+                              disabled={runOptionsOlder === 'loading'}
+                              onClick={() => void showOlderRuns()}
+                            >
+                              {runOptionsOlder === 'loading' ? 'Loading older sessions…' : 'Show older sessions'}
+                            </button>
+                          )}
+                          {runOptionsOlder === 'failed' && (
+                            <p role="alert" className="m-0 mt-[var(--s2)] text-[length:var(--t-md)] font-semibold text-[var(--restricted-ink)]">
+                              Older sessions could not be read just now. The sessions above are still offered.
+                            </p>
+                          )}
                         </div>
                       )}
+
+                      {/* Always on screen, even while a page loads or after a failed read, so the
+                          coach can change or clear the day without the field jumping away. */}
+                      <div className="field">
+                        <label htmlFor={`link-session-before-${block.block_id}`} className="t-label">
+                          Delivered on or before
+                        </label>
+                        <p id={`link-session-before-note-${block.block_id}`} className="t-muted m-0">
+                          One day for the whole page: it filters the sessions offered on every block.
+                          The day is the date the session was recorded under.
+                        </p>
+                        <input
+                          id={`link-session-before-${block.block_id}`}
+                          aria-describedby={`link-session-before-note-${block.block_id}`}
+                          type="date"
+                          className="input"
+                          value={runOptionsOnOrBefore}
+                          onChange={(event) => {
+                            // The list shown was read under the old day: it is put away while the
+                            // new first page is read, never offered under the new day.
+                            setRunOptionsState('loading');
+                            setRunOptionsOlder('idle');
+                            setRunOptionsOnOrBefore(event.target.value);
+                          }}
+                        />
+                      </div>
                     </div>
                     )}
 

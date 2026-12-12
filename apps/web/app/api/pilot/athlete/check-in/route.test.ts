@@ -409,3 +409,123 @@ describe('personal baseline inputs', () => {
     quiet.mockRestore();
   });
 });
+
+// WEIGH-1 (19A-F3): a failed baseline write is answered, and today's baseline
+// can be retried on its own. The retry names today's own check-in and writes
+// only the baseline: no check-in, no weight, no audit row.
+describe('a failed baseline is answered and can be retried on its own (WEIGH-1, 19A-F3)', () => {
+  const mockBaselines = recordCheckInBaselines as jest.Mock;
+  const stored = {
+    check_in_id: 'ci-7',
+    checked_in_on: '2026-12-11',
+    created_at: '2026-12-11T15:00:00.000Z',
+    sleep_hours: 8,
+    energy: 3,
+    soreness: 1,
+    stress: 2,
+    mood: 5,
+  };
+  const retry = (extra: Record<string, unknown> = {}) =>
+    postRequest({ check_in_id: 'ci-7', retry_baseline: true, ...extra });
+  let quiet: jest.SpyInstance;
+  beforeEach(() => {
+    quiet = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+  afterEach(() => quiet.mockRestore());
+
+  test('the check-in answer says baseline_failed when the baseline write fails, and is still 200', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    mockCheckIn.mockResolvedValue({ row: stored, created: true });
+    mockBaselines.mockRejectedValueOnce(new Error('db down'));
+    const response = await POST(postRequest({ energy: 3 }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      item: { check_in_id: 'ci-7' }, already_checked_in: false, body_mass_failed: false, baseline_failed: true,
+    });
+    expect(mockAudit).toHaveBeenCalledTimes(1);
+  });
+
+  test('baseline_failed is false when the baseline saved, and when nothing was answered', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    mockCheckIn.mockResolvedValue({ row: stored, created: true });
+    mockBaselines.mockResolvedValueOnce([]);
+    expect(await (await POST(postRequest({ energy: 3 }))).json()).toMatchObject({ baseline_failed: false });
+    const blank = { ...stored, sleep_hours: null, energy: null, soreness: null, stress: null, mood: null };
+    mockCheckIn.mockResolvedValue({ row: blank, created: true });
+    mockBaselines.mockResolvedValueOnce([]);
+    expect(await (await POST(postRequest({}))).json()).toMatchObject({ baseline_failed: false });
+  });
+
+  test('the retry writes today\'s baseline from the STORED row and nothing else', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    mockToday.mockResolvedValueOnce(stored);
+    mockBaselines.mockResolvedValueOnce([]);
+    const response = await POST(retry());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ item: stored, already_checked_in: true, baseline_failed: false });
+    expect(mockBaselines).toHaveBeenCalledWith({
+      organizationId: 'org-1',
+      athleteId: 'ath-1',
+      checkInId: 'ci-7',
+      observedAt: '2026-12-11T15:00:00.000Z',
+      accountId: 'acct-1',
+      values: { sleep_hours: 8, energy: 3, soreness: 1, stress: 2, mood: 5 },
+    });
+    expect(mockToday).toHaveBeenCalledWith('org-1', 'ath-1');
+    expect(mockCheckIn).not.toHaveBeenCalled();
+    expect(mockRecordBodyMass).not.toHaveBeenCalled();
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  test('a retry that fails again is stated as baseline_failed, not a 500', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    mockToday.mockResolvedValueOnce(stored);
+    mockBaselines.mockRejectedValueOnce(new Error('db down'));
+    const response = await POST(retry());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ already_checked_in: true, baseline_failed: true });
+    expect(mockCheckIn).not.toHaveBeenCalled();
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  test('a check-in that is not today\'s own is refused and nothing is written', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    for (const today of [null, { ...stored, check_in_id: 'ci-other' }]) {
+      mockToday.mockResolvedValueOnce(today);
+      expect((await POST(retry())).status).toBe(400);
+    }
+    expect(mockBaselines).not.toHaveBeenCalled();
+    expect(mockCheckIn).not.toHaveBeenCalled();
+    expect(mockRecordBodyMass).not.toHaveBeenCalled();
+  });
+
+  test('a malformed retry is refused before anything is read: no id, a non-string id, not true, or a weight with it', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    for (const body of [
+      { retry_baseline: true },
+      { check_in_id: 7, retry_baseline: true },
+      { check_in_id: 'ci-7', retry_baseline: 'yes' },
+      { check_in_id: 'ci-7', retry_baseline: false },
+      { check_in_id: 'ci-7', retry_baseline: true, body_mass: 70, body_mass_unit: 'kg' },
+      { energy: 3, retry_baseline: true },
+    ]) {
+      expect((await POST(postRequest(body))).status).toBe(400);
+    }
+    expect(mockToday).not.toHaveBeenCalled();
+    expect(mockBaselines).not.toHaveBeenCalled();
+    expect(mockCheckIn).not.toHaveBeenCalled();
+    expect(mockRecordBodyMass).not.toHaveBeenCalled();
+  });
+
+  test('self only: no other role reaches the retry, and a deleted athlete session is refused', async () => {
+    for (const role of ['coach', 'parent', 'admin', 'organization_admin', 'platform_owner'] as const) {
+      mockRequirePrincipal.mockResolvedValue(principal({ role }));
+      expect((await POST(retry())).status).toBe(403);
+    }
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    mockLiveRow.mockRejectedValueOnce(new Error('Forbidden: athlete does not belong to organization'));
+    expect((await POST(retry())).status).toBe(403);
+    expect(mockToday).not.toHaveBeenCalled();
+    expect(mockBaselines).not.toHaveBeenCalled();
+  });
+});

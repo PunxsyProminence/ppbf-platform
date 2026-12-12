@@ -4,6 +4,8 @@ import { query, queryOne, withTransaction } from './db';
 import { getExecution, recordChanged } from './interventionExecutions';
 import type { FilmStudyProposalReviewState } from './shadowFilmStudyProposals';
 import {
+  isReadinessMethodValidated,
+  isReadinessValueInContract,
   isReadinessUsableAsMeasurement,
   type ReadinessProvenance,
 } from './readinessProvenance';
@@ -350,6 +352,30 @@ export interface EvidenceLinkListRow extends EvidenceLinkRow {
    * admissible. A link is never refused or deleted on this basis -- it is
    * annotated, so a reviewer sees a citation for exactly what it is. */
   source_admissible: boolean;
+  /** Why it is not admissible, so each row says its own reason; null when it is admissible. */
+  inadmissible_reason: InadmissibleReason | null;
+}
+
+export type InadmissibleReason =
+  | 'film_study_not_accepted'
+  | 'film_study_missing'
+  | 'readiness_not_validated'
+  | 'readiness_value_out_of_range'
+  | 'readiness_missing';
+
+/** The reason computeSourceAdmissible said no. Only ever asked of a link it said no to. */
+function inadmissibleReasonFor(
+  sourceKind: EvidenceSourceKind,
+  filmStudyReviewState: string | null,
+  readiness: { found: boolean; provenance: ReadinessProvenance; score: number | null },
+): InadmissibleReason | null {
+  if (sourceKind === 'film_study') return filmStudyReviewState === null ? 'film_study_missing' : 'film_study_not_accepted';
+  if (sourceKind === 'readiness') {
+    if (!readiness.found) return 'readiness_missing';
+    if (!isReadinessMethodValidated(readiness.provenance)) return 'readiness_not_validated';
+    if (!isReadinessValueInContract(readiness.score)) return 'readiness_value_out_of_range';
+  }
+  return null;
 }
 
 /** Every link for the execution, stamped rows included, oldest first --
@@ -391,18 +417,26 @@ export async function listEvidence(organizationId: string, executionId: string):
     readiness_validity_status,
     readiness_score,
     ...link
-  }) => ({
-    ...link,
-    source_admissible: computeSourceAdmissible(link.source_kind, {
+  }) => {
+    const provenance = {
+      method: readiness_method ?? '',
+      reliability_status: readiness_reliability_status ?? '',
+      validity_status: readiness_validity_status ?? '',
+    };
+    const admissible = computeSourceAdmissible(link.source_kind, {
       filmStudyReviewState: film_study_review_state,
-      readiness: {
-        method: readiness_method ?? '',
-        reliability_status: readiness_reliability_status ?? '',
-        validity_status: readiness_validity_status ?? '',
-        score: readiness_score,
-      },
-    }),
-  }));
+      readiness: { ...provenance, score: readiness_score },
+    });
+    return {
+      ...link,
+      source_admissible: admissible,
+      inadmissible_reason: admissible ? null : inadmissibleReasonFor(
+        link.source_kind,
+        film_study_review_state,
+        { found: readiness_method !== null, provenance, score: readiness_score },
+      ),
+    };
+  });
 }
 
 /**
