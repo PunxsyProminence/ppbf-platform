@@ -233,3 +233,28 @@ describe('the states a read did establish are unchanged', () => {
     expect(bannerText(container)).toBe('');
   });
 });
+
+/* RESTRICT-1 (20G-F4): the banner tells the screen around it what its read
+   found, so the medical restriction notice beside it can say one thing. */
+describe('the banner reports what its read found', () => {
+  async function outcomes(responder: () => Response | Promise<Response>): Promise<string[]> {
+    mockHoldRead(responder);
+    const seen: string[] = [];
+    render(<TrainingHoldBanner onRead={(outcome) => seen.push(outcome)} />);
+    await settle();
+    return seen;
+  }
+
+  test('an active hold: loading, then held', async () => {
+    expect(await outcomes(() => ({ ok: true, json: async () => ({ ok: true, hold: { ...HOLD, scope: 'all_training' } }) }) as Response))
+      .toEqual(['loading', 'held']);
+  });
+
+  test('no hold: loading, then none', async () => {
+    expect(await outcomes(() => ({ ok: true, json: async () => ({ ok: true, hold: null }) }) as Response)).toEqual(['loading', 'none']);
+  });
+
+  test('a read that failed: loading, then unavailable, never none', async () => {
+    expect(await outcomes(() => ({ ok: false, status: 500, json: async () => ({}) }) as Response)).toEqual(['loading', 'unavailable']);
+  });
+});

@@ -43,6 +43,8 @@ function rank(keys: readonly string[], exportId = EXPORT_ID): Map<string, number
 }
 /** A wall-clock time as ISO or Postgres text ('2026-12-05T20:31', '2026-12-05 20:31'), or as epoch seconds or milliseconds. */
 const WALL_CLOCK = /\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}|(?<![\d.])\d{10}(?:\d{3})?(?!\d)/;
+/** A random id (UUID) can hold ten digits in a row; take ids out before matching so only a real time can fail. */
+const withoutUuids = (text: string) => text.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, 'uuid');
 const byNumber = <T>(key: keyof T) => (a: T, b: T) => (a[key] as number) - (b[key] as number);
 // Text a coach typed, and names that must stay home.
 const TYPED = ['Typed combo name', 'typed camera view', 'CLIP-CODE-TYPED', 'private-file-name.mp4', 'p/private/blob/path.mp4', 'Landed well', 'Synthetic Project'];
@@ -396,7 +398,7 @@ describe('the manifest', () => {
     for (const value of ids) expect(text).not.toContain(value);
     expect(text).toContain(EXPORT_ID);
     // No wall-clock time either: ISO or Postgres text, or epoch seconds or milliseconds.
-    expect(text).not.toMatch(WALL_CLOCK);
+    expect(withoutUuids(text)).not.toMatch(WALL_CLOCK);
   });
 });
 
@@ -579,5 +581,14 @@ describe('exportTrainingData on the caller\'s client', () => {
     const writes = stub.statements.filter((text) => /insert/i.test(text));
     expect(writes).toHaveLength(1);
     expect(writes[0]).toMatch(/insert into pilot\.teach_training_exports[\s\S]*insert into pilot\.teach_training_export_items/);
+  });
+
+  test('ten digits inside a random id do not trip the check, but a real time beside or elsewhere still does', () => {
+    const randomId = '702529ba-99da-4d93-b9bc-ec9197735412'; // holds ten digits in a row: 9197735412
+    expect(randomId).toMatch(WALL_CLOCK);
+    expect(withoutUuids(`{"export_id":"${randomId}"}`)).not.toMatch(WALL_CLOCK);
+    for (const time of ['"t":1764966660', '"t":1764966660000', '"at":"2026-12-05T20:31:00Z"']) {
+      expect(withoutUuids(`{"export_id":"${randomId}",${time}}`)).toMatch(WALL_CLOCK);
+    }
   });
 });

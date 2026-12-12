@@ -2501,12 +2501,16 @@ export default function CoachWorkspace() {
      the console rather than the screen: a bare "500" is nothing a coach on
      the floor can act on, and it is exactly what someone diagnosing the read
      needs. */
-  const loadSessionNote = useCallback(async (athleteId: string) => {
+  const loadSessionNote = useCallback(async (athleteId: string, options: { background?: boolean } = {}) => {
     sessionNoteAbortRef.current?.abort();
     const controller = new AbortController();
     sessionNoteAbortRef.current = controller;
     sessionNoteAthleteRef.current = athleteId;
-    setSessionNoteRead({ status: 'loading', athleteId });
+    // A background re-read (SESSNOTE-1, 28C-F3) keeps what is on screen until
+    // its answer lands: no "loading" flash. Its failure still lands in the
+    // unavailable state below, never in "no note" -- a read that did not land
+    // is never shown as a withdrawal.
+    if (!options.background) setSessionNoteRead({ status: 'loading', athleteId });
 
     /* THE SECOND CONJUNCT IS REDUNDANT TODAY, AND THAT IS LOAD-BEARING.
        sessionNoteAthleteRef is written in exactly one place -- the line above,
@@ -2567,6 +2571,41 @@ export default function CoachWorkspace() {
       aborts.current?.abort();
     };
   }, []);
+
+  /* THE PANEL FOLLOWS A WITHDRAWAL (SESSNOTE-1, 28C-F3; OD-2026-09-25-001
+     item 6). No timer of its own (Overwatch ruling: no new polling): it
+     re-reads in the background when the coach comes back to the page, and
+     when the needs-you list's own re-read shows that athlete's shared note
+     changed. The pick already read it, so the hook's first call for an
+     athlete is skipped rather than doubled. */
+  const sessionNoteShownAthleteId = sessionNoteShown ? sessionNoteShown.athleteId : null;
+  const sessionNoteRereadFor = useRef<string | null>(null);
+  const rereadShownSessionNote = useCallback(async () => {
+    if (!sessionNoteShownAthleteId) return;
+    if (sessionNoteRereadFor.current !== sessionNoteShownAthleteId) {
+      sessionNoteRereadFor.current = sessionNoteShownAthleteId;
+      return;
+    }
+    await loadSessionNote(sessionNoteShownAthleteId, { background: true });
+  }, [sessionNoteShownAthleteId, loadSessionNote]);
+  useRereadOnReturn(rereadShownSessionNote);
+
+  const sharedNoteSeenFor = useRef<{ athleteId: string | null; key: string | null }>({ athleteId: null, key: null });
+  useEffect(() => {
+    const key = sharedNotesRead.state === 'loaded'
+      ? (sharedNotesRead.notes.find((shared) => shared.athlete_id === sessionNoteShownAthleteId)?.note ?? '')
+      : null;
+    const seen = sharedNoteSeenFor.current;
+    // A failed or loading needs-you read says nothing about the note, so the
+    // last LOADED answer is kept to compare the next one with; otherwise one
+    // failed read would hide a withdrawal that lands meanwhile.
+    if (key === null && seen.athleteId === sessionNoteShownAthleteId) return;
+    sharedNoteSeenFor.current = { athleteId: sessionNoteShownAthleteId, key };
+    if (!sessionNoteShownAthleteId || key === null) return;
+    if (seen.athleteId === sessionNoteShownAthleteId && seen.key !== null && seen.key !== key) {
+      void loadSessionNote(sessionNoteShownAthleteId, { background: true });
+    }
+  }, [sharedNotesRead, sessionNoteShownAthleteId, loadSessionNote]);
 
   // The review picker's session read. GET /api/pilot/sessions/list is the
   // existing per-athlete session read; its own requireRole +
@@ -2820,6 +2859,16 @@ export default function CoachWorkspace() {
      server's order, highest severity first), then family barrier reports
      (newest first). Acknowledged escalations have been seen and leave the
      queue; they stay listed in the panel below. */
+  /* A pain report a coach has marked reviewed (DR-25, OD-2026-11-23-002) is
+     not waiting on anyone (RESTRICT-1, 20B-F3): it leaves the Needs You count
+     and the pager. The Pain reports panel still lists it, marked reviewed. A
+     review made on this page reaches the count at the list's next read.
+     A list cut short whose every row read is reviewed cannot say none are
+     waiting: rows past the cut were never read. That count and pager feed are
+     not checked, never 0. */
+  const waitingPainReports = painReports.filter((report) => report.reviewed === null);
+  const painUnreadPastCut = painRead.truncated && waitingPainReports.length === 0;
+  const PAIN_CUT_ALL_REVIEWED = 'Every pain report read is reviewed, but more matched than were read; those may still be waiting.';
   const floorFocusItems: FocusItem[] = (() => {
     const queue: FocusItem[] = [];
     for (const escalation of escalations) {
@@ -2843,7 +2892,7 @@ export default function CoachWorkspace() {
         },
       });
     }
-    for (const report of painReports) {
+    for (const report of waitingPainReports) {
       queue.push({
         id: `pain:${report.nearMissId}`,
         kind: 'Pain report',
@@ -2896,7 +2945,7 @@ export default function CoachWorkspace() {
         meta: `Session started ${formatGymTimeOfDay(shared.session_started_at) ?? shared.session_started_at}`,
         details: [],
         body: shared.note,
-        note: `${SESSION_NOTE_ATTRIBUTION} It leaves this list if it is withdrawn, or when the gym day ends.`,
+        note: `${SESSION_NOTE_ATTRIBUTION} It leaves this list if it is withdrawn, if a later session that day replaces it, or when the gym day ends.`,
       });
     }
     return queue;
@@ -2913,8 +2962,8 @@ export default function CoachWorkspace() {
     {
       name: 'Pain reports',
       // A read whose rows could not all be drawn is failed here too, never "loaded" (lane U2-6b-2).
-      state: painRead.loading ? 'loading' : painRead.error || painRead.unreadRows > 0 ? 'error' : 'loaded',
-      error: painRead.error || (painRead.unreadRows > 0 ? PAIN_READ_FAILED : ''),
+      state: painRead.loading ? 'loading' : painRead.error || painRead.unreadRows > 0 || painUnreadPastCut ? 'error' : 'loaded',
+      error: painRead.error || (painRead.unreadRows > 0 ? PAIN_READ_FAILED : painUnreadPastCut ? PAIN_CUT_ALL_REVIEWED : ''),
       failureMeaning: 'Pain reports may exist that are not shown here. Do not read this as "no athlete reported pain" -- ask the floor.',
       onRetry: painRead.reload,
       truncatedNote: painRead.truncated
@@ -2957,8 +3006,8 @@ export default function CoachWorkspace() {
       key: 'pain',
       label: 'Pain reports',
       // The same rule as the pager's feed: rows that could not all be drawn make the read failed.
-      state: painRead.loading ? 'loading' : painRead.error || painRead.unreadRows > 0 ? 'error' : 'loaded',
-      count: painReports.length,
+      state: painRead.loading ? 'loading' : painRead.error || painRead.unreadRows > 0 || painUnreadPastCut ? 'error' : 'loaded',
+      count: waitingPainReports.length,
       floor: painRead.truncated,
       href: '#coach-dashboard-details',
       safety: true,
@@ -4264,7 +4313,10 @@ export default function CoachWorkspace() {
                           this screen had not, and the only route back to the
                           server was to click away and click back.
 
-                          Manual, not polled: no interval is invented here. It
+                          Manual, and not the only route: the panel also re-reads
+                          in the background on return to the page and when the
+                          needs-you list sees this athlete's note change
+                          (SESSNOTE-1, 28C-F3); no interval is invented here. It
                           goes through the same loader, so the abort and the
                           supersession checks still hold, and a refresh that
                           FAILS lands in the unavailable branch above -- which

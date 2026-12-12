@@ -5,7 +5,7 @@ import { type IdKind, isNewId } from './ids';
 import { referenceSetsFromBaseline } from './referenceSets';
 import { committedPath, FILE_SPECS, fileSpecByName } from './specs';
 import type { FileSpec, Finding, ParsedFile, ParsedPackage, ReferenceSets } from './types';
-import { type MintedIds, newIdKindOf, parseFile, rowKey, validateParsed, type ValidationResult } from './validate';
+import { type MintedIds, newIdKindOf, parseFile, parsePackage, rowKey, validateParsed, type ValidationResult } from './validate';
 import { normalizeCell, splitList } from './values';
 
 // `content:prepare`: turn a validated hand-off into the committed seed files.
@@ -288,6 +288,19 @@ function rewrittenPackageFile(file: ParsedFile, minted: MintedIds): { path: stri
     }),
   );
   return changed ? { path: file.path, after: writeCsv(file.header, rows) } : null;
+}
+
+/**
+ * The browser route's hand-back (27A-F6): the uploaded files, by name, with
+ * every new:<short-name> the import wrote replaced by the id it minted --
+ * what `packageRewrites` gives the CLI, so checking them again finds those
+ * items unchanged instead of refusing minted_id_exists. Only files that change.
+ */
+export function packageRewritesFor(files: Readonly<Record<string, string>>, minted: MintedIds): { path: string; after: string }[] {
+  const { parsed } = parsePackage(Object.entries(files).map(([path, text]) => ({ path: path.replace(/\\/g, '/'), text })));
+  return parsed.files
+    .map((file) => rewrittenPackageFile(file, minted))
+    .filter((rewrite): rewrite is { path: string; after: string } => rewrite !== null);
 }
 
 function signature(finding: Finding): string {

@@ -336,7 +336,16 @@ describe('the pager (moved from the floor board with its card)', () => {
 
   test('the all-clear line names the pain window it read', () => {
     render(<CoachNeedsYouStrip {...props({ items: [], painWindowDays: 7 })} />);
-    expect(screen.getByText(/No pain report in the last 7 days/)).toBeTruthy();
+    expect(screen.getByText(/No pain report waiting for review in the last 7 days/)).toBeTruthy();
+  });
+
+  /* RESTRICT-1 (20B-F3; Overwatch Q4 A on #2671): reviewed pain reports leave the pager, so the
+     all-clear says nothing is waiting, never that nothing was reported. */
+  test('the all-clear says nothing is waiting, not that nothing was reported', () => {
+    const { container } = render(<CoachNeedsYouStrip {...props({ items: [], painWindowDays: 7 })} />);
+    const clear = container.querySelector('[data-focus-kind="clear"]')!;
+    expect(clear.textContent).toContain('That means nothing is waiting for you, not that everyone is fine.');
+    expect(clear.textContent).not.toMatch(/nothing has been\s+reported/);
   });
 
   test('a truncated feed says so under the pager', () => {

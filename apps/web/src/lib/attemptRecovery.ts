@@ -9,7 +9,8 @@
 //   abstains), the verdict falseProgress.ts already counts. Where it is empty and
 //   the effective target and achieved are both present, it is read from them by
 //   the row's direction (the same comparison as trainingAttempts.computeMade).
-// - a partly-done attempt is neither a make nor a miss (FAIL-1, Q2 A on #2495);
+// - a partly-done attempt is neither a make nor a miss (FAIL-1, Q2 A on #2495),
+//   unless a coach has corrected it: the correction replaces the mark (ATTREAD-1);
 //   so are a measurement (no target) and a disputed attempt. A neither attempt
 //   still counts as an attempt in between.
 // - "the same thing": same athlete, metric, direction, context type and context id.
@@ -64,7 +65,8 @@ export function classifyAttempt(row: RecoveryAttemptRow): ClassifiedAttempt {
   const target = toNumber(row.effective_target_value);
   const achieved = toNumber(row.effective_achieved_value);
   const base = { row, target, achieved };
-  if (row.partial_held != null || row.partial_did_not_hold != null) return { ...base, outcome: 'partly_done' };
+  // A coach's correction replaces the partly-done mark (ATTREAD-1).
+  if (row.review_state !== 'corrected' && (row.partial_held != null || row.partial_did_not_hold != null)) return { ...base, outcome: 'partly_done' };
   if (row.review_state === 'disputed') return { ...base, outcome: 'disputed' };
   if (row.effective_made === true) return { ...base, outcome: 'made' };
   if (row.effective_made === false) return { ...base, outcome: 'missed' };

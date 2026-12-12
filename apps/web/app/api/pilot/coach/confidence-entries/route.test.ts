@@ -4,6 +4,7 @@ import { DELETE, GET, POST } from './route';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import { NotFoundError } from '@/src/server/pilot/errors';
 import {
+  encodeConfidenceCursor,
   listConfidenceEntries,
   recordConfidenceEntry,
   hideConfidenceEntry,
@@ -52,7 +53,7 @@ const del = (query: string) => DELETE(new NextRequest(`${URL_BASE}${query}`, { m
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockList.mockResolvedValue({ entries: [{ ...LISTED, author_account_id: 'acct-1' }], more: false });
+  mockList.mockResolvedValue({ entries: [{ ...LISTED, author_account_id: 'acct-1' }], more: false, next: null });
   mockRecord.mockResolvedValue(LISTED);
   mockRemove.mockResolvedValue(undefined);
 });
@@ -82,8 +83,9 @@ describe('a coach', () => {
     expect(body.words.moment).toHaveLength(7);
     expect(body.words.looked).toHaveLength(5);
     expect(Object.keys(body.words)).toEqual(['moment', 'looked']);
-    // Nothing computed rides along with the entries: no score, count, trend or summary field.
-    expect(Object.keys(body).sort()).toEqual(['entries', 'more', 'ok', 'text_max', 'words']);
+    // Nothing computed rides along with the entries: no score, count, trend or summary field. `next`
+    // is only the place in the list to page from (28D-F1).
+    expect(Object.keys(body).sort()).toEqual(['entries', 'more', 'next', 'ok', 'text_max', 'words']);
     expect(response.headers.get('Cache-Control')).toBe('no-store');
   });
 
@@ -118,5 +120,32 @@ describe('a coach', () => {
       actor: { accountId: 'acct-1', role: 'coach', organizationId: 'org-1', athleteId: null },
       athleteId: 'ath-1', moment: 'after_a_loss', looked: 'looked_settled', contextNote: 'Week 3 of camp',
     }));
+  });
+});
+
+describe('the list cursor (28D-F1)', () => {
+  beforeEach(() => signIn('coach'));
+  const place = { observedOn: '2026-12-08', createdAt: '2026-12-08 10:00:00.123456+00', entryId: ENTRY_ID };
+
+  it('sends the page\'s own next cursor', async () => {
+    mockList.mockResolvedValue({ entries: [{ ...LISTED, author_account_id: 'acct-1' }], more: true, next: 'c1.abc' });
+    expect((await (await get('?athleteId=ath-1')).json()).next).toBe('c1.abc');
+  });
+
+  it('hands the module the place a cursor names, and never an organization or athlete from it', async () => {
+    await get(`?athleteId=ath-1&before=${encodeConfidenceCursor(place)}`);
+    expect(mockList).toHaveBeenCalledWith(expect.objectContaining({ organizationId: 'org-1' }), 'ath-1', place);
+  });
+
+  it('a bare entry id is handed through as before', async () => {
+    await get(`?athleteId=ath-1&before=${ENTRY_ID}`);
+    expect(mockList).toHaveBeenCalledWith(expect.anything(), 'ath-1', ENTRY_ID);
+  });
+
+  it.each(['c1.', 'c1.!!!', `c1.${Buffer.from('[1,2]').toString('base64url')}`,
+    `c1.${Buffer.from(JSON.stringify(['2026-13-40', place.createdAt, ENTRY_ID])).toString('base64url')}`,
+    `c1.${Buffer.from(JSON.stringify(['2026-12-08', 'now', ENTRY_ID])).toString('base64url')}`])('a malformed cursor (%#) is asked as an unknown id is', async (bad) => {
+    expect((await get(`?athleteId=ath-1&before=${bad}`)).status).toBe(200);
+    expect(mockList).toHaveBeenCalledWith(expect.anything(), 'ath-1', '00000000-0000-4000-8000-000000000000');
   });
 });

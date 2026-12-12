@@ -51,7 +51,7 @@ describe('CoachBeyondBest', () => {
       />,
     );
     expect(screen.getByRole('heading', { name: 'After a miss: beyond the best recorded before it' })).toBeTruthy();
-    expect(screen.getByText(/From this athlete's newest 50 attempts: a best recorded before them is not counted\./)).toBeTruthy();
+    expect(screen.getByText(/From the 4 attempts read for this athlete: a best recorded before them is not counted\./)).toBeTruthy();
     expect(screen.getByText('Missed · 8 reps (target 10 reps) · Open floor · Dec 3, 2026, 4:10 PM')).toBeTruthy();
     // Both misses (Dec 3 and Dec 5) have the Dec 1 attempt as the best before them.
     expect(screen.getAllByText(/^Best recorded before this miss in these attempts: hardest target made 9 reps \(Dec 1.*\) · best result 9 reps \(Dec 1.*\)$/)).toHaveLength(2);
@@ -101,7 +101,15 @@ describe('CoachBeyondBest', () => {
 
   test("another athlete's rows are not shown", () => {
     render(<CoachBeyondBest athleteId="ath-1" attempts={[attempt({ athlete_id: 'ath-2' })]} />);
-    expect(screen.getByText("No missed attempts in this athlete's newest 50.")).toBeTruthy();
+    // The other athlete's row is not read, so it is not counted.
+    expect(screen.getByText('No missed attempts in the 0 attempts read for this athlete.')).toBeTruthy();
+  });
+
+  test('says how many attempts were read, however many Show older loaded', () => {
+    const rows = Array.from({ length: 120 }, (_, i) => attempt({ attempt_id: `a-${i}`, effective_made: true, effective_achieved_value: '10' }));
+    render(<CoachBeyondBest athleteId="ath-1" attempts={rows} />);
+    expect(screen.getByText('No missed attempts in the 120 attempts read for this athlete.')).toBeTruthy();
+    expect(screen.queryByText(/newest 50/)).toBeNull();
   });
 
   test('rows without their reviewed result are not read', () => {

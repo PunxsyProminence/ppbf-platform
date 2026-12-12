@@ -958,7 +958,7 @@
     "id": "app/api/pilot/admin/content-import/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/admin/content-import",
-    "gate": "requireMicrosoftAuthenticatedPrincipal + requireRole (admit(), route.ts:113-121)",
+    "gate": "requireMicrosoftAuthenticatedPrincipal + requireRole (admit(), route.ts:144-152)",
     "rolesAdmitted": [
       "organization_admin",
       "admin"
@@ -969,7 +969,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Gate admit() :114-115 org admin only; core also re-checks actor in DB (header :30-34). Preview is read-only transaction; commit:true needs plan_hash and applies gym reference content (drills, templates). Not athlete data.",
+    "notes": "Gate admit() :145-146 org admin only; core also re-checks actor in DB (header :30-34). Preview is read-only transaction; commit:true needs plan_hash and applies gym reference content (drills, templates). Not athlete data.",
     "mechanical": {
       "sessionGates": [
         "requireMicrosoftAuthenticatedPrincipal"
@@ -986,7 +986,7 @@
     "id": "app/api/pilot/admin/content-import/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/admin/content-import",
-    "gate": "requireMicrosoftAuthenticatedPrincipal + requireRole (admit(), route.ts:113-121)",
+    "gate": "requireMicrosoftAuthenticatedPrincipal + requireRole (admit(), route.ts:144-152)",
     "rolesAdmitted": [
       "organization_admin",
       "admin"

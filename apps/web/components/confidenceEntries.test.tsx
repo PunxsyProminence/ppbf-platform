@@ -71,7 +71,9 @@ let calls: Array<{ url: string; method: string; body?: unknown }>;
 let release: (() => void) | null;
 
 function listAnswer(entries: unknown[], more = false): Answer {
-  return { status: 200, body: { ok: true, words: WORDS, text_max: 500, entries, more } };
+  // The route's `next`: the place after the last entry it sent (here the id stands for the place).
+  const last = (entries as Array<{ entry_id: string }>)[entries.length - 1];
+  return { status: 200, body: { ok: true, words: WORDS, text_max: 500, entries, more, next: last ? `c1.${last.entry_id}` : null } };
 }
 
 beforeEach(() => {
@@ -220,7 +222,7 @@ it('"Show older entries" asks for the page after the last entry shown', async ()
   await show(listAnswer([entry()], true));
   answers.push(listAnswer([entry({ entry_id: '00000000-0000-4000-8000-000000000009', observed_on: '2026-10-01' })]));
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Show older confidence entries' })); });
-  expect(calls[1].url).toContain('before=00000000-0000-4000-8000-000000000001');
+  expect(calls[1].url).toContain('before=c1.00000000-0000-4000-8000-000000000001');
   expect(screen.getAllByRole('listitem')).toHaveLength(2);
   expect(screen.queryByRole('button', { name: 'Show older confidence entries' })).toBeNull();
 });
@@ -253,7 +255,7 @@ it('a back-dated save while older pages are unread waits for its page; paging fo
   expect(screen.getAllByRole('listitem')).toHaveLength(1);
   answers.push(listAnswer([entry({ entry_id: '00000000-0000-4000-8000-000000000009', observed_on: '2026-05-15' }), backDated]));
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Show older confidence entries' })); });
-  expect(calls[2].url).toContain('before=00000000-0000-4000-8000-000000000001');
+  expect(calls[2].url).toContain('before=c1.00000000-0000-4000-8000-000000000001');
   const items = screen.getAllByRole('listitem');
   expect(items).toHaveLength(3);
   expect(items[1].textContent).toContain('Kept checking the door');
@@ -267,20 +269,20 @@ it('an entry already shown is not listed twice when an older page repeats it', a
   expect(screen.getAllByRole('listitem')).toHaveLength(1);
 });
 
-it('after the coach removes every entry shown, the first page is read again, so older entries are still reached', async () => {
+it('after the coach removes every entry shown, "Show older" still pages from the server cursor, and "none" is never said', async () => {
   await show(listAnswer([entry({ own: true })], true));
   fireEvent.click(screen.getByRole('button', { name: /Remove your confidence entry/ }));
   answers.push({ status: 200, body: { ok: true } });
-  answers.push(listAnswer([entry({ entry_id: '00000000-0000-4000-8000-000000000009', observed_on: '2026-10-01', what_showed_it: 'An older one' })]));
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Yes, remove this confidence entry' })); });
-  expect(calls.map((call) => call.method)).toEqual(['GET', 'DELETE', 'GET']);
-  expect(calls[2].url).not.toContain('before=');
-  expect(screen.getAllByRole('listitem')).toHaveLength(1);
+  expect(calls.map((call) => call.method)).toEqual(['GET', 'DELETE']);
+  expect(document.body.textContent).not.toContain('No confidence entries recorded yet');
+  answers.push(listAnswer([entry({ entry_id: '00000000-0000-4000-8000-000000000009', observed_on: '2026-10-01', what_showed_it: 'An older one' })]));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Show older confidence entries' })); });
+  expect(calls[2].url).toContain('before=c1.00000000-0000-4000-8000-000000000001');
   expect(screen.getAllByRole('listitem')[0].textContent).toContain('What the coach saw: An older one');
-  expect(screen.queryByRole('alert')).toBeNull();
 });
 
-it('after the coach removes the last entry shown, older pages follow the entry now last, never the hidden one', async () => {
+it('after the coach removes the last entry shown, older pages still follow the cursor the server sent', async () => {
   await show(listAnswer([entry({ entry_id: '00000000-0000-4000-8000-000000000001' }), entry({ entry_id: '00000000-0000-4000-8000-000000000002', observed_on: '2026-11-20', own: true })], true));
   fireEvent.click(screen.getByRole('button', { name: /Remove your confidence entry/ }));
   answers.push({ status: 200, body: { ok: true } });
@@ -288,8 +290,8 @@ it('after the coach removes the last entry shown, older pages follow the entry n
   expect(screen.getAllByRole('listitem')).toHaveLength(1);
   answers.push(listAnswer([entry({ entry_id: '00000000-0000-4000-8000-000000000009', observed_on: '2026-10-01', what_showed_it: 'An older one' })]));
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Show older confidence entries' })); });
-  expect(calls[2].url).toContain('before=00000000-0000-4000-8000-000000000001');
-  expect(calls[2].url).not.toContain('000000000002');
+  // The route pages from the removed entry's own time and id, so the page is not lost.
+  expect(calls[2].url).toContain('before=c1.00000000-0000-4000-8000-000000000002');
   expect(screen.getAllByRole('listitem')[1].textContent).toContain('What the coach saw: An older one');
 });
 
@@ -310,7 +312,7 @@ it.each([
   expect(document.body.textContent).not.toContain('(you)');
   answers.push(listAnswer([]));
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Show older confidence entries' })); });
-  expect(calls[3].url).toContain('before=00000000-0000-4000-8000-000000000003');
+  expect(calls[3].url).toContain('before=c1.00000000-0000-4000-8000-000000000003');
 });
 
 it('removing a middle entry keeps the cursor on the last entry the server sent', async () => {
@@ -326,7 +328,7 @@ it('removing a middle entry keeps the cursor on the last entry the server sent',
   answers.push(listAnswer([]));
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Show older confidence entries' })); });
   expect(calls.map((call) => call.method)).toEqual(['GET', 'DELETE', 'GET']);
-  expect(calls[2].url).toContain('before=00000000-0000-4000-8000-000000000003');
+  expect(calls[2].url).toContain('before=c1.00000000-0000-4000-8000-000000000003');
 });
 
 it('removing the only entry with nothing older reads nothing more and shows no entries', async () => {
@@ -337,18 +339,4 @@ it('removing the only entry with nothing older reads nothing more and shows no e
   expect(calls.map((call) => call.method)).toEqual(['GET', 'DELETE']);
   expect(document.body.textContent).toContain('No confidence entries recorded yet.');
   expect(screen.queryByRole('alert')).toBeNull();
-});
-
-it('a failed re-read after a remove that went through says it went through, and keeps the form', async () => {
-  await show(listAnswer([entry({ own: true })], true));
-  fireEvent.click(screen.getByRole('button', { name: /Remove your confidence entry/ }));
-  answers.push({ status: 200, body: { ok: true } }, { status: 500, body: {} });
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Yes, remove this confidence entry' })); });
-  expect(calls.map((call) => call.method)).toEqual(['GET', 'DELETE', 'GET']);
-  expect(screen.getByRole('alert').textContent).toContain('Removed. Older entries could not be read just now');
-  expect(document.body.textContent).not.toContain('Nothing was changed');
-  expect(document.body.textContent).not.toContain('could not be loaded');
-  expect(document.body.textContent).not.toContain('No confidence entries recorded yet');
-  expect(screen.queryAllByRole('listitem')).toHaveLength(0);
-  expect(screen.getByRole('button', { name: 'Save confidence entry' })).toBeTruthy();
 });
