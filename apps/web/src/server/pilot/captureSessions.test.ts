@@ -17,6 +17,7 @@ import {
   isCaptureTrainingContext,
   listTakeFiles,
   normalizeJoinCode,
+  recordSessionJoin,
 } from './captureSessions';
 
 const mockQuery = jest.mocked(query);
@@ -173,19 +174,24 @@ describe('finding a session by its code', () => {
 });
 
 describe('finding the caller own open session', () => {
-  test('is scoped to the organization AND the account that started it, open only, newest first', async () => {
+  test('is scoped to the organization and to a session the caller started OR joined, open only, newest first', async () => {
     mockQueryOne.mockResolvedValueOnce(sessionRow());
 
     const found = await findMyOpenSession('org-a', 'acct-coach');
 
+    expect(mockQueryOne).toHaveBeenCalledTimes(1);
     const [sql, params] = mockQueryOne.mock.calls[0];
+    const text = String(sql).replace(/\s+/g, ' ');
     // Each predicate is load-bearing: without the account a coach's phone would
     // be handed whichever session in the gym was newest, and without the state
     // a finished session would come back to life on reload.
-    expect(String(sql)).toContain('organization_id = $1');
-    expect(String(sql)).toContain('created_by_account_id = $2');
-    expect(String(sql)).toContain("state = 'open'");
-    expect(String(sql)).toMatch(/order by created_at desc\s+limit 1/);
+    expect(text).toContain("where rs.organization_id = $1 and rs.state = 'open'");
+    expect(text).toContain('rs.created_by_account_id = $2 or j.account_id is not null');
+    // The join row is matched on the caller's own account and the session's
+    // own organization, so another coach's join or another gym's row never counts.
+    expect(text).toContain('j.organization_id = rs.organization_id and j.recording_session_id = rs.recording_session_id and j.account_id = $2');
+    expect(text).toContain('order by greatest( case when rs.created_by_account_id = $2 then rs.created_at end, j.joined_at ) desc');
+    expect(text).toMatch(/limit 1$/);
     expect(params).toEqual(['org-a', 'acct-coach']);
     expect(found?.joinCode).toBe('H7K2QP');
   });
@@ -193,6 +199,55 @@ describe('finding the caller own open session', () => {
   test('having none open is null, not an error', async () => {
     mockQueryOne.mockResolvedValueOnce(null);
     await expect(findMyOpenSession('org-a', 'acct-coach')).resolves.toBeNull();
+  });
+
+  test('before the joins migration (42P01) it falls back to the started-only read, as before', async () => {
+    mockQueryOne
+      .mockRejectedValueOnce(Object.assign(new Error('relation does not exist'), { code: '42P01' }))
+      .mockResolvedValueOnce(sessionRow({ recording_session_id: 'rs-mine' }));
+
+    const found = await findMyOpenSession('org-a', 'acct-coach');
+
+    expect(mockQueryOne).toHaveBeenCalledTimes(2);
+    const [sql, params] = mockQueryOne.mock.calls[1];
+    const text = String(sql).replace(/\s+/g, ' ');
+    expect(text).toContain("where rs.organization_id = $1 and rs.created_by_account_id = $2 and rs.state = 'open'");
+    expect(text).not.toContain('recording_session_joins');
+    expect(text).toMatch(/order by rs.created_at desc limit 1$/);
+    expect(params).toEqual(['org-a', 'acct-coach']);
+    expect(found?.recordingSessionId).toBe('rs-mine');
+  });
+
+  test('any other database error is not swallowed', async () => {
+    mockQueryOne.mockRejectedValueOnce(Object.assign(new Error('boom'), { code: '57014' }));
+    await expect(findMyOpenSession('org-a', 'acct-coach')).rejects.toThrow('boom');
+    expect(mockQueryOne).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('remembering a join (VIDSTATE-1, 11E-F3)', () => {
+  test('upserts the caller\'s join of that session in that organization, refreshing the time on a re-join', async () => {
+    mockQuery.mockResolvedValueOnce([] as never);
+
+    await expect(recordSessionJoin({ organizationId: 'org-a', recordingSessionId: 'rs-1', accountId: 'acct-2' }))
+      .resolves.toBe(true);
+
+    const [sql, params] = mockQuery.mock.calls[0];
+    const text = String(sql).replace(/\s+/g, ' ');
+    expect(text).toContain('insert into pilot.recording_session_joins (organization_id, recording_session_id, account_id) values ($1, $2, $3)');
+    expect(text).toContain('on conflict (recording_session_id, account_id) do update set joined_at = now()');
+    expect(params).toEqual(['org-a', 'rs-1', 'acct-2']);
+  });
+
+  test.each(['42P01', '23503', undefined])('a failed write (%s) is skipped and logged by its code only; it never throws', async (code) => {
+    mockQuery.mockRejectedValueOnce(Object.assign(new Error('secret detail'), code ? { code } : {}));
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await expect(recordSessionJoin({ organizationId: 'org-a', recordingSessionId: 'rs-1', accountId: 'acct-2' }))
+      .resolves.toBe(false);
+
+    expect(warn).toHaveBeenCalledWith('capture-session join not recorded', { code: code ?? null });
+    warn.mockRestore();
   });
 });
 

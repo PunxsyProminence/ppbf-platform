@@ -17807,7 +17807,7 @@
     "missingGate": false,
     "looksWrong": "No ownership check: any coach or org admin can advance_take or close any recording session in the org by id, or join by code, and can set_take_marks or set_file_marks on any take or capture file in the org by id; create rejects athlete_id, so sessions are anonymous.",
     "confidence": "medium",
-    "notes": "Teach Shadow recording session create/join/advance_take/close, and the take marks (PUNCH-1 1c): set_take_marks (Fighter 1 and 2 as boxer letters, the adults-only confirmation; 409 on a stale screen) and set_file_marks (angle, height, sync cue of a capture file), org-scoped through takeMarks.ts, 409 before the capture-take-marks migration. Teaching footage names nobody (athlete_id refused at create; the marks name boxers by letter only), so not athlete data.",
+    "notes": "Teach Shadow recording session create/join/advance_take/close (a successful join also records the caller's own join in pilot.recording_session_joins so a reload can put them back, VIDSTATE-1; it grants nothing and is skipped before the capture-session-joins migration), and the take marks (PUNCH-1 1c): set_take_marks (Fighter 1 and 2 as boxer letters, the adults-only confirmation; 409 on a stale screen) and set_file_marks (angle, height, sync cue of a capture file), org-scoped through takeMarks.ts, 409 before the capture-take-marks migration. Teaching footage names nobody (athlete_id refused at create; the marks name boxers by letter only), so not athlete data.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -17836,7 +17836,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Reads one recording session and its open take/files by recording_session_id, org-scoped; ?mine=1 instead returns the caller own most recent open session (org + created_by_account scoped) so a reload can resume it. With the capture-take-marks migration the payload also carries the take marks and each file's facts (marks_available). Anonymous teaching capture.",
+    "notes": "Reads one recording session and its open take/files by recording_session_id, org-scoped; ?mine=1 instead returns the caller own most recent open session, one they started or joined by code (org + own account scoped, open only; started-only before the capture-session-joins migration) so a reload can resume it. With the capture-take-marks migration the payload also carries the take marks and each file's facts (marks_available). Anonymous teaching capture.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

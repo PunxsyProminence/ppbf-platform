@@ -11,6 +11,7 @@ import {
   getSessionById,
   isCaptureTrainingContext,
   listTakeFiles,
+  recordSessionJoin,
   CAPTURE_TRAINING_CONTEXTS,
   type RecordingSession,
   type CaptureTake,
@@ -320,6 +321,15 @@ export async function POST(request: NextRequest) {
         return hiddenNotFound();
       }
 
+      // Remembered so a reload puts this phone back in the session it joined
+      // (VIDSTATE-1, 11E-F3). Only after the lookup above admitted the
+      // caller; it grants nothing and never fails the join.
+      await recordSessionJoin({
+        organizationId: principal.organizationId,
+        recordingSessionId: session.recordingSessionId,
+        accountId: principal.accountId,
+      });
+
       const take = await getOpenTake(session.recordingSessionId);
       return NextResponse.json({ ok: true, session: await sessionPayload(session, take) });
     }
@@ -358,9 +368,11 @@ export async function GET(request: NextRequest) {
     requireRole(principal, ['organization_admin', 'coach']);
 
     /*
-     * ?mine=1: the caller's own most recent open session, for a page that has
-     * just loaded and holds nothing. No session is `session: null`, not a 404 --
-     * having none open is the ordinary case, and a 404 would read as a fault.
+     * ?mine=1: the caller's own most recent open session, one they started or
+     * joined by code (VIDSTATE-1), for a page that has just loaded and holds
+     * nothing. The role check above and the organization scope still apply.
+     * No session is `session: null`, not a 404 -- having none open is the
+     * ordinary case, and a 404 would read as a fault.
      */
     if (request.nextUrl.searchParams.get('mine') === '1') {
       const mine = await findMyOpenSession(principal.organizationId, principal.accountId);
