@@ -292,9 +292,11 @@ export default function CoachNeedsYouStrip({ counts, items, feeds, painWindowDay
         <div className="coach-floor-focus__item" data-focus-kind="clear">
           <h3 className="t-command">{outsideStillOpen ? 'No report needs you right now' : 'Nothing needs you right now'}</h3>
           <p>
-            No pain report{painWindowDays ? ` in the last ${painWindowDays} days` : ''}, open escalation,
-            family barrier report or session note shared today for your athletes. That means nothing has been
-            reported, not that everyone is fine.
+            {/* "Waiting for review" (RESTRICT-1, 20B-F3; Overwatch Q4 A on #2671): a reviewed pain report leaves
+                the pager, so the line no longer says none was reported. */}
+            No pain report waiting for review{painWindowDays ? ` in the last ${painWindowDays} days` : ''}, open
+            escalation, family barrier report or session note shared today for your athletes. That means nothing
+            is waiting for you, not that everyone is fine.
           </p>
         </div>
       )}
