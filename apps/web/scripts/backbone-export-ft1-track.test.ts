@@ -427,7 +427,7 @@ describe('the committed FT1 rows', () => {
     const rsRows = rowsOf(fs.readFileSync(path.join(SEED_DATA_DIR, DRILLS), 'utf8')).filter((row) => row.field_labels.includes(RS));
     expect(rsRows.map((row) => row.drill_id).sort()).toEqual(LANE_RS_CUE_DRILLS);
   });
-  it('are 131 drills, 131 cues, 235 stop rules, 33 templates, 131 items, 1 track, 8 blocks and 40 block sessions', () => {
+  it('are 131 drills, 131 cues, 235 stop rules, 33 templates, 209 items (131 before the 2026-12-11 pilot rewrite: Weeks 1-8 Monday to Thursday are now 206 steps, the Friday Protocol still 3), 1 track, 8 blocks and 40 block sessions', () => {
     expect(count(DRILLS, (row) => row.stage_keys === 'FT1')).toBe(131);
     expect(count(TEMPLATES, (row) => row.stage_keys === 'FT1')).toBe(33);
     // The training-tracks files also hold the youth and recreational tracks (lane YR).
@@ -440,6 +440,6 @@ describe('the committed FT1 rows', () => {
     // 9 exported from DOC-123, plus 226 AI-drafted under OD-2026-11-12-005 ruling 3 (lane FT1d; Jason approves before merge).
     expect(count(STOPS, (row) => drillIds.has(row.drill_id))).toBe(235);
     const templateIds = new Set(rowsOf(fs.readFileSync(path.join(SEED_DATA_DIR, TEMPLATES), 'utf8')).filter((row) => row.stage_keys === 'FT1').map((row) => row.template_id));
-    expect(count(ITEMS, (row) => templateIds.has(row.template_id))).toBe(131);
+    expect(count(ITEMS, (row) => templateIds.has(row.template_id))).toBe(209);
   });
 });

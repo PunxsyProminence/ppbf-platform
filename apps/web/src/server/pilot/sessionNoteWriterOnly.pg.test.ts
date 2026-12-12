@@ -481,3 +481,51 @@ describe('the session write and its audit row commit together (SESSNOTE-1, 28C-F
     }
   });
 });
+
+describe('withdrawing after check-out (SESSNOTE-1 PR b, 28C-F1)', () => {
+  test("the athlete's withdrawal after ending training leaves the coach's reads on their next read, and the session stays closed", async () => {
+    const client = await freshDatabase('note_withdraw_after_checkout');
+    try {
+      activeClient = client;
+      const { getTodaySessionNote, listTodaySharedSessionNotes } = jest.requireActual('./sessionNotes') as typeof import('./sessionNotes');
+      await athleteStartsSession();
+
+      // Check-out, as the page sends it: completed_flag true, the shared note replayed.
+      const checkOut = await writeAs(WRITER, body({ rpe: 6, rpe_method: 'athlete_post_session_self_report', completed_flag: true }));
+      expect(checkOut.status).toBe(200);
+      expect((await getTodaySessionNote(ORG_ID, ATHLETE_ID))?.note).toBe(ATHLETE_TEXT);
+      expect((await listTodaySharedSessionNotes(ORG_ID, [ATHLETE_ID], 10)).notes.map((n) => n.note)).toEqual([ATHLETE_TEXT]);
+
+      // The ended-note box's Withdraw, as the page sends it: the placeholder,
+      // the stored effort replayed, completed_flag false.
+      const withdraw = await writeAs(WRITER, body({ notes: 'No athlete note provided at check-in.', rpe: 6, rpe_method: 'athlete_post_session_self_report' }));
+      expect(withdraw.status).toBe(200);
+
+      expect((await getTodaySessionNote(ORG_ID, ATHLETE_ID))?.note ?? null).toBeNull();
+      expect((await listTodaySharedSessionNotes(ORG_ID, [ATHLETE_ID], 10)).notes).toEqual([]);
+      const row = (await client.query(
+        'select completed_flag, close_method, rpe from pilot.sessions where organization_id = $1 and session_id = $2',
+        [ORG_ID, SESSION_ID],
+      )).rows[0];
+      expect(row).toEqual({ completed_flag: true, close_method: 'athlete_check_out', rpe: '6' });
+    } finally {
+      await client.end();
+    }
+  });
+
+  test("a coach cannot use the same write to withdraw the athlete's note", async () => {
+    const client = await freshDatabase('note_withdraw_after_checkout_coach');
+    try {
+      activeClient = client;
+      await athleteStartsSession();
+      await writeAs(WRITER, body({ rpe: 6, rpe_method: 'athlete_post_session_self_report', completed_flag: true }));
+
+      const response = await writeAs(COACH_OF_RECORD_PRINCIPAL, body({ notes: 'No athlete note provided at check-in.' }));
+
+      expect(response.status).toBe(403);
+      expect(await storedNote(client)).toBe(ATHLETE_TEXT);
+    } finally {
+      await client.end();
+    }
+  });
+});
