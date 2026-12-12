@@ -184,7 +184,7 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Missing photo_version: say which photo to remove.' }, { status: 400 });
     }
     const replaced = NextResponse.json(
-      { ok: false, error: 'A newer photo replaced that one. Look again before removing.' },
+      { ok: false, error: 'That photo is no longer the one on file. Look again before removing.' },
       { status: 409 },
     );
     const profile = await getAccountProfile(principal.organizationId, principal.accountId);
@@ -194,13 +194,31 @@ export async function DELETE(request: NextRequest) {
       return replaced;
     }
 
+    // Read again just before the file goes: the path is account-stable, so an
+    // upload that landed since the mark has put the NEW photo's bytes there.
+    // That upload replaced the named photo (bytes and row), so nothing is
+    // deleted. An upload still between its file write and its row write is
+    // not visible here; that narrow window stays (the plan says so).
+    const current = await getAccountProfile(principal.organizationId, principal.accountId);
+    if (current.photoReviewState !== 'removed' || current.photoUploadedAt !== version || !current.removedPhotoBlobPath) {
+      return replaced;
+    }
+
     const deleted = await deletePilotProfilePhoto(blobPath).then(() => true, () => false);
     if (deleted) {
       // Guarded on the same photo: a replacement since is left as it is.
-      await clearPhoto(
+      const cleared = await clearPhoto(
         principal.organizationId, principal.accountId, 'removed', principal.accountId,
         'removed', version, profile.photoSha256 ?? undefined,
       );
+      if (!cleared) {
+        const after = await getAccountProfile(principal.organizationId, principal.accountId);
+        // Another Remove of the same photo finished it first and wrote its audit row.
+        if (after.photoReviewState === 'removed' && !after.removedPhotoBlobPath && after.photoUploadedAt === version) {
+          return NextResponse.json({ ok: true });
+        }
+        console.error({ event: 'pilot-profile-photo-removal-overlapped-upload' });
+      }
     }
 
     await writePilotAuditEvent({

@@ -73,14 +73,14 @@ test('Remove names the photo on screen by its version', async () => {
 
 test('a newer photo replaced it: the 409 is said, and the settings are read again', async () => {
   const fetchMock = await show(SETTINGS, () => jsonResponse(
-    { ok: false, error: 'A newer photo replaced that one. Look again before removing.' }, 409,
+    { ok: false, error: 'That photo is no longer the one on file. Look again before removing.' }, 409,
   ));
   const readsBefore = fetchMock.mock.calls.filter(([url]) => String(url).includes('/profile/me')).length;
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove photo' }));
   });
 
-  expect(await screen.findByText('A newer photo replaced that one. Look again before removing.')).toBeInTheDocument();
+  expect(await screen.findByText('That photo is no longer the one on file. Look again before removing.')).toBeInTheDocument();
   expect(screen.queryByText('Removed.')).toBeNull();
   await waitFor(() => expect(
     fetchMock.mock.calls.filter(([url]) => String(url).includes('/profile/me')).length,
@@ -103,4 +103,17 @@ test('a removal whose file deletion did not finish keeps Remove, naming the same
 test('no photo and nothing unfinished: no Remove', async () => {
   await show({ ...SETTINGS, has_photo: false, photo_version: null }, () => jsonResponse({ ok: true }));
   expect(screen.queryByRole('button', { name: 'Remove photo' })).toBeNull();
+});
+
+test('two taps on Remove send one removal', async () => {
+  let answer: (response: Response) => void = () => {};
+  const fetchMock = await show(SETTINGS, () => new Promise<Response>((resolve) => { answer = resolve; }) as unknown as Response);
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Remove photo' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove photo' }));
+  });
+  expect(deletes(fetchMock)).toHaveLength(1);
+  expect(screen.getByRole('button', { name: 'Remove photo' })).toBeDisabled();
+  await act(async () => { answer(jsonResponse({ ok: true })); });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Remove photo' })).not.toBeDisabled());
 });

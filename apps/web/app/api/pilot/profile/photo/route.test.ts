@@ -213,13 +213,21 @@ describe('DELETE /api/pilot/profile/photo -- a removal names its photo', () => {
     });
   }
 
-  function onFile(overrides: Record<string, unknown> = {}) {
-    mockGetAccountProfile.mockResolvedValue({
-      photoBlobPath: PATH, removedPhotoBlobPath: null, photoUploadedAt: VERSION, photoSha256: 'abc', ...overrides,
+  /** The row as read before the mark, then as read after it (marked removed, path kept). */
+  function onFile(overrides: Record<string, unknown> = {}, afterMark: Record<string, unknown> = {}) {
+    const before = {
+      photoBlobPath: PATH, removedPhotoBlobPath: null, photoUploadedAt: VERSION, photoSha256: 'abc',
+      photoReviewState: 'pending_review', ...overrides,
+    };
+    mockGetAccountProfile.mockResolvedValueOnce(before).mockResolvedValue({
+      ...before, photoBlobPath: null, removedPhotoBlobPath: before.photoBlobPath ?? before.removedPhotoBlobPath,
+      photoReviewState: 'removed', ...afterMark,
     });
   }
 
   beforeEach(() => {
+    mockGetAccountProfile.mockReset();
+    mockClear.mockReset().mockResolvedValue(true);
     mockRequirePrincipal.mockResolvedValue(member);
     mockMark.mockResolvedValue(true);
     mockDelete.mockResolvedValue(undefined);
@@ -290,9 +298,38 @@ describe('DELETE /api/pilot/profile/photo -- a removal names its photo', () => {
     expect(mockAudit.mock.calls[0][0].details).toEqual({ action: 'photo_removed_by_self', photo_bytes_deleted: false });
   });
 
+  test('an upload that landed after the mark is not deleted: 409, nothing deleted, nothing recorded', async () => {
+    // The re-read just before the file delete sees the new upload's row.
+    onFile({}, { photoBlobPath: PATH, removedPhotoBlobPath: null, photoReviewState: 'pending_review',
+      photoUploadedAt: '2026-12-12 04:00:09.000001+00' });
+    const response = await DELETE(removal({ photo_version: VERSION }));
+
+    expect(response.status).toBe(409);
+    expect(mockMark).toHaveBeenCalled();
+    expect(mockDelete).not.toHaveBeenCalled();
+    expect(mockClear).not.toHaveBeenCalled();
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  test('another Remove of the same photo finished first: 200 and no second audit row', async () => {
+    mockClear.mockResolvedValueOnce(false);
+    // The read after the refused clear: the other removal let go of the path.
+    mockGetAccountProfile.mockResolvedValueOnce({ photoBlobPath: PATH, removedPhotoBlobPath: null,
+      photoUploadedAt: VERSION, photoSha256: 'abc', photoReviewState: 'pending_review' })
+      .mockResolvedValueOnce({ photoBlobPath: null, removedPhotoBlobPath: PATH, photoUploadedAt: VERSION,
+        photoSha256: 'abc', photoReviewState: 'removed' })
+      .mockResolvedValueOnce({ photoBlobPath: null, removedPhotoBlobPath: null, photoUploadedAt: VERSION,
+        photoSha256: 'abc', photoReviewState: 'removed' });
+    const response = await DELETE(removal({ photo_version: VERSION }));
+
+    expect(response.status).toBe(200);
+    expect(mockDelete).toHaveBeenCalledWith(PATH);
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
   test('a second Remove after a failed deletion retries it on the kept path', async () => {
     // The row as profileDb reads it after the failure: removed, named to no reader, path kept.
-    onFile({ photoBlobPath: null, removedPhotoBlobPath: PATH });
+    onFile({ photoBlobPath: null, removedPhotoBlobPath: PATH, photoReviewState: 'removed' });
     const response = await DELETE(removal({ photo_version: VERSION }));
 
     expect(response.status).toBe(200);

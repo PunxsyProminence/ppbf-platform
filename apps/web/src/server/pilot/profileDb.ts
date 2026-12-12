@@ -713,6 +713,9 @@ export async function releasePhoto(
          photo_reviewed_by_account_id = $3,
          updated_at = now()
      where organization_id = $1 and account_id = $2 and photo_blob_path is not null
+       -- A self-removal that could not delete its file keeps the path (14C-F9);
+       -- it is never released, whatever state a caller expects.
+       and photo_review_state <> 'removed'
        ${guards.join('\n       ')}
      returning account_id`,
     params,

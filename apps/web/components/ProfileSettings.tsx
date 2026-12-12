@@ -64,6 +64,8 @@ const EMAIL_ALERT_STYLES: EmailAlertSwitchStyles = {
 
 export default function ProfileSettings() {
   const [settings, setSettings] = useState<ProfileSettingsPayload | null>(null);
+  const removing = useRef(false);
+  const [removingPhoto, setRemovingPhoto] = useState(false);
   const [card, setCard] = useState<FightCardPayload | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [nicknameDraft, setNicknameDraft] = useState('');
@@ -171,6 +173,10 @@ export default function ProfileSettings() {
   }, [load]);
 
   const removePhoto = useCallback(async () => {
+    // One removal at a time: a second tap while one is out sends nothing.
+    if (removing.current) return;
+    removing.current = true;
+    setRemovingPhoto(true);
     setPhotoError(null);
     setPhotoNotice(null);
     try {
@@ -183,7 +189,7 @@ export default function ProfileSettings() {
       });
       if (response.status === 409) {
         const payload = (await response.json().catch(() => ({}))) as { error?: string };
-        setPhotoError(payload.error ?? 'A newer photo replaced that one. Look again before removing.');
+        setPhotoError(payload.error ?? 'That photo is no longer the one on file. Look again before removing.');
         await load();
         return;
       }
@@ -195,6 +201,9 @@ export default function ProfileSettings() {
       await load();
     } catch {
       setPhotoError('That photo could not be removed.');
+    } finally {
+      removing.current = false;
+      setRemovingPhoto(false);
     }
   }, [load, settings]);
 
@@ -327,7 +336,7 @@ export default function ProfileSettings() {
             {settings.has_photo ? 'Replace photo' : 'Add a photo'}
           </button>
           {(settings.has_photo || settings.photo_removal_unfinished) && (
-            <button type="button" className="btn btn--ghost" onClick={() => void removePhoto()}>
+            <button type="button" className="btn btn--ghost" disabled={removingPhoto} onClick={() => void removePhoto()}>
               Remove photo
             </button>
           )}

@@ -434,6 +434,9 @@ describe("a minor's photo whose removal could not delete the file (real database
       expect(await listPendingReviewPortraits(ORG)).toEqual([]);
       // and no review path can bring it back
       expect(await releasePhoto(ORG, CHILD_ACCOUNT, RECORD_COACH, 'pending_review', version ?? undefined)).toBe(false);
+      // nor a release that names no expected state
+      expect(await releasePhoto(ORG, CHILD_ACCOUNT, RECORD_COACH)).toBe(false);
+      expect((await getAccountProfile(ORG, CHILD_ACCOUNT)).photoReviewState).toBe('removed');
 
       // (b) The purge's selection still finds the file.
       expect(await purgeFinds(client)).toEqual([PATH]);
