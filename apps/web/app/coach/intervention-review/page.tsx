@@ -44,6 +44,7 @@ interface EvidenceLink {
   // proposal is not (or no longer) accepted. The row still renders -- links
   // are stamped, never hidden -- it just may not pass for evidence.
   source_admissible: boolean;
+  inadmissible_reason?: string | null;
 }
 
 interface OutcomeReview {
@@ -118,6 +119,15 @@ const EMPTY_REVIEW_FORM = {
   hypothesis_result: 'unresolved', learning_signal: 'unresolved', learning_notes: '',
 };
 const EMPTY_LINK_FORM = { evidence_role: 'baseline', source_kind: 'training_attempt', source_id: '', note: '' };
+
+// Each inadmissible row says its own reason (25B-F7).
+const INADMISSIBLE_WORDS: Record<string, string> = {
+  film_study_not_accepted: 'no accepted proposal',
+  film_study_missing: 'the proposal record is gone',
+  readiness_not_validated: 'readiness method not validated',
+  readiness_value_out_of_range: 'readiness value outside the valid range',
+  readiness_missing: 'the readiness record is gone',
+};
 
 export default function InterventionReviewPage() {
   const [items, setItems] = useState<ChainItem[]>([]);
@@ -376,7 +386,7 @@ export default function InterventionReviewPage() {
                                     <>
                                       {' '}
                                       <span className="badge badge--restricted">
-                                        <i aria-hidden="true">▪</i>inadmissible — no accepted proposal
+                                        <i aria-hidden="true">▪</i>inadmissible — {INADMISSIBLE_WORDS[link.inadmissible_reason ?? ''] ?? 'not usable as evidence'}
                                       </span>
                                     </>
                                   )}

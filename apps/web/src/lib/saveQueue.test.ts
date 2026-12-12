@@ -690,6 +690,7 @@ describe('words from a save that went through', () => {
       waiting: [],
       failed: [{ label: 'Mark an athlete here', words: 'saved, but check the register.', known: true, saved: true }],
       notSent: 0,
+      maybeSaved: 0,
       checking: 0,
     });
   });
@@ -717,7 +718,7 @@ describe('words from a save that went through', () => {
     finish('saved, but check the register.');
     await settle();
     // Not even counted: nothing of the last person's save is held for whoever is next.
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 0 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 0 });
   });
 });
 
@@ -769,10 +770,10 @@ describe('refusals', () => {
     expect(save.send).toHaveBeenCalledTimes(1);
     expect(checkLanded).not.toHaveBeenCalled();
     expect(save.onRefused).toHaveBeenCalledWith(expect.anything(), false);
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [{ label: 'Staff note on Ada Reyes', words: 'The server refused it.', known: true }], notSent: 0, checking: 0 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [{ label: 'Staff note on Ada Reyes', words: 'The server refused it.', known: true }], notSent: 0, maybeSaved: 0, checking: 0 });
 
     dismissFailedSaves();
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 0 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 0 });
   });
 
   test('a refused RESEND that the server shows had landed reads as saved, never as failed (condition 2)', async () => {
@@ -830,7 +831,7 @@ describe('nothing survives a sign-out or an account change', () => {
     const kept = await waitingSave('Ada Reyes: here');
 
     clearRoleSession();
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 0 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 0 });
     await expectNothingSent(kept, 1);
   });
 
@@ -841,9 +842,9 @@ describe('nothing survives a sign-out or an account change', () => {
     sessionAccount = 'acct-b';
     writeGymTabletSignedOutAt(Date.now());
     createPersistentRoleSession('coach');
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 0 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 0 });
     await settle();
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 0 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 0 });
     await expectNothingSent(kept, 1);
 
     // The next person's save is tied to them.
@@ -859,7 +860,7 @@ describe('nothing survives a sign-out or an account change', () => {
     sessionAccount = 'acct-b';
     createPersistentRoleSession('coach');
     await settle();
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 0 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 0 });
     await expectNothingSent(kept, 1);
   });
 
@@ -869,12 +870,12 @@ describe('nothing survives a sign-out or an account change', () => {
     sessionAccount = 'unreachable';
     createPersistentRoleSession('coach');
     // At once: it may be another person at the screen (a sign-in that wrote no device mark).
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 2 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 2 });
     await settle();
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 2 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 2 });
     const next = scriptedSave('Ada Reyes: not here', [answer(200)]);
     await expect(keepSave(next.save)).resolves.toBe('kept');
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 3 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 3 });
     sessionAccount = 'acct-a';
     await jest.advanceTimersByTimeAsync(RESEND_MS);
     expect(kept.save.onSaved).toHaveBeenCalledTimes(1);
@@ -891,10 +892,10 @@ describe('nothing survives a sign-out or an account change', () => {
     const asked = sessionCalls;
     await jest.advanceTimersByTimeAsync(RESEND_MS * 2);
     expect(sessionCalls).toBe(asked + 2);
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 1 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 1 });
     sessionAccount = 'acct-b';
     await jest.advanceTimersByTimeAsync(RESEND_MS);
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 0 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 0 });
     // The next person's own save is tied to them, and nothing of the last person's comes back.
     const mine = scriptedSave('Ben Ortiz: here', [answer(200)]);
     await keepSave(mine.save);
@@ -910,15 +911,15 @@ describe('nothing survives a sign-out or an account change', () => {
     clearRoleSession();
     prepareSaveQueue();
     await settle();
-    expect(readSaveQueue().notSent).toBe(1);
+    expect(readSaveQueue().maybeSaved).toBe(1);
     sessionAccount = 'unreachable';
     createPersistentRoleSession('coach');
     await settle();
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 0 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 0 });
     sessionAccount = 'acct-a';
     window.dispatchEvent(new Event('online'));
     await settle();
-    expect(readSaveQueue().notSent).toBe(1);
+    expect(readSaveQueue().maybeSaved).toBe(1);
   });
 
   test('an older answer to "who is signed in" arriving after a newer one is never used', async () => {
@@ -963,12 +964,12 @@ describe('nothing survives a sign-out or an account change', () => {
     Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
     document.dispatchEvent(new Event('visibilitychange'));
     // At once: a count, no names.
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 1 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 1 });
     const mine = scriptedSave('Ben Ortiz: here', [answer(200)]);
     await keepSave(mine.save);
     await settle();
     expect(mine.contexts.map((context) => context.madeByAccountId)).toEqual(['acct-b']);
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 0 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 0 });
   });
 
   test('a save made while an ask cannot answer, then another account confirmed: that person is told the count, with no names', async () => {
@@ -981,7 +982,7 @@ describe('nothing survives a sign-out or an account change', () => {
     sessionAccount = 'acct-b';
     await jest.advanceTimersByTimeAsync(RESEND_MS);
     expect(unsure.save.send).not.toHaveBeenCalled();
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 1, checking: 0 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 1, maybeSaved: 0, checking: 0 });
   });
 
   test('a save made while checking that the same person then confirms is theirs: a later sign-out does not tell the next person about it', async () => {
@@ -998,7 +999,7 @@ describe('nothing survives a sign-out or an account change', () => {
     sessionAccount = 'acct-b';
     createPersistentRoleSession('coach');
     await settle();
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 0 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 0 });
   });
 
   test('a check before a send that confirms the account shows the names again at once, before the background ask answers', async () => {
@@ -1014,6 +1015,7 @@ describe('nothing survives a sign-out or an account change', () => {
       waiting: [],
       failed: [{ label: 'Staff note on Ada Reyes', words: 'The server refused it.', known: true }],
       notSent: 0,
+      maybeSaved: 0,
       checking: 0,
     });
   });
@@ -1033,7 +1035,7 @@ describe('nothing survives a sign-out or an account change', () => {
     resendCheck?.('acct-a');
     await settle();
     expect(saveQueueAccountConfirmed()).toBe(false);
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 1 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 1 });
     expect(kept.save.send).toHaveBeenCalledTimes(1);
     // The re-check's own answer decides.
     recheckAsk?.('acct-a');
@@ -1063,12 +1065,12 @@ describe('nothing survives a sign-out or an account change', () => {
     olderAsk?.('acct-a');
     await settle();
     expect(saveQueueAccountConfirmed()).toBe(false);
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 1 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 1 });
     // The newer ask decides: another account, so the last coach's words go unseen.
     newerAsk?.('acct-b');
     await settle();
     expect(saveQueueAccountConfirmed()).toBe(true);
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 0 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 0 });
   });
 
   test('a drop during the account check before a resend: the next person\'s first save goes at once, not 15 seconds later', async () => {
@@ -1099,7 +1101,7 @@ describe('nothing survives a sign-out or an account change', () => {
     await settle();
     expect(sessionAnswers).toEqual([]);
     expect(unsure.save.send).not.toHaveBeenCalled();
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 1, checking: 0 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 1, maybeSaved: 0, checking: 0 });
   });
 
   test('a save handed over while a check hangs is shown as a count at once, and kept after a few seconds for the account last confirmed', async () => {
@@ -1109,10 +1111,10 @@ describe('nothing survives a sign-out or an account change', () => {
     const kept = scriptedSave('Ada Reyes: here', [answer(200)]);
     const result = keepSave(kept.save);
     await settle();
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 1 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 1 });
     await jest.advanceTimersByTimeAsync(KEEP_WAIT_MS);
     await expect(result).resolves.toBe('kept');
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 1 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 1 });
     expect(kept.save.send).not.toHaveBeenCalled();
     // The check answers the same person: the line shows, and the save goes.
     releaseSession?.('acct-a');
@@ -1128,10 +1130,10 @@ describe('nothing survives a sign-out or an account change', () => {
     const kept = scriptedSave('Ada Reyes: here', [answer(200)]);
     const result = keepSave(kept.save);
     await settle();
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 0 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 0 });
     await jest.advanceTimersByTimeAsync(KEEP_WAIT_MS);
     await expect(result).resolves.toBe('not_kept');
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 0 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 0 });
     expect(kept.save.send).not.toHaveBeenCalled();
   });
 
@@ -1147,11 +1149,78 @@ describe('nothing survives a sign-out or an account change', () => {
     const kept = scriptedSave('Ben Ortiz: here', [answer(200)]);
     const result = keepSave(kept.save);
     await settle();
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 0 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 0 });
     releaseSession?.('acct-b');
     await expect(result).resolves.toBe('kept');
     await settle();
     expect(kept.contexts.map((context) => context.madeByAccountId)).toEqual(['acct-b']);
+  });
+
+  test('a save sent with no answer is "may have been saved", never "not sent"; one never sent is "not sent"', async () => {
+    const sent = scriptedSave('Ada Reyes: here', ['throw']);
+    await keepSave(sent.save);
+    await settle();
+    // Behind the first one, which keeps being the head: never sent.
+    const behind = scriptedSave('Ben Ortiz: here', [answer(200)]);
+    await keepSave(behind.save);
+    await settle();
+    clearRoleSession();
+    prepareSaveQueue();
+    await settle();
+    expect(behind.save.send).not.toHaveBeenCalled();
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 1, maybeSaved: 1, checking: 0 });
+    dismissFailedSaves();
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 0 });
+  });
+
+  test('a send still on its way when the queue is dropped counts as may have been saved', async () => {
+    const save: KeptSave = {
+      label: 'Ada Reyes: here',
+      send: jest.fn(() => new Promise<Response>(() => {})),
+      onSaved: jest.fn(),
+      onRefused: jest.fn(),
+    };
+    await keepSave(save);
+    await settle();
+    expect(save.send).toHaveBeenCalledTimes(1);
+    clearRoleSession();
+    prepareSaveQueue();
+    await settle();
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 1, checking: 0 });
+  });
+
+  test('a save the server refused with 401 is "not sent", not "may have been saved"', async () => {
+    const refused = scriptedSave('Ada Reyes: here', [answer(401)]);
+    await keepSave(refused.save);
+    await settle();
+    expect(refused.save.send).toHaveBeenCalledTimes(1);
+    prepareSaveQueue();
+    await settle();
+    expect(readSaveQueue().maybeSaved).toBe(0);
+    expect(readSaveQueue().notSent).toBe(1);
+  });
+
+  test('a resend refused with 401 stays "may have been saved": an earlier send may have landed', async () => {
+    const resent = scriptedSave('Ada Reyes: here', ['throw', answer(401)]);
+    await keepSave(resent.save);
+    await settle();
+    await jest.advanceTimersByTimeAsync(RESEND_MS);
+    expect(resent.save.send).toHaveBeenCalledTimes(2);
+    prepareSaveQueue();
+    await settle();
+    expect(readSaveQueue().maybeSaved).toBe(1);
+    expect(readSaveQueue().notSent).toBe(0);
+  });
+
+  test('another person confirmed after the drop sees neither count', async () => {
+    const sent = scriptedSave('Ada Reyes: here', ['throw']);
+    await keepSave(sent.save);
+    await settle();
+    clearRoleSession();
+    sessionAccount = 'acct-b';
+    prepareSaveQueue();
+    await settle();
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 0 });
   });
 
   test('two drops on the same device mark add up: the count shown is both', async () => {
@@ -1161,14 +1230,14 @@ describe('nothing survives a sign-out or an account change', () => {
     clearRoleSession();
     prepareSaveQueue();
     await settle();
-    expect(readSaveQueue().notSent).toBe(1);
+    expect(readSaveQueue().maybeSaved).toBe(1);
     const second = scriptedSave('Two', ['throw']);
     await keepSave(second.save);
     await settle();
     clearRoleSession();
     prepareSaveQueue();
     await settle();
-    expect(readSaveQueue().notSent).toBe(2);
+    expect(readSaveQueue().maybeSaved).toBe(2);
   });
 
   test('a sign-out or sign-in mark from another tab drops failed words too, not only waiting saves', async () => {
@@ -1202,7 +1271,7 @@ describe('nothing survives a sign-out or an account change', () => {
     await settle();
     await jest.advanceTimersByTimeAsync(RESEND_MS);
     expect(kept.save.onRefused).not.toHaveBeenCalled();
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 0 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 0 });
     await expectNothingSent(kept, 2);
   });
 
@@ -1247,13 +1316,13 @@ describe('nothing survives a sign-out or an account change', () => {
     sessionAccount = null;
     createPersistentRoleSession('coach');
     await settle();
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 0 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 0 });
     // The same person signs in again: the session that made the save ended, so it stays dropped,
     // and nothing of it survived that sign-out, not even the count.
     sessionAccount = 'acct-a';
     prepareSaveQueue();
     await settle();
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 0 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 0 });
     await expectNothingSent(kept, 1);
   });
 
@@ -1271,7 +1340,7 @@ describe('nothing survives a sign-out or an account change', () => {
     await settle();
     prepareSaveQueue();
     await settle();
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 0 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 0 });
   });
 
   test('a sign-in on the device while the page asks who is signed in: that answer is not used', async () => {
@@ -1366,7 +1435,7 @@ describe('nothing survives a sign-out or an account change', () => {
     await settle();
     expect(kept.save.onSaved).not.toHaveBeenCalled();
     expect(kept.save.onRefused).not.toHaveBeenCalled();
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 0 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 0 });
   });
 
   test('a save handed over while the page is asking who is signed in, then a sign-out: not kept, nothing sent', async () => {
@@ -1397,7 +1466,7 @@ describe('nothing survives a sign-out or an account change', () => {
     await settle();
     expect(answerOf).not.toHaveBeenCalled();
     expect(save.onSaved).not.toHaveBeenCalled();
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 0 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 0 });
   });
 });
 
@@ -1411,7 +1480,7 @@ describe('saves dropped while the same person is still signed in', () => {
     writeGymTabletSignedOutAt(Date.now());
     createPersistentRoleSession('coach');
     await settle();
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 0 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 0 });
   });
 
   test('the count, with no names, is shown once the page confirms it is still them; another person never sees it', async () => {
@@ -1420,12 +1489,12 @@ describe('saves dropped while the same person is still signed in', () => {
     await settle();
     // The role cache runs out (8 hours) while the coach is still signed in: the queue drops what it keeps.
     clearRoleSession();
-    expect(readSaveQueue().notSent).toBe(0);
+    expect(readSaveQueue().maybeSaved).toBe(0);
     prepareSaveQueue();
     await settle();
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 1, checking: 0 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 1, checking: 0 });
     dismissFailedSaves();
-    expect(readSaveQueue().notSent).toBe(0);
+    expect(readSaveQueue().maybeSaved).toBe(0);
 
     // Dropped again, and this time someone else is signed in when the page asks.
     const again = scriptedSave('Ada Reyes: here', ['throw']);
@@ -1435,7 +1504,7 @@ describe('saves dropped while the same person is still signed in', () => {
     sessionAccount = 'acct-b';
     prepareSaveQueue();
     await settle();
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 0 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 0 });
   });
 });
 
@@ -1474,7 +1543,7 @@ describe('what the page holds', () => {
     await expect(keepSave(kept.save)).resolves.toBe('not_kept');
     await jest.advanceTimersByTimeAsync(RESEND_MS * 2);
     expect(kept.save.send).not.toHaveBeenCalled();
-    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, checking: 0 });
+    expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 0 });
   });
 
   test('the account is learned once and reused for a first send made at once; a resend asks again', async () => {

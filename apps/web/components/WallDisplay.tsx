@@ -417,6 +417,10 @@ export default function WallDisplay() {
   // The quotes last read (null on a failed quotes read keeps these), and the
   // day's line picked from them.
   const quotesRef = useRef<LibraryQuote[]>([]);
+  // When the library on screen was last read. A failed quotes read keeps the quotes (above) but they
+  // are then dated, never shown as fresh (REREAD-6, 12A-F8): null while they are the last good read.
+  const [quotesStaleSince, setQuotesStaleSince] = useState<number | null>(null);
+  const quotesReadAtRef = useRef<number | null>(null);
   const [daily, setDaily] = useState<DailySaying | null>(null);
   const [lastGoodAt, setLastGoodAt] = useState<number | null>(null);
   const [connected, setConnected] = useState(true);
@@ -484,7 +488,14 @@ export default function WallDisplay() {
         roundsLive = roundsAreLive(nextTimer) || nextLive !== null;
         setLive(nextLive ? { ...nextLive, readAt: Date.now() } : null);
         setBoard(next);
-        if (library !== null) quotesRef.current = library;
+        if (library !== null) {
+          quotesRef.current = library;
+          quotesReadAtRef.current = Date.now();
+          setQuotesStaleSince(null);
+        } else if (quotesRef.current.length > 0 && quotesReadAtRef.current !== null) {
+          // A TV has no Retry: the next poll asks again.
+          setQuotesStaleSince(quotesReadAtRef.current);
+        }
         const source = sayingSource(quotesRef.current, 'anywhere');
         setDaily((previous) => keepDailySaying(previous, next.gym_day, source));
         setPaired(isPaired);
@@ -504,6 +515,10 @@ export default function WallDisplay() {
           setRoundTimer(error.timer ? { ...error.timer, readAt: Date.now() } : null);
           setLive(error.live ? { ...error.live, readAt: Date.now() } : null);
         }
+        if (!(error instanceof UnpairedReadError) && quotesRef.current.length > 0 && quotesReadAtRef.current !== null) {
+          // The whole read failed, so the quotes were not re-read either: dated, not fresh (12A-F8).
+          setQuotesStaleSince(quotesReadAtRef.current);
+        }
         if (!(error instanceof BoardMissError)) {
           // The read itself failed: no fresh timer, so back off as for any outage.
           roundsLive = false;
@@ -514,6 +529,8 @@ export default function WallDisplay() {
           setPaired(false);
           setBoard((previous) => (previous ? withoutPeople(previous) : previous));
           quotesRef.current = [];
+          quotesReadAtRef.current = null;
+          setQuotesStaleSince(null);
           setDaily(null);
         }
       } finally {
@@ -625,7 +642,7 @@ export default function WallDisplay() {
       <Masthead now={now} zone={zone} round={face ? <RoundPanel label={face.label} time={face.time} /> : null} roundLeads={roundLeads} />
 
       {showLive ? (
-        <LiveBoard board={board} zone={zone} daily={daily} live={liveShown} now={now} roundLeads={roundLeads} />
+        <LiveBoard board={board} zone={zone} daily={daily} quotesStaleSince={quotesStaleSince} live={liveShown} now={now} roundLeads={roundLeads} />
       ) : (
         <StandingBoard health={health} />
       )}
@@ -916,8 +933,8 @@ function Masthead({ now, zone, round, roundLeads }: { now: number | null; zone?:
 
 type ShownSession = WallLiveSession & { readAt: number };
 
-function LiveBoard(props: { board: WallBoard; zone?: string; daily: DailySaying | null; live: ShownSession | null; now: number | null; roundLeads: boolean }) {
-  const { board, zone, daily, live, now, roundLeads } = props;
+function LiveBoard(props: { board: WallBoard; zone?: string; daily: DailySaying | null; quotesStaleSince: number | null; live: ShownSession | null; now: number | null; roundLeads: boolean }) {
+  const { board, zone, daily, quotesStaleSince, live, now, roundLeads } = props;
   return (
     <>
       {/* The golden section, not a half: 1.618 to 1. As fractions rather than
@@ -943,7 +960,7 @@ function LiveBoard(props: { board: WallBoard; zone?: string; daily: DailySaying 
           </>
         )}
       </main>
-      <Marquee board={board} daily={daily} />
+      <Marquee board={board} daily={daily} quotesStaleSince={quotesStaleSince} zone={zone} />
     </>
   );
 }
@@ -1273,7 +1290,12 @@ function Today({ sessions, zone }: { sessions: readonly WallSession[]; zone?: st
  * a travelling sign is what a marquee IS. Under prefers-reduced-motion it
  * stops dead and becomes a list.
  */
-function Marquee({ board, daily }: { board: WallBoard; daily: DailySaying | null }) {
+/** The read-state line under a quote that came from a library the TV could not re-read (12A-F8). */
+export function quotesNotCheckedLine(sinceMs: number, zone?: string): string {
+  return `Quotes not checked since ${formatIn(new Date(sinceMs), zone, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
+}
+
+function Marquee({ board, daily, quotesStaleSince, zone }: { board: WallBoard; daily: DailySaying | null; quotesStaleSince: number | null; zone?: string }) {
   const items = board.marquee;
 
   if (items.length === 0) {
@@ -1320,6 +1342,9 @@ function Marquee({ board, daily }: { board: WallBoard; daily: DailySaying | null
             <span aria-hidden="true">5 · 13 · 34 · 89 · 233</span>
             <span className="sr-only">5, 13, 34, 89, 233 sessions</span>
           </p>
+        )}
+        {saying && daily && quotesStaleSince !== null && (
+          <p className="marquee-idle-status" role="status">{quotesNotCheckedLine(quotesStaleSince, zone)}</p>
         )}
       </section>
     );

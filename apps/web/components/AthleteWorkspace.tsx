@@ -2268,6 +2268,26 @@ export default function AthleteWorkspace() {
     };
   }, [loadCheckIn, loadTrainingCard, loadStoredSessions]);
 
+  /* The uncertain-answer re-read (28C-F8): true only when the existing
+     session read answers and its stored note is exactly what was sent (the
+     route stores the trimmed text the page sends). Never throws: a read
+     that fails is "not known to have landed". */
+  const sessionNoteIsStored = async (sessionId: string, value: string): Promise<boolean> => {
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/sessions/get`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: sessionId }),
+      });
+      if (!response.ok) return false;
+      const data = (await response.json()) as { found?: boolean; session?: { notes?: unknown } };
+      return data.found === true && typeof data.session?.notes === 'string' && data.session.notes === value;
+    } catch {
+      return false;
+    }
+  };
+
   /**
    * Publish the notes box to the open session -- or withdraw what was
    * published -- only when the athlete says so.
@@ -2309,6 +2329,13 @@ export default function AthleteWorkspace() {
     const write = async () => {
       // Queued behind an earlier publish, and check-out began meanwhile.
       if (checkingOutRef.current) return;
+      /* Did the note land? OK says yes; a 4xx is the server refusing, so no.
+         A 5xx or a thrown fetch (a reply lost on the way) is UNCERTAIN: the
+         write may have committed, so the page re-reads the session before
+         saying it failed (SESSNOTE-1, 28C-F8). A note the coach can read is
+         never reported as lost; a re-read that fails too still says it did
+         not reach the coach, as before. */
+      let landed = false;
       try {
         const response = await fetch(`${apiBase()}/api/pilot/sessions/update`, {
           method: 'POST',
@@ -2328,9 +2355,12 @@ export default function AthleteWorkspace() {
             updated_at: new Date().toISOString(),
           }),
         });
+        landed = response.ok || (response.status >= 500 && await sessionNoteIsStored(record.sessionId, value));
+      } catch {
+        landed = await sessionNoteIsStored(record.sessionId, value);
+      }
 
-        if (!response.ok) throw new Error('That did not reach your coach.');
-
+      if (landed) {
         storedNoteRef.current = { sessionId: record.sessionId, note: value };
         setActiveSessionRecord((current) => (
           current && current.sessionId === record.sessionId
@@ -2338,7 +2368,7 @@ export default function AthleteWorkspace() {
             : current
         ));
         setNotesSaveState('saved');
-      } catch {
+      } else {
         /* Only the UI state fails here. activeSessionRecord and storedNoteRef
            still hold what the server took last, which is what a coach can
            read, and nothing in this state machine may overwrite that. */

@@ -3705,3 +3705,63 @@ describe('TRAIN-2: an issued workout is drawn as one workout', () => {
     expect(screen.queryByTestId('issued-workout')).toBeNull();
   });
 });
+
+describe('TRAIN-3 PR b: staff move a gap on (22C-F8)', () => {
+  const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
+  const MOVE_PATH = '/api/pilot/progression/gaps/status';
+
+  function gapServer(startStatus: string, moveAnswer?: Response) {
+    const state = { status: startStatus };
+    const moves: unknown[] = [];
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const path = url.slice(url.indexOf('/api/'));
+      if (path === MOVE_PATH && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body));
+        moves.push(body);
+        if (moveAnswer) return moveAnswer;
+        state.status = body.action === 'defer' ? 'deferred' : body.action === 'complete' ? 'completed' : 'identified';
+        return ok({ gap: { ...GAP, status: state.status } });
+      }
+      if (path.includes('/progression/gaps')) return ok({ items: [{ ...GAP, status: state.status }] });
+      if (path.includes('/api/pilot/training-holds')) return ok({ ok: true, holds: [] });
+      if (path.includes('/rabbit-holes/get')) return ok({ ok: true, rabbit_holes: [] });
+      return ok({ items: [] });
+    });
+    return { fetchMock, moves };
+  }
+
+  test('an open gap offers Mark done and Defer; Defer posts one action and the card then offers Reopen', async () => {
+    const { fetchMock, moves } = gapServer('identified');
+    await renderWithAthlete(fetchMock);
+
+    expect(screen.queryByRole('button', { name: 'Reopen' })).toBeNull();
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Defer' }));
+    });
+
+    expect(moves).toEqual([{ gap_id: 'gap-1', athlete_id: 'athlete-001', action: 'defer' }]);
+    expect(await screen.findByRole('button', { name: 'Reopen' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Defer' })).toBeNull();
+  });
+
+  test('a completed gap offers no control', async () => {
+    const { fetchMock } = gapServer('completed');
+    await renderWithAthlete(fetchMock);
+    await screen.findByText(GAP.gap_description);
+    expect(screen.queryByRole('button', { name: /^(Mark done|Defer|Reopen)$/ })).toBeNull();
+  });
+
+  test('a refused move says nothing changed and the card keeps its status', async () => {
+    const refused = { ok: false, status: 409, json: async () => ({}) } as Response;
+    const { fetchMock } = gapServer('identified', refused);
+    await renderWithAthlete(fetchMock);
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Mark done' }));
+    });
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Nothing changed');
+    expect(screen.getByRole('button', { name: 'Mark done' })).toBeTruthy();
+  });
+});
