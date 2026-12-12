@@ -663,6 +663,11 @@ async function saveContactLevels(
 // and P22's words. This reads it back from what is stored, as a resend of the finish's key does
 // (storedContactLevels), for the caller's OWN most recent run only, and only when that run is settled:
 // once a newer session has started, the answer is gone, as it goes from the screen at the next start.
+// ONLY WHAT WAS STORED: the record keeps each member's level and, for one not saved, the reason code;
+// never P22's words or notes, which a resend reads again "as P22 says them now". Read again here, a
+// restriction recorded after the finish would show words the coach never saw then. So this answer
+// carries the stored reasons alone (a member P22 held back is still named as not saved) and no P22
+// note: never anything the finish did not say.
 // Who reads: the coach who delivered the run, while staff here now (the gym list's own test); nobody
 // else, whatever their role. Writes nothing.
 
@@ -701,10 +706,19 @@ export async function latestFinishAnswer(actor: ActorIdentity): Promise<LatestFi
       run_state: run.run_state,
       started_at: run.started_at,
       ended_at: run.ended_at,
-      answer: await storedContactLevels(client, actor, run, []),
+      answer: onlyWhatWasStored(await storedContactLevels(client, actor, run, [])),
     };
   });
 }
+
+/** The stored levels and reasons, without P22's words or notes as read again now (latestFinishAnswer). */
+const onlyWhatWasStored = (answer: ContactLevelsAnswer): ContactLevelsAnswer => ({
+  contact_levels: {
+    ...answer.contact_levels,
+    not_saved: answer.contact_levels.not_saved.map(({ athlete_id, reason }) => ({ athlete_id, reason })),
+  },
+  medical_restriction_notes: [],
+});
 
 /**
  * A resend of a finish whose key already landed: what that finish saved, writing nothing. It answers

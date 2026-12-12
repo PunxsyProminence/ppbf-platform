@@ -1753,7 +1753,6 @@ describe('a class with a plan (SP-4a)', () => {
 // FLOOR-1 (27D-F5; Q2 A on #2644): after a reload or a return, the last finish's answer is read back
 // from what is stored and shown as a fresh finish shows it, until the next start.
 describe('the finish answer after a reload', () => {
-  const HELD = 'Not saved: A USA Boxing medical restriction is on file for this member. No sparring until a later day.';
   const STORED_NOTE = {
     key: 'no_current_physical', athlete_id: 'ath-2', text: 'No current physical on file: test text.',
     sources: ['EXT-USAMB-PHYS'], lines: [], display: 'full', event_id: '33333333-3333-4333-8333-333333333333',
@@ -1765,23 +1764,31 @@ describe('the finish answer after a reload', () => {
     contact_levels: {
       state: 'saved',
       saved: [{ athlete_id: 'ath-2', contact_level: 'controlled_sparring' }],
-      not_saved: [{ athlete_id: 'ath-1', reason: 'MEDICAL_RESTRICTION', message: HELD }],
+      // Stored reasons only: P22's words are not kept, so the reload does not re-word them.
+      not_saved: [{ athlete_id: 'ath-1', reason: 'MEDICAL_RESTRICTION' }],
     },
     medical_restriction_notes: [],
     app_notes: { notes: [STORED_NOTE], unchecked: [] },
     names: { 'ath-1': 'Ada Reyes', 'ath-2': 'Ben Ortiz' },
   };
 
-  test('no session live: the line, the member held back and the note with Seen, from what is stored', async () => {
+  test('no session live: the line with when it ended, the member held back and the note with Seen, from what is stored', async () => {
     const { fetchMock } = serve({ finish: () => jsonResponse({ finish: FINISH }) });
     await open();
-    const line = await screen.findByText('This session was recorded as abandoned. It is settled and can no longer be changed from this screen.');
+    const line = await screen.findByText(/^This session was recorded as abandoned when it ended on .+\. It is settled and can no longer be changed from this screen\.$/);
     const outcome = screen.getByTestId('contact-levels-outcome');
     expect(line.compareDocumentPosition(outcome) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(outcome).getByTestId('contact-levels-p22')).toHaveTextContent(`Ada Reyes: ${HELD}`);
+    expect(within(outcome).getByTestId('contact-levels-member-not-saved')).toHaveTextContent('No contact level was saved for Ada Reyes.');
+    expect(within(outcome).queryByTestId('contact-levels-p22')).toBeNull();
     expect(within(outcome).getByTestId('app-note-no_current_physical')).toHaveTextContent('About Ben Ortiz.');
     expect(within(outcome).getByRole('button', { name: 'Seen' })).toBeInTheDocument();
     expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('finish_answer=latest'))).toHaveLength(1);
+  });
+
+  test('notes that could not be read are said so, never "no notes"', async () => {
+    serve({ finish: () => jsonResponse({ finish: { ...FINISH, app_notes: null } }) });
+    await open();
+    expect(await screen.findByTestId('app-notes-not-checked')).toHaveTextContent('That does not mean there are none.');
   });
 
   test('it goes at the next start, as a fresh answer does', async () => {

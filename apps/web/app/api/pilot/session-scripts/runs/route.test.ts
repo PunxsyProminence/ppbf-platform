@@ -579,11 +579,21 @@ describe('GET runs?finish_answer=latest -- the finish answer after a reload (FLO
     expect(mockGetLive).not.toHaveBeenCalled();
   });
 
+  it('only showings recorded at the finish go: a note with no showing, and "could not check" lines of this read, are left out', async () => {
+    mockLatest.mockResolvedValue(LATEST);
+    const unrecorded = { ...NOTE, key: 'usab_pairing', event_id: null };
+    const unchecked = { key: 'masters_check', athlete_id: 'ath-2', reason: 'could_not_read', detail: 'x' };
+    mockNotes.mockResolvedValue({ notes: [NOTE, unrecorded] as never, unchecked: [unchecked] as never });
+    expect((await (await GET(latestGet())).json()).finish.app_notes).toEqual({ notes: [NOTE], unchecked: [] });
+  });
+
   it('no sparring level saved: no app_notes field; notes that cannot be read: null', async () => {
     mockLatest.mockResolvedValue(LATEST);
     mockNotes.mockResolvedValueOnce(undefined);
     expect((await (await GET(latestGet())).json()).finish).not.toHaveProperty('app_notes');
     mockNotes.mockRejectedValueOnce(new Error('boom'));
+    expect((await (await GET(latestGet())).json()).finish.app_notes).toBeNull();
+    mockNotes.mockResolvedValueOnce(null);
     expect((await (await GET(latestGet())).json()).finish.app_notes).toBeNull();
   });
 

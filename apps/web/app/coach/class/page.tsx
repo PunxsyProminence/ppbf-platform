@@ -12,6 +12,7 @@ import SessionScriptLiveDelivery, { RUN_GONE } from '@/components/SessionScriptL
 import { SessionContactLevelsOutcome, type SettledContactLevels } from '@/components/SessionContactLevels';
 import SessionClassPicker, { type ClassChoiceInfo } from '@/components/SessionClassPicker';
 import { apiBase } from '@/lib/apiBase';
+import { formatGymDateTime } from '@/src/lib/gymTime';
 import { fetchOwnLiveRun, startClassSession, startRefusalWords } from '@/src/client/startClassSession';
 import { classPlanStart, defaultClassChoice, type ClassChoice, type TieableClassView } from '@/src/shared/sessionClassChoice';
 import type { LiveSessionScriptRun } from '@/src/server/pilot/sessionScriptRuns';
@@ -176,7 +177,10 @@ function ClassScreen() {
       },
       names,
     };
-    const recorded = `recorded as ${finish.run_state}. It is settled and can no longer be changed from this screen.`;
+    // Read back later, so the line says when it ended (reviewer A): it may be hours or days ago.
+    const ended = typeof finish.ended_at === 'string' ? formatGymDateTime(finish.ended_at) : null;
+    const recorded = `recorded as ${finish.run_state}${ended ? ` when it ended on ${ended}` : ''}. `
+      + 'It is settled and can no longer be changed from this screen.';
     lastSettled.current = {
       runId: finish.run_id,
       said: `This session was ${recorded}`,

@@ -962,7 +962,7 @@ describe('the finish answer after a reload', () => {
     return rows[0].n;
   }
 
-  test('the caller\'s last settled session with levels: its stored answer, P22\'s words read again, nothing written', async () => {
+  test('the caller\'s last settled session with levels: what was stored, without P22\'s words read again, nothing written', async () => {
     const gym = await newGym('latest');
     const runId = await liveRunWith(gym, [gym.ada, gym.ben]);
     await restrict(gym, gym.ada);
@@ -979,13 +979,34 @@ describe('the finish answer after a reload', () => {
         contact_levels: {
           state: 'saved',
           saved: members([gym.ben, 'conditioned']),
-          not_saved: [{ athlete_id: gym.ada, reason: 'MEDICAL_RESTRICTION', message: expect.stringMatching(P22_WORDS) }],
+          not_saved: [{ athlete_id: gym.ada, reason: 'MEDICAL_RESTRICTION' }],
         },
         medical_restriction_notes: [],
       },
     });
-    expect(latest?.answer).toEqual(finished.extra);
+    // The finish said more (P22's words, read when it ran); the reload says only what was stored.
+    expect((finished.extra as ContactLevelsAnswer).contact_levels.not_saved[0]).toEqual(expect.objectContaining({ message: expect.stringMatching(P22_WORDS) }));
     expect({ audits: await auditCount(gym), notes: await appNoteEvents(gym), stored: await stored(gym, runId) }).toEqual(before);
+  });
+
+  test('a restriction recorded after the finish adds no words and no note the finish did not show', async () => {
+    const gym = await newGym('latest-after');
+    const runId = await liveRunWith(gym, [gym.ada]);
+    await finishWith(gym, runId, { session: null, members: members([gym.ada, 'conditioned']) });
+    await restrict(gym, gym.ada, gymDayBefore(1));
+    expect((await latestFinishAnswer(gym.coach))?.answer).toEqual({
+      contact_levels: { state: 'saved', saved: members([gym.ada, 'conditioned']), not_saved: [] },
+      medical_restriction_notes: [],
+    });
+  });
+
+  test('levels saved, then another session abandoned without levels: nothing (the latest is that one)', async () => {
+    const gym = await newGym('latest-abandoned');
+    const first = await liveRunWith(gym, [gym.ada]);
+    await finishWith(gym, first, { session: null, members: members([gym.ada, 'none']) });
+    const second = await liveRunWith(gym, []);
+    await finishSessionScriptRun(gym.organizationId, gym.coach.accountId, second, { runState: 'abandoned' });
+    expect(await latestFinishAnswer(gym.coach)).toBeNull();
   });
 
   test('a newer session started: nothing of the last one', async () => {

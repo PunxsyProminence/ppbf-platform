@@ -124,6 +124,8 @@ export async function GET(request: NextRequest) {
  * latestFinishAnswer, with the P14 notes as the finish showed them (replayed: their Seen read back,
  * nothing recorded; null when they could not be read; absent when nobody saved at a sparring level, as
  * the finish answers) and the names of the members it names, from the gym list this caller reads.
+ * Only showings recorded at the finish go: a note evaluated again now that has no showing was never
+ * shown then, and "could not be checked" lines are of this read, not of the finish.
  */
 async function finishAnswerFor(actor: Parameters<typeof latestFinishAnswer>[0]) {
   const latest = await latestFinishAnswer(actor);
@@ -138,7 +140,9 @@ async function finishAnswerFor(actor: Parameters<typeof latestFinishAnswer>[0]) 
       saved: latest.answer.contact_levels.saved,
       replay: true,
     });
-    notes = appNotes === undefined ? {} : { app_notes: appNotes };
+    notes = appNotes === undefined || appNotes === null
+      ? (appNotes === null ? { app_notes: null } : {})
+      : { app_notes: { notes: appNotes.notes.filter((note) => typeof note.event_id === 'string'), unchecked: [] } };
   } catch {
     notes = { app_notes: null };
   }
