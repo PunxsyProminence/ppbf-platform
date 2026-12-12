@@ -195,6 +195,37 @@ describe('POST /api/pilot/sessions/get, D18 adult read-back', () => {
     expect(dobReads()).toHaveLength(0);
   });
 
+  test('a failed dob read is treated as a minor: today\'s body, never an error', async () => {
+    mockRequirePrincipal.mockResolvedValue(athlete());
+    const quiet = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockQueryOne.mockImplementation(async (sql: string) => {
+      if (String(sql).includes('to_char(dob')) throw new Error('pool timeout');
+      return answer(sql);
+    });
+
+    const response = await post();
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ found: true, session: FAMILY });
+    quiet.mockRestore();
+  });
+
+  test.each([
+    ['organization_admin', 200],
+    ['admin', 200],
+    ['platform_owner', 403],
+    ['board', 403],
+  ] as const)('%s: the same answer as before (row or refusal), and no dob is read', async (role, status) => {
+    mockRequirePrincipal.mockResolvedValue(principal({ role: role as PilotPrincipal['role'], accountId: `acct-${role}` }));
+    storedDob = { dob: '1990-05-01' };
+
+    const response = await post();
+
+    expect(response.status).toBe(status);
+    if (status === 200) expect(await response.json()).toEqual({ found: true, session: STORED });
+    expect(dobReads()).toHaveLength(0);
+  });
+
   test('a parent is still refused, and no dob is read', async () => {
     mockRequirePrincipal.mockResolvedValue(principal({ role: 'parent', accountId: 'acct-parent-1' }));
     storedDob = { dob: '1990-05-01' };

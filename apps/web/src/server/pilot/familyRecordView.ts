@@ -209,19 +209,26 @@ export function toAdultOwnSession(row: StoredSession): AdultOwnSession {
  * birth says 18 or over on the gym's day (isMinor, src/lib/minorAge.ts). A
  * missing, unreadable or removed row is false: an unknown age is a minor
  * (OD-2026-10-04-010). Same read as athlete/injuries/route.ts isAdultHere.
+ * A read that fails is also false, as there: the caller then gets today's
+ * family answer, so a minor's own read never fails on this extra query.
  */
 export async function athleteIsAdultOnFile(
   organizationId: string,
   athleteId: string,
   now: Date = new Date(),
 ): Promise<boolean> {
-  const row = await queryOne<{ dob: string | null }>(
-    `select to_char(dob, 'YYYY-MM-DD') as dob
-       from pilot.athletes
-      where organization_id = $1 and athlete_id = $2 and deleted_at is null`,
-    [organizationId, athleteId],
-  );
-  return row !== null && row !== undefined && !isMinor(row.dob, now);
+  try {
+    const row = await queryOne<{ dob: string | null }>(
+      `select to_char(dob, 'YYYY-MM-DD') as dob
+         from pilot.athletes
+        where organization_id = $1 and athlete_id = $2 and deleted_at is null`,
+      [organizationId, athleteId],
+    );
+    return row !== null && row !== undefined && !isMinor(row.dob, now);
+  } catch (error) {
+    console.error('sessions read: age read failed', error instanceof Error ? error.name : 'unknown');
+    return false;
+  }
 }
 
 export async function toFamilyCoachReviews(
