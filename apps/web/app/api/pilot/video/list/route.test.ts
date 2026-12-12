@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 
 import { GET } from './route';
 import { athleteIdsForCoach } from '@/src/server/pilot/access';
+import { organizationActionableRoster } from '@/src/server/pilot/coachAthleteRoster';
 import { query } from '@/src/server/pilot/db';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { REFUSED_TEAM_CLIP_SQL } from '@/src/server/pilot/refusedTeamClips';
@@ -27,6 +28,11 @@ jest.mock('@/src/server/pilot/access', () => {
   return { ...actual, athleteIdsForCoach: jest.fn(async () => []) };
 });
 
+// The coach's whole-gym list (COACHREACH-1, OD-2026-10-11-007) is faked at its
+// one read, empty by default, so it never consumes a staged mockQuery result
+// meant for the video query.
+jest.mock('@/src/server/pilot/coachAthleteRoster', () => ({ organizationActionableRoster: jest.fn(async () => []) }));
+
 // The tagged-clip predicate (videoClipTags.ts). Doubled with a sentinel so
 // these tests can see WHERE it lands; the embedded-pg suite proves the real
 // predicate, and that it is empty before the migration is applied.
@@ -45,6 +51,7 @@ const mockRequirePrincipal = requirePrincipal as jest.Mock;
 const mockStaffNames = staffNamesByAccount as jest.Mock;
 const mockQuery = query as jest.Mock;
 const mockAthleteIdsForCoach = athleteIdsForCoach as jest.Mock;
+const mockRoster = organizationActionableRoster as jest.Mock;
 
 afterEach(() => {
   jest.clearAllMocks();
@@ -93,6 +100,7 @@ describe('GET /api/pilot/video/list', () => {
     const res = await GET(request());
     expect(res.status).toBe(200);
     expect(mockQuery).toHaveBeenCalledWith(expect.stringContaining("status = 'ready'"), ['org-1', 'ath-1', 50]);
+    expect(mockRoster).not.toHaveBeenCalled();
   });
 
   test("a deleted athlete's surviving session is refused before any video is read", async () => {
@@ -128,6 +136,7 @@ describe('GET /api/pilot/video/list', () => {
     const res = await GET(request('http://localhost/api/pilot/video/list?athlete_id=ath-1'));
     expect(res.status).toBe(200);
     expect(mockQuery).toHaveBeenCalledWith(expect.stringContaining("status = 'ready'"), ['org-1', 'ath-1', 50]);
+    expect(mockRoster).not.toHaveBeenCalled();
   });
 
   test('403 when parent is not linked to the athlete', async () => {
@@ -145,9 +154,11 @@ describe('GET /api/pilot/video/list', () => {
     mockQuery.mockResolvedValueOnce([{ video_session_id: 'v1', athlete_id: 'ath-1' }]);
     const res = await GET(request('http://localhost/api/pilot/video/list?athlete_id=ath-1'));
     expect(res.status).toBe(200);
+    // A named athlete is the access gate's question, not the list's.
+    expect(mockRoster).not.toHaveBeenCalled();
   });
 
-  test('403 when coach requests an unassigned athlete (cross-athlete)', async () => {
+  test("403 when a coach names an athlete who is not a live athlete of their own gym", async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach' }));
     const { queryOne } = jest.requireMock('@/src/server/pilot/db');
     queryOne.mockResolvedValueOnce(null);
@@ -155,28 +166,36 @@ describe('GET /api/pilot/video/list', () => {
     expect(res.status).toBe(403);
   });
 
-  test('coach without athlete_id sees the athletes they reach (own and covered) AND unassigned video', async () => {
-    // The old name for this test said "scoped to assigned athletes only",
-    // which the query has never done -- it also returns athlete_id is null.
-    // A test name is where the next reader forms their belief about scope, so
-    // it now says what the SQL actually does. The breadth is intended and
-    // owner-confirmed (2026-08-08); see the route's own comment for why.
-    //
-    // The assigned half is athleteIdsForCoach's list (coach of record UNION
-    // active coverage), passed as an array parameter: the covered athlete's
-    // footage is in, and the SQL no longer narrows on coach_id by itself.
+  test("COACHREACH-1: coach without athlete_id sees every live athlete of their own gym AND unassigned video", async () => {
+    // Unassigned footage (athlete_id is null) is intended and owner-confirmed
+    // (2026-08-08); see the route's own comment. The attributed half is the
+    // coach's whole live gym (OD-2026-10-11-007): Video Analysis is not a
+    // labelled "my athletes" list. A coach assigned nothing still sees it.
     mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach' }));
-    mockAthleteIdsForCoach.mockResolvedValueOnce(['ath-own', 'ath-covered']);
+    mockAthleteIdsForCoach.mockResolvedValueOnce([]);
+    mockRoster.mockResolvedValueOnce([{ athlete_id: 'ath-own' }, { athlete_id: 'ath-unassigned' }]);
     mockQuery.mockResolvedValueOnce([]);
     const res = await GET(request());
     expect(res.status).toBe(200);
 
-    expect(mockAthleteIdsForCoach).toHaveBeenCalledWith('org-1', 'acct-1');
+    expect(mockRoster).toHaveBeenCalledWith('org-1');
+    expect(mockAthleteIdsForCoach).not.toHaveBeenCalled();
     const [sql, params] = mockQuery.mock.calls[0];
     expect(sql).toEqual(expect.stringContaining('athlete_id = any($2::text[])'));
     expect(sql).not.toEqual(expect.stringContaining('coach_id = $2'));
     expect(sql).toEqual(expect.stringContaining('athlete_id is null'));
-    expect(params).toEqual(['org-1', ['ath-own', 'ath-covered'], 50]);
+    expect(params).toEqual(['org-1', ['ath-own', 'ath-unassigned'], 50]);
+  });
+
+  test("COACHREACH-1: a coach's list is read for the principal's own organization only", async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach', organizationId: 'org-2' }));
+    mockRoster.mockResolvedValueOnce([{ athlete_id: 'ath-7' }]);
+    mockQuery.mockResolvedValueOnce([]);
+    expect((await GET(request())).status).toBe(200);
+    expect(mockRoster).toHaveBeenCalledTimes(1);
+    expect(mockRoster).toHaveBeenCalledWith('org-2');
+    const [, params] = mockQuery.mock.calls[0];
+    expect(params).toEqual(['org-2', ['ath-7'], 50]);
   });
 
   test('the coach listing deliberately does NOT pin status, unlike athlete and parent', async () => {
@@ -378,6 +397,7 @@ describe('GET /api/pilot/video/list', () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.items).toHaveLength(2);
+    expect(mockRoster).not.toHaveBeenCalled();
   });
 
   describe('limit validation', () => {

@@ -116,6 +116,12 @@ function CoachSessionScripts() {
     (detail?.blocks ?? []).filter(blockNeedsDrillText).map((block) => block.drill_id as string),
   );
   const [detailLoading, setDetailLoading] = useState(false);
+  // THE PLAN AS IT WAS DELIVERED (26C-F4). True when the open plan was opened from a past run's
+  // version, not from the list: it is shown read only, with no start, schedule, edit or retire, so
+  // an old version is never run or changed from here. The read is the same GET as any open plan.
+  // The lock is on this screen only; the server's own refusals (a superseded version cannot be
+  // edited or started) are unchanged.
+  const [pastVersion, setPastVersion] = useState(false);
   const [detailError, setDetailError] = useState('');
 
   // What has actually been delivered from the open plan: the settled runs,
@@ -275,7 +281,7 @@ function CoachSessionScripts() {
     }
   }, [classChoice, router, startBusyScriptId]);
 
-  const loadDeliveries = useCallback(async (scriptId: string) => {
+  const loadDeliveries = useCallback(async (scriptId: string, isCurrent: () => boolean = () => true) => {
     setDeliveries([]);
     setDeliveriesState('loading');
     try {
@@ -285,9 +291,11 @@ function CoachSessionScripts() {
       );
       if (!response.ok) throw new Error('history');
       const payload = (await response.json()) as { runs?: SessionScriptRunRow[] };
+      if (!isCurrent()) return;
       setDeliveries(payload.runs ?? []);
       setDeliveriesState('loaded');
     } catch {
+      if (!isCurrent()) return;
       setDeliveries([]);
       setDeliveriesState('unavailable');
     }
@@ -309,12 +317,20 @@ function CoachSessionScripts() {
     heading?.scrollIntoView?.({ block: 'center' });
   }, [focusDetail]);
 
-  const openScript = useCallback(async (scriptId: string) => {
+  // Only the latest open may fill the panel (RUNS-1 review): a slow read of a past version that
+  // lands after the coach opened the current plan must not show that old version with Start, Edit
+  // and Retire, and a late read of anything must not replace what a save just put there.
+  const openSeq = useRef(0);
+  const openScript = useCallback(async (scriptId: string, options: { pastVersion?: boolean } = {}) => {
+    openSeq.current += 1;
+    const seq = openSeq.current;
+    const isCurrent = () => openSeq.current === seq;
     // Clearing the previous script's detail and error together: leaving either
     // in place shows one script's blocks -- or one script's failure -- under
     // another script's name while the new one loads. The delivery history is
     // cleared on the same principle.
     setOpenScriptId(scriptId);
+    setPastVersion(options.pastVersion === true);
     setFocusDetail((count) => count + 1);
     setDetail(null);
     setDetailError('');
@@ -336,16 +352,18 @@ function CoachSessionScripts() {
         );
         if (!response.ok) throw new Error('That session plan could not be opened.');
         const payload = (await response.json()) as { script?: ScriptDetail };
+        if (!isCurrent()) return;
         setDetail(payload.script ?? null);
       } catch (error) {
+        if (!isCurrent()) return;
         setDetail(null);
         setDetailError(error instanceof Error ? error.message : 'That session plan could not be opened.');
       } finally {
-        setDetailLoading(false);
+        if (isCurrent()) setDetailLoading(false);
       }
     })();
 
-    const historyRead = loadDeliveries(scriptId);
+    const historyRead = loadDeliveries(scriptId, isCurrent);
 
     await Promise.all([detailRead, historyRead]);
   }, [loadDeliveries]);
@@ -365,6 +383,10 @@ function CoachSessionScripts() {
 
   const planSaved = useCallback((outcome: SessionScriptEditOutcome | null, saved: ScriptDetail | null, because?: SessionScriptEditBecause) => {
     setEditing(false);
+    // What a save shows is the current plan: any open still in flight is dropped, and the panel is
+    // never left marked as a past version.
+    openSeq.current += 1;
+    setPastVersion(false);
     if (outcome === null || saved === null) {
       // Saved, but what was saved did not arrive. The plan on screen is the one
       // from before the save, so it is closed rather than shown as current.
@@ -423,6 +445,8 @@ function CoachSessionScripts() {
       if (response.ok) {
         void load();
         if (!retired && payload?.script) {
+          openSeq.current += 1;
+          setPastVersion(false);
           setDetail(payload.script);
           setLiveNotice('');
           setEditNotice('This plan is back in the list.');
@@ -474,6 +498,8 @@ function CoachSessionScripts() {
       if (response.ok) {
         void load();
         if (payload?.script) {
+          openSeq.current += 1;
+          setPastVersion(false);
           setDetail(payload.script);
           setLiveNotice('');
           setEditNotice(`${plan.name} is marked coach reviewed.`);
@@ -650,7 +676,7 @@ function CoachSessionScripts() {
                   disabled={saving || editing}
                   className="btn btn--ghost mt-[var(--s4)] disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  {openScriptId === script.script_id ? 'Showing plan' : 'Open plan'}
+                  {openScriptId === script.script_id && !pastVersion ? 'Showing plan' : 'Open plan'}
                 </button>
               </article>
             ))}
@@ -675,6 +701,11 @@ function CoachSessionScripts() {
 
             {!detailLoading && !detailError && detail && (
               <>
+                {pastVersion && (
+                  <p role="status" className="t-body mt-[var(--s3)] rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.35)] bg-[rgba(0,0,0,.28)] px-[var(--s4)] py-[var(--s3)] text-[color:var(--brass-300)]">
+                    {`Version ${detail.version}, as it was delivered. Read only: start, schedule or edit a plan from the list above.`}
+                  </p>
+                )}
                 {detail.reset_protocol.trim() !== '' && (
                   <div className="mt-[var(--s4)] rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s4)]">
                     <p className="t-label">Reset protocol</p>
@@ -704,7 +735,7 @@ function CoachSessionScripts() {
                     on screen. */}
                 {/* A retired plan is kept and can be read here. It offers one
                     thing: bringing it back. Start and Edit return with it. */}
-                {detail.authoring_state === 'retired' && (
+                {!pastVersion && detail.authoring_state === 'retired' && (
                   <div className="mt-[var(--s4)]">
                     <p className="t-body text-[color:var(--bone-300)]">
                       This plan is retired. It is kept, and is left out of the list unless retired plans are shown.
@@ -720,7 +751,7 @@ function CoachSessionScripts() {
                   </div>
                 )}
 
-                {!editing && detail.authoring_state !== 'retired' && (
+                {!editing && !pastVersion && detail.authoring_state !== 'retired' && (
                   <div className="mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]">
                     {/* The class choice, repeated by the start it belongs to (CF-08): the picker
                         is at the top of the page, a long scroll above this button. */}
@@ -783,7 +814,7 @@ function CoachSessionScripts() {
                     )}
                   </div>
                 )}
-                {!editing && confirmRetireId === detail.script_id && (
+                {!editing && !pastVersion && confirmRetireId === detail.script_id && (
                   <div className="mt-[var(--s3)] space-y-[var(--s3)] rounded-[var(--r-md)] border-2 border-[color:var(--brass-300)] bg-[rgba(0,0,0,.28)] p-[var(--s3)]">
                     <p className="text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">
                       Retire this plan? It leaves the plan list. It is kept, and you can bring it back.
@@ -971,7 +1002,19 @@ function CoachSessionScripts() {
                         {run.run_state === 'abandoned' && 'Abandoned'}
                         {run.run_state === null && 'Recorded before live delivery tracking'}
                       </span>
-                      <span className="t-label text-[color:var(--bone-400)]">Plan version {run.script_version}</span>
+                      {run.script_id ? (
+                        <button
+                          type="button"
+                          className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-60"
+                          disabled={saving || editing}
+                          aria-label={`Open plan version ${run.script_version}, as delivered ${typeof run.delivered_on === 'string' ? formatCalendarDay(run.delivered_on.slice(0, 10)) : run.delivered_on}`}
+                          onClick={() => void openScript(run.script_id as string, { pastVersion: true })}
+                        >
+                          {`Open plan version ${run.script_version}`}
+                        </button>
+                      ) : (
+                        <span className="t-label text-[color:var(--bone-400)]">Plan version {run.script_version}</span>
+                      )}
                     </div>
                     {/* Only what the coach actually recorded. A null count is
                         "not stated", never rendered as zero. */}
@@ -1006,7 +1049,11 @@ function CoachSessionScripts() {
 
         {/* Every session the gym has ended, plain ones included (F-067). It is not shown over a
             live session, so it is mounted, and reads, again once a session ends here. */}
-        <FinishedSessions />
+        {/* Disabled while a plan is being edited or saved, as "Open plan" is: opening would drop the edit. */}
+        <FinishedSessions
+          onOpenVersion={(scriptId) => void openScript(scriptId, { pastVersion: true })}
+          openVersionDisabled={saving || editing}
+        />
         </>)}
 
       {/* The four words, at the foot of the page — the same foot the
