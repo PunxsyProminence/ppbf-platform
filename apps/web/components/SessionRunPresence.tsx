@@ -206,6 +206,7 @@ export default function SessionRunPresence({
   onMarkedForFinish,
   onRunNotLive,
   isFinishWaiting,
+  rereadKey = 0,
 }: {
   runId: string;
   /** The session is tied to a class (D4): marks here also go on its register. */
@@ -231,6 +232,11 @@ export default function SessionRunPresence({
   onRunNotLive?: () => void;
   /** Whether a finish is kept and waiting now: once it lands this list goes, so a refusal is said in the page's list. */
   isFinishWaiting?: () => boolean;
+  /**
+   * Read the marks again each time this changes from its first value (lane FLOOR-1): End session was
+   * refused because someone is marked here whom this list has not read yet.
+   */
+  rereadKey?: number;
 }) {
   const [readingState, setReading] = useState<Reading | null>(null);
   const [filter, setFilter] = useState('');
@@ -304,6 +310,10 @@ export default function SessionRunPresence({
   useEffect(() => {
     void read();
   }, [read]);
+  const firstRereadKey = useRef(rereadKey);
+  useEffect(() => {
+    if (rereadKey !== firstRereadKey.current) void read();
+  }, [read, rereadKey]);
 
   // An answer for another class is not this class's: until this class's read lands, it is loading.
   const register: RegisterReading | { state: 'loading' } | null = useMemo(() => {

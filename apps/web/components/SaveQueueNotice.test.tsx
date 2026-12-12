@@ -5,7 +5,7 @@
 import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
-import SaveQueueNotice, { FAILED_WORDS, UNKNOWN_WORDS, WAITING_WORDS, checkingWords, notSentWords } from './SaveQueueNotice';
+import SaveQueueNotice, { FAILED_WORDS, UNKNOWN_WORDS, WAITING_WORDS, checkingWords, maybeSavedWords, notSentWords } from './SaveQueueNotice';
 import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
 import { RESEND_MS, keepSave, prepareSaveQueue, resetSaveQueueForTests, type KeptSave } from '@/src/lib/saveQueue';
 
@@ -144,8 +144,32 @@ test('after saves were dropped unsent, the person who made them is told how many
     await jest.advanceTimersByTimeAsync(0);
   });
   const line = screen.getByRole('alert');
-  expect(line).toHaveTextContent(notSentWords(1));
+  expect(line).toHaveTextContent(maybeSavedWords(1));
+  expect(line).not.toHaveTextContent(notSentWords(1));
   expect(line).not.toHaveTextContent('Ada Reyes');
+});
+
+test('a save sent with no answer and one never sent are told apart, and OK clears both', async () => {
+  render(<SaveQueueNotice />);
+  await act(async () => {
+    await keepSave(save('Ada Reyes: here', ['throw']));
+    await jest.advanceTimersByTimeAsync(0);
+    await keepSave(save('Ben Ortiz: here', [answer(200)]));
+    await jest.advanceTimersByTimeAsync(0);
+  });
+  await act(async () => {
+    clearRoleSession();
+    prepareSaveQueue();
+    await jest.advanceTimersByTimeAsync(0);
+  });
+  const line = screen.getByRole('alert');
+  expect(line).toHaveTextContent(maybeSavedWords(1));
+  expect(line).toHaveTextContent(notSentWords(1));
+  expect(maybeSavedWords(2)).not.toMatch(/not sent/);
+  await act(async () => {
+    screen.getByRole('button', { name: 'OK' }).click();
+  });
+  expect(screen.queryByRole('alert')).toBeNull();
 });
 
 test('while the page checks again who is signed in, only a count shows, with no names', async () => {

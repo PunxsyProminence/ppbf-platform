@@ -156,6 +156,28 @@ describe('who is marked here, for the finish\'s contact levels (lane SP14)', () 
     expect(Object.keys(onMarkedForFinish.mock.calls.at(-1)?.[0][0])).toEqual(['athlete_id', 'full_name']);
   });
 
+  // FLOOR-1 (27D-F3): End session refused for someone this list has not read yet.
+  test('a changed rereadKey reads the marks again and hands over who is marked now; the same key does not', async () => {
+    const onMarkedForFinish = jest.fn();
+    let present = [ADA];
+    serve(() => read(present));
+    let view: ReturnType<typeof render> | undefined;
+    await act(async () => {
+      view = render(<SessionRunPresence runId="ssrun 1" onMarkedForFinish={onMarkedForFinish} rereadKey={0} />);
+    });
+    expect(gets.filter((call) => call.url.endsWith('/athletes'))).toHaveLength(1);
+    present = [ADA, CY];
+    await act(async () => {
+      view?.rerender(<SessionRunPresence runId="ssrun 1" onMarkedForFinish={onMarkedForFinish} rereadKey={0} />);
+    });
+    expect(gets.filter((call) => call.url.endsWith('/athletes'))).toHaveLength(1);
+    await act(async () => {
+      view?.rerender(<SessionRunPresence runId="ssrun 1" onMarkedForFinish={onMarkedForFinish} rereadKey={1} />);
+    });
+    expect(gets.filter((call) => call.url.endsWith('/athletes'))).toHaveLength(2);
+    expect(onMarkedForFinish).toHaveBeenLastCalledWith([ADA, CY]);
+  });
+
   test('a list that could not be read is "unreadable", never nobody', async () => {
     const { onMarkedForFinish, answer } = await showMarked(() => respond({ error: 'boom' }, 500));
     await answer();

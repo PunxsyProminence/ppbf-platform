@@ -80,7 +80,11 @@ const CONTEXT_OPTIONS = ['unknown', 'controlled', 'constrained_live', 'live'];
 
 // Shown when a write went through and only the reload after it failed: the
 // work is saved, and saying "Failed" would invite doing it twice.
-const NOT_REFRESHED = 'The list could not be refreshed. Reload the page to see the latest.';
+const NOT_REFRESHED = 'The list could not be refreshed. Use Retry to read it again.';
+// A repeat close of a run that is already closed: said as what it is.
+const ALREADY_CLOSED = 'This run is already closed.';
+// A close refused as out of date whose re-read also failed: NOT saved.
+const CLOSE_NOT_SAVED = 'This close was not saved: the run changed, and the screen could not refresh. Use Retry, then check the run.';
 
 const EMPTY_FACTS = {
   outcome: 'completed', adherence: 'unknown', trained_context: 'unknown',
@@ -100,8 +104,13 @@ export default function InterventionExecutionsPage() {
   const [loaded, setLoaded] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [athleteId, setAthleteId] = useState('');
   const [protocolId, setProtocolId] = useState('');
+  // The start's request key (25B-F3): made at the first click and kept until
+  // the start is confirmed, so a retry after a lost answer is the same
+  // request, which the server answers with the run it already started.
+  const startKeysRef = useRef<Map<string, string>>(new Map());
   const [closing, setClosing] = useState<string | null>(null);
   const [closeForm, setCloseForm] = useState(EMPTY_FACTS);
   const [closeExposure, setCloseExposure] = useState<Record<string, string>>({});
@@ -125,6 +134,7 @@ export default function InterventionExecutionsPage() {
   // false. A read after a write asks for the scope already on screen.
   const listAthleteRef = useRef('');
   const listRequestRef = useRef(0);
+  const lastRowsRef = useRef<ExecutionRow[]>([]);
   const [listAthlete, setListAthlete] = useState('');
 
   const reload = useCallback(async (signal?: AbortSignal, forAthlete: string = listAthleteRef.current) => {
@@ -138,6 +148,7 @@ export default function InterventionExecutionsPage() {
     if (!response.ok) throw new Error('Unable to load executions.');
     const payload = (await response.json()) as { items?: ExecutionRow[] };
     if (listRequestRef.current !== request) return false;
+    lastRowsRef.current = payload.items ?? [];
     setExecutions(payload.items ?? []);
     listAthleteRef.current = forAthlete;
     setListAthlete(forAthlete);
@@ -199,28 +210,48 @@ export default function InterventionExecutionsPage() {
     return () => controller.abort();
   }, [reload]);
 
+  // Only the chosen athlete's protocols and the org-general ones (25B-F2).
+  const pickableProtocols = protocols.filter((p) => p.athlete_id === null || p.athlete_id === athleteId);
+
+  const chooseAthlete = (next: string) => {
+    setNotice(null);
+    setAthleteId(next);
+    const stillFits = protocols.some((p) => p.protocol_id === protocolId
+      && (p.athlete_id === null || p.athlete_id === next));
+    if (!stillFits) setProtocolId('');
+  };
+
   const handleStart = async () => {
     if (!athleteId || !protocolId) {
       setErrorMessage('Pick an athlete and a protocol first.');
       return;
     }
+    setNotice(null);
     setBusy(true);
+    // One key per athlete-and-protocol pair, so switching away and back
+    // before the start is confirmed keeps the same request.
+    const pair = `${athleteId}|${protocolId}`;
+    const heldKey = startKeysRef.current.get(pair) ?? crypto.randomUUID();
+    startKeysRef.current.set(pair, heldKey);
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/intervention-executions`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ athlete_id: athleteId, protocol_id: protocolId }),
+        body: JSON.stringify({ athlete_id: athleteId, protocol_id: protocolId, request_key: heldKey }),
       });
       if (!response.ok) {
         const err = (await response.json().catch(() => ({}))) as { error?: string };
         throw new Error(err.error || `Start failed (${response.status})`);
       }
+      // The start is confirmed: the key is spent.
+      startKeysRef.current.delete(pair);
       // Work started for someone other than the athlete the list is narrowed
       // to would not be in that list: the coach would see nothing new and
       // might start it twice. So that start reads every athlete's list.
-      await reload(undefined, listAthleteRef.current === athleteId ? athleteId : '');
       setErrorMessage(null);
+      await reload(undefined, listAthleteRef.current === athleteId ? athleteId : '')
+        .catch(() => setErrorMessage(NOT_REFRESHED));
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Unable to start the execution.');
     } finally {
@@ -297,6 +328,7 @@ export default function InterventionExecutionsPage() {
     }
     const actualExposure = readExposure();
     if (!actualExposure) return;
+    setNotice(null);
     setBusy(true);
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/intervention-executions`, {
@@ -340,9 +372,17 @@ export default function InterventionExecutionsPage() {
     }
   };
 
+  const retryRead = () => {
+    setNotice(null);
+    void reload()
+      .then(() => setErrorMessage(null))
+      .catch(() => setErrorMessage(NOT_REFRESHED));
+  };
+
   const handleClose = async (executionId: string) => {
     const actualExposure = readExposure();
     if (!actualExposure) return;
+    setNotice(null);
     setBusy(true);
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/intervention-executions`, {
@@ -364,12 +404,38 @@ export default function InterventionExecutionsPage() {
         }),
       });
       if (!response.ok) {
-        const err = (await response.json().catch(() => ({}))) as { error?: string };
+        const err = (await response.json().catch(() => ({}))) as { error?: string; code?: string };
+        if (err.code === 'INTERVENTION_RECORD_CHANGED') {
+          // Closed (or changed) since this form opened, perhaps by this very
+          // save the answer to which was lost: read the run as it stands, and
+          // say it is closed if it is.
+          // The form stays open until the run has been read again.
+          const fresh = await reload().then((applied) => applied, () => false);
+          if (!fresh) {
+            setErrorMessage(CLOSE_NOT_SAVED);
+            return;
+          }
+          closeFactsForm();
+          const now = lastRowsRef.current.find((r) => r.execution_id === executionId);
+          if (now && now.status !== 'in_progress') {
+            setErrorMessage(null);
+            setNotice(ALREADY_CLOSED);
+          } else {
+            setErrorMessage(err.error || `Close failed (${response.status})`);
+          }
+          return;
+        }
         throw new Error(err.error || `Close failed (${response.status})`);
       }
+      // The close is saved. Show it from the server's own answer, so a
+      // re-read that fails cannot leave the run "in progress" on screen.
+      const closed = ((await response.json().catch(() => ({}))) as { item?: ExecutionRow }).item;
       closeFactsForm();
-      await reload();
+      if (closed?.execution_id) {
+        setExecutions((rows) => rows.map((shown) => (shown.execution_id === executionId ? closed : shown)));
+      }
       setErrorMessage(null);
+      await reload().catch(() => setErrorMessage(NOT_REFRESHED));
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Unable to close the execution.');
     } finally {
@@ -402,12 +468,23 @@ export default function InterventionExecutionsPage() {
             </p>
           </header>
 
+          {notice && !errorMessage && (
+            <div className="alert alert--info" role="status">
+              <div className="alert-body">
+                <p className="alert-msg">{notice}</p>
+              </div>
+            </div>
+          )}
+
           {errorMessage && (
             <div className="alert alert--warning" role="alert">
               <span className="alert-icon" aria-hidden="true">▲</span>
               <div className="alert-body">
                 <p className="alert-title">{errorMessage === NOT_REFRESHED ? 'Saved' : 'Failed'}</p>
                 <p className="alert-msg">{errorMessage}</p>
+                {(errorMessage === NOT_REFRESHED || errorMessage === CLOSE_NOT_SAVED) && (
+                  <button type="button" className="btn btn--ghost" disabled={busy} onClick={retryRead}>Retry</button>
+                )}
               </div>
             </div>
           )}
@@ -418,7 +495,7 @@ export default function InterventionExecutionsPage() {
               <div className="field">
                 <label className="t-label" htmlFor="exec-athlete">Athlete</label>
                 <select id="exec-athlete" className="select" value={athleteId}
-                  onChange={(e) => setAthleteId(e.target.value)}>
+                  onChange={(e) => chooseAthlete(e.target.value)}>
                   <option value="">Choose an athlete</option>
                   {athletes.map((athlete) => (
                     <option key={athlete.athlete_id} value={athlete.athlete_id}>{athlete.full_name}</option>
@@ -430,7 +507,7 @@ export default function InterventionExecutionsPage() {
                 <select id="exec-protocol" className="select" value={protocolId}
                   onChange={(e) => setProtocolId(e.target.value)}>
                   <option value="">Select a protocol…</option>
-                  {protocols.map((protocol) => (
+                  {pickableProtocols.map((protocol) => (
                     <option key={protocol.protocol_id} value={protocol.protocol_id}>
                       {protocol.title} (v{protocol.version})
                     </option>
