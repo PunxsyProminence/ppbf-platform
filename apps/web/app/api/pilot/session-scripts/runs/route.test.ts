@@ -10,6 +10,8 @@ import {
   startSessionScriptRun,
 } from '@/src/server/pilot/sessionScriptRuns';
 import { SessionRunClassError, describeRunClass, listTieableClasses } from '@/src/server/pilot/sessionRunClass';
+import { latestFinishAnswer, staffPermittedAthletes } from '@/src/server/pilot/sessionRunAthletes';
+import { getNoteEvent, sessionRunNotes } from '@/src/server/pilot/appNotes';
 
 // requireRole and jsonError are deliberately NOT mocked -- role gating and error mapping are two of
 // the three things this suite exists to prove, and mocking them would leave both unexercised.
@@ -28,6 +30,19 @@ jest.mock('@/src/server/pilot/sessionScriptRuns', () => ({
   listSettledRunsForScript: jest.fn(),
   startClassPlanRun: jest.fn(),
   startSessionScriptRun: jest.fn(),
+}));
+
+// FLOOR-1 (27D-F5): the stored finish answer is sessionRunContactLevels.pg.test.ts's; here only what
+// the route adds to it and who may ask.
+jest.mock('@/src/server/pilot/sessionRunAthletes', () => ({
+  ...jest.requireActual('@/src/server/pilot/sessionRunAthletes'),
+  latestFinishAnswer: jest.fn(),
+  staffPermittedAthletes: jest.fn(),
+}));
+jest.mock('@/src/server/pilot/appNotes', () => ({
+  ...jest.requireActual('@/src/server/pilot/appNotes'),
+  sessionRunNotes: jest.fn(),
+  getNoteEvent: jest.fn(),
 }));
 
 const mockPrincipal = jest.mocked(requirePrincipal);
@@ -513,6 +528,110 @@ describe('POST runs — start', () => {
 });
 
 // D4 (OD-2026-10-21-002): the start picker's classes, and the live run's class.
+describe('GET runs?finish_answer=latest -- the finish answer after a reload (FLOOR-1)', () => {
+  const mockLatest = jest.mocked(latestFinishAnswer);
+  const mockGym = jest.mocked(staffPermittedAthletes);
+  const mockNotes = jest.mocked(sessionRunNotes);
+  const latestGet = () => new NextRequest('http://localhost/api/pilot/session-scripts/runs?finish_answer=latest');
+  const LATEST = {
+    run_id: 'ssrun_9',
+    run_state: 'completed' as const,
+    started_at: '2026-08-09T16:00:00.000Z',
+    ended_at: '2026-08-09T17:00:00.000Z',
+    answer: {
+      contact_levels: {
+        state: 'saved' as const,
+        saved: [{ athlete_id: 'ath-2', contact_level: 'open_sparring' }],
+        not_saved: [{ athlete_id: 'ath-1', reason: 'MEDICAL_RESTRICTION' as const, message: 'Not saved: held back.' }],
+      },
+      medical_restriction_notes: [],
+    },
+  };
+  const NOTE = { key: 'no_current_physical' as const, athlete_id: 'ath-2', text: 'No physical on file.', sources: [], lines: [], display: 'full' as const, event_id: 'ev-1' };
+
+  const mockEvent = jest.mocked(getNoteEvent);
+  const event = (overrides: Record<string, unknown> = {}) => ({
+    event_id: 'ev-1', note_key: 'no_current_physical', athlete_id: 'ath-2', source_kind: 'session_run', source_id: 'ssrun_9',
+    display: 'full', shown_at: '2026-08-09T17:00:00.000000Z', shown_to_account_id: 'acct-coach',
+    seen_by_account_id: null, seen_at: null, ...overrides,
+  }) as Awaited<ReturnType<typeof getNoteEvent>>;
+
+  beforeEach(() => {
+    mockEvent.mockResolvedValue(event());
+    mockGym.mockResolvedValue([
+      { athlete_id: 'ath-1', full_name: 'Ada Reyes' },
+      { athlete_id: 'ath-2', full_name: 'Ben Ortiz' },
+      { athlete_id: 'ath-3', full_name: 'Cy Marsh' },
+    ]);
+  });
+
+  it('answers the caller\'s stored answer, the notes replayed (never recorded), and names only of the members it names', async () => {
+    mockLatest.mockResolvedValue(LATEST);
+    mockNotes.mockResolvedValue({ notes: [NOTE] as never, unchecked: [] });
+    const response = await GET(latestGet());
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    await expect(response.json()).resolves.toEqual({
+      finish: {
+        run_id: 'ssrun_9',
+        run_state: 'completed',
+        ended_at: '2026-08-09T17:00:00.000Z',
+        ...LATEST.answer,
+        app_notes: { notes: [{ ...NOTE, seen_at: null }], unchecked: [] },
+        names: { 'ath-1': 'Ada Reyes', 'ath-2': 'Ben Ortiz' },
+      },
+    });
+    expect(mockLatest).toHaveBeenCalledWith(expect.objectContaining({ organizationId: 'org-1', accountId: 'acct-coach' }));
+    expect(mockNotes).toHaveBeenCalledWith(expect.objectContaining({
+      organizationId: 'org-1', shownToAccountId: 'acct-coach', runId: 'ssrun_9', replay: true, saved: LATEST.answer.contact_levels.saved,
+    }));
+    expect(mockGetLive).not.toHaveBeenCalled();
+  });
+
+  it('only showings recorded at the finish go: a note with no showing, and "could not check" lines of this read, are left out', async () => {
+    mockLatest.mockResolvedValue(LATEST);
+    const unrecorded = { ...NOTE, key: 'usab_pairing', event_id: null };
+    const unchecked = { key: 'masters_check', athlete_id: 'ath-2', reason: 'could_not_read', detail: 'x' };
+    mockNotes.mockResolvedValue({ notes: [NOTE, unrecorded] as never, unchecked: [unchecked] as never });
+    expect((await (await GET(latestGet())).json()).finish.app_notes).toEqual({ notes: [{ ...NOTE, seen_at: null }], unchecked: [] });
+  });
+
+  it('a showing already marked seen carries when; one shown to another account, or gone, carries none', async () => {
+    mockLatest.mockResolvedValue(LATEST);
+    mockNotes.mockResolvedValue({ notes: [NOTE] as never, unchecked: [] });
+    mockEvent.mockResolvedValueOnce(event({ seen_by_account_id: 'acct-coach', seen_at: '2026-08-09T17:05:00.000000Z' }));
+    expect((await (await GET(latestGet())).json()).finish.app_notes.notes[0].seen_at).toBe('2026-08-09T17:05:00.000000Z');
+    expect(mockEvent).toHaveBeenLastCalledWith('org-1', 'ev-1');
+    mockEvent.mockResolvedValueOnce(event({ shown_to_account_id: 'acct-other', seen_at: '2026-08-09T17:05:00.000000Z' }));
+    expect((await (await GET(latestGet())).json()).finish.app_notes.notes[0].seen_at).toBeNull();
+    mockEvent.mockResolvedValueOnce(null);
+    expect((await (await GET(latestGet())).json()).finish.app_notes.notes[0].seen_at).toBeNull();
+  });
+
+  it('no sparring level saved: no app_notes field; notes that cannot be read: null', async () => {
+    mockLatest.mockResolvedValue(LATEST);
+    mockNotes.mockResolvedValueOnce(undefined);
+    expect((await (await GET(latestGet())).json()).finish).not.toHaveProperty('app_notes');
+    mockNotes.mockRejectedValueOnce(new Error('boom'));
+    expect((await (await GET(latestGet())).json()).finish.app_notes).toBeNull();
+    mockNotes.mockResolvedValueOnce(null);
+    expect((await (await GET(latestGet())).json()).finish.app_notes).toBeNull();
+  });
+
+  it('nothing to show is { finish: null }, with no notes or names read', async () => {
+    mockLatest.mockResolvedValue(null);
+    await expect((await GET(latestGet())).json()).resolves.toEqual({ finish: null });
+    expect(mockNotes).not.toHaveBeenCalled();
+    expect(mockGym).not.toHaveBeenCalled();
+  });
+
+  it.each(['athlete', 'parent', 'board', 'volunteer', 'platform_owner'])('refuses role %s before reading anything', async (role) => {
+    asCoach(role);
+    expect((await GET(latestGet())).status).toBe(403);
+    expect(mockLatest).not.toHaveBeenCalled();
+  });
+});
+
 describe('GET runs -- classes', () => {
   const mockList = jest.mocked(listTieableClasses);
   const mockDescribe = jest.mocked(describeRunClass);

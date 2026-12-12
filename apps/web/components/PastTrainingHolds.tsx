@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateNumeric } from '@/src/lib/gymTime';
+import { useRereadOnReturn } from './useRereadOnReturn';
 
 /**
  * PAST HOLDS -- one athlete's lifted and expired training holds, read back on
@@ -202,6 +203,105 @@ export default function PastTrainingHolds({
               <p className="t-label mt-[var(--s2)]">
                 Its path back was: {hold.lift_condition_text || 'Not written down.'}
               </p>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
+/* ------------------------------------------------------------------------
+ * MY PAST TRAINING HOLDS -- the adult athlete's own lifted and expired holds
+ * (RETURN-1, 25E-F5; Overwatch ruling in the lane brief, Q2 A on #2664).
+ *
+ * Mounted by MyInjuries only when its own answer showed an adult (the injuries
+ * route sends `return_plans` or `return_plans_unavailable` to an adult only),
+ * so a minor never gets this section or any line of it. The route decides
+ * again on its own: /api/pilot/training-holds?past=1 sends `past_holds` to an
+ * adult athlete only, built from the same athlete-safe set the coach's list
+ * above renders, and names nobody. Read when shown, and again when the screen
+ * comes back into view; a failed read says so, never "no past holds".
+ * ---------------------------------------------------------------------- */
+
+interface OwnPastHold {
+  scope: string;
+  athlete_explanation: string;
+  lift_condition_text: string | null;
+  placed_at: string;
+  status: 'lifted' | 'expired';
+  ended_at: string | null;
+}
+
+const OWN_SCOPE: Record<string, string> = {
+  all_training: 'All training',
+  contact_only: 'Contact work',
+  conditioning_only: 'Conditioning',
+};
+
+function isOwnPastHold(value: unknown): value is OwnPastHold {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const row = value as Record<string, unknown>;
+  return typeof row.scope === 'string'
+    && typeof row.athlete_explanation === 'string'
+    && (row.lift_condition_text === null || typeof row.lift_condition_text === 'string')
+    && typeof row.placed_at === 'string'
+    && (row.status === 'lifted' || row.status === 'expired')
+    && (row.ended_at === null || typeof row.ended_at === 'string');
+}
+
+function ownEnded(hold: OwnPastHold): string {
+  const on = hold.ended_at && hold.ended_at.trim() ? formatGymDateNumeric(isoInstant(hold.ended_at)) : null;
+  if (hold.status === 'lifted') return on ? `Lifted ${on}` : 'Lifted';
+  return on ? `Expired ${on}` : 'Expired';
+}
+
+type OwnReading = { state: 'loading' } | { state: 'failed' } | { state: 'loaded'; holds: OwnPastHold[] };
+
+export function MyPastTrainingHolds() {
+  const [reading, setReading] = useState<OwnReading>({ state: 'loading' });
+
+  const read = useCallback(async (signal: AbortSignal) => {
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/training-holds?past=1`, { credentials: 'include', signal });
+      const payload = response.ok ? ((await response.json()) as { ok?: unknown; past_holds?: unknown } | null) : null;
+      if (signal.aborted) return;
+      // No past_holds is not "none": the route sends it to an adult, so its absence is an answer this screen cannot read.
+      if (!payload || payload.ok !== true || !Array.isArray(payload.past_holds) || !payload.past_holds.every(isOwnPastHold)) {
+        throw new Error('unreadable');
+      }
+      setReading({ state: 'loaded', holds: payload.past_holds as OwnPastHold[] });
+    } catch {
+      if (!signal.aborted) setReading({ state: 'failed' });
+    }
+  }, []);
+  const retry = useRereadOnReturn(read);
+
+  return (
+    <section className="mt-[var(--s4)]" aria-label="Past training holds">
+      <p className="t-label">Past training holds</p>
+      {reading.state === 'loading' ? <p className="working mt-[var(--s2)]">Loading...</p> : null}
+      {reading.state === 'failed' ? (
+        <div role="alert" className="mt-[var(--s2)]">
+          <p className="t-body">Past holds could not be read just now. This is not a statement that there were none.</p>
+          <button type="button" className="btn btn--ghost mt-[var(--s2)]" onClick={() => { setReading({ state: 'loading' }); retry(); }}>
+            Check again
+          </button>
+        </div>
+      ) : null}
+      {reading.state === 'loaded' && reading.holds.length === 0 ? (
+        <p className="t-body mt-[var(--s2)]">You have no lifted or expired holds.</p>
+      ) : null}
+      {reading.state === 'loaded' && reading.holds.length > 0 ? (
+        <ul className="mt-[var(--s2)] flex flex-col gap-[var(--s2)]" aria-label="Your past training holds, newest first">
+          {reading.holds.map((hold, index) => (
+            <li key={`${hold.placed_at}-${index}`} className="t-body">
+              <p>
+                {OWN_SCOPE[hold.scope] ?? hold.scope.replaceAll('_', ' ')} · placed{' '}
+                {formatGymDateNumeric(isoInstant(hold.placed_at)) ?? 'date not known'} · {ownEnded(hold)}
+              </p>
+              <p className="t-muted">What you were told: {hold.athlete_explanation || 'No sentence was written for you.'}</p>
+              <p className="t-muted">The path back was: {hold.lift_condition_text || 'Not written down.'}</p>
             </li>
           ))}
         </ul>

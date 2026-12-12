@@ -302,12 +302,40 @@ describe('email alert queue', () => {
                 ($1, $2, 'staff', 'safety_escalation', $5, 'sending', 1, gen_random_uuid(), now() + interval '1 minute')`,
         [ORG_ID, COACH_ID, EVENT_1, EVENT_2, EVENT_3],
       );
-      expect(await recoverExpiredEmailAlertLeases()).toBe(2);
+      expect(await recoverExpiredEmailAlertLeases()).toEqual({ recovered: 2, unsure: [] });
       expect((await sendRows(client)).map((row) => [row.event_id, row.status, row.last_error_code])).toEqual([
         [EVENT_1, 'queued', 'LEASE_EXPIRED'],
         [EVENT_2, 'failed', 'LEASE_EXPIRED'],
         [EVENT_3, 'sending', null],
       ]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  // HALFSAVE-1, 19F-F1: a claim that stamped its send may have reached Graph,
+  // so its lease running out makes it unsure -- on its fifth try too, not failed.
+  test('a stamped send whose lease ran out is unsure, on any try; an unstamped one goes back as before', async () => {
+    const client = await freshDatabase('emailsender_lease_stamped');
+    activeClient = client;
+    try {
+      await client.query(
+        `insert into pilot.email_alert_sends
+           (organization_id, account_id, user_type, event_kind, event_id, status, tries, lease_token, lease_expires_at, send_started_at)
+         values ($1, $2, 'staff', 'safety_escalation', $3, 'sending', 2, gen_random_uuid(), now() - interval '1 minute', now() - interval '2 minutes'),
+                ($1, $2, 'staff', 'safety_escalation', $4, 'sending', 5, gen_random_uuid(), now() - interval '1 minute', now() - interval '2 minutes'),
+                ($1, $2, 'staff', 'safety_escalation', $5, 'sending', 2, gen_random_uuid(), now() - interval '1 minute', null)`,
+        [ORG_ID, COACH_ID, EVENT_1, EVENT_2, EVENT_3],
+      );
+      const recovery = await recoverExpiredEmailAlertLeases();
+      expect(recovery.recovered).toBe(1);
+      expect(recovery.unsure).toHaveLength(2);
+      expect((await sendRows(client)).map((row) => [row.event_id, row.status, row.last_error_code])).toEqual([
+        [EVENT_1, 'unsure', 'LEASE_EXPIRED'],
+        [EVENT_2, 'unsure', 'LEASE_EXPIRED'],
+        [EVENT_3, 'queued', 'LEASE_EXPIRED'],
+      ]);
+      expect(await claimDueEmailAlertSends(5)).toHaveLength(1);
     } finally {
       await client.end();
     }
