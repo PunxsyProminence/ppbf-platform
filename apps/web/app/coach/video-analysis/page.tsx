@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { isOrganizationAdminSessionRole, usePilotSession } from '@/components/usePilotSession';
 import { apiBase } from '@/lib/apiBase';
+import { fetchCoachVideoPage, readCoachVideosThrough } from '@/lib/coachVideoList';
 import { formatGymStamp } from '@/src/lib/gymTime';
 import OperationsLink from '@/components/OperationsLink';
 import ClipTagsPanel from '@/components/ClipTagsPanel';
@@ -275,6 +276,14 @@ export default function CoachVideoAnalysisPage() {
   /* Only the library READ. videoError also carries open and release
      failures, which say nothing about whether the library loaded. */
   const [videosUnreadable, setVideosUnreadable] = useState(false);
+  /* The library is the newest page of the gym's clips (COACHREACH-1 PR c;
+     REVIEW-3P 30C-F2). videosMore says older ones exist; "Show older"
+     appends them. videosRef is the list as held, for the cursor and for a
+     re-read that must not drop what the coach paged back to. */
+  const [videosMore, setVideosMore] = useState(false);
+  const [olderVideosLoading, setOlderVideosLoading] = useState(false);
+  const [olderVideosFailed, setOlderVideosFailed] = useState(false);
+  const videosRef = useRef<VideoSession[]>([]);
   const [observations, setObservations] = useState<ShadowObservationItem[]>([]);
   const [observationError, setObservationError] = useState('');
   const [athletes, setAthletes] = useState<AthleteOption[]>([]);
@@ -718,10 +727,23 @@ export default function CoachVideoAnalysisPage() {
   const loadVideos = () => {
     void (async () => {
       try {
-        const res = await fetch(`${apiBase()}/api/pilot/video/list`, { credentials: 'include' });
-        if (!res.ok) throw new Error('Failed to load video library');
-        const data = (await res.json()) as { items: VideoSession[] };
-        setVideos(data.items ?? []);
+        // Down to the oldest clip already shown, so an upload or a release
+        // never drops the older clips the coach paged back to.
+        // If "Show older" appended while a read was in flight, that read
+        // stops at the old end: read again down to the new one rather than
+        // drop what was just shown (at most three times).
+        let held = videosRef.current;
+        let page = await readCoachVideosThrough<VideoSession>(held);
+        for (let again = 0; page !== null && videosRef.current !== held && again < 3; again += 1) {
+          held = videosRef.current;
+          page = await readCoachVideosThrough<VideoSession>(held);
+        }
+        if (page === null) throw new Error('Failed to load video library');
+        if (videosRef.current !== held) return;
+        videosRef.current = page.items;
+        setVideos(page.items);
+        setVideosMore(page.more);
+        setOlderVideosFailed(false);
         setVideosUnreadable(false);
         setVideoError('');
       } catch (err) {
@@ -729,6 +751,29 @@ export default function CoachVideoAnalysisPage() {
         setVideoError(err instanceof Error ? err.message : 'Failed to load video library');
       }
     })();
+  };
+
+  const showOlderVideos = async () => {
+    const oldest = videosRef.current[videosRef.current.length - 1];
+    if (!oldest || olderVideosLoading) return;
+    setOlderVideosLoading(true);
+    setOlderVideosFailed(false);
+    try {
+      const page = await fetchCoachVideoPage<VideoSession>({ before: oldest });
+      if (page === null) throw new Error('Could not load older videos.');
+      // A re-read that landed meanwhile has replaced the list: drop this
+      // page rather than append it twice.
+      const held = videosRef.current;
+      if (held[held.length - 1]?.video_session_id !== oldest.video_session_id) return;
+      const next = [...held, ...page.items];
+      videosRef.current = next;
+      setVideos(next);
+      setVideosMore(page.more);
+    } catch {
+      setOlderVideosFailed(true);
+    } finally {
+      setOlderVideosLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -1125,6 +1170,19 @@ export default function CoachVideoAnalysisPage() {
               ))}
             </div>
           )}
+          {/* The list is cut: say so, and offer the older clips. A failed
+              older page keeps the clips already shown. */}
+          {!videosUnreadable && videos.length > 0 && videosMore ? (
+            <div className="mt-[var(--s3)]" data-testid="videos-cut">
+              <p className="t-muted text-[color:var(--bone-300)]">
+                Showing the newest {videos.length} videos. Older videos are not listed until you show them.
+              </p>
+              {olderVideosFailed ? <p className="alert-msg" role="alert">Could not load older videos.</p> : null}
+              <button type="button" className="btn btn--ghost mt-[var(--s2)] min-h-[var(--tap)]" disabled={olderVideosLoading} onClick={() => { void showOlderVideos(); }}>
+                {olderVideosLoading ? 'Loading…' : olderVideosFailed ? 'Try again' : 'Show older'}
+              </button>
+            </div>
+          ) : null}
         </section>
 
         <TaggedClipsList athletes={athletes} refreshKey={clipTagsVersion} />
@@ -1392,6 +1450,10 @@ export default function CoachVideoAnalysisPage() {
               ) : videos.length === 0 ? (
                 <p className="t-muted mt-[var(--s2)] text-[color:var(--bone-300)]">
                   No videos in the library yet, so there is nothing to record an observation against.
+                </p>
+              ) : videosMore ? (
+                <p className="t-muted mt-[var(--s2)] text-[color:var(--bone-300)]" data-testid="missed-video-cut">
+                  Only the newest {videos.length} videos are listed. Show older under Session footage to pick an older one.
                 </p>
               ) : null}
             </div>

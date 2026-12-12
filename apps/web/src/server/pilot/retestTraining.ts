@@ -1,8 +1,9 @@
 import { GYM_TIME_ZONE } from '@/src/lib/gymTime';
 
-import { type ActorIdentity, athleteIdsForCoach } from './access';
+import { type ActorIdentity } from './access';
 import { listAthleteAssessmentHistory, PPBF_ASSESSMENT_PROTOCOLS } from './assessmentResults';
 import { listAthleteAttendanceDays } from './attendancePrecedence';
+import { organizationActionableRoster } from './coachAthleteRoster';
 import { query } from './db';
 import { listMobilityReadings } from './mobilityTests';
 import { listRestMarks } from './restMarks';
@@ -64,8 +65,8 @@ export type RetestDifference =
   | { kind: 'not_compared' }
   | { kind: 'not_computed' };
 
-/** 'not_on_roster': rest marks for a coach's athlete who is neither assigned to nor covered by them,
- *  whom the rest-marks list does not show them either (rest-marks route, athleteIdsForCoach). */
+/** 'not_on_roster': rest marks for an athlete who is not a live athlete of the coach's gym (deleted
+ *  after the route's access gate passed), whom the rest-marks list does not show either. */
 export type Part<T> = { status: 'read'; value: T } | { status: 'unavailable' } | { status: 'not_on_roster' };
 
 export interface DaysBetween {
@@ -238,12 +239,16 @@ async function settle<T>(work: () => Promise<T>): Promise<T | null> {
 }
 
 /**
- * The rest-marks list shows a coach only their assigned and covered athletes (rest-marks route,
- * athleteIdsForCoach); an admin, the whole gym. The same here: a coach's other athletes get
- * 'not_on_roster', and listRestMarks keeps its own membership check.
+ * The rest-marks list shows a coach every live athlete of their own gym, as it shows an admin
+ * (rest-marks route, organizationActionableRoster; OD-2026-10-11-007, issue #1480; COACHREACH-1).
+ * The same here: the route's access gate already admits only such an athlete, so 'not_on_roster'
+ * answers only one deleted since that gate, and listRestMarks keeps its own membership check.
  */
-async function readRestMarks(actor: ActorIdentity, athleteId: string, from: string, to: string) {
-  if (actor.role === 'coach' && !(await athleteIdsForCoach(actor.organizationId, actor.accountId)).includes(athleteId)) {
+export async function readRestMarks(actor: ActorIdentity, athleteId: string, from: string, to: string) {
+  if (
+    actor.role === 'coach'
+    && !(await organizationActionableRoster(actor.organizationId)).some((athlete) => athlete.athlete_id === athleteId)
+  ) {
     return 'not_on_roster' as const;
   }
   return listRestMarks(actor, [athleteId], from, to);

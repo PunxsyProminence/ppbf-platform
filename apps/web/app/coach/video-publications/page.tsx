@@ -6,6 +6,7 @@ import Link from 'next/link';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { usePilotSession } from '@/components/usePilotSession';
 import { apiBase } from '@/lib/apiBase';
+import { fetchCoachVideoPage, readCoachVideosThrough } from '@/lib/coachVideoList';
 import ClusterNav from '@/components/ClusterNav';
 
 interface VideoPublication {
@@ -138,6 +139,15 @@ export default function CoachVideoPublicationsPage() {
      picker empty under "No videos linked to an athlete yet". */
   const [videosUnreadable, setVideosUnreadable] = useState(false);
 
+  /* The video list is the newest page of the gym's clips (COACHREACH-1 PR c;
+     REVIEW-3P 30C-F2), and the picker keeps only the ready ones with an
+     athlete. videosMore says older clips exist; "Show older" appends them.
+     videosRef is the list as held, for the cursor and the re-read. */
+  const [videosMore, setVideosMore] = useState(false);
+  const [olderVideosLoading, setOlderVideosLoading] = useState(false);
+  const [olderVideosFailed, setOlderVideosFailed] = useState(false);
+  const videosRef = useRef<VideoSession[]>([]);
+
   /* Each read of the list takes a ticket, and only the newest applies. Two
      publishes in flight each re-read the list (16G-F3); without this the
      older read could land last and put a withdrawn row back to "Ready" or a
@@ -177,9 +187,12 @@ export default function CoachVideoPublicationsPage() {
   const loadLists = useCallback(async (signal: AbortSignal) => {
     const mine = ++listTicket.current;
     try {
-      const [pubRes, vidRes] = await Promise.all([
+      // The videos are read down to the oldest one already held, so a
+      // return never drops the older clips the coach paged back to.
+      const heldVideos = videosRef.current;
+      const [pubRes, vidPage] = await Promise.all([
         fetch(`${apiBase()}/api/pilot/publications/create`, { credentials: 'include', signal }),
-        fetch(`${apiBase()}/api/pilot/video/list`, { credentials: 'include', signal }),
+        readCoachVideosThrough<VideoSession>(heldVideos, signal),
       ]);
 
       if (pubRes.ok) {
@@ -192,10 +205,17 @@ export default function CoachVideoPublicationsPage() {
         setPublicationsUnreadable(true);
       }
 
-      if (vidRes.ok) {
-        const vidData = (await vidRes.json()) as { items?: VideoSession[] };
+      if (vidPage !== null) {
         if (signal.aborted) return;
-        setVideos(vidData.items ?? []);
+        // "Show older" appended while this was in flight: keep what it
+        // showed rather than cut it back to the old end; the next re-read
+        // covers it.
+        if (videosRef.current === heldVideos) {
+          videosRef.current = vidPage.items;
+          setVideos(vidPage.items);
+          setVideosMore(vidPage.more);
+          setOlderVideosFailed(false);
+        }
         setVideosUnreadable(false);
       } else if (!signal.aborted) {
         setVideosUnreadable(true);
@@ -224,6 +244,29 @@ export default function CoachVideoPublicationsPage() {
   // for playback -- the create endpoint refuses both, and offering them here
   // would only produce a rejection the coach cannot act on from this screen.
   const publishableVideos = videos.filter((v) => v.athlete_id && v.status === 'ready');
+
+  const showOlderVideos = async () => {
+    const oldest = videosRef.current[videosRef.current.length - 1];
+    if (!oldest || olderVideosLoading) return;
+    setOlderVideosLoading(true);
+    setOlderVideosFailed(false);
+    try {
+      const page = await fetchCoachVideoPage<VideoSession>({ before: oldest });
+      if (page === null) throw new Error('Could not load older videos.');
+      // A re-read that landed meanwhile has replaced the list: drop this
+      // page rather than append it twice.
+      const held = videosRef.current;
+      if (held[held.length - 1]?.video_session_id !== oldest.video_session_id) return;
+      const next = [...held, ...page.items];
+      videosRef.current = next;
+      setVideos(next);
+      setVideosMore(page.more);
+    } catch {
+      setOlderVideosFailed(true);
+    } finally {
+      setOlderVideosLoading(false);
+    }
+  };
 
   const handleCreatePublication = async () => {
     if (!selectedVideo || !formData.title) {
@@ -381,10 +424,25 @@ export default function CoachVideoPublicationsPage() {
                     The video list could not be read, so this cannot say whether any footage is ready to publish.
                     Reload to try again.
                   </p>
-                ) : publishableVideos.length === 0 ? (
+                ) : publishableVideos.length === 0 && !videosMore ? (
                   <p className="t-muted mt-[var(--s2)] text-[color:var(--bone-300)]">
                     No videos linked to an athlete yet. Upload footage with an athlete on it from Video Analysis.
                   </p>
+                ) : null}
+                {/* The list behind the picker is cut: say so, and offer the
+                    older clips. A failed older page keeps what is offered. */}
+                {!videosUnreadable && videosMore ? (
+                  <div className="mt-[var(--s2)]" data-testid="publish-videos-cut">
+                    <p className="t-muted text-[color:var(--bone-300)]">
+                      {publishableVideos.length === 0
+                        ? `None of the newest ${videos.length} videos is ready with an athlete on it. Show older to look further back.`
+                        : `Showing videos from the newest ${videos.length} in the library. Show older to look further back.`}
+                    </p>
+                    {olderVideosFailed ? <p className="alert-msg" role="alert">Could not load older videos.</p> : null}
+                    <button type="button" className="btn btn--ghost mt-[var(--s2)] min-h-[var(--tap)]" disabled={olderVideosLoading} onClick={() => { void showOlderVideos(); }}>
+                      {olderVideosLoading ? 'Loading…' : olderVideosFailed ? 'Try again' : 'Show older'}
+                    </button>
+                  </div>
                 ) : null}
               </div>
               <div className="field">

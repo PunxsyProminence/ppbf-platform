@@ -126,7 +126,7 @@ function betweenLines(b: Between): string[] {
       lines.push(h.last_day ? `${what}, ${span(h.first_day, h.last_day)}.` : `${what}, from ${day(h.first_day)}, still on.`);
     }
   }
-  if (b.rest_marks.status === 'not_on_roster') lines.push('Rest and away marks are shown for your own and covered athletes only.');
+  if (b.rest_marks.status === 'not_on_roster') lines.push('Rest and away marks are not shown for an athlete who is no longer on the gym\'s roster.');
   else if (b.rest_marks.status !== 'read') lines.push(`Rest and away marks: ${NOT_READ}`);
   else if (b.rest_marks.value.length === 0) lines.push('No rest or away marks in these days.');
   else for (const m of b.rest_marks.value) lines.push(`${MARK_WORDS[m.kind] ?? m.kind}, ${span(m.first_day, m.last_day)}.`);
