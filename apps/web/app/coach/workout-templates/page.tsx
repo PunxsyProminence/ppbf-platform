@@ -222,6 +222,33 @@ function requestKeyFor(templateId: string, athleteId: string): string {
   return JSON.stringify([templateId, athleteId]);
 }
 
+/**
+ * The pending key also lives in this tab's session storage, so a reload after a
+ * lost reply retries with the SAME key (26B-F6). Only a random id is stored.
+ * Every call is guarded: where storage is blocked or full, the in-memory Map
+ * above is all there is, as before.
+ */
+const PENDING_KEY_PREFIX = 'ppbf.workoutIssueKey:';
+
+function storedRequestKey(issueOf: string): string | null {
+  try {
+    const value = globalThis.sessionStorage?.getItem(PENDING_KEY_PREFIX + issueOf) ?? null;
+    // The server's own limits: not blank, at most 200 characters.
+    return value !== null && value.trim() !== '' && value.length <= 200 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function storeRequestKey(issueOf: string, key: string | null): void {
+  try {
+    if (key === null) globalThis.sessionStorage?.removeItem(PENDING_KEY_PREFIX + issueOf);
+    else globalThis.sessionStorage?.setItem(PENDING_KEY_PREFIX + issueOf, key);
+  } catch {
+    // Blocked or full: the key stays in memory only.
+  }
+}
+
 /** A new request key, or null where the browser cannot make a random id (then none is sent). */
 function newRequestKey(): string | null {
   return typeof globalThis.crypto?.randomUUID === 'function' ? globalThis.crypto.randomUUID() : null;
@@ -361,7 +388,13 @@ function IssueToAthlete({
     // kept through every answer that does not say what became of this request.
     const keys = requestKeys.current;
     const issueOf = requestKeyFor(template.template_id, chosen.athlete_id);
-    if (!keys.has(issueOf)) keys.set(issueOf, newRequestKey());
+    if (!keys.has(issueOf)) {
+      // After a reload the Map is empty; the stored key is the same press.
+      const kept = storedRequestKey(issueOf);
+      const made = kept ?? newRequestKey();
+      keys.set(issueOf, made);
+      if (kept === null) storeRequestKey(issueOf, made);
+    }
     const requestKey = keys.get(issueOf) ?? null;
     try {
       let response: Response;
@@ -389,7 +422,10 @@ function IssueToAthlete({
       const settled = response.status === 201
         || (response.status === 200 && payload?.already_issued === true)
         || (response.status === 409 && payload?.code === 'WORKOUT_ISSUE_REQUEST_KEY_REUSED');
-      if (settled) keys.delete(issueOf);
+      if (settled) {
+        keys.delete(issueOf);
+        storeRequestKey(issueOf, null);
+      }
 
       if (response.status === 200 && payload?.already_issued === true) {
         // An earlier press of this same issue went through; this one wrote

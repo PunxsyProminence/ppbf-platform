@@ -12,6 +12,7 @@ import { requirePrincipal } from '@/src/server/pilot/http';
 import {
   addReturnToTrainingStep,
   advanceReturnToTrainingStep,
+  completeReturnToTrainingPlan,
   createReturnToTrainingPlan,
   listReturnToTrainingPlans,
   listReturnToTrainingSteps,
@@ -45,6 +46,7 @@ jest.mock('@/src/server/pilot/safetyFlags', () => ({
   ...jest.requireActual('@/src/server/pilot/safetyFlags'),
   addReturnToTrainingStep: jest.fn(),
   advanceReturnToTrainingStep: jest.fn(),
+  completeReturnToTrainingPlan: jest.fn(),
   createReturnToTrainingPlan: jest.fn(),
   listReturnToTrainingPlans: jest.fn(),
   listReturnToTrainingSteps: jest.fn(),
@@ -62,6 +64,7 @@ const mockListPlans = listReturnToTrainingPlans as jest.Mock;
 const mockAddStep = addReturnToTrainingStep as jest.Mock;
 const mockListSteps = listReturnToTrainingSteps as jest.Mock;
 const mockAdvance = advanceReturnToTrainingStep as jest.Mock;
+const mockComplete = completeReturnToTrainingPlan as jest.Mock;
 
 const ORG = 'org-1';
 const URL = 'http://localhost/api/pilot/coach/return-to-training';
@@ -104,9 +107,10 @@ function bodyReq(method: 'POST' | 'PATCH', body: Record<string, unknown>) {
 const CREATE = { action: 'create_plan', injury_id: INJURY.injury_id, authority_source: 'USA Boxing rulebook', rest_period_days: 30 };
 const ADD = { action: 'add_step', athlete_id: 'ATH-1', plan_id: 'plan-1', week_number: 4, intensity_label: 'Bag work only' };
 const ADVANCE = { athlete_id: 'ATH-1', plan_id: 'plan-1', step_id: 'step-2', advancement_note: 'Completed the week pain-free.' };
+const COMPLETE = { action: 'complete_plan', athlete_id: 'ATH-1', plan_id: 'plan-1' };
 
 const writes = () =>
-  [mockCreatePlan, mockAddStep, mockAdvance, mockLink, mockAudit].reduce((n, m) => n + m.mock.calls.length, 0);
+  [mockCreatePlan, mockAddStep, mockAdvance, mockComplete, mockLink, mockAudit].reduce((n, m) => n + m.mock.calls.length, 0);
 const moduleCalls = () => writes() + mockListPlans.mock.calls.length + mockListSteps.mock.calls.length + mockGetInjury.mock.calls.length;
 
 beforeEach(() => {
@@ -129,6 +133,7 @@ beforeEach(() => {
   mockListSteps.mockResolvedValue([STEP1, STEP2, STEP3]);
   mockAddStep.mockImplementation(async (input) => ({ step_id: 'step-new', advanced_at: null, ...input, week_number: input.weekNumber, permitted_contact: input.permittedContact }));
   mockAdvance.mockImplementation(async (input) => ({ ...STEP2, advanced_at: '2026-09-15', advanced_by_account_id: input.advancedByAccountId }));
+  mockComplete.mockImplementation(async () => ({ ...PLAN, status: 'completed' }));
   mockAudit.mockResolvedValue(undefined);
 });
 
@@ -141,7 +146,7 @@ describe.each(['platform_owner', 'board', 'athlete', 'parent', 'volunteer', 'sta
       expect(moduleCalls()).toBe(0);
     });
 
-    test.each([CREATE, ADD])('POST %s', async (body) => {
+    test.each([CREATE, ADD, COMPLETE])('POST %s', async (body) => {
       as(role);
       expect((await POST(bodyReq('POST', body))).status).toBe(403);
       expect(moduleCalls()).toBe(0);
@@ -177,8 +182,9 @@ describe("a coach asking for another gym's athlete", () => {
     expect(writes()).toBe(0);
   });
 
-  test('cannot add or advance a step, and no plan is read', async () => {
+  test('cannot add or advance a step or finish a plan, and no plan is read', async () => {
     expect((await POST(bodyReq('POST', ADD))).status).toBe(403);
+    expect((await POST(bodyReq('POST', COMPLETE))).status).toBe(403);
     expect((await PATCH(bodyReq('PATCH', ADVANCE))).status).toBe(403);
     expect(mockListPlans).not.toHaveBeenCalled();
     expect(writes()).toBe(0);
@@ -426,6 +432,57 @@ describe('a coach of the athlete\'s gym, assigned or not', () => {
     expect(mockAudit).not.toHaveBeenCalled();
   });
 
+  // RETURN-1 25E-F2: a plan can be finished, by the coach, once every step is advanced.
+  test('finishes the athlete\'s plan as the signed-in coach and audits it: ids and enums only', async () => {
+    mockListSteps.mockResolvedValue([STEP1]);
+    const res = await POST(bodyReq('POST', { ...COMPLETE, organizationId: 'org-evil', planId: 'plan-evil', status: 'cancelled' }));
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
+    expect(mockBelongs.mock.calls).toEqual([[ORG, 'ATH-1']]);
+    expect(mockListPlans).toHaveBeenCalledWith(ORG, { athleteId: 'ATH-1' });
+    expect(mockComplete.mock.calls).toEqual([[{ organizationId: ORG, planId: 'plan-1' }]]);
+    expect(mockAudit.mock.calls).toEqual([[{
+      event_type: 'update',
+      actor_account_id: 'acct-coach-1',
+      actor_role: 'coach',
+      organization_id: ORG,
+      entity_type: 'return_to_training_plan',
+      entity_id: 'plan-1',
+      details: { status: 'completed' },
+    }]]);
+    expect(mockAudit.mock.invocationCallOrder[0]).toBeGreaterThan(mockComplete.mock.invocationCallOrder[0]);
+    expect(await res.json()).toMatchObject({ ok: true, plan: { plan_id: 'plan-1', status: 'completed', steps: [STEP1], current_step_id: null } });
+    // Finishing touches nothing else: no step, no injury link, no new plan.
+    expect([mockAddStep, mockAdvance, mockLink, mockCreatePlan, mockGetInjury].every((m) => m.mock.calls.length === 0)).toBe(true);
+  });
+
+  test('finishing a plan not in the named athlete\'s list is the same 404 as a missing one, and nothing is written', async () => {
+    mockListPlans.mockResolvedValue([{ ...PLAN, plan_id: 'plan-other' }]);
+    const res = await POST(bodyReq('POST', COMPLETE));
+    expect(res.status).toBe(404);
+    expect(await res.json()).toMatchObject({ error: 'Return-to-training plan not found.' });
+    expect(writes()).toBe(0);
+  });
+
+  test.each([
+    ['a step not yet advanced', 'RTT_PLAN_STEPS_REMAIN', 'This plan has a step not yet advanced; advance every step before finishing the plan.'],
+    ['no steps', 'RTT_PLAN_NO_STEPS', 'This plan has no steps; a plan is finished after its steps are advanced.'],
+    ['a plan already finished', 'RTT_PLAN_NOT_ACTIVE', 'This plan is completed; only an active plan is finished.'],
+  ])('the module refusing to finish (%s) is a 409 in its own words, and nothing is audited', async (_name, code, error) => {
+    const { ConflictError } = jest.requireActual('@/src/server/pilot/errors');
+    mockComplete.mockRejectedValue(new ConflictError(error, code));
+    const res = await POST(bodyReq('POST', COMPLETE));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error });
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  test('complete_plan needs both ids', async () => {
+    expect((await POST(bodyReq('POST', { ...COMPLETE, athlete_id: '' }))).status).toBe(400);
+    expect((await POST(bodyReq('POST', { ...COMPLETE, plan_id: '' }))).status).toBe(400);
+    expect(moduleCalls()).toBe(0);
+  });
+
   test('a failure that is not a refusal surfaces, not a 404', async () => {
     mockBelongs.mockRejectedValue(new Error('connection reset'));
     expect((await POST(bodyReq('POST', CREATE))).status).toBe(500);
@@ -450,7 +507,9 @@ describe.each(['organization_admin', 'admin'])('%s', (role) => {
     expect((await GET(getReq())).status).toBe(200);
     expect((await POST(bodyReq('POST', ADD))).status).toBe(200);
     expect((await PATCH(bodyReq('PATCH', ADVANCE))).status).toBe(200);
-    expect(mockBelongs.mock.calls).toEqual([[ORG, 'ATH-1'], [ORG, 'ATH-1'], [ORG, 'ATH-1']]);
+    expect((await POST(bodyReq('POST', COMPLETE))).status).toBe(200);
+    expect(mockBelongs.mock.calls).toEqual([[ORG, 'ATH-1'], [ORG, 'ATH-1'], [ORG, 'ATH-1'], [ORG, 'ATH-1']]);
+    expect(mockAudit).toHaveBeenLastCalledWith(expect.objectContaining({ entity_type: 'return_to_training_plan', actor_role: role }));
     expect(mockCoachAssigned).not.toHaveBeenCalled();
   });
 
@@ -466,6 +525,7 @@ describe.each(['organization_admin', 'admin'])('%s', (role) => {
     expect((await GET(getReq())).status).toBe(403);
     expect((await POST(bodyReq('POST', ADD))).status).toBe(403);
     expect((await PATCH(bodyReq('PATCH', ADVANCE))).status).toBe(403);
+    expect((await POST(bodyReq('POST', COMPLETE))).status).toBe(403);
     expect(mockListPlans).not.toHaveBeenCalled();
     expect(writes()).toBe(0);
   });

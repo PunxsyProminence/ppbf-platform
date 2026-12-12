@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 
 import { GET, PATCH, POST } from './route';
 import { athleteIdsForCoach } from '@/src/server/pilot/access';
+import { organizationActionableRoster } from '@/src/server/pilot/coachAthleteRoster';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { query, queryOne, withTransaction } from '@/src/server/pilot/db';
 import { requirePrincipal } from '@/src/server/pilot/http';
@@ -36,8 +37,14 @@ jest.mock('@/src/server/pilot/access', () => {
   return { ...actual, athleteIdsForCoach: jest.fn(async () => []) };
 });
 
+// The coach's whole-gym list (COACHREACH-1, OD-2026-10-11-007) is faked at
+// its one read, so it does not consume a staged mockQuery result meant for
+// the violations query.
+jest.mock('@/src/server/pilot/coachAthleteRoster', () => ({ organizationActionableRoster: jest.fn(async () => []) }));
+
 const mockRequirePrincipal = requirePrincipal as jest.Mock;
 const mockAthleteIdsForCoach = athleteIdsForCoach as jest.Mock;
+const mockRoster = organizationActionableRoster as jest.Mock;
 const mockQuery = query as jest.Mock;
 const mockQueryOne = queryOne as jest.Mock;
 const mockWithTransaction = withTransaction as jest.Mock;
@@ -99,18 +106,37 @@ describe('GET /api/pilot/compliance/violations', () => {
     expect(res.status).toBe(403);
   });
 
-  test('unfiltered coach request is scoped to the athletes the coach reaches: own and covered', async () => {
+  // COACHREACH-1 (OD-2026-10-11-007): no coach screen reads this list
+  // unfiltered, and nothing labels it "my athletes", so a coach's list is the
+  // whole gym. Still a LIST of live athletes, not "no list": the admin view
+  // keeps a deleted athlete's open violations, a coach's never has.
+  test("COACHREACH-1: unfiltered coach request is scoped to every live athlete of the coach's own gym", async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach' }));
-    mockAthleteIdsForCoach.mockResolvedValueOnce(['ath-own', 'ath-covered']);
+    mockAthleteIdsForCoach.mockResolvedValueOnce([]);
+    mockRoster.mockResolvedValueOnce([{ athlete_id: 'ath-own' }, { athlete_id: 'ath-unassigned' }]);
     mockQuery.mockResolvedValueOnce([]);
     const res = await GET(getRequest());
     expect(res.status).toBe(200);
-    expect(mockAthleteIdsForCoach).toHaveBeenCalledWith('org-1', 'acct-1');
+    expect(mockRoster).toHaveBeenCalledWith('org-1');
+    expect(mockAthleteIdsForCoach).not.toHaveBeenCalled();
     expect(mockQuery).toHaveBeenCalledTimes(1);
     const [sql, params] = mockQuery.mock.calls[0] as [string, unknown[]];
     expect(sql).toContain('athlete_id = any($2::text[])');
     expect(sql).not.toContain('coach_id');
-    expect(params[1]).toEqual(['ath-own', 'ath-covered']);
+    expect(params[0]).toBe('org-1');
+    expect(params[1]).toEqual(['ath-own', 'ath-unassigned']);
+  });
+
+  test("COACHREACH-1: a coach's list is read for the principal's own organization only", async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach', organizationId: 'org-2' }));
+    mockRoster.mockResolvedValueOnce([{ athlete_id: 'ath-7' }]);
+    mockQuery.mockResolvedValueOnce([]);
+    expect((await GET(getRequest())).status).toBe(200);
+    expect(mockRoster).toHaveBeenCalledTimes(1);
+    expect(mockRoster).toHaveBeenCalledWith('org-2');
+    const [, params] = mockQuery.mock.calls[0] as [string, unknown[]];
+    expect(params[0]).toBe('org-2');
+    expect(params[1]).toEqual(['ath-7']);
   });
 
   test('unfiltered organization_admin request is org-wide, not coach-scoped', async () => {
@@ -119,6 +145,7 @@ describe('GET /api/pilot/compliance/violations', () => {
     const res = await GET(getRequest());
     expect(res.status).toBe(200);
     expect(mockAthleteIdsForCoach).not.toHaveBeenCalled();
+    expect(mockRoster).not.toHaveBeenCalled();
     expect(mockQuery).toHaveBeenCalledWith(expect.not.stringContaining('any($'), expect.anything());
   });
 

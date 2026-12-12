@@ -452,3 +452,23 @@ describe('revising a protocol', () => {
     expect(screen.queryByRole('button', { name: 'Revise' })).toBeNull();
   });
 });
+
+test('a never-revised version 1 protocol shows every field, blank ones as not written', async () => {
+  global.fetch = mockFetch({ posts: [] });
+  const original = global.fetch;
+  global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes('/intervention-protocols') && !init?.method) {
+      return { ok: true, json: async () => ({ items: [{ ...PROTOCOL, version: 1, status: 'retired' }] }) } as Response;
+    }
+    return original(input, init);
+  }) as unknown as typeof fetch;
+  await act(async () => {
+    render(<InterventionProtocolsPage />);
+  });
+  const text = (await screen.findByText(/Round-3 endurance block/)).closest('li')?.textContent ?? '';
+  expect(text).toContain('Intervention: constrained 3-round intervals, twice weekly');
+  expect(text).toContain('Task context: constrained-live');
+  expect(text).toContain('Alternative explanations: not written');
+  expect(text).toContain('Evaluation plan: not written');
+  expect(screen.queryByRole('button', { name: 'Compare versions' })).toBeNull();
+});

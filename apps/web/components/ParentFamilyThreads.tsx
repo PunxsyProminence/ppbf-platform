@@ -23,11 +23,18 @@ import { formatGymDateTimeShort } from '@/src/lib/gymTime';
  * A failed read says so, a failed re-read too; neither is shown as "none". A
  * reply from the gym this guardian had not seen carries "New" for the visit
  * and is recorded as seen when at least half of it is on screen (FC-05 Q-1 A);
- * a failed write is not repeated at once, and the next read watches it again.
+ * a failed write is not repeated at once: the watch is set again 30 seconds later, at most
+ * MARK_TRIES times for a reply in a visit; a reply that used them up is watched again when Messages
+ * is opened again (REREAD-6, 14B-F4).
  *
  * The box for a new message is kept per child: words written about one child
  * are never sent about another after the picker changes.
  */
+
+/** A failed read-mark is watched again after this wait, never at once (a refusal would come straight back). */
+export const MARK_RETRY_MS = 30_000;
+/** At most this many failed marks per reply in one visit; after that it stays "New" until the next visit. */
+export const MARK_TRIES = 3;
 
 export interface GuardianThreadPostView {
   post_id: string;
@@ -210,6 +217,24 @@ export default function ParentFamilyThreads({
   useEffect(() => {
     seenRef.current = seen;
   }, [seen]);
+  // A failed read-mark sets the watch again later: `rewatch` is bumped by a timer and re-runs the
+  // watch below. Tries are counted per reply; the timers die with the panel.
+  const [rewatch, setRewatch] = useState(0);
+  const markFailures = useRef<Map<string, number>>(new Map());
+  // Replies whose mark failed MARK_TRIES times in this visit: not watched until the panel is
+  // opened again (a new instance). Kept here, not in the hook's readsSent, which outlives the panel.
+  const markGaveUp = useRef<Set<string>>(new Set());
+  const panelLive = useRef(true);
+  const rewatchTimers = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  useEffect(() => {
+    const timers = rewatchTimers.current;
+    panelLive.current = true;
+    return () => {
+      panelLive.current = false;
+      timers.forEach(clearTimeout);
+      timers.clear();
+    };
+  }, []);
 
   /* SEEING A REPLY FROM THE GYM: at least half of it on screen, or, for one
      taller than the screen, half the screen filled with it. */
@@ -219,7 +244,7 @@ export default function ParentFamilyThreads({
     const recorded = seenRef.current;
     const unseen = new Set(
       read.items.flatMap((thread) => thread.posts)
-        .filter((post) => post.from === 'staff' && post.new_to_me && !recorded.has(post.post_id) && !sent.has(post.post_id))
+        .filter((post) => post.from === 'staff' && post.new_to_me && !recorded.has(post.post_id) && !sent.has(post.post_id) && !markGaveUp.current.has(post.post_id))
         .map((post) => post.post_id),
     );
     if (unseen.size === 0) return;
@@ -232,9 +257,22 @@ export default function ParentFamilyThreads({
         if (!postId || sent.has(postId)) continue;
         sent.add(postId);
         observer.unobserve(entry.target);
-        // Not watched again at once: a refusal would only come back again, in a loop.
+        // Not watched again at once: a refusal would only come back again, in a loop. It is watched
+        // again after MARK_RETRY_MS, up to MARK_TRIES times, and whenever the panel is reopened.
         const failed = () => {
           sent.delete(postId);
+          const tries = (markFailures.current.get(postId) ?? 0) + 1;
+          markFailures.current.set(postId, tries);
+          if (tries >= MARK_TRIES) {
+            markGaveUp.current.add(postId);
+            return;
+          }
+          if (!panelLive.current) return;
+          const timer = setTimeout(() => {
+            rewatchTimers.current.delete(timer);
+            setRewatch((n) => n + 1);
+          }, MARK_RETRY_MS);
+          rewatchTimers.current.add(timer);
         };
         void fetch(`${apiBase()}/api/pilot/parent/family-thread-reads`, {
           method: 'POST',
@@ -254,7 +292,7 @@ export default function ParentFamilyThreads({
       if (unseen.has(element.dataset.readPost ?? '')) observer.observe(element);
     });
     return () => observer.disconnect();
-  }, [read, markSeen, readsSent]);
+  }, [read, markSeen, readsSent, rewatch]);
 
   const activeName = activeChildId ? childNames.get(activeChildId) ?? 'your child' : null;
   const nameOf = (athleteId: string) => childNames.get(athleteId) ?? 'Your child';
