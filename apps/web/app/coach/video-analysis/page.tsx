@@ -70,6 +70,14 @@ interface FilmStudyProposal {
   // can be reworked until it reads right, then accepted.
   corrected_observation_text: string | null;
   created_at: string;
+  // Compliance filings already made from this proposal, oldest first
+  // (VIDSTATE-1, 14E-F5), so a reload still shows it as escalated.
+  escalations?: ProposalEscalation[];
+}
+
+interface ProposalEscalation {
+  rule_name: string | null;
+  severity: string;
 }
 
 // Mirrors ComplianceRule in src/server/pilot/compliance.ts (the rows
@@ -312,8 +320,16 @@ export default function CoachVideoAnalysisPage() {
   const [escalatingProposalId, setEscalatingProposalId] = useState<string | null>(null);
   // Proposals filed during this visit, keyed by proposal id, holding the rule
   // they were filed under -- so the row says what happened and cannot be
-  // filed twice from here by a second click.
-  const [escalatedProposals, setEscalatedProposals] = useState<Record<string, ComplianceRuleOption>>({});
+  // filed twice from here by a second click. Filings from earlier visits, or
+  // by another coach, come back on the proposal itself; escalationsFor shows
+  // the server's list plus any filing from this visit it does not name yet.
+  const [escalatedProposals, setEscalatedProposals] = useState<Record<string, ProposalEscalation[]>>({});
+  const escalationsFor = (proposal: FilmStudyProposal): ProposalEscalation[] => {
+    const fromServer = proposal.escalations ?? [];
+    const named = new Set(fromServer.map((filing) => filing.rule_name));
+    const thisVisit = (escalatedProposals[proposal.proposal_id] ?? []).filter((filing) => !named.has(filing.rule_name));
+    return [...fromServer, ...thisVisit];
+  };
 
   const [validation, setValidation] = useState<FilmStudyValidationReport | null>(null);
   const [validationSummary, setValidationSummary] = useState('');
@@ -627,10 +643,21 @@ export default function CoachVideoAnalysisPage() {
         }),
       });
       if (!res.ok) {
-        const err = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(err.error ?? `Could not escalate to Compliance (${res.status}).`);
+        const err = (await res.json().catch(() => ({}))) as { error?: string; violation_id?: unknown };
+        // 409 naming the existing violation: already filed under this rule (on
+        // another visit or by another coach). Nothing new was written, and the
+        // row says it is filed. Any other refusal is shown as before.
+        if (!(res.status === 409 && typeof err.violation_id === 'string')) {
+          throw new Error(err.error ?? `Could not escalate to Compliance (${res.status}).`);
+        }
       }
-      setEscalatedProposals((current) => ({ ...current, [proposal.proposal_id]: rule }));
+      setEscalatedProposals((current) => ({
+        ...current,
+        [proposal.proposal_id]: [
+          ...(current[proposal.proposal_id] ?? []),
+          { rule_name: rule.rule_name, severity: rule.severity },
+        ],
+      }));
       setProposalsError('');
     } catch (err) {
       setProposalsError(err instanceof Error ? err.message : 'Could not escalate to Compliance.');
@@ -1219,10 +1246,13 @@ export default function CoachVideoAnalysisPage() {
                       className="textarea"
                     />
                   </div>
-                  {escalatedProposals[p.proposal_id] ? (
+                  {escalationsFor(p).length > 0 ? (
                     <p className="t-data mt-[var(--s3)] text-[color:var(--bone-300)]">
-                      Filed as a compliance violation under &ldquo;{escalatedProposals[p.proposal_id].rule_name}&rdquo;
-                      ({escalatedProposals[p.proposal_id].severity}). This observation still needs its own verdict.
+                      Filed as a compliance violation under{' '}
+                      {escalationsFor(p)
+                        .map((filing) => `\u201c${filing.rule_name ?? 'a compliance rule'}\u201d (${filing.severity})`)
+                        .join(', ')}
+                      . This observation still needs its own verdict.
                     </p>
                   ) : complianceRules && complianceRules.length > 0 ? (
                     <div className="field mt-[var(--s3)]">
@@ -1272,7 +1302,7 @@ export default function CoachVideoAnalysisPage() {
                     </button>
                     {/* Filing is not a verdict, so it sits beside the three
                         exits rather than replacing any of them. */}
-                    {complianceRules && complianceRules.length > 0 && !escalatedProposals[p.proposal_id] ? (
+                    {complianceRules && complianceRules.length > 0 && escalationsFor(p).length === 0 ? (
                       <button
                         onClick={() => { void escalateProposal(p); }}
                         disabled={escalatingProposalId === p.proposal_id || resolvingProposalId === p.proposal_id}

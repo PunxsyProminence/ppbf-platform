@@ -55,20 +55,47 @@ export function rowLevel(choices: ContactLevelChoices, athleteId: string): Conta
 }
 
 /**
- * The finish body's level fields. Each field is left out when it has nothing set, so a finish with
- * everything at "Not set" sends exactly today's body. A member goes only with a level set, and only
- * when who is marked here was read.
+ * The finish body's level fields. Each level field is left out when it has nothing set. A member goes
+ * only with a level set, and only when who is marked here was read. Then levels_shown also says who
+ * this list showed, Not set included (lane FLOOR-1, 27D-F3): the server refuses the finish if someone
+ * else is marked here (another device, after this list was read), so nobody present ends the session
+ * without being shown here.
  */
 export function contactLevelsBody(choices: ContactLevelChoices, marked: MarkedHere): Record<string, unknown> {
   const body: Record<string, unknown> = {};
   if (choices.session !== null) body.contact_level_reached = choices.session;
   if (typeof marked !== 'string') {
+    body.levels_shown = marked.map((athlete) => athlete.athlete_id);
     const members = marked
       .map((athlete) => ({ athlete_id: athlete.athlete_id, contact_level: rowLevel(choices, athlete.athlete_id) }))
       .filter((member) => member.contact_level !== null);
     if (members.length > 0) body.athlete_contact_levels = members;
   }
   return body;
+}
+
+/** End session's refusal when someone is marked here whom this list did not show (sessionRunAthletes.ts). */
+export const PRESENT_NOT_SHOWN = 'SESSION_RUN_PRESENT_NOT_SHOWN';
+
+/**
+ * The words for that refusal, naming the members from the list as now read (the screen reads the marks
+ * again at the refusal). One the list does not name yet is counted, never left out. It says only what
+ * is known: they are marked here and this list had not shown them (not how or where they were marked).
+ */
+export function notShownWords(athleteIds: readonly string[], marked: MarkedHere): string {
+  if (typeof marked === 'string') {
+    return 'The session has not ended. Someone is marked here whom this list had not shown. '
+      + (marked === 'reading'
+        ? 'The list is being read again; set their contact level once it shows them (or leave it Not set), then end the session again.'
+        : 'Who is marked here could not be read again, so they cannot be shown yet. Try ending the session again; it will not end without them.');
+  }
+  const names = athleteIds.flatMap((id) => marked.filter((athlete) => athlete.athlete_id === id).map((athlete) => athlete.full_name));
+  const unnamed = athleteIds.length - names.length;
+  const who = names.length === 0
+    ? 'Someone is'
+    : `${names.join(', ')}${unnamed > 0 ? ` and ${unnamed} more` : ''} ${names.length + unnamed === 1 ? 'is' : 'are'}`;
+  return `The session has not ended. ${who} marked here and this list had not shown them. `
+    + 'Set their contact level below (or leave it Not set), then end the session again.';
 }
 
 /** Whether a finish body sent any member at a sparring level: only then can the finish have P14 notes. */

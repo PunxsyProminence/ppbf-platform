@@ -28,8 +28,13 @@ describe('athlete capacity notes schema ownership', () => {
     expect(body).not.toMatch(/set\s+note\s*=/i);
 
     const statements = body.match(/`[^`]*pilot\.athlete_capacity_notes[^`]*`/g) ?? [];
-    expect(statements.length).toBe(4);
-    for (const statement of statements) {
+    expect(statements.length).toBe(7);
+    // The one deliberate exception (CAPNOTES-1): a client-made note id already
+    // used in ANOTHER organization is refused; the statement reads no row data.
+    const crossOrg = statements.filter((s) => /organization_id <> \$2/.test(s));
+    expect(crossOrg).toHaveLength(1);
+    expect(crossOrg[0]).toMatch(/^`select 1 from pilot\.athlete_capacity_notes where note_id = \$1 and organization_id <> \$2 limit 1`$/);
+    for (const statement of statements.filter((s) => !crossOrg.includes(s))) {
       // The two reads alias the table `n`, because they also ask whether the
       // note's author has left (a subquery over accounts and memberships).
       expect(statement).toMatch(
