@@ -86,7 +86,9 @@ function dayInWords(isoDay: string): string {
  * `belowSparring` false drops "Training below sparring is fine." (RESTRICT-1,
  * 20G-F4): on the athlete's own screen a training hold, or a hold that could
  * not be read, speaks for training below sparring, and the two must not
- * disagree. The sparring line stays.
+ * disagree. The sparring line stays. Every hold scope drops it, a contact-only
+ * one included: that hold pauses contact below sparring too, and the hold's own
+ * words say what is still open (Overwatch may narrow this).
  */
 export function medicalRestrictionSentence(restriction: FamilyMedicalRestriction, belowSparring = true): string {
   const until = restriction.release_needed
@@ -124,18 +126,45 @@ export function MedicalRestrictionFromRead({ read, belowSparring = true }: { rea
 }
 
 /**
+ * The athlete's own hold, read through the route the hold banner reads
+ * (/api/pilot/training-holds, self only), for a page that has no banner
+ * beside the notice. 'none' only for the route's `{ ok: true, hold: null }`;
+ * anything else that is not a hold's answer is 'unavailable'.
+ */
+async function readOwnHold(signal: AbortSignal): Promise<HoldReadOutcome> {
+  try {
+    const response = await fetch(`${apiBase()}/api/pilot/training-holds`, { credentials: 'include', signal });
+    if (!response.ok) return 'unavailable';
+    const payload = (await response.json()) as { ok?: unknown; hold?: unknown } | null;
+    if (!payload || payload.ok !== true || !('hold' in payload)) return 'unavailable';
+    return payload.hold === null ? 'none' : 'held';
+  } catch {
+    return 'unavailable';
+  }
+}
+
+/**
  * The member's own notice: reads /api/pilot/athlete/medical-restriction (self only).
- * `hold` is the athlete's own hold read beside it (TrainingHoldBanner's onRead):
- * "Training below sparring is fine." is said only when that read found no hold.
- * Without `hold` the notice says it, as before.
+ * "Training below sparring is fine." is said only when the athlete's own hold
+ * read found no hold (RESTRICT-1, 20G-F4): any hold, or a hold nobody could
+ * read, speaks for training below sparring instead. `hold` is that read when
+ * the page already shows the hold banner beside the notice (TrainingHoldBanner's
+ * onRead); without it the notice reads the hold itself.
  */
 export default function MedicalRestrictionNotice({ hold }: { readonly hold?: HoldReadOutcome } = {}) {
   // null while reading: nothing is shown until the read has an answer.
   const [read, setRead] = useState<FamilyRestrictionRead | null>(null);
+  const [ownHold, setOwnHold] = useState<HoldReadOutcome>('loading');
+  const readsHold = hold === undefined;
 
   // Read on mount and again when the screen comes back into view, so a
   // restriction placed, changed or ended reaches an open notice (REREAD-1).
   const readAgain = useCallback(async (signal: AbortSignal) => {
+    if (readsHold) {
+      void readOwnHold(signal).then((outcome) => {
+        if (!signal.aborted) setOwnHold(outcome);
+      });
+    }
     try {
       const response = await fetch(`${apiBase()}/api/pilot/athlete/medical-restriction`, {
         credentials: 'include',
@@ -160,8 +189,8 @@ export default function MedicalRestrictionNotice({ hold }: { readonly hold?: Hol
       // Unmounted or superseded: nothing to update. Unreachable, or not JSON: not read.
       if (!signal.aborted) setRead({ kind: 'unread' });
     }
-  }, []);
+  }, [readsHold]);
   useRereadOnReturn(readAgain);
 
-  return read ? <MedicalRestrictionFromRead read={read} belowSparring={hold === undefined || hold === 'none'} /> : null;
+  return read ? <MedicalRestrictionFromRead read={read} belowSparring={(hold ?? ownHold) === 'none'} /> : null;
 }

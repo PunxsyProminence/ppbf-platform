@@ -158,3 +158,33 @@ test('no review on any report: every one counts, as before', async () => {
   expect(countOf('pain')).toBe('2');
   expect(needs().getByText('Needs you now · 1 of 2')).toBeTruthy();
 });
+
+test('a list cut short with every row read reviewed is not checked, never 0: rows past the cut were never read', async () => {
+  await renderWorkspace({
+    athletesList: roster,
+    painReports: () => jsonResponse({
+      ok: true,
+      windowDays: 14,
+      truncated: true,
+      painReports: [painReport('nm_reviewed', { at: '2026-08-15T12:00:00.000Z', byName: 'Coach Test' })],
+    }),
+  });
+
+  expect(countOf('pain')).toBe('?');
+  expect(needs().getByText(/Every pain report read is reviewed, but more matched than were read/)).toBeTruthy();
+  expect(screen.queryByText('Nothing needs you right now')).toBeNull();
+});
+
+test('a list cut short with a report still waiting counts it as a floor', async () => {
+  await renderWorkspace({
+    athletesList: roster,
+    painReports: () => jsonResponse({
+      ok: true,
+      windowDays: 14,
+      truncated: true,
+      painReports: [painReport('nm_open', null), painReport('nm_reviewed', { at: '2026-08-15T12:00:00.000Z', byName: null })],
+    }),
+  });
+
+  expect(countOf('pain')).toBe('1+');
+});

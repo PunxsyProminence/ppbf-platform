@@ -72,10 +72,12 @@ describe('the sentence', () => {
 
 describe('MedicalRestrictionNotice (the member)', () => {
   test('a restriction in force: heading and sentence, nothing else', async () => {
-    const fetchMock = mockRead(() => json({ ok: true, medical_restriction: IN_FORCE }));
+    // One body answers both reads: the restriction, and (RESTRICT-1) the athlete's own hold, none.
+    const fetchMock = mockRead(() => json({ ok: true, medical_restriction: IN_FORCE, hold: null }));
     const { container } = render(<MedicalRestrictionNotice />);
 
     expect(await screen.findByText('USA Boxing medical restriction on file')).toBeTruthy();
+    await waitFor(() => expect(container.textContent).toContain('Training below sparring is fine.'));
     expect(container.textContent).toBe(
       '▲Restricted'
       + 'USA Boxing medical restriction on file'
@@ -222,6 +224,30 @@ describe('beside a training hold, one message', () => {
     await screen.findByTestId('medical-restriction-notice');
     await waitFor(() => expect(container.textContent).toContain('Training below sparring is fine.'));
     expect(container.textContent).not.toContain('paused for you');
+  });
+
+  test.each([
+    ['a hold on file', { ok: true, hold: { scope: 'all_training' } }, 200],
+    ['a hold read that failed', {}, 500],
+    ['a hold read that answered something else', { ok: true }, 200],
+  ])('on a page with no hold banner (the sparring page), %s: only the sparring line', async (_name, holdBody, holdStatus) => {
+    const fetchMock = jest.fn(async (input: unknown) => (String(input).includes('/api/pilot/training-holds')
+      ? json(holdBody, holdStatus)
+      : json({ ok: true, medical_restriction: IN_FORCE })));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const { container } = render(<MedicalRestrictionNotice />);
+    await screen.findByTestId('medical-restriction-notice');
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/api/pilot/training-holds'))).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(container.textContent).toContain('No sparring until December 1, 2026 has passed and a physician’s release is on file.');
+    expect(container.textContent).not.toContain('Training below sparring is fine.');
+  });
+
+  test('a notice given the banner\'s read does not read the hold again', async () => {
+    const fetchMock = mockRead(() => json({ ok: true, medical_restriction: IN_FORCE }));
+    render(<MedicalRestrictionNotice hold="none" />);
+    await screen.findByText('Training below sparring is fine.', { exact: false });
+    expect((fetchMock.mock.calls as unknown[][]).some((call) => String(call[0]).includes('/api/pilot/training-holds'))).toBe(false);
   });
 
   test('the sentence without the below-sparring line', () => {

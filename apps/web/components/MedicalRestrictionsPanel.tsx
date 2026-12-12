@@ -105,43 +105,6 @@ const KIOSK_TITLE = { fontSize: 'var(--t-md)', lineHeight: 1.25 } as const;
 // these carry the Restricted mark (OD-2026-11-17-009 ruling 5, OW25-38 A).
 export const IN_FORCE_STATES: ReadonlySet<RestrictionState> = new Set(['in_force', 'release_needed']);
 
-const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
-
-/**
- * THE STATE ON THE GYM DAY THE SCREEN IS SHOWING (RESTRICT-1, 4D-F6). The route
- * works a row's state out once, when the list is read; a panel left open across
- * a start date or a minimum end date would keep saying "Starts later" or "In
- * force" after the day had moved on. The panel works it out again from the
- * row's own dates. This is restrictionState in src/server/pilot/medicalRestrictions.ts,
- * copied because a client screen does not import the server module;
- * MedicalRestrictionsPanel.test.tsx holds the two to the same cases. A row whose
- * dates are not plain days keeps the state the server sent.
- */
-export function restrictionStateOn(row: StaffRestriction, today: string | null): RestrictionState {
-  if (!today || !ISO_DAY.test(today) || !ISO_DAY.test(row.start_date) || !ISO_DAY.test(row.minimum_end_date)) return row.state;
-  const release = row.release_signed_on;
-  if (release !== null && release !== undefined && (typeof release !== 'string' || !ISO_DAY.test(release))) return row.state;
-  if (row.voided_at) return 'voided';
-  if (today < row.start_date) return 'not_started';
-  if (today <= row.minimum_end_date) return 'in_force';
-  return typeof release === 'string' && release <= today ? 'lifted' : 'release_needed';
-}
-
-/** The gym day now, looked at again every minute and whenever the window comes back into focus. */
-function useGymDay(): string | null {
-  const [day, setDay] = useState<string | null>(() => gymDayIso());
-  useEffect(() => {
-    const look = () => setDay(gymDayIso());
-    const tick = window.setInterval(look, 60_000);
-    window.addEventListener('focus', look);
-    return () => {
-      window.clearInterval(tick);
-      window.removeEventListener('focus', look);
-    };
-  }, []);
-  return day;
-}
-
 /** Rows the server sent that this screen could not show, said as a count (never dropped silently). */
 function hiddenWords(count: number): string {
   return count === 1 ? '1 record could not be shown.' : `${count} records could not be shown.`;
@@ -216,7 +179,6 @@ export default function MedicalRestrictionsPanel({
   onBusy?: (busy: boolean) => void;
 }) {
   const session = useSyncExternalStore(subscribeRoleSession, getRoleSessionSnapshot, () => null);
-  const gymDay = useGymDay();
   // The client session names a gym admin 'admin' (ClubRole); the route admits
   // organization_admin and admin to void and refuses everyone else.
   const viewerCanVoid = session?.role === 'admin';
@@ -254,24 +216,32 @@ export default function MedicalRestrictionsPanel({
     sent: SentRecord[];
   } | null>(null);
 
-  const read = useCallback(async (forAthlete: string): Promise<StaffRestriction[] | null> => {
+  // The gym day the server worked the shown states out on (the route sends it as `today`).
+  const readOnDay = useRef<string | null>(null);
+  /** `quiet`: a re-read of the athlete already shown, which keeps the list on screen until it answers. */
+  const read = useCallback(async (forAthlete: string, quiet = false): Promise<StaffRestriction[] | null> => {
     shownFor.current = forAthlete;
-    setRows(null);
-    setHiddenCount(0);
-    setReadError(null);
+    if (!quiet) {
+      setRows(null);
+      setHiddenCount(0);
+      setReadError(null);
+      readOnDay.current = null;
+    }
     if (!forAthlete) return null;
     try {
       const response = await fetch(
         `${apiBase()}/api/pilot/coach/medical-restrictions?athlete_id=${encodeURIComponent(forAthlete)}`,
         { method: 'GET', credentials: 'include' },
       );
-      const payload = (await response.json().catch(() => ({}))) as { error?: string; restrictions?: unknown };
+      const payload = (await response.json().catch(() => ({}))) as { error?: string; restrictions?: unknown; today?: unknown };
       if (shownFor.current !== forAthlete) return null;
       if (!response.ok || !Array.isArray(payload.restrictions)) {
         setReadError(refusalWords({ error: payload.error, status: response.status }));
         return null;
       }
       const shown = payload.restrictions.filter(isStaffRestriction);
+      readOnDay.current = typeof payload.today === 'string' ? payload.today : null;
+      setReadError(null);
       setHiddenCount(payload.restrictions.length - shown.length);
       setRows(shown);
       // Said only when no row failed the shape check: a row hidden from this
@@ -303,6 +273,34 @@ export default function MedicalRestrictionsPanel({
     onBusy?.(busy);
   }, [busy, onBusy]);
   useEffect(() => () => onBusy?.(false), [onBusy]);
+
+  /* THE STATE ON TODAY'S GYM DAY (RESTRICT-1, 4D-F6). The route works each
+     row's state out on the gym day it reads, so a panel left open across a
+     start date or a minimum end date kept "Starts later" or "In force" after
+     the day had moved on. The panel reads the list again, quietly, once the
+     gym day is past the day the server read it on (looked at every minute),
+     and whenever the window comes back into focus. The server's day stays the
+     authority: a device clock that is wrong only makes the re-read early or
+     late, never draws a state the server did not send; while the two days
+     differ it reads at most once every ten minutes. Not while a save is out:
+     its own re-read answers for it. */
+  useEffect(() => {
+    if (!athleteId || busy) return;
+    let lastTry = 0;
+    const again = () => {
+      lastTry = Date.now();
+      void read(athleteId, true);
+    };
+    const tick = window.setInterval(() => {
+      const day = gymDayIso();
+      if (day && readOnDay.current && day > readOnDay.current && Date.now() - lastTry >= 10 * 60_000) again();
+    }, 60_000);
+    window.addEventListener('focus', again);
+    return () => {
+      window.clearInterval(tick);
+      window.removeEventListener('focus', again);
+    };
+  }, [athleteId, busy, read]);
 
   const chooseAthlete = (next: string) => {
     setPickedAthlete(next);
@@ -539,13 +537,12 @@ export default function MedicalRestrictionsPanel({
                 const releaseKey = dateKey(row.restriction_id, 'release_signed_on');
                 const lbcKey = dateKey(row.restriction_id, 'lbc_informed_on');
                 const voidKey = dateKey(row.restriction_id, 'void_reason');
-                const state = restrictionStateOn(row, gymDay);
-                const open = state !== 'voided';
+                const open = row.state !== 'voided';
                 return (
                   <li key={row.restriction_id} className="rounded-[var(--r-md)] border border-[color:var(--bone-300)] p-[var(--s3)]">
                     <p className="t-label flex flex-wrap items-center gap-[var(--s2)]">
-                      {IN_FORCE_STATES.has(state) ? <RestrictedMark /> : null}
-                      <span>{STATE_WORDS[state]}</span>
+                      {IN_FORCE_STATES.has(row.state) ? <RestrictedMark /> : null}
+                      <span>{STATE_WORDS[row.state]}</span>
                     </p>
                     <p className="t-body mt-[var(--s2)]">
                       From {dayWords(row.start_date)}; minimum end date {dayWords(row.minimum_end_date)}.
