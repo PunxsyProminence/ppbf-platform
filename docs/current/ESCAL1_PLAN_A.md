@@ -49,7 +49,7 @@ not the latest request; the handlers reload the tab on screen (the ref), not the
 **Fix.** In `rejectionReason`, after the shape check:
 - the date must be a real calendar day (year/month/day round-trip through `Date.UTC`), and
 - it must not be after today at the gym (`gymDayIso` from `src/lib/gymTime.ts`, the same "today" `minorAge.ts` uses).
-Each has its own plain refusal in the preview. No lower bound is added: nothing in the rulings or code gives one.
+Each has its own plain refusal in the preview. At plan time no upper age limit was proposed (no source gave one); Overwatch's GO on PR #2697 added one: a date that makes the person more than 110 on the gym's day is refused, using `ageInYears` from `src/lib/minorAge.ts`.
 The `now` used is read once per plan (a `now` parameter defaulting to `new Date()`, for tests).
 
 INFORMATION: OD-2026-11-28-009 ruling 4 says people are added to the roster by hand and "there is no roster

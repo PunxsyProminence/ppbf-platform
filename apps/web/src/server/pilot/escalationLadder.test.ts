@@ -482,8 +482,15 @@ describe('detectRepeatedPatternEscalations', () => {
 
     expect(filed).toHaveLength(1);
     expect(filed[0].severity).toBe('high');
-    expect(filed[0].metadata).toEqual({ trigger_key: 'athlete_pain_report', occurrence_count: 3, window_days: 30 });
-    expect(filed[0].reason).toContain('3 times');
+    expect(filed[0].metadata).toEqual({
+      trigger_key: 'athlete_pain_report',
+      occurrence_count: 3,
+      window_days: 30,
+      counted_since: '2026-12-10 12:00:00+00',
+      window_total: 7,
+    });
+    // The reason says what was counted: 3 since the close, 7 in the window.
+    expect(filed[0].reason).toContain("Triggered 'athlete_pain_report' 3 times since the last repeated-pattern escalation for it was closed (7 in the last 30 days)");
   });
 
   test('no candidates crossing the threshold files nothing', async () => {

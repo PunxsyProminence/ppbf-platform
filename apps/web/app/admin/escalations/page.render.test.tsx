@@ -562,3 +562,41 @@ test('a resolved row shows when it was closed and why', async () => {
   const legacyRow = screen.getByText(LEGACY.reason).closest('tr') as HTMLElement;
   expect(within(legacyRow).getByText('No reason was recorded.')).toBeTruthy();
 });
+
+// 9B-F2: an action that finishes after a tab switch reloads the tab on
+// screen, not the one open when it was pressed.
+test('a scan that finishes after a tab switch reloads the tab on screen', async () => {
+  const OPEN_ROW = { ...ESCALATION, escalation_id: 'esc-open', reason: 'Open row only.' };
+  const ALL_ONLY = { ...ESCALATION, escalation_id: 'esc-all', status: 'resolved' as const, reason: 'Shown under All.' };
+  let releaseScan: () => void = () => undefined;
+  const scanHeld = new Promise<void>((resolve) => { releaseScan = resolve; });
+  const reads: string[] = [];
+  global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('/auth/session')) return jsonResponse({ ok: true, role: 'admin' });
+    if (init?.method === 'POST') {
+      await scanHeld;
+      return jsonResponse({ ok: true, filed_count: 0 });
+    }
+    if (url.includes('/api/pilot/escalations')) {
+      reads.push(url);
+      return jsonResponse({
+        ok: true,
+        escalations: url.includes('status=open') ? [OPEN_ROW] : [OPEN_ROW, ALL_ONLY],
+      });
+    }
+    return jsonResponse({ ok: true, items: [] });
+  }) as unknown as typeof fetch;
+
+  render(<EscalationsPage />);
+  await screen.findByText(OPEN_ROW.reason);
+  fireEvent.click(await screen.findByRole('button', { name: 'Scan for repeated patterns' }));
+  fireEvent.click(screen.getByRole('button', { name: 'All' }));
+  await screen.findByText(ALL_ONLY.reason);
+
+  releaseScan();
+  await screen.findByText('Scan complete: no new patterns crossed the threshold.');
+  await waitFor(() => expect(reads).toHaveLength(3));
+  expect(reads[2]).not.toContain('status=open');
+  expect(screen.getByText(ALL_ONLY.reason)).toBeTruthy();
+});

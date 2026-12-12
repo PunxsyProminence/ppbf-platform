@@ -935,6 +935,29 @@ describe('the real pattern scan against real rows (9B-F5)', () => {
     }
   });
 
+  test('a resolved row with no resolved_at still holds back the near misses it was closed over', async () => {
+    const client = await freshDatabase('ppbf_test_escalations_pattern_scan_null_resolved', {
+      dropEscalationsTableFirst: true,
+      applyIncrement: true,
+    });
+    await client.query(nearMissSchemaSql);
+    activeClient = client;
+    try {
+      await addNearMisses(client, 3, 'weight_cut', "now() - interval '2 days'");
+      const [first] = await detectRepeatedPatternEscalations(ORG_ID);
+      // A hand-edited or legacy row: resolved, but no resolved_at.
+      await client.query(
+        `update pilot.safety_escalations set status = 'resolved', resolved_at = null, updated_at = now()
+         where escalation_id = $1`,
+        [first.escalation_id],
+      );
+      expect(await detectRepeatedPatternEscalations(ORG_ID)).toHaveLength(0);
+    } finally {
+      activeClient = null;
+      await client.end();
+    }
+  });
+
   test('a resolved pattern for one trigger does not hold back another trigger', async () => {
     const client = await freshDatabase('ppbf_test_escalations_pattern_scan_triggers', {
       dropEscalationsTableFirst: true,

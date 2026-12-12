@@ -402,7 +402,12 @@ export default function EscalationsPage() {
               <button
                 key={tab.value}
                 type="button"
-                onClick={() => setStatusFilter(tab.value)}
+                onClick={() => {
+                  if (tab.value === statusFilter) return;
+                  // 9B-F2: the last tab's rows do not stand in for this one while it loads.
+                  setItems(null);
+                  setStatusFilter(tab.value);
+                }}
                 className={`btn ${statusFilter === tab.value ? '' : 'btn--ghost'}`}
               >
                 {tab.label}
@@ -599,7 +604,8 @@ export default function EscalationsPage() {
                 </h2>
                 <p className="t-body mt-[var(--s3)]">
                   This is the durable record of why the flag was closed. It stays with this escalation and
-                  shows on it under Resolved and All. Closing the escalation closes the workflow only — it clears nothing and lifts no
+                  shows on it under Resolved and All, to admins and to the coaches who can see this escalation
+                  (once resolved, an escalation about a deleted athlete leaves the list). Closing the escalation closes the workflow only — it clears nothing and lifts no
                   training hold.
                 </p>
                 <div className="field mt-[var(--s4)]">

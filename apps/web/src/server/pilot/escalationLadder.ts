@@ -578,21 +578,26 @@ export async function detectRepeatedPatternEscalations(
     // The pair's latest pattern escalation: a status other than 'resolved'
     // outranks any resolved one, then the newest. One read answers both
     // "still in hand?" and "closed when?".
+    // A resolved row with no resolved_at (every writer sets it; the schema
+    // does not insist) falls back to updated_at, so it can never reopen the
+    // count over the near misses it was closed on.
     const latest = await queryOne<{ status: SafetyEscalationStatus; resolved_at: string | null }>(
-      `select status, resolved_at::text
+      `select status, coalesce(resolved_at, updated_at)::text as resolved_at
        from pilot.safety_escalations
        where organization_id = $1
          and athlete_id = $2
          and source_type = 'repeated_pattern'
          and metadata->>'trigger_key' = $3
-       order by (status <> 'resolved') desc, resolved_at desc nulls last, created_at desc
+       order by (status <> 'resolved') desc, coalesce(resolved_at, updated_at) desc, created_at desc
        limit 1`,
       [organizationId, candidate.athlete_id, candidate.trigger_key],
     );
     if (latest && latest.status !== 'resolved') continue;
 
     let counted: { occurrence_count: string | number; max_severity: SafetyEscalationSeverity } = candidate;
+    let closedAt: string | null = null;
     if (latest?.resolved_at) {
+      closedAt = latest.resolved_at;
       // Only what happened after the person closed the last one is new.
       const sinceResolve = await queryOne<{ occurrence_count: string | number; max_severity: SafetyEscalationSeverity | null }>(
         `select
@@ -613,16 +618,31 @@ export async function detectRepeatedPatternEscalations(
     }
 
     const occurrenceCount = Number(counted.occurrence_count);
+    const windowTotal = Number(candidate.occurrence_count);
     const escalation = await fileEscalation({
       organizationId,
       sourceType: 'repeated_pattern',
       sourceId: null,
       athleteId: candidate.athlete_id,
       severity: counted.max_severity,
-      reason: `Triggered '${candidate.trigger_key}' ${occurrenceCount} times in the last ${windowDays} days -- `
-        + 'a pattern, not a single event, and worth a human look even though no one occurrence crossed the line alone.',
+      // After a resolve the count is only what came since, and the reason says
+      // so: "N times in the last W days" would understate the window.
+      reason: closedAt
+        ? `Triggered '${candidate.trigger_key}' ${occurrenceCount} times since the last repeated-pattern escalation `
+          + `for it was closed (${windowTotal} in the last ${windowDays} days) -- `
+          + 'a new run since a person closed the last one, worth a human look even though no one occurrence crossed the line alone.'
+        : `Triggered '${candidate.trigger_key}' ${occurrenceCount} times in the last ${windowDays} days -- `
+          + 'a pattern, not a single event, and worth a human look even though no one occurrence crossed the line alone.',
       triggeredBy: 'system',
-      metadata: { trigger_key: candidate.trigger_key, occurrence_count: occurrenceCount, window_days: windowDays },
+      metadata: closedAt
+        ? {
+          trigger_key: candidate.trigger_key,
+          occurrence_count: occurrenceCount,
+          window_days: windowDays,
+          counted_since: closedAt,
+          window_total: windowTotal,
+        }
+        : { trigger_key: candidate.trigger_key, occurrence_count: occurrenceCount, window_days: windowDays },
     });
     filed.push(escalation);
   }
