@@ -699,3 +699,51 @@ test('the page says it marks the record Waivers & Consent keeps, and links it', 
     'A waiver marked here is the same record kept on Waivers & Consent, which lists who signed and when.',
   );
 });
+
+/* RESTRICT-1 (REVIEW-3P 18B-F1; Overwatch Q2 A on #2671, GO on #2691): a USA
+   Boxing medical restriction in force reads "Cleared, no sparring" with the
+   Restricted mark, never the medical-stop mark, and "Why" names it. */
+describe('a medical restriction on the Tonight answer', () => {
+  const IN_FORCE = { minimum_end_date: '2026-10-20', release_needed: true };
+
+  test('"Cleared, no sparring" wears the Restricted mark (▲), never the medical-stop mark', async () => {
+    const row = await renderRow({ tonight: tonight({ answer: 'cleared_no_sparring', restriction: IN_FORCE }) });
+    const badge = answerBadge(row, 'Cleared, no sparring');
+    expect(badge.className).toContain('badge--restricted');
+    expect(badge.textContent).toContain('▲');
+    expect(row.innerHTML).not.toMatch(/badge--locked|✕/);
+    expect(row.querySelectorAll('td:nth-child(2) .badge')).toHaveLength(1);
+  });
+
+  test('"Why" names the restriction after the hold and the clearance', async () => {
+    const row = await renderRow({ tonight: tonight({ answer: 'cleared_no_sparring', restriction: IN_FORCE }) });
+    expect(linesUnder(row, 'Why')).toEqual([
+      'Training hold: none active.',
+      'Medical clearance: cleared.',
+      'USA Boxing medical restriction: no sparring until Oct 20, 2026 has passed and a physician’s release is on file.',
+    ]);
+  });
+
+  test('a hold and a restriction: the hold\'s answer, and "Why" names both', async () => {
+    const row = await renderRow({
+      tonight: tonight({
+        answer: 'cleared_no_contact',
+        hold: { scope: 'contact_only', athlete_explanation: 'No contact this week.', lift_condition_text: '', expires_at: null },
+        restriction: { minimum_end_date: '2026-10-20', release_needed: false },
+      }),
+    });
+    expect(answerBadge(row, 'Cleared, no contact')).toBeTruthy();
+    const why = linesUnder(row, 'Why');
+    expect(why[0]).toMatch(/^Training hold: no contact/);
+    expect(why[2]).toBe('USA Boxing medical restriction: no sparring until Oct 20, 2026 has passed.');
+  });
+
+  test('none in force, and not read, are each said', async () => {
+    const none = await renderRow({ tonight: tonight({ restriction: null }) });
+    expect(linesUnder(none, 'Why')[2]).toBe('USA Boxing medical restriction: none in force.');
+    cleanup();
+    const unread = await renderRow({ tonight: tonight({ answer: 'unavailable', restriction: 'unavailable' }) });
+    expect(linesUnder(unread, 'Why')[2]).toBe('USA Boxing medical restriction: could not be read.');
+    expect(answerBadge(unread, 'Could not be read')).toBeTruthy();
+  });
+});

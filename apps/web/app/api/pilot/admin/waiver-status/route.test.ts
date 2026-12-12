@@ -22,6 +22,7 @@ const TONIGHT: ClearedTonight = {
   answer: 'cleared_no_contact',
   hold: { scope: 'contact_only', athlete_explanation: 'No sparring this week.', lift_condition_text: 'Coach sign-off.', expires_at: null },
   medical: { status: 'cleared', current: true, expires_at: null },
+  restriction: { minimum_end_date: '2026-12-20', release_needed: true },
   waivers: [
     { type: 'general', status: 'signed', recorded_on: '2026-09-02' },
     { type: 'medical_release', status: 'missing', recorded_on: null },

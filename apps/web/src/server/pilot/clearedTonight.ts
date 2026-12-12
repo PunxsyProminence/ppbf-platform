@@ -1,5 +1,6 @@
 import { countOpenViolationsByAthlete } from './compliance';
 import { guardianLinkEnded } from './guardianAccess';
+import { familyMedicalRestrictionsFor, gymDayOf } from './medicalRestrictions';
 import { ownConsentCoversNewPublication, readOwnMediaConsent } from './guardianConsent';
 import {
   effectiveMedicalStatus,
@@ -30,17 +31,26 @@ import {
  * allow or refuse anything, and none may start to: the rules it reports are
  * enforced where they always were (trainingHolds.ts, contactClearanceGate.ts).
  *
- * THE ANSWER FOLLOWS THE TWO RULES MAIN ALREADY HAS, and only those:
+ * THE ANSWER FOLLOWS THE THREE RULES MAIN ALREADY HAS, and only those:
  *
  *   - a training hold (trainingHolds.ts): 'all_training' stops training,
  *     'contact_only' stops contact, 'conditioning_only' is a historical scope
  *     nothing enforces;
  *   - medical clearance (shadowMedicalStatus.ts isClearanceCurrent, "the one
- *     place the 'is this athlete cleared' question is answered").
+ *     place the 'is this athlete cleared' question is answered");
+ *   - a USA Boxing medical restriction (medicalRestrictions.ts, the P22 gate:
+ *     OD-2026-11-10-002 with OW25-04 B refuses sparring only). In force today
+ *     it answers 'cleared_no_sparring', "Cleared, no sparring", between
+ *     "Cleared to train" and "Cleared, no contact" (RESTRICT-1, 18B-F1;
+ *     Overwatch Q2 A on #2671). It states the existing gate and blocks nothing
+ *     new. Only the OW25-06 A fields are carried: on file, the minimum end
+ *     date, release needed.
  *
- * Whichever of the two is more restrictive is the answer. It is not a second
- * eligibility rule: HOLD_SCOPE_ANSWER is keyed by the hold module's own scope
- * type, and the medical half calls that module's own two functions.
+ * Whichever is most restrictive is the answer; with a hold and a restriction
+ * both on file, a contact-only or all-training hold is the answer and "Why"
+ * names both. It is not a new eligibility rule: HOLD_SCOPE_ANSWER is keyed by
+ * the hold module's own scope type, the medical half calls that module's own
+ * two functions, and the restriction is the gate module's own read.
  *
  * THE WORDS GO NO FURTHER THAN WHAT A RECORD SAYS. A medical record somebody
  * entered as 'not_cleared' or 'restricted' is reported as that. A clearance
@@ -71,6 +81,7 @@ import {
 export const CLEARED_TONIGHT_ANSWERS = [
   'cleared',
   'cleared_to_train',
+  'cleared_no_sparring',
   'cleared_no_contact',
   'not_cleared',
   'unavailable',
@@ -103,6 +114,13 @@ export interface ClearedTonightMedical {
 }
 
 export type ClearedTonightHoldRead = ClearedTonightHold | null | 'unavailable';
+
+/** A restriction blocking sparring today: the OW25-06 A fields, never the source, LOC, note or other dates. */
+export interface ClearedTonightRestriction {
+  minimum_end_date: string;
+  release_needed: boolean;
+}
+export type ClearedTonightRestrictionRead = ClearedTonightRestriction | null | 'unavailable';
 export type ClearedTonightMedicalRead = ClearedTonightMedical | 'unavailable';
 
 /**
@@ -124,6 +142,7 @@ export interface ClearedTonight {
   answer: ClearedTonightAnswer;
   hold: ClearedTonightHoldRead;
   medical: ClearedTonightMedicalRead;
+  restriction: ClearedTonightRestrictionRead;
   waivers: Array<{ type: TrackedWaiverType; status: WaiverStatus; recorded_on: string | null }>;
   media_consent: ClearedTonightMediaConsent;
   open_violations: number | 'unavailable';
@@ -147,8 +166,9 @@ const HOLD_SCOPE_ANSWER: Record<TrainingHoldScope, KnownAnswer> = {
 const RESTRICTIVENESS: Record<KnownAnswer, number> = {
   cleared: 0,
   cleared_to_train: 1,
-  cleared_no_contact: 2,
-  not_cleared: 3,
+  cleared_no_sparring: 2,
+  cleared_no_contact: 3,
+  not_cleared: 4,
 };
 
 /**
@@ -202,23 +222,29 @@ function medicalAnswer(medical: ClearedTonightMedical): KnownAnswer | null {
 }
 
 /**
- * The one answer, from the two reads.
+ * The one answer, from the three reads.
  *
  * A known "not cleared" stands whatever else could not be read: nothing the
  * unread source might say can make it less true. Short of that, a source that
- * could not be read makes the answer 'unavailable', because the unread half
- * could be the one that says no.
+ * could not be read makes the answer 'unavailable', because the unread one
+ * could be the one that says no: an unread restriction never lets the answer
+ * read "Cleared" or "Cleared, no contact" (Overwatch GO on #2691).
+ * `restriction` left out is "none in force", for a caller with no restriction
+ * to report.
  */
 export function clearedTonightAnswer(
   hold: ClearedTonightHoldRead,
   medical: ClearedTonightMedicalRead,
+  restriction: ClearedTonightRestrictionRead = null,
 ): ClearedTonightAnswer {
   const fromHold = hold === 'unavailable' ? null : holdAnswer(hold);
   const fromMedical = medical === 'unavailable' ? null : medicalAnswer(medical);
+  const fromRestriction: KnownAnswer | null = restriction === 'unavailable' ? null : restriction ? 'cleared_no_sparring' : 'cleared';
 
-  if (fromHold === 'not_cleared' || fromMedical === 'not_cleared') return 'not_cleared';
-  if (fromHold === null || fromMedical === null) return 'unavailable';
-  return RESTRICTIVENESS[fromMedical] > RESTRICTIVENESS[fromHold] ? fromMedical : fromHold;
+  const known = [fromHold, fromMedical, fromRestriction];
+  if (known.includes('not_cleared')) return 'not_cleared';
+  if (known.includes(null)) return 'unavailable';
+  return (known as KnownAnswer[]).reduce((most, next) => (RESTRICTIVENESS[next] > RESTRICTIVENESS[most] ? next : most));
 }
 
 // Logged without the row, the athlete or the error text: a hold or a medical
@@ -259,6 +285,28 @@ async function readActiveHolds(organizationId: string): Promise<Map<string, Clea
     }
   }
   return byAthlete;
+}
+
+/**
+ * Every athlete's restriction in force on the gym day, in one query
+ * (familyMedicalRestrictionsFor). A read that fails is 'unavailable' for all.
+ */
+async function readRestrictions(
+  organizationId: string,
+  athleteIds: readonly string[],
+  now: Date,
+): Promise<Map<string, ClearedTonightRestriction> | 'unavailable'> {
+  try {
+    const found = await familyMedicalRestrictionsFor(organizationId, athleteIds, gymDayOf(now));
+    const byAthlete = new Map<string, ClearedTonightRestriction>();
+    for (const [athleteId, row] of found) {
+      byAthlete.set(athleteId, { minimum_end_date: row.minimum_end_date, release_needed: row.release_needed });
+    }
+    return byAthlete;
+  } catch (error) {
+    logUnreadable('medical_restrictions', error);
+    return 'unavailable';
+  }
 }
 
 async function readMedical(organizationId: string, athleteId: string, now: Date): Promise<ClearedTonightMedicalRead> {
@@ -303,9 +351,9 @@ const PAPER_WAIVER_TYPES = TRACKED_WAIVER_TYPES.filter((type) => type !== MEDIA_
  *
  * The waiver and consent read is the worklist's own (waiverCompliance.ts) and
  * fails the way it always has: it throws, and the caller answers an error
- * rather than a roster with consent guessed. Holds, medical status and the
- * violation count each degrade to 'unavailable' on their own, so one unread
- * source does not hide the others.
+ * rather than a roster with consent guessed. Holds, medical status, medical
+ * restrictions and the violation count each degrade to 'unavailable' on their
+ * own, so one unread source does not hide the others.
  */
 export async function getOrganizationClearedTonight(
   organizationId: string,
@@ -313,8 +361,9 @@ export async function getOrganizationClearedTonight(
 ): Promise<AthleteClearedTonight[]> {
   const roster = await readOrganizationWaiverRoster(organizationId);
 
-  const [holds, openViolations] = await Promise.all([
+  const [holds, restrictions, openViolations] = await Promise.all([
     readActiveHolds(organizationId),
+    readRestrictions(organizationId, roster.map((entry) => entry.athleteId), now),
     countOpenViolationsByAthlete(organizationId).catch((error: unknown) => {
       logUnreadable('compliance_violations', error);
       return 'unavailable' as const;
@@ -325,6 +374,9 @@ export async function getOrganizationClearedTonight(
     roster.map(async (entry): Promise<AthleteClearedTonight> => {
       const hold: ClearedTonightHoldRead = holds === 'unavailable' ? 'unavailable' : holds.get(entry.athleteId) ?? null;
       const medical = await readMedical(organizationId, entry.athleteId, now);
+      const restriction: ClearedTonightRestrictionRead = restrictions === 'unavailable'
+        ? 'unavailable'
+        : restrictions.get(entry.athleteId) ?? null;
       const adult = guardianLinkEnded(entry.dob, now);
       return {
         athleteId: entry.athleteId,
@@ -332,9 +384,10 @@ export async function getOrganizationClearedTonight(
         activeFlag: entry.activeFlag,
         waivers: entry.waivers,
         tonight: {
-          answer: clearedTonightAnswer(hold, medical),
+          answer: clearedTonightAnswer(hold, medical, restriction),
           hold,
           medical,
+          restriction,
           waivers: PAPER_WAIVER_TYPES.map((type) => ({
             type,
             status: entry.waivers[type],
