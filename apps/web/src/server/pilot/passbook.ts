@@ -801,9 +801,9 @@ export async function getGuardianPassbook(
 
 /**
  * athleteIds: null = the whole organization (an organization admin); a list =
- * exactly those athletes. A coach's list comes from athleteIdsForCoach --
- * coach of record UNION active coverage (OD-2026-10-05-024 item 2) -- so a
- * covering coach sees the gaps of the athletes they are covering.
+ * exactly those athletes. A coach's list is every live athlete of their own
+ * organization (organizationActionableRoster): a coach's reach is the whole
+ * gym (OD-2026-10-11-007, issue #1480; COACHREACH-1).
  */
 export async function getCoachPassbookGapQueue(
   organizationId: string,

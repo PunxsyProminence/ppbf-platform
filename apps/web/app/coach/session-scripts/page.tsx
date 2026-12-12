@@ -268,7 +268,8 @@ function CoachSessionScripts() {
         leaving = true;
         setEditing(false);
         // ?restored=1: the class screen says the running session was restored, not restarted.
-        router.push(outcome.kind === 'already_live' ? `${CLASS_SCREEN_HREF}?restored=1` : CLASS_SCREEN_HREF);
+        // Not for one found after a lost answer (FLOOR-1): this press may have started it.
+        router.push(outcome.kind === 'already_live' && !outcome.recovered ? `${CLASS_SCREEN_HREF}?restored=1` : CLASS_SCREEN_HREF);
         return;
       }
       setStartError(startRefusalWords(outcome));
