@@ -4,6 +4,7 @@ import { applyImport } from '@/src/server/pilot/contentImport/apply';
 import { promptDrills, WORKOUT_PROMPT_DATASET, workoutIntakePrompt } from '@/src/server/pilot/contentImport/aiPrompt';
 import { emitContentImportAuditMirror } from '@/src/server/pilot/contentImport/auditRow';
 import { planImport } from '@/src/server/pilot/contentImport/plan';
+import { packageRewritesFor } from '@/src/server/pilot/contentImport/prepare';
 import { ContentImportRefusal } from '@/src/server/pilot/contentImport/refusal';
 import { checkUploadRequest, planView, readUploadBody } from '@/src/server/pilot/contentImport/upload';
 import { withPoolClient, withTransaction } from '@/src/server/pilot/db';
@@ -100,10 +101,40 @@ export async function POST(request: NextRequest) {
       written: result.written,
       ledger_rows: result.ledgerRows,
       audit_mirror: auditMirror,
+      ...handBack(result, upload.files),
     });
   } catch (error) {
     return jsonError(asHttpError(error));
   }
+}
+
+/**
+ * THE NEW IDS, HANDED BACK (27A-F6). After an import that wrote something,
+ * each new:<short-name> of an item it wrote, the id that item now has, and
+ * the uploaded files rewritten with those ids (prepare.ts packageRewritesFor,
+ * what the CLI does to its hand-off folder) -- so checking the files again
+ * finds those items unchanged instead of refusing minted_id_exists. Only the
+ * items written: a held new item was not loaded and keeps its new: name.
+ * Built from the request's own files and this import's plan; nothing else.
+ */
+function handBack(result: Awaited<ReturnType<typeof applyImport>>, files: Readonly<Record<string, string>>) {
+  if (!result.importId) return {};
+  // A unit's key IS the id its new: name minted, so both must match.
+  const writtenNew = new Set(result.plan.units.filter((unit) => unit.outcome === 'new' && unit.packageKey).map((unit) => `${unit.packageKey}\u0000${unit.key}`));
+  const minted: { kind: string; from: string; to: string }[] = [];
+  const kept: typeof result.minted = new Map();
+  for (const [kind, byName] of result.minted) {
+    for (const [from, to] of byName) {
+      if (!writtenNew.has(`${from}\u0000${to}`)) continue;
+      minted.push({ kind, from, to });
+      kept.set(kind, (kept.get(kind) ?? new Map<string, string>()).set(from, to));
+    }
+  }
+  if (minted.length === 0) return {};
+  return {
+    minted,
+    rewritten_files: packageRewritesFor(files, kept).map((rewrite) => ({ name: rewrite.path, text: rewrite.after })),
+  };
 }
 
 /**

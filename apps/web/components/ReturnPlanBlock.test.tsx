@@ -787,6 +787,30 @@ test.each([
   expect(within(block).queryByText(/This plan is finished/)).toBeNull();
 });
 
+// REVIEW-3P 30C-F5: after a finish the page reads the injuries again, so the
+// injury's edit form stops listing the plan as active.
+test.each([
+  ['saved', () => respond({ ok: true, plan: { ...ALL_ADVANCED, status: 'completed' } }), 'Plan finished.'],
+  ['unknown', () => respond({ error: 'Internal server error' }, 500), 'it is not known whether that was saved'],
+])('a %s Finish tells the page to read the injuries again, once, with what came of it', async (kind, write, said) => {
+  serve(plans(ALL_ADVANCED), write);
+  const block = await open();
+  fireEvent.click(within(block).getByRole('button', { name: 'Finish this plan' }));
+  await act(async () => { fireEvent.click(within(block).getByRole('button', { name: 'Yes, finish' })); });
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(changed.mock.calls[0][0].kind).toBe(kind);
+  expect(changed.mock.calls[0][0].text).toContain(said);
+});
+
+test('a refused Finish changed nothing: the page is not asked to read again or repeat the refusal', async () => {
+  serve(plans(ALL_ADVANCED), () => respond({ error: 'This plan has a step not yet advanced; advance every step before finishing the plan.' }, 409));
+  const block = await open();
+  fireEvent.click(within(block).getByRole('button', { name: 'Finish this plan' }));
+  await act(async () => { fireEvent.click(within(block).getByRole('button', { name: 'Yes, finish' })); });
+  expect(writes).toHaveLength(1);
+  expect(changed).not.toHaveBeenCalled();
+});
+
 test('a confirm left open closes when the plan changes under it: a week added and advanced asks again', async () => {
   const WEEK4 = { ...STEP, step_id: 'step-4', week_number: 4, intensity_label: 'Light sparring', permitted_contact: 'none' };
   let stage = 0;

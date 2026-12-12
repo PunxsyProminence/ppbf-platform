@@ -27,7 +27,7 @@ The deployment workflows are the control plane. The AI is only a temporary opera
 Keep these claims distinct:
 
 1. `MERGED` — code is on `main`.
-2. `CI_VERIFIED` — required GitHub checks passed for the exact SHA.
+2. `CI_VERIFIED` — required GitHub checks passed for the exact SHA. A release needs a green `validate` on the exact commit being released. A main commit whose `validate` says `NOT VALIDATED: superseded` was replaced before its run started and is not CI-verified: release main's head, whose own run carries the test (`.github/workflows/ci.yml`, the supersede step).
 3. `STAGED` — the exact SHA was deployed to staging and an immutable image digest was captured.
 4. `PRODUCTION_DEPLOYED` — the protected production workflow completed for that SHA and digest.
 5. `PRODUCTION_RUNTIME_VERIFIED` — the live environment was read back and the required probes passed.

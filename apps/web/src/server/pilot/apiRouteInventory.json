@@ -958,7 +958,7 @@
     "id": "app/api/pilot/admin/content-import/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/admin/content-import",
-    "gate": "requireMicrosoftAuthenticatedPrincipal + requireRole (admit(), route.ts:113-121)",
+    "gate": "requireMicrosoftAuthenticatedPrincipal + requireRole (admit(), route.ts:144-152)",
     "rolesAdmitted": [
       "organization_admin",
       "admin"
@@ -969,7 +969,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Gate admit() :114-115 org admin only; core also re-checks actor in DB (header :30-34). Preview is read-only transaction; commit:true needs plan_hash and applies gym reference content (drills, templates). Not athlete data.",
+    "notes": "Gate admit() :145-146 org admin only; core also re-checks actor in DB (header :30-34). Preview is read-only transaction; commit:true needs plan_hash and applies gym reference content (drills, templates). Not athlete data.",
     "mechanical": {
       "sessionGates": [
         "requireMicrosoftAuthenticatedPrincipal"
@@ -986,7 +986,7 @@
     "id": "app/api/pilot/admin/content-import/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/admin/content-import",
-    "gate": "requireMicrosoftAuthenticatedPrincipal + requireRole (admit(), route.ts:113-121)",
+    "gate": "requireMicrosoftAuthenticatedPrincipal + requireRole (admit(), route.ts:144-152)",
     "rolesAdmitted": [
       "organization_admin",
       "admin"
@@ -2962,7 +2962,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Family-facing injury list in an enumerated projection. Athlete self or parent for a linked child via assertActorCanAccessAthlete. Coach not admitted.",
+    "notes": "Family-facing injury list in an enumerated projection. Athlete self or parent for a linked child via assertActorCanAccessAthlete. Coach not admitted. An adult athlete (isMinor on the stored date of birth; unknown is a minor) also gets their own return_plans by allowlist (ownReturnPlan: event, date, state, weeks, ceiling words, contact, scale, done day, this week; no coach notes, authority, rest days, clearance or ids), or return_plans_unavailable; parents and minors get neither key (RETURN-1, 25E-F1).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -14185,7 +14185,7 @@
     "missingGate": false,
     "looksWrong": "With script_id, any admitted role reads every coach's settled runs for that script (deviation notes, what_worked) gym-wide, not just their own.",
     "confidence": "medium",
-    "notes": "Without script_id returns the caller's own live run (getLiveRunForCoach); with script_id returns up to 50 settled runs gym-wide (listSettledRunsForScript, sessionScriptRuns.ts:470). Run rows carry athletes_present counts and coach free text, no athlete identifier. platform_owner refused on both shapes (OD-2026-10-08-003 R2/PLAN-3). With ?finished=true (F-067) it lists the gym's settled runs, plain and scripted, with end notes, the delivering coach's display name and the athletes marked present, those filtered in SQL to the live athletes of the caller's own organization (listSettledRunsForOrganization, listPresentAthletes); so this read now carries athlete names. Without script_id, the caller's own live run, when tied to a class, also carries that class's no-show athlete ids (sessionRunClass.ts describeRunClass, ids only), empty unless the caller runs the class or is an admin and it has started and is not cancelled (W4 item 7, OVERWATCH 7160191377).",
+    "notes": "Without script_id returns the caller's own live run (getLiveRunForCoach); with script_id returns up to 50 settled runs gym-wide (listSettledRunsForScript, sessionScriptRuns.ts:470). Run rows carry athletes_present counts and coach free text, no athlete identifier. platform_owner refused on both shapes (OD-2026-10-08-003 R2/PLAN-3). With ?finished=true (F-067) it lists the gym's settled runs, plain and scripted, with end notes, the delivering coach's display name and the athletes marked present, those filtered in SQL to the live athletes of the caller's own organization (listSettledRunsForOrganization, listPresentAthletes); so this read now carries athlete names. Without script_id, the caller's own live run, when tied to a class, also carries that class's no-show athlete ids (sessionRunClass.ts describeRunClass, ids only), empty unless the caller runs the class or is an admin and it has started and is not cancelled (W4 item 7, OVERWATCH 7160191377). With ?finish_answer=latest (FLOOR-1, 27D-F5) it returns the caller's own most recent run's End-session answer when that run is settled and its finish saved levels (latestFinishAnswer): the stored levels and not-saved reason codes only (no P22 words or notes read again), the note showings recorded at that finish replayed with nothing recorded, and names from the caller's own gym list; staff here now only, own runs only, writes nothing.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -17326,7 +17326,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Reads training holds (route.ts:100-155). Athlete gets own athlete-safe projection; parent only linked child; coach must pass assertCoachAssignedToAthlete and must name athlete_id; org admin may list org-wide. platform_owner/board/staff/volunteer get Forbidden (isStaff). Coach reach is the whole gym since issue #1480 (Jason, 2026-10-12): the gate admits any live athlete of the coach's organization, not only assigned or covered athletes. Item three (#1558): the placer is named for a family reader by the family name reader (videoFamilyView.ts familyCoachName): digits dropped, \"Your coach\" when nothing is left or the account is gone; never the account id.",
+    "notes": "Reads training holds (route.ts:100-155). Athlete gets own athlete-safe projection; parent only linked child; coach must pass assertCoachAssignedToAthlete and must name athlete_id; org admin may list org-wide. platform_owner/board/staff/volunteer get Forbidden (isStaff). Coach reach is the whole gym since issue #1480 (Jason, 2026-10-12): the gate admits any live athlete of the coach's organization, not only assigned or covered athletes. Item three (#1558): the placer is named for a family reader by the family name reader (videoFamilyView.ts familyCoachName): digits dropped, \"Your coach\" when nothing is left or the account is gone; never the account id. With ?past=1 an adult athlete (isMinor on the stored date of birth; unknown is a minor) also gets past_holds, lifted and expired, by allowlist (ownPastHold: scope, athlete explanation, lift condition, placed, how and when it ended; no reason, category, lift note, names or ids); anyone else gets the unchanged answer (RETURN-1, 25E-F5).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

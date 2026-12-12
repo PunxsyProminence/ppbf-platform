@@ -2,7 +2,8 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { jsonError, requirePrincipal, requireRole } from '@/src/server/pilot/http';
 import { getCoachDisplayName } from '@/src/server/pilot/achievements';
-import { listPresentAthletes, staffPermittedAthleteIds } from '@/src/server/pilot/sessionRunAthletes';
+import { getNoteEvent, sessionRunNotes } from '@/src/server/pilot/appNotes';
+import { latestFinishAnswer, listPresentAthletes, staffPermittedAthleteIds, staffPermittedAthletes } from '@/src/server/pilot/sessionRunAthletes';
 import {
   SESSION_CLASS_MESSAGES,
   SessionRunClassError,
@@ -101,6 +102,12 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ runs }, { headers: { 'Cache-Control': 'no-store' } });
     }
 
+    // The caller's own last finish answer, for the class screen after a reload (lane FLOOR-1, 27D-F5):
+    // what End session answered for their most recent run, read back as a resend of its key reads it.
+    if (request.nextUrl.searchParams.get('finish_answer') === 'latest') {
+      return NextResponse.json({ finish: await finishAnswerFor(principal) }, { headers: { 'Cache-Control': 'no-store' } });
+    }
+
     if (request.nextUrl.searchParams.get('classes') === 'today') {
       return NextResponse.json({ classes: await listTieableClasses(principal) }, { headers: { 'Cache-Control': 'no-store' } });
     }
@@ -111,6 +118,62 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return jsonError(error);
   }
+}
+
+/**
+ * latestFinishAnswer, with the P14 notes as the finish showed them (replayed: their Seen read back,
+ * nothing recorded; null when they could not be read; absent when nobody saved at a sparring level, as
+ * the finish answers) and the names of the members it names, from the gym list this caller reads.
+ * Only showings recorded at the finish go: a note evaluated again now that has no showing was never
+ * shown then, and "could not be checked" lines are of this read, not of the finish.
+ */
+async function finishAnswerFor(actor: Parameters<typeof latestFinishAnswer>[0]) {
+  const latest = await latestFinishAnswer(actor);
+  if (!latest) return null;
+  let notes: { app_notes?: Awaited<ReturnType<typeof sessionRunNotes>> } = {};
+  try {
+    const appNotes = await sessionRunNotes({
+      organizationId: actor.organizationId,
+      shownToAccountId: actor.accountId,
+      runId: latest.run_id,
+      startedAt: latest.started_at,
+      saved: latest.answer.contact_levels.saved,
+      replay: true,
+    });
+    if (appNotes === undefined) notes = {};
+    else if (appNotes === null) notes = { app_notes: null };
+    else {
+      // Each recorded showing with when it was marked seen, if it was: read for this gym's showings to
+      // this caller only (AppNotesList starts such a note as seen, OVERWATCH A on #2678).
+      const recorded = [];
+      for (const note of appNotes.notes) {
+        if (typeof note.event_id !== 'string') continue;
+        const event = await getNoteEvent(actor.organizationId, note.event_id);
+        const seenAt = event && event.shown_to_account_id === actor.accountId ? event.seen_at : null;
+        recorded.push({ ...note, seen_at: seenAt });
+      }
+      notes = { app_notes: { notes: recorded, unchecked: [] } };
+    }
+  } catch {
+    notes = { app_notes: null };
+  }
+  const named = new Set([
+    ...latest.answer.contact_levels.saved.map((row) => row.athlete_id),
+    ...latest.answer.contact_levels.not_saved.map((row) => row.athlete_id),
+    ...latest.answer.medical_restriction_notes.map((row) => row.athlete_id),
+    ...(notes.app_notes ? [...notes.app_notes.notes, ...notes.app_notes.unchecked].map((row) => row.athlete_id) : []),
+  ]);
+  const names = Object.fromEntries(
+    (await staffPermittedAthletes(actor)).filter((athlete) => named.has(athlete.athlete_id)).map((athlete) => [athlete.athlete_id, athlete.full_name]),
+  );
+  return {
+    run_id: latest.run_id,
+    run_state: latest.run_state,
+    ended_at: latest.ended_at,
+    ...latest.answer,
+    ...notes,
+    names,
+  };
 }
 
 // Every start field is optional: a start without script_id is a plain session (Jason 2026-10-12,

@@ -1464,7 +1464,8 @@ describe('email alert staff event sources', () => {
     activeClient = client;
     await switchOn(client, ['acct-ev-parent', 'acct-ev-coach-own']);
     // The parent's first try times out (no status; the sender records
-    // SEND_ERROR). The coach's row is claimed by a server that stops mid-send.
+    // SEND_ERROR) and is unsure at once (HALFSAVE-1, 19F-F1). The coach's row is
+    // claimed by a server that stamps the send and stops mid-send.
     const timeout = new Error('The operation was aborted due to timeout');
     timeout.name = 'TimeoutError';
     let failing = true;
@@ -1483,18 +1484,16 @@ describe('email alert staff event sources', () => {
     expect(await sweepEmailAlertSource(gymNoticeSource)).toBe(2);
     const coachLease = (seconds: number) => client.query(
       `update pilot.email_alert_sends set status = 'sending', tries = 1, lease_token = gen_random_uuid(),
-              lease_expires_at = clock_timestamp() + make_interval(secs => $1)
+              lease_expires_at = clock_timestamp() + make_interval(secs => $1), send_started_at = clock_timestamp()
         where account_id = 'acct-ev-coach-own'`,
       [seconds],
     );
     await coachLease(300);
-    expect(await runEmailAlertSweep(dependencies)).toMatchObject({ queued: 0, sent: 0, retried: 1 });
-    // Retired; the coach's lease runs out and the parent's retry comes due:
-    // both are skipped as not_offered.
+    expect(await runEmailAlertSweep(dependencies)).toMatchObject({ queued: 0, sent: 0, retried: 0, unsure: 1 });
+    // Retired; the coach's lease runs out: unsure too, never queued again.
     await setAnnouncementActive({ organizationId: ORG, announcementId: live, active: false, onlyAuthorAccountId: null });
     await client.query(`update pilot.email_alert_sends set lease_expires_at = clock_timestamp() - interval '1 second' where account_id = 'acct-ev-coach-own'`);
-    await client.query(`update pilot.email_alert_sends set next_try_at = clock_timestamp() where account_id = 'acct-ev-parent'`);
-    expect(await runEmailAlertSweep(dependencies)).toMatchObject({ recovered: 1, sent: 0, skipped: 2 });
+    expect(await runEmailAlertSweep(dependencies)).toMatchObject({ recovered: 0, unsure: 1, sent: 0, skipped: 0 });
 
     // Restored, with Graph now taking everything: neither is offered again.
     failing = false;
@@ -1506,8 +1505,8 @@ describe('email alert staff event sources', () => {
       `select account_id, status, last_status_code, last_error_code from pilot.email_alert_sends order by account_id`,
     );
     expect(rows).toEqual([
-      { account_id: 'acct-ev-coach-own', status: 'skipped', last_status_code: null, last_error_code: 'LEASE_EXPIRED' },
-      { account_id: 'acct-ev-parent', status: 'skipped', last_status_code: null, last_error_code: 'SEND_ERROR' },
+      { account_id: 'acct-ev-coach-own', status: 'unsure', last_status_code: null, last_error_code: 'LEASE_EXPIRED' },
+      { account_id: 'acct-ev-parent', status: 'unsure', last_status_code: null, last_error_code: 'SEND_ERROR' },
     ]);
   });
 
@@ -1516,8 +1515,9 @@ describe('email alert staff event sources', () => {
     activeClient = client;
     await switchOn(client, ['acct-ev-parent', 'acct-ev-coach-own', 'acct-ev-orgadmin']);
     // Each address's answers, try by try. The parent's first try is a 503
-    // (Graph may have taken the mail); the coach's a 403, a final refusal; the
-    // organization admin's a 503 and then a 403, so it fails on its second try.
+    // (Graph may have taken the mail: unsure, HALFSAVE-1 19F-F1); the coach's a
+    // 403, a final refusal; the organization admin's a 503 too, so it is unsure
+    // and never gets the 403 it was given for a second try.
     const answers = new Map<string, MailSendError[]>([
       ['acct-ev-parent@example.com', [new MailSendError('GRAPH_SEND_FAILED', 503, 'ServiceUnavailable')]],
       ['acct-ev-coach-own@example.com', [new MailSendError('GRAPH_SEND_FAILED', 403, 'ErrorAccessDenied')]],
@@ -1541,13 +1541,13 @@ describe('email alert staff event sources', () => {
     await runEmailAlertSweep(dependencies); // sets the checkpoints
 
     const live = await notice(client, ORG, { placement: 'everywhere', minutesAgo: JUST_NOW });
-    expect(await runEmailAlertSweep(dependencies)).toMatchObject({ queued: 3, sent: 0, retried: 2, failed: 1 });
+    expect(await runEmailAlertSweep(dependencies)).toMatchObject({ queued: 3, sent: 0, retried: 0, unsure: 2, failed: 1 });
     await due('acct-ev-orgadmin');
-    expect(await runEmailAlertSweep(dependencies)).toMatchObject({ queued: 0, sent: 0, failed: 1 });
-    // Retired; the parent's retry comes due and is skipped as not_offered.
+    expect(await runEmailAlertSweep(dependencies)).toMatchObject({ queued: 0, sent: 0, failed: 0, unsure: 0 });
+    // Retired; nothing is due: an unsure send is never claimed again.
     await setAnnouncementActive({ organizationId: ORG, announcementId: live, active: false, onlyAuthorAccountId: null });
     await due('acct-ev-parent');
-    expect(await runEmailAlertSweep(dependencies)).toMatchObject({ queued: 0, sent: 0, skipped: 1 });
+    expect(await runEmailAlertSweep(dependencies)).toMatchObject({ queued: 0, sent: 0, skipped: 0 });
 
     // Restored, with Graph now taking every address: the coach, refused on
     // its only try, is offered again and sent; the parent and the
@@ -1560,7 +1560,7 @@ describe('email alert staff event sources', () => {
     expect(await runEmailAlertSweep(dependencies)).toMatchObject({ queued: 0, sent: 0 });
     expect(calls.sort()).toEqual([
       'acct-ev-coach-own@example.com', 'acct-ev-coach-own@example.com',
-      'acct-ev-orgadmin@example.com', 'acct-ev-orgadmin@example.com',
+      'acct-ev-orgadmin@example.com',
       'acct-ev-parent@example.com',
     ]);
     const { rows } = await client.query(
@@ -1569,8 +1569,8 @@ describe('email alert staff event sources', () => {
     expect(rows).toEqual([
       // The coach's two tries in all; each other row keeps its last status as the record of its tries.
       { account_id: 'acct-ev-coach-own', status: 'sent', skip_reason: null, tries: 2, last_status_code: null },
-      { account_id: 'acct-ev-orgadmin', status: 'failed', skip_reason: null, tries: 2, last_status_code: 403 },
-      { account_id: 'acct-ev-parent', status: 'skipped', skip_reason: 'not_offered', tries: 2, last_status_code: 503 },
+      { account_id: 'acct-ev-orgadmin', status: 'unsure', skip_reason: null, tries: 1, last_status_code: 503 },
+      { account_id: 'acct-ev-parent', status: 'unsure', skip_reason: null, tries: 1, last_status_code: 503 },
     ]);
   });
 
@@ -1584,9 +1584,10 @@ describe('email alert staff event sources', () => {
     await switchOn(client, people);
     // Each address's first answer (Codex on EM-4b). Four final refusals: a
     // Graph 403 and 400, and two the mailer makes before Graph (a malformed
-    // address, an empty message). Three tries Graph may have taken: a 503, a 429 and a
-    // timeout (no status; the sender records SEND_ERROR). The last reader's
-    // claim is lost mid-send (a lease that runs out).
+    // address, an empty message). A 429 (throttled: retried). Two tries Graph
+    // may have taken: a 503 and a timeout (no status; the sender records
+    // SEND_ERROR), each unsure at once (HALFSAVE-1, 19F-F1). The last reader's
+    // claim is lost mid-send, after its stamp (a lease that runs out): unsure.
     const timeout = new Error('The operation was aborted due to timeout');
     timeout.name = 'TimeoutError';
     const firstAnswers = new Map<string, Error>([
@@ -1622,14 +1623,15 @@ describe('email alert staff event sources', () => {
     expect(await sweepEmailAlertSource(gymNoticeSource)).toBe(8);
     await client.query(
       `update pilot.email_alert_sends set status = 'sending', tries = 1, lease_token = gen_random_uuid(),
-              lease_expires_at = clock_timestamp() + interval '300 seconds'
+              lease_expires_at = clock_timestamp() + interval '300 seconds', send_started_at = clock_timestamp()
         where account_id = 'acct-ev-coach-expired'`,
     );
-    expect(await runEmailAlertSweep(dependencies)).toMatchObject({ sent: 0, failed: 4, retried: 3 });
+    expect(await runEmailAlertSweep(dependencies)).toMatchObject({ sent: 0, failed: 4, retried: 1, unsure: 2 });
 
     // Restored: the four refused on their only try are offered again, and the
-    // notice is retired again before their claims reach Graph. The retries come
-    // due then too, and the lost lease runs out: all eight are skipped.
+    // notice is retired again before their claims reach Graph. The 429's retry
+    // comes due then too: those five are skipped. The lost lease runs out:
+    // unsure. The two unsure tries are never claimed again.
     await setActive(live, false);
     await setActive(live, true);
     expect(await sweepEmailAlertSource(gymNoticeSource)).toBe(4);
@@ -1642,16 +1644,21 @@ describe('email alert staff event sources', () => {
       `update pilot.email_alert_sends set lease_expires_at = clock_timestamp() - interval '1 second'
         where account_id = 'acct-ev-coach-expired'`,
     );
-    expect(await runEmailAlertSweep(dependencies)).toMatchObject({ recovered: 1, sent: 0, skipped: 8 });
+    expect(await runEmailAlertSweep(dependencies)).toMatchObject({ recovered: 0, unsure: 1, sent: 0, skipped: 5 });
+    const unsureRows = [
+      { account_id: 'acct-ev-coach-expired', status: 'unsure', tries: 1, last_status_code: null, last_error_code: 'LEASE_EXPIRED' },
+      { account_id: 'acct-ev-orgadmin', status: 'unsure', tries: 1, last_status_code: null, last_error_code: 'SEND_ERROR' },
+      { account_id: 'acct-ev-parent', status: 'unsure', tries: 1, last_status_code: 503, last_error_code: 'ServiceUnavailable' },
+    ];
     expect(await rows()).toEqual([
       { account_id: 'acct-ev-admin', status: 'skipped', tries: 2, last_status_code: 429, last_error_code: 'GRAPH_SEND_FAILED' },
       { account_id: 'acct-ev-coach-cover', status: 'skipped', tries: 2, last_status_code: null, last_error_code: 'MESSAGE_EMPTY' },
-      { account_id: 'acct-ev-coach-expired', status: 'skipped', tries: 2, last_status_code: null, last_error_code: 'LEASE_EXPIRED' },
+      unsureRows[0],
       { account_id: 'acct-ev-coach-future', status: 'skipped', tries: 2, last_status_code: 400, last_error_code: 'ErrorInvalidRecipients' },
       { account_id: 'acct-ev-coach-none', status: 'skipped', tries: 2, last_status_code: null, last_error_code: 'RECIPIENT_MALFORMED' },
       { account_id: 'acct-ev-coach-own', status: 'skipped', tries: 2, last_status_code: 403, last_error_code: 'ErrorAccessDenied' },
-      { account_id: 'acct-ev-orgadmin', status: 'skipped', tries: 2, last_status_code: null, last_error_code: 'SEND_ERROR' },
-      { account_id: 'acct-ev-parent', status: 'skipped', tries: 2, last_status_code: 503, last_error_code: 'ServiceUnavailable' },
+      unsureRows[1],
+      unsureRows[2],
     ]);
 
     // Restored again, with Graph taking everything: the four whose only try
@@ -1673,23 +1680,23 @@ describe('email alert staff event sources', () => {
       { account_id: 'acct-ev-admin', status: 'skipped', tries: 2, last_status_code: 429, last_error_code: 'GRAPH_SEND_FAILED' },
       // Two tries each: the refusal still counts as one of the five (plan 5.4); the skips do not.
       { account_id: 'acct-ev-coach-cover', status: 'sent', tries: 2, last_status_code: null, last_error_code: null },
-      { account_id: 'acct-ev-coach-expired', status: 'skipped', tries: 2, last_status_code: null, last_error_code: 'LEASE_EXPIRED' },
+      unsureRows[0],
       { account_id: 'acct-ev-coach-future', status: 'sent', tries: 2, last_status_code: null, last_error_code: null },
       { account_id: 'acct-ev-coach-none', status: 'sent', tries: 2, last_status_code: null, last_error_code: null },
       { account_id: 'acct-ev-coach-own', status: 'sent', tries: 2, last_status_code: null, last_error_code: null },
-      { account_id: 'acct-ev-orgadmin', status: 'skipped', tries: 2, last_status_code: null, last_error_code: 'SEND_ERROR' },
-      { account_id: 'acct-ev-parent', status: 'skipped', tries: 2, last_status_code: 503, last_error_code: 'ServiceUnavailable' },
+      unsureRows[1],
+      unsureRows[2],
     ]);
   });
 
-  test('a refusal offered again whose claim then dies mid-send is not offered again after a skip; nor are retried failures before Graph (no token, sender not permitted)', async () => {
+  test('a refusal offered again whose claim then dies mid-send is unsure and never offered again; nor are retried failures before Graph (no token, sender not permitted)', async () => {
     const client = await freshDatabase('emailevents_notice_refusal_lease');
     activeClient = client;
     await switchOn(client, ['acct-ev-coach-own', 'acct-ev-parent', 'acct-ev-orgadmin']);
     // A reviewer on EM-4b: the coach's refusal is offered again, and that claim
-    // is taken by a server that stops mid-send (Graph may have had the mail);
-    // lease recovery overwrites the refusal's codes, so after a skip it is not
-    // offered again. The parent's and the organization admin's first tries fail
+    // is taken by a server that stamps the send and stops mid-send (Graph may
+    // have had the mail): lease recovery makes it unsure (HALFSAVE-1, 19F-F1),
+    // so it is never offered again. The parent's and the organization admin's first tries fail
     // before Graph but are retried, and their codes say nothing more than that.
     const firstAnswers = new Map<string, Error>([
       ['acct-ev-coach-own@example.com', new MailSendError('RECIPIENT_MALFORMED')],
@@ -1721,7 +1728,7 @@ describe('email alert staff event sources', () => {
     // Another server claims the coach's send and stops mid-send.
     await client.query(
       `update pilot.email_alert_sends set status = 'sending', tries = tries + 1, lease_token = gen_random_uuid(),
-              lease_expires_at = clock_timestamp() - interval '1 second'
+              lease_expires_at = clock_timestamp() - interval '1 second', send_started_at = clock_timestamp()
         where account_id = 'acct-ev-coach-own'`,
     );
     await setActive(live, false);
@@ -1729,7 +1736,7 @@ describe('email alert staff event sources', () => {
       `update pilot.email_alert_sends set next_try_at = clock_timestamp() where account_id = any($1)`,
       [['acct-ev-parent', 'acct-ev-orgadmin']],
     );
-    expect(await runEmailAlertSweep(dependencies)).toMatchObject({ recovered: 1, sent: 0, skipped: 3 });
+    expect(await runEmailAlertSweep(dependencies)).toMatchObject({ recovered: 0, unsure: 1, sent: 0, skipped: 2 });
 
     await setActive(live, true);
     expect(await runEmailAlertSweep(dependencies)).toMatchObject({ queued: 0, sent: 0 });
@@ -1737,7 +1744,7 @@ describe('email alert staff event sources', () => {
     expect((await client.query(
       `select account_id, status, last_status_code, last_error_code from pilot.email_alert_sends order by account_id`,
     )).rows).toEqual([
-      { account_id: 'acct-ev-coach-own', status: 'skipped', last_status_code: null, last_error_code: 'LEASE_EXPIRED' },
+      { account_id: 'acct-ev-coach-own', status: 'unsure', last_status_code: null, last_error_code: 'LEASE_EXPIRED' },
       { account_id: 'acct-ev-orgadmin', status: 'skipped', last_status_code: null, last_error_code: 'SENDER_NOT_PERMITTED' },
       { account_id: 'acct-ev-parent', status: 'skipped', last_status_code: null, last_error_code: 'NO_ACCESS_TOKEN' },
     ]);
