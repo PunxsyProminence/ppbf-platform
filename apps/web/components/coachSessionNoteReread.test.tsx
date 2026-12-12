@@ -291,5 +291,54 @@ describe('the session-note panel follows a withdrawal without polling (SESSNOTE-
     fireEvent.click(needs.getByRole('button', { name: /Next/ }));
     expect(await needs.findByText('Needs you now · 2 of 2')).toBeTruthy();
   });
+
+  /* SESSNOTE-1 PR d (Codex P2 on #2681): the needs-you strip keeps the open
+     item by its id, so a re-read that adds or drops a note ahead of it must
+     not move the coach off the note they are reading. */
+  async function openSamsNote() {
+    installFetch();
+    await act(async () => {
+      render(<CoachWorkspace />);
+    });
+    const needs = within(await screen.findByRole('region', { name: /^Needs you now/ }));
+    expect(await needs.findByText('Needs you now · 1 of 2')).toBeTruthy();
+    fireEvent.click(needs.getByRole('button', { name: /Next/ }));
+    expect(await needs.findByText('Needs you now · 2 of 2')).toBeTruthy();
+    fireEvent.click(needs.getByRole('button', { name: 'Open' }));
+    expect(needs.getByText("Sam's note.")).toBeTruthy();
+    return needs;
+  }
+  const jordan = { athlete_id: 'ath_1', athlete_name: 'Jordan P.', note: "Jordan's note.", session_started_at: '2026-09-22T22:05:00.000Z' };
+  const sam = { athlete_id: 'ath_2', athlete_name: 'Sam R.', note: "Sam's note.", session_started_at: '2026-09-22T21:05:00.000Z' };
+
+  test('a re-read that adds a newer note keeps the coach on the note they opened', async () => {
+    sharedNotes = [jordan, sam];
+    const needs = await openSamsNote();
+
+    sharedNotes = [
+      { athlete_id: 'ath_1', athlete_name: 'Jordan P.', note: 'A newer note.', session_started_at: '2026-09-22T23:05:00.000Z' },
+      jordan,
+      sam,
+    ];
+    await act(async () => {
+      jest.advanceTimersByTime(10 * 60 * 1000);
+    });
+
+    expect(await needs.findByText('Needs you now · 3 of 3')).toBeTruthy();
+    expect(needs.getByText("Sam's note.")).toBeTruthy();
+  });
+
+  test('withdrawing a note that sits ahead of the open one keeps the coach on the open note', async () => {
+    sharedNotes = [jordan, sam];
+    const needs = await openSamsNote();
+
+    sharedNotes = [sam];
+    await act(async () => {
+      jest.advanceTimersByTime(10 * 60 * 1000);
+    });
+
+    expect(await needs.findByText('Needs you now · 1 of 1')).toBeTruthy();
+    expect(needs.getByText("Sam's note.")).toBeTruthy();
+  });
 });
 

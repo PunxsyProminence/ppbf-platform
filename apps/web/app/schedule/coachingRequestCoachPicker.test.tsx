@@ -101,6 +101,8 @@ describe('the coaching-request coach picker (#1536)', () => {
     ]);
 
     fireEvent.change(picker, { target: { value: 'acct-jane' } });
+    // SCHED-1 22B-F1: an approval also books the session, so it names where.
+    fireEvent.change(screen.getByLabelText('Location', { selector: '#approve-location-req-pending' }), { target: { value: 'Ring 2' } });
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Approve & Assign' }));
     });
@@ -110,6 +112,9 @@ describe('the coaching-request coach picker (#1536)', () => {
       request_id: 'req-pending',
       decision: 'approve',
       assigned_coach_account_id: 'acct-jane',
+      start_at: '2099-01-01T10:00',
+      length_minutes: 60,
+      location: 'Ring 2',
     }]);
   });
 

@@ -22,6 +22,17 @@ export const runtime = 'nodejs';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// A coach's own training is checked by someone else (WATCHED-1, Overwatch GO on
+// #2687). Refused before any read or write, on both verify paths. Only a
+// request that asks to verify or dispute is looked at; a plain athlete log is
+// not.
+const SELF_VERIFY_REFUSAL = 'Another coach needs to verify your own training.';
+function refuseSelfVerify(principal: PilotPrincipal, athleteId: string | undefined): void {
+  if (principal.athleteId && athleteId === principal.athleteId) {
+    throw new ForbiddenError(SELF_VERIFY_REFUSAL, 'SELF_VERIFY_REFUSED');
+  }
+}
+
 export async function GET(request: NextRequest) {
   try {
     const principal = await requirePrincipal(request);
@@ -95,6 +106,7 @@ export async function POST(request: NextRequest) {
       if (!body.athlete_id) {
         throw new Error('Missing athlete_id');
       }
+      refuseSelfVerify(principal, body.athlete_id);
 
       await assertActorCanAccessAthlete(principal, body.athlete_id);
 
@@ -134,6 +146,7 @@ export async function POST(request: NextRequest) {
       completionKey = body.completion_key.toLowerCase();
     }
 
+    if (body.verify && principal.role !== 'athlete') refuseSelfVerify(principal, body.athlete_id);
     await assertActorCanAccessAthlete(principal, body.athlete_id);
 
     const assignment = await getDrillAssignmentById(principal.organizationId, body.assignment_id);

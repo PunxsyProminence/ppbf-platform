@@ -17,6 +17,7 @@ import { isUuid, requirePrincipal } from '@/src/server/pilot/http';
 import {
   bulkUpsertSchedulerAttendance,
   cancelSchedulerClass,
+  approveCoachingRequestWithSession,
   createSchedulerClasses,
   createSchedulerCoachingRequest,
   getSchedulerClassById,
@@ -90,6 +91,7 @@ jest.mock('@/src/server/pilot/schedulerDb', () => ({
   markSchedulerRegistrationReviewed: jest.fn(),
   getSchedulerCoachingRequestById: jest.fn(),
   resolveSchedulerCoachingRequest: jest.fn(),
+  approveCoachingRequestWithSession: jest.fn(),
   restoreSchedulerClass: jest.fn(),
   setSchedulerClassCover: jest.fn(),
   upsertSchedulerAttendance: jest.fn(),
@@ -1186,6 +1188,9 @@ describe('POST /api/pilot/scheduler answers bad input with 400 and the field nam
 describe('review_coaching_request', () => {
   const mockGetCoachingRequest = getSchedulerCoachingRequestById as jest.Mock;
   const mockResolveRequest = resolveSchedulerCoachingRequest as jest.Mock;
+  // SCHED-1 22B-F1: an approval resolves the request and books its session in
+  // one transaction; a decline still goes through the CAS above.
+  const mockApproveRequest = approveCoachingRequestWithSession as jest.Mock;
   const mockAssertActiveCoach = assertActiveCoachAccount as jest.Mock;
   const mockAssertCanAccess = assertActorCanAccessAthlete as jest.Mock;
   const mockAuditEvent = writePilotAuditEvent as jest.Mock;
@@ -1209,6 +1214,8 @@ describe('review_coaching_request', () => {
       request_id: 'req-1',
       decision: 'approve',
       assigned_coach_account_id: 'acct-coach-9',
+      start_at: '2099-08-20T17:00:00.000Z',
+      location: 'Ring 2',
       ...extra,
     });
   }
@@ -1216,6 +1223,9 @@ describe('review_coaching_request', () => {
   beforeEach(() => {
     mockGetCoachingRequest.mockResolvedValue(pendingRequest);
     mockResolveRequest.mockResolvedValue(true);
+    mockApproveRequest.mockResolvedValue({
+      outcome: 'approved', classId: 'class-new', registrationId: 'reg-new', membershipFlags: [],
+    });
     mockAssertActiveCoach.mockResolvedValue(undefined);
     mockAssertCanAccess.mockResolvedValue(undefined);
   });
@@ -1229,6 +1239,7 @@ describe('review_coaching_request', () => {
 
     expect(response.status).toBe(403);
     expect(mockResolveRequest).not.toHaveBeenCalled();
+    expect(mockApproveRequest).not.toHaveBeenCalled();
   });
 
   test('a coach cannot self-assign by approving with their own account id', async () => {
@@ -1238,6 +1249,7 @@ describe('review_coaching_request', () => {
 
     expect(response.status).toBe(403);
     expect(mockResolveRequest).not.toHaveBeenCalled();
+    expect(mockApproveRequest).not.toHaveBeenCalled();
   });
 
   test('an approval records the assigned coach and audits the resolution', async () => {
@@ -1259,15 +1271,18 @@ describe('review_coaching_request', () => {
       { accountId: 'acct-coach-9', role: 'coach', organizationId: 'org-1', athleteId: null },
       'ath-1',
     );
-    expect(mockResolveRequest).toHaveBeenCalledWith(
+    expect(mockApproveRequest).toHaveBeenCalledWith(
       expect.objectContaining({
         organizationId: 'org-1',
         requestId: 'req-1',
-        status: 'approved',
         assignedCoachAccountId: 'acct-coach-9',
       }),
     );
-    const [event] = mockAuditEvent.mock.calls[0];
+    expect(mockResolveRequest).not.toHaveBeenCalled();
+    // SCHED-1 22B-F1: the approval's audit row is written inside its booking
+    // transaction, so it reaches the transaction rather than the audit writer.
+    expect(mockAuditEvent).not.toHaveBeenCalled();
+    const event = mockApproveRequest.mock.calls[0][0].audit;
     expect(event).toMatchObject({
       entity_type: 'scheduler_coaching_request',
       entity_id: 'req-1',
@@ -1292,6 +1307,7 @@ describe('review_coaching_request', () => {
     expect(mockResolveRequest).toHaveBeenCalledWith(
       expect.objectContaining({ status: 'declined', assignedCoachAccountId: null }),
     );
+    expect(mockApproveRequest).not.toHaveBeenCalled();
   });
 
   test('approving without naming a coach is refused before any check runs', async () => {
@@ -1328,6 +1344,7 @@ describe('review_coaching_request', () => {
     const body = (await response.json()) as { error?: string };
     expect(body.error).toMatch(/cannot reach this athlete/);
     expect(mockResolveRequest).not.toHaveBeenCalled();
+    expect(mockApproveRequest).not.toHaveBeenCalled();
   });
 
   test('a coach with no assignment or coverage for the athlete may be named (#1480 Q2)', async () => {
@@ -1342,8 +1359,8 @@ describe('review_coaching_request', () => {
       { accountId: 'acct-coach-unassigned', role: 'coach', organizationId: 'org-1', athleteId: null },
       'ath-1',
     );
-    expect(mockResolveRequest).toHaveBeenCalledWith(
-      expect.objectContaining({ status: 'approved', assignedCoachAccountId: 'acct-coach-unassigned' }),
+    expect(mockApproveRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ assignedCoachAccountId: 'acct-coach-unassigned' }),
     );
   });
 
@@ -1361,7 +1378,7 @@ describe('review_coaching_request', () => {
 
   test('losing the CAS race reports already-resolved rather than overwriting', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal('organization_admin'));
-    mockResolveRequest.mockResolvedValueOnce(false);
+    mockApproveRequest.mockResolvedValueOnce({ outcome: 'not_pending' });
 
     const response = await POST(reviewRequest());
 

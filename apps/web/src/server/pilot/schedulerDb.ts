@@ -29,6 +29,12 @@ export interface SchedulerClass {
   // do not select it, because reading a class's plan is SP-4's (the W4-5 plan's
   // SP-4 allowlist, #2189).
   script_id?: string | null;
+  // The coaching request whose approval booked this class as a private session
+  // (SCHED-1 22B-F1, Overwatch Q3 = A on #2597), or null for an ordinary class.
+  // Only approveCoachingRequestWithSession writes it. A marked class takes no
+  // register_class and no cover_class, reaches a family only for its own
+  // athlete, and is left off the signed-out public wall.
+  coaching_request_id?: string | null;
 }
 
 export interface SchedulerRegistration {
@@ -88,7 +94,7 @@ export async function listSchedulerStore(organizationId: string): Promise<Schedu
     query<SchedulerClass>(
       `select class_id, title, start_at::text, end_at::text, location, capacity,
               scheduled_by_account_id, coach_account_id, covering_coach_account_id,
-              status, created_at::text, updated_at::text
+              status, created_at::text, updated_at::text, coaching_request_id
        from pilot.scheduler_classes
        where organization_id = $1
        order by start_at asc, created_at desc`,
@@ -142,7 +148,7 @@ export async function getSchedulerClassById(organizationId: string, classId: str
   return queryOne<SchedulerClass>(
     `select class_id, title, start_at::text, end_at::text, location, capacity,
             scheduled_by_account_id, coach_account_id, covering_coach_account_id,
-            status, created_at::text, updated_at::text
+            status, created_at::text, updated_at::text, coaching_request_id
      from pilot.scheduler_classes
      where organization_id = $1 and class_id = $2`,
     [organizationId, classId],
@@ -438,6 +444,7 @@ export type RegisterForClassOutcome =
   | { outcome: 'class_not_found' }
   | { outcome: 'class_cancelled' }
   | { outcome: 'class_ended' }
+  | { outcome: 'private_session'; sessionAthleteId: string | null }
   | { outcome: 'already_registered' }
   | { outcome: 'training_hold'; holdId: string; athleteExplanation: string; liftConditionText: string }
   | { outcome: 'registered' | 'waitlisted'; registrationId: string; membershipFlags: MembershipFlag[] };
@@ -461,11 +468,16 @@ export async function registerForClassTransactionally(
   return withTransaction(async (client) => {
     // `ended` on the database's clock, read under the lock, as cancelSchedulerClass
     // reads the start (SCHED-1, 20A-F2).
-    const classResult = await client.query<{ capacity: number; status: string; ended: boolean }>(
-      `select capacity, status, end_at <= now() as ended
-       from pilot.scheduler_classes
-       where organization_id = $1 and class_id = $2
-       for update`,
+    const classResult = await client.query<{
+      capacity: number; status: string; ended: boolean; coaching_request_id: string | null; session_athlete_id: string | null;
+    }>(
+      `select capacity, status, end_at <= now() as ended, coaching_request_id,
+              (select request.athlete_id from pilot.scheduler_coaching_requests request
+                where request.organization_id = c.organization_id
+                  and request.request_id = c.coaching_request_id) as session_athlete_id
+       from pilot.scheduler_classes c
+       where c.organization_id = $1 and c.class_id = $2
+       for update of c`,
       [organizationId, classId],
     );
     const classRow = classResult.rows[0];
@@ -476,6 +488,14 @@ export async function registerForClassTransactionally(
     // registration racing a cancel either lands first or is refused (#1536).
     if (classRow.status === 'cancelled') {
       return { outcome: 'class_cancelled' };
+    }
+    // A private session booked by approving a coaching request takes no other
+    // booking (SCHED-1 22B-F1, Overwatch Q3 = A): its one registration was made
+    // by the approval. Nobody can be waitlisted on it, so a cancel promotes nobody.
+    // sessionAthleteId lets the route answer a family that cannot read the
+    // session as it answers an unknown class.
+    if (classRow.coaching_request_id) {
+      return { outcome: 'private_session', sessionAthleteId: classRow.session_athlete_id };
     }
 
     // #82 STOP: an active 'all_training' hold refuses the registration
@@ -828,6 +848,100 @@ export async function resolveSchedulerCoachingRequest(params: {
   );
 
   return rows.length > 0;
+}
+
+export type ApproveCoachingRequestOutcome =
+  | { outcome: 'not_pending' }
+  | { outcome: 'start_passed' }
+  | { outcome: 'training_hold'; holdId: string; athleteExplanation: string; liftConditionText: string }
+  | { outcome: 'approved'; classId: string; registrationId: string; membershipFlags: MembershipFlag[] };
+
+/**
+ * APPROVAL BOOKS THE SESSION (SCHED-1 22B-F1; Overwatch GO on PR c: Jason's
+ * Q1 "A: Book a session", Q2 = A). In one transaction: the request row is
+ * locked and must still be pending (so a withdraw or a second admin racing it
+ * either lands first or finds it resolved, and no class is left behind); an
+ * active all-training hold refuses it with nothing written, as register_class
+ * refuses a held athlete; a start that has passed on the database's clock is
+ * refused; then a one-seat class run by the assigned coach is created, the
+ * athlete is registered to it (the only seat, so the class reads full), and
+ * the request is approved. The registration is the admin's booking: the
+ * caller passes the parent-review fields any staff booking gets.
+ */
+export async function approveCoachingRequestWithSession(params: {
+  organizationId: string;
+  requestId: string;
+  assignedCoachAccountId: string;
+  session: Pick<SchedulerClass, 'class_id' | 'title' | 'start_at' | 'end_at' | 'location' | 'scheduled_by_account_id'>;
+  registration: Omit<SchedulerRegistration, 'status' | 'class_id' | 'athlete_id'>;
+  resolvedAt: string;
+  // The approval's audit row, naming the class: written on this transaction,
+  // so the approval and the session never land without it (as
+  // setSchedulerClassCover's cover row does).
+  audit: PilotAuditEvent;
+}): Promise<ApproveCoachingRequestOutcome> {
+  const { organizationId, requestId, session, registration, resolvedAt } = params;
+  return withTransaction(async (client) => {
+    const request = await client.query<{ athlete_id: string }>(
+      `select athlete_id
+         from pilot.scheduler_coaching_requests
+        where organization_id = $1 and request_id = $2 and status = 'pending'
+          and ${athleteNotDeletedSql('pilot.scheduler_coaching_requests')}
+        for update`,
+      [organizationId, requestId],
+    );
+    const athleteId = request.rows[0]?.athlete_id;
+    if (!athleteId) return { outcome: 'not_pending' };
+
+    const blockingHold = await findRegistrationBlockingHold(organizationId, athleteId, client);
+    if (blockingHold) {
+      return {
+        outcome: 'training_hold',
+        holdId: blockingHold.hold_id,
+        athleteExplanation: blockingHold.athlete_explanation,
+        liftConditionText: blockingHold.lift_condition_text,
+      };
+    }
+
+    const future = await client.query<{ ahead: boolean }>(`select $1::timestamptz > now() as ahead`, [session.start_at]);
+    if (!future.rows[0]?.ahead) return { outcome: 'start_passed' };
+
+    await client.query(
+      `insert into pilot.scheduler_classes (
+         organization_id, class_id, title, start_at, end_at, location, capacity,
+         scheduled_by_account_id, coach_account_id, status, created_at, updated_at, coaching_request_id
+       ) values ($1, $2, $3, $4, $5, $6, 1, $7, $8, 'full', $9, $9, $10)`,
+      [
+        organizationId, session.class_id, session.title, session.start_at, session.end_at, session.location,
+        session.scheduled_by_account_id, params.assignedCoachAccountId, resolvedAt, requestId,
+      ],
+    );
+    await client.query(
+      `insert into pilot.scheduler_registrations (
+         organization_id, registration_id, class_id, athlete_id,
+         requested_by_role, requested_by_account_id,
+         parent_reviewed, parent_reviewed_at, parent_reviewer_account_id,
+         status, created_at, updated_at
+       ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'registered', $10, $10)`,
+      [
+        organizationId, registration.registration_id, session.class_id, athleteId,
+        registration.requested_by_role, registration.requested_by_account_id,
+        registration.parent_reviewed, registration.parent_reviewed_at ?? null,
+        registration.parent_reviewer_account_id ?? null, resolvedAt,
+      ],
+    );
+    await client.query(
+      `update pilot.scheduler_coaching_requests
+          set status = 'approved', assigned_coach_account_id = $3, updated_at = $4
+        where organization_id = $1 and request_id = $2 and status = 'pending'`,
+      [organizationId, requestId, params.assignedCoachAccountId, resolvedAt],
+    );
+    await writePilotAuditEvent(params.audit, client);
+
+    // Non-blocking, as on any registration (registerForClassTransactionally).
+    const membershipFlags = await listMembershipFlagsForAthlete(organizationId, athleteId, client);
+    return { outcome: 'approved', classId: session.class_id, registrationId: registration.registration_id, membershipFlags };
+  });
 }
 
 /* The family's half (Jason 2026-10-19, Q4 "A: Family can withdraw (Rec.)"):

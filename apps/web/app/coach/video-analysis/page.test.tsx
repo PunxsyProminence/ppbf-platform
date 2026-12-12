@@ -50,6 +50,8 @@ const EMPTY_QUEUE_TEXT = 'No Film Study observations awaiting review for athlete
 
 function mockFetch(options: {
   videos: () => Array<Record<string, unknown>>;
+  /** Answers GET /api/pilot/video/list by URL (COACHREACH-1 PR c paging). Unset, `videos` answers with no has_more. */
+  videoList?: (url: string) => Response;
   athletes?: () => Array<Record<string, unknown>>;
   release?: () => Response;
   onRelease?: () => void;
@@ -97,6 +99,7 @@ function mockFetch(options: {
         : ({ ok: true, json: async () => ({ ok: true, status: 'ready' }) } as Response);
     }
     if (url.includes('/api/pilot/video/list')) {
+      if (options.videoList) return options.videoList(url);
       return { ok: true, json: async () => ({ items: options.videos() }) } as Response;
     }
     // The 15-minute review link behind 'Watch first'. Resolving it is what
@@ -1677,5 +1680,82 @@ describe('clip tags on the video library', () => {
 
     expect(await screen.findByText('Marcus Reed · Sparring')).toBeTruthy();
     await waitFor(() => expect(clipsReads.length).toBeGreaterThan(readsBefore));
+  });
+});
+
+/*
+ * THE LIBRARY SAYS IT IS CUT (COACHREACH-1 PR c; REVIEW-3P 30C-F2). The coach
+ * list is the newest page of the gym's clips; when older ones exist the page
+ * says so and "Show older" appends them, so an older clip of any athlete can
+ * be opened, tagged or picked for a missed observation again.
+ */
+describe('Coach Video Analysis -- the library pages back', () => {
+  const newest = video({ video_session_id: 'vid-new', title: 'Newest bag work', status: 'ready', created_at: '2026-11-02T00:00:00.000Z' });
+  const older = video({ video_session_id: 'vid-old', title: 'Older pad work', status: 'ready', created_at: '2026-09-02T00:00:00.000Z' });
+
+  function pagedList({ olderFails = false } = {}) {
+    const reads: string[] = [];
+    let failOnce = olderFails;
+    const videoList = (url: string) => {
+      reads.push(url);
+      if (url.includes('before_at=')) {
+        if (failOnce) {
+          failOnce = false;
+          return { ok: false, status: 503, json: async () => ({}) } as Response;
+        }
+        return { ok: true, json: async () => ({ items: [older], has_more: false }) } as Response;
+      }
+      return { ok: true, json: async () => ({ items: [newest], has_more: true }) } as Response;
+    };
+    return { videoList, reads };
+  }
+
+  test('COACHREACH-1: a cut library says so, and Show older appends the older clip, which the observation picker then offers', async () => {
+    const { videoList, reads } = pagedList();
+    global.fetch = mockFetch({ videos: () => [], videoList }) as unknown as typeof fetch;
+
+    render(<CoachVideoAnalysisPage />);
+
+    expect(await screen.findByText(/Showing the newest 1 videos\./)).toBeTruthy();
+    expect(screen.getByTestId('missed-video-cut').textContent).toContain('Only the newest 1 videos are listed');
+    expect(screen.queryByText('Older pad work')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show older' }));
+
+    expect(await screen.findByText('Older pad work')).toBeTruthy();
+    // The cursor is the oldest clip held.
+    const olderRead = new URL(reads.find((url) => url.includes('before_at='))!, 'http://localhost');
+    expect(olderRead.searchParams.get('before_id')).toBe('vid-new');
+    expect(olderRead.searchParams.get('before_at')).toBe('2026-11-02T00:00:00.000Z');
+    // Nothing older is left: the notice goes, and the picker offers both.
+    await waitFor(() => expect(screen.queryByTestId('videos-cut')).toBeNull());
+    expect(screen.queryByTestId('missed-video-cut')).toBeNull();
+    const picker = screen.getByLabelText('Video session') as HTMLSelectElement;
+    expect(within(picker).getByRole('option', { name: /Older pad work/ })).toBeTruthy();
+  });
+
+  test('COACHREACH-1: a failed older page keeps the clips shown, says so, and Try again reads it', async () => {
+    const { videoList } = pagedList({ olderFails: true });
+    global.fetch = mockFetch({ videos: () => [], videoList }) as unknown as typeof fetch;
+
+    render(<CoachVideoAnalysisPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Show older' }));
+
+    expect(await screen.findByText('Could not load older videos.')).toBeTruthy();
+    expect(screen.getByText('Newest bag work')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Older pad work')).toBeTruthy();
+    expect(screen.queryByText('Could not load older videos.')).toBeNull();
+  });
+
+  test('a library that is not cut says nothing about older videos', async () => {
+    global.fetch = mockFetch({ videos: () => [newest] }) as unknown as typeof fetch;
+
+    render(<CoachVideoAnalysisPage />);
+
+    expect(await screen.findByText('Newest bag work')).toBeTruthy();
+    expect(screen.queryByTestId('videos-cut')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Show older' })).toBeNull();
   });
 });

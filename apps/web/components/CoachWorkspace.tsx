@@ -3013,13 +3013,25 @@ export default function CoachWorkspace() {
        newest session first, as the server orders them. The words are the ones
        the A-FIN-08 panel shows the same reader, with the same caption: the row
        records no writer, so nobody is named. */
-    for (const [index, shared] of sharedNotesRead.notes.entries()) {
+    // How many notes with this athlete and start instant came before, so two
+    // sessions started at the same instant stay two items.
+    const seenSessionNote = new Map<string, number>();
+    for (const shared of sharedNotesRead.notes) {
+      const base = `session-note:${shared.athlete_id}:${shared.session_started_at}`;
+      const occurrence = seenSessionNote.get(base) ?? 0;
+      seenSessionNote.set(base, occurrence + 1);
       queue.push({
         // One item per shared note (SESSNOTE-1 PR c): an athlete can have
-        // more than one session with a note today.
-        // The index keeps two sessions started at the same instant apart:
-        // the pager finds an item by its id. No session id leaves the server.
-        id: `session-note:${shared.athlete_id}:${shared.session_started_at}:${index}`,
+        // more than one session with a note today. The id is STABLE across
+        // re-reads (SESSNOTE-1 PR d): the pager keeps the open item by its id,
+        // so it may not depend on where the note sits in the whole feed, or a
+        // note shared or withdrawn ahead of it would move the coach off the
+        // note they are reading. The occurrence count only separates notes of
+        // the same athlete started at the same millisecond; for that rare pair
+        // the id is not stable (their order may swap between reads, and a
+        // withdrawal of the first shifts the second). No session id leaves
+        // the server.
+        id: `${base}:${occurrence}`,
         kind: 'Shared session note',
         urgent: false,
         title: shared.athlete_name,

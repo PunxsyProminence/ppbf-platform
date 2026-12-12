@@ -782,3 +782,71 @@ describe('POST /api/pilot/progression/completions: a guardian marks life-skill h
     }
   });
 });
+
+describe('WATCHED-1: a coach logs what they watched, already verified', () => {
+  const asg = () => mockQueryOne
+    .mockResolvedValueOnce({ athlete_id: 'ath-1' }) // reach
+    .mockResolvedValueOnce(assignmentRow());
+  const writeChain = (finalStatus: string) => mockQuery
+    .mockResolvedValueOnce([{ status: 'assigned' }])
+    .mockResolvedValueOnce([{ completion_id: 'c1', assignment_id: 'asg-1', verification_status: 'pending' }])
+    .mockResolvedValueOnce([{ frequency_per_week: null, status: 'assigned' }])
+    .mockResolvedValueOnce([{ n: '1' }])
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([{ athlete_id: 'ath-1', verification_status: 'pending', verified_by_account_id: null, verified_at: null }])
+    .mockResolvedValueOnce([{ completion_id: 'c1', assignment_id: 'asg-1', verification_status: finalStatus }]);
+
+  test('the one save stores a verified row, verified by the coach', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach', athleteId: null, accountId: 'coach-acct' }));
+    asg();
+    writeChain('verified');
+    const res = await POST(postRequest({ assignment_id: 'asg-1', athlete_id: 'ath-1', reps_completed: 5, verify: true, verified: true }));
+    expect(res.status).toBe(201);
+    expect((await res.json()).verification_status).toBe('verified');
+    const update = mockQuery.mock.calls.find(([sql]) => String(sql).includes('update pilot.assignment_completions'));
+    expect(update?.[1]).toEqual(expect.arrayContaining(['verified', 'coach-acct']));
+  });
+
+  test('verify:true alone is stored as disputed (why the button sends verified:true)', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach', athleteId: null }));
+    asg();
+    writeChain('disputed');
+    await POST(postRequest({ assignment_id: 'asg-1', athlete_id: 'ath-1', verify: true }));
+    const update = mockQuery.mock.calls.find(([sql]) => String(sql).includes('update pilot.assignment_completions'));
+    expect(update?.[1][0]).toBe('disputed');
+  });
+
+  test.each([
+    ['create-and-verify', { assignment_id: 'asg-1', athlete_id: 'ath-1', verify: true, verified: true }],
+    ['flip', { completion_id: 'c1', athlete_id: 'ath-1', verify: true, verified: true }],
+  ])('a coach cannot verify their own training (%s): refused before any read or write', async (_name, body) => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach', athleteId: 'ath-1' }));
+    const res = await POST(postRequest(body));
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toBe('Another coach needs to verify your own training.');
+    expect(mockQuery).not.toHaveBeenCalled();
+    expect(mockQueryOne).not.toHaveBeenCalled();
+  });
+
+  test('a coach with their own athlete link can still verify someone else', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach', athleteId: 'ath-coach' }));
+    asg();
+    writeChain('verified');
+    const res = await POST(postRequest({ assignment_id: 'asg-1', athlete_id: 'ath-1', verify: true, verified: true }));
+    expect(res.status).toBe(201);
+  });
+
+  test('an athlete logging their own work is not caught by the guard', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'athlete', athleteId: 'ath-1' }));
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' }).mockResolvedValueOnce(assignmentRow());
+    mockQuery
+      .mockResolvedValueOnce([{ status: 'assigned' }])
+      .mockResolvedValueOnce([{ completion_id: 'c1', assignment_id: 'asg-1', verification_status: 'pending' }])
+      .mockResolvedValueOnce([{ frequency_per_week: null, status: 'assigned' }])
+      .mockResolvedValueOnce([{ n: '1' }])
+      .mockResolvedValueOnce([]);
+    const res = await POST(postRequest({ assignment_id: 'asg-1', athlete_id: 'ath-1', verify: true, verified: true }));
+    expect(res.status).toBe(201);
+    expect((await res.json()).verification_status).toBe('pending');
+  });
+});
