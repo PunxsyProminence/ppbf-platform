@@ -259,6 +259,47 @@ export async function findFilmStudyProposalViolation(
   return queryOne<{ violation_id: string }>(sql, params);
 }
 
+export interface FilmStudyProposalEscalation {
+  rule_name: string | null;
+  severity: string;
+}
+
+/**
+ * Every filing already made in this organization from each of these Film
+ * Study proposals, oldest first, so the review queue can say a proposal was
+ * escalated after a reload instead of offering Escalate again (VIDSTATE-1,
+ * 14E-F5). Organization-scoped in the predicate. Returns only the rule's name
+ * and the violation's severity: what the queue already shows after a filing.
+ * The caller passes proposal ids it has already limited to athletes the
+ * reader may reach.
+ */
+export async function listFilmStudyProposalEscalations(
+  organizationId: string,
+  proposalIds: readonly string[],
+): Promise<Map<string, FilmStudyProposalEscalation[]>> {
+  const byProposal = new Map<string, FilmStudyProposalEscalation[]>();
+  const ids = Array.from(new Set(proposalIds));
+  if (ids.length === 0) return byProposal;
+  const rows = await query<{ proposal_id: string; rule_name: string | null; severity: string }>(
+    `select v.details->>'proposal_id' as proposal_id,
+            (select r.rule_name from pilot.compliance_rules r
+              where r.organization_id = v.organization_id and r.rule_id = v.rule_id) as rule_name,
+            v.severity
+       from pilot.compliance_violations v
+      where v.organization_id = $1
+        and v.details->>'source' = $2
+        and v.details->>'proposal_id' = any($3::text[])
+      order by v.created_at asc, v.violation_id asc`,
+    [organizationId, FILM_STUDY_PROPOSAL_SOURCE, ids],
+  );
+  for (const row of rows) {
+    const list = byProposal.get(row.proposal_id) ?? [];
+    list.push({ rule_name: row.rule_name, severity: row.severity });
+    byProposal.set(row.proposal_id, list);
+  }
+  return byProposal;
+}
+
 export async function createComplianceViolation(params: {
   organizationId: string;
   ruleId: string;

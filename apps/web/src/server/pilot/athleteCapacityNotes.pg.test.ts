@@ -1065,3 +1065,115 @@ describe('an organization admin withdraws a note whose author has left the gym',
     }
   });
 });
+
+describe('CAPNOTES-1: client note id and paging', () => {
+  const CLIENT_ID = '4f9d2c1e-6b3a-4e8f-9c2d-1a2b3c4d5e6f';
+
+  test('the same client id posted twice by the same author stores one note and one audit row', async () => {
+    const client = await migratedDatabase('capnotes_client_id_repeat');
+    try {
+      const first = await addCapacityNote({ actor: COACH, athleteId: ATHLETE_ID, note: 'Held pace', clientNoteId: CLIENT_ID });
+      const second = await addCapacityNote({ actor: COACH, athleteId: ATHLETE_ID, note: 'Held pace', clientNoteId: CLIENT_ID });
+      expect(first.note_id).toBe(CLIENT_ID);
+      expect(second.note_id).toBe(CLIENT_ID);
+      expect(await noteCount(client)).toBe(1);
+      expect(await auditRows(client)).toHaveLength(1);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('an id already taken by another author, another athlete or another organization is refused with no detail, and nothing is written', async () => {
+    const client = await migratedDatabase('capnotes_client_id_taken');
+    try {
+      await addCapacityNote({ actor: COACH, athleteId: ATHLETE_ID, note: 'Held pace', clientNoteId: CLIENT_ID });
+      const refusal = 'The note could not be saved.';
+      // Another author (the gym's admin reaches the same athlete).
+      await expect(addCapacityNote({ actor: ADMIN, athleteId: ATHLETE_ID, note: 'Other', clientNoteId: CLIENT_ID }))
+        .rejects.toThrow(refusal);
+      // Same author, another athlete.
+      await expect(addCapacityNote({ actor: COACH, athleteId: SECOND_ATHLETE_ID, note: 'Other', clientNoteId: CLIENT_ID }))
+        .rejects.toThrow(refusal);
+      // Another organization.
+      await expect(addCapacityNote({ actor: OTHER_ADMIN, athleteId: OTHER_ATHLETE_ID, note: 'Other', clientNoteId: CLIENT_ID }))
+        .rejects.toThrow(refusal);
+      await expect(addCapacityNote({ actor: OTHER_ADMIN, athleteId: OTHER_ATHLETE_ID, note: 'Other', clientNoteId: CLIENT_ID }))
+        .rejects.toBeInstanceOf(ValidationError);
+      expect(await noteCount(client)).toBe(1);
+      expect(await auditRows(client)).toHaveLength(1);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a repeat of a note that was withdrawn in between is refused, not reported as saved', async () => {
+    const client = await migratedDatabase('capnotes_client_id_withdrawn');
+    try {
+      await addCapacityNote({ actor: COACH, athleteId: ATHLETE_ID, note: 'Held pace', clientNoteId: CLIENT_ID });
+      await withdrawCapacityNote({ actor: COACH, athleteId: ATHLETE_ID, noteId: CLIENT_ID });
+      await expect(addCapacityNote({ actor: COACH, athleteId: ATHLETE_ID, note: 'Held pace', clientNoteId: CLIENT_ID }))
+        .rejects.toThrow('The note could not be saved.');
+      expect(await noteCount(client, { live: true })).toBe(0);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a client id that is not a v4 UUID is refused with the same refusal', async () => {
+    const client = await migratedDatabase('capnotes_client_id_shape');
+    try {
+      for (const bad of ['not-a-uuid', '4f9d2c1e-6b3a-1e8f-9c2d-1a2b3c4d5e6f', '', CLIENT_ID + 'x']) {
+        await expect(addCapacityNote({ actor: COACH, athleteId: ATHLETE_ID, note: 'x', clientNoteId: bad }))
+          .rejects.toThrow('The note could not be saved.');
+      }
+      expect(await noteCount(client)).toBe(0);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a note still commits and answers saved when the name lookup fails afterwards', async () => {
+    const client = await migratedDatabase('capnotes_name_fail');
+    try {
+      const spy = jest.spyOn(await import('./achievements'), 'getStaffAuthorName').mockRejectedValue(new Error('lookup down'));
+      try {
+        const row = await addCapacityNote({ actor: COACH, athleteId: ATHLETE_ID, note: 'Held pace', clientNoteId: CLIENT_ID });
+        expect(row.note_id).toBe(CLIENT_ID);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await noteCount(client)).toBe(1);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('every note is reachable: the second page, by the last note shown, holds the rest, with nothing repeated or lost', async () => {
+    const client = await migratedDatabase('capnotes_paging');
+    try {
+      await client.query(
+        `insert into pilot.athlete_capacity_notes
+           (organization_id, note_id, athlete_id, note, author_account_id, author_role)
+         select $1, gen_random_uuid(), $2, 'Note ' || n, $3, 'coach' from generate_series(1, 230) n`,
+        [ORG_ID, ATHLETE_ID, COACH_ID],
+      );
+      const p1 = await readCapacityNotes(COACH, ATHLETE_ID);
+      const p2 = await readCapacityNotes(COACH, ATHLETE_ID, p1.notes[99].note_id);
+      const p3 = await readCapacityNotes(COACH, ATHLETE_ID, p2.notes[99].note_id);
+      expect([p1.notes.length, p2.notes.length, p3.notes.length]).toEqual([100, 100, 30]);
+      expect([p1.olderNotes, p2.olderNotes, p3.olderNotes]).toEqual([true, true, false]);
+      const all = [...p1.notes, ...p2.notes, ...p3.notes].map((row) => row.note);
+      expect(new Set(all).size).toBe(230);
+      expect(all[0]).toBe('Note 230');
+      expect(all[229]).toBe('Note 1');
+      // A cursor that was withdrawn since the page was shown still places the next page.
+      await withdrawCapacityNote({ actor: COACH, athleteId: ATHLETE_ID, noteId: p1.notes[99].note_id });
+      expect((await readCapacityNotes(COACH, ATHLETE_ID, p1.notes[99].note_id)).notes[0].note).toBe(p2.notes[0].note);
+      // A cursor that is not this athlete's note is refused.
+      await expect(readCapacityNotes(COACH, SECOND_ATHLETE_ID, p1.notes[0].note_id)).rejects.toBeInstanceOf(ValidationError);
+      await expect(readCapacityNotes(COACH, ATHLETE_ID, 'nope')).rejects.toBeInstanceOf(ValidationError);
+    } finally {
+      await client.end();
+    }
+  });
+});

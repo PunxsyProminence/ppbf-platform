@@ -716,6 +716,232 @@ describe('requesting Film Study analysis', () => {
   });
 });
 
+// POLL-1 (10D-F6). A job that outlasts the 6-minute poll is still read, once a
+// minute, for as long as the page is open; a reopened page resumes a job whose
+// id it saved (ids only); a saved job the server refuses is dropped unseen.
+describe('Film Study keeps watching a long job', () => {
+  const STORAGE_KEY = 'ppbf.filmStudyJobs.v1';
+  const SIX_MINUTES_MS = 20 * 3_000 + 20 * 15_000;
+  const json = (body: Record<string, unknown>, status = 200) =>
+    ({ ok: status < 400, status, json: async () => body }) as Response;
+  const processing = () => json({ ok: false, jobId: 'job-1', status: 'processing', message: 'Video analysis job is still processing.' });
+  const completed = () => json({ ok: true, jobId: 'job-1', status: 'completed', message: 'Video analysis job completed.' });
+  const advance = async (ms: number) => {
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(ms);
+    });
+  };
+  const pollCalls = (fetchMock: jest.Mock) =>
+    fetchMock.mock.calls.filter(([url, init]) =>
+      String(url).includes('video-analysis?jobId=') && init?.method !== 'POST').length;
+  const button = () => screen.getByRole('button', { name: /Request Film Study|Analyzing/ }) as HTMLButtonElement;
+
+  const setup = async (poll: () => Response) => {
+    jest.useFakeTimers();
+    const fetchMock = mockFetch({
+      videos: () => [video({ status: 'ready' })],
+      pollFilmStudyJob: poll,
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const view = render(<CoachVideoAnalysisPage />);
+    await advance(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Request Film Study' }));
+    await advance(0);
+    return { fetchMock, view };
+  };
+
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test('a job still processing after 6 minutes keeps being read once a minute, then shows the result and re-enables Film Study', async () => {
+    let answer = processing;
+    const { fetchMock } = await setup(() => answer());
+
+    await advance(SIX_MINUTES_MS);
+    expect(pollCalls(fetchMock)).toBe(40);
+    expect(button().disabled).toBe(true);
+
+    await advance(180_000);
+    expect(pollCalls(fetchMock)).toBe(43);
+    expect(button().disabled).toBe(true);
+
+    answer = completed;
+    await advance(60_000);
+    expect(screen.getByText('Film Study: Video analysis job completed.')).toBeTruthy();
+    expect(button().disabled).toBe(false);
+    expect(button().textContent).toBe('Request Film Study');
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBe('{}');
+
+    await advance(180_000);
+    expect(pollCalls(fetchMock)).toBe(44);
+  });
+
+  test('after 6 minutes the message says the page keeps checking, not that it stopped', async () => {
+    await setup(processing);
+    await advance(SIX_MINUTES_MS);
+    const text = screen.getByTestId('film-study-status-vid-1').textContent ?? '';
+    expect(text).toContain('keeps checking');
+    expect(text).not.toContain('stopped checking');
+  });
+
+  test('a job that fails after 6 minutes shows its failure and re-enables Film Study', async () => {
+    let answer = processing;
+    await setup(() => answer());
+    await advance(SIX_MINUTES_MS + 60_000);
+    answer = () => json({ ok: false, jobId: 'job-1', status: 'failed', message: 'Video analysis job did not complete.' });
+    await advance(60_000);
+    expect(screen.getByTestId('film-study-status-vid-1').textContent).toBe('Film Study: Video analysis job did not complete.');
+    expect(button().disabled).toBe(false);
+  });
+
+  test('the saved value holds the video id and the job id and nothing else', async () => {
+    await setup(processing);
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBe('{"vid-1":"job-1"}');
+  });
+
+  test('a reopened page resumes a saved job, reads it at once, and shows the result', async () => {
+    jest.useFakeTimers();
+    window.localStorage.setItem(STORAGE_KEY, '{"vid-1":"job-9"}');
+    const seen: string[] = [];
+    global.fetch = mockFetch({
+      videos: () => [video({ status: 'ready' })],
+      pollFilmStudyJob: (jobId) => {
+        seen.push(jobId);
+        return completed();
+      },
+    }) as unknown as typeof fetch;
+
+    render(<CoachVideoAnalysisPage />);
+    await advance(0);
+
+    expect(seen).toEqual(['job-9']);
+    expect(screen.getByText('Film Study: Video analysis job completed.')).toBeTruthy();
+    expect(button().disabled).toBe(false);
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBe('{}');
+  });
+
+  test('a resumed job that is still processing keeps the button disabled until it ends', async () => {
+    jest.useFakeTimers();
+    window.localStorage.setItem(STORAGE_KEY, '{"vid-1":"job-9"}');
+    let answer = processing;
+    global.fetch = mockFetch({
+      videos: () => [video({ status: 'ready' })],
+      pollFilmStudyJob: () => answer(),
+    }) as unknown as typeof fetch;
+
+    render(<CoachVideoAnalysisPage />);
+    await advance(0);
+    expect(button().disabled).toBe(true);
+    answer = completed;
+    await advance(15_000);
+    expect(button().disabled).toBe(false);
+  });
+
+  test.each([401, 403, 404])(
+    'a saved job whose read is refused with %s is dropped from storage and never shown',
+    async (status) => {
+      jest.useFakeTimers();
+      window.localStorage.setItem(STORAGE_KEY, '{"vid-1":"job-of-another-coach"}');
+      const fetchMock = mockFetch({
+        videos: () => [video({ status: 'ready' })],
+        pollFilmStudyJob: () => json({ ok: false, jobId: 'job-of-another-coach', status: 'failed', message: 'Job not found' }, status),
+      });
+      global.fetch = fetchMock as unknown as typeof fetch;
+
+      render(<CoachVideoAnalysisPage />);
+      await advance(0);
+
+      expect(window.localStorage.getItem(STORAGE_KEY)).toBe('{}');
+      expect(screen.queryByTestId('film-study-status-vid-1')).toBeNull();
+      expect(screen.queryByText(/Job not found/)).toBeNull();
+      expect(button().disabled).toBe(false);
+      await advance(120_000);
+      expect(pollCalls(fetchMock)).toBe(1);
+    },
+  );
+
+  test.each([429, 500, 503])('a resumed job answered with %s keeps its saved id and is read again', async (status) => {
+    jest.useFakeTimers();
+    window.localStorage.setItem(STORAGE_KEY, '{"vid-1":"job-9"}');
+    let answer: () => Response = () => json({ error: 'try later' }, status);
+    const fetchMock = mockFetch({
+      videos: () => [video({ status: 'ready' })],
+      pollFilmStudyJob: () => answer(),
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    render(<CoachVideoAnalysisPage />);
+    await advance(0);
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBe('{"vid-1":"job-9"}');
+    expect(button().disabled).toBe(true);
+
+    answer = completed;
+    await advance(15_000);
+    expect(screen.getByText('Film Study: Video analysis job completed.')).toBeTruthy();
+    expect(button().disabled).toBe(false);
+  });
+
+  test.each([500, 502, 503])('an answer %s with no job status mid-watch does not end the watch or drop the saved id', async (status) => {
+    let answer: () => Response = processing;
+    await setup(() => answer());
+    await advance(SIX_MINUTES_MS + 60_000);
+    answer = () => ({ ok: false, status, json: async () => { throw new Error('not json'); } }) as unknown as Response;
+    await advance(120_000);
+    expect(button().disabled).toBe(true);
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBe('{"vid-1":"job-1"}');
+    answer = completed;
+    await advance(60_000);
+    expect(screen.getByText('Film Study: Video analysis job completed.')).toBeTruthy();
+    expect(button().disabled).toBe(false);
+  });
+
+  test('a request that resolves after the page is gone starts no read but keeps its saved id', async () => {
+    jest.useFakeTimers();
+    let release: (r: Response) => void = () => {};
+    const fetchMock = mockFetch({
+      videos: () => [video({ status: 'ready' })],
+      requestFilmStudy: () => new Promise<Response>((resolve) => { release = resolve; }) as unknown as Response,
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const view = render(<CoachVideoAnalysisPage />);
+    await advance(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Request Film Study' }));
+    await advance(0);
+    view.unmount();
+    release(json({ ok: true, jobId: 'job-1', status: 'queued', message: 'Film Study queued.' }, 202));
+    await advance(SIX_MINUTES_MS);
+    expect(pollCalls(fetchMock)).toBe(0);
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBe('{"vid-1":"job-1"}');
+  });
+
+  test('leaving the page stops the reads', async () => {
+    const { fetchMock, view } = await setup(processing);
+    await advance(6_000);
+    const before = pollCalls(fetchMock);
+    view.unmount();
+    await advance(SIX_MINUTES_MS);
+    expect(pollCalls(fetchMock)).toBe(before);
+  });
+
+  test('a network error while watching does not end the watch', async () => {
+    let fail = true;
+    const { fetchMock } = await setup(() => {
+      if (fail) throw new Error('offline');
+      return completed();
+    });
+    await advance(SIX_MINUTES_MS + 60_000);
+    expect(button().disabled).toBe(true);
+    fail = false;
+    await advance(60_000);
+    expect(screen.getByText('Film Study: Video analysis job completed.')).toBeTruthy();
+    expect(pollCalls(fetchMock)).toBeGreaterThan(40);
+  });
+});
+
 describe('Film Study review queue', () => {
   const proposal = (overrides: Record<string, unknown> = {}) => ({
     proposal_id: 'prop-1',
@@ -1049,9 +1275,60 @@ describe('escalating a proposal to Compliance', () => {
     expect(screen.getByRole('button', { name: 'Escalate to Compliance' })).toBeTruthy();
   });
 
-  // After a reload the row offers Escalate again; the server refuses a second
-  // filing under the same rule, and the coach reads why.
-  test('an observation already filed under the chosen rule shows the server\'s sentence, not a success', async () => {
+  // VIDSTATE-1 (14E-F5): a filing made on an earlier visit comes back on the
+  // proposal, so a reload shows it as filed and offers no second Escalate.
+  test('after a reload, a proposal the server says is escalated shows Filed and no Escalate', async () => {
+    let called = false;
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposals: () => [proposal({ escalations: [{ rule_name: 'Physical Injury Prevention', severity: 'critical' }] })],
+      complianceRules: rulesResponse,
+      onFileViolation: () => { called = true; },
+    }) as unknown as typeof fetch;
+
+    render(<CoachVideoAnalysisPage />);
+
+    await screen.findByText(/Filed as a compliance violation under “Physical Injury Prevention” \(critical\)\. This observation still needs its own verdict\./);
+    expect(screen.queryByRole('button', { name: 'Escalate to Compliance' })).toBeNull();
+    expect(screen.queryByLabelText(RULE_LABEL)).toBeNull();
+    // Still not a verdict: the three exits stay.
+    expect(screen.getByRole('button', { name: 'Accept' })).toBeTruthy();
+    expect(called).toBe(false);
+  });
+
+  test('a proposal filed under two rules names both', async () => {
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposals: () => [proposal({ escalations: [
+        { rule_name: 'Physical Injury Prevention', severity: 'critical' },
+        { rule_name: 'Proper Technique & Form', severity: 'high' },
+      ] })],
+      complianceRules: rulesResponse,
+    }) as unknown as typeof fetch;
+
+    render(<CoachVideoAnalysisPage />);
+
+    await screen.findByText(/under “Physical Injury Prevention” \(critical\), “Proper Technique & Form” \(high\)\./);
+    expect(screen.queryByRole('button', { name: 'Escalate to Compliance' })).toBeNull();
+  });
+
+  test('a proposal with no filings still offers Escalate', async () => {
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposals: () => [proposal({ escalations: [] })],
+      complianceRules: rulesResponse,
+    }) as unknown as typeof fetch;
+
+    render(<CoachVideoAnalysisPage />);
+
+    expect(await screen.findByRole('button', { name: 'Escalate to Compliance' })).toBeTruthy();
+    expect(screen.queryByText(/Filed as a compliance violation/)).toBeNull();
+  });
+
+  // A filing another coach made after this page loaded: the server refuses a
+  // second record under the same rule (409), and the row now says it is filed
+  // instead of showing an error and leaving Escalate up.
+  test('a 409 already-filed answer shows the row as filed, with no error and no second Escalate', async () => {
     global.fetch = mockFetch({
       videos: () => [],
       proposals: () => [proposal()],
@@ -1068,8 +1345,69 @@ describe('escalating a proposal to Compliance', () => {
     fireEvent.change(await screen.findByLabelText(RULE_LABEL), { target: { value: 'rule-injury' } });
     fireEvent.click(screen.getByRole('button', { name: 'Escalate to Compliance' }));
 
-    await screen.findByText('This observation is already filed under this rule.');
+    await screen.findByText(/Filed as a compliance violation under “Physical Injury Prevention” \(critical\)/);
+    expect(screen.queryByText('This observation is already filed under this rule.')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Escalate to Compliance' })).toBeNull();
+  });
+
+  // Review A-1: a filing from this visit does not hide what a later queue
+  // read returns (another coach's filing), and is not named twice.
+  test('a later queue read adds another coach\'s filing beside this visit\'s, without naming one twice', async () => {
+    let reads = 0;
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposals: () => {
+        reads += 1;
+        return reads === 1
+          ? [proposal()]
+          : [proposal({
+            review_state: 'corrected',
+            corrected_observation_text: 'Guard low in round 3.',
+            escalations: [
+              { rule_name: 'Physical Injury Prevention', severity: 'critical' },
+              { rule_name: 'Proper Technique & Form', severity: 'high' },
+            ],
+          })];
+      },
+      complianceRules: rulesResponse,
+    }) as unknown as typeof fetch;
+
+    render(<CoachVideoAnalysisPage />);
+
+    fireEvent.change(await screen.findByLabelText(RULE_LABEL), { target: { value: 'rule-injury' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Escalate to Compliance' }));
+    await screen.findByText(/Filed as a compliance violation under “Physical Injury Prevention” \(critical\)\./);
+
+    fireEvent.change(screen.getByLabelText('Corrected observation (only needed if you are correcting)'), {
+      target: { value: 'Guard low in round 3.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Correct' }));
+
+    await screen.findByText(
+      /under “Physical Injury Prevention” \(critical\), “Proper Technique & Form” \(high\)\. This observation/,
+    );
+  });
+
+  test('a 409 that names no existing violation is shown as a refusal, not as filed', async () => {
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposals: () => [proposal()],
+      complianceRules: rulesResponse,
+      fileViolation: () => ({
+        ok: false,
+        status: 409,
+        json: async () => ({ error: 'Some other conflict.' }),
+      }) as Response,
+    }) as unknown as typeof fetch;
+
+    render(<CoachVideoAnalysisPage />);
+
+    fireEvent.change(await screen.findByLabelText(RULE_LABEL), { target: { value: 'rule-injury' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Escalate to Compliance' }));
+
+    await screen.findByText('Some other conflict.');
     expect(screen.queryByText(/Filed as a compliance violation/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Escalate to Compliance' })).toBeTruthy();
   });
 
   test('a failed rules read says Escalate is unavailable, instead of silently offering no control', async () => {

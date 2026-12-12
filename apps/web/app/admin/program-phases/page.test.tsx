@@ -27,11 +27,19 @@ const PHASES = [
   },
 ];
 
+const PROGRAMS = [
+  { program_id: 'p1', program_name: 'Youth Boxing', status: 'active' },
+  { program_id: 'p2', program_name: 'Fight Camp', status: 'active' },
+];
+
 function mockFetch(capture: { posts: unknown[] }) {
   return jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method === 'POST' || init?.method === 'PATCH') {
       capture.posts.push(JSON.parse(String(init.body)));
       return { ok: true, json: async () => ({ item: {} }) } as Response;
+    }
+    if (String(input).includes('/admin/programs')) {
+      return { ok: true, json: async () => ({ items: PROGRAMS }) } as Response;
     }
     return { ok: true, json: async () => ({ items: PHASES }) } as Response;
   }) as unknown as typeof fetch;
@@ -81,4 +89,30 @@ test('starting a phase posts the declared facts; an incomplete declaration never
   expect(capture.posts[0]).toMatchObject({
     program_name: 'Youth Boxing', phase_name: 'Off season', started_on: '2026-06-01',
   });
+});
+
+test('the program is picked from the gym list, never typed', async () => {
+  global.fetch = mockFetch({ posts: [] });
+
+  await act(async () => {
+    render(<ProgramPhasesPage />);
+  });
+
+  const field = screen.getByLabelText('Program') as HTMLSelectElement;
+  expect(field.tagName).toBe('SELECT');
+  expect(Array.from(field.options).map((o) => o.value)).toEqual(['', 'Youth Boxing', 'Fight Camp']);
+});
+
+test('an unreadable program list says so and does not pass for an empty one', async () => {
+  global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+    if (String(input).includes('/admin/programs')) return { ok: false, json: async () => ({}) } as Response;
+    return { ok: true, json: async () => ({ items: [] }) } as Response;
+  }) as unknown as typeof fetch;
+
+  await act(async () => {
+    render(<ProgramPhasesPage />);
+  });
+
+  expect(screen.getByText(/program list could not be read/)).toBeTruthy();
+  expect(screen.queryByText(/No programs yet/)).toBeNull();
 });

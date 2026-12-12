@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
+import type { PoolClient } from 'pg';
+
 import { query, queryOne } from './db';
 import type { SafetyGateCategory, SafetyGateEnforcement } from './safetyGateSeeds';
 
@@ -78,6 +80,10 @@ export async function listSafetyGateDefinitions(organizationId: string): Promise
  * Records one gate evaluation. Called for both passing and non-passing
  * outcomes -- see the module doc comment for why a passes-only table would
  * not answer "when was this athlete last checked."
+ *
+ * `client`, when given, is the caller's transaction, so the row commits or
+ * rolls back with the action it records; without it the row is written
+ * through the pool on its own.
  */
 export async function recordSafetyGateEvaluation(input: {
   organizationId: string;
@@ -90,9 +96,10 @@ export async function recordSafetyGateEvaluation(input: {
   contextId?: string;
   metadata?: Record<string, unknown>;
   evaluatedAt: string;
-}): Promise<SafetyGateEvaluationRow> {
+}, client?: PoolClient): Promise<SafetyGateEvaluationRow> {
   const evaluationId = randomUUID();
-  await query(
+  const run = client ? (text: string, params: unknown[]) => client.query(text, params) : query;
+  await run(
     `insert into pilot.safety_gate_evaluations (
        organization_id, evaluation_id, gate_key, athlete_id,
        outcome, reason, evaluated_by_account_id, evaluated_by_role,
