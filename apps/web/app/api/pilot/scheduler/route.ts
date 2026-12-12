@@ -21,6 +21,7 @@ import { guardianAthleteIds } from '@/src/server/pilot/guardianAccess';
 import { getSafetyGateDefinition, recordSafetyGateEvaluation } from '@/src/server/pilot/safetyGateMatrix';
 import { hiddenNotFound, jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import {
+  approveCoachingRequestWithSession,
   bulkUpsertSchedulerAttendance,
   cancelSchedulerClass,
   cancelSchedulerRegistration,
@@ -131,6 +132,10 @@ function requiredString(value: unknown, field: string): string {
   return value.trim();
 }
 
+// The longest private session an approval may book (SCHED-1 22B-F1): a
+// sanity bound on a typed length, not a policy on how long coaching runs.
+const SESSION_MAX_MINUTES = 480;
+
 function requiredInt(value: unknown, field: string): number {
   if (typeof value !== 'number' || Number.isNaN(value) || !Number.isInteger(value)) {
     throw new ValidationError(`${field} must be an integer`);
@@ -177,6 +182,54 @@ function classIdFor(actor: SchedulerActor, requestKey: string | null, week: numb
     .digest('hex');
   const variant = (8 + (Number.parseInt(hex[16], 16) % 4)).toString(16);
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+/* #82 STOP, shared by register_class and by an approval that books a session
+   (SCHED-1 22B-F1, Q2 = A). Why it answers this way and why the gate
+   evaluation is best-effort: register_class's comment at its call. */
+async function trainingHoldRefusal(
+  actor: SchedulerActor,
+  actorRole: SchedulerRole,
+  athleteId: string,
+  contextId: string,
+  hold: { holdId: string; athleteExplanation: string; liftConditionText: string },
+  now: string,
+  reason: string,
+): Promise<NextResponse> {
+  // pilot.safety_gates ships in this same PR, so the whole table --
+  // not just the training_hold row -- may not exist yet either;
+  // guard the table-missing case the same way trainingHolds.ts does
+  // elsewhere, so a fully pre-migration deploy still returns the 403.
+  let gate = null;
+  try {
+    gate = await getSafetyGateDefinition(actor.organizationId, 'training_hold');
+  } catch (error) {
+    if ((error as { code?: unknown }).code !== '42P01') {
+      throw error;
+    }
+  }
+  if (gate) {
+    await recordSafetyGateEvaluation({
+      organizationId: actor.organizationId,
+      gateKey: 'training_hold',
+      athleteId,
+      outcome: 'blocked',
+      reason,
+      evaluatedByAccountId: actor.accountId,
+      evaluatedByRole: actorRole,
+      contextId,
+      metadata: { hold_id: hold.holdId },
+      evaluatedAt: now,
+    });
+  }
+  return NextResponse.json(
+    {
+      error: 'Training hold: registration is paused for this athlete',
+      athlete_explanation: hold.athleteExplanation,
+      lift_condition: hold.liftConditionText,
+    },
+    { status: 403 },
+  );
 }
 
 type AttendanceStatus = SchedulerAttendance['status'];
@@ -424,8 +477,9 @@ function decorateClasses(
  *
  * ACCOUNT IDENTIFIERS, on every collection. classes carries
  * scheduled_by_account_id, coach_account_id and covering_coach_account_id --
- * and classes is the ONE collection deliberately not row-filtered, because a
- * family browses the whole catalogue to register against it. So every class
+ * and classes is the ONE collection deliberately not row-filtered (bar
+ * another family's private session, familyClasses), because a family browses
+ * the whole catalogue to register against it. So every class
  * in the organization arrived at a family carrying three staff identifiers.
  * registrations adds requested_by_account_id and parent_reviewer_account_id;
  * coaching_requests adds requested_by_account_id and
@@ -465,9 +519,10 @@ function decorateClasses(
  *                       unresolved; flagged rather than guessed at.
  *   the class catalogue itself  Not filtered here. A family browses it to
  *                       register against it; narrowing it is a product
- *                       decision, not a privacy one. The one narrowing made
- *                       (a cancelled class that has ended, lane LC) is in
- *                       familyView.
+ *                       decision, not a privacy one. Two narrowings are
+ *                       made: a cancelled class that has ended (lane LC, in
+ *                       familyView), and another family's private session
+ *                       (SCHED-1 22B-F1, Q3 = A, in familyClasses).
  */
 function isFamilyReader(actor: SchedulerActor): boolean {
   return actor.role === 'parent' || actor.role === 'athlete';
@@ -526,7 +581,18 @@ function familyClass(item: SchedulerClass & { registered_count: number }): Famil
     created_at: item.created_at,
     updated_at: item.updated_at,
     registered_count: item.registered_count,
+    // Set only on the family's own private session (familyClasses), so the
+    // page offers it no Register; the id is of a request this reader can read.
+    coaching_request_id: item.coaching_request_id ?? null,
   };
+}
+
+/* SCHED-1 22B-F1 (Overwatch Q3 = A, (b)): a private session reaches a family
+   only for its own athlete -- the one whose coaching request it was booked by,
+   among the requests this reader can already read. Staff see every class. */
+function familyClasses(classes: SchedulerClass[], ownRequests: SchedulerCoachingRequest[]): SchedulerClass[] {
+  const own = new Set(ownRequests.map((row) => row.request_id));
+  return classes.filter((item) => !item.coaching_request_id || own.has(item.coaching_request_id));
 }
 
 type FamilyRegistration = Omit<
@@ -721,22 +787,24 @@ function filterStateForActor(
 
   if (actor.role === 'parent') {
     const allowed = new Set(parentAthleteIds);
+    const coachingRequests = family.coaching_requests.filter((row) => allowed.has(row.athlete_id));
     return {
-      classes: family.classes,
+      classes: familyClasses(family.classes, coachingRequests),
       registrations: family.registrations.filter((row) => allowed.has(row.athlete_id)),
-      coaching_requests: family.coaching_requests.filter((row) => allowed.has(row.athlete_id)),
+      coaching_requests: coachingRequests,
       attendance: family.attendance.filter((row) => allowed.has(row.athlete_id)),
     };
   }
 
   if (actor.role === 'athlete') {
     if (!actor.athleteId) {
-      return { classes: family.classes, registrations: [], coaching_requests: [], attendance: [] };
+      return { classes: familyClasses(family.classes, []), registrations: [], coaching_requests: [], attendance: [] };
     }
+    const coachingRequests = family.coaching_requests.filter((row) => row.athlete_id === actor.athleteId);
     return {
-      classes: family.classes,
+      classes: familyClasses(family.classes, coachingRequests),
       registrations: family.registrations.filter((row) => row.athlete_id === actor.athleteId),
-      coaching_requests: family.coaching_requests.filter((row) => row.athlete_id === actor.athleteId),
+      coaching_requests: coachingRequests,
       attendance: family.attendance.filter((row) => row.athlete_id === actor.athleteId),
     };
   }
@@ -877,6 +945,7 @@ export async function POST(request: NextRequest) {
       end_at?: string;
       location?: string;
       capacity?: number;
+      length_minutes?: number;
       preferred_at?: string;
       goals?: string;
       registration_id?: string;
@@ -1006,6 +1075,12 @@ export async function POST(request: NextRequest) {
       // attendance); a cancelled class has no register to take (#1536 review).
       if (existingClass.status === 'cancelled') {
         throw new ValidationError('This class was cancelled.');
+      }
+      // A private session keeps the coach the office approved (SCHED-1 22B-F1,
+      // Overwatch Q3 = A, (c)): covering it would hand another coach a 1:1 with
+      // a minor that no admin chose.
+      if (existingClass.coaching_request_id) {
+        return NextResponse.json({ error: 'A private session keeps the coach the office assigned.' }, { status: 409 });
       }
       // Route-survey B6: any coach can name themselves covering coach with
       // one POST, and covering a class is what hands them its whole register
@@ -1200,6 +1275,16 @@ export async function POST(request: NextRequest) {
       if (result.outcome === 'class_ended') {
         return NextResponse.json({ error: 'This class has ended.' }, { status: 409 });
       }
+      // SCHED-1 22B-F1 (Overwatch Q3 = A, (a)): read under the class row lock.
+      // A family answers the words only for its own athlete's session; for
+      // another family's, which it cannot read (b), it hears an unknown class.
+      if (result.outcome === 'private_session') {
+        const familyReads = actor.role === 'athlete'
+          ? Boolean(actor.athleteId) && result.sessionAthleteId === actor.athleteId
+          : actor.role !== 'parent' || (await getParentAthleteIds(actor)).includes(result.sessionAthleteId ?? '');
+        if (!familyReads) throw new Error('Missing class record');
+        return NextResponse.json({ error: 'This is a private session. It takes no other bookings.' }, { status: 409 });
+      }
       // A duplicate registration is a caller-visible conflict, not a server
       // fault: thrown here it would carry no jsonError prefix and be masked
       // as a 500, leaving the parent no way to tell they are already signed up.
@@ -1226,40 +1311,7 @@ export async function POST(request: NextRequest) {
       // and the explanation written for the athlete, must never depend on
       // whether the evaluations table can accept the write.
       if (result.outcome === 'training_hold') {
-        // pilot.safety_gates ships in this same PR, so the whole table --
-        // not just the training_hold row -- may not exist yet either;
-        // guard the table-missing case the same way trainingHolds.ts does
-        // elsewhere, so a fully pre-migration deploy still returns the 403.
-        let gate = null;
-        try {
-          gate = await getSafetyGateDefinition(actor.organizationId, 'training_hold');
-        } catch (error) {
-          if ((error as { code?: unknown }).code !== '42P01') {
-            throw error;
-          }
-        }
-        if (gate) {
-          await recordSafetyGateEvaluation({
-            organizationId: actor.organizationId,
-            gateKey: 'training_hold',
-            athleteId,
-            outcome: 'blocked',
-            reason: 'Class registration refused: active all-training hold',
-            evaluatedByAccountId: actor.accountId,
-            evaluatedByRole: actorRole,
-            contextId: classId,
-            metadata: { hold_id: result.holdId },
-            evaluatedAt: now,
-          });
-        }
-        return NextResponse.json(
-          {
-            error: 'Training hold: registration is paused for this athlete',
-            athlete_explanation: result.athleteExplanation,
-            lift_condition: result.liftConditionText,
-          },
-          { status: 403 },
-        );
+        return trainingHoldRefusal(actor, actorRole, athleteId, classId, result, now, 'Class registration refused: active all-training hold');
       }
 
       // Non-blocking membership flag (capability-network audit finding):
@@ -1446,11 +1498,27 @@ export async function POST(request: NextRequest) {
       }
 
       let assignedCoachAccountId: string | null = null;
+      // SCHED-1 22B-F1 (Overwatch GO on #2597, Q1 = A): an approval books a
+      // private session -- a start, a length (default 60 minutes) and a
+      // location the admin names. Read before anything is checked or written.
+      let session: { startAt: string; endAt: string; location: string } | null = null;
       if (decision === 'approve') {
         const named = typeof body.assigned_coach_account_id === 'string' ? body.assigned_coach_account_id.trim() : '';
         if (!named) {
           throw new Error('Missing assigned_coach_account_id: an approval must name the coach to assign');
         }
+        // The family's preferred time unless the admin names another (the
+        // form fills it in; an API caller may leave it out).
+        const startAt = body.start_at === undefined ? coachingRequest.preferred_at : toIso(body.start_at, 'start_at');
+        const lengthMinutes = body.length_minutes === undefined ? 60 : requiredInt(body.length_minutes, 'length_minutes');
+        if (lengthMinutes < 1 || lengthMinutes > SESSION_MAX_MINUTES) {
+          throw new ValidationError(`length_minutes must be between 1 and ${SESSION_MAX_MINUTES}`);
+        }
+        session = {
+          startAt,
+          endAt: new Date(Date.parse(startAt) + lengthMinutes * 60_000).toISOString(),
+          location: requiredString(body.location, 'location'),
+        };
         assignedCoachAccountId = named;
         await assertActiveCoachAccount(actor.organizationId, assignedCoachAccountId, 'assigned_coach_account_id');
 
@@ -1476,6 +1544,79 @@ export async function POST(request: NextRequest) {
       }
 
       const resolvedAt = new Date().toISOString();
+      if (decision === 'approve' && session && assignedCoachAccountId) {
+        const classId = randomUUID();
+        const registrationId = randomUUID();
+        // One transaction: the request row is locked on 'pending', the hold
+        // and the start are checked, then the class, the registration and the
+        // approval are written together or not at all.
+        const outcome = await approveCoachingRequestWithSession({
+          organizationId: actor.organizationId,
+          requestId,
+          assignedCoachAccountId,
+          session: {
+            class_id: classId,
+            title: 'Private session',
+            start_at: session.startAt,
+            end_at: session.endAt,
+            location: session.location,
+            scheduled_by_account_id: actor.accountId,
+          },
+          // A staff booking, so not parent-reviewed: register_class's rule
+          // (reviewed only when a parent books).
+          registration: {
+            registration_id: registrationId,
+            requested_by_role: actorRole,
+            requested_by_account_id: actor.accountId,
+            parent_reviewed: false,
+            created_at: resolvedAt,
+            updated_at: resolvedAt,
+          },
+          resolvedAt,
+          // Resolving who may coach a minor 1:1 is a safeguarding-relevant
+          // decision; its row names the session it booked.
+          audit: {
+            event_type: 'update',
+            actor_account_id: actor.accountId,
+            actor_role: actor.role,
+            organization_id: actor.organizationId,
+            entity_type: 'scheduler_coaching_request',
+            entity_id: requestId,
+            details: {
+              action: 'coaching_request_approved',
+              athlete_id: coachingRequest.athlete_id,
+              assigned_coach_account_id: assignedCoachAccountId,
+              class_id: classId,
+              registration_id: registrationId,
+            },
+            shadow_mirror: false,
+          },
+        });
+        if (outcome.outcome === 'not_pending') {
+          throw new Error('Unsupported: coaching request was already resolved');
+        }
+        if (outcome.outcome === 'start_passed') {
+          return NextResponse.json({ error: 'That start time has already passed. Choose a later time.' }, { status: 409 });
+        }
+        // Q2 = A: a hold refuses the approval with the hold's words, the same
+        // refusal register_class gives; the request stays pending.
+        if (outcome.outcome === 'training_hold') {
+          return trainingHoldRefusal(
+            actor, actorRole, coachingRequest.athlete_id, requestId, outcome, resolvedAt,
+            'Coaching request approval refused: active all-training hold',
+          );
+        }
+        return NextResponse.json({
+          ok: true,
+          request_id: requestId,
+          status: 'approved',
+          assigned_coach_account_id: assignedCoachAccountId,
+          class_id: outcome.classId,
+          membership_flags: outcome.membershipFlags,
+        });
+      }
+
+      // Only a decline reaches here: an approval returned above.
       const applied = await resolveSchedulerCoachingRequest({
         organizationId: actor.organizationId,
         requestId,

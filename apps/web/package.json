@@ -673,6 +673,7 @@
     "pilot:apply-barrier-report-handled-marks": "node scripts/pilot-apply-barrier-report-handled-marks-migration.mjs",
     "pilot:apply-session-run-blocks-done": "node scripts/pilot-apply-session-run-blocks-done-migration.mjs",
     "pilot:apply-sparring-exposure-void-reason-scrub": "node scripts/pilot-apply-sparring-exposure-void-reason-scrub-migration.mjs",
+    "pilot:apply-scheduler-class-coaching-request": "node scripts/pilot-apply-scheduler-class-coaching-request-migration.mjs",
     "pilot:apply-family-threads": "node scripts/pilot-apply-family-threads-migration.mjs",
     "pilot:apply-email-alert-switches": "node scripts/pilot-apply-email-alert-switches-migration.mjs",
     "pilot:apply-email-alert-sweep-indexes": "node scripts/pilot-apply-email-alert-sweep-indexes-migration.mjs",
