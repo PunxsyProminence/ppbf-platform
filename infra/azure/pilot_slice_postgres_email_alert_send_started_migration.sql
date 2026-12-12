@@ -36,6 +36,19 @@
 -- sender's stamp fails, the row stays claimed and its lease recovery re-queues
 -- it: no mail goes out, and none goes twice.
 --
+-- ROLLING BACK THE CODE AFTER THIS MIGRATION (a rollback, or old replicas
+-- during a rolling deploy): the old lease recovery puts an expired `sending`
+-- row back to `queued` without clearing the stamp, which the queued-unstarted
+-- CHECK refuses, so the old sweep throws every tick and that replica sends no
+-- alert (none goes twice). Before rolling the code back, run:
+--   update pilot.email_alert_sends set status = 'unsure', finished_at = clock_timestamp(),
+--     lease_token = null, lease_expires_at = null, last_status_code = null,
+--     last_error_code = 'LEASE_EXPIRED'
+--   where status = 'sending' and send_started_at is not null;
+--   update pilot.email_alert_sends set send_started_at = null
+--   where status = 'failed' and tries = 1 and send_started_at is not null;
+-- (the second lets the old gym-notice re-offer queue a refused try again).
+--
 -- No begin;/commit; here: the runner
 -- (apps/web/scripts/pilot-apply-email-alert-send-started-migration.mjs) opens
 -- the transaction and sets its lock timeout.

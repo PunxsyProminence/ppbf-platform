@@ -336,6 +336,9 @@ async function failed(row: ClaimedEmailAlertSend, error: unknown): Promise<Outco
  * not taken, and goes back to the queue with no stamp), or the mailer's own
  * refusal before Graph. Anything else -- a timeout, a dropped connection, a 5xx,
  * an error with no Graph answer -- may have sent it: `unsure`, never sent again.
+ * Some `unsure` rows certainly never reached Graph (a refused connection or a
+ * failed name lookup, a stamp whose commit answer was lost): it errs toward one
+ * email fewer, never one more.
  */
 async function failedAfterStart(row: ClaimedEmailAlertSend, error: unknown): Promise<Outcome> {
   const mailError = error instanceof MailSendError ? error : undefined;

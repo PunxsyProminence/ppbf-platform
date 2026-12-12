@@ -84,8 +84,10 @@ const FINAL_REFUSAL = `(r.last_status_code between 400 and 499 and r.last_status
  *     none of them a refusal's; and a refusal after it fails the row on a
  *     later try, which is not offered again. Any other status or error cannot be shown
  *     undelivered, since a row keeps only its last: an earlier try may have
- *     reached Graph (a 5xx, a 429 or a timeout after Graph took the mail, or a
- *     lease that ran out mid-send). So it is not offered again, even where its
+ *     reached Graph (a 429 before it, or -- on a row written before
+ *     email-alert-send-started -- a 5xx, a timeout or a lease that ran out
+ *     mid-send; since that migration those end as `unsure`, never skipped or
+ *     failed, and `unsure` is never offered again). So it is not offered again, even where its
  *     try never reached Graph but reads the same: a retried failure before
  *     Graph (NO_ACCESS_TOKEN, SENDER_NOT_PERMITTED, a token fetch's
  *     SEND_ERROR) or a claim that stopped at the lease check (LEASE_EXPIRED);
