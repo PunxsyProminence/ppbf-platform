@@ -261,11 +261,11 @@ describe('email alert sender', () => {
       await enqueueEmailAlertSends([candidate(COACH_ID, 'staff', 'safety_escalation', EVENT_1)]);
       const { sent, dependencies } = recorder();
       expect(await runEmailAlertSweep(dependencies, [])).toEqual({
-        queued: 0, recovered: 0, sent: 1, skipped: 0, retried: 0, failed: 0, lost: 0,
+        queued: 0, recovered: 0, sent: 1, skipped: 0, retried: 0, failed: 0, unsure: 0, lost: 0,
       });
       expect(sent).toEqual([{ to: COACH_ADDRESS, subject: 'GYM: open the app', body: 'open the app' }]);
       expect(await runEmailAlertSweep(dependencies, [])).toEqual({
-        queued: 0, recovered: 0, sent: 0, skipped: 0, retried: 0, failed: 0, lost: 0,
+        queued: 0, recovered: 0, sent: 0, skipped: 0, retried: 0, failed: 0, unsure: 0, lost: 0,
       });
       expect(sent).toHaveLength(1);
       const rows = await sendRows(client);
@@ -354,31 +354,94 @@ describe('email alert sender', () => {
     }
   });
 
-  test('a 5xx is retried after 1, 5, 15 and 60 minutes, keeping its codes; the fifth failure is final', async () => {
-    const client = await freshDatabase('emailsender_retry');
+  // HALFSAVE-1, 19F-F1: claim before send. A 5xx after the call may have been
+  // taken (Graph sendMail has no idempotency key), so it is `unsure`: finished,
+  // logged by send id, counted in the run summary, and never sent again.
+  test('a 5xx after the call is unsure at once: logged by id, counted, never claimed or sent again', async () => {
+    const client = await freshDatabase('emailsender_unsure_5xx');
     activeClient = client;
+    const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
     try {
       await enqueueEmailAlertSends([candidate(COACH_ID, 'staff', 'safety_escalation', EVENT_1)]);
       const { dependencies } = recorder(() => new MailSendError('GRAPH_SEND_FAILED', 503, 'ServiceUnavailable'));
-      const waits: number[] = [];
-      for (let attempt = 1; attempt <= 5; attempt += 1) {
-        const result = await runEmailAlertSweep(dependencies, []);
-        const { rows } = await client.query(
-          `select status, tries, last_status_code, last_error_code,
-                  round(extract(epoch from (next_try_at - clock_timestamp())) / 60) as wait_minutes
-             from pilot.email_alert_sends`,
-        );
-        if (attempt < 5) {
-          expect(result.retried).toBe(1);
-          expect(rows[0]).toMatchObject({ status: 'queued', tries: attempt, last_status_code: 503, last_error_code: 'ServiceUnavailable' });
-          waits.push(Number(rows[0].wait_minutes));
-          await client.query('update pilot.email_alert_sends set next_try_at = clock_timestamp()');
-        } else {
-          expect(result.failed).toBe(1);
-          expect(rows[0]).toMatchObject({ status: 'failed', tries: 5, last_status_code: 503 });
-        }
-      }
-      expect(waits).toEqual([1, 5, 15, 60]);
+      expect(await runEmailAlertSweep(dependencies, [])).toMatchObject({ unsure: 1, retried: 0, failed: 0, sent: 0 });
+      const { rows } = await client.query(
+        `select send_id::text as send_id, status, tries, last_status_code, last_error_code,
+                send_started_at is not null as started, finished_at is not null as finished
+           from pilot.email_alert_sends`,
+      );
+      expect(rows).toEqual([{
+        send_id: rows[0].send_id, status: 'unsure', tries: 1, last_status_code: 503,
+        last_error_code: 'ServiceUnavailable', started: true, finished: true,
+      }]);
+      expect(errors).toHaveBeenCalledWith({ event: 'pilot-email-alert-unsure', sendId: rows[0].send_id });
+      expect(JSON.stringify(errors.mock.calls)).not.toContain(COACH_ADDRESS);
+
+      // The next ticks claim nothing: it is never sent again.
+      await client.query('update pilot.email_alert_sends set next_try_at = clock_timestamp()');
+      const again = recorder();
+      expect(await runEmailAlertSweep(again.dependencies, [])).toMatchObject({ sent: 0, unsure: 0, retried: 0 });
+      expect(again.sent).toEqual([]);
+      expect(await claimDueEmailAlertSends(5)).toEqual([]);
+    } finally {
+      errors.mockRestore();
+      await client.end();
+    }
+  });
+
+  test('a claim cut off after the stamp (the server stopped) is unsure when its lease runs out, never queued again', async () => {
+    const client = await freshDatabase('emailsender_unsure_crash');
+    activeClient = client;
+    const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await enqueueEmailAlertSends([
+        candidate(COACH_ID, 'staff', 'safety_escalation', EVENT_1),
+        candidate(COACH_ID, 'staff', 'safety_escalation', EVENT_2),
+      ]);
+      const claimed = await claimDueEmailAlertSends(2);
+      expect(claimed).toHaveLength(2);
+      // The first claim reached the call (stamped) and its server stopped; the
+      // second stopped before the stamp. Both leases then run out.
+      await client.query(
+        `update pilot.email_alert_sends set send_started_at = clock_timestamp() where send_id = $1`,
+        [claimed[0].send_id],
+      );
+      await client.query(`update pilot.email_alert_sends set lease_expires_at = clock_timestamp() - interval '1 second'`);
+
+      const { sent, dependencies } = recorder();
+      const result = await runEmailAlertSweep(dependencies, []);
+      expect(result).toMatchObject({ recovered: 1, unsure: 1 });
+      // The unstamped one went back to the queue and was sent; the stamped one was not.
+      expect(sent).toHaveLength(1);
+      const rows = (await client.query(
+        `select send_id::text as send_id, status, last_error_code, finished_at is not null as finished
+           from pilot.email_alert_sends order by send_id`,
+      )).rows;
+      expect(rows).toEqual([
+        { send_id: String(claimed[0].send_id), status: 'unsure', last_error_code: 'LEASE_EXPIRED', finished: true },
+        { send_id: String(claimed[1].send_id), status: 'sent', last_error_code: null, finished: true },
+      ]);
+      expect(errors).toHaveBeenCalledWith({ event: 'pilot-email-alert-unsure', sendId: String(claimed[0].send_id) });
+    } finally {
+      errors.mockRestore();
+      await client.end();
+    }
+  });
+
+  test('a 429 after the call goes back to the queue with no stamp, and is sent on its next try', async () => {
+    const client = await freshDatabase('emailsender_429_unstamped');
+    activeClient = client;
+    try {
+      await enqueueEmailAlertSends([candidate(COACH_ID, 'staff', 'safety_escalation', EVENT_1)]);
+      const throttled = recorder(() => new MailSendError('GRAPH_SEND_FAILED', 429));
+      expect(await runEmailAlertSweep(throttled.dependencies, [])).toMatchObject({ retried: 1, unsure: 0 });
+      expect((await client.query(
+        'select status, send_started_at is null as unstamped from pilot.email_alert_sends',
+      )).rows).toEqual([{ status: 'queued', unstamped: true }]);
+      await client.query('update pilot.email_alert_sends set next_try_at = clock_timestamp()');
+      const ok = recorder();
+      expect(await runEmailAlertSweep(ok.dependencies, [])).toMatchObject({ sent: 1 });
+      expect(ok.sent).toHaveLength(1);
     } finally {
       await client.end();
     }
@@ -389,7 +452,7 @@ describe('email alert sender', () => {
     ['a malformed address is final at once', new MailSendError('RECIPIENT_MALFORMED'), 'failed', 'RECIPIENT_MALFORMED'],
     ['a 429 is retried', new MailSendError('GRAPH_SEND_FAILED', 429), 'queued', 'GRAPH_SEND_FAILED'],
     ['a call that never completed is retried', new MailSendError('NO_ACCESS_TOKEN'), 'queued', 'NO_ACCESS_TOKEN'],
-    ['any other error is retried', new Error('socket hang up'), 'queued', 'SEND_ERROR'],
+    ['an error with no Graph answer after the call is unsure, not retried', new Error('socket hang up'), 'unsure', 'SEND_ERROR'],
   ])('%s', async (_label, error, status, code) => {
     const client = await freshDatabase('emailsender_final');
     activeClient = client;
@@ -679,7 +742,7 @@ describe('email alert sender', () => {
       expect(sent).toEqual([]);
       expect(await sendRows(client)).toMatchObject([{ status: 'sending', tries: 1, last_status_code: null, last_error_code: null }]);
       await client.query(`update pilot.email_alert_sends set lease_expires_at = clock_timestamp() - interval '1 second'`);
-      expect(await recoverExpiredEmailAlertLeases()).toBe(1);
+      expect(await recoverExpiredEmailAlertLeases()).toEqual({ recovered: 1, unsure: [] });
       expect(await sendRows(client)).toMatchObject([{ status: 'queued', tries: 1, last_status_code: null, last_error_code: 'LEASE_EXPIRED' }]);
     } finally {
       await client.end();
