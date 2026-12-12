@@ -537,6 +537,19 @@ export const DRILL_LIBRARY_ENGINE: DatasetEngine = {
         }
         planned.set(child.table, seen);
       }
+      // The content hash leaves child ids out (canonical.ts), and a first
+      // version keeps the ids its files give, so the plan hash binds them here:
+      // the drill id and each child id with the row it is written for, sorted,
+      // so an id changed or moved to another row after approval is a changed
+      // plan (27A-F2; plan.ts computePlanHash).
+      item.unit.writeIdsSha256 = sha256Hex(JSON.stringify([
+        drillId,
+        CHILD_TABLES.filter((child) => child.idColumn).map((child) => {
+          const ids = item.childIds?.get(child.table) ?? [];
+          const rows = (item.effective?.children.get(child.spec) ?? []).map((row, index) => JSON.stringify([ids[index], row.content]));
+          return [child.table, rows.sort()];
+        }),
+      ]));
       item.transferIds = (item.effective?.transfers ?? []).map((content) =>
         (TRANSFER.mint as NonNullable<FileSpec['mint']>).mint({ ...content, drill_id: drillId }));
       for (const id of item.transferIds) {
