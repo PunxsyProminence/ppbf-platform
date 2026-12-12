@@ -314,12 +314,21 @@ export default function CoachAssessmentsPage() {
     setCloseBusy(true);
     setCloseError('');
     try {
-      const response = await fetch(`${apiBase()}/api/pilot/data-collection-requests`, {
-        method: 'PATCH',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ request_id: requestId, resulting_assessment_id: closePick }),
-      });
+      let response: Response;
+      try {
+        response = await fetch(`${apiBase()}/api/pilot/data-collection-requests`, {
+          method: 'PATCH',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ request_id: requestId, resulting_assessment_id: closePick }),
+        });
+      } catch {
+        // No answer came back: the server may have closed it. Read the list again, and say so.
+        setClosing(null);
+        setClosePick('');
+        await loadQueue(id, true);
+        throw new Error('No answer came back, so the request may or may not be closed. The list was read again.');
+      }
       if (!response.ok) {
         // Only a 400 carries a message written for the coach (a result of another test or version).
         // Anything else is most often a request already closed elsewhere: read the list again.
@@ -492,7 +501,7 @@ export default function CoachAssessmentsPage() {
     }
     if (closing !== r.request_id) {
       return (
-        <button type="button" className="btn btn-secondary mt-[var(--s2)]" onClick={() => { setClosing(r.request_id); setClosePick(''); setCloseError(''); }}>
+        <button type="button" className="btn btn--ghost min-h-[var(--tap)] mt-[var(--s2)]" onClick={() => { setClosing(r.request_id); setClosePick(''); setCloseError(''); }}>
           Close request
         </button>
       );
@@ -507,10 +516,10 @@ export default function CoachAssessmentsPage() {
           </label>
         ))}
         <div className="flex gap-[var(--s2)]">
-          <button type="button" className="btn btn-primary" disabled={!closePick || closeBusy} onClick={() => void closeRequest(r.request_id)}>
+          <button type="button" className="btn min-h-[var(--tap)]" disabled={!closePick || closeBusy} onClick={() => void closeRequest(r.request_id)}>
             {closeBusy ? 'Closing…' : 'Close request'}
           </button>
-          <button type="button" className="btn btn-secondary" disabled={closeBusy} onClick={() => setClosing(null)}>Cancel</button>
+          <button type="button" className="btn btn--ghost min-h-[var(--tap)]" disabled={closeBusy} onClick={() => setClosing(null)}>Cancel</button>
         </div>
       </fieldset>
     );

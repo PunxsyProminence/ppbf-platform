@@ -913,4 +913,30 @@ describe('close request (TESTREC-1)', () => {
     expect(screen.getByRole('alert').textContent).toContain('may already be closed');
     expect(document.body.textContent).not.toContain('DATA_COLLECTION');
   });
+
+  test('close request: a lost answer says so, reads the list again, and never shows the browser’s own words', async () => {
+    await chooseAthlete();
+    await act(async () => { fireEvent.click(within(row('Retest CMJ') as HTMLElement).getByRole('button', { name: 'Close request' })); });
+    await act(async () => { fireEvent.click(within(row('Retest CMJ') as HTMLElement).getByRole('radio')); });
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'PATCH') throw new TypeError('Failed to fetch');
+      return base(input, init);
+    });
+    queueResponse = { status: 200, body: { requests: REQUESTS.slice(1) } };
+    await act(async () => { fireEvent.click(within(row('Retest CMJ') as HTMLElement).getByRole('button', { name: 'Close request' })); });
+    expect(screen.getByRole('alert').textContent).toContain('may or may not be closed');
+    expect(document.body.textContent).not.toContain('Failed to fetch');
+    expect(queueSection('Ana Boxer').textContent).not.toContain('Retest CMJ');
+  });
+
+  test('close request: its buttons use the classes the page already uses', async () => {
+    await chooseAthlete();
+    const opener = within(row('Retest CMJ') as HTMLElement).getByRole('button', { name: 'Close request' });
+    expect(opener.className).toContain('btn--ghost');
+    await act(async () => { fireEvent.click(opener); });
+    const html = row('Retest CMJ').innerHTML;
+    expect(html).not.toMatch(/btn-primary|btn-secondary/);
+    expect(within(row('Retest CMJ') as HTMLElement).getByRole('button', { name: 'Cancel' }).className).toContain('btn--ghost');
+  });
 });
