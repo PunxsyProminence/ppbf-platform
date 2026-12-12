@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
-import { assertActorCanAccessAthlete, athleteIdsForCoach } from '@/src/server/pilot/access';
+import { assertActorCanAccessAthlete } from '@/src/server/pilot/access';
+import { organizationActionableRoster } from '@/src/server/pilot/coachAthleteRoster';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import {
   ComplianceViolationAlreadyFiledError,
@@ -56,9 +57,12 @@ export async function GET(request: NextRequest) {
       athleteId: athleteId || undefined,
       status: status || undefined,
       limit,
-      // A coach's unfiltered list: every athlete they reach, coverage included.
+      // A coach's unfiltered list: every live athlete of their own gym, the
+      // set the access gate admits (OD-2026-10-11-007; COACHREACH-1). A list,
+      // not "no list": the admin view keeps a deleted athlete's open
+      // violations (compliance.ts), and a coach's view never has.
       athleteIds: principal.role === 'coach' && !athleteId
-        ? await athleteIdsForCoach(principal.organizationId, principal.accountId)
+        ? (await organizationActionableRoster(principal.organizationId)).map((athlete) => athlete.athlete_id)
         : undefined,
     });
 

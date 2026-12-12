@@ -193,3 +193,27 @@ describe('POST /api/pilot/sessions duration_minutes provenance', () => {
     expect(mockUpsertSession.mock.calls[0][1].duration_minutes).toBe(45);
   });
 });
+
+describe('POST /api/pilot/sessions -- an existing id never reopens a closed session (SESSNOTE-1)', () => {
+  // A check-in retry posts the existing id with completed_flag false. The
+  // store keeps a closed row closed unless reopen is passed
+  // (sessionClose.pg.test.ts proves that against real rows); this pins that
+  // the route never passes it, for any role (Overwatch ruling A on #2656).
+  test.each([
+    ['an athlete', { accountId: 'acct-attacker', role: 'athlete', organizationId: 'org-a', athleteId: 'ath-attacker' }],
+    ['a coach', { accountId: 'acct-coach', role: 'coach', organizationId: 'org-a' }],
+    ['an organization admin', { accountId: 'acct-admin', role: 'organization_admin', organizationId: 'org-a' }],
+  ])('%s writing an existing id with completed_flag false passes no reopen', async (_label, caller) => {
+    mockRequirePrincipal.mockResolvedValue(caller);
+    // Reset, not only cleared: an earlier test may leave a queued Once answer.
+    mockGetSessionById.mockReset();
+    mockGetSessionById.mockResolvedValue({ session_id: 'sess-1', athlete_id: 'ath-attacker', completed_flag: true });
+
+    const response = await POST(request(payload({ completed_flag: false })));
+
+    expect(response.status).toBe(200);
+    const call = mockUpsertSession.mock.calls[mockUpsertSession.mock.calls.length - 1];
+    expect(call[2]).toMatchObject({ mode: 'update' });
+    expect(call[3]).not.toHaveProperty('reopen');
+  });
+});

@@ -2488,7 +2488,7 @@
     "id": "app/api/pilot/analytics/performance/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/analytics/performance",
-    "gate": "requirePrincipal + requireRole + athleteIdsForCoach",
+    "gate": "requirePrincipal + requireRole; athlete set = organizationActionableRoster (coach and admin, the principal's own organization)",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -2500,14 +2500,13 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Performance rollup per athlete. Gate route.ts:72-73. Coach roster is filtered through athleteIdsForCoach (route.ts:64-67, 77-79); admins get organizationActionableRoster (all live athletes).",
+    "notes": "Performance rollup per athlete over every live athlete of the principal's own organization, for coach and admin alike (OD-2026-10-11-007; COACHREACH-1: \"Who to See First\" is not a labelled \"my athletes\" list).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
       ],
       "authorizationGates": [
-        "requireRole",
-        "athleteIdsForCoach"
+        "requireRole"
       ],
       "roleLiterals": [
         "admin,coach,organization_admin"
@@ -9077,7 +9076,7 @@
     "id": "app/api/pilot/compliance/violations/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/compliance/violations",
-    "gate": "requirePrincipal + requireRole(organization_admin, admin, coach) + assertActorCanAccessAthlete when athlete_id given; coach without athlete_id scoped to athleteIdsForCoach",
+    "gate": "requirePrincipal + requireRole(organization_admin, admin, coach) + assertActorCanAccessAthlete when athlete_id given; coach without athlete_id scoped to organizationActionableRoster (the coach's own organization, live athletes)",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -9089,15 +9088,14 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Lists compliance violations (each names an athlete). Role gate route.ts:42; per-athlete gate route.ts:52; a coach's unfiltered list is the athletes they reach (athleteIdsForCoach: coach of record UNION active coverage, lane P1), passed to getOrganizationViolations as athleteIds. Coach reach is the whole gym since issue #1480 (Jason, 2026-10-12): the gate admits any live athlete of the coach's organization, not only assigned or covered athletes.",
+    "notes": "Lists compliance violations (each names an athlete). Role gate route.ts:43; per-athlete gate route.ts:53; a coach's unfiltered list is every live athlete of their own organization (organizationActionableRoster ids; OD-2026-10-11-007, COACHREACH-1), passed to getOrganizationViolations as athleteIds, so a deleted athlete's open violation stays on the admin's view only.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
       ],
       "authorizationGates": [
         "requireRole",
-        "assertActorCanAccessAthlete",
-        "athleteIdsForCoach"
+        "assertActorCanAccessAthlete"
       ],
       "roleLiterals": [
         "admin,coach,organization_admin"
@@ -12087,7 +12085,7 @@
     "id": "app/api/pilot/passbook/gaps/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/passbook/gaps",
-    "gate": "requirePrincipal + requireRole + athleteIdsForCoach for a coach (null scope for an organization admin)",
+    "gate": "requirePrincipal + requireRole; organizationActionableRoster ids for a coach (null scope for an organization admin)",
     "rolesAdmitted": [
       "organization_admin",
       "admin",
@@ -12099,14 +12097,13 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Progression-gap queue with athlete names; gate passbook/gaps/route.ts:12-13; org admin sees all (null scope), coach sees the athletes they reach (athleteIdsForCoach: coach of record UNION active coverage), passed as an id list to getCoachPassbookGapQueue (lane P1, OD-2026-10-05-024 item 2). Coach reach is the whole gym since issue #1480 (Jason, 2026-10-12): the gate admits any live athlete of the coach's organization, not only assigned or covered athletes.",
+    "notes": "Progression-gap queue with athlete names; gate passbook/gaps/route.ts:12-13; org admin sees all (null scope), coach sees every live athlete of their own organization (organizationActionableRoster ids; OD-2026-10-11-007, issue #1480; COACHREACH-1), passed as an id list to getCoachPassbookGapQueue.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
       ],
       "authorizationGates": [
-        "requireRole",
-        "athleteIdsForCoach"
+        "requireRole"
       ],
       "roleLiterals": [
         "admin,coach,organization_admin"
@@ -13297,7 +13294,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "requireRole at route.ts:29 (coach/admin/organization_admin). Coach roster comes from coachAuthorizedRoster (header comment says it wraps athleteIdsForCoach); admins get organizationActionableRoster. Reads per-athlete unconfirmed progression-gap suggestions.",
+    "notes": "requireRole at route.ts:26 (coach/admin/organization_admin). Coach and admin alike read organizationActionableRoster, every live athlete of the principal's own organization (OD-2026-10-11-007; COACHREACH-1). Reads per-athlete unconfirmed progression-gap suggestions.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -17887,7 +17884,7 @@
     "id": "app/api/pilot/video/list/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/video/list",
-    "gate": "requirePrincipal + requireRole + per-role branches (assertActorCanAccessAthlete for parent and coach-with-athlete_id; athleteIdsForCoach for coach without athlete_id) + isOrganizationAdminRole for scope=all",
+    "gate": "requirePrincipal + requireRole + per-role branches (assertActorCanAccessAthlete for parent and coach-with-athlete_id; organizationActionableRoster ids for coach without athlete_id) + isOrganizationAdminRole for scope=all",
     "rolesAdmitted": [
       "organization_admin",
       "admin",
@@ -17901,15 +17898,14 @@
     "missingGate": false,
     "looksWrong": "Every athlete-less (unassigned) clip in the gym is listed to any coach; owner-confirmed breadth (2026-08-08), see the route comment.",
     "confidence": "high",
-    "notes": "Lists video_session metadata rows (title, notes, file name, scan state, athlete_id); athlete and parent callers get the family shape (videoFamilyView.ts: no notes, no uploaded_by_account_id). requireRole at route.ts ~L121 (organization_admin/admin/coach/athlete/parent). Athlete sees own only (principal.athleteId); parent needs athlete_id + assertActorCanAccessAthlete; coach with athlete_id uses assertActorCanAccessAthlete; coach without athlete_id lists unassigned footage plus the athletes they reach (athleteIdsForCoach: coach of record UNION active coverage, lane P1); admin lists all org rows; scope=all refused to non-admins. Intentionally has no guardian-consent gate (comment block at top, metadata only). Coach reach is the whole gym since issue #1480 (Jason, 2026-10-12): the gate admits any live athlete of the coach's organization, not only assigned or covered athletes. filter=refused_team (with scope=all only) lists the refused team clips no administrator has decided yet, the same set the refused-team-clips count reads (#1445).",
+    "notes": "Lists video_session metadata rows (title, notes, file name, scan state, athlete_id); athlete and parent callers get the family shape (videoFamilyView.ts: no notes, no uploaded_by_account_id). requireRole at route.ts ~L121 (organization_admin/admin/coach/athlete/parent). Athlete sees own only (principal.athleteId); parent needs athlete_id + assertActorCanAccessAthlete; coach with athlete_id uses assertActorCanAccessAthlete; coach without athlete_id lists unassigned footage plus every live athlete of their own organization (organizationActionableRoster ids; OD-2026-10-11-007, COACHREACH-1); admin lists all org rows; scope=all refused to non-admins. Intentionally has no guardian-consent gate (comment block at top, metadata only). filter=refused_team (with scope=all only) lists the refused team clips no administrator has decided yet, the same set the refused-team-clips count reads (#1445).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
       ],
       "authorizationGates": [
         "requireRole",
-        "assertActorCanAccessAthlete",
-        "athleteIdsForCoach"
+        "assertActorCanAccessAthlete"
       ],
       "roleLiterals": [
         "admin,athlete,coach,organization_admin,parent"
@@ -18545,7 +18541,7 @@
     "id": "app/api/pilot/coach/rest-marks/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/coach/rest-marks",
-    "gate": "requirePrincipal + requireRole(REST_MARK_ROLES) + membership role check in listRestMarks over the Performance Analytics roster (athleteIdsForCoach for a coach; organizationActionableRoster for an admin)",
+    "gate": "requirePrincipal + requireRole(REST_MARK_ROLES) + membership role check in listRestMarks over the Performance Analytics roster (organizationActionableRoster for a coach and an admin, the principal's own organization)",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -18563,8 +18559,7 @@
         "requirePrincipal"
       ],
       "authorizationGates": [
-        "requireRole",
-        "athleteIdsForCoach"
+        "requireRole"
       ],
       "roleLiterals": [
         "<[...REST_MARK_ROLES]>"
