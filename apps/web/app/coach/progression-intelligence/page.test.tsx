@@ -3765,3 +3765,37 @@ describe('TRAIN-3 PR b: staff move a gap on (22C-F8)', () => {
     expect(screen.getByRole('button', { name: 'Mark done' })).toBeTruthy();
   });
 });
+
+describe('TRAIN-3 PR c: a gap move that fails after the coach picked another athlete is said (30C-F4)', () => {
+  const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
+
+  test('the refusal reaches the page error line with the athlete named, not a card nobody is looking at', async () => {
+    let releaseMove: (response: Response) => void = () => {};
+    const moveAnswer = new Promise<Response>((resolve) => {
+      releaseMove = resolve;
+    });
+    const SECOND = { ...GAP, gap_id: 'gap-2', athlete_id: 'athlete-002', gap_description: 'Guard drops late.' };
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/progression/gaps/status') && init?.method === 'POST') return moveAnswer;
+      if (url.includes('/progression/gaps')) return ok({ items: [url.includes('athlete-002') ? SECOND : GAP] });
+      if (url.includes('/api/pilot/training-holds')) return ok({ ok: true, holds: [] });
+      return ok({ items: [] });
+    }) as unknown as typeof fetch;
+
+    await renderWithAthlete(global.fetch as unknown as jest.Mock);
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Mark done' }));
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByPlaceholderText(/Type the athlete/), { target: { value: 'athlete-002' } });
+    });
+    await screen.findByText('Guard drops late.');
+
+    await act(async () => {
+      releaseMove({ ok: false, status: 409, json: async () => ({}) } as Response);
+    });
+
+    expect(await screen.findByText(/Nothing changed.*\(this was for athlete-001\)/)).toBeTruthy();
+  });
+});

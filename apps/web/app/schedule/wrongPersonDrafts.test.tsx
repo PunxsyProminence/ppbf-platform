@@ -29,9 +29,12 @@ jest.mock('@/components/RoleSessionGate', () => ({
 import SchedulerPage from './page';
 
 const MINUTE = 60_000;
+// The page's clock is pinned to gym noon (12:00 America/New_York), so "ten minutes ago" and "in thirty
+// minutes" are the same gym day whatever time the suite really runs (CI ran this at 00:08 gym time).
+const GYM_NOON = Date.parse('2026-10-14T16:00:00.000Z');
 
 function classAt(class_id: string, title: string, startOffsetMinutes: number) {
-  const start = Date.now() + startOffsetMinutes * MINUTE;
+  const start = GYM_NOON + startOffsetMinutes * MINUTE;
   return {
     class_id,
     title,
@@ -54,6 +57,7 @@ let posts: Array<Record<string, unknown>> = [];
 let heldAnswer: Promise<{ ok: boolean; error?: string }> | null = null;
 
 function installFetchMock() {
+  jest.spyOn(Date, 'now').mockReturnValue(GYM_NOON);
   posts = [];
   heldAnswer = null;
   const classes = [classAt('class-now', 'Tonight', -10), classAt('class-later', 'Later tonight', 30)];

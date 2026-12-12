@@ -14,7 +14,7 @@ import { heldStepFindings } from './inAppEdits';
 import { loadDatabaseReferenceSets } from './referenceSetsDb';
 import { DATASETS } from './specs';
 import type { DatasetName, Finding, PackageFileInput, ParsedFile, Warning } from './types';
-import { parsePackage, validateParsed } from './validate';
+import { type MintedIds, parsePackage, validateParsed } from './validate';
 import { VOCABULARIES } from './vocabularies';
 
 // STAGE 3 OF THE CONTENT-IMPORT CORE: PLAN. READ-ONLY.
@@ -74,6 +74,8 @@ export interface PlannedImport {
   plan: ImportPlan;
   context: EngineContext;
   datasetPlans: DatasetPlan[];
+  /** new:<short-name> -> the id it mints, by kind (the validator's), so the caller can hand back files carrying those ids. */
+  minted: MintedIds;
 }
 
 export function packageInputs(files: Readonly<Record<string, string>>): PackageFileInput[] {
@@ -93,6 +95,8 @@ export function compareUnits(a: UnitPlan, b: UnitPlan): number {
   return datasetOrder(a.dataset) - datasetOrder(b.dataset) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
 }
 
+const writes = (unit: UnitPlan) => unit.outcome === 'new' || unit.outcome === 'new_version';
+
 function computePlanHash(organizationId: string, actor: ImportActor, datasets: DatasetName[], units: UnitPlan[], blocking: Finding[]): string {
   const unitRows = [...units].sort(compareUnits).map((unit) => [
     unit.dataset,
@@ -111,6 +115,11 @@ function computePlanHash(organizationId: string, actor: ImportActor, datasets: D
     ...(unit.retires ? ['retires'] : []),
     // Likewise only on a held item.
     ...(unit.heldBy ? [unit.heldBy] : []),
+    // Only on a unit that writes versioned rows: the ids it writes (27A-F2)
+    // and the drill versions its steps are pinned to (27A-F3). A unit turned
+    // held or reject after they were set writes nothing, so they do not count.
+    ...(writes(unit) && unit.writeIdsSha256 ? ['write_ids', unit.writeIdsSha256] : []),
+    ...(writes(unit) && unit.drillPins?.length ? ['drill_pins', ...unit.drillPins] : []),
   ]);
   const findingRows = blocking
     .map((finding) => JSON.stringify([finding.code, finding.file, finding.line ?? null, finding.column ?? null, finding.key ?? null, finding.message]))
@@ -158,12 +167,17 @@ export async function planWithState(request: ImportRequest, checkedActor?: Impor
   // Engines plan in dependency order, so a dataset sees what the ones it
   // references hold (a template step linking a held drill).
   const held = new Map<DatasetName, Set<string>>();
+  // And what they will write: a step drill this import writes is resolved at
+  // apply; any other is pinned to the version read now (27A-F3).
+  const written = new Map<DatasetName, Set<string>>();
   for (const engine of engines) {
     const files = parsed.files.filter((file) => file.spec.dataset === engine.spec.name);
-    const datasetPlan = await engine.plan(context, { files, validation, all: parsed.files, held });
+    const datasetPlan = await engine.plan(context, { files, validation, all: parsed.files, held, written });
     datasetPlans.push(datasetPlan);
     const keys = datasetPlan.units.filter((unit) => unit.outcome === 'held').map((unit) => unit.key);
     if (keys.length > 0) held.set(engine.spec.name, new Set(keys));
+    const writes = datasetPlan.units.filter((unit) => unit.outcome === 'new' || unit.outcome === 'new_version').map((unit) => unit.key);
+    if (writes.length > 0) written.set(engine.spec.name, new Set(writes));
   }
 
   // A held template's or script's stored steps stay: a drill revised in this
@@ -218,7 +232,7 @@ export async function planWithState(request: ImportRequest, checkedActor?: Impor
     changes: totals.new + totals.new_version,
     planHash: computePlanHash(organizationId, actor, datasets, units, blocking),
   };
-  return { plan, context, datasetPlans };
+  return { plan, context, datasetPlans, minted: validation.minted };
 }
 
 /** Plan an import. Issues SELECTs only; the caller may run it in a READ ONLY transaction. */

@@ -597,6 +597,32 @@ describe('coach session plans page', () => {
     expect(postCount).toBe(1);
   });
 
+  // FLOOR-1 (27D-F4): found live after a lost answer, so this press may have started it: not "restored".
+  it('a start whose answer was lost, found live on the re-read, opens the class screen without ?restored=1', async () => {
+    let postCount = 0;
+    routedFetch({
+      runsGet: (() => {
+        let calls = 0;
+        return () => {
+          calls += 1;
+          return jsonResponse({ run: calls === 1 ? null : liveRunRow({ elapsed_seconds: 5 }) });
+        };
+      })(),
+      runsPost: () => {
+        postCount += 1;
+        return jsonResponse(null, false);
+      },
+    });
+
+    render(<CoachSessionScriptsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /open plan/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /start live delivery/i }));
+
+    await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith('/coach/class'));
+    expect(mockRouter.push).not.toHaveBeenCalledWith('/coach/class?restored=1');
+    expect(postCount).toBe(1);
+  });
+
   it('a start refused as superseded shows the route\'s plain message, not the code', async () => {
     const message = 'This plan has been replaced by a newer version, so no session was started. Reload the list and start the current version.';
     routedFetch({

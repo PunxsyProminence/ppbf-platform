@@ -73,7 +73,8 @@ export async function GET(request: NextRequest) {
         corrected_target_value: row.corrected_target_value,
         corrected_achieved_value: row.corrected_achieved_value,
         corrected_made: row.corrected_made,
-        partly_done: row.partial_held != null || row.partial_did_not_hold != null,
+        // A coach's correction replaces the partly-done mark (ATTREAD-1).
+        partly_done: row.review_state !== 'corrected' && (row.partial_held != null || row.partial_did_not_hold != null),
       }));
 
     // Newest first: when the ceiling was reached and the oldest attempt read is

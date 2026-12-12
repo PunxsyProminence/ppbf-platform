@@ -103,8 +103,9 @@ export async function getTransferReadout(
      where organization_id = $1 and athlete_id = $2
        and effective_made is not null
        and attempted_at >= now() - make_interval(days => $3)
-       and not exists (select 1 from pilot.training_attempt_partials p
-                        where p.organization_id = v.organization_id and p.attempt_id = v.attempt_id)
+       -- A coach's correction replaces the partly-done mark (ATTREAD-1).
+       and (v.review_state = 'corrected' or not exists (select 1 from pilot.training_attempt_partials p
+                        where p.organization_id = v.organization_id and p.attempt_id = v.attempt_id))
      group by metric_kind
      order by metric_kind`,
     [organizationId, athleteId, windowDays, [...CONTROLLED_CONTEXTS], [...LIVE_CONTEXTS]],

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import RefusalStamp from './RefusalStamp';
@@ -67,9 +67,18 @@ function isAthleteFacingHold(value: unknown): value is AthleteFacingHold {
   );
 }
 
+/**
+ * What one read of the athlete's own hold came to, for a screen that shows
+ * something beside the banner (RESTRICT-1, 20G-F4): the medical restriction
+ * notice says "Training below sparring is fine." only when the read found no
+ * hold, so the athlete never reads "Training is paused" and "training is fine"
+ * at once. 'loading' until the first read answers.
+ */
+export type HoldReadOutcome = 'loading' | 'none' | 'held' | 'unavailable';
+
 const HOLD_UNREAD_LINE = 'Talk to your coach about today’s training.';
 
-export default function TrainingHoldBanner() {
+export default function TrainingHoldBanner({ onRead }: { readonly onRead?: (outcome: HoldReadOutcome) => void } = {}) {
   const [hold, setHold] = useState<AthleteFacingHold | null>(null);
   // Silence is only a statement once a read has established it: 'loaded'
   // with no hold is the one state in which rendering nothing means "no hold".
@@ -112,6 +121,11 @@ export default function TrainingHoldBanner() {
     }
   }, []);
   useRereadOnReturn(read);
+
+  const outcome: HoldReadOutcome = readState === 'loaded' ? (hold ? 'held' : 'none') : readState;
+  useEffect(() => {
+    onRead?.(outcome);
+  }, [onRead, outcome]);
 
   if (readState === 'unavailable') {
     return (

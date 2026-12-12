@@ -39,7 +39,11 @@ const PLACEHOLDER = 'No athlete note provided at check-in.';
 
 const fetchCalls: FetchCall[] = [];
 let sessionNotes = 'Auto check-in readiness GREEN';
+/** The session list the page reads; null means "the one open session". */
+let listRows: Array<Record<string, unknown>> | null = null;
 let updateAnswer: Answer = { status: 200, body: { ok: true } };
+/** When set, the update answer waits until the test calls it. */
+let holdUpdate: Promise<void> | null = null;
 let getAnswer: Answer = { status: 200, body: { found: false } };
 
 function response(answer: { status: number; body: unknown }): Response {
@@ -79,6 +83,8 @@ const calls = (path: string) => fetchCalls.filter((call) => call.url.includes(pa
 beforeEach(() => {
   fetchCalls.length = 0;
   sessionNotes = 'Auto check-in readiness GREEN';
+  listRows = null;
+  holdUpdate = null;
   updateAnswer = { status: 200, body: { ok: true } };
   getAnswer = { status: 200, body: { found: false } };
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -87,8 +93,9 @@ beforeEach(() => {
     const json = (body: unknown) => response({ status: 200, body });
 
     if (url.includes('/api/pilot/auth/session')) return json({ authenticated: true, athlete_id: 'ath_test' });
-    if (url.includes('/api/pilot/sessions/list')) return json({ items: [openSession()] });
+    if (url.includes('/api/pilot/sessions/list')) return json({ items: listRows ?? [openSession()] });
     if (url.includes('/api/pilot/sessions/update')) {
+      if (holdUpdate) await holdUpdate;
       if (updateAnswer === 'throw') throw new TypeError('Failed to fetch');
       return response(updateAnswer);
     }
@@ -197,3 +204,169 @@ describe('a note save with an uncertain answer re-reads before saying it failed 
     expect(screen.queryByRole('button', { name: 'Withdraw from coach' })).toBeNull();
   });
 });
+
+/* SESSNOTE-1 PR b, 28C-F1: after ending training the adult can still change
+   or withdraw a note the coach can read (OD-2026-09-25-001), for exactly as
+   long as the coach can read it: the newest session of today, closed, with a
+   human note. */
+function endedRow(overrides: Record<string, unknown> = {}) {
+  const startedAt = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+  return {
+    ...openSession(),
+    session_id: 'session_ended_1',
+    notes: NOTE,
+    completed_flag: true,
+    rpe: '7',
+    rpe_method: 'athlete_post_session_self_report',
+    created_at: startedAt,
+    updated_at: startedAt,
+    ...overrides,
+  };
+}
+
+const ENDED_LABEL = 'Your note from the session you ended today';
+
+async function openDashboard() {
+  render(<AthleteWorkspace />);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Dashboard' }));
+  await screen.findByText('Your training has not started.');
+}
+
+describe("today's ended session's note stays the adult's to change or withdraw (SESSNOTE-1, 28C-F1)", () => {
+  test('Withdraw writes the no-note placeholder to that session, not closing anything, and the box goes', async () => {
+    listRows = [endedRow()];
+    await openDashboard();
+
+    const box = await screen.findByLabelText(ENDED_LABEL);
+    expect((box as HTMLTextAreaElement).value).toBe(NOTE);
+    expect(screen.getByText('Your coach can read this.')).toBeTruthy();
+
+    fireEvent.change(box, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Withdraw from coach' }));
+    await waitFor(() => expect(calls('/api/pilot/sessions/update')).toHaveLength(1));
+
+    const [sent] = calls('/api/pilot/sessions/update');
+    expect(sent.body).toEqual(expect.objectContaining({
+      session_id: 'session_ended_1',
+      athlete_id: 'ath_test',
+      notes: PLACEHOLDER,
+      // A note write; the server keeps the ended session closed (PR a).
+      completed_flag: false,
+    }));
+    await waitFor(() => expect(screen.queryByLabelText(ENDED_LABEL)).toBeNull());
+  });
+
+  test('Update coach sends the changed words to that session and the box says the coach can read them', async () => {
+    listRows = [endedRow()];
+    await openDashboard();
+
+    const box = await screen.findByLabelText(ENDED_LABEL);
+    fireEvent.change(box, { target: { value: 'Wrist is fine now.' } });
+    expect(screen.getByText('Your coach can still read what you shared before. This change is not shared yet.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Update coach' }));
+    await waitFor(() => expect(calls('/api/pilot/sessions/update')).toHaveLength(1));
+
+    expect(calls('/api/pilot/sessions/update')[0].body).toEqual(expect.objectContaining({ session_id: 'session_ended_1', notes: 'Wrist is fine now.' }));
+    expect(await screen.findByText('Your coach can read this.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Update coach' })).toBeNull();
+  });
+
+  test('a failed send says so and keeps the button; nothing is claimed shared', async () => {
+    listRows = [endedRow()];
+    updateAnswer = { status: 403, body: { error: 'Forbidden' } };
+    await openDashboard();
+
+    fireEvent.change(await screen.findByLabelText(ENDED_LABEL), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Withdraw from coach' }));
+
+    expect(await screen.findByText(FAILED_LINE)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Withdraw from coach' })).toBeTruthy();
+    expect(screen.getByLabelText(ENDED_LABEL)).toBeTruthy();
+  });
+
+  test.each([
+    ['the ended session holds no note (the placeholder)', () => [endedRow({ notes: PLACEHOLDER })]],
+    ['a later session today, ended with no note, replaces it for the coach', () => [
+      endedRow(),
+      endedRow({ session_id: 'session_ended_2', notes: PLACEHOLDER, created_at: new Date().toISOString() }),
+    ]],
+    ["the ended session is yesterday's", () => [endedRow({ created_at: new Date(Date.now() - 36 * 60 * 60 * 1000).toISOString() })]],
+    ["the row is another athlete's", () => [endedRow({ athlete_id: 'ath_other' })]],
+  ])('no box when %s', async (_label, rows) => {
+    listRows = rows();
+    await openDashboard();
+
+    expect(screen.queryByLabelText(ENDED_LABEL)).toBeNull();
+    expect(screen.queryByRole('button', { name: /Update coach|Withdraw from coach/ })).toBeNull();
+  });
+
+  test('a withdrawal says so, in place of the check-out line that said the coach could read it', async () => {
+    listRows = [endedRow()];
+    await openDashboard();
+
+    fireEvent.change(await screen.findByLabelText(ENDED_LABEL), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Withdraw from coach' }));
+
+    expect(await screen.findAllByText('Withdrawn. Your coach can no longer read that note.')).not.toHaveLength(0);
+    expect(screen.queryByText(/What you shared is on the session for your coach to read/)).toBeNull();
+  });
+
+  test('words typed while an update is sending are kept', async () => {
+    listRows = [endedRow()];
+    let release: () => void = () => undefined;
+    holdUpdate = new Promise<void>((resolve) => { release = resolve; });
+    await openDashboard();
+
+    const box = await screen.findByLabelText(ENDED_LABEL);
+    fireEvent.change(box, { target: { value: 'Wrist fine.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update coach' }));
+    await waitFor(() => expect(calls('/api/pilot/sessions/update')).toHaveLength(1));
+    fireEvent.change(box, { target: { value: 'Wrist fine. Knee sore though.' } });
+    await act(async () => {
+      release();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Update coach' })).toBeTruthy());
+    expect((screen.getByLabelText(ENDED_LABEL) as HTMLTextAreaElement).value).toBe('Wrist fine. Knee sore though.');
+  });
+
+  test('a withdrawal whose reply is lost is confirmed by the re-read', async () => {
+    listRows = [endedRow()];
+    updateAnswer = 'throw';
+    getAnswer = { status: 200, body: { found: true, session: { ...endedRow(), notes: PLACEHOLDER } } };
+    await openDashboard();
+
+    fireEvent.change(await screen.findByLabelText(ENDED_LABEL), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Withdraw from coach' }));
+
+    await waitFor(() => expect(screen.queryByLabelText(ENDED_LABEL)).toBeNull());
+    expect(calls('/api/pilot/sessions/get')).toEqual([expect.objectContaining({ body: { session_id: 'session_ended_1' } })]);
+    expect(screen.queryByText(FAILED_LINE)).toBeNull();
+  });
+
+  test('an older note stored with spaces at its ends is not offered as a change', async () => {
+    listRows = [endedRow({ notes: `  ${NOTE}  ` })];
+    await openDashboard();
+
+    expect(((await screen.findByLabelText(ENDED_LABEL)) as HTMLTextAreaElement).value).toBe(NOTE);
+    expect(screen.getByText('Your coach can read this.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Update coach|Withdraw from coach/ })).toBeNull();
+  });
+
+  test('while a session is open, the open box is the only note box', async () => {
+    listRows = [endedRow(), { ...openSession(), session_id: 'session_open_2', created_at: new Date().toISOString() }];
+    render(<AthleteWorkspace />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Dashboard' }));
+    await screen.findByPlaceholderText(/Session notes for your coach/);
+
+    expect(screen.queryByLabelText(ENDED_LABEL)).toBeNull();
+  });
+});
+

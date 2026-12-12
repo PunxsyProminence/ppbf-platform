@@ -51,6 +51,8 @@ import { formatGymTimeOfDay } from '@/src/lib/gymTime';
 // server-stamped value, and that ticking is presentation only -- it is never
 // written back, never persisted, and every server response resets it.
 
+// The most block ids the finish route takes in one finish (runs/[runId]/route.ts BLOCKS_DONE_MAX).
+const BLOCKS_DONE_MAX = 200;
 type Block = SessionScriptBlockRow;
 
 // Mirror of the browse page's markers, so a block reads the same on the floor
@@ -477,10 +479,15 @@ export default function SessionScriptLiveDelivery({
   // Who the last finish said its list showed: sent again when the list cannot be read after a refusal,
   // so that finish is checked (and refused again) rather than ending unchecked (reviewer A on FLOOR-1).
   const lastShown = useRef<{ readonly runId: string; readonly ids: readonly string[] } | null>(null);
+  // The run whose finish was refused that way: until another run, an End session sent while the list
+  // cannot be read says again who the list last showed. Kept apart from the refusal line, which
+  // "Keep delivering" dismisses (Codex P2 on #2644).
+  const shownOwedFor = useRef<string | null>(null);
   const refusedNotShown = useCallback((ids: unknown) => {
+    shownOwedFor.current = run.run_id;
     setNotShown(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []);
     setPresenceReread((count) => count + 1);
-  }, [setNotShown]);
+  }, [run.run_id, setNotShown]);
   // Set when this console hands the page a settled run; a finish once kept locks the run actions.
   const settledHere = useRef(false);
   // No run action while one is in hand, or once a finish is kept: it cannot be taken back, and an
@@ -1172,6 +1179,29 @@ export default function SessionScriptLiveDelivery({
   // must never settle a session.
   const [settleOpen, setSettleOpen] = useState(false);
   const [blocksCompleted, setBlocksCompleted] = useState('');
+  // WHICH BLOCKS WERE DONE (RUNS-1, 26C-F2). With this run's own plan on screen the coach ticks the
+  // blocks done instead of typing a count: every block starts ticked, and the blocks unticked are
+  // kept per run (a run swapped in by a resync starts all ticked). Without the plan (a plain session,
+  // or a plan that could not be read here) the typed box stays, so nothing is made up.
+  // touched: the coach changed a tick on this run. An ABANDONED finish records the ticks only then
+  // (Overwatch on #2661, option A): a session ended early is not claimed as the whole plan taught
+  // unless the coach said so. A completed finish keeps "every block ticked" as its default.
+  const [untickedFor, setUntickedFor] = useState<{ runId: string; ids: readonly string[]; touched: boolean }>(
+    { runId: initialRun.run_id, ids: [], touched: false },
+  );
+  const unticked = untickedFor.runId === run.run_id ? untickedFor.ids : [];
+  const ticksTouched = untickedFor.runId === run.run_id && untickedFor.touched;
+  // A count typed while the plan was still loading is kept as typed (the ticks would replace it
+  // with "all"), and a plan longer than the route takes in one finish keeps the typed box too.
+  const tickBlocks = !isPlain && detailState === 'loaded' && detail !== null
+    && detail.script_id === run.script_id && blocks.length > 0 && blocks.length <= BLOCKS_DONE_MAX
+    && blocksCompleted.trim() === '';
+  const blocksDone = blocks.filter((block) => !unticked.includes(block.block_id)).map((block) => block.block_id);
+  const toggleBlockDone = (blockId: string) => setUntickedFor({
+    runId: run.run_id,
+    ids: unticked.includes(blockId) ? unticked.filter((id) => id !== blockId) : [...unticked, blockId],
+    touched: true,
+  });
   // A count the coach stated when starting is theirs: it is kept, and the marks do not replace it.
   const startCount = typeof initialRun.athletes_present === 'number' ? String(initialRun.athletes_present) : '';
   const [athletesPresent, setAthletesPresent] = useState(startCount);
@@ -1227,8 +1257,11 @@ export default function SessionScriptLiveDelivery({
     const body: Record<string, unknown> = { action: 'finish', run_state: runState };
     // Optional numbers: empty means "not stated" and is simply not sent --
     // never coerced to 0, which would record an empty room nobody counted.
+    // Ticked blocks when the plan is on screen; the count is then theirs, so no typed count is sent.
+    // Abandoned with the ticks untouched sends neither: the blocks stay unstated, as before ticks.
+    if (tickBlocks && (runState === 'completed' || ticksTouched)) body.blocks_done = blocksDone;
     for (const [field, raw] of [
-      ['blocks_completed', blocksCompleted],
+      ['blocks_completed', tickBlocks ? '' : blocksCompleted],
       ['athletes_present', athletesPresent],
     ] as const) {
       const trimmed = raw.trim();
@@ -1249,7 +1282,7 @@ export default function SessionScriptLiveDelivery({
     // After a refusal for someone the list had not shown, a list that cannot be read now does not let
     // the finish go unchecked: it says again who the list last showed, so the server checks it.
     const last = lastShown.current?.runId === run.run_id ? lastShown.current.ids : null;
-    if (body.levels_shown === undefined && notShown !== null && last !== null) body.levels_shown = last;
+    if (body.levels_shown === undefined && shownOwedFor.current === run.run_id && last !== null) body.levels_shown = last;
     if (Array.isArray(body.levels_shown)) lastShown.current = { runId: run.run_id, ids: body.levels_shown as string[] };
     return body;
   }
@@ -1694,9 +1727,33 @@ export default function SessionScriptLiveDelivery({
                 isFinishWaiting={isFinishWaiting}
               />
             )}
+            {tickBlocks && (
+              <fieldset className="space-y-[var(--s2)]">
+                <legend className="t-label">Blocks done</legend>
+                <p className="t-body text-[color:var(--bone-300)]">
+                  Untick any block that was not done. {blocksDone.length} of {blocks.length} ticked.
+                </p>
+                <ul className="space-y-[var(--s2)]">
+                  {blocks.map((block) => (
+                    <li key={block.block_id}>
+                      <label className="flex min-h-[var(--tap)] cursor-pointer items-center gap-[var(--s3)]">
+                        <input
+                          type="checkbox"
+                          className="h-[var(--s5)] w-[var(--s5)]"
+                          checked={!unticked.includes(block.block_id)}
+                          onChange={() => toggleBlockDone(block.block_id)}
+                        />
+                        <span className="t-body">{`${block.start_offset_min}-${block.end_offset_min} min · ${block.block_label}`}</span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              </fieldset>
+            )}
             <div className="grid gap-[var(--s3)] sm:grid-cols-2">
-              {/* A plain session has no blocks to count. */}
-              {!isPlain && (
+              {/* A plain session has no blocks to count. With the plan on screen the blocks are ticked
+                  (below); without it, the typed count as before. */}
+              {!isPlain && !tickBlocks && (
                 <label className="field">
                   <span className="t-label">Blocks completed</span>
                   <input
@@ -1786,6 +1843,11 @@ export default function SessionScriptLiveDelivery({
               >
                 Record as abandoned
               </button>
+              {tickBlocks && !ticksTouched && (
+                <p className="t-body w-full text-[color:var(--bone-300)]">
+                  Abandoned: the blocks are recorded only if you change a tick.
+                </p>
+              )}
               <button
                 type="button"
                 onClick={() => { setSettleOpen(false); setSettleFieldError(''); setNotShown(null); }}

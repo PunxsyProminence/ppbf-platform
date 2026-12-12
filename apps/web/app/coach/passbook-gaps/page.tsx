@@ -39,10 +39,11 @@ import { handOffArrivalAthlete, isPlainClick } from '@/components/decisionLoopAr
 // The empty state says all of that out loud rather than reading as "nobody
 // is slipping".
 //
-// Scope: a coach principal is scoped by the API to their own assigned
-// athletes and an organization admin sees the whole organization. That
-// decision lives in the route (`isOrganizationAdminRole`), not here. The
-// gate below is the courtesy copy of it; the API is the authority.
+// Scope: the API gives a coach every live athlete of their gym
+// (OD-2026-10-11-007; COACHREACH-1) and an organization admin the whole
+// organization. That decision lives in the route (`isOrganizationAdminRole`),
+// not here. The gate below is the courtesy copy of it; the API is the
+// authority.
 
 interface GapQueueItem {
   gap_id: string;

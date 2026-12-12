@@ -90,28 +90,44 @@ const json = (body: unknown) => ({ ok: true, json: async () => body }) as Respon
 let reads: string[];
 // A read of version 1 can be held open, to land after a later open (the review's late-answer case).
 let holdV1: Promise<void> | null;
+// The first history read can be held open, to land after a save took over the panel (fix 0).
+let holdFirstHistory: Promise<void> | null;
+let historyReads: number;
+// The plan as served; a test can make it a draft so "Mark reviewed" is offered.
+let headState: string;
 
 beforeEach(() => {
   jest.clearAllMocks();
   reads = [];
   holdV1 = null;
+  holdFirstHistory = null;
+  historyReads = 0;
+  headState = 'in_use';
   Element.prototype.scrollIntoView = function scrollIntoView() {} as typeof Element.prototype.scrollIntoView;
   window.history.replaceState({}, '', '/coach/session-scripts');
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    if (init?.method === 'PATCH' && url === '/api/pilot/session-scripts') {
+      // Mark reviewed: the stored plan comes back, reviewed.
+      return json({ script: detailOf({ ...HEAD, authoring_state: 'reviewed' }) });
+    }
     if (init?.method && init.method !== 'GET') throw new Error(`this suite writes nothing: ${init.method} ${url}`);
     reads.push(url);
     if (url.includes('/api/pilot/session-scripts/runs')) {
       if (url.includes('classes=today')) return json({ classes: [] });
-      if (url.includes('script_id=')) return json({ runs: [DELIVERY] });
+      if (url.includes('script_id=')) {
+        historyReads += 1;
+        if (historyReads === 1 && holdFirstHistory) await holdFirstHistory;
+        return json({ runs: [DELIVERY] });
+      }
       return json({ run: null });
     }
     if (url.includes('script_id=scr-friday-v1')) {
       if (holdV1) await holdV1;
       return json({ script: detailOf(V1) });
     }
-    if (url.includes('script_id=scr-friday-v2')) return json({ script: detailOf(HEAD) });
-    if (url.includes('/api/pilot/session-scripts')) return json({ scripts: [HEAD] });
+    if (url.includes('script_id=scr-friday-v2')) return json({ script: detailOf({ ...HEAD, authoring_state: headState }) });
+    if (url.includes('/api/pilot/session-scripts')) return json({ scripts: [{ ...HEAD, authoring_state: headState }] });
     throw new Error(`Unexpected fetch: ${url}`);
   }) as unknown as typeof fetch;
 });
@@ -208,5 +224,34 @@ describe('opening a past version never costs an edit or shows the wrong plan (RU
     expect(within(planPanel()).queryByText('Old arrival', { exact: false })).toBeNull();
     expect(within(planPanel()).getByRole('button', { name: /Start live delivery/ })).toBeInTheDocument();
     expect(within(planPanel()).queryByText(/Read only/)).toBeNull();
+  });
+});
+
+// RUNS-1 PR b, fix 0 (Codex on #2647): a save, review or bring-back that takes over the panel while
+// the plan's history is still being read must not leave "Past deliveries" loading for good.
+describe('a takeover while the history is read still shows the history (fix 0)', () => {
+  test('marking the plan reviewed while its first history read is in flight ends with the deliveries shown', async () => {
+    headState = 'draft';
+    let release: () => void = () => {};
+    holdFirstHistory = new Promise<void>((resolve) => { release = resolve; });
+    await renderPage();
+    const card = screen.getByRole('heading', { level: 3, name: 'Friday sparring' }).closest('article') as HTMLElement;
+    await act(async () => {
+      fireEvent.click(within(card).getByRole('button', { name: /Open plan/ }));
+    });
+    await within(planPanel()).findByRole('button', { name: /Mark reviewed/ });
+    expect(within(planPanel()).getByText('Loading past deliveries...')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(within(planPanel()).getByRole('button', { name: /Mark reviewed/ }));
+    });
+    await within(planPanel()).findByText(/is marked coach reviewed/);
+    await act(async () => {
+      release();
+      await holdFirstHistory;
+    });
+
+    expect(await within(planPanel()).findByRole('button', { name: /^Open plan version 1/ })).toBeInTheDocument();
+    expect(within(planPanel()).queryByText('Loading past deliveries...')).toBeNull();
   });
 });
