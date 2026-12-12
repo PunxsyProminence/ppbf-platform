@@ -45,6 +45,7 @@ import { sessionScriptLineageHeads } from './contentImport/lineage';
 import { type ImportPlan, planImport } from './contentImport/plan';
 import { packageRewritesFor } from './contentImport/prepare';
 import { ContentImportRefusal } from './contentImport/refusal';
+import { renderingFromBlocks } from './sessionScriptRendering';
 import { issueOrder } from './workoutTemplates';
 import { insertLegacyGoldenRows, LEGACY_GOLDEN_TABLES, legacyGoldenFiles, legacyGoldenRows } from '../../testing/legacyLoaderGolden';
 
@@ -606,7 +607,9 @@ describe('workout templates', () => {
     expect(linked.blocking.map((finding) => [finding.code, finding.file, finding.line, finding.column])).toEqual([
       ['withdrawn_drill', ITEMS_CSV, 2, 'drill_id'],
     ]);
-    expect(linked.blocking[0].message).toContain('free_text_drill');
+    // 27B-F4: the message points to a current library drill, not to a step in words.
+    expect(linked.blocking[0].message).toContain("Link a current drill from the gym's library in its place");
+    expect(linked.blocking[0].message).not.toContain('free_text_drill');
 
     const inWords = await applyCommitted('gym_withdrawn_drill', admin, templatePackage(
       [templateRow('new:pivot-day', { name: 'Pivot day' })],
@@ -1208,6 +1211,109 @@ describe('session scripts', () => {
       renderings: [{ rendering_id: MINT.rendering(v3, 'cheat_sheet'), format: 'cheat_sheet', body: 'WEDNESDAY: see first.' }],
     });
     expect((await children(v2)).blocks.map((row) => row.block_id)).toEqual([1, 2, 3].map((order) => MINT.block(v2, String(order))));
+  });
+
+  // 27B-F1, 27B-F2: a version written from blocks alone follows the in-app edit's two rules (sessionScriptRendering.ts).
+  it('a blocks-only import re-renders the renderings made from blocks, keeps a hand-written one, and keeps the stated length no shorter than the blocks', async () => {
+    const gym = 'gym_script_derive';
+    const admin = await createGymWithDisciplines(gym);
+    const script = `scr_${hex14('fixture script:derive')}`;
+    const unstated = `scr_${hex14('fixture script:derive-unstated')}`;
+    const generated = { ...renderingRow(script, 'cheat_sheet', 'Old words, made from the old blocks.'), generated_from_blocks: 'true' };
+    const handWritten = renderingRow(script, 'class_plan', 'Written by hand; kept.');
+    await applyCommitted(gym, admin, scriptPackage(
+      [scriptRow(script, { total_minutes: '30' }), scriptRow(unstated, { name: 'Unstated length', total_minutes: '' })],
+      [blockRow(script, 1), blockRow(script, 2), blockRow(unstated, 1)],
+      [generated, handWritten, { ...renderingRow(unstated, 'cheat_sheet', 'Old.'), generated_from_blocks: 'true' }],
+    ));
+
+    // Blocks only: the last one now ends at minute 45, after the stated 30.
+    const blocksOnly = {
+      [BLOCKS_CSV]: csv(BLOCKS_CSV, [
+        blockRow(script, 1, { what_to_say: 'New words for block one' }),
+        blockRow(script, 2),
+        blockRow(script, 3, { start_offset_min: '20', end_offset_min: '45' }),
+        blockRow(unstated, 1, { what_to_say: 'Changed' }),
+        blockRow(unstated, 2, { start_offset_min: '10', end_offset_min: '25' }),
+      ]),
+    };
+    const planned = await plan(gym, admin, blocksOnly);
+    expect(planned.blocking).toEqual([]);
+    expect(unitOf(planned, 'session-scripts', script)).toMatchObject({ outcome: 'new_version', toVersion: 2 });
+    await applyCommitted(gym, admin, blocksOnly, planned.planHash);
+
+    const v2 = versionId('scr', script, 2);
+    const stored = async (scriptId: string) => {
+      const blocks = await observer.query(
+        `select start_offset_min, end_offset_min, block_label, what_to_say, what_to_explain, what_to_watch, what_to_fix
+           from pilot.session_script_blocks where organization_id = $1 and script_id = $2 order by block_order`,
+        [gym, scriptId],
+      );
+      const renderings = await observer.query<{ format: string; body: string; generated_from_blocks: boolean }>(
+        'select format, body, generated_from_blocks from pilot.session_script_renderings where organization_id = $1 and script_id = $2 order by format',
+        [gym, scriptId],
+      );
+      const row = await observer.query<{ name: string; total_minutes: number | null }>(
+        'select name, total_minutes from pilot.session_scripts where organization_id = $1 and script_id = $2',
+        [gym, scriptId],
+      );
+      return { blocks: blocks.rows, renderings: renderings.rows, ...row.rows[0] };
+    };
+    const after = await stored(v2);
+    expect(after.blocks).toHaveLength(3);
+    // The rendering made from the blocks is the in-app editor's rendering of the blocks written; the hand-written one is kept word for word.
+    expect(after.renderings).toEqual([
+      { format: 'cheat_sheet', body: renderingFromBlocks(after.name, after.blocks), generated_from_blocks: true },
+      { format: 'class_plan', body: 'Written by hand; kept.', generated_from_blocks: false },
+    ]);
+    expect(after.renderings[0].body).toContain('New words for block one');
+    expect(after.renderings[0].body).toContain('20-45 min');
+    // Stated 30, blocks end at 45: never shorter than the blocks.
+    expect(after.total_minutes).toBe(45);
+    // A length not stated stays not stated.
+    expect((await stored(versionId('scr', unstated, 2))).total_minutes).toBeNull();
+
+    // The same files again are unchanged: the stored version now holds what was derived.
+    const again = await plan(gym, admin, blocksOnly);
+    expect(again.counts['session-scripts']).toMatchObject({ new: 0, new_version: 0, unchanged: 2 });
+
+    // A root row in the package is written as the file says.
+    const withRoot = scriptPackage([scriptRow(script, { total_minutes: '40' })], [blockRow(script, 1), blockRow(script, 2, { end_offset_min: '50' })], []);
+    await applyCommitted(gym, admin, withRoot);
+    expect((await stored(versionId('scr', script, 3))).total_minutes).toBe(40);
+  });
+
+  // 27B-F3: a step carried from the stored version is written again, so it gets the withdrawn-drill check a submitted step gets.
+  it('a template or script revised without its steps, whose stored step links a drill withdrawn since, is refused with withdrawn_drill; nothing is written', async () => {
+    const gym = 'gym_carried_withdrawn';
+    const admin = await createGymWithDisciplines(gym);
+    const drill = fixtureDrillId('carried:slip');
+    await insertDrill(gym, drill);
+    const template = `wtp_${hex14('fixture template:carried')}`;
+    const script = `scr_${hex14('fixture script:carried')}`;
+    await applyCommitted(gym, admin, {
+      ...templatePackage([templateRow(template)], [itemRow(template, 1, drill)]),
+      ...scriptPackage([scriptRow(script)], [blockRow(script, 1, { drill_id: drill })], []),
+    });
+    await client.query('update pilot.drill_library set active = false where organization_id = $1 and drill_id = $2', [gym, drill]);
+    const before = await rowVersions(gym);
+
+    const rootsOnly = {
+      [TEMPLATES_CSV]: csv(TEMPLATES_CSV, [templateRow(template, { intent: 'Changed.' })]),
+      [SCRIPTS_CSV]: csv(SCRIPTS_CSV, [scriptRow(script, { theme: 'Changed' })]),
+    };
+    const planned = await plan(gym, admin, rootsOnly);
+    expect(planned.blocking.map((finding) => [finding.code, finding.file, finding.key, finding.column])).toEqual([
+      ['withdrawn_drill', TEMPLATES_CSV, template, 'drill_id'],
+      ['withdrawn_drill', SCRIPTS_CSV, script, 'drill_id'],
+    ]);
+    expect(planned.blocking[0].message).toContain('kept from the stored version');
+    expect(planned.blocking[0].message).toContain("a current drill from the gym's library in its place");
+    expect(unitOf(planned, 'workout-templates', template)?.outcome).toBe('reject');
+    expect(unitOf(planned, 'session-scripts', script)?.outcome).toBe('reject');
+
+    await expect(applyCommitted(gym, admin, rootsOnly, planned.planHash)).rejects.toMatchObject({ code: 'PLAN_BLOCKED' });
+    expect(await rowVersions(gym)).toEqual(before);
   });
 
   it('authoring_state is lifecycle: a change to it alone writes nothing, retired is refused, a content change takes the file state', async () => {

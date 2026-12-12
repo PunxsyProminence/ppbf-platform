@@ -1,6 +1,10 @@
+import { BLOCK_RENDERED_FORMATS } from '@/src/lib/sessionScriptWords';
+
+import { renderingFromBlocks, statedLength } from '../../sessionScriptRendering';
 import { MINT } from '../ids';
 import { datasetSpec } from '../specs';
-import { integerText, isIntegerText } from '../values';
+import type { FileSpec } from '../types';
+import { integerText, isIntegerText, parseBoolean } from '../values';
 import type { DatasetEngine } from './index';
 import { childFile, versionedDatasetEngine } from './templateScriptVersions';
 
@@ -38,9 +42,69 @@ import { childFile, versionedDatasetEngine } from './templateScriptVersions';
 // each writes on the current version's id (entity_type 'session_script') is
 // the record, read by inAppEdits.ts (b).
 
+// WHAT FOLLOWS FROM THE BLOCKS (IMPORT-1, 27B-F1, 27B-F2). A package may
+// send a script's blocks and leave its renderings, or its root row, to the
+// stored version. The in-app edit re-renders the coach renderings made from the
+// blocks and keeps the stated length no shorter than the blocks
+// (sessionScriptAuthoring.ts rerenderFromBlocks, statedLength); a version an
+// import writes follows the same two rules, with the same code
+// (sessionScriptRendering.ts):
+//   - renderings carried from the stored version: each one made from the
+//     blocks (generated_from_blocks, a block-rendered format) gets its body
+//     re-rendered from the blocks this version writes, under its name; a
+//     hand-written one, or one of another format, is kept as stored. A package
+//     that sends renderings for the script is written as sent.
+//   - a root row carried from the stored version, when the package sends the
+//     blocks: total_minutes = statedLength(stored, last block's end). A root
+//     row in the package is written as the file says.
+// Only for a version that will be written (templateScriptVersions.ts
+// deriveWritten): an unchanged script stays unchanged.
+
 const LIFECYCLE_COLUMNS = ['authoring_state'] as const;
 
 const dataset = datasetSpec('session-scripts');
+const BLOCKS = childFile(dataset, 'seed_session_script_blocks.csv');
+const RENDERINGS = childFile(dataset, 'seed_session_script_renderings.csv');
+const RENDERED_FORMATS: ReadonlySet<string> = new Set(BLOCK_RENDERED_FORMATS);
+
+type Cells = Record<string, string>;
+
+const minute = (text: string | undefined): number => Number(integerText(text ?? '0'));
+
+function deriveFromBlocks(unit: {
+  root: Readonly<Cells>;
+  children: ReadonlyMap<FileSpec, readonly Readonly<Cells>[]>;
+  rootFromPackage: boolean;
+  childrenFromPackage: ReadonlySet<FileSpec>;
+}): { root: Cells; children: Map<FileSpec, Cells[]> } {
+  // Rows are kept as the same objects (the engine locates a package row's
+  // finding by it); only a rendering whose body changes is a new object.
+  const root: Cells = { ...unit.root };
+  const children = new Map<FileSpec, Cells[]>([...unit.children].map(([spec, rows]) => [spec, [...rows] as Cells[]]));
+  const blocks = [...(children.get(BLOCKS) ?? [])].sort((a, b) => minute(a.block_order) - minute(b.block_order));
+
+  if (!unit.rootFromPackage && unit.childrenFromPackage.has(BLOCKS) && blocks.length > 0) {
+    const lastEnd = blocks.reduce((last, block) => Math.max(last, minute(block.end_offset_min)), 0);
+    const stated = root.total_minutes ? minute(root.total_minutes) : null;
+    const length = statedLength(stated, lastEnd);
+    root.total_minutes = length === null ? '' : String(length);
+  }
+
+  if (!unit.childrenFromPackage.has(RENDERINGS)) {
+    const body = renderingFromBlocks(root.name ?? '', blocks.map((block) => ({
+      start_offset_min: minute(block.start_offset_min),
+      end_offset_min: minute(block.end_offset_min),
+      block_label: block.block_label ?? '',
+      what_to_say: block.what_to_say || null,
+      what_to_explain: block.what_to_explain || null,
+      what_to_watch: block.what_to_watch || null,
+      what_to_fix: block.what_to_fix || null,
+    })));
+    children.set(RENDERINGS, (children.get(RENDERINGS) ?? []).map((rendering) =>
+      (parseBoolean(rendering.generated_from_blocks || 'false') === true && RENDERED_FORMATS.has(rendering.format) ? { ...rendering, body } : rendering)));
+  }
+  return { root, children };
+}
 
 export const sessionScriptsEngine: DatasetEngine = versionedDatasetEngine({
   dataset,
@@ -52,18 +116,19 @@ export const sessionScriptsEngine: DatasetEngine = versionedDatasetEngine({
   inAppEditAuditEntity: 'session_script',
   children: [
     {
-      spec: childFile(dataset, 'seed_session_script_blocks.csv'),
+      spec: BLOCKS,
       table: 'session_script_blocks',
       idColumn: 'block_id',
       mintId: (scriptId, row) => MINT.block(scriptId, isIntegerText(row.block_order) ? integerText(row.block_order) : row.block_order),
     },
     {
-      spec: childFile(dataset, 'seed_session_script_renderings.csv'),
+      spec: RENDERINGS,
       table: 'session_script_renderings',
       idColumn: 'rendering_id',
       mintId: (scriptId, row) => MINT.rendering(scriptId, row.format),
     },
   ],
+  deriveWritten: deriveFromBlocks,
   rootOverrides: ({ outcome, head }) =>
     outcome === 'new_version' && head?.row.authoring_state === 'retired' ? { authoring_state: 'retired' } : {},
 });

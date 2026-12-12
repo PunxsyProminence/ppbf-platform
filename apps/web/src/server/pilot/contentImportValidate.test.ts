@@ -566,7 +566,9 @@ describe('row and group rules', () => {
     ]);
     expect(result.blocking.map((f) => [f.code, f.line, f.column])).toEqual([['withdrawn_drill', 3, 'drill_id']]);
     expect(result.blocking[0].message).toContain('withdrawn');
-    expect(result.blocking[0].message).toContain('free_text_drill');
+    // 27B-F4: it points to a current library drill; a step in words is never issued (workoutTemplates.ts TYPED_STEP_REASON).
+    expect(result.blocking[0].message).toContain("Link a current drill from the gym's library in its place");
+    expect(result.blocking[0].message).not.toContain('free_text_drill');
   });
 
   // PR #1208's design (Build List row from PR #1114's reviewer): a step that

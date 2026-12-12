@@ -811,7 +811,7 @@ function checkReferences(file: ParsedFile, targets: Targets, out: Finding[]): vo
               column.name,
               'withdrawn_drill',
               `drill '${item}' is withdrawn (its current version is inactive), so a step cannot link it. `
-              + 'Write the step in words (free_text_drill), or restore the drill first.',
+              + "Link a current drill from the gym's library in its place, or restore the drill first.",
             ));
           }
           // A step may not run a linked drill at more contact than the drill
