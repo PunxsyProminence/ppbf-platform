@@ -26,7 +26,8 @@ import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '.
 // would leave the drill readable through an older version.
 //
 // WHAT THE READERS ALREADY DO WITH IT (unchanged here). The catalog browse lists
-// active heads only; the lifecycle reads 'unavailable'; Learn and every athlete
+// active heads only; the lifecycle reads 'unavailable' (or 'retired' where the gym
+// adopted and retired it); Learn and every athlete
 // read withhold a withdrawn reference, on open work too (OD-2026-09-19-002
 // point 2); Promote and Restore refuse it; a workout template whose step names
 // it cannot be issued (workoutTemplates.ts, adoption readiness).
