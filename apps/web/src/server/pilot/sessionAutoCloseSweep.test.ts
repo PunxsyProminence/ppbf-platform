@@ -19,7 +19,7 @@ beforeEach(() => {
   withTransactionMock.mockReset();
 });
 
-test('sweep keeps going after an organization throws and reports it by id and token only', async () => {
+test('sweep keeps going after an organization throws and counts it without naming it', async () => {
   queryMock.mockImplementation(async (sql: string, params?: unknown[]) => {
     if (String(sql).includes('from pilot.organizations')) {
       return [{ organization_id: 'org_a' }, { organization_id: 'org_b' }, { organization_id: 'org_c' }];
@@ -33,8 +33,9 @@ test('sweep keeps going after an organization throws and reports it by id and to
     { organization_id: 'org_a', sessions: 1 },
     { organization_id: 'org_c', sessions: 1 },
   ]);
-  expect(summary.failed).toEqual([{ organization_id: 'org_b', reason: '57014' }]);
+  expect(summary.failed_organizations).toBe(1);
   expect(JSON.stringify(summary)).not.toContain('athlete detail');
+  expect(JSON.stringify(summary)).not.toContain('57014');
 });
 
 test('applied sweep also continues past a failed organization', async () => {
@@ -43,6 +44,6 @@ test('applied sweep also continues past a failed organization', async () => {
     .mockRejectedValueOnce(new Error('boom'))
     .mockResolvedValueOnce([{ session_id: 'x' }, { session_id: 'y' }]);
   const summary = await runAutoCloseSweep({ apply: true, now: NOW });
-  expect(summary.failed).toEqual([{ organization_id: 'org_a', reason: 'Error' }]);
+  expect(summary.failed_organizations).toBe(1);
   expect(summary.sessions).toBe(2);
 });

@@ -73,7 +73,7 @@ async function main(): Promise<void> {
     const summary = await runAutoCloseSweep({ apply });
     emit({ event: apply ? 'session.autoclose.applied' : 'session.autoclose.dry_run', ...summary });
     // Every organization was tried; a failed one still fails the run.
-    if (summary.failed.length > 0) process.exitCode = 1;
+    if (summary.failed_organizations > 0) process.exitCode = 1;
   } finally {
     await closePool();
   }
