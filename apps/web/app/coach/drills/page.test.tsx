@@ -3360,3 +3360,126 @@ describe('retire after an adopt from the lineage panel', () => {
     expect(screen.queryByText(/^Retired\./)).not.toBeInTheDocument();
   });
 });
+
+// DRILLSCREEN-1 (26A-F3): a gym-written drill's Edit, Propose a change and Retire,
+// through the routes that already accept them (drills PATCH, proposals POST).
+describe('gym-written drill controls', () => {
+  const inForm = () => within(screen.getByRole('form', { name: /form: Corner exit/ }));
+
+  /** routes() with the two write routes answered; every other call is routes()'s own. */
+  function withDrillWrites(refuse?: { status: number; error: string }) {
+    const base = routes({ operational: [authored, { ...authored, drill_id: 'promoted-1', name: 'Promoted copy', reference_drill_id: 'reference-1' }] });
+    const calls: { method: string; url: string; body: Record<string, unknown> }[] = [];
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if ((url === '/api/pilot/drills' && method === 'PATCH') || (url === '/api/pilot/drills/proposals' && method === 'POST')) {
+        calls.push({ method, url, body: JSON.parse(String(init?.body)) as Record<string, unknown> });
+        return refuse ? jsonResponse({ error: refuse.error }, false, refuse.status) : jsonResponse({ ok: true }, true, method === 'POST' ? 201 : 200);
+      }
+      return base(input, init);
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    return { calls, fetchMock };
+  }
+
+  it.each(['coach', 'organization_admin', 'admin'] as const)('offers all three to %s, only on a drill with no reference', async (role) => {
+    mockSessionRole = role;
+    withDrillWrites();
+    render(<CoachDrillLibraryPage />);
+    expect(await screen.findByRole('button', { name: 'Edit: Corner exit' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Propose a change: Corner exit' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retire: Corner exit' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit: Promoted copy' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retire: Promoted copy' })).not.toBeInTheDocument();
+    mockSessionRole = 'coach';
+  });
+
+  it('offers nothing while the role is unknown', async () => {
+    mockSessionRole = null;
+    withDrillWrites();
+    render(<CoachDrillLibraryPage />);
+    await screen.findByText('Corner exit');
+    expect(screen.queryByRole('button', { name: 'Edit: Corner exit' })).not.toBeInTheDocument();
+    mockSessionRole = 'coach';
+  });
+
+  it('Edit sends only what changed, and re-reads the list', async () => {
+    const { calls, fetchMock } = withDrillWrites();
+    render(<CoachDrillLibraryPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit: Corner exit' }));
+    fireEvent.change(inForm().getByLabelText('Name'), { target: { value: 'Corner escape' } });
+    fireEvent.change(inForm().getByLabelText('Coaching cues, one per line'), { target: { value: 'Turn first\nHands up' } });
+    const before = readsOf(fetchMock, '/api/pilot/drills');
+    fireEvent.click(inForm().getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]).toEqual({ method: 'PATCH', url: '/api/pilot/drills', body: { drill_id: 'authored-1', name: 'Corner escape', cues: ['Turn first', 'Hands up'] } });
+    await waitFor(() => expect(readsOf(fetchMock, '/api/pilot/drills')).toBeGreaterThan(before));
+  });
+
+  it('Edit with nothing changed sends nothing', async () => {
+    const { calls } = withDrillWrites();
+    render(<CoachDrillLibraryPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit: Corner exit' }));
+    fireEvent.click(inForm().getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Nothing was changed.')).toBeInTheDocument();
+    expect(calls).toHaveLength(0);
+  });
+
+  it('Propose sends the reason and the changed fields, and refuses a missing reason', async () => {
+    const { calls } = withDrillWrites();
+    render(<CoachDrillLibraryPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Propose a change: Corner exit' }));
+    fireEvent.change(inForm().getByLabelText('Difficulty'), { target: { value: 'advanced' } });
+    fireEvent.click(inForm().getByRole('button', { name: 'Send proposal' }));
+    expect(await screen.findByText('A proposal needs a reason.')).toBeInTheDocument();
+    expect(calls).toHaveLength(0);
+    fireEvent.change(inForm().getByLabelText('Why this change'), { target: { value: 'Too easy for the group.' } });
+    fireEvent.click(inForm().getByRole('button', { name: 'Send proposal' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]).toEqual({
+      method: 'POST', url: '/api/pilot/drills/proposals',
+      body: { based_on_drill_id: 'authored-1', rationale: 'Too easy for the group.', proposed_change: { difficulty: 'advanced' } },
+    });
+    expect(await screen.findByText('Proposed. It is waiting for review.')).toBeInTheDocument();
+  });
+
+  it('Retire sends active: false', async () => {
+    const { calls } = withDrillWrites();
+    render(<CoachDrillLibraryPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Retire: Corner exit' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]).toEqual({ method: 'PATCH', url: '/api/pilot/drills', body: { drill_id: 'authored-1', active: false } });
+  });
+
+  it("shows the server's words when it refuses", async () => {
+    withDrillWrites({ status: 400, error: 'A drill named "Corner escape" already exists.' });
+    render(<CoachDrillLibraryPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit: Corner exit' }));
+    fireEvent.change(inForm().getByLabelText('Name'), { target: { value: 'Corner escape' } });
+    fireEvent.click(inForm().getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('A drill named "Corner escape" already exists.')).toBeInTheDocument();
+  });
+
+  it('puts a missing drill in words, and moves focus into the form and back', async () => {
+    withDrillWrites({ status: 404, error: 'DRILL_NOT_FOUND' });
+    render(<CoachDrillLibraryPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Propose a change: Corner exit' }));
+    expect(inForm().getByLabelText('Name')).toHaveFocus();
+    fireEvent.change(inForm().getByLabelText('Difficulty'), { target: { value: 'elite' } });
+    fireEvent.change(inForm().getByLabelText('Why this change'), { target: { value: 'Harder.' } });
+    fireEvent.click(inForm().getByRole('button', { name: 'Send proposal' }));
+    expect(await screen.findByText('This drill is no longer in the library. Reload the page.')).toBeInTheDocument();
+    expect(screen.queryByText('DRILL_NOT_FOUND')).not.toBeInTheDocument();
+  });
+
+  it('keeps the buttons locked until the list has been read again after a save', async () => {
+    const { fetchMock } = withDrillWrites();
+    render(<CoachDrillLibraryPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Retire: Corner exit' }));
+    // Between the write and the end of the re-read the card is still locked.
+    expect(screen.getByRole('button', { name: 'Retire: Corner exit' })).toBeDisabled();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Retire: Corner exit' })).not.toBeDisabled());
+    expect(readsOf(fetchMock, '/api/pilot/drills')).toBeGreaterThan(1);
+  });
+});

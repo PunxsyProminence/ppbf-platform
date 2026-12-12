@@ -335,9 +335,13 @@ describe("seeing the gym's reply (half on screen, FC-05 Q-1 A)", () => {
     expect(bodies(fetchMock, '/api/pilot/parent/family-thread-reads')).toEqual([{ post_id: 'p2' }]);
   });
 
-  test('a failed write is not sent again at once; the count stays; the next read watches it again', async () => {
+  test('a failed write is not sent again at once; the count stays; a re-read does not watch it before its own wait ends', async () => {
+    let lists = 0;
     const fetchMock = install(
-      () => jsonResponse({ ok: true, items: [THREAD] }),
+      () => {
+        lists += 1;
+        return jsonResponse({ ok: true, items: [THREAD] });
+      },
       () => jsonResponse({ ok: true }, true, 201),
       () => jsonResponse({ error: 'Not found' }, false, 404),
     );
@@ -349,11 +353,15 @@ describe("seeing the gym's reply (half on screen, FC-05 Q-1 A)", () => {
     expect(watched()).toEqual([]);
     expect(screen.getByTestId('unseen')).toHaveTextContent('ath_2:1');
 
-    // Writing again reads the list again: the reply is watched afresh.
+    // Writing again reads the list again, but the reply keeps its own 30 second wait (REREAD-6): it is
+    // not watched early by a re-read.
     fireEvent.change(screen.getByLabelText(/Write again about Second Child/), { target: { value: 'Thanks' } });
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /^Send again about Second Child/ }));
     });
-    await waitFor(() => expect(watched()).toEqual(['p2']));
+    await waitFor(() => expect(lists).toBe(2));
+    await act(async () => { await Promise.resolve(); });
+    expect(watched()).toEqual([]);
+    // That it is watched after the wait is proved with fake timers in ParentFamilyThreadsMarkRetry.test.tsx.
   });
 });
