@@ -30,6 +30,8 @@ import ArmedButton from '@/components/ArmedButton';
 import FamilyChildPicker, { familyChildHasName, familyChildLabel } from '@/components/FamilyChildPicker';
 import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 import { readChosenChild } from '@/src/lib/chosenChild';
+import { RestrictedMark } from '@/components/MedicalRestrictionNotice';
+import { formatCalendarDay } from '@/lib/calendarDay';
 
 type SchedulerRole = 'athlete' | 'coach' | 'parent' | 'organization_admin' | 'admin';
 
@@ -276,6 +278,37 @@ function checkInHoldWarningFrom(value: unknown): CheckInHoldWarning | 'unreadabl
   };
 }
 
+/* A USA BOXING MEDICAL RESTRICTION AT CHECK-IN (RESTRICT-1, 18B-F1). The
+   scheduler route sends `restriction_note` to staff only: the three fields
+   (OW25-06 A), on file with the details withheld for an athlete beyond a
+   coach's reach, or 'unreadable'. Absent is "none in force". Anything present
+   this screen cannot read is not "none" either: it is drawn as not read. */
+type CheckInRestriction =
+  | { kind: 'in_force'; minimum_end_date: string; release_needed: boolean }
+  | { kind: 'withheld' }
+  | { kind: 'unreadable' };
+
+function checkInRestrictionFrom(value: unknown): CheckInRestriction | null {
+  if (value === undefined || value === null) return null;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return { kind: 'unreadable' };
+  const note = value as Record<string, unknown>;
+  if (note.on_file !== true) return { kind: 'unreadable' };
+  if (note.details_withheld === true) return { kind: 'withheld' };
+  if (typeof note.minimum_end_date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(note.minimum_end_date)
+    || typeof note.release_needed !== 'boolean') {
+    return { kind: 'unreadable' };
+  }
+  return { kind: 'in_force', minimum_end_date: note.minimum_end_date, release_needed: note.release_needed };
+}
+
+/** The restriction's line, in the words the member's own notice uses for the sparring part. */
+function checkInRestrictionWords(note: Extract<CheckInRestriction, { kind: 'in_force' }>): string {
+  const day = formatCalendarDay(note.minimum_end_date);
+  return note.release_needed
+    ? `No sparring until ${day} has passed and a physician’s release is on file. The check-in was NOT blocked.`
+    : `No sparring until ${day} has passed. The check-in was NOT blocked.`;
+}
+
 const allowedRoles: ClubRole[] = ['athlete', 'coach', 'parent', 'admin'];
 
 function roleCanManageClasses(role: SchedulerRole | null): boolean {
@@ -466,6 +499,7 @@ export default function SchedulerPage() {
   // current selection at render: a response that lands after the coach has
   // moved on to another athlete must never be drawn under that athlete's name.
   // Cleared with every new action, like the messages beside it.
+  const [checkInRestriction, setCheckInRestriction] = useState<{ athleteId: string; note: CheckInRestriction } | null>(null);
   const [checkInHold, setCheckInHold] = useState<{ athleteId: string; hold: CheckInHoldWarning | 'unreadable' } | null>(null);
   const [actionInFlight, setActionInFlight] = useState(false);
 
@@ -852,6 +886,7 @@ export default function SchedulerPage() {
     setConfirmCancelRegistrationId('');
     setActionMessage('');
     setCheckInHold(null);
+    setCheckInRestriction(null);
     showError('');
     const actedFor = typeof payload.athlete_id === 'string' ? payload.athlete_id : null;
     const movedOn = () => actedFor !== null && chosenAthleteRef.current !== actedFor;
@@ -875,6 +910,7 @@ export default function SchedulerPage() {
         lift_condition?: unknown;
         status?: string;
         hold_warning?: unknown;
+        restriction_note?: unknown;
         method?: string;
         recorded?: boolean;
         class_ids?: unknown[];
@@ -933,6 +969,8 @@ export default function SchedulerPage() {
       if (payload.action === 'attendance_checkin') {
         const warned = checkInHoldWarningFrom(result.hold_warning);
         setCheckInHold(warned ? { athleteId: String(payload.athlete_id ?? ''), hold: warned } : null);
+        const restricted = checkInRestrictionFrom(result.restriction_note);
+        setCheckInRestriction(restricted ? { athleteId: String(payload.athlete_id ?? ''), note: restricted } : null);
       }
       if (movedOn()) {
         // The athlete chosen now is someone else: a success for the one
@@ -1251,6 +1289,11 @@ export default function SchedulerPage() {
     </div>
   );
 
+  const shownCheckInRestriction = checkInRestriction
+    && checkInRestriction.athleteId === (role === 'athlete' ? targetAthleteForAthleteRole : targetAthleteForOthers)
+    ? checkInRestriction.note
+    : null;
+
   const shownCheckInHold = checkInHold
     && checkInHold.athleteId === (role === 'athlete' ? targetAthleteForAthleteRole : targetAthleteForOthers)
     ? checkInHold.hold
@@ -1362,6 +1405,7 @@ export default function SchedulerPage() {
               onChoose={(id) => {
                 setSelectedAthleteId(id);
                 setCheckInHold(null);
+                setCheckInRestriction(null);
               }}
               className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]"
             />
@@ -1722,6 +1766,7 @@ export default function SchedulerPage() {
                     onChange={(e) => {
                       chooseClass(e.target.value);
                       setCheckInHold(null);
+                      setCheckInRestriction(null);
                     }}
                     className="input"
                   >
@@ -1881,6 +1926,26 @@ export default function SchedulerPage() {
                       <p className="t-eyebrow">Training hold: could not be read</p>
                       <p className="t-body mt-[var(--s3)] font-semibold">
                         The check-in was saved, but whether this athlete is under a training hold is UNKNOWN. Do not read this as &quot;no hold&quot;.
+                      </p>
+                    </div>
+                  ) : null}
+                  {/* A USA Boxing medical restriction in force (RESTRICT-1, 18B-F1): the
+                      Restricted mark, never the medical-stop mark (OW25-38 A). Warn only. */}
+                  {shownCheckInRestriction && shownCheckInRestriction.kind !== 'unreadable' ? (
+                    <div className="rounded-[var(--r-md)] border-2 border-[color:var(--restricted)] p-[var(--s4)]" role="status" data-testid="check-in-restriction">
+                      <p className="t-eyebrow flex flex-wrap items-center gap-[var(--s2)]"><RestrictedMark />USA Boxing medical restriction on file</p>
+                      <p className="t-body mt-[var(--s3)] font-semibold">
+                        {shownCheckInRestriction.kind === 'in_force'
+                          ? checkInRestrictionWords(shownCheckInRestriction)
+                          : 'The end date and release are not shown to you here. The check-in was NOT blocked.'}
+                      </p>
+                    </div>
+                  ) : null}
+                  {shownCheckInRestriction?.kind === 'unreadable' ? (
+                    <div className="rounded-[var(--r-md)] border-2 border-[color:var(--restricted)] p-[var(--s4)]" role="status" data-testid="check-in-restriction-unread">
+                      <p className="t-eyebrow">Medical restriction: could not be checked</p>
+                      <p className="t-body mt-[var(--s3)] font-semibold">
+                        The check-in was saved, but whether a USA Boxing medical restriction is in force is UNKNOWN. Do not read this as &quot;none&quot;.
                       </p>
                     </div>
                   ) : null}

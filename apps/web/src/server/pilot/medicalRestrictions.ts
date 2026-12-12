@@ -721,6 +721,58 @@ export async function familyMedicalRestriction(
   return { on_file: true, minimum_end_date: note.minimum_end_date, release_needed: note.release_needed };
 }
 
+/**
+ * familyMedicalRestriction for many members in ONE query (RESTRICT-1, 18B-F1:
+ * Cleared Tonight and the bulk class check-in). The same three fields, by the
+ * same rule: a member is in the map only when a restriction blocks them on
+ * `day` (the probe's WHERE, restrictionBlocksOn); the end date is the latest of
+ * those blocking, and a release is needed if ANY of them lacks one dated on or
+ * before `day` (medicalRestrictionNote's rule). Members with none are absent.
+ * medicalRestrictions.pg.test.ts holds it to familyMedicalRestriction.
+ *
+ * Missing table (42P01) reads as an empty map, the probe's pre-migration
+ * contract; every other error propagates, so the caller can say "could not be
+ * read". Never the source, loss of consciousness, note, incident or dates
+ * other than the minimum end date.
+ */
+export async function familyMedicalRestrictionsFor(
+  organizationId: string,
+  athleteIds: readonly string[],
+  day: string,
+): Promise<Map<string, FamilyMedicalRestriction>> {
+  if (typeof organizationId !== 'string' || !organizationId.trim()) {
+    throw new Error('MEDICAL_RESTRICTION_PROBE_BAD_INPUT: organization is required');
+  }
+  if (typeof day !== 'string' || !ISO_DAY.test(day)) {
+    throw new Error('MEDICAL_RESTRICTION_PROBE_BAD_INPUT: day must be YYYY-MM-DD');
+  }
+  const found = new Map<string, FamilyMedicalRestriction>();
+  const ids = [...new Set(athleteIds.filter((id) => typeof id === 'string' && id.trim() !== ''))];
+  if (ids.length === 0) return found;
+  let rows: Array<{ athlete_id: string; minimum_end_date: string; release_needed: boolean }>;
+  try {
+    rows = await query<{ athlete_id: string; minimum_end_date: string; release_needed: boolean }>(
+      `select athlete_id,
+              max(minimum_end_date)::text as minimum_end_date,
+              bool_or(release_signed_on is null or release_signed_on > $3::date) as release_needed
+         from pilot.medical_restrictions
+        where organization_id = $1 and athlete_id = any($2::text[])
+          and voided_at is null
+          and start_date <= $3::date
+          and not (release_signed_on is not null and release_signed_on <= $3::date and $3::date > minimum_end_date)
+        group by athlete_id`,
+      [organizationId, ids, day],
+    );
+  } catch (error) {
+    if (!isMissingTableError(error)) throw error;
+    return found;
+  }
+  for (const row of rows) {
+    found.set(row.athlete_id, { on_file: true, minimum_end_date: row.minimum_end_date, release_needed: row.release_needed === true });
+  }
+  return found;
+}
+
 // ---------------------------------------------------------------------------
 // PER-PATH CHECKS. Each save path's own facts (its day, its contact level)
 // are read here, so every P22 database read lives in this one module.

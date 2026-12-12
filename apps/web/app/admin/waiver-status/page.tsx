@@ -26,17 +26,21 @@ type WaiverStatus = 'signed' | 'declined' | 'withdrawn' | 'missing';
  * as the route sends it (src/server/pilot/clearedTonight.ts; Jason,
  * OD-2026-10-08-006 A-Q19: "Build one answer").
  *
- * The answer follows training holds and medical clearance, the two rules the
- * app already has, and "Why" lists those two. Waivers, photo and media
+ * The answer follows training holds, medical clearance and a USA Boxing
+ * medical restriction, the three rules the app already has, and "Why" lists
+ * those three (RESTRICT-1, 18B-F1; a restriction in force reads "Cleared, no
+ * sparring", Overwatch Q2 A on #2671). Waivers, photo and media
  * consent and open violations are listed apart, under "Also on file", and
  * never change it. Nothing on this screen stops anyone training.
  */
-type TonightAnswer = 'cleared' | 'cleared_to_train' | 'cleared_no_contact' | 'not_cleared' | 'unavailable';
+type TonightAnswer = 'cleared' | 'cleared_to_train' | 'cleared_no_sparring' | 'cleared_no_contact' | 'not_cleared' | 'unavailable';
 
 interface Tonight {
   answer: TonightAnswer;
   hold: { scope: string; athlete_explanation: string; lift_condition_text: string; expires_at: string | null } | null | 'unavailable';
   medical: { status: string; current: boolean; expires_at: string | null } | 'unavailable';
+  /** A restriction blocking sparring today (only these two fields), none, or not read. Absent from an older server. */
+  restriction?: { minimum_end_date: string; release_needed: boolean } | null | 'unavailable';
   waivers: Array<{ type: TrackedWaiverType; status: WaiverStatus; recorded_on: string | null }>;
   media_consent:
     | { basis: 'guardian'; status: WaiverStatus }
@@ -66,6 +70,10 @@ const TONIGHT_BADGE: Record<TonightAnswer, { rung: string; glyph: string; label:
   // athlete, so the answer does not say it: same rung and glyph as cleared,
   // with the medical clearance stated beside it as what is on file.
   cleared_to_train: { rung: 'badge--cleared', glyph: '✓', label: 'Cleared to train' },
+  // A USA Boxing medical restriction in force (no sparring; training below
+  // sparring continues): the Restricted mark, never the medical-stop mark
+  // (OD-2026-11-17-009 ruling 5, OW25-38 A; Overwatch Q2 A on #2671).
+  cleared_no_sparring: { rung: 'badge--restricted', glyph: '▲', label: 'Cleared, no sparring' },
   cleared_no_contact: { rung: 'badge--monitor', glyph: '◉', label: 'Cleared, no contact' },
   not_cleared: { rung: 'badge--locked', glyph: '✕', label: 'Not cleared' },
   unavailable: { rung: 'badge--restricted', glyph: '▲', label: 'Could not be read' },
@@ -195,6 +203,19 @@ function tonightReasons(tonight: Tonight): { why: string[]; alsoOnFile: string[]
     lines.push('Medical clearance: could not be read.');
   } else {
     lines.push(`Medical clearance: ${medicalWords(tonight.medical)}.`);
+  }
+
+  // The restriction as the member's own notice words it (MedicalRestrictionNotice),
+  // without its "training below sparring" clause: the answer says that.
+  if (tonight.restriction === 'unavailable') {
+    lines.push('USA Boxing medical restriction: could not be read.');
+  } else if (tonight.restriction === null) {
+    lines.push('USA Boxing medical restriction: none in force.');
+  } else if (tonight.restriction) {
+    const day = formatCalendarDay(tonight.restriction.minimum_end_date);
+    lines.push(tonight.restriction.release_needed
+      ? `USA Boxing medical restriction: no sparring until ${day} has passed and a physician’s release is on file.`
+      : `USA Boxing medical restriction: no sparring until ${day} has passed.`);
   }
 
   for (const waiver of tonight.waivers) {

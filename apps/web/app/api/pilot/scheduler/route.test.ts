@@ -36,6 +36,7 @@ import {
   withdrawSchedulerCoachingRequest,
 } from '@/src/server/pilot/schedulerDb';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
+import { familyMedicalRestrictionsFor } from '@/src/server/pilot/medicalRestrictions';
 
 jest.mock('@/src/server/pilot/http', () => {
   const actual = jest.requireActual('@/src/server/pilot/http');
@@ -110,6 +111,13 @@ jest.mock('@/src/server/pilot/db', () => ({
   sanitizedSqlState: jest.fn(),
 }));
 
+// The restriction read at check-in (RESTRICT-1): the real module, with its one
+// batched read faked; none in force unless a test says otherwise.
+jest.mock('@/src/server/pilot/medicalRestrictions', () => ({
+  ...jest.requireActual('@/src/server/pilot/medicalRestrictions'),
+  familyMedicalRestrictionsFor: jest.fn(),
+}));
+
 jest.mock('@/src/server/pilot/safetyGateMatrix', () => ({
   recordSafetyGateEvaluation: jest.fn().mockResolvedValue({ evaluation_id: 'eval-1' }),
   getSafetyGateDefinition: jest.fn().mockResolvedValue({ gate_id: 'gate-1', gate_key: 'training_hold', active_flag: true }),
@@ -140,6 +148,7 @@ const classRecord = {
 };
 
 beforeEach(() => {
+  (familyMedicalRestrictionsFor as jest.Mock).mockResolvedValue(new Map());
   mockAssertCanAct.mockResolvedValue(undefined);
   // Re-dated each test, so a run that crosses midnight still has a class today.
   mockGetClass.mockResolvedValue({ ...classRecord, start_at: new Date().toISOString() });
@@ -3258,5 +3267,146 @@ describe('GET /api/pilot/scheduler: parent_review_applies and viewer_is_adult (A
     const body = await (await GET(new NextRequest('http://localhost/api/pilot/scheduler'))).json();
     expect(body.viewer_is_adult).toBe(false);
     expect(body.registrations[0].parent_review_applies).toBe(false);
+  });
+});
+
+/*
+ * RESTRICT-1 (REVIEW-3P 18B-F1; Overwatch GO on #2691). A USA Boxing medical
+ * restriction at class check-in follows the hold's rule ("Warn only, both
+ * places"): the mark is stored, the staff member is told, and a read that
+ * throws or hangs never fails or holds up the mark. An athlete or guardian
+ * checking in gets no restriction key at all.
+ */
+describe('attendance check-in names a medical restriction in force, and blocks nothing', () => {
+  const mockRestrictions = familyMedicalRestrictionsFor as jest.Mock;
+  const mockQueryOne = queryOne as jest.Mock;
+  const IN_FORCE = { on_file: true as const, minimum_end_date: '2026-12-20', release_needed: true };
+  const checkIn = (athleteId = 'ATH-1') =>
+    jsonRequest({ action: 'attendance_checkin', class_id: 'class-1', athlete_id: athleteId, status: 'present' });
+
+  beforeEach(() => {
+    mockQueryOne.mockResolvedValue(null); // no hold
+  });
+  afterEach(() => {
+    mockQueryOne.mockReset();
+  });
+
+  test.each(['coach', 'organization_admin', 'admin'])('%s: the mark is stored and the answer names the restriction (three fields only)', async (role) => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal(role, { accountId: role === 'coach' ? 'acct-coach-1' : 'acct-caller' }));
+    mockRestrictions.mockResolvedValueOnce(new Map([['ATH-1', IN_FORCE]]));
+
+    const response = await POST(checkIn());
+
+    expect(response.status).toBe(200);
+    expect(mockUpsertAttendance).toHaveBeenCalledTimes(1);
+    const body = await response.json();
+    expect(body.restriction_note).toEqual({ on_file: true, minimum_end_date: '2026-12-20', release_needed: true });
+    expect(mockRestrictions).toHaveBeenCalledWith('org-1', ['ATH-1'], expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/));
+  });
+
+  test('none in force: no restriction key, the answer as it was', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-coach-1' }));
+    const response = await POST(checkIn());
+    expect(await response.json()).toEqual({ ok: true, class_id: 'class-1', athlete_id: 'ATH-1', method: 'coach_override', recorded: true });
+  });
+
+  test.each(['athlete', 'parent'])('a %s checking in gets no restriction_note key at all, and nothing is read', async (role) => {
+    mockRestrictions.mockResolvedValue(new Map([['ATH-1', IN_FORCE]]));
+    mockRequirePrincipal.mockResolvedValueOnce(
+      role === 'athlete' ? principal('athlete', { athleteId: 'ATH-1' }) : principal('parent', { accountId: 'acct-parent-1' }),
+    );
+    const response = await POST(
+      role === 'athlete' ? jsonRequest({ action: 'attendance_checkin', class_id: 'class-1', status: 'present' }) : checkIn(),
+    );
+    expect(response.status).toBe(200);
+    const raw = await response.text();
+    expect(raw).not.toContain('restriction');
+    expect(Object.keys(JSON.parse(raw)).sort()).toEqual(['athlete_id', 'class_id', 'method', 'ok', 'recorded']);
+    expect(mockRestrictions).not.toHaveBeenCalled();
+  });
+
+  test('a read that throws: the mark is stored, 200, and the note says it could not be read', async () => {
+    const errors = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-coach-1' }));
+    mockRestrictions.mockRejectedValueOnce(new Error('connection reset for ATH-1'));
+
+    const response = await POST(checkIn());
+
+    expect(response.status).toBe(200);
+    expect(mockUpsertAttendance).toHaveBeenCalledTimes(1);
+    expect((await response.json()).restriction_note).toBe('unreadable');
+    expect(JSON.stringify(errors.mock.calls)).not.toMatch(/ATH-1|connection reset/);
+    errors.mockRestore();
+  });
+
+  test('a read that hangs: the answer comes back within the time limit, mark stored, note unreadable', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
+    const errors = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-coach-1' }));
+      mockRestrictions.mockReturnValueOnce(new Promise(() => undefined));
+
+      const pending = POST(checkIn());
+      await jest.advanceTimersByTimeAsync(2000);
+      const response = await pending;
+
+      expect(response.status).toBe(200);
+      expect(mockUpsertAttendance).toHaveBeenCalledTimes(1);
+      expect((await response.json()).restriction_note).toBe('unreadable');
+    } finally {
+      errors.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  test('an athlete beyond the coach\'s reach: on file, nothing more', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-coach-1' }));
+    mockListRegistered.mockResolvedValueOnce(['ATH-NOT-MINE']);
+    mockGymAthleteIds.mockResolvedValueOnce(['ATH-1']);
+    mockRestrictions.mockResolvedValueOnce(new Map([['ATH-NOT-MINE', IN_FORCE]]));
+
+    const response = await POST(checkIn('ATH-NOT-MINE'));
+
+    const body = await response.json();
+    expect(body.restriction_note).toEqual({ on_file: true, details_withheld: true });
+    expect(JSON.stringify(body)).not.toContain('2026-12-20');
+  });
+
+  test('bulk: one read for the whole batch; each restricted athlete named; every mark stored', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-coach-1' }));
+    (query as jest.Mock).mockResolvedValue([]); // no holds
+    mockRestrictions.mockResolvedValueOnce(new Map([['ATH-2', { ...IN_FORCE, release_needed: false }]]));
+
+    const response = await POST(jsonRequest({
+      action: 'bulk_attendance_checkin',
+      class_id: 'class-1',
+      entries: [{ athlete_id: 'ATH-1', status: 'present' }, { athlete_id: 'ATH-2', status: 'present' }],
+    }));
+
+    expect(response.status).toBe(200);
+    expect(mockBulkUpsertAttendance.mock.calls[0][1]).toHaveLength(2);
+    expect(mockRestrictions).toHaveBeenCalledTimes(1);
+    expect(mockRestrictions).toHaveBeenCalledWith('org-1', ['ATH-1', 'ATH-2'], expect.any(String));
+    expect((await response.json()).restriction_notes).toEqual([
+      { athlete_id: 'ATH-2', on_file: true, minimum_end_date: '2026-12-20', release_needed: false },
+    ]);
+    (query as jest.Mock).mockReset();
+  });
+
+  test('bulk: a failed read says so, never "none", and every mark is stored', async () => {
+    const errors = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-coach-1' }));
+    (query as jest.Mock).mockResolvedValue([]);
+    mockRestrictions.mockRejectedValueOnce(new Error('boom'));
+
+    const response = await POST(jsonRequest({
+      action: 'bulk_attendance_checkin', class_id: 'class-1', entries: [{ athlete_id: 'ATH-1', status: 'present' }],
+    }));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ marked_count: 1, restriction_notes_unreadable: true });
+    expect(mockBulkUpsertAttendance).toHaveBeenCalledTimes(1);
+    (query as jest.Mock).mockReset();
+    errors.mockRestore();
   });
 });

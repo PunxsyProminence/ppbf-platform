@@ -32,6 +32,10 @@ jest.mock('./guardianConsent', () => ({
 jest.mock('./compliance', () => ({
   countOpenViolationsByAthlete: jest.fn(),
 }));
+jest.mock('./medicalRestrictions', () => ({
+  ...jest.requireActual('./medicalRestrictions'),
+  familyMedicalRestrictionsFor: jest.fn(),
+}));
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -46,6 +50,7 @@ import {
 } from './clearedTonight';
 import { countOpenViolationsByAthlete } from './compliance';
 import { readOwnMediaConsent } from './guardianConsent';
+import { familyMedicalRestrictionsFor, restrictionBlocksOn, type GateFields } from './medicalRestrictions';
 import {
   getLatestMedicalAdministrativeStatus,
   type MedicalAdministrativeStatusValue,
@@ -59,6 +64,7 @@ const mockHolds = jest.mocked(listTrainingHolds);
 const mockMedical = jest.mocked(getLatestMedicalAdministrativeStatus);
 const mockViolations = jest.mocked(countOpenViolationsByAthlete);
 const mockOwn = jest.mocked(readOwnMediaConsent);
+const mockRestrictions = jest.mocked(familyMedicalRestrictionsFor);
 
 const NOW = new Date('2026-10-11T22:00:00.000Z');
 
@@ -253,6 +259,7 @@ describe('getOrganizationClearedTonight', () => {
     mockHolds.mockResolvedValue([]);
     mockMedical.mockResolvedValue(medicalRow('cleared'));
     mockViolations.mockResolvedValue(new Map());
+    mockRestrictions.mockResolvedValue(new Map());
   });
 
   afterEach(() => {
@@ -272,6 +279,7 @@ describe('getOrganizationClearedTonight', () => {
         answer: 'cleared',
         hold: null,
         medical: { status: 'cleared', current: true, expires_at: null },
+        restriction: null,
         waivers: [
           { type: 'general', status: 'signed', recorded_on: '2026-09-02' },
           { type: 'medical_release', status: 'signed', recorded_on: '2026-09-02' },
@@ -487,5 +495,143 @@ describe('getOrganizationClearedTonight', () => {
     expect(rows[0].tonight.answer).toBe('cleared');
     expect(rows[1].tonight.hold).toMatchObject({ scope: 'all_training' });
     expect(rows[1].tonight.answer).toBe('not_cleared');
+  });
+});
+
+/*
+ * RESTRICT-1 (REVIEW-3P 18B-F1; Overwatch Q2 A on #2671, GO on #2691): a USA
+ * Boxing medical restriction in force is part of the one answer. "Cleared, no
+ * sparring" sits between "Cleared to train" and "Cleared, no contact"; a hold
+ * with it gives the hold's answer; a restriction nobody could read never lets
+ * the answer say "Cleared" or "Cleared, no contact".
+ */
+describe('a medical restriction in the answer', () => {
+  const IN_FORCE = { minimum_end_date: '2026-10-20', release_needed: true };
+
+  test.each<[string, ClearedTonightHoldRead, ClearedTonightMedicalRead, string]>([
+    ['a restriction alone, clearance in force', null, CLEARED, 'cleared_no_sparring'],
+    ['a restriction and no clearance on file', null, medicalRead('no_record'), 'cleared_no_sparring'],
+    ['a restriction and a conditioning-only hold', holdRead('conditioning_only'), CLEARED, 'cleared_no_sparring'],
+    ['a restriction and a contact-only hold: the hold\'s answer', holdRead('contact_only'), CLEARED, 'cleared_no_contact'],
+    ['a restriction and an all-training hold: the hold\'s answer', holdRead('all_training'), CLEARED, 'not_cleared'],
+    ['a restriction and a restricted medical record', null, medicalRead('restricted'), 'cleared_no_contact'],
+  ])('%s', (_name, hold, medical, expected) => {
+    expect(clearedTonightAnswer(hold, medical, IN_FORCE)).toBe(expected);
+  });
+
+  test('no restriction in force changes nothing', () => {
+    expect(clearedTonightAnswer(null, CLEARED, null)).toBe('cleared');
+    expect(clearedTonightAnswer(holdRead('contact_only'), CLEARED, null)).toBe('cleared_no_contact');
+  });
+
+  // Overwatch GO on #2691: each of the three.
+  test('a restriction nobody could read is never "Cleared", never "Cleared, no contact": unavailable', () => {
+    expect(clearedTonightAnswer(null, CLEARED, 'unavailable')).toBe('unavailable');
+    expect(clearedTonightAnswer(holdRead('contact_only'), CLEARED, 'unavailable')).toBe('unavailable');
+    expect(clearedTonightAnswer(null, medicalRead('restricted'), 'unavailable')).toBe('unavailable');
+  });
+
+  test('a known "not cleared" still stands with the restriction unread', () => {
+    expect(clearedTonightAnswer(holdRead('all_training'), CLEARED, 'unavailable')).toBe('not_cleared');
+    expect(clearedTonightAnswer(null, medicalRead('not_cleared'), 'unavailable')).toBe('not_cleared');
+  });
+});
+
+describe('getOrganizationClearedTonight reads restrictions', () => {
+  let errorSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockRoster.mockResolvedValue([rosterEntry(), rosterEntry({ athleteId: 'ath-2', athleteName: 'Sam R.' })]);
+    mockHolds.mockResolvedValue([]);
+    mockMedical.mockResolvedValue(medicalRow('cleared'));
+    mockViolations.mockResolvedValue(new Map());
+  });
+
+  afterEach(() => {
+    errorSpy.mockRestore();
+    jest.clearAllMocks();
+  });
+
+  test('one read for the whole roster, on the gym day; only the three fields reach the answer', async () => {
+    mockRestrictions.mockResolvedValue(new Map([
+      ['ath-2', { on_file: true as const, minimum_end_date: '2026-10-20', release_needed: false }],
+    ]));
+    // 01:00 UTC on 10-12 is still 10-11 at the gym (America/New_York).
+    const rows = await getOrganizationClearedTonight('org-1', new Date('2026-10-12T01:00:00.000Z'));
+
+    expect(mockRestrictions).toHaveBeenCalledTimes(1);
+    expect(mockRestrictions).toHaveBeenCalledWith('org-1', ['ath-1', 'ath-2'], '2026-10-11');
+    expect(rows[0].tonight.restriction).toBeNull();
+    expect(rows[0].tonight.answer).toBe('cleared');
+    expect(rows[1].tonight.restriction).toEqual({ minimum_end_date: '2026-10-20', release_needed: false });
+    expect(rows[1].tonight.answer).toBe('cleared_no_sparring');
+  });
+
+  test('a hold and a restriction: the hold\'s answer, and both are on the row', async () => {
+    mockHolds.mockResolvedValue([holdRow({ athlete_id: 'ath-2', scope: 'contact_only' })]);
+    mockRestrictions.mockResolvedValue(new Map([
+      ['ath-2', { on_file: true as const, minimum_end_date: '2026-10-20', release_needed: true }],
+    ]));
+    const rows = await getOrganizationClearedTonight('org-1', NOW);
+    expect(rows[1].tonight.answer).toBe('cleared_no_contact');
+    expect(rows[1].tonight.hold).toMatchObject({ scope: 'contact_only' });
+    expect(rows[1].tonight.restriction).toEqual({ minimum_end_date: '2026-10-20', release_needed: true });
+  });
+
+  test('a restriction read that fails is unavailable for every athlete, and logged without the athlete', async () => {
+    mockRestrictions.mockRejectedValue(new Error('restriction read failed for ath-2'));
+    const rows = await getOrganizationClearedTonight('org-1', NOW);
+    expect(rows.map((row) => [row.tonight.restriction, row.tonight.answer])).toEqual([
+      ['unavailable', 'unavailable'],
+      ['unavailable', 'unavailable'],
+    ]);
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toMatch(/ath-2|failed for/);
+  });
+
+  /*
+   * The gym-day boundary (Overwatch GO on #2691). The read is the gate's own
+   * rule (restrictionBlocksOn; its SQL is held to it in
+   * medicalRestrictions.pg.test.ts), asked on the gym day of `now`. Under P22
+   * (OW25-05 A) a restriction lifts after its minimum end date only once a
+   * release is on file: past the end date with none, it still blocks.
+   */
+  describe('the gym day the restriction is read on', () => {
+    function restrictionOnFile(fields: Partial<GateFields>) {
+      const row: GateFields = { start_date: '2026-10-01', minimum_end_date: '2026-10-10', release_signed_on: null, voided_at: null, ...fields };
+      mockRestrictions.mockImplementation(async (_org, ids, day) => new Map(
+        restrictionBlocksOn(row, day)
+          ? ids.map((id) => [id, { on_file: true as const, minimum_end_date: row.minimum_end_date, release_needed: row.release_signed_on === null || row.release_signed_on > day }])
+          : [],
+      ));
+    }
+    // 22:00 UTC on 10-11 is 18:00 at the gym on 10-11.
+    const ON_OCT_11 = new Date('2026-10-11T22:00:00.000Z');
+
+    test('last day yesterday, release on file: no longer changes the answer', async () => {
+      restrictionOnFile({ minimum_end_date: '2026-10-10', release_signed_on: '2026-10-09' });
+      const [row] = await getOrganizationClearedTonight('org-1', ON_OCT_11);
+      expect(row.tonight.restriction).toBeNull();
+      expect(row.tonight.answer).toBe('cleared');
+    });
+
+    test('last day today: still "Cleared, no sparring"', async () => {
+      restrictionOnFile({ minimum_end_date: '2026-10-11', release_signed_on: '2026-10-09' });
+      const [row] = await getOrganizationClearedTonight('org-1', ON_OCT_11);
+      expect(row.tonight.answer).toBe('cleared_no_sparring');
+    });
+
+    test('last day yesterday, no release on file: still restricted, a release needed (OW25-05 A)', async () => {
+      restrictionOnFile({ minimum_end_date: '2026-10-10' });
+      const [row] = await getOrganizationClearedTonight('org-1', ON_OCT_11);
+      expect(row.tonight.restriction).toEqual({ minimum_end_date: '2026-10-10', release_needed: true });
+      expect(row.tonight.answer).toBe('cleared_no_sparring');
+    });
+
+    test('just after midnight UTC is still yesterday at the gym', async () => {
+      restrictionOnFile({ minimum_end_date: '2026-10-11', release_signed_on: '2026-10-09' });
+      const [row] = await getOrganizationClearedTonight('org-1', new Date('2026-10-12T02:00:00.000Z'));
+      expect(row.tonight.answer).toBe('cleared_no_sparring');
+    });
   });
 });
