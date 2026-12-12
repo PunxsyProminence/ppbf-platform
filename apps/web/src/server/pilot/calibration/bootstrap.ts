@@ -3,7 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { writePilotAuditEvent } from '../audit';
 import { getAccountRoleInOrganization } from '../auth';
 import type { PilotRole } from '../contracts';
-import { queryOne } from '../db';
+import type { PoolClient } from 'pg';
+
+import { queryOne, withTransaction } from '../db';
 import {
   assertVideoClippable,
   createCalibrationClip,
@@ -294,22 +296,12 @@ async function assertCreatorInOrganization(
  * gap; a record of something that never happened is a fabricated fact, and this
  * subsystem exists not to produce those.
  *
- * IT IS NOT ATOMIC WITH THAT INSERT, AND CANNOT BE FROM HERE.
- * writePilotAuditEvent takes its own pooled connection, exactly as
- * createCalibrationProject and createCalibrationClip do -- the same reason the
- * catch below gives for why the two creates are not one transaction. Atomicity
- * would mean giving those two functions a client parameter, which is a change
- * to projects.ts rather than to its caller, and a different slice.
- *
- * The repository DOES have a transactional audit precedent, and it is named
- * here rather than left for a reviewer to raise: pilot.shadow_audit_entries
- * says in its own header that every write path in that loop writes its audit
- * row "inside the same transaction as its primary write". It does not transfer.
- * That is a second, purpose-built table written by code that already holds a
- * client; this is pilot.audit_events, reached through a shared helper, from a
- * caller that holds no client and may not hand one down. Which is a real
- * limitation, so the failure behaviour below is written to be honest about it
- * rather than to hide it.
+ * IT IS WRITTEN ON THE SAME TRANSACTION AS THAT INSERT (HALFSAVE-1, 19I-F5).
+ * writePilotAuditEvent takes a client, and createCalibrationProject and
+ * createCalibrationClip now take one too, so the study, its audit row, the clip
+ * and its audit row commit together or not at all. That is the precedent
+ * pilot.shadow_audit_entries already sets ("inside the same transaction as its
+ * primary write"), now for pilot.audit_events.
  */
 async function recordCalibrationCreation(input: {
   organizationId: string;
@@ -318,7 +310,7 @@ async function recordCalibrationCreation(input: {
   entityType: 'calibration_project' | 'calibration_clip';
   entityId: string;
   details: Record<string, unknown>;
-}): Promise<void> {
+}, client: PoolClient): Promise<void> {
   await writePilotAuditEvent({
     event_type: 'create',
     actor_account_id: input.actorAccountId,
@@ -328,7 +320,7 @@ async function recordCalibrationCreation(input: {
     entity_id: input.entityId,
     details: input.details,
     shadow_mirror: false,
-  });
+  }, client);
 }
 
 /**
@@ -341,10 +333,10 @@ async function recordCalibrationCreation(input: {
  * bootstrap at a quarantined video would create an empty draft study and then
  * fail, and the operator's next attempt would be their second study.
  *
- * That covers the source and nothing else. A clip refused on its own merits
- * -- no width, an empty code, a duplicate code -- is refused after the study
- * exists, and the study stays. See the catch below, which names it rather
- * than pretending otherwise.
+ * A clip refused on its own merits -- no width, an empty code, a duplicate code
+ * -- is refused after the study's insert, inside the same transaction, so the
+ * study goes with it (HALFSAVE-1, 19I-F5): a failed bootstrap leaves nothing,
+ * and the operator's next run can use the same name.
  *
  * The ids are minted here with randomUUID, the same way the annotation-set
  * and event routes mint theirs, because both services require the caller to
@@ -361,10 +353,8 @@ async function recordCalibrationCreation(input: {
  * swallowed. The whole point of OD-2026-08-28-007's second half is that the
  * act is recorded; a bootstrap that printed PASS while its record had failed to
  * write would be worse than today, because an operator would then believe an
- * audit trail existed. Nothing can be rolled back from here -- see
- * recordCalibrationCreation on why the writes cannot share a transaction -- so
- * the refusal names exactly what was left behind instead, which is the posture
- * this module already takes towards the stranded study below.
+ * audit trail existed. All four writes share one transaction, so a failed audit
+ * write rolls back the rows it would have recorded: nothing is left unaudited.
  */
 export async function bootstrapCalibrationClip(
   request: CalibrationBootstrapRequest,
@@ -398,15 +388,19 @@ export async function bootstrapCalibrationClip(
     request.organizationId,
   );
 
-  const project = await createCalibrationProject({
-    organizationId: request.organizationId,
-    calibrationProjectId: randomUUID(),
-    name: request.projectName,
-    ontologyVersion: PROJECT_CREATION_ONTOLOGY_VERSION,
-    createdByAccountId: request.createdByAccountId,
-  });
+  // ONE TRANSACTION (HALFSAVE-1, 19I-F5): the study, its audit row, the clip
+  // and its audit row commit together. Any failure -- a refused clip, a failed
+  // audit write -- rolls all four back, so a failed bootstrap leaves no empty
+  // study behind under that name, and no audit row for a row that is not there.
+  return withTransaction(async (client) => {
+    const project = await createCalibrationProject({
+      organizationId: request.organizationId,
+      calibrationProjectId: randomUUID(),
+      name: request.projectName,
+      ontologyVersion: PROJECT_CREATION_ONTOLOGY_VERSION,
+      createdByAccountId: request.createdByAccountId,
+    }, client);
 
-  try {
     await recordCalibrationCreation({
       organizationId: project.organization_id,
       // The value the ROW carries, not the one the request asked for. They are
@@ -424,59 +418,31 @@ export async function bootstrapCalibrationClip(
         // the only place a later reader can check it against a timestamp.
         status: project.status,
       },
-    });
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(
-      `${reason} -- the study "${project.name}" (${project.calibration_project_id}) was `
-      + 'created before its audit record could be written and still exists, unaudited and '
-      + 'with no clips. Re-run with a different --project-name, or use that study.',
-      { cause: error },
-    );
-  }
+    }, client);
 
-  let clip: CalibrationClipRow;
+    let clip: CalibrationClipRow;
+    try {
+      clip = await createCalibrationClip({
+        organizationId: request.organizationId,
+        calibrationClipId: randomUUID(),
+        calibrationProjectId: project.calibration_project_id,
+        videoSessionId: request.videoSessionId,
+        clipCode: request.clipCode,
+        startMs: request.startMs,
+        endMs: request.endMs,
+        primarySamplingReason: request.primarySamplingReason,
+        createdByAccountId: request.createdByAccountId,
+      }, client);
+    } catch (error) {
+      // Said so the operator knows a re-run with the same name is safe.
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `${reason} -- the clip was refused, so the study "${project.name}" was not kept: `
+        + 'nothing was written. Fix the clip and run it again.',
+        { cause: error },
+      );
+    }
 
-  try {
-    clip = await createCalibrationClip({
-      organizationId: request.organizationId,
-      calibrationClipId: randomUUID(),
-      calibrationProjectId: project.calibration_project_id,
-      videoSessionId: request.videoSessionId,
-      clipCode: request.clipCode,
-      startMs: request.startMs,
-      endMs: request.endMs,
-      primarySamplingReason: request.primarySamplingReason,
-      createdByAccountId: request.createdByAccountId,
-    });
-  } catch (error) {
-    // THE STUDY SURVIVES A REFUSED CLIP, and saying so is the whole of this
-    // catch. The two writes cannot be made one transaction from here:
-    // createCalibrationProject and createCalibrationClip each take their own
-    // pooled connection and neither accepts a client, so atomicity would be a
-    // change to projects.ts rather than to its caller -- a different slice.
-    //
-    // What can be fixed here is the operator being left to discover it. A
-    // study name is unique per organization, so a silent survivor turns the
-    // obvious next move -- run it again with the same name -- into a
-    // collision with a row nobody knew existed. Naming it costs one sentence
-    // and makes the failure recoverable.
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(
-      `${reason} -- the study "${project.name}" (${project.calibration_project_id}) was `
-      + 'created before the clip was refused and still exists, with no clips. Re-run with a '
-      + 'different --project-name, or use that study.',
-      { cause: error },
-    );
-  }
-
-  // OUTSIDE THE CATCH ABOVE, DELIBERATELY. Folded in, a failure here would be
-  // reported with that message -- "created before the clip was refused" -- and
-  // the clip was not refused, it was created. An audit failure that describes
-  // itself as a clip refusal sends the operator looking for a clip problem
-  // that does not exist, in a module whose entire argument is that a record
-  // nobody can correct later is worse than no record.
-  try {
     await recordCalibrationCreation({
       organizationId: clip.organization_id,
       actorAccountId: clip.created_by_account_id,
@@ -498,17 +464,8 @@ export async function bootstrapCalibrationClip(
         // here would enlist a relationship gate in a question it was not
         // written to answer.
       },
-    });
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(
-      `${reason} -- the study "${project.name}" (${project.calibration_project_id}) and its `
-      + `clip ${clip.clip_code} (${clip.calibration_clip_id}) were created before the audit `
-      + 'record for the clip could be written, and both still exist. Re-run with a different '
-      + '--project-name, or use that study.',
-      { cause: error },
-    );
-  }
+    }, client);
 
-  return { project, clip };
+    return { project, clip };
+  });
 }

@@ -68,6 +68,28 @@ const TIMED_STEPS: Record<string, number[]> = {
   wtp_01de3f48606d4c: [1, 3], // Conditioning session A — SIT (TL-5a; details.time, "15 min" and "8 min")
 };
 
+/**
+ * Steps of the approved 8-Week Non-Contact Boxing Pilot rewrite (Weeks 1-8, Monday to Thursday; AI-approved 2026-12-11,
+ * PR 2651) that reuse a lane W4-8 warm-up drill as the step-1 warm-up. They name no typed line, so the "linked only
+ * from the steps they name" and "typed lines it held before" checks leave them out; this list is the whole exception
+ * and is asserted below (the drill, the step, and the contact level equal to the drill's).
+ */
+const PILOT_REWRITE_REUSE: Record<string, string> = {
+  'wtp_f3044ebd171ebc 1': 'drl_40f93d01bd4b69', // Week 3 Tuesday
+  'wtp_7b6f797329d91b 1': 'drl_40f93d01bd4b69', // Week 3 Thursday
+  'wtp_3f6573472c50c7 1': 'drl_40f93d01bd4b69', // Week 4 Tuesday
+  'wtp_17da22ddb29563 1': 'drl_6a9ba21ab70739', // Week 4 Thursday
+  'wtp_ca3a759965b70e 1': 'drl_6a9ba21ab70739', // Week 5 Tuesday
+  'wtp_5a7345ebcdcd9f 1': 'drl_6a9ba21ab70739', // Week 5 Thursday
+  'wtp_7f86a79e132aaf 1': 'drl_40f93d01bd4b69', // Week 6 Tuesday
+  'wtp_a64f28f2e6be20 1': 'drl_6a9ba21ab70739', // Week 6 Thursday
+  'wtp_11b682b96a73c4 1': 'drl_6a9ba21ab70739', // Week 7 Monday
+  'wtp_0e197b7b863cbc 1': 'drl_6a9ba21ab70739', // Week 7 Wednesday
+  'wtp_7f959c8afe1f72 1': 'drl_6a9ba21ab70739', // Week 7 Thursday
+  'wtp_2baa98806e5a72 1': 'drl_40f93d01bd4b69', // Week 8 Tuesday
+};
+const isPilotReuse = (item: Row) => PILOT_REWRITE_REUSE[`${item.template_id} ${item.ordinal}`] === item.drill_id;
+
 type Row = Record<string, string>;
 
 const parseProblems: string[] = [];
@@ -117,6 +139,9 @@ function blockMinutes(blockTime: unknown): number | null {
   if (b < 60 && d < 60 && inBound((c * 60 + d - (a * 60 + b)) / 60)) return (c * 60 + d - (a * 60 + b)) / 60;
   return null;
 }
+
+const laneById = () => new Map(laneDrills.map((drill) => [drill.drill_id, drill]));
+const namedBy = (item: Row) => laneDrills.some((drill) => drill.drill_id === item.drill_id && namedSteps(drill).steps.includes(`${item.template_id} ${item.ordinal}`));
 
 function closeNames(a: string, b: string): boolean {
   return a === b || ` ${b} `.includes(` ${a} `) || ` ${a} `.includes(` ${b} `);
@@ -228,7 +253,7 @@ describe('lane W4-8 drills for the typed steps of the mixed templates (committed
 
   it('quote, for every template whose steps they link, exactly the typed lines it held before, and label that template', () => {
     const laneById = new Map(laneDrills.map((drill) => [drill.drill_id, drill]));
-    const linkedTemplates = new Set(items.filter((item) => laneById.has(item.drill_id)).map((item) => item.template_id));
+    const linkedTemplates = new Set(items.filter((item) => laneById.has(item.drill_id) && !isPilotReuse(item)).map((item) => item.template_id));
     expect([...linkedTemplates].sort()).toEqual(Object.keys(LINKED_LINES_SHA256).sort());
     const templateRows = rows('workout-templates/seed_workout_templates.csv');
     for (const [templateId, expected] of Object.entries(LINKED_LINES_SHA256)) {
@@ -289,9 +314,18 @@ describe('lane W4-8 drills for the typed steps of the mixed templates (committed
     }
   });
 
+  it('are reused by the approved pilot rewrite on exactly the listed steps, at their own contact level', () => {
+    const reused = items.filter((item) => laneById().has(item.drill_id) && !namedBy(item));
+    expect(reused.map((item) => `${item.template_id} ${item.ordinal}`).sort()).toEqual(Object.keys(PILOT_REWRITE_REUSE).sort());
+    for (const item of reused) {
+      expect({ step: `${item.template_id} ${item.ordinal}`, drill: item.drill_id, contact: item.contact_level || 'none' })
+        .toEqual({ step: `${item.template_id} ${item.ordinal}`, drill: PILOT_REWRITE_REUSE[`${item.template_id} ${item.ordinal}`], contact: laneById().get(item.drill_id)?.contact_level });
+    }
+  });
+
   it('are linked only from the steps they name', () => {
     const named = new Map(laneDrills.map((drill) => [drill.drill_id, new Set(namedSteps(drill).steps)]));
-    for (const item of items.filter((candidate) => named.has(candidate.drill_id))) {
+    for (const item of items.filter((candidate) => named.has(candidate.drill_id) && !isPilotReuse(candidate))) {
       expect({ drill: item.drill_id, step: `${item.template_id} ${item.ordinal}`, named: named.get(item.drill_id)?.has(`${item.template_id} ${item.ordinal}`) })
         .toEqual({ drill: item.drill_id, step: `${item.template_id} ${item.ordinal}`, named: true });
     }

@@ -271,11 +271,10 @@ async function countOf(table: string): Promise<number> {
 /** Makes the audit INSERT for one entity_type fail, for the duration of one fn.
  *
  * A REAL DATABASE REFUSAL, not a jest mock of the audit module. The behaviour
- * under test is what survives when the audit write fails AFTER the row it
- * describes has already committed on a different pooled connection -- which is
- * a fact about two connections and no transaction, and a mock cannot produce
- * it. The trigger is dropped in a finally so one failing case cannot leave
- * every later one refusing to audit.
+ * under test is what is left when the audit write fails after the row it
+ * describes was inserted on the same transaction (HALFSAVE-1, 19I-F5): nothing,
+ * which only a real rollback can show. The trigger is dropped in a finally so
+ * one failing case cannot leave every later one refusing to audit.
  */
 async function withAuditWritesRefusedFor<T>(
   entityType: string,
@@ -575,41 +574,31 @@ describe('a source the platform will not open is refused, and leaves nothing beh
   });
 });
 
-describe('a clip refused on its own merits, after the study already exists', () => {
-  test('leaves the study behind, and SAYS SO, naming it', async () => {
-    // THE HONEST VERSION OF THE LIMITATION. The source gate runs before the
-    // project is written, so a bad source costs nothing -- but a clip refused
-    // for its own reasons is refused after the project INSERT has committed,
-    // and the two writes cannot be one transaction from the caller's side.
-    //
-    // Study names are unique per organization, so a survivor nobody was told
-    // about turns the obvious retry into a collision with a row the operator
-    // does not know exists. The refusal names it instead.
-    const before = await projectCount();
+describe('a clip refused on its own merits, after the study insert (HALFSAVE-1, 19I-F5)', () => {
+  test('leaves no study behind and says so, and the same name can be used again', async () => {
+    // The study insert and the clip insert share one transaction, so a clip
+    // refused for its own reasons takes the study with it: a failed bootstrap
+    // leaves no empty study under that name, and no audit row for one.
+    const projectsBefore = await projectCount();
+    const auditBefore = await countOf('pilot.audit_events');
     const transposed = request({
       projectName: 'Round two, offsets transposed',
       startMs: 97_004,
       endMs: 91_337,
     });
 
-    // One refusal carrying both halves: why the clip was refused, and what
-    // was left behind.
     await expect(bootstrap.bootstrapCalibrationClip(transposed)).rejects.toThrow(
-      /a clip must end after it starts[\s\S]*Round two, offsets transposed[\s\S]*still exists, with no clips/,
+      /a clip must end after it starts[\s\S]*Round two, offsets transposed[\s\S]*nothing was written/,
     );
-    expect(await projectCount()).toBe(before + 1);
+    expect(await projectCount()).toBe(projectsBefore);
+    expect(await countOf('pilot.audit_events')).toBe(auditBefore);
+    expect((await calibration.listCalibrationProjects(ORG_ID))
+      .filter((row) => row.name === 'Round two, offsets transposed')).toEqual([]);
 
-    // And THIS is why the survivor has to be named. The obvious next move --
-    // fix the offsets, run it again -- now collides with a study the operator
-    // would otherwise have no idea existed.
-    await expect(bootstrap.bootstrapCalibrationClip({ ...transposed, endMs: 99_000 }))
-      .rejects.toThrow(/pilot_calibration_projects_name_uq/);
-    expect(await projectCount()).toBe(before + 1);
-
-    const [survivor] = (await calibration.listCalibrationProjects(ORG_ID))
-      .filter((row) => row.name === 'Round two, offsets transposed');
-    expect(await calibration.listCalibrationClips(ORG_ID, survivor.calibration_project_id))
-      .toEqual([]);
+    // The obvious next move -- fix the offsets, run it again -- now works.
+    const { project } = await bootstrap.bootstrapCalibrationClip({ ...transposed, endMs: 99_000 });
+    expect(project.name).toBe('Round two, offsets transposed');
+    expect(await projectCount()).toBe(projectsBefore + 1);
   });
 });
 
@@ -721,16 +710,13 @@ describe('the creation is recorded, not only stamped on the row', () => {
 });
 
 describe('when the audit write itself fails', () => {
-  test('the study is NOT rolled back, the failure is NOT swallowed, and the refusal names the survivor', async () => {
-    // THE DECISION THIS ASSERTS. The audit write cannot share a transaction
-    // with the insert it describes -- writePilotAuditEvent, like both creators,
-    // takes its own pooled connection, and giving them a client parameter is a
-    // change to projects.ts and a different slice. So one of two things has to
-    // happen when it fails, and swallowing it is the wrong one: the operator
-    // would be told PASS and would then believe an audit trail existed. It
-    // throws, and the message names what was left behind, exactly as the
-    // stranded-study refusal does.
-    const before = await projectCount();
+  test('a failed study audit row rolls the study back: nothing is left, and the failure is not swallowed', async () => {
+    // The audit row is written on the study's own transaction (HALFSAVE-1,
+    // 19I-F5). A failed audit write still throws -- an operator told PASS would
+    // believe an audit trail existed -- and now leaves no unaudited study.
+    const projectsBefore = await projectCount();
+    const clipsBefore = await countOf('pilot.calibration_clips');
+    const auditBefore = await countOf('pilot.audit_events');
     const name = 'Round three, audit refused';
 
     const error = await withAuditWritesRefusedFor('calibration_project', () =>
@@ -740,30 +726,16 @@ describe('when the audit write itself fails', () => {
 
     expect(error).not.toBeNull();
     expect(error?.message).toMatch(/AUDIT_WRITE_REFUSED_BY_TEST/);
-    expect(error?.message).toMatch(/created before its audit record could be written/);
-    expect(error?.message).toContain(name);
-
-    // The study committed on its own connection and is still there. Nothing in
-    // this module can undo that, so the refusal admits it.
-    expect(await projectCount()).toBe(before + 1);
-    const [survivor] = (await calibration.listCalibrationProjects(ORG_ID))
-      .filter((row) => row.name === name);
-    expect(survivor).toBeDefined();
-    expect(await auditRowsFor(survivor.calibration_project_id)).toEqual([]);
-
-    // AND THE CLIP WAS NEVER ATTEMPTED. This is what separates "throws" from
-    // "logs and carries on": a swallowing implementation reaches the clip
-    // insert and returns a result.
-    expect(await calibration.listCalibrationClips(ORG_ID, survivor.calibration_project_id))
-      .toEqual([]);
+    expect(await projectCount()).toBe(projectsBefore);
+    expect(await countOf('pilot.audit_events')).toBe(auditBefore);
+    expect(await countOf('pilot.calibration_clips')).toBe(clipsBefore);
+    expect((await calibration.listCalibrationProjects(ORG_ID)).filter((row) => row.name === name)).toEqual([]);
   });
 
-  test('a failure on the CLIP audit row does not report itself as a refused clip', async () => {
-    // The clip audit write sits OUTSIDE the stranded-study catch on purpose.
-    // Folded inside it, this failure would be reported as "created before the
-    // clip was refused" -- and the clip was created, not refused, so an
-    // operator would go looking for a clip problem that does not exist.
-    const before = await projectCount();
+  test('a failed CLIP audit row rolls back the clip, the study and the study audit row, and is not called a refused clip', async () => {
+    const projectsBefore = await projectCount();
+    const clipsBefore = await countOf('pilot.calibration_clips');
+    const auditBefore = await countOf('pilot.audit_events');
     const name = 'Round four, clip audit refused';
 
     const error = await withAuditWritesRefusedFor('calibration_clip', () =>
@@ -773,18 +745,9 @@ describe('when the audit write itself fails', () => {
 
     expect(error).not.toBeNull();
     expect(error?.message).toMatch(/AUDIT_WRITE_REFUSED_BY_TEST/);
-    expect(error?.message).toMatch(/created before the audit record for the clip could be written/);
     expect(error?.message).not.toMatch(/the clip was refused/);
-
-    // Both rows exist. The study's audit row was written before the clip's was
-    // refused, so the record is partial rather than absent -- and the message
-    // above is what tells the operator which half is missing.
-    expect(await projectCount()).toBe(before + 1);
-    const [survivor] = (await calibration.listCalibrationProjects(ORG_ID))
-      .filter((row) => row.name === name);
-    const clips = await calibration.listCalibrationClips(ORG_ID, survivor.calibration_project_id);
-    expect(clips).toHaveLength(1);
-    expect(await auditRowsFor(survivor.calibration_project_id)).toHaveLength(1);
-    expect(await auditRowsFor(clips[0].calibration_clip_id)).toEqual([]);
+    expect(await projectCount()).toBe(projectsBefore);
+    expect(await countOf('pilot.calibration_clips')).toBe(clipsBefore);
+    expect(await countOf('pilot.audit_events')).toBe(auditBefore);
   });
 });

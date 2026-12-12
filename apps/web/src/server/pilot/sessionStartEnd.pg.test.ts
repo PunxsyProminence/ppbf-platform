@@ -292,6 +292,53 @@ describe('getSessionStartEnd on the real effective view', () => {
     expect(c.last_tally).toEqual({ met: 1, targeted: 2 });
   });
 
+  test('ATTREAD-1: a coach correction replaces the partly-done mark', async () => {
+    const day = daysAgo(3);
+    const ids = await six(`${day} 18:00`, [12, 11, 12, 9, 10, 9]);
+    const coach = coachOf(ORG);
+    for (const [n, id] of ids.entries()) {
+      await client.query(
+        `insert into pilot.training_attempt_partials (organization_id, attempt_id, held, did_not_hold, marked_by_account_id)
+         values ($1, $2, 'h', 'd', $3)`, [ORG, id, coach]);
+      if (n === 0) {
+        await client.query(
+          `insert into pilot.training_attempt_reviews
+             (organization_id, review_id, attempt_id, review_state, corrected_target_value, corrected_achieved_value,
+              corrected_made, reason, reviewed_by_account_id)
+           values ($1, 'rev-pc', $2, 'corrected', 10, 11, true, 'counted again', $3)`, [ORG, id, coach]);
+      }
+    }
+    const [c] = (await getSessionStartEnd(ORG, ATHLETE, 30)).comparisons;
+    expect(c.partly_done_count).toBe(5);
+    expect(c.first[0]).toMatchObject({ achieved: 11, outcome: 'met' });
+  });
+
+  test.each([
+    [2000, false, 'keeps the oldest session whole'],
+    [2001, true, 'leaves out the oldest session, which may be cut'],
+  ])('ATTREAD-1: %i rows in the period: read_full %s, %s', async (total, readFull) => {
+    const older = daysAgo(5);
+    const newer = daysAgo(2);
+    const rowsOlder = 10;
+    // The newest day takes the rest, one attempt every 20 seconds from 06:00.
+    const insert = (day: string, count: number, startSeconds: number) => client.query(
+      `insert into pilot.training_attempts
+         (organization_id, attempt_id, athlete_id, context_type, context_id, metric_kind, direction,
+          target_value, achieved_value, made, note, attempted_at, recorded_by_account_id)
+       select $1, 'bulk-' || $2::text || '-' || g, $3, 'session', null, 'reps', 'at_least', 10, 12, true, 'n',
+              ($4::date + make_interval(secs => $5::int + g * 20))::timestamp at time zone '${GYM_TZ}', $6
+         from generate_series(1, $7::int) g`,
+      [ORG, day, ATHLETE, day, startSeconds, coachOf(ORG), count],
+    );
+    await insert(older, rowsOlder, 6 * 3600);
+    await insert(newer, total - rowsOlder, 6 * 3600);
+    const readout = await getSessionStartEnd(ORG, ATHLETE, 30);
+    expect(readout.read_full).toBe(readFull);
+    expect(readout.comparisons.map((x) => x.gym_day).sort()).toEqual(
+      readFull ? [newer] : [older, newer].sort(),
+    );
+  });
+
   test('time is read by its stored at_most direction, and a recorded session id groups ahead of the day', async () => {
     const day = daysAgo(4);
     await six(`${day} 09:00`, [55, 56, 55, 62, 63, 64], { metric: 'time_seconds', direction: 'at_most', target: 60, contextId: 'sess-a' });
