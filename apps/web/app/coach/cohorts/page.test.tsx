@@ -509,7 +509,13 @@ describe('coach cohorts page -- signing an athlete off into a room (25F-F2)', ()
   });
 
   // GET of the rules, GET of the report (`first`), and the sign-off write under test.
-  function withSignoff(first: ReturnType<typeof report>, write: (init: RequestInit) => Response, reread = first) {
+  // `reread` answers every report read after the first: a report, or a
+  // function for a failing read.
+  function withSignoff(
+    first: ReturnType<typeof report>,
+    write: (init: RequestInit) => Response,
+    reread: ReturnType<typeof report> | (() => Response) = first,
+  ) {
     const calls: { url: string; init?: RequestInit }[] = [];
     let reads = 0;
     const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -518,7 +524,8 @@ describe('coach cohorts page -- signing an athlete off into a room (25F-F2)', ()
       if (url.endsWith('/signoffs')) return write(init ?? {});
       if (url.includes('athlete_id=')) {
         reads += 1;
-        return jsonResponse({ report: reads === 1 ? first : reread });
+        if (reads === 1) return jsonResponse({ report: first });
+        return typeof reread === 'function' ? reread() : jsonResponse({ report: reread });
       }
       return jsonResponse({ levels: LEVELS, cohorts: [OPEN_FLOOR, SPARRING] });
     });
@@ -665,6 +672,7 @@ describe('coach cohorts page -- signing an athlete off into a room (25F-F2)', ()
     expect(await screen.findByRole('button', { name: 'Signing off…' })).toBeDisabled();
     expect(screen.getByLabelText(/athlete id/i)).toBeDisabled();
     expect(screen.getByRole('button', { name: /look up/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save level' })).toBeDisabled();
     await act(async () => {
       finish(jsonResponse({ result: { changed: true }, report: fitsOpen({ signoff: SIGNOFF }) }));
     });
@@ -672,14 +680,140 @@ describe('coach cohorts page -- signing an athlete off into a room (25F-F2)', ()
     expect(screen.getByRole('button', { name: 'Withdraw sign-off' })).not.toBeDisabled();
   });
 
-  it('clears a sign-off error when another athlete id is typed', async () => {
+  it('never carries one athlete\'s sign-off error to the next athlete\'s same room', async () => {
     withSignoff(fitsOpen(), () => jsonResponse({ error: 'boom' }, false, 500));
     await openReport();
     await click('Sign off for this room');
     expect(await screen.findByText('That sign-off could not be saved.')).toBeInTheDocument();
 
+    // Another athlete whose report has the same room.
     fireEvent.change(screen.getByLabelText(/athlete id/i), { target: { value: 'ath-2' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /look up/i }));
+    });
+    expect(await screen.findByRole('button', { name: 'Sign off for this room' })).toBeInTheDocument();
 
     expect(screen.queryByText('That sign-off could not be saved.')).not.toBeInTheDocument();
+  });
+
+  it('clears a sign-off error once a level is saved, because the rooms have changed', async () => {
+    withSignoff(fitsOpen(), () => jsonResponse({ error: 'COHORT_NOT_FIT' }, false, 409));
+    await openReport();
+    await click('Sign off for this room');
+    expect(await screen.findByText('The rules for this room no longer pass, so it was not signed off.')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Level'), { target: { value: 'exploring' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save level' }));
+    });
+
+    expect(screen.queryByText('The rules for this room no longer pass, so it was not signed off.')).not.toBeInTheDocument();
+  });
+
+  it('announces a recorded sign-off and a withdrawn one', async () => {
+    let signed = false;
+    withSignoff(fitsOpen(), (init) => {
+      signed = init.method === 'POST';
+      return jsonResponse({
+        result: { changed: true },
+        report: signed ? fitsOpen({ signoff: SIGNOFF }) : fitsOpen(),
+      });
+    });
+    await openReport();
+
+    await click('Sign off for this room');
+    expect(await screen.findByRole('status')).toHaveTextContent('Signed off.');
+
+    await click('Withdraw sign-off');
+    expect(await screen.findByRole('status')).toHaveTextContent('Sign-off withdrawn.');
+  });
+
+  it('a failed withdraw says withdrawn, not saved', async () => {
+    withSignoff(fitsOpen({ signoff: SIGNOFF }), () => jsonResponse({ error: 'boom' }, false, 500));
+    await openReport();
+
+    await click('Withdraw sign-off');
+
+    expect(await screen.findByText('That sign-off could not be withdrawn.')).toBeInTheDocument();
+  });
+
+  it.each([
+    [404, 'This room is no longer offered, so it was not signed off.'],
+    [400, 'This room no longer needs a sign-off, so nothing was recorded.'],
+  ])('a %s from the route has its own words and re-reads the rooms', async (status, words) => {
+    const calls = withSignoff(fitsOpen(), () => jsonResponse({ error: 'x' }, false, status), fitsOpen({ requires_coach_approval: false }));
+    await openReport();
+
+    await click('Sign off for this room');
+
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    expect(calls.filter((call) => call.url.includes('athlete_id=ath-1'))).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Sign off for this room' })).not.toBeInTheDocument();
+  });
+
+  it('a network failure shows the fixed words, not the browser\'s', async () => {
+    withSignoff(fitsOpen(), () => { throw new TypeError('Failed to fetch'); });
+    await openReport();
+
+    await click('Sign off for this room');
+
+    expect(await screen.findByText('That sign-off could not be saved.')).toBeInTheDocument();
+    expect(screen.queryByText(/failed to fetch/i)).not.toBeInTheDocument();
+  });
+
+  it('keeps the 409 words when the re-read itself fails', async () => {
+    withSignoff(fitsOpen(), () => jsonResponse({ error: 'COHORT_NOT_FIT' }, false, 409), () => { throw new TypeError('Failed to fetch'); });
+    await openReport();
+
+    await click('Sign off for this room');
+
+    expect(await screen.findByText('The rules for this room no longer pass, so it was not signed off.')).toBeInTheDocument();
+    expect(screen.queryByText(/failed to fetch/i)).not.toBeInTheDocument();
+  });
+
+  it('a saved sign-off whose answer cannot be read re-reads the rooms instead of reporting a failure', async () => {
+    withSignoff(
+      fitsOpen(),
+      () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected token <'); } }) as unknown as Response,
+      fitsOpen({ signoff: SIGNOFF }),
+    );
+    await openReport();
+
+    await click('Sign off for this room');
+
+    expect(await screen.findByText(`Signed off by Coach Example on ${DAY}.`)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText(/unexpected token/i)).not.toBeInTheDocument();
+  });
+
+  it('leaves out a date it cannot read rather than printing it', async () => {
+    withSignoff(fitsOpen({ signoff: { ...SIGNOFF, signed_off_at: 'not a date' } }), () => jsonResponse({}));
+    await openReport();
+
+    expect(screen.getByText('Signed off by Coach Example.')).toBeInTheDocument();
+  });
+
+  it('locks the room\'s sign-off button while a level saves', async () => {
+    let finish: (response: Response) => void = () => {};
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'POST') return new Promise<Response>((resolve) => { finish = resolve; });
+      if (url.includes('athlete_id=')) return jsonResponse({ report: fitsOpen() });
+      return jsonResponse({ levels: LEVELS, cohorts: [OPEN_FLOOR, SPARRING] });
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    await openReport();
+
+    fireEvent.change(screen.getByLabelText('Level'), { target: { value: 'exploring' } });
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save level' }));
+    });
+
+    expect(await screen.findByRole('button', { name: 'Saving…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Sign off for this room' })).toBeDisabled();
+    await act(async () => {
+      finish(jsonResponse({ result: { changed: true }, report: fitsOpen() }));
+    });
+    expect(screen.getByRole('button', { name: 'Sign off for this room' })).not.toBeDisabled();
   });
 });

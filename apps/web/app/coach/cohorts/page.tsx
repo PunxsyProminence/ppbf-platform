@@ -95,6 +95,9 @@ function CoachCohorts() {
   // 25F-F2). One room at a time; the route decides who may.
   const [signoffBusy, setSignoffBusy] = useState<string | null>(null);
   const [signoffError, setSignoffError] = useState<{ cohortId: string; message: string } | null>(null);
+  // Announced to screen readers: the button the coach pressed is disabled
+  // while it saves, so the change itself must be said.
+  const [signoffNotice, setSignoffNotice] = useState<{ cohortId: string; message: string } | null>(null);
 
   // Everything the form holds belongs to one athlete. Cleared whenever the
   // athlete changes, so a note typed about one child (left behind by a failed
@@ -106,6 +109,7 @@ function CoachCohorts() {
     setSaveError('');
     setSaveMessage('');
     setSignoffError(null);
+    setSignoffNotice(null);
   }, []);
 
   const load = useCallback(async () => {
@@ -179,6 +183,10 @@ function CoachCohorts() {
   const saveLevel = useCallback(async () => {
     if (!report || levelKey === '') return;
     setSaving(true);
+    // A new level redraws the rooms; an earlier sign-off message would now
+    // describe a room that has changed.
+    setSignoffError(null);
+    setSignoffNotice(null);
     setSaveError('');
     setSaveMessage('');
     try {
@@ -217,34 +225,62 @@ function CoachCohorts() {
     const athlete = report.athlete_id;
     setSignoffBusy(cohortId);
     setSignoffError(null);
-    try {
-      const response = await fetch(`${apiBase()}/api/pilot/competence-cohorts/signoffs`, {
-        method,
-        credentials: 'include',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ athlete_id: athlete, cohort_id: cohortId }),
-      });
-      if (response.status === 403) throw new Error('You can only sign off athletes in your gym.');
-      if (response.status === 409) {
-        setSignoffError({ cohortId, message: 'The rules for this room no longer pass, so it was not signed off.' });
-        // Show the rooms as they now stand, so the reason is on screen.
+    setSignoffNotice(null);
+    const recording = method === 'POST';
+    const fail = (message: string) => setSignoffError({ cohortId, message });
+    // The rooms as they now stand. Run after any failure: the write may have
+    // landed even when its answer did not, and the reason belongs on screen.
+    const reread = async () => {
+      try {
         const again = await fetch(
           `${apiBase()}/api/pilot/competence-cohorts?athlete_id=${encodeURIComponent(athlete)}`,
           { method: 'GET', credentials: 'include' },
         );
-        if (again.ok) {
-          const fresh = (await again.json()) as { report?: Report };
-          if (fresh.report) setReport(fresh.report);
-        }
+        if (!again.ok) return;
+        const fresh = (await again.json()) as { report?: Report };
+        if (fresh.report) setReport(fresh.report);
+      } catch {
+        // The message already shown stands; the old rooms stay.
+      }
+    };
+    try {
+      let response: Response;
+      try {
+        response = await fetch(`${apiBase()}/api/pilot/competence-cohorts/signoffs`, {
+          method,
+          credentials: 'include',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ athlete_id: athlete, cohort_id: cohortId }),
+        });
+      } catch {
+        fail(recording ? 'That sign-off could not be saved.' : 'That sign-off could not be withdrawn.');
+        await reread();
         return;
       }
-      if (!response.ok) throw new Error('That sign-off could not be saved.');
-      const payload = (await response.json()) as { report?: Report };
-      if (payload.report) setReport(payload.report);
-    } catch (error) {
-      setSignoffError({
+      if (!response.ok) {
+        if (response.status === 403) {
+          fail(recording ? 'You can only sign off athletes in your gym.' : 'You can only withdraw sign-offs for athletes in your gym.');
+        } else if (response.status === 409) {
+          fail('The rules for this room no longer pass, so it was not signed off.');
+        } else if (response.status === 404) {
+          fail('This room is no longer offered, so it was not signed off.');
+        } else if (response.status === 400) {
+          fail('This room no longer needs a sign-off, so nothing was recorded.');
+        } else {
+          fail(recording ? 'That sign-off could not be saved.' : 'That sign-off could not be withdrawn.');
+        }
+        await reread();
+        return;
+      }
+      const payload = (await response.json().catch(() => null)) as { result?: { changed?: boolean }; report?: Report } | null;
+      if (payload?.report) setReport(payload.report);
+      else await reread();
+      const changed = payload?.result?.changed !== false;
+      setSignoffNotice({
         cohortId,
-        message: error instanceof Error ? error.message : 'That sign-off could not be saved.',
+        message: recording
+          ? (changed ? 'Signed off.' : 'Already signed off.')
+          : (changed ? 'Sign-off withdrawn.' : 'There was no sign-off to withdraw.'),
       });
     } finally {
       setSignoffBusy(null);
@@ -462,6 +498,12 @@ function CoachCohorts() {
                           ? (signoffBusy === fit.cohort_id ? 'Withdrawing…' : 'Withdraw sign-off')
                           : (signoffBusy === fit.cohort_id ? 'Signing off…' : 'Sign off for this room')}
                       </button>
+                    )}
+
+                    {signoffNotice?.cohortId === fit.cohort_id && (
+                      <p role="status" className="t-body mt-[var(--s2)] text-[length:var(--t-sm)] text-[color:var(--bone-300)]">
+                        {signoffNotice.message}
+                      </p>
                     )}
 
                     {signoffError?.cohortId === fit.cohort_id && (

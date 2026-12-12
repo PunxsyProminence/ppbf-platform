@@ -93,6 +93,7 @@ describe.each(handlers)('%s /api/pilot/competence-cohorts/signoffs', (method, ha
     mockRequirePrincipal.mockResolvedValue(principal({ role } as Partial<PilotPrincipal>));
     const response = await handler(request(method, BODY));
     expect(response.status).toBe(200);
+    expect(writer()).toHaveBeenCalledWith(expect.objectContaining({ role }), { athleteId: 'ath-1', cohortId: 'coh-1' });
   });
 
   it.each(['parent', 'athlete', 'volunteer', 'staff', 'board', 'platform_owner'])(
