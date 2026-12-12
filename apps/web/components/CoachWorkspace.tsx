@@ -3027,7 +3027,9 @@ export default function CoachWorkspace() {
         // so it may not depend on where the note sits in the whole feed, or a
         // note shared or withdrawn ahead of it would move the coach off the
         // note they are reading. The occurrence count only separates notes of
-        // the same athlete started at the same instant. No session id leaves
+        // the same athlete started at the same millisecond; for that rare pair
+        // the id is not stable (their order may swap between reads, and a
+        // withdrawal of the first shifts the second). No session id leaves
         // the server.
         id: `${base}:${occurrence}`,
         kind: 'Shared session note',
