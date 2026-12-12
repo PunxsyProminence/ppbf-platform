@@ -152,6 +152,8 @@ export interface VersionedDatasetConfig {
     children: ReadonlyMap<FileSpec, readonly Readonly<Record<string, string>>[]>;
     rootFromPackage: boolean;
     childrenFromPackage: ReadonlySet<FileSpec>;
+    /** The stored version's children, when there is one. */
+    storedChildren?: ReadonlyMap<FileSpec, readonly Readonly<Record<string, string>>[]>;
   }): { root: Record<string, string>; children: Map<FileSpec, Record<string, string>[]> };
 }
 
@@ -799,14 +801,21 @@ export function versionedDatasetEngine(config: VersionedDatasetConfig): DatasetE
             unit.reasons = [message];
             delete unit.fromVersion;
             delete unit.toVersion;
-            findings.push({ code: 'withdrawn_drill', file: from.file, column: carried.drill.name, key, message });
+            // No column: the step is not in the package, and neither file this can name holds its drill column.
+            findings.push({ code: 'withdrawn_drill', file: from.file, key, message });
           }
         }
         if ((unit.outcome === 'new' || unit.outcome === 'new_version') && root && config.deriveWritten) {
           // Decided on the package as given (so an unchanged item stays
           // unchanged); then what it writes is derived, and the hash re-taken on
           // that, so the plan hash binds what is written.
-          const derived = config.deriveWritten({ root, children, rootFromPackage: packageRoot !== undefined, childrenFromPackage });
+          const derived = config.deriveWritten({
+            root,
+            children,
+            rootFromPackage: packageRoot !== undefined,
+            childrenFromPackage,
+            storedChildren: head ? new Map(config.children.map((child) => [child.spec, storedChildren.get(child.spec)?.get(head.id) ?? []])) : undefined,
+          });
           root = derived.root;
           children = derived.children;
           unit.fileSha256 = unitHash(root, children);

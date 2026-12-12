@@ -54,9 +54,11 @@ import { childFile, versionedDatasetEngine } from './templateScriptVersions';
 //     re-rendered from the blocks this version writes, under its name; a
 //     hand-written one, or one of another format, is kept as stored. A package
 //     that sends renderings for the script is written as sent.
-//   - a root row carried from the stored version, when the package sends the
-//     blocks: total_minutes = statedLength(stored, last block's end). A root
-//     row in the package is written as the file says.
+//   - a root row carried from the stored version, when the package sends
+//     blocks whose minutes differ from the stored ones (the in-app edit's
+//     "minutes changed", sessionScriptAuthoring.ts): total_minutes =
+//     statedLength(stored, last block's end). A root row in the package is
+//     written as the file says.
 // Only for a version that will be written (templateScriptVersions.ts
 // deriveWritten): an unchanged script stays unchanged.
 
@@ -76,6 +78,7 @@ function deriveFromBlocks(unit: {
   children: ReadonlyMap<FileSpec, readonly Readonly<Cells>[]>;
   rootFromPackage: boolean;
   childrenFromPackage: ReadonlySet<FileSpec>;
+  storedChildren?: ReadonlyMap<FileSpec, readonly Readonly<Cells>[]>;
 }): { root: Cells; children: Map<FileSpec, Cells[]> } {
   // Rows are kept as the same objects (the engine locates a package row's
   // finding by it); only a rendering whose body changes is a new object.
@@ -83,7 +86,10 @@ function deriveFromBlocks(unit: {
   const children = new Map<FileSpec, Cells[]>([...unit.children].map(([spec, rows]) => [spec, [...rows] as Cells[]]));
   const blocks = [...(children.get(BLOCKS) ?? [])].sort((a, b) => minute(a.block_order) - minute(b.block_order));
 
-  if (!unit.rootFromPackage && unit.childrenFromPackage.has(BLOCKS) && blocks.length > 0) {
+  const minutes = (rows: readonly Readonly<Cells>[]) =>
+    rows.map((block) => `${minute(block.block_order)}:${minute(block.start_offset_min)}-${minute(block.end_offset_min)}`).sort().join('|');
+  const minutesMoved = minutes(blocks) !== minutes(unit.storedChildren?.get(BLOCKS) ?? []);
+  if (!unit.rootFromPackage && unit.childrenFromPackage.has(BLOCKS) && blocks.length > 0 && minutesMoved) {
     const lastEnd = blocks.reduce((last, block) => Math.max(last, minute(block.end_offset_min)), 0);
     const stated = root.total_minutes ? minute(root.total_minutes) : null;
     const length = statedLength(stated, lastEnd);

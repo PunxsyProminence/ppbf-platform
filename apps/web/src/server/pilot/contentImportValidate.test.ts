@@ -602,7 +602,9 @@ describe('row and group rules', () => {
       expect(codes(result)).toEqual(['step_contact_above_drill', 'step_contact_above_drill']);
       expect(result.blocking[0].message).toContain('conditioned');
       expect(result.blocking[0].message).toContain('light_technical');
-      expect(result.blocking[0].message).toContain('free_text_drill');
+      // Same rule as 27B-F4: a step in words is never issued, so the message no longer offers it.
+      expect(result.blocking[0].message).toContain("link a current drill from the gym's library at that contact");
+      expect(result.blocking[0].message).not.toContain('free_text_drill');
     });
 
     it('a step written in words is never compared', () => {

@@ -1281,6 +1281,14 @@ describe('session scripts', () => {
     const withRoot = scriptPackage([scriptRow(script, { total_minutes: '40' })], [blockRow(script, 1), blockRow(script, 2, { end_offset_min: '50' })], []);
     await applyCommitted(gym, admin, withRoot);
     expect((await stored(versionId('scr', script, 3))).total_minutes).toBe(40);
+
+    // Blocks only, words changed, minutes as stored: the length is kept as stated, as the in-app edit keeps it
+    // when no block's minutes move (sessionScriptAuthoring.ts), even though the stated 40 is shorter than the blocks.
+    const wordsOnly = { [BLOCKS_CSV]: csv(BLOCKS_CSV, [blockRow(script, 1, { what_to_say: 'Other words' }), blockRow(script, 2, { end_offset_min: '50' })]) };
+    await applyCommitted(gym, admin, wordsOnly);
+    const v4 = await stored(versionId('scr', script, 4));
+    expect(v4.total_minutes).toBe(40);
+    expect(v4.renderings.find((rendering) => rendering.format === 'cheat_sheet')?.body).toContain('Other words');
   });
 
   // 27B-F3: a step carried from the stored version is written again, so it gets the withdrawn-drill check a submitted step gets.
@@ -1304,8 +1312,8 @@ describe('session scripts', () => {
     };
     const planned = await plan(gym, admin, rootsOnly);
     expect(planned.blocking.map((finding) => [finding.code, finding.file, finding.key, finding.column])).toEqual([
-      ['withdrawn_drill', TEMPLATES_CSV, template, 'drill_id'],
-      ['withdrawn_drill', SCRIPTS_CSV, script, 'drill_id'],
+      ['withdrawn_drill', TEMPLATES_CSV, template, undefined],
+      ['withdrawn_drill', SCRIPTS_CSV, script, undefined],
     ]);
     expect(planned.blocking[0].message).toContain('kept from the stored version');
     expect(planned.blocking[0].message).toContain("a current drill from the gym's library in its place");
