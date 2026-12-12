@@ -186,24 +186,68 @@ export async function recordConfidenceEntry(input: {
   return (await asListed(input.actor, [row]))[0];
 }
 
-/** One athlete's live entries, newest day first, a page at a time after `before` (an entry_id). `before` may name an entry another coach has since removed: its own time and id still bound the page. */
+const CURSOR_PREFIX = 'c1.';
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DAY_SHAPE = /^\d{4}-\d{2}-\d{2}$/;
+const STAMP_SHAPE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d{1,6})?[+-]\d{2}(:\d{2})?$/;
+
+/** A place in the list: the day, time and id of the last entry sent. It names no organization and no athlete. */
+export type ConfidenceCursor = { observedOn: string; createdAt: string; entryId: string };
+
+export function encodeConfidenceCursor(cursor: ConfidenceCursor): string {
+  return CURSOR_PREFIX + Buffer.from(JSON.stringify([cursor.observedOn, cursor.createdAt, cursor.entryId])).toString('base64url');
+}
+
+/** True when the text is written as a cursor (whether or not it is a good one). */
+export const looksLikeConfidenceCursor = (text: string): boolean => text.startsWith(CURSOR_PREFIX);
+
+/** The place a cursor names, or null for a malformed one (which the list answers as an unknown id). */
+export function decodeConfidenceCursor(text: string): ConfidenceCursor | null {
+  if (!looksLikeConfidenceCursor(text) || text.length > 200) return null;
+  try {
+    const parts: unknown = JSON.parse(Buffer.from(text.slice(CURSOR_PREFIX.length), 'base64url').toString('utf8'));
+    if (!Array.isArray(parts) || parts.length !== 3 || !parts.every((part) => typeof part === 'string')) return null;
+    const [observedOn, createdAt, entryId] = parts as string[];
+    if (!DAY_SHAPE.test(observedOn) || !STAMP_SHAPE.test(createdAt) || !UUID_SHAPE.test(entryId)) return null;
+    if (new Date(`${observedOn}T00:00:00Z`).toISOString().slice(0, 10) !== observedOn) return null;
+    return { observedOn, createdAt, entryId };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * One athlete's live entries, newest day first, a page at a time after `before`: an entry_id (that
+ * entry must be live, or the page is empty, as for an unknown id) or a cursor (28D-F1: the place
+ * itself, so paging does not need the entry it came from to still be there). `next` is the cursor
+ * for the page after this one. A cursor is only a place in this athlete's list: the organization
+ * and athlete always come from the caller and the access check.
+ */
 export async function listConfidenceEntries(
   actor: ActorIdentity,
   athleteId: string,
-  before?: string | null,
-): Promise<{ entries: ListedConfidenceEntry[]; more: boolean }> {
+  before?: string | ConfidenceCursor | null,
+): Promise<{ entries: ListedConfidenceEntry[]; more: boolean; next: string | null }> {
   await assertConfidenceAccess(actor, athleteId);
-  const rows = await query<EntryRow>(
-    `select ${FIELDS} from pilot.confidence_entries f
+  const byPlace = typeof before === 'object' && before !== null;
+  const rows = await query<EntryRow & { cursor_created_at: string }>(
+    `select ${FIELDS}, f.created_at::text as cursor_created_at from pilot.confidence_entries f
       where f.organization_id = $1 and f.athlete_id = $2 and f.removed_at is null
-        and ($3::uuid is null or (f.observed_on, f.created_at, f.entry_id) < (
+        and (${byPlace
+    ? '(f.observed_on, f.created_at, f.entry_id) < ($4::date, $5::timestamptz, $6::uuid)'
+    : `$3::uuid is null or (f.observed_on, f.created_at, f.entry_id) < (
           select b.observed_on, b.created_at, b.entry_id from pilot.confidence_entries b
-           where b.organization_id = $1 and b.athlete_id = $2 and b.entry_id = $3::uuid))
+           where b.organization_id = $1 and b.athlete_id = $2 and b.entry_id = $3::uuid and b.removed_at is null)`})
       order by f.observed_on desc, f.created_at desc, f.entry_id desc
       limit ${PAGE_SIZE + 1}`,
-    [actor.organizationId, athleteId, before ?? null],
+    byPlace
+      ? [actor.organizationId, athleteId, null, before.observedOn, before.createdAt, before.entryId]
+      : [actor.organizationId, athleteId, before ?? null],
   );
-  return { entries: await asListed(actor, rows.slice(0, PAGE_SIZE)), more: rows.length > PAGE_SIZE };
+  const page = rows.slice(0, PAGE_SIZE);
+  const last = page[page.length - 1];
+  const next = last ? encodeConfidenceCursor({ observedOn: last.observed_on, createdAt: last.cursor_created_at, entryId: last.entry_id }) : null;
+  return { entries: await asListed(actor, page.map((row) => { const { cursor_created_at: placeOnly, ...shown } = row; void placeOnly; return shown; })), more: rows.length > PAGE_SIZE, next };
 }
 
 /** Hides one of the caller's OWN entries. The row stays and is never listed again. */

@@ -87,7 +87,7 @@ import { listBehaviourNotes } from './behaviourNotes';
 import { withTransaction } from './db';
 import { listFrustrationResponses, recordFrustrationResponse } from './frustrationResponses';
 import { listRecentCheckIns } from './athleteCheckIns';
-import { hideConfidenceEntry, listConfidenceEntries, recordConfidenceEntry } from './confidenceEntries';
+import { encodeConfidenceCursor, hideConfidenceEntry, listConfidenceEntries, recordConfidenceEntry } from './confidenceEntries';
 import { listResetEntries, recordResetEntry } from './resetEntries';
 import type { PilotRole } from './contracts';
 import { requirePrincipal } from './http';
@@ -888,18 +888,30 @@ describe('6. through the route (CONF-1b), on the full production schema', () => 
     expect(await rowCount()).toBe(before);
   });
 
-  it('pages from a removed entry\'s own time and id: the cursor entry may have been removed since it was listed (28D-F1)', async () => {
+  it('a cursor pages by its own place whether or not its entry was removed, and a removed entry\'s cursor answers as a made-up one with the same values (28D-F1)', async () => {
     as(R.coach, 'coach');
     const days = ['2001-03-03', '2001-03-02', '2001-03-01'];
     const ids: string[] = [];
     for (const observedOn of days) ids.push(((await record({ observedOn, whatShowedIt: `day ${observedOn}` })).body.entry as { entry_id: string }).entry_id);
+    const placed = (await routeClient.query(`select created_at::text as at from ${T} where entry_id = $1`, [ids[1]])).rows[0].at as string;
+    const cursor = (entryId: string) => encodeConfidenceCursor({ observedOn: days[1], createdAt: placed, entryId });
+    // The `next` the route sends is the last row's place and pages from there.
+    const first = await list();
+    expect(typeof first.body.next).toBe('string');
+    expect((await list(R.athlete, first.body.next as string)).body.entries).toEqual([]);
     expect((await remove(ids[1])).status).toBe(200);
-    const page = await list(R.athlete, ids[1]);
-    expect(page.status).toBe(200);
-    // The removed entry is not listed, and neither are the ones newer than it; the older one is.
-    expect((page.body.entries as Array<{ entry_id: string }>).map((e) => e.entry_id)).toEqual([ids[2]]);
-    // An id that names no entry of this athlete is still an unknown cursor: an empty page, never the whole list.
-    expect((await list(R.athlete, '00000000-0000-4000-8000-00000000dead')).body.entries as unknown[]).toHaveLength(0);
+    const fromRemoved = await list(R.athlete, cursor(ids[1]));
+    const madeUp = await list(R.athlete, cursor('00000000-0000-4000-8000-00000000c0f2'));
+    expect(fromRemoved.status).toBe(200);
+    // The removed entry is not listed, nor are newer ones; the older one is. Nothing says one was removed.
+    expect((fromRemoved.body.entries as Array<{ entry_id: string }>).map((e) => e.entry_id)).toEqual([ids[2]]);
+    expect(fromRemoved).toEqual(madeUp);
+    expect(fromRemoved.raw).not.toMatch(/remov/i);
+    // A malformed cursor answers as an unknown id does: an empty page.
+    const unknown = await list(R.athlete, '00000000-0000-4000-8000-00000000c0f3');
+    for (const bad of ['c1.', 'c1.!!!', `c1.${Buffer.from('[1,2]').toString('base64url')}`, `c1.${Buffer.from(JSON.stringify(['2001-13-40', placed, ids[1]])).toString('base64url')}`]) {
+      expect(await list(R.athlete, bad)).toEqual(unknown);
+    }
   });
 
   it('the module itself refuses a caller whose session claims a staff role their seat here does not hold', async () => {

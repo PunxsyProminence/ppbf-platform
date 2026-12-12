@@ -39,9 +39,11 @@ type Entry = {
   author_name: string;
   own: boolean;
 };
+// The route's own place in the list (`next`) and the day of the last entry it sent.
+type Cursor = { token: string; observed_on: string };
 type Read =
   | { state: 'loading' }
-  | { state: 'loaded'; words: Words; textMax: number; entries: Entry[]; more: boolean; cursor: Entry | null }
+  | { state: 'loaded'; words: Words; textMax: number; entries: Entry[]; more: boolean; cursor: Cursor | null }
   | { state: 'not_shown' }
   | { state: 'unavailable' };
 
@@ -69,6 +71,11 @@ export default function ConfidenceEntries({ athleteId }: { athleteId: string }) 
   const [removing, setRemoving] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
 
+  const cursorOf = (next: unknown, listed: Entry[]): Cursor | null => {
+    const last = listed[listed.length - 1];
+    return typeof next === 'string' && last ? { token: next, observed_on: last.observed_on } : null;
+  };
+
   async function page(before?: string): Promise<Read> {
     const response = await fetch(`${base}?athleteId=${encodeURIComponent(athleteId)}${before ? `&before=${encodeURIComponent(before)}` : ''}`, { credentials: 'include' });
     // The route answers an athlete the caller may not reach exactly as one that does not exist.
@@ -83,7 +90,7 @@ export default function ConfidenceEntries({ athleteId }: { athleteId: string }) 
     if (!entries.every((entry) => isEntry(entry, athleteId))) return { state: 'unavailable' };
     const textMax = typeof payload.text_max === 'number' ? payload.text_max : 500;
     const listed = entries as Entry[];
-    return { state: 'loaded', words: { moment, looked }, textMax, entries: listed, more: payload.more === true, cursor: listed[listed.length - 1] ?? null };
+    return { state: 'loaded', words: { moment, looked }, textMax, entries: listed, more: payload.more === true, cursor: cursorOf(payload.next, listed) };
   }
 
   useEffect(() => {
@@ -269,7 +276,7 @@ export default function ConfidenceEntries({ athleteId }: { athleteId: string }) 
           </ul>
         )}
         {more && cursor !== null ? (
-          <button type="button" className="btn btn--ghost min-h-[var(--tap)]" disabled={busy !== null} onClick={() => void older(cursor.entry_id)}>
+          <button type="button" className="btn btn--ghost min-h-[var(--tap)]" disabled={busy !== null} onClick={() => void older(cursor.token)}>
             {busy === 'older' ? 'Loading…' : 'Show older confidence entries'}
           </button>
         ) : null}
