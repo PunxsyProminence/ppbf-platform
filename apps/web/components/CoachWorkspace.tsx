@@ -2587,6 +2587,10 @@ export default function CoachWorkspace() {
       ? (sharedNotesRead.notes.find((shared) => shared.athlete_id === sessionNoteShownAthleteId)?.note ?? '')
       : null;
     const seen = sharedNoteSeenFor.current;
+    // A failed or loading needs-you read says nothing about the note, so the
+    // last LOADED answer is kept to compare the next one with; otherwise one
+    // failed read would hide a withdrawal that lands meanwhile.
+    if (key === null && seen.athleteId === sessionNoteShownAthleteId) return;
     sharedNoteSeenFor.current = { athleteId: sessionNoteShownAthleteId, key };
     if (!sessionNoteShownAthleteId || key === null) return;
     if (seen.athleteId === sessionNoteShownAthleteId && seen.key !== null && seen.key !== key) {

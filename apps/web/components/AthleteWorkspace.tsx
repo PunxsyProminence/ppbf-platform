@@ -2453,8 +2453,16 @@ export default function AthleteWorkspace() {
         setStoredSessions((current) => current.map((row) => (
           row.sessionId === session.sessionId ? { ...row, notes: value } : row
         )));
-        setEndedNoteDraft(null);
+        // Words typed while it was sending stay: only a draft that still says
+        // what was sent goes back to following the stored note.
+        setEndedNoteDraft((current) => (current && current.text.trim() !== value ? current : null));
         setEndedNoteSave({ sessionId: session.sessionId, state: 'saved', failedDraft: null });
+        if (value === NO_ATHLETE_NOTE_PLACEHOLDER) {
+          /* The box goes with the note, so the confirmation goes where the
+             check-out line is -- and replaces it, because "What you shared is
+             on the session for your coach to read" is no longer true. */
+          setBackendSyncMessage('Withdrawn. Your coach can no longer read that note.');
+        }
       } else {
         setEndedNoteSave({ sessionId: session.sessionId, state: 'failed', failedDraft: attemptedDraft });
       }

@@ -496,8 +496,9 @@ describe('withdrawing after check-out (SESSNOTE-1 PR b, 28C-F1)', () => {
       expect((await getTodaySessionNote(ORG_ID, ATHLETE_ID))?.note).toBe(ATHLETE_TEXT);
       expect((await listTodaySharedSessionNotes(ORG_ID, [ATHLETE_ID], 10)).notes.map((n) => n.note)).toEqual([ATHLETE_TEXT]);
 
-      // The ended-note box's Withdraw: the placeholder, completed_flag false.
-      const withdraw = await writeAs(WRITER, body({ notes: 'No athlete note provided at check-in.' }));
+      // The ended-note box's Withdraw, as the page sends it: the placeholder,
+      // the stored effort replayed, completed_flag false.
+      const withdraw = await writeAs(WRITER, body({ notes: 'No athlete note provided at check-in.', rpe: 6, rpe_method: 'athlete_post_session_self_report' }));
       expect(withdraw.status).toBe(200);
 
       expect((await getTodaySessionNote(ORG_ID, ATHLETE_ID))?.note ?? null).toBeNull();

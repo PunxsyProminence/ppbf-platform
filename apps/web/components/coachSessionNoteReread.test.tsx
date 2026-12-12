@@ -34,12 +34,16 @@ function jsonResponse(body: unknown, init?: { ok?: boolean; status?: number }): 
 /** What the coach routes answer right now; tests change these between reads. */
 let noteAnswer: () => Response;
 let sharedNotes: Array<Record<string, unknown>>;
+let sharedFails = false;
 
 function installFetch(): jest.Mock {
   const fetchMock = jest.fn(async (input: unknown) => {
     const url = String(input);
     if (url.includes('/api/pilot/coach/athlete-session-note')) return noteAnswer();
-    if (url.includes('/api/pilot/coach/shared-session-notes')) return jsonResponse({ ok: true, sharedNotes, truncated: false });
+    if (url.includes('/api/pilot/coach/shared-session-notes')) {
+      if (sharedFails) return jsonResponse({ error: 'x' }, { ok: false, status: 500 });
+      return jsonResponse({ ok: true, sharedNotes, truncated: false });
+    }
     if (url.includes('/api/pilot/coach/athlete-check-in')) return jsonResponse({ today: null });
     if (url.includes('/api/pilot/coach/athlete-body-mass')) return jsonResponse({ body_mass: null });
     if (url.includes('/api/pilot/coach/athlete-height')) return jsonResponse({ ok: true, readings: [] });
@@ -108,6 +112,7 @@ beforeEach(() => {
   jest.spyOn(console, 'error').mockImplementation(() => undefined);
   noteAnswer = () => jsonResponse({ today: { note: NOTE } });
   sharedNotes = [];
+  sharedFails = false;
 });
 
 afterEach(() => {
@@ -156,6 +161,28 @@ describe('the session-note panel follows a withdrawal without polling (SESSNOTE-
     expect(noteReads(fetchMock)).toHaveLength(1);
 
     // The athlete withdraws: both routes now say no note.
+    sharedNotes = [];
+    noteAnswer = () => jsonResponse({ today: { note: null } });
+    await act(async () => {
+      jest.advanceTimersByTime(10 * 60 * 1000);
+    });
+
+    expect(await within(notePanel()).findByText(NO_NOTE_WRITTEN)).toBeTruthy();
+    expect(noteReads(fetchMock)).toHaveLength(2);
+  });
+
+  test('one failed needs-you read in between does not hide a withdrawal from the panel', async () => {
+    sharedNotes = [{ athlete_id: 'ath_1', athlete_name: 'Jordan P.', note: NOTE, session_started_at: '2026-09-22T21:05:00.000Z' }];
+    const fetchMock = await renderAndPick('Jordan P.');
+    await within(notePanel()).findByText(/Ankle rolled at school yesterday\./);
+
+    sharedFails = true;
+    await act(async () => {
+      jest.advanceTimersByTime(10 * 60 * 1000);
+    });
+    expect(noteReads(fetchMock)).toHaveLength(1);
+
+    sharedFails = false;
     sharedNotes = [];
     noteAnswer = () => jsonResponse({ today: { note: null } });
     await act(async () => {
