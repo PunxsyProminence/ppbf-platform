@@ -14273,7 +14273,7 @@
     "missingGate": false,
     "looksWrong": "POST used as a read; a not-found session returns {found:false} before the athlete-access check, so session ids can be probed for existence within the gym.",
     "confidence": "high",
-    "notes": "requireRole (get/route.ts:12); getSessionById then assertActorCanAccessAthlete(principal, session.athlete_id). Read only (parser writesLikely wrong). Training session record for one athlete. Item three (#1558): the athlete gets named fields (familyRecordView.ts toFamilySession), not the storage row; staff unchanged.",
+    "notes": "requireRole (get/route.ts:12); getSessionById then assertActorCanAccessAthlete(principal, session.athlete_id). Read only (parser writesLikely wrong). Training session record for one athlete. Item three (#1558): the athlete gets named fields (familyRecordView.ts toFamilySession), not the storage row; staff unchanged. D18: an athlete 18 or over by stored dob reading their own session also gets session_type and enjoyment (toAdultOwnSession).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

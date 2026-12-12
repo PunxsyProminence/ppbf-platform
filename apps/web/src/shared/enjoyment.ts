@@ -8,9 +8,11 @@
 // matched to pilot_sessions_enjoyment_range in
 // pilot_slice_postgres_athlete_metrics_migration.sql. Optional: null is "not
 // answered", and nothing fills it in. The answer is the athlete's own, read by
-// staff; it is withheld from athlete and family session reads
-// (familyRecordView.ts SESSION_WITHHELD_FROM_FAMILY_FIELDS) until a ruling
-// says who reads it back. Labels are PROPOSED copy.
+// staff; it is withheld from family session reads and from athlete ones
+// (familyRecordView.ts SESSION_WITHHELD_FROM_FAMILY_FIELDS), except an athlete
+// 18 or over by the stored date of birth reading their own session
+// (toAdultOwnSession; D18, an AI decision under Jason's 2026-12-11 words).
+// Labels are PROPOSED copy.
 
 export const ENJOYMENT_QUESTION = 'How much did you enjoy it?';
 

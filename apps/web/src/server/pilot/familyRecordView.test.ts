@@ -5,15 +5,20 @@
  */
 
 import { getCoachDisplayName } from './achievements';
-import type { PilotAthlete, PilotCoachReview } from './contracts';
+import type { PilotAthlete, PilotCoachReview, PilotSessionRecord } from './contracts';
+import { queryOne } from './db';
 import {
+  athleteIsAdultOnFile,
   isFamilyRecordCaller,
+  toAdultOwnSession,
+  toFamilySession,
   toFamilyAthlete,
   toFamilyAthletes,
   toFamilyCoachReviews,
 } from './familyRecordView';
 
 jest.mock('./achievements', () => ({ getCoachDisplayName: jest.fn() }));
+jest.mock('./db', () => ({ query: jest.fn(), queryOne: jest.fn() }));
 
 const mockCoachName = jest.mocked(getCoachDisplayName);
 
@@ -160,5 +165,51 @@ describe('the family coach review', () => {
     expect(items.map((item) => item.coach_name)).toEqual(['Your coach', 'Your coach']);
     expect(JSON.stringify(items)).not.toContain(COACH_ID);
     expect(mockCoachName).toHaveBeenCalledTimes(1);
+  });
+});
+
+/* D18 (lane ADULTVIEW-1; an AI decision under Jason's 2026-12-11 words, not
+   his own ruling). */
+describe('toAdultOwnSession and athleteIsAdultOnFile (D18)', () => {
+  const mockQueryOne = jest.mocked(queryOne);
+  const session = (overrides: Partial<PilotSessionRecord> = {}): PilotSessionRecord => ({
+    session_id: 's1', athlete_id: 'ATH-1', date: '2026-10-01', rpe: 6, rpe_method: 'athlete_post_session_self_report',
+    duration_minutes: 40, notes: '', completed_flag: true, created_at: '2026-10-01T22:00:00.000Z',
+    updated_at: '2026-10-01T23:00:00.000Z', checked_out_at: '2026-10-01T23:00:00.000Z', close_method: 'athlete_check_out',
+    last_activity_at: '2026-10-01T23:00:00.000Z', inactivity_minutes: null, session_type: 'technique', enjoyment: 3,
+    ...overrides,
+  } as PilotSessionRecord);
+
+  test('the adult projection is the family projection plus exactly the two stored answers', () => {
+    const row = session();
+    expect(toAdultOwnSession(row)).toEqual({ ...toFamilySession(row), session_type: 'technique', enjoyment: 3 });
+    expect(Object.keys(toFamilySession(row))).not.toEqual(expect.arrayContaining(['session_type']));
+    expect(Object.keys(toFamilySession(row))).not.toEqual(expect.arrayContaining(['enjoyment']));
+  });
+
+  test('an answer not given is null on the adult projection, never absent or a default', () => {
+    expect(toAdultOwnSession(session({ session_type: undefined, enjoyment: undefined }))).toEqual(
+      expect.objectContaining({ session_type: null, enjoyment: null }),
+    );
+  });
+
+  const NOON = new Date('2026-12-12T17:00:00.000Z'); // 2026-12-12 at the gym
+  const EVENING = new Date('2026-12-13T03:00:00.000Z'); // still 2026-12-12 at the gym, already 12-13 in UTC
+
+  test.each([
+    ['18 today', { dob: '2008-12-12' }, NOON, true],
+    ['well over 18', { dob: '1980-01-31' }, NOON, true],
+    ['18 tomorrow', { dob: '2008-12-13' }, NOON, false],
+    ['18 tomorrow at the gym, today in UTC', { dob: '2008-12-13' }, EVENING, false],
+    ['no date of birth', { dob: null }, NOON, false],
+    ['an unreadable date of birth', { dob: 'unknown' }, NOON, false],
+    ['no live row (removed, or another gym)', null, NOON, false],
+  ])('%s', async (_label, row, now, expected) => {
+    mockQueryOne.mockResolvedValueOnce(row as never);
+    await expect(athleteIsAdultOnFile('org-1', 'ATH-1', now)).resolves.toBe(expected);
+    const [sql, params] = mockQueryOne.mock.calls[mockQueryOne.mock.calls.length - 1];
+    expect(String(sql)).toContain('deleted_at is null');
+    expect(String(sql)).toContain('organization_id = $1 and athlete_id = $2');
+    expect(params).toEqual(['org-1', 'ATH-1']);
   });
 });
