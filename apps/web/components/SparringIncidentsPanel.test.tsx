@@ -930,6 +930,18 @@ describe('SPARREC-1: the sparring day on each incident, and a segment older than
     expect([...(screen.getByLabelText('Segment') as HTMLSelectElement).options].map((o) => o.value)).toEqual(['', 'e1', 'e2']);
   });
 
+  test('5B-F2: a closed and reopened form starts from the page list, not the last day picked', async () => {
+    serveWithDays({ '2026-03-02': [{ exposure_id: 'old-1', sparring_day: '2026-03-02', segment_number: 1 }] });
+    await open(SEGMENTS);
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Or a segment from another day'), { target: { value: '2026-03-02' } });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Record a hard incident' }));
+    expect((screen.getByLabelText('Or a segment from another day') as HTMLInputElement).value).toBe('');
+    expect([...(screen.getByLabelText('Segment') as HTMLSelectElement).options].map((o) => o.value)).toEqual(['', 'e1', 'e2']);
+  });
+
   test('5B-F2: a day read that fails never reads as "no segment"', async () => {
     serveWithDays({ '2026-03-02': 'fail' });
     await open(SEGMENTS);

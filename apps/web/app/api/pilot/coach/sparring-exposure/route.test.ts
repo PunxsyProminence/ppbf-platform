@@ -63,7 +63,7 @@ jest.mock('@/src/server/pilot/db', () => ({
 
 jest.mock('@/src/server/pilot/sparringExposure', () => ({
   countHardOrOpenSparringDays: jest.fn(),
-  // 18D-F6: its SQL is proven in sparringExposureSessionDate.pg.test.ts.
+  // 18D-F6: its SQL is proven in sparringExposureContactStage.pg.test.ts.
   worstHardOrOpenWeekThrough: jest.fn(),
   recordSparringExposure: jest.fn(),
   listSparringExposure: jest.fn(),
@@ -814,6 +814,12 @@ describe('cap check (map item 15): warn only, after the save', () => {
         const response = await backdated('2026-09-30');
         expect(response.status).toBe(201);
         expect((await response.json()).cap_check.warnings.map((w: { kind: string }) => w.kind)).toEqual(['days_not_counted']);
+
+        // The entry's own window already over the cap still warns, naming its own day.
+        mockCountDays.mockResolvedValue(2);
+        const over = await (await backdated('2026-09-30')).json();
+        expect(over.cap_check.warnings.map((w: { kind: string }) => w.kind)).toEqual(['hard_open_days_over_cap']);
+        expect(over.cap_check.warnings[0].message).toContain('ending 2026-09-30');
       } finally {
         errorSpy.mockRestore();
       }

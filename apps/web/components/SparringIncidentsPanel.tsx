@@ -449,6 +449,9 @@ export default function SparringIncidentsPanel({ athleteId, segments, segmentsCu
     holdUnsure(null);
     setRecordOpen(false);
     setRecord(EMPTY_RECORD);
+    // A reopened form starts from the page's list, not the last day picked.
+    daySeq.current += 1;
+    setDayPick(null);
   };
 
   /**

@@ -207,11 +207,17 @@ async function capCheck(
     through_day: throughDay,
   };
   if (entry) {
-    // worst undefined: no later window to read. null: that count failed, so
-    // the 7-day limit reads as not checked, never as within it.
+    // worst undefined: no later window to read. null: that count failed: an
+    // own window already over the cap still warns; otherwise the 7-day limit
+    // reads as not checked, never as within it.
+    const own = entryCapWarnings(reading, { ...entry, sparringDay: throughDay }, days);
     check.warnings = worst === undefined
-      ? entryCapWarnings(reading, { ...entry, sparringDay: throughDay }, days)
-      : entryCapWarnings(reading, { ...entry, sparringDay: worst?.endDay ?? throughDay }, worst?.days ?? null);
+      ? own
+      : worst === null
+        ? (own.some((warning) => warning.kind === 'hard_open_days_over_cap')
+          ? own
+          : entryCapWarnings(reading, { ...entry, sparringDay: throughDay }, null))
+        : entryCapWarnings(reading, { ...entry, sparringDay: worst.endDay }, worst.days);
   }
   return check;
 }
