@@ -51,7 +51,7 @@ const MEMBERS = [
 ];
 
 type Role = 'organization_admin' | 'coach' | 'parent';
-type SchedulerState = { classes: unknown[]; coaching_requests: unknown[] };
+type SchedulerState = { classes: unknown[]; coaching_requests: unknown[] } | 'fails';
 // What the POST does: answer with this body, answer with a page that is not the app's (a gateway),
 // or never answer (the browser's own network failure).
 type PostAnswer = { kind: 'json'; ok: boolean; body: Record<string, unknown> } | { kind: 'gateway' } | { kind: 'lost' };
@@ -72,6 +72,7 @@ function installFetchMock(role: Role, states: SchedulerState[], answer: PostAnsw
     if (url.endsWith('/api/pilot/scheduler')) {
       const state = states[Math.min(reads, states.length - 1)];
       reads += 1;
+      if (state === 'fails') return json({ error: 'The schedule could not be loaded just now.' }, false);
       return json({ ok: true, role, registrations: [], attendance: [], ...state });
     }
     throw new Error(`Unexpected fetch: ${url}`);
@@ -169,11 +170,11 @@ describe('31B-F2: whose private session it is, and when', () => {
 });
 
 describe('31B-F5: an answer to Approve & Assign that did not come back reads the schedule again', () => {
-  async function approve(answer: PostAnswer) {
+  async function approve(answer: PostAnswer, after: SchedulerState = { classes: [{ ...PRIVATE_5PM }, YOUTH_6PM], coaching_requests: [APPROVED] }) {
     const mock = installFetchMock('organization_admin', [
       { classes: [YOUTH_6PM], coaching_requests: [PENDING] },
-      // What the schedule holds afterwards when the approval landed.
-      { classes: [{ ...PRIVATE_5PM }, YOUTH_6PM], coaching_requests: [APPROVED] },
+      // What the schedule holds afterwards: by default, the approval landed.
+      after,
     ], answer);
     render(<SchedulerPage />);
     await screen.findByText('Class Schedule');
@@ -197,6 +198,16 @@ describe('31B-F5: an answer to Approve & Assign that did not come back reads the
     expect(await screen.findByText(/Booked: .*5:00 PM/)).toBeInTheDocument();
     expect(reads()).toBe(readsBefore + 1);
     expect(screen.getByText('That did not go through. Check the schedule before trying again.')).toBeInTheDocument();
+  });
+
+  test('when that read fails too, the page keeps what it showed and the words stay', async () => {
+    const { reads, readsBefore } = await approve({ kind: 'lost' }, 'fails');
+    expect(reads()).toBe(readsBefore + 1);
+    expect(screen.getByText('That did not go through. Check the schedule before trying again.')).toBeInTheDocument();
+    expect(screen.queryByText('The schedule could not be loaded just now.')).not.toBeInTheDocument();
+    expect(screen.queryByText('Coaching requests could not be loaded just now.')).not.toBeInTheDocument();
+    expect(screen.getByText(/Preferred: .*10:00 AM/)).toBeInTheDocument();
+    expect(screen.getAllByText('Youth Boxing').length).toBeGreaterThan(0);
   });
 
   test('a refusal in the app\'s own words is an answer: no extra read (the control)', async () => {
