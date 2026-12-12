@@ -64,6 +64,8 @@ const EMAIL_ALERT_STYLES: EmailAlertSwitchStyles = {
 
 export default function ProfileSettings() {
   const [settings, setSettings] = useState<ProfileSettingsPayload | null>(null);
+  const removing = useRef(false);
+  const [removingPhoto, setRemovingPhoto] = useState(false);
   const [card, setCard] = useState<FightCardPayload | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [nicknameDraft, setNicknameDraft] = useState('');
@@ -171,13 +173,26 @@ export default function ProfileSettings() {
   }, [load]);
 
   const removePhoto = useCallback(async () => {
+    // One removal at a time: a second tap while one is out sends nothing.
+    if (removing.current) return;
+    removing.current = true;
+    setRemovingPhoto(true);
     setPhotoError(null);
     setPhotoNotice(null);
     try {
+      // The removal names the photo on screen: a newer one is not removed (HALFSAVE-1, 14C-F9).
       const response = await fetch(`${apiBase()}/api/pilot/profile/photo`, {
         method: 'DELETE',
         credentials: 'include',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ photo_version: settings?.photo_version ?? null }),
       });
+      if (response.status === 409) {
+        const payload = (await response.json().catch(() => ({}))) as { error?: string };
+        setPhotoError(payload.error ?? 'That photo is no longer the one on file. Look again before removing.');
+        await load();
+        return;
+      }
       if (!response.ok) {
         setPhotoError('That photo could not be removed.');
         return;
@@ -186,8 +201,11 @@ export default function ProfileSettings() {
       await load();
     } catch {
       setPhotoError('That photo could not be removed.');
+    } finally {
+      removing.current = false;
+      setRemovingPhoto(false);
     }
-  }, [load]);
+  }, [load, settings]);
 
   /* SIGN OUT OF EVERY DEVICE (OD-2026-10-06-025 r3 "Build all", feature C7).
      POST /api/pilot/auth/logout-all has existed with no control calling it:
@@ -317,8 +335,8 @@ export default function ProfileSettings() {
           <button type="button" className="btn" onClick={() => fileInput.current?.click()}>
             {settings.has_photo ? 'Replace photo' : 'Add a photo'}
           </button>
-          {settings.has_photo && (
-            <button type="button" className="btn btn--ghost" onClick={() => void removePhoto()}>
+          {(settings.has_photo || settings.photo_removal_unfinished) && (
+            <button type="button" className="btn btn--ghost" disabled={removingPhoto} onClick={() => void removePhoto()}>
               Remove photo
             </button>
           )}

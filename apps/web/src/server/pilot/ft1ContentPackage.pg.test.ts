@@ -283,6 +283,14 @@ function withoutLaneRs(files: Record<string, string>): Record<string, string> {
  * and its template's 'items' label loses the lane's 'contact_level' part; its 'contact_structure' label loses the
  * lane's note (a source starting 'lane W4-8').
  */
+/**
+ * The approved Weeks 1-8 pilot rewrite (lane CONTENT-1, 2026-12-11, PR 2651) came after lane W4-8 and reuses two of its
+ * warm-up drills as step 1 of 12 Monday-Thursday workouts. Those links are the rewrite's own choice, not W4-8's, so
+ * their template holds the rewrite's draft label on 'items' (not the lane's 'drill_id' part), and the check that an
+ * AI-drafted link is labelled still stands for them: such a template must carry it or the load throws. The drills go
+ * with the rest of lane W4-8, so the stripped files drop each such step (the pre-lane files had no such link).
+ */
+const CONTENT1_DRAFT = 'AI draft, lane CONTENT-1';
 const LANE_W48_CONTACT: Record<string, Record<number, string>> = { wtp_c2c4bec001a56b: { 1: 'none' } };
 const LANE_W48_LINE = /typed line of (?:wtp_[0-9a-f]{14} step \d+)(?:, wtp_[0-9a-f]{14} step \d+)*: '([^]*)'$/;
 function withoutLaneW48(files: Record<string, string>): Record<string, string> {
@@ -317,10 +325,14 @@ function withoutLaneW48(files: Record<string, string>): Record<string, string> {
     const contact = LANE_W48_CONTACT[row.template_id]?.[Number(row.ordinal)] ?? row.contact_level;
     return { ...row, drill_id: '', free_text_drill: heldInTitle ? '' : line, duration_minutes: timed ? '' : row.duration_minutes, contact_level: contact };
   };
+  const content1Templates = new Set(rowsOf(files[TEMPLATES_CSV])
+    .filter((row) => String(JSON.parse(row.field_labels || '{}').items?.draft ?? '').startsWith(CONTENT1_DRAFT))
+    .map((row) => row.template_id));
   const linkedTemplates = new Set(rowsOf(files[ITEMS_CSV]).filter((row) => laneDrills.has(row.drill_id)).map((row) => row.template_id));
   const unlabelled = (row: Row): Row => {
     if (!linkedTemplates.has(row.template_id)) return row;
     const labels = JSON.parse(row.field_labels);
+    if (content1Templates.has(row.template_id)) return row; // labelled by the rewrite (checked above); its links are dropped from the items
     if (!String(labels.items?.drill_id?.draft ?? '').startsWith('AI draft, lane W4-8')) {
       throw new Error(`${row.template_id}: links lane W4-8 drills but holds no lane label`);
     }
@@ -335,7 +347,7 @@ function withoutLaneW48(files: Record<string, string>): Record<string, string> {
   for (const name of [DRILLS_CSV, CUES_CSV, STOPS_CSV, 'drill-library/seed_drill_scale_levels.csv']) {
     out[name] = rewrite(files[name], (row) => !laneDrills.has(row.drill_id));
   }
-  out[ITEMS_CSV] = rewrite(files[ITEMS_CSV], () => true, typedAgain);
+  out[ITEMS_CSV] = rewrite(files[ITEMS_CSV], (row) => !(content1Templates.has(row.template_id) && laneDrills.has(row.drill_id)), typedAgain);
   out[TEMPLATES_CSV] = rewrite(files[TEMPLATES_CSV], () => true, unlabelled);
   return out;
 }
