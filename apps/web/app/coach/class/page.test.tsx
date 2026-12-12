@@ -1785,6 +1785,14 @@ describe('the finish answer after a reload', () => {
     expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('finish_answer=latest'))).toHaveLength(1);
   });
 
+  test('a note already marked seen comes back as seen, with no tap to make again', async () => {
+    serve({ finish: () => jsonResponse({ finish: { ...FINISH, app_notes: { notes: [{ ...STORED_NOTE, seen_at: '2026-11-19T23:05:00.000000Z' }], unchecked: [] } } }) });
+    await open();
+    const card = await screen.findByTestId('app-note-no_current_physical');
+    expect(card.textContent).toMatch(/Seen .+\./);
+    expect(within(card).queryByRole('button', { name: 'Seen' })).toBeNull();
+  });
+
   test('notes that could not be read are said so, never "no notes"', async () => {
     serve({ finish: () => jsonResponse({ finish: { ...FINISH, app_notes: null } }) });
     await open();

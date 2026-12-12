@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { jsonError, requirePrincipal, requireRole } from '@/src/server/pilot/http';
 import { getCoachDisplayName } from '@/src/server/pilot/achievements';
-import { sessionRunNotes } from '@/src/server/pilot/appNotes';
+import { getNoteEvent, sessionRunNotes } from '@/src/server/pilot/appNotes';
 import { latestFinishAnswer, listPresentAthletes, staffPermittedAthleteIds, staffPermittedAthletes } from '@/src/server/pilot/sessionRunAthletes';
 import {
   SESSION_CLASS_MESSAGES,
@@ -140,9 +140,20 @@ async function finishAnswerFor(actor: Parameters<typeof latestFinishAnswer>[0]) 
       saved: latest.answer.contact_levels.saved,
       replay: true,
     });
-    notes = appNotes === undefined || appNotes === null
-      ? (appNotes === null ? { app_notes: null } : {})
-      : { app_notes: { notes: appNotes.notes.filter((note) => typeof note.event_id === 'string'), unchecked: [] } };
+    if (appNotes === undefined) notes = {};
+    else if (appNotes === null) notes = { app_notes: null };
+    else {
+      // Each recorded showing with when it was marked seen, if it was: read for this gym's showings to
+      // this caller only (AppNotesList starts such a note as seen, OVERWATCH A on #2678).
+      const recorded = [];
+      for (const note of appNotes.notes) {
+        if (typeof note.event_id !== 'string') continue;
+        const event = await getNoteEvent(actor.organizationId, note.event_id);
+        const seenAt = event && event.shown_to_account_id === actor.accountId ? event.seen_at : null;
+        recorded.push({ ...note, seen_at: seenAt });
+      }
+      notes = { app_notes: { notes: recorded, unchecked: [] } };
+    }
   } catch {
     notes = { app_notes: null };
   }

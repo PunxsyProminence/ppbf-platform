@@ -11,7 +11,7 @@ import {
 } from '@/src/server/pilot/sessionScriptRuns';
 import { SessionRunClassError, describeRunClass, listTieableClasses } from '@/src/server/pilot/sessionRunClass';
 import { latestFinishAnswer, staffPermittedAthletes } from '@/src/server/pilot/sessionRunAthletes';
-import { sessionRunNotes } from '@/src/server/pilot/appNotes';
+import { getNoteEvent, sessionRunNotes } from '@/src/server/pilot/appNotes';
 
 // requireRole and jsonError are deliberately NOT mocked -- role gating and error mapping are two of
 // the three things this suite exists to prove, and mocking them would leave both unexercised.
@@ -42,6 +42,7 @@ jest.mock('@/src/server/pilot/sessionRunAthletes', () => ({
 jest.mock('@/src/server/pilot/appNotes', () => ({
   ...jest.requireActual('@/src/server/pilot/appNotes'),
   sessionRunNotes: jest.fn(),
+  getNoteEvent: jest.fn(),
 }));
 
 const mockPrincipal = jest.mocked(requirePrincipal);
@@ -548,7 +549,15 @@ describe('GET runs?finish_answer=latest -- the finish answer after a reload (FLO
   };
   const NOTE = { key: 'no_current_physical' as const, athlete_id: 'ath-2', text: 'No physical on file.', sources: [], lines: [], display: 'full' as const, event_id: 'ev-1' };
 
+  const mockEvent = jest.mocked(getNoteEvent);
+  const event = (overrides: Record<string, unknown> = {}) => ({
+    event_id: 'ev-1', note_key: 'no_current_physical', athlete_id: 'ath-2', source_kind: 'session_run', source_id: 'ssrun_9',
+    display: 'full', shown_at: '2026-08-09T17:00:00.000000Z', shown_to_account_id: 'acct-coach',
+    seen_by_account_id: null, seen_at: null, ...overrides,
+  }) as Awaited<ReturnType<typeof getNoteEvent>>;
+
   beforeEach(() => {
+    mockEvent.mockResolvedValue(event());
     mockGym.mockResolvedValue([
       { athlete_id: 'ath-1', full_name: 'Ada Reyes' },
       { athlete_id: 'ath-2', full_name: 'Ben Ortiz' },
@@ -568,7 +577,7 @@ describe('GET runs?finish_answer=latest -- the finish answer after a reload (FLO
         run_state: 'completed',
         ended_at: '2026-08-09T17:00:00.000Z',
         ...LATEST.answer,
-        app_notes: { notes: [NOTE], unchecked: [] },
+        app_notes: { notes: [{ ...NOTE, seen_at: null }], unchecked: [] },
         names: { 'ath-1': 'Ada Reyes', 'ath-2': 'Ben Ortiz' },
       },
     });
@@ -584,7 +593,19 @@ describe('GET runs?finish_answer=latest -- the finish answer after a reload (FLO
     const unrecorded = { ...NOTE, key: 'usab_pairing', event_id: null };
     const unchecked = { key: 'masters_check', athlete_id: 'ath-2', reason: 'could_not_read', detail: 'x' };
     mockNotes.mockResolvedValue({ notes: [NOTE, unrecorded] as never, unchecked: [unchecked] as never });
-    expect((await (await GET(latestGet())).json()).finish.app_notes).toEqual({ notes: [NOTE], unchecked: [] });
+    expect((await (await GET(latestGet())).json()).finish.app_notes).toEqual({ notes: [{ ...NOTE, seen_at: null }], unchecked: [] });
+  });
+
+  it('a showing already marked seen carries when; one shown to another account, or gone, carries none', async () => {
+    mockLatest.mockResolvedValue(LATEST);
+    mockNotes.mockResolvedValue({ notes: [NOTE] as never, unchecked: [] });
+    mockEvent.mockResolvedValueOnce(event({ seen_by_account_id: 'acct-coach', seen_at: '2026-08-09T17:05:00.000000Z' }));
+    expect((await (await GET(latestGet())).json()).finish.app_notes.notes[0].seen_at).toBe('2026-08-09T17:05:00.000000Z');
+    expect(mockEvent).toHaveBeenLastCalledWith('org-1', 'ev-1');
+    mockEvent.mockResolvedValueOnce(event({ shown_to_account_id: 'acct-other', seen_at: '2026-08-09T17:05:00.000000Z' }));
+    expect((await (await GET(latestGet())).json()).finish.app_notes.notes[0].seen_at).toBeNull();
+    mockEvent.mockResolvedValueOnce(null);
+    expect((await (await GET(latestGet())).json()).finish.app_notes.notes[0].seen_at).toBeNull();
   });
 
   it('no sparring level saved: no app_notes field; notes that cannot be read: null', async () => {

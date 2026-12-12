@@ -30,6 +30,11 @@ export interface ShownNote {
   also_not_covered?: readonly NoteLine[];
   display?: 'full' | 'badge';
   event_id?: string | null;
+  /**
+   * When this showing was already marked seen. Sent only by the class screen's reload of a finish
+   * (FLOOR-1, 27D-F5), for the caller's own replayed showings; a fresh save never sends it.
+   */
+  seen_at?: string | null;
 }
 
 export interface UncheckedNote { key: string; athlete_id: string; reason: 'could_not_read' | 'not_recorded'; detail: string }
@@ -91,8 +96,9 @@ type Seen = 'ready' | 'sending' | 'already' | 'failed' | 'final' | { at: string 
 const FINAL = new Set([400, 403, 404]);
 
 /** The one-tap "seen": POST { event_id } only. */
-function SeenTap({ eventId }: { eventId: string }) {
-  const [seen, setSeen] = useState<Seen>('ready');
+function SeenTap({ eventId, seenAt = null }: { eventId: string; seenAt?: string | null }) {
+  // Already seen (a finish read back after a reload): said as seen, with no tap to make again.
+  const [seen, setSeen] = useState<Seen>(seenAt ? { at: seenAt } : 'ready');
   const sending = useRef(false);
   const tap = async () => {
     if (sending.current) return;
@@ -186,7 +192,7 @@ export function AppNoteCard({ note, who, testId, children }: {
       )}
       {children}
       {note.display !== undefined && (note.event_id
-        ? <SeenTap eventId={note.event_id} />
+        ? <SeenTap eventId={note.event_id} seenAt={typeof note.seen_at === 'string' ? note.seen_at : null} />
         : <p className="t-body">This showing was not recorded, so it cannot be marked seen.</p>)}
     </div>
   );
