@@ -89,3 +89,11 @@ Checked with `gh api` against every open PR's file list on 2026-12-12: none touc
 ## Questions
 
 None. Checked, not answered in, because nothing is open: the brief's ruling covers the notes; OD-2026-11-21-006 covers in-memory only.
+
+## After OVERWATCH: GO (comment 7662291998)
+
+GO for PR a, with two additions, both built:
+1. New text typed in a field since is never overwritten. The kept text for that field is shown below the fields as older text, with words saying what happened (`OLDER_NOTES_WORDS`, PROPOSED) and a "Clear older notes" button (new control, `btn btn--ghost`). The older text is never sent with a finish.
+2. Kept notes belong to the account that typed them: they are kept only when the finish was tied to an account (kept by the save queue, or sent while the account was confirmed) and no drop came since it was sent, and they go at any drop. The save queue drops at every account change (`saveQueue.ts` `confirmAccount` → `dropAll`), so another account never meets them. Tested with another account ending the same run.
+
+Size as built: about 290 lines outside tests (the new module is about half comments), more than the 120 estimated.

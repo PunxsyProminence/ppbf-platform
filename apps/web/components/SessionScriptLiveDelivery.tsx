@@ -31,10 +31,23 @@ import {
   keepSave,
   prepareSaveQueue,
   readSaveQueue,
+  saveQueueAccountConfirmed,
   saveQueueGeneration,
   subscribeSaveQueue,
   type KeptSave,
 } from '@/src/lib/saveQueue';
+import {
+  FINISH_NOTE_FIELDS,
+  finishNotesFor,
+  forgetFinishNotes,
+  keepFinishNotes,
+  subscribeFinishNotes,
+  updateFinishNotes,
+  type FinishNoteField,
+  type FinishNotes,
+  type KeptFinishNotes,
+  type OlderFinishNotes,
+} from '@/src/lib/finishNotesKept';
 import type { LiveSessionScriptRun, SessionScriptRunRow } from '@/src/server/pilot/sessionScriptRuns';
 import type { SessionScriptBlockRow, SessionScriptWithDetail } from '@/src/server/pilot/sessionScripts';
 import type { GymTvListItem } from '@/src/server/pilot/gymTvs';
@@ -53,6 +66,30 @@ import { formatGymTimeOfDay } from '@/src/lib/gymTime';
 
 // The most block ids the finish route takes in one finish (runs/[runId]/route.ts BLOCKS_DONE_MAX).
 const BLOCKS_DONE_MAX = 200;
+
+// LIVESESS-1 PR a: the End session notes, by the name the finish sends them under.
+const NO_NOTES: FinishNotes = { deviation_note: '', what_worked: '', what_did_not: '' };
+const NOTE_LABELS: Record<FinishNoteField, string> = {
+  deviation_note: 'Deviation from the plan',
+  what_worked: 'What worked',
+  what_did_not: 'What did not',
+};
+// Said when kept notes come back to a field the coach has typed new text in (OVERWATCH GO on #2705,
+// point 1): the new text is never overwritten. Wording PROPOSED, Overwatch's to change.
+export const OLDER_NOTES_WORDS =
+  'Notes from an End session that was not saved came back. You had typed new notes since, so your new text stays in the form and the older text is below. The older text is not saved: copy into the form what you want to keep.';
+// The page's list, when the console had gone by the time End session was refused for someone the
+// levels list had not shown, and the notes were kept (LIVESESS-1 PR a).
+export const NOTES_KEPT_OFF_PAGE =
+  'This tap did not end the session: someone marked here was not on its contact level list. Nothing was recorded; your notes are back in the End session form on the class screen. Open it to set their level and end the session again.';
+
+/** Older text joined to what a field already holds as older text, once. */
+function withOlder(existing: string | undefined, text: string): string {
+  const trimmed = text.trim();
+  if (trimmed === '') return existing ?? '';
+  if (!existing) return trimmed;
+  return existing.split('\n\n').includes(trimmed) ? existing : `${existing}\n\n${trimmed}`;
+}
 type Block = SessionScriptBlockRow;
 
 // Mirror of the browse page's markers, so a block reads the same on the floor
@@ -535,6 +572,18 @@ export default function SessionScriptLiveDelivery({
   // in hand at a time.
   const finishNames = useRef<Readonly<Record<string, string>>>({});
   const finishGeneration = useRef(0);
+  // LIVESESS-1 PR a: the End session notes as the form holds them now (kept in step by an effect
+  // below), the older text shown beside them, and whether the finish in hand may keep them: it is
+  // tied to an account (kept by the save queue, or sent while the account was confirmed). A refusal
+  // because someone marked here was not on the levels list keeps them for the account that typed them,
+  // only if no drop came since the finish was sent (the queue's generation is unchanged).
+  const notesNow = useRef<FinishNotes>(NO_NOTES);
+  const olderNow = useRef<OlderFinishNotes>({});
+  const finishTied = useRef(false);
+  const keepRefusedNotes = useCallback((runId: string): boolean => {
+    if (!finishTied.current || saveQueueGeneration() !== finishGeneration.current) return false;
+    return keepFinishNotes(runId, notesNow.current, olderNow.current);
+  }, []);
   const settledByThisConsole = useCallback((settled: SettledRunSummary) => {
     // Only this console's own run settling quiets it: a kept finish for the run it had before a
     // takeover in place lands as an earlier session's, and the console goes on with its run (the
@@ -995,6 +1044,7 @@ export default function SessionScriptLiveDelivery({
       const settled = await readSettledRun();
       if (settled === 'unreadable') setActionError(RUN_UNCHECKED);
       else if (settled) {
+        forgetFinishNotes(run.run_id);
         // Its answer was lost: what it answered for any levels sent with it is not known, never none.
         settledByThisConsole(sentLevels(body)
           ? { ...settled, levels: { answer: null, names: finishNames.current, sentSparring: sentSparringMember(body) } }
@@ -1047,6 +1097,8 @@ export default function SessionScriptLiveDelivery({
         onSaved: (response) => {
           releaseAsked();
           void (async () => {
+            // A finish of this run accepted: its notes are recorded, nothing is kept (LIVESESS-1 PR a).
+            if (body.action === 'finish') forgetFinishNotes(run.run_id);
             const payload: Record<string, unknown> & { run?: LiveSessionScriptRun | SessionScriptRunRow | null; replayed?: unknown } = response
               ? ((await response.json().catch(() => ({}))) as Record<string, unknown>)
               : {};
@@ -1064,6 +1116,8 @@ export default function SessionScriptLiveDelivery({
           releaseAsked();
           if (settledHere.current) return undefined;
           if (refusal.error === 'SESSION_RUN_NOT_LIVE' || refusal.error === 'SESSION_RUN_NOT_FOUND') {
+            // No End session form comes back for a run no longer live: nothing is kept for it.
+            forgetFinishNotes(run.run_id);
             void resyncAfterNotLive();
             if (body.action !== 'finish') return undefined;
             // A finish the session ended without (another tab or device, the idle close) loses what was
@@ -1077,8 +1131,11 @@ export default function SessionScriptLiveDelivery({
           // Someone marked here the levels list did not show: nothing was saved and the session is live.
           if (refusal.error === PRESENT_NOT_SHOWN && body.action === 'finish') {
             refusedNotShown(refusal.athlete_ids);
-            return onPage.current
-              ? undefined
+            // The notes stay on this page for the account that typed them (LIVESESS-1 PR a).
+            const kept = keepRefusedNotes(run.run_id);
+            if (onPage.current) return undefined;
+            return kept
+              ? NOTES_KEPT_OFF_PAGE
               : 'This tap did not end the session: someone marked here was not on its contact level list. What was entered with it was not recorded. Open the class screen to set their level and end the session again.';
           }
           // A refused resend that could not be checked: whether an earlier send landed is not known.
@@ -1093,7 +1150,7 @@ export default function SessionScriptLiveDelivery({
         },
       };
     },
-    [applyServerRun, detail, refusedNotShown, resyncAfterNotLive, run.run_id, settledByThisConsole, settledFromAnswer],
+    [applyServerRun, detail, keepRefusedNotes, refusedNotShown, resyncAfterNotLive, run.run_id, settledByThisConsole, settledFromAnswer],
   );
 
   const mutateRun = useCallback(
@@ -1115,6 +1172,8 @@ export default function SessionScriptLiveDelivery({
         // first, under this tap's busy lock), unless it was answered already.
         const resolved = { done: false };
         if ((await keepSave(keptRunAction(body, resolved))) === 'kept') {
+          // Kept: tied to the account the queue holds it for.
+          if (body.action === 'finish') finishTied.current = true;
           const askedHere = askedByRunAction(body);
           if (!resolved.done && (askedHere || body.action === 'finish')) {
             if (body.action === 'finish') finishKeptNow.current = true;
@@ -1145,11 +1204,13 @@ export default function SessionScriptLiveDelivery({
 
         if (isRefusal(response.status)) {
           if (payload.error === 'SESSION_RUN_NOT_LIVE' || payload.error === 'SESSION_RUN_NOT_FOUND') {
+            forgetFinishNotes(run.run_id);
             await resyncAfterNotLive();
             return;
           }
           if (payload.error === PRESENT_NOT_SHOWN && body.action === 'finish') {
             refusedNotShown(payload.athlete_ids);
+            keepRefusedNotes(run.run_id);
             return;
           }
           setActionError(describeRunError(payload.error, response.status));
@@ -1161,6 +1222,7 @@ export default function SessionScriptLiveDelivery({
           return;
         }
         if (body.action === 'finish') {
+          forgetFinishNotes(run.run_id);
           settledByThisConsole(settledFromAnswer(payload, payload.run, body));
           return;
         }
@@ -1170,7 +1232,7 @@ export default function SessionScriptLiveDelivery({
         setActionBusy(null);
       }
     },
-    [actionBusy, applyServerRun, keptRunAction, recoverRunAction, refusedNotShown, resyncAfterNotLive, run.run_id, setNotShown, settledByThisConsole, settledFromAnswer],
+    [actionBusy, applyServerRun, keepRefusedNotes, keptRunAction, recoverRunAction, refusedNotShown, resyncAfterNotLive, run.run_id, setNotShown, settledByThisConsole, settledFromAnswer],
   );
 
   // ---- Finish / abandon -------------------------------------------------
@@ -1232,6 +1294,73 @@ export default function SessionScriptLiveDelivery({
   const [whatWorked, setWhatWorked] = useState('');
   const [whatDidNot, setWhatDidNot] = useState('');
   const [settleFieldError, setSettleFieldError] = useState('');
+  // LIVESESS-1 PR a: notes kept after End session was refused for someone the levels list had not
+  // shown come back here, for this run, to the account that typed them (src/lib/finishNotesKept.ts).
+  // A field the coach has typed new text in keeps it: the kept text is shown below the fields as
+  // older text instead (OVERWATCH GO on #2705, point 1).
+  const [olderFor, setOlderFor] = useState<{ runId: string; older: OlderFinishNotes }>({ runId: initialRun.run_id, older: {} });
+  const olderNotes = olderFor.runId === run.run_id ? olderFor.older : {};
+  const olderShown = FINISH_NOTE_FIELDS.filter((field) => (olderNotes[field] ?? '') !== '');
+  useEffect(() => {
+    notesNow.current = { deviation_note: deviationNote, what_worked: whatWorked, what_did_not: whatDidNot };
+    olderNow.current = olderNotes;
+  });
+  useEffect(() => {
+    const runId = run.run_id;
+    // The kept notes last put in the form, so the same ones are not put back again; and what each
+    // field was given then, so a drop can take back what is still as it came back.
+    let taken: KeptFinishNotes | null = null;
+    let restored: Partial<Record<FinishNoteField, string>> = {};
+    const setters: Record<FinishNoteField, (value: string) => void> = {
+      deviation_note: setDeviationNote,
+      what_worked: setWhatWorked,
+      what_did_not: setWhatDidNot,
+    };
+    const take = () => {
+      const kept = finishNotesFor(runId);
+      if (!kept || (taken && kept.notes === taken.notes && kept.older === taken.older)) return;
+      taken = kept;
+      const now = notesNow.current;
+      const older: Partial<Record<FinishNoteField, string>> = { ...olderNow.current };
+      let changed = false;
+      for (const field of FINISH_NOTE_FIELDS) {
+        const text = kept.notes[field];
+        if (kept.older[field]) older[field] = withOlder(older[field], kept.older[field] as string);
+        if (text.trim() === '' || text.trim() === now[field].trim()) continue;
+        changed = true;
+        if (now[field].trim() === '') {
+          setters[field](text);
+          restored = { ...restored, [field]: text };
+        } else {
+          older[field] = withOlder(older[field], text);
+        }
+      }
+      const olderChanged = FINISH_NOTE_FIELDS.some((field) => (older[field] ?? '') !== (olderNow.current[field] ?? ''));
+      if (olderChanged) setOlderFor({ runId, older });
+      if (changed || olderChanged) setSettleOpen(true);
+    };
+    take();
+    const offNotes = subscribeFinishNotes(take);
+    // A drop (a sign-out, another account, a 401): what came back and is still as it came back goes,
+    // with the older text, so the next person sees none of it.
+    let seen = saveQueueGeneration();
+    const offQueue = subscribeSaveQueue(() => {
+      if (saveQueueGeneration() === seen) return;
+      seen = saveQueueGeneration();
+      for (const field of FINISH_NOTE_FIELDS) {
+        if (restored[field] !== undefined && notesNow.current[field] === restored[field]) setters[field]('');
+      }
+      restored = {};
+      taken = null;
+      setOlderFor({ runId, older: {} });
+    });
+    return () => {
+      offNotes();
+      offQueue();
+      // Leaving the page: what the form holds now is kept in place of what was kept (emptied: forgotten).
+      updateFinishNotes(runId, notesNow.current, olderNow.current);
+    };
+  }, [run.run_id]);
   // SP-14 (lane SP14): the contact levels chosen in the panel (kept while it closes and opens again),
   // and who is marked here as the screen's own list shows it (SessionRunPresence, waiting taps
   // applied). Both belong to the run they were made on: a run swapped in by a resync starts at "Not
@@ -1295,6 +1424,8 @@ export default function SessionScriptLiveDelivery({
       ? {}
       : Object.fromEntries(markedHere.map((athlete) => [athlete.athlete_id, athlete.full_name]));
     finishGeneration.current = saveQueueGeneration();
+    // Sent once (not kept), the notes are tied to an account only if the queue had confirmed it now.
+    finishTied.current = saveQueueAccountConfirmed();
     await mutateRun(body, `finish-${runState}`);
   }
 
@@ -1820,6 +1951,22 @@ export default function SessionScriptLiveDelivery({
                 className="textarea min-h-[56px]"
               />
             </label>
+            {olderShown.length > 0 && (
+              <div data-testid="older-finish-notes" role="status" className="space-y-[var(--s2)]">
+                <p className="t-body text-[length:var(--t-md)]">{OLDER_NOTES_WORDS}</p>
+                <dl className="space-y-[var(--s2)]">
+                  {olderShown.map((field) => (
+                    <div key={field}>
+                      <dt className="t-label">{NOTE_LABELS[field]}</dt>
+                      <dd className="t-body whitespace-pre-wrap">{olderNotes[field]}</dd>
+                    </div>
+                  ))}
+                </dl>
+                <button type="button" onClick={() => setOlderFor({ runId: run.run_id, older: {} })} className="btn btn--ghost">
+                  Clear older notes
+                </button>
+              </div>
+            )}
             {settleFieldError && (
               <p role="alert" className="text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">{settleFieldError}</p>
             )}
