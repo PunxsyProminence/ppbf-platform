@@ -116,7 +116,7 @@ function fromHistory(entry: AssessmentHistoryEntry): OwnAssessmentResult {
         best_of: entry.timing?.best_of ?? 1,
       };
     case 'shuttle':
-      return { kind: 'shuttle', test, administered_on, level: entry.value, shuttle: entry.shuttle };
+      return { kind: 'shuttle', test, administered_on, level: entry.value, shuttle: entry.shuttle !== null && Number.isFinite(entry.shuttle) ? entry.shuttle : null };
     case 'skill_rating':
     default:
       return {

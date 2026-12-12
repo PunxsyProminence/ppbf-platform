@@ -40,7 +40,7 @@ import { observationsForAthlete, reviewStateLine } from './shadowObservationsFor
 import AthleteCorner from './AthleteCorner';
 import ThenAndNow from './ThenAndNow';
 import FromYourCoach from './FromYourCoach';
-import TrainingCard, { type TrainingSession } from './TrainingCard';
+import TrainingCard, { type TrainingCardSummary, type TrainingSession } from './TrainingCard';
 import { allTrackIds, trackManifests, type TrackID } from './trackAssignments';
 import { cx } from './uiStyles';
 import useGymSound from './useGymSound';
@@ -503,8 +503,10 @@ interface StoredSession {
   notes: string;
   completed: boolean;
   createdAt: string;
-  /** Last write's stamp; on a completed session that is the check-out. '' when absent. */
+  /** Last write's stamp. An auto-close sets it to the sweep time, so it is NOT the check-out. '' when absent. */
   updatedAt: string;
+  /** The check-out time (a manual check-out's, or an auto-close's last activity plus the window). '' when absent. */
+  checkedOutAt: string;
 }
 
 type StoredSessionLoadState = 'loading' | 'loaded' | 'unavailable';
@@ -902,6 +904,7 @@ function normalizeStoredSession(row: unknown): StoredSession | null {
     completed: record.completed_flag === true,
     createdAt,
     updatedAt: typeof record.updated_at === 'string' ? record.updated_at : '',
+    checkedOutAt: typeof record.checked_out_at === 'string' ? record.checked_out_at : '',
   };
 }
 
@@ -1354,6 +1357,7 @@ export default function AthleteWorkspace() {
   const [goalsError, setGoalsError] = useState<string | null>(null);
   const [trainingSessions, setTrainingSessions] = useState<TrainingSession[]>([]);
   const [trainingCardUnavailable, setTrainingCardUnavailable] = useState(false);
+  const [trainingSummary, setTrainingSummary] = useState<TrainingCardSummary | null>(null);
 
   const [showGoalForm, setShowGoalForm] = useState(false);
   // Adult or not, from the answer the athlete already gets for their own media
@@ -2124,16 +2128,37 @@ export default function AthleteWorkspace() {
       // No identity, so no read can be made: flag the card rather than let it
       // say "No sessions yet" about a ledger nobody looked at.
       setTrainingSessions([]);
+      setTrainingSummary(null);
       setTrainingCardUnavailable(true);
       return;
     }
     try {
+      // CAPS-1 (19E-F1): the card draws at most 60 stamps, so it asks for 60
+      // rows and takes its count and first date from the server's totals.
       const response = await fetch(
-        `${apiBase()}/api/pilot/sessions/list?athlete_id=${encodeURIComponent(backendAthleteId)}`,
+        `${apiBase()}/api/pilot/sessions/list?athlete_id=${encodeURIComponent(backendAthleteId)}&limit=60&summary=1`,
         { method: 'GET', credentials: 'include' },
       );
-      if (!response.ok) { setTrainingSessions([]); setTrainingCardUnavailable(true); return; }
-      const data = (await response.json()) as { items?: TrainingSession[] };
+      if (!response.ok) { setTrainingSessions([]); setTrainingSummary(null); setTrainingCardUnavailable(true); return; }
+      const data = (await response.json()) as {
+        items?: TrainingSession[];
+        summary?: { completed_count?: unknown; total_count?: unknown; first_session_date?: unknown } | null;
+      };
+      // A summary that is not whole numbers is no summary: the card then reads
+      // its rows alone, as it did before.
+      const totals = data.summary;
+      setTrainingSummary(
+        totals
+          && Number.isInteger(totals.completed_count) && (totals.completed_count as number) >= 0
+          && Number.isInteger(totals.total_count) && (totals.total_count as number) >= 0
+          && (totals.first_session_date === null || typeof totals.first_session_date === 'string')
+          ? {
+              completedCount: totals.completed_count as number,
+              totalCount: totals.total_count as number,
+              firstSessionDate: totals.first_session_date as string | null,
+            }
+          : null,
+      );
       setTrainingSessions(
         (data.items ?? []).map((s) => ({
           session_id: s.session_id,
@@ -2151,6 +2176,7 @@ export default function AthleteWorkspace() {
       setTrainingCardUnavailable(false);
     } catch {
       setTrainingSessions([]);
+      setTrainingSummary(null);
       setTrainingCardUnavailable(true);
     }
   }, [backendAthleteId, athleteIdentityState]);
@@ -3234,12 +3260,13 @@ export default function AthleteWorkspace() {
      false after a check-out. */
   const gymToday = gymDayIso(new Date());
   const checkedOutToday = storedSessions.some((session) => session.completed && gymDayIso(session.createdAt) === gymToday);
-  /* When the latest of today's check-outs happened. Check-out writes
-     updated_at and nothing on the athlete side writes a completed session
-     again, so that stamp is the check-out time. */
+  /* When the latest of today's check-outs happened: checked_out_at, the same
+     stamp the session details show. updated_at is not it -- an auto-close
+     writes updated_at at the sweep time. A session with no checked_out_at
+     contributes no time (never a guess from updated_at). */
   const checkedOutStamps = storedSessions
     .filter((session) => session.completed && gymDayIso(session.createdAt) === gymToday)
-    .map((session) => Date.parse(session.updatedAt))
+    .map((session) => Date.parse(session.checkedOutAt))
     .filter((ms) => Number.isFinite(ms));
   const checkedOutAt = checkedOutStamps.length > 0
     ? formatGymStamp(new Date(Math.max(...checkedOutStamps)).toISOString())
@@ -5081,6 +5108,7 @@ export default function AthleteWorkspace() {
           sessions={trainingSessions}
           athleteId={backendAthleteId ?? undefined}
           unavailable={trainingCardUnavailable}
+          summary={trainingSummary}
         />
 
         {/* Everything the card cannot count. The card measures attendance, and
