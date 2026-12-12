@@ -93,13 +93,15 @@ export default function ParentVideoPage() {
   // during render.
   const activeChildRef = useRef<string | null>(null);
   /* The latest Play tap (VIDPRIV-1 10E-F5). An answer for an older tap is
-     dropped. A child switch and Close move it on too, so a round still in
-     flight cannot land later -- not even after switching back to its child. */
+     dropped. A child switch moves it on too, so a round still in flight
+     cannot land later -- not even after switching back to its child. Close
+     marks every tap so far as closed: an answer in flight cannot reopen the
+     player, but a refusal for the latest tap still shows. */
   const openTicketRef = useRef(0);
+  const closedThroughRef = useRef(0);
   const closeVideo = () => {
-    openTicketRef.current += 1;
+    closedThroughRef.current = openTicketRef.current;
     setActiveVideo(null);
-    setLoadingVideoId(null);
   };
 
   useEffect(() => {
@@ -179,7 +181,7 @@ export default function ParentVideoPage() {
       const res = await fetch(`${apiBase()}/api/pilot/video/${videoId}`, { credentials: 'include' });
       if (!res.ok) throw new Error(await openVideoRefusal(res));
       const data = (await res.json()) as { stream_url: string; title: string; coach_notes?: CoachNote[] };
-      if (ticket !== openTicketRef.current || activeChildRef.current !== forChildId) return;
+      if (ticket !== openTicketRef.current || ticket <= closedThroughRef.current || activeChildRef.current !== forChildId) return;
       setActiveVideo({ url: data.stream_url, title: data.title, coachNotes: data.coach_notes ?? [], childId: forChildId });
     } catch (err) {
       if (ticket !== openTicketRef.current || activeChildRef.current !== forChildId) return;

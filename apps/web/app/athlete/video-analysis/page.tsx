@@ -98,12 +98,13 @@ export default function AthleteVideoAnalysisPage() {
   const [loadingVideoId, setLoadingVideoId] = useState<string | null>(null);
   /* The latest Play tap (VIDPRIV-1 10E-F5). An answer for an older tap is
      dropped, so a slow first round never replaces the round chosen after it.
-     Close moves it on too, so an answer in flight cannot reopen the player. */
+     Close marks every tap so far as closed: an answer in flight cannot reopen
+     the player, but a refusal for the latest tap still shows. */
   const openTicketRef = useRef(0);
+  const closedThroughRef = useRef(0);
   const closeVideo = () => {
-    openTicketRef.current += 1;
+    closedThroughRef.current = openTicketRef.current;
     setActiveVideo(null);
-    setLoadingVideoId(null);
   };
   /* The player is drawn above the list, so on a phone a round opened from
      further down started out of sight (lane AS-8, ATH-25; Overwatch Q8 A on
@@ -158,7 +159,7 @@ export default function AthleteVideoAnalysisPage() {
       const res = await fetch(`${apiBase()}/api/pilot/video/${videoId}`, { credentials: 'include' });
       if (!res.ok) throw new Error(await openVideoRefusal(res));
       const data = (await res.json()) as { stream_url: string; title: string; coach_notes?: CoachNote[] };
-      if (ticket !== openTicketRef.current) return;
+      if (ticket !== openTicketRef.current || ticket <= closedThroughRef.current) return;
       setActiveVideo({ url: data.stream_url, title: data.title, coachNotes: data.coach_notes ?? [] });
     } catch (err) {
       if (ticket !== openTicketRef.current) return;

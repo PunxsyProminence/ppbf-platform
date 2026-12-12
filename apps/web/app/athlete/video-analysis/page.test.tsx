@@ -482,4 +482,25 @@ describe('a late playback answer never shows the wrong round (VIDPRIV-1 10E-F5)'
 
     expect(document.querySelector('video')).toBeNull();
   });
+
+  test("Close does not hide a consent refusal for the latest tap", async () => {
+    const first = deferred();
+    const second = deferred();
+    global.fetch = twoRounds(first.promise, second.promise) as unknown as typeof fetch;
+
+    render(<AthleteVideoAnalysisPage />);
+    const [, playB] = await screen.findAllByRole('button', { name: 'Play' });
+    fireEvent.click(playB);
+    await act(async () => { second.resolve(opened('Pad work round 1', 'https://example.invalid/b')); });
+    await screen.findByText('Pad work round 1', { selector: 'h2' });
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Play' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await act(async () => {
+      first.resolve({ ok: false, status: 409, json: async () => ({ error: 'A guardian has withdrawn consent for this video.' }) } as Response);
+    });
+
+    expect(screen.getByText('A guardian has withdrawn consent for this video.')).toBeTruthy();
+    expect(document.querySelector('video')).toBeNull();
+  });
 });
