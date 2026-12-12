@@ -121,6 +121,7 @@ beforeEach(() => {
         { athlete_id: 'ath-2', full_name: 'Ben Boxer' },
       ] });
     }
+    if (url.endsWith('/api/pilot/data-collection-requests') && init?.method === 'PATCH') return respond(200, { ok: true });
     if (url.includes('/api/pilot/data-collection-requests?athlete_id=ath-1')) {
       if (holdQueueAna) await holdQueueAna;
       return respond(queueResponse.status, queueResponse.body);
@@ -825,5 +826,59 @@ describe('REREAD-4: the page\'s history and open requests on return', () => {
     await comeBack();
     await act(async () => { release(); });
     expect(await screen.findAllByText(/41\.5/)).not.toHaveLength(0);
+  });
+});
+
+// TESTREC-1 (D11, an AI decision under Jason's 2026-12-11 words): "Close request" ties a saved result.
+describe('close request (TESTREC-1)', () => {
+  const REQUESTS = [
+    { request_id: 'c1', athlete_id: 'ath-1', request_kind: 'physical_test', protocol_id: 'ppbf-jump-cmj-height', prompt_text: 'Retest CMJ', capture_hint: '', due_on: null, priority: 'normal' },
+    { request_id: 'c2', athlete_id: 'ath-1', request_kind: 'physical_test', protocol_id: 'ppbf-jump-broad-distance', prompt_text: 'Retest broad jump', capture_hint: '', due_on: null, priority: 'normal' },
+    { request_id: 'c3', athlete_id: 'ath-1', request_kind: 'physical_test', protocol_id: null, prompt_text: 'Test with no name', capture_hint: '', due_on: null, priority: 'normal' },
+    { request_id: 'c4', athlete_id: 'ath-1', request_kind: 'physical_test', protocol_id: 'PP-T17', prompt_text: 'Skinfolds', capture_hint: '', due_on: null, priority: 'normal' },
+  ];
+  const row = (text: string) => Array.from(queueSection('Ana Boxer').querySelectorAll('li')).find((li) => li.textContent?.includes(text))!;
+  const patches = () => fetchMock.mock.calls.filter(([, init]) => init?.method === 'PATCH');
+
+  beforeEach(() => { queueResponse = { status: 200, body: { requests: REQUESTS } }; });
+
+  test('close request: the coach picks the result and exactly that id is sent, then the queue is read again', async () => {
+    await chooseAthlete();
+    await act(async () => { fireEvent.click(within(row('Retest CMJ') as HTMLElement).getByRole('button', { name: 'Close request' })); });
+    const confirm = within(row('Retest CMJ') as HTMLElement).getByRole('button', { name: 'Close request' });
+    expect((confirm as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => { fireEvent.click(within(row('Retest CMJ') as HTMLElement).getByRole('radio')); });
+    queueResponse = { status: 200, body: { requests: REQUESTS.slice(1) } };
+    await act(async () => { fireEvent.click(within(row('Retest CMJ') as HTMLElement).getByRole('button', { name: 'Close request' })); });
+    expect(patches()).toHaveLength(1);
+    expect(JSON.parse(patches()[0][1].body)).toEqual({ request_id: 'c1', resulting_assessment_id: 'h1' });
+    expect(queueSection('Ana Boxer').textContent).not.toContain('Retest CMJ');
+  });
+
+  test('close request: only results of the request’s own test are offered; with none it says to save one', async () => {
+    await chooseAthlete();
+    expect(within(row('Retest broad jump') as HTMLElement).queryByRole('button', { name: 'Close request' })).toBeNull();
+    expect(row('Retest broad jump').textContent).toContain('Save the result first.');
+  });
+
+  test('close request: no test named, or a test this screen cannot record, never tells the coach to save a result', async () => {
+    await chooseAthlete();
+    expect(row('Test with no name').textContent).toContain('This request names no test, so no result can be tied to it.');
+    expect(row('Test with no name').textContent).not.toContain('Save the result first');
+    expect(row('Skinfolds').textContent).toContain('This screen cannot close a request for this test yet.');
+    expect(row('Skinfolds').textContent).not.toContain('Save the result first');
+    expect(patches()).toHaveLength(0);
+  });
+
+  test('close request: a refusal is shown and the request stays open', async () => {
+    await chooseAthlete();
+    await act(async () => { fireEvent.click(within(row('Retest CMJ') as HTMLElement).getByRole('button', { name: 'Close request' })); });
+    await act(async () => { fireEvent.click(within(row('Retest CMJ') as HTMLElement).getByRole('radio')); });
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === 'PATCH' ? ({ ok: false, status: 400, json: async () => ({ error: 'Not this test.' }) } as Response) : base(input, init));
+    await act(async () => { fireEvent.click(within(row('Retest CMJ') as HTMLElement).getByRole('button', { name: 'Close request' })); });
+    expect(screen.getByRole('alert').textContent).toContain('Not this test.');
+    expect(row('Retest CMJ')).toBeTruthy();
   });
 });

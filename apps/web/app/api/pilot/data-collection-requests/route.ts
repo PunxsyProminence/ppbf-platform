@@ -192,13 +192,23 @@ export async function PATCH(request: NextRequest) {
       if (!owner.athlete_id) {
         throw new ValidationError('A request about a person account takes no resulting_assessment_id.');
       }
-      const assessment = await queryOne<{ found: number }>(
-        `select 1 as found from pilot.assessments
+      const assessment = await queryOne<{ found: number; protocol_id: string | null; protocol_version: number | null }>(
+        `select 1 as found, protocol_id, protocol_version from pilot.assessments
          where organization_id = $1 and assessment_id::text = $2 and athlete_id = $3`,
         [principal.organizationId, resultingAssessmentId, owner.athlete_id],
       );
       if (!assessment) {
         throw new ValidationError("resulting_assessment_id must be an assessment of this request's athlete.");
+      }
+      // TESTREC-1 (D11): a result may close only a request for the same test, at the same version,
+      // so the stored tie never says a jump answered a different request. A request that names no
+      // protocol (a media request) is not held to this.
+      if (
+        owner.protocol_id
+        && (assessment.protocol_id !== owner.protocol_id
+          || (owner.protocol_version != null && String(assessment.protocol_version) !== String(owner.protocol_version)))
+      ) {
+        throw new ValidationError("resulting_assessment_id must be a result of this request's own test and version.");
       }
     }
 

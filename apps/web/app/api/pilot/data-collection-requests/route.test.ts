@@ -389,3 +389,37 @@ test('a coach naming a person on a request about their own athlete still gets th
   expect(response.status).toBe(400);
   expect(mockCreate).not.toHaveBeenCalled();
 });
+
+// TESTREC-1 (D11, an AI decision under Jason's 2026-12-11 words): "Close request" ties a saved
+// result to the request. The tie must be to a result of the request's own test and version.
+describe('close request ties only a result of the request’s own test and version', () => {
+  const closeBody = { request_id: 'req-1', resulting_assessment_id: 'asmt-1' };
+  beforeEach(() => {
+    mockRequirePrincipal.mockResolvedValue(principal({ accountId: 'acct-coach' }));
+    mockGetOwner.mockResolvedValue({ athlete_id: 'ath-1', protocol_id: 'ppbf-jump-cmj-height', protocol_version: 1 });
+  });
+
+  test('close request: a result of another test is refused and nothing is captured', async () => {
+    mockQueryOne.mockResolvedValueOnce({ found: 1, protocol_id: 'ppbf-jump-broad-distance', protocol_version: 1 });
+    expect((await PATCH(patchRequest(closeBody))).status).toBe(400);
+    expect(mockCapture).not.toHaveBeenCalled();
+  });
+
+  test('close request: a result of another version is refused and nothing is captured', async () => {
+    mockQueryOne.mockResolvedValueOnce({ found: 1, protocol_id: 'ppbf-jump-cmj-height', protocol_version: 2 });
+    expect((await PATCH(patchRequest(closeBody))).status).toBe(400);
+    expect(mockCapture).not.toHaveBeenCalled();
+  });
+
+  test('close request: a result of the same test and version closes it, with the same audit row', async () => {
+    mockQueryOne.mockResolvedValueOnce({ found: 1, protocol_id: 'ppbf-jump-cmj-height', protocol_version: 1 });
+    expect((await PATCH(patchRequest(closeBody))).status).toBe(200);
+    expect(mockCapture).toHaveBeenCalledWith(expect.objectContaining({ requestId: 'req-1', resultingAssessmentId: 'asmt-1' }));
+  });
+
+  test('close request: a request that names no test is not held to a protocol match', async () => {
+    mockGetOwner.mockResolvedValue({ athlete_id: 'ath-1', protocol_id: null, protocol_version: null });
+    mockQueryOne.mockResolvedValueOnce({ found: 1, protocol_id: 'ppbf-jump-cmj-height', protocol_version: 1 });
+    expect((await PATCH(patchRequest(closeBody))).status).toBe(200);
+  });
+});

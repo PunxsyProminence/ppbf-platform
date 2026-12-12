@@ -222,9 +222,10 @@ export async function listOpenDataCollectionRequests(
 export async function getDataCollectionRequestAthleteId(
   organizationId: string,
   requestId: string,
-): Promise<{ athlete_id: string | null } | null> {
-  return queryOne<{ athlete_id: string | null }>(
-    'select athlete_id from pilot.data_collection_requests where organization_id = $1 and request_id = $2',
+): Promise<{ athlete_id: string | null; protocol_id: string | null; protocol_version: number | null } | null> {
+  return queryOne<{ athlete_id: string | null; protocol_id: string | null; protocol_version: number | null }>(
+    `select athlete_id, protocol_id, protocol_version
+     from pilot.data_collection_requests where organization_id = $1 and request_id = $2`,
     [organizationId, requestId],
   );
 }

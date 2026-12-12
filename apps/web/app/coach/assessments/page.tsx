@@ -36,6 +36,11 @@ import { useRereadOnReturn } from '@/components/useRereadOnReturn';
  * stored due date as it is: the server gives no overdue flag, so this page
  * labels nothing overdue (N7-01-Q1, default C). Read-only: saving a jump here
  * does not close a request, so nothing here says it does.
+ *
+ * CLOSE REQUEST (TESTREC-1, D11: an AI decision under Jason's 2026-12-11 words, not his own
+ * ruling). A request row offers "Close request" when this athlete has a saved result of the
+ * request's own test. The coach picks the result; nothing is matched for them. The server
+ * (PATCH data-collection-requests) refuses a result of another test or version.
  */
 
 interface AuthorizedAthlete {
@@ -111,6 +116,8 @@ interface PairReview {
 
 interface AssessmentPayload {
   jump_protocols: JumpProtocol[];
+  /** The timed tests the Timed panel on this page records. */
+  timed_protocols?: { protocol_id: string }[];
   skill_families: SkillFamily[];
   rating_levels: RatingLevel[];
   history: HistoryEntry[];
@@ -132,9 +139,12 @@ interface RetestRequest {
   capture_hint: string;
   due_on: string | null;
   priority: string;
+  /** The test the request asks for; null when it names none. */
+  protocol_id?: string | null;
 }
 
 const RETEST_KINDS = new Set(['physical_test', 'skill_rubric']);
+const SKILL_RATING_PREFIX = 'ppbf-skill-rating-';
 
 export default function CoachAssessmentsPage() {
   const [athletes, setAthletes] = useState<AuthorizedAthlete[]>([]);
@@ -159,6 +169,11 @@ export default function CoachAssessmentsPage() {
   const [reviewNote, setReviewNote] = useState('');
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
+  // TESTREC-1: the request whose "Close request" list is open, the result picked, and the outcome.
+  const [closing, setClosing] = useState<string | null>(null);
+  const [closePick, setClosePick] = useState('');
+  const [closeBusy, setCloseBusy] = useState(false);
+  const [closeError, setCloseError] = useState('');
 
   // The athlete a link handed to this page (lane AS-11, CF-15; Passbook's
   // line): undefined until it is taken, once, on the first mount; then the id
@@ -290,6 +305,34 @@ export default function CoachAssessmentsPage() {
   }, [loadAthlete, loadQueue]);
   useRereadOnReturn(rereadChosen);
 
+  async function closeRequest(requestId: string) {
+    if (!closePick || closeBusy) return;
+    const id = currentAthlete.current;
+    setCloseBusy(true);
+    setCloseError('');
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/data-collection-requests`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ request_id: requestId, resulting_assessment_id: closePick }),
+      });
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(payload.error || 'The request was not closed.');
+      }
+      if (currentAthlete.current !== id) return;
+      setClosing(null);
+      setClosePick('');
+      await loadQueue(id, true);
+    } catch (error) {
+      if (currentAthlete.current !== id) return;
+      setCloseError(error instanceof Error && error.message ? error.message : 'The request was not closed.');
+    } finally {
+      setCloseBusy(false);
+    }
+  }
+
   const bumpRetest = useCallback(() => setRetestRevision((count) => count + 1), []);
 
   function selectAthlete(id: string) {
@@ -297,6 +340,9 @@ export default function CoachAssessmentsPage() {
     setAthleteId(id);
     setData(null);
     // Every draft belongs to the athlete it was typed for.
+    setClosing(null);
+    setClosePick('');
+    setCloseError('');
     setJumpValue('');
     setJumpDate('');
     setJumpNote('');
@@ -406,6 +452,54 @@ export default function CoachAssessmentsPage() {
   const pairKey = (pair: WentBackPair) => `${pair.earlier.assessment_id}/${pair.newer.assessment_id}`;
   const reviewedBy = (r: PairReview) => `by ${r.reviewed_by} on ${day(r.reviewed_at)}`;
 
+  /** What a request row says and offers about closing it (TESTREC-1). */
+  function renderClose(r: RetestRequest) {
+    if (!r.protocol_id) {
+      return <span className="block t-body text-[color:var(--bone-300)]">This request names no test, so no result can be tied to it.</span>;
+    }
+    const recordedHere = !!data && (
+      r.protocol_id.startsWith(SKILL_RATING_PREFIX)
+      || data.jump_protocols.some((p) => p.protocol_id === r.protocol_id)
+      || (data.timed_protocols ?? []).some((p) => p.protocol_id === r.protocol_id)
+    );
+    const results = (data?.history ?? []).filter((h) => h.protocol_id === r.protocol_id);
+    if (results.length === 0) {
+      if (!data) return null;
+      return (
+        <span className="block t-body text-[color:var(--bone-300)]">
+          {recordedHere
+            ? 'Save the result first.'
+            : 'This screen cannot close a request for this test yet.'}
+        </span>
+      );
+    }
+    if (closing !== r.request_id) {
+      return (
+        <button type="button" className="btn btn-secondary mt-[var(--s2)]" onClick={() => { setClosing(r.request_id); setClosePick(''); setCloseError(''); }}>
+          Close request
+        </button>
+      );
+    }
+    return (
+      <fieldset className="mt-[var(--s2)] space-y-[var(--s2)]">
+        <legend className="t-label">Which saved result answers this request?</legend>
+        {results.map((h) => (
+          <label key={h.assessment_id} className="flex items-center gap-[var(--s2)]">
+            <input type="radio" name={`close-${r.request_id}`} value={h.assessment_id} checked={closePick === h.assessment_id} onChange={() => setClosePick(h.assessment_id)} />
+            <span>{day(h.administered_on)} · {h.value}</span>
+          </label>
+        ))}
+        {closeError && <p role="alert" className="t-body text-[color:var(--restricted-ink)]">{closeError}</p>}
+        <div className="flex gap-[var(--s2)]">
+          <button type="button" className="btn btn-primary" disabled={!closePick || closeBusy} onClick={() => void closeRequest(r.request_id)}>
+            {closeBusy ? 'Closing…' : 'Close request'}
+          </button>
+          <button type="button" className="btn btn-secondary" disabled={closeBusy} onClick={() => setClosing(null)}>Cancel</button>
+        </div>
+      </fieldset>
+    );
+  }
+
   return (
     <RoleStandaloneView
       roleLabel="Coach Workspace"
@@ -492,6 +586,7 @@ export default function CoachAssessmentsPage() {
                       {r.due_on ? `Due ${day(r.due_on)}` : 'No due date'} · priority {r.priority}
                       {r.capture_hint ? ` · ${r.capture_hint}` : ''}
                     </span>
+                    {renderClose(r)}
                   </li>
                 ))}
               </ol>
