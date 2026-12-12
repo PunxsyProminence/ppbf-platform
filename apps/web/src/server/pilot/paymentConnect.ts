@@ -268,6 +268,21 @@ export async function markAccountDisconnected(stripeAccountId: string): Promise<
   );
 }
 
+/** Whether a lane on file is backed by this account and already disconnected:
+ * Stripe redelivers events, so a second deauthorization for an account the
+ * first one already disconnected is answered as handled, changing nothing
+ * (HALFSAVE-1, 14F-F8). An account not on file at all is still refused. */
+export async function isStripeAccountDisconnectedOnFile(stripeAccountId: string): Promise<boolean> {
+  const row = await queryOne<{ on_file: boolean }>(
+    `select exists (
+       select 1 from pilot.payment_accounts
+       where stripe_account_id = $1 and status = 'disconnected'
+     ) as on_file`,
+    [stripeAccountId],
+  );
+  return row?.on_file === true;
+}
+
 // ---------------------------------------------------------------------------
 // Webhook signature (Stripe's t=...,v1=... scheme): HMAC-SHA256 of
 // "<timestamp>.<raw body>" with the endpoint secret, plus a freshness window
