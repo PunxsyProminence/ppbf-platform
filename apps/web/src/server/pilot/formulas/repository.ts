@@ -377,15 +377,22 @@ export async function saveFormulaObservation(
 }
 
 /**
- * Kinds no formula ever reads (SPAR-3 PR b, OVERWATCH GO A on #2596). A
- * formula result keeps every input's `dimensions` in its provenance
- * (engine.ts snapshotProvenance), and the results GET returns provenance to a
- * linked parent. An adult's sparring partner note is their own free text for
- * themself and their gym's staff, so neither formula read below returns it:
- * a run that names its id finds it missing (OBSERVATION_NOT_FOUND), and
- * detection never sees it in a context.
+ * Kinds no formula ever reads (SPAR-3 PR b and FORMULAKIND-1, OVERWATCH GO A
+ * on #2596 and GO on #2650). A formula result keeps every input's
+ * `dimensions` in its provenance (engine.ts snapshotProvenance), and the
+ * results GET returns provenance to a linked parent. So neither formula read
+ * below returns these kinds: a run that names one's id finds it missing
+ * (OBSERVATION_NOT_FOUND, the results route's 404), and detection never sees
+ * it in a context. No registered formula consumes any of them (types.ts).
+ *   - sparring_partner_note: an adult's own free-text partner name.
+ *   - recovery_notes: the athlete's free-text recovery note (`notes`).
+ *   - pain_report: the athlete's pain detail (`location`, `painType`).
  */
-export const NEVER_FORMULA_INPUT_KINDS: readonly ObservationKind[] = Object.freeze(['sparring_partner_note']);
+export const NEVER_FORMULA_INPUT_KINDS: readonly ObservationKind[] = Object.freeze([
+  'sparring_partner_note',
+  'recovery_notes',
+  'pain_report',
+]);
 
 export async function getActiveFormulaObservationsByIds(input: {
   organizationId: string;

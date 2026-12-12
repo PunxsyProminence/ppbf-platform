@@ -20,6 +20,10 @@
 // 5. v_flag_calibration computes a real false-positive percentage from
 //    real rows, not a hand-coded value.
 // 6. The readiness check actually fails when the migration did not land.
+// 7. A return plan is finished only when every step is advanced, and a step
+//    added at the same moment as a finish cannot land on a finished plan
+//    (RETURN-1, 25E-F2): proven with two real connections, because the
+//    guarantee is the row locks, which no mocked test can see.
 //
 // Spins up the same disposable, local-only embedded Postgres the other
 // migration suites use. It NEVER connects to production or staging.
@@ -48,11 +52,26 @@ jest.mock('./db', () => ({
     const result = await activeClient.query(text, params);
     return result.rows[0] ?? null;
   }),
+  // A real BEGIN/COMMIT on the active client, as db.ts's withTransaction does on a pool client.
+  withTransaction: jest.fn(async (fn: (client: Client) => Promise<unknown>) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    const client = activeClient;
+    await client.query('BEGIN');
+    try {
+      const result = await fn(client);
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    }
+  }),
 }));
 
 import {
   addReturnToTrainingStep,
   advanceReturnToTrainingStep,
+  completeReturnToTrainingPlan,
   createReturnToTrainingPlan,
   getFlagCalibration,
   getSafetyFlagById,
@@ -634,6 +653,132 @@ describe('pilot_rtt_steps_advance', () => {
       ).rejects.toMatchObject({ code: 'RTT_STEP_WEEK_DUPLICATE', status: 409 });
     } finally {
       activeClient = null;
+      await client.end();
+    }
+  });
+});
+
+describe('completeReturnToTrainingPlan (RETURN-1, 25E-F2)', () => {
+  const PLAN_INPUT = {
+    organizationId: ORG_A,
+    athleteId: ATHLETE_A,
+    triggeringEvent: 'injury' as const,
+    eventDate: '2026-08-01',
+    authoritySource: 'physician',
+    enteredByAccountId: COACH_A,
+    enteredByRole: 'coach',
+  };
+  const NOTE = 'Completed the week with no symptoms.';
+
+  async function planStatus(client: Client, planId: string): Promise<string> {
+    const { rows } = await client.query<{ status: string }>(
+      'select status from pilot.return_to_training_plans where organization_id = $1 and plan_id = $2',
+      [ORG_A, planId],
+    );
+    return rows[0].status;
+  }
+
+  test('finishes only an active plan with steps, every one advanced; then it takes no step', async () => {
+    const client = await freshDatabase('ppbf_test_rtt_complete');
+    try {
+      await applyMigrationTransaction(client, migrationSql);
+      const plan = await createReturnToTrainingPlan(PLAN_INPUT);
+
+      await expect(completeReturnToTrainingPlan({ organizationId: ORG_A, planId: plan.plan_id }))
+        .rejects.toMatchObject({ code: 'RTT_PLAN_NO_STEPS', status: 409 });
+
+      const week1 = await addReturnToTrainingStep({ organizationId: ORG_A, planId: plan.plan_id, weekNumber: 1, intensityLabel: 'Week 1.' });
+      const week2 = await addReturnToTrainingStep({ organizationId: ORG_A, planId: plan.plan_id, weekNumber: 2, intensityLabel: 'Week 2.' });
+      await advanceReturnToTrainingStep({ organizationId: ORG_A, stepId: week1.step_id, advancedByAccountId: COACH_A, advancementNote: NOTE });
+      await expect(completeReturnToTrainingPlan({ organizationId: ORG_A, planId: plan.plan_id }))
+        .rejects.toMatchObject({ code: 'RTT_PLAN_STEPS_REMAIN', status: 409 });
+      expect(await planStatus(client, plan.plan_id)).toBe('active');
+
+      await advanceReturnToTrainingStep({ organizationId: ORG_A, stepId: week2.step_id, advancedByAccountId: COACH_A, advancementNote: NOTE });
+      const done = await completeReturnToTrainingPlan({ organizationId: ORG_A, planId: plan.plan_id });
+      expect(done).toMatchObject({ plan_id: plan.plan_id, status: 'completed', authority_source: 'physician' });
+      expect(await planStatus(client, plan.plan_id)).toBe('completed');
+
+      await expect(completeReturnToTrainingPlan({ organizationId: ORG_A, planId: plan.plan_id }))
+        .rejects.toMatchObject({ code: 'RTT_PLAN_NOT_ACTIVE', status: 409 });
+      await expect(addReturnToTrainingStep({ organizationId: ORG_A, planId: plan.plan_id, weekNumber: 3, intensityLabel: 'Week 3.' }))
+        .rejects.toMatchObject({ code: 'RTT_PLAN_NOT_ACTIVE', status: 409 });
+      await expect(completeReturnToTrainingPlan({ organizationId: ORG_A, planId: 'no-such-plan' }))
+        .rejects.toMatchObject({ code: 'RTT_PLAN_NOT_FOUND', status: 404 });
+      await expect(completeReturnToTrainingPlan({ organizationId: 'org-other', planId: plan.plan_id }))
+        .rejects.toMatchObject({ code: 'RTT_PLAN_NOT_FOUND', status: 404 });
+    } finally {
+      activeClient = null;
+      await client.end();
+    }
+  });
+
+  test('a step added while a finish holds the plan row is refused once the finish commits', async () => {
+    const client = await freshDatabase('ppbf_test_rtt_complete_race_a');
+    const other = new Client({ connectionString: connectionStringFor('ppbf_test_rtt_complete_race_a') });
+    await other.connect();
+    try {
+      await applyMigrationTransaction(client, migrationSql);
+      const plan = await createReturnToTrainingPlan(PLAN_INPUT);
+      // The other connection does what completeReturnToTrainingPlan does, and holds it open.
+      await other.query('BEGIN');
+      await other.query(
+        'select status from pilot.return_to_training_plans where organization_id = $1 and plan_id = $2 for update',
+        [ORG_A, plan.plan_id],
+      );
+      await other.query(
+        "update pilot.return_to_training_plans set status = 'completed' where organization_id = $1 and plan_id = $2",
+        [ORG_A, plan.plan_id],
+      );
+
+      let settled = false;
+      const adding = addReturnToTrainingStep({ organizationId: ORG_A, planId: plan.plan_id, weekNumber: 1, intensityLabel: 'Week 1.' })
+        .finally(() => { settled = true; });
+      adding.catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(settled).toBe(false); // waiting on the plan row lock
+      await other.query('COMMIT');
+
+      await expect(adding).rejects.toMatchObject({ code: 'RTT_PLAN_NOT_ACTIVE', status: 409 });
+      const { rows } = await client.query('select 1 from pilot.return_to_training_steps where organization_id = $1 and plan_id = $2', [ORG_A, plan.plan_id]);
+      expect(rows).toHaveLength(0);
+    } finally {
+      activeClient = null;
+      await other.end();
+      await client.end();
+    }
+  });
+
+  test('a finish that waits behind a step being added sees that step and is refused', async () => {
+    const client = await freshDatabase('ppbf_test_rtt_complete_race_b');
+    const other = new Client({ connectionString: connectionStringFor('ppbf_test_rtt_complete_race_b') });
+    await other.connect();
+    try {
+      await applyMigrationTransaction(client, migrationSql);
+      const plan = await createReturnToTrainingPlan(PLAN_INPUT);
+      const week1 = await addReturnToTrainingStep({ organizationId: ORG_A, planId: plan.plan_id, weekNumber: 1, intensityLabel: 'Week 1.' });
+      await advanceReturnToTrainingStep({ organizationId: ORG_A, stepId: week1.step_id, advancedByAccountId: COACH_A, advancementNote: NOTE });
+
+      // The other connection runs addReturnToTrainingStep's own insert inside an open transaction.
+      await other.query('BEGIN');
+      const primary = activeClient;
+      activeClient = other;
+      await addReturnToTrainingStep({ organizationId: ORG_A, planId: plan.plan_id, weekNumber: 2, intensityLabel: 'Week 2.' });
+      activeClient = primary;
+
+      let settled = false;
+      const finishing = completeReturnToTrainingPlan({ organizationId: ORG_A, planId: plan.plan_id })
+        .finally(() => { settled = true; });
+      finishing.catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(settled).toBe(false); // waiting on the plan row lock
+      await other.query('COMMIT');
+
+      await expect(finishing).rejects.toMatchObject({ code: 'RTT_PLAN_STEPS_REMAIN', status: 409 });
+      expect(await planStatus(client, plan.plan_id)).toBe('active');
+    } finally {
+      activeClient = null;
+      await other.end();
       await client.end();
     }
   });

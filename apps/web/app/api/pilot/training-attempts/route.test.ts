@@ -3,7 +3,8 @@ import { NextRequest } from 'next/server';
 import { GET, POST } from './route';
 import { assertActorCanAccessAthlete } from '@/src/server/pilot/access';
 import { requirePrincipal } from '@/src/server/pilot/http';
-import { listAttemptsPage, recordAttempt } from '@/src/server/pilot/trainingAttempts';
+import { CONTEXT_ID_REFUSAL, listAttemptsPage, recordAttempt } from '@/src/server/pilot/trainingAttempts';
+import { ValidationError } from '@/src/server/pilot/errors';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 
 // USA Boxing medical restriction gate (lane P22b): stubbed to "nothing on
@@ -198,4 +199,37 @@ test('a refused athlete never reaches the cursor read', async () => {
 
   expect((await GET(getRequest('athlete_id=ath-2&before_at=2026-09-07T18:00:00.000Z&before_id=att-1'))).status).toBeGreaterThanOrEqual(400);
   expect(mockList).not.toHaveBeenCalled();
+});
+
+// ATTEMPTS-1 (26E-F2): the context id.
+test('a context id that is not text is refused before anything is recorded', async () => {
+  mockRequirePrincipal.mockResolvedValue(principal({}));
+  mockAccess.mockResolvedValue(undefined);
+
+  for (const contextId of [42, { id: 'x' }, ['x'], true]) {
+    const response = await POST(postRequest({
+      athlete_id: 'ath-1', metric_kind: 'reps', achieved_value: 5,
+      context_type: 'drill_assignment', context_id: contextId,
+    }));
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { error?: string }).error).toBe(CONTEXT_ID_REFUSAL);
+  }
+  expect(mockRecord).not.toHaveBeenCalled();
+});
+
+test('a text context id reaches the module, which owns the record check; its refusal is a 400 with the reason', async () => {
+  mockRequirePrincipal.mockResolvedValue(principal({}));
+  mockAccess.mockResolvedValue(undefined);
+  mockRecord.mockRejectedValueOnce(new ValidationError(CONTEXT_ID_REFUSAL));
+
+  const response = await POST(postRequest({
+    athlete_id: 'ath-1', metric_kind: 'reps', achieved_value: 5,
+    context_type: 'drill_assignment', context_id: 'asg-of-another-athlete',
+  }));
+
+  expect(response.status).toBe(400);
+  expect(((await response.json()) as { error?: string }).error).toBe(CONTEXT_ID_REFUSAL);
+  expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({
+    athleteId: 'ath-1', contextType: 'drill_assignment', contextId: 'asg-of-another-athlete',
+  }));
 });

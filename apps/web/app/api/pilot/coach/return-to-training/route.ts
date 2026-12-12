@@ -9,6 +9,7 @@ import { jsonError, requirePrincipal, requireRole } from '@/src/server/pilot/htt
 import {
   addReturnToTrainingStep,
   advanceReturnToTrainingStep,
+  completeReturnToTrainingPlan,
   createReturnToTrainingPlan,
   listReturnToTrainingPlans,
   listReturnToTrainingSteps,
@@ -28,7 +29,8 @@ const NO_STORE = { headers: { 'cache-control': 'private, no-store' } };
 /**
  * The coach's return-to-training plan on an injury record (lane P8). Read the
  * athlete's plans and their steps, create a plan on an injury, add a step,
- * advance the current step.
+ * advance the current step, finish the plan once every step is advanced
+ * (RETURN-1, 25E-F2).
  *
  * Who: SHADOW_PHI_ROLES -- coach, organization_admin, admin -- the same gate
  * as /api/pilot/coach/injuries, because a plan names one child's injury.
@@ -285,7 +287,36 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: true, step }, NO_STORE);
     }
 
-    throw new ValidationError('action must be create_plan or add_step.');
+    if (action === 'complete_plan') {
+      // The coach's decision that the plan is done, never automatic: a
+      // coach may still add a week after the last advanced one (add_step
+      // above), so the plan closes only when they say so. Only an active
+      // plan whose steps are all advanced is finished
+      // (completeReturnToTrainingPlan). Finishing sets no return date on the
+      // injury, lifts no hold and opens no gate.
+      const athleteId = str(body, 'athlete_id');
+      const planId = str(body, 'plan_id');
+      if (!athleteId || !planId) throw new ValidationError('athlete_id and plan_id are required.');
+      await assertStanding(principal, athleteId);
+      await planOfAthlete(principal.organizationId, athleteId, planId);
+
+      const plan = await completeReturnToTrainingPlan({ organizationId: principal.organizationId, planId });
+
+      await writePilotAuditEvent({
+        event_type: 'update',
+        actor_account_id: principal.accountId,
+        actor_role: principal.role,
+        organization_id: principal.organizationId,
+        entity_type: 'return_to_training_plan',
+        entity_id: plan.plan_id,
+        // Ids and enums only, as on create_plan.
+        details: { status: plan.status },
+      });
+      const steps = await listReturnToTrainingSteps(principal.organizationId, planId);
+      return NextResponse.json({ ok: true, plan: { ...plan, steps, current_step_id: currentStep(steps)?.step_id ?? null } }, NO_STORE);
+    }
+
+    throw new ValidationError('action must be create_plan, add_step or complete_plan.');
   } catch (error) {
     return jsonError(error);
   }

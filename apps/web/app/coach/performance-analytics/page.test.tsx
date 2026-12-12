@@ -54,7 +54,7 @@ test('the empty state is withheld while the rollup is still loading', async () =
   render(<PerformanceAnalyticsPage />);
 
   await screen.findByText(/Loading performance rollup/);
-  expect(screen.queryByText('No athletes on your roster')).toBeNull();
+  expect(screen.queryByText('No athletes in your gym yet')).toBeNull();
 });
 
 test('the empty state appears once loading settles with an empty roster', async () => {
@@ -62,7 +62,7 @@ test('the empty state appears once loading settles with an empty roster', async 
 
   render(<PerformanceAnalyticsPage />);
 
-  await screen.findByText('No athletes on your roster');
+  await screen.findByText('No athletes in your gym yet');
   await waitFor(() => expect(screen.queryByText(/Loading performance rollup/)).toBeNull());
 });
 
@@ -104,6 +104,85 @@ test('switching the window refetches with the selected window_days', async () =>
   await waitFor(() => {
     expect(seenUrls[seenUrls.length - 1]).toContain('window_days=90');
   });
+});
+
+/* ------------------------------------------- a late answer for an older window --- */
+
+function deferred() {
+  let resolve!: (response: Response) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<Response>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+const OLD_WINDOW_ATHLETE = { ...ITEM, athlete_id: 'ath-old', full_name: 'Old Window Olive' };
+
+test('a late answer for an older window never replaces the newer one', async () => {
+  const byWindow: Record<string, ReturnType<typeof deferred>> = {
+    '28': deferred(),
+    '90': deferred(),
+  };
+  const seen: string[] = [];
+  global.fetch = mockFetch((url) => {
+    const window = /window_days=(\d+)/.exec(url);
+    if (!window) return okWith([]); // the rest-marks read, not under test
+    seen.push(window[1]);
+    return byWindow[window[1]].promise;
+  });
+
+  render(<PerformanceAnalyticsPage />);
+  fireEvent.click(screen.getByRole('button', { name: '90 days' }));
+  await waitFor(() => expect(seen).toEqual(['28', '90']));
+
+  byWindow['90'].resolve(okWith([ITEM]));
+  await screen.findByText('Jordan Doe');
+  await act(async () => {
+    byWindow['28'].resolve(okWith([OLD_WINDOW_ATHLETE]));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
+  expect(screen.getByText('Jordan Doe')).toBeTruthy();
+  expect(screen.queryByText('Old Window Olive')).toBeNull();
+});
+
+test('a late failure for an older window shows no error over the newer numbers', async () => {
+  const byWindow: Record<string, ReturnType<typeof deferred>> = {
+    '28': deferred(),
+    '90': deferred(),
+  };
+  const seen: string[] = [];
+  global.fetch = mockFetch((url) => {
+    const window = /window_days=(\d+)/.exec(url);
+    if (!window) return okWith([]); // the rest-marks read, not under test
+    seen.push(window[1]);
+    return byWindow[window[1]].promise;
+  });
+
+  render(<PerformanceAnalyticsPage />);
+  fireEvent.click(screen.getByRole('button', { name: '90 days' }));
+  await waitFor(() => expect(seen).toEqual(['28', '90']));
+
+  byWindow['90'].resolve(okWith([ITEM]));
+  await screen.findByText('Jordan Doe');
+  await act(async () => {
+    byWindow['28'].reject(new Error('Network request failed'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByText('Jordan Doe')).toBeTruthy();
+});
+
+test('the page says what the drill figure counts', async () => {
+  global.fetch = mockFetch(() => okWith([ITEM]));
+  render(<PerformanceAnalyticsPage />);
+  await screen.findByText('Jordan Doe');
+  expect(
+    screen.getByText(/Drill completion averages the drills given in that window; the active count and open gaps are as of today\./),
+  ).toBeTruthy();
 });
 
 /* ------------------------------------------------------------ the floor --- */
@@ -206,7 +285,7 @@ describe('a rollup nobody could read never reads as "nobody needs you"', () => {
 
     expect(await screen.findByText('The rollup could not be read')).toBeTruthy();
     // The half that was the defect: the reassuring sentence, gone.
-    expect(screen.queryByText('No athletes on your roster')).toBeNull();
+    expect(screen.queryByText('No athletes in your gym yet')).toBeNull();
   });
 
   test('a rollup read that throws is treated the same as one the server refused', async () => {
@@ -215,7 +294,7 @@ describe('a rollup nobody could read never reads as "nobody needs you"', () => {
     render(<PerformanceAnalyticsPage />);
 
     expect(await screen.findByText('The rollup could not be read')).toBeTruthy();
-    expect(screen.queryByText('No athletes on your roster')).toBeNull();
+    expect(screen.queryByText('No athletes in your gym yet')).toBeNull();
   });
 
   test('a window that genuinely holds nothing still says so, and does not claim a failure', async () => {
@@ -226,7 +305,7 @@ describe('a rollup nobody could read never reads as "nobody needs you"', () => {
 
     render(<PerformanceAnalyticsPage />);
 
-    expect(await screen.findByText('No athletes on your roster')).toBeTruthy();
+    expect(await screen.findByText('No athletes in your gym yet')).toBeTruthy();
     expect(screen.queryByText('The rollup could not be read')).toBeNull();
   });
 });

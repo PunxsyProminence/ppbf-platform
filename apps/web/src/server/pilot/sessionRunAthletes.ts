@@ -429,11 +429,82 @@ export interface ContactLevelsAnswer {
 const NOT_THERE = new Set(['42703', '42P01']);
 const isNotThere = (error: unknown) => NOT_THERE.has(String((error as { code?: unknown } | null)?.code));
 
+// WHO THE LEVELS LIST SHOWED (lane FLOOR-1, 27D-F3). The class screen's levels list is who was
+// marked here when that screen last read the marks; a member marked on another device after that read
+// had no row, so no level and no mention. The finish now says which members its list showed
+// (levels_shown). Any live member with a standing mark on the run that the list did not show refuses
+// the finish, before anything is written: the run stays live, no level and no audit row is saved, and
+// the request key is not recorded (the throw rolls the transaction back before the run settles). The
+// screen reads the marks again and shows them. A member shown and left at "Not set" still saves as
+// "Not set" (SP-14 placement A). Read under the run's row lock, which every mark and take-back also
+// takes (setRunAthletePresent), so no mark can land between this read and the settle. The set is the
+// one the screen's list is drawn from (staffPermittedAthletes: this gym's live athletes); an actor no
+// longer staff here is shown nobody and is not checked (their finish saves no level either). A finish
+// without levels_shown (the marks could not be read, or an older page) is not checked, as before.
+
+export const PRESENT_NOT_SHOWN = 'SESSION_RUN_PRESENT_NOT_SHOWN';
+
+/** The finish was refused: these members are marked here and the screen's levels list did not show them. */
+export class PresentNotShownError extends SessionScriptRunError {
+  readonly athleteIds: readonly string[];
+
+  constructor(athleteIds: readonly string[]) {
+    super(PRESENT_NOT_SHOWN, 409);
+    this.name = 'PresentNotShownError';
+    this.athleteIds = athleteIds;
+  }
+}
+
+async function refusePresentNotShown(
+  client: PoolClient,
+  organizationId: string,
+  runId: string,
+  shown: readonly string[],
+): Promise<void> {
+  const { rows } = await client.query<{ athlete_id: string }>(
+    `select m.athlete_id
+       from pilot.session_run_athletes m
+       join pilot.athletes a
+         on a.organization_id = m.organization_id and a.athlete_id = m.athlete_id and a.deleted_at is null
+      where m.organization_id = $1 and m.run_id = $2 and m.removed_at is null
+        and not (m.athlete_id = any($3::text[]))
+      order by m.athlete_id`,
+    [organizationId, runId, [...shown]],
+  );
+  if (rows.length > 0) throw new PresentNotShownError(rows.map((row) => row.athlete_id));
+}
+
+/**
+ * A finish that sent no level but said who its levels list showed: only the check above. Nothing is
+ * recorded with the request key for it (asked is empty), so a kept finish from an older page still
+ * matches its key, and nothing is written or stored.
+ */
+export function presentShownOnFinish(actor: ActorIdentity, shown: readonly string[]): FinishExtra<Record<string, never>> {
+  let role: StaffNoteRole | null = null;
+  return {
+    asked: {},
+    async lockActor(client) {
+      role = await lockStaffMembership(client, actor);
+    },
+    async save(client, run) {
+      if (role) await refusePresentNotShown(client, actor.organizationId, run.run_id, shown);
+      return {};
+    },
+    stored: async () => ({}),
+  };
+}
+
 /**
  * The levels part of End session's finish, for one request (FinishExtra, sessionScriptRuns.ts). Members
  * are taken in athlete id order, so the request key records the same ask whatever order they came in.
+ * `shown`: the members the levels list showed (null: not said; see refusePresentNotShown). Not part of
+ * the recorded ask, so a resend of a finish that landed still replays.
  */
-export function contactLevelsOnFinish(actor: ActorIdentity, asked: AskedContactLevels): FinishExtra<ContactLevelsAnswer> {
+export function contactLevelsOnFinish(
+  actor: ActorIdentity,
+  asked: AskedContactLevels,
+  shown: readonly string[] | null = null,
+): FinishExtra<ContactLevelsAnswer> {
   const members = [...asked.members].sort((a, b) => (a.athlete_id < b.athlete_id ? -1 : a.athlete_id > b.athlete_id ? 1 : 0));
   let role: StaffNoteRole | null = null;
   return {
@@ -441,7 +512,10 @@ export function contactLevelsOnFinish(actor: ActorIdentity, asked: AskedContactL
     async lockActor(client) {
       role = await lockStaffMembership(client, actor);
     },
-    save: (client, run) => saveContactLevels(client, actor, role, run, asked.session, members),
+    async save(client, run) {
+      if (role && shown !== null) await refusePresentNotShown(client, actor.organizationId, run.run_id, shown);
+      return saveContactLevels(client, actor, role, run, asked.session, members);
+    },
     // A resend by someone no longer staff here is told only that, as a first send would be: no level
     // read back and no P22 words.
     stored: async (client, run) => (role ? storedContactLevels(client, actor, run, members) : notPermitted(members)),
