@@ -2501,12 +2501,16 @@ export default function CoachWorkspace() {
      the console rather than the screen: a bare "500" is nothing a coach on
      the floor can act on, and it is exactly what someone diagnosing the read
      needs. */
-  const loadSessionNote = useCallback(async (athleteId: string) => {
+  const loadSessionNote = useCallback(async (athleteId: string, options: { background?: boolean } = {}) => {
     sessionNoteAbortRef.current?.abort();
     const controller = new AbortController();
     sessionNoteAbortRef.current = controller;
     sessionNoteAthleteRef.current = athleteId;
-    setSessionNoteRead({ status: 'loading', athleteId });
+    // A background re-read (SESSNOTE-1, 28C-F3) keeps what is on screen until
+    // its answer lands: no "loading" flash. Its failure still lands in the
+    // unavailable state below, never in "no note" -- a read that did not land
+    // is never shown as a withdrawal.
+    if (!options.background) setSessionNoteRead({ status: 'loading', athleteId });
 
     /* THE SECOND CONJUNCT IS REDUNDANT TODAY, AND THAT IS LOAD-BEARING.
        sessionNoteAthleteRef is written in exactly one place -- the line above,
@@ -2567,6 +2571,41 @@ export default function CoachWorkspace() {
       aborts.current?.abort();
     };
   }, []);
+
+  /* THE PANEL FOLLOWS A WITHDRAWAL (SESSNOTE-1, 28C-F3; OD-2026-09-25-001
+     item 6). No timer of its own (Overwatch ruling: no new polling): it
+     re-reads in the background when the coach comes back to the page, and
+     when the needs-you list's own re-read shows that athlete's shared note
+     changed. The pick already read it, so the hook's first call for an
+     athlete is skipped rather than doubled. */
+  const sessionNoteShownAthleteId = sessionNoteShown ? sessionNoteShown.athleteId : null;
+  const sessionNoteRereadFor = useRef<string | null>(null);
+  const rereadShownSessionNote = useCallback(async () => {
+    if (!sessionNoteShownAthleteId) return;
+    if (sessionNoteRereadFor.current !== sessionNoteShownAthleteId) {
+      sessionNoteRereadFor.current = sessionNoteShownAthleteId;
+      return;
+    }
+    await loadSessionNote(sessionNoteShownAthleteId, { background: true });
+  }, [sessionNoteShownAthleteId, loadSessionNote]);
+  useRereadOnReturn(rereadShownSessionNote);
+
+  const sharedNoteSeenFor = useRef<{ athleteId: string | null; key: string | null }>({ athleteId: null, key: null });
+  useEffect(() => {
+    const key = sharedNotesRead.state === 'loaded'
+      ? (sharedNotesRead.notes.find((shared) => shared.athlete_id === sessionNoteShownAthleteId)?.note ?? '')
+      : null;
+    const seen = sharedNoteSeenFor.current;
+    // A failed or loading needs-you read says nothing about the note, so the
+    // last LOADED answer is kept to compare the next one with; otherwise one
+    // failed read would hide a withdrawal that lands meanwhile.
+    if (key === null && seen.athleteId === sessionNoteShownAthleteId) return;
+    sharedNoteSeenFor.current = { athleteId: sessionNoteShownAthleteId, key };
+    if (!sessionNoteShownAthleteId || key === null) return;
+    if (seen.athleteId === sessionNoteShownAthleteId && seen.key !== null && seen.key !== key) {
+      void loadSessionNote(sessionNoteShownAthleteId, { background: true });
+    }
+  }, [sharedNotesRead, sessionNoteShownAthleteId, loadSessionNote]);
 
   // The review picker's session read. GET /api/pilot/sessions/list is the
   // existing per-athlete session read; its own requireRole +
@@ -2896,7 +2935,7 @@ export default function CoachWorkspace() {
         meta: `Session started ${formatGymTimeOfDay(shared.session_started_at) ?? shared.session_started_at}`,
         details: [],
         body: shared.note,
-        note: `${SESSION_NOTE_ATTRIBUTION} It leaves this list if it is withdrawn, or when the gym day ends.`,
+        note: `${SESSION_NOTE_ATTRIBUTION} It leaves this list if it is withdrawn, if a later session that day replaces it, or when the gym day ends.`,
       });
     }
     return queue;
@@ -4264,7 +4303,10 @@ export default function CoachWorkspace() {
                           this screen had not, and the only route back to the
                           server was to click away and click back.
 
-                          Manual, not polled: no interval is invented here. It
+                          Manual, and not the only route: the panel also re-reads
+                          in the background on return to the page and when the
+                          needs-you list sees this athlete's note change
+                          (SESSNOTE-1, 28C-F3); no interval is invented here. It
                           goes through the same loader, so the abort and the
                           supersession checks still hold, and a refresh that
                           FAILS lands in the unavailable branch above -- which
