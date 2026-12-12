@@ -285,6 +285,16 @@ function cancelFailureMessage(status: number | null): string {
   return 'The cancel could not be confirmed, so it may or may not have gone through. The work is shown as it was before you asked. Reload this athlete to see where it stands before trying again.';
 }
 
+// TRAIN-3 (22C-F8): what the coach is told when a gap move did not happen. Plain words, nothing moved.
+function gapMoveFailureMessage(status: number | null): string {
+  if (status === 409) return 'This gap cannot be moved from where it is now. Nothing changed. Reload this athlete to see where it stands.';
+  if (status === 404) return 'This gap could not be found for this athlete, or your access to their work has ended. Nothing changed.';
+  if (status === 401) return 'Your sign-in has ended. Sign in again, then try again. Nothing changed.';
+  if (status === 403) return 'Your account cannot change this athlete\'s gaps. Nothing changed.';
+  if (status !== null && status >= 400 && status < 500) return 'The request was refused. Nothing changed.';
+  return 'The change could not be confirmed, so it may or may not have gone through. Reload this athlete to see where it stands before trying again.';
+}
+
 // The two forms' starting values. Used for the first render and when the coach changes athlete
 // (21C-F1), so what was typed for one athlete is never left standing for the next.
 const EMPTY_GAP = { gap_type: 'technique', gap_description: '', severity: 'medium' };
@@ -399,6 +409,9 @@ export default function CoachProgressionIntelligencePage() {
   // result can only ever render on the card it is about.
   const [confirmingCancel, setConfirmingCancel] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState<string | null>(null);
+  // TRAIN-3 (22C-F8): the gap whose move is in flight, and the last refused move.
+  const [movingGap, setMovingGap] = useState<string | null>(null);
+  const [gapMoveFailure, setGapMoveFailure] = useState<{ gapId: string; message: string } | null>(null);
   const [cancelFailure, setCancelFailure] = useState<{ assignmentId: string; message: string } | null>(null);
   const [cancelNotice, setCancelNotice] = useState('');
   // The athlete on screen right now, readable from inside an async handler.
@@ -423,6 +436,7 @@ export default function CoachProgressionIntelligencePage() {
     // asked about, and does not follow the coach to the next one.
     setConfirmingCancel(null);
     setCancelFailure(null);
+    setGapMoveFailure(null);
     setCancelNotice('');
     // 21C-F1: text typed for one athlete is never left to be saved on the next. Both forms close
     // and empty. A save already in flight lands on the athlete it started for (handleCreateGap).
@@ -945,6 +959,45 @@ export default function CoachProgressionIntelligencePage() {
     }
   };
 
+  // Staff move a gap on: defer it, mark it done, or reopen a deferred one. The card shows the new
+  // status only after the server agreed and the list was read again; a refused move changes nothing.
+  const handleMoveGap = async (gapId: string, action: 'defer' | 'complete' | 'reopen') => {
+    const athleteId = selectedAthlete;
+    if (!athleteId) return;
+    setBusy(true);
+    setMovingGap(gapId);
+    setGapMoveFailure(null);
+    try {
+      let response: Response;
+      try {
+        response = await fetch(`${apiBase()}/api/pilot/progression/gaps/status`, {
+          credentials: 'include',
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ gap_id: gapId, athlete_id: athleteId, action }),
+        });
+      } catch (error) {
+        console.error({ event: 'gap-move-failed', gapId, error });
+        setGapMoveFailure({ gapId, message: gapMoveFailureMessage(null) });
+        return;
+      }
+      if (!response.ok) {
+        console.error({ event: 'gap-move-failed', gapId, status: response.status });
+        setGapMoveFailure({ gapId, message: gapMoveFailureMessage(response.status) });
+        return;
+      }
+      if (selectedAthleteRef.current !== athleteId) return;
+      try {
+        await reloadAthleteData(athleteId);
+      } catch {
+        setErrorMessage('The gap was moved, but the list could not be reloaded to show it. Reload this athlete to see where it stands.');
+      }
+    } finally {
+      setMovingGap(null);
+      setBusy(false);
+    }
+  };
+
   // The lists below are the selected athlete's only once their read has landed (loadedFor); until
   // then they are a loading line, never the previous athlete's rows and never "none yet".
   const dataCurrent = loadedFor === selectedAthlete;
@@ -1402,6 +1455,44 @@ export default function CoachProgressionIntelligencePage() {
                           Why?
                         </button>
                       </div>
+                      {gap.status !== 'completed' ? (
+                        <div className="mt-[var(--s3)] flex flex-wrap gap-[var(--s3)]">
+                          {gap.status === 'deferred' ? (
+                            <button
+                              type="button"
+                              className="btn btn--ghost"
+                              disabled={busy || movingGap !== null}
+                              onClick={() => void handleMoveGap(gap.gap_id, 'reopen')}
+                            >
+                              Reopen
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn--ghost"
+                                disabled={busy || movingGap !== null}
+                                onClick={() => void handleMoveGap(gap.gap_id, 'complete')}
+                              >
+                                Mark done
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn--ghost"
+                                disabled={busy || movingGap !== null}
+                                onClick={() => void handleMoveGap(gap.gap_id, 'defer')}
+                              >
+                                Defer
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      ) : null}
+                      {gapMoveFailure?.gapId === gap.gap_id ? (
+                        <p role="alert" className="t-body mt-[var(--s2)] text-[var(--restricted-ink)]">
+                          {gapMoveFailure.message}
+                        </p>
+                      ) : null}
                       {openWhy.has(gap.gap_id) ? (() => {
                         const current = justification.athleteId === selectedAthlete ? justification : null;
                         const item = current?.items?.find((entry) => entry.gap_id === gap.gap_id);

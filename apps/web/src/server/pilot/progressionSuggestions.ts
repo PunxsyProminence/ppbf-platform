@@ -483,7 +483,10 @@ async function getCompetitionLosses(
   );
 }
 
-async function getOpenGapTypes(
+// The gap types that keep a suggestion quiet for an athlete. A DEFERRED gap counts (TRAIN-3, 22C-F8):
+// "put off for now" must not be undone by the same rule suggesting the gap again on the next load.
+// A COMPLETED gap does not: a fresh signal after it may suggest a new gap.
+export async function getOpenGapTypes(
   organizationId: string,
   athleteIds: readonly string[],
 ): Promise<Map<string, Set<string>>> {
@@ -492,7 +495,7 @@ async function getOpenGapTypes(
     `select distinct athlete_id, gap_type
      from pilot.progression_gaps
      where organization_id = $1 and athlete_id = any($2::text[])
-       and status in ('identified', 'assigned', 'in_progress')`,
+       and status in ('identified', 'assigned', 'in_progress', 'deferred')`,
     [organizationId, [...athleteIds]],
   );
   const byAthlete = new Map<string, Set<string>>();

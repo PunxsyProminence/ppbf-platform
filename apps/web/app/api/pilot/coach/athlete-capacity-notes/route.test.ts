@@ -116,7 +116,7 @@ describe('GET', () => {
     const response = await get('?athlete_id=ath-1');
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toBe('no-store');
-    expect(mockList).toHaveBeenCalledWith(ACTOR, 'ath-1');
+    expect(mockList).toHaveBeenCalledWith(ACTOR, 'ath-1', undefined);
     const body = await response.json();
     expect(body.ok).toBe(true);
     expect(body.note_max).toBe(2000);
@@ -184,7 +184,7 @@ describe('POST', () => {
       author_account_id: 'someone-else',
     });
     expect(response.status).toBe(200);
-    expect(mockAdd).toHaveBeenCalledWith({ actor: ACTOR, athleteId: 'ath-1', note: 'Held pace through all six rounds' });
+    expect(mockAdd).toHaveBeenCalledWith({ actor: ACTOR, athleteId: 'ath-1', note: 'Held pace through all six rounds', clientNoteId: undefined });
     const body = await response.json();
     expect(body.note).toEqual({
       note_id: '4f9d2c1e-6b3a-4e8f-9c2d-1a2b3c4d5e6f',
@@ -253,6 +253,25 @@ describe('DELETE', () => {
     expect((await del('?athlete_id=ath-1&note_id=7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d')).status).toBe(403);
     mockWithdraw.mockRejectedValueOnce(new NotFoundError('gone', 'CAPACITY_NOTE_NOT_FOUND'));
     expect((await del('?athlete_id=ath-1&note_id=0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e')).status).toBe(404);
+  });
+});
+
+describe('paging and client note id', () => {
+  const ID = '4f9d2c1e-6b3a-4e8f-9c2d-1a2b3c4d5e6f';
+  it('GET passes before_note_id to the module', async () => {
+    mockPrincipal.mockResolvedValue(COACH);
+    mockList.mockResolvedValue({ notes: [], olderNotes: false });
+    expect((await get(`?athlete_id=ath-1&before_note_id=${ID}`)).status).toBe(200);
+    expect(mockList).toHaveBeenCalledWith(ACTOR, 'ath-1', ID);
+  });
+  it('POST passes client_note_id; a non-text one is refused before the module', async () => {
+    mockPrincipal.mockResolvedValue(COACH);
+    mockAdd.mockResolvedValue(MINE);
+    expect((await post({ athlete_id: 'ath-1', note: 'x', client_note_id: ID })).status).toBe(200);
+    expect(mockAdd).toHaveBeenCalledWith({ actor: ACTOR, athleteId: 'ath-1', note: 'x', clientNoteId: ID });
+    mockAdd.mockClear();
+    expect((await post({ athlete_id: 'ath-1', note: 'x', client_note_id: 7 })).status).toBe(400);
+    expect(mockAdd).not.toHaveBeenCalled();
   });
 });
 

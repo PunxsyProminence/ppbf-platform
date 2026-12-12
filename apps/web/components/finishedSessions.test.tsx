@@ -206,3 +206,38 @@ test('a finished session tied to a class names the class; an open-gym one does n
   expect(screen.getByText(/Plain session · Youth boxing · You ran it/)).toBeTruthy();
   expect(screen.getByText(/Tuesday juniors \(version 2\) · Run by Coach Ray/)).toBeTruthy();
 });
+
+// RUNS-1 (26C-F4): a past run's plan version opens. The page that holds the list passes
+// onOpenVersion; the button hands it the version's own script id.
+test('with onOpenVersion, a scripted run offers "Open version N" and a plain one does not', async () => {
+  serve(() => respond({ runs: [PLAIN, SCRIPTED] }));
+  const onOpenVersion = jest.fn();
+  await act(async () => {
+    render(<FinishedSessions onOpenVersion={onOpenVersion} />);
+  });
+  const [plain, scripted] = items();
+  expect(within(plain).queryByRole('button', { name: /Open version/ })).toBeNull();
+  const open = within(scripted).getByRole('button', { name: /^Open version 2 of Tuesday juniors, as delivered / });
+  expect(open.textContent).toBe('Open version 2');
+  fireEvent.click(open);
+  expect(onOpenVersion).toHaveBeenCalledWith('scr-1', 2);
+});
+
+test('without onOpenVersion the version stays words, as before', async () => {
+  serve(() => respond({ runs: [SCRIPTED] }));
+  await show();
+  expect(screen.queryByRole('button', { name: /Open version/ })).toBeNull();
+  expect(screen.getByText(/Tuesday juniors \(version 2\)/)).toBeTruthy();
+});
+
+test('openVersionDisabled disables the version button (the page passes it while a plan is edited or saved)', async () => {
+  serve(() => respond({ runs: [SCRIPTED] }));
+  const onOpenVersion = jest.fn();
+  await act(async () => {
+    render(<FinishedSessions onOpenVersion={onOpenVersion} openVersionDisabled />);
+  });
+  const open = screen.getByRole('button', { name: /^Open version 2 of Tuesday juniors/ }) as HTMLButtonElement;
+  expect(open.disabled).toBe(true);
+  fireEvent.click(open);
+  expect(onOpenVersion).not.toHaveBeenCalled();
+});

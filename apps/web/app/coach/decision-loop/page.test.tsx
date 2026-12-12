@@ -310,6 +310,66 @@ test('once the panel records a guardian post as seen, the line under the picker 
   }
 });
 
+test('RECOG-2 a behavior note retried after a failed reply carries the same note_id; edited words and a confirmed save get a new one', async () => {
+  let failNext = true;
+  const fetchMock = installFetch({
+    domainUpsert: () => {
+      if (failNext) {
+        failNext = false;
+        return { ok: false, status: 500, json: async () => ({ error: 'lost' }) } as unknown as Response;
+      }
+      return ACK;
+    },
+  });
+  await selectAthlete();
+  const ids = () => fetchMock.mock.calls
+    .filter((c) => String(c[0]).includes('/api/pilot/intake/domain-upsert'))
+    .map((c) => JSON.parse(String((c[1] as RequestInit).body)).payload.note_id);
+
+  fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Helped set up the mats.' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Log Note' }));
+  await waitFor(() => expect(ids()).toHaveLength(1));
+  await screen.findByRole('button', { name: 'Log Note' });
+  fireEvent.click(screen.getByRole('button', { name: 'Log Note' }));
+  await screen.findByText('Note logged.');
+  expect(ids()).toHaveLength(2);
+  expect(ids()[0]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  expect(ids()[1]).toBe(ids()[0]);
+});
+
+test('RECOG-2 a lost note to athlete A, a note to B, then a retry for A reuses A\'s note_id', async () => {
+  let failNext = true;
+  const fetchMock = installFetch({
+    domainUpsert: () => {
+      if (failNext) {
+        failNext = false;
+        return { ok: false, status: 500, json: async () => ({ error: 'lost' }) } as unknown as Response;
+      }
+      return ACK;
+    },
+  });
+  render(<DecisionLoopReviewPage />);
+  const input = await rosterLoaded();
+  const sent = () => fetchMock.mock.calls
+    .filter((c) => String(c[0]).includes('/api/pilot/intake/domain-upsert'))
+    .map((c) => JSON.parse(String((c[1] as RequestInit).body)) as { athlete_id: string; payload: { note_id?: string } });
+  const log = async (athlete: string, words: string, count: number) => {
+    fireEvent.change(input, { target: { value: athlete } });
+    await screen.findByText('Behavior & Habit Note');
+    fireEvent.change(screen.getByLabelText('Note'), { target: { value: words } });
+    fireEvent.click(screen.getByRole('button', { name: 'Log Note' }));
+    await waitFor(() => expect(sent()).toHaveLength(count));
+    await screen.findByRole('button', { name: 'Log Note' });
+  };
+  await log('ath-1', 'Helped set up the mats.', 1);
+  await log('ath-2', 'Cleaned up after practice.', 2);
+  await log('ath-1', 'Helped set up the mats.', 3);
+  const posts = sent();
+  expect(posts.map((p) => p.athlete_id)).toEqual(['ath-1', 'ath-2', 'ath-1']);
+  expect(posts[2].payload.note_id).toBe(posts[0].payload.note_id);
+  expect(posts[1].payload.note_id).not.toBe(posts[0].payload.note_id);
+});
+
 test('logging a behavior note posts entity_type coach_note with a generic note_type, no invented taxonomy', async () => {
   const fetchMock = installFetch();
   await selectAthlete();
@@ -327,7 +387,11 @@ test('logging a behavior note posts entity_type coach_note with a generic note_t
   expect(body).toEqual({
     entity_type: 'coach_note',
     athlete_id: 'ath-1',
-    payload: { note_type: 'behavior_standard', note_text: 'Showed real effort helping a younger athlete warm up.' },
+    payload: {
+      note_type: 'behavior_standard',
+      note_text: 'Showed real effort helping a younger athlete warm up.',
+      note_id: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/),
+    },
   });
 
   await screen.findByText('Note logged.');

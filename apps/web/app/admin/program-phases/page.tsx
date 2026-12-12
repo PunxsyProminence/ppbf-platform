@@ -21,6 +21,14 @@ interface PhaseRow {
   notes: string;
 }
 
+// The gym's program list (pilot.programs): a phase names a program picked
+// from here, as memberships do, so one program cannot split by spelling.
+interface ProgramOption {
+  program_id: string;
+  program_name: string;
+  status: string;
+}
+
 const EMPTY_FORM = { program_name: '', phase_name: '', focus: '', started_on: '', notes: '' };
 
 export default function ProgramPhasesPage() {
@@ -28,6 +36,8 @@ export default function ProgramPhasesPage() {
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [programs, setPrograms] = useState<ProgramOption[]>([]);
+  const [programsLoad, setProgramsLoad] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
   const [form, setForm] = useState(EMPTY_FORM);
   const [endingPhase, setEndingPhase] = useState<string | null>(null);
   const [endDate, setEndDate] = useState('');
@@ -58,6 +68,28 @@ export default function ProgramPhasesPage() {
     })();
     return () => controller.abort();
   }, [reload]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const response = await fetch(`${apiBase()}/api/pilot/admin/programs`, {
+          credentials: 'include',
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error('Unable to load programs.');
+        const payload = (await response.json()) as { items?: unknown };
+        if (!Array.isArray(payload.items)) throw new Error('Unable to load programs.');
+        if (controller.signal.aborted) return;
+        setPrograms(payload.items as ProgramOption[]);
+        setProgramsLoad('loaded');
+      } catch {
+        // A list that could not be read is not "no programs".
+        if (!controller.signal.aborted) setProgramsLoad('unavailable');
+      }
+    })();
+    return () => controller.abort();
+  }, []);
 
   const handleStart = async () => {
     if (!form.program_name.trim() || !form.phase_name.trim() || !form.started_on) {
@@ -144,8 +176,27 @@ export default function ProgramPhasesPage() {
             <div className="grid gap-[var(--s3)] md:grid-cols-2">
               <div className="field">
                 <label className="t-label" htmlFor="phase-program">Program</label>
-                <input id="phase-program" className="input" value={form.program_name}
-                  onChange={(e) => setForm((f) => ({ ...f, program_name: e.target.value }))} />
+                <select id="phase-program" className="select" value={form.program_name}
+                  disabled={programsLoad !== 'loaded'}
+                  onChange={(e) => setForm((f) => ({ ...f, program_name: e.target.value }))}>
+                  <option value="">
+                    {programsLoad === 'loading' ? 'Loading programs…' : 'Select a program…'}
+                  </option>
+                  {programs.map((program) => (
+                    <option key={program.program_id} value={program.program_name}>
+                      {program.program_name}{program.status === 'archived' ? ' (archived)' : ''}
+                    </option>
+                  ))}
+                </select>
+                {programsLoad === 'unavailable' ? (
+                  <p className="t-body mt-[var(--s1)]" style={{ fontSize: 'var(--t-sm)' }}>
+                    The program list could not be read. Reload the page to try again.
+                  </p>
+                ) : programsLoad === 'loaded' && programs.length === 0 ? (
+                  <p className="t-body mt-[var(--s1)]" style={{ fontSize: 'var(--t-sm)' }}>
+                    No programs yet. Add one on the Memberships page first.
+                  </p>
+                ) : null}
               </div>
               <div className="field">
                 <label className="t-label" htmlFor="phase-name">Phase name</label>

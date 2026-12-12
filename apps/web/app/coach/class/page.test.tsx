@@ -518,6 +518,7 @@ describe('the contact levels a settled session answered (lane SP14)', () => {
         { athlete_id: 'ath-2', contact_level: 'controlled_sparring' },
         { athlete_id: 'ath-3', contact_level: 'conditioned' },
       ],
+      levels_shown: ['ath-1', 'ath-2', 'ath-3'],
     }]);
     const line = await screen.findByText(/recorded as completed/i);
     const outcome = screen.getByTestId('contact-levels-outcome');
