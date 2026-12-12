@@ -990,6 +990,9 @@ describe('ATTEMPTS-1 the drill assignment an attempt was for', () => {
     const ok = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) =>
       (String(input).includes('/progression/assignments') ? ({ ok: false, json: async () => ({}) } as Response) : ok(input, init)));
+    // A return less than the hook's 1 s gap after the last read is deferred to a catch-up read at the end of the
+    // gap, which can land after findByText's 1 s wait. Move the clock past the gap so the return is read now.
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 1100);
     await act(async () => { window.dispatchEvent(new Event('focus')); });
 
     expect(await screen.findByText(/the list below may be out of date/)).toBeTruthy();

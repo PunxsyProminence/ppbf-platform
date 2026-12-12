@@ -22,7 +22,8 @@ export const dynamic = 'force-dynamic';
  *
  *   GET                 this gym's active stages, in spine order
  *   GET  ?athlete_id=   the stages, plus the athlete's age basis, current
- *                       placement, recent placements and live goal ticks,
+ *                       placement, recent placements, live goal ticks and the
+ *                       gates and criteria of the current stage (read only),
  *                       with staff display names in place of account ids
  *   POST { action, ... }
  *     accessible_athletes  { athlete_ids }         of these, the ones this caller may open
@@ -100,6 +101,7 @@ export async function GET(request: NextRequest) {
       {
         ok: true,
         stages: pathway.stages,
+        gates: pathway.gates,
         age_basis: pathway.ageBasis,
         current: pathway.current ? await placement(pathway.current) : null,
         history: await Promise.all(pathway.history.map(placement)),

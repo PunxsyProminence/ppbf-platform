@@ -79,14 +79,18 @@ interface Fixture {
   holds?: Row[] | Error;
   marks?: Row[] | Error;
   membership?: Row | null;
-  /** The coach's assigned and covered athletes (athleteIdsForCoach). */
+  /** The gym's live athletes (organizationActionableRoster): a coach's reach since COACHREACH-1. */
   roster?: string[];
 }
+
+const isLiveRosterRead = (sql: string) => sql.includes('from pilot.athletes') && sql.includes('deleted_at is null');
 
 function route(fx: Fixture) {
   const answer = (value: Row[] | Error | undefined) => (value instanceof Error ? Promise.reject(value) : Promise.resolve(value ?? []));
   mockQuery.mockImplementation((sql: string) => {
-    if (sql.includes('pilot.coach_coverage')) return Promise.resolve((fx.roster ?? ['ath-1']).map((athlete_id) => ({ athlete_id })));
+    // A "my athletes" read (coach of record, coverage) is no longer made for the readout.
+    if (/pilot\.coach_coverage|coach_id = \$2/.test(sql)) return Promise.reject(new Error('unexpected "my athletes" read'));
+    if (isLiveRosterRead(sql)) return Promise.resolve((fx.roster ?? ['ath-1']).map((athlete_id) => ({ athlete_id })));
     if (sql.includes('starts_with(a.protocol_id')) return Promise.resolve(fx.mobility ?? []);
     if (sql.includes('from pilot.assessments a')) return Promise.resolve(fx.history ?? []);
     if (sql.includes('pilot.attendance_reconciled')) return answer(fx.attendance);
@@ -161,11 +165,11 @@ test('coach, organization_admin and admin read it; every read is bound to their 
     expect(response.status).toBe(200);
     expect(response.headers.get('Cache-Control')).toBe('private, no-store');
     expect(mockAccess).toHaveBeenLastCalledWith(expect.objectContaining({ role, organizationId: 'org-7' }), 'ath-9');
-    // assessments, mobility, attendance, attempts, holds, rest marks (+ the coach's roster)
-    const rosterCalls = mockQuery.mock.calls.filter(([sql]) => String(sql).includes('pilot.coach_coverage'));
+    // assessments, mobility, attendance, attempts, holds, rest marks (+ the gym's live roster for a coach)
+    const rosterCalls = mockQuery.mock.calls.filter(([sql]) => isLiveRosterRead(String(sql)));
     expect(rosterCalls).toHaveLength(role === 'coach' ? 1 : 0);
-    for (const [, params] of rosterCalls) expect(params).toEqual(['org-7', 'acct-1']);
-    const recordCalls = mockQuery.mock.calls.filter(([sql]) => !String(sql).includes('pilot.coach_coverage'));
+    for (const [, params] of rosterCalls) expect(params).toEqual(['org-7']);
+    const recordCalls = mockQuery.mock.calls.filter(([sql]) => !isLiveRosterRead(String(sql)));
     expect(recordCalls).toHaveLength(6);
     for (const [sql, params] of recordCalls) {
       expect(params[0]).toBe('org-7');
@@ -329,7 +333,21 @@ test('a history cut at its limit says so', async () => {
   expect(body.truncated).toBe(true);
 });
 
-test('rest marks follow the rest-marks list: a coach sees them for assigned and covered athletes only; an admin, the gym', async () => {
+// COACHREACH-1 PR c: the rest-marks list a coach reads is every live athlete of their gym (PR a),
+// so the readout follows it. The route's gate already admits only such an athlete; one deleted
+// since then is 'not_on_roster'.
+test('COACHREACH-1: rest marks follow the rest-marks list: a coach assigned nobody reads them for a live gym athlete', async () => {
+  const body = await readout({
+    history: [jump('2026-10-01', 29), jump('2026-10-10', 31)],
+    marks: [{ mark_id: 'm', athlete_id: 'ath-1', kind: 'rest', first_day: '2026-10-03', last_day: '2026-10-04', marked_at: 'x' }],
+    roster: ['ath-1', 'ath-2'],
+  });
+  expect(body.groups[0].pairs[0].between.rest_marks).toEqual({
+    status: 'read', value: [{ kind: 'rest', first_day: '2026-10-03', last_day: '2026-10-04' }],
+  });
+});
+
+test('rest marks for an athlete no longer on the gym roster are not_on_roster for a coach; an admin reads the gym', async () => {
   const fx = {
     history: [jump('2026-10-01', 29), jump('2026-10-10', 31)],
     marks: [{ mark_id: 'm', athlete_id: 'ath-1', kind: 'rest', first_day: '2026-10-03', last_day: '2026-10-04', marked_at: 'x' }],
@@ -345,5 +363,5 @@ test('rest marks follow the rest-marks list: a coach sees them for assigned and 
   expect(admin.groups[0].pairs[0].between.rest_marks).toEqual({
     status: 'read', value: [{ kind: 'rest', first_day: '2026-10-03', last_day: '2026-10-04' }],
   });
-  expect(mockQuery.mock.calls.some(([sql]) => String(sql).includes('pilot.coach_coverage'))).toBe(false);
+  expect(mockQuery.mock.calls.some(([sql]) => isLiveRosterRead(String(sql)))).toBe(false);
 });

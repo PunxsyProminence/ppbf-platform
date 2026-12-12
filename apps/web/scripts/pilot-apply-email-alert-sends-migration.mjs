@@ -94,6 +94,30 @@ export const EXPECTED_CHECKPOINT_COLUMNS = [
   'updated_at|timestamp with time zone|NO|clock_timestamp()|',
 ];
 
+// THE ONE LATER SHAPE THIS RUNNER ALSO ACCEPTS (lane HALFSAVE-1, PR c,
+// 19F-F1). The `all` chain re-runs this runner every release, after
+// email-alert-send-started has added send_started_at and replaced the status
+// and finished CHECKs with their _v2 forms plus the queued-unstarted CHECK
+// (pilot-apply-email-alert-send-started-migration.mjs, which checks its own
+// part). Readiness takes the table as this migration makes it, or exactly that
+// table with that change, each column list with its own CHECK set; any other
+// column or CHECK is still refused.
+export const EXPECTED_SEND_COLUMNS_AFTER_SEND_STARTED = [
+  ...EXPECTED_SEND_COLUMNS,
+  'send_started_at|timestamp with time zone|YES||',
+];
+
+export const EXPECTED_SEND_CHECKS_AFTER_SEND_STARTED = Object.fromEntries([
+  ...Object.entries(EXPECTED_SEND_CHECKS).filter(([name]) =>
+    name !== 'pilot_email_alert_send_status_check' && name !== 'pilot_email_alert_send_finished_check'),
+  ['pilot_email_alert_send_status_v2_check',
+    "CHECK ((status = ANY (ARRAY['queued'::text, 'sending'::text, 'sent'::text, 'skipped'::text, 'failed'::text, 'unsure'::text])))"],
+  ['pilot_email_alert_send_finished_v2_check',
+    "CHECK (((status = ANY (ARRAY['sent'::text, 'skipped'::text, 'failed'::text, 'unsure'::text])) = (finished_at IS NOT NULL)))"],
+  ['pilot_email_alert_send_queued_unstarted_check',
+    "CHECK (((status <> 'queued'::text) OR (send_started_at IS NULL)))"],
+]);
+
 // Every index on each table, ordered by name.
 export const EXPECTED_SEND_INDEXES = [
   'CREATE UNIQUE INDEX email_alert_sends_pkey ON pilot.email_alert_sends USING btree (send_id)',
@@ -171,8 +195,10 @@ const READINESS_QUERY = `
   select
     ${SENDS} is not null as sends_table_ready,
     ${plainTable(SENDS)} as sends_table_plain,
-    ${columnsOf(SENDS)} = $1::text[] as send_columns_ready,
-    ${checksReady(SENDS, '$2', '$3', '$4')} as send_checks_ready,
+    (
+      (${columnsOf(SENDS)} = $1::text[] and ${checksReady(SENDS, '$2', '$3', '$4')})
+      or (${columnsOf(SENDS)} = $11::text[] and ${checksReady(SENDS, '$12', '$13', '$14')})
+    ) as send_columns_and_checks_ready,
     exists (
       select 1 from pg_constraint c
       where c.conrelid = ${SENDS} and c.contype = 'p' and not c.condeferrable
@@ -212,6 +238,10 @@ const READINESS_PARAMS = [
   Object.keys(EXPECTED_CHECKPOINT_CHECKS),
   Object.values(EXPECTED_CHECKPOINT_CHECKS),
   EXPECTED_CHECKPOINT_INDEXES,
+  EXPECTED_SEND_COLUMNS_AFTER_SEND_STARTED,
+  Object.keys(EXPECTED_SEND_CHECKS_AFTER_SEND_STARTED).length,
+  Object.keys(EXPECTED_SEND_CHECKS_AFTER_SEND_STARTED),
+  Object.values(EXPECTED_SEND_CHECKS_AFTER_SEND_STARTED),
 ];
 
 export async function applyMigrationTransaction(client, sql) {

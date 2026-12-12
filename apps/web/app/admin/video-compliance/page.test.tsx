@@ -53,6 +53,10 @@ const PENDING = [
   },
 ];
 
+// Both rows playable, so both offer Approve (VIDPRIV-1 10B-F8: Approve needs
+// a playback link).
+const BOTH_PLAYABLE = PENDING.map((item) => ({ ...item, stream_url: item.stream_url ?? `https://blob.example/${item.publication_id}` }));
+
 const originalFetch = global.fetch;
 const originalPrompt = window.prompt;
 
@@ -303,7 +307,7 @@ test("a pending decision on one row never disables another row's buttons", async
       }
       return Promise.resolve(jsonResponse({ ok: true, status: 'approved' }));
     }
-    return Promise.resolve(jsonResponse({ ok: true, items: PENDING }));
+    return Promise.resolve(jsonResponse({ ok: true, items: BOTH_PLAYABLE }));
   });
   global.fetch = fetchMock as unknown as typeof fetch;
 
@@ -341,7 +345,7 @@ test('an out-of-order reload response never overwrites a fresher one', async () 
     getCount += 1;
     if (getCount === 1) {
       // Initial mount load -- resolves immediately.
-      return Promise.resolve(jsonResponse({ ok: true, items: PENDING }));
+      return Promise.resolve(jsonResponse({ ok: true, items: BOTH_PLAYABLE }));
     }
     if (getCount === 2) {
       // R1: triggered by deciding pub-1. Stays pending until released below.
@@ -368,7 +372,7 @@ test('an out-of-order reload response never overwrites a fresher one', async () 
   await screen.findByText('Sparring Round 1 (fresher)');
 
   // R1 (stale) resolves last -- it must NOT stomp the fresher state R2 set.
-  resolveFirstReload(jsonResponse({ ok: true, items: PENDING }));
+  resolveFirstReload(jsonResponse({ ok: true, items: BOTH_PLAYABLE }));
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(screen.getByText('Sparring Round 1 (fresher)')).toBeInTheDocument();
 });
@@ -582,4 +586,28 @@ test('retracted items offer reopen into review, and the copy says consent cannot
 
   await screen.findByText('Publication reopened into the review queue.');
   await waitFor(() => expect(screen.queryByText('Pulled From Shelf')).not.toBeInTheDocument());
+});
+
+// VIDPRIV-1 10B-F8: Approve is offered only for footage the admin can watch
+// here. A video that is not released yet has no playback link, and the server
+// would refuse the approve; Reject and Request Changes stay.
+test('a video that is not released offers no Approve, only Reject and Request Changes', async () => {
+  global.fetch = jest.fn().mockResolvedValue(jsonResponse({ ok: true, items: [PENDING[1]] })) as unknown as typeof fetch;
+
+  render(<VideoCompliancePage />);
+
+  await screen.findByText('Footwork Drill');
+  expect(screen.getByText('Video not playable')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Reject' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Request Changes' })).toBeInTheDocument();
+});
+
+test('a playable video still offers Approve', async () => {
+  global.fetch = jest.fn().mockResolvedValue(jsonResponse({ ok: true, items: [PENDING[0]] })) as unknown as typeof fetch;
+
+  render(<VideoCompliancePage />);
+
+  await screen.findByText('Sparring Round 1');
+  expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument();
 });

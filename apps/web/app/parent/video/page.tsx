@@ -48,6 +48,9 @@ interface ActiveVideo {
   url: string;
   title: string;
   coachNotes: CoachNote[];
+  /* The child it was opened for. The player is drawn only under that child's
+     name (VIDPRIV-1 10E-F9). */
+  childId: string;
 }
 
 function formatBytes(bytes: number): string {
@@ -83,12 +86,26 @@ export default function ParentVideoPage() {
   // the section says Loading, never "No film yet" for a child nobody read.
   const [videosFor, setVideosFor] = useState<string | null>(null);
   const [videoError, setVideoError] = useState('');
+  // The child the error was for: it is shown only under that child's name,
+  // as the player is (VIDPRIV-1 review on 10E-F9).
+  const [videoErrorFor, setVideoErrorFor] = useState<string | null>(null);
   const [activeVideo, setActiveVideo] = useState<ActiveVideo | null>(null);
   const [loadingVideoId, setLoadingVideoId] = useState<string | null>(null);
   // Read by openVideo after its await, so a late response is dropped when
   // the child changed meanwhile. Written in the child effect below, never
   // during render.
   const activeChildRef = useRef<string | null>(null);
+  /* The latest Play tap (VIDPRIV-1 10E-F5). An answer for an older tap is
+     dropped. A child switch moves it on too, so a round still in flight
+     cannot land later -- not even after switching back to its child. Close
+     marks every tap so far as closed: an answer in flight cannot reopen the
+     player, but a refusal for the latest tap still shows. */
+  const openTicketRef = useRef(0);
+  const closedThroughRef = useRef(0);
+  const closeVideo = () => {
+    closedThroughRef.current = openTicketRef.current;
+    setActiveVideo(null);
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -122,9 +139,11 @@ export default function ParentVideoPage() {
   // rounds from landing under the second child's name after a switch.
   useEffect(() => {
     activeChildRef.current = activeChildId;
+    openTicketRef.current += 1;
     const controller = new AbortController();
     void (async () => {
       setActiveVideo(null);
+      setLoadingVideoId(null);
       setVideoError('');
       if (!activeChildId) {
         setVideos([]);
@@ -143,6 +162,7 @@ export default function ParentVideoPage() {
       } catch (error) {
         if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) return;
         setVideos([]);
+        setVideoErrorFor(activeChildId);
         setVideoError(error instanceof Error ? error.message : 'The film did not load. Try again in a minute.');
       } finally {
         if (!controller.signal.aborted) {
@@ -158,22 +178,34 @@ export default function ParentVideoPage() {
   // child's round and switches to the other before it lands must not see the
   // first child's round, notes or refusal under the second child's name.
   const openVideo = async (videoId: string, forChildId: string) => {
+    openTicketRef.current += 1;
+    const ticket = openTicketRef.current;
     setLoadingVideoId(videoId);
+    // A new tap replaces an older tap's refusal. Play is offered only once the
+    // list read, so this is never a list-read error.
+    setVideoError('');
     try {
       const res = await fetch(`${apiBase()}/api/pilot/video/${videoId}`, { credentials: 'include' });
       if (!res.ok) throw new Error(await openVideoRefusal(res));
       const data = (await res.json()) as { stream_url: string; title: string; coach_notes?: CoachNote[] };
-      if (activeChildRef.current !== forChildId) return;
-      setActiveVideo({ url: data.stream_url, title: data.title, coachNotes: data.coach_notes ?? [] });
+      if (ticket !== openTicketRef.current || ticket <= closedThroughRef.current || activeChildRef.current !== forChildId) return;
+      setActiveVideo({ url: data.stream_url, title: data.title, coachNotes: data.coach_notes ?? [], childId: forChildId });
     } catch (err) {
-      if (activeChildRef.current !== forChildId) return;
+      if (ticket !== openTicketRef.current || activeChildRef.current !== forChildId) return;
+      setVideoErrorFor(forChildId);
       setVideoError(err instanceof Error ? err.message : 'That round would not open. Try it again.');
     } finally {
-      setLoadingVideoId(null);
+      // The latest tap owns the loading state.
+      if (ticket === openTicketRef.current) setLoadingVideoId(null);
     }
   };
 
   const activeChild = children.find((child) => child.athlete_id === activeChildId);
+  // Drawn only under the child it was opened for: the render right after a
+  // switch shows B's name before the child effect clears the player
+  // (VIDPRIV-1 10E-F9).
+  const shownVideo = activeVideo && activeVideo.childId === activeChildId ? activeVideo : null;
+  const shownError = videoErrorFor === activeChildId ? videoError : '';
 
   return (
     <RoleStandaloneView roleLabel="Parent Hub" routeLabel="/parent/video" allowedRoles={['parent']} showShellHeader={false}>
@@ -224,26 +256,26 @@ export default function ParentVideoPage() {
             /* No child chosen yet (two or more, none remembered): the picker
                asks, and nothing here says "No film yet" for nobody. */
             <>
-              {activeVideo ? (
+              {shownVideo ? (
                 <section className="mat-paper rounded-[var(--r-lg)] p-[var(--s4)]">
                   <div className="flex flex-wrap items-center justify-between gap-[var(--s3)]">
-                    <h2 className="t-command m-0" style={{ fontSize: 'var(--t-md)' }}>{activeVideo.title}</h2>
-                    <button onClick={() => setActiveVideo(null)} className="btn btn--ghost min-h-[var(--tap)]">
+                    <h2 className="t-command m-0" style={{ fontSize: 'var(--t-md)' }}>{shownVideo.title}</h2>
+                    <button onClick={closeVideo} className="btn btn--ghost min-h-[var(--tap)]">
                       Close
                     </button>
                   </div>
-                  <video className="mt-[var(--s4)] max-h-[480px] w-full rounded-[var(--r-md)] bg-[var(--hide-950)]" src={activeVideo.url} controls>
+                  <video className="mt-[var(--s4)] max-h-[480px] w-full rounded-[var(--r-md)] bg-[var(--hide-950)]" src={shownVideo.url} controls>
                     <track kind="captions" />
                   </video>
                   {/* Read-only. What a coach wrote on this round, signed with the
                       coach's name and dated (OD-2026-10-06-025 ruling 1). */}
                   <section aria-labelledby="coach-notes-heading" className="mt-[var(--s4)]">
                     <h3 id="coach-notes-heading" className="t-label m-0">Coach notes</h3>
-                    {activeVideo.coachNotes.length === 0 ? (
+                    {shownVideo.coachNotes.length === 0 ? (
                       <p className="t-muted mt-[var(--s2)]">No coach notes on this round.</p>
                     ) : (
                       <ul className="mt-[var(--s2)] list-none space-y-[var(--s3)] p-0">
-                        {activeVideo.coachNotes.map((note, index) => (
+                        {shownVideo.coachNotes.map((note, index) => (
                           <li key={index} className="mat-paper rounded-[var(--r-md)] p-[var(--s4)]">
                             <p className="t-body whitespace-pre-wrap">{note.text}</p>
                             <p className="t-muted mt-[var(--s2)]">
@@ -261,18 +293,18 @@ export default function ParentVideoPage() {
                 <h2 className="t-command m-0" style={{ fontSize: 'var(--t-md)' }}>
                   {activeChild ? `${activeChild.full_name || 'Your athlete'}'s rounds` : 'Rounds'}
                 </h2>
-                {videoError ? (
+                {shownError ? (
                   <div className="alert alert--warning mt-[var(--s4)]" role="alert">
                     <span className="alert-icon" aria-hidden="true">▲</span>
                     <div className="alert-body">
                       <p className="alert-title">Failed</p>
-                      <p className="alert-msg">{videoError}</p>
+                      <p className="alert-msg">{shownError}</p>
                     </div>
                   </div>
                 ) : null}
                 {videosLoading || videosFor !== activeChildId ? (
                   <p className="t-muted mt-[var(--s4)]">Loading film...</p>
-                ) : !videoError && videos.length === 0 ? (
+                ) : !shownError && videos.length === 0 ? (
                   <p className="t-body mt-[var(--s4)]">No film yet. It shows up here when a coach puts some up.</p>
                 ) : (
                   <div className="mt-[var(--s4)] space-y-[var(--s3)]">

@@ -2183,10 +2183,101 @@ describe('A-FIN-06: a coach cancels open assigned work', () => {
    * are not writes.
    */
   const writes = (sent: Sent[]) =>
-    sent.filter((request) => request.method !== 'GET' && !request.path.includes('/rabbit-holes/get'));
+    sent.filter(
+      (request) =>
+        request.method !== 'GET' &&
+        !request.path.includes('/rabbit-holes/get') &&
+        !request.path.includes('/api/pilot/auth/session'),
+    );
 
   const listReads = (sent: Sent[]) =>
     sent.filter((request) => request.method === 'GET' && request.path.startsWith('/api/pilot/progression/assignments?'));
+
+  test('WATCHED-1: "Log what I watched" saves one verified log in one request, only on open work', async () => {
+    const sent: Sent[] = [];
+    await openBoard(sent, { assignments: EVERY_STATUS });
+
+    const offered = screen.getAllByRole('button', { name: /^Log what I watched: / });
+    expect(offered.map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Log what I watched: Jab return',
+      'Log what I watched: Lead hook check',
+    ]);
+
+    await click(offered[0]);
+    fireEvent.change(screen.getByLabelText('Reps (optional)'), { target: { value: '30' } });
+    await click(screen.getByRole('button', { name: 'Save as verified' }));
+
+    const posts = writes(sent).filter((r) => r.path === '/api/pilot/progression/completions');
+    expect(posts).toHaveLength(1);
+    expect(posts[0].body).toMatchObject({
+      assignment_id: 'assign-open',
+      athlete_id: 'athlete-001',
+      reps_completed: 30,
+      verify: true,
+      verified: true,
+    });
+  });
+
+  test('WATCHED-1: the button is not drawn on the coach\'s own athlete record', async () => {
+    const sent: Sent[] = [];
+    const { fetchMock } = gymServer(sent, { assignments: [ASSIGNED] });
+    const withSession = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes('/api/pilot/auth/session') ? ok({ athlete_id: 'athlete-001' }) : fetchMock(input, init),
+    );
+    await renderWithAthlete(withSession);
+    await screen.findByRole('heading', { name: 'Assigned Drills (1)' });
+    expect(screen.queryByRole('button', { name: /^Log what I watched: / })).toBeNull();
+  });
+
+  test('WATCHED-1: reps that are not a whole number are refused on screen, nothing is sent', async () => {
+    const sent: Sent[] = [];
+    await openBoard(sent, { assignments: [ASSIGNED] });
+    await click(screen.getByRole('button', { name: 'Log what I watched: Jab return' }));
+    fireEvent.change(screen.getByLabelText('Reps (optional)'), { target: { value: '2.5' } });
+    await click(screen.getByRole('button', { name: 'Save as verified' }));
+    expect(screen.getByRole('alert').textContent).toMatch(/whole number/);
+    expect(writes(sent)).toHaveLength(0);
+  });
+
+  test('WATCHED-1: a save whose first answer was lost closes the form, re-reads the list and says the later changes were not saved', async () => {
+    const sent: Sent[] = [];
+    const { fetchMock } = gymServer(sent, { assignments: [ASSIGNED] });
+    const reused = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith('/api/pilot/progression/completions') && init?.method === 'POST'
+        ? failed(409, { error: 'That save was already made.', code: 'COMPLETION_KEY_REUSED' })
+        : fetchMock(input, init),
+    );
+    await renderWithAthlete(reused);
+    await screen.findByRole('heading', { name: 'Assigned Drills (1)' });
+    await click(screen.getByRole('button', { name: 'Log what I watched: Jab return' }));
+    fireEvent.change(screen.getByLabelText('Note (optional)'), { target: { value: 'later note' } });
+    const readsBefore = listReads(sent).length;
+    await click(screen.getByRole('button', { name: 'Save as verified' }));
+    expect(screen.queryByTestId('watched-form')).toBeNull();
+    expect((await screen.findByTestId('watched-saved-earlier')).textContent).toBe(
+      'This was already saved the first time. Changes you made after that were not saved.',
+    );
+    expect(listReads(sent).length).toBeGreaterThan(readsBefore);
+    // Opening the form again clears the line.
+    await click(screen.getByRole('button', { name: 'Log what I watched: Jab return' }));
+    expect(screen.queryByTestId('watched-saved-earlier')).toBeNull();
+  });
+
+  test('WATCHED-1: a refused save says why and leaves the form open', async () => {
+    const sent: Sent[] = [];
+    const { fetchMock } = gymServer(sent, { assignments: [ASSIGNED] });
+    const refusing = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith('/api/pilot/progression/completions') && init?.method === 'POST'
+        ? failed(403, { error: 'Another coach needs to verify your own training.' })
+        : fetchMock(input, init),
+    );
+    await renderWithAthlete(refusing);
+    await screen.findByRole('heading', { name: 'Assigned Drills (1)' });
+    await click(screen.getByRole('button', { name: 'Log what I watched: Jab return' }));
+    await click(screen.getByRole('button', { name: 'Save as verified' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Another coach needs to verify your own training/);
+    expect(screen.getByTestId('watched-form')).toBeTruthy();
+  });
 
   test('only open work offers "Cancel assignment"; closed and cancelled work offer nothing', async () => {
     await openBoard([], { assignments: EVERY_STATUS });

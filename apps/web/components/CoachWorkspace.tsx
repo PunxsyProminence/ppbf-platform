@@ -542,6 +542,20 @@ interface CoachBarrierReport {
   /** ADULTWORDS-2 (OD-2026-10-07-008): the server's answer, from the stored dob; the guardian link is dormant at 18.
    *  Only an explicit true hides the family-page wording; missing or false keeps it (unknown age is a minor). */
   athlete_is_adult?: boolean;
+  /** COACHNEED-1 PR c (23B-F5): the report's current "handled" mark, or null while it is open. The
+   *  marker by staff name (null when they cannot be named) and the role it was made in; never an id. */
+  handled?: { by_name: string | null; by_role: 'coach' | 'office'; at: string } | null;
+}
+
+/** Open: no current "handled" mark. Only open reports are counted and paged in Needs you now. */
+function barrierReportOpen(report: CoachBarrierReport): boolean {
+  return !report.handled;
+}
+
+/** Who marked a report handled, in words: the staff name, else the role, never an account id. */
+function barrierHandledBy(handled: NonNullable<CoachBarrierReport['handled']>): string {
+  if (handled.by_name) return handled.by_name;
+  return handled.by_role === 'coach' ? 'a coach' : 'the gym office';
 }
 
 /** One shared session note for the needs-you list (COACHNEED-1, 23B-F4):
@@ -939,22 +953,25 @@ function sleepHoursText(value: number | null): string {
 }
 
 /**
- * Today's session note for the selected athlete, as GET
+ * Today's session notes for the selected athlete, as GET
  * /api/pilot/coach/athlete-session-note returns it in `today`. Mirrors
  * TodaySessionNote in src/server/pilot/sessionNotes.ts.
  *
  * THREE ANSWERS, NOT TWO, and the difference is a different thing to say to
  * someone standing in front of a child:
  *
- *   today null            no session was started during the gym's day
- *   today { note: null }  a session exists, nobody wrote a human note on it
- *   today { note: text }  what was shared, exactly as stored
+ *   today null                      no session was started during the gym's day
+ *   today { note: null, notes: [] } sessions exist, none carries a human note
+ *   today { note, notes: [...] }    every note shared that gym day, newest
+ *                                   session first, exactly as stored (PR c)
  *
  * The server draws that distinction deliberately and says so; collapsing it
  * here would undo it on the only screen that shows it.
  */
 interface TodaySessionNote {
   readonly note: string | null;
+  /** Every shared note of the gym day, newest session first (SESSNOTE-1 PR c). */
+  readonly notes: readonly { readonly note: string; readonly sessionStartedAt: string }[];
 }
 
 /**
@@ -1044,25 +1061,37 @@ function parseSessionNote(value: unknown): TodaySessionNote | null | 'unreadable
   if (!value || typeof value !== 'object') {
     return 'unreadable';
   }
-  const note = (value as Record<string, unknown>).note;
-  if (note === null) {
-    return { note: null };
-  }
-  if (typeof note !== 'string') {
+  const record = value as Record<string, unknown>;
+  const note = record.note;
+  if (note !== null && typeof note !== 'string') {
     return 'unreadable';
   }
-  /* THE SECOND GATE ON TEXT NOBODY WROTE. getTodaySessionNote already turns
+  /* THE SECOND GATE ON TEXT NOBODY WROTE. getTodaySessionNote already drops
      the A-FIN-01 placeholder, the historical "Auto check-in readiness GREEN"
-     rows and an empty note into note: null. Repeated here because this is the
-     surface where a server regression stops being a data bug and becomes a
-     coach reading system text as a child's own words -- and that cannot be
-     undone by fixing the server afterwards. Same imported definition, so the
-     two gates cannot drift apart. */
-  if (note.trim() === '' || isSystemCheckInNote(note)) {
-    return { note: null };
+     rows and an empty note. Repeated here because this is the surface where a
+     server regression stops being a data bug and becomes a coach reading
+     system text as a child's own words -- and that cannot be undone by fixing
+     the server afterwards. Same imported definition, so the two gates cannot
+     drift apart. Each note is kept exactly as stored: the spacing and the line
+     breaks are the writer's own. */
+  const human = (text: unknown): text is string => typeof text === 'string'
+    && text.trim() !== '' && !isSystemCheckInNote(text);
+  let notes: { note: string; sessionStartedAt: string }[];
+  if (Array.isArray(record.notes)) {
+    notes = [];
+    for (const entry of record.notes) {
+      if (!entry || typeof entry !== 'object') return 'unreadable';
+      const { note: text, session_started_at: startedAt } = entry as Record<string, unknown>;
+      if (typeof text !== 'string') return 'unreadable';
+      if (human(text)) notes.push({ note: text, sessionStartedAt: typeof startedAt === 'string' ? startedAt : '' });
+    }
+  } else if (record.notes === undefined) {
+    // An older server answers `note` alone: one note, start time not given.
+    notes = human(note) ? [{ note, sessionStartedAt: '' }] : [];
+  } else {
+    return 'unreadable';
   }
-  // Exactly as stored: the spacing and the line breaks are the writer's own.
-  return { note };
+  return { note: notes[0]?.note ?? null, notes };
 }
 
 /* READINESS RED IS NOT THE LOCKED RUNG.
@@ -1200,6 +1229,10 @@ export default function CoachWorkspace() {
   const [escalationsError, setEscalationsError] = useState('');
   const [escalationAckBusyId, setEscalationAckBusyId] = useState<string | null>(null);
   const [escalationAckErrors, setEscalationAckErrors] = useState<Record<string, string>>({});
+  /* Marking a family barrier report handled, or taking the mark back (COACHNEED-1 PR c): one write
+     at a time, and a refused or failed one says so beside its report. */
+  const [barrierHandledBusyId, setBarrierHandledBusyId] = useState<string | null>(null);
+  const [barrierHandledErrors, setBarrierHandledErrors] = useState<Record<string, string>>({});
   const [barrierReports, setBarrierReports] = useState<CoachBarrierReport[]>([]);
   const [barrierReportsTruncated, setBarrierReportsTruncated] = useState(false);
   /* CARDS TO VERIFY (app scrub CF-12; lane 6C7 7b): completions an athlete
@@ -1543,7 +1576,13 @@ export default function CoachWorkspace() {
     }
   }, []);
 
+  /* Numbered reads (COACHNEED-1 PR c): a Refresh pressed while a "handled" write's re-read is out,
+     or the other way round, must not let the older answer land last and show a report as open
+     again. Only the newest read sets state. */
+  const barrierReportsReadSeq = useRef(0);
   const loadBarrierReports = useCallback(async () => {
+    const mine = ++barrierReportsReadSeq.current;
+    const superseded = () => mine !== barrierReportsReadSeq.current;
     setBarrierReportsLoading(true);
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/barrier-reports`, {
@@ -1558,17 +1597,21 @@ export default function CoachWorkspace() {
         barrierReports?: CoachBarrierReport[];
         truncated?: boolean;
       };
+      if (superseded()) return;
       setBarrierReports(payload.barrierReports ?? []);
       setBarrierReportsTruncated(payload.truncated === true);
       setBarrierReportsError('');
+      // A write's failure line belongs to the state it failed against; a fresh read replaces it.
+      setBarrierHandledErrors({});
     } catch (error) {
+      if (superseded()) return;
       // Never fall through to the "no reports" line: a coach reading that
       // after a failed read would believe no family had asked for help.
       setBarrierReportsError(error instanceof Error ? error.message : 'Unable to load family barrier reports');
       setBarrierReports([]);
       setBarrierReportsTruncated(false);
     } finally {
-      setBarrierReportsLoading(false);
+      if (!superseded()) setBarrierReportsLoading(false);
     }
   }, []);
 
@@ -2234,6 +2277,34 @@ export default function CoachWorkspace() {
   }, []);
   useRereadOnReturn(loadEscalations, { everyMs: COACH_TILES_REFRESH_MS });
 
+  /* COACHNEED-1 PR c (23B-F5): mark a family barrier report handled, or take the mark back. The
+     list is then read again from the server, so the panel and the count show what was stored, not
+     what this tab believes it sent. */
+  async function setBarrierReportHandled(noteId: string, handled: boolean) {
+    if (barrierHandledBusyId) return;
+    setBarrierHandledBusyId(noteId);
+    setBarrierHandledErrors((prev) => ({ ...prev, [noteId]: '' }));
+    const failed = handled ? 'It was not marked handled. Try again.' : 'The mark was not taken back. Try again.';
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/coach/barrier-reports`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note_id: noteId, handled }),
+      });
+      const payload = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!response.ok || !payload.ok) {
+        setBarrierHandledErrors((prev) => ({ ...prev, [noteId]: refusalWords({ error: payload.error, status: response.status }, {}, failed) }));
+        return;
+      }
+      await loadBarrierReports();
+    } catch {
+      setBarrierHandledErrors((prev) => ({ ...prev, [noteId]: `Network error -- ${failed}` }));
+    } finally {
+      setBarrierHandledBusyId(null);
+    }
+  }
+
   // Acknowledging is the coach action the server already grants ("I have seen
   // this"); resolving stays admin-only server-side and is not offered here.
   // The row swaps to whatever the SERVER returns -- never to a local guess.
@@ -2593,7 +2664,10 @@ export default function CoachWorkspace() {
   const sharedNoteSeenFor = useRef<{ athleteId: string | null; key: string | null }>({ athleteId: null, key: null });
   useEffect(() => {
     const key = sharedNotesRead.state === 'loaded'
-      ? (sharedNotesRead.notes.find((shared) => shared.athlete_id === sessionNoteShownAthleteId)?.note ?? '')
+      ? sharedNotesRead.notes
+        .filter((shared) => shared.athlete_id === sessionNoteShownAthleteId)
+        .map((shared) => `${shared.session_started_at}\u0000${shared.note}`)
+        .join('\u0001')
       : null;
     const seen = sharedNoteSeenFor.current;
     // A failed or loading needs-you read says nothing about the note, so the
@@ -2916,7 +2990,10 @@ export default function CoachWorkspace() {
         link: { href: '/coach/decision-loop', label: 'Record what you did', athleteId: report.athleteId },
       });
     }
+    // Open reports only: one marked handled leaves the queue and stays listed in the panel below
+    // (COACHNEED-1 PR c, 23B-F5).
     for (const report of barrierReports) {
+      if (!barrierReportOpen(report)) continue;
       queue.push({
         id: `barrier:${report.note_id}`,
         kind: 'Family barrier report',
@@ -2936,16 +3013,32 @@ export default function CoachWorkspace() {
        newest session first, as the server orders them. The words are the ones
        the A-FIN-08 panel shows the same reader, with the same caption: the row
        records no writer, so nobody is named. */
+    // How many notes with this athlete and start instant came before, so two
+    // sessions started at the same instant stay two items.
+    const seenSessionNote = new Map<string, number>();
     for (const shared of sharedNotesRead.notes) {
+      const base = `session-note:${shared.athlete_id}:${shared.session_started_at}`;
+      const occurrence = seenSessionNote.get(base) ?? 0;
+      seenSessionNote.set(base, occurrence + 1);
       queue.push({
-        id: `session-note:${shared.athlete_id}`,
+        // One item per shared note (SESSNOTE-1 PR c): an athlete can have
+        // more than one session with a note today. The id is STABLE across
+        // re-reads (SESSNOTE-1 PR d): the pager keeps the open item by its id,
+        // so it may not depend on where the note sits in the whole feed, or a
+        // note shared or withdrawn ahead of it would move the coach off the
+        // note they are reading. The occurrence count only separates notes of
+        // the same athlete started at the same millisecond; for that rare pair
+        // the id is not stable (their order may swap between reads, and a
+        // withdrawal of the first shifts the second). No session id leaves
+        // the server.
+        id: `${base}:${occurrence}`,
         kind: 'Shared session note',
         urgent: false,
         title: shared.athlete_name,
         meta: `Session started ${formatGymTimeOfDay(shared.session_started_at) ?? shared.session_started_at}`,
         details: [],
         body: shared.note,
-        note: `${SESSION_NOTE_ATTRIBUTION} It leaves this list if it is withdrawn, if a later session that day replaces it, or when the gym day ends.`,
+        note: `${SESSION_NOTE_ATTRIBUTION} It leaves this list if it is withdrawn, or when the gym day ends.`,
       });
     }
     return queue;
@@ -2976,7 +3069,7 @@ export default function CoachWorkspace() {
       error: barrierReportsError,
       failureMeaning: 'Reports may exist that are not shown here. Do not read this as "no family asked for help".',
       onRetry: () => void loadBarrierReports(),
-      truncatedNote: barrierReportsTruncated ? 'More family barrier reports exist than are listed; the newest are shown first.' : undefined,
+      truncatedNote: barrierReportsTruncated ? 'More family barrier reports exist than are listed; open reports are shown first, newest first.' : undefined,
     },
     {
       name: 'Shared session notes',
@@ -3017,8 +3110,10 @@ export default function CoachWorkspace() {
       key: 'barrier',
       label: 'Family barrier reports',
       state: barrierReportsLoading ? 'loading' : barrierReportsError ? 'error' : 'loaded',
-      count: barrierReports.length,
-      floor: barrierReportsTruncated,
+      // Open reports only (COACHNEED-1 PR c). The server lists open reports first, so a cut-off
+      // list holds every open one unless the whole page is open: only then is the count a floor.
+      count: barrierReports.filter(barrierReportOpen).length,
+      floor: barrierReportsTruncated && barrierReports.every(barrierReportOpen),
       href: '#coach-barrier-reports',
       safety: false,
       inPager: true,
@@ -3351,7 +3446,7 @@ export default function CoachWorkspace() {
             <div className="space-y-3">
               {barrierReportsTruncated && (
                 <p className="text-[length:var(--t-md)] text-[color:var(--bone-300)]">
-                  More reports exist than are listed here; the newest are shown first.
+                  More reports exist than are listed here; open reports are shown first, newest first.
                 </p>
               )}
 
@@ -3373,6 +3468,42 @@ export default function CoachWorkspace() {
                   {report.athlete_is_adult !== true && (
                     <p className="text-[length:var(--t-md)] text-[color:var(--bone-400)]">
                       Answer the family through Post to the Family&apos;s Page on the Decision Loop.
+                    </p>
+                  )}
+                  {/* HANDLED (COACHNEED-1 PR c, 23B-F5): a mark for the whole gym that takes the
+                      report out of Needs you now; it stays listed here. Any staff member who reads
+                      it may take the mark back. Families see nothing of this. */}
+                  {report.handled ? (
+                    <div className="flex flex-wrap items-center gap-[var(--s3)]">
+                      <p className="t-data text-[color:var(--bone-300)]" data-barrier-handled={report.note_id}>
+                        Handled by {barrierHandledBy(report.handled)} &middot; {formatGymDateTimeShort(report.handled.at) ?? report.handled.at}
+                      </p>
+                      <button
+                        type="button"
+                        className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-60"
+                        disabled={barrierHandledBusyId !== null}
+                        onClick={() => void setBarrierReportHandled(report.note_id, false)}
+                      >
+                        {barrierHandledBusyId === report.note_id ? 'Taking back...' : 'Take back'}
+                        <span className="sr-only">: handled mark on {report.athlete_name}&apos;s report</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <ArmedButton
+                      className="btn disabled:cursor-not-allowed disabled:opacity-60"
+                      armKey={`barrier-handled:${report.note_id}`}
+                      disabled={barrierHandledBusyId !== null && barrierHandledBusyId !== report.note_id}
+                      busy={barrierHandledBusyId === report.note_id}
+                      busyLabel="Marking handled..."
+                      armedLabel={`Press again: mark ${report.athlete_name}'s report handled`}
+                      onConfirm={() => void setBarrierReportHandled(report.note_id, true)}
+                    >
+                      Mark handled
+                    </ArmedButton>
+                  )}
+                  {barrierHandledErrors[report.note_id] && (
+                    <p role="alert" className="t-data text-[var(--restricted-ink)]">
+                      {barrierHandledErrors[report.note_id]}
                     </p>
                   )}
                 </article>
@@ -4284,20 +4415,28 @@ export default function CoachWorkspace() {
                       )}
 
                       {sessionNoteShown.status === 'loaded' && sessionNoteShown.today !== null && (
-                        sessionNoteShown.today.note === null ? (
+                        sessionNoteShown.today.notes.length === 0 ? (
                           <p className="t-muted">{SESSION_NOTE_NONE_WRITTEN}</p>
                         ) : (
                           <>
-                            {/* pre-wrap because "exactly as stored" includes
-                                where the writer pressed return: a note that
-                                lists three things on three lines stops being a
-                                list the moment it is reflowed into a
-                                paragraph. */}
-                            <p className="t-body whitespace-pre-wrap">{sessionNoteShown.today.note}</p>
-                            {/* Only under text there is. "this text" has no
-                                referent beside "no session note written
-                                today". */}
-                            <p className="t-muted">{SESSION_NOTE_ATTRIBUTION}</p>
+                            {/* Every note shared this gym day, newest session
+                                first (SESSNOTE-1 PR c): a later session no
+                                longer hides an earlier one. pre-wrap because
+                                "exactly as stored" includes where the writer
+                                pressed return: a note that lists three things on
+                                three lines stops being a list the moment it is
+                                reflowed into a paragraph. */}
+                            {sessionNoteShown.today.notes.map((shared, index) => (
+                              <div key={`${shared.sessionStartedAt}:${index}`} className="space-y-[var(--s1)]">
+                                {sessionNoteShown.today && sessionNoteShown.today.notes.length > 1 && formatGymTimeOfDay(shared.sessionStartedAt) ? (
+                                  <p className="t-muted">Session started {formatGymTimeOfDay(shared.sessionStartedAt)}</p>
+                                ) : null}
+                                <p className="t-body whitespace-pre-wrap">{shared.note}</p>
+                                {/* Only under text there is, and under each
+                                    note: "this session" is that note's own. */}
+                                <p className="t-muted">{SESSION_NOTE_ATTRIBUTION}</p>
+                              </div>
+                            ))}
                           </>
                         )
                       )}

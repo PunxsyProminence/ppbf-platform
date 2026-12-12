@@ -10,7 +10,7 @@ import {
   upsertSchedulerAttendance,
   type SchedulerAttendance,
 } from './schedulerDb';
-import { query } from './db';
+import { query, withTransaction } from './db';
 
 const mockQuery = query as jest.Mock;
 
@@ -144,5 +144,54 @@ describe('resolveSchedulerCoachingRequest', () => {
     });
 
     expect(applied).toBe(false);
+  });
+});
+
+/* SCHED-1 22B-F1 (Overwatch GO on #2597: "One transaction creates ..., registers
+   ..., and records the class id in the approval's audit row"). The audit row is
+   written with the transaction's own client, never the pool, so it commits or
+   rolls back with the booking. The real-database harness shares one connection
+   between the two, so this is pinned here. */
+describe('approveCoachingRequestWithSession', () => {
+  test('writes the approval audit row on the transaction client, after the class, registration and approval', async () => {
+    const statements: string[] = [];
+    const client = {
+      query: jest.fn(async (sql: string) => {
+        statements.push(sql.replace(/\s+/g, ' ').trim());
+        if (/for update/.test(sql)) return { rows: [{ athlete_id: 'ath-1' }] };
+        if (/> now\(\) as ahead/.test(sql)) return { rows: [{ ahead: true }] };
+        return { rows: [] };
+      }),
+    };
+    (withTransaction as jest.Mock).mockImplementationOnce(async (fn: (c: unknown) => Promise<unknown>) => fn(client));
+
+    const { approveCoachingRequestWithSession } = await import('./schedulerDb');
+    const outcome = await approveCoachingRequestWithSession({
+      organizationId: 'org-1',
+      requestId: 'req-1',
+      assignedCoachAccountId: 'acct-coach',
+      session: {
+        class_id: 'class-x', title: 'Private session', start_at: '2099-01-15T23:00:00.000Z',
+        end_at: '2099-01-16T00:00:00.000Z', location: 'Ring 2', scheduled_by_account_id: 'acct-admin',
+      },
+      registration: {
+        registration_id: 'reg-x', requested_by_role: 'organization_admin', requested_by_account_id: 'acct-admin',
+        parent_reviewed: false, created_at: 'now', updated_at: 'now',
+      },
+      resolvedAt: '2099-01-01T00:00:00.000Z',
+      audit: {
+        event_type: 'update', actor_account_id: 'acct-admin', actor_role: 'organization_admin', organization_id: 'org-1',
+        entity_type: 'scheduler_coaching_request', entity_id: 'req-1',
+        details: { action: 'coaching_request_approved', class_id: 'class-x' }, shadow_mirror: false,
+      },
+    });
+
+    expect(outcome).toMatchObject({ outcome: 'approved', classId: 'class-x', registrationId: 'reg-x' });
+    expect(mockQuery).not.toHaveBeenCalled();
+    const at = (pattern: RegExp) => statements.findIndex((sql) => pattern.test(sql));
+    const audit = at(/^insert into pilot\.audit_events/);
+    expect(audit).toBeGreaterThan(at(/^insert into pilot\.scheduler_classes/));
+    expect(audit).toBeGreaterThan(at(/^insert into pilot\.scheduler_registrations/));
+    expect(audit).toBeGreaterThan(at(/^update pilot\.scheduler_coaching_requests/));
   });
 });

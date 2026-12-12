@@ -2962,7 +2962,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Family-facing injury list in an enumerated projection. Athlete self or parent for a linked child via assertActorCanAccessAthlete. Coach not admitted.",
+    "notes": "Family-facing injury list in an enumerated projection. Athlete self or parent for a linked child via assertActorCanAccessAthlete. Coach not admitted. An adult athlete (isMinor on the stored date of birth; unknown is a minor) also gets their own return_plans by allowlist (ownReturnPlan: event, date, state, weeks, ceiling words, contact, scale, done day, this week; no coach notes, authority, rest days, clearance or ids), or return_plans_unavailable; parents and minors get neither key (RETURN-1, 25E-F1).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -5708,7 +5708,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Reads today's session note for an athlete (athlete-session-note/route.ts GET).",
+    "notes": "Reads today's session notes for an athlete (athlete-session-note/route.ts GET): every shared note on the gym day's sessions, newest first, with the newest also as `note` (SESSNOTE-1 PR c).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -5738,7 +5738,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Lane COACHNEED-1 PR a (23B-F4; OVERWATCH: GO on #2602). Lists the session notes athletes shared today for the coach home needs-you list: the same readers as athlete-session-note (same three roles, then assertActorCanAccessAthlete for every athlete with a session today; a refusal filters, any other error fails the read). Note text only for allowed athletes; athlete name, note as stored, session start time; no RPE, author or other column. Same gym-day and newest-row rule as getTodaySessionNote; withdrawn and system notes are not listed. Organization from the session.",
+    "notes": "Lane COACHNEED-1 PR a (23B-F4; OVERWATCH: GO on #2602). Lists the session notes athletes shared today for the coach home needs-you list: the same readers as athlete-session-note (same three roles, then assertActorCanAccessAthlete for every athlete with a session today; a refusal filters, any other error fails the read). Note text only for allowed athletes; athlete name, note as stored, session start time; no RPE, author or other column. Same gym-day rule as getTodaySessionNote; one entry per shared note on each of the day's sessions (SESSNOTE-1 PR c: a later session no longer hides an earlier note); withdrawn and system notes are not listed. Organization from the session.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -5916,7 +5916,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Lists guardian barrier reports (family-sensitive, minors) at barrier-reports/route.ts:24-25; every candidate athlete is filtered through assertActorCanAccessAthlete (route.ts:34-36), so an unreachable coach sees nothing. DECISION_LOOP_ROLES = coach, organization_admin, admin (shadowRoleSets.ts:56).",
+    "notes": "Lists guardian barrier reports (family-sensitive, minors) at barrier-reports/route.ts:24-25; every candidate athlete is filtered through assertActorCanAccessAthlete (route.ts:34-36), so an unreachable coach sees nothing. DECISION_LOOP_ROLES = coach, organization_admin, admin (shadowRoleSets.ts:56). COACHNEED-1 PR c: each report also carries its current handled mark as {by_name, by_role, at} (staff name or null, coach/office, ISO time; the marker account id stays server-side), open reports listed first.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -5924,6 +5924,35 @@
       "authorizationGates": [
         "requireRole",
         "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "<[...DECISION_LOOP_ROLES]>"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/barrier-reports/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/coach/barrier-reports",
+    "gate": "requirePrincipal + requireRole(DECISION_LOOP_ROLES) + staffNoteRoleInOrganization + assertActorCanAccessAthlete (report athlete) + lockStaffMembership in the transaction",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Lane COACHNEED-1 PR c (23B-F5; OVERWATCH: GO on #2677, permission line approved). Marks one family barrier report (home_barrier / transportation_barrier row of pilot.coach_observations in the caller gym) handled, or takes the mark back, in pilot.barrier_report_handled_marks; body {note_id, handled} only. The same readers as the GET (DECISION_LOOP_ROLES, then assertActorCanAccessAthlete for the report athlete; a refused or unknown report is 404), plus an active staff membership here inside the transaction (barrierReportHandledMarks.ts). One mark per report, gym-wide; any reader may take one back; each write audited (barrier_report_handled_mark) in the same transaction. Answers one outcome word; no family or athlete role.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
       ],
       "roleLiterals": [
         "<[...DECISION_LOOP_ROLES]>"
@@ -13921,7 +13950,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "medium",
-    "notes": "Actions create_class, cover_class, register_class (refused 409 once the class has ended, SCHED-1), cancel_registration (the athlete for their own registration or a guardian for a linked child's, before the class starts and while the class register holds no mark for it; staff, and another family's id, answer the same 404 as an unknown id; frees a registered seat to the earliest waitlisted athlete under no all-training hold; audited), parent_review_registration, request_coaching, review_coaching_request (org admin only), withdraw_coaching_request (a guardian for their child, or an athlete for a request they made; pending only; audited), attendance_checkin, bulk_attendance_checkin. Attendance by a coach or admin is the class register (OD-2026-10-07-008 ruling 4): the coach who teaches, scheduled or covers the class marks every registered athlete and may mark a live athlete of the gym present as a walk-in (method walk_in); for athletes outside the coach's reach (since issue #1480 any athlete not live in their own gym) the hold warning carries scope only and the stored note is kept, a note from them refused. review_coaching_request: the named coach must reach the athlete through assertActorCanAccessAthlete asked as that coach (any active coach of the gym, #1480 Q2). cover_class needs no approval by ruling and writes an audit row (route-survey B6). Athlete/parent marks: assertCanActOnAthlete and registered-only. Coach reach is the whole gym since issue #1480 (Jason, 2026-10-12): the gate admits any live athlete of the coach's organization, not only assigned or covered athletes.",
+    "notes": "Actions create_class, cover_class (refused 409 for a private session, SCHED-1), register_class (refused 409 once the class has ended, and for a private session, SCHED-1), cancel_registration (the athlete for their own registration or a guardian for a linked child's, before the class starts and while the class register holds no mark for it; staff, and another family's id, answer the same 404 as an unknown id; frees a registered seat to the earliest waitlisted athlete under no all-training hold; audited), parent_review_registration, request_coaching, review_coaching_request (org admin only; an approval books a capacity-1 private session with the assigned coach at a start, length and location the admin gives, registering the athlete in the same transaction -- refused for a start that has passed or an athlete under an all-training hold, the request staying pending -- and the audit row names the class; the class is marked with its request, a family reads it only for its own athlete, and the signed-out wall leaves it off, SCHED-1), withdraw_coaching_request (a guardian for their child, or an athlete for a request they made; pending only; audited), attendance_checkin, bulk_attendance_checkin. Attendance by a coach or admin is the class register (OD-2026-10-07-008 ruling 4): the coach who teaches, scheduled or covers the class marks every registered athlete and may mark a live athlete of the gym present as a walk-in (method walk_in); for athletes outside the coach's reach (since issue #1480 any athlete not live in their own gym) the hold warning carries scope only and the stored note is kept, a note from them refused. review_coaching_request: the named coach must reach the athlete through assertActorCanAccessAthlete asked as that coach (any active coach of the gym, #1480 Q2). cover_class needs no approval by ruling and writes an audit row (route-survey B6). Athlete/parent marks: assertCanActOnAthlete and registered-only. Coach reach is the whole gym since issue #1480 (Jason, 2026-10-12): the gate admits any live athlete of the coach's organization, not only assigned or covered athletes.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -14185,7 +14214,7 @@
     "missingGate": false,
     "looksWrong": "With script_id, any admitted role reads every coach's settled runs for that script (deviation notes, what_worked) gym-wide, not just their own.",
     "confidence": "medium",
-    "notes": "Without script_id returns the caller's own live run (getLiveRunForCoach); with script_id returns up to 50 settled runs gym-wide (listSettledRunsForScript, sessionScriptRuns.ts:470). Run rows carry athletes_present counts and coach free text, no athlete identifier. platform_owner refused on both shapes (OD-2026-10-08-003 R2/PLAN-3). With ?finished=true (F-067) it lists the gym's settled runs, plain and scripted, with end notes, the delivering coach's display name and the athletes marked present, those filtered in SQL to the live athletes of the caller's own organization (listSettledRunsForOrganization, listPresentAthletes); so this read now carries athlete names. Without script_id, the caller's own live run, when tied to a class, also carries that class's no-show athlete ids (sessionRunClass.ts describeRunClass, ids only), empty unless the caller runs the class or is an admin and it has started and is not cancelled (W4 item 7, OVERWATCH 7160191377).",
+    "notes": "Without script_id returns the caller's own live run (getLiveRunForCoach); with script_id returns up to 50 settled runs gym-wide (listSettledRunsForScript, sessionScriptRuns.ts:470). Run rows carry athletes_present counts and coach free text, no athlete identifier. platform_owner refused on both shapes (OD-2026-10-08-003 R2/PLAN-3). With ?finished=true (F-067) it lists the gym's settled runs, plain and scripted, with end notes, the delivering coach's display name and the athletes marked present, those filtered in SQL to the live athletes of the caller's own organization (listSettledRunsForOrganization, listPresentAthletes); so this read now carries athlete names. Without script_id, the caller's own live run, when tied to a class, also carries that class's no-show athlete ids (sessionRunClass.ts describeRunClass, ids only), empty unless the caller runs the class or is an admin and it has started and is not cancelled (W4 item 7, OVERWATCH 7160191377). With ?finish_answer=latest (FLOOR-1, 27D-F5) it returns the caller's own most recent run's End-session answer when that run is settled and its finish saved levels (latestFinishAnswer): the stored levels and not-saved reason codes only (no P22 words or notes read again), the note showings recorded at that finish replayed with nothing recorded, and names from the caller's own gym list; staff here now only, own runs only, writes nothing.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -17326,7 +17355,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Reads training holds (route.ts:100-155). Athlete gets own athlete-safe projection; parent only linked child; coach must pass assertCoachAssignedToAthlete and must name athlete_id; org admin may list org-wide. platform_owner/board/staff/volunteer get Forbidden (isStaff). Coach reach is the whole gym since issue #1480 (Jason, 2026-10-12): the gate admits any live athlete of the coach's organization, not only assigned or covered athletes. Item three (#1558): the placer is named for a family reader by the family name reader (videoFamilyView.ts familyCoachName): digits dropped, \"Your coach\" when nothing is left or the account is gone; never the account id.",
+    "notes": "Reads training holds (route.ts:100-155). Athlete gets own athlete-safe projection; parent only linked child; coach must pass assertCoachAssignedToAthlete and must name athlete_id; org admin may list org-wide. platform_owner/board/staff/volunteer get Forbidden (isStaff). Coach reach is the whole gym since issue #1480 (Jason, 2026-10-12): the gate admits any live athlete of the coach's organization, not only assigned or covered athletes. Item three (#1558): the placer is named for a family reader by the family name reader (videoFamilyView.ts familyCoachName): digits dropped, \"Your coach\" when nothing is left or the account is gone; never the account id. With ?past=1 an adult athlete (isMinor on the stored date of birth; unknown is a minor) also gets past_holds, lifted and expired, by allowlist (ownPastHold: scope, athlete explanation, lift condition, placed, how and when it ended; no reason, category, lift note, names or ids); anyone else gets the unchanged answer (RETURN-1, 25E-F5).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -17955,7 +17984,7 @@
     "missingGate": false,
     "looksWrong": "Every athlete-less (unassigned) clip in the gym is listed to any coach; owner-confirmed breadth (2026-08-08), see the route comment.",
     "confidence": "high",
-    "notes": "Lists video_session metadata rows (title, notes, file name, scan state, athlete_id); athlete and parent callers get the family shape (videoFamilyView.ts: no notes, no uploaded_by_account_id). requireRole at route.ts ~L121 (organization_admin/admin/coach/athlete/parent). Athlete sees own only (principal.athleteId); parent needs athlete_id + assertActorCanAccessAthlete; coach with athlete_id uses assertActorCanAccessAthlete; coach without athlete_id lists unassigned footage plus every live athlete of their own organization (organizationActionableRoster ids; OD-2026-10-11-007, COACHREACH-1); admin lists all org rows; scope=all refused to non-admins. Intentionally has no guardian-consent gate (comment block at top, metadata only). filter=refused_team (with scope=all only) lists the refused team clips no administrator has decided yet, the same set the refused-team-clips count reads (#1445).",
+    "notes": "Lists video_session metadata rows (title, notes, file name, scan state, athlete_id); athlete and parent callers get the family shape (videoFamilyView.ts: no notes, no uploaded_by_account_id). requireRole at route.ts ~L121 (organization_admin/admin/coach/athlete/parent). Athlete sees own only (principal.athleteId); parent needs athlete_id + assertActorCanAccessAthlete; coach with athlete_id uses assertActorCanAccessAthlete; coach without athlete_id lists unassigned footage plus every live athlete of their own organization (organizationActionableRoster ids; OD-2026-10-11-007, COACHREACH-1), newest first with a video_session_id tie-breaker, answering has_more and taking a before_at + before_id cursor for older pages (COACHREACH-1 PR c; any other caller sending a cursor gets 400); admin lists all org rows; scope=all refused to non-admins. Intentionally has no guardian-consent gate (comment block at top, metadata only). filter=refused_team (with scope=all only) lists the refused team clips no administrator has decided yet, the same set the refused-team-clips count reads (#1445).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

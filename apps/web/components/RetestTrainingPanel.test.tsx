@@ -146,7 +146,7 @@ test('an empty register is "no marks", never "absent on 0"; an unread part says 
   expect(text()).toContain('Register: Could not be read.');
   expect(text()).toContain('Holds: Could not be read.');
   expect(text()).toContain('Rest and away marks: Could not be read.');
-  expect(text()).toContain('Rest and away marks are shown for your own and covered athletes only.');
+  expect(text()).toContain("Rest and away marks are not shown for an athlete who is no longer on the gym's roster.");
   expect(text()).toContain('No holds in these days.');
 });
 

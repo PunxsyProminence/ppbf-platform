@@ -9,6 +9,7 @@ import {
 import { organizationActionableRoster } from '@/src/server/pilot/coachAthleteRoster';
 import { query } from '@/src/server/pilot/db';
 import { athleteNotDeletedSql } from '@/src/server/pilot/deletedAthletes';
+import { ValidationError } from '@/src/server/pilot/errors';
 import { jsonError, parseSafeLimit, requirePrincipal } from '@/src/server/pilot/http';
 import { listRefusedTeamClips } from '@/src/server/pilot/refusedTeamClips';
 import { staffNamesByAccount } from '@/src/server/pilot/staffNameLookup';
@@ -141,6 +142,33 @@ export async function GET(request: NextRequest) {
     const mediaFilter = scope === 'all' ? '' : FILM_STUDY_ONLY;
 
     /*
+     * "SHOW OLDER" ON THE COACH LIST (COACHREACH-1 PR c; REVIEW-3P 30C-F2).
+     * The coach list with no athlete is every live athlete's and every
+     * unassigned clip of the gym, newest first, cut at `limit`. The cursor is
+     * the last row the reader holds -- both halves or neither, the same shape
+     * as training-attempts (CAPS-1) -- and the answer says whether older rows
+     * exist (`has_more`). Only that list takes a cursor: any other caller that
+     * sends one is refused rather than handed its first page again, which a
+     * "Show older" button would append as duplicates.
+     */
+    const beforeAt = searchParams.get('before_at');
+    const beforeId = searchParams.get('before_id');
+    if ((beforeAt === null) !== (beforeId === null)) {
+      throw new ValidationError('before_at and before_id go together.');
+    }
+    let before: { createdAt: string; videoSessionId: string } | null = null;
+    if (beforeAt !== null && beforeId !== null) {
+      const when = new Date(beforeAt);
+      if (beforeAt.trim() === '' || beforeId.trim() === '' || Number.isNaN(when.getTime())) {
+        throw new ValidationError('before_at must be a date and before_id a video id.');
+      }
+      if (principal.role !== 'coach' || athleteId) {
+        throw new ValidationError('before_at and before_id are only for the coach video list.');
+      }
+      before = { createdAt: when.toISOString(), videoSessionId: beforeId };
+    }
+
+    /*
      * filter=refused_team: the refused team clips no administrator has decided
      * yet, and nothing else (#1445; refusedTeamClips.ts). The same predicate as
      * the top bar's count route, so the review page behind the badge shows
@@ -164,6 +192,9 @@ export async function GET(request: NextRequest) {
     }
 
     let rows: VideoSessionRow[];
+    // Set by the coach list with no athlete only; every other answer is
+    // unchanged.
+    let hasMore: boolean | undefined;
 
     if (principal.role === 'athlete') {
       if (!principal.athleteId) {
@@ -242,17 +273,29 @@ export async function GET(request: NextRequest) {
         // lists, so a coach's unassigned athletes' footage is no longer
         // silently left off them. Metadata only; playback still runs the
         // consent gate in video/[videoId].
+        //
+        // An older page (before_at/before_id) is the SAME statement with one
+        // more predicate, so it hides exactly what the first page hides. The
+        // order has a tie-breaker so the cursor is exact, and created_at is
+        // compared at millisecond precision because that is all the ISO
+        // string the reader sends back carries (as in training-attempts).
+        // One row past the limit says whether older rows exist.
         const reach = (await organizationActionableRoster(principal.organizationId))
           .map((athlete) => athlete.athlete_id);
-        rows = await query<VideoSessionRow>(
+        const page = await query<VideoSessionRow>(
           `select video_session_id, title, notes, file_name, file_size_bytes, mime_type, status, scan_state, athlete_id, uploaded_by_account_id, created_at
            from pilot.video_sessions
            where organization_id = $1
              ${mediaFilter}
              and (athlete_id is null or athlete_id = any($2::text[]))
-           order by created_at desc limit $3`,
-          [principal.organizationId, reach, limit],
+             and ($4::timestamptz is null
+                  or (date_trunc('milliseconds', created_at), video_session_id) < ($4::timestamptz, $5::text))
+           order by date_trunc('milliseconds', created_at) desc, video_session_id desc
+           limit $3`,
+          [principal.organizationId, reach, limit + 1, before?.createdAt ?? null, before?.videoSessionId ?? null],
         );
+        hasMore = page.length > limit;
+        rows = page.slice(0, limit);
       }
     } else if (isOrganizationAdminRole(principal.role)) {
       const params: (string | number)[] = [principal.organizationId, limit];
@@ -283,7 +326,7 @@ export async function GET(request: NextRequest) {
     if (scope === 'all') {
       return NextResponse.json({ items: await withFilmerNames(principal.organizationId, rows) });
     }
-    return NextResponse.json({ items: rows });
+    return NextResponse.json(hasMore === undefined ? { items: rows } : { items: rows, has_more: hasMore });
   } catch (error) {
     return jsonError(error);
   }

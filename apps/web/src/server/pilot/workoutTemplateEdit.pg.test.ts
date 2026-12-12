@@ -57,6 +57,7 @@ jest.mock('./db', () => ({
 import { MINT } from './contentImport/ids';
 import { versionId } from './contentImport/datasets/templateScriptVersions';
 import { editWorkoutTemplate, parseWorkoutTemplateEdit } from './workoutTemplateEdit';
+import { listDrillLibrary } from './drillLibraryV3';
 import { getWorkoutTemplateWithItems, issueOrder, issueWorkoutTemplate } from './workoutTemplates';
 
 jest.setTimeout(240_000);
@@ -367,6 +368,35 @@ describe('editing a workout template', () => {
     const oldDetail = await getWorkoutTemplateWithItems(org, 'wtp_one');
     expect(oldDetail?.template.intent).toBe('Old intent.');
     expect(oldDetail?.items).toHaveLength(3);
+  });
+
+  it('a drill picked from the list the screen reads (the drill library) on a step in words saves, and keeps the words (TPLSTEPS-1, one source is at least one)', async () => {
+    const org = await newGym();
+    await seedDrill(org, 'drl_jab', 'Jab');
+    await seedDrill(org, 'drl_cross', 'Cross');
+    await seedTemplate(org, 'wtp_pick', 'Pick', 'drl_jab');
+    const old = await itemsOf(org, 'wtp_pick');
+    expect(old[0]).toMatchObject({ drill_id: null, free_text_drill: 'Skip rope' });
+
+    // The list the edit screen offers: GET /api/pilot/drill-library's own read (drillLibraryV3.listDrillLibrary), current active versions.
+    const offered = (await listDrillLibrary(org)).filter((drill) => drill.active);
+    const picked = offered.find((drill) => drill.name === 'Cross');
+    expect(picked?.drill_id).toBe('drl_cross');
+
+    // Exactly what the screen sends for that step: its id and the new drill, the words untouched.
+    const result = await edit(org, {
+      template_id: 'wtp_pick',
+      items: [{ item_id: old[0].item_id, drill_id: picked?.drill_id }, { item_id: old[1].item_id }, { item_id: old[2].item_id }],
+    });
+    expect(result).toMatchObject({ changed: true, version: 2, edited: ['items'] });
+    const items = await itemsOf(org, result.template_id);
+    expect(items[0]).toMatchObject({ drill_id: 'drl_cross', free_text_drill: 'Skip rope', block: 'warmup' });
+    expect(items[1].drill_id).toBe('drl_jab');
+    expect(items[2].details).toEqual({ parts: ['Breathe', 'Stretch'] });
+
+    // An id that is not in the drill library (the first build read the operational list, whose ids are another table's) is refused.
+    expect(await rejection(edit(org, { template_id: result.template_id, items: [{ item_id: items[0].item_id, drill_id: 'drl_operational_only' }, { item_id: items[1].item_id }, { item_id: items[2].item_id }] })))
+      .toMatchObject({ status: 400, code: 'ITEM_DRILL_NOT_FOUND' });
   });
 
   it('leaves a workout already issued exactly as it was, and the next issue takes the new version', async () => {

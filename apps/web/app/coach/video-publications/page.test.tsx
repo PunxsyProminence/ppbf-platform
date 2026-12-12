@@ -603,3 +603,24 @@ describe('re-reads on return (REREAD-1)', () => {
     expect(screen.queryByText(/No publications yet/)).toBeNull();
   });
 });
+
+// VIDPRIV-1 10E-F1: a Private Archive never goes on the research library, so
+// the page never offers to put it there, and never says it is there.
+test('a cleared Private Archive offers no Publish and says it stays off the research library', async () => {
+  global.fetch = mockFetch([publication({ publication_type: 'private_archive' })]) as unknown as typeof fetch;
+
+  render(<CoachVideoPublicationsPage />);
+
+  await screen.findByText('A Private Archive. It stays off the research library, so there is nothing to publish.');
+  expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull();
+  expect(screen.queryByText('Compliance checks passed. Ready for you to publish.')).toBeNull();
+});
+
+test('a Private Archive published before the fix does not claim to be on the research library', async () => {
+  global.fetch = mockFetch([publication({ publication_type: 'private_archive', status: 'published' })]) as unknown as typeof fetch;
+
+  render(<CoachVideoPublicationsPage />);
+
+  await screen.findByText('A Private Archive. It stays off the research library, so there is nothing to publish.');
+  expect(screen.queryByText('Published to the research library.')).toBeNull();
+});

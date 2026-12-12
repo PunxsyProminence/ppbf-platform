@@ -63,8 +63,10 @@ import { writePilotAuditEvent } from './audit';
 import { requireMicrosoftAuthenticatedPrincipal, requirePrincipal } from './http';
 import { classCancelRefusal, coverTakenAtMs } from './schedulerCancelRule';
 import {
+  approveCoachingRequestWithSession,
   cancelSchedulerClass,
   cancelSchedulerRegistration,
+  COACHING_REQUEST_WITHDRAW_SQL,
   getSchedulerClassById,
   listCoachDisplayNames,
   listLatestClassCoverAudits,
@@ -1195,6 +1197,409 @@ describe('the coach name a family reads for a coaching request (SCHED-1 20A-F1)'
         expect(name).not.toMatch(/@|acct-|gym\.example/);
       }
       expect(await listCoachDisplayNames(ORG_ID, [])).toEqual(new Map());
+    } finally {
+      await client.end();
+    }
+  });
+});
+
+/* SCHED-1 PR c (22B-F1, Overwatch GO on #2597: Q1 = A, Q2 = A). Approving a
+   coaching request books a private session: one transaction locks the request
+   on 'pending', refuses an athlete under an all-training hold (the request
+   stays pending) and a start that has passed (on the database clock), then
+   writes a capacity-1 class with the assigned coach, the athlete's
+   registration and the approval -- all of them or none. */
+describe('approving a coaching request books its session (SCHED-1 22B-F1)', () => {
+  const REQUEST_ID = 'req-1';
+
+  const insertRequest = (client: Client, requestId = REQUEST_ID, athleteId = ATHLETE_ID) => client.query(
+    `insert into pilot.scheduler_coaching_requests
+       (organization_id, request_id, athlete_id, requested_by_role, requested_by_account_id, preferred_at, goals, status)
+     values ($1, $2, $3, 'parent', $4, now() + interval '2 days', 'Footwork', 'pending')`,
+    [ORG_ID, requestId, athleteId, PARENT_ACCOUNT_ID],
+  );
+  const requestRow = async (client: Client, requestId = REQUEST_ID) => (await client.query(
+    `select status, assigned_coach_account_id from pilot.scheduler_coaching_requests
+      where organization_id = $1 and request_id = $2`,
+    [ORG_ID, requestId],
+  )).rows[0] as { status: string; assigned_coach_account_id: string | null };
+  const sessions = async (client: Client) => (await client.query(
+    `select class_id, title, location, capacity, status, coach_account_id, scheduled_by_account_id, coaching_request_id,
+            extract(epoch from (end_at - start_at))::int as seconds
+       from pilot.scheduler_classes where organization_id = $1 and class_id <> $2 order by class_id`,
+    [ORG_ID, CLASS_ID],
+  )).rows;
+  const sessionRegistrations = async (client: Client) => (await client.query(
+    `select registration_id, class_id, athlete_id, status, requested_by_role, requested_by_account_id, parent_reviewed
+       from pilot.scheduler_registrations where organization_id = $1 and class_id <> $2 order by registration_id`,
+    [ORG_ID, CLASS_ID],
+  )).rows;
+  const approvalAudits = async (client: Client) => (await client.query(
+    `select entity_id, actor_role, details from pilot.audit_events
+      where organization_id = $1 and details->>'action' = 'coaching_request_approved'`,
+    [ORG_ID],
+  )).rows;
+  const approveDirect = (
+    startAt: string,
+    ids: { classId?: string; registrationId?: string } = {},
+    eventType: 'update' | 'not-an-event-type' = 'update',
+  ) =>
+    approveCoachingRequestWithSession({
+      organizationId: ORG_ID,
+      requestId: REQUEST_ID,
+      assignedCoachAccountId: COACH_ID,
+      session: {
+        class_id: ids.classId ?? 'class-private-1',
+        title: 'Private session',
+        start_at: startAt,
+        end_at: new Date(Date.parse(startAt) + 3_600_000).toISOString(),
+        location: 'Ring 2',
+        scheduled_by_account_id: ADMIN_ID,
+      },
+      registration: {
+        registration_id: ids.registrationId ?? 'reg-private-1',
+        requested_by_role: 'organization_admin',
+        requested_by_account_id: ADMIN_ID,
+        parent_reviewed: false,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      },
+      resolvedAt: new Date().toISOString(),
+      audit: {
+        event_type: eventType as 'update',
+        actor_account_id: ADMIN_ID,
+        actor_role: 'organization_admin',
+        organization_id: ORG_ID,
+        entity_type: 'scheduler_coaching_request',
+        entity_id: REQUEST_ID,
+        details: { action: 'coaching_request_approved', athlete_id: ATHLETE_ID, class_id: ids.classId ?? 'class-private-1' },
+        shadow_mirror: false,
+      },
+    });
+  const inADay = () => new Date(Date.now() + 86_400_000).toISOString();
+
+  describe('through the route', () => {
+    const asAdmin = () => (requirePrincipal as jest.Mock).mockResolvedValue({
+      accountId: ADMIN_ID, role: 'organization_admin', organizationId: ORG_ID, athleteId: null, sessionToken: 'token', authProvider: 'microsoft',
+    });
+    const post = async (body: Record<string, unknown>) => {
+      const response = await schedulerPOST(new NextRequest('http://localhost/api/pilot/scheduler', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+      }));
+      return { status: response.status, body: await response.json() };
+    };
+    const approve = (extra: Record<string, unknown> = {}) => post({
+      action: 'review_coaching_request', request_id: REQUEST_ID, decision: 'approve',
+      assigned_coach_account_id: COACH_ID, start_at: inADay(), length_minutes: 45, location: 'Ring 2', ...extra,
+    });
+
+    test('the approval books one capacity-1 session with the coach, registers the athlete, and its audit row names both', async () => {
+      const client = await freshDatabase('sc_approve_books');
+      try {
+        await insertRequest(client);
+        asAdmin();
+
+        const answer = await approve();
+
+        expect(answer.status).toBe(200);
+        const classId = answer.body.class_id as string;
+        expect(await sessions(client)).toEqual([{
+          class_id: classId, title: 'Private session', location: 'Ring 2', capacity: 1, status: 'full',
+          coach_account_id: COACH_ID, scheduled_by_account_id: ADMIN_ID, coaching_request_id: REQUEST_ID, seconds: 45 * 60,
+        }]);
+        const [registered] = await sessionRegistrations(client);
+        expect(registered).toMatchObject({
+          class_id: classId, athlete_id: ATHLETE_ID, status: 'registered',
+          requested_by_role: 'organization_admin', requested_by_account_id: ADMIN_ID, parent_reviewed: false,
+        });
+        expect(await requestRow(client)).toEqual({ status: 'approved', assigned_coach_account_id: COACH_ID });
+        expect(await approvalAudits(client)).toEqual([{
+          entity_id: REQUEST_ID,
+          actor_role: 'organization_admin',
+          details: {
+            action: 'coaching_request_approved', athlete_id: ATHLETE_ID, assigned_coach_account_id: COACH_ID,
+            class_id: classId, registration_id: registered.registration_id,
+          },
+        }]);
+
+        // Q3 = A, (a): nobody else books it, not even onto a waitlist.
+        const other = await registerForClassTransactionally(ORG_ID, classId, OTHER_ATHLETE_ID, {
+          registration_id: 'reg-other', class_id: classId, athlete_id: OTHER_ATHLETE_ID,
+          requested_by_role: 'coach', requested_by_account_id: COACH_ID, parent_reviewed: false,
+          created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+        });
+        expect(other).toEqual({ outcome: 'private_session', sessionAthleteId: ATHLETE_ID });
+        expect(await sessionRegistrations(client)).toHaveLength(1);
+
+        // A second approval of the same request books nothing more.
+        expect((await approve()).status).toBe(400);
+        expect(await sessions(client)).toHaveLength(1);
+      } finally {
+        await client.end();
+      }
+    });
+
+    test('Q3 = A: another family neither sees nor books it, no coach covers it, and the public wall leaves it off', async () => {
+      const client = await freshDatabase('sc_private_session');
+      try {
+        await insertRequest(client);
+        await client.query(
+          `insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ('acct-coach-2', 'coach', $1, 'microsoft')`,
+          [ORG_ID],
+        );
+        asAdmin();
+        const classId = (await approve()).body.class_id as string;
+        // Today, beside an ordinary class: the wall's control.
+        await client.query(
+          `update pilot.scheduler_classes set start_at = now(), end_at = now() + interval '1 hour'
+            where organization_id = $1 and class_id = any($2::text[])`,
+          [ORG_ID, [classId, CLASS_ID]],
+        );
+        const callAs = (accountId: string, role: string, athleteId: string | null = null) =>
+          (requirePrincipal as jest.Mock).mockResolvedValue({
+            accountId, role, organizationId: ORG_ID, athleteId, sessionToken: 'token', authProvider: 'microsoft',
+          });
+        const readClasses = async () => ((await (await schedulerGET(new NextRequest('http://localhost/api/pilot/scheduler'))).json())
+          .classes as Array<{ class_id: string }>).map((row) => row.class_id).sort();
+
+        // (b) The approved athlete sees it; another athlete of the gym does not; staff do.
+        callAs(ATHLETE_ACCOUNT_ID, 'athlete', ATHLETE_ID);
+        expect(await readClasses()).toEqual([classId, CLASS_ID].sort());
+        callAs('acct-athlete-2', 'athlete', OTHER_ATHLETE_ID);
+        expect(await readClasses()).toEqual([CLASS_ID]);
+        callAs('acct-coach-2', 'coach');
+        expect(await readClasses()).toEqual([classId, CLASS_ID].sort());
+
+        // (a) and (b) for another family: a guardian linked only to the other
+        // athlete neither sees it nor books their child onto it, and neither
+        // does that athlete themself. Each hears exactly what an unknown class
+        // id gets, so the refusal does not confirm a session they cannot read.
+        await client.query(
+          `insert into pilot.parents (organization_id, parent_id, account_id, full_name) values ($1, 'parent-other', $2, 'Other Guardian')`,
+          [ORG_ID, PARENT_ACCOUNT_ID],
+        );
+        await client.query(
+          `insert into pilot.guardian_links (organization_id, parent_id, athlete_id, relationship_to_athlete) values ($1, 'parent-other', $2, 'parent')`,
+          [ORG_ID, OTHER_ATHLETE_ID],
+        );
+        callAs(PARENT_ACCOUNT_ID, 'parent');
+        expect(await readClasses()).toEqual([CLASS_ID]);
+        const unknownForParent = await post({ action: 'register_class', class_id: 'class-nobody-has', athlete_id: OTHER_ATHLETE_ID });
+        expect(unknownForParent.status).toBe(400);
+        expect(await post({ action: 'register_class', class_id: classId, athlete_id: OTHER_ATHLETE_ID })).toEqual(unknownForParent);
+        callAs('acct-athlete-2', 'athlete', OTHER_ATHLETE_ID);
+        const unknownForAthlete = await post({ action: 'register_class', class_id: 'class-nobody-has' });
+        expect(await post({ action: 'register_class', class_id: classId })).toEqual(unknownForAthlete);
+        // The session's own athlete hears the words.
+        callAs(ATHLETE_ACCOUNT_ID, 'athlete', ATHLETE_ID);
+        expect(await post({ action: 'register_class', class_id: classId }))
+          .toEqual({ status: 409, body: { error: 'This is a private session. It takes no other bookings.' } });
+        // The control: the same guardian books the same child onto the ordinary class.
+        callAs(PARENT_ACCOUNT_ID, 'parent');
+        expect((await post({ action: 'register_class', class_id: CLASS_ID, athlete_id: OTHER_ATHLETE_ID })).status).toBe(200);
+        await client.query(
+          `delete from pilot.scheduler_registrations where organization_id = $1 and class_id = $2 and athlete_id = $3`,
+          [ORG_ID, CLASS_ID, OTHER_ATHLETE_ID],
+        );
+        callAs('acct-coach-2', 'coach');
+
+        // (a) A coach cannot book another athlete onto it.
+        expect(await post({ action: 'register_class', class_id: classId, athlete_id: OTHER_ATHLETE_ID }))
+          .toEqual({ status: 409, body: { error: 'This is a private session. It takes no other bookings.' } });
+        // (c) Another coach cannot cover it; neither can the office.
+        expect(await post({ action: 'cover_class', class_id: classId }))
+          .toEqual({ status: 409, body: { error: 'A private session keeps the coach the office assigned.' } });
+        asAdmin();
+        expect((await post({ action: 'cover_class', class_id: classId })).status).toBe(409);
+        expect(await sessionRegistrations(client)).toHaveLength(1);
+        expect((await client.query(
+          `select covering_coach_account_id from pilot.scheduler_classes where organization_id = $1 and class_id = $2`,
+          [ORG_ID, classId],
+        )).rows).toEqual([{ covering_coach_account_id: null }]);
+
+        // (d) The signed-out wall lists the ordinary class and not the session.
+        const wall = await loadPublicWallBoard({ organizationId: ORG_ID });
+        expect(wall.sessions.map((row) => row.key)).toEqual([CLASS_ID]);
+      } finally {
+        await client.end();
+      }
+    });
+
+    test("an all-training hold refuses the approval with the hold's words; the request stays pending and nothing is written", async () => {
+      const client = await freshDatabase('sc_approve_hold');
+      try {
+        await insertRequest(client);
+        await client.query(
+          `insert into pilot.training_holds (organization_id, hold_id, athlete_id, scope, reason_category, athlete_explanation, placed_by_account_id, placed_by_role)
+           values ($1, 'hold-1', $2, 'all_training', 'medical', 'Rest until the doctor says yes.', $3, 'coach')`,
+          [ORG_ID, ATHLETE_ID, COACH_ID],
+        );
+        asAdmin();
+
+        const answer = await approve();
+
+        expect(answer.status).toBe(403);
+        expect(answer.body).toMatchObject({
+          error: 'Training hold: registration is paused for this athlete',
+          athlete_explanation: 'Rest until the doctor says yes.',
+        });
+        expect(await requestRow(client)).toEqual({ status: 'pending', assigned_coach_account_id: null });
+        expect(await sessions(client)).toEqual([]);
+        expect(await sessionRegistrations(client)).toEqual([]);
+        expect(await approvalAudits(client)).toEqual([]);
+      } finally {
+        await client.end();
+      }
+    });
+
+    test('a start that has passed is refused; the request stays pending and nothing is written', async () => {
+      const client = await freshDatabase('sc_approve_past');
+      try {
+        await insertRequest(client);
+        asAdmin();
+
+        const answer = await approve({ start_at: new Date(Date.now() - 60_000).toISOString() });
+
+        expect(answer).toEqual({ status: 409, body: { error: 'That start time has already passed. Choose a later time.' } });
+        expect(await requestRow(client)).toEqual({ status: 'pending', assigned_coach_account_id: null });
+        expect(await sessions(client)).toEqual([]);
+        expect(await sessionRegistrations(client)).toEqual([]);
+        expect(await approvalAudits(client)).toEqual([]);
+      } finally {
+        await client.end();
+      }
+    });
+  });
+
+  test('the migration and its runner: a re-run is ready under any search_path; a missing, non-unique or defaulted mark is refused and rolled back', async () => {
+    const client = await freshDatabase('sc_mark_migration');
+    try {
+      const runner = await nativeDynamicImport(pathToFileURL(
+        path.resolve(__dirname, '../../../scripts/pilot-apply-scheduler-class-coaching-request-migration.mjs'),
+      ).href) as { applyMigrationTransaction: (c: Client, sql: string) => Promise<void> };
+      const sql = await fs.readFile(path.join(INFRA_DIR, 'pilot_slice_postgres_scheduler_class_coaching_request_migration.sql'), 'utf8');
+      const notReady = (what: string) => `SCHEDULER_CLASS_COACHING_REQUEST_NOT_READY:${what}`;
+
+      // Applied by the full schema; a re-run is a no-op that reads ready, also
+      // with the session's search_path holding pilot.
+      await client.query('set search_path to pilot, public');
+      await expect(runner.applyMigrationTransaction(client, sql)).resolves.toBeUndefined();
+      await client.query('reset search_path');
+
+      await client.query('drop index pilot.pilot_scheduler_classes_coaching_request');
+      await expect(runner.applyMigrationTransaction(client, 'select 1')).rejects.toThrow(notReady('coaching_request_index_ready'));
+      await client.query(`create index pilot_scheduler_classes_coaching_request on pilot.scheduler_classes(organization_id, coaching_request_id)
+                            where coaching_request_id is not null`);
+      await expect(runner.applyMigrationTransaction(client, 'select 1')).rejects.toThrow(notReady('coaching_request_index_ready'));
+      await client.query('drop index pilot.pilot_scheduler_classes_coaching_request');
+      await expect(runner.applyMigrationTransaction(client, sql)).resolves.toBeUndefined();
+
+      await client.query(`alter table pilot.scheduler_classes alter column coaching_request_id set default 'x'`);
+      await expect(runner.applyMigrationTransaction(client, sql)).rejects.toThrow(notReady('coaching_request_column_ready'));
+      await client.query('alter table pilot.scheduler_classes alter column coaching_request_id drop default');
+
+      // The index holds one session per request, whatever the app sends.
+      await insertRequest(client);
+      expect((await approveDirect(inADay())).outcome).toBe('approved');
+      await expect(client.query(
+        `insert into pilot.scheduler_classes (organization_id, class_id, title, start_at, end_at, location, capacity,
+           scheduled_by_account_id, coach_account_id, status, coaching_request_id)
+         values ($1, 'class-dup', 'Private session', now() + interval '1 day', now() + interval '25 hours', 'Ring 2', 1, $2, $3, 'full', $4)`,
+        [ORG_ID, ADMIN_ID, COACH_ID, REQUEST_ID],
+      )).rejects.toThrow(/pilot_scheduler_classes_coaching_request/);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('all or nothing: a registration that cannot be written leaves no class and the request pending', async () => {
+    const client = await freshDatabase('sc_approve_atomic');
+    try {
+      await insertRequest(client);
+      // A registration id already taken in this gym makes the registration insert fail.
+      await registration(ATHLETE_ID);
+
+      await expect(approveDirect(inADay(), { registrationId: `reg-${ATHLETE_ID}` })).rejects.toThrow();
+
+      expect(await sessions(client)).toEqual([]);
+      expect(await requestRow(client)).toEqual({ status: 'pending', assigned_coach_account_id: null });
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('all or nothing: an audit row that cannot be written leaves no class, no registration and the request pending', async () => {
+    const client = await freshDatabase('sc_approve_audit_atomic');
+    try {
+      await insertRequest(client);
+
+      // An event type the audit table's check constraint refuses.
+      await expect(approveDirect(inADay(), {}, 'not-an-event-type')).rejects.toThrow();
+
+      expect(await sessions(client)).toEqual([]);
+      expect(await sessionRegistrations(client)).toEqual([]);
+      expect(await requestRow(client)).toEqual({ status: 'pending', assigned_coach_account_id: null });
+      expect(await approvalAudits(client)).toEqual([]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a held athlete with a start that has passed hears the hold, as register_class orders it', async () => {
+    const client = await freshDatabase('sc_approve_hold_first');
+    try {
+      await insertRequest(client);
+      await client.query(
+        `insert into pilot.training_holds (organization_id, hold_id, athlete_id, scope, reason_category, athlete_explanation, placed_by_account_id, placed_by_role)
+         values ($1, 'hold-1', $2, 'all_training', 'medical', 'Rest until the doctor says yes.', $3, 'coach')`,
+        [ORG_ID, ATHLETE_ID, COACH_ID],
+      );
+
+      expect((await approveDirect(new Date(Date.now() - 60_000).toISOString())).outcome).toBe('training_hold');
+      expect(await sessions(client)).toEqual([]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a withdraw that commits first: the approval waits on the row lock, then finds it withdrawn and books nothing', async () => {
+    const client = await freshDatabase('sc_approve_race');
+    const second = new Client({ connectionString: connectionStringFor('sc_approve_race') });
+    await second.connect();
+    try {
+      await insertRequest(client);
+
+      await second.query('BEGIN');
+      expect((await second.query(COACHING_REQUEST_WITHDRAW_SQL, [ORG_ID, REQUEST_ID, new Date().toISOString()])).rowCount).toBe(1);
+
+      let settled = false;
+      const racing = approveDirect(inADay()).finally(() => { settled = true; });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(settled).toBe(false);
+
+      await second.query('COMMIT');
+      expect(await racing).toEqual({ outcome: 'not_pending' });
+      expect(await sessions(client)).toEqual([]);
+      expect(await sessionRegistrations(client)).toEqual([]);
+      expect((await requestRow(client)).status).toBe('withdrawn');
+    } finally {
+      await second.query('ROLLBACK').catch(() => {});
+      await second.end();
+      await client.end();
+    }
+  });
+
+  test('a withdraw after the approval has committed changes nothing, and the session stands', async () => {
+    const client = await freshDatabase('sc_approve_then_withdraw');
+    try {
+      await insertRequest(client);
+
+      expect((await approveDirect(inADay())).outcome).toBe('approved');
+
+      expect((await client.query(COACHING_REQUEST_WITHDRAW_SQL, [ORG_ID, REQUEST_ID, new Date().toISOString()])).rowCount).toBe(0);
+      expect(await requestRow(client)).toEqual({ status: 'approved', assigned_coach_account_id: COACH_ID });
+      expect(await sessions(client)).toHaveLength(1);
+      expect(await sessionRegistrations(client)).toHaveLength(1);
     } finally {
       await client.end();
     }
