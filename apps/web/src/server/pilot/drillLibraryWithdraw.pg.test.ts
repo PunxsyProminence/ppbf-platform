@@ -64,7 +64,8 @@ jest.mock('./db', () => ({
 
 import { editLibraryDrill, parseDrillLibraryEdit } from './drillLibraryEdit';
 import { listDrillLibrary, listReferenceLifecycles } from './drillLibraryV3';
-import { DRILL_ALREADY_WITHDRAWN_CODE, DRILL_IN_USE_CODE, withdrawLibraryDrill } from './drillLibraryWithdraw';
+import { DRILL_ALREADY_WITHDRAWN_CODE, DRILL_BUSY_CODE, DRILL_IN_USE_CODE, withdrawLibraryDrill } from './drillLibraryWithdraw';
+import { withTransaction } from './db';
 import { promoteReferenceDrill, ReferenceDrillWithdrawnError, updateDrill } from './drills';
 import { resolveAssignmentDrillInstruction } from './assignmentDrillInstruction';
 import { getDrillAssignmentById } from './progression';
@@ -263,6 +264,18 @@ async function waitForLockWaiters(count: number): Promise<void> {
   throw new Error(`test bug: ${count} lock waiter(s) never appeared`);
 }
 
+/**
+ * Waits until the withdrawal has met a busy row and started again at least once
+ * (each attempt is one withTransaction), so the order of the race is the test's.
+ */
+async function waitForRetry(attemptsBefore: number): Promise<void> {
+  for (let i = 0; i < 400; i += 1) {
+    if ((withTransaction as jest.Mock).mock.calls.length >= attemptsBefore + 2) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error('test bug: the withdrawal never retried');
+}
+
 async function session(): Promise<Client> {
   const own = new Client({ connectionString: activeConnectionString as string });
   await own.connect();
@@ -426,7 +439,7 @@ describe('withdrawing a catalog drill', () => {
 });
 
 describe('a withdrawal racing the gym bringing the drill into use (App Overwatch GO item 3)', () => {
-  it('a Promote insert still open when the withdrawal starts: the withdrawal waits, then is refused', async () => {
+  it('a Promote insert still open when the withdrawal starts: the withdrawal retries until it commits, then is refused', async () => {
     const gym = await newGym();
     const { v1, v2 } = await seedDrill(gym.org);
     const promoter = await session();
@@ -438,8 +451,9 @@ describe('a withdrawal racing the gym bringing the drill into use (App Overwatch
          values ($1, 'op-race-promote', 'Raced', 'bagwork', 'Focus.', '{}'::text[], 'intermediate', $2)`,
         [gym.org, v2],
       );
+      const attempts = (withTransaction as jest.Mock).mock.calls.length;
       const pending = rejection(withdraw(gym, v1));
-      await waitForLockWaiters(1); // the withdrawal is waiting on the insert's key-share lock
+      await waitForRetry(attempts); // the catalog row is busy (the insert's share locks)
       await promoter.query('commit');
       expect(await pending).toMatchObject({ status: 409, code: DRILL_IN_USE_CODE });
     } finally {
@@ -449,7 +463,7 @@ describe('a withdrawal racing the gym bringing the drill into use (App Overwatch
     expect(await withdrawAudits(gym.org)).toEqual([]);
   });
 
-  it('a Restore holding the gym drill when the withdrawal starts: the withdrawal waits, then is refused', async () => {
+  it('a Restore holding the gym drill when the withdrawal starts: the withdrawal retries until it commits, then is refused', async () => {
     const gym = await newGym();
     const { v1, v2 } = await seedDrill(gym.org);
     const op = await adopt(gym.org, v1, false);
@@ -459,8 +473,9 @@ describe('a withdrawal racing the gym bringing the drill into use (App Overwatch
       await restorer.query('begin');
       await restorer.query('select 1 from pilot.drills where organization_id = $1 and lineage_id = $2 for update', [gym.org, op]);
       await restorer.query('update pilot.drills set active = true, updated_at = now() where organization_id = $1 and drill_id = $2', [gym.org, op]);
+      const attempts = (withTransaction as jest.Mock).mock.calls.length;
       const pending = rejection(withdraw(gym, v1));
-      await waitForLockWaiters(1);
+      await waitForRetry(attempts);
       await restorer.query('commit');
       expect(await pending).toMatchObject({ status: 409, code: DRILL_IN_USE_CODE });
     } finally {
@@ -524,7 +539,7 @@ describe('a withdrawal racing the gym bringing the drill into use (App Overwatch
     }
   });
 
-  it('Update to newer version holding the gym drill when the withdrawal starts: no deadlock, the withdrawal is refused', async () => {
+  it('Update to newer version holding the gym drill when the withdrawal starts: no deadlock, the withdrawal retries and is refused', async () => {
     const gym = await newGym();
     const { v1, v2 } = await seedDrill(gym.org);
     const op = await adopt(gym.org, v1, true);
@@ -534,8 +549,9 @@ describe('a withdrawal racing the gym bringing the drill into use (App Overwatch
       // successor (whose foreign key key-share-locks the catalog row it pins).
       await updater.query('begin');
       await updater.query('select 1 from pilot.drills where organization_id = $1 and lineage_id = $2 for update', [gym.org, op]);
+      const attempts = (withTransaction as jest.Mock).mock.calls.length;
       const pending = rejection(withdraw(gym, v1));
-      await waitForLockWaiters(1);
+      await waitForRetry(attempts);
       await updater.query('update pilot.drills set active = false where organization_id = $1 and lineage_id = $2', [gym.org, op]);
       await updater.query(
         `insert into pilot.drills (organization_id, drill_id, name, category, focus, active, lineage_id, reference_drill_id, version, supersedes_drill_id)
@@ -550,7 +566,7 @@ describe('a withdrawal racing the gym bringing the drill into use (App Overwatch
     expect(await activeOf(gym.org, v1)).toEqual({ [v1]: true, [v2]: true });
   });
 
-  it('a version written while the withdrawal waits, and already adopted when it resumes, still refuses it', async () => {
+  it('a version written while the withdrawal retries, and adopted before it gets the rows, still refuses it', async () => {
     const gym = await newGym();
     const { v1, v2 } = await seedDrill(gym.org);
     const v3 = `${v1}_v3`;
@@ -560,8 +576,9 @@ describe('a withdrawal racing the gym bringing the drill into use (App Overwatch
       // (here in the same transaction, so the order is the test's).
       await writer.query('begin');
       await writer.query('select 1 from pilot.drill_library where organization_id = $1 and drill_id = $2 for update', [gym.org, v2]);
+      const attempts = (withTransaction as jest.Mock).mock.calls.length;
       const pending = rejection(withdraw(gym, v1));
-      await waitForLockWaiters(1);
+      await waitForRetry(attempts);
       await writer.query('update pilot.drill_library set superseded_at = now() where organization_id = $1 and drill_id = $2', [gym.org, v2]);
       await writer.query(
         // A copy of the head with the new identity laid over it, as drillLibraryEdit.ts writes a version.
@@ -582,6 +599,48 @@ describe('a withdrawal racing the gym bringing the drill into use (App Overwatch
       await writer.end();
     }
     expect(await activeOf(gym.org, v1)).toEqual({ [v1]: true, [v2]: true, [v3]: true });
+    expect(await withdrawAudits(gym.org)).toEqual([]);
+  });
+
+  it('a template issue that holds the catalog row and then locks the gym drill does not deadlock with it', async () => {
+    // Reviewer round 2 on #2696: workoutTemplates.ts takes the references FOR SHARE, then
+    // updateDrillToReferenceVersion locks the gym's drill lineage -- the opposite order to Update to newer
+    // version's. The withdrawal waits on neither while holding a lock, so both orders finish.
+    const gym = await newGym();
+    const { v1, v2 } = await seedDrill(gym.org);
+    const op = await adopt(gym.org, v1, true);
+    const issuer = await session();
+    try {
+      await issuer.query('begin');
+      await issuer.query(
+        'select drill_id from pilot.drill_library where organization_id = $1 and drill_id = any($2::text[]) order by drill_id for share',
+        [gym.org, [v2]],
+      );
+      const attempts = (withTransaction as jest.Mock).mock.calls.length;
+      const pending = rejection(withdraw(gym, v1));
+      await waitForRetry(attempts);
+      // The issue's next lock: the gym lineage, FOR UPDATE. It is granted (at worst after one short attempt).
+      await issuer.query('select 1 from pilot.drills where organization_id = $1 and lineage_id = $2 for update', [gym.org, op]);
+      await issuer.query('commit');
+      expect(await pending).toMatchObject({ status: 409, code: DRILL_IN_USE_CODE });
+    } finally {
+      await issuer.end();
+    }
+  });
+
+  it('a row held longer than the retries last: a 409 to try again, and nothing written', async () => {
+    const gym = await newGym();
+    const { v1, v2 } = await seedDrill(gym.org);
+    const editor = await session();
+    try {
+      await editor.query('begin');
+      await editor.query('select 1 from pilot.drill_library where organization_id = $1 and drill_id = $2 for update', [gym.org, v2]);
+      expect(await rejection(withdraw(gym, v1))).toMatchObject({ status: 409, code: DRILL_BUSY_CODE });
+      await editor.query('rollback');
+    } finally {
+      await editor.end();
+    }
+    expect(await activeOf(gym.org, v1)).toEqual({ [v1]: true, [v2]: true });
     expect(await withdrawAudits(gym.org)).toEqual([]);
   });
 });
