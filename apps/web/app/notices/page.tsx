@@ -244,6 +244,9 @@ function NoticesAuthoringPage() {
     }
   }
 
+  // The board role never receives notice text or author names (announcements.ts
+  // projectAnnouncementForBoard), so its register leaves those columns out.
+  const boardReader = session.role === 'board';
   // Only once a read has said which seats they hold: after a failed load the
   // post route still decides, and its refusal names the seats they hold.
   const seatMissing = session.role === 'board' && listRead && !boardSeat;
@@ -511,6 +514,9 @@ function NoticesAuthoringPage() {
                it reads as its label and the slug goes to the mono "Filed under"
                column rather than being dropped. */
             <div className="overflow-x-auto">
+              {boardReader ? (
+                <p className="t-muted">Notice text and author names are not shown to the board role.</p>
+              ) : null}
               <table className="ledger">
                 <caption className="text-left">The most recent notices posted for this gym</caption>
                 <thead>
@@ -518,8 +524,8 @@ function NoticesAuthoringPage() {
                     <th scope="col">Standing</th>
                     <th scope="col">Shows on</th>
                     <th scope="col">Kind</th>
-                    <th scope="col">What it says</th>
-                    <th scope="col">Written by</th>
+                    {boardReader ? null : <th scope="col">What it says</th>}
+                    {boardReader ? null : <th scope="col">Written by</th>}
                     <th scope="col">Runs</th>
                     <th scope="col">Filed under</th>
                     <th scope="col">Action</th>
@@ -537,13 +543,15 @@ function NoticesAuthoringPage() {
                         </td>
                         <td>{PLACEMENT_LABELS[item.placement]}</td>
                         <td>{KIND_LABELS[item.kind]}</td>
-                        <td className="font-bold">{item.message}</td>
-                        <td className="whitespace-nowrap">
-                          {item.author_name}
-                          {item.author_role ? (
-                            <span className="ledger-id"> · {boardSeatLabel(item.author_role)}</span>
-                          ) : null}
-                        </td>
+                        {boardReader ? null : <td className="font-bold">{item.message}</td>}
+                        {boardReader ? null : (
+                          <td className="whitespace-nowrap">
+                            {item.author_name}
+                            {item.author_role ? (
+                              <span className="ledger-id"> · {boardSeatLabel(item.author_role)}</span>
+                            ) : null}
+                          </td>
+                        )}
                         <td>{describeWindow(item.starts_at, item.ends_at)}</td>
                         <td className="ledger-id whitespace-nowrap">
                           {[item.author_role, formatAnnouncementTime(item.created_at)].filter(Boolean).join(' · ')}
