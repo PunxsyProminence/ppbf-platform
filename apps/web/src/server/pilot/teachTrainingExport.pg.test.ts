@@ -78,6 +78,8 @@ const EARLIER_EXPORT = '8b8b8b8b-0000-4000-8000-0000000000e1';
 const ISOLATION_REFUSAL = 'trainingExport needs a REPEATABLE READ or SERIALIZABLE transaction';
 /** A wall-clock time as ISO or Postgres text, or as epoch seconds or milliseconds (trainingExport.test.ts checks this pattern). */
 const WALL_CLOCK = /\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}|(?<![\d.])\d{10}(?:\d{3})?(?!\d)/;
+/** A random id (UUID) can hold ten digits in a row; take ids out before matching so only a real time can fail. */
+const withoutUuids = (text: string) => text.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, 'uuid');
 // Text a person typed or named, none of which may leave.
 const TYPED = {
   athleteName: 'Synthetic Boxer Name',
@@ -839,7 +841,7 @@ describe('the governed export', () => {
     for (const value of scanned) expect(manifestJson).not.toContain(value);
     // The gym's boxer letters, and any wall-clock time.
     expect(manifestJson).not.toMatch(/Boxer [A-Z]/);
-    expect(manifestJson).not.toMatch(WALL_CLOCK);
+    expect(withoutUuids(manifestJson)).not.toMatch(WALL_CLOCK);
     expect(manifestJson).toContain(exportId);
   });
 
