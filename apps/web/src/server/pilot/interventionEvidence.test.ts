@@ -254,4 +254,33 @@ describe('film study: only an accepted proposal is evidence about a child', () =
     expect(String(sql)).toContain('p.organization_id = l.organization_id');
     expect(params).toEqual(['org-1', 'exec-1']);
   });
+  test('each inadmissible row carries its own reason, and an admissible row carries none', async () => {
+    const base = {
+      organization_id: 'org-1', execution_id: 'exec-1', note: '', status: 'active', evidence_role: 'context',
+      removed_reason: '', linked_by_account_id: 'acct-coach-1', created_at: '2026-08-01T00:00:00Z',
+      film_study_review_state: null, readiness_method: null, readiness_reliability_status: null,
+      readiness_validity_status: null, readiness_score: null,
+    };
+    const ready = { readiness_method: 'staff_entered_intake', readiness_reliability_status: 'ESTABLISHED', readiness_validity_status: 'ESTABLISHED' };
+    mockQuery.mockResolvedValueOnce([
+      { ...base, link_id: 'a', source_kind: 'training_attempt', source_id: '1' },
+      { ...base, link_id: 'b', source_kind: 'film_study', source_id: '2', film_study_review_state: 'rejected' },
+      { ...base, link_id: 'c', source_kind: 'film_study', source_id: '3' },
+      { ...base, link_id: 'd', source_kind: 'readiness', source_id: '4' },
+      { ...base, link_id: 'e', source_kind: 'readiness', source_id: '5', readiness_method: 'UNKNOWN', readiness_reliability_status: 'UNKNOWN', readiness_validity_status: 'UNKNOWN', readiness_score: 6 },
+      { ...base, link_id: 'f', source_kind: 'readiness', source_id: '6', ...ready, readiness_score: 42 },
+      { ...base, link_id: 'g', source_kind: 'readiness', source_id: '7', ...ready, readiness_score: 6 },
+    ]);
+    const rows = await listEvidence('org-1', 'exec-1');
+    expect(rows.map((row) => [row.link_id, row.inadmissible_reason])).toEqual([
+      ['a', null],
+      ['b', 'film_study_not_accepted'],
+      ['c', 'film_study_missing'],
+      ['d', 'readiness_missing'],
+      ['e', 'readiness_not_validated'],
+      ['f', 'readiness_value_out_of_range'],
+      ['g', null],
+    ]);
+    expect(rows.map((row) => row.source_admissible)).toEqual([true, false, false, false, false, false, true]);
+  });
 });

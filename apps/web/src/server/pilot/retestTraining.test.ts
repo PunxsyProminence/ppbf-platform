@@ -64,6 +64,27 @@ test('a timed result with no recorded method is not compared, as ATHL-1b does', 
   expect(group.pairs[0].difference).toEqual({ kind: 'not_compared' });
 });
 
+test.each([
+  ['timed', { protocol_id: 'ppbf-sprint-10m', kind: 'timed' as const, unit: 's' }],
+  ['mobility', { protocol_id: 'ppbf-mobility-x', kind: 'mobility' as const, unit: 'deg' }],
+])('two %s results with no method are shown, never compared', (_k, base) => {
+  for (const m of [null, '', '  ']) {
+    const [group] = buildRetestPairs([
+      r('2026-10-01', 30, { ...base, method: m }),
+      r('2026-10-09', 35, { ...base, method: m }),
+    ]);
+    expect(group.pairs[0].difference).toEqual({ kind: 'not_compared' });
+  }
+});
+
+test('a later result with no method, and two with the same method, behave as before', () => {
+  const timed = { protocol_id: 'ppbf-sprint-10m', kind: 'timed' as const, unit: 's' };
+  const [a] = buildRetestPairs([r('2026-10-01', 2.2, { ...timed, method: 'stopwatch' }), r('2026-10-09', 2.1, { ...timed, method: null })]);
+  expect(a.pairs[0].difference).toEqual({ kind: 'not_compared' });
+  const [b] = buildRetestPairs([r('2026-10-01', 2.2, { ...timed, method: 'stopwatch' }), r('2026-10-09', 2.1, { ...timed, method: 'stopwatch' })]);
+  expect(b.pairs[0].difference).toEqual({ kind: 'less', amount: 0.1 });
+});
+
 test('two results with the same day and recorded time keep one order, by record', () => {
   const at = '2026-10-01T15:00:00.000Z';
   const pairOf = (rows: RetestInput[]) => buildRetestPairs(rows)[0].pairs[0];
