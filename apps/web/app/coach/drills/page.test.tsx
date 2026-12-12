@@ -189,6 +189,8 @@ interface RouteOptions {
    * the server does: null until the gym runs a drill for it.
    */
   homeSafe?: boolean | null | ((entry: LifecycleMap[string] | undefined) => boolean | null);
+  /** Answers POST /api/pilot/drill-library/withdraw (lane DRILLOUT-1) instead of the default withdrawal. */
+  withdraw?: (body: { drill_id: string }) => Response;
 }
 
 /**
@@ -201,7 +203,7 @@ interface RouteOptions {
  */
 function routes(options: RouteOptions = {}) {
   let operational = options.operational ?? [authored];
-  const references = options.references ?? [reference];
+  let references = options.references ?? [reference];
   const details: Record<string, unknown> = { [reference.drill_id]: referenceDetail, ...options.details };
   let lifecycle: LifecycleMap | null = options.lifecycle === undefined
     ? { [reference.drill_id]: NOT_ADOPTED }
@@ -285,6 +287,17 @@ function routes(options: RouteOptions = {}) {
         ok: true, organization_id: 'org-1', changed: true, drill_id: nextId, lineage_id: head.lineage_id,
         version: head.version + 1, previous_drill_id: headId, edited: Object.keys(edited),
       });
+    }
+
+    // Withdraw (lane DRILLOUT-1): by default the server withdraws it -- the
+    // detail reads inactive, the browse drops it, the lifecycle reads unavailable.
+    if (url === '/api/pilot/drill-library/withdraw' && method === 'POST') {
+      const body = JSON.parse(String(init?.body)) as { drill_id: string };
+      if (options.withdraw) return options.withdraw(body);
+      details[body.drill_id] = { ...(details[body.drill_id] as typeof referenceDetail), active: false };
+      references = references.filter((row) => row.drill_id !== body.drill_id);
+      lifecycle = { ...lifecycle, [body.drill_id]: { state: 'unavailable', operational_drill_id: null } };
+      return jsonResponse({ ok: true, drill_id: body.drill_id, lineage_id: body.drill_id, name: 'Seeded jab return', withdrawn_drill_ids: [body.drill_id] });
     }
 
     if (method !== 'GET') return jsonResponse({ error: 'unexpected write' }, false, 500);
@@ -3481,5 +3494,99 @@ describe('gym-written drill controls', () => {
     expect(screen.getByRole('button', { name: 'Retire: Corner exit' })).toBeDisabled();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Retire: Corner exit' })).not.toBeDisabled());
     expect(readsOf(fetchMock, '/api/pilot/drills')).toBeGreaterThan(1);
+  });
+});
+
+// Lane DRILLOUT-1 (D26, an AI decision under Jason's words of 2026-12-11): the
+// organization admin withdraws a catalog drill, after one confirm (App Overwatch
+// GO item 1: the action has no undo on any screen). Coaches are offered nothing.
+describe('withdrawing a drill from the library', () => {
+  const WITHDRAW = 'Withdraw from the library: Seeded jab return';
+  const CONFIRM = /^Withdraw “Seeded jab return” from this gym's library\?/;
+
+  afterEach(() => {
+    mockSessionRole = 'coach';
+  });
+
+  it('is not offered to a coach', async () => {
+    mockSessionRole = 'coach';
+    global.fetch = routes() as unknown as typeof fetch;
+    render(<CoachDrillLibraryPage />);
+    const detail = await openReference();
+    expect(within(detail).getByRole('button', { name: 'Promote' })).toBeInTheDocument();
+    expect(within(detail).queryByRole('button', { name: WITHDRAW })).not.toBeInTheDocument();
+  });
+
+  it.each(['organization_admin', 'admin'] as const)('asks %s once, saying what it does, and Keep it writes nothing', async (role) => {
+    mockSessionRole = role;
+    const fetchMock = routes();
+    global.fetch = fetchMock as unknown as typeof fetch;
+    render(<CoachDrillLibraryPage />);
+    const detail = await openReference();
+    fireEvent.click(within(detail).getByRole('button', { name: WITHDRAW }));
+
+    const confirm = within(detail).getByRole('group', { name: CONFIRM });
+    expect(confirm).toHaveTextContent('Withdraw “Seeded jab return” from this gym\'s library?');
+    expect(confirm).toHaveTextContent('athletes can no longer open its instructions, open work included');
+    expect(confirm).toHaveTextContent('Issued and completed work keep their record.');
+    expect(confirm).toHaveTextContent('Workout templates that use it can no longer be given out.');
+    expect(confirm).toHaveTextContent('It cannot be put back from the app.');
+    await waitFor(() => expect(document.getElementById('withdraw-what-reference-1')).toHaveFocus());
+    expect(writes(fetchMock)).toEqual([]);
+
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Keep it' }));
+    expect(within(detail).queryByRole('group', { name: CONFIRM })).not.toBeInTheDocument();
+    expect(within(detail).getByRole('button', { name: WITHDRAW })).toBeInTheDocument();
+    expect(writes(fetchMock)).toEqual([]);
+  });
+
+  it('withdraws through the withdraw route only, then shows the server\'s answer', async () => {
+    mockSessionRole = 'organization_admin';
+    const fetchMock = routes();
+    global.fetch = fetchMock as unknown as typeof fetch;
+    render(<CoachDrillLibraryPage />);
+    const detail = await openReference();
+    const libraryReads = readsOf(fetchMock, '/api/pilot/drill-library');
+    fireEvent.click(within(detail).getByRole('button', { name: WITHDRAW }));
+    fireEvent.click(within(within(detail).getByRole('group', { name: CONFIRM })).getByRole('button', { name: 'Withdraw' }));
+
+    const notice = await screen.findByText(/^Withdrawn\./);
+    expect(notice).toHaveAttribute('role', 'status');
+    expect(notice).toHaveTextContent('Issued and completed work keep their record.');
+    expect(writes(fetchMock)).toEqual([
+      { method: 'POST', url: '/api/pilot/drill-library/withdraw', body: { drill_id: 'reference-1' } },
+    ]);
+    expect(readsOf(fetchMock, '/api/pilot/drill-library')).toBe(libraryReads + 1);
+    // The re-read drill is withdrawn: nothing to withdraw, promote or confirm.
+    await waitFor(() => expect(within(detail).queryByRole('button', { name: WITHDRAW })).not.toBeInTheDocument());
+    expect(within(detail).queryByRole('group', { name: CONFIRM })).not.toBeInTheDocument();
+    expect(within(detail).queryByRole('button', { name: 'Promote' })).not.toBeInTheDocument();
+  });
+
+  it('is not offered while the gym runs the drill, and says to retire it first', async () => {
+    mockSessionRole = 'organization_admin';
+    const fetchMock = routes({
+      operational: [authored, promoted],
+      lifecycle: { [reference.drill_id]: { state: 'operational', operational_drill_id: OPERATIONAL_HEAD } },
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    render(<CoachDrillLibraryPage />);
+    const detail = await openReference();
+    expect(within(detail).queryByRole('button', { name: WITHDRAW })).not.toBeInTheDocument();
+    expect(within(detail).getByText("To withdraw this drill from the library, retire the gym's drill first.")).toBeInTheDocument();
+  });
+
+  it("shows a refusal in the server's words", async () => {
+    mockSessionRole = 'organization_admin';
+    const fetchMock = routes({
+      withdraw: () => jsonResponse({ error: 'This gym runs this drill as "Jab". Retire the gym\'s drill first, then withdraw it.' }, false, 409),
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    render(<CoachDrillLibraryPage />);
+    const detail = await openReference();
+    fireEvent.click(within(detail).getByRole('button', { name: WITHDRAW }));
+    fireEvent.click(within(within(detail).getByRole('group', { name: CONFIRM })).getByRole('button', { name: 'Withdraw' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Retire the gym\'s drill first, then withdraw it.');
   });
 });
