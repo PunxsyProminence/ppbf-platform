@@ -96,6 +96,15 @@ export default function AthleteVideoAnalysisPage() {
   const [showAllObservations, setShowAllObservations] = useState(false);
   const [activeVideo, setActiveVideo] = useState<ActiveVideo | null>(null);
   const [loadingVideoId, setLoadingVideoId] = useState<string | null>(null);
+  /* The latest Play tap (VIDPRIV-1 10E-F5). An answer for an older tap is
+     dropped, so a slow first round never replaces the round chosen after it.
+     Close moves it on too, so an answer in flight cannot reopen the player. */
+  const openTicketRef = useRef(0);
+  const closeVideo = () => {
+    openTicketRef.current += 1;
+    setActiveVideo(null);
+    setLoadingVideoId(null);
+  };
   /* The player is drawn above the list, so on a phone a round opened from
      further down started out of sight (lane AS-8, ATH-25; Overwatch Q8 A on
      #2020). Opening one brings the player into view and puts the keyboard on
@@ -142,16 +151,21 @@ export default function AthleteVideoAnalysisPage() {
   }, []);
 
   const openVideo = async (videoId: string) => {
+    openTicketRef.current += 1;
+    const ticket = openTicketRef.current;
     setLoadingVideoId(videoId);
     try {
       const res = await fetch(`${apiBase()}/api/pilot/video/${videoId}`, { credentials: 'include' });
       if (!res.ok) throw new Error(await openVideoRefusal(res));
       const data = (await res.json()) as { stream_url: string; title: string; coach_notes?: CoachNote[] };
+      if (ticket !== openTicketRef.current) return;
       setActiveVideo({ url: data.stream_url, title: data.title, coachNotes: data.coach_notes ?? [] });
     } catch (err) {
+      if (ticket !== openTicketRef.current) return;
       setVideoError(err instanceof Error ? err.message : 'That round would not open. Try it again.');
     } finally {
-      setLoadingVideoId(null);
+      // The latest tap owns the loading state.
+      if (ticket === openTicketRef.current) setLoadingVideoId(null);
     }
   };
 
@@ -185,7 +199,7 @@ export default function AthleteVideoAnalysisPage() {
           <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
             <div className="flex flex-wrap items-center justify-between gap-[var(--s3)]">
               <h2 ref={playerTitleRef} tabIndex={-1} className="t-command m-0" style={{ fontSize: 'var(--t-md)' }}>{activeVideo.title}</h2>
-              <button onClick={() => setActiveVideo(null)} className="btn btn--ghost min-h-[var(--tap)]">
+              <button onClick={closeVideo} className="btn btn--ghost min-h-[var(--tap)]">
                 Close
               </button>
             </div>

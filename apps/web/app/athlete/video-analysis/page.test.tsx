@@ -404,3 +404,82 @@ describe('My Film: the way back at the top, and the player brought into view', (
     expect(calls).toEqual([{ text: 'Sparring round 3', options: { behavior: 'auto', block: 'start' } }]);
   });
 });
+
+// VIDPRIV-1 10E-F5: of two rounds opened in turn, only the latest tap's
+// answer reaches the screen -- a slow first answer, or a late failure for it,
+// never replaces the round the athlete chose after it.
+describe('a late playback answer never shows the wrong round (VIDPRIV-1 10E-F5)', () => {
+  function twoRounds(first: Promise<Response>, second: Promise<Response>) {
+    return jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/pilot/video/list')) {
+        return { ok: true, json: async () => ({ items: [video(), video({ video_session_id: 'vid-2', title: 'Pad work round 1', file_name: 'pads1.mp4' })] }) } as Response;
+      }
+      if (url.endsWith('/api/pilot/video/vid-1')) return first;
+      if (url.endsWith('/api/pilot/video/vid-2')) return second;
+      return { ok: true, json: async () => ({ items: [] }) } as Response;
+    });
+  }
+  function deferred() {
+    let resolve: (response: Response) => void = () => {};
+    const promise = new Promise<Response>((r) => { resolve = r; });
+    return { promise, resolve };
+  }
+  const opened = (title: string, url: string) =>
+    ({ ok: true, json: async () => ({ stream_url: url, title, coach_notes: [] }) } as Response);
+
+  test("the first round's answer landing last does not replace the second", async () => {
+    const first = deferred();
+    const second = deferred();
+    global.fetch = twoRounds(first.promise, second.promise) as unknown as typeof fetch;
+
+    render(<AthleteVideoAnalysisPage />);
+    const [playA, playB] = await screen.findAllByRole('button', { name: 'Play' });
+    fireEvent.click(playA);
+    fireEvent.click(playB);
+
+    await act(async () => { second.resolve(opened('Pad work round 1', 'https://example.invalid/b')); });
+    await screen.findByText('Pad work round 1', { selector: 'h2' });
+    await act(async () => { first.resolve(opened('Sparring round 3', 'https://example.invalid/a')); });
+
+    expect(screen.getByText('Pad work round 1', { selector: 'h2' })).toBeTruthy();
+    expect(screen.queryByText('Sparring round 3', { selector: 'h2' })).toBeNull();
+    expect(document.querySelector('video')?.getAttribute('src')).toBe('https://example.invalid/b');
+  });
+
+  test("a late failure for the first round shows no refusal over the second", async () => {
+    const first = deferred();
+    const second = deferred();
+    global.fetch = twoRounds(first.promise, second.promise) as unknown as typeof fetch;
+
+    render(<AthleteVideoAnalysisPage />);
+    const [playA, playB] = await screen.findAllByRole('button', { name: 'Play' });
+    fireEvent.click(playA);
+    fireEvent.click(playB);
+
+    await act(async () => { second.resolve(opened('Pad work round 1', 'https://example.invalid/b')); });
+    await screen.findByText('Pad work round 1', { selector: 'h2' });
+    await act(async () => { first.resolve({ ok: false, status: 404, json: async () => ({}) } as Response); });
+
+    expect(screen.queryByText('That round would not open. Try it again.')).toBeNull();
+    expect(screen.getByText('Pad work round 1', { selector: 'h2' })).toBeTruthy();
+  });
+
+  test('a round closed before its answer lands stays closed', async () => {
+    const first = deferred();
+    const second = deferred();
+    global.fetch = twoRounds(first.promise, second.promise) as unknown as typeof fetch;
+
+    render(<AthleteVideoAnalysisPage />);
+    const [, playB] = await screen.findAllByRole('button', { name: 'Play' });
+    fireEvent.click(playB);
+    await act(async () => { second.resolve(opened('Pad work round 1', 'https://example.invalid/b')); });
+    await screen.findByText('Pad work round 1', { selector: 'h2' });
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Play' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await act(async () => { first.resolve(opened('Sparring round 3', 'https://example.invalid/a')); });
+
+    expect(document.querySelector('video')).toBeNull();
+  });
+});
