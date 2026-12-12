@@ -32,6 +32,9 @@ jest.mock('@/components/SessionContactLevels', () => {
   };
 });
 
+
+// RUNS-1 (26C-F2): with the plan on screen a finish carries the blocks left ticked; all start ticked.
+const ALL_BLOCKS = ['blk-1', 'blk-2', 'blk-3'];
 function jsonResponse(body: unknown, ok = true, status = ok ? 200 : 400) {
   const response = { ok, status, json: async () => body, clone: () => response };
   return response as unknown as Response;
@@ -655,7 +658,11 @@ describe('finishing a session', () => {
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
-    fireEvent.change(screen.getByLabelText('Blocks completed'), { target: { value: '5' } });
+    // The plan is on screen, so the blocks are ticked rather than counted: every one starts ticked.
+    expect(screen.queryByLabelText('Blocks completed')).toBeNull();
+    expect(screen.getByText(/3 of 3 ticked/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Add slip and visual response/ }));
+    expect(screen.getByText(/2 of 3 ticked/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Athletes present'), { target: { value: '9' } });
     fireEvent.click(screen.getByLabelText('Reset protocol was used'));
     fireEvent.change(screen.getByLabelText('Deviation from the plan'), { target: { value: 'Cut conditioning short.' } });
@@ -670,7 +677,7 @@ describe('finishing a session', () => {
       {
         action: 'finish',
         run_state: 'completed',
-        blocks_completed: 5,
+        blocks_done: ['blk-1', 'blk-3'],
         athletes_present: 9,
         reset_protocol_used: true,
         deviation_note: 'Cut conditioning short.',
@@ -710,7 +717,7 @@ describe('finishing a session', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Record as completed' }));
     });
-    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', athletes_present: 3, levels_shown: ['ath-1', 'ath-2'] }]);
+    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', blocks_done: ALL_BLOCKS, athletes_present: 3, levels_shown: ['ath-1', 'ath-2'] }]);
   });
 
   it('a number the coach typed stays when more athletes are marked afterwards (ruling G)', async () => {
@@ -734,7 +741,7 @@ describe('finishing a session', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Record as completed' }));
     });
-    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', athletes_present: 5, levels_shown: ['ath-1', 'ath-3'] }]);
+    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', blocks_done: ALL_BLOCKS, athletes_present: 5, levels_shown: ['ath-1', 'ath-3'] }]);
   });
 
   it('a count stated when the session started is kept; the marks do not replace it', async () => {
@@ -762,7 +769,7 @@ describe('finishing a session', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Record as completed' }));
     });
-    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', levels_shown: [] }]);
+    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', blocks_done: ALL_BLOCKS, levels_shown: [] }]);
   });
 
   it('abandoned is its own named outcome, not a variant of completed', async () => {
@@ -776,7 +783,7 @@ describe('finishing a session', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Record as abandoned' }));
     });
 
-    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'abandoned', levels_shown: [] }]);
+    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'abandoned', blocks_done: ALL_BLOCKS, levels_shown: [] }]);
     expect(onSettled).toHaveBeenCalledWith(settledRow, true);
   });
 
@@ -790,11 +797,40 @@ describe('finishing a session', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Record as completed' }));
     });
 
-    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', levels_shown: [] }]);
+    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', blocks_done: ALL_BLOCKS, levels_shown: [] }]);
+  });
+
+  // RUNS-1 (26C-F2): unticking every block is a statement the coach made: [] is sent, not a count.
+  it('every block unticked sends an empty list, and no typed count', async () => {
+    const settledRow = { ...liveRun(), run_state: 'completed', ended_at: '2026-08-14T23:00:00.000Z' };
+    const { fetchMock } = await renderLive(liveRun(), { patch: () => jsonResponse({ run: settledRow }) });
+    fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
+    for (const box of screen.getAllByRole('checkbox', { name: /min · / })) fireEvent.click(box);
+    expect(screen.getByText(/0 of 3 ticked/)).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record as completed' }));
+    });
+    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', blocks_done: [], levels_shown: [] }]);
+  });
+
+  it('with the plan unreadable on this console the typed count is offered and sent, with no ticks', async () => {
+    const settledRow = { ...liveRun(), run_state: 'completed', ended_at: '2026-08-14T23:00:00.000Z' };
+    const { fetchMock } = await renderLive(liveRun(), {
+      detail: () => jsonResponse({ error: 'unavailable' }, false, 503),
+      patch: () => jsonResponse({ run: settledRow }),
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
+    expect(screen.queryByRole('checkbox', { name: /min · / })).toBeNull();
+    fireEvent.change(screen.getByLabelText('Blocks completed'), { target: { value: '2' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record as completed' }));
+    });
+    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', blocks_completed: 2, levels_shown: [] }]);
   });
 
   it('a non-numeric count is refused before any request', async () => {
-    const { fetchMock } = await renderLive(liveRun());
+    // The plan could not be read on this console, so the typed count is offered (nothing is made up).
+    const { fetchMock } = await renderLive(liveRun(), { detail: () => jsonResponse({ error: 'unavailable' }, false, 503) });
 
     fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
     fireEvent.change(screen.getByLabelText('Blocks completed'), { target: { value: 'five' } });
@@ -3655,7 +3691,7 @@ describe('the contact levels at End session (lane SP14)', () => {
     await finish();
     expect(patchCalls(fetchMock)).toEqual([{
       action: 'finish',
-      run_state: 'completed',
+      run_state: 'completed', blocks_done: ALL_BLOCKS,
       athletes_present: 2,
       contact_level_reached: 'conditioned',
       athlete_contact_levels: [
@@ -3671,7 +3707,7 @@ describe('the contact levels at End session (lane SP14)', () => {
     await openPanel();
     expect((screen.getByLabelText('Contact level reached') as HTMLSelectElement).value).toBe('');
     await finish();
-    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', athletes_present: 2, levels_shown: ['ath-1', 'ath-2'] }]);
+    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', blocks_done: ALL_BLOCKS, athletes_present: 2, levels_shown: ['ath-1', 'ath-2'] }]);
     expect(onSettled).toHaveBeenCalledTimes(1);
     expect(onSettled.mock.calls[0][0]).toStrictEqual(settledRow);
   });
@@ -3693,7 +3729,7 @@ describe('the contact levels at End session (lane SP14)', () => {
     level('Contact level reached', 'open_sparring');
     expect(screen.getByTestId('contact-levels-unread')).toBeInTheDocument();
     await finish();
-    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', contact_level_reached: 'open_sparring' }]);
+    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', blocks_done: ALL_BLOCKS, contact_level_reached: 'open_sparring' }]);
   });
 
   it('the answer\'s levels, P22\'s notes and the P14 notes go to the page with the names of who was marked here', async () => {
@@ -3815,7 +3851,7 @@ describe('the contact levels at End session (lane SP14)', () => {
     level('Contact level: Ben Ortiz', '');
     await finish();
     // Both rows set back to "Not set": only the session's level went.
-    expect(finishes(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', athletes_present: 2, contact_level_reached: 'conditioned', levels_shown: ['ath-1', 'ath-2'] }]);
+    expect(finishes(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', blocks_done: ALL_BLOCKS, athletes_present: 2, contact_level_reached: 'conditioned', levels_shown: ['ath-1', 'ath-2'] }]);
     expect(onSettled.mock.calls[0][0]).toEqual(expect.objectContaining({
       levels: { answer: null, names: { 'ath-1': 'Ada Reyes', 'ath-2': 'Ben Ortiz' }, sentSparring: false },
     }));
@@ -3928,7 +3964,7 @@ describe('the contact levels at End session (lane SP14)', () => {
     expect(screen.queryByLabelText('Contact level: Ada Reyes')).toBeNull();
     await finish();
     expect(finishes(fetchMock)).toEqual([{
-      action: 'finish', run_state: 'completed', athletes_present: 1,
+      action: 'finish', run_state: 'completed', blocks_done: ALL_BLOCKS, athletes_present: 1,
       contact_level_reached: 'open_sparring',
       athlete_contact_levels: [{ athlete_id: 'ath-2', contact_level: 'open_sparring' }], levels_shown: ['ath-2'],
     }]);
@@ -4002,7 +4038,7 @@ describe('the contact levels at End session (lane SP14)', () => {
     expect(sent).toHaveLength(1);
     expect(String(sent[0][0])).toMatch(/\/ssrun_2$/);
     expect(finishes(fetchMock)).toEqual([{
-      action: 'finish', run_state: 'completed', athletes_present: 1,
+      action: 'finish', run_state: 'completed', blocks_done: ALL_BLOCKS, athletes_present: 1,
       athlete_contact_levels: [{ athlete_id: 'ath-3', contact_level: 'light_technical' }], levels_shown: ['ath-3'],
     }]);
   });
@@ -4064,7 +4100,7 @@ describe('the contact levels at End session (lane SP14)', () => {
     expect(screen.getByText('Reading who is marked here...')).toBeInTheDocument();
     level('Contact level reached', 'conditioned');
     await finish();
-    expect(finishes(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', contact_level_reached: 'conditioned' }]);
+    expect(finishes(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', blocks_done: ALL_BLOCKS, contact_level_reached: 'conditioned' }]);
   });
 
   it('levels sent whose answer carries none are handed over as not checked, never as nothing', async () => {
