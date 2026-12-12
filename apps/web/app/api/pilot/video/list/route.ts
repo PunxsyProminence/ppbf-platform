@@ -162,8 +162,13 @@ export async function GET(request: NextRequest) {
       if (beforeAt.trim() === '' || beforeId.trim() === '' || Number.isNaN(when.getTime())) {
         throw new ValidationError('before_at must be a date and before_id a video id.');
       }
-      if (principal.role !== 'coach' || athleteId) {
-        throw new ValidationError('before_at and before_id are only for the coach video list.');
+      // The organization admin's Video Analysis list (VIDLIST-1; REVIEW-3P
+      // 31C-F2) pages the same way: no athlete named and not the scope=all
+      // safeguarding view, which stays one page as before.
+      const pagedList =
+        !athleteId && (principal.role === 'coach' || (isOrganizationAdminRole(principal.role) && scope !== 'all'));
+      if (!pagedList) {
+        throw new ValidationError('before_at and before_id are only for the coach and admin video lists.');
       }
       before = { createdAt: when.toISOString(), videoSessionId: beforeId };
     }
@@ -192,8 +197,8 @@ export async function GET(request: NextRequest) {
     }
 
     let rows: VideoSessionRow[];
-    // Set by the coach list with no athlete only; every other answer is
-    // unchanged.
+    // Set by the coach list and the admin Video Analysis list (no athlete,
+    // not scope=all) only; every other answer is unchanged.
     let hasMore: boolean | undefined;
 
     if (principal.role === 'athlete') {
@@ -298,20 +303,47 @@ export async function GET(request: NextRequest) {
         rows = page.slice(0, limit);
       }
     } else if (isOrganizationAdminRole(principal.role)) {
-      const params: (string | number)[] = [principal.organizationId, limit];
-      let athleteFilter = '';
-      if (athleteId) {
-        params.push(athleteId);
-        athleteFilter = `and athlete_id = $${params.length}`;
+      if (!athleteId && scope !== 'all') {
+        /*
+         * "SHOW OLDER" FOR THE ORGANIZATION ADMIN (VIDLIST-1; REVIEW-3P
+         * 31C-F2). Video Analysis admits an admin and reads this list with no
+         * athlete; it was cut at `limit` with nothing saying so, and the
+         * "Show older" a re-read offered was refused. Same rows as before --
+         * every predicate of the one-page statement below, word for word --
+         * with the coach list's cursor, tie-broken order and one-row-past
+         * look-ahead. An older page is this same statement with the cursor
+         * bound, so it hides exactly what the first page hides. Metadata
+         * only; playback still runs the consent gate in video/[videoId].
+         */
+        const page = await query<VideoSessionRow>(
+          `select video_session_id, title, notes, file_name, file_size_bytes, mime_type, status, scan_state, athlete_id, uploaded_by_account_id, created_at
+           from pilot.video_sessions
+           where organization_id = $1 ${mediaFilter}
+             and ${athleteNotDeletedSql('pilot.video_sessions')}
+             and ($3::timestamptz is null
+                  or (date_trunc('milliseconds', created_at), video_session_id) < ($3::timestamptz, $4::text))
+           order by date_trunc('milliseconds', created_at) desc, video_session_id desc
+           limit $2`,
+          [principal.organizationId, limit + 1, before?.createdAt ?? null, before?.videoSessionId ?? null],
+        );
+        hasMore = page.length > limit;
+        rows = page.slice(0, limit);
+      } else {
+        const params: (string | number)[] = [principal.organizationId, limit];
+        let athleteFilter = '';
+        if (athleteId) {
+          params.push(athleteId);
+          athleteFilter = `and athlete_id = $${params.length}`;
+        }
+        rows = await query<VideoSessionRow>(
+          `select video_session_id, title, notes, file_name, file_size_bytes, mime_type, status, scan_state, athlete_id, uploaded_by_account_id, created_at
+           from pilot.video_sessions
+           where organization_id = $1 ${mediaFilter} ${athleteFilter}
+             and ${athleteNotDeletedSql('pilot.video_sessions')}
+           order by created_at desc limit $2`,
+          params,
+        );
       }
-      rows = await query<VideoSessionRow>(
-        `select video_session_id, title, notes, file_name, file_size_bytes, mime_type, status, scan_state, athlete_id, uploaded_by_account_id, created_at
-         from pilot.video_sessions
-         where organization_id = $1 ${mediaFilter} ${athleteFilter}
-           and ${athleteNotDeletedSql('pilot.video_sessions')}
-         order by created_at desc limit $2`,
-        params,
-      );
     } else {
       throw new Error('Forbidden: your role does not have permission to list videos');
     }

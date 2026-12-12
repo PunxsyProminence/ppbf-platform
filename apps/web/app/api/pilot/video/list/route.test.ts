@@ -417,7 +417,17 @@ describe('GET /api/pilot/video/list', () => {
       mockQuery.mockResolvedValueOnce([]);
       const res = await GET(request('http://localhost/api/pilot/video/list?limit=100000'));
       expect(res.status).toBe(200);
-      expect(mockQuery).toHaveBeenCalledWith(expect.anything(), expect.arrayContaining([100]));
+      // Clamped to 100; the Video Analysis list reads one row past it to say
+      // whether older rows exist (VIDLIST-1).
+      expect(mockQuery).toHaveBeenCalledWith(expect.anything(), expect.arrayContaining([101]));
+    });
+
+    test('excessive limit is clamped on a one-page admin list too', async () => {
+      mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'organization_admin' }));
+      mockQuery.mockResolvedValueOnce([]);
+      const res = await GET(request('http://localhost/api/pilot/video/list?limit=100000&athlete_id=ath-1'));
+      expect(res.status).toBe(200);
+      expect(mockQuery.mock.calls[0][1]).toEqual(['org-1', 100, 'ath-1']);
     });
   });
 });
@@ -661,7 +671,8 @@ describe('GET /api/pilot/video/list -- the coach list pages back', () => {
     ['an athlete', principal({ role: 'athlete', athleteId: 'ath-1' }), ''],
     ['a parent', principal({ role: 'parent' }), '&athlete_id=ath-1'],
     ['a coach naming an athlete', principal({ role: 'coach' }), '&athlete_id=ath-1'],
-    ['an organization admin', principal({ role: 'organization_admin' }), ''],
+    ['an organization admin naming an athlete', principal({ role: 'organization_admin' }), '&athlete_id=ath-1'],
+    ['an organization admin on the safeguarding view', principal({ role: 'organization_admin' }), '&scope=all'],
     ['an organization admin listing refused team clips', principal({ role: 'organization_admin' }), '&scope=all&filter=refused_team'],
   ])('COACHREACH-1: a cursor from %s is refused, never answered with a first page again', async (_label, who, extra) => {
     mockRequirePrincipal.mockResolvedValueOnce(who);
@@ -673,8 +684,159 @@ describe('GET /api/pilot/video/list -- the coach list pages back', () => {
   test('every other list answers exactly as before: no has_more, the limit as asked', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'organization_admin' }));
     mockQuery.mockResolvedValueOnce([{ video_session_id: 'v1' }]);
-    const res = await GET(request());
-    expect(await res.json()).toEqual({ items: [{ video_session_id: 'v1' }] });
-    expect(mockQuery.mock.calls[0][1]).toEqual(['org-1', 50]);
+    const named = await GET(request('http://localhost/api/pilot/video/list?athlete_id=ath-1'));
+    expect(await named.json()).toEqual({ items: [{ video_session_id: 'v1' }] });
+    expect(mockQuery.mock.calls[0][1]).toEqual(['org-1', 50, 'ath-1']);
+
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'organization_admin' }));
+    mockQuery.mockResolvedValueOnce([{ video_session_id: 'v2', uploaded_by_account_id: 'acct-9' }]);
+    const everything = await GET(request('http://localhost/api/pilot/video/list?scope=all'));
+    const body = await everything.json();
+    expect(body).not.toHaveProperty('has_more');
+    expect(body.items.map((item: { video_session_id: string }) => item.video_session_id)).toEqual(['v2']);
+    expect(mockQuery.mock.calls[1][1]).toEqual(['org-1', 50]);
+  });
+});
+
+/*
+ * "SHOW OLDER" FOR THE ORGANIZATION ADMIN (VIDLIST-1; REVIEW-3P 31C-F2).
+ * Video Analysis admits an admin and reads this list with no athlete; it was
+ * cut at 50 with nothing saying so, and the "Show older" a re-read offered was
+ * a 400. Overwatch's ruling: the admin pages the same list it already read,
+ * with the same cursor, and no one gets a clip they could not read before.
+ */
+describe('GET /api/pilot/video/list -- the admin Video Analysis list pages back', () => {
+  type Clip = { video_session_id: string; athlete_id: string | null; created_at: string; title: string };
+
+  // Stands in for Postgres on pilot.video_sessions for the admin list: it
+  // honours the deleted-athlete predicate (only when the statement carries
+  // it), the cursor at millisecond precision, the order with its
+  // tie-breaker, and the bound limit. Params: org, limit, before_at, before_id.
+  function adminVideoDatabase(clips: Clip[]) {
+    return (sql: string, params: unknown[]) => {
+      if (!sql.includes('pilot.video_sessions')) throw new Error(`unexpected statement: ${sql}`);
+      const [, limit, beforeAt, beforeId] = params as [string, number, string | null, string | null];
+      const key = (clip: Clip) => [new Date(clip.created_at).toISOString(), clip.video_session_id] as const;
+      return Promise.resolve(
+        clips
+          .filter((clip) => !sql.includes('deleted_athlete') || clip.athlete_id !== 'ath-deleted')
+          .filter((clip) => {
+            if (beforeAt === null) return true;
+            const [at, id] = key(clip);
+            return at < beforeAt || (at === beforeAt && id < (beforeId as string));
+          })
+          .sort((a, b) => {
+            const [aAt, aId] = key(a);
+            const [bAt, bId] = key(b);
+            return aAt === bAt ? (aId < bId ? 1 : -1) : aAt < bAt ? 1 : -1;
+          })
+          .slice(0, limit),
+      );
+    };
+  }
+
+  const clip = (n: number, athlete: string | null, at: string): Clip => ({
+    video_session_id: `v${String(n).padStart(3, '0')}`, athlete_id: athlete, created_at: at, title: `Clip ${n}`,
+  });
+
+  // 52 clips, one minute apart, some unassigned, plus two sharing a timestamp
+  // and one of a deleted athlete's.
+  const orgClips = (): Clip[] => [
+    ...Array.from({ length: 52 }, (_, i) => clip(i, i % 3 === 0 ? null : 'ath-live', new Date(Date.UTC(2026, 10, 1, 0, i)).toISOString())),
+    clip(900, 'ath-live', '2026-10-01T00:00:00.000Z'),
+    clip(901, 'ath-live', '2026-10-01T00:00:00.000Z'),
+    clip(950, 'ath-deleted', '2026-09-01T00:00:00.000Z'),
+  ];
+
+  async function adminPage(role: 'organization_admin' | 'admin', url = 'http://localhost/api/pilot/video/list') {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ role }));
+    const res = await GET(request(url));
+    return { status: res.status, body: (await res.json()) as { items?: Clip[]; has_more?: boolean; error?: string } };
+  }
+
+  function cursorUrl(last: Clip) {
+    return `http://localhost/api/pilot/video/list?before_at=${encodeURIComponent(last.created_at)}&before_id=${last.video_session_id}`;
+  }
+
+  beforeEach(() => {
+    mockQuery.mockReset();
+  });
+
+  afterEach(() => {
+    mockQuery.mockReset();
+  });
+
+  test.each(['organization_admin', 'admin'] as const)(
+    'VIDLIST-1: %s -- the first page says older clips exist, and "Show older" answers the rest',
+    async (role) => {
+      mockQuery.mockImplementation(adminVideoDatabase(orgClips()));
+
+      const first = await adminPage(role);
+      expect(first.status).toBe(200);
+      expect(first.body.items).toHaveLength(50);
+      expect(first.body.has_more).toBe(true);
+
+      const last = await adminPage(role, cursorUrl(first.body.items![49]));
+      expect(last.status).toBe(200);
+      expect(last.body.items).toHaveLength(4);
+      expect(last.body.has_more).toBe(false);
+    },
+  );
+
+  test('VIDLIST-1: paging back reaches every clip the admin could read once, in order, and no other', async () => {
+    const clips = orgClips();
+    mockQuery.mockImplementation(adminVideoDatabase(clips));
+
+    const seen: string[] = [];
+    let url = 'http://localhost/api/pilot/video/list?limit=7';
+    for (let i = 0; i < 20; i += 1) {
+      const { body } = await adminPage('organization_admin', url);
+      seen.push(...body.items!.map((item) => item.video_session_id));
+      if (!body.has_more) break;
+      url = `${cursorUrl(body.items![body.items!.length - 1])}&limit=7`;
+    }
+    const readable = clips.filter((c) => c.athlete_id !== 'ath-deleted');
+    expect(seen).toHaveLength(readable.length);
+    expect(new Set(seen)).toEqual(new Set(readable.map((c) => c.video_session_id)));
+    expect(seen).not.toContain('v950');
+    // The two clips sharing a timestamp come last, tie broken by id.
+    expect(seen.slice(-2)).toEqual(['v901', 'v900']);
+  });
+
+  test('VIDLIST-1: an older page is the same statement as the first, with every predicate the admin list had', async () => {
+    mockQuery.mockImplementation(adminVideoDatabase(orgClips()));
+
+    const first = await adminPage('organization_admin');
+    const older = await adminPage('organization_admin', cursorUrl(first.body.items![49]));
+
+    const [firstSql, firstParams] = mockQuery.mock.calls[0];
+    const [olderSql, olderParams] = mockQuery.mock.calls[1];
+    expect(olderSql).toBe(firstSql);
+    expect(firstParams).toEqual(['org-1', 51, null, null]);
+    expect(olderParams).toEqual(['org-1', 51, first.body.items![49].created_at, first.body.items![49].video_session_id]);
+
+    // The admin's one-page statement (still used when an athlete is named):
+    // every predicate in it is in the paged statement, word for word.
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'organization_admin' }));
+    mockQuery.mockImplementationOnce(async () => []);
+    await GET(request('http://localhost/api/pilot/video/list?athlete_id=ath-1'));
+    const onePageSql = String(mockQuery.mock.calls[2][0]);
+    const notDeleted = onePageSql.slice(onePageSql.indexOf('and not exists'), onePageSql.indexOf('order by')).trim();
+    expect(notDeleted).toContain('deleted_athlete');
+    expect(firstSql).toContain(notDeleted);
+    expect(firstSql).toContain('where organization_id = $1 and capture_take_id is null');
+    // No roster, no tagged-clip predicate: the staff list's shape is kept.
+    expect(mockRoster).not.toHaveBeenCalled();
+    expect(firstSql).not.toContain(UNTAGGED_SENTINEL);
+    const allIds = [...first.body.items!, ...older.body.items!].map((item) => item.video_session_id);
+    expect(allIds).not.toContain('v950');
+  });
+
+  test('VIDLIST-1: rows carry the same fields as before; no playback URL or token is added', async () => {
+    mockQuery.mockImplementation(adminVideoDatabase(orgClips()));
+    const first = await adminPage('organization_admin');
+    const body = JSON.stringify(first.body);
+    expect(body).not.toMatch(/sas|playback|url|token/i);
+    expect(Object.keys(first.body).sort()).toEqual(['has_more', 'items']);
   });
 });
