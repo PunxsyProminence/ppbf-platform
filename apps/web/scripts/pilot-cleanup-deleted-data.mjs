@@ -330,6 +330,7 @@ function emptyShadowCounts() {
     shadowEventsDeleted: 0, behaviourObservations: 0, behaviourObservationsWindows: 0, shadowGymBehaviourNotesScrubbed: 0,
     shadowGymBehaviourLabelsScrubbed: 0, shadowGymPainNotesScrubbed: 0, shadowTelemetryDeleted: 0,
     shadowGymPartnerNotesScrubbed: 0, shadowGymVoidReasonsScrubbed: 0,
+    shadowGymSegmentNotesScrubbed: 0, shadowGymIncidentNotesScrubbed: 0,
   };
 }
 
@@ -1164,6 +1165,7 @@ async function scrubGymNotes(client, tables, organizationId, names) {
     shadowGymFlagNotesScrubbed: 0, shadowGymResearchScrubbed: 0, shadowGymReviewSummariesScrubbed: 0,
     shadowGymBehaviourNotesScrubbed: 0, shadowGymBehaviourLabelsScrubbed: 0, shadowGymPainNotesScrubbed: 0,
     shadowGymPartnerNotesScrubbed: 0, shadowGymVoidReasonsScrubbed: 0,
+    shadowGymSegmentNotesScrubbed: 0, shadowGymIncidentNotesScrubbed: 0,
   };
   const pattern = namePattern(names, true);
   if (!organizationId || pattern === null) return counts;
@@ -1230,11 +1232,43 @@ async function scrubGymNotes(client, tables, organizationId, names) {
     // A reason exists only on a voided segment, whose guard admits exactly this
     // change while the pattern is set (sparring-exposure-void-reason-scrub;
     // main() refuses the run before deleting anything when that guard is not
-    // in place).
+    // in place; sparring-free-text-name-scrub carries the same admission).
     counts.shadowGymVoidReasonsScrubbed = (await withNameScrubPattern(client, pattern, () => client.query(
       `update pilot.sparring_exposure
           set void_reason = btrim(left(regexp_replace(void_reason, $2, '[name]', 'gi'), 500), E' \t\r\n')
         where organization_id = $1 and void_reason ~* $2`,
+      [organizationId, pattern],
+    ))).rowCount ?? 0;
+  }
+  if (tables.sparringSegments) {
+    // A segment's typed notes that name this person (PURGE-1 PR b): the
+    // coach's note, what ended an early stop, the device note. No length check
+    // on any of them, so the plain rule of scrub() above; a voided segment's
+    // guard admits exactly this (sparring-free-text-name-scrub).
+    counts.shadowGymSegmentNotesScrubbed = (await withNameScrubPattern(client, pattern, () => client.query(
+      `update pilot.sparring_exposure
+          set coach_note = regexp_replace(coach_note, $2, '[name]', 'gi'),
+              stop_reason = regexp_replace(stop_reason, $2, '[name]', 'gi'),
+              device_note = regexp_replace(device_note, $2, '[name]', 'gi')
+        where organization_id = $1 and (coach_note ~* $2 or stop_reason ~* $2 or device_note ~* $2)`,
+      [organizationId, pattern],
+    ))).rowCount ?? 0;
+  }
+  if (tables.sparringIncidents) {
+    // An incident's typed notes that name this person: the coach's note and
+    // the follow-up note, capped at their 2000 as the behaviour notes are,
+    // and a void reason by the segment rule above. Only a matching field
+    // moves. The incident guard admits exactly this and leaves updated_at as
+    // it was (OVERWATCH Q1 A on #2690): nobody edited the record.
+    counts.shadowGymIncidentNotesScrubbed = (await withNameScrubPattern(client, pattern, () => client.query(
+      `update pilot.sparring_incidents
+          set coach_note = case when coach_note ~* $2
+                then left(regexp_replace(coach_note, $2, '[name]', 'gi'), 2000) else coach_note end,
+              follow_up_note = case when follow_up_note ~* $2
+                then left(regexp_replace(follow_up_note, $2, '[name]', 'gi'), 2000) else follow_up_note end,
+              void_reason = case when void_reason ~* $2
+                then btrim(left(regexp_replace(void_reason, $2, '[name]', 'gi'), 500), E' \t\r\n') else void_reason end
+        where organization_id = $1 and (coach_note ~* $2 or follow_up_note ~* $2 or void_reason ~* $2)`,
       [organizationId, pattern],
     ))).rowCount ?? 0;
   }
@@ -2312,6 +2346,8 @@ function shadowCountsFor(shadow, prefix, suffix) {
       ['pain_report_notes', shadow.shadowGymPainNotesScrubbed],
       ['sparring_partner_notes', shadow.shadowGymPartnerNotesScrubbed],
       ['sparring_void_reasons', shadow.shadowGymVoidReasonsScrubbed],
+      ['sparring_segment_notes', shadow.shadowGymSegmentNotesScrubbed],
+      ['sparring_incident_notes', shadow.shadowGymIncidentNotesScrubbed],
     ].map(([name, n]) => [`${prefix.replace('delete_', 'scrub_')}${name}_names${suffix.replace('_deleted', '_scrubbed')}`, n])),
     [`${prefix}shadow_events${suffix}`]: shadow.shadowEventsDeleted,
     [`${prefix}shadow_telemetry_events${suffix}`]: shadow.shadowTelemetryDeleted,
@@ -2424,13 +2460,19 @@ async function main() {
               exists (select 1 from information_schema.columns
                        where table_schema = 'pilot' and table_name = 'sparring_exposure'
                          and column_name = 'void_reason') as "voidReasons",
-              -- The void guard admits the void-reason scrub only from the
-              -- sparring-exposure-void-reason-scrub migration on; with no guard
-              -- function there is nothing to refuse it.
-              coalesce((select position('pilot.name_scrub_pattern' in p.prosrc) > 0
+              to_regclass('pilot.sparring_exposure') is not null as "sparringSegments",
+              to_regclass('pilot.sparring_incidents') is not null as "sparringIncidents",
+              -- Each sparring guard admits the purge's name scrub only from the
+              -- sparring-free-text-name-scrub migration on (its marker); with
+              -- no guard function there is nothing to refuse it.
+              coalesce((select position('SPARRING_FREE_TEXT_NAME_SCRUB' in p.prosrc) > 0
                           from pg_proc p
                          where p.oid = to_regprocedure('pilot.sparring_exposure_void_guard()')), true)
-                as "voidReasonScrubAdmitted",
+                as "segmentGuardAdmitsScrub",
+              coalesce((select position('SPARRING_FREE_TEXT_NAME_SCRUB' in p.prosrc) > 0
+                          from pg_proc p
+                         where p.oid = to_regprocedure('pilot.sparring_incidents_guard()')), true)
+                as "incidentGuardAdmitsScrub",
               to_regclass('pilot.public_interest_submissions') is not null as inquiries`,
     );
     const tables = present.rows[0];
@@ -2500,21 +2542,26 @@ async function main() {
       }));
     }
 
-    if (families > 0 && !applyInquiries && tables.voidReasons && !tables.voidReasonScrubAdmitted) {
-      // PURGE-1 (OVERWATCH GO on #2668, check 1): a purged person's name must
-      // leave every void reason in their gym, and the old void guard refuses
+    const guardsMissingScrub = [
+      ...(tables.sparringSegments && !tables.segmentGuardAdmitsScrub ? ['pilot.sparring_exposure_void_guard'] : []),
+      ...(tables.sparringIncidents && !tables.incidentGuardAdmitsScrub ? ['pilot.sparring_incidents_guard'] : []),
+    ];
+    if (families > 0 && !applyInquiries && guardsMissingScrub.length > 0) {
+      // PURGE-1 (OVERWATCH GO on #2668 check 1; #2690): a purged person's name
+      // must leave every sparring note in their gym, and an older guard refuses
       // that change. Rather than purge people and leave their names behind --
       // the purge does not come back for them -- or fail one person at a time
       // halfway through, stop here, before anything is deleted, in both modes,
-      // and name what is missing. Applying sparring-exposure-void-reason-scrub
-      // lets the next run proceed.
+      // and name each guard that is missing its admission. Applying
+      // sparring-free-text-name-scrub lets the next run proceed.
       await client.query('rollback');
       console.error(JSON.stringify({
         event: 'retention.cleanup.refused',
-        reason: 'SPARRING_VOID_REASON_SCRUB_NOT_READY',
+        reason: 'SPARRING_NAME_SCRUB_NOT_READY',
+        guards_missing_admission: guardsMissingScrub,
         athletes,
         accounts,
-        note: 'Apply migration sparring-exposure-void-reason-scrub; nothing was deleted.',
+        note: 'Apply migration sparring-free-text-name-scrub; nothing was deleted.',
       }));
       process.exitCode = 1;
       return;

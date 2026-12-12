@@ -129,6 +129,15 @@ async function notesIn(organizationId: string): Promise<Record<string, string[]>
         where organization_id = $1 and observation_kind = 'sparring_partner_note'`,
     ),
     voidReasons: await read(`select void_reason as t from pilot.sparring_exposure where organization_id = $1 and void_reason is not null`),
+    segmentNotes: await read(
+      `select concat_ws(' | ', coach_note, stop_reason, device_note) as t from pilot.sparring_exposure where organization_id = $1`,
+    ),
+    // A coach note at the 2000 limit reads as its last 12 characters and its length.
+    incidentNotes: await read(
+      `select concat_ws(' | ', case when length(coach_note) > 100 then right(coach_note, 12) || ' (' || length(coach_note) || ')'
+                                    else coach_note end, follow_up_note, void_reason) as t
+         from pilot.sparring_incidents where organization_id = $1`,
+    ),
   };
 }
 
@@ -139,7 +148,11 @@ async function restOf(organizationId: string): Promise<unknown[]> {
        select to_jsonb(o) - 'dimensions' || jsonb_build_object('keys', (select jsonb_agg(k) from jsonb_object_keys(o.dimensions) k)) as r
          from pilot.shadow_formula_observations o where o.organization_id = $1
        union all
-       select to_jsonb(e) - 'void_reason' from pilot.sparring_exposure e where e.organization_id = $1
+       select to_jsonb(e) - array['void_reason', 'coach_note', 'stop_reason', 'device_note']
+         from pilot.sparring_exposure e where e.organization_id = $1
+       union all
+       select to_jsonb(i) - array['coach_note', 'follow_up_note', 'void_reason']
+         from pilot.sparring_incidents i where i.organization_id = $1
      ) x order by r::text`,
     [organizationId],
   )).rows.map((row) => row.r);
@@ -221,9 +234,37 @@ async function seedNotes(organizationId: string, staff: string, parent: string |
   await db.query(
     `insert into pilot.sparring_exposure
        (organization_id, exposure_id, athlete_id, segment_number, sparring_type, time_under_impact_sec,
-        coach_observed_intensity, coach_observed_head_contact, supervising_coach_account_id, session_date)
-     values ($1, 'exp-void-' || $1, $2, 1, 'hard', 60, 'light', 'none', $3, current_date)`,
+        coach_observed_intensity, coach_observed_head_contact, supervising_coach_account_id, session_date,
+        coach_note, stopped_early, stop_reason, device_note)
+     values ($1, 'exp-void-' || $1, $2, 1, 'hard', 60, 'light', 'none', $3, current_date,
+             'Paired with Rosa Ortiz', true, 'Rosa landed low', 'Rosa borrowed the sensor'),
+            ($1, 'exp-live-' || $1, $2, 2, 'hard', 60, 'light', 'none', $3, current_date,
+             'Rosa Ortiz pushed the pace', false, null, null)`,
     [organizationId, samAthleteId, staff],
+  );
+  // PURGE-1 PR b: two incidents on Sam's live segment. The first has a coach
+  // note already at the 2000 limit ending in the name, so [name] runs past
+  // the limit and the cut must hold; a follow-up naming Rosa; days lost on
+  // file. The second is voided with a reason naming Rosa.
+  await db.query(
+    `insert into pilot.sparring_incidents
+       (organization_id, incident_id, exposure_id, incident_type, involved, body_area, coach_note,
+        time_loss_from, time_loss_recorded_by_account_id, time_loss_recorded_at,
+        follow_up_note, follow_up_recorded_by_account_id, follow_up_recorded_at,
+        recorded_by_account_id, recorded_by_role)
+     values ($1, gen_random_uuid(), 'exp-live-' || $1, 'H4_first_aid_injury', 'athlete', 'hand',
+             repeat('x', 1995) || ' Rosa', current_date + 1, $2, now(),
+             'Rosa missed two days', $2, now(), $2, 'coach'),
+            ($1, gen_random_uuid(), 'exp-live-' || $1, 'H5_etiquette_breach', 'partner', null,
+             'Talked to the pair', null, null, null, '', null, null, $2, 'coach')`,
+    [organizationId, staff],
+  );
+  await db.query(
+    `update pilot.sparring_incidents
+        set voided_at = now(), voided_by_account_id = $2, voided_by_role = 'organization_admin',
+            void_reason = 'Logged against Rosa by mistake'
+      where organization_id = $1 and incident_type = 'H5_etiquette_breach'`,
+    [organizationId, staff],
   );
   await db.query(
     `update pilot.sparring_exposure
@@ -389,6 +430,11 @@ beforeAll(async () => {
     [ORG, ATHLETE_B],
   );
   restBefore = await restOf(ORG);
+  incidentBefore = (await db.query<{ r: Record<string, unknown> }>(
+    `select to_jsonb(i) as r from pilot.sparring_incidents i
+      where organization_id = $1 and incident_type = 'H4_first_aid_injury'`,
+    [ORG],
+  )).rows[0].r;
 });
 
 afterAll(async () => {
@@ -418,20 +464,32 @@ afterAll(async () => {
 // changed, not counted.
 const EXPECTED = {
   messages: 3, titles: 1, feedback: 1, flags: 1, research: 4, reviews: 1, painNotes: 1, partnerNotes: 1, voidReasons: 1,
+  segmentNotes: 2, incidentNotes: 2,
 };
+let incidentBefore: Record<string, unknown>;
 const MIGRATION_SQL = (name: string) => readFile(path.join(INFRA_DIR, `pilot_slice_postgres_${name}_migration.sql`), 'utf8');
 let restBefore: unknown[];
 
 describe("the retention purge and other people's notes that name a purged person", () => {
-  test('without the void-reason scrub guard, the purge refuses before deleting anything, in both modes', async () => {
+  test('without the name-scrub guards, the purge refuses before deleting anything, in both modes, naming each guard', async () => {
     const before = await notesIn(ORG);
-    // A database where sparring-exposure-void-reason-scrub is not applied yet:
-    // the older void guard, which refuses every change to a voided segment.
-    await db.query(await MIGRATION_SQL('sparring_exposure_void'));
+    // A database where sparring-free-text-name-scrub is not applied yet: the
+    // older guards, which refuse the scrub of a voided segment's notes and of
+    // an incident's notes. First the incident guard alone, then both.
+    await db.query(await MIGRATION_SQL('sparring_incidents'));
     try {
+      const one = await runCleanupScript({ PPBF_RETENTION_APPLY: 'true' });
+      expect(one).toMatchObject({
+        event: 'retention.cleanup.refused', reason: 'SPARRING_NAME_SCRUB_NOT_READY',
+        guards_missing_admission: ['pilot.sparring_incidents_guard'],
+      });
+      await db.query(await MIGRATION_SQL('sparring_exposure_void_reason_scrub'));
       for (const apply of ['false', 'true']) {
         const refused = await runCleanupScript({ PPBF_RETENTION_APPLY: apply });
-        expect(refused).toMatchObject({ event: 'retention.cleanup.refused', reason: 'SPARRING_VOID_REASON_SCRUB_NOT_READY' });
+        expect(refused).toMatchObject({
+          event: 'retention.cleanup.refused', reason: 'SPARRING_NAME_SCRUB_NOT_READY',
+          guards_missing_admission: ['pilot.sparring_exposure_void_guard', 'pilot.sparring_incidents_guard'],
+        });
       }
       expect(await notesIn(ORG)).toEqual(before);
       const still = await db.query(
@@ -441,7 +499,7 @@ describe("the retention purge and other people's notes that name a purged person
       );
       expect(Number(still.rows[0].n)).toBe(2);
     } finally {
-      await db.query(await MIGRATION_SQL('sparring_exposure_void_reason_scrub'));
+      await db.query(await MIGRATION_SQL('sparring_free_text_name_scrub'));
     }
   });
 
@@ -460,6 +518,8 @@ describe("the retention purge and other people's notes that name a purged person
       would_scrub_pain_report_notes_names: EXPECTED.painNotes,
       would_scrub_sparring_partner_notes_names: EXPECTED.partnerNotes,
       would_scrub_sparring_void_reasons_names: EXPECTED.voidReasons,
+      would_scrub_sparring_segment_notes_names: EXPECTED.segmentNotes,
+      would_scrub_sparring_incident_notes_names: EXPECTED.incidentNotes,
     });
     expect(await notesIn(ORG)).toEqual(before);
   });
@@ -480,6 +540,8 @@ describe("the retention purge and other people's notes that name a purged person
       pain_report_notes_names_scrubbed: EXPECTED.painNotes,
       sparring_partner_notes_names_scrubbed: EXPECTED.partnerNotes,
       sparring_void_reasons_names_scrubbed: EXPECTED.voidReasons,
+      sparring_segment_notes_names_scrubbed: EXPECTED.segmentNotes,
+      sparring_incident_notes_names_scrubbed: EXPECTED.incidentNotes,
     });
     const after = await notesIn(ORG);
     const keys = after.keys;
@@ -506,6 +568,21 @@ describe("the retention purge and other people's notes that name a purged person
       painNotes: ['[name] landed a hard one on my ribs'],
       partnerNotes: ['[name]'],
       voidReasons: ['Logged for [name] by mistake'],
+      segmentNotes: ['[name] pushed the pace', 'Paired with [name] | [name] landed low | [name] borrowed the sensor'].sort(),
+      incidentNotes: ['Talked to the pair |  | Logged against [name] by mistake', 'xxxxxxx [nam (2000) | [name] missed two days'].sort(),
+    });
+    // One full incident, before and after: only the two notes moved. The
+    // facts, the days lost, who recorded each and when, and updated_at are
+    // word for word (OVERWATCH Q1 A on #2690).
+    const incidentAfter = (await db.query<{ r: Record<string, unknown> }>(
+      `select to_jsonb(i) as r from pilot.sparring_incidents i
+        where organization_id = $1 and incident_type = 'H4_first_aid_injury'`,
+      [ORG],
+    )).rows[0].r;
+    expect(incidentAfter).toEqual({
+      ...incidentBefore,
+      coach_note: `${'x'.repeat(1995)} [nam`,
+      follow_up_note: '[name] missed two days',
     });
     // Only the name moved: every other column of the partner note and the voided
     // segment (still voided, by the same admin, at the same time) is as it was.
@@ -551,6 +628,8 @@ describe("the retention purge and other people's notes that name a purged person
     expect(elsewhere.painNotes).toEqual(['Rosa Ortiz landed a hard one on my ribs']);
     expect(elsewhere.partnerNotes).toEqual(['Rosa Ortiz']);
     expect(elsewhere.voidReasons).toEqual(['Logged for Rosa by mistake']);
+    expect(elsewhere.segmentNotes).toEqual(['Paired with Rosa Ortiz | Rosa landed low | Rosa borrowed the sensor', 'Rosa Ortiz pushed the pace']);
+    expect(elsewhere.incidentNotes).toEqual(['Talked to the pair |  | Logged against Rosa by mistake', 'xxxxxxx Rosa (2000) | Rosa missed two days']);
   });
 
   test('the data_purged audit row carries the counts and no name', async () => {
@@ -563,6 +642,8 @@ describe("the retention purge and other people's notes that name a purged person
       pain_report_notes_names_scrubbed: EXPECTED.painNotes,
       sparring_partner_notes_names_scrubbed: EXPECTED.partnerNotes,
       sparring_void_reasons_names_scrubbed: EXPECTED.voidReasons,
+      sparring_segment_notes_names_scrubbed: EXPECTED.segmentNotes,
+      sparring_incident_notes_names_scrubbed: EXPECTED.incidentNotes,
     });
     const text = JSON.stringify(audit.rows[0].details);
     for (const secret of ['Rosa', 'Ortiz', 'Maria', 'Cruz']) expect(text).not.toContain(secret);
