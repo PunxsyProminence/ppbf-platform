@@ -1425,6 +1425,71 @@ describe('approving a coaching request books its session (SCHED-1 22B-F1)', () =
       }
     });
 
+    /* SCHED-2 31B-F2 (App Overwatch GO on #2700): staff read whose private session it is on the
+       Schedule screen, built there from what staff already read. Nothing new is stored or sent:
+       the title stays "Private session", and no other family and no signed-out screen receives
+       the session's name, title or time. */
+    test('SCHED-2: the stored title stays, and another family and the public wall receive nothing of the session', async () => {
+      const client = await freshDatabase('sc_private_title');
+      try {
+        await insertRequest(client);
+        asAdmin();
+        const classId = (await approve()).body.class_id as string;
+        // Today, beside the ordinary class, so the wall would list it if it listed private sessions.
+        await client.query(
+          `update pilot.scheduler_classes set start_at = now(), end_at = now() + interval '1 hour'
+            where organization_id = $1 and class_id = any($2::text[])`,
+          [ORG_ID, [classId, CLASS_ID]],
+        );
+        const stored = (await client.query(
+          `select title, start_at from pilot.scheduler_classes where organization_id = $1 and class_id = $2`,
+          [ORG_ID, classId],
+        )).rows[0] as { title: string; start_at: Date };
+        expect(stored.title).toBe('Private session');
+        const startIso = stored.start_at.toISOString();
+
+        const callAs = (accountId: string, role: string, athleteId: string | null = null) =>
+          (requirePrincipal as jest.Mock).mockResolvedValue({
+            accountId, role, organizationId: ORG_ID, athleteId, sessionToken: 'token', authProvider: 'microsoft',
+          });
+        const readBody = async () => JSON.stringify(await (await schedulerGET(new NextRequest('http://localhost/api/pilot/scheduler'))).json());
+
+        // Staff: the same stored title, and no athlete name added to the class.
+        callAs(COACH_ID, 'coach');
+        const staff = JSON.parse(await readBody()) as { classes: Array<{ class_id: string; title: string }> };
+        expect(staff.classes.find((row) => row.class_id === classId)?.title).toBe('Private session');
+
+        // Another family: a guardian linked only to the other athlete, and that athlete.
+        await client.query(
+          `insert into pilot.parents (organization_id, parent_id, account_id, full_name) values ($1, 'parent-other', $2, 'Other Guardian')`,
+          [ORG_ID, PARENT_ACCOUNT_ID],
+        );
+        await client.query(
+          `insert into pilot.guardian_links (organization_id, parent_id, athlete_id, relationship_to_athlete) values ($1, 'parent-other', $2, 'parent')`,
+          [ORG_ID, OTHER_ATHLETE_ID],
+        );
+        for (const [accountId, role, athleteId] of [[PARENT_ACCOUNT_ID, 'parent', null], ['acct-athlete-2', 'athlete', OTHER_ATHLETE_ID]] as const) {
+          callAs(accountId, role, athleteId);
+          const body = await readBody();
+          expect(body).toContain(CLASS_ID); // the control: the ordinary class is there
+          expect(body).not.toContain(classId);
+          expect(body).not.toContain('Private session');
+          expect(body).not.toContain('Cancel Class Athlete');
+          expect(body).not.toContain(startIso);
+          expect(body).not.toContain(REQUEST_ID);
+        }
+
+        // The signed-out wall: the ordinary class only, and nothing of the session anywhere in it.
+        const wall = JSON.stringify(await loadPublicWallBoard({ organizationId: ORG_ID }));
+        expect(wall).toContain(CLASS_ID);
+        expect(wall).not.toContain(classId);
+        expect(wall).not.toContain('Private session');
+        expect(wall).not.toContain('Cancel Class Athlete');
+      } finally {
+        await client.end();
+      }
+    });
+
     test("an all-training hold refuses the approval with the hold's words; the request stays pending and nothing is written", async () => {
       const client = await freshDatabase('sc_approve_hold');
       try {

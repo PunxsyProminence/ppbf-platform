@@ -469,7 +469,7 @@ export default function WaiverComplianceAuditPage() {
               signed and when.
             </p>
             <p className="t-body mt-[var(--s3)] max-w-4xl">
-              Tonight is one answer per athlete. It follows training holds and medical clearance only.
+              Tonight is one answer per athlete. It follows training holds, medical clearance and medical restrictions only.
               Papers, consent and open violations are listed under Also on file as they stand and do not
               change it.
             </p>
