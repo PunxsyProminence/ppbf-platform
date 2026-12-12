@@ -2859,6 +2859,16 @@ export default function CoachWorkspace() {
      server's order, highest severity first), then family barrier reports
      (newest first). Acknowledged escalations have been seen and leave the
      queue; they stay listed in the panel below. */
+  /* A pain report a coach has marked reviewed (DR-25, OD-2026-11-23-002) is
+     not waiting on anyone (RESTRICT-1, 20B-F3): it leaves the Needs You count
+     and the pager. The Pain reports panel still lists it, marked reviewed. A
+     review made on this page reaches the count at the list's next read.
+     A list cut short whose every row read is reviewed cannot say none are
+     waiting: rows past the cut were never read. That count and pager feed are
+     not checked, never 0. */
+  const waitingPainReports = painReports.filter((report) => report.reviewed === null);
+  const painUnreadPastCut = painRead.truncated && waitingPainReports.length === 0;
+  const PAIN_CUT_ALL_REVIEWED = 'Every pain report read is reviewed, but more matched than were read; those may still be waiting.';
   const floorFocusItems: FocusItem[] = (() => {
     const queue: FocusItem[] = [];
     for (const escalation of escalations) {
@@ -2882,7 +2892,7 @@ export default function CoachWorkspace() {
         },
       });
     }
-    for (const report of painReports) {
+    for (const report of waitingPainReports) {
       queue.push({
         id: `pain:${report.nearMissId}`,
         kind: 'Pain report',
@@ -2952,8 +2962,8 @@ export default function CoachWorkspace() {
     {
       name: 'Pain reports',
       // A read whose rows could not all be drawn is failed here too, never "loaded" (lane U2-6b-2).
-      state: painRead.loading ? 'loading' : painRead.error || painRead.unreadRows > 0 ? 'error' : 'loaded',
-      error: painRead.error || (painRead.unreadRows > 0 ? PAIN_READ_FAILED : ''),
+      state: painRead.loading ? 'loading' : painRead.error || painRead.unreadRows > 0 || painUnreadPastCut ? 'error' : 'loaded',
+      error: painRead.error || (painRead.unreadRows > 0 ? PAIN_READ_FAILED : painUnreadPastCut ? PAIN_CUT_ALL_REVIEWED : ''),
       failureMeaning: 'Pain reports may exist that are not shown here. Do not read this as "no athlete reported pain" -- ask the floor.',
       onRetry: painRead.reload,
       truncatedNote: painRead.truncated
@@ -2996,8 +3006,8 @@ export default function CoachWorkspace() {
       key: 'pain',
       label: 'Pain reports',
       // The same rule as the pager's feed: rows that could not all be drawn make the read failed.
-      state: painRead.loading ? 'loading' : painRead.error || painRead.unreadRows > 0 ? 'error' : 'loaded',
-      count: painReports.length,
+      state: painRead.loading ? 'loading' : painRead.error || painRead.unreadRows > 0 || painUnreadPastCut ? 'error' : 'loaded',
+      count: waitingPainReports.length,
       floor: painRead.truncated,
       href: '#coach-dashboard-details',
       safety: true,
