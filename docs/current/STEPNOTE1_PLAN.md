@@ -40,28 +40,32 @@ The field is `pilot.workout_template_items.coach_note` (templates v2 migration :
 
 - `src/server/pilot/workoutIssues.ts#toFamilyIssuedWorkouts`: each step is sent with `coach_note: null`. The key stays (null, not omitted) so `src/lib/issuedWorkouts.ts:76` `isTextOrNull(s.coach_note)` still reads the answer on every screen, an open page on an older bundle included; a null note already draws no "Note:" line (`IssuedWorkoutStepNotes.tsx:40`). Scale level, contact level, block and order are still sent as today.
 - Comments that say the family is sent the note are corrected: `workoutIssues.ts` (family projection doc) and `app/api/pilot/progression/assignments/route.ts:57-64`. No code change in the route.
-- No screen change, no new words to anyone, no permission, role, gate, reader-of-record, route, migration or audit change. Staff branches are untouched.
+- The template editor and the template page label the field "Note for coaches" (GO item 2), so the coach who writes it knows who reads it.
+- The `privacyTiers.ts` entry is corrected (GO item 1): staff only, tier `organization` (the staff-only tier, as `scheduler_attendance.note`), `toFamilyIssuedWorkouts` added to `enforcedBy`, and the note says families were shown it under App Overwatch's reading of OD-2026-10-10-004 ruling 5, changed by App Overwatch on 2026-12-12 (31E-F1), an AI decision, not Jason's own ruling.
+- No family screen change, no new words to families, no permission, role, gate, reader-of-record, route, migration or audit change. Staff branches are untouched.
 
 ## A note an athlete already received
 
 Nothing was kept on a device (no offline copy, above). The stored note stays in `pilot.workout_issue_steps` for coaches and admins; nothing is deleted or rewritten. A family page already open keeps showing the old line until its next read of the assignments; after deploy every read sends null and the line is gone. No message tells the family (no new warnings).
 
-## File allowlist (exact)
+## File allowlist (exact, as amended by OVERWATCH: GO, comment 7662292197)
 
 - `apps/web/src/server/pilot/workoutIssues.ts`
 - `apps/web/app/api/pilot/progression/assignments/route.ts` (comment only)
 - `apps/web/app/api/pilot/progression/assignments/route.test.ts`
+- `apps/web/src/server/pilot/workoutIssues.pg.test.ts` (its family-projection case pinned the note; test only)
+- `apps/web/src/server/pilot/privacyTiers.ts` (the `workout_issue_steps.coach_note` entry only; GO item 1)
+- `apps/web/app/coach/workout-templates/TemplateEditForm.tsx` and its test (label "Note for coaches"; GO item 2)
+- `apps/web/app/coach/workout-templates/page.tsx` and its test (label "Note for coaches:"; GO item 2)
 - `docs/current/STEPNOTE1_PLAN.md` (this plan)
-
-Not touched: `privacyTiers.ts` (held by open PR #2695, "add lines only"); see the question.
 
 ## Named test
 
-`apps/web/app/api/pilot/progression/assignments/route.test.ts`, new case "athletes and parents are sent no step note; coaches and admins are", plus the existing family-shape cases updated to expect `coach_note: null`. Run: `cd apps/web && npx vitest run app/api/pilot/progression/assignments/route.test.ts`. Negative control: the same file against origin/main's `workoutIssues.ts` fails on the athlete and parent cases (the note comes through).
+`apps/web/app/api/pilot/progression/assignments/route.test.ts`, new case "athletes and parents are sent no step note; coaches and admins are", plus the existing family-shape cases updated to expect `coach_note: null`. Run: `cd apps/web && npx jest app/api/pilot/progression/assignments/route.test.ts`. Negative control: the same file against origin/main's `workoutIssues.ts` fails on the athlete and parent cases (the note comes through).
 
 ## Size
 
-About 15 changed lines outside tests; about 40 in tests. One PR. Open PRs checked 2026-12-12: only #2695 touches a file named here (`privacyTiers.ts`), which this PR does not edit.
+About 45 changed lines outside tests (most of it the privacyTiers note and comments); about 35 in tests. One PR. Open PRs checked 2026-12-12: only #2695 touches a file named here (`privacyTiers.ts`, lines 220-235); this PR edits only the entry at :775, so they merge cleanly (Overwatch, GO comment).
 
 ## Rulings checked
 

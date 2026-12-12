@@ -773,9 +773,11 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
     note: 'What was going on, in the coach\'s words; the same entry and rule as confidence_entries.what_showed_it.',
   },
   'workout_issue_steps.coach_note': {
-    tier: 'athlete_record',
+    tier: 'organization',
     enforcedBy: [
       'workoutIssues.ts#listIssuedWorkoutsForAssignments',
+      // The family projection sends the note as null (STEPNOTE-1, 31E-F1).
+      'workoutIssues.ts#toFamilyIssuedWorkouts',
       '../../../app/api/pilot/progression/assignments/route.ts#GET',
       'access.ts#assertActorCanAccessAthlete',
       // The coach's card list: the same read, asked about listCoachCards' rows.
@@ -784,17 +786,19 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
     ],
     note:
       'The note beside one step of a workout template, copied onto the workout when it is issued to one '
-      + 'athlete (lane P7c, OD-2026-10-10-004 ruling 5). The athlete is shown it by that ruling (the issued '
-      + 'workout shows each step with the coach\'s note), and so are the staff who reach that athlete. On a '
-      + 'seeded template the note is the template author\'s text, not a coach of this gym\'s. '
+      + 'athlete (lane P7c, OD-2026-10-10-004 ruling 5). It is written for coaches: on the pilot workouts it '
+      + 'is an instruction to the coach. Staff only. Families were shown it under App Overwatch\'s reading '
+      + 'of OD-2026-10-10-004 ruling 5; App Overwatch changed that reading on 2026-12-12 (31E-F1), an AI '
+      + 'decision, not Jason\'s own ruling. Now the athlete and a linked guardian are sent null in its place '
+      + '(workoutIssues.ts#toFamilyIssuedWorkouts), so the tier is organization, not athlete_record. '
       + 'The read has no gate of its own: it answers only about assignment ids its caller has already read, '
       + 'and joins every step to its assignment on the organization. It has two callers. The assignments '
-      + 'route passes ids it read behind assertActorCanAccessAthlete, and sends the note to staff, to the '
-      + 'athlete, and to a linked guardian, who reads what their child reads (that gate requires the '
-      + 'guardian link; the guardian is sent the coach\'s name and no account id). The coach card list passes '
-      + 'the rows of listCoachCards (a coach\'s own cards for athletes that coach currently reaches; the '
-      + 'whole gym for an organization admin). The same row carries the step\'s contact level, the coach\'s '
-      + 'entry, shown as written.',
+      + 'route passes ids it read behind assertActorCanAccessAthlete and sends the note to coaches, '
+      + 'organization admins and admins only. The coach card list passes the rows of listCoachCards (a '
+      + 'coach\'s own cards for athletes that coach currently reaches; the whole gym for an organization '
+      + 'admin). On a seeded template the note is the template author\'s text, not a coach of this gym\'s. '
+      + 'The same row carries the step\'s contact level, the coach\'s entry, shown as written; families '
+      + 'are still sent that.',
   },
   'athlete_pathway_minor_allowances.reason': {
     tier: 'organization',
