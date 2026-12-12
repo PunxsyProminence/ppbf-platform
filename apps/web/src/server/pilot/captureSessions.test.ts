@@ -239,7 +239,18 @@ describe('remembering a join (VIDSTATE-1, 11E-F3)', () => {
     expect(params).toEqual(['org-a', 'rs-1', 'acct-2']);
   });
 
-  test.each(['42P01', '23503', undefined])('a failed write (%s) is skipped and logged by its code only; it never throws', async (code) => {
+  test('before the migration (42P01) the write is skipped silently; it never throws', async () => {
+    mockQuery.mockRejectedValueOnce(Object.assign(new Error('relation does not exist'), { code: '42P01' }));
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await expect(recordSessionJoin({ organizationId: 'org-a', recordingSessionId: 'rs-1', accountId: 'acct-2' }))
+      .resolves.toBe(false);
+
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  test.each(['23503', undefined])('any other failed write (%s) is skipped and logged by its code only; it never throws', async (code) => {
     mockQuery.mockRejectedValueOnce(Object.assign(new Error('secret detail'), code ? { code } : {}));
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
 

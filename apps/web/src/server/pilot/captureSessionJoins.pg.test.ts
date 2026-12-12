@@ -394,7 +394,8 @@ describe('before the migration, then applied through its runner (condition 3)', 
       expect(joined.status).toBe(200);
       expect(await mine(STARTER)).toBe('rs-joins-a');
       expect(await mine(JOINER)).toBeNull();
-      expect(warn).toHaveBeenCalledWith('capture-session join not recorded', { code: '42P01' });
+      // A missing table is expected before the migration, so nothing is logged.
+      expect(warn).not.toHaveBeenCalledWith('capture-session join not recorded', expect.anything());
     } finally {
       warn.mockRestore();
       await client.end();

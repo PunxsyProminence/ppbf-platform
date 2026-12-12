@@ -305,7 +305,8 @@ export async function findMyOpenSession(
  *
  * NEVER FAILS THE JOIN: the caller has already been admitted and handed the
  * session, and this is a convenience for a later reload. Before the migration
- * (42P01) or on any other error it is skipped and logged by its code only.
+ * (42P01) it is skipped silently; on any other error it is skipped and logged
+ * by its code only.
  * Returns whether it was recorded.
  */
 export async function recordSessionJoin(params: {
@@ -323,7 +324,11 @@ export async function recordSessionJoin(params: {
     return true;
   } catch (error) {
     const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
-    console.warn('capture-session join not recorded', { code: typeof code === 'string' ? code : null });
+    // Before the migration the table is missing on every join: expected, so
+    // not logged. Anything else is logged by its code only.
+    if (code !== '42P01') {
+      console.warn('capture-session join not recorded', { code: typeof code === 'string' ? code : null });
+    }
     return false;
   }
 }
