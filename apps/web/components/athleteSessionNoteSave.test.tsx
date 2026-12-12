@@ -405,5 +405,25 @@ describe("today's ended session's note stays the adult's to change or withdraw (
     await waitFor(() => expect(screen.getAllByLabelText(ENDED_LABEL)).toHaveLength(1));
     expect((screen.getByLabelText(ENDED_LABEL) as HTMLTextAreaElement).value).toBe('Late note.');
   });
+
+  test('an older session still open today with a shared note gets its own box beside the current one', async () => {
+    listRows = [
+      endedRow({ session_id: 'session_open_old', completed_flag: false, rpe: null, rpe_method: 'UNKNOWN', notes: 'From the other device.' }),
+      { ...openSession(), session_id: 'session_open_new', created_at: new Date().toISOString() },
+    ];
+    render(<AthleteWorkspace />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Dashboard' }));
+    await screen.findByPlaceholderText(/Session notes for your coach/);
+
+    const box = await screen.findByLabelText(ENDED_LABEL);
+    expect((box as HTMLTextAreaElement).value).toBe('From the other device.');
+    fireEvent.change(box, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Withdraw from coach' }));
+    await waitFor(() => expect(calls('/api/pilot/sessions/update')).toHaveLength(1));
+    expect(calls('/api/pilot/sessions/update')[0].body).toEqual(expect.objectContaining({ session_id: 'session_open_old', notes: PLACEHOLDER, completed_flag: false }));
+  });
 });
 

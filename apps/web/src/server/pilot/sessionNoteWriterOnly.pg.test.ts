@@ -536,8 +536,9 @@ describe('every note shared that gym day stays readable until withdrawn (SESSNOT
 
   /** Two sessions today, each started, shared and checked out, as the page does it. */
   async function twoSharedSessionsToday() {
-    const first = new Date(Date.now() - 5 * 60 * 1000).toISOString();
-    const second = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+    // Seconds apart, so the pair cannot straddle gym midnight in practice.
+    const first = new Date(Date.now() - 2000).toISOString();
+    const second = new Date(Date.now() - 1000).toISOString();
     expect((await writeAs(WRITER, body({ created_at: first, updated_at: first, notes: 'First session note.' }), 'create')).status).toBe(200);
     expect((await writeAs(WRITER, body({ created_at: first, updated_at: first, notes: 'First session note.', rpe: 5, rpe_method: 'athlete_post_session_self_report', completed_flag: true }))).status).toBe(200);
     expect((await writeAs(WRITER, body({ session_id: SECOND_SESSION, created_at: second, updated_at: second, notes: 'Second session note.' }), 'create')).status).toBe(200);

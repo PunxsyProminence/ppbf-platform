@@ -1449,8 +1449,8 @@ export default function AthleteWorkspace() {
      is the EMPTY box, not the sentinel being written: what the message has to
      be checked against is what the athlete can see. */
   const [notesFailedDraft, setNotesFailedDraft] = useState<string | null>(null);
-  /* THE NOTE OF A SESSION ALREADY ENDED TODAY (SESSNOTE-1, 28C-F1). The coach
-     keeps reading the newest session's note all gym day, ended or not, so the
+  /* THE NOTES OF TODAY'S OTHER SESSIONS (SESSNOTE-1, 28C-F1; PR c). The coach
+     keeps reading every note shared that gym day, ended or not, so the
      athlete keeps a way to change or withdraw it (OD-2026-09-25-001: "must
      have an intentional way to withdraw one"). Its own draft and send state,
      keyed to that session, so it never mixes with the pre-check-in box. */
@@ -1607,10 +1607,13 @@ export default function AthleteWorkspace() {
     : notesDraft.length > 0
       ? (notesDraft === sharedNote ? null : (sharedNote ? 'update' : 'share'))
       : (sharedNote ? 'withdraw' : null);
-  /* THE ENDED SESSIONS WHOSE NOTES THE COACH CAN READ RIGHT NOW (SESSNOTE-1
-     PR c): every one of this athlete's sessions created on today's gym day,
-     closed, holding a human note (the same predicate as sharedNote above),
-     newest first -- exactly the notes the coach's reads return. A withdrawal
+  /* THE OTHER SESSIONS WHOSE NOTES THE COACH CAN READ RIGHT NOW (SESSNOTE-1
+     PR c): every one of this athlete's sessions created on today's gym day
+     holding a human note (the same predicate as sharedNote above), newest
+     first, except the open session, which has its own box -- exactly the
+     notes the coach's reads return, which ignore completion. An older session
+     still open (two devices, a staff-created row) gets a box too, so no note a
+     coach can read is left without a way to withdraw it. A withdrawal
      or the gym day changing each remove one, which is when it leaves the
      coach's view. Shown whether or not a later session is open: a later
      session no longer hides an earlier note from the coach, so it may not
@@ -1621,7 +1624,7 @@ export default function AthleteWorkspace() {
     return storedSessions
       .filter((session) => session.athleteId === backendAthleteId
         && gymDayIso(session.createdAt) === today
-        && session.completed
+        && session.sessionId !== activeSessionRecord?.sessionId
         && session.notes.trim() !== ''
         && !isSystemCheckInNote(session.notes))
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
@@ -4114,7 +4117,7 @@ export default function AthleteWorkspace() {
                       <label className="t-label block" htmlFor={boxId}>
                         {startedAt
                           ? `Your note from the session you started at ${startedAt}`
-                          : 'Your note from a session you ended today'}
+                          : 'Your note from another session today'}
                       </label>
                       <textarea
                         id={boxId}

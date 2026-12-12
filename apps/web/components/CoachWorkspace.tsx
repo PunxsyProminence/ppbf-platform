@@ -939,16 +939,17 @@ function sleepHoursText(value: number | null): string {
 }
 
 /**
- * Today's session note for the selected athlete, as GET
+ * Today's session notes for the selected athlete, as GET
  * /api/pilot/coach/athlete-session-note returns it in `today`. Mirrors
  * TodaySessionNote in src/server/pilot/sessionNotes.ts.
  *
  * THREE ANSWERS, NOT TWO, and the difference is a different thing to say to
  * someone standing in front of a child:
  *
- *   today null            no session was started during the gym's day
- *   today { note: null }  a session exists, nobody wrote a human note on it
- *   today { note: text }  what was shared, exactly as stored
+ *   today null                      no session was started during the gym's day
+ *   today { note: null, notes: [] } sessions exist, none carries a human note
+ *   today { note, notes: [...] }    every note shared that gym day, newest
+ *                                   session first, exactly as stored (PR c)
  *
  * The server draws that distinction deliberately and says so; collapsing it
  * here would undo it on the only screen that shows it.
@@ -2953,11 +2954,13 @@ export default function CoachWorkspace() {
        newest session first, as the server orders them. The words are the ones
        the A-FIN-08 panel shows the same reader, with the same caption: the row
        records no writer, so nobody is named. */
-    for (const shared of sharedNotesRead.notes) {
+    for (const [index, shared] of sharedNotesRead.notes.entries()) {
       queue.push({
         // One item per shared note (SESSNOTE-1 PR c): an athlete can have
         // more than one session with a note today.
-        id: `session-note:${shared.athlete_id}:${shared.session_started_at}`,
+        // The index keeps two sessions started at the same instant apart:
+        // the pager finds an item by its id. No session id leaves the server.
+        id: `session-note:${shared.athlete_id}:${shared.session_started_at}:${index}`,
         kind: 'Shared session note',
         urgent: false,
         title: shared.athlete_name,
@@ -4320,12 +4323,11 @@ export default function CoachWorkspace() {
                                   <p className="t-muted">Session started {formatGymTimeOfDay(shared.sessionStartedAt)}</p>
                                 ) : null}
                                 <p className="t-body whitespace-pre-wrap">{shared.note}</p>
+                                {/* Only under text there is, and under each
+                                    note: "this session" is that note's own. */}
+                                <p className="t-muted">{SESSION_NOTE_ATTRIBUTION}</p>
                               </div>
                             ))}
-                            {/* Only under text there is. "this text" has no
-                                referent beside "no session note written
-                                today". */}
-                            <p className="t-muted">{SESSION_NOTE_ATTRIBUTION}</p>
                           </>
                         )
                       )}

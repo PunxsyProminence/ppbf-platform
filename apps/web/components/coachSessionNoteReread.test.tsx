@@ -275,5 +275,21 @@ describe('the session-note panel follows a withdrawal without polling (SESSNOTE-
     fireEvent.click(needs.getByRole('button', { name: 'Open' }));
     expect(needs.getByText(/It leaves this list if it is withdrawn, or when the gym day ends\./)).toBeTruthy();
   });
+
+  test('two notes whose sessions started at the same instant are two items, and Next reaches the second', async () => {
+    const at = '2026-09-22T22:05:00.000Z';
+    sharedNotes = [
+      { athlete_id: 'ath_1', athlete_name: 'Jordan P.', note: 'First of the pair.', session_started_at: at },
+      { athlete_id: 'ath_1', athlete_name: 'Jordan P.', note: 'Second of the pair.', session_started_at: at },
+    ];
+    installFetch();
+    await act(async () => {
+      render(<CoachWorkspace />);
+    });
+    const needs = within(await screen.findByRole('region', { name: /^Needs you now/ }));
+    expect(await needs.findByText('Needs you now · 1 of 2')).toBeTruthy();
+    fireEvent.click(needs.getByRole('button', { name: /Next/ }));
+    expect(await needs.findByText('Needs you now · 2 of 2')).toBeTruthy();
+  });
 });
 

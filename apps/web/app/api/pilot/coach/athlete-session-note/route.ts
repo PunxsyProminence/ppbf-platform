@@ -35,15 +35,17 @@ export const runtime = 'nodejs';
 // parameter here, by design, so a query string cannot aim this at another gym.
 //
 // NOTHING DERIVED, AND NO AUTHOR. The response is { today: null } or
-// { today: { note } } and carries no RPE, no readiness, no completion score
-// and no author id. The row records no author or last editor -- a coach or
+// { today: { note, notes: [{ note, session_started_at }] } } -- every note
+// shared that gym day with its session's start time, the newest also as
+// `note` (SESSNOTE-1 PR c) -- and carries no RPE, no readiness, no completion
+// score, no session id and no author id. The row records no author or last editor -- a coach or
 // admin can currently update it through /sessions/update -- so inventing one
 // here would be a claim the database cannot support. The screen says so in
 // words rather than naming anybody.
 //
 // SYSTEM TEXT IS ALREADY GONE by the time it reaches here: getTodaySessionNote
-// turns the A-FIN-01 placeholder and the historical "Auto check-in readiness"
-// rows into note: null server-side. The coach screen filters them again.
+// drops the A-FIN-01 placeholder and the historical "Auto check-in readiness"
+// rows server-side. The coach screen filters them again.
 
 const SESSION_NOTE_READ_ROLES = ['coach', 'organization_admin', 'admin'] as const;
 
