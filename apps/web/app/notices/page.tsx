@@ -318,7 +318,11 @@ function NoticesAuthoringPage() {
                         <span className="t-label">
                           {KIND_LABELS[item.kind]}
                         </span>{' '}
-                        {item.message}
+                        {boardReader ? (
+                          <span className="t-muted">Text not shown to the board role.</span>
+                        ) : (
+                          item.message
+                        )}
                       </li>
                     ))}
                   </ul>

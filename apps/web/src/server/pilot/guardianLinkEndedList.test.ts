@@ -24,3 +24,14 @@ test('an 18-year-old ends the link; a 17-year-old and an unknown date of birth d
   expect(Object.fromEntries(links.map((l) => [l.athlete_id, l.link_ended]))).toEqual({ adult: true, minor: false, unknown: false });
   for (const link of links) expect(link).not.toHaveProperty('dob');
 });
+
+test('the 18th birthday on the gym day is the boundary', async () => {
+  jest.useFakeTimers().setSystemTime(new Date('2026-06-15T16:00:00Z'));
+  try {
+    mockQuery.mockResolvedValueOnce([row('turned', '2008-06-15'), row('tomorrow', '2008-06-16')] as never);
+    const links = await listOrganizationGuardianLinks('org-1');
+    expect(Object.fromEntries(links.map((l) => [l.athlete_id, l.link_ended]))).toEqual({ turned: true, tomorrow: false });
+  } finally {
+    jest.useRealTimers();
+  }
+});

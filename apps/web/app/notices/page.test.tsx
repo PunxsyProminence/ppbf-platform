@@ -501,6 +501,14 @@ describe('the register for a board principal', () => {
     expect(screen.getByText('Notice text and author names are not shown to the board role.')).toBeTruthy();
   });
 
+  test('the Live Right Now panel does not leave a blank where the text would be', async () => {
+    mockSessionRole = 'board';
+    await renderPage(listFetch([item({ message: undefined as unknown as string })]));
+
+    const live = screen.getByRole('heading', { name: 'Live Right Now' }).parentElement as HTMLElement;
+    expect(within(live).getByText('Text not shown to the board role.')).toBeTruthy();
+  });
+
   test('a coach still sees both columns and no such line', async () => {
     mockSessionRole = 'coach';
     await renderPage(listFetch([item()]));
