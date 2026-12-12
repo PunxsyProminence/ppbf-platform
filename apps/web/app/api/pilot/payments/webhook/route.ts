@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { sanitizedSqlState } from '@/src/server/pilot/db';
 import {
+  isStripeAccountDisconnectedOnFile,
   markAccountDisconnected,
   readPaymentPlatformConfig,
   verifyStripeWebhookSignature,
@@ -31,8 +32,9 @@ export const runtime = 'nodejs';
 // commits, the unguarded audit write below throws, Next.js returns an
 // unhandled 500 (this route has no top-level try/catch of its own), Stripe
 // retries the same event, and the retry's WHERE status='connected' clause
-// now matches zero rows -- so every subsequent retry reports 400 "Account
-// not on file" for an event that actually succeeded on the first delivery.
+// now matches zero rows. (A retry for an account already disconnected now
+// answers 200 with nothing changed, HALFSAVE-1 14F-F8; the audit row the
+// first delivery lost is still lost, so this guard keeps it from happening.)
 async function auditDisconnectionEvent(event: Parameters<typeof writePilotAuditEvent>[0]): Promise<void> {
   try {
     await writePilotAuditEvent(event);
@@ -85,7 +87,12 @@ export async function POST(request: NextRequest) {
 
   const affected = await markAccountDisconnected(stripeAccountId);
   if (affected.length === 0) {
-    // Not on file (or already disconnected): rejected, not guessed at.
+    // Already disconnected (Stripe redelivers events): handled, nothing
+    // changes and nothing is audited, since nothing happened (14F-F8).
+    if (await isStripeAccountDisconnectedOnFile(stripeAccountId)) {
+      return NextResponse.json({ received: true, handled: true, lanes_disconnected: 0 });
+    }
+    // Not on file: rejected, not guessed at.
     return NextResponse.json({ ok: false, error: 'Account not on file.' }, { status: 400 });
   }
 

@@ -7,8 +7,11 @@ import { formatGymDateNumeric } from '@/src/lib/gymTime';
 
 // The "Return plan" block under one injury in the Injury Record section of
 // /coach/athlete-safety (lane P8 PR 2):
-// the plan's steps in week order with the current step marked, Advance (with
-// the coach's note) and Add step; and, on an injury with no plan, Start a
+// the plan's own answers as the coach gave them (event, who set the rest
+// period, rest days, earliest return, clearance on file, note; RETURN-1
+// 25E-F3), the plan's steps in week order with the current step marked,
+// Advance (with the coach's note), Add step, and Finish this plan once every
+// step is advanced (RETURN-1 25E-F2); and, on an injury with no plan, Start a
 // return plan (PR 3).
 //
 // THE COACH'S DECISION, RECORDED AND SHOWN. Nothing here advises, scores,
@@ -54,6 +57,14 @@ interface Step {
 interface Plan {
   plan_id: string;
   status: string;
+  triggering_event: string;
+  event_date: string;
+  authority_source: string;
+  rest_period_days: number | null;
+  earliest_return_date: string | null;
+  medical_clearance_on_file: boolean;
+  note: string;
+  entered_at: string;
   steps: Step[];
   current_step_id: string | null;
 }
@@ -101,8 +112,18 @@ function isStep(value: unknown): value is Step {
 function isPlan(value: unknown): value is Plan {
   if (!value || typeof value !== 'object') return false;
   const p = value as Record<string, unknown>;
+  // Every plan answer must be there: one missing is a reply that could not be
+  // read, never an answer shown blank.
   return typeof p.plan_id === 'string'
     && typeof p.status === 'string'
+    && typeof p.triggering_event === 'string'
+    && typeof p.event_date === 'string'
+    && typeof p.authority_source === 'string'
+    && (p.rest_period_days === null || typeof p.rest_period_days === 'number')
+    && (p.earliest_return_date === null || typeof p.earliest_return_date === 'string')
+    && typeof p.medical_clearance_on_file === 'boolean'
+    && typeof p.note === 'string'
+    && typeof p.entered_at === 'string'
     && Array.isArray(p.steps) && p.steps.every(isStep)
     && (p.current_step_id === null || typeof p.current_step_id === 'string');
 }
@@ -151,6 +172,11 @@ export default function ReturnPlanBlock(props: ReturnPlanBlockProps) {
   const [note, setNote] = useState({ stepId: '', text: '' });
   const [adding, setAdding] = useState(false);
   const [starting, setStarting] = useState(false);
+  // The "Finish this plan?" confirm is open for the plan as it stood when the
+  // coach asked (its steps and their advanced marks). If the steps change
+  // under it (a week added, then advanced), the confirm closes and Finish
+  // must be asked again: an answer is never carried to a different plan.
+  const [finishing, setFinishing] = useState<string | null>(null);
   const [draft, setDraft] = useState(EMPTY_PLAN);
   // True once the route said the plan was saved; while the page reads it in,
   // the block does not also say there is no plan.
@@ -323,6 +349,17 @@ export default function ReturnPlanBlock(props: ReturnPlanBlockProps) {
     onChanged(outcome);
   };
 
+  const finish = async () => {
+    if (!planId || off) return;
+    const outcome = await send(
+      'POST',
+      { action: 'complete_plan', athlete_id: athleteId, plan_id: planId },
+      'Plan finished.',
+      'finish',
+    );
+    if (outcome) setFinishing(null);
+  };
+
   const field = (name: keyof typeof EMPTY_STEP) => ({
     id: `${id}-${name}`,
     value: step[name],
@@ -339,6 +376,10 @@ export default function ReturnPlanBlock(props: ReturnPlanBlockProps) {
 
   const plan = reading.state === 'loaded' ? reading.plan : null;
   const active = plan?.status === 'active';
+  // Offered only when the route would accept it: an active plan with steps, every one advanced.
+  const canFinish = plan !== null && active && plan.steps.length > 0 && plan.current_step_id === null;
+  const stepsAsShown = plan ? plan.steps.map((s) => `${s.step_id}:${s.advanced_at ?? ''}`).join('|') : '';
+  const confirming = canFinish && finishing === stepsAsShown;
 
   const say = (where: string | null) => {
     if (!notice || (where !== null && notice.where !== where)) return null;
@@ -349,7 +390,9 @@ export default function ReturnPlanBlock(props: ReturnPlanBlockProps) {
   // Beside its control when that control is on screen; otherwise under the heading, never dropped.
   const placed = notice !== null && (notice.where === 'start'
     ? !planId
-    : plan !== null && (notice.where === 'add' ? active : plan.steps.some((s) => s.step_id === notice.where)));
+    : plan !== null && (notice.where === 'add' ? active
+      : notice.where === 'finish' ? canFinish
+        : plan.steps.some((s) => s.step_id === notice.where)));
 
   return (
     <section aria-label="Return plan" data-surface="kiosk"
@@ -431,6 +474,17 @@ export default function ReturnPlanBlock(props: ReturnPlanBlockProps) {
       {plan && (
         <>
           {!active && <p className="t-body mt-[var(--s2)]">{endedPlanWords(plan.status)} Its steps are shown as recorded.</p>}
+          <div aria-label="The plan as entered" role="group" className="mt-[var(--s2)]">
+            <p className="t-body">Event: {words(plan.triggering_event)}, {day(plan.event_date)}</p>
+            <p className="t-body">Who set the rest period: {plan.authority_source || 'Not set'}</p>
+            <p className="t-body">
+              Rest period: {plan.rest_period_days === null ? 'Not set' : `${plan.rest_period_days} ${plan.rest_period_days === 1 ? 'day' : 'days'}`}
+            </p>
+            <p className="t-body">Earliest return date: {plan.earliest_return_date ? day(plan.earliest_return_date) : 'Not set'}</p>
+            <p className="t-body">Medical clearance on file: {plan.medical_clearance_on_file ? 'Yes' : 'No'}</p>
+            {plan.note && <p className="t-body">Note on the plan: {plan.note}</p>}
+            <p className="t-body">Started {formatGymDateNumeric(plan.entered_at) ?? plan.entered_at.slice(0, 10)}</p>
+          </div>
           {plan.steps.length === 0 ? (
             <p className="t-body mt-[var(--s2)]">No steps on this plan yet.</p>
           ) : (
@@ -473,6 +527,22 @@ export default function ReturnPlanBlock(props: ReturnPlanBlockProps) {
           )}
           {active && plan.steps.length > 0 && plan.current_step_id === null && (
             <p className="t-body mt-[var(--s2)]">Every step of this plan has been advanced.</p>
+          )}
+          {canFinish && (
+            <div className="mt-[var(--s3)]">
+              {confirming ? (
+                <div role="group" aria-label="Finish this plan">
+                  <p className="t-body font-semibold">Finish this plan? Steps can no longer be added or advanced.</p>
+                  <div className="mt-[var(--s2)] flex flex-wrap gap-[var(--s3)]">
+                    <button type="button" className="btn" disabled={off} onClick={() => void finish()}>Yes, finish</button>
+                    <button type="button" className="btn btn--ghost" disabled={off} onClick={() => setFinishing(null)}>Keep it open</button>
+                  </div>
+                </div>
+              ) : (
+                <button type="button" className="btn" disabled={off} onClick={() => setFinishing(stepsAsShown)}>Finish this plan</button>
+              )}
+              {say('finish')}
+            </div>
           )}
 
           {active && (
