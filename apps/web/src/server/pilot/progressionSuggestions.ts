@@ -157,11 +157,13 @@ export function deriveSuggestions(
     const closed = closedGapDays.get(athleteId)?.get(gapType);
     return closed !== undefined && from !== '' && from <= closed;
   };
-  // Open, deferred, or (for a rolling window) completed within the window the rule reads.
+  // Open, deferred, or (for a rolling window) completed within the window the rule reads. A window of
+  // N days is today and the N-1 days before it (performanceAnalytics.ts, weeklySessionLoad.ts), so
+  // its first day is today - (N - 1); the rule speaks again once that day is after the close day.
   const silenced = (athleteId: string, gapType: string, windowDays: number) =>
     openTypes(athleteId).has(gapType)
     || (closedGapDays.get(athleteId)?.get(gapType) !== undefined
-      && closedBefore(athleteId, gapType, dayMinus(today, windowDays)));
+      && closedBefore(athleteId, gapType, dayMinus(today, windowDays - 1)));
   // Same, for evidence that is a dated fact (a loss date, a due date).
   const silencedByDate = (athleteId: string, gapType: string, evidenceDay: string) =>
     openTypes(athleteId).has(gapType) || closedBefore(athleteId, gapType, evidenceDay);
@@ -270,7 +272,8 @@ export function deriveSuggestions(
   // kick doesn't transfer" are two different coaching conversations, unlike
   // the interchangeable overdue-drill rows rule 3 bundles.
   for (const failure of transferFailures) {
-    if (silenced(failure.athlete_id, 'skill', TRANSFER_WINDOW_DAYS)) continue;
+    // The transfer read is `attempted_at >= now() - 60 days`: an instant, whose first day is today - 60.
+    if (silenced(failure.athlete_id, 'skill', TRANSFER_WINDOW_DAYS + 1)) continue;
 
     const controlledTotal = failure.controlled_makes + failure.controlled_misses;
     const liveTotal = failure.live_makes + failure.live_misses;

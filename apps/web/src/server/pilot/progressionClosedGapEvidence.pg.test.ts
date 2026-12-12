@@ -319,6 +319,12 @@ describe('a completed gap is not suggested again from evidence older than its cl
     await lostEntry(after, dayOffset(-3), `a-${after}`);
     expect(rules(await suggestionsFor(after))).toContain('competition_loss_unresolved');
 
+    // Evidence dated the very day the gap was closed is not later than it: quiet.
+    const sameDay = await newAthlete();
+    await closedGap(sameDay, 'technique', 0);
+    await lostEntry(sameDay, dayOffset(0), `s-${sameDay}`);
+    expect(rules(await suggestionsFor(sameDay))).not.toContain('competition_loss_unresolved');
+
     const control = await newAthlete();
     await lostEntry(control, dayOffset(-3), `c-${control}`);
     expect(rules(await suggestionsFor(control))).toContain('competition_loss_unresolved');
@@ -358,14 +364,20 @@ describe('a completed gap is not suggested again from evidence older than its cl
       readiness_late_count: 0,
     }) as unknown as AthletePerformanceRow;
 
-  test('a rolling-window rule (Rule 2): closed yesterday with the signal still in the window is quiet; closed a full window ago it speaks', async () => {
+  test('a rolling-window rule (Rule 2): closed yesterday with the signal still in the window is quiet; closed N days ago it speaks, N-1 days ago it is quiet', async () => {
     const yesterday = await newAthlete();
     await closedGap(yesterday, 'mental', 1);
     expect(rules(await suggestionsFor(yesterday, { rollup: [droppingTrainingDays(yesterday)] }))).not.toContain('training_days_dropping');
 
     const longAgo = await newAthlete();
-    await closedGap(longAgo, 'mental', PERFORMANCE_WINDOW_DAYS_DEFAULT + 1);
+    await closedGap(longAgo, 'mental', PERFORMANCE_WINDOW_DAYS_DEFAULT);
     expect(rules(await suggestionsFor(longAgo, { rollup: [droppingTrainingDays(longAgo)] }))).toContain('training_days_dropping');
+
+    // The exact edge: a window of N days is today and the N-1 days before it, so a gap closed N-1 days
+    // ago is still inside it (quiet) and one closed N days ago is not (speaks).
+    const edge = await newAthlete();
+    await closedGap(edge, 'mental', PERFORMANCE_WINDOW_DAYS_DEFAULT - 1);
+    expect(rules(await suggestionsFor(edge, { rollup: [droppingTrainingDays(edge)] }))).not.toContain('training_days_dropping');
 
     const control = await newAthlete();
     expect(rules(await suggestionsFor(control, { rollup: [droppingTrainingDays(control)] }))).toContain('training_days_dropping');
@@ -380,7 +392,7 @@ describe('a completed gap is not suggested again from evidence older than its cl
     });
 
     const inside = await newAthlete();
-    await closedGap(inside, 'skill', TRANSFER_WINDOW_DAYS - 1);
+    await closedGap(inside, 'skill', TRANSFER_WINDOW_DAYS);
     expect(rules(await suggestionsFor(inside, { transfer: [failure(inside)] }))).not.toContain('transfer_check_failed');
     const outside = await newAthlete();
     await closedGap(outside, 'skill', TRANSFER_WINDOW_DAYS + 1);
@@ -390,7 +402,7 @@ describe('a completed gap is not suggested again from evidence older than its cl
     await closedGap(loadInside, 'endurance', LOAD_SIGNAL_WINDOW_DAYS - 1);
     expect(rules(await suggestionsFor(loadInside, { loads: [jump(loadInside)] }))).not.toContain('load_jumped');
     const loadOutside = await newAthlete();
-    await closedGap(loadOutside, 'endurance', LOAD_SIGNAL_WINDOW_DAYS + 1);
+    await closedGap(loadOutside, 'endurance', LOAD_SIGNAL_WINDOW_DAYS);
     expect(rules(await suggestionsFor(loadOutside, { loads: [jump(loadOutside)] }))).toContain('load_jumped');
   });
 
