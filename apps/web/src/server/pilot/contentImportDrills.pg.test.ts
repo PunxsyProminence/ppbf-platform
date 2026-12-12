@@ -568,8 +568,11 @@ describe('a revised drill becomes a new version', () => {
     const result = await applyCommitted('gym_same_name', admin, revised, planned.planHash);
     const v2Id = MINT.drillVersion(FIRST, 2);
     // Lane R7 (App Overwatch's answer A on #2298): FIRST carries R7 labels now, so its new version also writes a label row; leave `labels ` entries out, as the first-load count above does.
-    const writtenWithoutLabels = { ...result.written['drill-library'], inserted: (result.written['drill-library']?.inserted ?? []).filter((entry) => !entry.startsWith('labels ')) };
+    // The per-kind counts (27A-F9) ride beside inserted/updated, which the audit row keeps: a revised drill is one revision, not also an addition.
+    const { counts, ...writtenRows } = result.written['drill-library'] ?? { inserted: [], updated: [], ledgerRows: -1 };
+    const writtenWithoutLabels = { ...writtenRows, inserted: writtenRows.inserted.filter((entry) => !entry.startsWith('labels ')) };
     expect(writtenWithoutLabels).toEqual({ inserted: [v2Id], updated: [FIRST], ledgerRows: 0 });
+    expect(counts).toMatchObject({ drills_added: 0, drills_revised: 1 });
 
     // Written: v1's row (superseded_at) and v2's new rows. Nothing else --
     // not the other drills, not v1's children.

@@ -224,6 +224,9 @@ export default function ParentFamilyThreads({
   // Replies whose mark failed MARK_TRIES times in this visit: not watched until the panel is
   // opened again (a new instance). Kept here, not in the hook's readsSent, which outlives the panel.
   const markGaveUp = useRef<Set<string>>(new Set());
+  // Replies whose own MARK_RETRY_MS wait is running: another reply's timer, or a re-read, must not
+  // watch them early and spend a try.
+  const markWaiting = useRef<Set<string>>(new Set());
   const panelLive = useRef(true);
   const rewatchTimers = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   useEffect(() => {
@@ -244,7 +247,7 @@ export default function ParentFamilyThreads({
     const recorded = seenRef.current;
     const unseen = new Set(
       read.items.flatMap((thread) => thread.posts)
-        .filter((post) => post.from === 'staff' && post.new_to_me && !recorded.has(post.post_id) && !sent.has(post.post_id) && !markGaveUp.current.has(post.post_id))
+        .filter((post) => post.from === 'staff' && post.new_to_me && !recorded.has(post.post_id) && !sent.has(post.post_id) && !markGaveUp.current.has(post.post_id) && !markWaiting.current.has(post.post_id))
         .map((post) => post.post_id),
     );
     if (unseen.size === 0) return;
@@ -268,8 +271,10 @@ export default function ParentFamilyThreads({
             return;
           }
           if (!panelLive.current) return;
+          markWaiting.current.add(postId);
           const timer = setTimeout(() => {
             rewatchTimers.current.delete(timer);
+            markWaiting.current.delete(postId);
             setRewatch((n) => n + 1);
           }, MARK_RETRY_MS);
           rewatchTimers.current.add(timer);

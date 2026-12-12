@@ -1286,6 +1286,28 @@ describe('coach review session picker', () => {
     ]);
   });
 
+  test('a session the app closed says so, with the close time (28B-F3)', async () => {
+    await renderWorkspace({
+      athletesList: twoAthletes,
+      sessionsList: () =>
+        jsonResponse({
+          items: [
+            sessionRow('session_a', { date: '2026-08-10', rpe: null, completed_flag: true, close_method: 'auto_inactivity', checked_out_at: '2026-08-10T19:10:00.000Z', created_at: '2026-08-10T18:00:00.000Z' }),
+            sessionRow('session_b', { date: '2026-08-11', rpe: null, completed_flag: true, close_method: 'auto_inactivity', checked_out_at: null, created_at: '2026-08-11T18:00:00.000Z' }),
+            sessionRow('session_c', { date: '2026-08-12', rpe: 7, completed_flag: true, close_method: 'athlete_check_out', checked_out_at: '2026-08-12T19:00:00.000Z', created_at: '2026-08-12T18:00:00.000Z' }),
+          ],
+        }),
+    });
+
+    openTab('Athlete Reviews');
+    await pickReviewAthlete('ath_1');
+
+    const labels = Array.from((screen.getByLabelText('Session') as HTMLSelectElement).options).map((option) => option.textContent);
+    expect(labels[1]).toBe('Aug 12, 2026 - completed - RPE 7');
+    expect(labels[2]).toBe('Aug 11, 2026 - closed by the app');
+    expect(labels[3]).toMatch(/^Aug 10, 2026 - closed by the app at .*3:10/);
+  });
+
   test('a valid selection submits that real session id on the unchanged contract', async () => {
     const fetchMock = await renderWorkspace({
       athletesList: twoAthletes,
