@@ -47,6 +47,28 @@ function runStub(failOnMigrationSql: boolean, readiness: Readiness): { statement
 
 const PIN = 'set local search_path to pg_catalog';
 
+const ORDER = pathToFileURL(path.resolve(__dirname, 'migration-apply-order.mjs')).href;
+
+describe('where the migration sits in the `all` chain', () => {
+  test('it runs after sparring-exposure-void, whose older guard it replaces', () => {
+    // Both migrations `create or replace` pilot.sparring_exposure_void_guard():
+    // applied before the older one, this guard would be overwritten and the
+    // purge would refuse (SPARRING_VOID_REASON_SCRUB_NOT_READY). The order is
+    // read from the workflow's `all` list, the one true order
+    // (migration-apply-order.mjs).
+    const code = `
+      const { migrationApplySlugs } = await import(${JSON.stringify(ORDER)});
+      console.log(JSON.stringify(migrationApplySlugs()));
+    `;
+    const out = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8' });
+    if (out.status !== 0) throw new Error(out.stderr);
+    const slugs = JSON.parse(out.stdout.trim()) as string[];
+    const at = (slug: string) => slugs.indexOf(slug);
+    expect(at('sparring-exposure-void')).toBeGreaterThanOrEqual(0);
+    expect(at('sparring-exposure-void-reason-scrub')).toBeGreaterThan(at('sparring-exposure-void'));
+  });
+});
+
 describe('pilot-apply-sparring-exposure-void-reason-scrub-migration transaction', () => {
   test('issues set local lock_timeout right after BEGIN, before the migration SQL', () => {
     const r = runStub(false, 'none');
