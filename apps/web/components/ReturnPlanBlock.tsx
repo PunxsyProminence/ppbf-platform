@@ -357,7 +357,13 @@ export default function ReturnPlanBlock(props: ReturnPlanBlockProps) {
       'Plan finished.',
       'finish',
     );
-    if (outcome) setFinishing(null);
+    if (!outcome) return;
+    setFinishing(null);
+    // The page reads the athlete's injuries again, as after a start, so the
+    // injury's edit form stops listing this plan as active (REVIEW-3P 30C-F5).
+    // Not after a refusal: nothing changed, and the page would repeat the
+    // block's own words for an injury that still has its plan.
+    if (outcome.kind !== 'refused') onChanged(outcome);
   };
 
   const field = (name: keyof typeof EMPTY_STEP) => ({

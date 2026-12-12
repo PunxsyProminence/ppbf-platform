@@ -11,6 +11,8 @@ import SaveQueueNotice from '@/components/SaveQueueNotice';
 import SessionScriptLiveDelivery, { RUN_GONE } from '@/components/SessionScriptLiveDelivery';
 import { SessionContactLevelsOutcome, type SettledContactLevels } from '@/components/SessionContactLevels';
 import SessionClassPicker, { type ClassChoiceInfo } from '@/components/SessionClassPicker';
+import { apiBase } from '@/lib/apiBase';
+import { formatGymDateTime } from '@/src/lib/gymTime';
 import { fetchOwnLiveRun, startClassSession, startRefusalWords } from '@/src/client/startClassSession';
 import { classPlanStart, defaultClassChoice, type ClassChoice, type TieableClassView } from '@/src/shared/sessionClassChoice';
 import type { LiveSessionScriptRun } from '@/src/server/pilot/sessionScriptRuns';
@@ -149,16 +151,56 @@ function ClassScreen() {
   // (Overwatch Q10 = A: no timer).
   const [tvChanges, setTvChanges] = useState(0);
 
+  // After a reload or a return with no session live (lane FLOOR-1, 27D-F5; Q2 A on #2644): what End
+  // session answered for this coach's last session, read back from what is stored, shown as a fresh
+  // finish shows it until the next start. Only while nothing else is on the screen: a start made, a
+  // session shown, a finish answered here or a drop of the save queue while it was read leaves it unshown.
+  // A read that fails adds nothing.
+  const showStoredFinish = useCallback(async () => {
+    const generation = saveQueueGeneration();
+    let finish: Record<string, unknown> | null = null;
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/session-scripts/runs?finish_answer=latest`, { credentials: 'include' });
+      if (!response.ok) return;
+      finish = ((await response.json().catch(() => null)) as { finish?: Record<string, unknown> | null } | null)?.finish ?? null;
+    } catch {
+      return;
+    }
+    if (!finish || typeof finish.run_id !== 'string' || (finish.run_state !== 'completed' && finish.run_state !== 'abandoned')) return;
+    if (screenRunId.current !== null || lastSettled.current || saveQueueGeneration() !== generation) return;
+    const names = finish.names && typeof finish.names === 'object' ? (finish.names as Record<string, string>) : {};
+    const levels: SettledContactLevels = {
+      answer: {
+        contact_levels: finish.contact_levels,
+        medical_restriction_notes: finish.medical_restriction_notes,
+        ...('app_notes' in finish ? { app_notes: finish.app_notes } : {}),
+      },
+      names,
+    };
+    // Read back later, so the line says when it ended (reviewer A): it may be hours or days ago.
+    const ended = typeof finish.ended_at === 'string' ? formatGymDateTime(finish.ended_at) : null;
+    const recorded = `recorded as ${finish.run_state}${ended ? ` when it ended on ${ended}` : ''}. `
+      + 'It is settled and can no longer be changed from this screen.';
+    lastSettled.current = {
+      runId: finish.run_id,
+      said: `This session was ${recorded}`,
+      earlier: { runId: finish.run_id, line: `An earlier session was ${recorded}`, levels },
+    };
+    setSettledLevels(levels);
+    setNotice(`This session was ${recorded}`);
+  }, []);
+
   const loadLiveRun = useCallback(async () => {
     try {
       const run = await fetchOwnLiveRun();
       setLiveRun(run);
       setLiveRunCheck('checked');
       if (run && restored) setNotice(RESTORED);
+      if (!run) void showStoredFinish();
     } catch {
       setLiveRunCheck('unavailable');
     }
-  }, [restored, setLiveRun]);
+  }, [restored, setLiveRun, showStoredFinish]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
