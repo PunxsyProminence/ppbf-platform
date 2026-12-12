@@ -811,7 +811,7 @@ function checkReferences(file: ParsedFile, targets: Targets, out: Finding[]): vo
               column.name,
               'withdrawn_drill',
               `drill '${item}' is withdrawn (its current version is inactive), so a step cannot link it. `
-              + 'Write the step in words (free_text_drill), or restore the drill first.',
+              + "Link a current drill from the gym's library in its place, or restore the drill first.",
             ));
           }
           // A step may not run a linked drill at more contact than the drill
@@ -832,7 +832,7 @@ function checkReferences(file: ParsedFile, targets: Targets, out: Finding[]): vo
                 'contact_level',
                 'step_contact_above_drill',
                 `contact_level ${step} is above the linked drill's own contact_level (drill '${item}' is ${drill}), so the step cannot link it at that contact. `
-                + `Lower the step to ${drill} or less, link a drill at that contact, or write the step in words (free_text_drill).`,
+                + `Lower the step to ${drill} or less, or link a current drill from the gym's library at that contact.`,
               ));
             }
           }

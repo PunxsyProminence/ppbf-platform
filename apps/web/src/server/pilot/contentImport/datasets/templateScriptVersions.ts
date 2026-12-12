@@ -141,6 +141,20 @@ export interface VersionedDatasetConfig {
   supersede?(ctx: EngineContext, head: VersionHead): Promise<void>;
   /** pilot.audit_events entity_type an in-app edit of this table is recorded under (inAppEdits.ts (b)); undefined = labels only. */
   inAppEditAuditEntity?: string;
+  /**
+   * For a unit that WILL be written only: what follows from the content it
+   * writes but the package left to the stored version (a script's renderings
+   * made from its blocks, and its stated length: IMPORT-1 27B-F1, 27B-F2).
+   * Returns the root and children to write; the inputs are not changed.
+   */
+  deriveWritten?(unit: {
+    root: Readonly<Record<string, string>>;
+    children: ReadonlyMap<FileSpec, readonly Readonly<Record<string, string>>[]>;
+    rootFromPackage: boolean;
+    childrenFromPackage: ReadonlySet<FileSpec>;
+    /** The stored version's children, when there is one. */
+    storedChildren?: ReadonlyMap<FileSpec, readonly Readonly<Record<string, string>>[]>;
+  }): { root: Record<string, string>; children: Map<FileSpec, Record<string, string>[]> };
 }
 
 /** A dataset's child file by name; a renamed file fails at import time, not mid-load. */
@@ -692,6 +706,23 @@ export function versionedDatasetEngine(config: VersionedDatasetConfig): DatasetE
         }
         return undefined;
       };
+      // A step carried from the stored version (its child file has no row for
+      // this item) is written again in the new version, so it gets the check a
+      // submitted step gets (validate.ts withdrawn_drill): it may not link a
+      // withdrawn drill (IMPORT-1 27B-F3). A held drill is judged above.
+      const carriedWithdrawn = (children: ReadonlyMap<FileSpec, Cells[]>, fromPackage: ReadonlySet<FileSpec>) => {
+        for (const child of config.children) {
+          const drill = drillColumnOf(child.spec);
+          if (!drill || fromPackage.has(child.spec)) continue;
+          for (const [index, cells] of (children.get(child.spec) ?? []).entries()) {
+            const lineage = cells[drill.name];
+            const head = lineage ? drillHeads.get(lineage) : undefined;
+            if (!lineage || heldDrills.has(lineage) || !head || head.active) continue;
+            return { child, drill, lineage, step: cells.ordinal || cells.block_order || String(index + 1) };
+          }
+        }
+        return undefined;
+      };
 
       const findings: Finding[] = [];
       const items: VersionedItem[] = [];
@@ -711,7 +742,7 @@ export function versionedDatasetEngine(config: VersionedDatasetConfig): DatasetE
         }
 
         // A label column the root file leaves out keeps the stored value (contentLabels.ts).
-        const root = packageRoot
+        let root = packageRoot
           ? withStoredLabels((rootFile as ParsedFile).header, packageRoot.cells, head?.row)
           : head ? rootCells(head.row, columns) : undefined;
         if (!root && reasons.length === 0) {
@@ -719,9 +750,11 @@ export function versionedDatasetEngine(config: VersionedDatasetConfig): DatasetE
           // orphan; this is the backstop if it ever does not.
           reasons.push(`${key} has child rows but is neither in this package nor in the database`);
         }
-        const children = new Map<FileSpec, Cells[]>();
+        let children = new Map<FileSpec, Cells[]>();
+        const childrenFromPackage = new Set<FileSpec>();
         for (const child of config.children) {
           const fromPackage = packageChildren.get(child.spec)?.get(key);
+          if (fromPackage) childrenFromPackage.add(child.spec);
           children.set(child.spec, fromPackage ?? (head ? storedChildren.get(child.spec)?.get(head.id) ?? [] : []));
         }
 
@@ -757,6 +790,35 @@ export function versionedDatasetEngine(config: VersionedDatasetConfig): DatasetE
             delete unit.fromVersion;
             delete unit.toVersion;
           }
+        }
+        if (unit.outcome === 'new' || unit.outcome === 'new_version') {
+          const carried = carriedWithdrawn(children, childrenFromPackage);
+          if (carried) {
+            const message = `${carried.child.spec.file} row ${carried.step} of ${key}, kept from the stored version because the package sends no ${carried.child.spec.file} rows for it, `
+              + `links drill '${carried.lineage}', which is withdrawn (its current version is inactive), so the new version cannot link it. `
+              + `Send this item's ${carried.child.spec.file} rows with a current drill from the gym's library in its place, or restore the drill first.`;
+            unit.outcome = 'reject';
+            unit.reasons = [message];
+            delete unit.fromVersion;
+            delete unit.toVersion;
+            // No column: the step is not in the package, and neither file this can name holds its drill column.
+            findings.push({ code: 'withdrawn_drill', file: from.file, key, message });
+          }
+        }
+        if ((unit.outcome === 'new' || unit.outcome === 'new_version') && root && config.deriveWritten) {
+          // Decided on the package as given (so an unchanged item stays
+          // unchanged); then what it writes is derived, and the hash re-taken on
+          // that, so the plan hash binds what is written.
+          const derived = config.deriveWritten({
+            root,
+            children,
+            rootFromPackage: packageRoot !== undefined,
+            childrenFromPackage,
+            storedChildren: head ? new Map(config.children.map((child) => [child.spec, storedChildren.get(child.spec)?.get(head.id) ?? []])) : undefined,
+          });
+          root = derived.root;
+          children = derived.children;
+          unit.fileSha256 = unitHash(root, children);
         }
         const item: VersionedItem = { unit, root, children, head };
         if (unit.outcome === 'new' || unit.outcome === 'new_version') {

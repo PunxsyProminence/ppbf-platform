@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { requireRole } from '@/src/server/pilot/access';
-import { startAthleteOnTrack } from '@/src/server/pilot/athleteTrackStart';
+import { startAthleteOnTrack, TrackBlockWeeksNeededError } from '@/src/server/pilot/athleteTrackStart';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 
@@ -19,6 +19,8 @@ export const dynamic = 'force-dynamic';
 //   load_tick       the coach's per-athlete tick, read only for a plan that
 //                   carries load or taper percentages and an athlete under 18
 //                   or with no date of birth; never stored
+//   block_weeks     optional { track_block_id: whole weeks } for blocks the plan
+//                   leaves uncounted; saved on this athlete's blocks only
 //
 // WHO: the same list as the development-blocks route, 'coach',
 // 'organization_admin' and 'admin' (owner decision 2026-08-28, "Admin and
@@ -53,12 +55,28 @@ export async function POST(request: NextRequest) {
       throw new ValidationError('Choose an athlete to start on this class plan.', 'TRACK_START_INVALID');
     }
 
+    let blockWeeks: Record<string, number> | undefined;
+    if (body.block_weeks !== undefined) {
+      const raw = body.block_weeks;
+      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new ValidationError('block_weeks must be an object of block id to whole weeks.', 'TRACK_START_INVALID');
+      }
+      blockWeeks = {};
+      for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+        if (typeof value !== 'number' || !Number.isInteger(value)) {
+          throw new ValidationError('Each block\'s weeks must be a whole number.', 'TRACK_START_INVALID');
+        }
+        blockWeeks[id] = value;
+      }
+    }
+
     const result = await startAthleteOnTrack({
       actor: principal,
       athleteId,
       trackId: text(body.track_id),
       startsOn: text(body.starts_on),
       loadTickAcknowledged: body.load_tick === true,
+      blockWeeks,
     });
 
     // Null: the athlete is not in this organization or not one this caller can
@@ -73,6 +91,12 @@ export async function POST(request: NextRequest) {
       { status: result.created ? 201 : 200, headers: { 'Cache-Control': 'no-store' } },
     );
   } catch (error) {
+    if (error instanceof TrackBlockWeeksNeededError) {
+      return NextResponse.json(
+        { error: error.message, code: error.code, blocks_needing_weeks: error.blocks },
+        { status: error.status },
+      );
+    }
     return jsonError(error);
   }
 }

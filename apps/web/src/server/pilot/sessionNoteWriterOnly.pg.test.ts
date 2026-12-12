@@ -529,3 +529,85 @@ describe('withdrawing after check-out (SESSNOTE-1 PR b, 28C-F1)', () => {
     }
   });
 });
+
+describe('every note shared that gym day stays readable until withdrawn (SESSNOTE-1 PR c)', () => {
+  const PLACEHOLDER = 'No athlete note provided at check-in.';
+  const SECOND_SESSION = 'session-note-writer-2';
+
+  /** Two sessions today, each started, shared and checked out, as the page does it. */
+  async function twoSharedSessionsToday() {
+    // Seconds apart, so the pair cannot straddle gym midnight in practice.
+    const first = new Date(Date.now() - 2000).toISOString();
+    const second = new Date(Date.now() - 1000).toISOString();
+    expect((await writeAs(WRITER, body({ created_at: first, updated_at: first, notes: 'First session note.' }), 'create')).status).toBe(200);
+    expect((await writeAs(WRITER, body({ created_at: first, updated_at: first, notes: 'First session note.', rpe: 5, rpe_method: 'athlete_post_session_self_report', completed_flag: true }))).status).toBe(200);
+    expect((await writeAs(WRITER, body({ session_id: SECOND_SESSION, created_at: second, updated_at: second, notes: 'Second session note.' }), 'create')).status).toBe(200);
+    expect((await writeAs(WRITER, body({ session_id: SECOND_SESSION, created_at: second, updated_at: second, notes: 'Second session note.', rpe: 6, rpe_method: 'athlete_post_session_self_report', completed_flag: true }))).status).toBe(200);
+    return { first, second };
+  }
+
+  test('both of the day\'s notes are read by both coach reads, newest first; a later session with no note hides neither', async () => {
+    const client = await freshDatabase('notes_all_day');
+    try {
+      activeClient = client;
+      const { getTodaySessionNote, listTodaySharedSessionNotes } = jest.requireActual('./sessionNotes') as typeof import('./sessionNotes');
+      await twoSharedSessionsToday();
+      // A third session today with no note (the placeholder check-in).
+      const third = new Date().toISOString();
+      expect((await writeAs(WRITER, body({ session_id: 'session-note-writer-3', created_at: third, updated_at: third, notes: PLACEHOLDER }), 'create')).status).toBe(200);
+
+      const one = await getTodaySessionNote(ORG_ID, ATHLETE_ID);
+      expect(one?.notes.map((n) => n.note)).toEqual(['Second session note.', 'First session note.']);
+      expect(one?.note).toBe('Second session note.');
+      expect((await listTodaySharedSessionNotes(ORG_ID, [ATHLETE_ID], 10)).notes.map((n) => n.note))
+        .toEqual(['Second session note.', 'First session note.']);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('after check-out the athlete withdraws ONE of the day\'s notes: it leaves both coach reads at the next read, the other stays', async () => {
+    const client = await freshDatabase('notes_withdraw_one');
+    try {
+      activeClient = client;
+      const { getTodaySessionNote, listTodaySharedSessionNotes } = jest.requireActual('./sessionNotes') as typeof import('./sessionNotes');
+      const { first } = await twoSharedSessionsToday();
+
+      // The ended-note box's Withdraw on the FIRST session, as the page sends it.
+      const withdraw = await writeAs(WRITER, body({
+        created_at: first, notes: PLACEHOLDER, rpe: 5, rpe_method: 'athlete_post_session_self_report',
+      }));
+      expect(withdraw.status).toBe(200);
+
+      expect((await getTodaySessionNote(ORG_ID, ATHLETE_ID))?.notes.map((n) => n.note)).toEqual(['Second session note.']);
+      expect((await listTodaySharedSessionNotes(ORG_ID, [ATHLETE_ID], 10)).notes.map((n) => n.note)).toEqual(['Second session note.']);
+      const rows = (await client.query(
+        'select session_id, completed_flag, close_method from pilot.sessions where organization_id = $1 order by created_at',
+        [ORG_ID],
+      )).rows;
+      expect(rows).toEqual([
+        { session_id: SESSION_ID, completed_flag: true, close_method: 'athlete_check_out' },
+        { session_id: SECOND_SESSION, completed_flag: true, close_method: 'athlete_check_out' },
+      ]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test("yesterday's note and system text never show", async () => {
+    const client = await freshDatabase('notes_yesterday_system');
+    try {
+      activeClient = client;
+      const { getTodaySessionNote, listTodaySharedSessionNotes } = jest.requireActual('./sessionNotes') as typeof import('./sessionNotes');
+      const yesterday = new Date(Date.now() - 30 * 60 * 60 * 1000).toISOString();
+      expect((await writeAs(WRITER, body({ created_at: yesterday, updated_at: yesterday, notes: 'Yesterday note.' }), 'create')).status).toBe(200);
+      const now = new Date().toISOString();
+      expect((await writeAs(WRITER, body({ session_id: SECOND_SESSION, created_at: now, updated_at: now, notes: 'Auto check-in readiness GREEN' }), 'create')).status).toBe(200);
+
+      expect(await getTodaySessionNote(ORG_ID, ATHLETE_ID)).toEqual({ note: null, notes: [] });
+      expect((await listTodaySharedSessionNotes(ORG_ID, [ATHLETE_ID], 10)).notes).toEqual([]);
+    } finally {
+      await client.end();
+    }
+  });
+});

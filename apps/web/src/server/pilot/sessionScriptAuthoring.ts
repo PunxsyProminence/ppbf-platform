@@ -9,9 +9,9 @@ import { normalizeCell } from './contentImport/values';
 import { VOCABULARIES } from './contentImport/vocabularies';
 import type { PilotRole } from './contracts';
 import { withTransaction } from './db';
-import { orNotWritten } from '@/src/lib/drillPresentation';
-import { BLOCK_RENDERED_FORMATS, FROM_DRILL, FROM_TEMPLATE, explainLine, templateSectionWords } from '@/src/lib/sessionScriptWords';
+import { BLOCK_RENDERED_FORMATS, FROM_DRILL, FROM_TEMPLATE, templateSectionWords } from '@/src/lib/sessionScriptWords';
 import type { SessionScriptBlockRow, SessionScriptRow } from './sessionScripts';
+import { type RenderedBlock, renderingFromBlocks, statedLength } from './sessionScriptRendering';
 import { getWorkoutTemplateWithItems, issueOrder, issueParents, type WorkoutTemplateItemWithDrillHead } from './workoutTemplates';
 
 // A COACH WRITES A SESSION SCRIPT. sessionScripts.ts reads the plan and
@@ -115,20 +115,6 @@ function cleanText(value: string, code: string): string {
   return text;
 }
 
-// THE STATED LENGTH is the author's figure -- the template's duration, or what
-// an imported script says -- and is kept apart from what the blocks add up to
-// (sessionScripts.ts coveredMinutes). One rule holds it on create and on edit:
-// it stays as stated, except that it is never shorter than the blocks, so a
-// plan whose last block ends at minute 50 does not read "45 min". The table
-// checks it 10..300; outside that it is not stated. A length not stated stays
-// not stated, on create and on edit: the blocks' end is not the author's figure
-// (lane NOTSET; Q1 A on #2437, Q4 A on #2441).
-function statedLength(stated: number | null, lastEnd: number): number | null {
-  if (stated === null) return null;
-  const length = Math.max(stated, lastEnd);
-  return length >= 10 && length <= 300 ? length : null;
-}
-
 type TemplateStep = Pick<
   WorkoutTemplateItemWithDrillHead,
   | 'item_id' | 'ordinal' | 'details'
@@ -211,35 +197,6 @@ export function blocksFromTemplateSteps(templateName: string, steps: readonly Te
   });
 }
 
-type RenderedBlock = Pick<
-  SessionScriptBlockRow,
-  'start_offset_min' | 'end_offset_min' | 'block_label' | 'what_to_say' | 'what_to_explain' | 'what_to_watch' | 'what_to_fix'
->;
-
-/**
- * A plan as plain text, from its blocks in the order given: the plan's name,
- * then each block's minutes and title and its four coaching lines, under the
- * labels the plan page and the live screen use; a line the author left empty
- * reads "Not written yet". Pure.
- */
-export function renderingFromBlocks(name: string, blocks: readonly RenderedBlock[]): string {
-  const lines = [name];
-  for (const block of blocks) {
-    lines.push('', `${block.start_offset_min}-${block.end_offset_min} min  ${block.block_label}`);
-    const explain = explainLine(block.what_to_explain ?? '');
-    for (const [label, value] of [
-      ['Say', block.what_to_say ?? ''],
-      [explain.label, explain.value],
-      ['Watch', block.what_to_watch ?? ''],
-      ['Fix', block.what_to_fix ?? ''],
-    ]) {
-      // A field the author left empty says so, as the plan page's block list does.
-      lines.push(`  ${label}: ${orNotWritten(value.trim())}`);
-    }
-  }
-  return lines.join('\n');
-}
-
 /** Re-renders a script's coach-format renderings made from its blocks. Returns how many. */
 async function rerenderFromBlocks(
   client: PoolClient,
@@ -257,6 +214,9 @@ async function rerenderFromBlocks(
   );
   return result.rowCount ?? 0;
 }
+
+// Moved word for word to sessionScriptRendering.ts (shared with the content importer); still exported here.
+export { renderingFromBlocks };
 
 export interface CreatedSessionScript {
   script_id: string;

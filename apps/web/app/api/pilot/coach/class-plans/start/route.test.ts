@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server';
 
 import { POST } from './route';
 import { requirePrincipal } from '@/src/server/pilot/http';
-import { startAthleteOnTrack } from '@/src/server/pilot/athleteTrackStart';
+import { startAthleteOnTrack, TrackBlockWeeksNeededError } from '@/src/server/pilot/athleteTrackStart';
 import { ValidationError } from '@/src/server/pilot/errors';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import type { PilotRole } from '@/src/server/pilot/contracts';
@@ -17,7 +17,10 @@ jest.mock('@/src/server/pilot/http', () => {
   const actual = jest.requireActual('@/src/server/pilot/http');
   return { ...actual, requirePrincipal: jest.fn() };
 });
-jest.mock('@/src/server/pilot/athleteTrackStart', () => ({ startAthleteOnTrack: jest.fn() }));
+jest.mock('@/src/server/pilot/athleteTrackStart', () => ({
+  ...jest.requireActual('@/src/server/pilot/athleteTrackStart'),
+  startAthleteOnTrack: jest.fn(),
+}));
 
 const mockRequirePrincipal = requirePrincipal as jest.Mock;
 const mockStart = startAthleteOnTrack as jest.Mock;
@@ -114,5 +117,29 @@ describe('POST /api/pilot/coach/class-plans/start: what it passes and returns', 
     const response = await POST(post(valid));
     expect(response.status).toBe(400);
     expect(JSON.stringify(await response.json())).toContain('cannot be started');
+  });
+});
+
+describe('POST /api/pilot/coach/class-plans/start: typed weeks (STARTWEEKS-1)', () => {
+  it('passes block_weeks through as whole numbers only', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal('coach'));
+    mockStart.mockResolvedValue(started);
+    await POST(post({ ...valid, block_weeks: { trb_1: 3 } }));
+    expect(mockStart.mock.calls[0][0].blockWeeks).toEqual({ trb_1: 3 });
+  });
+
+  it.each([{ trb_1: '3' }, { trb_1: 2.5 }, { trb_1: null }, [3], 'x', null])('refuses block_weeks %j before the module', async (bad) => {
+    mockRequirePrincipal.mockResolvedValue(principal('coach'));
+    expect((await POST(post({ ...valid, block_weeks: bad }))).status).toBe(400);
+    expect(mockStart).not.toHaveBeenCalled();
+  });
+
+  it('returns the uncounted blocks with the refusal', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal('coach'));
+    const blocks = [{ track_block_id: 'trb_1', block_order: 1, title: 'Anatomical adaptation block' }];
+    mockStart.mockRejectedValue(new TrackBlockWeeksNeededError('Type the weeks.', blocks));
+    const response = await POST(post(valid));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: 'Type the weeks.', code: 'TRACK_BLOCK_WITHOUT_WEEKS', blocks_needing_weeks: blocks });
   });
 });

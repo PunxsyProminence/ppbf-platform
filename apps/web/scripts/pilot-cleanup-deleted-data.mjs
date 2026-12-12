@@ -329,6 +329,7 @@ function emptyShadowCounts() {
     shadowGymFlagNotesScrubbed: 0, shadowGymResearchScrubbed: 0, shadowGymReviewSummariesScrubbed: 0,
     shadowEventsDeleted: 0, behaviourObservations: 0, behaviourObservationsWindows: 0, shadowGymBehaviourNotesScrubbed: 0,
     shadowGymBehaviourLabelsScrubbed: 0, shadowGymPainNotesScrubbed: 0, shadowTelemetryDeleted: 0,
+    shadowGymPartnerNotesScrubbed: 0, shadowGymVoidReasonsScrubbed: 0,
   };
 }
 
@@ -1162,6 +1163,7 @@ async function scrubGymNotes(client, tables, organizationId, names) {
     shadowGymMessagesScrubbed: 0, shadowGymTitlesScrubbed: 0, shadowGymFeedbackScrubbed: 0,
     shadowGymFlagNotesScrubbed: 0, shadowGymResearchScrubbed: 0, shadowGymReviewSummariesScrubbed: 0,
     shadowGymBehaviourNotesScrubbed: 0, shadowGymBehaviourLabelsScrubbed: 0, shadowGymPainNotesScrubbed: 0,
+    shadowGymPartnerNotesScrubbed: 0, shadowGymVoidReasonsScrubbed: 0,
   };
   const pattern = namePattern(names, true);
   if (!organizationId || pattern === null) return counts;
@@ -1206,6 +1208,35 @@ async function scrubGymNotes(client, tables, organizationId, names) {
         where organization_id = $1 and athlete_note ~* $2`,
       [organizationId, pattern],
     )).rowCount ?? 0;
+  }
+  if (tables.partnerNotes) {
+    // An adult's free-text sparring partner note that names this person
+    // (SPAR-3 PR b; PURGE-1 R-A). The pain-note rule above, on the note's one
+    // key: capped at the route's 80 and edge-trimmed; nothing else on the
+    // observation moves.
+    counts.shadowGymPartnerNotesScrubbed = (await client.query(
+      `update pilot.shadow_formula_observations
+          set dimensions = jsonb_set(dimensions, '{partner}',
+            to_jsonb(btrim(left(regexp_replace(dimensions->>'partner', $2, '[name]', 'gi'), 80), E' \t\r\n')))
+        where organization_id = $1 and observation_kind = 'sparring_partner_note'
+          and dimensions->>'partner' ~* $2`,
+      [organizationId, pattern],
+    )).rowCount ?? 0;
+  }
+  if (tables.voidReasons) {
+    // A gym admin's reason for marking a sparring segment entered in error
+    // that names this person (PURGE-1 R-A2). The pain-note rule above, capped
+    // at the reason's 500, so it still meets pilot_sparring_exposure_void_check.
+    // A reason exists only on a voided segment, whose guard admits exactly this
+    // change while the pattern is set (sparring-exposure-void-reason-scrub;
+    // main() refuses the run before deleting anything when that guard is not
+    // in place).
+    counts.shadowGymVoidReasonsScrubbed = (await withNameScrubPattern(client, pattern, () => client.query(
+      `update pilot.sparring_exposure
+          set void_reason = btrim(left(regexp_replace(void_reason, $2, '[name]', 'gi'), 500), E' \t\r\n')
+        where organization_id = $1 and void_reason ~* $2`,
+      [organizationId, pattern],
+    ))).rowCount ?? 0;
   }
   if (tables.researchRequirements) {
     // The typed text a research row carries: the requirement (a filed
@@ -2279,6 +2310,8 @@ function shadowCountsFor(shadow, prefix, suffix) {
       ['behaviour_observation_notes', shadow.shadowGymBehaviourNotesScrubbed],
       ['behaviour_key_labels', shadow.shadowGymBehaviourLabelsScrubbed],
       ['pain_report_notes', shadow.shadowGymPainNotesScrubbed],
+      ['sparring_partner_notes', shadow.shadowGymPartnerNotesScrubbed],
+      ['sparring_void_reasons', shadow.shadowGymVoidReasonsScrubbed],
     ].map(([name, n]) => [`${prefix.replace('delete_', 'scrub_')}${name}_names${suffix.replace('_deleted', '_scrubbed')}`, n])),
     [`${prefix}shadow_events${suffix}`]: shadow.shadowEventsDeleted,
     [`${prefix}shadow_telemetry_events${suffix}`]: shadow.shadowTelemetryDeleted,
@@ -2387,6 +2420,17 @@ async function main() {
               exists (select 1 from information_schema.columns
                        where table_schema = 'pilot' and table_name = 'shadow_near_misses'
                          and column_name = 'athlete_note') as "painReportNotes",
+              to_regclass('pilot.shadow_formula_observations') is not null as "partnerNotes",
+              exists (select 1 from information_schema.columns
+                       where table_schema = 'pilot' and table_name = 'sparring_exposure'
+                         and column_name = 'void_reason') as "voidReasons",
+              -- The void guard admits the void-reason scrub only from the
+              -- sparring-exposure-void-reason-scrub migration on; with no guard
+              -- function there is nothing to refuse it.
+              coalesce((select position('pilot.name_scrub_pattern' in p.prosrc) > 0
+                          from pg_proc p
+                         where p.oid = to_regprocedure('pilot.sparring_exposure_void_guard()')), true)
+                as "voidReasonScrubAdmitted",
               to_regclass('pilot.public_interest_submissions') is not null as inquiries`,
     );
     const tables = present.rows[0];
@@ -2454,6 +2498,26 @@ async function main() {
         max_rows: maxRows,
         note: 'People\'s records are not touched by this mode. A full APPLY of these would be refused as BLAST_RADIUS_EXCEEDED; a human must look.',
       }));
+    }
+
+    if (families > 0 && !applyInquiries && tables.voidReasons && !tables.voidReasonScrubAdmitted) {
+      // PURGE-1 (OVERWATCH GO on #2668, check 1): a purged person's name must
+      // leave every void reason in their gym, and the old void guard refuses
+      // that change. Rather than purge people and leave their names behind --
+      // the purge does not come back for them -- or fail one person at a time
+      // halfway through, stop here, before anything is deleted, in both modes,
+      // and name what is missing. Applying sparring-exposure-void-reason-scrub
+      // lets the next run proceed.
+      await client.query('rollback');
+      console.error(JSON.stringify({
+        event: 'retention.cleanup.refused',
+        reason: 'SPARRING_VOID_REASON_SCRUB_NOT_READY',
+        athletes,
+        accounts,
+        note: 'Apply migration sparring-exposure-void-reason-scrub; nothing was deleted.',
+      }));
+      process.exitCode = 1;
+      return;
     }
 
     const accountIds = expiredAccounts.rows.map((row) => row.account_id);
