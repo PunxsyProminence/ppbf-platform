@@ -336,8 +336,12 @@ describe("seeing the gym's reply (half on screen, FC-05 Q-1 A)", () => {
   });
 
   test('a failed write is not sent again at once; the count stays; a re-read does not watch it before its own wait ends', async () => {
+    let lists = 0;
     const fetchMock = install(
-      () => jsonResponse({ ok: true, items: [THREAD] }),
+      () => {
+        lists += 1;
+        return jsonResponse({ ok: true, items: [THREAD] });
+      },
       () => jsonResponse({ ok: true }, true, 201),
       () => jsonResponse({ error: 'Not found' }, false, 404),
     );
@@ -355,7 +359,8 @@ describe("seeing the gym's reply (half on screen, FC-05 Q-1 A)", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /^Send again about Second Child/ }));
     });
-    await screen.findByText('Yes, see you Saturday.');
+    await waitFor(() => expect(lists).toBe(2));
+    await act(async () => { await Promise.resolve(); });
     expect(watched()).toEqual([]);
     // That it is watched after the wait is proved with fake timers in ParentFamilyThreadsMarkRetry.test.tsx.
   });
