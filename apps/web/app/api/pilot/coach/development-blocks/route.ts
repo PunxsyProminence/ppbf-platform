@@ -39,11 +39,10 @@ export const dynamic = 'force-dynamic';
  *                                 the same set /api/pilot/coach/athletes and
  *                                 the escalation routes serve.
  *   Which athletes they reach     assertActorCanAccessAthlete, unchanged and
- *                                 uncopied. A coach reaches athletes they are
- *                                 coach of record for plus active, unexpired
- *                                 coverage; an organization admin reaches the
- *                                 organization's athletes. Nothing here
- *                                 re-derives either rule.
+ *                                 uncopied. A coach and an organization admin
+ *                                 both reach every live athlete of their own
+ *                                 organization (OD-2026-10-11-007, issue
+ *                                 #1480). Nothing here re-derives that rule.
  *
  * No role is broadened. platform_owner and board are absent for the reasons
  * assertActorCanAccessAthlete itself gives -- the first is refused

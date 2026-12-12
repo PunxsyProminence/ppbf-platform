@@ -54,7 +54,7 @@ test('the empty state is withheld while the rollup is still loading', async () =
   render(<PerformanceAnalyticsPage />);
 
   await screen.findByText(/Loading performance rollup/);
-  expect(screen.queryByText('No athletes on your roster')).toBeNull();
+  expect(screen.queryByText('No athletes in your gym yet')).toBeNull();
 });
 
 test('the empty state appears once loading settles with an empty roster', async () => {
@@ -62,7 +62,7 @@ test('the empty state appears once loading settles with an empty roster', async 
 
   render(<PerformanceAnalyticsPage />);
 
-  await screen.findByText('No athletes on your roster');
+  await screen.findByText('No athletes in your gym yet');
   await waitFor(() => expect(screen.queryByText(/Loading performance rollup/)).toBeNull());
 });
 
@@ -206,7 +206,7 @@ describe('a rollup nobody could read never reads as "nobody needs you"', () => {
 
     expect(await screen.findByText('The rollup could not be read')).toBeTruthy();
     // The half that was the defect: the reassuring sentence, gone.
-    expect(screen.queryByText('No athletes on your roster')).toBeNull();
+    expect(screen.queryByText('No athletes in your gym yet')).toBeNull();
   });
 
   test('a rollup read that throws is treated the same as one the server refused', async () => {
@@ -215,7 +215,7 @@ describe('a rollup nobody could read never reads as "nobody needs you"', () => {
     render(<PerformanceAnalyticsPage />);
 
     expect(await screen.findByText('The rollup could not be read')).toBeTruthy();
-    expect(screen.queryByText('No athletes on your roster')).toBeNull();
+    expect(screen.queryByText('No athletes in your gym yet')).toBeNull();
   });
 
   test('a window that genuinely holds nothing still says so, and does not claim a failure', async () => {
@@ -226,7 +226,7 @@ describe('a rollup nobody could read never reads as "nobody needs you"', () => {
 
     render(<PerformanceAnalyticsPage />);
 
-    expect(await screen.findByText('No athletes on your roster')).toBeTruthy();
+    expect(await screen.findByText('No athletes in your gym yet')).toBeTruthy();
     expect(screen.queryByText('The rollup could not be read')).toBeNull();
   });
 });
