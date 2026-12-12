@@ -94,6 +94,15 @@ async function renderAndPick(name: string): Promise<jest.Mock> {
   return fetchMock;
 }
 
+async function waitForText(check: () => boolean) {
+  for (let i = 0; i < 50 && !check(); i += 1) {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+  expect(check()).toBe(true);
+}
+
 async function returnToPage() {
   // Past the hook's one-second gap, so the return is its own read.
   await act(async () => {
@@ -218,4 +227,53 @@ describe('the session-note panel follows a withdrawal without polling (SESSNOTE-
     expect(within(notePanel()).queryByText(NO_NOTE_WRITTEN)).toBeNull();
     expect(noteReads(fetchMock).length).toBeGreaterThanOrEqual(2);
   });
+
+  /* SESSNOTE-1 PR c: every note shared that gym day, each on its own. */
+  test('the panel lists each of the day\'s notes, newest first; a withdrawal of one re-reads it and the other stays', async () => {
+    const LATER = 'Shoulder fine now.';
+    const two = [
+      { note: LATER, session_started_at: '2026-09-22T22:05:00.000Z' },
+      { note: NOTE, session_started_at: '2026-09-22T21:05:00.000Z' },
+    ];
+    noteAnswer = () => jsonResponse({ today: { note: LATER, notes: two } });
+    sharedNotes = two.map((entry) => ({ athlete_id: 'ath_1', athlete_name: 'Jordan P.', ...entry }));
+    const fetchMock = await renderAndPick('Jordan P.');
+
+    const notes = await within(notePanel()).findAllByText(/Shoulder fine now\.|Ankle rolled at school yesterday\./);
+    expect(notes.map((element) => element.textContent)).toEqual([LATER, NOTE]);
+    expect(within(notePanel()).getAllByText(/^Session started /)).toHaveLength(2);
+
+    // The athlete withdraws the EARLIER note only.
+    sharedNotes = [{ athlete_id: 'ath_1', athlete_name: 'Jordan P.', ...two[0] }];
+    noteAnswer = () => jsonResponse({ today: { note: LATER, notes: [two[0]] } });
+    await act(async () => {
+      jest.advanceTimersByTime(10 * 60 * 1000);
+    });
+
+    await waitForText(() => within(notePanel()).queryByText(/Ankle rolled at school yesterday\./) === null);
+    expect(within(notePanel()).getByText(LATER)).toBeTruthy();
+    expect(noteReads(fetchMock)).toHaveLength(2);
+  });
+
+  test('an older server answering note alone still shows that note', async () => {
+    noteAnswer = () => jsonResponse({ today: { note: NOTE } });
+    await renderAndPick('Jordan P.');
+    expect(await within(notePanel()).findByText(/Ankle rolled at school yesterday\./)).toBeTruthy();
+  });
+
+  test('the needs-you list holds one item per shared note, and the strip names only withdrawal and day end', async () => {
+    sharedNotes = [
+      { athlete_id: 'ath_1', athlete_name: 'Jordan P.', note: 'Shoulder fine now.', session_started_at: '2026-09-22T22:05:00.000Z' },
+      { athlete_id: 'ath_1', athlete_name: 'Jordan P.', note: NOTE, session_started_at: '2026-09-22T21:05:00.000Z' },
+    ];
+    installFetch();
+    await act(async () => {
+      render(<CoachWorkspace />);
+    });
+    const needs = within(await screen.findByRole('region', { name: /^Needs you now/ }));
+    expect(await needs.findByText('Needs you now · 1 of 2')).toBeTruthy();
+    fireEvent.click(needs.getByRole('button', { name: 'Open' }));
+    expect(needs.getByText(/It leaves this list if it is withdrawn, or when the gym day ends\./)).toBeTruthy();
+  });
 });
+

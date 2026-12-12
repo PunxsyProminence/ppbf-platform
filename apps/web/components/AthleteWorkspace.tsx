@@ -49,7 +49,7 @@ import { fromAthleteDrillDetail, type DrillDetailView } from './drills/drillDeta
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
 import { humanizeContactLevel } from '@/src/lib/drillPresentation';
-import { formatGymDateTime, formatGymStamp, gymDayIso } from '@/src/lib/gymTime';
+import { formatGymDateTime, formatGymStamp, formatGymTimeOfDay, gymDayIso } from '@/src/lib/gymTime';
 import { templateSectionWords } from '@/src/lib/sessionScriptWords';
 import {
   readIssuedWorkouts,
@@ -1454,8 +1454,8 @@ export default function AthleteWorkspace() {
      athlete keeps a way to change or withdraw it (OD-2026-09-25-001: "must
      have an intentional way to withdraw one"). Its own draft and send state,
      keyed to that session, so it never mixes with the pre-check-in box. */
-  const [endedNoteDraft, setEndedNoteDraft] = useState<{ sessionId: string; text: string } | null>(null);
-  const [endedNoteSave, setEndedNoteSave] = useState<{ sessionId: string; state: NotesSaveState; failedDraft: string | null } | null>(null);
+  const [endedNoteDrafts, setEndedNoteDrafts] = useState<Record<string, string>>({});
+  const [endedNoteSaves, setEndedNoteSaves] = useState<Record<string, { state: NotesSaveState; failedDraft: string | null }>>({});
   const [isCheckingIn, setIsCheckingIn] = useState(false);
   /* Whether the last check-in attempt failed. My Corner sits at the top of the
      screen and the sync message that explains a failure renders below the tab
@@ -1607,41 +1607,40 @@ export default function AthleteWorkspace() {
     : notesDraft.length > 0
       ? (notesDraft === sharedNote ? null : (sharedNote ? 'update' : 'share'))
       : (sharedNote ? 'withdraw' : null);
-  /* The ended session whose note the coach can read right now, or null: no
-     session open, this athlete's NEWEST session of today's gym day (the one
-     the coach read picks, newest created_at that gym day), closed, holding a
-     human note (the same predicate as sharedNote above). A later session that
-     day, a withdrawal or the gym day changing each make it null, which is
-     exactly when it leaves the coach's view. */
-  const endedNoteSession = (() => {
-    if (activeSessionRecord || storedSessionLoad !== 'loaded' || !backendAthleteId) return null;
+  /* THE ENDED SESSIONS WHOSE NOTES THE COACH CAN READ RIGHT NOW (SESSNOTE-1
+     PR c): every one of this athlete's sessions created on today's gym day,
+     closed, holding a human note (the same predicate as sharedNote above),
+     newest first -- exactly the notes the coach's reads return. A withdrawal
+     or the gym day changing each remove one, which is when it leaves the
+     coach's view. Shown whether or not a later session is open: a later
+     session no longer hides an earlier note from the coach, so it may not
+     hide it from the athlete either (Overwatch decision on #2663, condition 2). */
+  const endedNoteSessions = (() => {
+    if (storedSessionLoad !== 'loaded' || !backendAthleteId) return [];
     const today = gymDayIso(new Date());
-    const newest = storedSessions
-      .filter((session) => session.athleteId === backendAthleteId && gymDayIso(session.createdAt) === today)
-      .reduce<StoredSession | null>((best, session) => (
-        !best || Date.parse(session.createdAt) > Date.parse(best.createdAt) ? session : best
-      ), null);
-    if (!newest || !newest.completed) return null;
-    if (newest.notes.trim() === '' || isSystemCheckInNote(newest.notes)) return null;
-    return newest;
+    return storedSessions
+      .filter((session) => session.athleteId === backendAthleteId
+        && gymDayIso(session.createdAt) === today
+        && session.completed
+        && session.notes.trim() !== ''
+        && !isSystemCheckInNote(session.notes))
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   })();
-  // Compared trimmed: older rows may carry spaces at the ends (the validator
-  // trims new writes), and an untouched box must not read as an edit.
-  const endedSharedNote = endedNoteSession ? endedNoteSession.notes.trim() : '';
-  const endedDraft = endedNoteSession
-    ? (endedNoteDraft && endedNoteDraft.sessionId === endedNoteSession.sessionId ? endedNoteDraft.text : endedSharedNote)
-    : '';
-  const endedDraftTrimmed = endedDraft.trim();
-  const endedSave = endedNoteSession && endedNoteSave && endedNoteSave.sessionId === endedNoteSession.sessionId
-    ? endedNoteSave
-    : null;
-  const endedNoteAction: 'update' | 'withdraw' | null = !endedNoteSession
-    ? null
-    : endedDraftTrimmed.length > 0
-      ? (endedDraftTrimmed === endedSharedNote ? null : 'update')
+  /* One ended note's box: its draft, what was shared, the one action on offer
+     and whether a failed send is still true of the box. The shared note is
+     compared trimmed: older rows may carry spaces at the ends (the validator
+     trims new writes), and an untouched box must not read as an edit. */
+  const endedNoteBox = (session: StoredSession) => {
+    const shared = session.notes.trim();
+    const draft = endedNoteDrafts[session.sessionId] ?? shared;
+    const trimmed = draft.trim();
+    const save = endedNoteSaves[session.sessionId] ?? null;
+    const action: 'update' | 'withdraw' | null = trimmed.length > 0
+      ? (trimmed === shared ? null : 'update')
       : 'withdraw';
-  const endedSendFailed = endedSave !== null && endedSave.state === 'failed'
-    && endedSave.failedDraft === endedDraftTrimmed && endedNoteAction !== null;
+    const failed = save !== null && save.state === 'failed' && save.failedDraft === trimmed && action !== null;
+    return { shared, draft, trimmed, save, action, failed };
+  };
   /* THE SEND ERROR, shown only while it is both TRUE of what is in the box and
      RETRYABLE: the draft it was sent for is still there, and the action that
      failed is still on offer. The state alone is not enough for either -- it
@@ -2466,14 +2465,16 @@ export default function AthleteWorkspace() {
   const handleShareNote = () => publishSessionNote(checkInNotes.trim());
   const handleWithdrawNote = () => publishSessionNote(NO_ATHLETE_NOTE_PLACEHOLDER);
 
-  /* Update or withdraw the note of the session ended today (28C-F1). Same
-     write, same chain; what lands is written into the session list, so a
-     withdrawal takes the box away at once, as it leaves the coach's view. */
-  const publishEndedNote = async (value: string) => {
-    const session = endedNoteSession;
-    if (!session) return;
-    const attemptedDraft = endedDraftTrimmed;
-    setEndedNoteSave({ sessionId: session.sessionId, state: 'saving', failedDraft: null });
+  /* Update or withdraw the note of one session ended today (28C-F1; PR c:
+     each on its own). Same write, same chain; what lands is written into the
+     session list, so a withdrawal takes that box away at once, as it leaves
+     the coach's view, and leaves the others as they are. */
+  const publishEndedNote = async (session: StoredSession, value: string) => {
+    const attemptedDraft = endedNoteBox(session).trimmed;
+    const setSave = (save: { state: NotesSaveState; failedDraft: string | null }) => (
+      setEndedNoteSaves((current) => ({ ...current, [session.sessionId]: save }))
+    );
+    setSave({ state: 'saving', failedDraft: null });
 
     const write = async () => {
       const landed = await writeSessionNote(session, value);
@@ -2483,8 +2484,14 @@ export default function AthleteWorkspace() {
         )));
         // Words typed while it was sending stay: only a draft that still says
         // what was sent goes back to following the stored note.
-        setEndedNoteDraft((current) => (current && current.text.trim() !== value ? current : null));
-        setEndedNoteSave({ sessionId: session.sessionId, state: 'saved', failedDraft: null });
+        setEndedNoteDrafts((current) => {
+          const typed = current[session.sessionId];
+          if (typed === undefined || typed.trim() !== value) return current;
+          const next = { ...current };
+          delete next[session.sessionId];
+          return next;
+        });
+        setSave({ state: 'saved', failedDraft: null });
         if (value === NO_ATHLETE_NOTE_PLACEHOLDER) {
           /* The box goes with the note, so the confirmation goes where the
              check-out line is -- and replaces it, because "What you shared is
@@ -2492,7 +2499,7 @@ export default function AthleteWorkspace() {
           setBackendSyncMessage('Withdrawn. Your coach can no longer read that note.');
         }
       } else {
-        setEndedNoteSave({ sessionId: session.sessionId, state: 'failed', failedDraft: attemptedDraft });
+        setSave({ state: 'failed', failedDraft: attemptedDraft });
       }
     };
     sessionWriteChainRef.current = sessionWriteChainRef.current.then(write);
@@ -4058,46 +4065,6 @@ export default function AthleteWorkspace() {
                 ) : (
                   <div className="space-y-[var(--s4)]">
                     <p className="text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">Your training has not started.</p>
-                    {/* TODAY'S ENDED SESSION'S NOTE (SESSNOTE-1, 28C-F1). Shown
-                        only while the coach can read it (endedNoteSession), with
-                        the open-session box's words and one action at a time. */}
-                    {endedNoteSession ? (
-                      <div className="field space-y-[var(--s2)]">
-                        <label className="t-label block" htmlFor="ended-session-note">
-                          Your note from the session you ended today
-                        </label>
-                        <textarea
-                          id="ended-session-note"
-                          value={endedDraft}
-                          onChange={(e) => setEndedNoteDraft({ sessionId: endedNoteSession.sessionId, text: e.target.value })}
-                          className="textarea input--kiosk h-[89px]"
-                        />
-                        <div role="status" className="space-y-[var(--s2)]">
-                          <p className="text-[length:var(--t-md)] text-[color:var(--bone-300)]">
-                            {endedSave?.state === 'saving'
-                              ? 'Sending...'
-                              : endedDraftTrimmed === endedSharedNote
-                                ? 'Your coach can read this.'
-                                : 'Your coach can still read what you shared before. This change is not shared yet.'}
-                          </p>
-                          {endedSendFailed ? (
-                            <p className="text-[length:var(--t-md)] text-[color:var(--bone-300)]">
-                              That did not reach your coach -- try again.
-                            </p>
-                          ) : null}
-                        </div>
-                        {endedNoteAction ? (
-                          <button
-                            type="button"
-                            onClick={() => void publishEndedNote(endedNoteAction === 'withdraw' ? NO_ATHLETE_NOTE_PLACEHOLDER : endedDraftTrimmed)}
-                            disabled={endedSave?.state === 'saving'}
-                            className="btn btn--kiosk disabled:opacity-50 disabled:grayscale"
-                          >
-                            {endedNoteAction === 'update' ? 'Update coach' : 'Withdraw from coach'}
-                          </button>
-                        ) : null}
-                      </div>
-                    ) : null}
                     {/* THE PRE-CHECK-IN NOTE (A-FIN-01), where the defaulted
                         readiness slider used to be the only pre-session input.
                         Optional and empty until the athlete writes in it.
@@ -4133,6 +4100,55 @@ export default function AthleteWorkspace() {
                         the session. This button is removed, not moved. */}
                   </div>
                 )}
+
+                {/* TODAY'S ENDED SESSIONS' NOTES (SESSNOTE-1, 28C-F1; PR c: one
+                    box per note). Shown only while the coach can read each one
+                    (endedNoteSessions), also while a later session is open,
+                    with the open-session box's words and one action at a time. */}
+                {endedNoteSessions.map((session) => {
+                  const box = endedNoteBox(session);
+                  const boxId = `ended-session-note-${session.sessionId}`;
+                  const startedAt = formatGymTimeOfDay(session.createdAt);
+                  return (
+                    <div key={session.sessionId} className="field space-y-[var(--s2)]">
+                      <label className="t-label block" htmlFor={boxId}>
+                        {startedAt
+                          ? `Your note from the session you started at ${startedAt}`
+                          : 'Your note from a session you ended today'}
+                      </label>
+                      <textarea
+                        id={boxId}
+                        value={box.draft}
+                        onChange={(e) => setEndedNoteDrafts((current) => ({ ...current, [session.sessionId]: e.target.value }))}
+                        className="textarea input--kiosk h-[89px]"
+                      />
+                      <div role="status" className="space-y-[var(--s2)]">
+                        <p className="text-[length:var(--t-md)] text-[color:var(--bone-300)]">
+                          {box.save?.state === 'saving'
+                            ? 'Sending...'
+                            : box.trimmed === box.shared
+                              ? 'Your coach can read this.'
+                              : 'Your coach can still read what you shared before. This change is not shared yet.'}
+                        </p>
+                        {box.failed ? (
+                          <p className="text-[length:var(--t-md)] text-[color:var(--bone-300)]">
+                            That did not reach your coach -- try again.
+                          </p>
+                        ) : null}
+                      </div>
+                      {box.action ? (
+                        <button
+                          type="button"
+                          onClick={() => void publishEndedNote(session, box.action === 'withdraw' ? NO_ATHLETE_NOTE_PLACEHOLDER : box.trimmed)}
+                          disabled={box.save?.state === 'saving'}
+                          className="btn btn--kiosk disabled:opacity-50 disabled:grayscale"
+                        >
+                          {box.action === 'update' ? 'Update coach' : 'Withdraw from coach'}
+                        </button>
+                      ) : null}
+                    </div>
+                  );
+                })}
 
                 {/* Read back from the server, so "my notes were saved" is
                     something the athlete can see rather than be told. */}

@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 
 import { GET } from './route';
-import { queryOne } from '@/src/server/pilot/db';
+import { query, queryOne } from '@/src/server/pilot/db';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { NO_ATHLETE_NOTE_PLACEHOLDER } from '@/src/shared/sessionNoteSemantics';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
@@ -50,6 +50,7 @@ jest.mock('@/src/server/pilot/db', () => ({
 
 const mockRequirePrincipal = requirePrincipal as jest.Mock;
 const mockQueryOne = queryOne as jest.Mock;
+const mockQuery = query as jest.Mock;
 
 /* FROZEN ON THE FAR SIDE OF UTC MIDNIGHT. 20:30 on a September evening in
    Punxsutawney is 00:30 the NEXT day in UTC, and the database runs in UTC.
@@ -62,6 +63,11 @@ const EVENING_AT_THE_GYM = new Date('2026-09-26T00:30:00Z');
 /** The note as the athlete typed it: punctuation, a blank line, trailing
  *  space. "Exactly as stored" has to survive all three. */
 const MARISOL_NOTE = 'Left knee is "tight" after sparring.\n\nStill want to do pads. ';
+/** Both of Marisol's notes this gym evening, newest first, as the route answers them. */
+const MARISOL_NOTES = [
+  { note: MARISOL_NOTE, session_started_at: '2026-09-26T00:20:00.000Z' },
+  { note: 'An earlier note from the same evening.', session_started_at: '2026-09-25T23:05:00.000Z' },
+];
 
 interface FakeAthlete {
   organization_id: string;
@@ -151,7 +157,7 @@ beforeEach(() => {
   ];
 
   sessions = [
-    // Earlier this evening, gym-side. Superseded by the one below.
+    // Earlier this evening, gym-side. Still shown beside the one below (SESSNOTE-1 PR c).
     {
       organization_id: 'org-1',
       athlete_id: 'ath-marisol',
@@ -160,7 +166,7 @@ beforeEach(() => {
       notes: 'An earlier note from the same evening.',
     },
     // 20:20 at the gym = 00:20 UTC TOMORROW. Newest of the gym day, so this
-    // is the one a coach must be shown.
+    // is the one a coach sees first.
     {
       organization_id: 'org-1',
       athlete_id: 'ath-marisol',
@@ -309,6 +315,27 @@ beforeEach(() => {
 
     throw new Error('unexpected statement: ' + text);
   });
+
+  /* getTodaySessionNote reads EVERY session row of the gym day through
+     query() (SESSNOTE-1 PR c), newest first; the same guards as above. */
+  mockQuery.mockImplementation(async (sql: string, params: unknown[]) => {
+    const text = normalize(sql);
+    statements.push(text);
+    if (!text.includes('from pilot.sessions')) throw new Error('unexpected statement: ' + text);
+    const [organizationId, athleteId, day] = params as string[];
+    if (/current_date|now\(\)/i.test(text)) {
+      throw new Error('session read used the database clock: ' + text);
+    }
+    if (!text.includes("at time zone 'America/New_York'")) {
+      throw new Error('session read did not reduce created_at in the gym zone: ' + text);
+    }
+    return sessions
+      .filter((row) => row.organization_id === organizationId
+        && row.athlete_id === athleteId
+        && gymDayOf(row.created_at) === day)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+      .map((row) => ({ notes: row.notes, session_started_at: row.created_at }));
+  });
 });
 
 afterEach(() => {
@@ -351,7 +378,7 @@ describe('who may read it', () => {
   ])('%s reads the note', async (_label, caller) => {
     const { status, body } = await readAs(caller as Partial<PilotPrincipal>);
     expect(status).toBe(200);
-    expect(body).toEqual({ today: { note: MARISOL_NOTE }, session_running: false });
+    expect(body).toEqual({ today: { note: MARISOL_NOTE, notes: MARISOL_NOTES }, session_running: false });
   });
 
   it.each([
@@ -361,7 +388,7 @@ describe('who may read it', () => {
     // Issue #1480 (Jason, 2026-10-12): a coach's reach is the whole gym.
     const { status, body } = await readAs(caller as Partial<PilotPrincipal>);
     expect(status).toBe(200);
-    expect(body).toEqual({ today: { note: MARISOL_NOTE }, session_running: false });
+    expect(body).toEqual({ today: { note: MARISOL_NOTE, notes: MARISOL_NOTES }, session_running: false });
   });
 
   it("a same-organization coach asking for another gym's athlete is refused before any session is read", async () => {
@@ -477,14 +504,29 @@ describe('which day it reads', () => {
     const { body } = await readAs({ role: 'coach' });
     // ath-marisol's newest row is stamped 00:20 UTC on UTC_DAY. Only a read
     // on the gym day finds it.
-    expect(body).toEqual({ today: { note: MARISOL_NOTE }, session_running: false });
+    expect(body).toEqual({ today: { note: MARISOL_NOTE, notes: MARISOL_NOTES }, session_running: false });
     expect(GYM_DAY).not.toBe(UTC_DAY);
   });
 
-  it('shows the newest session of the gym day when there are two', async () => {
+  // SESSNOTE-1 PR c: every note shared that gym day stays readable; a later
+  // session no longer hides an earlier one. `note` stays the newest.
+  it('shows both notes of the gym day, newest first, with the newest as note', async () => {
     const { body } = await readAs({ role: 'coach' });
     expect(body.today.note).toBe(MARISOL_NOTE);
-    expect(body.today.note).not.toContain('An earlier note');
+    expect(body.today.notes.map((entry: { note: string }) => entry.note)).toEqual([MARISOL_NOTE, 'An earlier note from the same evening.']);
+  });
+
+  it('a later session with no note does not hide the earlier shared note', async () => {
+    sessions.push({
+      organization_id: 'org-1',
+      athlete_id: 'ath-marisol',
+      created_at: '2026-09-26T00:25:00.000Z',
+      date: UTC_DAY,
+      notes: NO_ATHLETE_NOTE_PLACEHOLDER,
+    });
+    const { body } = await readAs({ role: 'coach' });
+    expect(body.today.note).toBe(MARISOL_NOTE);
+    expect(body.today.notes).toHaveLength(2);
   });
 
   it('does not let yesterday become today through the drifting date column', async () => {
@@ -509,14 +551,14 @@ describe('what a coach is told', () => {
   it('never sends the no-note placeholder as something a child wrote', async () => {
     const { status, body } = await readAs({ role: 'coach' }, 'athlete_id=ath-devon');
     expect(status).toBe(200);
-    expect(body).toEqual({ today: { note: null }, session_running: false });
+    expect(body).toEqual({ today: { note: null, notes: [] }, session_running: false });
     expect(JSON.stringify(body)).not.toContain('No athlete note provided');
   });
 
   it('never sends the historical Auto check-in readiness text', async () => {
     const { status, body } = await readAs({ role: 'coach' }, 'athlete_id=ath-auto');
     expect(status).toBe(200);
-    expect(body).toEqual({ today: { note: null }, session_running: false });
+    expect(body).toEqual({ today: { note: null, notes: [] }, session_running: false });
     expect(JSON.stringify(body)).not.toContain('Auto check-in readiness');
   });
 
@@ -526,14 +568,15 @@ describe('what a coach is told', () => {
     const noSession = await readAs({ role: 'coach' }, 'athlete_id=ath-rosa');
     const noNote = await readAs({ role: 'coach' }, 'athlete_id=ath-devon');
     expect(noSession.body).toEqual({ today: null, session_running: false });
-    expect(noNote.body).toEqual({ today: { note: null }, session_running: false });
+    expect(noNote.body).toEqual({ today: { note: null, notes: [] }, session_running: false });
     expect(noSession.body).not.toEqual(noNote.body);
   });
 
   it('carries nothing but the note off the session row, and the yes/no about a run', async () => {
     const { body } = await readAs({ role: 'coach' });
     expect(Object.keys(body)).toEqual(['today', 'session_running']);
-    expect(Object.keys(body.today)).toEqual(['note']);
+    expect(Object.keys(body.today)).toEqual(['note', 'notes']);
+    for (const entry of body.today.notes) expect(Object.keys(entry)).toEqual(['note', 'session_started_at']);
   });
 });
 
@@ -624,7 +667,7 @@ describe('a session run under way (F-067)', () => {
   it('is not asked when the athlete has a session row today; the note answers as before', async () => {
     startRun();
     const { body } = await readAs({ role: 'coach' });
-    expect(body).toEqual({ today: { note: MARISOL_NOTE }, session_running: false });
+    expect(body).toEqual({ today: { note: MARISOL_NOTE, notes: MARISOL_NOTES }, session_running: false });
     expect(runReads()).toEqual([]);
   });
 
