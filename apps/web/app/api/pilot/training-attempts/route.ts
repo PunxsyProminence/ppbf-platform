@@ -7,6 +7,7 @@ import { medicalRestrictionNote } from '@/src/server/pilot/medicalRestrictions';
 import {
   ATTEMPT_PAGE_DEFAULT,
   ATTEMPT_PAGE_MAX,
+  CONTEXT_ID_REFUSAL,
   isAttemptContextType,
   isAttemptMetricKind,
   listAttemptsPage,
@@ -114,6 +115,11 @@ export async function POST(request: NextRequest) {
     }
     if (body.context_type !== undefined && !isAttemptContextType(body.context_type)) {
       throw new ValidationError('Unknown context_type.');
+    }
+    // ATTEMPTS-1 (26E-F2): an id is text or absent; recordAttempt checks it
+    // names a record of this athlete in this organization.
+    if (body.context_id !== undefined && body.context_id !== null && typeof body.context_id !== 'string') {
+      throw new ValidationError(CONTEXT_ID_REFUSAL);
     }
     const achieved = body.achieved_value;
     if (typeof achieved !== 'number' || !Number.isFinite(achieved) || achieved < 0) {
