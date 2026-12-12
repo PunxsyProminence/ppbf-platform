@@ -881,4 +881,36 @@ describe('close request (TESTREC-1)', () => {
     expect(screen.getByRole('alert').textContent).toContain('Not this test.');
     expect(row('Retest CMJ')).toBeTruthy();
   });
+
+  test('close request: a request for another version, or a cut history, never says to save a result', async () => {
+    queueResponse = { status: 200, body: { requests: [
+      { ...REQUESTS[0], request_id: 'v2', prompt_text: 'CMJ version two', protocol_version: 2 },
+      { ...REQUESTS[1], request_id: 'tr' },
+    ] } };
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/api/pilot/coach/assessments?athlete_id=ath-1') && init?.method !== 'POST') {
+        return ({ ok: true, status: 200, json: async () => ({ ...PAYLOAD, history_truncated: true }) }) as Response;
+      }
+      return base(input, init);
+    });
+    await chooseAthlete();
+    expect(row('CMJ version two').textContent).toContain('This screen cannot close a request for this test yet.');
+    expect(row('Retest broad jump').textContent).toContain('Older results are not shown here');
+    expect(row('Retest broad jump').textContent).not.toContain('Save the result first');
+  });
+
+  test('close request: a request closed elsewhere is read again and the row goes', async () => {
+    await chooseAthlete();
+    await act(async () => { fireEvent.click(within(row('Retest CMJ') as HTMLElement).getByRole('button', { name: 'Close request' })); });
+    await act(async () => { fireEvent.click(within(row('Retest CMJ') as HTMLElement).getByRole('radio')); });
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === 'PATCH' ? ({ ok: false, status: 500, json: async () => ({ error: 'DATA_COLLECTION_REQUEST_NOT_FOUND_OR_NOT_OPEN' }) } as Response) : base(input, init));
+    queueResponse = { status: 200, body: { requests: REQUESTS.slice(1) } };
+    await act(async () => { fireEvent.click(within(row('Retest CMJ') as HTMLElement).getByRole('button', { name: 'Close request' })); });
+    expect(queueSection('Ana Boxer').textContent).not.toContain('Retest CMJ');
+    expect(screen.getByRole('alert').textContent).toContain('may already be closed');
+    expect(document.body.textContent).not.toContain('DATA_COLLECTION');
+  });
 });

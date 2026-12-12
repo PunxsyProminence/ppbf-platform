@@ -141,6 +141,7 @@ interface RetestRequest {
   priority: string;
   /** The test the request asks for; null when it names none. */
   protocol_id?: string | null;
+  protocol_version?: number | null;
 }
 
 const RETEST_KINDS = new Set(['physical_test', 'skill_rubric']);
@@ -174,6 +175,7 @@ export default function CoachAssessmentsPage() {
   const [closePick, setClosePick] = useState('');
   const [closeBusy, setCloseBusy] = useState(false);
   const [closeError, setCloseError] = useState('');
+  const closeInFlight = useRef(false);
 
   // The athlete a link handed to this page (lane AS-11, CF-15; Passbook's
   // line): undefined until it is taken, once, on the first mount; then the id
@@ -306,8 +308,9 @@ export default function CoachAssessmentsPage() {
   useRereadOnReturn(rereadChosen);
 
   async function closeRequest(requestId: string) {
-    if (!closePick || closeBusy) return;
+    if (!closePick || closeInFlight.current) return;
     const id = currentAthlete.current;
+    closeInFlight.current = true;
     setCloseBusy(true);
     setCloseError('');
     try {
@@ -318,8 +321,16 @@ export default function CoachAssessmentsPage() {
         body: JSON.stringify({ request_id: requestId, resulting_assessment_id: closePick }),
       });
       if (!response.ok) {
+        // Only a 400 carries a message written for the coach (a result of another test or version).
+        // Anything else is most often a request already closed elsewhere: read the list again.
         const payload = (await response.json().catch(() => ({}))) as { error?: string };
-        throw new Error(payload.error || 'The request was not closed.');
+        if (response.status !== 400 || !payload.error) {
+          setClosing(null);
+          setClosePick('');
+          await loadQueue(id, true);
+          throw new Error('The request was not closed. It may already be closed; the list was read again.');
+        }
+        throw new Error(payload.error);
       }
       if (currentAthlete.current !== id) return;
       setClosing(null);
@@ -329,6 +340,7 @@ export default function CoachAssessmentsPage() {
       if (currentAthlete.current !== id) return;
       setCloseError(error instanceof Error && error.message ? error.message : 'The request was not closed.');
     } finally {
+      closeInFlight.current = false;
       setCloseBusy(false);
     }
   }
@@ -462,14 +474,19 @@ export default function CoachAssessmentsPage() {
       || data.jump_protocols.some((p) => p.protocol_id === r.protocol_id)
       || (data.timed_protocols ?? []).some((p) => p.protocol_id === r.protocol_id)
     );
-    const results = (data?.history ?? []).filter((h) => h.protocol_id === r.protocol_id);
+    // The gym's own tests are all saved at PROTOCOL_VERSION 1 (assessmentResults.ts); a request for
+    // another version cannot be answered by a result saved here, and the server would refuse it.
+    const versionOk = r.protocol_version == null || r.protocol_version === 1;
+    const results = versionOk ? (data?.history ?? []).filter((h) => h.protocol_id === r.protocol_id) : [];
     if (results.length === 0) {
       if (!data) return null;
       return (
         <span className="block t-body text-[color:var(--bone-300)]">
-          {recordedHere
-            ? 'Save the result first.'
-            : 'This screen cannot close a request for this test yet.'}
+          {!recordedHere || !versionOk
+            ? 'This screen cannot close a request for this test yet.'
+            : data.history_truncated
+              ? 'Older results are not shown here, so this screen cannot tell whether one was saved.'
+              : 'Save the result first.'}
         </span>
       );
     }
@@ -489,7 +506,6 @@ export default function CoachAssessmentsPage() {
             <span>{day(h.administered_on)} · {h.value}</span>
           </label>
         ))}
-        {closeError && <p role="alert" className="t-body text-[color:var(--restricted-ink)]">{closeError}</p>}
         <div className="flex gap-[var(--s2)]">
           <button type="button" className="btn btn-primary" disabled={!closePick || closeBusy} onClick={() => void closeRequest(r.request_id)}>
             {closeBusy ? 'Closing…' : 'Close request'}
@@ -591,6 +607,7 @@ export default function CoachAssessmentsPage() {
                 ))}
               </ol>
             )}
+            {closeError && <p role="alert" className="t-body text-[color:var(--restricted-ink)]">{closeError}</p>}
           </section>
         )}
 
