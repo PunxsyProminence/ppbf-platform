@@ -51,6 +51,7 @@ const DATA_DIR = path.join(os.tmpdir(), `ppbf-email-alert-send-started-pg-test-$
 const SERVER_SCRIPT_PATH = path.resolve(__dirname, '../../../scripts/test-embedded-pg-server.mjs');
 const FULL_SCHEMA_HELPER_PATH = path.resolve(__dirname, '../../../scripts/lib/full-schema.mjs');
 const RUNNER_PATH = path.resolve(__dirname, '../../../scripts/pilot-apply-email-alert-send-started-migration.mjs');
+const SENDS_RUNNER_PATH = path.resolve(__dirname, '../../../scripts/pilot-apply-email-alert-sends-migration.mjs');
 const VERIFY_SCHEMA_PATH = path.resolve(__dirname, '../../../scripts/pilot-verify-schema.mjs');
 const INFRA_DIR = path.resolve(__dirname, '../../../../../infra/azure');
 const MIGRATION_FILE = 'pilot_slice_postgres_email_alert_send_started_migration.sql';
@@ -420,6 +421,52 @@ describe('re-running and refusing', () => {
         .rejects.toThrow(/EMAIL_ALERT_SEND_STARTED_NOT_READY: pilot.email_alert_sends does not exist/);
     } finally {
       await base.end();
+    }
+  });
+});
+
+// OVERWATCH on #2680 (Q5 A): show the whole `all` order running twice on one
+// database. Pass one is the full schema in the workflow's order; pass two
+// re-applies every migration file in that order, each in its own transaction,
+// on the same database; then both email runners run through their own
+// transactions (readiness included) in `all` order, twice. Rows written
+// between the passes are kept.
+describe('the whole `all` order, twice, on one database', () => {
+  test('every migration re-applies cleanly, and both email send-log runners stay ready', async () => {
+    const db = await cloneOf(FULL);
+    try {
+      await seed(db);
+      await db.query(
+        `update pilot.email_alert_sends set status = 'unsure', finished_at = now(), send_started_at = now(), tries = 1
+          where event_id = $1`,
+        [EVENT_QUEUED],
+      );
+      const rowsBefore = await sends(db);
+      const shapeBefore = await checks(db);
+
+      for (const file of migrationFilesInOrder) {
+        await db.query('BEGIN');
+        try {
+          await db.query(await fs.readFile(path.join(INFRA_DIR, file), 'utf8'));
+          await db.query('COMMIT');
+        } catch (error) {
+          await db.query('ROLLBACK').catch(() => {});
+          throw new Error(`second pass stopped at ${file}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+
+      const sendsRunner = (await nativeDynamicImport(pathToFileURL(SENDS_RUNNER_PATH).href)).applyMigrationTransaction as Apply;
+      const sendsSql = await fs.readFile(path.join(INFRA_DIR, SENDS_FILE), 'utf8');
+      for (let pass = 0; pass < 2; pass += 1) {
+        await expect(sendsRunner(db, sendsSql)).resolves.toBeUndefined();
+        await expect(applyMigrationTransaction(db, migrationSql)).resolves.toBeUndefined();
+      }
+
+      expect(await sends(db)).toEqual(rowsBefore);
+      expect(await checks(db)).toEqual(shapeBefore);
+      expect(await stampColumn(db)).toEqual(READY_COLUMN);
+    } finally {
+      await db.end();
     }
   });
 });

@@ -231,6 +231,26 @@ describe('email alert sends migration', () => {
     }
   });
 
+  // HALFSAVE-1, 19F-F1 (OVERWATCH Q5 A): the first accepted shape, the table
+  // as this migration makes it, and one extra column or CHECK on it refused.
+  test.each([
+    ['nothing more', null],
+    ['an extra column', 'alter table pilot.email_alert_sends add column note text'],
+    ['an extra CHECK', 'alter table pilot.email_alert_sends add constraint pilot_test_extra_check check (tries < 4)'],
+    ['the later stamp alone, without its CHECKs', 'alter table pilot.email_alert_sends add column send_started_at timestamptz'],
+  ])('on the table as this migration makes it, readiness with %s', async (label, drift) => {
+    const client = await freshDatabase('emailsend_own_shape', { preMigration: true });
+    try {
+      await applyMigrationTransaction(client, migrationSql);
+      if (drift) await client.query(drift);
+      const readiness = applyMigrationTransaction(client, 'select 1');
+      if (label === 'nothing more') await expect(readiness).resolves.toBeUndefined();
+      else await expect(readiness).rejects.toThrow('EMAIL_ALERT_SENDS_TABLES_NOT_READY');
+    } finally {
+      await client.end();
+    }
+  });
+
   // HALFSAVE-1, 19F-F1: the `all` chain re-runs this runner after
   // email-alert-send-started. The full schema below IS that later shape, so the
   // drift cases that follow are refusals of a shape this runner otherwise accepts.
