@@ -542,5 +542,9 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // keys pilot.athletes by; its SQL refuses to run without either.
     expect(at('cohort-signoffs')).toBeGreaterThan(at('competence-cohorts'));
     expect(at('cohort-signoffs')).toBeGreaterThan(at('multiorg'));
+    // sparring-exposure-void-reason-scrub replaces the guard function
+    // sparring-exposure-void creates; applied before it, the older guard
+    // would win.
+    expect(at('sparring-exposure-void-reason-scrub')).toBeGreaterThan(at('sparring-exposure-void'));
   });
 });
