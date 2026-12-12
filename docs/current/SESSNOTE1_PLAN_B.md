@@ -92,16 +92,17 @@ gym day ends."
 Session Log not-started branch :3942-3982), `components/CoachWorkspace.tsx`
 (`loadSessionNote` :2495-2560, the panel :4200-4275, the strip words :2890),
 tests: `components/athleteSessionNoteSave.test.tsx` (this lane's file), a new
-`components/coachSessionNoteReread.test.tsx`, and this plan file.
+`components/coachSessionNoteReread.test.tsx`, `components/coachWorkspaceSharedNotes.test.tsx`
+(its line 132 pins the old strip words; no open PR touches it), and this plan
+file.
 `components/RecordDetails.tsx` is not touched (AUTOCLOSE-1 #2652 holds it).
 
 Collision check at plan time (all open PRs, hunks): AthleteWorkspace.tsx is also
 touched by #2652 (:503, :902, :3120), #2639 (:1018), #2631 (:40, :1354,
 :2082-2131, :4927); CoachWorkspace.tsx by #2652 (:632, :669). None overlaps the
 hunks above. `athleteWorkspace.test.tsx` and `coachWorkspaceHonesty.test.tsx`
-(held by #2652/#2639/#2631) are not edited; existing assertions in them that
-pin the old strip words, if any, are checked at build time and raised as a
-QUESTION before any edit.
+(held by #2652/#2639/#2631) are not edited; neither pins the strip words
+(grep at plan time: only `coachWorkspaceSharedNotes.test.tsx:132` does).
 
 ## Named test and negative control
 
