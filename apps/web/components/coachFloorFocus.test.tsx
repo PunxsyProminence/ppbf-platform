@@ -75,11 +75,21 @@ test('a roster that failed to load says so instead of showing an empty floor', (
 
 // Issue #1523 (Jason 2026-10-12, "allow a plain session"; Q2 A): one tap starts a session.
 describe('Start a session', () => {
-  function respond(scripts: unknown[] | 'fail', start: { status: number; body: Record<string, unknown> } = { status: 201, body: { run: {} } }) {
+  function respond(
+    scripts: unknown[] | 'fail',
+    start: { status: number; body: Record<string, unknown> } | 'lost' = { status: 201, body: { run: {} } },
+    // The coach's live session as read after an answer that proves nothing (lane FLOOR-1).
+    live: 'none' | 'running' | 'fail' = 'none',
+  ) {
     fetchSpy.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.includes('/session-scripts/runs') && init?.method === 'POST') {
+        if (start === 'lost') throw new TypeError('Failed to fetch');
         return { ok: start.status < 400, status: start.status, json: async () => start.body } as Response;
+      }
+      if (url.endsWith('/session-scripts/runs')) {
+        if (live === 'fail') throw new TypeError('Failed to fetch');
+        return { ok: true, status: 200, json: async () => ({ run: live === 'running' ? { run_id: 'ssrun_1' } : null }) } as Response;
       }
       if (url.includes('/session-scripts')) {
         if (scripts === 'fail') return { ok: false, status: 500, json: async () => ({}) } as Response;
@@ -139,7 +149,7 @@ describe('Start a session', () => {
 
   test.each([
     ['the plan list could not be read', 'fail' as const, undefined],
-    ['the start was refused', [] as unknown[], { status: 500, body: { error: 'boom' } }],
+    ['the start was refused', [] as unknown[], { status: 409, body: { error: 'SESSION_CLASS_HELD' } }],
   ])('when %s, it says no session was started and offers the page', async (_label, scripts, start) => {
     respond(scripts, start);
     const onGoToSessions = jest.fn();
@@ -154,6 +164,42 @@ describe('Start a session', () => {
     expect(onGoToClass).not.toHaveBeenCalled();
     expect(screen.getByRole('alert').textContent).toContain('No session was started.');
     expect(screen.getByRole('link', { name: 'Open the session page' }).getAttribute('href')).toBe('/coach/session-scripts');
+  });
+
+  // Lane FLOOR-1 (27D-F4): the route commits the start before answering, so a lost answer may have started it.
+  describe('an answer that proves nothing', () => {
+    async function tapStart(start: 'lost' | { status: number; body: Record<string, unknown> }, live: 'none' | 'running' | 'fail') {
+      respond([], start, live);
+      const onGoToClass = jest.fn();
+      render(<CoachFloorFocus {...props({ onGoToClass })} />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Start or pick a session' }));
+      });
+      return onGoToClass;
+    }
+
+    test.each([['lost', 'lost' as const], ['a gateway 502', { status: 502, body: {} }]])('%s, and the session is live: the class screen opens it, one start only', async (_label, start) => {
+      const onGoToClass = await tapStart(start, 'running');
+      expect(onGoToClass).toHaveBeenCalledWith(true);
+      expect(posts()).toHaveLength(1);
+    });
+
+    test.each([['lost', 'lost' as const], ['a gateway 502', { status: 502, body: {} }]])('%s, and none is live: it may not have gone through, never "No session was started"', async (_label, start) => {
+      const onGoToClass = await tapStart(start, 'none');
+      expect(onGoToClass).not.toHaveBeenCalled();
+      const alert = screen.getByRole('alert').textContent ?? '';
+      expect(alert).toContain('No answer came back, so the start may not have gone through. No live session was found when this screen checked again; you can start it again.');
+      expect(alert).not.toContain('No session was started');
+      expect((screen.getByRole('button', { name: 'Start or pick a session' }) as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    test('lost, and the live session cannot be read either: reload before starting again', async () => {
+      const onGoToClass = await tapStart('lost', 'fail');
+      expect(onGoToClass).not.toHaveBeenCalled();
+      const alert = screen.getByRole('alert').textContent ?? '';
+      expect(alert).toContain('No answer came back, so the start may not have gone through, and this screen could not check. Reload before starting again.');
+      expect(alert).not.toContain('No session was started');
+    });
   });
 
   test('nothing is fetched until the tap, and a running or unknown session is a link to the page', () => {

@@ -10,6 +10,14 @@
 // start, never pretending nothing is live. If that read fails too, the caller
 // is told so ('already_live' with run null) and says the session could not be
 // loaded.
+//
+// A LOST ANSWER IS NOT A "NO" (lane FLOOR-1, 27D-F4). The route commits the
+// start before it answers, so a POST whose answer never came back, or came back
+// as a server or gateway failure with no refusal code, may have started the
+// session. Before saying anything, this reads the coach's own live session: if
+// there is one it is the answer ('already_live', opened as a second press would
+// open it); if there is none, or it cannot be read, the screen says the start
+// may not have gone through ('unconfirmed') -- never that nothing started.
 
 import { apiBase } from '@/lib/apiBase';
 import type { LiveSessionScriptRun } from '@/src/server/pilot/sessionScriptRuns';
@@ -25,8 +33,11 @@ export type StartClassSessionOutcome =
   | { readonly kind: 'already_live'; readonly run: LiveSessionScriptRun | null }
   /** The server refused. code is its error code, message its own words, when it sent them. */
   | { readonly kind: 'refused'; readonly code: string | null; readonly message: string | null }
-  /** No answer arrived: nothing is known to have started. */
-  | { readonly kind: 'network' };
+  /**
+   * No clear answer arrived, so the start may or may not have gone through. checked: the coach's
+   * live session was read again and there is none; false: that read failed too.
+   */
+  | { readonly kind: 'unconfirmed'; readonly checked: boolean };
 
 /**
  * The class's plan as the server resolved it, or null when it sent none or one of another shape:
@@ -39,6 +50,19 @@ function classPlanFrom(value: unknown): ClassPlanView | null {
     && typeof plan.retired === 'boolean' && typeof plan.has_blocks === 'boolean'
     ? { script_id: plan.script_id, name: plan.name, retired: plan.retired, has_blocks: plan.has_blocks }
     : null;
+}
+
+/**
+ * After an answer that proves nothing: the session the coach now has live, if any. A live run is
+ * opened as a second press would open it; none, or a read that fails, is 'unconfirmed'.
+ */
+async function afterLostAnswer(): Promise<StartClassSessionOutcome> {
+  try {
+    const run = await fetchOwnLiveRun();
+    return run ? { kind: 'already_live', run } : { kind: 'unconfirmed', checked: true };
+  } catch {
+    return { kind: 'unconfirmed', checked: false };
+  }
 }
 
 /** The coach's own live session, or null when there is none. Throws when it cannot be read. */
@@ -74,10 +98,11 @@ export async function startClassSession(input: {
       }),
     });
   } catch {
-    return { kind: 'network' };
+    return afterLostAnswer();
   }
 
-  const payload = (await response.json().catch(() => ({}))) as {
+  // A body that is not JSON, or JSON null (a gateway's page), reads as no fields at all.
+  const payload = ((await response.json().catch(() => null)) ?? {}) as {
     run?: LiveSessionScriptRun;
     class_plan?: unknown;
     error?: string;
@@ -95,11 +120,21 @@ export async function startClassSession(input: {
     return { kind: 'already_live', run };
   }
 
+  // A server or gateway failure, or a refusal with no code (the route always sends one): not a "no".
+  if (!response.ok && (response.status >= 500 || typeof payload.error !== 'string')) return afterLostAnswer();
+
   return {
     kind: 'refused',
     code: typeof payload.error === 'string' ? payload.error : null,
     message: typeof payload.message === 'string' ? payload.message : null,
   };
+}
+
+/** The words for a start whose answer was lost (lane FLOOR-1, 27D-F4): it may have gone through. */
+export function unconfirmedStartWords(checked: boolean): string {
+  return checked
+    ? 'No answer came back, so the start may not have gone through. No live session was found when this screen checked again; you can start it again.'
+    : 'No answer came back, so the start may not have gone through, and this screen could not check. Reload before starting again.';
 }
 
 /**
@@ -112,8 +147,8 @@ export function startRefusalWords(outcome: StartClassSessionOutcome): string {
   switch (outcome.kind) {
     case 'started':
       return '';
-    case 'network':
-      return 'Network error -- no session was started.';
+    case 'unconfirmed':
+      return unconfirmedStartWords(outcome.checked);
     case 'already_live':
       return outcome.run
         ? ''

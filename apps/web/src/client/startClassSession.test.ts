@@ -1,13 +1,13 @@
 // The one start helper (lane U2-6a): exactly one POST per start, the body the
 // route expects, and every answer said back as a kind a screen can word.
 
-import { startClassSession, startRefusalWords } from './startClassSession';
+import { startClassSession, startRefusalWords, unconfirmedStartWords } from './startClassSession';
 
 jest.mock('@/lib/apiBase', () => ({ apiBase: () => '' }));
 
 const RUN = { run_id: 'ssrun_1', run_state: 'in_progress' };
 
-function respond(...answers: Array<{ ok: boolean; body?: unknown } | Error>) {
+function respond(...answers: Array<{ ok: boolean; status?: number; body?: unknown } | Error>) {
   // The arguments are named so the calls are typed (the body reads none of them).
   const fetchMock = jest.fn(async (_input?: RequestInfo | URL, _init?: RequestInit) => {
     void _input;
@@ -15,7 +15,7 @@ function respond(...answers: Array<{ ok: boolean; body?: unknown } | Error>) {
     const answer = answers.shift();
     if (!answer) throw new Error('unexpected fetch');
     if (answer instanceof Error) throw answer;
-    return { ok: answer.ok, json: async () => answer.body } as Response;
+    return { ok: answer.ok, status: answer.status ?? (answer.ok ? 200 : 400), json: async () => answer.body } as Response;
   });
   global.fetch = fetchMock as unknown as typeof fetch;
   return fetchMock;
@@ -91,11 +91,44 @@ test('already live but unreadable: says so, and Session Plans words it as before
   );
 });
 
-test('no answer is a network outcome, and nothing is claimed started', async () => {
-  respond(new Error('offline'));
-  const outcome = await startClassSession({ scriptId: null, classId: null });
-  expect(outcome).toEqual({ kind: 'network' });
-  expect(startRefusalWords(outcome)).toBe('Network error -- no session was started.');
+// Lane FLOOR-1 (27D-F4): the route commits the start before answering, so a lost answer may have
+// started it. The live session is read again before anything is said.
+describe('an answer that proves nothing', () => {
+  const CHECKED = 'No answer came back, so the start may not have gone through. No live session was found when this screen checked again; you can start it again.';
+  const UNCHECKED = 'No answer came back, so the start may not have gone through, and this screen could not check. Reload before starting again.';
+  const lost = [
+    ['no answer at all', new Error('offline')],
+    ['a gateway failure with no body', { ok: false, status: 502 }],
+    ['a server failure with a code', { ok: false, status: 500, body: { error: 'INTERNAL' } }],
+    ['a refusal with no code', { ok: false, status: 403, body: {} }],
+  ] as const;
+
+  test.each(lost)('%s: the start went through, so the live session is opened', async (_label, answer) => {
+    const fetchMock = respond(answer, { ok: true, body: { run: RUN } });
+    await expect(startClassSession({ scriptId: null, classId: 'cls-1' })).resolves.toEqual({ kind: 'already_live', run: RUN });
+    // One start, then the read: never a second start.
+    expect(fetchMock.mock.calls.map(([, init]) => (init as RequestInit | undefined)?.method)).toEqual(['POST', 'GET']);
+  });
+
+  test.each(lost)('%s, and no live session now: it may not have gone through, and it can be started again', async (_label, answer) => {
+    respond(answer, { ok: true, body: { run: null } });
+    const outcome = await startClassSession({ scriptId: null, classId: null });
+    expect(outcome).toEqual({ kind: 'unconfirmed', checked: true });
+    expect(startRefusalWords(outcome)).toBe(CHECKED);
+  });
+
+  test.each(lost)('%s, and the read fails too: reload before starting again', async (_label, answer) => {
+    respond(answer, { ok: false, status: 503, body: {} });
+    const outcome = await startClassSession({ scriptId: null, classId: null });
+    expect(outcome).toEqual({ kind: 'unconfirmed', checked: false });
+    expect(startRefusalWords(outcome)).toBe(UNCHECKED);
+    respond(answer, new Error('still offline'));
+    await expect(startClassSession({ scriptId: null, classId: null })).resolves.toEqual({ kind: 'unconfirmed', checked: false });
+  });
+
+  test('never says no session was started', () => {
+    for (const checked of [true, false]) expect(unconfirmedStartWords(checked)).not.toMatch(/no session was started/i);
+  });
 });
 
 test('refusals keep the route code and words; Session Plans words them as it did before', async () => {
@@ -111,8 +144,8 @@ test('refusals keep the route code and words; Session Plans words them as it did
   const held = await startClassSession({ scriptId: null, classId: 'cls-1' });
   expect(held).toEqual({ kind: 'refused', code: 'SESSION_CLASS_HELD', message: 'Another live session is running that class.' });
   expect(startRefusalWords(held)).toBe('Another live session is running that class.');
-  respond({ ok: false, body: {} });
-  expect(startRefusalWords(await startClassSession({ scriptId: null, classId: null }))).toBe('The server refused to start the session.');
+  respond({ ok: false, body: { error: 'SESSION_SOMETHING_NEW' } });
+  expect(startRefusalWords(await startClassSession({ scriptId: null, classId: null }))).toBe('The server refused to start the session: SESSION_SOMETHING_NEW');
 });
 
 test('a 2xx with no run is not a start', async () => {
