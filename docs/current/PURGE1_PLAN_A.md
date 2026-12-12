@@ -17,8 +17,8 @@ Labels: OBSERVED (read in code, file:line), INFERRED, UNVERIFIED.
   (inside `scrubGymNotes`, `:1160`, called for a purged child at `:1964` and a purged
   guardian at `:2212`): `btrim(left(regexp_replace(note, $2, '[name]', 'gi'), 500), E' \t\r\n')`,
   `where organization_id = $1 and note ~* $2`, pattern `namePattern(names, true)` (`:1166`),
-  count `shadowGymPainNotesScrubbed`, reported as `scrub_pain_report_notes_names_scrubbed` /
-  `would_scrub_...` in the log and the `data_purged` audit row (`shadowCountsFor`, `:2272-2282`).
+  count `shadowGymPainNotesScrubbed`, reported as `pain_report_notes_names_scrubbed` /
+  `would_scrub_pain_report_notes_names` in the log and the `data_purged` audit row (`shadowCountsFor`, `:2272-2282`).
 - OBSERVED: the script names `shadow_formula_observations` nowhere (grep, 0 hits).
 - OBSERVED: no trigger guards `pilot.shadow_formula_observations` (grep of `infra/azure/*.sql`:
   only indexes), so an UPDATE of `dimensions` needs no migration.
@@ -45,7 +45,7 @@ All scrubs follow the pain-note rule exactly: same pattern (`namePattern(names, 
 the purged person's names), same match (`~* $2` in the purged person's organization only), same
 replacement (`regexp_replace(..., $2, '[name]', 'gi')`), capped at the field's own limit and
 edge-trimmed as the pain note is, and the same audit behaviour (a count per field, in the
-dry-run `would_scrub_*` and real `scrub_*_names_scrubbed` keys of the log and the existing
+dry-run `would_scrub_<field>_names` and real `<field>_names_scrubbed` keys of the log and the existing
 `data_purged` audit row; no name in either). No second rule.
 
 1. **R-A** (`scrubGymNotes`): when `pilot.shadow_formula_observations` exists,
