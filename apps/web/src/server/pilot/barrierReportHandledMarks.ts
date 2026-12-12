@@ -8,7 +8,7 @@ import { writePilotAuditEvent } from './audit';
 import { queryOne, withTransaction } from './db';
 import { ForbiddenError, NotFoundError } from './errors';
 import { BARRIER_NOTE_TYPES } from './intake';
-import { lockStaffMembership, staffNoteRoleInOrganization, type StaffNoteRole } from './sessionStaffNotes';
+import { lockLiveAthlete, lockStaffMembership, staffNoteRoleInOrganization, type StaffNoteRole } from './sessionStaffNotes';
 
 /**
  * A FAMILY BARRIER REPORT'S "HANDLED" MARK (lane COACHNEED-1, PR c; review
@@ -197,9 +197,12 @@ export async function markBarrierReportHandled(
 
   return withTransaction(async (client) => {
     // The staff member first, account row then membership (lockStaffMembership's order), then the
-    // report row: a report deleted meanwhile is 404, and its delete waits for this to commit.
+    // athlete row (still live: a soft delete between the first check and here stops the write, as
+    // on every staff note write), then the report row: a report deleted meanwhile is 404, and its
+    // delete waits for this to commit.
     const role = await lockStaffMembership(client, actor);
     if (!role) throw new ForbiddenError(NOT_STAFF_TO_MARK);
+    if (!(await lockLiveAthlete(client, actor.organizationId, report.athlete_id))) throw new NotFoundError(REPORT_NOT_FOUND);
     const still = await client.query<{ athlete_id: string }>(
       `select athlete_id
          from pilot.coach_observations

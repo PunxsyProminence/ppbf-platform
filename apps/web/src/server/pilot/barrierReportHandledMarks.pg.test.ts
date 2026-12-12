@@ -54,8 +54,13 @@ jest.mock('./db', () => ({
   }),
 }));
 
+import type { PoolClient } from 'pg';
+
+import * as access from './access';
 import type { ActorIdentity } from './access';
-import { describeHandledMarks, markBarrierReportHandled } from './barrierReportHandledMarks';
+import { describeHandledMarks, markBarrierReportHandled, setBarrierReportHandled } from './barrierReportHandledMarks';
+import { queryOne } from './db';
+import * as sessionStaffNotes from './sessionStaffNotes';
 import type { PilotRole } from './contracts';
 import { ForbiddenError, NotFoundError } from './errors';
 import { listBarrierReports } from './intake';
@@ -389,4 +394,127 @@ describe('COACHNEED-1 PR c: a family barrier report marked handled, on a real da
     )));
     expect(only).toEqual({ by_name: null, by_role: 'office', at: expect.any(String) });
   });
+
+  /* Review of #2677: nothing above runs two writes at once, or reaches the checks inside the
+     transaction (they are shadowed by the checks before it). These do. */
+
+  async function secondConnection(): Promise<{ other: Client; pid: number }> {
+    const other = new Client({ connectionString: connectionStringFor(DATABASE_NAME) });
+    await other.connect();
+    const { rows } = await other.query('select pg_backend_pid() as pid');
+    return { other, pid: rows[0].pid as number };
+  }
+
+  async function waitUntilBlocked(pid: number) {
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      const { rows } = await client.query('select wait_event_type from pg_stat_activity where pid = $1', [pid]);
+      if (rows[0]?.wait_event_type === 'Lock') return;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error(`backend ${pid} never waited on a lock`);
+  }
+
+  async function write(on: Client, actor: ActorIdentity, noteId: string, athleteId: string, handled: boolean) {
+    await on.query('BEGIN');
+    try {
+      const outcome = await setBarrierReportHandled(on as unknown as PoolClient, { actor, role: 'coach', noteId, athleteId, handled });
+      await on.query('COMMIT');
+      return outcome;
+    } catch (error) {
+      await on.query('ROLLBACK').catch(() => {});
+      throw error;
+    }
+  }
+
+  test('two coaches marking at once: the second waits, then answers already handled; one current mark, one audit row', async () => {
+    const gym = await newGym('race-mark');
+    const note = gym.reports.adaHome;
+    const { other, pid } = await secondConnection();
+    try {
+      await client.query('BEGIN');
+      await expect(setBarrierReportHandled(client as unknown as PoolClient, { actor: gym.coach, role: 'coach', noteId: note, athleteId: 'ada', handled: true }))
+        .resolves.toBe('marked');
+      const second = write(other, gym.coach2, note, 'ada', true);
+      await waitUntilBlocked(pid);
+      await client.query('COMMIT');
+      await expect(second).resolves.toBe('already_handled');
+    } finally {
+      await client.query('ROLLBACK').catch(() => {});
+      await other.end();
+    }
+    expect((await marks(gym, note)).filter((row) => !row.ended)).toHaveLength(1);
+    expect(await audits(gym)).toHaveLength(1);
+  });
+
+  test('two coaches taking back at once: the second waits, then answers not handled; ended once, one audit row for it', async () => {
+    const gym = await newGym('race-back');
+    const note = gym.reports.adaHome;
+    await markBarrierReportHandled(gym.coach, note, true);
+    const { other, pid } = await secondConnection();
+    try {
+      await client.query('BEGIN');
+      await expect(setBarrierReportHandled(client as unknown as PoolClient, { actor: gym.coach, role: 'coach', noteId: note, athleteId: 'ada', handled: false }))
+        .resolves.toBe('taken_back');
+      const second = write(other, gym.coach2, note, 'ada', false);
+      await waitUntilBlocked(pid);
+      await client.query('COMMIT');
+      await expect(second).resolves.toBe('not_handled');
+    } finally {
+      await client.query('ROLLBACK').catch(() => {});
+      await other.end();
+    }
+    expect(await marks(gym, note)).toEqual([expect.objectContaining({ cleared_by_account_id: gym.coach.accountId, ended: true })]);
+    expect((await audits(gym)).map((row) => row.event_type)).toEqual(['create', 'update']);
+  });
+
+  test('inside the transaction: a membership ended after the first check stops the write', async () => {
+    const gym = await newGym('relock-member');
+    await client.query('update pilot.organization_memberships set active_flag = false where account_id = $1 and organization_id = $2',
+      [gym.coach.accountId, gym.organizationId]);
+    // The first check answered before the membership ended.
+    const spy = jest.spyOn(sessionStaffNotes, 'staffNoteRoleInOrganization').mockResolvedValueOnce('coach');
+    try {
+      await expect(markBarrierReportHandled(gym.coach, gym.reports.adaHome, true)).rejects.toBeInstanceOf(ForbiddenError);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await markCount(gym)).toBe(0);
+  });
+
+  test('inside the transaction: an athlete soft-deleted after the first check stops the write', async () => {
+    const gym = await newGym('relock-athlete');
+    await client.query('update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2', [gym.organizationId, 'ada']);
+    // The reader check answered before the athlete was deleted.
+    const spy = jest.spyOn(access, 'assertActorCanAccessAthlete').mockResolvedValueOnce(undefined);
+    try {
+      await expect(markBarrierReportHandled(gym.coach, gym.reports.adaHome, true)).rejects.toBeInstanceOf(NotFoundError);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await markCount(gym)).toBe(0);
+  });
+
+  test('inside the transaction: a report deleted after it was found stops the write', async () => {
+    const gym = await newGym('relock-report');
+    const note = gym.reports.adaHome;
+    const original = jest.mocked(queryOne).getMockImplementation();
+    let deleted = false;
+    jest.mocked(queryOne).mockImplementation((async (text: string, params: unknown[] = []) => {
+      const found = await client.query(text, params);
+      // The report goes right after the module's own lookup of it, before the transaction.
+      if (!deleted && /from pilot\.coach_observations/.test(text)) {
+        deleted = true;
+        await client.query('delete from pilot.coach_observations where organization_id = $1 and note_id = $2::uuid', [gym.organizationId, note]);
+      }
+      return found.rows[0] ?? null;
+    }) as never);
+    try {
+      await expect(markBarrierReportHandled(gym.coach, note, true)).rejects.toBeInstanceOf(NotFoundError);
+    } finally {
+      jest.mocked(queryOne).mockImplementation(original as never);
+    }
+    expect(deleted).toBe(true);
+    expect(await markCount(gym)).toBe(0);
+  });
 });
+

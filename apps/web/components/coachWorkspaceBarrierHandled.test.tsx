@@ -257,4 +257,75 @@ describe('COACHNEED-1 PR c: handled barrier reports', () => {
     expect(needs().getByRole('heading', { name: 'Nothing needs you right now' })).toBeTruthy();
     expect(needs().getByText(/open family barrier report/)).toBeTruthy();
   });
+
+  test('a failed write\'s line goes when a fresh read lands (review of #2677)', async () => {
+    let handled = false;
+    await renderWorkspace({
+      barrierReports: () => jsonResponse({ ok: true, truncated: false, barrierReports: [barrier(OPEN_ID, 'Riley', handled ? JORDAN : null)] }),
+      barrierPost: () => jsonResponse({ error: 'boom' }, { ok: false, status: 500 }),
+    });
+    pressArmed(panel().getByRole('button', { name: 'Mark handled' }));
+    await act(async () => {});
+    await act(async () => {});
+    expect(panel().getByRole('alert')).toBeTruthy();
+
+    // Another coach marks it meanwhile; Refresh shows that, and the old failure line is gone.
+    handled = true;
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh family barrier reports' }));
+    });
+    await act(async () => {});
+    expect(document.querySelector(`[data-barrier-handled="${OPEN_ID}"]`)?.textContent).toMatch(/^Handled by Jordan/);
+    expect(panel().queryByRole('alert')).toBeNull();
+  });
+
+  test('an older read that lands last does not undo a newer one (review of #2677)', async () => {
+    let handled = false;
+    await renderWorkspace({
+      barrierReports: () => jsonResponse({ ok: true, truncated: false, barrierReports: [barrier(OPEN_ID, 'Riley', handled ? JORDAN : null)] }),
+    });
+    expect(countValue('barrier')).toBe('1');
+
+    // From here: the mark's POST and the first barrier read after it are held, so the order they
+    // land in can be set. The read a Refresh sends while the POST is out was taken before the
+    // mark, so it says "open".
+    const fetchMock = global.fetch as jest.Mock;
+    const previous = fetchMock.getMockImplementation() as (input: unknown, init?: RequestInit) => Promise<Response>;
+    let releasePost: () => void = () => {};
+    let releaseStale: () => void = () => {};
+    let staleHeld = false;
+    fetchMock.mockImplementation(async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/api/pilot/coach/barrier-reports') && init?.method === 'POST') {
+        await new Promise<void>((resolve) => { releasePost = resolve; });
+        handled = true;
+        return jsonResponse({ ok: true, outcome: 'marked' });
+      }
+      if (url.includes('/api/pilot/coach/barrier-reports') && !staleHeld) {
+        staleHeld = true;
+        const stale = jsonResponse({ ok: true, truncated: false, barrierReports: [barrier(OPEN_ID, 'Riley')] });
+        await new Promise<void>((resolve) => { releaseStale = resolve; });
+        return stale;
+      }
+      return previous(input, init);
+    });
+
+    pressArmed(panel().getByRole('button', { name: 'Mark handled' }));
+    await act(async () => {});
+    // Refresh while the mark is out: its read is the stale one, and it is held.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh family barrier reports' }));
+    });
+    // The mark lands, and its own re-read (the newer one) answers "handled".
+    await act(async () => { releasePost(); });
+    await act(async () => {});
+    await act(async () => {});
+    // Then the older read lands last.
+    await act(async () => { releaseStale(); });
+    await act(async () => {});
+
+    expect(countValue('barrier')).toBe('0');
+    expect(document.querySelector(`[data-barrier-handled="${OPEN_ID}"]`)?.textContent).toMatch(/^Handled by Jordan/);
+  });
 });
+

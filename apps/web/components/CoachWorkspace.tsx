@@ -1561,7 +1561,13 @@ export default function CoachWorkspace() {
     }
   }, []);
 
+  /* Numbered reads (COACHNEED-1 PR c): a Refresh pressed while a "handled" write's re-read is out,
+     or the other way round, must not let the older answer land last and show a report as open
+     again. Only the newest read sets state. */
+  const barrierReportsReadSeq = useRef(0);
   const loadBarrierReports = useCallback(async () => {
+    const mine = ++barrierReportsReadSeq.current;
+    const superseded = () => mine !== barrierReportsReadSeq.current;
     setBarrierReportsLoading(true);
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/barrier-reports`, {
@@ -1576,17 +1582,21 @@ export default function CoachWorkspace() {
         barrierReports?: CoachBarrierReport[];
         truncated?: boolean;
       };
+      if (superseded()) return;
       setBarrierReports(payload.barrierReports ?? []);
       setBarrierReportsTruncated(payload.truncated === true);
       setBarrierReportsError('');
+      // A write's failure line belongs to the state it failed against; a fresh read replaces it.
+      setBarrierHandledErrors({});
     } catch (error) {
+      if (superseded()) return;
       // Never fall through to the "no reports" line: a coach reading that
       // after a failed read would believe no family had asked for help.
       setBarrierReportsError(error instanceof Error ? error.message : 'Unable to load family barrier reports');
       setBarrierReports([]);
       setBarrierReportsTruncated(false);
     } finally {
-      setBarrierReportsLoading(false);
+      if (!superseded()) setBarrierReportsLoading(false);
     }
   }, []);
 
