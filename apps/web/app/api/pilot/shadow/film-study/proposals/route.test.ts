@@ -4,6 +4,7 @@ import { GET, PATCH, POST } from './route';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { accessibleAthleteIds, assertActorCanAccessAthlete } from '@/src/server/pilot/access';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
+import { listFilmStudyProposalEscalations } from '@/src/server/pilot/compliance';
 import { ConflictError } from '@/src/server/pilot/errors';
 import { writeUnderFilmStudyConsent } from '@/src/server/pilot/filmStudyConsent';
 import {
@@ -46,6 +47,7 @@ jest.mock('@/src/server/pilot/filmStudyConsent', () => ({
   ) => write(TX_CLIENT)),
 }));
 jest.mock('@/src/server/pilot/audit', () => ({ writePilotAuditEvent: jest.fn() }));
+jest.mock('@/src/server/pilot/compliance', () => ({ listFilmStudyProposalEscalations: jest.fn() }));
 jest.mock('@/src/server/pilot/shadowFilmStudyProposals', () => ({
   createCoachReportedObservation: jest.fn(),
   getFilmStudyProposal: jest.fn(),
@@ -63,6 +65,7 @@ const mockGet = jest.mocked(getFilmStudyProposal);
 const mockList = jest.mocked(listFilmStudyProposals);
 const mockResolve = jest.mocked(resolveFilmStudyProposal);
 const mockCreateCoachReport = jest.mocked(createCoachReportedObservation);
+const mockEscalations = jest.mocked(listFilmStudyProposalEscalations);
 
 const PROPOSAL_ID = '9f1b0f6e-2b8a-4f22-9c4d-6a2f9b0c1d3e';
 const COACH_REPORT_ID = '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f';
@@ -133,6 +136,7 @@ beforeEach(() => {
     reviewed_at: '2026-07-31T12:30:00.000Z',
   } as never);
   mockCreateCoachReport.mockResolvedValue(coachReported as never);
+  mockEscalations.mockResolvedValue(new Map());
 });
 
 describe('GET film study proposals', () => {
@@ -200,6 +204,62 @@ describe('GET film study proposals', () => {
     const response = await GET(req('GET'));
     expect(response.status).toBe(403);
   });
+});
+
+// VIDSTATE-1 (14E-F5): an escalated proposal is read back, so a reload does
+// not offer Escalate again. The reader set of this GET is unchanged.
+describe('GET carries each proposal\'s escalations (VIDSTATE-1)', () => {
+  test('GET returns each proposal\'s escalations, read only for the proposals the reader was given', async () => {
+    mockList.mockResolvedValue([pendingProposal, coachReported] as never);
+    mockEscalations.mockResolvedValue(new Map([
+      [PROPOSAL_ID, [{ rule_name: 'Guard drops', severity: 'high' }]],
+    ]));
+
+    const response = await GET(req('GET', undefined, '?state=all'));
+
+    expect(response.status).toBe(200);
+    const payload = await response.json();
+    expect(mockEscalations).toHaveBeenCalledWith('org-1', [PROPOSAL_ID, COACH_REPORT_ID]);
+    expect(payload.proposals[0].escalations).toEqual([{ rule_name: 'Guard drops', severity: 'high' }]);
+    expect(payload.proposals[1].escalations).toEqual([]);
+  });
+
+  test('a failed escalation read does not fail the queue: proposals go out without the field', async () => {
+    mockEscalations.mockRejectedValue(Object.assign(new Error('boom'), { code: '57014' }));
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const response = await GET(req('GET'));
+
+    expect(response.status).toBe(200);
+    const payload = await response.json();
+    expect(payload.proposals).toHaveLength(1);
+    expect(payload.proposals[0]).not.toHaveProperty('escalations');
+    expect(warn).toHaveBeenCalledWith('film-study proposals escalation read failed', { code: '57014' });
+    warn.mockRestore();
+  });
+
+  test('the escalation read is scoped to the caller\'s organization', async () => {
+    mockPrincipal.mockResolvedValue({ accountId: 'admin-2', organizationId: 'org-2', role: 'organization_admin' } as never);
+    await GET(req('GET'));
+    expect(mockEscalations).toHaveBeenCalledWith('org-2', [PROPOSAL_ID]);
+  });
+
+  test.each(['coach', 'organization_admin', 'admin'])('%s still reads the queue', async (role) => {
+    mockPrincipal.mockResolvedValue({ accountId: 'x-1', organizationId: 'org-1', role } as never);
+    const response = await GET(req('GET'));
+    expect(response.status).toBe(200);
+  });
+
+  test.each(['platform_owner', 'athlete', 'parent', 'board', 'volunteer'])(
+    '%s gets the same 403 as before and no escalation is read',
+    async (role) => {
+      mockPrincipal.mockResolvedValue({ accountId: 'x-1', organizationId: 'org-1', role } as never);
+      const response = await GET(req('GET'));
+      expect(response.status).toBe(403);
+      expect(mockList).not.toHaveBeenCalled();
+      expect(mockEscalations).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('PATCH film study proposal verdict', () => {

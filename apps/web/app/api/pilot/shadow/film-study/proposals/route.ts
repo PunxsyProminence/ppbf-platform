@@ -16,6 +16,7 @@ import { assertVideoConcernsAthlete } from '@/src/server/pilot/videoAthleteScope
 
 import { accessibleAthleteIds, assertActorCanAccessAthlete, requireRole } from '@/src/server/pilot/access';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
+import { listFilmStudyProposalEscalations } from '@/src/server/pilot/compliance';
 import { writeUnderFilmStudyConsent } from '@/src/server/pilot/filmStudyConsent';
 import { isUuid, jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import {
@@ -79,7 +80,33 @@ export async function GET(request: NextRequest) {
       athleteIds,
     });
 
-    return NextResponse.json({ ok: true, proposals });
+    // VIDSTATE-1 (14E-F5): each proposal carries the filings already made
+    // from it, so a reload shows it as escalated instead of offering Escalate
+    // again. Read only for the proposals above, which are already limited to
+    // athletes this reader may reach; only the rule name and severity travel.
+    // A failed read never fails the queue: the proposals go out without the
+    // field, as before this read existed, and a repeat filing under the same
+    // rule is still refused by the violations POST (409).
+    let escalations: Awaited<ReturnType<typeof listFilmStudyProposalEscalations>> | null = null;
+    try {
+      escalations = await listFilmStudyProposalEscalations(
+        principal.organizationId,
+        proposals.map((proposal) => proposal.proposal_id),
+      );
+    } catch (error) {
+      const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
+      console.warn('film-study proposals escalation read failed', { code: typeof code === 'string' ? code : null });
+    }
+
+    return NextResponse.json({
+      ok: true,
+      proposals: escalations === null
+        ? proposals
+        : proposals.map((proposal) => ({
+          ...proposal,
+          escalations: escalations.get(proposal.proposal_id) ?? [],
+        })),
+    });
   } catch (error) {
     return jsonError(error);
   }
