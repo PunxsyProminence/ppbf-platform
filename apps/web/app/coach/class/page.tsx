@@ -280,7 +280,8 @@ function ClassScreen() {
         setLiveRun(outcome.run);
         setLiveRunCheck('checked');
         if (outcome.kind === 'already_live') {
-          setNotice(RESTORED);
+          // Found after a lost answer (FLOOR-1, 27D-F4): this press may have started it, so not "restored".
+          setNotice(outcome.recovered ? 'Your session is live.' : RESTORED);
         } else if (outcome.classPlan) {
           // What started, in the same words, when it is not what the line said: the line goes with
           // the picker once the session is live (Q2 A: "the screen says" it starts without the plan).
