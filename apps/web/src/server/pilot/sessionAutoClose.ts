@@ -264,6 +264,8 @@ export interface AutoCloseSweepSummary {
   /** Sessions the run would close (dry run) or closed (applied). */
   readonly sessions: number;
   readonly per_organization: ReadonlyArray<{ readonly organization_id: string; readonly sessions: number }>;
+  /** How many organizations' sweeps threw (counted, never named: the summary carries no ids of failed ones). */
+  readonly failed_organizations: number;
 }
 
 /**
@@ -279,11 +281,17 @@ export async function runAutoCloseSweep(options: { readonly apply: boolean; read
     'select organization_id from pilot.organizations order by organization_id',
   );
   const perOrganization: Array<{ organization_id: string; sessions: number }> = [];
+  let failedOrganizations = 0;
   for (const { organization_id } of organizations) {
-    const rows = options.apply
-      ? await closeInactiveSessions(organization_id, { now, trigger: 'scheduled' })
-      : await findInactiveSessions(organization_id, { now });
-    perOrganization.push({ organization_id, sessions: rows.length });
+    try {
+      const rows = options.apply
+        ? await closeInactiveSessions(organization_id, { now, trigger: 'scheduled' })
+        : await findInactiveSessions(organization_id, { now });
+      perOrganization.push({ organization_id, sessions: rows.length });
+    } catch {
+      // Its own transaction rolled back; every organization after it still runs.
+      failedOrganizations += 1;
+    }
   }
   return {
     mode: options.apply ? 'applied' : 'dry_run',
@@ -291,6 +299,7 @@ export async function runAutoCloseSweep(options: { readonly apply: boolean; read
     organizations: organizations.length,
     sessions: perOrganization.reduce((sum, entry) => sum + entry.sessions, 0),
     per_organization: perOrganization,
+    failed_organizations: failedOrganizations,
   };
 }
 

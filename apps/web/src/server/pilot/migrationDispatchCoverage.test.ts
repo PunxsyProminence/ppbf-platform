@@ -542,6 +542,11 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // keys pilot.athletes by; its SQL refuses to run without either.
     expect(at('cohort-signoffs')).toBeGreaterThan(at('competence-cohorts'));
     expect(at('cohort-signoffs')).toBeGreaterThan(at('multiorg'));
+    // barrier-report-handled-marks keys each mark to its report by
+    // (organization_id, note_id, athlete_id) over
+    // uq_pilot_coach_observations_org_note_athlete, which family-message-reads
+    // creates; its SQL refuses to run without it.
+    expect(at('barrier-report-handled-marks')).toBeGreaterThan(at('family-message-reads'));
     // session-run-blocks-done keys its rows into pilot.session_script_runs and
     // pilot.session_script_blocks (session-scripts) and settles with the run
     // states run-state adds; its SQL refuses to run without the tables.

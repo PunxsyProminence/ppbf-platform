@@ -92,6 +92,12 @@ export default function WrestlingLeagueManagementPage() {
   const [athletes, setAthletes] = useState<AthleteOption[]>([]);
   const [eventForm, setEventForm] = useState({ event_name: '', event_date: '', location: '' });
   const [rosterAthleteId, setRosterAthleteId] = useState('');
+  /* Whether the athlete list for the roster picker could not be read. An empty
+     picker after a failed read says so and offers a retry; it is not "no
+     athletes". Kept apart from errorMessage on purpose. */
+  const [athletesUnreadable, setAthletesUnreadable] = useState(false);
+  // Each read takes a ticket; an answer that is not the newest read is dropped.
+  const athletesTicket = useRef(0);
 
   const reloadSeasons = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -174,27 +180,29 @@ export default function WrestlingLeagueManagementPage() {
     return () => controller.abort();
   }, [selectedSeasonId, reloadDetail]);
 
-  // Athlete options for the roster picker, loaded once. A viewer whose role
-  // gets an empty or refused list simply sees no options -- the roster POST
-  // is the real gate.
+  // Athlete options for the roster picker, read on mount and again by "Try
+  // again". A refused answer or a failed read marks the list unreadable; a read
+  // that succeeds clears the mark. The roster POST is still the real gate.
+  const loadAthletes = useCallback(async (signal?: AbortSignal) => {
+    const ticket = ++athletesTicket.current;
+    const stale = () => signal?.aborted || ticket !== athletesTicket.current;
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/athletes/list`, { credentials: 'include', signal });
+      if (!response.ok) throw new Error('athletes refused');
+      const payload = (await response.json()) as { items?: AthleteOption[] };
+      if (stale()) return;
+      setAthletes(payload.items ?? []);
+      setAthletesUnreadable(false);
+    } catch {
+      if (!stale()) setAthletesUnreadable(true);
+    }
+  }, []);
+
   useEffect(() => {
     const controller = new AbortController();
-    void (async () => {
-      try {
-        const response = await fetch(`${apiBase()}/api/pilot/athletes/list`, {
-          credentials: 'include',
-          signal: controller.signal,
-        });
-        if (!response.ok) return;
-        const payload = (await response.json()) as { items?: AthleteOption[] };
-        if (controller.signal.aborted) return;
-        setAthletes(payload.items ?? []);
-      } catch {
-        // Silent: the picker degrades to empty; roster reads still render.
-      }
-    })();
+    void loadAthletes(controller.signal);
     return () => controller.abort();
-  }, []);
+  }, [loadAthletes]);
 
   const postJson = async (path: string, body: Record<string, unknown>) => {
     const response = await fetch(`${apiBase()}${path}`, {
@@ -567,6 +575,14 @@ export default function WrestlingLeagueManagementPage() {
                                     <option key={athlete.athlete_id} value={athlete.athlete_id}>{athlete.full_name}</option>
                                   ))}
                                 </select>
+                                {athletesUnreadable && (
+                                  <p className="t-body mt-[var(--s2)]" role="status">
+                                    The athlete list could not be read.{' '}
+                                    <button type="button" className="btn btn--ghost" onClick={() => void loadAthletes()}>
+                                      Try again
+                                    </button>
+                                  </p>
+                                )}
                               </div>
                               <div>
                                 <button type="button" className="btn" disabled={busy || !pickedAthleteId} onClick={() => void handleAddRosterEntry(pickedAthleteId)}>

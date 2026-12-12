@@ -1157,6 +1157,7 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
     drill: REFERENCE,
     operational_lifecycle: 'current',
     athlete_access: 'all_work',
+    gym_cues: null,
   };
 
   const HOOK_INSTRUCTION: AssignmentInstructionResponse = {
@@ -1167,6 +1168,7 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
     drill: REFERENCE_HOOK,
     operational_lifecycle: 'current',
     athlete_access: 'all_work',
+    gym_cues: null,
   };
 
   // The panel's notes about where the work's drill stands now, and which of an
@@ -1669,6 +1671,7 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
         drill: { ...REFERENCE, superseded_at: '2026-09-18T00:00:00.000Z' },
         operational_lifecycle: 'retired',
         athlete_access: 'open_work_only',
+        gym_cues: null,
       };
       await openBoard([], { instruction: () => ok(RETIRED) });
 
@@ -1707,6 +1710,7 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
         drill: REFERENCE,
         operational_lifecycle: 'changed',
         athlete_access: 'all_work',
+        gym_cues: null,
       };
       await openBoard([], { instruction: () => ok(CHANGED) });
 
@@ -1731,6 +1735,7 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
         drill: { ...REFERENCE, active: false },
         operational_lifecycle: 'current',
         athlete_access: 'none',
+        gym_cues: null,
       };
       await openBoard([], { instruction: () => ok(WITHDRAWN) });
 
@@ -1766,6 +1771,7 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
         drill: { ...REFERENCE, active: false },
         operational_lifecycle: 'retired',
         athlete_access: 'none',
+        gym_cues: null,
       };
       await openBoard([], { instruction: () => ok(RETIRED_AND_WITHDRAWN) });
 
@@ -1832,6 +1838,7 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
         assignment_id: GYM_ASSIGNMENT.assignment_id,
         assigned_by: 'Coach Danielle',
         state: 'gym_written',
+        gym_cues: null,
       };
       await openBoard([], {
         assignments: [GYM_ASSIGNMENT],

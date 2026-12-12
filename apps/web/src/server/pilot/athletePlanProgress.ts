@@ -17,7 +17,7 @@ import { ForbiddenError } from './errors';
 // THE PLACE IS DERIVED, NEVER STORED. The next session is the first session, in
 // plan order (block order, then ordinal), with no mark. A skipped session counts
 // as passed, because skipping is the coach saying that one is not coming back.
-// A cancelled block's sessions are not offered, a block that lists no session
+// A cancelled block's sessions are not offered, and a completed block's unmarked sessions read as skipped (derived, not written), so the next session is in a later block, a block that lists no session
 // has nothing to offer, and the calendar plays no part: the days on a block are
 // targets, not locks, and the coach's marks are what move an athlete along.
 //
@@ -44,14 +44,25 @@ import { ForbiddenError } from './errors';
 
 export type PlanMarkState = 'done' | 'skipped';
 
+/** `withdrawn`: the gym has withdrawn the template, so it cannot be issued. */
+export interface PlanTemplate {
+  template_id: string;
+  name: string;
+  withdrawn: boolean;
+}
+
 export interface PlanSession {
   block_session_id: string;
   ordinal: number;
   week: number;
   day: string;
   /** The workout template the session names, by its current version, or null when the gym has none. */
-  template: { template_id: string; name: string } | null;
-  /** The coach's mark, or null when there is none. */
+  template: PlanTemplate | null;
+  /**
+   * The coach's mark, or null when there is none. In a block the coach has
+   * completed, a session with no mark reads 'skipped' with marked_on null: derived
+   * here, never written (OD-2026-11-28-012 ruling 3; Overwatch ruling on #2639).
+   */
   state: PlanMarkState | null;
   marked_on: string | null;
   issue_id: string | null;
@@ -74,7 +85,7 @@ export interface PlanNextSession {
   ordinal: number;
   week: number;
   day: string;
-  template: { template_id: string; name: string } | null;
+  template: PlanTemplate | null;
 }
 
 export interface StartedPlan {
@@ -119,6 +130,7 @@ interface SessionRow {
   day: string;
   template_id: string | null;
   template_name: string | null;
+  template_active: boolean | null;
 }
 
 interface MarkRow {
@@ -211,7 +223,7 @@ export async function getAthletePlanProgress(
   const trackIds = [...new Set(blocks.map((block) => block.track_id))];
   const sessions = await query<SessionRow>(
     `select s.track_id, s.block_order, s.block_session_id, s.ordinal, s.week, s.day,
-            h.template_id, h.name as template_name
+            h.template_id, h.name as template_name, h.active as template_active
        from pilot.track_block_sessions s
        left join pilot.workout_templates h
          on h.organization_id = s.organization_id and h.lineage_id = s.template_lineage_id and h.superseded_at is null
@@ -256,9 +268,10 @@ export async function getAthletePlanProgress(
           week: session.week,
           day: session.day,
           template: session.template_id && session.template_name
-            ? { template_id: session.template_id, name: session.template_name }
+            ? { template_id: session.template_id, name: session.template_name, withdrawn: session.template_active === false }
             : null,
-          state: mark?.state ?? null,
+          // A completed block is closed: a session the coach never marked there is passed, shown skipped.
+          state: mark?.state ?? (block.status === 'completed' ? 'skipped' : null),
           marked_on: mark?.marked_on ?? null,
           issue_id: mark?.issue_id ?? null,
         };

@@ -331,6 +331,7 @@ const coachInstruction = (
   drill: coachDrill,
   operational_lifecycle: lifecycle,
   athlete_access: athleteAccess,
+  gym_cues: null,
 });
 
 /** Every state the resolver can answer, keyed by a readable label. */
@@ -340,7 +341,7 @@ const INSTRUCTION_STATES: Array<[string, Record<string, unknown>]> = [
   ['available (coach, only open work opens it for the athlete)', coachInstruction('retired', 'open_work_only')],
   ['available (coach, no work opens it for the athlete)', coachInstruction('changed', 'none')],
   ['no_drill', { state: 'no_drill' }],
-  ['gym_written', { state: 'gym_written' }],
+  ['gym_written', { state: 'gym_written', gym_cues: null }],
   ['unavailable', { state: 'unavailable' }],
 ];
 
@@ -1165,6 +1166,7 @@ describe('GET /api/pilot/progression/drill-instruction', () => {
         drill: detail,
         operational_lifecycle: 'changed',
         athlete_access: 'all_work',
+        gym_cues: null,
       });
       expect(mockCoachDetail).toHaveBeenCalledWith('org-1', REFERENCE_ID);
       expect(mockLifecycle).toHaveBeenCalledWith('org-1', OPERATIONAL_DRILL_ID);
@@ -1220,6 +1222,7 @@ describe('GET /api/pilot/progression/drill-instruction', () => {
             drill: detail,
             operational_lifecycle: lifecycle,
             athlete_access: access,
+            gym_cues: null,
           });
           expect(text).not.toContain(athleteDrill.what_good_looks_like);
         }
