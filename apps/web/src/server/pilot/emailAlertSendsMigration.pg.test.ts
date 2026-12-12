@@ -231,6 +231,45 @@ describe('email alert sends migration', () => {
     }
   });
 
+  // HALFSAVE-1, 19F-F1: the `all` chain re-runs this runner after
+  // email-alert-send-started. The full schema below IS that later shape, so the
+  // drift cases that follow are refusals of a shape this runner otherwise accepts.
+  test('the readiness check accepts the table after email-alert-send-started (the full schema, as it stands)', async () => {
+    const client = await freshDatabase('emailsend_after_send_started');
+    try {
+      const column = await client.query(
+        `select 1 from information_schema.columns
+          where table_schema = 'pilot' and table_name = 'email_alert_sends' and column_name = 'send_started_at'`,
+      );
+      expect(column.rows).toHaveLength(1);
+      await expect(applyMigrationTransaction(client, 'select 1')).resolves.toBeUndefined();
+    } finally {
+      await client.end();
+    }
+  });
+
+  test.each([
+    ['the stamp with the old CHECKs', `alter table pilot.email_alert_sends
+       drop constraint pilot_email_alert_send_status_v2_check,
+       drop constraint pilot_email_alert_send_finished_v2_check,
+       drop constraint pilot_email_alert_send_queued_unstarted_check,
+       add constraint pilot_email_alert_send_status_check check (status in ('queued', 'sending', 'sent', 'skipped', 'failed')),
+       add constraint pilot_email_alert_send_finished_check check ((status in ('sent', 'skipped', 'failed')) = (finished_at is not null))`],
+    ['the later CHECKs without the queued-unstarted one', 'alter table pilot.email_alert_sends drop constraint pilot_email_alert_send_queued_unstarted_check'],
+    ['a stamp of another type', `alter table pilot.email_alert_sends
+       drop constraint pilot_email_alert_send_queued_unstarted_check,
+       alter column send_started_at type text,
+       add constraint pilot_email_alert_send_queued_unstarted_check check (status <> 'queued' or send_started_at is null)`],
+  ])('the readiness check refuses a half-made later shape: %s', async (_label, drift) => {
+    const client = await freshDatabase('emailsend_half_send_started');
+    try {
+      await client.query(drift);
+      await expect(applyMigrationTransaction(client, 'select 1')).rejects.toThrow('EMAIL_ALERT_SENDS_TABLES_NOT_READY');
+    } finally {
+      await client.end();
+    }
+  });
+
   test.each([
     [
       'a user type off the list',
@@ -415,7 +454,7 @@ describe('email alert sends migration', () => {
     ['an event id with spaces', { event_id: 'open the app' }, 'pilot_email_alert_send_event_id_check'],
     ['an id-like token that is not a UUID', { event_id: 'esc-1' }, 'pilot_email_alert_send_event_id_check'],
     ['a UUID in capitals', { event_id: '00000000-0000-4000-8000-0000000000AB' }, 'pilot_email_alert_send_event_id_check'],
-    ['a status off the list', { status: 'pending' }, 'pilot_email_alert_send_status_check'],
+    ['a status off the list', { status: 'pending' }, 'pilot_email_alert_send_status_v2_check'],
     [
       'a sixth try',
       { status: 'failed', tries: 6, finished_at: '2026-11-25T12:00:00Z' },
@@ -436,8 +475,8 @@ describe('email alert sends migration', () => {
       { status: 'sending', lease_token: '00000000-0000-4000-8000-000000000001' },
       'pilot_email_alert_send_lease_check',
     ],
-    ['a sent row with no finished time', { status: 'sent' }, 'pilot_email_alert_send_finished_check'],
-    ['a queued row with a finished time', { finished_at: '2026-11-25T12:00:00Z' }, 'pilot_email_alert_send_finished_check'],
+    ['a sent row with no finished time', { status: 'sent' }, 'pilot_email_alert_send_finished_v2_check'],
+    ['a queued row with a finished time', { finished_at: '2026-11-25T12:00:00Z' }, 'pilot_email_alert_send_finished_v2_check'],
     [
       'a skip with no reason',
       { status: 'skipped', finished_at: '2026-11-25T12:00:00Z' },

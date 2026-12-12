@@ -302,7 +302,7 @@ describe('email alert queue', () => {
                 ($1, $2, 'staff', 'safety_escalation', $5, 'sending', 1, gen_random_uuid(), now() + interval '1 minute')`,
         [ORG_ID, COACH_ID, EVENT_1, EVENT_2, EVENT_3],
       );
-      expect(await recoverExpiredEmailAlertLeases()).toBe(2);
+      expect(await recoverExpiredEmailAlertLeases()).toEqual({ recovered: 2, unsure: [] });
       expect((await sendRows(client)).map((row) => [row.event_id, row.status, row.last_error_code])).toEqual([
         [EVENT_1, 'queued', 'LEASE_EXPIRED'],
         [EVENT_2, 'failed', 'LEASE_EXPIRED'],

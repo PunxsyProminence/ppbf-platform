@@ -116,6 +116,22 @@ it.each([
   }
 });
 
+// HALFSAVE-1, 19F-F1 (OVERWATCH GO on #2680): a send nobody can confirm is
+// counted in the email run summary line, a number only, so a pile-up shows.
+it('an email tick with an unsure send logs the summary line with its count, numbers only', async () => {
+  const counts = { ...NOTHING, unsure: 1 };
+  runEmailAlertSweep.mockImplementation(async () => counts);
+  runPushAlertSweep.mockImplementation(async () => NOTHING);
+  const logs = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+  try {
+    await capturedSweep!();
+    expect(logs.mock.calls.filter(([line]) => line === 'Email alert sweep')).toEqual([['Email alert sweep', counts]]);
+    expect(Object.values(counts).every((value) => typeof value === 'number')).toBe(true);
+  } finally {
+    logs.mockRestore();
+  }
+});
+
 it('a push tick that did nothing logs nothing', async () => {
   // A tick every 30 s on each replica: a line for every quiet tick would bury the rest.
   runEmailAlertSweep.mockImplementation(async () => NOTHING);

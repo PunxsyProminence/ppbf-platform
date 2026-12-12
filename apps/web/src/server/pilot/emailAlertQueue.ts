@@ -11,8 +11,9 @@
  *      its checkpoint, so nothing from more than ten minutes before it is ever
  *      sent (the next sweep reads the overlap). The sources arrive in EM-4a
  *      and EM-4b;
- *   2. recoverExpiredEmailAlertLeases puts back sends whose lease ran out (a
- *      server stopped mid-send), or fails them if no try is left;
+ *   2. recoverExpiredEmailAlertLeases puts back sends whose lease ran out
+ *      before their claim stamped send_started_at, or fails them if no try is
+ *      left; one that stamped it may have sent, and is `unsure` (19F-F1);
  *   3. claimDueEmailAlertSends claims due sends (FOR UPDATE SKIP LOCKED, under
  *      a five-minute lease, so two replicas never claim the same one), counting
  *      a try on each (plan 5.4: at most 5).
@@ -142,7 +143,8 @@ export async function enqueueEmailAlertSends(candidates: readonly EmailAlertCand
      ),
      offered_again as (
        update pilot.email_alert_sends r
-          set status = 'queued', skip_reason = null, finished_at = null,
+          -- A refusal proves nothing was sent, so its try's stamp goes (19F-F1).
+          set status = 'queued', skip_reason = null, finished_at = null, send_started_at = null,
               tries = case when r.status <> 'skipped' then r.tries
                            when r.last_status_code is null and r.last_error_code is null then 0
                            else 1 end,
@@ -203,27 +205,34 @@ export async function sweepEmailAlertSource(source: EmailAlertSource): Promise<n
 }
 
 /**
- * Sends whose lease ran out go back to the queue, or fail if no try is left.
- * Both codes are overwritten (no status, LEASE_EXPIRED): the gym_notice
- * re-offer (enqueueEmailAlertSends) depends on it, since a claim that ran out
- * may have reached Graph, and a refusal's codes kept from an earlier try would
- * offer the notice again.
+ * Sends whose lease ran out. One whose claim never stamped send_started_at
+ * never reached Graph: back to the queue, or failed if no try is left. One
+ * whose claim did may have sent (the server stopped between the call and its
+ * record): `unsure`, finished, never sent again (HALFSAVE-1, 19F-F1; Graph
+ * sendMail has no idempotency key). Both codes are overwritten (no status,
+ * LEASE_EXPIRED): the gym_notice re-offer (enqueueEmailAlertSends) depends on
+ * it, since a refusal's codes kept from an earlier try would offer the notice
+ * again. Returns how many went back or failed, and the ids that became unsure.
  */
-export async function recoverExpiredEmailAlertLeases(): Promise<number> {
-  const rows = await query<{ send_id: string }>(
+export async function recoverExpiredEmailAlertLeases(): Promise<{ recovered: number; unsure: string[] }> {
+  const rows = await query<{ send_id: string; status: string }>(
     `update pilot.email_alert_sends
-        set status = case when tries >= $1 then 'failed' else 'queued' end,
-            finished_at = case when tries >= $1 then clock_timestamp() end,
+        set status = case when send_started_at is not null then 'unsure'
+                          when tries >= $1 then 'failed' else 'queued' end,
+            finished_at = case when send_started_at is not null or tries >= $1 then clock_timestamp() end,
             next_try_at = clock_timestamp(),
             last_status_code = null,
             last_error_code = 'LEASE_EXPIRED',
             lease_token = null,
             lease_expires_at = null
       where status = 'sending' and lease_expires_at <= clock_timestamp()
-      returning send_id`,
+      returning send_id, status`,
     [EMAIL_ALERT_MAX_TRIES],
   );
-  return rows.length;
+  return {
+    recovered: rows.filter((row) => row.status !== 'unsure').length,
+    unsure: rows.filter((row) => row.status === 'unsure').map((row) => String(row.send_id)),
+  };
 }
 
 export interface ClaimedEmailAlertSend {
