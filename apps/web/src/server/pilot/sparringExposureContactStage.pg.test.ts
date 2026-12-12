@@ -62,7 +62,13 @@ jest.mock('./db', () => ({
 import type { ActorIdentity } from './access';
 import { type ContactStage, readCapForEntry } from './athleteContactCaps';
 import type { PilotRole } from './contracts';
-import { countHardOrOpenSparringDays, listSparringExposure, recordSparringExposure, type SparringType } from './sparringExposure';
+import {
+  countHardOrOpenSparringDays,
+  listSparringExposure,
+  recordSparringExposure,
+  type SparringType,
+  worstHardOrOpenWeekThrough,
+} from './sparringExposure';
 
 jest.setTimeout(180_000);
 
@@ -418,6 +424,48 @@ describe('stage storage, the gym-day count and the cap reading', () => {
         [ORG_ID, ATHLETE_ID],
       );
       expect(await countHardOrOpenSparringDays(ORG_ID, ATHLETE_ID, DAY)).toBe(0);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('18D-F6: the worst 7-day window a backdated day falls in, the same count as countHardOrOpenSparringDays', async () => {
+    const client = await migratedDatabase('stage_worst_week');
+    try {
+      await record('2026-09-20', 'hard', null); // the backdated day
+      await record('2026-09-22', 'game', 'open_sparring');
+      await record('2026-09-25', 'hard', 'controlled_sparring');
+      await record('2026-09-25', 'hard', 'controlled_sparring'); // same day: one session
+      await record('2026-09-24', 'technical', 'controlled_sparring'); // neither: no
+      await record('2026-09-27', 'hard', null); // outside every window ending by 09-26 that holds 09-20
+      await record('2026-09-23', 'hard', 'open_sparring', OTHER_ATHLETE_ID); // another athlete: no
+      await client.query(
+        `insert into pilot.sparring_exposure
+           (organization_id, exposure_id, athlete_id, segment_number, sparring_type, time_under_impact_sec,
+            coach_observed_intensity, coach_observed_head_contact, supervising_coach_account_id, session_date)
+         values ($1, 'elsewhere-worst', $2, 1, 'hard', 60, 'light', 'none', $3, '2026-09-23')`,
+        [OTHER_ORG_ID, ATHLETE_ID, COACH_ID],
+      ); // the same athlete id in another gym: no
+
+      // Windows ending 09-20 .. 09-26: 1, 1, 2, 2, 2, 3, 3. The highest, the earliest on a tie.
+      expect(await worstHardOrOpenWeekThrough(ORG_ID, ATHLETE_ID, '2026-09-20', '2026-09-26'))
+        .toEqual({ days: 3, endDay: '2026-09-25' });
+      for (const end of ['2026-09-20', '2026-09-22', '2026-09-25', '2026-09-26']) {
+        expect((await worstHardOrOpenWeekThrough(ORG_ID, ATHLETE_ID, end, end)).days)
+          .toBe(await countHardOrOpenSparringDays(ORG_ID, ATHLETE_ID, end));
+      }
+      // Stopped short (today): only the windows up to it.
+      expect(await worstHardOrOpenWeekThrough(ORG_ID, ATHLETE_ID, '2026-09-20', '2026-09-22'))
+        .toEqual({ days: 2, endDay: '2026-09-22' });
+      expect(await worstHardOrOpenWeekThrough(OTHER_ORG_ID, ATHLETE_ID, '2026-09-20', '2026-09-26'))
+        .toEqual({ days: 1, endDay: '2026-09-23' });
+
+      await client.query(
+        'update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2',
+        [ORG_ID, ATHLETE_ID],
+      );
+      expect(await worstHardOrOpenWeekThrough(ORG_ID, ATHLETE_ID, '2026-09-20', '2026-09-26'))
+        .toEqual({ days: 0, endDay: '2026-09-20' });
     } finally {
       await client.end();
     }

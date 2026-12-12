@@ -245,7 +245,8 @@ const HEAD_CONTACT = [
 const PRESENTATIONS = [
   ['normal', 'Normal'], ['slowed', 'Slowed'], ['unsteady', 'Unsteady'], ['withdrawn', 'Withdrawn'], ['other_concern', 'Other concern'],
 ] as const;
-const WINDOWS = [7, 28, 90] as const;
+// 365: the oldest day a save accepts (the route's MAX_WINDOW_DAYS), so every saved segment can be listed (5B-F2).
+const WINDOWS = [7, 28, 90, 365] as const;
 /** The contact ladder, lowest first; page.test.tsx pins it to the server's list. */
 export const CONTACT_STAGES = ['none', 'light_technical', 'conditioned', 'controlled_sparring', 'open_sparring'] as const;
 const STAGE_PAIRS = CONTACT_STAGES.map((stage) => [stage, humanizeContactLevel(stage)] as const);
@@ -304,6 +305,20 @@ interface Recent {
   counts: Counts;
   stop_rules: StopRule[];
   cap_check?: CapCheck;
+}
+
+/**
+ * 5B-F1: a stopped-early segment in words: the stop rule chosen (the gym's
+ * current list names it; a rule no longer on it is said so, never shown by
+ * id), then the reason typed, if any.
+ */
+function stoppedEarlyWords(entry: Pick<Entry, 'stop_rule_id' | 'stop_reason'>, rules: readonly StopRule[]): string {
+  const rule = entry.stop_rule_id
+    ? rules.find((r) => r.universal_rule_id === entry.stop_rule_id)?.condition_text
+      ?? "a stop rule no longer in the gym's list"
+    : null;
+  const parts = [rule, entry.stop_reason?.trim() || null].filter((part): part is string => !!part);
+  return parts.length ? `Stopped early: ${parts.join(' — ')}` : 'Stopped early.';
 }
 
 function isCapCheck(value: unknown): value is CapCheck {
@@ -1177,7 +1192,7 @@ export default function CoachSparringExposurePage() {
                         {entry.mouthpiece_worn === 'yes' || entry.mouthpiece_worn === 'no' ? ` · mouthpiece ${entry.mouthpiece_worn}` : ''}
                         {entry.glove_oz ? ` · ${entry.glove_oz} oz` : ''}
                       </p>
-                      {entry.stopped_early && <p>Stopped early: {entry.stop_reason}</p>}
+                      {entry.stopped_early && <p>{stoppedEarlyWords(entry, recent.stop_rules)}</p>}
                       {entry.coach_note && <p className="text-[color:var(--bone-300)]">{entry.coach_note}</p>}
                       {/* SPAR-3 (22F-F5): a voided segment stays listed, said in words, and counts nowhere. */}
                       {entry.voided_at && (
@@ -1220,6 +1235,7 @@ export default function CoachSparringExposurePage() {
         {athleteId && (
           <SparringIncidentsPanel key={athleteId} athleteId={athleteId}
             segments={recentState === 'loaded' && recent ? recent.entries.filter((entry) => !entry.voided_at) : null}
+            segmentsCutOff={recentState === 'loaded' && recent?.entries_truncated === true}
             nameOf={(id) => athletes.find((a) => a.athlete_id === id)?.full_name} onBusy={setIncidentBusy} />
         )}
 

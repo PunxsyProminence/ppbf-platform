@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { apiBase } from '@/src/lib/apiBase';
-import { formatGymDay } from '@/src/lib/gymTime';
+import { formatGymDay, gymDayIso } from '@/src/lib/gymTime';
 import { NOT_SURE, refusalWords } from '@/src/lib/serverRefusalWords';
 import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleSession';
 import { AppNoteCard, type ShownNote, isShownNote } from '@/components/AppNotesList';
@@ -40,6 +40,8 @@ export interface StaffIncident {
   /** The segment's athlete; null on a partner-side row whose athlete was deleted. */
   athlete_id: string | null;
   segment_number: number;
+  /** The segment's day sparred (5B-F7); absent from an older server, which keeps the words without it. */
+  sparring_day?: string | null;
   incident_type: string;
   involved: string;
   body_area: string | null;
@@ -141,6 +143,18 @@ function whoseWords(row: StaffIncident): string | null {
   return row.involved === 'partner' ? "These days are the partner's." : "These days are the segment athlete's.";
 }
 
+/** The oldest day a segment can be saved for, and so picked here: the route's 365 gym days, today inclusive. */
+const OLDEST_DAY_BACK = 364;
+
+function daysBack(today: string, days: number): string {
+  const at = new Date(`${today}T00:00:00Z`);
+  at.setUTCDate(at.getUTCDate() - days);
+  return at.toISOString().slice(0, 10);
+}
+
+/** 5B-F2: one picked day's segments, read on the sparring list's day read. null segments: being read. */
+interface DayPick { readonly day: string; readonly segments: readonly IncidentSegment[] | null; readonly failed: boolean; readonly cutOff: boolean }
+
 const EMPTY_RECORD = { exposureId: '', type: '', involved: '', bodyArea: '', note: '' };
 
 /** The follow-up fields still open on a row: each fact is set once, and a return closes the first day. */
@@ -177,10 +191,12 @@ const isThisRecord = (row: StaffIncident, body: RecordBody) =>
   && row.body_area === (body.body_area ?? null)
   && row.coach_note === (body.coach_note ?? '');
 
-export default function SparringIncidentsPanel({ athleteId, segments, nameOf, onBusy }: {
+export default function SparringIncidentsPanel({ athleteId, segments, segmentsCutOff = false, nameOf, onBusy }: {
   athleteId: string;
   /** The segments the page has read for this athlete; null while they are not read. */
   segments: readonly IncidentSegment[] | null;
+  /** The page's list stopped at its entry limit, so older segments in its window are not in it (5B-F2). */
+  segmentsCutOff?: boolean;
   /** The page's roster names, for the athlete of a round seen from the partner side. */
   nameOf: (id: string) => string | undefined;
   /** Told when a write starts and ends, so the page can lock its athlete pick. */
@@ -200,6 +216,9 @@ export default function SparringIncidentsPanel({ athleteId, segments, nameOf, on
   const refuse = (text: string) => { setUnsure(false); setRefusal(text); };
   const [saved, setSaved] = useState<string | null>(null);
   const [recordOpen, setRecordOpen] = useState(false);
+  /** A day picked for a segment the page's list does not reach; its segments replace the list in the pick. */
+  const [dayPick, setDayPick] = useState<DayPick | null>(null);
+  const daySeq = useRef(0);
   const [record, setRecord] = useState(EMPTY_RECORD);
   const [inputs, setInputs] = useState<Record<string, string>>({});
   /** The showings a record save answered with, by incident: drawn over the list's notes of the same key. */
@@ -314,10 +333,39 @@ export default function SparringIncidentsPanel({ athleteId, segments, nameOf, on
     }
   };
 
+  /** The segments the pick offers: a picked day's, else the page's. */
+  const offered = dayPick ? dayPick.segments : segments;
+
+  /** Reads one day's segments for the pick (5B-F2); only the newest pick lands. */
+  const pickDay = async (value: string) => {
+    const seq = ++daySeq.current;
+    setRecord((r) => ({ ...r, exposureId: '' }));
+    if (!value) {
+      setDayPick(null);
+      return;
+    }
+    setDayPick({ day: value, segments: null, failed: false, cutOff: false });
+    const landed = (pick: DayPick) => { if (live.current && seq === daySeq.current) setDayPick(pick); };
+    try {
+      const response = await fetch(
+        `${apiBase()}/api/pilot/coach/sparring-exposure?athlete_id=${encodeURIComponent(athleteId)}&day=${encodeURIComponent(value)}`,
+        { method: 'GET', credentials: 'include' },
+      );
+      const payload = (await response.json().catch(() => ({}))) as { entries?: unknown; entries_truncated?: unknown };
+      if (!response.ok || !Array.isArray(payload.entries)) throw new Error('day');
+      const daySegments = (payload.entries as Array<IncidentSegment & { voided_at?: string | null }>)
+        .filter((entry) => !entry.voided_at && typeof entry.exposure_id === 'string')
+        .map((entry) => ({ exposure_id: entry.exposure_id, sparring_day: entry.sparring_day, segment_number: entry.segment_number }));
+      landed({ day: value, segments: daySegments, failed: false, cutOff: payload.entries_truncated === true });
+    } catch {
+      landed({ day: value, segments: [], failed: true, cutOff: false });
+    }
+  };
+
   /** The record form as the route reads it; null (and the form is told) when it is not complete. */
   const recordBody = (): RecordBody | null => {
     // Only a segment on screen: one the list no longer shows is not sent.
-    const onScreen = (segments ?? []).some((s) => s.exposure_id === record.exposureId);
+    const onScreen = (offered ?? []).some((s) => s.exposure_id === record.exposureId);
     if (!onScreen || !record.type || !record.involved) {
       refuse('Choose the segment, what happened and who was involved; Save needs all three.');
       return null;
@@ -492,7 +540,8 @@ export default function SparringIncidentsPanel({ athleteId, segments, nameOf, on
                 <li key={row.incident_id} data-testid="spar-incident"
                   className="rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s3)] space-y-[var(--s2)]">
                   <p className="t-body font-semibold">
-                    {words(INCIDENT_TYPE_WORDS, row.incident_type)} · segment {row.segment_number} · recorded{' '}
+                    {words(INCIDENT_TYPE_WORDS, row.incident_type)}
+                    {row.sparring_day ? ` · sparred ${day(row.sparring_day)}` : ''} · segment {row.segment_number} · recorded{' '}
                     {formatGymDay(row.recorded_at) ?? row.recorded_at}
                   </p>
                   {row.member_side === 'partner' && (
@@ -590,12 +639,28 @@ export default function SparringIncidentsPanel({ athleteId, segments, nameOf, on
             <label className="t-label" htmlFor="inc-segment">Segment</label>
             <select id="inc-segment" className="select input--kiosk" value={record.exposureId}
               onChange={(event) => setRecord((r) => ({ ...r, exposureId: event.target.value }))}>
-              <option value="">{segments === null ? 'Reading the segments…' : 'Choose a segment'}</option>
-              {(segments ?? []).map((s) => <option key={s.exposure_id} value={s.exposure_id}>{segmentWords(s)}</option>)}
+              <option value="">{offered === null ? 'Reading the segments…' : 'Choose a segment'}</option>
+              {(offered ?? []).map((s) => <option key={s.exposure_id} value={s.exposure_id}>{segmentWords(s)}</option>)}
             </select>
-            {segments !== null && segments.length === 0 && (
-              <p className="t-body">No segment in this window. Widen the window under Recent sparring.</p>
-            )}
+            {dayPick ? (
+              dayPick.failed ? (
+                <p className="t-body" role="alert">That day&apos;s segments could not be read. This does not mean there were none.</p>
+              ) : dayPick.segments !== null && dayPick.segments.length === 0 ? (
+                <p className="t-body">No segment on that day.</p>
+              ) : dayPick.cutOff ? (
+                <p className="t-body">Showing the latest {dayPick.segments?.length} segments of that day.</p>
+              ) : null
+            ) : segmentsCutOff ? (
+              <p className="t-body">This list stops at the latest segments. For an older one, pick its day below.</p>
+            ) : segments !== null && segments.length === 0 ? (
+              <p className="t-body">No segment in this window. Widen the window under Recent sparring, or pick a day below.</p>
+            ) : null}
+          </div>
+          <div className="field">
+            <label className="t-label" htmlFor="inc-day">Or a segment from another day</label>
+            <input id="inc-day" type="date" className="input input--kiosk" value={dayPick?.day ?? ''}
+              max={gymDayIso() ?? undefined} min={(() => { const today = gymDayIso(); return today ? daysBack(today, OLDEST_DAY_BACK) : undefined; })()}
+              onChange={(event) => void pickDay(event.target.value)} />
           </div>
           {([['inc-type', 'What happened', 'type', INCIDENT_TYPE_WORDS],
             ['inc-involved', 'Who was involved', 'involved', INVOLVED_WORDS]] as const).map(([id, text, field, pairs]) => (

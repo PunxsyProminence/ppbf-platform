@@ -659,6 +659,45 @@ export async function countHardOrOpenSparringDays(
 }
 
 /**
+ * 18D-F6: a hard or open day D counts in every 7-gym-day window ending D to
+ * D+6, so a backdated one can put a LATER window over the cap. For each end
+ * day from `fromDay` to `toDay` (inclusive; the caller keeps toDay at most
+ * fromDay + 6 and today), the same count as countHardOrOpenSparringDays;
+ * returns the highest count and the window it ends (the earliest on a tie).
+ * A raw count, as there.
+ */
+export async function worstHardOrOpenWeekThrough(
+  organizationId: string,
+  athleteId: string,
+  /** Gym day, YYYY-MM-DD. */
+  fromDay: string,
+  /** Gym day, YYYY-MM-DD, not before fromDay. */
+  toDay: string,
+): Promise<{ days: number; endDay: string }> {
+  const row = await queryOne<{ days: number; end_day: string }>(
+    `with hard_days as (
+       select distinct coalesce(e.session_date, linked.occurred_on) as day
+       from pilot.sparring_exposure e
+       left join pilot.activity_log linked
+         on linked.organization_id = e.organization_id and linked.activity_id = e.activity_id
+       where e.organization_id = $1
+         and e.athlete_id = $2
+         and (e.sparring_type = 'hard' or e.contact_stage = 'open_sparring')
+         and coalesce(e.session_date, linked.occurred_on) between ($3::date - 6) and $4::date
+         and e.voided_at is null
+         and ${athleteNotDeletedSql('e')}
+     )
+     select (select count(*) from hard_days h where h.day between (ends.end_day - 6) and ends.end_day)::int as days,
+            ends.end_day::text as end_day
+     from (select generate_series($3::date, $4::date, interval '1 day')::date as end_day) ends
+     order by days desc, ends.end_day asc
+     limit 1`,
+    [organizationId, athleteId, fromDay, toDay],
+  );
+  return row ? { days: row.days, endDay: row.end_day } : { days: 0, endDay: fromDay };
+}
+
+/**
  * Which of these members have a sparring segment on `day`, the day sparred
  * (session_date, else the linked activity's occurred_on, as
  * countHardOrOpenSparringDays reads it). A segment at any stage counts. SP-14's
