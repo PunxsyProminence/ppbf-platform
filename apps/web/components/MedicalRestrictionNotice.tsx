@@ -4,6 +4,7 @@ import React, { useCallback, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDay } from '@/src/lib/gymTime';
+import type { HoldReadOutcome } from './TrainingHoldBanner';
 import { useRereadOnReturn } from './useRereadOnReturn';
 
 /**
@@ -81,15 +82,23 @@ function dayInWords(isoDay: string): string {
   return formatGymDay(isoDay) ?? isoDay;
 }
 
-export function medicalRestrictionSentence(restriction: FamilyMedicalRestriction): string {
+/**
+ * `belowSparring` false drops "Training below sparring is fine." (RESTRICT-1,
+ * 20G-F4): on the athlete's own screen a training hold, or a hold that could
+ * not be read, speaks for training below sparring, and the two must not
+ * disagree. The sparring line stays.
+ */
+export function medicalRestrictionSentence(restriction: FamilyMedicalRestriction, belowSparring = true): string {
   const until = restriction.release_needed
     ? `${dayInWords(restriction.minimum_end_date)} has passed and a physician’s release is on file`
     : `${dayInWords(restriction.minimum_end_date)} has passed`;
-  return `No sparring until ${until}. Training below sparring is fine.`;
+  return belowSparring
+    ? `No sparring until ${until}. Training below sparring is fine.`
+    : `No sparring until ${until}.`;
 }
 
 /** The statement itself, for a page that already holds the value (the guardian's Safety page). */
-export function MedicalRestrictionStatement({ restriction }: { readonly restriction: unknown }) {
+export function MedicalRestrictionStatement({ restriction, belowSparring = true }: { readonly restriction: unknown; readonly belowSparring?: boolean }) {
   if (!isFamilyMedicalRestriction(restriction)) return null;
   return (
     <section data-testid="medical-restriction-notice" className="space-y-[var(--s2)]">
@@ -97,7 +106,7 @@ export function MedicalRestrictionStatement({ restriction }: { readonly restrict
         <RestrictedMark />
         <h2 className="t-command" style={{ fontSize: 'var(--t-md)' }}>USA Boxing medical restriction on file</h2>
       </div>
-      <p className="t-body">{medicalRestrictionSentence(restriction)}</p>
+      <p className="t-body">{medicalRestrictionSentence(restriction, belowSparring)}</p>
     </section>
   );
 }
@@ -108,14 +117,19 @@ export function MedicalRestrictionUnread() {
 }
 
 /** One read's view: the statement, the neutral line, or nothing for none in force. */
-export function MedicalRestrictionFromRead({ read }: { readonly read: FamilyRestrictionRead }) {
-  if (read.kind === 'in_force') return <MedicalRestrictionStatement restriction={read.restriction} />;
+export function MedicalRestrictionFromRead({ read, belowSparring = true }: { readonly read: FamilyRestrictionRead; readonly belowSparring?: boolean }) {
+  if (read.kind === 'in_force') return <MedicalRestrictionStatement restriction={read.restriction} belowSparring={belowSparring} />;
   if (read.kind === 'unread') return <MedicalRestrictionUnread />;
   return null;
 }
 
-/** The member's own notice: reads /api/pilot/athlete/medical-restriction (self only). */
-export default function MedicalRestrictionNotice() {
+/**
+ * The member's own notice: reads /api/pilot/athlete/medical-restriction (self only).
+ * `hold` is the athlete's own hold read beside it (TrainingHoldBanner's onRead):
+ * "Training below sparring is fine." is said only when that read found no hold.
+ * Without `hold` the notice says it, as before.
+ */
+export default function MedicalRestrictionNotice({ hold }: { readonly hold?: HoldReadOutcome } = {}) {
   // null while reading: nothing is shown until the read has an answer.
   const [read, setRead] = useState<FamilyRestrictionRead | null>(null);
 
@@ -149,5 +163,5 @@ export default function MedicalRestrictionNotice() {
   }, []);
   useRereadOnReturn(readAgain);
 
-  return read ? <MedicalRestrictionFromRead read={read} /> : null;
+  return read ? <MedicalRestrictionFromRead read={read} belowSparring={hold === undefined || hold === 'none'} /> : null;
 }

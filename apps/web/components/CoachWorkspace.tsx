@@ -2811,6 +2811,11 @@ export default function CoachWorkspace() {
      server's order, highest severity first), then family barrier reports
      (newest first). Acknowledged escalations have been seen and leave the
      queue; they stay listed in the panel below. */
+  /* A pain report a coach has marked reviewed (DR-25, OD-2026-11-23-002) is
+     not waiting on anyone (RESTRICT-1, 20B-F3): it leaves the Needs You count
+     and the pager. The Pain reports panel still lists it, marked reviewed. A
+     review made on this page reaches the count at the list's next read. */
+  const waitingPainReports = painReports.filter((report) => report.reviewed === null);
   const floorFocusItems: FocusItem[] = (() => {
     const queue: FocusItem[] = [];
     for (const escalation of escalations) {
@@ -2834,7 +2839,7 @@ export default function CoachWorkspace() {
         },
       });
     }
-    for (const report of painReports) {
+    for (const report of waitingPainReports) {
       queue.push({
         id: `pain:${report.nearMissId}`,
         kind: 'Pain report',
@@ -2949,7 +2954,7 @@ export default function CoachWorkspace() {
       label: 'Pain reports',
       // The same rule as the pager's feed: rows that could not all be drawn make the read failed.
       state: painRead.loading ? 'loading' : painRead.error || painRead.unreadRows > 0 ? 'error' : 'loaded',
-      count: painReports.length,
+      count: waitingPainReports.length,
       floor: painRead.truncated,
       href: '#coach-dashboard-details',
       safety: true,

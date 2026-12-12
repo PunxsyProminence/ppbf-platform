@@ -21,6 +21,8 @@ import MedicalRestrictionNotice, {
   isFamilyMedicalRestriction,
   medicalRestrictionSentence,
 } from './MedicalRestrictionNotice';
+import TrainingHoldBanner, { type HoldReadOutcome } from './TrainingHoldBanner';
+import { useState } from 'react';
 
 const IN_FORCE = { on_file: true, minimum_end_date: '2026-12-01', release_needed: true };
 
@@ -166,5 +168,70 @@ describe('MedicalRestrictionStatement (the guardian)', () => {
   test.each([null, undefined, { on_file: true }])('%p renders nothing', (value) => {
     const { container } = render(<MedicalRestrictionStatement restriction={value} />);
     expect(container.textContent).toBe('');
+  });
+});
+
+/* RESTRICT-1 (REVIEW-3P 20G-F4): with a training hold and a medical
+   restriction both in place, the athlete reads one message. The notice says
+   "Training below sparring is fine." only when the hold read found no hold. */
+describe('beside a training hold, one message', () => {
+  const ALL_TRAINING = {
+    scope: 'all_training',
+    athlete_explanation: 'A week off while your ribs heal.',
+    lift_condition_text: 'A coach check-in on Monday.',
+    placed_at: '2026-11-28T15:00:00.000Z',
+    expires_at: null,
+    placed_by_name: 'Coach Test',
+  };
+
+  /** The two mounted as AthleteWorkspace mounts them: the banner's read goes to the notice. */
+  function Pair() {
+    const [hold, setHold] = useState<HoldReadOutcome>('loading');
+    return (
+      <>
+        <TrainingHoldBanner onRead={setHold} />
+        <MedicalRestrictionNotice hold={hold} />
+      </>
+    );
+  }
+
+  function mockBoth(holdBody: unknown, holdStatus = 200) {
+    const fetchMock = jest.fn(async (input: unknown) => (String(input).includes('/api/pilot/training-holds')
+      ? json(holdBody, holdStatus)
+      : json({ ok: true, medical_restriction: IN_FORCE })));
+    global.fetch = fetchMock as unknown as typeof fetch;
+  }
+
+  test.each([
+    ['an all-training hold', { ok: true, hold: ALL_TRAINING }, 200, 'Training is paused for you right now'],
+    ['a contact-only hold', { ok: true, hold: { ...ALL_TRAINING, scope: 'contact_only' } }, 200, 'Contact work is paused for you right now'],
+    ['a hold that could not be read', {}, 500, 'Talk to your coach about today’s training.'],
+  ])('%s: the hold speaks for training, and the notice keeps only the sparring line', async (_name, body, status, holdWords) => {
+    mockBoth(body, status);
+    const { container } = render(<Pair />);
+    await screen.findByText(holdWords);
+    await screen.findByTestId('medical-restriction-notice');
+    await waitFor(() => expect(container.textContent).not.toContain('Training below sparring is fine.'));
+    expect(container.textContent).toContain('No sparring until December 1, 2026 has passed and a physician’s release is on file.');
+    expect(screen.getByTestId('restricted-mark')).toBeTruthy();
+  });
+
+  test('no hold: the notice says training below sparring is fine, as before', async () => {
+    mockBoth({ ok: true, hold: null });
+    const { container } = render(<Pair />);
+    await screen.findByTestId('medical-restriction-notice');
+    await waitFor(() => expect(container.textContent).toContain('Training below sparring is fine.'));
+    expect(container.textContent).not.toContain('paused for you');
+  });
+
+  test('the sentence without the below-sparring line', () => {
+    expect(medicalRestrictionSentence(IN_FORCE as never, false)).toBe(
+      'No sparring until December 1, 2026 has passed and a physician’s release is on file.',
+    );
+  });
+
+  test('the guardian statement, given no hold, is unchanged', () => {
+    const { container } = render(<MedicalRestrictionStatement restriction={IN_FORCE} />);
+    expect(container.textContent).toContain('Training below sparring is fine.');
   });
 });

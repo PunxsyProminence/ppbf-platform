@@ -1,9 +1,9 @@
 /**
  * @jest-environment jsdom
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-import MedicalRestrictionsPanel from './MedicalRestrictionsPanel';
+import MedicalRestrictionsPanel, { restrictionStateOn } from './MedicalRestrictionsPanel';
 import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
 
 /*
@@ -109,19 +109,87 @@ test('every control on the record form and the rows wears the kiosk size', async
   expect(document.body.innerHTML).not.toMatch(/var\(--t-(sm|xs)\)/);
 });
 
-test.each([
-  ['in_force', 'In force', true],
-  ['release_needed', 'In force — release needed', true],
-  ['not_started', 'Starts later', false],
-  ['lifted', 'Lifted — release on file', false],
-  ['voided', 'Marked entered in error', false],
-])('state %s: the Restricted mark is %s', async (state, words, marked) => {
-  createPersistentRoleSession('coach');
-  respondWith([{ ...ROW, state, ...(state === 'voided' ? { voided_at: '2026-10-02T00:00:00Z', void_reason: 'Wrong member' } : {}) }]);
-  render(<MedicalRestrictionsPanel athletes={ATHLETES} />);
-  fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
-  const line = (await screen.findByText(words, { selector: 'span' })).parentElement!;
-  expect(line.querySelector('[data-testid="restricted-mark"]') !== null).toBe(marked);
+// The panel works each row's state out on the gym day it is showing (RESTRICT-1,
+// 4D-F6), so each row here carries dates that give its state on 2026-10-15.
+const ON_OCT_15: ReadonlyArray<[string, string, boolean, Record<string, unknown>]> = [
+  ['in_force', 'In force', true, { start_date: '2026-10-01', minimum_end_date: '2026-10-30' }],
+  ['release_needed', 'In force — release needed', true, { start_date: '2026-10-01', minimum_end_date: '2026-10-10' }],
+  ['not_started', 'Starts later', false, { start_date: '2026-10-20', minimum_end_date: '2026-11-20' }],
+  ['lifted', 'Lifted — release on file', false, { start_date: '2026-10-01', minimum_end_date: '2026-10-10', release_signed_on: '2026-10-12' }],
+  ['voided', 'Marked entered in error', false, { voided_at: '2026-10-02T00:00:00Z', void_reason: 'Wrong member' }],
+];
+
+describe('the state on the gym day the panel is showing', () => {
+  beforeEach(() => {
+    // Noon at the gym (America/New_York) on 2026-10-15.
+    jest.useFakeTimers({ advanceTimers: true, now: new Date('2026-10-15T16:00:00Z') });
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test.each(ON_OCT_15)('state %s: the Restricted mark is %s', async (state, words, marked, dates) => {
+    createPersistentRoleSession('coach');
+    respondWith([{ ...ROW, state, ...dates }]);
+    render(<MedicalRestrictionsPanel athletes={ATHLETES} />);
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
+    const line = (await screen.findByText(words, { selector: 'span' })).parentElement!;
+    expect(line.querySelector('[data-testid="restricted-mark"]') !== null).toBe(marked);
+  });
+
+  // The panel's copy of the rule is held to the server's in medicalRestrictionsPanelState.test.ts (node: the server module needs it).
+
+  test('a row whose dates are not plain days keeps the state the server sent', () => {
+    const row = { ...ROW, start_date: 'soon', state: 'not_started' } as Parameters<typeof restrictionStateOn>[0];
+    expect(restrictionStateOn(row, '2026-10-15')).toBe('not_started');
+    expect(restrictionStateOn({ ...ROW, state: 'in_force' } as Parameters<typeof restrictionStateOn>[0], null)).toBe('in_force');
+  });
+
+  test('left open across the start date, "Starts later" turns to "In force" with the Restricted mark (4D-F6)', async () => {
+    jest.setSystemTime(new Date('2026-10-20T03:00:00Z')); // 11 PM at the gym on 10-19
+    // No stored role: moving the clock would expire it mid-test. The state line is the same for every staff role.
+    respondWith([{ ...ROW, state: 'not_started', start_date: '2026-10-20', minimum_end_date: '2026-11-20' }]);
+    render(<MedicalRestrictionsPanel athletes={ATHLETES} />);
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
+    await screen.findByText('Starts later', { selector: 'span' });
+    expect(screen.queryByTestId('restricted-mark')).toBeNull();
+
+    // An hour and a minute later it is 10-20 at the gym; no read happens in between.
+    const reads = calls.length;
+    act(() => {
+      jest.advanceTimersByTime(61 * 60_000);
+    });
+    const line = (await screen.findByText('In force', { selector: 'span' })).parentElement!;
+    expect(line.querySelector('[data-testid="restricted-mark"]')).not.toBeNull();
+    expect(screen.queryByText('Starts later')).toBeNull();
+    expect(calls.length).toBe(reads);
+  });
+
+  test('left open past the minimum end date with no release, it says a release is needed', async () => {
+    jest.setSystemTime(new Date('2026-10-31T03:30:00Z')); // 11:30 PM at the gym on 10-30
+    // No stored role: moving the clock would expire it mid-test. The state line is the same for every staff role.
+    respondWith([{ ...ROW, state: 'in_force', start_date: '2026-10-01', minimum_end_date: '2026-10-30' }]);
+    render(<MedicalRestrictionsPanel athletes={ATHLETES} />);
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
+    await screen.findByText('In force', { selector: 'span' });
+    act(() => {
+      jest.advanceTimersByTime(31 * 60_000);
+    });
+    await screen.findByText('In force — release needed', { selector: 'span' });
+  });
+
+  test('a window brought back into focus on a later day shows that day\'s state', async () => {
+    // No stored role: moving the clock would expire it mid-test. The state line is the same for every staff role.
+    respondWith([{ ...ROW, state: 'not_started', start_date: '2026-10-20', minimum_end_date: '2026-11-20' }]);
+    render(<MedicalRestrictionsPanel athletes={ATHLETES} />);
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
+    await screen.findByText('Starts later', { selector: 'span' });
+    jest.setSystemTime(new Date('2026-10-21T16:00:00Z'));
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await screen.findByText('In force', { selector: 'span' });
+  });
 });
 
 test('the read failure, the reading line and a refusal are at the kiosk text size', async () => {

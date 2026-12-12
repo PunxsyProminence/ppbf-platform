@@ -26,7 +26,7 @@ import type { RabbitHoleLessonItem } from './RabbitHole';
 import { ANCHOR_KEY_OPTIONS, anchorLabel } from './rabbitHoleAnchorLabels';
 import ProfileHeader from './ProfileHeader';
 import MyInjuries from './MyInjuries';
-import TrainingHoldBanner from './TrainingHoldBanner';
+import TrainingHoldBanner, { type HoldReadOutcome } from './TrainingHoldBanner';
 import MedicalRestrictionNotice from './MedicalRestrictionNotice';
 import {
   AthleteSummaryPanel,
@@ -1214,6 +1214,8 @@ function EndTrainingControl({ children, failure }: { children: ReactNode; failur
 }
 
 export default function AthleteWorkspace() {
+  /* What the hold banner's last read found, for the restriction notice beside it (RESTRICT-1, 20G-F4). */
+  const [holdRead, setHoldRead] = useState<HoldReadOutcome>('loading');
   /* The workspace opens on How I feel today, Today's first tab (lane AS-8,
      Overwatch Q1 A on #2020; the plan in OD-2026-11-19-007 ruling 1: "opens on
      I'm here and How I feel today"). My Corner is drawn on that tab too, so
@@ -3441,12 +3443,14 @@ export default function AthleteWorkspace() {
             and the Dashboard) it sits inside My Corner, directly after the
             pain report (so a hold can never push Report pain off the first
             screen); on every other tab it stands here, first. */}
-        {!cornerShownOn(activeTab) && <TrainingHoldBanner />}
+        {!cornerShownOn(activeTab) && <TrainingHoldBanner onRead={setHoldRead} />}
         {/* A USA Boxing medical restriction in force (lane P22c, OW25-06 A),
             beside the hold in both places; one neutral "could not be checked"
             line when the read fails (OD-2026-11-17-009 ruling 3); nothing
-            otherwise. */}
-        {!cornerShownOn(activeTab) && <MedicalRestrictionNotice />}
+            otherwise. One message (RESTRICT-1, 20G-F4): the notice says
+            training below sparring is fine only when the hold read found no
+            hold. */}
+        {!cornerShownOn(activeTab) && <MedicalRestrictionNotice hold={holdRead} />}
 
         {/* MY CORNER: the day's actions -- report pain, start and end
             training, coach work, goals -- on How I feel today and the
@@ -3470,7 +3474,7 @@ export default function AthleteWorkspace() {
             onAskShadow={() => setActiveTab('message-coach')}
             checkedOutToday={checkedOutToday}
             checkInFailed={checkInFailed}
-            afterPain={<><TrainingHoldBanner /><MedicalRestrictionNotice /></>}
+            afterPain={<><TrainingHoldBanner onRead={setHoldRead} /><MedicalRestrictionNotice hold={holdRead} /></>}
             endTraining={endTraining}
             afterEnd={afterSparring}
             checkInLineRef={cornerLineRef}
