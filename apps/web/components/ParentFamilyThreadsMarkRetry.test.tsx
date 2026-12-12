@@ -155,3 +155,36 @@ test('a reply whose tries ran out is watched again when Messages is opened again
   await flush();
   expect(watched()).toEqual(['p2']);
 });
+
+test('each reply waits its own 30 seconds: another reply\'s timer does not use up its tries', async () => {
+  const second = { ...THREAD.posts[0], post_id: 'p3', text: 'Bring water.' };
+  const two: GuardianThreadView = { ...THREAD, posts: [THREAD.posts[0], second] };
+  const marked: string[] = [];
+  global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+    if (String(url).endsWith('/family-thread-reads')) {
+      marked.push(String(JSON.parse(String(init?.body)).post_id));
+      return { ok: false, status: 500, json: async () => ({}) } as unknown as Response;
+    }
+    return { ok: true, status: 200, json: async () => ({ ok: true, items: [two] }) } as unknown as Response;
+  }) as unknown as typeof fetch;
+  const Two = () => {
+    const threads = useParentFamilyThreads();
+    return <ParentFamilyThreads threads={threads} childNames={NAMES} activeChildId="ath_2" />;
+  };
+  render(<Two />);
+  await flush();
+  await act(async () => show('p2'));
+  await flush();
+  await act(async () => { jest.advanceTimersByTime(10_000); });
+  await act(async () => show('p3'));
+  await flush();
+  expect(marked).toEqual(['p2', 'p3']);
+
+  // p2's wait ends at 30 s: only p2 is watched. p3 (failed at 10 s) waits until 40 s.
+  await act(async () => { jest.advanceTimersByTime(MARK_RETRY_MS - 10_000); });
+  await flush();
+  expect(watched()).toEqual(['p2']);
+  await act(async () => { jest.advanceTimersByTime(10_000); });
+  await flush();
+  expect(watched().sort()).toEqual(['p2', 'p3']);
+});
