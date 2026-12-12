@@ -87,9 +87,8 @@ it('opens on the template as it is, under "Edit <name>", with each item named by
   for (const label of document.querySelectorAll('label')) expect(label.style.color).toBe('var(--bone-200)');
   // On the kiosk floor, as the page's Issue control is (55px controls on a tablet).
   expect(screen.getByRole('region', { name: 'Edit Boxing Fundamentals 60' })).toHaveAttribute('data-surface', 'kiosk');
-  // Items are edited in place (Q6 = A): no add, remove, reorder or drill swap.
-  expect(screen.queryByRole('button', { name: /add|remove|delete|move|up|down/i })).not.toBeInTheDocument();
-  expect(screen.queryByLabelText(/drill/i)).not.toBeInTheDocument();
+  // Steps are built here too (TPLSTEPS-1, D7; TemplateEditSteps.test.tsx): add, remove, move, drill pick. Nothing is sent until Save.
+  expect(screen.getByRole('button', { name: 'Add a step' })).toBeInTheDocument();
 });
 
 it('sends only what changed; a changed item goes in the whole ordered list, the others by id alone', async () => {

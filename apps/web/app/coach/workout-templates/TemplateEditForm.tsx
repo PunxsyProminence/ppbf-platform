@@ -40,6 +40,13 @@ export const TEMPLATE_EDIT_FORM_KEYS = [
 ] as const;
 
 type ItemValues = Record<ItemKey, string>;
+/** One step on screen: an existing step (item set) keeps its stored row; a new one has none. key is stable across moves. */
+interface Step {
+  key: number;
+  item: Item | null;
+  drill: string;
+  v: ItemValues;
+}
 interface Values {
   text: Record<TextKey, string>;
   difficulty: string;
@@ -47,7 +54,7 @@ interface Values {
   intent: string;
   coachNotes: string;
   requiresAuthorization: boolean;
-  items: ItemValues[];
+  items: Step[];
 }
 
 const asText = (value: string | number | null | undefined) => (value === null || value === undefined ? '' : String(value));
@@ -65,8 +72,27 @@ function initialValues(template: Template, items: readonly Item[]): Values {
     intent: template.intent ?? '',
     coachNotes: template.coach_notes ?? '',
     requiresAuthorization: Boolean(template.requires_coach_authorization),
-    items: items.map((item) => Object.fromEntries(ITEM_FIELDS.map(({ key }) => [key, shown(item, key)])) as ItemValues),
+    items: items.map((item, index) => ({
+      key: index,
+      item,
+      drill: item.drill_id ?? '',
+      v: Object.fromEntries(ITEM_FIELDS.map(({ key }) => [key, shown(item, key)])) as ItemValues,
+    })),
   };
+}
+
+const blankStep = (key: number): Step => ({
+  key, item: null, drill: '',
+  v: { block: '', free_text_drill: '', scale_level: '', duration_minutes: '', rep_count: '', contact_level: 'none', coach_note: '' },
+});
+
+/** What a new step sends: its block and contact level, and each other part only when filled in. */
+function newStepEntry(step: Step): Record<string, unknown> {
+  const entry: Record<string, unknown> = { block: step.v.block, contact_level: step.v.contact_level || 'none' };
+  if (step.drill) entry.drill_id = step.drill;
+  for (const key of ['free_text_drill', 'scale_level', 'coach_note'] as const) if (step.v[key] !== '') entry[key] = step.v[key];
+  for (const key of NUMBER_ITEM_KEYS) if (step.v[key].trim() !== '') entry[key] = numberOrNull(step.v[key]);
+  return entry;
 }
 
 /** A whole number, null when empty, else sent as typed for the route to refuse (text boxes: type="number" reads a typo as empty). */
@@ -88,16 +114,20 @@ function changedParts(template: Template, items: readonly Item[], values: Values
   if (values.requiresAuthorization !== Boolean(template.requires_coach_authorization)) {
     body.requires_coach_authorization = values.requiresAuthorization;
   }
-  // The route takes the whole ordered list: every item by its id, in order, with only its changed fields.
-  const entries = items.map((item, index) => {
-    const now = values.items[index];
-    const changes = Object.fromEntries(ITEM_FIELDS.filter(({ key }) => now[key] !== shown(item, key)).map(({ key }) => {
-      if (NUMBER_ITEM_KEYS.includes(key)) return [key, numberOrNull(now[key])];
-      return [key, now[key] === '' && key !== 'block' && key !== 'contact_level' ? null : now[key]];
+  // The route takes the whole ordered list: an existing step by its id alone (the server carries every stored field,
+  // so a step that only moved sends nothing else) with only its changed fields; a new step with no id.
+  const entries = values.items.map((step) => {
+    if (!step.item) return { changed: true, entry: newStepEntry(step) };
+    const { item } = step;
+    const changes: Record<string, unknown> = Object.fromEntries(ITEM_FIELDS.filter(({ key }) => step.v[key] !== shown(item, key)).map(({ key }) => {
+      if (NUMBER_ITEM_KEYS.includes(key)) return [key, numberOrNull(step.v[key])];
+      return [key, step.v[key] === '' && key !== 'block' && key !== 'contact_level' ? null : step.v[key]];
     }));
+    if (step.drill !== (item.drill_id ?? '')) changes.drill_id = step.drill === '' ? null : step.drill;
     return { changed: Object.keys(changes).length > 0, entry: { item_id: item.item_id, ...changes } };
   });
-  if (entries.some((entry) => entry.changed)) body.items = entries.map((entry) => entry.entry);
+  const reshaped = values.items.length !== items.length || values.items.some((step, index) => step.item?.item_id !== items[index].item_id);
+  if (reshaped || entries.some((entry) => entry.changed)) body.items = entries.map((entry) => entry.entry);
   return Object.keys(body).length > 0 ? body : null;
 }
 
@@ -165,6 +195,10 @@ export default function TemplateEditForm({
   // A save with no known outcome may have written: no later refusal may then say nothing changed.
   const [earlierUnknown, setEarlierUnknown] = useState(false);
   const [stale, setStale] = useState(false);
+  const [drills, setDrills] = useState<{ status: 'idle' | 'loading' | 'ready' | 'failed'; list: { id: string; name: string }[] }>({ status: 'idle', list: [] });
+  const [focusAt, setFocusAt] = useState<{ key: number; target: 'block' | 'up' | 'down' | 'add' } | null>(null);
+  const nextKey = useRef(items.length);
+  const sectionRef = useRef<HTMLElement | null>(null);
   const savingRef = useRef(false);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const alertRef = useRef<HTMLDivElement | null>(null);
@@ -174,6 +208,12 @@ export default function TemplateEditForm({
     headingRef.current?.focus({ preventScroll: true });
     headingRef.current?.scrollIntoView?.({ block: 'center' });
   }, []);
+  useEffect(() => { // After add or move, focus stays with the step the coach just worked on.
+    if (!focusAt) return;
+    const find = (target: string) => sectionRef.current?.querySelector<HTMLElement>(`[data-step="${focusAt.key}"][data-target="${target}"]:not(:disabled)`);
+    (find(focusAt.target) ?? find('up') ?? find('down') ?? find('block'))?.focus();
+    setFocusAt(null);
+  }, [focusAt]);
   useEffect(() => { // Save disables itself while it runs; focus goes to what went wrong, not the page.
     if (error) alertRef.current?.focus();
   }, [error]);
@@ -202,7 +242,7 @@ export default function TemplateEditForm({
       const payload = (await response.json().catch(() => ({}))) as {
         error?: string; changed?: unknown; template_id?: unknown; version?: unknown;
       };
-      if (!response.ok) throw new Error(payload.error ? inFormWords(payload.error, itemNames) : SAVE_FAILED);
+      if (!response.ok) throw new Error(payload.error ? inFormWords(payload.error, stepNames) : SAVE_FAILED);
       if (payload.changed === false) {
         onSaved({ changed: false });
       } else if (payload.changed === true && typeof payload.template_id === 'string' && typeof payload.version === 'number') {
@@ -225,7 +265,50 @@ export default function TemplateEditForm({
   }
 
   const setItem = (index: number, key: ItemKey, value: string) =>
-    setValues((prev) => ({ ...prev, items: prev.items.map((item, at) => (at === index ? { ...item, [key]: value } : item)) }));
+    setValues((prev) => ({ ...prev, items: prev.items.map((step, at) => (at === index ? { ...step, v: { ...step.v, [key]: value } } : step)) }));
+  const setDrill = (index: number, drill: string) =>
+    setValues((prev) => ({ ...prev, items: prev.items.map((step, at) => (at === index ? { ...step, drill } : step)) }));
+  const addStep = () => {
+    const key = nextKey.current++;
+    setValues((prev) => ({ ...prev, items: [...prev.items, blankStep(key)] }));
+    setFocusAt({ key, target: 'block' });
+  };
+  const removeStep = (index: number) => {
+    const neighbour = values.items[index + 1] ?? values.items[index - 1];
+    setValues((prev) => ({ ...prev, items: prev.items.filter((_, at) => at !== index) }));
+    setFocusAt(neighbour ? { key: neighbour.key, target: 'add' } : null);
+  };
+  const moveStep = (index: number, by: -1 | 1) => {
+    const key = values.items[index].key;
+    setValues((prev) => {
+      const next = [...prev.items];
+      [next[index], next[index + by]] = [next[index + by], next[index]];
+      return { ...prev, items: next };
+    });
+    setFocusAt({ key, target: by === -1 ? 'up' : 'down' });
+  };
+  /** The gym's drills, read once from the existing list route when the coach asks to choose one. A failure is said, never read as "no drill". */
+  async function loadDrills() {
+    if (drills.status === 'loading' || drills.status === 'ready') return;
+    setDrills({ status: 'loading', list: [] });
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/drills`, { credentials: 'include' });
+      if (!response.ok) throw new Error('drills');
+      const payload = (await response.json()) as { items?: { drill_id?: unknown; name?: unknown; active?: unknown }[] };
+      if (!Array.isArray(payload.items)) throw new Error('drills');
+      const list = payload.items
+        .filter((drill) => drill.active !== false && typeof drill.drill_id === 'string' && typeof drill.name === 'string')
+        .map((drill) => ({ id: drill.drill_id as string, name: drill.name as string }));
+      setDrills({ status: 'ready', list });
+    } catch {
+      setDrills({ status: 'failed', list: [] });
+    }
+  }
+  /** Each step's name by its place now: an existing step keeps its words, a new one is "New step". */
+  const stepNames = values.items.map((step, index) => {
+    const base = step.item ? itemNames[step.key]?.replace(/^\d+\.\s*/, '') ?? 'Step' : 'New step';
+    return `${index + 1}. ${base}`;
+  });
   const select = (fieldId: string, value: string, list: readonly string[], onChange: (value: string) => void, show: (value: string) => string, extra?: Record<string, string>) => (
     <select id={fieldId} {...extra} value={value} onChange={(event) => onChange(event.target.value)} className="select input--kiosk">
       {optionsFor(list, value).map((option) => <option key={option} value={option}>{show(option)}</option>)}
@@ -234,7 +317,7 @@ export default function TemplateEditForm({
 
   return (
     // The page's own inset and kiosk floor, as the Issue control wears them (page.tsx IssueToAthlete).
-    <section data-surface="kiosk" aria-labelledby={id('heading')} className="space-y-[var(--s4)] rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s4)]">
+    <section ref={sectionRef} data-surface="kiosk" aria-labelledby={id('heading')} className="space-y-[var(--s4)] rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s4)]">
       <h3 id={id('heading')} ref={headingRef} tabIndex={-1} className="t-command text-[length:var(--t-md)]">Edit {template.name}</h3>
 
       <fieldset disabled={saving || busy} className="min-w-0 space-y-[var(--s4)]">
@@ -273,37 +356,66 @@ export default function TemplateEditForm({
 
         <fieldset className="min-w-0 space-y-[var(--s4)]">
           <legend className="t-command mb-[var(--s3)] text-[length:var(--t-md)]">The blocks</legend>
-          {items.map((item, index) => (
-            <fieldset key={item.item_id} className="min-w-0 rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s4)]">
-              <legend id={id(`item-${index}`)} className="mb-[var(--s2)] text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">{itemNames[index]}</legend>
-              <div className="grid gap-[var(--s4)] md:grid-cols-2">
-                {ITEM_FIELDS.map(({ key, label }) => {
-                  const fieldId = id(`item-${index}-${key}`);
-                  const named = { 'aria-labelledby': `${id(`item-${index}`)} ${fieldId}-label` };
-                  const value = values.items[index][key];
-                  const onChange = (next: string) => setItem(index, key, next);
-                  let control;
-                  if (key === 'contact_level') {
-                    control = select(fieldId, value, VOCABULARIES.contact_level.values, onChange, humanizeContactLevel, named);
-                  } else if (key === 'scale_level') {
-                    control = select(fieldId, value, ['', ...VOCABULARIES.scale_level.values], onChange, (level) => (level === '' ? 'None' : scaleLevelName(level)), named);
-                  } else if (NUMBER_ITEM_KEYS.includes(key)) {
-                    control = <input id={fieldId} {...named} type="text" inputMode="numeric" value={value} onChange={(event) => onChange(event.target.value)} className="input input--kiosk" />;
-                  } else if (key === 'block') {
-                    control = <input id={fieldId} {...named} value={value} onChange={(event) => onChange(event.target.value)} maxLength={200} className="input input--kiosk" />;
-                  } else {
-                    control = <textarea id={fieldId} {...named} value={value} onChange={(event) => onChange(event.target.value)} rows={2} maxLength={1000} className="textarea input--kiosk" />;
-                  }
-                  return (
-                    <div key={key} className={key === 'free_text_drill' || key === 'coach_note' ? 'field md:col-span-2' : 'field'}>
-                      <label id={`${fieldId}-label`} htmlFor={fieldId} {...LABEL}>{label}</label>
-                      {control}
-                    </div>
-                  );
-                })}
-              </div>
-            </fieldset>
-          ))}
+          {values.items.map((step, index) => {
+            const stepId = (suffix: string) => id(`item-${step.key}${suffix}`);
+            const last = values.items.length - 1;
+            const control = 'btn btn--ghost disabled:cursor-not-allowed disabled:opacity-60';
+            // The drill as the step holds it is always an option, named from the stored row, so a drill the list does not
+            // carry (retired, or not loaded yet) never reads as "no library drill".
+            const heldName = step.item ? step.item.head_drill_name ?? step.item.drill_name ?? 'The drill now on this step' : '';
+            const listed = drills.list.some((drill) => drill.id === step.drill);
+            return (
+              <fieldset key={step.key} className="min-w-0 rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s4)]">
+                <legend id={stepId('')} className="mb-[var(--s2)] text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">{stepNames[index]}</legend>
+                <div className="mb-[var(--s3)] flex flex-wrap gap-[var(--s3)]">
+                  <button type="button" data-step={step.key} data-target="up" aria-describedby={stepId('')} disabled={index === 0} onClick={() => moveStep(index, -1)} className={control}>Move up</button>
+                  <button type="button" data-step={step.key} data-target="down" aria-describedby={stepId('')} disabled={index === last} onClick={() => moveStep(index, 1)} className={control}>Move down</button>
+                  <button type="button" data-step={step.key} data-target="remove" aria-describedby={stepId('')} disabled={values.items.length === 1} onClick={() => removeStep(index)} className={control}>Remove step</button>
+                </div>
+                <div className="grid gap-[var(--s4)] md:grid-cols-2">
+                  <div className="field md:col-span-2">
+                    <label id={stepId('-drill-label')} htmlFor={stepId('-drill')} {...LABEL}>Library drill</label>
+                    <select id={stepId('-drill')} aria-labelledby={`${stepId('')} ${stepId('-drill-label')}`} value={step.drill} onChange={(event) => setDrill(index, event.target.value)} className="select input--kiosk">
+                      <option value="">No library drill (words below)</option>
+                      {step.drill !== '' && !listed && <option value={step.drill}>{heldName || 'The drill chosen for this step'}</option>}
+                      {drills.list.map((drill) => <option key={drill.id} value={drill.id}>{drill.name}</option>)}
+                    </select>
+                    {drills.status !== 'ready' && (
+                      <button type="button" onClick={() => void loadDrills()} disabled={drills.status === 'loading'} className="btn btn--ghost mt-[var(--s2)]">
+                        {drills.status === 'loading' ? 'Loading drills…' : drills.status === 'failed' ? 'Try loading the drills again' : 'Choose from the gym’s drills'}
+                      </button>
+                    )}
+                  </div>
+                  {ITEM_FIELDS.map(({ key, label }) => {
+                    const fieldId = stepId(`-${key}`);
+                    const named = { 'aria-labelledby': `${stepId('')} ${fieldId}-label` };
+                    const value = step.v[key];
+                    const onChange = (next: string) => setItem(index, key, next);
+                    let field;
+                    if (key === 'contact_level') {
+                      field = select(fieldId, value, VOCABULARIES.contact_level.values, onChange, humanizeContactLevel, named);
+                    } else if (key === 'scale_level') {
+                      field = select(fieldId, value, ['', ...VOCABULARIES.scale_level.values], onChange, (level) => (level === '' ? 'None' : scaleLevelName(level)), named);
+                    } else if (NUMBER_ITEM_KEYS.includes(key)) {
+                      field = <input id={fieldId} {...named} type="text" inputMode="numeric" value={value} onChange={(event) => onChange(event.target.value)} className="input input--kiosk" />;
+                    } else if (key === 'block') {
+                      field = <input id={fieldId} {...named} data-step={step.key} data-target="block" value={value} onChange={(event) => onChange(event.target.value)} maxLength={200} className="input input--kiosk" />;
+                    } else {
+                      field = <textarea id={fieldId} {...named} value={value} onChange={(event) => onChange(event.target.value)} rows={2} maxLength={1000} className="textarea input--kiosk" />;
+                    }
+                    return (
+                      <div key={key} className={key === 'free_text_drill' || key === 'coach_note' ? 'field md:col-span-2' : 'field'}>
+                        <label id={`${fieldId}-label`} htmlFor={fieldId} {...LABEL}>{label}</label>
+                        {field}
+                      </div>
+                    );
+                  })}
+                </div>
+              </fieldset>
+            );
+          })}
+          {drills.status === 'failed' && <p role="alert" className="text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]"><span aria-hidden="true">▲</span> The drill list could not be loaded. The drill this step already has is kept.</p>}
+          <button type="button" data-step="add" onClick={addStep} className="btn btn--ghost">Add a step</button>
         </fieldset>
       </fieldset>
 
