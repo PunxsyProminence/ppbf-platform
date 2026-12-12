@@ -77,7 +77,9 @@ interface FilmStudyProposal {
 
 interface ProposalEscalation {
   rule_name: string | null;
-  severity: string;
+  // null only on this page, for a filing the server says already exists
+  // (409) until the queue re-read brings its stored severity.
+  severity: string | null;
 }
 
 // Mirrors ComplianceRule in src/server/pilot/compliance.ts (the rows
@@ -651,13 +653,18 @@ export default function CoachVideoAnalysisPage() {
           throw new Error(err.error ?? `Could not escalate to Compliance (${res.status}).`);
         }
       }
+      // A new filing was made at the rule's severity, which the page sent. An
+      // existing one (409) may have been filed at another severity, so none is
+      // shown for it until the queue is re-read and carries the stored one.
+      const alreadyFiled = !res.ok;
       setEscalatedProposals((current) => ({
         ...current,
         [proposal.proposal_id]: [
           ...(current[proposal.proposal_id] ?? []),
-          { rule_name: rule.rule_name, severity: rule.severity },
+          { rule_name: rule.rule_name, severity: alreadyFiled ? null : rule.severity },
         ],
       }));
+      if (alreadyFiled) loadProposals();
       setProposalsError('');
     } catch (err) {
       setProposalsError(err instanceof Error ? err.message : 'Could not escalate to Compliance.');
@@ -1250,7 +1257,7 @@ export default function CoachVideoAnalysisPage() {
                     <p className="t-data mt-[var(--s3)] text-[color:var(--bone-300)]">
                       Filed as a compliance violation under{' '}
                       {escalationsFor(p)
-                        .map((filing) => `\u201c${filing.rule_name ?? 'a compliance rule'}\u201d (${filing.severity})`)
+                        .map((filing) => `\u201c${filing.rule_name ?? 'a compliance rule'}\u201d${filing.severity ? ` (${filing.severity})` : ''}`)
                         .join(', ')}
                       . This observation still needs its own verdict.
                     </p>
