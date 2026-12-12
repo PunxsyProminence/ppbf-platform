@@ -2218,7 +2218,7 @@ describe('A-FIN-06: a coach cancels open assigned work', () => {
     });
   });
 
-  test('WATCHED-1: the button is not drawn on the coach\'s own athlete record, and a refusal is shown', async () => {
+  test('WATCHED-1: the button is not drawn on the coach\'s own athlete record', async () => {
     const sent: Sent[] = [];
     const { fetchMock } = gymServer(sent, { assignments: [ASSIGNED] });
     const withSession = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
@@ -2227,6 +2227,16 @@ describe('A-FIN-06: a coach cancels open assigned work', () => {
     await renderWithAthlete(withSession);
     await screen.findByRole('heading', { name: 'Assigned Drills (1)' });
     expect(screen.queryByRole('button', { name: /^Log what I watched: / })).toBeNull();
+  });
+
+  test('WATCHED-1: reps that are not a whole number are refused on screen, nothing is sent', async () => {
+    const sent: Sent[] = [];
+    await openBoard(sent, { assignments: [ASSIGNED] });
+    await click(screen.getByRole('button', { name: 'Log what I watched: Jab return' }));
+    fireEvent.change(screen.getByLabelText('Reps (optional)'), { target: { value: '2.5' } });
+    await click(screen.getByRole('button', { name: 'Save as verified' }));
+    expect(screen.getByRole('alert').textContent).toMatch(/whole number/);
+    expect(writes(sent)).toHaveLength(0);
   });
 
   test('WATCHED-1: a refused save says why and leaves the form open', async () => {

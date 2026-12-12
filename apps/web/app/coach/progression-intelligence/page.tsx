@@ -443,6 +443,8 @@ export default function CoachProgressionIntelligencePage() {
     setCancelFailure(null);
     setGapMoveFailure(null);
     setCancelNotice('');
+    setWatched(null);
+    setWatchedFailure(null);
     // 21C-F1: text typed for one athlete is never left to be saved on the next. Both forms close
     // and empty. A save already in flight lands on the athlete it started for (handleCreateGap).
     setShowGapForm(false);
@@ -879,8 +881,8 @@ export default function CoachProgressionIntelligencePage() {
     const athleteId = selectedAthlete;
     const { reps, notes, key } = watched;
     const repsNumber = reps.trim() === '' ? undefined : Number(reps);
-    if (repsNumber !== undefined && (!Number.isFinite(repsNumber) || repsNumber < 0)) {
-      setWatchedFailure({ assignmentId, message: 'Reps must be a number, or left empty.' });
+    if (repsNumber !== undefined && (!Number.isInteger(repsNumber) || repsNumber < 0 || repsNumber > 100000)) {
+      setWatchedFailure({ assignmentId, message: 'Reps must be a whole number, or left empty.' });
       return;
     }
     setBusy(true);
@@ -901,8 +903,13 @@ export default function CoachProgressionIntelligencePage() {
         }),
       });
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error((err as { error?: string }).error || 'Not saved. Try again.');
+        const err = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+        // The first save may have landed with its answer lost: show what is stored.
+        if (err.code === 'COMPLETION_KEY_REUSED' && selectedAthleteRef.current === athleteId) {
+          setWatched(null);
+          await reloadAthleteData(athleteId);
+        }
+        throw new Error(err.error || 'Not saved. Try again.');
       }
       if (selectedAthleteRef.current !== athleteId) return;
       setWatched(null);
