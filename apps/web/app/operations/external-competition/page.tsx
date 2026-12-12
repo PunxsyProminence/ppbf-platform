@@ -101,6 +101,12 @@ export default function ExternalCompetitionPlatformPage() {
   const [entries, setEntries] = useState<EntryRow[]>([]);
   const [entriesLoading, setEntriesLoading] = useState(false);
   const [athletes, setAthletes] = useState<AthleteOption[]>([]);
+  /* Whether the athlete list for the entry picker could not be read. An empty
+     picker after a failed read says so and offers a retry; it is not "no
+     athletes". Kept apart from errorMessage on purpose. */
+  const [athletesUnreadable, setAthletesUnreadable] = useState(false);
+  // Each read takes a ticket; an answer that is not the newest read is dropped.
+  const athletesTicket = useRef(0);
   const [entryAthleteId, setEntryAthleteId] = useState('');
   const [resultFor, setResultFor] = useState<string | null>(null);
   const [resultForm, setResultForm] = useState(EMPTY_RESULT_FORM);
@@ -173,27 +179,29 @@ export default function ExternalCompetitionPlatformPage() {
     return () => controller.abort();
   }, [selectedCompetitionId, reloadEntries]);
 
-  // Athlete options for the entry picker, loaded once. A viewer whose role
-  // gets an empty or refused list simply sees no options -- the entry POST
-  // is the real gate.
+  // Athlete options for the entry picker, read on mount and again by "Try
+  // again". A refused answer or a failed read marks the list unreadable; a read
+  // that succeeds clears the mark. The entry POST is still the real gate.
+  const loadAthletes = useCallback(async (signal?: AbortSignal) => {
+    const ticket = ++athletesTicket.current;
+    const stale = () => signal?.aborted || ticket !== athletesTicket.current;
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/athletes/list`, { credentials: 'include', signal });
+      if (!response.ok) throw new Error('athletes refused');
+      const payload = (await response.json()) as { items?: AthleteOption[] };
+      if (stale()) return;
+      setAthletes(payload.items ?? []);
+      setAthletesUnreadable(false);
+    } catch {
+      if (!stale()) setAthletesUnreadable(true);
+    }
+  }, []);
+
   useEffect(() => {
     const controller = new AbortController();
-    void (async () => {
-      try {
-        const response = await fetch(`${apiBase()}/api/pilot/athletes/list`, {
-          credentials: 'include',
-          signal: controller.signal,
-        });
-        if (!response.ok) return;
-        const payload = (await response.json()) as { items?: AthleteOption[] };
-        if (controller.signal.aborted) return;
-        setAthletes(payload.items ?? []);
-      } catch {
-        // Silent: the picker degrades to empty; entry reads still render.
-      }
-    })();
+    void loadAthletes(controller.signal);
     return () => controller.abort();
-  }, []);
+  }, [loadAthletes]);
 
   const handleCreate = async () => {
     setBusy(true);
@@ -605,6 +613,14 @@ export default function ExternalCompetitionPlatformPage() {
                                     <option key={athlete.athlete_id} value={athlete.athlete_id}>{athlete.full_name}</option>
                                   ))}
                                 </select>
+                                {athletesUnreadable && (
+                                  <p className="t-body mt-[var(--s2)]" role="status">
+                                    The athlete list could not be read.{' '}
+                                    <button type="button" className="btn btn--ghost" onClick={() => void loadAthletes()}>
+                                      Try again
+                                    </button>
+                                  </p>
+                                )}
                               </div>
                               <div>
                                 <button type="button" className="btn" disabled={busy || !entryAthleteId} onClick={() => void handleAddEntry()}>

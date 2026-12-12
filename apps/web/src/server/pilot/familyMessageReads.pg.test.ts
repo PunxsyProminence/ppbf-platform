@@ -356,6 +356,8 @@ describe('family message reads migration (FC-04)', () => {
       // it (a key needs the column set, not the order) -- so only readiness can say it is wrong.
       await client.query('drop table pilot.family_message_reads');
       await client.query('alter table pilot.family_message_replies drop constraint pilot_family_message_replies_note_fk');
+      // The barrier reports' handled marks key to the same index (COACHNEED-1 PR b).
+      await client.query('drop table pilot.barrier_report_handled_marks');
       await client.query('drop index pilot.uq_pilot_coach_observations_org_note_athlete');
       await client.query(
         'create unique index uq_pilot_coach_observations_org_note_athlete on pilot.coach_observations(note_id, organization_id, athlete_id)',

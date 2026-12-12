@@ -1,3 +1,4 @@
+import { isBuiltInProtocolId } from '../../assessmentResults';
 import type { DbClient } from '../actor';
 import { type CellInput, canonicalRow, sha256Hex } from '../canonical';
 import { datasetSpec } from '../specs';
@@ -253,6 +254,18 @@ export const ASSESSMENT_CATALOG_ENGINE: DatasetEngine = {
             line: row.line,
             column: 'name',
             message: `another active protocol, ${String(holder.protocol_id)} v${String(holder.protocol_version)}, already has the name '${row.values.name}'`,
+          });
+        }
+      }
+      // A built-in id (ppbf-*): the app's own saves need its active version 1, so no import may write it.
+      for (const row of file.rows) {
+        if (isBuiltInProtocolId(row.values.protocol_id)) {
+          findings.push({
+            code: 'bad_id',
+            file: file.path,
+            line: row.line,
+            column: 'protocol_id',
+            message: `'${row.values.protocol_id}' is one of the gym's built-in assessment protocols and cannot be imported; give your protocol a different protocol_id`,
           });
         }
       }
