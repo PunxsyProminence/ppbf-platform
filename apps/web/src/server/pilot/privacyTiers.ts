@@ -886,6 +886,9 @@ export const PUBLIC_SURFACE_FORBIDDEN_TABLES: readonly string[] = [
   // Who on the staff marked that they reached out to an athlete on the stopped-coming list, and
   // when (lane W4-6, OW27-33 B). Staff only; no note is recorded, but it is still a child's record.
   'pilot.athlete_reached_out_marks',
+  // Who on the staff marked a family's barrier report handled, and when (COACHNEED-1, 23B-F5).
+  // Staff only; no note is recorded, but it says something was done about a child's home.
+  'pilot.barrier_report_handled_marks',
   // A workout issued to one child: the coach's note and the contact level
   // beside each step (lane P7c). Two entries: neither name prefixes the other.
   'pilot.workout_issues',

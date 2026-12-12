@@ -226,6 +226,18 @@ describe('an adult reads their own results', () => {
     expect(JSON.stringify(body)).not.toContain('null');
   });
 
+  test('an empty shuttle number is sent as null and a real 0 value stays 0', async () => {
+    const shuttle = HISTORY.find((e) => e.kind === 'shuttle');
+    const jump = HISTORY.find((e) => e.kind === 'jump');
+    mockHistory.mockResolvedValue({
+      entries: [{ ...shuttle!, shuttle: Number.NaN }, { ...jump!, value: 0 }],
+      truncated: false,
+    });
+    const body = JSON.parse((await answer()).text);
+    expect(body.results[0].shuttle).toBeNull();
+    expect(body.results[1].value).toBe(0);
+  });
+
   test('a cut list says so', async () => {
     mockHistory.mockResolvedValue({ entries: HISTORY, truncated: true });
     expect(JSON.parse((await answer()).text).results_truncated).toBe(true);

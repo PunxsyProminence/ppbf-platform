@@ -13,7 +13,7 @@ const json = (body: unknown, ok = true) => ({ ok, json: async () => body }) as R
 
 const ROSTER = { items: [{ athlete_id: 'ath-1', full_name: 'Test Athlete One' }] };
 const ON_PLAN = [{ athlete_id: 'ath-1', full_name: 'Test Athlete One', last_marked_on: '2026-12-02' }];
-const TEMPLATE = { template_id: 'wt-1', name: 'Hold Position' };
+const TEMPLATE = { template_id: 'wt-1', name: 'Hold Position', withdrawn: false };
 function session(id: string, week: number, state: 'done' | 'skipped' | null, template: typeof TEMPLATE | null = TEMPLATE) {
   return { block_session_id: id, ordinal: week, week, day: 'Monday', template, state, marked_on: state ? '2026-12-02' : null, issue_id: null };
 }
@@ -126,6 +126,24 @@ describe('Where an athlete is on this plan', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Mark done' })[0]);
     expect(await screen.findByText('A session cannot be marked for a day that has not happened yet.')).toBeInTheDocument();
     expect(screen.queryByText('Marked done.')).toBeNull();
+  });
+
+  it('says a withdrawn template is withdrawn and offers no Issue for it (26D-F12)', async () => {
+    const withdrawn = { ...TEMPLATE, withdrawn: true };
+    mockServer([plan({ blocks: [{ block_id: 'b2', block_order: 2, title: 'Week 2', status: 'active', starts_on: '2026-12-08', ends_on: '2026-12-14', sessions: [session('s3', 3, null, withdrawn)] }] })]);
+    await openFor();
+    const row = (await screen.findByText('Week 3, Monday: Hold Position')).closest('li') as HTMLElement;
+    expect(within(row).queryByRole('button', { name: 'Issue this session' })).toBeNull();
+    expect(within(row).getByText('This workout template has been withdrawn, so it cannot be issued.')).toBeInTheDocument();
+  });
+
+  it('shows a skipped session of a completed block without a day and without Undo (26D-F6)', async () => {
+    const derived = { ...session('s9', 1, 'skipped'), marked_on: null };
+    mockServer([plan({ next: null, blocks: [{ block_id: 'b1', block_order: 1, title: 'Week 1', status: 'completed', starts_on: '2026-12-01', ends_on: '2026-12-07', sessions: [derived] }] })]);
+    await openFor();
+    const row = (await screen.findByText('Week 1, Monday: Hold Position')).closest('li') as HTMLElement;
+    expect(within(row).getByText('Skipped (block completed)')).toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: 'Undo' })).toBeNull();
   });
 
   it('issues through the existing issue route, marks nothing, and names the issue on the next Mark done only', async () => {

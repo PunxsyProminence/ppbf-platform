@@ -632,6 +632,10 @@ interface ReviewableSession {
   enjoyment: number | null;
   completed: boolean;
   createdAt: string;
+  /** True when the app closed it for inactivity (close_method auto_inactivity). */
+  closedByApp: boolean;
+  /** The stored close time; '' when absent. */
+  checkedOutAt: string;
 }
 
 function normalizeReviewableSession(row: unknown): ReviewableSession | null {
@@ -669,12 +673,17 @@ function normalizeReviewableSession(row: unknown): ReviewableSession | null {
     enjoyment: isEnjoymentLevel(record.enjoyment) ? record.enjoyment : null,
     completed: Boolean(record.completed_flag),
     createdAt,
+    closedByApp: record.close_method === 'auto_inactivity',
+    checkedOutAt: typeof record.checked_out_at === 'string' ? record.checked_out_at : '',
   };
 }
 
-/** Real stored fields only: the day, whether it was completed, its RPE and the athlete's enjoyment. */
+/** Real stored fields only: the day, whether it was completed (or closed by the app, and when), its RPE and the athlete's enjoyment. */
 function reviewSessionLabel(session: ReviewableSession): string {
-  const status = session.completed ? 'completed' : 'open';
+  const closedAt = session.closedByApp ? formatGymDateTimeShort(session.checkedOutAt) : null;
+  const status = session.closedByApp
+    ? (closedAt ? `closed by the app at ${closedAt}` : 'closed by the app')
+    : session.completed ? 'completed' : 'open';
   const rpe = session.rpe === null ? '' : ` - RPE ${session.rpe}`;
   const enjoyment = session.enjoyment === null ? '' : ` - enjoyed ${session.enjoyment} of 5`;
   return `${formatCalendarDay(session.date.slice(0, 10))} - ${status}${rpe}${enjoyment}`;

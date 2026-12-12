@@ -2499,18 +2499,44 @@ describe('the workspace nav groups its surfaces instead of listing them flat', (
   });
 
   test('after check-out Today says checked out, with the time', async () => {
-    // A session from today that check-out completed; its updated_at is the
-    // check-out stamp, 61 minutes after the check-in so a label read off
+    // A session from today that check-out completed; its checked_out_at is
+    // the check-out stamp, 61 minutes after the check-in so a label read off
     // created_at would show the wrong time. The gym day is taken from
     // created_at, so the row stays today's whatever the clock says.
     const checkedOut = new Date(Date.parse(OPEN_SESSION_CREATED_AT) + 61 * 60 * 1000);
-    storedSessions = [openSessionRow({ completed_flag: true, updated_at: checkedOut.toISOString() })];
+    storedSessions = [openSessionRow({ completed_flag: true, checked_out_at: checkedOut.toISOString(), updated_at: checkedOut.toISOString() })];
     await renderWorkspace();
 
     fireEvent.click(screen.getByRole('button', { name: 'Today' }));
 
     expect(await screen.findByText(`Training ended ${formatGymStamp(checkedOut.toISOString())}`)).toBeTruthy();
     expect(screen.queryByText('Training not started yet')).toBeNull();
+  });
+
+  test('an auto-closed session shows its check-out time, not the later sweep time (28B-F1)', async () => {
+    const checkedOut = new Date(Date.parse(OPEN_SESSION_CREATED_AT) + 40 * 60 * 1000);
+    const sweep = new Date(checkedOut.getTime() + 5 * 60 * 60 * 1000);
+    storedSessions = [openSessionRow({
+      completed_flag: true,
+      close_method: 'auto_inactivity',
+      checked_out_at: checkedOut.toISOString(),
+      updated_at: sweep.toISOString(),
+    })];
+    await renderWorkspace();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Today' }));
+
+    expect(await screen.findByText(`Training ended ${formatGymStamp(checkedOut.toISOString())}`)).toBeTruthy();
+    expect(screen.queryByText(`Training ended ${formatGymStamp(sweep.toISOString())}`)).toBeNull();
+  });
+
+  test('a completed session with only updated_at shows no guessed time (28B-F1)', async () => {
+    storedSessions = [openSessionRow({ completed_flag: true, updated_at: new Date(Date.parse(OPEN_SESSION_CREATED_AT) + 3600_000).toISOString() })];
+    await renderWorkspace();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Today' }));
+
+    expect(await screen.findByText('Training ended today')).toBeTruthy();
   });
 
   test('a check-out from a previous gym day is not counted as today', async () => {
@@ -5246,6 +5272,34 @@ describe('the training card is fed the RPE that was stored, not a substitute', (
   });
 });
 
+// CAPS-1 (19E-F1): the card asks for 60 rows plus the ledger's totals, and
+// counts from the totals, so the 233 seal is reachable.
+describe('the training card counts from the server totals', () => {
+  test('asks for 60 rows and the summary, and shows the ledger count, not the rows', async () => {
+    storedSessions = [openSessionRow({ session_id: 'session_done', completed_flag: true, rpe: '7' })];
+    const inner = global.fetch as unknown as (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+    const seen: string[] = [];
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/api/pilot/sessions/list')) {
+        seen.push(url);
+        return jsonResponse({
+          items: storedSessions,
+          summary: { completed_count: 240, total_count: 251, first_session_date: '2025-03-04' },
+        });
+      }
+      return inner(input, init);
+    }) as unknown as typeof fetch;
+
+    await renderWorkspace();
+    openTab('Dashboard');
+
+    expect(await screen.findByText(/since .*2025/)).toBeTruthy();
+    expect(screen.getByText('240')).toBeTruthy();
+    expect(seen.some((url) => url.includes('limit=60') && url.includes('summary=1'))).toBe(true);
+  });
+});
+
 // THE SELF-REPORT'S PRESENTATION MAY NOT OUT-CLAIM ITS AUTHORITY. #597 removed
 // the check-in slider's power over the generated work, but the copy around it
 // kept the old voice: a card headed "Current Readiness" over a "Readiness to
@@ -6267,7 +6321,7 @@ describe('the Tracks tab', () => {
     expect(await screen.findByText('USA Boxing Track')).toBeTruthy();
     expect(screen.getByText('Collegiate Track')).toBeTruthy();
     expect(screen.queryByText('Non-Contact Track')).toBeNull();
-    expect(screen.queryByText('Nobody has put you on a track yet.')).toBeNull();
+    expect(screen.queryByText('No track has been assigned to you in the app yet.')).toBeNull();
     // Own record: the request names no athlete. The route takes it from the session.
     expect(tracksCalls()).toHaveLength(1);
     expect(tracksCalls()[0].method).toBe('GET');
@@ -6291,7 +6345,7 @@ describe('the Tracks tab', () => {
 
     openTab('Tracks');
 
-    expect(await screen.findByText('Nobody has put you on a track yet.')).toBeTruthy();
+    expect(await screen.findByText('No track has been assigned to you in the app yet.')).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
@@ -6314,7 +6368,7 @@ describe('the Tracks tab', () => {
       openTab('Tracks');
 
       expect(await screen.findByText(/Your tracks could not be read\. If this keeps happening, tell your coach\./)).toBeTruthy();
-      expect(screen.queryByText('Nobody has put you on a track yet.')).toBeNull();
+      expect(screen.queryByText('No track has been assigned to you in the app yet.')).toBeNull();
     },
   );
 
@@ -6325,7 +6379,7 @@ describe('the Tracks tab', () => {
     openTab('Tracks');
 
     expect(await screen.findByText(/Your tracks could not be read\. If this keeps happening, tell your coach\./)).toBeTruthy();
-    expect(screen.queryByText('Nobody has put you on a track yet.')).toBeNull();
+    expect(screen.queryByText('No track has been assigned to you in the app yet.')).toBeNull();
   });
 
   test('the lines nothing ever stored are gone', async () => {
@@ -6333,7 +6387,7 @@ describe('the Tracks tab', () => {
 
     openTab('Tracks');
 
-    await screen.findByText('Nobody has put you on a track yet.');
+    await screen.findByText('No track has been assigned to you in the app yet.');
     expect(screen.queryByText(/Nobody has written this down yet/)).toBeNull();
     expect(screen.queryByText(/request upgrades/)).toBeNull();
     expect(screen.queryByText(/Your program|Where you stand|Support:|Hours you have put in/)).toBeNull();

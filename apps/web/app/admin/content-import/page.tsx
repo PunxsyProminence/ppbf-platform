@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import RefusalStamp from '@/components/RefusalStamp';
 import RoleSessionGate from '@/components/RoleSessionGate';
@@ -45,6 +45,32 @@ interface WrittenDataset {
   inserted?: string[];
   updated?: string[];
   ledgerRows?: number;
+  /** Per kind of record (datasets/index.ts DatasetWriteResult.counts); absent from an older answer. */
+  counts?: Record<string, number>;
+}
+
+/** The names the page gives each kind of record an import writes. */
+const KIND_LABELS: Record<string, string> = {
+  drills_added: 'drills added',
+  drills_revised: 'drills revised',
+  label_sets: 'label sets',
+  stage_links_added: 'stage links added',
+  stage_links_ended: 'stage links ended',
+};
+
+function writtenSummary(written: WrittenDataset): string {
+  const counts = written.counts ?? {};
+  const kinds = Object.entries(counts).filter(([, count]) => count > 0);
+  // Datasets that count only their label and stage-link rows still have their own
+  // records in inserted / updated: show those as added / revised. A dataset that
+  // counts its drills is shown by those counts alone (a revised drill once).
+  const own = (rows?: string[]) => (rows ?? []).filter((row) => !row.startsWith('labels ') && !row.startsWith('stage link ')).length;
+  const countsOwn = 'drills_added' in counts || 'drills_revised' in counts;
+  const rest = countsOwn ? [] : [`${own(written.inserted)} added`, `${own(written.updated)} revised`];
+  const parts = kinds.length > 0
+    ? [...rest, ...kinds.map(([kind, count]) => `${count} ${KIND_LABELS[kind] ?? kind.replace(/_/g, ' ')}`)]
+    : [`${written.inserted?.length ?? 0} added`, `${written.updated?.length ?? 0} revised`];
+  return [...parts, `${written.ledgerRows ?? 0} history rows`].join(', ');
 }
 
 type Result =
@@ -61,7 +87,7 @@ type Result =
 type PromptState =
   | { readonly kind: 'idle' }
   | { readonly kind: 'loading' }
-  | { readonly kind: 'ready'; readonly text: string; readonly copied: boolean }
+  | { readonly kind: 'ready'; readonly text: string; readonly copied: boolean; readonly stale?: boolean }
   | { readonly kind: 'refused'; readonly httpStatus: number; readonly message: string }
   | { readonly kind: 'unreachable' };
 
@@ -196,6 +222,8 @@ function ContentImportScreen() {
   const [applied, setApplied] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
   const [prompt, setPrompt] = useState<PromptState>({ kind: 'idle' });
+  /** Bumped when an apply may have changed the catalog; a prompt fetched before that is stale. */
+  const promptEpoch = useRef(0);
 
   async function choose(chosen: File[]) {
     // A new choice is a new package: the old plan describes files that are
@@ -256,6 +284,8 @@ function ContentImportScreen() {
       // and must be appliable if it still has changes.
       setApplied(commit);
       if (commit) {
+        // The prompt lists the drill catalog; an apply that wrote may have changed it.
+        if (payload.import_id) markPromptStale();
         setResult({
           kind: 'applied',
           importId: payload.import_id ?? null,
@@ -269,6 +299,8 @@ function ContentImportScreen() {
       // claim that nothing happened.
       setPlan(null);
       setApplied(false);
+      // The apply may have reached the server and committed.
+      if (commit) markPromptStale();
       setResult({ kind: 'unknown', during });
     } finally {
       setBusy(null);
@@ -290,37 +322,49 @@ function ContentImportScreen() {
     }
   }
 
+  function markPromptStale() {
+    promptEpoch.current += 1;
+    setPrompt((current) => (current.kind === 'ready' ? { ...current, stale: true, copied: false } : current));
+  }
+
   async function workoutPrompt() {
     // Already fetched: copy straight away, inside the press. A tablet browser
     // may refuse a clipboard write that comes after a network round trip, so
     // the second press is the one that can succeed there -- and a failed
     // refetch can never take away text that is already on screen.
-    if (prompt.kind === 'ready') {
+    if (prompt.kind === 'ready' && !prompt.stale) {
       const text = prompt.text;
       setPrompt({ kind: 'ready', text, copied: await copyText(text) });
       return;
     }
+    // After an import applied, the shown text is out of date: fetch again,
+    // and if that fails keep the old text on screen rather than lose it.
+    const previous = prompt.kind === 'ready' ? prompt : null;
+    const epoch = promptEpoch.current;
     setPrompt({ kind: 'loading' });
     try {
       const response = await fetch(`${apiBase()}/api/pilot/admin/content-import`, { method: 'GET', credentials: 'include' });
       if (!response.ok) {
-        setPrompt({ kind: 'refused', httpStatus: response.status, message: await errorText(response) });
+        if (previous) setPrompt(previous);
+        else setPrompt({ kind: 'refused', httpStatus: response.status, message: await errorText(response) });
         return;
       }
       const payload = (await response.json()) as { prompt?: unknown };
       if (typeof payload.prompt !== 'string' || payload.prompt.trim() === '') {
-        setPrompt({ kind: 'unreachable' });
+        setPrompt(previous ?? { kind: 'unreachable' });
         return;
       }
-      setPrompt({ kind: 'ready', text: payload.prompt, copied: await copyText(payload.prompt) });
+      // An apply that came back while this was in flight makes this text old too.
+      setPrompt({ kind: 'ready', text: payload.prompt, copied: await copyText(payload.prompt), ...(epoch !== promptEpoch.current ? { stale: true } : {}) });
     } catch {
-      setPrompt({ kind: 'unreachable' });
+      setPrompt(previous ?? { kind: 'unreachable' });
     }
   }
 
   const blocking = plan?.blocking ?? [];
   const canApply = plan !== null && !applied && blocking.length === 0 && plan.changes > 0 && busy === null;
   const byOutcome = (outcome: PlanUnitView['outcome']) => (plan?.units ?? []).filter((unit) => unit.outcome === outcome && !unit.retires);
+  const heldCount = (plan?.units ?? []).filter((unit) => unit.outcome === 'held').length;
   const retiring = (plan?.units ?? []).filter((unit) => unit.retires);
 
   return (
@@ -375,7 +419,9 @@ function ContentImportScreen() {
           {prompt.kind === 'ready' ? (
             <div className="field">
               <p className="t-body" role="status">
-                {prompt.copied
+                {prompt.stale
+                  ? 'An import was applied after this was fetched, or the new one could not be fetched, so this list of drills may be out of date. Press the button to get the current prompt.'
+                  : prompt.copied
                   ? 'Copied. Paste it into the AI assistant, then paste your workout under it.'
                   : 'This device would not copy it. Press the button again, or tap the text below to select all of it and copy it yourself.'}
               </p>
@@ -591,7 +637,11 @@ function ContentImportScreen() {
                 {blocking.length > 0 ? (
                   <p className="t-muted">Apply is off: {blocking.length} blocking finding{blocking.length === 1 ? '' : 's'} above.</p>
                 ) : plan.changes === 0 ? (
-                  <p className="t-muted">Nothing to apply: every item is unchanged or absent.</p>
+                  <p className="t-muted">
+                    {heldCount > 0
+                      ? `Nothing to apply: ${heldCount} item${heldCount === 1 ? ' is' : 's are'} held (listed above), and every other item is unchanged or absent. The held items are why nothing applies.`
+                      : 'Nothing to apply: every item is unchanged or absent.'}
+                  </p>
                 ) : null}
               </div>
             ) : null}
@@ -606,7 +656,7 @@ function ContentImportScreen() {
                 {Object.entries(result.written).map(([name, written]) => (
                   <p key={name} className="t-body">
                     {datasetLabel(name)}: <span className="t-data">
-                      {written.inserted?.length ?? 0} added, {written.updated?.length ?? 0} revised, {written.ledgerRows ?? 0} history rows
+                      {writtenSummary(written)}
                     </span>
                   </p>
                 ))}
