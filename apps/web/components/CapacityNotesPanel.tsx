@@ -198,10 +198,11 @@ export default function CapacityNotesPanel({
     // The answer was lost or unreadable, so the save may or may not have
     // happened: read the list before saying anything. The same id is kept, so
     // pressing Add note again cannot make a second copy.
-    // The promise "no second copy" holds only for the same text and id. If the
+    // The promise "no second copy" holds only for the same text AND the same id (typing
+    // renews the id, even if the text is later typed back). If the
     // coach typed on after sending, pressing Add again is a new note with a
     // new id, so the promise is dropped and the list is the thing to check.
-    const unsure = () => (draftNow.current === sentDraft
+    const unsure = () => (draftNow.current === sentDraft && pendingNoteId.current === clientNoteId
       ? 'Press Add note again without changing the text to make sure; it will not make a second copy. Changed text is saved as a new note.'
       : 'The text has changed since it was sent, so adding it again would make a new note. Check the list first.');
     const settle = async () => {
