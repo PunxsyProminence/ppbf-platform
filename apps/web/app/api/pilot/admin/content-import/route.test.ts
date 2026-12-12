@@ -114,6 +114,7 @@ beforeEach(() => {
     audit: { importId: 'imp_1', organizationId: 'org-1', actor: plan().actor, details: {} },
     written: { disciplines: { inserted: ['boxing'], updated: [], ledgerRows: 1 } },
     ledgerRows: 1,
+    minted: new Map(),
   });
   mockMirror.mockResolvedValue(undefined);
   mockDrills.mockResolvedValue([]);
@@ -270,6 +271,65 @@ describe('apply runs the plan that was shown, or nothing', () => {
       'the database changed after the plan was made (plan aaaaaaaaaaaa, now bbbbbbbbbbbb); nothing was written. Plan again and review the new plan.',
     );
     expect(mockMirror).not.toHaveBeenCalled();
+  });
+
+  // 27A-F6: after a browser import the new ids come back, with the files rewritten with them.
+  describe('the new ids, handed back after an import', () => {
+    const TEMPLATE_HEADER = 'organization_id,template_id,lineage_id,version,supersedes_template_id,superseded_at,name,session_type,difficulty,age_band,duration_minutes,intent,coach_notes,requires_coach_authorization,active,created_by_account_id,details,field_labels,evidence,stage_keys';
+    const ITEMS_HEADER = 'organization_id,item_id,template_id,ordinal,block,drill_id,free_text_drill,duration_minutes,rep_count,contact_level,coach_note,scale_level,details';
+    const TEMPLATES = `${TEMPLATE_HEADER}\n{{PPBF_ORG_ID}},new:pad-day,,,,,Pad day,technical,beginner,youth_and_adult,30,Pads,,False,True,{{SEED_ACCOUNT_ID}},,,,\n{{PPBF_ORG_ID}},new:held-day,,,,,Held day,technical,beginner,youth_and_adult,30,Held,,False,True,{{SEED_ACCOUNT_ID}},,,,\n`;
+    const ITEMS = `${ITEMS_HEADER}\n{{PPBF_ORG_ID}},,new:pad-day,1,main,,Pad rounds,10,,none,,,\n{{PPBF_ORG_ID}},,new:held-day,1,main,,Held rounds,10,,none,,,\n`;
+    const PAD = 'wtp_aaaaaaaaaaaaaa';
+    const HELD = 'wtp_bbbbbbbbbbbbbb';
+
+    function applied(importId: string | null) {
+      mockApply.mockResolvedValue({
+        plan: plan({
+          datasets: ['workout-templates'],
+          units: [
+            { dataset: 'workout-templates', key: PAD, packageKey: 'new:pad-day', outcome: 'new', toVersion: 1 },
+            { dataset: 'workout-templates', key: HELD, packageKey: 'new:held-day', outcome: 'held', heldBy: 'held_dependency' },
+          ],
+        }),
+        importId,
+        auditId: importId ? '42' : null,
+        audit: importId ? { importId, organizationId: 'org-1', actor: plan().actor, details: {} } : null,
+        written: {},
+        ledgerRows: 0,
+        minted: new Map([['template', new Map([['new:pad-day', PAD], ['new:held-day', HELD]])]]),
+      });
+    }
+
+    test('lists each new: id the import wrote and returns the files with those ids in place; a held new item keeps its new: name', async () => {
+      applied('imp_1');
+      const response = await post({
+        files: files({ 'seed_workout_templates.csv': TEMPLATES, 'seed_workout_template_items.csv': ITEMS }),
+        commit: true,
+        plan_hash: HASH,
+      });
+      const body = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(body.minted).toEqual([{ kind: 'template', from: 'new:pad-day', to: PAD }]);
+      const byName = Object.fromEntries((body.rewritten_files as { name: string; text: string }[]).map((file) => [file.name, file.text]));
+      expect(Object.keys(byName).sort()).toEqual(['seed_workout_template_items.csv', 'seed_workout_templates.csv']);
+      expect(byName['seed_workout_templates.csv']).toContain(`{{PPBF_ORG_ID}},${PAD},,,,,Pad day,`);
+      expect(byName['seed_workout_templates.csv']).toContain('{{PPBF_ORG_ID}},new:held-day,,,,,Held day,');
+      expect(byName['seed_workout_template_items.csv']).toContain(`{{PPBF_ORG_ID}},,${PAD},1,main,`);
+      expect(byName['seed_workout_template_items.csv']).toContain('{{PPBF_ORG_ID}},,new:held-day,1,main,');
+      expect(byName['seed_workout_templates.csv']).not.toContain('new:pad-day');
+    });
+
+    test('nothing is handed back when the import wrote nothing, or on a check', async () => {
+      applied(null);
+      const nothing = await (await post({ files: files({ 'seed_workout_templates.csv': TEMPLATES }), commit: true, plan_hash: HASH })).json();
+      expect(nothing.minted).toBeUndefined();
+      expect(nothing.rewritten_files).toBeUndefined();
+
+      const checked = await (await post({ files: files({ 'seed_workout_templates.csv': TEMPLATES }) })).json();
+      expect(checked.minted).toBeUndefined();
+      expect(checked.rewritten_files).toBeUndefined();
+    });
   });
 
   test('a plan that blocks at apply is a 409 too', async () => {

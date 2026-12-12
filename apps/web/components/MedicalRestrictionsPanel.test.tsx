@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import MedicalRestrictionsPanel from './MedicalRestrictionsPanel';
 import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
@@ -122,6 +122,104 @@ test.each([
   fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
   const line = (await screen.findByText(words, { selector: 'span' })).parentElement!;
   expect(line.querySelector('[data-testid="restricted-mark"]') !== null).toBe(marked);
+});
+
+/* RESTRICT-1 (REVIEW-3P 4D-F6): a panel left open across a start date or a
+   minimum end date must not keep the state of the day it was read. It reads
+   the list again once the gym day is past the server's `today`, and on focus;
+   the state shown is always the one the server sent. */
+describe('a panel left open reads the list again when the gym day moves on', () => {
+  function respondByDay(byDay: (call: number) => { today: string; state: string }) {
+    calls = [];
+    let gets = 0;
+    global.fetch = jest.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(url), init });
+      const { today, state } = byDay(gets++);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, today, restrictions: [{ ...ROW, state, start_date: '2026-10-20', minimum_end_date: '2026-11-20' }] }),
+      } as Response;
+    }) as unknown as typeof fetch;
+  }
+
+  beforeEach(() => {
+    // 11 PM at the gym (America/New_York) on 2026-10-19.
+    jest.useFakeTimers({ advanceTimers: true, now: new Date('2026-10-20T03:00:00Z') });
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test('"Starts later" turns to "In force" with the Restricted mark once the start date arrives (4D-F6)', async () => {
+    // No stored role: moving the clock would expire it mid-test. The state line is the same for every staff role.
+    respondByDay((call) => (call === 0 ? { today: '2026-10-19', state: 'not_started' } : { today: '2026-10-20', state: 'in_force' }));
+    render(<MedicalRestrictionsPanel athletes={ATHLETES} />);
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
+    await screen.findByText('Starts later', { selector: 'span' });
+    expect(screen.queryByTestId('restricted-mark')).toBeNull();
+
+    // Half an hour on, still 10-19 at the gym: nothing is read.
+    act(() => {
+      jest.advanceTimersByTime(30 * 60_000);
+    });
+    expect(calls).toHaveLength(1);
+
+    // Past midnight at the gym: the list is read again and shows the server's state, the old one kept until then.
+    act(() => {
+      jest.advanceTimersByTime(31 * 60_000);
+    });
+    const line = (await screen.findByText('In force', { selector: 'span' })).parentElement!;
+    expect(line.querySelector('[data-testid="restricted-mark"]')).not.toBeNull();
+    expect(screen.queryByText('Starts later')).toBeNull();
+    expect(calls).toHaveLength(2);
+  });
+
+  test('a device clock ahead of the server re-reads at most once every ten minutes and draws only what the server sent', async () => {
+    respondByDay(() => ({ today: '2026-10-19', state: 'not_started' }));
+    jest.setSystemTime(new Date('2026-10-20T05:00:00Z')); // 1 AM on 10-20 at the gym by this device; the server still says 10-19
+    render(<MedicalRestrictionsPanel athletes={ATHLETES} />);
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
+    await screen.findByText('Starts later', { selector: 'span' });
+    act(() => {
+      jest.advanceTimersByTime(20 * 60_000);
+    });
+    await act(async () => {});
+    expect(calls.length).toBeLessThanOrEqual(3);
+    expect(screen.getByText('Starts later', { selector: 'span' })).toBeTruthy();
+    expect(screen.queryByTestId('restricted-mark')).toBeNull();
+  });
+
+  test('the window brought back into focus reads the list again', async () => {
+    respondByDay((call) => (call === 0 ? { today: '2026-10-19', state: 'not_started' } : { today: '2026-10-20', state: 'in_force' }));
+    render(<MedicalRestrictionsPanel athletes={ATHLETES} />);
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
+    await screen.findByText('Starts later', { selector: 'span' });
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await screen.findByText('In force', { selector: 'span' });
+  });
+
+  test('a re-read that fails says the list was not read, never keeps the old state as if read', async () => {
+    let gets = 0;
+    calls = [];
+    global.fetch = jest.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(url), init });
+      if (gets++ === 0) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, today: '2026-10-19', restrictions: [{ ...ROW, state: 'not_started' }] }) } as Response;
+      }
+      return { ok: false, status: 500, json: async () => ({ error: 'boom' }) } as Response;
+    }) as unknown as typeof fetch;
+    render(<MedicalRestrictionsPanel athletes={ATHLETES} />);
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
+    await screen.findByText('Starts later', { selector: 'span' });
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await screen.findByText('Not read');
+    expect(screen.queryByText('Starts later')).toBeNull();
+  });
 });
 
 test('the read failure, the reading line and a refusal are at the kiosk text size', async () => {
