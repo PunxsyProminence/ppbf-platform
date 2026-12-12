@@ -81,6 +81,18 @@ test('a badge names the note and opens to the full text; its seen tap shows with
   expect(within(card).getByRole('button', { name: 'Hide the note' }).getAttribute('aria-expanded')).toBe('true');
 });
 
+// FLOOR-1 (27D-F5): a finish read back after a reload sends when a showing was already marked seen.
+test('a showing already marked seen is said as seen, with no tap to make again and nothing posted', () => {
+  serve({ status: 200, body: {} });
+  draw(answer([{ ...COVERED, seen_at: '2026-12-02T23:30:00.000000Z' }, { ...PHYSICAL, key: 'usab_pairing', seen_at: null }]));
+  const seenCard = screen.getByTestId('app-note-not_covered_usab');
+  expect(seenCard.textContent).toContain('Seen December 2, 2026 at 6:30 PM.');
+  expect(within(seenCard).queryByRole('button', { name: 'Seen' })).toBeNull();
+  // seen_at null, or absent (every fresh save): the tap as before.
+  expect(within(screen.getByTestId('app-note-usab_pairing')).getByRole('button', { name: 'Seen' })).toBeTruthy();
+  expect(posts).toEqual([]);
+});
+
 test('the seen tap posts exactly { event_id } with credentials, and a 200 shows Seen with the time', async () => {
   serve({ status: 200, body: { ok: true, event: { event_id: EVENT, seen_by_account_id: 'x', seen_at: '2026-12-02T23:30:00.000000Z' } } });
   draw(answer([COVERED]));

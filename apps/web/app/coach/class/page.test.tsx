@@ -129,6 +129,8 @@ function serve(handlers: {
   pain?: () => Response | Promise<Response>;
   /** GET /runs/[runId]/athletes: who is marked here (the End session levels read it, lane SP14). */
   athletes?: () => Response;
+  /** GET /runs?finish_answer=latest: the last finish's answer after a reload (FLOOR-1). Unset: none. */
+  finish?: () => Response;
 } = {}) {
   const posts: Array<Record<string, unknown>> = [];
   const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -139,6 +141,7 @@ function serve(handlers: {
       if (handlers.patch) return handlers.patch(body);
       throw new Error(`Unexpected PATCH: ${url}`);
     }
+    if (url.includes('finish_answer=latest')) return handlers.finish ? handlers.finish() : jsonResponse({ finish: null });
     if (url.includes('classes=today')) {
       if (handlers.classes === 'fail') return jsonResponse({}, false, 500);
       return jsonResponse({ classes: handlers.classes ?? [] });
@@ -1744,5 +1747,85 @@ describe('a class with a plan (SP-4a)', () => {
 
     expect(await screen.findByText('This class runs the plan: Adult plan.')).toBeInTheDocument();
     expect(region).toHaveTextContent('This class runs the plan: Adult plan.');
+  });
+});
+
+// FLOOR-1 (27D-F5; Q2 A on #2644): after a reload or a return, the last finish's answer is read back
+// from what is stored and shown as a fresh finish shows it, until the next start.
+describe('the finish answer after a reload', () => {
+  const STORED_NOTE = {
+    key: 'no_current_physical', athlete_id: 'ath-2', text: 'No current physical on file: test text.',
+    sources: ['EXT-USAMB-PHYS'], lines: [], display: 'full', event_id: '33333333-3333-4333-8333-333333333333',
+  };
+  const FINISH = {
+    run_id: 'ssrun_9',
+    run_state: 'abandoned',
+    ended_at: '2026-11-19T23:00:00.000Z',
+    contact_levels: {
+      state: 'saved',
+      saved: [{ athlete_id: 'ath-2', contact_level: 'controlled_sparring' }],
+      // Stored reasons only: P22's words are not kept, so the reload does not re-word them.
+      not_saved: [{ athlete_id: 'ath-1', reason: 'MEDICAL_RESTRICTION' }],
+    },
+    medical_restriction_notes: [],
+    app_notes: { notes: [STORED_NOTE], unchecked: [] },
+    names: { 'ath-1': 'Ada Reyes', 'ath-2': 'Ben Ortiz' },
+  };
+
+  test('no session live: the line with when it ended, the member held back and the note with Seen, from what is stored', async () => {
+    const { fetchMock } = serve({ finish: () => jsonResponse({ finish: FINISH }) });
+    await open();
+    const line = await screen.findByText(/^This session was recorded as abandoned when it ended on .+\. It is settled and can no longer be changed from this screen\.$/);
+    const outcome = screen.getByTestId('contact-levels-outcome');
+    expect(line.compareDocumentPosition(outcome) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(outcome).getByTestId('contact-levels-member-not-saved')).toHaveTextContent('No contact level was saved for Ada Reyes.');
+    expect(within(outcome).queryByTestId('contact-levels-p22')).toBeNull();
+    expect(within(outcome).getByTestId('app-note-no_current_physical')).toHaveTextContent('About Ben Ortiz.');
+    expect(within(outcome).getByRole('button', { name: 'Seen' })).toBeInTheDocument();
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('finish_answer=latest'))).toHaveLength(1);
+  });
+
+  test('a note already marked seen comes back as seen, with no tap to make again', async () => {
+    serve({ finish: () => jsonResponse({ finish: { ...FINISH, app_notes: { notes: [{ ...STORED_NOTE, seen_at: '2026-11-19T23:05:00.000000Z' }], unchecked: [] } } }) });
+    await open();
+    const card = await screen.findByTestId('app-note-no_current_physical');
+    expect(card.textContent).toMatch(/Seen .+\./);
+    expect(within(card).queryByRole('button', { name: 'Seen' })).toBeNull();
+  });
+
+  test('notes that could not be read are said so, never "no notes"', async () => {
+    serve({ finish: () => jsonResponse({ finish: { ...FINISH, app_notes: null } }) });
+    await open();
+    expect(await screen.findByTestId('app-notes-not-checked')).toHaveTextContent('That does not mean there are none.');
+  });
+
+  test('it goes at the next start, as a fresh answer does', async () => {
+    serve({ finish: () => jsonResponse({ finish: FINISH }), start: () => jsonResponse({ run: plainRun({ run_id: 'ssrun_10' }) }) });
+    await open();
+    await screen.findByTestId('contact-levels-outcome');
+    const start = screen.getByRole('button', { name: 'Start' });
+    await waitFor(() => expect(start).not.toBeDisabled());
+    await act(async () => { fireEvent.click(start); });
+    expect(screen.queryByTestId('contact-levels-outcome')).toBeNull();
+    expect(screen.queryByText(/recorded as abandoned/)).toBeNull();
+  });
+
+  test('a session live: nothing of the last finish is asked for or shown', async () => {
+    const { fetchMock } = serve({ live: () => jsonResponse({ run: plainRun() }), finish: () => jsonResponse({ finish: FINISH }) });
+    await open();
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('finish_answer=latest'))).toHaveLength(0);
+    expect(screen.queryByTestId('contact-levels-outcome')).toBeNull();
+  });
+
+  test.each([
+    ['nothing stored', () => jsonResponse({ finish: null })],
+    ['a failed read', () => jsonResponse({ error: 'boom' }, false, 500)],
+    ['an answer of another shape', () => jsonResponse({ finish: { run_id: 'ssrun_9', run_state: 'in_progress' } })],
+  ])('%s: nothing more than today, never "no notes"', async (_label, finish) => {
+    serve({ finish });
+    await open();
+    expect(await screen.findByRole('button', { name: 'Start' })).toBeInTheDocument();
+    expect(screen.queryByTestId('contact-levels-outcome')).toBeNull();
+    expect(screen.queryByText(/recorded as/)).toBeNull();
   });
 });
