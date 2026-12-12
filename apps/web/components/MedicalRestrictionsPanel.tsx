@@ -242,13 +242,20 @@ export default function MedicalRestrictionsPanel({
       listReadAt.current = null;
     }
     if (!forAthlete) return null;
-    /* A background re-read that fails keeps the list it would have replaced and
-       says when that list was read (31B-F7). Any other failed read -- the first
-       one, or the re-read after a save -- says "Not read": its list is gone, and
-       an older one must not stand as if current. */
-    const failed = (words: string) => {
-      if (quiet && listReadAt.current) setStaleSince(listReadAt.current);
-      else setReadError(words);
+    /* A background re-read that did not get through -- the connection, or the
+       server failing (5xx) -- keeps the list it would have replaced and says when
+       that list was read (31B-F7). A refusal (signed out, not staff, not this
+       athlete's gym: 401, 403, 404) clears the list as before: the viewer may no
+       longer read it. Any other failed read -- the first one, or the re-read
+       after a save -- says "Not read": its list is gone, and an older one must
+       not stand as if current. */
+    const failed = (words: string, status?: number) => {
+      const unreached = status === undefined || status >= 500;
+      if (quiet && unreached && listReadAt.current) setStaleSince(listReadAt.current);
+      else {
+        setReadError(words);
+        setStaleSince(null);
+      }
     };
     try {
       const response = await fetch(
@@ -258,7 +265,7 @@ export default function MedicalRestrictionsPanel({
       const payload = (await response.json().catch(() => ({}))) as { error?: string; restrictions?: unknown; today?: unknown };
       if (!current()) return null;
       if (!response.ok || !Array.isArray(payload.restrictions)) {
-        failed(refusalWords({ error: payload.error, status: response.status }));
+        failed(refusalWords({ error: payload.error, status: response.status }), response.ok ? 500 : response.status);
         return null;
       }
       const shown = payload.restrictions.filter(isStaffRestriction);
@@ -559,7 +566,12 @@ export default function MedicalRestrictionsPanel({
           ) : rows.length === 0 ? (
             // "None on file" only when the server sent none; a row this screen
             // could not show is counted above instead.
-            hiddenCount === 0 ? <p className="t-body">No medical restriction on file for this athlete.</p> : null
+            // After a failed background re-read, an empty list is said as of its read, never as "none" now.
+            hiddenCount === 0 ? (
+              <p className="t-body">
+                {staleSince ? 'No medical restriction was on file when the list was last read.' : 'No medical restriction on file for this athlete.'}
+              </p>
+            ) : null
           ) : (
             <ul className="grid gap-[var(--s3)]" aria-label="Medical restrictions on file">
               {rows.map((row) => {
