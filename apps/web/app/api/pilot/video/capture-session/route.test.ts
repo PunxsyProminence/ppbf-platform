@@ -10,6 +10,7 @@ import {
   getOpenTake,
   getSessionById,
   listTakeFiles,
+  recordSessionJoin,
 } from '@/src/server/pilot/captureSessions';
 import { ConflictError, NotFoundError, ValidationError } from '@/src/server/pilot/errors';
 import { requirePrincipal } from '@/src/server/pilot/http';
@@ -27,6 +28,7 @@ jest.mock('@/src/server/pilot/captureSessions', () => {
     advanceTake: jest.fn(),
     closeRecordingSession: jest.fn(),
     listTakeFiles: jest.fn(),
+    recordSessionJoin: jest.fn(),
   };
 });
 
@@ -61,6 +63,7 @@ const mockGetOpenTake = jest.mocked(getOpenTake);
 const mockAdvance = jest.mocked(advanceTake);
 const mockClose = jest.mocked(closeRecordingSession);
 const mockListFiles = jest.mocked(listTakeFiles);
+const mockRecordJoin = jest.mocked(recordSessionJoin);
 const mockReadMarks = jest.mocked(readTakeMarks);
 const mockReadFacts = jest.mocked(readFileFacts);
 const mockSetMarks = jest.mocked(setTakeMarks);
@@ -111,6 +114,7 @@ beforeEach(() => {
   mockListFiles.mockResolvedValue([]);
   mockReadMarks.mockResolvedValue('not_applied');
   mockReadFacts.mockResolvedValue('not_applied');
+  mockRecordJoin.mockResolvedValue(true);
 });
 
 describe('who may reach the recording session', () => {
@@ -282,6 +286,76 @@ describe('reading the session state', () => {
   });
 });
 
+// VIDSTATE-1 (11E-F3): a join is remembered so a reload puts the phone back
+// in the session it joined. Who may join is exactly as before.
+describe('a join is remembered for the reload (VIDSTATE-1)', () => {
+  test('a coach who joins by code has that join recorded, for the session the lookup found, in the caller\'s gym', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-joiner', organizationId: 'org-a' }));
+
+    const response = await POST(jsonRequest({ action: 'join', join_code: 'H7K2QP' }));
+
+    expect(response.status).toBe(200);
+    expect(mockRecordJoin).toHaveBeenCalledTimes(1);
+    expect(mockRecordJoin).toHaveBeenCalledWith({ organizationId: 'org-a', recordingSessionId: 'rs-1', accountId: 'acct-joiner' });
+  });
+
+  test('a code that matches nothing in this gym records nothing (same 404 as before)', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { organizationId: 'org-b' }));
+    mockFindByCode.mockResolvedValueOnce(null);
+
+    const response = await POST(jsonRequest({ action: 'join', join_code: 'H7K2QP' }));
+
+    expect(response.status).toBe(404);
+    expect(mockRecordJoin).not.toHaveBeenCalled();
+  });
+
+  test.each(['athlete', 'parent', 'board', 'platform_owner'])('%s is refused a join as before, and nothing is recorded', async (role) => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal(role));
+
+    const response = await POST(jsonRequest({ action: 'join', join_code: 'H7K2QP' }));
+
+    expect(response.status).toBe(403);
+    expect(mockFindByCode).not.toHaveBeenCalled();
+    expect(mockRecordJoin).not.toHaveBeenCalled();
+  });
+
+  test('a join whose record could not be written still joins (the record grants nothing)', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach'));
+    mockRecordJoin.mockResolvedValueOnce(false);
+
+    const response = await POST(jsonRequest({ action: 'join', join_code: 'H7K2QP' }));
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual(expect.objectContaining({ ok: true }));
+  });
+
+  test('create, advance and close record no join', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal('coach'));
+    await POST(jsonRequest({ action: 'create', training_context: 'heavy_bag' }));
+    await POST(jsonRequest({ action: 'advance_take', recording_session_id: 'rs-1' }));
+    await POST(jsonRequest({ action: 'close', recording_session_id: 'rs-1' }));
+    expect(mockRecordJoin).not.toHaveBeenCalled();
+  });
+
+  // GO condition 2: a coach who has left the gym (now another role, or signed
+  // in to another gym) is not put back: the role check refuses first, and the
+  // read is scoped to the principal's own gym.
+  test.each(['athlete', 'parent', 'board', 'platform_owner'])('?mine=1 for a former coach now %s is refused and reads nothing', async (role) => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal(role));
+    const response = await GET(getRequest('?mine=1'));
+    expect(response.status).toBe(403);
+    expect(mockFindMine).not.toHaveBeenCalled();
+  });
+
+  test('?mine=1 for a coach now in another gym reads only that gym', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-joiner', organizationId: 'org-new' }));
+    mockFindMine.mockResolvedValueOnce(null);
+    const response = await GET(getRequest('?mine=1'));
+    expect(response.status).toBe(200);
+    expect(mockFindMine).toHaveBeenCalledWith('org-new', 'acct-joiner');
+  });
+});
+
 describe('a reload asks for the caller own open session (TEACH-04)', () => {
   test('returns the session, its join code and its open take, looked up by the caller account and organization', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-me', organizationId: 'org-a' }));
@@ -300,6 +374,24 @@ describe('a reload asks for the caller own open session (TEACH-04)', () => {
     expect(payload.session.current_take.capture_take_id).toBe('take-1');
     // It never reads some other session by an id the caller supplied.
     expect(mockGetSession).not.toHaveBeenCalled();
+  });
+
+  test('says joined: false for a session the caller started, joined: true for one another coach started (VIDSTATE-1)', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-coach' }));
+    mockFindMine.mockResolvedValueOnce(SESSION);
+    const own = (await (await GET(getRequest('?mine=1'))).json()) as { session: { joined: boolean } };
+    expect(own.session.joined).toBe(false);
+
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-joiner' }));
+    mockFindMine.mockResolvedValueOnce(SESSION);
+    const joined = (await (await GET(getRequest('?mine=1'))).json()) as { session: { joined: boolean } };
+    expect(joined.session.joined).toBe(true);
+  });
+
+  test('the other reads carry no joined field (only the reload lookup asks whose it is)', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-joiner' }));
+    const byId = (await (await GET(getRequest('?recording_session_id=rs-1'))).json()) as { session: Record<string, unknown> };
+    expect(byId.session).not.toHaveProperty('joined');
   });
 
   test('nothing open is a 200 with no session, not a 404', async () => {

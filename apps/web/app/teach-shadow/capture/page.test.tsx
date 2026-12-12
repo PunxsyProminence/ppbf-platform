@@ -602,6 +602,30 @@ describe('a reload goes back into the coach own open session (TEACH-04)', () => 
     expect(sessionPosts).toEqual([]);
   });
 
+  // VIDSTATE-1 (OVERWATCH A on #2676): a session this coach JOINED is put
+  // back too, but Finish would end another coach's filming, so the notice
+  // says so and does not suggest it.
+  test('a joined session comes back with its own notice: whose it is, and that Finish ends it for every phone', async () => {
+    resumableSession = { ...SESSION, created_at: '2026-10-01T10:00:00Z', joined: true } as unknown as typeof SESSION;
+
+    await renderPage();
+
+    expect(await screen.findByText('H7K2QP')).toBeInTheDocument();
+    const notice = screen.getByTestId('session-resumed');
+    expect(notice).toHaveTextContent('Picked up the session you joined. Finish session ends it for every phone.');
+    expect(notice).not.toHaveTextContent(/your open session|If this is not the one you meant|started/);
+    expect(sessionPosts).toEqual([]);
+  });
+
+  test('a session the coach started still reads as before when the lookup says joined: false', async () => {
+    resumableSession = { ...SESSION, created_at: '2026-10-01T10:00:00Z', joined: false } as unknown as typeof SESSION;
+
+    await renderPage();
+
+    expect(await screen.findByText('H7K2QP')).toBeInTheDocument();
+    expect(screen.getByTestId('session-resumed')).toHaveTextContent(/Picked up your open session, started .*If this is not the one you meant, press Finish session\./);
+  });
+
   test('a session started on this page carries no "picked up" notice', async () => {
     await openSession();
 

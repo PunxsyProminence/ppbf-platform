@@ -239,29 +239,98 @@ export async function findOpenSessionByJoinCode(
 
 /*
  * THE CALLER'S OWN OPEN SESSION, so a reload can put a coach back where they
- * were. Scoped to the organization AND to the account that started it: a
- * coach's phone is not handed a session some other coach opened, and joining by
- * code stays the only way into someone else's. A phone that merely joined is not
- * found here, because a join is not recorded -- the join code is correlation,
- * not membership.
+ * were: the newest OPEN session in the caller's organization that the caller
+ * either STARTED or JOINED by its code (VIDSTATE-1, 11E-F3). A join is recorded
+ * by recordSessionJoin when the join route has already admitted the caller;
+ * the record grants nothing, it only remembers which session this phone was
+ * in. Scoped to the organization and to the caller's own account, and
+ * open-only, so a finished session (Finish closes it for every phone) is never
+ * handed back. The route's role and organization checks run before this, as
+ * before.
  *
- * Most recent first, because an abandoned earlier session may still be open and
- * the one the coach was last using is the newest.
+ * Newest by when the caller started or last joined it, because an abandoned
+ * earlier session may still be open and the one the coach was last using is
+ * the newest.
+ *
+ * BEFORE THE capture-session-joins MIGRATION IS APPLIED the joins table does
+ * not exist (42P01): the read falls back to the started-only query, exactly
+ * what it was, so a reload behaves as before and never fails.
  */
+const OPEN_SESSION_COLUMNS = `rs.recording_session_id, rs.organization_id, rs.created_by_account_id,
+            rs.training_context, rs.join_code, rs.state, rs.created_at`;
+
 export async function findMyOpenSession(
   organizationId: string,
   accountId: string,
 ): Promise<RecordingSession | null> {
+  try {
+    const row = await queryOne<RecordingSessionRow>(
+      `select ${OPEN_SESSION_COLUMNS}
+         from pilot.recording_sessions rs
+         left join pilot.recording_session_joins j
+           on j.organization_id = rs.organization_id
+          and j.recording_session_id = rs.recording_session_id
+          and j.account_id = $2
+        where rs.organization_id = $1 and rs.state = 'open'
+          and (rs.created_by_account_id = $2 or j.account_id is not null)
+        order by greatest(
+                   case when rs.created_by_account_id = $2 then rs.created_at end,
+                   j.joined_at
+                 ) desc,
+                 rs.recording_session_id
+        limit 1`,
+      [organizationId, accountId],
+    );
+    return row ? toSession(row) : null;
+  } catch (error) {
+    if ((error as { code?: unknown }).code !== '42P01') throw error;
+  }
   const row = await queryOne<RecordingSessionRow>(
-    `select recording_session_id, organization_id, created_by_account_id,
-            training_context, join_code, state, created_at
-       from pilot.recording_sessions
-      where organization_id = $1 and created_by_account_id = $2 and state = 'open'
-      order by created_at desc
+    `select ${OPEN_SESSION_COLUMNS}
+       from pilot.recording_sessions rs
+      where rs.organization_id = $1 and rs.created_by_account_id = $2 and rs.state = 'open'
+      order by rs.created_at desc
       limit 1`,
     [organizationId, accountId],
   );
   return row ? toSession(row) : null;
+}
+
+/*
+ * Remembers that this account joined this session, so findMyOpenSession can
+ * put it back after a reload. Called by the join route only AFTER it has
+ * admitted the caller (role, organization, open session by code); this grants
+ * nothing. A re-join refreshes the time. The composite key means the row can
+ * only name a session of the same organization.
+ *
+ * NEVER FAILS THE JOIN: the caller has already been admitted and handed the
+ * session, and this is a convenience for a later reload. Before the migration
+ * (42P01) it is skipped silently; on any other error it is skipped and logged
+ * by its code only.
+ * Returns whether it was recorded.
+ */
+export async function recordSessionJoin(params: {
+  organizationId: string;
+  recordingSessionId: string;
+  accountId: string;
+}): Promise<boolean> {
+  try {
+    await query(
+      `insert into pilot.recording_session_joins (organization_id, recording_session_id, account_id)
+       values ($1, $2, $3)
+       on conflict (recording_session_id, account_id) do update set joined_at = now()`,
+      [params.organizationId, params.recordingSessionId, params.accountId],
+    );
+    return true;
+  } catch (error) {
+    const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
+    // Before the migration the table is missing on every join: expected, so
+    // not logged. Anything else is logged by its code only.
+    if (code !== '42P01') {
+      console.warn('capture-session join not recorded', { code: typeof code === 'string' ? code : null });
+    }
+    return false;
+  }
 }
 
 export async function getOpenTake(recordingSessionId: string): Promise<CaptureTake | null> {
