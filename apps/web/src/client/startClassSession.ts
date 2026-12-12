@@ -29,8 +29,11 @@ export type StartClassSessionOutcome =
    * plan: the plan as the server resolved it at the start (null: the class has none).
    */
   | { readonly kind: 'started'; readonly run: LiveSessionScriptRun; readonly classPlan?: ClassPlanView | null }
-  /** The coach already had a live session; run is it, or null when it could not be read. */
-  | { readonly kind: 'already_live'; readonly run: LiveSessionScriptRun | null }
+  /**
+   * The coach already had a live session; run is it, or null when it could not be read. recovered:
+   * found after an answer that proved nothing, so this press may be what started it (not "already").
+   */
+  | { readonly kind: 'already_live'; readonly run: LiveSessionScriptRun | null; readonly recovered?: true }
   /** The server refused. code is its error code, message its own words, when it sent them. */
   | { readonly kind: 'refused'; readonly code: string | null; readonly message: string | null }
   /**
@@ -59,7 +62,7 @@ function classPlanFrom(value: unknown): ClassPlanView | null {
 async function afterLostAnswer(): Promise<StartClassSessionOutcome> {
   try {
     const run = await fetchOwnLiveRun();
-    return run ? { kind: 'already_live', run } : { kind: 'unconfirmed', checked: true };
+    return run ? { kind: 'already_live', run, recovered: true } : { kind: 'unconfirmed', checked: true };
   } catch {
     return { kind: 'unconfirmed', checked: false };
   }
@@ -109,6 +112,9 @@ export async function startClassSession(input: {
     message?: string;
   };
 
+  // A yes whose run did not come back readable: the route answers 2xx only once the start committed.
+  if (response.ok && !payload.run) return afterLostAnswer();
+
   if (response.ok && payload.run) {
     return classPlan
       ? { kind: 'started', run: payload.run, classPlan: classPlanFrom(payload.class_plan) }
@@ -133,8 +139,9 @@ export async function startClassSession(input: {
 /** The words for a start whose answer was lost (lane FLOOR-1, 27D-F4): it may have gone through. */
 export function unconfirmedStartWords(checked: boolean): string {
   return checked
-    ? 'No answer came back, so the start may not have gone through. No live session was found when this screen checked again; you can start it again.'
-    : 'No answer came back, so the start may not have gone through, and this screen could not check. Reload before starting again.';
+    ? 'No clear answer came back, so the start may not have gone through. No live session was found when this screen checked again; you can start it again.'
+    : 'No clear answer came back, so the start may not have gone through, and this screen could not check. '
+      + 'Starting again is safe: if it did start, that session is opened, not started twice.';
 }
 
 /**

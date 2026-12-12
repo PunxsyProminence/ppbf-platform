@@ -94,18 +94,23 @@ test('already live but unreadable: says so, and Session Plans words it as before
 // Lane FLOOR-1 (27D-F4): the route commits the start before answering, so a lost answer may have
 // started it. The live session is read again before anything is said.
 describe('an answer that proves nothing', () => {
-  const CHECKED = 'No answer came back, so the start may not have gone through. No live session was found when this screen checked again; you can start it again.';
-  const UNCHECKED = 'No answer came back, so the start may not have gone through, and this screen could not check. Reload before starting again.';
+  const CHECKED = 'No clear answer came back, so the start may not have gone through. No live session was found when this screen checked again; you can start it again.';
+  const UNCHECKED = 'No clear answer came back, so the start may not have gone through, and this screen could not check. '
+    + 'Starting again is safe: if it did start, that session is opened, not started twice.';
   const lost = [
     ['no answer at all', new Error('offline')],
     ['a gateway failure with no body', { ok: false, status: 502 }],
     ['a server failure with a code', { ok: false, status: 500, body: { error: 'INTERNAL' } }],
     ['a refusal with no code', { ok: false, status: 403, body: {} }],
+    // The route answers 2xx only once the start committed: a yes whose run did not come back readable.
+    ['a yes with no run', { ok: true, status: 201, body: {} }],
+    ['a yes whose body is JSON null', { ok: true, status: 201, body: null }],
   ] as const;
 
   test.each(lost)('%s: the start went through, so the live session is opened', async (_label, answer) => {
     const fetchMock = respond(answer, { ok: true, body: { run: RUN } });
-    await expect(startClassSession({ scriptId: null, classId: 'cls-1' })).resolves.toEqual({ kind: 'already_live', run: RUN });
+    // recovered: this press may be what started it, so a screen does not say "restored".
+    await expect(startClassSession({ scriptId: null, classId: 'cls-1' })).resolves.toEqual({ kind: 'already_live', run: RUN, recovered: true });
     // One start, then the read: never a second start.
     expect(fetchMock.mock.calls.map(([, init]) => (init as RequestInit | undefined)?.method)).toEqual(['POST', 'GET']);
   });
@@ -124,6 +129,17 @@ describe('an answer that proves nothing', () => {
     expect(startRefusalWords(outcome)).toBe(UNCHECKED);
     respond(answer, new Error('still offline'));
     await expect(startClassSession({ scriptId: null, classId: null })).resolves.toEqual({ kind: 'unconfirmed', checked: false });
+  });
+
+  test('a gateway page that is not JSON at all: read as no fields, then the live session is read', async () => {
+    const calls: string[] = [];
+    global.fetch = jest.fn(async (_input?: RequestInfo | URL, init?: RequestInit) => {
+      calls.push(init?.method ?? 'GET');
+      if (init?.method === 'POST') return { ok: false, status: 502, json: async () => { throw new SyntaxError('Unexpected token <'); } } as unknown as Response;
+      return { ok: true, status: 200, json: async () => ({ run: RUN }) } as Response;
+    }) as unknown as typeof fetch;
+    await expect(startClassSession({ scriptId: null, classId: null })).resolves.toEqual({ kind: 'already_live', run: RUN, recovered: true });
+    expect(calls).toEqual(['POST', 'GET']);
   });
 
   test('never says no session was started', () => {
@@ -148,7 +164,7 @@ test('refusals keep the route code and words; Session Plans words them as it did
   expect(startRefusalWords(await startClassSession({ scriptId: null, classId: null }))).toBe('The server refused to start the session: SESSION_SOMETHING_NEW');
 });
 
-test('a 2xx with no run is not a start', async () => {
-  respond({ ok: true, body: {} });
-  await expect(startClassSession({ scriptId: null, classId: null })).resolves.toEqual({ kind: 'refused', code: null, message: null });
+test('a 2xx with no run is not a refusal: the live session is read (FLOOR-1)', async () => {
+  respond({ ok: true, body: {} }, { ok: true, body: { run: null } });
+  await expect(startClassSession({ scriptId: null, classId: null })).resolves.toEqual({ kind: 'unconfirmed', checked: true });
 });

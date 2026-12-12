@@ -267,7 +267,8 @@ export default function CoachFloorFocus({
       const outcome = await startClassSession({ scriptId: null, classId: choice });
       if (outcome.kind === 'started' || outcome.kind === 'already_live') {
         leaving = true;
-        onGoToClass(outcome.kind === 'already_live');
+        // Found after a lost answer (FLOOR-1): this press may have started it, so not "restored".
+        onGoToClass(outcome.kind === 'already_live' && outcome.recovered !== true);
         return;
       }
       // No clear answer (lane FLOOR-1, 27D-F4): the start may have gone through, and the live session

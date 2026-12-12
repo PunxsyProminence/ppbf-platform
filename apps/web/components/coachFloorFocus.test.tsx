@@ -178,9 +178,9 @@ describe('Start a session', () => {
       return onGoToClass;
     }
 
-    test.each([['lost', 'lost' as const], ['a gateway 502', { status: 502, body: {} }]])('%s, and the session is live: the class screen opens it, one start only', async (_label, start) => {
+    test.each([['lost', 'lost' as const], ['a gateway 502', { status: 502, body: {} }]])('%s, and the session is live: the class screen opens it, not as "restored", one start only', async (_label, start) => {
       const onGoToClass = await tapStart(start, 'running');
-      expect(onGoToClass).toHaveBeenCalledWith(true);
+      expect(onGoToClass).toHaveBeenCalledWith(false);
       expect(posts()).toHaveLength(1);
     });
 
@@ -188,7 +188,7 @@ describe('Start a session', () => {
       const onGoToClass = await tapStart(start, 'none');
       expect(onGoToClass).not.toHaveBeenCalled();
       const alert = screen.getByRole('alert').textContent ?? '';
-      expect(alert).toContain('No answer came back, so the start may not have gone through. No live session was found when this screen checked again; you can start it again.');
+      expect(alert).toContain('No clear answer came back, so the start may not have gone through. No live session was found when this screen checked again; you can start it again.');
       expect(alert).not.toContain('No session was started');
       expect((screen.getByRole('button', { name: 'Start or pick a session' }) as HTMLButtonElement).disabled).toBe(false);
     });
@@ -197,8 +197,9 @@ describe('Start a session', () => {
       const onGoToClass = await tapStart('lost', 'fail');
       expect(onGoToClass).not.toHaveBeenCalled();
       const alert = screen.getByRole('alert').textContent ?? '';
-      expect(alert).toContain('No answer came back, so the start may not have gone through, and this screen could not check. Reload before starting again.');
+      expect(alert).toContain('No clear answer came back, so the start may not have gone through, and this screen could not check. Starting again is safe: if it did start, that session is opened, not started twice.');
       expect(alert).not.toContain('No session was started');
+      expect((screen.getByRole('button', { name: 'Start or pick a session' }) as HTMLButtonElement).disabled).toBe(false);
     });
   });
 
