@@ -105,6 +105,27 @@ export interface SelectableRunRow {
   script_name: string;
   delivered_on: string;
   run_state: string | null;
+  // What tells two runs of one plan on one day apart (26C-F5): the start instant (null on a legacy
+  // row, which is then shown with no time), the class it was tied to (null for open gym), and who
+  // ran it. The account id is for the route only, which answers with a display name instead.
+  started_at: string | null;
+  class_title: string | null;
+  delivered_by_account_id: string;
+}
+
+/** One page of the picker (26C-F6): has_more says an older page exists. */
+export interface SelectableRunPage {
+  runs: SelectableRunRow[];
+  has_more: boolean;
+}
+
+export interface SelectableRunFilter {
+  // Keyset paging: the last run of the page already shown. Looked up inside the organization, so a
+  // run id from another gym matches nothing and the page is empty.
+  before?: string;
+  // Only runs delivered on or before this gym day (YYYY-MM-DD). Applied before the limit.
+  onOrBefore?: string;
+  limit?: number;
 }
 
 /**
@@ -327,22 +348,43 @@ export async function athleteIdsLinkedToRun(
  */
 export async function listSelectableRuns(
   organizationId: string,
-  limit = 50,
-): Promise<SelectableRunRow[]> {
-  return query<SelectableRunRow>(
+  filter: SelectableRunFilter = {},
+): Promise<SelectableRunPage> {
+  const limit = filter.limit ?? 50;
+  // The order is (delivered_on desc, created_at desc, run_id asc); "before" keeps every row that
+  // sorts strictly after the cursor run in that order. Reading limit + 1 answers has_more.
+  const rows = await query<SelectableRunRow>(
     `select r.run_id,
             r.script_id,
             coalesce(s.name, 'Plain session') as script_name,
             r.delivered_on::text as delivered_on,
-            r.run_state
+            r.run_state,
+            r.started_at,
+            c.title as class_title,
+            r.delivered_by_account_id
      from pilot.session_script_runs r
      -- left: a plain session (issue #1523) has no script and reads as "Plain session"
      left join pilot.session_scripts s
        on s.organization_id = r.organization_id and s.script_id = r.script_id
+     -- left: an open-gym session has no class (D4)
+     left join pilot.scheduler_classes c
+       on c.organization_id = r.organization_id and c.class_id = r.class_id
+     left join pilot.session_script_runs cursor_run
+       on cursor_run.organization_id = r.organization_id and cursor_run.run_id = $3
      where r.organization_id = $1
        and (r.run_state is null or r.run_state in ('completed', 'abandoned'))
+       and ($4::date is null or r.delivered_on <= $4::date)
+       and (
+         $3::text is null
+         or (cursor_run.run_id is not null
+             and (r.delivered_on < cursor_run.delivered_on
+                  or (r.delivered_on = cursor_run.delivered_on and r.created_at < cursor_run.created_at)
+                  or (r.delivered_on = cursor_run.delivered_on and r.created_at = cursor_run.created_at
+                      and r.run_id > cursor_run.run_id)))
+       )
      order by r.delivered_on desc, r.created_at desc, r.run_id
      limit $2`,
-    [organizationId, limit],
+    [organizationId, limit + 1, filter.before ?? null, filter.onOrBefore ?? null],
   );
+  return { runs: rows.slice(0, limit), has_more: rows.length > limit };
 }

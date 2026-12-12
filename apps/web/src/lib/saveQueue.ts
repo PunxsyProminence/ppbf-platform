@@ -139,8 +139,13 @@ export interface SaveQueueState {
   /** Labels of the saves still waiting, oldest first. */
   waiting: readonly string[];
   failed: readonly FailedSave[];
-  /** How many waiting saves were dropped unsent; shown only to the account that made them. */
+  /** How many waiting saves were dropped before any send was made; shown only to the account that made them. */
   notSent: number;
+  /**
+   * How many saves were dropped after a send was made and no answer came back: the server may have
+   * saved them. Never counted as not sent. Shown only to the account that made them.
+   */
+  maybeSaved: number;
   /**
    * While the page checks again who is signed in: how many saves, waiting or failed, it holds. Their
    * names are not shown until the check confirms the account (waiting and failed are empty then).
@@ -155,11 +160,13 @@ interface Entry {
   madeAtPerf: number;
   madeAtWall: number;
   sends: number;
+  /** A send was started (set just before it, so one still on its way counts): the server may have it. */
+  attempted: boolean;
   /** Made while the account was being checked again: it may be the next person's, tied to the last account. */
   unsure: boolean;
 }
 
-const EMPTY: SaveQueueState = { waiting: [], failed: [], notSent: 0, checking: 0 };
+const EMPTY: SaveQueueState = { waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: 0 };
 
 let entries: Entry[] = [];
 let failed: FailedSave[] = [];
@@ -189,7 +196,7 @@ let recheckTimer: ReturnType<typeof setTimeout> | undefined;
  * Saves dropped unsent: how many, whose (null: made while the account was being checked again, so
  * told to whoever is confirmed next), and the device mark when they were dropped.
  */
-let notSent: Array<{ count: number; accountId: string | null; mark: number | null }> = [];
+let notSent: Array<{ count: number; accountId: string | null; mark: number | null; attempted: boolean }> = [];
 /** Waits released when everything is dropped: a send given up on never holds the next person's saves. */
 const dropWaiters = new Set<() => void>();
 /** Saves handed over and waiting, at most KEEP_WAIT_MS, for an account check before they are kept. */
@@ -206,11 +213,13 @@ const listeners = new Set<() => void>();
 function notify(): void {
   const held = entries.length + failed.length;
   // Every record left after a confirmation is that account's (confirmAccount filters them).
-  const dropped = accountId === null ? 0 : notSent.reduce((sum, record) => sum + record.count, 0);
-  if (held === 0 && dropped === 0 && pendingKeeps === 0) snapshot = EMPTY;
+  const shown = accountId === null ? [] : notSent;
+  const dropped = shown.filter((record) => !record.attempted).reduce((sum, record) => sum + record.count, 0);
+  const maybe = shown.filter((record) => record.attempted).reduce((sum, record) => sum + record.count, 0);
+  if (held === 0 && dropped === 0 && maybe === 0 && pendingKeeps === 0) snapshot = EMPTY;
   // While the account is not confirmed, the person at the screen may be someone else: a count.
-  else if (rechecking || accountId === null) snapshot = { waiting: [], failed: [], notSent: 0, checking: held + pendingKeeps };
-  else snapshot = { waiting: entries.map((entry) => entry.save.label), failed: [...failed], notSent: dropped, checking: 0 };
+  else if (rechecking || accountId === null) snapshot = { waiting: [], failed: [], notSent: 0, maybeSaved: 0, checking: held + pendingKeeps };
+  else snapshot = { waiting: entries.map((entry) => entry.save.label), failed: [...failed], notSent: dropped, maybeSaved: maybe, checking: 0 };
   for (const listener of listeners) {
     try {
       listener();
@@ -266,9 +275,13 @@ function dropAll(): void {
   // Counts not yet shown are kept while the mark is the same; any other mark forgets them.
   notSent = notSent.filter((record) => record.mark === mark);
   if (entries.length > 0) {
-    const unsure = entries.filter((entry) => entry.unsure).length;
-    if (entries.length > unsure) notSent.push({ count: entries.length - unsure, accountId: entries[0].accountId, mark });
-    if (unsure > 0) notSent.push({ count: unsure, accountId: null, mark });
+    // Sent and never answered is kept apart from never sent: the first may have been saved.
+    for (const attempted of [false, true]) {
+      const group = entries.filter((entry) => entry.attempted === attempted);
+      const unsure = group.filter((entry) => entry.unsure).length;
+      if (group.length > unsure) notSent.push({ count: group.length - unsure, accountId: group.find((entry) => !entry.unsure)!.accountId, mark, attempted });
+      if (unsure > 0) notSent.push({ count: unsure, accountId: null, mark, attempted });
+    }
   }
   generation += 1;
   for (const release of [...dropWaiters]) release();
@@ -575,6 +588,7 @@ async function pump(): Promise<void> {
     let response: Response | null = null;
     let accountGone = false;
     try {
+      head.attempted = true;
       // The answer's code is read under the same limit: a body that stalls is aborted with the send.
       ({ response, accountGone } = await withinWait(async (signal) => {
         const answered = await head.save.send({
@@ -595,6 +609,9 @@ async function pump(): Promise<void> {
     // A dropped save's answer is never used (a sign-out, another account, while it was on its way).
     if (seen !== generation) return;
     if (accountGone) {
+      // The server answered and refused it (401, or made by another account): it wrote nothing. Only
+      // for the first send: an earlier send of a resend may have landed before the account went.
+      if (head.sends === 1) head.attempted = false;
       dropAll();
       return;
     }
@@ -712,7 +729,7 @@ export async function keepSave(save: KeptSave): Promise<'kept' | 'not_kept'> {
     notify();
     return 'not_kept';
   }
-  entries.push({ save, requestKey, accountId: account, madeAtPerf, madeAtWall, sends: 0, unsure: rechecking });
+  entries.push({ save, requestKey, accountId: account, madeAtPerf, madeAtWall, sends: 0, attempted: false, unsure: rechecking });
   notify();
   // While a save waits for its resend, a new one waits behind it: the queue tries again on its
   // 15 seconds or when the browser says it is online, not on every new tap.

@@ -46,21 +46,39 @@ import { startableTrackFor } from './startableTracks';
 // date counts as under 18). It is a request field and is never stored.
 //
 // ONE START PER (ATHLETE, TRACK, START DATE): an identical second request
-// returns the blocks already written and writes nothing; a different start date
-// is a new start. Overlapping blocks are the coach's call. The match is on each
-// block's dates as they are NOW, and a block's dates can move (re-date, the
-// block edit), so it is all or nothing (W6-FIX, Codex on #2271; OVERWATCH Q1 A
-// on #2289): every block matching is the same start, none matching is a new
-// one, and some matching is refused with nothing written, because that request
-// cannot be told apart from a new start and writing only the unmatched blocks
-// made half a second copy.
+// returns the blocks already written and writes nothing; a start day that was
+// never this start's day is a new start. Overlapping blocks are the coach's
+// call. Two checks, in this order, each all or nothing:
+//
+//   1. THE ORIGINAL DAY (lane REDATE-1, 17C-F6 = 23E-F1; App Overwatch's
+//      ruling on #2619 replaces "none matching is a new one" for this case).
+//      Every block one start writes carries start_day, the day the coach sent,
+//      and a re-date or a block edit never changes it. A start of this athlete
+//      whose start_day is the day sent and that holds every block of the plan
+//      is the same start, wherever its dates have moved since: it is returned
+//      as it is now and nothing is written. Before this, re-sending the
+//      original day after "Re-date the rest from today" matched nothing and
+//      wrote a second full set. One found on that day with a block gone is
+//      refused, as below.
+//   2. THE DATES AS THEY ARE NOW, unchanged: it covers re-sending a start's
+//      current (re-dated) day, and every start made before start_day existed
+//      (null there; nothing was backfilled, OVERWATCH Q = A on #2619). A
+//      block's dates can move, so (W6-FIX, Codex on #2271; OVERWATCH Q1 A on
+//      #2289) every block matching is the same start, and some matching is
+//      refused with nothing written, because that request cannot be told apart
+//      from a new start and writing only the unmatched blocks made half a
+//      second copy.
+//
+// Only the original day is kept: a day a start was re-dated to and then moved
+// away from again matches neither check, and is a new start.
 //
 // ONE START ID PER START (lane TRK-1 follow-ups, READ-1 section 3b): every
 // block one start writes carries the same start_id, made once here. The plan
 // reads (athletePlanProgress.ts, athletePlanAdvance.ts) group a start by it, so
 // deleting or re-dating another block never moves this start's blocks into
 // another start. A repeat that returns the blocks already written writes no
-// id. The repeat check above still matches on dates, as before.
+// id or start day. The repeat check above reads start_day and start_id first
+// (REDATE-1), then the dates as they are now.
 //
 // CHECKED AGAIN INSIDE THE WRITE (W6-FIX, Codex on #2271): the membership and
 // the athlete are read again in the write transaction, each row share-locked
@@ -247,6 +265,54 @@ export async function startAthleteOnTrack(
       `track-start:${organizationId}:${input.athleteId}:${track.lineage_id}:${input.startsOn}`,
     ]);
 
+    // 1. THE ORIGINAL DAY (REDATE-1): the start, if any, that was started on
+    // this day, found by its stored start_day and start id, not by dates.
+    const trackBlockIds = blockResult.rows.map((trackBlock) => trackBlock.track_block_id);
+    const sameDay = await client.query<Omit<StartedTrackBlock, 'block_order'> & { start_id: string }>(
+      `select ${BLOCK_RETURNING}, start_id::text as start_id from pilot.athlete_development_blocks
+        where organization_id = $1 and athlete_id = $2 and start_day = $3::date
+          and start_id is not null and source_track_block_id = any($4::text[])
+        order by created_at, block_id`,
+      [organizationId, input.athleteId, input.startsOn, trackBlockIds],
+    );
+    if (sameDay.rows.length > 0) {
+      const byStart = new Map<string, typeof sameDay.rows>();
+      for (const row of sameDay.rows) {
+        byStart.set(row.start_id, [...(byStart.get(row.start_id) ?? []), row]);
+      }
+      // Whole: one block for each block of the plan, each once.
+      const whole = [...byStart.values()].find(
+        (rows) =>
+          rows.length === trackBlockIds.length &&
+          trackBlockIds.every((id) => rows.filter((row) => row.source_track_block_id === id).length === 1),
+      );
+      if (!whole) {
+        throw new ValidationError(
+          'Part of this start was changed after it was made, so it cannot be told apart from a new start. Check Development blocks.',
+          'TRACK_START_CHANGED',
+        );
+      }
+      return {
+        created: false,
+        track_id: track.track_id,
+        track_name: track.name,
+        blocks: blockResult.rows.map((trackBlock) => {
+          const row = whole.find((candidate) => candidate.source_track_block_id === trackBlock.track_block_id)!;
+          return {
+            block_id: row.block_id,
+            source_track_block_id: row.source_track_block_id,
+            block_order: trackBlock.block_order,
+            title: row.title,
+            training_emphasis: row.training_emphasis,
+            starts_on: row.starts_on,
+            ends_on: row.ends_on,
+            status: row.status,
+          };
+        }),
+      };
+    }
+
+    // 2. THE DATES AS THEY ARE NOW, as before.
     type Existing = Omit<StartedTrackBlock, 'block_order'> & { written_at: string };
     const existing: Array<Existing | undefined> = [];
     for (const [index, trackBlock] of blockResult.rows.entries()) {
@@ -312,8 +378,8 @@ export async function startAthleteOnTrack(
       const inserted = await client.query<Omit<StartedTrackBlock, 'block_order'>>(
         `insert into pilot.athlete_development_blocks
            (organization_id, block_id, athlete_id, title, training_emphasis,
-            starts_on, ends_on, status, created_by_account_id, source_track_block_id, start_id)
-         values ($1, $2, $3, $4, $5, $6::date, $7::date, 'draft', $8, $9, $10::uuid)
+            starts_on, ends_on, status, created_by_account_id, source_track_block_id, start_id, start_day)
+         values ($1, $2, $3, $4, $5, $6::date, $7::date, 'draft', $8, $9, $10::uuid, $11::date)
          returning ${BLOCK_RETURNING}`,
         [
           organizationId,
@@ -326,6 +392,7 @@ export async function startAthleteOnTrack(
           input.actor.accountId,
           trackBlock.track_block_id,
           startId,
+          input.startsOn,
         ],
       );
       blocks.push({ ...inserted.rows[0], block_order: trackBlock.block_order });
@@ -347,7 +414,7 @@ export async function startAthleteOnTrack(
             action: 'start_on_track',
             track_id: track.track_id,
             blocks_written: wrote,
-            fields: ['title', 'training_emphasis', 'starts_on', 'ends_on', 'status', 'source_track_block_id', 'start_id'],
+            fields: ['title', 'training_emphasis', 'starts_on', 'ends_on', 'status', 'source_track_block_id', 'start_id', 'start_day'],
           },
           shadow_mirror: false,
         },

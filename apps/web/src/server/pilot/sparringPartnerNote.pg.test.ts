@@ -13,6 +13,9 @@
 //     other ids, and a correction's re-run all leave the partner text out of
 //     every stored result and baseline, and out of every results GET answer,
 //     including a linked parent's;
+//   * FORMULAKIND-1 (#2650): a minor's recovery note and pain detail are never
+//     a formula input either: a coach's manual MVP-10 naming one is 404, and
+//     no results read, a linked parent's included, carries their text;
 //   * a minor, a coach, an organization admin, a parent, another athlete and
 //     another gym are refused, and nothing is stored (pilot.athletes.dob is
 //     NOT NULL, so an unknown date of birth is covered by the route's unit
@@ -546,6 +549,69 @@ describe('SPAR-3 PR b: no formula reads the partner note', () => {
 
     // The entries read (the only one that returns the note) is never a parent's.
     expect((await readEntries(AS.parent(), ADULT)).status).toBe(403);
+  });
+});
+
+describe('FORMULAKIND-1: no free-text kind reaches a formula result', () => {
+  // A minor's recovery note and pain detail, as the sparring page and the
+  // pain card send them, in the minor's own sparring entry. The marker is
+  // looked for everywhere a formula result can carry it.
+  const FK_MARKER = 'ZQX7FREETEXT';
+
+  async function minorEntryWithFreeText() {
+    const entry = await logEntry(AS.minor(), MINOR, false);
+    const freeText: Record<string, string> = {};
+    for (const [name, row] of [
+      ['recovery', { kind: 'recovery_notes', value: 1, unit: 'text_present_0_1', dimensions: { notes: `Sore wrist ${FK_MARKER}` } }],
+      ['pain', { kind: 'pain_report', value: 3, unit: 'severity_1_10', dimensions: { location: `Wrist ${FK_MARKER}`, painType: `Sharp ${FK_MARKER}`, injuryFlag: true } }],
+    ] as const) {
+      const saved = await post(AS.minor(), {
+        athleteId: MINOR,
+        contextId: entry.contextId,
+        observedAt: entry.observedAt,
+        idempotencyKey: `${entry.contextId}-${row.kind}`,
+        ...row,
+      });
+      expect([name, saved.status]).toEqual([name, 200]);
+      freeText[name] = String((saved.body.observation as Json).observationId);
+    }
+    return { ...entry, freeText };
+  }
+
+  test('a coach\'s manual MVP-10 naming a recovery note or a pain report is not found, and a linked parent reads none of the text', async () => {
+    const entry = await minorEntryWithFreeText();
+    // Detection still ran over the entry (no registered formula consumes either kind).
+    const detected = await resultCount(MINOR);
+    expect(detected).toBeGreaterThan(0);
+
+    const boxes = [entry.ids.allThrown, entry.ids.allLanded, entry.ids.minutes];
+    for (const [name, id] of Object.entries(entry.freeText)) {
+      for (const observationIds of [[...boxes, id], [id]]) {
+        const run = await runFormula(AS.coach(), { athleteId: MINOR, formulaId: 'MVP-10', observationIds, ...COMPLETENESS });
+        expect([name, observationIds.length, run.status]).toEqual([name, observationIds.length, 404]);
+        expect(JSON.stringify(run.body)).not.toContain(FK_MARKER);
+      }
+    }
+    expect(await resultCount(MINOR)).toBe(detected);
+
+    const stored = (await activeClient!.query(
+      `select count(*)::int as n from pilot.shadow_formula_results where provenance::text like '%' || $1 || '%'`,
+      [FK_MARKER],
+    )).rows[0].n;
+    expect(stored).toBe(0);
+
+    for (const reader of [AS.parent(), AS.coach(), AS.minor()]) {
+      const read = await readResults(reader, MINOR);
+      expect(read.status).toBe(200);
+      expect((read.body.results as unknown[]).length).toBeGreaterThan(0);
+      expect(JSON.stringify(read.body)).not.toContain(FK_MARKER);
+    }
+
+    // Positive control: the same coach's run over the entry's own boxes is
+    // accepted for the minor, so the 404s above are the kind, not access.
+    const boxesOnly = await runFormula(AS.coach(), { athleteId: MINOR, formulaId: 'MVP-10', observationIds: boxes, ...COMPLETENESS });
+    expect(boxesOnly.status).toBe(200);
+    expect(JSON.stringify((await readResults(AS.parent(), MINOR)).body)).not.toContain(FK_MARKER);
   });
 });
 

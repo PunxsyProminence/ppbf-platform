@@ -62,6 +62,7 @@ const CHAIN_ITEM = {
       link_id: 'l-2', evidence_role: 'immediate_post', source_kind: 'film_study',
       source_id: 'prop-7', note: '', status: 'active', removed_reason: '',
       source_admissible: false,
+      inadmissible_reason: 'film_study_not_accepted',
     },
   ],
   review: null,
@@ -248,6 +249,15 @@ async function openPage(): Promise<void> {
   await screen.findByText('Decision');
 }
 
+async function openPageWithUnmount(): Promise<{ unmount: () => void }> {
+  let result!: ReturnType<typeof render>;
+  await act(async () => {
+    result = render(<InterventionReviewPage />);
+  });
+  await screen.findByText('Decision');
+  return { unmount: result.unmount };
+}
+
 async function click(name: string, index = 0): Promise<void> {
   await act(async () => {
     fireEvent.click(screen.getAllByRole('button', { name })[index]);
@@ -297,6 +307,27 @@ describe('unlinking evidence', () => {
     expect(screen.queryByRole('button', { name: 'Remove it' })).toBeNull();
     expect(screen.getAllByRole('button', { name: 'Remove link' })).toHaveLength(1);
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  test('each inadmissible row says its own reason', async () => {
+    const reasons: Array<[string, string, string]> = [
+      ['readiness', 'readiness_not_validated', 'inadmissible — readiness method not validated'],
+      ['readiness', 'readiness_value_out_of_range', 'inadmissible — readiness value outside the valid range'],
+      ['readiness', 'readiness_missing', 'inadmissible — the readiness record is gone'],
+      ['film_study', 'film_study_missing', 'inadmissible — the proposal record is gone'],
+    ];
+    const second = CHAIN_ITEM.evidence[1];
+    for (const [kind, reason, words] of reasons) {
+      const server = unlinkServer({
+        start: { ...CHAIN_ITEM, evidence: [{ ...second, source_kind: kind, source_id: 'x-1', inadmissible_reason: reason }] },
+      });
+      global.fetch = server.fetchMock;
+      const { unmount } = await openPageWithUnmount();
+      const row = screen.getByText(/x-1/);
+      expect(row.textContent).toContain(words);
+      expect(row.textContent).not.toContain('no accepted proposal');
+      unmount();
+    }
   });
 
   test('a link that arrives already removed shows its reason and offers nothing', async () => {
