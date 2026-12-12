@@ -236,9 +236,9 @@ async function seedNotes(organizationId: string, staff: string, parent: string |
        (organization_id, exposure_id, athlete_id, segment_number, sparring_type, time_under_impact_sec,
         coach_observed_intensity, coach_observed_head_contact, supervising_coach_account_id, session_date,
         coach_note, stopped_early, stop_reason, device_note)
-     values ($1, 'exp-void-' || $1, $2, 1, 'hard', 60, 'light', 'none', $3, current_date,
+     values ($1, 'exp-void-' || $1, $2, 1, 'hard', 60, 'light', 'none', $3, (clock_timestamp() at time zone 'America/New_York')::date,
              'Paired with Rosa Ortiz', true, 'Rosa landed low', 'Rosa borrowed the sensor'),
-            ($1, 'exp-live-' || $1, $2, 2, 'hard', 60, 'light', 'none', $3, current_date,
+            ($1, 'exp-live-' || $1, $2, 2, 'hard', 60, 'light', 'none', $3, (clock_timestamp() at time zone 'America/New_York')::date,
              'Rosa Ortiz pushed the pace', false, null, null)`,
     [organizationId, samAthleteId, staff],
   );
@@ -253,7 +253,7 @@ async function seedNotes(organizationId: string, staff: string, parent: string |
         follow_up_note, follow_up_recorded_by_account_id, follow_up_recorded_at,
         recorded_by_account_id, recorded_by_role)
      values ($1, gen_random_uuid(), 'exp-live-' || $1, 'H4_first_aid_injury', 'athlete', 'hand',
-             repeat('x', 1995) || ' Rosa', current_date + 1, $2, now(),
+             repeat('x', 1995) || ' Rosa', (clock_timestamp() at time zone 'America/New_York')::date + 1, $2, now(),
              'Rosa missed two days', $2, now(), $2, 'coach'),
             ($1, gen_random_uuid(), 'exp-live-' || $1, 'H5_etiquette_breach', 'partner', null,
              'Talked to the pair', null, null, null, '', null, null, $2, 'coach')`,
@@ -475,14 +475,19 @@ describe("the retention purge and other people's notes that name a purged person
     const before = await notesIn(ORG);
     // A database where sparring-free-text-name-scrub is not applied yet: the
     // older guards, which refuse the scrub of a voided segment's notes and of
-    // an incident's notes. First the incident guard alone, then both.
-    await db.query(await MIGRATION_SQL('sparring_incidents'));
+    // an incident's notes. The segment guard alone, the incident guard alone,
+    // then both.
     try {
-      const one = await runCleanupScript({ PPBF_RETENTION_APPLY: 'true' });
-      expect(one).toMatchObject({
-        event: 'retention.cleanup.refused', reason: 'SPARRING_NAME_SCRUB_NOT_READY',
-        guards_missing_admission: ['pilot.sparring_incidents_guard'],
-      });
+      for (const [olderGuard, missing] of [
+        ['sparring_exposure_void_reason_scrub', ['pilot.sparring_exposure_void_guard']],
+        ['sparring_incidents', ['pilot.sparring_incidents_guard']],
+      ] as const) {
+        await db.query(await MIGRATION_SQL('sparring_free_text_name_scrub'));
+        await db.query(await MIGRATION_SQL(olderGuard));
+        expect(await runCleanupScript({ PPBF_RETENTION_APPLY: 'true' })).toMatchObject({
+          event: 'retention.cleanup.refused', reason: 'SPARRING_NAME_SCRUB_NOT_READY', guards_missing_admission: missing,
+        });
+      }
       await db.query(await MIGRATION_SQL('sparring_exposure_void_reason_scrub'));
       for (const apply of ['false', 'true']) {
         const refused = await runCleanupScript({ PPBF_RETENTION_APPLY: apply });

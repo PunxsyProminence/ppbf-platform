@@ -77,7 +77,7 @@ async function voidedSegment(): Promise<string> {
        (organization_id, exposure_id, athlete_id, segment_number, sparring_type, time_under_impact_sec,
         coach_observed_intensity, coach_observed_head_contact, supervising_coach_account_id, session_date,
         coach_note, stopped_early, stop_reason, device_note)
-     values ($1, $2, $3, $4, 'hard', 60, 'light', 'none', $5, current_date,
+     values ($1, $2, $3, $4, 'hard', 60, 'light', 'none', $5, (clock_timestamp() at time zone 'America/New_York')::date,
              'Paired with Rosa Ortiz', true, 'Rosa landed low', 'Rosa borrowed it')`,
     [ORG, id, ATHLETE, sequence, COACH],
   );
@@ -99,7 +99,7 @@ async function incident(voided: boolean): Promise<string> {
     `insert into pilot.sparring_exposure
        (organization_id, exposure_id, athlete_id, segment_number, sparring_type, time_under_impact_sec,
         coach_observed_intensity, coach_observed_head_contact, supervising_coach_account_id, session_date)
-     values ($1, $2, $3, $4, 'hard', 60, 'light', 'none', $5, current_date)`,
+     values ($1, $2, $3, $4, 'hard', 60, 'light', 'none', $5, (clock_timestamp() at time zone 'America/New_York')::date)`,
     [ORG, exposure, ATHLETE, sequence, COACH],
   );
   const id = (await db.query<{ id: string }>(
@@ -320,7 +320,7 @@ describe("an incident's guard admits the purge name scrub of its notes, and noth
   test('the rest of the incident guard is unchanged: a follow-up still lands once and bumps updated_at; never deleted', async () => {
     const live = await incident(false);
     const before = await row('incident', live);
-    await updateWith(null, 'incident', live, `usab_report_filed_on = current_date, usab_report_recorded_by_account_id = '${COACH}', usab_report_recorded_at = now()`);
+    await updateWith(null, 'incident', live, `usab_report_filed_on = (clock_timestamp() at time zone 'America/New_York')::date, usab_report_recorded_by_account_id = '${COACH}', usab_report_recorded_at = now()`);
     const after = await row('incident', live);
     expect(after.usab_report_filed_on).not.toBeNull();
     expect(after.updated_at).not.toEqual(before.updated_at);
