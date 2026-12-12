@@ -14,7 +14,12 @@
 //   * upsertSession stamps the SERVER clock and the caller's method on the one
 //     write that flips completed_flag false -> true, leaves both alone on a
 //     later write that keeps the row closed, clears all four when a row is
-//     reopened, and never reads the client's updated_at for any of it;
+//     reopened on purpose (the store's explicit reopen option, which no route
+//     passes), and never reads the client's updated_at for any of it;
+//   * a write that sends completed_flag false to a CLOSED row -- a note
+//     share, edit or withdrawal from a page that still shows it open, or a
+//     check-in retry through /api/pilot/sessions -- keeps it closed with its
+//     close record, and still stores the writer's note (SESSNOTE-1, 28B-F4);
 //   * a create, even of an already-completed row, stamps nothing;
 //   * both session-length readings the owner's open question chooses between
 //     are computable from the stored columns of an auto-closed row.
@@ -440,12 +445,13 @@ describe('upsertSession stamps the close record on the completed transition', ()
       expect(row.checked_out_at!.getTime()).toBe(checkedOutMs);
       expect(row.close_method).toBe('athlete_check_out');
 
-      // Reopened: the row describes its current state, so all four clear.
+      // Reopened on purpose (the store's explicit option; no route passes
+      // it): the row describes its current state, so all four clear.
       await upsertSession(
         ORG_ID,
         session({ completed_flag: false, created_at: CLIENT_STAMP, updated_at: CLIENT_STAMP }),
         { mode: 'update', expectedAthleteId: ATHLETE_ID, noteWriter: true },
-        { closedBy: 'athlete' },
+        { closedBy: 'athlete', reopen: true },
       );
       row = await readClose(client, 'sess-1');
       expect(row.completed_flag).toBe(false);
@@ -586,6 +592,138 @@ describe('upsertSession stamps the close record on the completed transition', ()
       const row = await readClose(client, 'past');
       expect(row.completed_flag).toBe(true);
       for (const column of CLOSE_COLUMNS) expect(row[column]).toBeNull();
+    } finally {
+      await client.end();
+    }
+  });
+});
+
+describe('a write that does not close a session never reopens it (SESSNOTE-1, 28B-F4)', () => {
+  // The options each route passes, copied from the route source: neither
+  // passes reopen (Overwatch ruling A on #2656). If a route starts passing
+  // it, the route unit tests fail; this file proves what the store does with
+  // exactly these options against real rows.
+  const UPDATE_ROUTE_ATHLETE = { closedBy: 'athlete' } as const; // sessions/update/route.ts
+  const UPDATE_ROUTE_STAFF = { closedBy: 'staff' } as const; // sessions/update/route.ts
+  const SESSIONS_ROUTE_ATHLETE = { closedBy: 'athlete' } as const; // sessions/route.ts, existing id
+
+  const AUTO_CLOSE = {
+    checked_out_at: '2026-10-06T19:20:00Z',
+    close_method: 'auto_inactivity',
+    last_activity_at: '2026-10-06T19:00:00Z',
+    inactivity_minutes: 20,
+  };
+
+  async function notesOf(client: Client, sessionId: string): Promise<string> {
+    return (await client.query(`select notes from pilot.sessions where session_id = $1`, [sessionId])).rows[0].notes;
+  }
+
+  function noteWrite(sessionId: string, notes: string): PilotSession {
+    // What the athlete page sends for Share / Update / Withdraw: the whole
+    // row, completed_flag false, through the validator as the route runs it.
+    return validateSessionPayload(JSON.parse(JSON.stringify(session({
+      session_id: sessionId, notes, completed_flag: false, date: '2026-10-06',
+      created_at: '2026-10-06T18:00:00Z', updated_at: new Date().toISOString(),
+    }))));
+  }
+
+  test('an auto-closed session takes a note share, edit and withdrawal and stays closed with its close record', async () => {
+    const client = await freshDatabase('sessnote_auto_closed');
+    try {
+      await applyMigrationTransaction(client, migrationSql);
+      activeClient = client;
+      await insertAutoClosed(client, 'auto-note', AUTO_CLOSE);
+      const before = await readClose(client, 'auto-note');
+
+      for (const notes of ['legs heavy', 'legs heavy, slept badly', 'No athlete note.']) {
+        await upsertSession(ORG_ID, noteWrite('auto-note', notes), { mode: 'update', expectedAthleteId: ATHLETE_ID, noteWriter: true }, UPDATE_ROUTE_ATHLETE);
+        expect(await notesOf(client, 'auto-note')).toBe(notes);
+        const row = await readClose(client, 'auto-note');
+        expect(row.completed_flag).toBe(true);
+        expect(row.checked_out_at!.getTime()).toBe(before.checked_out_at!.getTime());
+        expect(row.close_method).toBe('auto_inactivity');
+        expect(row.last_activity_at!.getTime()).toBe(before.last_activity_at!.getTime());
+        expect(row.inactivity_minutes).toBe(20);
+      }
+    } finally {
+      await client.end();
+    }
+  });
+
+  test("a checked-out session keeps its check-out through the athlete's note write and a staff write", async () => {
+    const client = await freshDatabase('sessnote_checked_out');
+    try {
+      await applyMigrationTransaction(client, migrationSql);
+      activeClient = client;
+      await upsertSession(ORG_ID, session({ session_id: 'out-note' }), { mode: 'create' });
+      await upsertSession(
+        ORG_ID,
+        session({ session_id: 'out-note', rpe: 6, rpe_method: SELF_REPORT, completed_flag: true }),
+        { mode: 'update', expectedAthleteId: ATHLETE_ID, noteWriter: true },
+        UPDATE_ROUTE_ATHLETE,
+      );
+      const closed = await readClose(client, 'out-note');
+      expect(closed.close_method).toBe('athlete_check_out');
+
+      await upsertSession(ORG_ID, noteWrite('out-note', 'shared after'), { mode: 'update', expectedAthleteId: ATHLETE_ID, noteWriter: true }, UPDATE_ROUTE_ATHLETE);
+      // A staff write sending completed_flag false (no screen sends one; the
+      // API accepts the body) leaves the note text alone and the row closed.
+      await upsertSession(ORG_ID, noteWrite('out-note', 'shared after'), { mode: 'update', expectedAthleteId: ATHLETE_ID, noteWriter: false }, UPDATE_ROUTE_STAFF);
+
+      expect(await notesOf(client, 'out-note')).toBe('shared after');
+      // The page replayed its stale rpe (null, UNKNOWN); the check-out's
+      // effort answer stays (reviewer finding on #2656).
+      const effort = (await client.query(`select rpe, rpe_method from pilot.sessions where session_id = 'out-note'`)).rows[0];
+      expect(effort).toEqual({ rpe: '6', rpe_method: SELF_REPORT }); // numeric comes back as a string
+      const row = await readClose(client, 'out-note');
+      expect(row.completed_flag).toBe(true);
+      expect(row.checked_out_at!.getTime()).toBe(closed.checked_out_at!.getTime());
+      expect(row.close_method).toBe('athlete_check_out');
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('the other caller, /api/pilot/sessions with an existing id (a check-in retry), cannot reopen a closed session', async () => {
+    const client = await freshDatabase('sessnote_sessions_route');
+    try {
+      await applyMigrationTransaction(client, migrationSql);
+      activeClient = client;
+      await insertAutoClosed(client, 'retry', AUTO_CLOSE);
+
+      // The check-in body (AthleteWorkspace handleCheckIn): completed false.
+      await upsertSession(ORG_ID, noteWrite('retry', 'n'), { mode: 'update', expectedAthleteId: ATHLETE_ID, noteWriter: true }, SESSIONS_ROUTE_ATHLETE);
+
+      const row = await readClose(client, 'retry');
+      expect(row.completed_flag).toBe(true);
+      expect(row.close_method).toBe('auto_inactivity');
+      expect(row.checked_out_at!.toISOString()).toBe(AUTO_CLOSE.checked_out_at.replace('Z', '.000Z'));
+      expect(row.inactivity_minutes).toBe(20);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('an open session is unchanged by a note write and still closes as before', async () => {
+    const client = await freshDatabase('sessnote_open');
+    try {
+      await applyMigrationTransaction(client, migrationSql);
+      activeClient = client;
+      await upsertSession(ORG_ID, session({ session_id: 'open-1' }), { mode: 'create' });
+      await upsertSession(ORG_ID, noteWrite('open-1', 'still training'), { mode: 'update', expectedAthleteId: ATHLETE_ID, noteWriter: true }, UPDATE_ROUTE_ATHLETE);
+      let row = await readClose(client, 'open-1');
+      expect(row.completed_flag).toBe(false);
+      for (const column of CLOSE_COLUMNS) expect(row[column]).toBeNull();
+
+      await upsertSession(
+        ORG_ID,
+        session({ session_id: 'open-1', notes: 'still training', rpe: 5, rpe_method: SELF_REPORT, completed_flag: true }),
+        { mode: 'update', expectedAthleteId: ATHLETE_ID, noteWriter: true },
+        UPDATE_ROUTE_ATHLETE,
+      );
+      row = await readClose(client, 'open-1');
+      expect(row.completed_flag).toBe(true);
+      expect(row.close_method).toBe('athlete_check_out');
     } finally {
       await client.end();
     }

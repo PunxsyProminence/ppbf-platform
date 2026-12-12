@@ -484,7 +484,7 @@ describe('correcting a record', () => {
     // Said as saved, not as failed, and not by leaving the form open.
     const alert = screen.getByRole('alert').textContent ?? '';
     expect(alert).toContain('Saved');
-    expect(alert).toContain('The list could not be refreshed. Reload the page to see the latest.');
+    expect(alert).toContain('The list could not be refreshed. Use Retry to read it again.');
     expect(alert).not.toContain('Failed');
     expect(screen.queryByRole('button', { name: 'Record correction' })).toBeNull();
     // The record on screen is the corrected one the server returned...
@@ -971,13 +971,13 @@ describe('arriving from a link (lane AS-11)', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Start execution' }));
     });
-    expect(screen.getByRole('alert').textContent).toContain('Unable to load executions.');
+    expect(screen.getByRole('alert').textContent).toContain('could not be refreshed');
     // ...then the held widen lands. It was replaced: no rows from it, and the alert stays.
     await act(async () => {
       release();
     });
     await act(async () => {});
-    expect(screen.getByRole('alert').textContent).toContain('Unable to load executions.');
+    expect(screen.getByRole('alert').textContent).toContain('could not be refreshed');
     expect(rowNames()).toEqual(['Sam K.']);
     expect(widen()).not.toBeNull();
   });
@@ -1124,5 +1124,191 @@ describe('arriving from a link (lane AS-11)', () => {
     expect(takeArrivalAthlete(PASSBOOK_PAGE)).toBeNull();
     fireEvent.click(link);
     expect(takeArrivalAthlete(PASSBOOK_PAGE)).toBe('ath-2');
+  });
+});
+
+
+describe('INTERV-1 PR a: picker, start key, saved close-out', () => {
+  const PROTOCOLS = [
+    { protocol_id: 'p-gen', title: 'General block', version: 1, athlete_id: null, status: 'active' },
+    { protocol_id: 'p-mine', title: 'Jordan block', version: 1, athlete_id: 'ath-1', status: 'active' },
+    { protocol_id: 'p-other', title: 'Sam block', version: 1, athlete_id: 'ath-2', status: 'active' },
+  ];
+  const ATHLETES = [
+    { athlete_id: 'ath-1', full_name: 'Jordan P.' },
+    { athlete_id: 'ath-2', full_name: 'Sam K.' },
+  ];
+
+  function server(opts: {
+    startResponses?: Array<{ ok: boolean; status?: number; body?: unknown }>;
+    rowsAfterStart?: 'fail';
+    patch?: { ok: boolean; status: number; body: unknown };
+    rereadFails?: boolean;
+  } = {}) {
+    const starts: Array<Record<string, unknown>> = [];
+    const patches: Array<Record<string, unknown>> = [];
+    let started = false;
+    let closed = false;
+    const responses = [...(opts.startResponses ?? [{ ok: true, body: { item: EXECUTION } }])];
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/intervention-executions') && init?.method === 'POST') {
+        starts.push(JSON.parse(String(init.body)));
+        const next = responses.length > 1 ? responses.shift()! : responses[0];
+        if (next.ok) started = true;
+        return { ok: next.ok, status: next.status ?? 200, json: async () => next.body ?? {} } as Response;
+      }
+      if (url.includes('/intervention-executions') && init?.method === 'PATCH') {
+        patches.push(JSON.parse(String(init.body)));
+        const reply = opts.patch ?? { ok: true, status: 200, body: { item: { ...EXECUTION, status: 'completed' } } };
+        closed = true; // saved, or already closed by someone else: either way the next read holds it closed
+        return { ok: reply.ok, status: reply.status, json: async () => reply.body } as Response;
+      }
+      if (url.includes('/intervention-executions')) {
+        if ((started && opts.rowsAfterStart === 'fail') || (closed && opts.rereadFails)) {
+          return { ok: false, status: 500, json: async () => ({}) } as Response;
+        }
+        const items = [closed ? { ...EXECUTION, status: 'completed' } : EXECUTION];
+        return { ok: true, json: async () => ({ items }) } as Response;
+      }
+      if (url.includes('/intervention-protocols')) return { ok: true, json: async () => ({ items: PROTOCOLS }) } as Response;
+      if (url.includes('/athletes/list')) return { ok: true, json: async () => ({ items: ATHLETES }) } as Response;
+      return { ok: true, json: async () => ({ items: [] }) } as Response;
+    }) as unknown as typeof fetch;
+    return { fetchMock, starts, patches };
+  }
+
+  async function openPage() {
+    await act(async () => {
+      render(<InterventionExecutionsPage />);
+    });
+    await screen.findByLabelText('Athlete');
+  }
+  async function pick(athlete: string, protocol?: string) {
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: athlete } });
+    });
+    if (protocol) {
+      await act(async () => {
+        fireEvent.change(screen.getByLabelText('Protocol'), { target: { value: protocol } });
+      });
+    }
+  }
+  const protocolOptions = () => Array.from(
+    (screen.getByLabelText('Protocol') as HTMLSelectElement).options,
+  ).map((o) => o.value).filter(Boolean);
+  async function clickButton(name: string) {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name }));
+    });
+  }
+
+  test('the picker offers the chosen athlete\'s protocols and the org-general ones, and drops a pick that no longer fits', async () => {
+    global.fetch = server().fetchMock;
+    await openPage();
+    await pick('ath-1', 'p-mine');
+    expect(protocolOptions()).toEqual(['p-gen', 'p-mine']);
+    await pick('ath-2');
+    expect(protocolOptions()).toEqual(['p-gen', 'p-other']);
+    expect((screen.getByLabelText('Protocol') as HTMLSelectElement).value).toBe('');
+  });
+
+  test('a start sends a request key, and a retry after a failed start sends the same one', async () => {
+    const s = server({ startResponses: [{ ok: false, status: 500, body: { error: 'boom' } }, { ok: true, body: { item: EXECUTION } }] });
+    global.fetch = s.fetchMock;
+    await openPage();
+    await pick('ath-1', 'p-mine');
+    await clickButton('Start execution');
+    await clickButton('Start execution');
+    expect(s.starts).toHaveLength(2);
+    expect(typeof s.starts[0].request_key).toBe('string');
+    expect(s.starts[0].request_key).toBeTruthy();
+    expect(s.starts[1].request_key).toBe(s.starts[0].request_key);
+    // Confirmed: the next start is a new request with a new key.
+    await clickButton('Start execution');
+    expect(s.starts[2].request_key).not.toBe(s.starts[0].request_key);
+  });
+
+  test('a good start whose re-read fails says saved, not failed, and Retry reads again', async () => {
+    const s = server({ rowsAfterStart: 'fail' });
+    global.fetch = s.fetchMock;
+    await openPage();
+    await pick('ath-1', 'p-mine');
+    await clickButton('Start execution');
+    const alert = screen.getByRole('alert').textContent ?? '';
+    expect(alert).toContain('Saved');
+    expect(alert).not.toContain('Failed');
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+  });
+
+  async function closeOut() {
+    await clickButton('Close out');
+    await clickButton('Record close-out');
+  }
+
+  test('a saved close-out whose re-read fails shows the run closed, says saved, and Retry re-reads', async () => {
+    const s = server({ rereadFails: true });
+    global.fetch = s.fetchMock;
+    await openPage();
+    await screen.findByText('in progress');
+    await closeOut();
+    expect(screen.queryByText('in progress')).toBeNull();
+    expect(screen.getByText('completed')).toBeTruthy();
+    const alert = screen.getByRole('alert').textContent ?? '';
+    expect(alert).toContain('Saved');
+    expect(alert).not.toContain('Failed');
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+  });
+
+  test('closing a run that is already closed is answered as closed, not as an error', async () => {
+    const s = server({
+      patch: { ok: false, status: 409, body: { error: 'This record has changed since you opened it', code: 'INTERVENTION_RECORD_CHANGED' } },
+    });
+    global.fetch = s.fetchMock;
+    await openPage();
+    await screen.findByText('in progress');
+    await closeOut();
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('This run is already closed.');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText('completed')).toBeTruthy();
+  });
+  test('a close refused as out of date whose re-read also fails says NOT saved and keeps the form open', async () => {
+    const s = server({
+      rereadFails: true,
+      patch: { ok: false, status: 409, body: { error: 'changed', code: 'INTERVENTION_RECORD_CHANGED' } },
+    });
+    global.fetch = s.fetchMock;
+    await openPage();
+    await screen.findByText('in progress');
+    await closeOut();
+    const alert = screen.getByRole('alert').textContent ?? '';
+    expect(alert).toContain('Failed');
+    expect(alert).toContain('not saved');
+    expect(alert).not.toContain('Saved');
+    expect(screen.getByRole('button', { name: 'Record close-out' })).toBeTruthy();
+  });
+
+  test('the already-closed notice goes when the coach moves on', async () => {
+    const s = server({ patch: { ok: false, status: 409, body: { error: 'changed', code: 'INTERVENTION_RECORD_CHANGED' } } });
+    global.fetch = s.fetchMock;
+    await openPage();
+    await screen.findByText('in progress');
+    await closeOut();
+    expect(document.body.textContent).toContain('This run is already closed.');
+    await pick('ath-2');
+    expect(document.body.textContent).not.toContain('This run is already closed.');
+  });
+
+  test('switching athlete and back before a start is confirmed keeps the same key', async () => {
+    const s = server({ startResponses: [{ ok: false, status: 500, body: { error: 'boom' } }, { ok: true, body: { item: EXECUTION } }] });
+    global.fetch = s.fetchMock;
+    await openPage();
+    await pick('ath-1', 'p-mine');
+    await clickButton('Start execution');
+    await pick('ath-2');
+    await pick('ath-1', 'p-mine');
+    await clickButton('Start execution');
+    expect(s.starts[1].request_key).toBe(s.starts[0].request_key);
   });
 });

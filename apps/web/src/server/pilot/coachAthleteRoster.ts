@@ -10,8 +10,10 @@ import { getAthletesForCoach } from './entities';
  * coach reaches every live athlete of their own gym, so a picker of athletes
  * to act on reads organizationActionableRoster, as /api/pilot/coach/athletes
  * does. This is the narrower "my athletes" set -- coach of record UNION
- * active coverage -- kept for the queues the ruling leaves scoped to a
- * coach's own athletes (progression suggestions).
+ * active coverage -- for a screen labelled as a coach's own athletes
+ * ("my athletes" lists keep working). Since COACHREACH-1 no route calls it:
+ * progression suggestions, its last caller, reads the whole gym.
+ * coachAuthorizedRoster.pg.test.ts still pins its contract.
  *
  * Two reads, and the split between them is the whole point:
  *

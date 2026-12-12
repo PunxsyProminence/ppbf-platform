@@ -89,6 +89,8 @@ const CANDIDATES = {
 // The return-to-training route's reply for this athlete (route.ts GET): plans with steps and current_step_id.
 const RTT_PLANS = [{
   plan_id: 'plan-1', athlete_id: 'ath-1', status: 'active', triggering_event: 'confirmed_concussion',
+  event_date: '2026-09-01', authority_source: 'USA Boxing rulebook', rest_period_days: null, earliest_return_date: '2026-09-22',
+  medical_clearance_on_file: false, note: '', entered_at: '2026-09-01T15:00:00.000Z',
   steps: [{
     step_id: 'step-1', plan_id: 'plan-1', week_number: 1, intensity_label: 'Bag work only', permitted_contact: 'none',
     permitted_scale_level: null, planned_note: '', advanced_by_account_id: null, advanced_at: null, advancement_note: null,

@@ -14,8 +14,11 @@ import {
   contactLevelsOnFinish,
   isContactLevel,
   type MemberContactLevel,
+  PresentNotShownError,
+  presentShownOnFinish,
 } from '@/src/server/pilot/sessionRunAthletes';
 import {
+  type FinishExtra,
   SessionScriptRunError,
   finishSessionScriptRun,
   finishSessionScriptRunWith,
@@ -92,6 +95,8 @@ const FINISH_OPTIONAL_FIELDS = [
   // SP-14 (lane SP14, PR SP14-2a): the contact level the session reached, and each member's.
   'contact_level_reached',
   'athlete_contact_levels',
+  // FLOOR-1 (27D-F3): the members the levels list showed (sessionRunAthletes.ts refusePresentNotShown).
+  'levels_shown',
 ] as const;
 
 function badRequest(code: string) {
@@ -141,6 +146,14 @@ function isMemberContactLevels(value: unknown): value is MemberContactLevel[] {
   });
 }
 
+// Who the levels list showed: each member once. Empty is a real answer (the list showed nobody). It
+// carries every member marked here, Not set included, and a run's marks are not capped, so its bound is
+// the gym, not a class: SHOWN_MAX, well above any gym, so it never stops a finish a real list sent.
+const SHOWN_MAX = 5000;
+function isShownIds(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length <= SHOWN_MAX && value.every(isIdText) && new Set(value).size === value.length;
+}
+
 function optionalNonNegativeInt(value: unknown): number | null | 'INVALID' {
   if (value === undefined || value === null) return null;
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
@@ -180,10 +193,11 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     const requestKey = requestKeyOf(record);
     if (requestKey === 'INVALID') return badKey();
     // A keyed run action: the answer says whether this send wrote it or an earlier one had.
-    const keyed = async (asked: RunActionAsked, levels?: AskedContactLevels) => {
+    // extra: a finish's FinishExtra (levels, or only the levels list check); levels: whether it saves levels.
+    const keyed = async (asked: RunActionAsked, extra?: FinishExtra<object>, levels?: boolean) => {
       const actor = { organizationId, accountId, role: principal.role };
-      const answer = levels
-        ? await keyedSessionScriptRunAction(actor, runId, requestKey as string, asked, contactLevelsOnFinish({ ...actor, athleteId: principal.athleteId }, levels))
+      const answer = extra
+        ? await keyedSessionScriptRunAction(actor, runId, requestKey as string, asked, extra)
         : await keyedSessionScriptRunAction(actor, runId, requestKey as string, asked);
       const notes = levels && answer.run
         ? await notesOnFinish(organizationId, accountId, answer.run, answer.extra as ContactLevelsAnswer, answer.replayed)
@@ -333,10 +347,19 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
         if (record.athlete_contact_levels !== undefined && !isMemberContactLevels(record.athlete_contact_levels)) {
           return badRequest(`athlete_contact_levels:expected at most ${NO_SHOWS_MAX} rows of { athlete_id, contact_level }, each athlete once`);
         }
+        if (record.levels_shown !== undefined && !isShownIds(record.levels_shown)) {
+          return badRequest(`levels_shown:expected at most ${SHOWN_MAX} athlete ids, each once`);
+        }
+        const shown = (record.levels_shown as string[] | undefined) ?? null;
         // A finish with neither is exactly the finish it was before SP-14, and answers { run }.
         const levels: AskedContactLevels | undefined = sessionLevel !== null || record.athlete_contact_levels !== undefined
           ? { session: sessionLevel, members: (record.athlete_contact_levels as MemberContactLevel[] | undefined) ?? [] }
           : undefined;
+        const actor = { organizationId, accountId, role: principal.role, athleteId: principal.athleteId };
+        // With levels_shown and no level: only the levels list check, which writes nothing and answers { run }.
+        const extra: FinishExtra<object> | undefined = levels
+          ? contactLevelsOnFinish(actor, levels, shown)
+          : shown !== null ? presentShownOnFinish(actor, shown) : undefined;
 
         const input = {
           runState,
@@ -347,12 +370,14 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
           whatWorked: whatWorked ?? undefined,
           whatDidNot: whatDidNot ?? undefined,
         } as const;
-        if (requestKey !== null) return await keyed({ action: 'finish', input }, levels);
-        if (levels) {
-          const actor = { organizationId, accountId, role: principal.role, athleteId: principal.athleteId };
-          const finished = await finishSessionScriptRunWith(organizationId, accountId, runId, input, contactLevelsOnFinish(actor, levels));
-          const notes = await notesOnFinish(organizationId, accountId, finished.run, finished.extra, false);
-          return NextResponse.json({ ...finished.extra, ...notes, run: finished.run });
+        if (requestKey !== null) return await keyed({ action: 'finish', input }, extra, Boolean(levels));
+        if (extra) {
+          const finished = await finishSessionScriptRunWith(organizationId, accountId, runId, input, extra);
+          // Only the levels list check: it saved nothing, and the answer is exactly { run }.
+          if (!levels) return NextResponse.json({ run: finished.run });
+          const saved = finished.extra as ContactLevelsAnswer;
+          const notes = await notesOnFinish(organizationId, accountId, finished.run, saved, false);
+          return NextResponse.json({ ...saved, ...notes, run: finished.run });
         }
         const run = await finishSessionScriptRun(organizationId, accountId, runId, input);
         return NextResponse.json({ run });
@@ -362,6 +387,11 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
         return badRequest('action');
     }
   } catch (error) {
+    // The members marked here that the levels list did not show, by id only: the screen names them
+    // from its own list once it has read the marks again. Nothing was written.
+    if (error instanceof PresentNotShownError) {
+      return NextResponse.json({ error: error.message, athlete_ids: error.athleteIds }, { status: error.status });
+    }
     if (error instanceof SessionScriptRunError || error instanceof SessionRunClassError) {
       const message = SESSION_CLASS_MESSAGES.get(error.message);
       return NextResponse.json(message ? { error: error.message, message } : { error: error.message }, { status: error.status });

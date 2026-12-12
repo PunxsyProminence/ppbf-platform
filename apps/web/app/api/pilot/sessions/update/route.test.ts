@@ -56,6 +56,25 @@ jest.mock('@/src/server/pilot/audit', () => ({
   writePilotAuditEvent: jest.fn().mockResolvedValue(undefined),
 }));
 
+// One fake transaction client, and a log of what the faked store did with
+// it: upsertSession runs the route's afterWrite (the audit row) in the write's
+// own transaction (SESSNOTE-1, 28C-F8). The real BEGIN/COMMIT/ROLLBACK, and an
+// audit failure leaving pilot.sessions untouched, are proven against Postgres
+// in src/server/pilot/sessionNoteWriterOnly.pg.test.ts.
+const TX_CLIENT = { query: jest.fn() };
+const txLog: string[] = [];
+async function fakeUpsert(_org: unknown, _payload: unknown, _guard: unknown, options?: { afterWrite?: (client: unknown) => Promise<void> }) {
+  if (!options?.afterWrite) return;
+  txLog.push('BEGIN');
+  try {
+    await options.afterWrite(TX_CLIENT);
+    txLog.push('COMMIT');
+  } catch (error) {
+    txLog.push('ROLLBACK');
+    throw error;
+  }
+}
+
 const mockRequirePrincipal = requirePrincipal as jest.Mock;
 const mockGetSessionById = getSessionById as jest.Mock;
 const mockUpsertSession = upsertSession as jest.Mock;
@@ -96,6 +115,8 @@ function lastGuard() {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  txLog.length = 0;
+  mockUpsertSession.mockImplementation(fakeUpsert);
   mockRequirePrincipal.mockResolvedValue(principal());
   mockAssertAccess.mockResolvedValue(undefined);
   mockGetSessionById.mockResolvedValue({ session_id: 'sess-1', athlete_id: OWNER, notes: 'first draft' });
@@ -168,5 +189,40 @@ describe('POST /api/pilot/sessions/update -- who may change the session note', (
     expect(body.error).toBe(SESSION_NOTE_NOT_WRITER_MESSAGE);
     expect(body.code).toBe('SESSION_NOTE_WRITER_ONLY');
     expect(writePilotAuditEvent).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/pilot/sessions/update -- one transaction, never a reopen (SESSNOTE-1)', () => {
+  test('the audit row is written by afterWrite on the write\'s transaction client, then commit', async () => {
+    const response = await POST(request(payload({ notes: 'shared' })));
+
+    expect(response.status).toBe(200);
+    expect(writePilotAuditEvent).toHaveBeenCalledTimes(1);
+    expect((writePilotAuditEvent as jest.Mock).mock.calls[0][1]).toBe(TX_CLIENT);
+    expect(txLog).toEqual(['BEGIN', 'COMMIT']);
+  });
+
+  test('an audit failure rolls the note back and answers an error, not a silent success', async () => {
+    (writePilotAuditEvent as jest.Mock).mockRejectedValueOnce(new Error('audit insert failed'));
+
+    const response = await POST(request(payload({ notes: 'shared' })));
+
+    expect(response.status).toBeGreaterThanOrEqual(500);
+    expect(mockUpsertSession).toHaveBeenCalledTimes(1);
+    expect(txLog).toEqual(['BEGIN', 'ROLLBACK']);
+  });
+
+  test.each([
+    ['the athlete', {}, 'athlete'],
+    ['a coach', { accountId: 'coach-record', role: 'coach', athleteId: null }, 'staff'],
+    ['an organization admin', { accountId: 'admin-1', role: 'organization_admin', athleteId: null }, 'staff'],
+  ])('%s never asks the store to reopen a session (Overwatch ruling A on #2656)', async (_label, caller, closedBy) => {
+    mockRequirePrincipal.mockResolvedValue(principal(caller));
+
+    await POST(request(payload({ completed_flag: false })));
+
+    const options = mockUpsertSession.mock.calls[0][3];
+    expect(options.closedBy).toBe(closedBy);
+    expect(options).not.toHaveProperty('reopen');
   });
 });
