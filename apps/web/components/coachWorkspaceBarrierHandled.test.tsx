@@ -381,6 +381,21 @@ describe('COACHHOME-1 PR a (31B-F6, 31B-F8): a lost reply is not "not done", and
     expect(panel().getByRole('alert').textContent).toMatch(/^Not known whether it was marked handled/);
   });
 
+  test('31B-F6: when the read after a lost reply fails too, the "not known" line still shows', async () => {
+    let failReads = false;
+    await renderWorkspace({
+      barrierReports: () => (failReads
+        ? jsonResponse({ error: 'down' }, { ok: false, status: 503 })
+        : jsonResponse({ ok: true, truncated: false, barrierReports: [barrier(OPEN_ID, 'Riley')] })),
+      barrierPost: () => { failReads = true; throw new TypeError('network lost'); },
+    });
+    pressArmed(panel().getByRole('button', { name: 'Mark handled' }));
+    await act(async () => {});
+    await act(async () => {});
+    expect(panel().getByText(/Unable to load family barrier reports/)).toBeTruthy();
+    expect(panel().getByRole('alert').textContent).toMatch(/^Not known whether it was marked handled/);
+  });
+
   describe('on the timer', () => {
     beforeEach(() => { jest.useFakeTimers(); });
     afterEach(() => { jest.useRealTimers(); });

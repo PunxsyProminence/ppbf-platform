@@ -3447,6 +3447,11 @@ export default function CoachWorkspace() {
                 Reports may exist that are not shown here. Do not read this as &quot;no family asked for
                 help&quot;.
               </p>
+              {/* COACHHOME-1: a write's "not known" or refusal line must not vanish with the list it
+                  belonged to; a failed read after it shows the line here until a read lands. */}
+              {Object.values(barrierHandledErrors).filter(Boolean).map((line) => (
+                <p key={line} role="alert" className="mt-1 text-sm font-semibold text-[color:var(--brass-300)]">{line}</p>
+              ))}
             </div>
           )}
 
