@@ -72,6 +72,11 @@ function openPanel() {
 const draftField = () => screen.getByLabelText(/New note/) as HTMLTextAreaElement;
 const addButton = () => screen.getByRole('button', { name: /Add note|Saving/ }) as HTMLButtonElement;
 
+const NOTE_UUID = '4f9d2c1e-6b3a-4e8f-9c2d-1a2b3c4d5e6f';
+beforeEach(() => {
+  Object.defineProperty(globalThis, 'crypto', { value: { randomUUID: () => NOTE_UUID }, configurable: true });
+});
+
 afterEach(() => {
   jest.restoreAllMocks();
 });
@@ -128,7 +133,7 @@ test('a note is sent as typed, the field clears, and the list is re-read', async
   expect(posts).toHaveLength(1);
   expect(posts[0].url).toContain(POST_URL);
   expect(posts[0].init?.credentials).toBe('include');
-  expect(bodies[0]).toEqual({ athlete_id: 'ath-1', note: '  Held pace through all six rounds  ' });
+  expect(bodies[0]).toEqual({ athlete_id: 'ath-1', note: '  Held pace through all six rounds  ', client_note_id: NOTE_UUID });
   expect(draftField().value).toBe('');
 });
 
@@ -287,11 +292,122 @@ test('a withdrawal that finishes after the coach closed the panel does not reope
   expect(screen.getByRole('button', { name: 'Capacity notes' })).toBeTruthy();
 });
 
-test('when older notes exist beyond the listed ones, the panel says so instead of implying this is all', async () => {
-  serve(() => respond({ ok: true, note_max: 2000, notes: [MINE], older_notes: true }));
+test('when older notes exist, "Show older" appends the next page below the last note shown', async () => {
+  let calls = 0;
+  serve(() => {
+    calls += 1;
+    return calls === 1
+      ? respond({ ok: true, note_max: 2000, notes: [MINE], older_notes: true })
+      : respond({ ok: true, note_max: 2000, notes: [THEIRS], older_notes: false });
+  });
   openPanel();
   await screen.findByText('Held pace through all six rounds');
-  expect(screen.getByText(/Older notes are kept but not listed here/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Show older' }));
+  await screen.findByText('Gassed after round three');
+  expect(gets[1].url).toContain('&before_note_id=note-1');
+  expect(screen.getByText('Held pace through all six rounds')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Show older' })).toBeNull();
+});
+
+test('a "Show older" page that fails keeps the notes shown and says so', async () => {
+  let calls = 0;
+  serve(() => {
+    calls += 1;
+    return calls === 1
+      ? respond({ ok: true, note_max: 2000, notes: [MINE], older_notes: true })
+      : respond({ error: 'x' }, 500);
+  });
+  openPanel();
+  await screen.findByText('Held pace through all six rounds');
+  fireEvent.click(screen.getByRole('button', { name: 'Show older' }));
+  await screen.findByText(/Older notes could not be read just now/);
+  expect(screen.getByText('Held pace through all six rounds')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Show older' })).toBeTruthy();
+});
+
+test('a save whose reply is lost is checked by re-reading: found means saved, never "NOT SAVED"', async () => {
+  let notes = [THEIRS];
+  serve(
+    () => respond({ ok: true, note_max: 2000, notes }),
+    () => {
+      notes = [{ ...MINE, note_id: NOTE_UUID }, THEIRS];
+      return respond({ error: 'boom' }, 500);
+    },
+  );
+  openPanel();
+  await screen.findByText('Gassed after round three');
+  fireEvent.change(draftField(), { target: { value: 'Held pace' } });
+  fireEvent.click(addButton());
+  await waitFor(() => expect(draftField().value).toBe(''));
+  expect(screen.queryByText('NOT SAVED')).toBeNull();
+  expect(posts).toHaveLength(1);
+});
+
+test('a save whose reply is lost and which is not on the re-read is "not confirmed", never "Nothing changed"; a retry reuses the same id', async () => {
+  let fail = true;
+  serve(
+    () => respond({ ok: true, note_max: 2000, notes: [THEIRS] }),
+    () => {
+      if (fail) throw new Error('network');
+      return respond({ ok: true, note: MINE });
+    },
+  );
+  openPanel();
+  await screen.findByText('Gassed after round three');
+  fireEvent.change(draftField(), { target: { value: 'Held pace' } });
+  fireEvent.click(addButton());
+  await screen.findByText(/not on the list yet/);
+  expect(screen.queryByText(/Nothing changed/)).toBeNull();
+  fail = false;
+  fireEvent.click(addButton());
+  await waitFor(() => expect(posts).toHaveLength(2));
+  expect(bodies[1].client_note_id).toBe(bodies[0].client_note_id);
+});
+
+test('a save whose reply is lost and whose re-read also fails says it is not known, never "Nothing changed"', async () => {
+  let reads = 0;
+  serve(
+    () => {
+      reads += 1;
+      return reads === 1 ? respond({ ok: true, note_max: 2000, notes: [] }) : respond({ error: 'x' }, 500);
+    },
+    () => {
+      throw new Error('network');
+    },
+  );
+  openPanel();
+  await screen.findByText('No capacity notes yet for this athlete.');
+  fireEvent.change(draftField(), { target: { value: 'Held pace' } });
+  fireEvent.click(addButton());
+  await screen.findByText(/not known whether the note was saved/);
+  expect(screen.queryByText(/Nothing changed/)).toBeNull();
+  expect(draftField().value).toBe('Held pace');
+});
+
+test('text typed while a save is in flight is kept when the save lands', async () => {
+  let release: (r: Response) => void = () => {};
+  serve(
+    () => respond({ ok: true, note_max: 2000, notes: [] }),
+    () => new Promise<Response>((resolve) => { release = resolve; }),
+  );
+  openPanel();
+  await screen.findByText('No capacity notes yet for this athlete.');
+  fireEvent.change(draftField(), { target: { value: 'first' } });
+  fireEvent.click(addButton());
+  fireEvent.change(draftField(), { target: { value: 'first, and the next one' } });
+  release(respond({ ok: true, note: MINE }));
+  await waitFor(() => expect(gets).toHaveLength(2));
+  expect(draftField().value).toBe('first, and the next one');
+});
+
+test('a refusal the server clearly answered still says NOT SAVED', async () => {
+  serve(() => respond({ ok: true, note_max: 2000, notes: [] }), () => respond({ error: 'The note is empty.' }, 400));
+  openPanel();
+  await screen.findByText('No capacity notes yet for this athlete.');
+  fireEvent.change(draftField(), { target: { value: 'x' } });
+  fireEvent.click(addButton());
+  await screen.findByText('The note is empty.');
+  expect(gets).toHaveLength(1);
 });
 
 test('no older-notes line when the list is complete', async () => {

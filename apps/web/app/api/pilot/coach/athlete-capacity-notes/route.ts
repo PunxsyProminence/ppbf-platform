@@ -19,9 +19,11 @@ export const dynamic = 'force-dynamic';
  * A coach's physical capacity notes for one athlete (module 013 slice,
  * OD-2026-10-08-002).
  *
- *   GET    ?athlete_id=            this athlete's live notes, newest first (newest 100;
- *                                  older_notes says whether older live notes exist)
- *   POST   { athlete_id, note }    adds one note in the coach's words
+ *   GET    ?athlete_id=[&before_note_id=]  this athlete's live notes, newest first, 100 a page;
+ *                                  older_notes says whether older live notes exist;
+ *                                  before_note_id (the last note shown) asks for the next page
+ *   POST   { athlete_id, note, client_note_id? }  adds one note in the coach's words; client_note_id
+ *                                  (a v4 UUID) makes a repeat of the same save a no-op
  *   DELETE ?athlete_id=&note_id=   withdraws one of the caller's OWN notes, or -- for an
  *                                  organization admin -- a note whose author has left
  *                                  the gym (OD-2026-10-10-003 ruling 4)
@@ -72,7 +74,8 @@ export async function GET(request: NextRequest) {
     const principal = await requirePrincipal(request);
     requireRole(principal, [...CAPACITY_NOTE_ROLES]);
     const athleteId = athleteIdFrom(request);
-    const { notes, olderNotes } = await readCapacityNotes(actorOf(principal), athleteId);
+    const before = request.nextUrl.searchParams.get('before_note_id');
+    const { notes, olderNotes } = await readCapacityNotes(actorOf(principal), athleteId, before === null ? undefined : before.trim());
     return NextResponse.json(
       {
         ok: true,
@@ -101,7 +104,15 @@ export async function POST(request: NextRequest) {
     if (!athleteId) throw new ValidationError('Missing athlete_id');
     if (typeof body.note !== 'string') throw new ValidationError('note must be text');
 
-    const row = await addCapacityNote({ actor: actorOf(principal), athleteId, note: body.note });
+    if (body.client_note_id !== undefined && typeof body.client_note_id !== 'string') {
+      throw new ValidationError('The note could not be saved.', 'CAPACITY_NOTE_INVALID');
+    }
+    const row = await addCapacityNote({
+      actor: actorOf(principal),
+      athleteId,
+      note: body.note,
+      clientNoteId: body.client_note_id,
+    });
     return NextResponse.json({ ok: true, note: present(row, principal.accountId) });
   } catch (error) {
     return jsonError(error);
