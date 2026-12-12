@@ -825,6 +825,12 @@ describe('GET /api/pilot/video/list -- the admin Video Analysis list pages back'
     expect(notDeleted).toContain('deleted_athlete');
     expect(firstSql).toContain(notDeleted);
     expect(firstSql).toContain('where organization_id = $1 and capture_take_id is null');
+    // The fake database reads params by position, so the placeholders are
+    // pinned here: limit $2, the cursor $3 (a timestamp) and $4 (an id).
+    expect(firstSql).toContain("(date_trunc('milliseconds', created_at), video_session_id) < ($3::timestamptz, $4::text)");
+    expect(firstSql).toContain('$3::timestamptz is null');
+    expect(firstSql).toContain("order by date_trunc('milliseconds', created_at) desc, video_session_id desc");
+    expect(firstSql).toMatch(/limit \$2\s*$/);
     // No roster, no tagged-clip predicate: the staff list's shape is kept.
     expect(mockRoster).not.toHaveBeenCalled();
     expect(firstSql).not.toContain(UNTAGGED_SENTINEL);
