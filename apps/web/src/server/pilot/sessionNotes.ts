@@ -19,9 +19,10 @@ import { query, queryOne } from './db';
 // applies to the note ALONE.
 //
 // WHAT COMES BACK, AND THE DIFFERENCE BETWEEN THE TWO EMPTIES:
-//   null            -- no session was started during the current gym day.
-//   { note: null }  -- a session exists, but nobody wrote a human note on it.
-//   { note: text }  -- the stored words, exactly as stored.
+//   null                        -- no session was started during the current gym day.
+//   { note: null, notes: [] }   -- sessions exist, but none carries a human note.
+//   { note: text, notes: [...] } -- every human note of the day, newest session
+//                                   first, exactly as stored; `note` is the newest.
 // The coach screen says different things for those first two, so they must
 // not collapse into one another here. "No session started today" and "no note
 // written today" are different facts about a child's day.
@@ -45,10 +46,22 @@ export function isSessionNoteWriter(
   return actor.role === 'athlete' && actor.athleteId !== null && actor.athleteId === sessionAthleteId;
 }
 
-/** Today's session note for one athlete, or null when there is no session. */
+/** One shared note on one of today's sessions. */
+export interface TodaySharedNote {
+  /** Exactly as stored. */
+  note: string;
+  /** When that session was started (ISO); the row records no time for the note itself. */
+  session_started_at: string;
+}
+
+/** Today's session notes for one athlete, or null when there is no session. */
 export interface TodaySessionNote {
-  /** The human note, or null when the row carries none worth showing. */
+  /** The newest human note of the day, or null when no session today carries one
+   *  (kept beside `notes` for older screens; Overwatch ruling A on #2681). */
   note: string | null;
+  /** Every human note on today's sessions, newest session first (SESSNOTE-1 PR c:
+   *  a later session no longer hides an earlier shared note). */
+  notes: TodaySharedNote[];
 }
 
 interface SessionNoteRow {
@@ -97,41 +110,39 @@ export async function getTodaySessionNote(
   const gymDay = gymDayIso(now ?? new Date());
   if (!gymDay) throw new Error('SESSION_NOTE_GYM_DAY_UNRESOLVED');
 
-  // Newest first: an athlete who starts a second session on the same day is
-  // telling their coach about the one they are about to do, not the one that
-  // finished hours ago.
-  const row = await queryOne<SessionNoteRow>(
-    `select notes
+  // EVERY session of the gym day, newest first (SESSNOTE-1 PR c; Overwatch
+  // decision of 2026-12-12 on #2663): each note an athlete shared that day
+  // stays readable until it is withdrawn or the day ends. A later session no
+  // longer hides an earlier one.
+  const rows = await query<SessionNoteRow & { session_started_at: string }>(
+    `select notes, created_at::text as session_started_at
      from pilot.sessions
      where organization_id = $1
        and athlete_id = $2
        and (created_at at time zone '${GYM_TIME_ZONE}')::date = $3::date
-     order by created_at desc
-     limit 1`,
+     order by created_at desc`,
     [organizationId, athleteId, gymDay],
   );
 
-  if (!row) return null;
+  if (rows.length === 0) return null;
 
-  // THREE THINGS ARE "NO HUMAN NOTE", not one.
-  //
-  // The two system forms are suppressed HERE, not only on the coach's screen:
-  // a placeholder or a historical "Auto check-in readiness GREEN" leaving
-  // this function would be one rendering bug away from appearing to a coach
-  // as something a child said about themselves. The screen filters them
-  // again; this is the gate that does not depend on the screen being right.
-  //
-  // The third is an EMPTY note, which the column permits. `notes` is not
-  // null, but nothing in the schema forbids '' or whitespace -- requireString
-  // only guards the app's own write path, and the CSV seeder does not use it.
-  // An empty string rendered on a coach's screen is a note that says nothing
-  // while looking like one was written.
-  const stored = typeof row.notes === 'string' ? row.notes : '';
-  if (stored.trim() === '' || isSystemCheckInNote(stored)) return { note: null };
+  // THREE THINGS ARE "NO HUMAN NOTE", not one, and each is dropped HERE:
+  // the no-note placeholder (what a withdrawal stores), the historical
+  // "Auto check-in readiness" line, and an empty note, which the column
+  // permits. A system line leaving this function would be one rendering bug
+  // away from appearing to a coach as something a child said; the screen
+  // filters again, but this gate does not depend on the screen being right.
+  // Each note is returned exactly as stored: the spacing and line breaks are
+  // the athlete's own.
+  const notes = rows
+    .filter((row) => isHumanNote(row.notes))
+    .map((row) => ({ note: row.notes, session_started_at: toIsoInstant(row.session_started_at) }));
+  return { note: notes[0]?.note ?? null, notes };
+}
 
-  // Returned exactly as stored rather than trimmed: the spacing and line
-  // breaks are the athlete's own.
-  return { note: stored };
+/** Not empty, not the placeholder, not the historical readiness line. */
+function isHumanNote(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== '' && !isSystemCheckInNote(value);
 }
 
 /**
@@ -208,11 +219,11 @@ export async function isSessionRunningForAthleteToday(
  * every candidate between the two calls, as the barrier-report inbox does, so
  * no note text is read for an athlete the caller may not read.
  *
- * Same day rule and same row as getTodaySessionNote: the NEWEST session row
- * created on the gym's day, and the same three "no human note" forms dropped
- * (empty, the no-note placeholder a withdrawal stores, the historical
- * readiness line). So a note leaves this list when the athlete withdraws it,
- * and at the end of the gym day (OVERWATCH: GO on #2602).
+ * Same day rule and same rows as getTodaySessionNote: EVERY session created on
+ * the gym's day (SESSNOTE-1 PR c), one entry per shared note, and the same
+ * three "no human note" forms dropped (empty, the no-note placeholder a
+ * withdrawal stores, the historical readiness line). So a note leaves this
+ * list when the athlete withdraws it, and at the end of the gym day.
  */
 
 function toIsoInstant(value: string): string {
@@ -248,7 +259,7 @@ export interface SharedSessionNote {
 }
 
 /**
- * Today's shared notes for the given athletes, newest session first. Only
+ * Today's shared notes for the given athletes, one per session, newest session first. Only
  * athletes the caller has already been allowed are passed in. Carries the
  * note, the athlete's name and the session's start, nothing else off the row:
  * no RPE, no completion, no author (the row has none).
@@ -265,25 +276,20 @@ export async function listTodaySharedSessionNotes(
 
   const rows = await query<{ athlete_id: string; athlete_name: string; notes: string; session_started_at: string }>(
     `select s.athlete_id, ath.full_name as athlete_name, s.notes, s.created_at::text as session_started_at
-     from (
-       select distinct on (athlete_id) athlete_id, notes, created_at
-       from pilot.sessions
-       where organization_id = $1
-         and athlete_id = any($2::text[])
-         and (created_at at time zone '${GYM_TIME_ZONE}')::date = $3::date
-       order by athlete_id, created_at desc
-     ) s
+     from pilot.sessions s
      join pilot.athletes ath
        on ath.organization_id = $1 and ath.athlete_id = s.athlete_id and ath.deleted_at is null
+     where s.organization_id = $1
+       and s.athlete_id = any($2::text[])
+       and (s.created_at at time zone '${GYM_TIME_ZONE}')::date = $3::date
      order by s.created_at desc`,
     [organizationId, [...athleteIds], gymDay],
   );
 
-  // The newest row decides, as on the one-athlete read: an athlete whose
-  // latest session carries no human note has no shared note today, even if
-  // an earlier session that day did.
+  // Each session's note on its own, as on the one-athlete read: a later
+  // session with no note does not hide an earlier shared one.
   const shared = rows
-    .filter((row) => typeof row.notes === 'string' && row.notes.trim() !== '' && !isSystemCheckInNote(row.notes))
+    .filter((row) => isHumanNote(row.notes))
     .map((row) => ({
       athlete_id: row.athlete_id,
       athlete_name: row.athlete_name,

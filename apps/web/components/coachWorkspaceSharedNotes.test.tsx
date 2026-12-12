@@ -129,7 +129,7 @@ describe('COACHNEED-1 PR a: shared session notes in Needs you now', () => {
     expect(body.textContent).toBe('My left wrist is sore from yesterday.\nI can still hit pads.');
     expect(body.className).toContain('whitespace-pre-wrap');
     expect(needs().getByText(/does not record who wrote or last edited this text/)).toBeTruthy();
-    expect(needs().getByText(/It leaves this list if it is withdrawn, if a later session that day replaces it, or when the gym day ends\./)).toBeTruthy();
+    expect(needs().getByText(/It leaves this list if it is withdrawn, or when the gym day ends\./)).toBeTruthy();
     // Not a safety item: no acknowledge, no restricted mark on its count.
     expect(needs().queryByRole('button', { name: 'Acknowledge' })).toBeNull();
     expect(document.querySelector('[data-needs-count="session-notes"]')?.textContent).not.toContain('▲');
