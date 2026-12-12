@@ -494,3 +494,71 @@ test('only a pain-note escalation offers Read the note, and the press reads that
   expect(reads).toEqual(['/api/pilot/coach/pain-reports/nm-77/note']);
   expect(within(noteRow).getByText("Only admins see this note. A coach's review does not cover it.")).toBeTruthy();
 });
+
+// 9B-F2: a tab's read that answers after the reader has moved on must not
+// fill the list. Open -> All -> Open: the All read is held and answers last.
+test('a late answer for a tab the reader has left does not replace the tab on screen', async () => {
+  const OPEN_ROW = { ...ESCALATION, escalation_id: 'esc-open', reason: 'Open row only.' };
+  const RESOLVED_ROW = {
+    ...ESCALATION,
+    escalation_id: 'esc-closed',
+    status: 'resolved' as const,
+    reason: 'A row the Open tab must not show.',
+  };
+  let releaseAll: () => void = () => undefined;
+  const allHeld = new Promise<void>((resolve) => { releaseAll = resolve; });
+  global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes('/auth/session')) return jsonResponse({ ok: true, role: 'admin' });
+    if (url.includes('/api/pilot/escalations?status=open')) return jsonResponse({ ok: true, escalations: [OPEN_ROW] });
+    if (url.endsWith('/api/pilot/escalations')) {
+      await allHeld;
+      return jsonResponse({ ok: true, escalations: [OPEN_ROW, RESOLVED_ROW] });
+    }
+    return jsonResponse({ ok: true, items: [] });
+  }) as unknown as typeof fetch;
+
+  render(<EscalationsPage />);
+  await screen.findByText(OPEN_ROW.reason);
+
+  fireEvent.click(screen.getByRole('button', { name: 'All' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+  await waitFor(() => {
+    const calls = (global.fetch as jest.Mock).mock.calls.map(([url]) => String(url));
+    expect(calls.filter((url) => url.includes('status=open'))).toHaveLength(2);
+  });
+  releaseAll();
+  // Let the held All answer land, then check the Open tab still shows Open.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await waitFor(() => expect(screen.getByText(OPEN_ROW.reason)).toBeTruthy());
+  expect(screen.queryByText(RESOLVED_ROW.reason)).toBeNull();
+});
+
+// 9B-F7: the note the Resolve dialog asks for is shown on the resolved row.
+test('a resolved row shows when it was closed and why', async () => {
+  const RESOLVED = {
+    ...ESCALATION,
+    status: 'resolved' as const,
+    resolution_note: 'Seen by the office; guardian called.',
+    resolved_at: '2026-08-11T14:00:00.000Z',
+  };
+  const LEGACY = {
+    ...ESCALATION,
+    escalation_id: 'esc-legacy',
+    status: 'resolved' as const,
+    reason: 'Closed before a reason was required.',
+    resolution_note: '',
+    resolved_at: '2026-08-11T15:00:00.000Z',
+  };
+  mockAdminFetch({ escalations: [RESOLVED, LEGACY] });
+
+  render(<EscalationsPage />);
+  const row = (await screen.findByText(ESCALATION.reason)).closest('tr') as HTMLElement;
+  expect(within(row).getByText('Seen by the office; guardian called.')).toBeTruthy();
+  expect(within(row).getByText('Why it was closed:', { exact: false })).toBeTruthy();
+  expect(within(row).getByText(/^Closed /)).toBeTruthy();
+  expect(within(row).queryByRole('button', { name: 'Resolve' })).toBeNull();
+
+  const legacyRow = screen.getByText(LEGACY.reason).closest('tr') as HTMLElement;
+  expect(within(legacyRow).getByText('No reason was recorded.')).toBeTruthy();
+});

@@ -53,7 +53,13 @@ jest.mock('./db', () => ({
   }),
 }));
 
-import { fileIncidentReport, listEscalations } from './escalationLadder';
+import {
+  acknowledgeEscalation,
+  detectRepeatedPatternEscalations,
+  fileIncidentReport,
+  listEscalations,
+  resolveEscalation,
+} from './escalationLadder';
 
 jest.setTimeout(180_000);
 
@@ -86,6 +92,7 @@ let serverProcess: ChildProcessByStdio<null, Readable, Readable>;
 let migrationSql: string;
 let applyMigrationTransaction: (client: Client, sql: string) => Promise<void>;
 let baseSchemaSql: string;
+let nearMissSchemaSql: string;
 
 function connectionStringFor(database: string): string {
   return `postgres://${PG_USER}:${PG_PASSWORD}@localhost:${PG_PORT}/${database}`;
@@ -251,6 +258,7 @@ beforeAll(async () => {
   });
 
   baseSchemaSql = await fs.readFile(path.join(INFRA_DIR, 'pilot_slice_postgres.sql'), 'utf8');
+  nearMissSchemaSql = await fs.readFile(path.join(INFRA_DIR, 'pilot_slice_postgres_shadow_decision_loop_migration.sql'), 'utf8');
   // athletes.deleted_at: listEscalations now leaves a deleted athlete's resolved
   // escalations out (OD-2026-09-30-004 "B"); production has had the column since
   // the data-retention migration, and a database without it is one that never existed.
@@ -848,6 +856,100 @@ describe('the real listEscalations against real rows', () => {
         `select severity from pilot.safety_escalations where source_type = 'incident'`,
       );
       expect(rows.rows.map((row) => row.severity).sort()).toEqual(['critical', 'high', 'high', 'high']);
+    } finally {
+      activeClient = null;
+      await client.end();
+    }
+  });
+});
+
+// Finding 9B-F5: the pattern scan, against real rows. A unit mock can only
+// say which SQL ran; this proves the real queries tell "still in hand",
+// "closed over these near misses" and "a new run since the close" apart.
+describe('the real pattern scan against real rows (9B-F5)', () => {
+  afterEach(() => {
+    activeClient = null;
+  });
+
+  async function addNearMisses(client: Client, count: number, trigger: string, createdAt = 'now()') {
+    for (let index = 0; index < count; index += 1) {
+      await client.query(
+        `insert into pilot.shadow_near_misses
+           (organization_id, athlete_id, description, severity, detected_by, metadata, created_at)
+         values ($1, $2, 'near miss', 'moderate', 'system', jsonb_build_object('trigger', $3::text), ${createdAt})`,
+        [ORG_ID, ATHLETE_ID, trigger],
+      );
+    }
+  }
+
+  async function patternRows(client: Client) {
+    const result = await client.query(
+      `select status, metadata->>'occurrence_count' as occurrence_count
+       from pilot.safety_escalations where source_type = 'repeated_pattern' order by created_at`,
+    );
+    return result.rows as Array<{ status: string; occurrence_count: string }>;
+  }
+
+  test('open, acknowledged and resolved each stop a second filing; only a new run after the resolve files again', async () => {
+    const client = await freshDatabase('ppbf_test_escalations_pattern_scan', {
+      dropEscalationsTableFirst: true,
+      applyIncrement: true,
+    });
+    await client.query(nearMissSchemaSql);
+    activeClient = client;
+    try {
+      await addNearMisses(client, 3, 'weight_cut', "now() - interval '2 days'");
+
+      const first = await detectRepeatedPatternEscalations(ORG_ID);
+      expect(first).toHaveLength(1);
+
+      // Open: the second scan files nothing (the behaviour before this fix too).
+      expect(await detectRepeatedPatternEscalations(ORG_ID)).toHaveLength(0);
+
+      // Acknowledged: still in hand, nothing filed.
+      await acknowledgeEscalation(ORG_ID, first[0].escalation_id, COACH_ID);
+      expect(await detectRepeatedPatternEscalations(ORG_ID)).toHaveLength(0);
+
+      // Resolved over these three: the same three do not file it again.
+      await resolveEscalation(ORG_ID, first[0].escalation_id, COACH_ID, 'Talked with the family.');
+      expect(await detectRepeatedPatternEscalations(ORG_ID)).toHaveLength(0);
+
+      // Two new ones since the resolve: under the threshold of three.
+      await addNearMisses(client, 2, 'weight_cut');
+      expect(await detectRepeatedPatternEscalations(ORG_ID)).toHaveLength(0);
+
+      // A third new one: a new run, filed once, counting only the new three.
+      await addNearMisses(client, 1, 'weight_cut');
+      const refiled = await detectRepeatedPatternEscalations(ORG_ID);
+      expect(refiled).toHaveLength(1);
+      expect(refiled[0].metadata).toEqual(expect.objectContaining({ trigger_key: 'weight_cut', occurrence_count: 3 }));
+      expect(await detectRepeatedPatternEscalations(ORG_ID)).toHaveLength(0);
+
+      expect(await patternRows(client)).toEqual([
+        { status: 'resolved', occurrence_count: '3' },
+        { status: 'open', occurrence_count: '3' },
+      ]);
+    } finally {
+      activeClient = null;
+      await client.end();
+    }
+  });
+
+  test('a resolved pattern for one trigger does not hold back another trigger', async () => {
+    const client = await freshDatabase('ppbf_test_escalations_pattern_scan_triggers', {
+      dropEscalationsTableFirst: true,
+      applyIncrement: true,
+    });
+    await client.query(nearMissSchemaSql);
+    activeClient = client;
+    try {
+      await addNearMisses(client, 3, 'weight_cut');
+      const [cut] = await detectRepeatedPatternEscalations(ORG_ID);
+      await resolveEscalation(ORG_ID, cut.escalation_id, COACH_ID, 'Handled.');
+
+      await addNearMisses(client, 3, 'pain_report');
+      const filed = await detectRepeatedPatternEscalations(ORG_ID);
+      expect(filed.map((row) => row.metadata.trigger_key)).toEqual(['pain_report']);
     } finally {
       activeClient = null;
       await client.end();

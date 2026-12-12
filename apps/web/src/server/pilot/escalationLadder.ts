@@ -533,8 +533,17 @@ interface PatternCandidateRow {
  * pilot.shadow_near_misses by athlete + metadata->>'trigger' (the marker
  * both contactClearanceGate.ts and painReportAlert.ts already write) within
  * a lookback window, and files a 'repeated_pattern' escalation for any
- * athlete/trigger pair that crosses the threshold and does not already have
- * an open one.
+ * athlete/trigger pair that crosses the threshold, unless a person is already
+ * dealing with it or has already closed it (finding 9B-F5; Overwatch GO on
+ * PR #2697):
+ *
+ * - An 'open' or 'acknowledged' pattern escalation for the pair: nothing is
+ *   filed. Acknowledging says someone has seen it; it is still in hand.
+ * - The latest one is 'resolved': only near misses recorded after that
+ *   resolve count. The pattern files again only when THEY reach the
+ *   threshold -- a new run since a person closed the old one -- never on the
+ *   near misses that person already closed it over.
+ * - None yet: every near miss in the window counts, as before.
  *
  * Idempotency is a query-then-insert check, not a database constraint --
  * this runs on-demand (an admin action), not on a hot write path, so the
@@ -566,25 +575,50 @@ export async function detectRepeatedPatternEscalations(
 
   const filed: SafetyEscalationRow[] = [];
   for (const candidate of candidates) {
-    const existingOpen = await queryOne<{ escalation_id: string }>(
-      `select escalation_id from pilot.safety_escalations
+    // The pair's latest pattern escalation: a status other than 'resolved'
+    // outranks any resolved one, then the newest. One read answers both
+    // "still in hand?" and "closed when?".
+    const latest = await queryOne<{ status: SafetyEscalationStatus; resolved_at: string | null }>(
+      `select status, resolved_at::text
+       from pilot.safety_escalations
        where organization_id = $1
          and athlete_id = $2
          and source_type = 'repeated_pattern'
-         and status = 'open'
          and metadata->>'trigger_key' = $3
+       order by (status <> 'resolved') desc, resolved_at desc nulls last, created_at desc
        limit 1`,
       [organizationId, candidate.athlete_id, candidate.trigger_key],
     );
-    if (existingOpen) continue;
+    if (latest && latest.status !== 'resolved') continue;
 
-    const occurrenceCount = Number(candidate.occurrence_count);
+    let counted: { occurrence_count: string | number; max_severity: SafetyEscalationSeverity } = candidate;
+    if (latest?.resolved_at) {
+      // Only what happened after the person closed the last one is new.
+      const sinceResolve = await queryOne<{ occurrence_count: string | number; max_severity: SafetyEscalationSeverity | null }>(
+        `select
+           count(*) as occurrence_count,
+           (array_agg(severity order by
+             case severity when 'critical' then 0 when 'high' then 1 when 'moderate' then 2 else 3 end
+           ))[1] as max_severity
+         from pilot.shadow_near_misses
+         where organization_id = $1
+           and athlete_id = $2
+           and coalesce(metadata->>'trigger', 'unspecified') = $3
+           and created_at > now() - ($4 * interval '1 day')
+           and created_at > $5::timestamptz`,
+        [organizationId, candidate.athlete_id, candidate.trigger_key, windowDays, latest.resolved_at],
+      );
+      if (!sinceResolve || !sinceResolve.max_severity || Number(sinceResolve.occurrence_count) < threshold) continue;
+      counted = { occurrence_count: sinceResolve.occurrence_count, max_severity: sinceResolve.max_severity };
+    }
+
+    const occurrenceCount = Number(counted.occurrence_count);
     const escalation = await fileEscalation({
       organizationId,
       sourceType: 'repeated_pattern',
       sourceId: null,
       athleteId: candidate.athlete_id,
-      severity: candidate.max_severity,
+      severity: counted.max_severity,
       reason: `Triggered '${candidate.trigger_key}' ${occurrenceCount} times in the last ${windowDays} days -- `
         + 'a pattern, not a single event, and worth a human look even though no one occurrence crossed the line alone.',
       triggeredBy: 'system',
