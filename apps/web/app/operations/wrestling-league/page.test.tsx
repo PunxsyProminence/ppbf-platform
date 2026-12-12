@@ -11,7 +11,7 @@
 // shown only from a good read of that same season -- never after a failed
 // read, and never from a late reply for a season no longer open.
 
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import WrestlingLeagueManagementPage from './page';
 
@@ -610,4 +610,98 @@ test('after a failed season-detail read the picker offers every athlete and no I
   expect(screen.queryByRole('list', { name: 'Inactive' })).toBeNull();
   const options = within(screen.getByLabelText('Add athlete')).getAllByRole('option').map((option) => option.textContent);
   expect(options).toEqual(['Choose an athlete', 'Jordan Little', 'Riley Shaw']);
+});
+
+// PICKERS-1 PR b (12E-F9): a roster picker that could not be read is not an empty one.
+describe('PICKERS-1 a failed athlete read says so and offers a retry', () => {
+  function failAthletes(mode: 'refuse' | 'reject', capture = { posts: [] as Array<{ url: string; body: unknown }> }) {
+    const state = { failing: true, reads: 0, capture };
+    const base = mockFetch({ capture });
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/athletes/list')) {
+        state.reads += 1;
+        if (state.failing) {
+          if (mode === 'reject') throw new TypeError('network down');
+          return { ok: false, status: 500, json: async () => ({}) } as Response;
+        }
+      }
+      return base(input, init);
+    }) as unknown as typeof fetch;
+    return state;
+  }
+  const openSeason = async () => {
+    await act(async () => {
+      render(<WrestlingLeagueManagementPage />);
+    });
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Open detail' }));
+    });
+    await screen.findByText(/Opening Duals/);
+  };
+
+  test.each(['refuse', 'reject'] as const)('a read that %ss says the athlete list could not be read, and nothing can be added', async (how) => {
+    const state = failAthletes(how);
+    await openSeason();
+
+    expect(await screen.findByText(/The athlete list could not be read\./)).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Add to roster' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(state.capture.posts).toHaveLength(0);
+    // The season's own lists are read fine and are not blamed.
+    expect(screen.getByText(/Jordan Little/)).toBeTruthy();
+  });
+
+  test('Try again reads the athletes again and fills the picker', async () => {
+    const state = failAthletes('refuse');
+    await openSeason();
+    await screen.findByText(/The athlete list could not be read\./);
+    state.failing = false;
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    });
+
+    await waitFor(() => expect(screen.queryByText(/The athlete list could not be read\./)).toBeNull());
+    expect(screen.getByRole('option', { name: 'Casey Stone' })).toBeTruthy();
+  });
+
+  test('an older read that answers after a newer one never lands over it', async () => {
+    const base = mockFetch({});
+    let calls = 0;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/athletes/list')) {
+        calls += 1;
+        if (calls === 1) return { ok: false, status: 500, json: async () => ({}) } as Response;
+        if (calls === 2) {
+          await gate;
+          return { ok: false, status: 500, json: async () => ({}) } as Response;
+        }
+      }
+      return base(input, init);
+    }) as unknown as typeof fetch;
+    await openSeason();
+    await screen.findByText(/The athlete list could not be read\./);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    });
+    await waitFor(() => expect(screen.queryByText(/The athlete list could not be read\./)).toBeNull());
+    await act(async () => {
+      release();
+    });
+    expect(screen.queryByText(/The athlete list could not be read\./)).toBeNull();
+    expect(screen.getByRole('option', { name: 'Casey Stone' })).toBeTruthy();
+  });
+
+  test('a readable list claims no failure, and the picker still leaves out athletes already on the roster', async () => {
+    global.fetch = mockFetch({
+      athletes: [{ athlete_id: 'ath-1', full_name: 'Jordan Little' }, { athlete_id: 'ath-2', full_name: 'Casey Stone' }],
+    });
+    await openSeason();
+    await screen.findByRole('option', { name: 'Casey Stone' });
+    expect(screen.queryByText(/could not be read/)).toBeNull();
+    expect(screen.queryByRole('option', { name: 'Jordan Little' })).toBeNull();
+  });
 });

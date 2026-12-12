@@ -87,17 +87,36 @@ export type AssignmentDrillInstruction =
       drill: DrillWithDetail;
       operational_lifecycle: OperationalDrillLifecycle;
       athlete_access: AthleteInstructionAccess;
+      /**
+       * The cues on the gym's own drill row, in the order written -- what the
+       * work's card shows. Null when the row has none, and the reference's
+       * cues are the ones to read.
+       */
+      gym_cues: string[] | null;
     }
   /** Staff only: no operational drill is anchored -- a legacy row written before drills had identity (OD-2026-09-18-001 clause 1). */
   | { state: 'no_drill' }
   /** Staff only: the operational drill was written by this gym, so there is no reference instruction to open. */
-  | { state: 'gym_written' }
+  | { state: 'gym_written'; gym_cues: string[] | null }
   /**
    * Nothing this audience may open now. For staff: a reference that does not
    * resolve. For an athlete: every reason there is nothing to open, collapsed
    * on purpose (see the header).
    */
   | { state: 'unavailable' };
+
+/**
+ * The cues the gym's own drill row carries -- what the work's card shows --
+ * or null when it has none. A proposal that changes a gym drill's cues writes
+ * them to the new operational version only (drillVersioning.ts), so the card
+ * and this agree only if the opened instruction reads them from the row. The
+ * catalog pointer is not touched; the rest of the instruction stays the
+ * reference's.
+ */
+function gymDrillCues(row: { cues?: readonly unknown[] | null }): string[] | null {
+  const cues = (row.cues ?? []).filter((cue): cue is string => typeof cue === 'string' && cue.trim() !== '');
+  return cues.length > 0 ? cues : null;
+}
 
 /**
  * Removes the reference pointer from the athlete detail. The detail is
@@ -145,14 +164,20 @@ async function resolveLinkedInstruction(
     return { state: 'no_drill' };
   }
   if (!operational.reference_drill_id) {
-    return { state: 'gym_written' };
+    // Staff only reach this (an athlete collapses it to 'unavailable' above).
+    return { state: 'gym_written', gym_cues: gymDrillCues(operational) };
   }
 
   if (audience === 'athlete') {
     const detail = await readAthleteInstruction(organizationId, operational.reference_drill_id, assignment.status);
-    return detail
-      ? { state: 'available', audience: 'athlete', drill: withoutReferencePointer(detail) }
-      : { state: 'unavailable' };
+    if (!detail) return { state: 'unavailable' };
+    const gymCues = gymDrillCues(operational);
+    const instruction = withoutReferencePointer(detail);
+    return {
+      state: 'available',
+      audience: 'athlete',
+      drill: gymCues ? { ...instruction, cues: gymCues } : instruction,
+    };
   }
 
   // The coach read has no active filter by design: reviewing a retracted drill
@@ -179,6 +204,7 @@ async function resolveLinkedInstruction(
     // reads; its own active flag is then the most that can honestly be said.
     operational_lifecycle: lifecycle ?? (operational.active ? 'current' : 'retired'),
     athlete_access: learnDetail ? 'all_work' : openWorkDetail ? 'open_work_only' : 'none',
+    gym_cues: gymDrillCues(operational),
   };
 }
 

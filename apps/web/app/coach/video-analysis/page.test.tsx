@@ -1345,9 +1345,57 @@ describe('escalating a proposal to Compliance', () => {
     fireEvent.change(await screen.findByLabelText(RULE_LABEL), { target: { value: 'rule-injury' } });
     fireEvent.click(screen.getByRole('button', { name: 'Escalate to Compliance' }));
 
-    await screen.findByText(/Filed as a compliance violation under “Physical Injury Prevention” \(critical\)/);
+    await screen.findByText(/Filed as a compliance violation under “Physical Injury Prevention”\. This observation/);
     expect(screen.queryByText('This observation is already filed under this rule.')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Escalate to Compliance' })).toBeNull();
+  });
+
+  // VIDSTATE-1 follow-up (Codex on #2641): the existing filing was made at
+  // 'high', not the rule's default 'critical'. The row shows the stored one,
+  // read back from the queue, and never the default.
+  test('after a 409, the row shows the existing filing\'s stored severity, not the rule\'s default', async () => {
+    let reads = 0;
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposals: () => {
+        reads += 1;
+        return reads === 1
+          ? [proposal()]
+          : [proposal({ escalations: [{ rule_name: 'Physical Injury Prevention', severity: 'high' }] })];
+      },
+      complianceRules: rulesResponse,
+      fileViolation: () => ({
+        ok: false,
+        status: 409,
+        json: async () => ({ error: 'This observation is already filed under this rule.', violation_id: 'v-existing' }),
+      }) as Response,
+    }) as unknown as typeof fetch;
+
+    render(<CoachVideoAnalysisPage />);
+
+    fireEvent.change(await screen.findByLabelText(RULE_LABEL), { target: { value: 'rule-injury' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Escalate to Compliance' }));
+
+    await screen.findByText(/Filed as a compliance violation under “Physical Injury Prevention” \(high\)\. This observation/);
+    expect(screen.queryByText(/\(critical\)/)).toBeNull();
+    expect(reads).toBe(2);
+  });
+
+  test('a new filing shows the severity it was filed at, with no extra queue read', async () => {
+    let reads = 0;
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposals: () => { reads += 1; return [proposal()]; },
+      complianceRules: rulesResponse,
+    }) as unknown as typeof fetch;
+
+    render(<CoachVideoAnalysisPage />);
+
+    fireEvent.change(await screen.findByLabelText(RULE_LABEL), { target: { value: 'rule-form' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Escalate to Compliance' }));
+
+    await screen.findByText(/under “Proper Technique & Form” \(high\)\. This observation/);
+    expect(reads).toBe(1);
   });
 
   // Review A-1: a filing from this visit does not hide what a later queue

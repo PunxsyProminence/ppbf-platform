@@ -115,6 +115,23 @@ export interface TrainingCardProps {
    * could read.
    */
   unavailable?: boolean;
+  /**
+   * The ledger's own totals, from the server (CAPS-1, 19E-F1). The rows above
+   * are only the newest few, so counting or dating from them goes wrong once an
+   * athlete has more sessions than were fetched: the 233 seal could never be
+   * reached. When given, the count, the "since" date, the anniversary and the
+   * hidden-stamp line come from here; when absent the card reads its rows alone.
+   */
+  summary?: TrainingCardSummary | null;
+}
+
+export interface TrainingCardSummary {
+  /** Sessions the athlete completed, all of them. */
+  completedCount: number;
+  /** Every session row, completed or booked. */
+  totalCount: number;
+  /** The earliest session date, or null when there are none. */
+  firstSessionDate: string | null;
 }
 
 export default function TrainingCard({
@@ -123,8 +140,9 @@ export default function TrainingCard({
   maxStamps = 60,
   athleteId,
   unavailable = false,
+  summary = null,
 }: TrainingCardProps) {
-  const { completed, ordered, shown, truncated, hardSession } = useMemo(() => {
+  const { completed: completedFromRows, ordered, shown, truncated: truncatedFromRows, hardSession } = useMemo(() => {
     const completedCount = sessions.filter((s) => s.completed_flag).length;
     // The API returns date desc; a card reads oldest-first, left to right.
     const asc = [...sessions].sort((a, b) => a.date.localeCompare(b.date));
@@ -151,6 +169,10 @@ export default function TrainingCard({
           : null,
     };
   }, [sessions, maxStamps]);
+
+  // The server's totals win over the rows when it sent them.
+  const completed = summary ? summary.completedCount : completedFromRows;
+  const truncated = summary ? Math.max(summary.totalCount - shown.length, 0) : truncatedFromRows;
 
   const nextMilestone = MILESTONES.find((m) => m > completed) ?? null;
 
@@ -181,7 +203,9 @@ export default function TrainingCard({
      is a mark, so the extra render is not a per-visit cost.
      The rule itself is in gymNotices.ts — deliberately not in
      milestoneCeremony.ts, which must never learn to read a date. */
-  const firstSessionDate = ordered.length > 0 ? ordered[0].date : null;
+  const firstSessionDate = summary
+    ? summary.firstSessionDate
+    : ordered.length > 0 ? ordered[0].date : null;
   const [anniversary, setAnniversary] = useState<string | null>(null);
   useEffect(() => {
     if (!firstSessionDate) {
@@ -226,7 +250,7 @@ export default function TrainingCard({
           <h3 className="tcard-title">Training Card</h3>
           <div className="tcard-sub">
             {athleteName ? `${athleteName} · ` : ''}
-            since {formatDate(ordered[0].date)}
+            since {formatDate(firstSessionDate ?? ordered[0].date)}
           </div>
         </div>
         <div className="tcard-count">

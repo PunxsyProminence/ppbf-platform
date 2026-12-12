@@ -148,6 +148,11 @@ function text(value: CellInput): string {
  * this cannot happen today; if it ever does, the import fails here and rolls
  * back rather than put a coach's name on text the coach did not write.
  */
+/** Add n to one kind's count in a write result (DatasetWriteResult.counts). */
+export function countKind(result: DatasetWriteResult, kind: string, n = 1): void {
+  result.counts = { ...(result.counts ?? {}), [kind]: (result.counts?.[kind] ?? 0) + n };
+}
+
 export async function writeItemLabels(
   ctx: EngineContext,
   dataset: DatasetName,
@@ -187,6 +192,7 @@ export async function writeItemLabels(
       ],
     );
     result.inserted.push(`labels ${write.lineage} v${write.version}`);
+    countKind(result, 'label_sets');
   }
 
   const { rows } = await ctx.client.query<{ target_lineage_id: string; stage_key: string }>(
@@ -204,6 +210,7 @@ export async function writeItemLabels(
     );
     if (ended.rowCount !== 1) throw new Error(`content-import: expected to end 1 stage link ${row.target_lineage_id} ${row.stage_key}, ended ${ended.rowCount}`);
     result.updated.push(`stage link ${row.target_lineage_id} ${row.stage_key} ended`);
+    countKind(result, 'stage_links_ended');
   }
   const current = new Set(rows.map((row) => `${row.target_lineage_id}\u0000${row.stage_key}`));
   for (const [lineage, keys] of wanted) {
@@ -217,6 +224,7 @@ export async function writeItemLabels(
         [ctx.organizationId, kind, lineage, key, importId, ctx.actor.accountId, ctx.actor.role],
       );
       result.inserted.push(`stage link ${lineage} ${key}`);
+      countKind(result, 'stage_links_added');
     }
   }
 }
