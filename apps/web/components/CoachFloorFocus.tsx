@@ -4,7 +4,7 @@ import Link from 'next/link';
 import React, { useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
-import { startClassSession } from '@/src/client/startClassSession';
+import { startClassSession, unconfirmedStartWords } from '@/src/client/startClassSession';
 import { defaultClassChoice } from '@/src/shared/sessionClassChoice';
 import { fetchTieableClasses } from './SessionClassPicker';
 
@@ -267,7 +267,14 @@ export default function CoachFloorFocus({
       const outcome = await startClassSession({ scriptId: null, classId: choice });
       if (outcome.kind === 'started' || outcome.kind === 'already_live') {
         leaving = true;
-        onGoToClass(outcome.kind === 'already_live');
+        // Found after a lost answer (FLOOR-1): this press may have started it, so not "restored".
+        onGoToClass(outcome.kind === 'already_live' && outcome.recovered !== true);
+        return;
+      }
+      // No clear answer (lane FLOOR-1, 27D-F4): the start may have gone through, and the live session
+      // was read again before this is said. Never "No session was started".
+      if (outcome.kind === 'unconfirmed') {
+        setStartError(`${unconfirmedStartWords(outcome.checked)}${outcome.checked ? ' Open the session page to start one.' : ''}`);
         return;
       }
       // A class refusal is worded by the route (another live session runs the class, and so on).
