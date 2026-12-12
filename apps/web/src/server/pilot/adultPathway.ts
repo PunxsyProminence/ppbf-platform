@@ -123,6 +123,8 @@ export interface PathwayGateCriterion {
   polarity: 'should_have' | 'should_not_have' | null;
   /** Names of the scorecard items the criterion points at (a missing item is skipped, not invented). */
   scorecard_item_names: string[];
+  /** How many of the criterion's items had no name row; the screen says so rather than read as complete. */
+  scorecard_items_unnamed: number;
   min_score: number | null;
   contexts: string[] | null;
   combine: 'all' | 'any' | null;
@@ -281,10 +283,11 @@ async function readStageGates(organizationId: string, stageKey: string): Promise
     ...gate,
     criteria: criteria
       .filter((c) => c.gate_id === gate.gate_id)
-      .map(({ scorecard_item_ids, ...rest }) => ({
-        ...rest,
-        scorecard_item_names: (scorecard_item_ids ?? []).flatMap((id) => (names.has(id) ? [names.get(id) as string] : [])),
-      })),
+      .map(({ scorecard_item_ids, ...rest }) => {
+        const ids = scorecard_item_ids ?? [];
+        const named = ids.flatMap((id) => (names.has(id) ? [names.get(id) as string] : []));
+        return { ...rest, scorecard_item_names: named, scorecard_items_unnamed: ids.length - named.length };
+      }),
   }));
 }
 

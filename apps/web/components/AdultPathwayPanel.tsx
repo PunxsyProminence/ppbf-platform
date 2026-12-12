@@ -58,6 +58,7 @@ interface GateCriterion {
   criterion_text: string | null;
   polarity: string | null;
   scorecard_item_names: string[];
+  scorecard_items_unnamed?: number;
   min_score: number | null;
   contexts: string[] | null;
   combine: string | null;
@@ -136,8 +137,11 @@ export function gateCriterionLine(c: GateCriterion, stageLabel: (key: string) =>
     }
     case 'scorecard_min': {
       if (c.min_score === null || c.scorecard_item_names.length === 0 || !c.contexts?.length) return GATE_UNREADABLE_LINE;
-      const how = c.scorecard_item_names.length > 1 && c.combine ? ` (${c.combine === 'any' ? 'any one' : 'every one'})` : '';
-      return `Scorecard: ${c.scorecard_item_names.join(', ')}${how}, at least ${c.min_score} in ${c.contexts.map(words).join(', ')}`;
+      const unnamed = c.scorecard_items_unnamed ?? 0;
+      const how = c.scorecard_item_names.length + unnamed > 1 && c.combine ? ` (${c.combine === 'any' ? 'any one' : 'every one'})` : '';
+      // An item with no name is said to be missing, so a partly shown bar never reads as complete.
+      const more = unnamed > 0 ? `, plus ${unnamed} ${unnamed === 1 ? 'item' : 'items'} not shown` : '';
+      return `Scorecard: ${c.scorecard_item_names.join(', ')}${more}${how}, at least ${c.min_score} in ${c.contexts.map(words).join(', ')}`;
     }
     case 'stage_completed':
       return c.ref_stage_key ? `Stage completed: ${stageLabel(c.ref_stage_key)}` : GATE_UNREADABLE_LINE;

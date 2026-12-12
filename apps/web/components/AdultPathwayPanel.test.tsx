@@ -353,6 +353,13 @@ describe('AdultPathwayPanel', () => {
       expect(posts).toHaveLength(0);
     });
 
+    it('a scorecard criterion with an unnamed item says so and keeps its combine word', async () => {
+      const partial = [{ ...GATES[0], criteria: [{ ...GATES[0].criteria[1], scorecard_items_unnamed: 1, combine: 'all' }] }];
+      serve({ ...ADULT, gates: partial });
+      await openPanel();
+      expect(screen.getByText('Scorecard: Footwork, plus 1 item not shown (every one), at least 3 in constrained live')).toBeInTheDocument();
+    });
+
     it('says in words when the stage has no gates loaded', async () => {
       serve({ ...ADULT, gates: [] });
       await openPanel();

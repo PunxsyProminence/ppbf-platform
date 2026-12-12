@@ -388,6 +388,7 @@ describe('the current stage\'s gates and criteria (28A-F4; read only)', () => {
   it('names scorecard items from the catalog and skips one that is missing instead of inventing it', async () => {
     const reading = await getAthletePathway(coach, 'ath-adult', NOW);
     expect(reading.gates[0].criteria[1].scorecard_item_names).toEqual(['Footwork']);
+    expect(reading.gates[0].criteria[1].scorecard_items_unnamed).toBe(1);
   });
 
   it('an old adult key reads through D2 (foundation is T1)', async () => {
