@@ -361,6 +361,16 @@ export default function InterventionProtocolsPage() {
                     <p className="t-body mt-[var(--s1)]" style={{ fontSize: 'var(--t-sm)' }}>
                       <strong>Expected:</strong> {protocol.expected_outcome}
                     </p>
+                    {([
+                      ['Intervention', protocol.intervention_description],
+                      ['Task context', protocol.intended_task_context],
+                      ['Alternative explanations', protocol.alternative_explanations],
+                      ['Evaluation plan', protocol.evaluation_plan],
+                    ] as const).map(([label, value]) => (
+                      <p key={label} className="t-body mt-[var(--s1)]" style={{ fontSize: 'var(--t-sm)' }}>
+                        <strong>{label}:</strong> {value.trim() === '' ? 'not written' : value}
+                      </p>
+                    ))}
                     {Object.keys(protocol.intended_exposure).length > 0 && (
                       <p className="t-data mt-[var(--s2)]" style={{ fontSize: 'var(--t-xs)' }}>
                         {Object.entries(protocol.intended_exposure)

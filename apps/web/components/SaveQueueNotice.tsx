@@ -16,8 +16,9 @@ import {
  *   - the saves the server refused, with the screen's own words for why (an alert), and apart from
  *     them, under their own heading, the saves whose resend was refused when whether an earlier send
  *     landed could not be checked: never said to be not saved (Overwatch condition 2 on #2158);
- *   - after the queue dropped unsent saves, how many, with no names, and only to the person who made
- *     them (the queue decides that);
+ *   - after the queue dropped saves, how many were never sent and, apart, how many were sent with
+ *     no answer (they may have been saved), with no names, and only to the person who made them
+ *     (the queue decides that);
  *   - while the page checks again who is signed in, only how many saves it holds, with no names.
  * Nothing of a dropped save is shown to the next person on a shared tablet. A refused save is a
  * save failure, not a safety or governance refusal, so OK clears it. No colour carries the state;
@@ -50,9 +51,15 @@ export function notSentWords(count: number): string {
     : `${count} saves on this page were not sent. Check them before saving again.`;
 }
 
+export function maybeSavedWords(count: number): string {
+  return count === 1
+    ? '1 save on this page may have been saved: it was sent and no answer came back. Check it before saving again.'
+    : `${count} saves on this page may have been saved: they were sent and no answer came back. Check them before saving again.`;
+}
+
 export default function SaveQueueNotice() {
   const state = useSyncExternalStore(subscribeSaveQueue, readSaveQueue, emptySaveQueueState);
-  const failedLine = state.failed.length > 0 || state.notSent > 0;
+  const failedLine = state.failed.length > 0 || state.notSent > 0 || state.maybeSaved > 0;
   const refused = state.failed.filter((item) => item.known && !item.saved);
   const unknown = state.failed.filter((item) => !item.known && !item.saved);
   const savedToCheck = state.failed.filter((item) => item.saved);
@@ -76,6 +83,7 @@ export default function SaveQueueNotice() {
       {failedLine ? (
         <div role="alert" className={LINE}>
           {state.notSent > 0 ? <p>{notSentWords(state.notSent)}</p> : null}
+          {state.maybeSaved > 0 ? <p>{maybeSavedWords(state.maybeSaved)}</p> : null}
           {refused.length > 0 ? (
             <>
               <p>{FAILED_WORDS}</p>

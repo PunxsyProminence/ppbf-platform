@@ -883,3 +883,171 @@ describe('paging, return and the roster', () => {
     expect(screen.queryByText('Could not read the athlete list.')).toBeNull();
   });
 });
+
+// ATTEMPTS-1 (26E-F3, 26B-F5 coach half): a "Drill assignment" attempt names
+// which of the athlete's assignments it was for (OVERWATCH on #2645: Q2 A, the
+// pick is required; Q3 A, a finished assignment still names on the card).
+describe('ATTEMPTS-1 the drill assignment an attempt was for', () => {
+  const ASSIGNMENTS = [
+    { assignment_id: 'asg-open', drill_name: 'Jab ladder', drill_display_name: 'Jab ladder', status: 'assigned', due_date: '2026-12-20' },
+    { assignment_id: 'asg-doing', drill_name: 'Slip rope', drill_display_name: 'Slip rope', status: 'in_progress', due_date: null },
+    { assignment_id: 'asg-done', drill_name: 'Shadow 3x3', drill_display_name: 'Shadow 3x3', status: 'completed', due_date: null },
+  ];
+  type Opts = { attempts?: unknown[]; assignments?: unknown[]; assignmentFails?: number };
+
+  function assignmentFetch(capture: { posts: unknown[]; urls: string[] }, opts: Opts = {}) {
+    let fails = opts.assignmentFails ?? 0;
+    return jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      capture.urls.push(url);
+      if (url.includes('/training-attempts') && init?.method === 'POST') {
+        capture.posts.push(JSON.parse(String(init.body)));
+        return { ok: true, json: async () => ({ item: {} }) } as Response;
+      }
+      if (url.includes('/training-attempts')) {
+        return { ok: true, json: async () => ({ items: opts.attempts ?? [MISSED_ATTEMPT] }) } as Response;
+      }
+      if (url.includes('/progression/assignments')) {
+        if (fails > 0) { fails -= 1; return { ok: false, json: async () => ({}) } as Response; }
+        const athlete = new URL(url, 'http://x').searchParams.get('athlete_id');
+        return { ok: true, json: async () => ({ items: athlete === 'ath-1' ? (opts.assignments ?? ASSIGNMENTS) : [] }) } as Response;
+      }
+      if (url.includes('/athletes/list')) {
+        return { ok: true, json: async () => ({ items: [
+          { athlete_id: 'ath-1', full_name: 'Jordan P.' },
+          { athlete_id: 'ath-2', full_name: 'Riley Q.' },
+        ] }) } as Response;
+      }
+      return { ok: true, json: async () => ({ items: [] }) } as Response;
+    }) as unknown as typeof fetch;
+  }
+
+  async function open(capture: { posts: unknown[]; urls: string[] }, opts: Opts = {}) {
+    global.fetch = assignmentFetch(capture, opts);
+    await act(async () => { render(<AttemptLogPage />); });
+    await act(async () => { fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } }); });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Context (where it happened)'), { target: { value: 'drill_assignment' } });
+    });
+  }
+
+  test('the picker lists only the athlete\'s open assignments, and the pick is posted as the context id', async () => {
+    const capture = { posts: [] as unknown[], urls: [] as string[] };
+    await open(capture);
+
+    const picker = await screen.findByLabelText('Which assignment');
+    const labels = Array.from((picker as HTMLSelectElement).options).map((o) => o.textContent);
+    expect(labels).toEqual(['Choose an assignment', 'Jab ladder · due 2026-12-20', 'Slip rope']);
+    expect(capture.urls.some((u) => u.includes('/progression/assignments?athlete_id=ath-1'))).toBe(true);
+
+    await act(async () => {
+      fireEvent.change(picker, { target: { value: 'asg-doing' } });
+      fireEvent.change(screen.getByLabelText(/Achieved/), { target: { value: '8' } });
+    });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Record attempt' })); });
+
+    expect(capture.posts).toHaveLength(1);
+    expect(capture.posts[0]).toMatchObject({ athlete_id: 'ath-1', context_type: 'drill_assignment', context_id: 'asg-doing' });
+  });
+
+  test('with no assignment picked, nothing leaves the page and the coach is told to pick one', async () => {
+    const capture = { posts: [] as unknown[], urls: [] as string[] };
+    await open(capture);
+    await screen.findByLabelText('Which assignment');
+    await act(async () => { fireEvent.change(screen.getByLabelText(/Achieved/), { target: { value: '8' } }); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Record attempt' })); });
+
+    expect(capture.posts).toHaveLength(0);
+    expect(screen.getByText('Pick which drill assignment this attempt was for.')).toBeTruthy();
+  });
+
+  test('an athlete with no open assignments is told so, and nothing is recorded', async () => {
+    const capture = { posts: [] as unknown[], urls: [] as string[] };
+    await open(capture, { assignments: [ASSIGNMENTS[2]] });
+
+    expect(await screen.findByText(/This athlete has no open drill assignments/)).toBeTruthy();
+    expect(screen.queryByLabelText('Which assignment')).toBeNull();
+    await act(async () => { fireEvent.change(screen.getByLabelText(/Achieved/), { target: { value: '8' } }); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Record attempt' })); });
+    expect(capture.posts).toHaveLength(0);
+  });
+
+  test('a failed read is said with Try again, never shown as no assignments', async () => {
+    const capture = { posts: [] as unknown[], urls: [] as string[] };
+    await open(capture, { assignmentFails: 1 });
+
+    expect(await screen.findByText(/Could not read this athlete's drill assignments/)).toBeTruthy();
+    expect(screen.queryByText(/no open drill assignments/)).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
+    expect(await screen.findByLabelText('Which assignment')).toBeTruthy();
+  });
+
+  test('a failed re-read keeps the list but says it may be out of date', async () => {
+    const capture = { posts: [] as unknown[], urls: [] as string[] };
+    await open(capture);
+    await screen.findByLabelText('Which assignment');
+    const fetchMock = global.fetch as unknown as jest.Mock;
+    const ok = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) =>
+      (String(input).includes('/progression/assignments') ? ({ ok: false, json: async () => ({}) } as Response) : ok(input, init)));
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+
+    expect(await screen.findByText(/the list below may be out of date/)).toBeTruthy();
+    expect(screen.getByLabelText('Which assignment')).toBeTruthy();
+  });
+
+  test('when the names cannot be read, the card says so rather than a bare context', async () => {
+    const capture = { posts: [] as unknown[], urls: [] as string[] };
+    global.fetch = assignmentFetch(capture, { assignmentFails: 99, attempts: [
+      { ...MISSED_ATTEMPT, attempt_id: 'a1', context_type: 'drill_assignment', context_id: 'asg-done', note: 'one' },
+    ] });
+    await act(async () => { render(<AttemptLogPage />); });
+    await act(async () => { fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } }); });
+
+    expect(await screen.findByText(/drill assignment \(name could not be read\)/)).toBeTruthy();
+  });
+
+  test('switching athlete clears the pick, and the next athlete\'s list is their own', async () => {
+    const capture = { posts: [] as unknown[], urls: [] as string[] };
+    await open(capture);
+    await act(async () => {
+      fireEvent.change(await screen.findByLabelText('Which assignment'), { target: { value: 'asg-open' } });
+    });
+    await act(async () => { fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-2' } }); });
+
+    expect(await screen.findByText(/This athlete has no open drill assignments/)).toBeTruthy();
+    await act(async () => { fireEvent.change(screen.getByLabelText(/Achieved/), { target: { value: '8' } }); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Record attempt' })); });
+    expect(capture.posts).toHaveLength(0);
+  });
+
+  test('another context sends no context id, even after an assignment was picked', async () => {
+    const capture = { posts: [] as unknown[], urls: [] as string[] };
+    await open(capture);
+    await act(async () => {
+      fireEvent.change(await screen.findByLabelText('Which assignment'), { target: { value: 'asg-open' } });
+      fireEvent.change(screen.getByLabelText('Context (where it happened)'), { target: { value: 'open_floor' } });
+      fireEvent.change(screen.getByLabelText(/Achieved/), { target: { value: '8' } });
+    });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Record attempt' })); });
+
+    expect(capture.posts).toHaveLength(1);
+    expect(capture.posts[0]).toMatchObject({ context_type: 'open_floor' });
+    expect(capture.posts[0]).not.toHaveProperty('context_id');
+  });
+
+  test('the attempt card names its assignment, a finished one too; an id not in the list says so', async () => {
+    const capture = { posts: [] as unknown[], urls: [] as string[] };
+    global.fetch = assignmentFetch(capture, { attempts: [
+      { ...MISSED_ATTEMPT, attempt_id: 'a1', context_type: 'drill_assignment', context_id: 'asg-done', note: 'one' },
+      { ...MISSED_ATTEMPT, attempt_id: 'a2', context_type: 'drill_assignment', context_id: 'asg-gone', note: 'two' },
+      { ...MISSED_ATTEMPT, attempt_id: 'a3', context_type: 'drill_assignment', context_id: null, note: 'three' },
+    ] });
+    await act(async () => { render(<AttemptLogPage />); });
+    await act(async () => { fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } }); });
+
+    expect(await screen.findByText(/drill assignment: Shadow 3x3/)).toBeTruthy();
+    expect(screen.getByText(/drill assignment \(assignment not found\)/)).toBeTruthy();
+    expect(screen.getAllByText(/drill assignment/)).toHaveLength(3);
+  });
+});

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { query, queryOne } from './db';
 import { athleteNotDeletedSql } from './deletedAthletes';
-import { ConflictError } from './errors';
+import { ConflictError, ValidationError } from './errors';
 
 // The programs catalog: the durable named group ("Junior Boxing",
 // "Competition Team", "6 PM Adults", "Fight Camp") that
@@ -67,6 +67,35 @@ export async function listProgramsWithCounts(organizationId: string): Promise<Pr
      order by (p.status = 'archived') asc, p.program_name asc`,
     [organizationId],
   );
+}
+
+/**
+ * Resolves a typed program name to the gym's catalog spelling, or refuses.
+ * The match uses the catalog's own key (lower(btrim(name)), the same one
+ * pilot_programs_name_unique enforces), so "junior boxing" finds "Junior
+ * Boxing" and is stored with the catalog spelling -- names cannot drift.
+ * Unknown names are refused. Archived ones are refused only when the caller
+ * asks (memberships do; phases do not).
+ */
+export async function resolveProgramName(
+  organizationId: string,
+  typedName: string,
+  options: { refuseArchived: boolean },
+): Promise<string> {
+  const row = await queryOne<{ program_name: string; status: ProgramStatus }>(
+    `select program_name, status from pilot.programs
+     where organization_id = $1 and lower(btrim(program_name)) = lower(btrim($2))`,
+    [organizationId, typedName],
+  );
+  if (!row) {
+    throw new ValidationError("That program is not in this gym's program list. Pick one from the list.");
+  }
+  if (options.refuseArchived && row.status === 'archived') {
+    throw new ValidationError(
+      'That program is archived. Reactivate it on the Memberships page or pick an active one.',
+    );
+  }
+  return row.program_name;
 }
 
 export async function createProgram(input: {

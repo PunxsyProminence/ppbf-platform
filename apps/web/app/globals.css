@@ -3018,7 +3018,16 @@ h6 {
 
 .marquee--idle {
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+}
+
+.marquee-idle-status {
+  margin: var(--s2) 0 0;
+  font-family: var(--font-mono, var(--font-data));
+  font-size: var(--t-lg);
+  letter-spacing: .12em;
+  color: var(--bone-400);
 }
 
 .marquee-idle-line {
