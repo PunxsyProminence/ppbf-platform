@@ -83,12 +83,12 @@ describe('GET /api/pilot/publications/create (list)', () => {
 
   test('a valid limit still lists publications', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach' }));
-    // FIXTURE REPAIR, not a weakened assertion: a coach's list is now scoped
-    // to the athletes they can currently reach, so the route makes ONE
-    // reachability round trip (athleteIdsForCoach) before the publications
-    // read. The first queued result answers that lookup; the second is the
-    // publications read this test has always been about, and the assertion on
-    // it below is unchanged.
+    // FIXTURE REPAIR, not a weakened assertion: a coach's list is scoped to
+    // the gym's live roster, so the route makes ONE roster round trip
+    // (organizationActionableRoster) before the publications read. The first
+    // queued result answers that lookup; the second is the publications read
+    // this test has always been about, and the assertion on it below is
+    // unchanged.
     mockQuery
       .mockResolvedValueOnce([{ athlete_id: 'ath-1' }])
       .mockResolvedValueOnce([{ publication_id: 'pub-1' }]);
@@ -149,32 +149,21 @@ describe('GET /api/pilot/publications/create -- a withdrawal since approval is o
 });
 
 // ---------------------------------------------------------------------------
-// THE DEFECT THIS BLOCK PINS
+// WHO READS THE LIST (COACHREACH-1 PR b)
 //
-// GET called getOrganizationPublications(principal.organizationId, ...), whose
-// SQL is `where organization_id = $1` and nothing else, for EVERY allowed role
-// -- coaches included. Its sibling GET /api/pilot/video/list scopes the SAME
-// footage for a coach in SQL to
+// This GET once read `where organization_id = $1` for every allowed role. It
+// was then scoped for a coach to athleteIdsForCoach (coach of record plus live
+// coverage), because GET /api/pilot/video/list narrowed the same footage to a
+// coach's own athletes. Since COACHREACH-1 PR a, video/list shows a coach
+// every live athlete of their gym (OD-2026-10-11-007, issue #1480), and the
+// publish picker on the same page draws from it. So this list now reaches the
+// same athletes: organizationActionableRoster, every live athlete of the
+// caller's own organization, still bound as a predicate on the read itself.
 //
-//   athlete_id in (select athlete_id from pilot.athletes where coach_id = $2)
-//
-// so a coach deliberately refused a minor's video row could still read that
-// video's publication: publication_id, video_session_id, athlete_id, title,
-// description, and -- the part that matters most for a child -- status and
-// compliance_check_status, i.e. where that footage stands in the consent and
-// compliance workflow. Disclosure rather than takeover (submit and publish
-// both gate on submitted_by_account_id or org admin), but what is disclosed is
-// a minor's footage and its consent state.
-//
-// The fix scopes a coach's read to the athletes they can reach AT THIS MOMENT
-// -- athleteIdsForCoach: coach of record, plus coverage grants that have
-// started and have not expired -- as a predicate on the read itself, rather
-// than by filtering rows the database has already handed over.
-//
-// Org admins are deliberately NOT scoped: for that role
-// assertActorCanAccessAthlete IS assertAthleteBelongsToOrganization, so the
-// organization filter already is the per-athlete gate, and the admin
-// compliance console depends on that reach (owner decision, 2026-08-14).
+// Org admins stay unscoped: for that role assertActorCanAccessAthlete IS
+// assertAthleteBelongsToOrganization, so the organization filter already is
+// the per-athlete gate, and the admin compliance console depends on that reach
+// (owner decision, 2026-08-14).
 // ---------------------------------------------------------------------------
 
 const OWN_PUBLICATION = {
@@ -187,32 +176,37 @@ const OWN_PUBLICATION = {
   compliance_check_status: 'pending',
 };
 
-// A child on another coach's roster. Everything on this row is what the attack
-// reads: the id of their footage, and the fact that its compliance check has
-// passed.
-const VICTIM_PUBLICATION = {
-  publication_id: 'pub-victim',
-  video_session_id: 'vid-victim',
-  athlete_id: 'ath-victim',
+// Another coach's publication, for a live athlete of the same gym with whom
+// coach acct-1 has no assignment or coverage of any kind.
+const OTHER_COACH_PUBLICATION = {
+  publication_id: 'pub-other',
+  video_session_id: 'vid-other',
+  athlete_id: 'ath-other',
   submitted_by_account_id: 'acct-other-coach',
   title: 'Sparring - rib guard',
   status: 'approved',
   compliance_check_status: 'passed',
 };
 
-const ALL_PUBLICATIONS = [OWN_PUBLICATION, VICTIM_PUBLICATION];
+const ALL_PUBLICATIONS = [OWN_PUBLICATION, OTHER_COACH_PUBLICATION];
+
+// The live roster of each organization, as pilot.athletes answers
+// `organization_id = $1 and deleted_at is null`.
+const LIVE_GYMS: Record<string, string[]> = {
+  'org-1': ['ath-mine', 'ath-other'],
+  'org-2': ['ath-org2'],
+};
 
 const ATHLETE_SCOPE_PREDICATE = /athlete_id = any\(\$(\d+)/;
-
-// Stands in for Postgres on pilot.video_publications, honouring exactly the
-// one predicate this defect is about: when the statement carries
-// `athlete_id = any($n)` only the bound ids come back; when it does not, the
-// whole organization comes back -- which is precisely what the unfixed route
-// received. A "fix" that filtered in the route instead of in SQL, or that
-// dropped the predicate for an empty scope, fails here rather than passing.
 const SUBMITTER_PREDICATE = /or submitted_by_account_id = \$(\d+)/;
 
-function publicationRowsFor(sql: string, params: unknown[], rows: Array<typeof OWN_PUBLICATION> = ALL_PUBLICATIONS) {
+// Stands in for Postgres on pilot.video_publications, honouring the athlete
+// predicate and the submitter predicate: when the statement carries
+// `athlete_id = any($n)` only the bound ids (or, with the submitter predicate,
+// that account's own rows) come back; when it does not, every row comes back.
+// A route that filtered rows itself instead of in SQL, or dropped the
+// predicate for an empty scope, fails here rather than passing.
+function publicationRowsFor(sql: string, params: unknown[], rows: Array<typeof OWN_PUBLICATION>) {
   const match = sql.match(ATHLETE_SCOPE_PREDICATE);
   if (!match) {
     return rows;
@@ -223,17 +217,32 @@ function publicationRowsFor(sql: string, params: unknown[], rows: Array<typeof O
   return rows.filter((row) => scoped.includes(row.athlete_id) || (author !== null && row.submitted_by_account_id === author));
 }
 
-// access.ts is NOT mocked here, so the reachability lookup runs for real
-// against this same fake database -- including its live `starts_at <= now()`
-// / `expires_at > now()` predicates, which is how a lapsed or revoked coverage
-// grant stops working with no cleanup job.
-function databaseWithReachableAthletes(reachable: string[], rows: Array<typeof OWN_PUBLICATION> = ALL_PUBLICATIONS) {
+// The "my athletes" reads (coach of record, live coverage) name the coach;
+// the live-roster read does not.
+function isMyAthletesRead(sql: string) {
+  return /coach_coverage|coach_id/.test(sql);
+}
+
+function isRosterRead(sql: string) {
+  return sql.includes('from pilot.athletes') && sql.includes('deleted_at is null') && !isMyAthletesRead(sql);
+}
+
+// Neither access.ts nor coachAthleteRoster.ts is mocked here: whatever the
+// route asks runs for real against this fake database. It answers the
+// live-roster read with the roster of the organization it was bound to, and a
+// "my athletes" read with what that coach was assigned or is covering -- in
+// these fixtures nothing, as for most coaches of a gym. A route still scoped
+// to "my athletes" therefore reads nothing here and fails the whole-gym cases.
+function gymDatabase(liveGyms: Record<string, string[]> = LIVE_GYMS, rows: Array<typeof OWN_PUBLICATION> = ALL_PUBLICATIONS) {
   return (sql: string, params: unknown[] = []) => {
-    if (sql.includes('pilot.coach_coverage')) {
-      return Promise.resolve(reachable.map((athlete_id) => ({ athlete_id })));
-    }
     if (sql.includes('pilot.video_publications')) {
       return Promise.resolve(publicationRowsFor(sql, params, rows));
+    }
+    if (isMyAthletesRead(sql)) {
+      return Promise.resolve([]);
+    }
+    if (isRosterRead(sql)) {
+      return Promise.resolve((liveGyms[params[0] as string] ?? []).map((athlete_id) => ({ athlete_id })));
     }
     throw new Error(`unexpected statement in this test: ${sql}`);
   };
@@ -247,11 +256,15 @@ function publicationsCall() {
   return { sql: String(call[0]), params: call[1] as unknown[] };
 }
 
+function rosterCalls() {
+  return mockQuery.mock.calls.filter(([text]) => isRosterRead(String(text)));
+}
+
 function idsFrom(payload: unknown) {
   return (payload as { items: Array<{ publication_id: string }> }).items.map((item) => item.publication_id);
 }
 
-describe('GET /api/pilot/publications/create -- a coach reads only their own athletes', () => {
+describe('GET /api/pilot/publications/create -- a coach reads every live athlete of their gym', () => {
   // mockImplementation and any un-consumed mockResolvedValueOnce survive
   // jest.clearAllMocks(), which clears call records only. Reset on both sides
   // so each test here starts from a database that answers exactly what it was
@@ -264,125 +277,111 @@ describe('GET /api/pilot/publications/create -- a coach reads only their own ath
     mockQuery.mockReset();
   });
 
-  // THE ATTACK: coach acct-1, holding nothing but a coach session in org-1 and
-  // no relationship of any kind to ath-victim, calls
-  // GET /api/pilot/publications/create with no parameters and reads
-  // ath-victim's publication row -- the same child whose video row
-  // GET /api/pilot/video/list withholds from them.
-  test('a coach cannot read the publication of a child they cannot reach', async () => {
+  test("COACHREACH-1: a coach with no assignment reads every live gym athlete's publication, another coach's included", async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach', accountId: 'acct-1' }));
-    mockQuery.mockImplementation(databaseWithReachableAthletes(['ath-mine']));
+    mockQuery.mockImplementation(gymDatabase());
 
     const res = await GET(getRequest());
-    const payload = await res.json();
 
     expect(res.status).toBe(200);
-    expect(idsFrom(payload)).toEqual(['pub-mine']);
-    // Nothing of the other child's record survives anywhere in the response:
-    // not the athlete id, not the id of their footage, not its consent state.
-    const serialized = JSON.stringify(payload);
-    expect(serialized).not.toContain('ath-victim');
-    expect(serialized).not.toContain('vid-victim');
-    expect(serialized).not.toContain('pub-victim');
-
-    // And it was refused IN SQL: the read itself carried the athlete
-    // predicate, bound to exactly the reachable set.
+    expect(idsFrom(await res.json())).toEqual(['pub-mine', 'pub-other']);
+    // Still a predicate on the read, bound to the gym's live roster.
     const { sql, params } = publicationsCall();
     expect(sql).toMatch(ATHLETE_SCOPE_PREDICATE);
-    expect(params).toContainEqual(['ath-mine']);
+    expect(params).toContainEqual(['ath-mine', 'ath-other']);
+    // The "my athletes" lookups are gone: no coverage or coach-of-record read.
+    expect(mockQuery.mock.calls.some(([text]) => isMyAthletesRead(String(text)))).toBe(false);
   });
 
-  // The legitimate path, and the reason reachability is re-read per request: a
-  // covering coach must see what they are entitled to for exactly as long as
-  // the grant is live.
-  test('an active coverage grant reaches that athlete, and the grant is re-read live on every request', async () => {
-    mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach', accountId: 'acct-1' }));
-    mockQuery.mockImplementation(databaseWithReachableAthletes(['ath-mine', 'ath-victim']));
+  test("COACHREACH-1: the roster is read for the caller's own organization only", async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach', accountId: 'acct-1', organizationId: 'org-2' }));
+    mockQuery.mockImplementation(gymDatabase());
 
     const res = await GET(getRequest());
 
     expect(res.status).toBe(200);
-    expect(idsFrom(await res.json())).toEqual(['pub-mine', 'pub-victim']);
-
-    const reachabilitySql = String(mockQuery.mock.calls[0][0]);
-    expect(reachabilitySql).toContain('pilot.coach_coverage');
-    expect(reachabilitySql).toContain('starts_at <= now()');
-    expect(reachabilitySql).toContain('expires_at > now()');
+    expect(rosterCalls().map(([, params]) => params)).toEqual([['org-2']]);
+    const { params } = publicationsCall();
+    expect(params[0]).toBe('org-2');
+    expect(params).toContainEqual(['ath-org2']);
+    expect(params).not.toContainEqual(['ath-mine', 'ath-other']);
   });
 
-  // The fail-closed half of the same rule: when every grant has lapsed or been
-  // revoked the reachable set is empty, and an empty scope must still BE a
-  // scope. An implementation that treated `[]` as "no filter" would hand back
-  // the whole organization at the exact moment access ended.
-  test('a coach with no reachable athletes reads nothing, and the empty scope still reaches the SQL', async () => {
+  // An empty scope must still BE a scope. An implementation that treated `[]`
+  // as "no filter" would hand back every row of the organization.
+  test('a gym with no live athlete reads nothing, and the empty scope still reaches the SQL', async () => {
     // A coach who submitted none of these rows: their own submissions would
-    // come back whatever the athlete (issue #1480 PR B).
+    // come back whatever the athlete (orSubmittedBy).
     mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach', accountId: 'acct-submitted-nothing' }));
-    mockQuery.mockImplementation(databaseWithReachableAthletes([]));
+    mockQuery.mockImplementation(gymDatabase({ 'org-1': [] }));
 
     const res = await GET(getRequest());
 
     expect(res.status).toBe(200);
     expect(idsFrom(await res.json())).toEqual([]);
-
+    // The empty scope came from the gym's live roster, not a "my athletes" read.
+    expect(rosterCalls().map(([, params]) => params)).toEqual([['org-1']]);
     const { sql, params } = publicationsCall();
     expect(sql).toMatch(ATHLETE_SCOPE_PREDICATE);
     expect(params).toContainEqual([]);
   });
 
-  // Issue #1480 PR B (Overwatch): the list stays "my athletes", but a coach
-  // may draft for any athlete of the gym, so their OWN submissions come back
-  // whatever the athlete -- the same reasoning as the coach-cards list.
-  test("a coach's own publication for an athlete they do not coach stays on their list; another coach's does not", async () => {
-    const ownForGymAthlete = { ...VICTIM_PUBLICATION, publication_id: 'pub-own-gym', athlete_id: 'ath-gym', submitted_by_account_id: 'acct-1' };
-    const otherCoachForGymAthlete = { ...VICTIM_PUBLICATION, publication_id: 'pub-other-gym', athlete_id: 'ath-gym', submitted_by_account_id: 'acct-other-coach' };
+  // Issue #1480 PR B, kept by COACHREACH-1 PR b (Q1 = A): a coach's OWN
+  // submissions come back whatever the athlete. With a whole-gym scope this
+  // matters only for an athlete id not on the gym's live roster; another
+  // coach's row for that athlete does not come back.
+  test("a coach's own publication outside the live roster stays on their list; another coach's does not", async () => {
+    const ownOutside = { ...OTHER_COACH_PUBLICATION, publication_id: 'pub-own-outside', athlete_id: 'ath-unrostered', submitted_by_account_id: 'acct-1' };
+    const otherOutside = { ...OTHER_COACH_PUBLICATION, publication_id: 'pub-other-outside', athlete_id: 'ath-unrostered' };
     mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach', accountId: 'acct-1' }));
-    mockQuery.mockImplementation(databaseWithReachableAthletes(['ath-mine'], [OWN_PUBLICATION, ownForGymAthlete, otherCoachForGymAthlete]));
+    mockQuery.mockImplementation(gymDatabase(LIVE_GYMS, [OWN_PUBLICATION, ownOutside, otherOutside]));
 
     const res = await GET(getRequest());
 
     expect(res.status).toBe(200);
-    expect(idsFrom(await res.json())).toEqual(['pub-mine', 'pub-own-gym']);
+    expect(idsFrom(await res.json())).toEqual(['pub-mine', 'pub-own-outside']);
     const { sql, params } = publicationsCall();
     expect(sql).toMatch(SUBMITTER_PREDICATE);
     expect(params).toContain('acct-1');
   });
 
   // CONSENTFIX-1 10E-F2, review finding on #2539: the withdrawal mark is asked
-  // only for athletes in the coach's own reach, whose playback refusal already
-  // says the same. Their own draft for an athlete outside it gets no mark.
-  test("a coach's withdrawal mark is asked only for athletes they reach, never for their own draft outside it", async () => {
+  // only for athletes in the caller's scope -- for a coach now every live
+  // athlete of the gym, whose playback refusal already says the same. Their
+  // own draft outside that scope gets no mark.
+  test('COACHREACH-1: the withdrawal mark is asked for every live gym athlete, never for an own draft outside the roster', async () => {
     const clearedMine = { ...OWN_PUBLICATION, status: 'approved', compliance_check_status: 'passed' };
-    const clearedOwnOutside = { ...clearedMine, publication_id: 'pub-own-gym', athlete_id: 'ath-gym' };
+    const clearedOwnOutside = { ...clearedMine, publication_id: 'pub-own-outside', athlete_id: 'ath-unrostered' };
     mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach', accountId: 'acct-1' }));
-    mockQuery.mockImplementation(databaseWithReachableAthletes(['ath-mine'], [clearedMine, clearedOwnOutside]));
-    mockWithdrawn.mockResolvedValueOnce(new Set(['ath-mine', 'ath-gym']));
+    mockQuery.mockImplementation(gymDatabase(LIVE_GYMS, [clearedMine, OTHER_COACH_PUBLICATION, clearedOwnOutside]));
+    mockWithdrawn.mockResolvedValueOnce(new Set(['ath-mine', 'ath-other', 'ath-unrostered']));
 
     const res = await GET(getRequest());
     const { items } = (await res.json()) as { items: Array<{ publication_id: string; consent_withdrawn: boolean }> };
 
-    expect(mockWithdrawn).toHaveBeenCalledWith('org-1', ['ath-mine']);
+    expect(mockWithdrawn).toHaveBeenCalledWith('org-1', ['ath-mine', 'ath-other']);
     expect(items.map((item) => [item.publication_id, item.consent_withdrawn])).toEqual([
       ['pub-mine', true],
-      ['pub-own-gym', false],
+      ['pub-other', true],
+      ['pub-own-outside', false],
     ]);
   });
 
   // Org-scoping IS the gate for this role, so the reach is unchanged and no
-  // relationship table is consulted. Both spellings of the role, since legacy
-  // 'admin' rows are still migrating.
+  // roster is read. Both spellings of the role, since legacy 'admin' rows are
+  // still migrating.
   test.each(['organization_admin', 'admin'] as const)(
-    'an %s still reads the whole organization and consults no relationship table',
+    'an %s still reads the whole organization and reads no roster',
     async (role) => {
       mockRequirePrincipal.mockResolvedValueOnce(principal({ role }));
-      mockQuery.mockImplementation(databaseWithReachableAthletes([]));
+      mockQuery.mockImplementation(gymDatabase({}));
 
       const res = await GET(getRequest());
 
       expect(res.status).toBe(200);
-      expect(idsFrom(await res.json())).toEqual(['pub-mine', 'pub-victim']);
+      expect(idsFrom(await res.json())).toEqual(['pub-mine', 'pub-other']);
       expect(publicationsCall().sql).not.toMatch(ATHLETE_SCOPE_PREDICATE);
-      expect(mockQuery.mock.calls.some(([text]) => String(text).includes('pilot.coach_coverage'))).toBe(false);
+      expect(rosterCalls()).toHaveLength(0);
     },
   );
 
@@ -392,12 +391,12 @@ describe('GET /api/pilot/publications/create -- a coach reads only their own ath
   // fail loudly.
   test('the athlete scope composes with the status and type filters without shifting a bound parameter', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach', accountId: 'acct-1' }));
-    mockQuery.mockImplementation(databaseWithReachableAthletes(['ath-mine']));
+    mockQuery.mockImplementation(gymDatabase());
 
     await GET(getRequest('status=draft&publication_type=research_library&limit=10'));
 
     const { sql, params } = publicationsCall();
-    expect(params).toEqual(['org-1', 'draft', 'research_library', ['ath-mine'], 'acct-1', 10]);
+    expect(params).toEqual(['org-1', 'draft', 'research_library', ['ath-mine', 'ath-other'], 'acct-1', 10]);
     const placeholders = [...sql.matchAll(/\$(\d+)/g)].map((match) => Number(match[1]));
     expect(Math.max(...placeholders)).toBe(params.length);
   });
@@ -408,7 +407,7 @@ describe('GET /api/pilot/publications/create -- a coach reads only their own ath
 // applies: the actor's access to the athlete, and the video session belonging
 // to this organization and to that same athlete.
 describe('POST /api/pilot/publications/create', () => {
-  test('403 when a coach publishes an athlete they are not assigned to', async () => {
+  test('403 when a coach publishes an athlete who is not a live athlete of their own gym', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach' }));
     mockQueryOne.mockResolvedValueOnce(null);
 
