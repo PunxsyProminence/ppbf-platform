@@ -6,6 +6,7 @@ import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleS
 import { apiBase } from '@/lib/apiBase';
 import BackHome from '@/components/BackHome';
 import RoleLink from '@/components/RoleLink';
+import { formatGymDateShort } from '@/src/lib/gymTime';
 
 interface GuardianConsentRow {
   parent_id: string;
@@ -83,15 +84,6 @@ function yesNo(value: boolean | null): string {
   return value === null ? 'not recorded' : value ? 'yes' : 'no';
 }
 
-/** The day a stored instant names, in the reader's own calendar; null if unreadable. */
-function recordedDay(value: string | null): string | null {
-  if (!value) return null;
-  const day = new Date(value);
-  return Number.isFinite(day.getTime())
-    ? day.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
-    : null;
-}
-
 /* WHAT IS ON FILE FOR ONE GUARDIAN (GUARDREC-1, 8C-F6), so the desk can see
    what was granted before recording over it. The status is the stored word,
    DISPLAYED, never compared; whether it counts is the server's `consented`.
@@ -102,7 +94,8 @@ function recordedDay(value: string | null): string | null {
    waiver row's created_at), not the date printed on the paper. */
 function onFileDetail(guardian: GuardianConsentRow, guardianCounts: boolean): string | null {
   if (guardian.status === null) return null;
-  const day = recordedDay(guardian.signed_at);
+  // The gym's calendar day, as every date on this platform (gymTime.ts).
+  const day = formatGymDateShort(guardian.signed_at);
   const parts = [`${guardian.status}${day ? `, recorded ${day}` : ''}`];
   if (guardianCounts && guardian.consented) {
     parts.push(`video: ${yesNo(guardian.covers_video)}`, `public use: ${yesNo(guardian.public_use_allowed)}`);

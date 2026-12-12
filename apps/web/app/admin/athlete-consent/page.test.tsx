@@ -658,18 +658,18 @@ describe('GUARDREC-1 what is on file is shown', () => {
       ],
     },
     {
-      // Older rows can hold a signed consent with no scope stored.
+      // Older rows can hold a signed consent with no scope stored. Recorded
+    // 02:00 UTC on Aug 4, which is still Aug 3 at the gym.
       athlete_id: 'ath-e', athlete_name: 'Empty Scope Athlete', consent_ok: true, guardian_count: 1, missing_guardian_count: 0,
-      per_guardian: [guardian('p-e', 'Eli Empty', { status: 'signed', consented: true, covers_video: null, public_use_allowed: null, signed_at: '2026-08-03T12:00:00.000Z' })],
+      per_guardian: [guardian('p-e', 'Eli Empty', { status: 'signed', consented: true, covers_video: null, public_use_allowed: null, signed_at: '2026-08-04T02:00:00.000Z' })],
     },
   ];
 
-  /* The day as the reader's own calendar names it, as the page does, so the
-     expectations hold in every timezone the suite runs in. */
-  const day = (iso: string) => new Date(iso).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
-  const AUG1 = day('2026-08-01T12:00:00.000Z');
-  const SEP2 = day('2026-09-02T12:00:00.000Z');
-  const AUG3 = day('2026-08-03T12:00:00.000Z');
+  /* The day in the gym's timezone (America/New_York), whatever the machine
+     running the suite is set to. */
+  const AUG1 = 'Aug 1, 2026';
+  const SEP2 = 'Sep 2, 2026';
+  const AUG3 = 'Aug 3, 2026';
 
   function rowOf(name: string): HTMLElement {
     return screen.getByText(name).closest('tr') as HTMLElement;
