@@ -87,7 +87,13 @@ function EndNote({ label, text }: { label: string; text: string | null }) {
   );
 }
 
-export default function FinishedSessions() {
+// THE VERSION OPENS (26C-F4). A run names the plan version it was delivered from; with
+// onOpenVersion given, that version is a button that opens it, read only, on the page that holds
+// this list. Without it (any other caller) the version stays words, as before.
+export default function FinishedSessions({
+  onOpenVersion,
+  openVersionDisabled = false,
+}: { onOpenVersion?: (scriptId: string, version: number) => void; openVersionDisabled?: boolean } = {}) {
   const [reading, setReading] = useState<Reading>({ state: 'loading' });
 
   const read = useCallback(async () => {
@@ -154,11 +160,22 @@ export default function FinishedSessions() {
                 <p className="t-body mt-[var(--s2)] font-semibold">
                   {run.script_id === null
                     ? 'Plain session'
-                    : `${run.script_name ?? 'A plan'}${run.script_version !== null ? ` (version ${run.script_version})` : ''}`}
+                    : `${run.script_name ?? 'A plan'}${run.script_version !== null && !onOpenVersion ? ` (version ${run.script_version})` : ''}`}
                   {run.class_title ? ` · ${run.class_title}` : ''}
                   {' · '}
                   {run.delivered_by_me ? 'You ran it' : `Run by ${run.delivered_by_name}`}
                 </p>
+                {onOpenVersion && run.script_id !== null && run.script_version !== null && (
+                  <button
+                    type="button"
+                    className="btn btn--ghost mt-[var(--s2)] disabled:cursor-not-allowed disabled:opacity-60"
+                    disabled={openVersionDisabled}
+                    aria-label={`Open version ${run.script_version} of ${run.script_name ?? 'the plan'}, as delivered ${when(run)}`}
+                    onClick={() => onOpenVersion(run.script_id as string, run.script_version as number)}
+                  >
+                    {`Open version ${run.script_version}`}
+                  </button>
+                )}
                 {/* Only what the coach recorded: a count not stated is not shown as zero. */}
                 {(run.athletes_present !== null || run.blocks_completed !== null) && (
                   <p className="t-data mt-[var(--s2)] text-[color:var(--bone-300)]">

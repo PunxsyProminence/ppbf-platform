@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
-import { type ActorIdentity, athleteIdsForCoach, isOrganizationAdminRole, requireRole } from '@/src/server/pilot/access';
+import { type ActorIdentity, isOrganizationAdminRole, requireRole } from '@/src/server/pilot/access';
 import { organizationActionableRoster } from '@/src/server/pilot/coachAthleteRoster';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
@@ -44,8 +44,9 @@ export const dynamic = 'force-dynamic';
  * WHO. requireRole(REST_MARK_ROLES) is the cheap first refusal; the module
  * decides again by active membership role here plus assertActorCanAccessAthlete.
  * The GET roster is the same one /api/pilot/analytics/performance computes over
- * (a coach's own athletes and live coverage; an admin's whole live roster), so
- * the strip never shows marks for an athlete the card does not show.
+ * (every live athlete of the caller's own gym, for a coach and an admin alike:
+ * OD-2026-10-11-007, COACHREACH-1), so the strip never shows marks for an
+ * athlete the card does not show.
  * Marker account ids never leave the server.
  */
 
@@ -69,8 +70,7 @@ function present(row: RestMarkRow) {
 }
 
 async function rosterIds(principal: ActorIdentity): Promise<string[]> {
-  if (principal.role === 'coach') return athleteIdsForCoach(principal.organizationId, principal.accountId);
-  if (isOrganizationAdminRole(principal.role) || principal.role === 'admin') {
+  if (principal.role === 'coach' || isOrganizationAdminRole(principal.role)) {
     return (await organizationActionableRoster(principal.organizationId)).map((athlete) => athlete.athlete_id);
   }
   return [];
