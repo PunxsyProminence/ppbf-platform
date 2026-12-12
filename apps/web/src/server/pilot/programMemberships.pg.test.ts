@@ -349,12 +349,50 @@ describe('isMembershipStatus', () => {
 // JS-level transition state machine and ended_on clamp, and
 // setMembershipScholarship's not-found handling -- none of which a raw-SQL
 // insert can exercise, because none of it is a database constraint.
+// createMembership now names only live programs in the gym's list (26D-F8),
+// so the lifecycle tests apply the programs migration and seed the names
+// they use; 'Old Camp' is archived.
+async function seedPrograms(client: Client) {
+  await client.query(await fs.readFile(path.join(INFRA_DIR, 'pilot_slice_postgres_programs_migration.sql'), 'utf8'));
+  for (const [id, name, status] of [
+    ['pr-1', 'Youth Boxing', 'active'], ['pr-2', 'Wrestling', 'active'],
+    ['pr-3', 'BJJ', 'active'], ['pr-4', 'Old Camp', 'archived'],
+  ]) {
+    await client.query(
+      `insert into pilot.programs (organization_id, program_id, program_name, status, created_by_account_id)
+       values ($1, $2, $3, $4, $5)`,
+      [ORG_ID, id, name, status, ADMIN_ID],
+    );
+  }
+}
+
 describe('the real membership lifecycle against real rows', () => {
+  test('an unknown or archived program is refused with nothing written; a case variant takes the catalog spelling', async () => {
+    const client = await freshDatabase('memberships_names');
+    activeClient = client;
+    try {
+      await client.query(migrationSql);
+      await seedPrograms(client);
+      const base = { organizationId: ORG_ID, athleteId: ATHLETE_ID, startedOn: '2026-06-01', createdByAccountId: ADMIN_ID };
+
+      await expect(createMembership({ ...base, programName: 'Jr Boxing' })).rejects.toThrow(/not in this gym's program list/);
+      await expect(createMembership({ ...base, programName: 'old camp' })).rejects.toThrow(/archived/);
+      const none = await client.query('select count(*)::int as n from pilot.program_memberships');
+      expect(none.rows[0].n).toBe(0);
+
+      const made = await createMembership({ ...base, programName: 'youth BOXING' });
+      expect(made).toMatchObject({ program_name: 'Youth Boxing' });
+    } finally {
+      await client.end();
+    }
+  });
+
   test('createMembership joins the athlete name, and hides a cross-org athlete as not-found', async () => {
     const client = await freshDatabase('memberships_create');
     activeClient = client;
     try {
       await client.query(migrationSql);
+      await seedPrograms(client);
 
       const created = await createMembership({
         organizationId: ORG_ID,
@@ -396,6 +434,7 @@ describe('the real membership lifecycle against real rows', () => {
     activeClient = client;
     try {
       await client.query(migrationSql);
+      await seedPrograms(client);
       await createMembership({
         organizationId: ORG_ID,
         athleteId: ATHLETE_ID,
@@ -421,6 +460,7 @@ describe('the real membership lifecycle against real rows', () => {
     activeClient = client;
     try {
       await client.query(migrationSql);
+      await seedPrograms(client);
       const created = await createMembership({
         organizationId: ORG_ID,
         athleteId: ATHLETE_ID,
@@ -453,6 +493,7 @@ describe('the real membership lifecycle against real rows', () => {
     activeClient = client;
     try {
       await client.query(migrationSql);
+      await seedPrograms(client);
       // A future started_on: greatest(today, started_on) must pick
       // started_on, never a date before it -- the module's own comment ("no
       // end before the beginning") and the check constraint (mem-blank
@@ -481,6 +522,7 @@ describe('the real membership lifecycle against real rows', () => {
     activeClient = client;
     try {
       await client.query(migrationSql);
+      await seedPrograms(client);
       const created = await createMembership({
         organizationId: ORG_ID,
         athleteId: ATHLETE_ID,
@@ -512,6 +554,7 @@ describe('the real membership lifecycle against real rows', () => {
     activeClient = client;
     try {
       await client.query(migrationSql);
+      await seedPrograms(client);
       const active = await createMembership({
         organizationId: ORG_ID,
         athleteId: ATHLETE_ID,
@@ -551,6 +594,7 @@ describe('listMembershipFlagsForAthlete (the class-registration flag read)', () 
     activeClient = client;
     try {
       await client.query(migrationSql);
+      await seedPrograms(client);
       const active = await createMembership({
         organizationId: ORG_ID,
         athleteId: ATHLETE_ID,
@@ -595,6 +639,7 @@ describe('listMembershipFlagsForAthlete (the class-registration flag read)', () 
     const client = await freshDatabase('memberships_flags_txn');
     try {
       await client.query(migrationSql);
+      await seedPrograms(client);
       await client.query(
         `insert into pilot.program_memberships
            (organization_id, membership_id, athlete_id, program_name, status, started_on, ended_on, scholarship_percent, created_by_account_id)
