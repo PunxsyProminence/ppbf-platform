@@ -665,6 +665,25 @@ describe('the gate probe', () => {
     }
   });
 
+  // RESTRICT-1 review: the case the grouped read exists for. Two restrictions block the
+  // day; the later-ending one has its release, the earlier one has none. The end date is
+  // the later one, and a release is still needed -- the same as familyMedicalRestriction.
+  test('two blocking, only the later-ending one released: the later date, and a release still needed', async () => {
+    const client = await freshDatabase('medres_gate_two_releases');
+    try {
+      await insertRaw(client, { start_date: '2026-10-01', minimum_end_date: '2026-10-20' });
+      await insertRaw(client, {
+        start_date: '2026-10-01', minimum_end_date: '2026-10-30', release_signed_on: '2026-10-03',
+        release_recorded_by_account_id: COACH_ID, release_recorded_by_role: 'coach', release_recorded_at: '2026-10-03T12:00:00Z',
+      });
+      const batch = await familyMedicalRestrictionsFor(ORG_ID, [ATHLETE_ID], '2026-10-05');
+      expect(batch.get(ATHLETE_ID)).toEqual({ on_file: true, minimum_end_date: '2026-10-30', release_needed: true });
+      expect(batch.get(ATHLETE_ID)).toEqual(await familyMedicalRestriction(ORG_ID, ATHLETE_ID, '2026-10-05'));
+    } finally {
+      await client.end();
+    }
+  });
+
   test('before the migration: no restriction, and the caller\'s transaction carries on', async () => {
     const client = await freshDatabase('medres_gate_premigration', { preMigration: true });
     try {
