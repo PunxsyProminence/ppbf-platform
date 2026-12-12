@@ -260,7 +260,10 @@ describe('Class plans over the loaded FT1 track', () => {
     activeClient = client;
     admin = await createGym(ORG);
     await createGym(OTHER);
-    await applyCommitted(ORG, admin, readDatasetFiles(SEED_DATA_DIR, REGISTRIES));
+    // The registries, and the gym's stored-once injury stop rule: the approved Weeks 1-8 pilot rewrite (2026-12-11) links
+    // the general warm-up and cool-down drills, which carry no stop rule of their own, so a non-contact drill is
+    // ready only while a universal rule applies to it (OD-2026-12-02-017; drillAdoptionReadiness.ts).
+    await applyCommitted(ORG, admin, readDatasetFiles(SEED_DATA_DIR, [...REGISTRIES, 'universal-stop-rules']));
     await applyCommitted(ORG, admin, committed);
     trackId = (await client.query<{ track_id: string }>(
       `select track_id from pilot.training_tracks where organization_id = $1 and track_id = $2`, [ORG, FT1_TRACK],

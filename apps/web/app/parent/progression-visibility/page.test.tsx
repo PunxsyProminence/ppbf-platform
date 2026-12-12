@@ -122,6 +122,17 @@ test('the child with no gaps reads as coached-not-yet, only after loading settle
   await waitFor(() => expect(screen.queryByText(/Loading progression data/)).toBeNull());
 });
 
+test('a deferred gap shows the plain words and nothing staff-only (30C-F3)', async () => {
+  global.fetch = mockFetch({
+    '/progression/gaps': async () => jsonOk({ items: [{ ...GAP, status: 'deferred' }] }),
+  }) as unknown as typeof fetch;
+
+  render(<ParentProgressionVisibilityPage />);
+
+  expect(await screen.findByText('Put off for now')).toBeTruthy();
+  expect(screen.queryByText('deferred')).toBeNull();
+});
+
 test('a failed linked-athlete read never tells a guardian their account is not linked', async () => {
   global.fetch = mockFetch({
     '/athletes/list': async () => ({ ok: false, status: 500, json: async () => ({}) }) as Response,
