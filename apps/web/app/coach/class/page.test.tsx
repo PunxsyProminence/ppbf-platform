@@ -611,8 +611,10 @@ describe('the contact levels a settled session answered (lane SP14)', () => {
   });
 
   test('a start that is refused still takes the last session\'s lines away, with the line they sat under', async () => {
+    // Live until it is finished; after that the coach has none (the refusal is another coach's class).
+    let finished = false;
     serve({
-      live: () => jsonResponse({ run: plainRun() }),
+      live: () => jsonResponse({ run: finished ? null : plainRun() }),
       athletes: () => jsonResponse(MARKED),
       start: () => jsonResponse({ error: 'SESSION_CLASS_ALREADY_LIVE', message: 'Another live session is already running this class.' }, false, 409),
       patch: (body) => jsonResponse({
@@ -624,6 +626,7 @@ describe('the contact levels a settled session answered (lane SP14)', () => {
     await open();
     await finishWithLevels();
     expect(await screen.findByTestId('contact-levels-outcome')).toBeInTheDocument();
+    finished = true;
 
     const start = screen.getByRole('button', { name: 'Start' });
     await waitFor(() => expect(start).not.toBeDisabled());

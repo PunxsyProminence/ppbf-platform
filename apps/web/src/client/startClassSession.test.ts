@@ -147,6 +147,23 @@ describe('an answer that proves nothing', () => {
   });
 });
 
+// FLOOR-1: a second press after a lost answer breaks both one-live rules; the database may name the class's.
+test('the class already live with the coach\'s own session: it is opened, never a second start', async () => {
+  const fetchMock = respond({ ok: false, status: 409, body: { error: 'SESSION_CLASS_ALREADY_LIVE', message: 'Another live session is already running this class.' } }, { ok: true, body: { run: RUN } });
+  await expect(startClassSession({ scriptId: null, classId: 'cls-1' })).resolves.toEqual({ kind: 'already_live', run: RUN });
+  expect(fetchMock.mock.calls.map(([, init]) => (init as RequestInit | undefined)?.method)).toEqual(['POST', 'GET']);
+});
+
+test('the class already live with another coach\'s session (the coach has none, or it cannot be read): the refusal stands', async () => {
+  const refusal = { error: 'SESSION_CLASS_ALREADY_LIVE', message: 'Another live session is already running this class.' };
+  for (const read of [{ ok: true, body: { run: null } }, { ok: false, status: 500, body: {} }]) {
+    respond({ ok: false, status: 409, body: refusal }, read);
+    await expect(startClassSession({ scriptId: null, classId: 'cls-1' })).resolves.toEqual({
+      kind: 'refused', code: 'SESSION_CLASS_ALREADY_LIVE', message: 'Another live session is already running this class.',
+    });
+  }
+});
+
 test('refusals keep the route code and words; Session Plans words them as it did before', async () => {
   respond({ ok: false, body: { error: 'SESSION_SCRIPT_HAS_NO_BLOCKS' } });
   expect(startRefusalWords(await startClassSession({ scriptId: 'scr-1', classId: null }))).toBe(

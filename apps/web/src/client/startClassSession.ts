@@ -126,6 +126,15 @@ export async function startClassSession(input: {
     return { kind: 'already_live', run };
   }
 
+  // The class is already live. When the coach's own live session is the one (a second press after a
+  // lost answer: the insert breaks both one-live rules, and which the database names first is not
+  // pinned), it is opened as SESSION_RUN_ALREADY_LIVE would open it (FLOOR-1). Another coach's: the
+  // refusal stands.
+  if (payload.error === 'SESSION_CLASS_ALREADY_LIVE') {
+    const own = await fetchOwnLiveRun().catch(() => null);
+    if (own) return { kind: 'already_live', run: own };
+  }
+
   // A server or gateway failure, or a refusal with no code (the route always sends one): not a "no".
   if (!response.ok && (response.status >= 500 || typeof payload.error !== 'string')) return afterLostAnswer();
 
