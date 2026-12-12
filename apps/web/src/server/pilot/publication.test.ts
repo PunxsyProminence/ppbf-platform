@@ -557,3 +557,68 @@ describe('getPublicationForPublish', () => {
     expect(row).toBeNull();
   });
 });
+
+// VIDPRIV-1 10E-F1 (Overwatch ruling C on #2670): a Private Archive never
+// reaches the gym-wide shelf -- not through the claim, and not through the
+// shelf read for a row published before the claim refused it. The real-SQL
+// proof, per reading role, is in publicationRetraction.pg.test.ts.
+describe('a Private Archive stays off the research library', () => {
+  test('the publish gate reads the publication type', async () => {
+    mockQuery.mockResolvedValueOnce([]);
+    const { getPublicationForPublish } = await import('./publication');
+    await getPublicationForPublish('org-1', 'pub-1');
+    expect(mockQuery.mock.calls[0][0]).toMatch(/publication_type/);
+  });
+
+  test('the claim itself refuses a Private Archive', async () => {
+    mockQuery.mockResolvedValueOnce([]);
+    const { publishToResearchLibrary } = await import('./publication');
+    const libraryId = await publishToResearchLibrary({
+      verifyBeforeCommit: async () => {},
+      organizationId: 'org-1',
+      publicationId: 'pub-archive',
+      videoSessionId: 'vid-1',
+      title: 'Jab mechanics',
+      description: '',
+    });
+    expect(mockQuery.mock.calls[0][0]).toMatch(/and publication_type <> 'private_archive'/);
+    // No claim, no shelf row.
+    expect(libraryId).toBeNull();
+    expect(mockQuery).toHaveBeenCalledTimes(1);
+  });
+
+  test('the shelf read leaves out a Private Archive row, in SQL', async () => {
+    mockQuery.mockResolvedValueOnce([]);
+    const { getResearchLibrary } = await import('./publication');
+    await getResearchLibrary('org-1');
+    expect(mockQuery.mock.calls[0][0]).toMatch(/archived_pub\.publication_type = 'private_archive'/);
+  });
+});
+
+describe('assertVideoStillPublishable', () => {
+  const client = (row: Record<string, unknown> | undefined) => ({
+    query: jest.fn().mockResolvedValue({ rows: row ? [row] : [] }),
+  });
+
+  test('a ready Film Study video passes, read FOR SHARE in the organization', async () => {
+    const { assertVideoStillPublishable } = await import('./publication');
+    const c = client({ status: 'ready', capture_take_id: null });
+    await expect(assertVideoStillPublishable(c, 'org-1', 'vid-1')).resolves.toBeUndefined();
+    const [sql, params] = c.query.mock.calls[0];
+    expect(sql).toMatch(/for share/);
+    expect(params).toEqual(['org-1', 'vid-1']);
+  });
+
+  test.each([
+    ['not yet released', { status: 'uploaded', capture_take_id: null }],
+    ['quarantined', { status: 'quarantined', capture_take_id: null }],
+    ['teaching footage', { status: 'ready', capture_take_id: 'take-1' }],
+    ['gone', undefined],
+  ])('a video that is %s is refused with VIDEO_NOT_PUBLISHABLE', async (_label, row) => {
+    const { assertVideoStillPublishable } = await import('./publication');
+    await expect(assertVideoStillPublishable(client(row), 'org-1', 'vid-1')).rejects.toMatchObject({
+      status: 409,
+      code: 'VIDEO_NOT_PUBLISHABLE',
+    });
+  });
+});

@@ -9,41 +9,18 @@ import {
   assertGuardianMediaConsentWithClient,
   assertNewPublicationConsentPath,
   GuardianConsentMissingError,
-  type QueryExecutor,
 } from '@/src/server/pilot/guardianConsent';
-import { getPublicationForPublish, publishToResearchLibrary } from '@/src/server/pilot/publication';
+import {
+  assertVideoStillPublishable,
+  getPublicationForPublish,
+  publishToResearchLibrary,
+} from '@/src/server/pilot/publication';
 import { hiddenNotFound, requirePrincipal, requireRole, jsonError } from '@/src/server/pilot/http';
 import { assertVideoHasNoLiveClipTags } from '@/src/server/pilot/videoClipTags';
 import { assertConsentCoversVideo, coverageRefusalKind } from '@/src/server/pilot/videoPlaybackConsent';
 import { getVideoSessionById } from '@/src/server/pilot/videoSessions';
 
 export const runtime = 'nodejs';
-
-// The publish claim's own read of the video row, on the claim's client. Same
-// predicate the executor and the playback gate hold: only a 'ready' Film
-// Study video is ever handed out. FOR SHARE, so an archive or re-quarantine
-// (a bare UPDATE on the row) waits for the claim rather than landing between
-// this read and the claim's commit. Lock order: guardian links are already
-// held, and every other path takes links before the video row.
-async function assertVideoStillPublishable(
-  client: QueryExecutor,
-  organizationId: string,
-  videoSessionId: string,
-): Promise<void> {
-  const result = await client.query<{ status: string; capture_take_id: string | null }>(
-    `select status, capture_take_id from pilot.video_sessions
-      where organization_id = $1 and video_session_id = $2
-      for share`,
-    [organizationId, videoSessionId],
-  );
-  const video = result.rows[0];
-  if (!video || video.status !== 'ready' || video.capture_take_id !== null) {
-    throw new ConflictError(
-      "This video is no longer released for viewing, so it can't be published. Check its status in Video Analysis.",
-      'VIDEO_NOT_PUBLISHABLE',
-    );
-  }
-}
 
 // A lost audit row is a gap an operator can close by re-dispatching, not a
 // reason to tell the coach their (already-committed) publish failed -- same
@@ -97,6 +74,17 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: 'Only the coach who submitted this publication, or an organization admin, can publish it.' },
         { status: 403 },
+      );
+    }
+
+    // A Private Archive never reaches the gym-wide research library
+    // (VIDPRIV-1 10E-F1; Overwatch: footage of minors is hard-floor). Refused
+    // before any consent read: no consent can make it publishable. The claim
+    // below holds the same predicate.
+    if (publication.publication_type === 'private_archive') {
+      throw new ConflictError(
+        'This publication is a Private Archive, so it stays off the research library.',
+        'PRIVATE_ARCHIVE_NOT_PUBLISHABLE',
       );
     }
 

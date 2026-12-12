@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { lockConsentSet } from './consentSetLock';
 import { query, queryOne, withTransaction } from './db';
 import { athleteNotDeletedSql } from './deletedAthletes';
+import { ConflictError } from './errors';
 import { lockGuardianLinksForAthlete, type QueryExecutor } from './guardianConsent';
 
 export type PublicationStatus =
@@ -104,6 +105,8 @@ export interface PublicationGateRecord {
   video_session_id: string;
   athlete_id: string;
   submitted_by_account_id: string;
+  // Read so publish can refuse a Private Archive (VIDPRIV-1 10E-F1).
+  publication_type: VideoPublication['publication_type'];
   title: string;
   description: string;
   tags: string[];
@@ -122,8 +125,8 @@ export async function getPublicationForPublish(
   publicationId: string,
 ): Promise<PublicationGateRecord | null> {
   return queryOne<PublicationGateRecord>(
-    `select publication_id, video_session_id, athlete_id, submitted_by_account_id, title, description, tags,
-            status, compliance_check_status
+    `select publication_id, video_session_id, athlete_id, submitted_by_account_id, publication_type,
+            title, description, tags, status, compliance_check_status
      from pilot.video_publications
      where organization_id = $1 and publication_id = $2
        -- Scope B: a deleted athlete's publication reads as not found, so it
@@ -131,6 +134,33 @@ export async function getPublicationForPublish(
        and ${athleteNotDeletedSql('pilot.video_publications')}`,
     [organizationId, publicationId],
   );
+}
+
+// The one read of whether a publication's video may be cleared or published:
+// only a 'ready' Film Study video (no capture take) is ever handed out, the
+// predicate the playback gate holds. FOR SHARE, so an archive or re-quarantine
+// (a bare UPDATE on the row) waits for the caller's transaction rather than
+// landing between this read and its commit. Lock order: guardian links are
+// already held, and every other path takes links before the video row. Used
+// by publish (audit CL-B10) and by the compliance approve (VIDPRIV-1 10B-F8).
+export async function assertVideoStillPublishable(
+  client: QueryExecutor,
+  organizationId: string,
+  videoSessionId: string,
+): Promise<void> {
+  const result = await client.query<{ status: string; capture_take_id: string | null }>(
+    `select status, capture_take_id from pilot.video_sessions
+      where organization_id = $1 and video_session_id = $2
+      for share`,
+    [organizationId, videoSessionId],
+  );
+  const video = result.rows[0];
+  if (!video || video.status !== 'ready' || video.capture_take_id !== null) {
+    throw new ConflictError(
+      "This video is no longer released for viewing, so it can't be published. Check its status in Video Analysis.",
+      'VIDEO_NOT_PUBLISHABLE',
+    );
+  }
 }
 
 export async function publishToResearchLibrary(params: {
@@ -179,6 +209,9 @@ export async function publishToResearchLibrary(params: {
          and publication_id = $2
          and status = 'approved'
          and compliance_check_status = 'passed'
+         -- A Private Archive never reaches the gym-wide shelf (VIDPRIV-1
+         -- 10E-F1; Overwatch: footage of minors is hard-floor).
+         and publication_type <> 'private_archive'
        returning publication_id`,
       [params.organizationId, params.publicationId],
     );
@@ -546,6 +579,15 @@ export async function getResearchLibrary(
          where source_video.organization_id = pilot.research_library.organization_id
            and source_video.video_session_id = pilot.research_library.video_session_id
            and source_video.status <> 'ready')
+      -- A Private Archive is never on the gym-wide shelf. Publish refuses one
+      -- now; this hides any published before it did (VIDPRIV-1 10E-F1,
+      -- Overwatch ruling C on #2670). The row itself is not changed, so an
+      -- admin's Retract still works on it.
+      and not exists (
+        select 1 from pilot.video_publications archived_pub
+         where archived_pub.organization_id = pilot.research_library.organization_id
+           and archived_pub.publication_id = pilot.research_library.publication_id
+           and archived_pub.publication_type = 'private_archive')
   `;
   const params: unknown[] = [organizationId];
 

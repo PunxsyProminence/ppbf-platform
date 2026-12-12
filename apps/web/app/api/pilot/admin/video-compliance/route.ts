@@ -8,6 +8,7 @@ import { getPilotVideoSasUrl } from '@/src/server/pilot/blob';
 import { assertGuardianMediaConsent, assertGuardianMediaConsentWithClient, assertNewPublicationConsentPath, GuardianConsentMissingError } from '@/src/server/pilot/guardianConsent';
 import { hiddenNotFound, jsonError, requirePrincipal, requireRole } from '@/src/server/pilot/http';
 import {
+  assertVideoStillPublishable,
   decidePublicationCompliance,
   getLatestPublicationCheck,
   getOrganizationPublications,
@@ -446,6 +447,17 @@ export async function POST(request: NextRequest) {
       if (videoSession.athlete_id !== publication.athlete_id) {
         throw new ConflictError("This video is linked to a different athlete than the one this publication names, so it can't be published. Create a new publication for the athlete on the video instead.", 'VIDEO_ATHLETE_MISMATCH');
       }
+      // VIDPRIV-1 10B-F8: approval clears footage for publication, so the
+      // footage has to be released ('ready') Film Study media, the same
+      // predicate publish holds. Unscanned or quarantined footage is never
+      // approved. The full check (teaching footage too) runs again inside the
+      // transaction below.
+      if (videoSession.status !== 'ready') {
+        throw new ConflictError(
+          "This video is no longer released for viewing, so it can't be published. Check its status in Video Analysis.",
+          'VIDEO_NOT_PUBLISHABLE',
+        );
+      }
     }
 
     const newStatus = DECISION_TO_NEW_STATUS[decision];
@@ -508,6 +520,8 @@ export async function POST(request: NextRequest) {
               await assertGuardianMediaConsentWithClient(client, principal.organizationId, publication.athlete_id);
               await assertConsentCoversVideo(principal.organizationId, publication.athlete_id, client);
             }
+            // After the guardian reads, the lock order publish keeps.
+            await assertVideoStillPublishable(client, principal.organizationId, publication.video_session_id);
           }
           : undefined,
       });
