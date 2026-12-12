@@ -184,7 +184,9 @@ describe('GET /api/pilot/video/list', () => {
     expect(sql).toEqual(expect.stringContaining('athlete_id = any($2::text[])'));
     expect(sql).not.toEqual(expect.stringContaining('coach_id = $2'));
     expect(sql).toEqual(expect.stringContaining('athlete_id is null'));
-    expect(params).toEqual(['org-1', ['ath-own', 'ath-unassigned'], 50]);
+    // limit + 1 (one row past the page says whether older rows exist) and no
+    // cursor on a first page (COACHREACH-1 PR c).
+    expect(params).toEqual(['org-1', ['ath-own', 'ath-unassigned'], 51, null, null]);
   });
 
   test("COACHREACH-1: a coach's list is read for the principal's own organization only", async () => {
@@ -195,7 +197,7 @@ describe('GET /api/pilot/video/list', () => {
     expect(mockRoster).toHaveBeenCalledTimes(1);
     expect(mockRoster).toHaveBeenCalledWith('org-2');
     const [, params] = mockQuery.mock.calls[0];
-    expect(params).toEqual(['org-2', ['ath-7'], 50]);
+    expect(params).toEqual(['org-2', ['ath-7'], 51, null, null]);
   });
 
   test('the coach listing deliberately does NOT pin status, unlike athlete and parent', async () => {
@@ -511,5 +513,167 @@ describe('GET /api/pilot/video/list family projection', () => {
     const body = await res.json();
     expect(body.items[0].notes).toBe('Guard dropped in round 2.');
     expect(body.items[0].uploaded_by_account_id).toBe('coach-acct-1');
+  });
+});
+
+/*
+ * "SHOW OLDER" ON THE COACH LIST (COACHREACH-1 PR c; REVIEW-3P 30C-F2, with
+ * 10D-F3, 10E-F3, 16G-F2, 18J-F2). Since PR a the coach list with no athlete is
+ * the newest page of the whole gym's clips; it now says whether older rows
+ * exist and takes a cursor (before_at + before_id, the CAPS-1 shape) for them.
+ */
+describe('GET /api/pilot/video/list -- the coach list pages back', () => {
+  type Clip = { video_session_id: string; athlete_id: string | null; created_at: string; title: string };
+
+  // Stands in for Postgres on pilot.video_sessions for the coach list: it
+  // honours the reach predicate, the cursor (at millisecond precision, as the
+  // SQL compares), the order with its tie-breaker, and the bound limit.
+  function videoDatabase(clips: Clip[]) {
+    return (sql: string, params: unknown[]) => {
+      if (!sql.includes('pilot.video_sessions')) throw new Error(`unexpected statement: ${sql}`);
+      const [, reach, limit, beforeAt, beforeId] = params as [string, string[], number, string | null, string | null];
+      const key = (clip: Clip) => [new Date(clip.created_at).toISOString(), clip.video_session_id] as const;
+      return Promise.resolve(
+        clips
+          .filter((clip) => clip.athlete_id === null || reach.includes(clip.athlete_id))
+          .filter((clip) => {
+            if (beforeAt === null) return true;
+            const [at, id] = key(clip);
+            return at < beforeAt || (at === beforeAt && id < (beforeId as string));
+          })
+          .sort((a, b) => {
+            const [aAt, aId] = key(a);
+            const [bAt, bId] = key(b);
+            return aAt === bAt ? (aId < bId ? 1 : -1) : aAt < bAt ? 1 : -1;
+          })
+          .slice(0, limit),
+      );
+    };
+  }
+
+  const clip = (n: number, athlete: string | null, at: string): Clip => ({
+    video_session_id: `v${String(n).padStart(3, '0')}`, athlete_id: athlete, created_at: at, title: `Clip ${n}`,
+  });
+
+  // 52 clips of live athletes, one minute apart, plus two sharing a timestamp.
+  const gymClips = (): Clip[] => [
+    ...Array.from({ length: 52 }, (_, i) => clip(i, i % 3 === 0 ? null : 'ath-live', new Date(Date.UTC(2026, 10, 1, 0, i)).toISOString())),
+    clip(900, 'ath-live', '2026-10-01T00:00:00.000Z'),
+    clip(901, 'ath-live', '2026-10-01T00:00:00.000Z'),
+  ];
+
+  async function coachPage(url = 'http://localhost/api/pilot/video/list') {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach' }));
+    const res = await GET(request(url));
+    return { status: res.status, body: (await res.json()) as { items?: Clip[]; has_more?: boolean; error?: string } };
+  }
+
+  function cursorUrl(last: Clip) {
+    return `http://localhost/api/pilot/video/list?before_at=${encodeURIComponent(last.created_at)}&before_id=${last.video_session_id}`;
+  }
+
+  beforeEach(() => {
+    mockQuery.mockReset();
+    mockRoster.mockResolvedValue([{ athlete_id: 'ath-live' }]);
+  });
+
+  afterEach(() => {
+    mockQuery.mockReset();
+    mockRoster.mockReset();
+    mockRoster.mockImplementation(async () => []);
+  });
+
+  test('COACHREACH-1: the first page says older clips exist, and the last page says none do', async () => {
+    mockQuery.mockImplementation(videoDatabase(gymClips()));
+
+    const first = await coachPage();
+    expect(first.status).toBe(200);
+    expect(first.body.items).toHaveLength(50);
+    expect(first.body.has_more).toBe(true);
+
+    const last = await coachPage(cursorUrl(first.body.items![49]));
+    expect(last.body.items).toHaveLength(4);
+    expect(last.body.has_more).toBe(false);
+  });
+
+  test('COACHREACH-1: paging back reaches every clip once, in order, across a shared timestamp', async () => {
+    const clips = gymClips();
+    mockQuery.mockImplementation(videoDatabase(clips));
+
+    const seen: string[] = [];
+    let url = 'http://localhost/api/pilot/video/list?limit=7';
+    for (let i = 0; i < 20; i += 1) {
+      const { body } = await coachPage(url);
+      seen.push(...body.items!.map((item) => item.video_session_id));
+      if (!body.has_more) break;
+      url = `${cursorUrl(body.items![body.items!.length - 1])}&limit=7`;
+    }
+    expect(seen).toHaveLength(clips.length);
+    expect(new Set(seen).size).toBe(clips.length);
+    // The two clips sharing a timestamp come last, tie broken by id.
+    expect(seen.slice(-2)).toEqual(['v901', 'v900']);
+  });
+
+  // Overwatch's GO on #2679: what the first page hides, an older page hides.
+  // An older page is the same statement with the cursor bound, so the two
+  // texts are identical; a deleted athlete (not on the live roster) never
+  // reaches either.
+  test('COACHREACH-1: an older page is the same statement as the first, so it hides exactly what the first hides', async () => {
+    const deletedAthleteClip = clip(950, 'ath-deleted', '2026-09-01T00:00:00.000Z');
+    mockQuery.mockImplementation(videoDatabase([...gymClips(), deletedAthleteClip]));
+
+    const first = await coachPage();
+    const older = await coachPage(cursorUrl(first.body.items![49]));
+
+    const [firstSql, firstParams] = mockQuery.mock.calls[0];
+    const [olderSql, olderParams] = mockQuery.mock.calls[1];
+    expect(olderSql).toBe(firstSql);
+    expect(olderParams.slice(0, 3)).toEqual(firstParams.slice(0, 3));
+    expect(firstParams.slice(3)).toEqual([null, null]);
+    expect(olderParams.slice(3)).toEqual([first.body.items![49].created_at, first.body.items![49].video_session_id]);
+    // Every first-page predicate is in that one statement.
+    expect(firstSql).toContain('organization_id = $1');
+    expect(firstSql).toContain('capture_take_id is null');
+    expect(firstSql).toContain('athlete_id is null or athlete_id = any($2::text[])');
+    expect(firstSql).toContain("order by date_trunc('milliseconds', created_at) desc, video_session_id desc");
+    // The deleted athlete's clip is on no page; the roster is the live one.
+    const allIds = [...first.body.items!, ...older.body.items!].map((item) => item.video_session_id);
+    expect(allIds).not.toContain('v950');
+    expect(mockRoster).toHaveBeenCalledWith('org-1');
+    // Tagged clips are treated on an older page exactly as on the first: the
+    // staff list carries no tagged-clip predicate on either (route.ts, tagged
+    // clips are hidden from athletes and parents only).
+    expect(firstSql).not.toContain(UNTAGGED_SENTINEL);
+  });
+
+  test.each([
+    ['half a cursor', 'before_at=2026-11-01T00:00:00.000Z'],
+    ['the other half', 'before_id=v1'],
+    ['a date that is not one', 'before_at=yesterday&before_id=v1'],
+    ['an empty id', 'before_at=2026-11-01T00:00:00.000Z&before_id=%20'],
+  ])('COACHREACH-1: %s is a 400 that never reaches the database', async (_label, query) => {
+    const res = await coachPage(`http://localhost/api/pilot/video/list?${query}`);
+    expect(res.status).toBe(400);
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['an athlete', principal({ role: 'athlete', athleteId: 'ath-1' }), ''],
+    ['a parent', principal({ role: 'parent' }), '&athlete_id=ath-1'],
+    ['a coach naming an athlete', principal({ role: 'coach' }), '&athlete_id=ath-1'],
+    ['an organization admin', principal({ role: 'organization_admin' }), ''],
+  ])('COACHREACH-1: a cursor from %s is refused, never answered with a first page again', async (_label, who, extra) => {
+    mockRequirePrincipal.mockResolvedValueOnce(who);
+    const res = await GET(request(`http://localhost/api/pilot/video/list?before_at=2026-11-01T00:00:00.000Z&before_id=v1${extra}`));
+    expect(res.status).toBe(400);
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  test('every other list answers exactly as before: no has_more, the limit as asked', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'organization_admin' }));
+    mockQuery.mockResolvedValueOnce([{ video_session_id: 'v1' }]);
+    const res = await GET(request());
+    expect(await res.json()).toEqual({ items: [{ video_session_id: 'v1' }] });
+    expect(mockQuery.mock.calls[0][1]).toEqual(['org-1', 50]);
   });
 });
