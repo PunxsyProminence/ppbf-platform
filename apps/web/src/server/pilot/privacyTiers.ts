@@ -500,8 +500,47 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
   },
   'training_holds.reason_category': {
     tier: 'organization',
-    enforcedBy: ['../../../app/api/pilot/training-holds/route.ts#athleteFacing'],
+    enforcedBy: [
+      '../../../app/api/pilot/training-holds/route.ts#athleteFacing',
+      '../../../app/api/pilot/training-holds/route.ts#ownPastHold',
+    ],
     note: "A 'medical' category is a health signal; it stays off the athlete-safe projection with the rest.",
+  },
+  'training_holds.lift_note': {
+    tier: 'organization',
+    enforcedBy: ['../../../app/api/pilot/training-holds/route.ts#ownPastHold'],
+    note:
+      'Staff words on why a hold was lifted. An adult athlete reading their own past holds (RETURN-1, 25E-F5) '
+      + 'gets the athlete-safe set only, built by ownPastHold\'s allowlist; staff read the full row.',
+  },
+  'return_to_training_steps.planned_note': {
+    tier: 'organization',
+    enforcedBy: [
+      '../../../app/api/pilot/coach/return-to-training/route.ts#assertStanding',
+      '../../../app/api/pilot/athlete/injuries/route.ts#ownReturnPlan',
+    ],
+    note:
+      'The coach\'s note on a planned week. Staff read it through the coach return-to-training route; an adult '
+      + 'athlete reading their own weeks (RETURN-1, 25E-F1; Overwatch Q1 A) gets ownReturnPlan\'s allowlist, '
+      + 'which leaves the coach\'s notes out. Parents and minors get no plan at all.',
+  },
+  'return_to_training_steps.advancement_note': {
+    tier: 'organization',
+    enforcedBy: [
+      '../../../app/api/pilot/coach/return-to-training/route.ts#assertStanding',
+      '../../../app/api/pilot/athlete/injuries/route.ts#ownReturnPlan',
+    ],
+    note: 'The coach\'s note on the decision to advance a week; staff only, left out of the adult athlete\'s own weeks.',
+  },
+  'return_to_training_plans.authority_source': {
+    tier: 'organization',
+    enforcedBy: [
+      '../../../app/api/pilot/coach/return-to-training/route.ts#assertStanding',
+      '../../../app/api/pilot/athlete/injuries/route.ts#ownReturnPlan',
+    ],
+    note:
+      'Who set the rest period, in staff words; it can name a physician. Staff only; the adult athlete\'s own '
+      + 'plan carries the event, date and state, never this.',
   },
   'athlete_contact_caps.highest_allowed_stage': {
     tier: 'organization',

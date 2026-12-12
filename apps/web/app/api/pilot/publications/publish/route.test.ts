@@ -20,6 +20,9 @@ jest.mock('@/src/server/pilot/http', () => {
 });
 
 jest.mock('@/src/server/pilot/publication', () => ({
+  // The real video-row check (moved here from the publish route, VIDPRIV-1);
+  // it reads only through the client it is handed.
+  assertVideoStillPublishable: jest.requireActual('@/src/server/pilot/publication').assertVideoStillPublishable,
   getPublicationForPublish: jest.fn(),
   publishToResearchLibrary: jest.fn(),
 }));
@@ -552,3 +555,50 @@ describe('a tagged clip cannot be published', () => {
   });
 });
 
+
+// VIDPRIV-1 10E-F1: choosing Private Archive keeps the footage off the
+// gym-wide research library. Overwatch: footage of minors is hard-floor.
+describe('a Private Archive is never published to the research library', () => {
+  test.each(['coach', 'organization_admin', 'admin'] as const)(
+    '%s publishing a cleared Private Archive is refused with 409 and nothing reaches the shelf',
+    async (role) => {
+      mockRequirePrincipal.mockResolvedValueOnce(principal({ role }));
+      mockGetPublication.mockResolvedValueOnce(publicationRow({ publication_type: 'private_archive' }));
+
+      const res = await POST(postRequest(validBody));
+
+      expect(res.status).toBe(409);
+      const body = await res.json();
+      expect(body.code).toBe('PRIVATE_ARCHIVE_NOT_PUBLISHABLE');
+      expect(body.error).toContain('Private Archive');
+      expect(mockPublish).not.toHaveBeenCalled();
+      // Not a consent block, so no consent-block audit row; and no publish row.
+      expect(mockAudit).not.toHaveBeenCalled();
+    },
+  );
+
+  test('a Private Archive whose guardian consent is missing is still audited as a consent block', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockGetPublication.mockResolvedValueOnce(publicationRow({ publication_type: 'private_archive' }));
+    mockAssertConsent.mockRejectedValueOnce(new GuardianConsentMissingError('ath-1', ['parent-1']));
+
+    const res = await POST(postRequest(validBody));
+
+    expect(res.status).toBe(409);
+    expect(mockPublish).not.toHaveBeenCalled();
+    expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({
+      details: expect.objectContaining({ action: 'publication_publish_blocked_by_consent' }),
+    }));
+  });
+
+  test('a cleared Research Library publication still publishes', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockGetPublication.mockResolvedValueOnce(publicationRow({ publication_type: 'research_library' }));
+    mockPublish.mockResolvedValueOnce('lib-1');
+
+    const res = await POST(postRequest(validBody));
+
+    expect(res.status).toBe(200);
+    expect(mockPublish).toHaveBeenCalledTimes(1);
+  });
+});
