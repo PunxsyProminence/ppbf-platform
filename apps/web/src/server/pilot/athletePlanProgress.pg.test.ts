@@ -414,7 +414,7 @@ describe('where an athlete is in the plans they were started on', () => {
         [S_1B, 2, null],
       ]);
       expect(first.blocks[1].sessions.map((s) => s.block_session_id)).toEqual([S_2A]);
-      expect(first.blocks[0].sessions[0].template).toEqual({ template_id: 'wtp_plan_template', name: 'Plan Template' });
+      expect(first.blocks[0].sessions[0].template).toEqual({ template_id: 'wtp_plan_template', name: 'Plan Template', withdrawn: false });
     } finally {
       await client.end();
     }
@@ -462,6 +462,35 @@ describe('where an athlete is in the plans they were started on', () => {
       expect(theirs.plans.map((p) => [p.track_id, p.start_number])).toEqual([[PLAN_A, 1]]);
       expect(theirs.plans[0].blocks[0].sessions[0].state).toBeNull();
       expect(theirs.plans[0].next).toMatchObject({ block_id: BLOCK_ATHLETE_2, block_session_id: S_1A });
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a withdrawn template is named as withdrawn, so the screen offers no Issue (26D-F12)', async () => {
+    const client = await database('pp_withdrawn');
+    try {
+      await client.query(`update pilot.workout_templates set active = false where organization_id = $1 and template_id = 'wtp_plan_template'`, [ORG_ID]);
+      const first = (await getAthletePlanProgress(COACH, ATHLETE_ID))!.plans[0];
+      expect(first.blocks[0].sessions[0].template).toEqual({ template_id: 'wtp_plan_template', name: 'Plan Template', withdrawn: true });
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a completed block\'s unmarked sessions read skipped, and next is in the opened block (26D-F6)', async () => {
+    const client = await database('pp_completed');
+    try {
+      await mark(client, BLOCK_1, S_1A, 'done', '2026-01-13');
+      await client.query(`update pilot.athlete_development_blocks set status = 'completed' where organization_id = $1 and block_id = $2`, [ORG_ID, BLOCK_1]);
+      await client.query(`update pilot.athlete_development_blocks set status = 'active' where organization_id = $1 and block_id = $2`, [ORG_ID, BLOCK_2]);
+      const first = (await getAthletePlanProgress(COACH, ATHLETE_ID))!.plans[0];
+      expect(first.blocks[0].sessions.map((x) => [x.block_session_id, x.state, x.marked_on])).toEqual([
+        [S_1A, 'done', '2026-01-13'],
+        [S_1B, 'skipped', null],
+      ]);
+      expect(first.next).toMatchObject({ block_id: BLOCK_2, block_session_id: S_2A });
+      expect(first.last_marked_on).toBe('2026-01-13');
     } finally {
       await client.end();
     }

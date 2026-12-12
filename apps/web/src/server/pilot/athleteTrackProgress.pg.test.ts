@@ -416,6 +416,19 @@ describe('marking a session', () => {
     }
   });
 
+  test('a re-mark keeps the saved workout link unless the coach names another (26D-F5)', async () => {
+    const client = await database('mk_keep_link');
+    try {
+      await markTrackSession({ ...base, issueId: ISSUE_OF_ATHLETE_1 });
+      const again = await markTrackSession({ ...base, state: 'skipped', issueId: null });
+      expect(again?.issue_id).toBe(ISSUE_OF_ATHLETE_1);
+      const rows = await marks(client);
+      expect(rows[0].issue_id).toBe(ISSUE_OF_ATHLETE_1);
+    } finally {
+      await client.end();
+    }
+  });
+
   test('an issued workout can be named only if it is this athlete\'s', async () => {
     const client = await database('mk_issue_rule');
     try {

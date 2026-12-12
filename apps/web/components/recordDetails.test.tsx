@@ -83,6 +83,39 @@ const review = (overrides: Record<string, unknown> = {}) => ({
   approved_flag: false, created_at: '2026-10-02T12:00:00.000Z', updated_at: '2026-10-02T12:00:00.000Z', ...overrides,
 });
 
+describe('SessionDetail, a session the app closed (28B-F2)', () => {
+  const autoClosed = (overrides: Record<string, unknown> = {}) => staffSessionRow({
+    duration_minutes: null,
+    close_method: 'auto_inactivity',
+    created_at: '2026-10-01T22:00:00.000Z',
+    last_activity_at: '2026-10-01T22:50:00.000Z',
+    checked_out_at: '2026-10-01T23:10:00.000Z',
+    ...overrides,
+  });
+
+  test('shows the ruled length, check-in to last activity, and says the app closed it', async () => {
+    answers['/api/pilot/sessions/get'] = { status: 200, body: { found: true, session: autoClosed() } };
+    answers['/api/pilot/coach-reviews/list'] = { status: 200, body: { items: [] } };
+    await show(<SessionDetail sessionId="s1" athleteId="ath-1" reader="staff" />);
+    expect(pageText()).toContain('Minutes trained50 minutes, check-in to last activity (the app closed the session)');
+  });
+
+  test('minutes the adult typed win over the ruled length', async () => {
+    answers['/api/pilot/sessions/get'] = { status: 200, body: { found: true, session: autoClosed({ duration_minutes: 30 }) } };
+    answers['/api/pilot/coach-reviews/list'] = { status: 200, body: { items: [] } };
+    await show(<SessionDetail sessionId="s1" athleteId="ath-1" reader="staff" />);
+    expect(pageText()).toContain('Minutes trained30 minutes');
+    expect(pageText()).not.toContain('check-in to last activity');
+  });
+
+  test('a missing stamp is Not recorded, never a made-up number', async () => {
+    answers['/api/pilot/sessions/get'] = { status: 200, body: { found: true, session: autoClosed({ last_activity_at: null }) } };
+    answers['/api/pilot/coach-reviews/list'] = { status: 200, body: { items: [] } };
+    await show(<SessionDetail sessionId="s1" athleteId="ath-1" reader="staff" />);
+    expect(pageText()).toContain('Minutes trainedNot recorded');
+  });
+});
+
 describe('SessionDetail', () => {
   test('staff: asks for exactly that session, draws the named fields and none of the withheld ones', async () => {
     answers['/api/pilot/sessions/get'] = { status: 200, body: { found: true, session: staffSessionRow() } };

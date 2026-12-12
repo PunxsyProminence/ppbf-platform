@@ -9,7 +9,7 @@
 // posts the LINK (an athlete_id, nothing else); and a duplicate entry
 // surfaces the server's message instead of a silent success.
 
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import ExternalCompetitionPlatformPage from './page';
 
@@ -575,5 +575,93 @@ describe('RESULT-1 Correct result opens with the stored result', () => {
     });
     expect((screen.getByLabelText('Result') as HTMLSelectElement).value).toBe('won');
     expect((screen.getByLabelText(/Lesson/) as HTMLInputElement).value).toBe('');
+  });
+});
+
+// PICKERS-1 PR b (12E-F9): an entry picker that could not be read is not an empty one.
+describe('PICKERS-1 a failed athlete read says so and offers a retry', () => {
+  function failAthletes(mode: 'refuse' | 'reject', capture = { posts: [] as Array<{ url: string; body: unknown }> }) {
+    const state = { failing: true, capture };
+    const base = mockFetch({ capture });
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/athletes/list') && state.failing) {
+        if (mode === 'reject') throw new TypeError('network down');
+        return { ok: false, status: 500, json: async () => ({}) } as Response;
+      }
+      return base(input, init);
+    }) as unknown as typeof fetch;
+    return state;
+  }
+  const openEntries = async () => {
+    await act(async () => {
+      render(<ExternalCompetitionPlatformPage />);
+    });
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Open entries' }));
+    });
+    await screen.findByText(/Jordan Little/);
+  };
+
+  test.each(['refuse', 'reject'] as const)('a read that %ss says the athlete list could not be read, and no entry can be added', async (how) => {
+    const state = failAthletes(how);
+    await openEntries();
+
+    expect(await screen.findByText(/The athlete list could not be read\./)).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Add entry' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(state.capture.posts).toHaveLength(0);
+    // The competition's own entries read fine and are not blamed.
+    expect(screen.getByText(/Jordan Little/)).toBeTruthy();
+  });
+
+  test('Try again reads the athletes again and fills the picker', async () => {
+    const state = failAthletes('refuse');
+    await openEntries();
+    await screen.findByText(/The athlete list could not be read\./);
+    state.failing = false;
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    });
+
+    await waitFor(() => expect(screen.queryByText(/The athlete list could not be read\./)).toBeNull());
+    expect(screen.getByRole('option', { name: 'Casey Stone' })).toBeTruthy();
+  });
+
+  test('an older read that answers after a newer one never lands over it', async () => {
+    const base = mockFetch({});
+    let calls = 0;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/athletes/list')) {
+        calls += 1;
+        if (calls === 1) return { ok: false, status: 500, json: async () => ({}) } as Response;
+        if (calls === 2) {
+          await gate;
+          return { ok: false, status: 500, json: async () => ({}) } as Response;
+        }
+      }
+      return base(input, init);
+    }) as unknown as typeof fetch;
+    await openEntries();
+    await screen.findByText(/The athlete list could not be read\./);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    });
+    await waitFor(() => expect(screen.queryByText(/The athlete list could not be read\./)).toBeNull());
+    await act(async () => {
+      release();
+    });
+    expect(screen.queryByText(/The athlete list could not be read\./)).toBeNull();
+    expect(screen.getByRole('option', { name: 'Casey Stone' })).toBeTruthy();
+  });
+
+  test('a readable list claims no failure', async () => {
+    global.fetch = mockFetch({});
+    await openEntries();
+    await screen.findByRole('option', { name: 'Casey Stone' });
+    expect(screen.queryByText(/could not be read/)).toBeNull();
   });
 });

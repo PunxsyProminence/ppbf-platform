@@ -603,6 +603,7 @@ describe('what the sweep leaves alone', () => {
           { organization_id: ORG_A, sessions: 1 },
           { organization_id: ORG_B, sessions: 1 },
         ],
+        failed_organizations: 0,
       });
       expectOpen(await readSession(client, ORG_A, 'sess-s1'));
       expectOpen(await readSession(client, ORG_B, 'sess-s3'));

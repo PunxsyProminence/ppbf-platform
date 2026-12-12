@@ -86,6 +86,13 @@ export interface DatasetWriteResult {
   inserted: string[];
   updated: string[];
   ledgerRows: number;
+  /**
+   * What was written, per kind of record (for the page; the audit row still
+   * holds `inserted` / `updated`). Keys: drills_added, drills_revised,
+   * label_sets, stage_links_added, stage_links_ended. A revised drill is
+   * counted once, as revised.
+   */
+  counts?: Record<string, number>;
 }
 
 export interface DatasetEngine {
