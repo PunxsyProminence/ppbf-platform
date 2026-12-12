@@ -75,6 +75,8 @@ export default function CapacityNotesPanel({
   // the same draft, so the server can refuse a second copy; it is renewed once
   // the note is saved or the text changes.
   const pendingNoteId = useRef<string | null>(null);
+  // The text in the box right now, for answers that land after the coach typed on.
+  const draftNow = useRef('');
   // The heading names the action that failed: a refused withdrawal is not
   // "not saved".
   const [refusal, setRefusal] = useState<{ heading: string; text: string } | null>(null);
@@ -185,6 +187,7 @@ export default function CapacityNotesPanel({
 
     const saved = async () => {
       // Text typed while the save was in flight is the next note: keep it.
+      if (draftNow.current === sentDraft) draftNow.current = '';
       setDraft((current) => (current === sentDraft ? '' : current));
       pendingNoteId.current = null;
       // The read that follows shows the list with the new note first -- only
@@ -195,6 +198,12 @@ export default function CapacityNotesPanel({
     // The answer was lost or unreadable, so the save may or may not have
     // happened: read the list before saying anything. The same id is kept, so
     // pressing Add note again cannot make a second copy.
+    // The promise "no second copy" holds only for the same text and id. If the
+    // coach typed on after sending, pressing Add again is a new note with a
+    // new id, so the promise is dropped and the list is the thing to check.
+    const unsure = () => (draftNow.current === sentDraft
+      ? 'Press Add note again without changing the text to make sure; it will not make a second copy. Changed text is saved as a new note.'
+      : 'The text has changed since it was sent, so adding it again would make a new note. Check the list first.');
     const settle = async () => {
       if (!clientNoteId) {
         setRefusal({ heading: 'NOT CONFIRMED', text: 'The answer did not arrive, so it is not known whether the note was saved. Check the list before adding it again.' });
@@ -207,10 +216,10 @@ export default function CapacityNotesPanel({
         } else {
           // Not on the list YET: a save that was still finishing can land
           // after this read, so "nothing changed" is not claimed.
-          setRefusal({ heading: 'NOT CONFIRMED', text: 'The answer did not arrive and the note is not on the list yet. Press Add note again without changing the text to make sure; it will not make a second copy. Changed text is saved as a new note.' });
+          setRefusal({ heading: 'NOT CONFIRMED', text: `The answer did not arrive and the note is not on the list yet. ${unsure()}` });
         }
       } catch {
-        setRefusal({ heading: 'NOT CONFIRMED', text: 'The answer did not arrive, so it is not known whether the note was saved. Press Add note again without changing the text to make sure; it will not make a second copy. Changed text is saved as a new note.' });
+        setRefusal({ heading: 'NOT CONFIRMED', text: `The answer did not arrive, so it is not known whether the note was saved. ${unsure()}` });
       }
     };
 
@@ -312,6 +321,7 @@ export default function CapacityNotesPanel({
                   value={draft}
                   onChange={(event) => {
                     setDraft(event.target.value);
+                    draftNow.current = event.target.value;
                     pendingNoteId.current = null;
                   }}
                 />
