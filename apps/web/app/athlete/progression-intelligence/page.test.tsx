@@ -2140,3 +2140,27 @@ describe('TRAIN-2: the page reads again after a log and on return', () => {
     expect(screen.getByText('Jab rounds')).toBeTruthy();
   });
 });
+
+describe('TRAIN-3 PR c: a deferred gap reads as the plain words (30C-F3)', () => {
+  test('the athlete sees "Put off for now", not the raw status word', async () => {
+    const DEFERRED = {
+      gap_id: 'gap-d', athlete_id: 'athlete-001', gap_type: 'technique', gap_description: 'Rear foot stays flat.',
+      severity: 'high', status: 'deferred', created_at: '2026-07-30T12:00:00.000Z',
+    };
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith(SESSION_PATH)) {
+        return { ok: true, json: async () => ({ authenticated: true, athlete_id: 'athlete-001' }) } as Response;
+      }
+      if (url.includes('/progression/gaps')) return { ok: true, json: async () => ({ items: [DEFERRED] }) } as Response;
+      return { ok: true, json: async () => ({ items: [] }) } as Response;
+    }) as unknown as typeof fetch;
+
+    await act(async () => {
+      render(<AthleteProgressionIntelligencePage />);
+    });
+
+    expect(await screen.findByText('Put off for now')).toBeTruthy();
+    expect(screen.queryByText('deferred')).toBeNull();
+  });
+});

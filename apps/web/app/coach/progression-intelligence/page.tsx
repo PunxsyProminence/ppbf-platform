@@ -961,6 +961,17 @@ export default function CoachProgressionIntelligencePage() {
 
   // Staff move a gap on: defer it, mark it done, or reopen a deferred one. The card shows the new
   // status only after the server agreed and the list was read again; a refused move changes nothing.
+  // A move that did not happen is said where the coach is looking (TRAIN-3 PR c, 30C-F4): on the
+  // gap's card while that athlete is on screen, otherwise in the page's error line with the athlete
+  // named, as create and assign do (failureFor).
+  const reportGapMoveFailure = (athleteId: string, gapId: string, message: string) => {
+    if (selectedAthleteRef.current === athleteId) {
+      setGapMoveFailure({ gapId, message });
+    } else {
+      setErrorMessage(failureFor(athleteId, message));
+    }
+  };
+
   const handleMoveGap = async (gapId: string, action: 'defer' | 'complete' | 'reopen') => {
     const athleteId = selectedAthlete;
     if (!athleteId) return;
@@ -978,12 +989,12 @@ export default function CoachProgressionIntelligencePage() {
         });
       } catch (error) {
         console.error({ event: 'gap-move-failed', gapId, error });
-        setGapMoveFailure({ gapId, message: gapMoveFailureMessage(null) });
+        reportGapMoveFailure(athleteId, gapId, gapMoveFailureMessage(null));
         return;
       }
       if (!response.ok) {
         console.error({ event: 'gap-move-failed', gapId, status: response.status });
-        setGapMoveFailure({ gapId, message: gapMoveFailureMessage(response.status) });
+        reportGapMoveFailure(athleteId, gapId, gapMoveFailureMessage(response.status));
         return;
       }
       if (selectedAthleteRef.current !== athleteId) return;

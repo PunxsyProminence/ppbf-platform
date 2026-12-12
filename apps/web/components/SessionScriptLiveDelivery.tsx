@@ -477,10 +477,15 @@ export default function SessionScriptLiveDelivery({
   // Who the last finish said its list showed: sent again when the list cannot be read after a refusal,
   // so that finish is checked (and refused again) rather than ending unchecked (reviewer A on FLOOR-1).
   const lastShown = useRef<{ readonly runId: string; readonly ids: readonly string[] } | null>(null);
+  // The run whose finish was refused that way: until another run, an End session sent while the list
+  // cannot be read says again who the list last showed. Kept apart from the refusal line, which
+  // "Keep delivering" dismisses (Codex P2 on #2644).
+  const shownOwedFor = useRef<string | null>(null);
   const refusedNotShown = useCallback((ids: unknown) => {
+    shownOwedFor.current = run.run_id;
     setNotShown(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []);
     setPresenceReread((count) => count + 1);
-  }, [setNotShown]);
+  }, [run.run_id, setNotShown]);
   // Set when this console hands the page a settled run; a finish once kept locks the run actions.
   const settledHere = useRef(false);
   // No run action while one is in hand, or once a finish is kept: it cannot be taken back, and an
@@ -1249,7 +1254,7 @@ export default function SessionScriptLiveDelivery({
     // After a refusal for someone the list had not shown, a list that cannot be read now does not let
     // the finish go unchecked: it says again who the list last showed, so the server checks it.
     const last = lastShown.current?.runId === run.run_id ? lastShown.current.ids : null;
-    if (body.levels_shown === undefined && notShown !== null && last !== null) body.levels_shown = last;
+    if (body.levels_shown === undefined && shownOwedFor.current === run.run_id && last !== null) body.levels_shown = last;
     if (Array.isArray(body.levels_shown)) lastShown.current = { runId: run.run_id, ids: body.levels_shown as string[] };
     return body;
   }

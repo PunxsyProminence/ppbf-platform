@@ -1157,6 +1157,7 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
     drill: REFERENCE,
     operational_lifecycle: 'current',
     athlete_access: 'all_work',
+    gym_cues: null,
   };
 
   const HOOK_INSTRUCTION: AssignmentInstructionResponse = {
@@ -1167,6 +1168,7 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
     drill: REFERENCE_HOOK,
     operational_lifecycle: 'current',
     athlete_access: 'all_work',
+    gym_cues: null,
   };
 
   // The panel's notes about where the work's drill stands now, and which of an
@@ -1669,6 +1671,7 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
         drill: { ...REFERENCE, superseded_at: '2026-09-18T00:00:00.000Z' },
         operational_lifecycle: 'retired',
         athlete_access: 'open_work_only',
+        gym_cues: null,
       };
       await openBoard([], { instruction: () => ok(RETIRED) });
 
@@ -1707,6 +1710,7 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
         drill: REFERENCE,
         operational_lifecycle: 'changed',
         athlete_access: 'all_work',
+        gym_cues: null,
       };
       await openBoard([], { instruction: () => ok(CHANGED) });
 
@@ -1731,6 +1735,7 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
         drill: { ...REFERENCE, active: false },
         operational_lifecycle: 'current',
         athlete_access: 'none',
+        gym_cues: null,
       };
       await openBoard([], { instruction: () => ok(WITHDRAWN) });
 
@@ -1766,6 +1771,7 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
         drill: { ...REFERENCE, active: false },
         operational_lifecycle: 'retired',
         athlete_access: 'none',
+        gym_cues: null,
       };
       await openBoard([], { instruction: () => ok(RETIRED_AND_WITHDRAWN) });
 
@@ -1832,6 +1838,7 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
         assignment_id: GYM_ASSIGNMENT.assignment_id,
         assigned_by: 'Coach Danielle',
         state: 'gym_written',
+        gym_cues: null,
       };
       await openBoard([], {
         assignments: [GYM_ASSIGNMENT],
@@ -3756,5 +3763,39 @@ describe('TRAIN-3 PR b: staff move a gap on (22C-F8)', () => {
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('Nothing changed');
     expect(screen.getByRole('button', { name: 'Mark done' })).toBeTruthy();
+  });
+});
+
+describe('TRAIN-3 PR c: a gap move that fails after the coach picked another athlete is said (30C-F4)', () => {
+  const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
+
+  test('the refusal reaches the page error line with the athlete named, not a card nobody is looking at', async () => {
+    let releaseMove: (response: Response) => void = () => {};
+    const moveAnswer = new Promise<Response>((resolve) => {
+      releaseMove = resolve;
+    });
+    const SECOND = { ...GAP, gap_id: 'gap-2', athlete_id: 'athlete-002', gap_description: 'Guard drops late.' };
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/progression/gaps/status') && init?.method === 'POST') return moveAnswer;
+      if (url.includes('/progression/gaps')) return ok({ items: [url.includes('athlete-002') ? SECOND : GAP] });
+      if (url.includes('/api/pilot/training-holds')) return ok({ ok: true, holds: [] });
+      return ok({ items: [] });
+    }) as unknown as typeof fetch;
+
+    await renderWithAthlete(global.fetch as unknown as jest.Mock);
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Mark done' }));
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByPlaceholderText(/Type the athlete/), { target: { value: 'athlete-002' } });
+    });
+    await screen.findByText('Guard drops late.');
+
+    await act(async () => {
+      releaseMove({ ok: false, status: 409, json: async () => ({}) } as Response);
+    });
+
+    expect(await screen.findByText(/Nothing changed.*\(this was for athlete-001\)/)).toBeTruthy();
   });
 });

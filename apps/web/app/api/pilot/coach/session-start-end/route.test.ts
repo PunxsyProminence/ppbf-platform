@@ -279,11 +279,21 @@ test('nothing but the whitelist leaves the server', async () => {
 
 test('a full read leaves out the oldest session read, which may have lost its start', async () => {
   const at = (day: number, second: number) => new Date(Date.UTC(2026, 11, day, 15, 0, second)).toISOString();
-  // 1990 attempts on 3 Dec, then the 10 newest of 2 Dec's session: 2000 rows, the read limit.
+  // 1990 attempts on 3 Dec, then the 11 newest of 2 Dec's session: 2001 rows, one past the
+  // read limit (the query asks for limit+1; the extra row proves older rows exist).
   const dec3 = Array.from({ length: 1990 }, (_, i) => row(0, 12, { attempted_at: at(3, i) }));
-  const dec2 = Array.from({ length: 10 }, (_, i) => row(0, 12, { attempted_at: at(2, i) }));
+  const dec2 = Array.from({ length: 11 }, (_, i) => row(0, 12, { attempted_at: at(2, i) }));
   const body = await readout([...dec2, ...dec3]);
   expect(body.read_full).toBe(true);
   expect(body.comparisons.map((c: { gym_day: string }) => c.gym_day)).toEqual(['2026-12-03']);
   expect(body.too_small_groups).toBe(0);
+});
+
+test('exactly the read limit in rows is a complete read: nothing is left out', async () => {
+  const at = (day: number, second: number) => new Date(Date.UTC(2026, 11, day, 15, 0, second)).toISOString();
+  const dec3 = Array.from({ length: 1990 }, (_, i) => row(0, 12, { attempted_at: at(3, i) }));
+  const dec2 = Array.from({ length: 10 }, (_, i) => row(0, 12, { attempted_at: at(2, i) }));
+  const body = await readout([...dec2, ...dec3]);
+  expect(body.read_full).toBe(false);
+  expect(body.comparisons.map((c: { gym_day: string }) => c.gym_day).sort()).toEqual(['2026-12-02', '2026-12-03']);
 });

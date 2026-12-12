@@ -1,6 +1,6 @@
 import { formatGymMonthDay, gymDayIso } from '../../lib/gymTime';
 import { query, queryOne } from './db';
-import { getTransferReadout } from './falseProgress';
+import { getTransferReadout, TRANSFER_WINDOW_DAYS } from './falseProgress';
 import {
   getPerformanceRollup,
   PERFORMANCE_WINDOW_DAYS_DEFAULT,
@@ -82,6 +82,25 @@ export interface StalledAssignmentRow {
   athlete_id: string;
   stalled_count: number;
   oldest_due_date: string;
+  // Newest due date among the stalled drills: the freshest evidence this rule has
+  // (TRAIN-3 PR c). Absent on a row built without it; the oldest date stands in.
+  newest_due_date?: string;
+}
+
+// TRAIN-3 PR c (30C-F1). The day each COMPLETED gap type was closed, per athlete: the gym day of the
+// newest completed gap's updated_at (moveProgressionGap sets it on the move; completed is final).
+// A rule stays quiet for that type until its evidence is later than that day.
+export type ClosedGapDays = ReadonlyMap<string, ReadonlyMap<string, string>>;
+
+// Rules 6 and 7 read this week against the four weeks before it (weeklySessionLoad.ts,
+// wellnessTrend.ts), so their window is those five weeks.
+export const LOAD_SIGNAL_WINDOW_DAYS = (LOAD_JUMP_PRIOR_WEEKS + 1) * 7;
+
+function dayMinus(isoDay: string, days: number): string {
+  const at = new Date(`${isoDay}T00:00:00Z`);
+  if (Number.isNaN(at.getTime())) return '';
+  at.setUTCDate(at.getUTCDate() - days);
+  return at.toISOString().slice(0, 10);
 }
 
 // Rule 4 input: one row per (athlete, metric) that the false-progress module
@@ -126,15 +145,33 @@ export function deriveSuggestions(
   competitionLosses: readonly CompetitionLossRow[] = [],
   loadJumps: readonly LoadJumpReading[] = [],
   wellnessDeclines: readonly WellnessDecline[] = [],
+  closedGapDays: ClosedGapDays = new Map(),
+  today: string = gymDayIso() ?? '',
 ): GapSuggestion[] {
   const suggestions: GapSuggestion[] = [];
 
   const openTypes = (athleteId: string) => openGapTypesByAthlete.get(athleteId) ?? new Set<string>();
+  // A gap of this type was completed, and the evidence reaches back to or before the day it was
+  // closed: the coach already answered this reading. `from` is the first day the evidence covers.
+  const closedBefore = (athleteId: string, gapType: string, from: string) => {
+    const closed = closedGapDays.get(athleteId)?.get(gapType);
+    return closed !== undefined && from !== '' && from <= closed;
+  };
+  // Open, deferred, or (for a rolling window) completed within the window the rule reads. A window of
+  // N days is today and the N-1 days before it (performanceAnalytics.ts, weeklySessionLoad.ts), so
+  // its first day is today - (N - 1); the rule speaks again once that day is after the close day.
+  const silenced = (athleteId: string, gapType: string, windowDays: number) =>
+    openTypes(athleteId).has(gapType)
+    || (closedGapDays.get(athleteId)?.get(gapType) !== undefined
+      && closedBefore(athleteId, gapType, dayMinus(today, windowDays - 1)));
+  // Same, for evidence that is a dated fact (a loss date, a due date).
+  const silencedByDate = (athleteId: string, gapType: string, evidenceDay: string) =>
+    openTypes(athleteId).has(gapType) || closedBefore(athleteId, gapType, evidenceDay);
 
   // Rule 7 is decided first because it speaks INSTEAD of Rules 1 and 6 for
   // the same athlete (see deriveLoadUpWellnessDown); it is pushed last so the
   // board keeps its rule order.
-  const loadUpWellnessDown = deriveLoadUpWellnessDown(rollup, loadJumps, wellnessDeclines, openTypes);
+  const loadUpWellnessDown = deriveLoadUpWellnessDown(rollup, loadJumps, wellnessDeclines, silenced);
   const athletesWithRule7 = new Set(loadUpWellnessDown.map((s) => s.athlete_id));
   // An open recovery gap silences Rule 1 only where Rule 7 would otherwise
   // speak (a load jump is present): that is the confirmed Rule 7 observation
@@ -154,8 +191,8 @@ export function deriveSuggestions(
       row.readiness_early_avg != null
       && row.readiness_late_avg != null
       && readinessDropped(row)
-      && !openTypes(row.athlete_id).has('endurance')
-      && !(openTypes(row.athlete_id).has('recovery') && athletesLoadJumped.has(row.athlete_id))
+      && !silenced(row.athlete_id, 'endurance', PERFORMANCE_WINDOW_DAYS_DEFAULT)
+      && !(silenced(row.athlete_id, 'recovery', LOAD_SIGNAL_WINDOW_DAYS) && athletesLoadJumped.has(row.athlete_id))
       && !athletesWithRule7.has(row.athlete_id)
     ) {
       suggestions.push({
@@ -182,7 +219,7 @@ export function deriveSuggestions(
       row.training_days_recorded_late > 0
       && row.training_days_early >= TRAINING_DAYS_MIN_EARLY
       && row.training_days_late <= row.training_days_early * TRAINING_DAYS_DROP_RATIO
-      && !openTypes(row.athlete_id).has('mental')
+      && !silenced(row.athlete_id, 'mental', PERFORMANCE_WINDOW_DAYS_DEFAULT)
     ) {
       suggestions.push({
         athlete_id: row.athlete_id,
@@ -205,7 +242,7 @@ export function deriveSuggestions(
     suggestions.filter((s) => s.gap_type === 'mental').map((s) => s.athlete_id),
   );
   for (const row of stalled) {
-    if (openTypes(row.athlete_id).has('mental')) continue;
+    if (silencedByDate(row.athlete_id, 'mental', row.newest_due_date ?? row.oldest_due_date)) continue;
     // One 'mental' suggestion per athlete: if rule 2 already spoke for this
     // athlete, fold the stalled evidence into silence rather than doubling up.
     if (athletesWithMentalSuggestion.has(row.athlete_id)) continue;
@@ -235,7 +272,8 @@ export function deriveSuggestions(
   // kick doesn't transfer" are two different coaching conversations, unlike
   // the interchangeable overdue-drill rows rule 3 bundles.
   for (const failure of transferFailures) {
-    if (openTypes(failure.athlete_id).has('skill')) continue;
+    // The transfer read is `attempted_at >= now() - 60 days`: an instant, whose first day is today - 60.
+    if (silenced(failure.athlete_id, 'skill', TRANSFER_WINDOW_DAYS + 1)) continue;
 
     const controlledTotal = failure.controlled_makes + failure.controlled_misses;
     const liveTotal = failure.live_makes + failure.live_misses;
@@ -265,7 +303,7 @@ export function deriveSuggestions(
   // per entry -- evidenced by the most recent lesson so the coach sees the
   // exact note that would otherwise stay stranded on the competition page.
   for (const row of competitionLosses) {
-    if (openTypes(row.athlete_id).has('technique')) continue;
+    if (silencedByDate(row.athlete_id, 'technique', row.most_recent_competition_date)) continue;
 
     suggestions.push({
       athlete_id: row.athlete_id,
@@ -302,12 +340,12 @@ export function deriveSuggestions(
   );
   for (const reading of loadJumps) {
     if (reading.ratio < LOAD_JUMP_RATIO) continue;
-    if (openTypes(reading.athlete_id).has('endurance')) continue;
+    if (silenced(reading.athlete_id, 'endurance', LOAD_SIGNAL_WINDOW_DAYS)) continue;
     if (athletesWithEnduranceSuggestion.has(reading.athlete_id)) continue;
     // Rule 7 already carries this same load reading for the athlete, or the
     // coach confirmed it as an open recovery gap: the jump is on the board.
     if (athletesWithRule7.has(reading.athlete_id)) continue;
-    if (openTypes(reading.athlete_id).has('recovery')) continue;
+    if (silenced(reading.athlete_id, 'recovery', LOAD_SIGNAL_WINDOW_DAYS)) continue;
 
     const acute = Math.round(reading.acute_load);
     const usual = Math.round(reading.usual_weekly_load);
@@ -373,14 +411,14 @@ function deriveLoadUpWellnessDown(
   rollup: readonly AthletePerformanceRow[],
   loadJumps: readonly LoadJumpReading[],
   wellnessDeclines: readonly WellnessDecline[],
-  openTypes: (athleteId: string) => ReadonlySet<string>,
+  silenced: (athleteId: string, gapType: string, windowDays: number) => boolean,
 ): GapSuggestion[] {
   const rollupByAthlete = new Map(rollup.map((row) => [row.athlete_id, row]));
   const suggestions: GapSuggestion[] = [];
 
   for (const reading of loadJumps) {
     if (reading.ratio < LOAD_JUMP_RATIO) continue;
-    if (openTypes(reading.athlete_id).has('recovery')) continue;
+    if (silenced(reading.athlete_id, 'recovery', LOAD_SIGNAL_WINDOW_DAYS)) continue;
 
     const declines = wellnessDeclines.filter((decline) => decline.athlete_id === reading.athlete_id);
     const row = rollupByAthlete.get(reading.athlete_id);
@@ -427,7 +465,7 @@ function deriveLoadUpWellnessDown(
   return suggestions;
 }
 
-async function getStalledAssignments(
+export async function getStalledAssignments(
   organizationId: string,
   athleteIds: readonly string[],
 ): Promise<StalledAssignmentRow[]> {
@@ -435,7 +473,8 @@ async function getStalledAssignments(
   return query<StalledAssignmentRow>(
     `select athlete_id,
             count(*)::int as stalled_count,
-            min(due_date)::text as oldest_due_date
+            min(due_date)::text as oldest_due_date,
+            max(due_date)::text as newest_due_date
      from pilot.drill_assignments
      where organization_id = $1 and athlete_id = any($2::text[])
        and status in ('assigned', 'in_progress')
@@ -452,7 +491,7 @@ async function getStalledAssignments(
 // joined out to pilot.external_competitions the same way
 // listCompetitionEntries in externalCompetition.ts does, for the date and
 // name a coach needs to recognize the fight being referenced.
-async function getCompetitionLosses(
+export async function getCompetitionLosses(
   organizationId: string,
   athleteIds: readonly string[],
 ): Promise<CompetitionLossRow[]> {
@@ -506,6 +545,29 @@ export async function getOpenGapTypes(
   return byAthlete;
 }
 
+// The day each completed gap type was closed, per athlete (TRAIN-3 PR c, 30C-F1).
+export async function getClosedGapDays(
+  organizationId: string,
+  athleteIds: readonly string[],
+): Promise<ClosedGapDays> {
+  if (athleteIds.length === 0) return new Map();
+  const rows = await query<{ athlete_id: string; gap_type: string; closed_at: Date | string }>(
+    `select athlete_id, gap_type, max(updated_at) as closed_at
+     from pilot.progression_gaps
+     where organization_id = $1 and athlete_id = any($2::text[]) and status = 'completed'
+     group by athlete_id, gap_type`,
+    [organizationId, [...athleteIds]],
+  );
+  const byAthlete = new Map<string, Map<string, string>>();
+  for (const row of rows) {
+    const day = gymDayIso(row.closed_at);
+    if (!day) continue;
+    if (!byAthlete.has(row.athlete_id)) byAthlete.set(row.athlete_id, new Map());
+    byAthlete.get(row.athlete_id)!.set(row.gap_type, day);
+  }
+  return byAthlete;
+}
+
 // Rule 4's data source. falseProgress.ts is deliberately one-athlete-at-a-time
 // ("No cross-athlete reads, ever") so this fans out per athlete rather than
 // asking that module for a batched query it does not offer.
@@ -537,7 +599,7 @@ export async function getGapSuggestions(
   athleteIds: readonly string[],
 ): Promise<GapSuggestion[]> {
   if (athleteIds.length === 0) return [];
-  const [rollup, stalled, openGaps, transferFailures, competitionLosses, weeklyLoads, wellnessWindows, loadCoverage] = await Promise.all([
+  const [rollup, stalled, openGaps, transferFailures, competitionLosses, weeklyLoads, wellnessWindows, loadCoverage, closedGapDays] = await Promise.all([
     getPerformanceRollup(organizationId, athleteIds, PERFORMANCE_WINDOW_DAYS_DEFAULT),
     getStalledAssignments(organizationId, athleteIds),
     getOpenGapTypes(organizationId, athleteIds),
@@ -548,6 +610,7 @@ export async function getGapSuggestions(
     // Which weeks are complete enough for Rule 6 (and so Rule 7) to speak:
     // attended vs rated sessions and the coach's rest/away marks (R6-b2).
     getWeeklyLoadCoverage(organizationId, athleteIds),
+    getClosedGapDays(organizationId, athleteIds),
   ]);
   return deriveSuggestions(
     rollup,
@@ -557,6 +620,7 @@ export async function getGapSuggestions(
     competitionLosses,
     readLoadJumps(organizationId, weeklyLoads, loadCoverage),
     readWellnessDeclines(wellnessWindows),
+    closedGapDays,
   );
 }
 

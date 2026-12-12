@@ -32,6 +32,8 @@ export interface OpenedInstruction {
    * opens this same instruction. Null where the read does not say.
    */
   athleteAccess: AthleteInstructionAccess | null;
+  /** Staff reads of a gym-written drill only: the gym's own cues, as the card shows them. */
+  gymCues?: string[] | null;
 }
 
 /** A read that did not answer. The message is for the log; the page decides what a person reads. */
@@ -52,6 +54,9 @@ export async function readAssignmentInstruction(assignmentId: string, signal: Ab
   }
   const payload = (await response.json()) as AssignmentInstructionResponse;
 
+  if (payload.state === 'gym_written') {
+    return { state: 'gym_written', view: null, assignedBy: payload.assigned_by ?? null, operationalLifecycle: null, athleteAccess: null, gymCues: payload.gym_cues ?? null };
+  }
   if (payload.state !== 'available') {
     return { state: payload.state, view: null, assignedBy: payload.assigned_by ?? null, operationalLifecycle: null, athleteAccess: null };
   }
@@ -64,9 +69,11 @@ export async function readAssignmentInstruction(assignmentId: string, signal: Ab
       athleteAccess: null,
     };
   }
+  const coachView = fromCoachDrillDetail(payload.drill);
   return {
     state: 'available',
-    view: fromCoachDrillDetail(payload.drill),
+    // The gym's own cues, in the order written, when its drill has them: the card's cues.
+    view: payload.gym_cues ? { ...coachView, cues: payload.gym_cues } : coachView,
     assignedBy: payload.assigned_by ?? null,
     operationalLifecycle: payload.operational_lifecycle,
     athleteAccess: payload.athlete_access,
