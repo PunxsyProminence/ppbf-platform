@@ -9,10 +9,11 @@
 -- ticked when finishing. Written once, by the finish step, in the same
 -- transaction that settles the run (sessionScriptRuns.ts settleRun); nothing
 -- updates or deletes a row afterwards, so a settled run stays as it was
--- recorded. A run with no rows here is a run whose blocks were not stated
--- (a plain session, an older client, a run closed by the idle sweep), not a
--- run where nothing was done; its blocks_completed is whatever was typed, or
--- null.
+-- recorded. A run with no rows here is either a run whose blocks were not
+-- stated (a plain session, an older client, a run closed by the idle sweep:
+-- its blocks_completed is whatever was typed, or null) or one where the coach
+-- unticked every block (blocks_completed = 0). A typed 0 from an older client
+-- reads the same; no reader tells the two apart today.
 --
 -- NO ATHLETE COLUMN. This is the gym's record of what was taught, not a
 -- child's record.
@@ -62,4 +63,4 @@ create index if not exists idx_session_run_blocks_done_block
   on pilot.session_run_blocks_done(organization_id, block_id);
 
 comment on table pilot.session_run_blocks_done is
-  'A block of the plan that a finished session run did, as the coach left it ticked at End Session (RUNS-1, 26C-F2). Written only by the finish step, in the transaction that settles the run; never updated or deleted after. No rows means the blocks were not stated, not that none were done. No athlete column.';
+  'A block of the plan that a finished session run did, as the coach left it ticked at End Session (RUNS-1, 26C-F2). Written only by the finish step, in the transaction that settles the run; never updated or deleted after. No rows: the blocks were not stated, or every block was unticked (blocks_completed = 0). No athlete column.';

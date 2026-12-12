@@ -828,6 +828,28 @@ describe('finishing a session', () => {
     expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', blocks_completed: 2, levels_shown: [] }]);
   });
 
+  it('a count typed while the plan was still loading is kept as typed, not replaced by the ticks', async () => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const settledRow = { ...liveRun(), run_state: 'completed', ended_at: '2026-08-14T23:00:00.000Z' };
+    const { fetchMock } = await renderLive(liveRun(), {
+      detail: async () => { await held; return jsonResponse({ script: scriptDetail() }); },
+      patch: () => jsonResponse({ run: settledRow }),
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
+    fireEvent.change(screen.getByLabelText('Blocks completed'), { target: { value: '1' } });
+    await act(async () => {
+      release();
+      await held;
+    });
+    expect(screen.getByLabelText('Blocks completed')).toHaveValue('1');
+    expect(screen.queryByRole('checkbox', { name: /min · / })).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record as completed' }));
+    });
+    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', blocks_completed: 1, levels_shown: [] }]);
+  });
+
   it('a non-numeric count is refused before any request', async () => {
     // The plan could not be read on this console, so the typed count is offered (nothing is made up).
     const { fetchMock } = await renderLive(liveRun(), { detail: () => jsonResponse({ error: 'unavailable' }, false, 503) });

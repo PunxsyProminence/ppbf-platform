@@ -983,6 +983,8 @@ function recordedAsk(asked: RunActionAsked): Record<string, unknown> {
     case 'show_on_wall':
       return { run_action: 'show_on_wall', show: asked.show };
     case 'finish':
+      // Deliberately the outcome only: the ticked blocks (RUNS-1), like the typed counts and the
+      // notes, are not part of a finish's ask, so a key kept from an older page still matches.
       return { run_action: 'finish', run_state: asked.input.runState };
     default:
       return { run_action: asked.action };

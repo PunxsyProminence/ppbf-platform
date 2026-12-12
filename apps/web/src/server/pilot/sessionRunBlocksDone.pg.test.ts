@@ -339,9 +339,11 @@ describe('the finish records which blocks were done', () => {
     ['a block of another gym', FOREIGN_BLOCK],
     ['a block that does not exist', 'blk-none'],
   ])('%s refuses the whole finish: the run stays live and nothing is written', async (_label, stranger) => {
+    // The same code and status for all three, so a block of another gym cannot be told from one
+    // that does not exist.
     await expect(
       finishSessionScriptRun(ORG, COACH, RUN, { runState: 'completed', blocksDone: [BLOCKS[0], stranger] }),
-    ).rejects.toThrow('SESSION_RUN_BLOCK_NOT_IN_SCRIPT');
+    ).rejects.toMatchObject({ message: 'SESSION_RUN_BLOCK_NOT_IN_SCRIPT', status: 422 });
     expect(await doneRows(client)).toEqual([]);
     expect(await runRow(client)).toEqual({ run_state: 'in_progress', blocks_completed: null });
   });
@@ -354,6 +356,14 @@ describe('the finish records which blocks were done', () => {
       finishSessionScriptRun(ORG, COACH, RUN, { runState: 'completed', blocksDone: [BLOCKS[0], BLOCKS[0]] }),
     ).rejects.toThrow('SESSION_RUN_BLOCKS_DONE_REPEATED');
     expect(await runRow(client)).toEqual({ run_state: 'in_progress', blocks_completed: null });
+  });
+
+  test("another coach's ticks on this run read as a missing run, and write nothing", async () => {
+    await expect(
+      finishSessionScriptRun(ORG, 'coach-rbd-a-2', RUN, { runState: 'completed', blocksDone: [BLOCKS[0]] }),
+    ).rejects.toMatchObject({ message: 'SESSION_RUN_NOT_FOUND', status: 404 });
+    expect(await doneRows(client)).toEqual([]);
+    expect((await runRow(client)).run_state).toBe('in_progress');
   });
 
   test('ticks on a plain session are refused, and it stays live', async () => {

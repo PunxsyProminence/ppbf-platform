@@ -51,6 +51,8 @@ import { formatGymTimeOfDay } from '@/src/lib/gymTime';
 // server-stamped value, and that ticking is presentation only -- it is never
 // written back, never persisted, and every server response resets it.
 
+// The most block ids the finish route takes in one finish (runs/[runId]/route.ts BLOCKS_DONE_MAX).
+const BLOCKS_DONE_MAX = 200;
 type Block = SessionScriptBlockRow;
 
 // Mirror of the browse page's markers, so a block reads the same on the floor
@@ -1180,8 +1182,11 @@ export default function SessionScriptLiveDelivery({
     { runId: initialRun.run_id, ids: [] },
   );
   const unticked = untickedFor.runId === run.run_id ? untickedFor.ids : [];
+  // A count typed while the plan was still loading is kept as typed (the ticks would replace it
+  // with "all"), and a plan longer than the route takes in one finish keeps the typed box too.
   const tickBlocks = !isPlain && detailState === 'loaded' && detail !== null
-    && detail.script_id === run.script_id && blocks.length > 0;
+    && detail.script_id === run.script_id && blocks.length > 0 && blocks.length <= BLOCKS_DONE_MAX
+    && blocksCompleted.trim() === '';
   const blocksDone = blocks.filter((block) => !unticked.includes(block.block_id)).map((block) => block.block_id);
   const toggleBlockDone = (blockId: string) => setUntickedFor({
     runId: run.run_id,

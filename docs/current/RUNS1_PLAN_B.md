@@ -35,7 +35,7 @@ One helper in `session-scripts/page.tsx`: whenever a save, review or bring-back 
 
 ### 2. Write: only at finish, in the finish transaction
 - **What `settleRun` gains:** `settleRun` (`sessionScriptRuns.ts`) takes an optional `blocksDone: string[]`. In the same transaction as `FINISH_SQL`, and only when the run was live (the existing `run_state = 'in_progress'` condition), it:
-  - checks every id is a block of the run's own script (`script_id` on the run row, inside the organization). Otherwise `SESSION_RUN_BLOCK_NOT_IN_SCRIPT` 409 and nothing is settled;
+  - checks every id is a block of the run's own script (`script_id` on the run row, inside the organization). Otherwise `SESSION_RUN_BLOCK_NOT_IN_SCRIPT` 422 (the same code and status the existing advance refusal uses) and nothing is settled;
   - inserts one row per id;
   - writes `blocks_completed = cardinality(blocksDone)`.
 - **When `blocks_done` is not sent** (a plain session, a plan that could not be read on the console, an old client), nothing changes: the typed count is kept as today.
