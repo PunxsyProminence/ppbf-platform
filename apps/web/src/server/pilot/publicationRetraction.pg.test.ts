@@ -35,7 +35,18 @@ import readline from 'node:readline';
 import type { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 
+import { NextRequest } from 'next/server';
 import { Client } from 'pg';
+
+import type { PilotPrincipal } from './auth';
+import { requirePrincipal } from './http';
+
+// The shelf test below drives the real library route; only who is signed in
+// is stubbed.
+jest.mock('./http', () => {
+  const actual = jest.requireActual('./http');
+  return { ...actual, requirePrincipal: jest.fn() };
+});
 
 jest.setTimeout(180_000);
 
@@ -144,14 +155,14 @@ async function freshDatabase(name: string): Promise<Client> {
   return client;
 }
 
-async function insertPublication(client: Client, status: string): Promise<string> {
+async function insertPublication(client: Client, status: string, publicationType = 'research_library'): Promise<string> {
   const publicationId = `pub_${randomUUID().split('-')[0]}`;
   await client.query(
     `insert into pilot.video_publications
        (publication_id, organization_id, video_session_id, athlete_id, submitted_by_account_id,
         publication_type, title, description, status)
-     values ($1, $2, 'vs-ret-1', $3, $4, 'research_library', 'Jab mechanics', 'Six rounds.', $5)`,
-    [publicationId, ORG_ID, ATHLETE_ID, COACH_ID, status],
+     values ($1, $2, 'vs-ret-1', $3, $4, $6, 'Jab mechanics', 'Six rounds.', $5)`,
+    [publicationId, ORG_ID, ATHLETE_ID, COACH_ID, status, publicationType],
   );
   return publicationId;
 }
@@ -357,6 +368,159 @@ describe('publication retraction runner readiness assertion', () => {
       // The `all` chain re-runs every migration on every dispatch (#489), so
       // the second pass has to survive its own first pass.
       await applyMigrationTransaction(client, migrationSql);
+    } finally {
+      await client.end();
+    }
+  });
+});
+
+// VIDPRIV-1 10E-F1, Overwatch ruling C on #2670: a Private Archive published
+// before publish refused one stays in the table, untouched, but no role that
+// reads the gym-wide research library sees it. Driven through the real
+// GET /api/pilot/publications/library and the real getResearchLibrary SQL.
+describe('a Private Archive already on the shelf is not in the library answer', () => {
+  const SHELF_DB = 'ppbf_test_private_archive_shelf';
+  const mockRequirePrincipal = requirePrincipal as jest.MockedFunction<typeof requirePrincipal>;
+  let researchPubId: string;
+  let archivePubId: string;
+
+  beforeAll(async () => {
+    const client = await freshDatabase(SHELF_DB);
+    try {
+      await client.query(migrationSql);
+      // The shelf read leaves out a deleted athlete's footage, so it reads
+      // athletes.deleted_at, which this migration adds.
+      await client.query(await fs.readFile(
+        path.join(INFRA_DIR, 'pilot_slice_postgres_data_retention_deletion_migration.sql'), 'utf8'));
+      researchPubId = await insertPublication(client, 'published', 'research_library');
+      archivePubId = await insertPublication(client, 'published', 'private_archive');
+      for (const [libraryId, pubId] of [['lib-research', researchPubId], ['lib-archive', archivePubId]]) {
+        await client.query(
+          `insert into pilot.research_library
+             (library_id, organization_id, publication_id, video_session_id, title, description)
+           values ($1, $2, $3, 'vs-ret-1', 'Jab mechanics', 'Six rounds.')`,
+          [libraryId, ORG_ID, pubId],
+        );
+      }
+    } finally {
+      await client.end();
+    }
+    process.env.AZURE_POSTGRES_CONNECTION_STRING = connectionStringFor(SHELF_DB);
+    process.env.PPBF_POSTGRES_DISABLE_SSL = 'true';
+  });
+
+  afterAll(async () => {
+    const { closePool } = await import('./db');
+    await closePool();
+  });
+
+  function signedIn(role: PilotPrincipal['role']): void {
+    mockRequirePrincipal.mockResolvedValueOnce({
+      accountId: COACH_ID, role, organizationId: ORG_ID, athleteId: role === 'athlete' ? ATHLETE_ID : null,
+      sessionToken: 'token', authProvider: 'microsoft',
+    });
+  }
+
+  test.each(['coach', 'admin', 'organization_admin', 'athlete'] as const)(
+    '%s reads the library: the Research Library entry is there, the Private Archive is not',
+    async (role) => {
+      const { GET } = await import('@/app/api/pilot/publications/library/route');
+      signedIn(role);
+      const response = await GET(new NextRequest('http://localhost/api/pilot/publications/library'));
+      expect(response.status).toBe(200);
+      const { items } = (await response.json()) as { items: Array<{ library_id: string; publication_id: string }> };
+      expect(items.map((item) => item.library_id)).toEqual(['lib-research']);
+      expect(items.map((item) => item.publication_id)).not.toContain(archivePubId);
+    },
+  );
+
+  test('the publish claim refuses a cleared Private Archive in real SQL: no status change, no shelf row', async () => {
+    const setup = new Client({ connectionString: connectionStringFor(SHELF_DB) });
+    await setup.connect();
+    let clearedArchiveId: string;
+    try {
+      clearedArchiveId = await insertPublication(setup, 'approved', 'private_archive');
+      await setup.query(
+        `update pilot.video_publications set compliance_check_status = 'passed'
+          where organization_id = $1 and publication_id = $2`,
+        [ORG_ID, clearedArchiveId],
+      );
+    } finally {
+      await setup.end();
+    }
+    const { publishToResearchLibrary } = await import('./publication');
+    const libraryId = await publishToResearchLibrary({
+      verifyBeforeCommit: async () => {},
+      organizationId: ORG_ID,
+      publicationId: clearedArchiveId,
+      videoSessionId: 'vs-ret-1',
+      title: 'Jab mechanics',
+      description: 'Six rounds.',
+    });
+    expect(libraryId).toBeNull();
+    const check = new Client({ connectionString: connectionStringFor(SHELF_DB) });
+    await check.connect();
+    try {
+      const pub = await check.query(
+        'select status from pilot.video_publications where organization_id = $1 and publication_id = $2',
+        [ORG_ID, clearedArchiveId],
+      );
+      expect(pub.rows).toEqual([{ status: 'approved' }]);
+      const shelf = await check.query(
+        'select 1 from pilot.research_library where organization_id = $1 and publication_id = $2',
+        [ORG_ID, clearedArchiveId],
+      );
+      expect(shelf.rows).toHaveLength(0);
+    } finally {
+      await check.end();
+    }
+  });
+
+  test('nothing on the Private Archive rows was changed: still published, still on the shelf table', async () => {
+    const client = new Client({ connectionString: connectionStringFor(SHELF_DB) });
+    await client.connect();
+    try {
+      const pub = await client.query(
+        'select status from pilot.video_publications where organization_id = $1 and publication_id = $2',
+        [ORG_ID, archivePubId],
+      );
+      expect(pub.rows).toEqual([{ status: 'published' }]);
+      const shelf = await client.query(
+        `select suppressed_at, archived_at from pilot.research_library
+          where organization_id = $1 and library_id = 'lib-archive'`,
+        [ORG_ID],
+      );
+      expect(shelf.rows).toEqual([{ suppressed_at: null, archived_at: null }]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  // Runs last: it changes the hidden row. Admin Retract still works on a
+  // Private Archive the library already hides (Overwatch ruling C).
+  test('an admin can still retract the hidden Private Archive, and its shelf row is suppressed', async () => {
+    const { retractPublication } = await import('./publication');
+    const applied = await retractPublication({
+      organizationId: ORG_ID,
+      publicationId: archivePubId,
+      suppressedByAccountId: COACH_ID,
+      reason: 'private_archive_cleanup',
+    });
+    expect(applied).toBe(true);
+    const client = new Client({ connectionString: connectionStringFor(SHELF_DB) });
+    await client.connect();
+    try {
+      const pub = await client.query(
+        'select status from pilot.video_publications where organization_id = $1 and publication_id = $2',
+        [ORG_ID, archivePubId],
+      );
+      expect(pub.rows).toEqual([{ status: 'retracted' }]);
+      const shelf = await client.query(
+        `select suppressed_reason from pilot.research_library
+          where organization_id = $1 and library_id = 'lib-archive'`,
+        [ORG_ID],
+      );
+      expect(shelf.rows).toEqual([{ suppressed_reason: 'private_archive_cleanup' }]);
     } finally {
       await client.end();
     }

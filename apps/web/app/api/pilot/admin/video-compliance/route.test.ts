@@ -46,6 +46,9 @@ jest.mock('@/src/server/pilot/guardianConsent', () => {
 });
 
 jest.mock('@/src/server/pilot/publication', () => ({
+  // The real video-row check (moved here from the publish route, VIDPRIV-1);
+  // it reads only through the client it is handed.
+  assertVideoStillPublishable: jest.requireActual('@/src/server/pilot/publication').assertVideoStillPublishable,
   getOrganizationPublications: jest.fn(),
   getPublicationForPublish: jest.fn(),
   decidePublicationCompliance: jest.fn(),
@@ -465,6 +468,69 @@ describe('POST /api/pilot/admin/video-compliance', () => {
     mockGetVideoSession.mockResolvedValue({ video_session_id: 'vs-1', organization_id: 'org-a', athlete_id: 'ath-1', blob_path: '/blob/vs-1.mp4', status: 'ready' } as never);
   });
 
+  // VIDPRIV-1 10B-F8: approval clears footage for publication, so only
+  // released ('ready') Film Study footage can be approved -- the predicate
+  // publish already holds. Reject and request changes stay open.
+  describe('footage that is not released (VIDPRIV-1 10B-F8)', () => {
+    test.each(['quarantined', 'uploaded', 'infected', 'archived'])(
+      'approve of a %s video is refused with 409 and the row is never touched',
+      async (status) => {
+        mockRequirePrincipal.mockResolvedValueOnce(principal('organization_admin'));
+        mockGetVideoSession.mockResolvedValueOnce({ video_session_id: 'vs-1', organization_id: 'org-a', athlete_id: 'ath-1', blob_path: '/blob/vs-1.mp4', status } as never);
+
+        const response = await POST(jsonRequest({ publication_id: 'pub-1', decision: 'approve' }));
+
+        expect(response.status).toBe(409);
+        expect(((await response.json()) as { code?: string }).code).toBe('VIDEO_NOT_PUBLISHABLE');
+        expect(mockDecide).not.toHaveBeenCalled();
+      },
+    );
+
+    test('a consent refusal on footage that is not released is still audited as a consent block', async () => {
+      mockRequirePrincipal.mockResolvedValueOnce(principal('organization_admin'));
+      mockGetVideoSession.mockResolvedValueOnce({ video_session_id: 'vs-1', organization_id: 'org-a', athlete_id: 'ath-1', blob_path: '/blob/vs-1.mp4', status: 'quarantined' } as never);
+      mockAssertConsent.mockRejectedValueOnce(new GuardianConsentMissingError('ath-1', ['parent-1']));
+
+      const response = await POST(jsonRequest({ publication_id: 'pub-1', decision: 'approve' }));
+
+      expect(response.status).toBe(409);
+      expect(mockDecide).not.toHaveBeenCalled();
+      expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({
+        details: expect.objectContaining({ action: 'publication_compliance_approve_blocked_by_consent' }),
+      }));
+    });
+
+    test('reject of a video that is not released still goes through', async () => {
+      mockRequirePrincipal.mockResolvedValueOnce(principal('organization_admin'));
+      mockGetVideoSession.mockResolvedValue({ video_session_id: 'vs-1', organization_id: 'org-a', athlete_id: 'ath-1', blob_path: '/blob/vs-1.mp4', status: 'quarantined' } as never);
+
+      const response = await POST(jsonRequest({ publication_id: 'pub-1', decision: 'reject', note: 'Not cleared.' }));
+
+      expect(response.status).toBe(200);
+      expect(mockDecide).toHaveBeenCalledTimes(1);
+    });
+
+    test.each([
+      ['sent back to quarantine', { status: 'quarantined', capture_take_id: null }],
+      ['teaching footage', { status: 'ready', capture_take_id: 'take-1' }],
+      ['gone', undefined],
+    ])('inside the transaction, a video that is %s refuses the approve', async (_label, row) => {
+      mockRequirePrincipal.mockResolvedValueOnce(principal('organization_admin'));
+      // An adult's own consent: no guardian read, so the one read on the
+      // client is the video row.
+      mockConsentPath.mockResolvedValue('adult_own_consent');
+
+      const response = await POST(jsonRequest({ publication_id: 'pub-1', decision: 'approve' }));
+      expect(response.status).toBe(200);
+
+      const verify = mockDecide.mock.calls[0][0].verifyBeforeCommit;
+      const client = {
+        query: jest.fn(async (sql: string) => (/from pilot\.video_sessions/.test(sql) ? { rows: row ? [row] : [] } : { rows: [] })),
+      };
+      await expect(verify!(client as never)).rejects.toMatchObject({ code: 'VIDEO_NOT_PUBLISHABLE' });
+    });
+  });
+
   // Audit CL-B4: approval checks consent for the one athlete the publication
   // names. Footage attributed to nobody -- team footage -- shows children
   // that check never reads, so it cannot be approved for publication.
@@ -789,11 +855,15 @@ describe('POST /api/pilot/admin/video-compliance', () => {
 
       expect(response.status).toBe(200);
       const verify = mockDecide.mock.calls[0][0].verifyBeforeCommit;
-      const client = { query: jest.fn() } as never;
+      // The one read on the client is the video row (VIDPRIV-1 10B-F8).
+      const client = { query: jest.fn().mockResolvedValue({ rows: [{ status: 'ready', capture_take_id: null }] }) } as never;
       await expect(verify!(client)).resolves.toBeUndefined();
       expect(mockConsentPath).toHaveBeenCalledWith('org-a', 'ath-1', client);
       // The real transactional guardian check would have read guardian_links.
-      expect((client as unknown as { query: jest.Mock }).query).not.toHaveBeenCalled();
+      const reads = (client as unknown as { query: jest.Mock }).query.mock.calls.map((call) => String(call[0]));
+      expect(reads).toHaveLength(1);
+      expect(reads[0]).toMatch(/from pilot\.video_sessions/);
+      expect(reads.join('\n')).not.toMatch(/guardian_links/);
       expect(mockAssertConsent).not.toHaveBeenCalled();
       expect(mockCoversVideo).not.toHaveBeenCalled();
       mockAssertConsent.mockReset();
