@@ -98,6 +98,7 @@ function applyWriting(options: { throwAfterWrites?: number } = {}) {
       audit: { importId: 'import-1', organizationId: ORG, actor: plan.actor, details: {} },
       written: {},
       ledgerRows: 0,
+      minted: new Map(),
     };
     return result;
   });
