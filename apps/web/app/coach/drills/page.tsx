@@ -590,7 +590,7 @@ function GymDrillControls({ drill, disabled, onBusy, onChanged }: {
             </div>
           )}
           <div className="flex flex-wrap gap-[var(--s3)]">
-            <button type="submit" className="btn btn--primary" disabled={busy}>{busy ? 'Saving…' : mode === 'edit' ? 'Save' : 'Send proposal'}</button>
+            <button type="submit" className="btn btn--secondary" disabled={busy}>{busy ? 'Saving…' : mode === 'edit' ? 'Save' : 'Send proposal'}</button>
             <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { returnFocus(); setMode(null); }}>Cancel</button>
           </div>
         </form>
