@@ -378,6 +378,17 @@ beforeAll(async () => {
     [OTHER_ORG, OTHER_COACH],
   );
   await seedNotes(OTHER_ORG, OTHER_COACH, null, 'ath-elsewhere');
+  // Another observation kind that happens to carry a `partner` key: not a
+  // partner note, so the partner-note scrub leaves it alone.
+  await db.query(
+    `insert into pilot.shadow_formula_observations
+       (observation_id, organization_id, athlete_id, context_id, observation_kind, numeric_value, unit, dimensions,
+        observed_at, source_type, source_quality, source_reference_id, idempotency_key)
+     values ('obs-other-kind', $1, $2, 'sparring_other', 'sparring_rounds', 3, 'count',
+             '{"partner":"Rosa Ortiz"}'::jsonb, now(), 'athlete_self_report', 'moderate', 'ref-other', 'idem-other')`,
+    [ORG, ATHLETE_B],
+  );
+  restBefore = await restOf(ORG);
 });
 
 afterAll(async () => {
@@ -413,7 +424,6 @@ let restBefore: unknown[];
 
 describe("the retention purge and other people's notes that name a purged person", () => {
   test('without the void-reason scrub guard, the purge refuses before deleting anything, in both modes', async () => {
-    restBefore = await restOf(ORG);
     const before = await notesIn(ORG);
     // A database where sparring-exposure-void-reason-scrub is not applied yet:
     // the older void guard, which refuses every change to a voided segment.
@@ -500,6 +510,10 @@ describe("the retention purge and other people's notes that name a purged person
     // Only the name moved: every other column of the partner note and the voided
     // segment (still voided, by the same admin, at the same time) is as it was.
     expect(await restOf(ORG)).toEqual(restBefore);
+    const otherKind = await db.query(
+      `select dimensions->>'partner' as p from pilot.shadow_formula_observations where observation_id = 'obs-other-kind'`,
+    );
+    expect(otherKind.rows).toEqual([{ p: 'Rosa Ortiz' }]);
     // The note's verdict is left as it was, and the scrubbed note still meets the note check.
     const verdict = await db.query(
       `select athlete_note_admin_only from pilot.shadow_near_misses where organization_id = $1 and athlete_note is not null`,
