@@ -6267,7 +6267,7 @@ describe('the Tracks tab', () => {
     expect(await screen.findByText('USA Boxing Track')).toBeTruthy();
     expect(screen.getByText('Collegiate Track')).toBeTruthy();
     expect(screen.queryByText('Non-Contact Track')).toBeNull();
-    expect(screen.queryByText('Nobody has put you on a track yet.')).toBeNull();
+    expect(screen.queryByText('No track has been assigned to you in the app yet.')).toBeNull();
     // Own record: the request names no athlete. The route takes it from the session.
     expect(tracksCalls()).toHaveLength(1);
     expect(tracksCalls()[0].method).toBe('GET');
@@ -6291,7 +6291,7 @@ describe('the Tracks tab', () => {
 
     openTab('Tracks');
 
-    expect(await screen.findByText('Nobody has put you on a track yet.')).toBeTruthy();
+    expect(await screen.findByText('No track has been assigned to you in the app yet.')).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
@@ -6314,7 +6314,7 @@ describe('the Tracks tab', () => {
       openTab('Tracks');
 
       expect(await screen.findByText(/Your tracks could not be read\. If this keeps happening, tell your coach\./)).toBeTruthy();
-      expect(screen.queryByText('Nobody has put you on a track yet.')).toBeNull();
+      expect(screen.queryByText('No track has been assigned to you in the app yet.')).toBeNull();
     },
   );
 
@@ -6325,7 +6325,7 @@ describe('the Tracks tab', () => {
     openTab('Tracks');
 
     expect(await screen.findByText(/Your tracks could not be read\. If this keeps happening, tell your coach\./)).toBeTruthy();
-    expect(screen.queryByText('Nobody has put you on a track yet.')).toBeNull();
+    expect(screen.queryByText('No track has been assigned to you in the app yet.')).toBeNull();
   });
 
   test('the lines nothing ever stored are gone', async () => {
@@ -6333,7 +6333,7 @@ describe('the Tracks tab', () => {
 
     openTab('Tracks');
 
-    await screen.findByText('Nobody has put you on a track yet.');
+    await screen.findByText('No track has been assigned to you in the app yet.');
     expect(screen.queryByText(/Nobody has written this down yet/)).toBeNull();
     expect(screen.queryByText(/request upgrades/)).toBeNull();
     expect(screen.queryByText(/Your program|Where you stand|Support:|Hours you have put in/)).toBeNull();

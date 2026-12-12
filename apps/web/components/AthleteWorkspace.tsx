@@ -1018,7 +1018,7 @@ function AthleteTracksPanel() {
       )}
       {read.state === 'loaded' && read.tracks.length === 0 && (
         <p className="text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">
-          Nobody has put you on a track yet.
+          No track has been assigned to you in the app yet.
         </p>
       )}
       {read.state === 'loaded' && read.tracks.length > 0 && (

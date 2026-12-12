@@ -182,6 +182,11 @@ export const PPBF_ASSESSMENT_PROTOCOLS: readonly ProtocolSeed[] = [
 
 const PPBF_PROTOCOL_IDS: readonly string[] = PPBF_ASSESSMENT_PROTOCOLS.map((p) => p.protocol_id);
 
+/** True for the gym's built-in protocol ids; a content import must never write one (ASSESSVER-1). */
+export function isBuiltInProtocolId(protocolId: string): boolean {
+  return PPBF_PROTOCOL_IDS.includes(protocolId);
+}
+
 /**
  * Creates the gym's jump, 20-m shuttle, timed-test (ATHL-1) and skill-rating protocol rows if they are missing.
  * Never updates an existing row: a coach-edited or retired protocol is left
