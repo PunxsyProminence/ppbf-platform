@@ -108,6 +108,12 @@ const LEGACY_READERS = new Set<string>([
   // of a day, for the next-day symptom check); nothing is counted, no rate is
   // derived, and it is never crossed with another attendance source.
   'src/server/pilot/sparringSymptoms.ts',
+  // The same lookup as sparringExposure.ts, to the ONE activity a sparring
+  // segment is linked to, for its occurred_on when the segment has no
+  // session_date: the day sparred shown on each hard incident (SPARREC-1,
+  // 5B-F7). Nothing is counted, no rate is derived, and it is never crossed
+  // with another attendance source.
+  'src/server/pilot/sparringIncidents.ts',
   // The "on the floor now" line (lane W4-3, FN-1; Jason Q3.1 C, OD-2026-11-21-006):
   // a present register mark on a class whose gym day is today puts a person on
   // the line. It is NOT attendance (the OW27-19 card) and no figure reads it, and
