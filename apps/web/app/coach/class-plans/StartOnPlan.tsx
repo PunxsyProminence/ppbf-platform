@@ -158,7 +158,7 @@ export default function StartOnPlan({ trackId }: { readonly trackId: string }) {
     );
   }
 
-  const weeksReady = needingWeeks.every((block) => /^\d{1,2}$/.test(weeksText[block.track_block_id] ?? '') && Number(weeksText[block.track_block_id]) >= 1);
+  const weeksReady = needingWeeks.every((block) => /^\d{1,2}$/.test(weeksText[block.track_block_id] ?? '') && Number(weeksText[block.track_block_id]) >= 1 && Number(weeksText[block.track_block_id]) <= 52);
   const canStart = athleteId !== '' && startsOn !== '' && !busy && (!tickNeeded || ticked) && weeksReady;
 
   return (

@@ -682,6 +682,32 @@ describe('starting an athlete on a track', () => {
     }
   });
 
+  test('STARTWEEKS-1: the real shape, two uncounted blocks: both listed, one typed still refuses the other, two typed run back to back', async () => {
+    const client = await database('ts_typed_two');
+    try {
+      await client.query(`update pilot.track_blocks set weeks = null where track_id = $1`, [NO_WEEKS_TRACK_ID]);
+      const ids = (await client.query(`select track_block_id from pilot.track_blocks where track_id = $1 order by block_order`, [NO_WEEKS_TRACK_ID])).rows.map((r) => r.track_block_id as string);
+      const base = { actor: COACH, athleteId: ADULT_ID, trackId: NO_WEEKS_TRACK_ID, startsOn: '2026-12-01' };
+      await expect(startAthleteOnTrack(base)).rejects.toMatchObject({
+        blocks: [expect.objectContaining({ track_block_id: ids[0] }), expect.objectContaining({ track_block_id: ids[1] })],
+      });
+      await expect(startAthleteOnTrack({ ...base, blockWeeks: { [ids[0]]: 3 } })).rejects.toMatchObject({
+        code: 'TRACK_BLOCK_WITHOUT_WEEKS',
+        blocks: [expect.objectContaining({ track_block_id: ids[1] })],
+      });
+      expect(await developmentBlocks(client, ADULT_ID)).toHaveLength(0);
+      const result = await startAthleteOnTrack({ ...base, blockWeeks: { [ids[0]]: 3, [ids[1]]: 4 } });
+      expect(result?.blocks.map((b) => [b.starts_on, b.ends_on])).toEqual([
+        ['2026-12-01', '2026-12-21'],
+        ['2026-12-22', '2027-01-18'],
+      ]);
+      const after = await client.query(`select weeks from pilot.track_blocks where track_id = $1`, [NO_WEEKS_TRACK_ID]);
+      expect(after.rows.every((r) => r.weeks === null)).toBe(true);
+    } finally {
+      await client.end();
+    }
+  });
+
   test('STARTWEEKS-1: the under-18 tick is still asked for on the uncounted plan, typed weeks or not', async () => {
     const client = await database('ts_typed_tick');
     try {

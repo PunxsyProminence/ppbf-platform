@@ -171,6 +171,10 @@ describe('W6-FIX #2272:82', () => {
     const field = await screen.findByLabelText('Weeks for Buffering block');
     expect(screen.getByText(/Saved on this athlete's blocks only\. The plan is not changed\./)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Start on this plan' })).toBeDisabled();
+    for (const bad of ['0', '2.5', '53']) {
+      fireEvent.change(field, { target: { value: bad } });
+      expect(screen.getByRole('button', { name: 'Start on this plan' })).toBeDisabled();
+    }
     fireEvent.change(field, { target: { value: '3' } });
     fireEvent.click(screen.getByRole('button', { name: 'Start on this plan' }));
     await screen.findByRole('status');
