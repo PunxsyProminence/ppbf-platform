@@ -12,8 +12,13 @@
  *      person, fetches the gym's name and the Graph token, re-checks the person
  *      again, and sends only while the claim's lease
  *      still has four of its five minutes left; the Graph call is cut off at
- *      30 seconds. A send cut off after Graph took it can still go twice (the
- *      send log migration lists when). One row's failure is logged and the
+ *      30 seconds. CLAIM BEFORE SEND (HALFSAVE-1, 19F-F1): the lease check
+ *      stamps send_started_at, and Graph is called only after it. A try that
+ *      may have reached Graph and is not known to have sent (a timeout, a
+ *      dropped connection, a 5xx, or a server stopped after the stamp) ends
+ *      as `unsure` and is never sent again: Graph sendMail has no idempotency
+ *      key, so one send at most, and the send log says which ones nobody can
+ *      confirm. One row's failure is logged and the
  *      tick goes on. It stops claiming after 20 seconds or 20 sends; the
  *      source sweeps and lease recovery before that, and the send in flight,
  *      come on top (the token fetch is cut off at 10 seconds).
@@ -247,7 +252,13 @@ function signInIsOn(
   return sessionCredentialFits({ homeRole, sessionRole, isPlatformOwner: person.is_platform_owner });
 }
 
-type Outcome = 'sent' | 'skipped' | 'retried' | 'failed' | 'lost';
+type Outcome = 'sent' | 'skipped' | 'retried' | 'failed' | 'unsure' | 'lost';
+
+/**
+ * The mailer's own refusals, thrown before it calls Graph (graphMailer.ts): a
+ * try that ends in one of these after the stamp certainly sent nothing.
+ */
+const BEFORE_GRAPH = new Set(['SENDER_NOT_PERMITTED', 'RECIPIENT_MALFORMED', 'MESSAGE_EMPTY', 'NO_ACCESS_TOKEN']);
 
 /** Re-checks and sends one claimed row, then records the outcome under its lease. */
 export async function deliverEmailAlertSend(
@@ -270,23 +281,26 @@ export async function deliverEmailAlertSend(
   // meanwhile is what counts (Codex on EM-3b-2).
   const decision = await recheck(row, dependencies);
   if (!decision.send) return skip(row, decision.reason);
+  // Send only while this claim's lease has time to spare: a lease that ran
+  // out may already be another replica's, and that one would send too. The
+  // same UPDATE stamps send_started_at (claim before send, 19F-F1): from here
+  // on, a try that is not known to have failed before Graph is `unsure`.
+  const started = await queryOne<{ send_id: string }>(
+    `update pilot.email_alert_sends set send_started_at = clock_timestamp()
+      where send_id = $1 and lease_token = $2 and status = 'sending'
+        and lease_expires_at > clock_timestamp() + make_interval(secs => $3)
+      returning send_id`,
+    [row.send_id, row.lease_token, EMAIL_ALERT_LEASE_LEFT_TO_SEND_SECONDS],
+  );
+  if (!started) return 'lost';
   try {
-    // Send only while this claim's lease has time to spare: a lease that ran
-    // out may already be another replica's, and that one would send too.
-    const live = await queryOne<{ live: boolean }>(
-      `select true as live from pilot.email_alert_sends
-        where send_id = $1 and lease_token = $2 and status = 'sending'
-          and lease_expires_at > clock_timestamp() + make_interval(secs => $3)`,
-      [row.send_id, row.lease_token, EMAIL_ALERT_LEASE_LEFT_TO_SEND_SECONDS],
-    );
-    if (!live) return 'lost';
     await send({
       to: decision.to,
       subject: name ? `${name}: open the app` : 'Open the app',
       body: 'open the app',
     });
   } catch (error) {
-    return failed(row, error);
+    return failedAfterStart(row, error);
   }
   const written = await finish(row, `status = 'sent', finished_at = clock_timestamp(), last_status_code = null, last_error_code = null`, []);
   return written ? 'sent' : 'lost';
@@ -309,11 +323,40 @@ async function failed(row: ClaimedEmailAlertSend, error: unknown): Promise<Outco
                                        last_status_code = $3, last_error_code = $4`, [status ?? null, code]);
     return written ? 'failed' : 'lost';
   }
-  const written = await finish(row, `status = 'queued',
+  const written = await finish(row, `status = 'queued', send_started_at = null,
                                      next_try_at = clock_timestamp() + make_interval(mins => $5),
                                      last_status_code = $3, last_error_code = $4`,
   [status ?? null, code, EMAIL_ALERT_RETRY_WAIT_MINUTES[row.tries - 1]]);
   return written ? 'retried' : 'lost';
+}
+
+/**
+ * A try that failed after the stamp. Only an answer that shows Graph did not
+ * take the mail can be retried or failed as before: a 4xx (a 429 is throttled,
+ * not taken, and goes back to the queue with no stamp), or the mailer's own
+ * refusal before Graph. Anything else -- a timeout, a dropped connection, a 5xx,
+ * an error with no Graph answer -- may have sent it: `unsure`, never sent again.
+ * Some `unsure` rows certainly never reached Graph (a refused connection or a
+ * failed name lookup, a stamp whose commit answer was lost): it errs toward one
+ * email fewer, never one more.
+ */
+async function failedAfterStart(row: ClaimedEmailAlertSend, error: unknown): Promise<Outcome> {
+  const mailError = error instanceof MailSendError ? error : undefined;
+  const status = mailError?.statusCode;
+  const notTaken = (status !== undefined && status >= 400 && status < 500)
+    || (status === undefined && mailError !== undefined && BEFORE_GRAPH.has(mailError.reason));
+  if (notTaken) return failed(row, error);
+  const code = mailError ? (mailError.graphErrorCode ?? mailError.reason) : 'SEND_ERROR';
+  const written = await finish(row, `status = 'unsure', finished_at = clock_timestamp(),
+                                     last_status_code = $3, last_error_code = $4`, [status ?? null, code]);
+  if (!written) return 'lost';
+  logUnsure(row.send_id);
+  return 'unsure';
+}
+
+/** One line per send nobody can confirm: the send id only, no address or account. */
+export function logUnsure(sendId: string): void {
+  console.error({ event: 'pilot-email-alert-unsure', sendId });
 }
 
 /** Writes an outcome only while this claim still holds the row's lease; says whether it did. */
@@ -335,6 +378,12 @@ export interface EmailAlertSweepResult {
   skipped: number;
   retried: number;
   failed: number;
+  /**
+   * Sends that became `unsure` this tick (a try after the stamp with no answer
+   * that rules Graph out, or a lease that ran out after the stamp): a count
+   * only, so a pile-up shows in the run summary line (OVERWATCH GO on #2680).
+   */
+  unsure: number;
   /** Claims whose lease ran short or was taken back: nothing sent, or nothing recorded. */
   lost: number;
 }
@@ -345,7 +394,7 @@ export async function runEmailAlertSweep(
   sources: readonly EmailAlertSource[] = EMAIL_ALERT_EVENT_SOURCES,
   limits: { readonly budgetMs: number; readonly sendsPerTick: number } = EMAIL_ALERT_SEND_LIMITS,
 ): Promise<EmailAlertSweepResult> {
-  const result: EmailAlertSweepResult = { queued: 0, recovered: 0, sent: 0, skipped: 0, retried: 0, failed: 0, lost: 0 };
+  const result: EmailAlertSweepResult = { queued: 0, recovered: 0, sent: 0, skipped: 0, retried: 0, failed: 0, unsure: 0, lost: 0 };
   for (const source of sources) {
     try {
       result.queued += await sweepEmailAlertSource(source);
@@ -356,7 +405,10 @@ export async function runEmailAlertSweep(
       });
     }
   }
-  result.recovered = await recoverExpiredEmailAlertLeases();
+  const recovery = await recoverExpiredEmailAlertLeases();
+  result.recovered = recovery.recovered;
+  result.unsure += recovery.unsure.length;
+  for (const sendId of recovery.unsure) logUnsure(sendId);
   // One claim at a time, so each lease starts when its send does.
   const stopClaimingAt = dependencies.clockMs() + limits.budgetMs;
   for (let count = 0; count < limits.sendsPerTick && dependencies.clockMs() < stopClaimingAt; count += 1) {

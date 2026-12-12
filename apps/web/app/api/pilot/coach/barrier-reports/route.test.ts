@@ -47,6 +47,10 @@ function barrierReport(athleteId: string) {
     note_text: 'We lost our ride on Tuesdays.',
     created_at: '2026-08-10T10:00:00.000Z',
     athlete_is_adult: false,
+    // COACHNEED-1 PR c: an open report (no current "handled" mark).
+    handled_at: null,
+    handled_by_account_id: null,
+    handled_by_role: null,
   };
 }
 

@@ -1098,6 +1098,12 @@ export interface BarrierReportRow {
   // the same isMinor() as everywhere else; an unknown or unreadable dob is false (a minor, OD-2026-10-04-010).
   // The dob itself never leaves listBarrierReports.
   athlete_is_adult: boolean;
+  // COACHNEED-1 PR c (23B-F5): the report's current "handled" mark, or nulls when it is open.
+  // Server-side only: the route names the marker (barrierReportHandledMarks.describeHandledMarks)
+  // and never sends the account id on.
+  handled_at: string | null;
+  handled_by_account_id: string | null;
+  handled_by_role: 'coach' | 'organization_admin' | 'admin' | null;
 }
 
 // Which athletes have a barrier report on file at all -- the candidate list
@@ -1118,9 +1124,16 @@ export async function listAthletesWithBarrierReports(organizationId: string): Pr
  * The read side of the parent barrier report -- the surface that makes
  * ParentHub's "Sent to your child's coach" true. Guardians file these
  * through POST /api/pilot/parent/barrier-report; until this reader existed
- * the rows were write-only. Newest first, capped by the caller; one row
- * more than `limit` is fetched so the caller can say "more exist" instead
- * of silently truncating.
+ * the rows were write-only. Capped by the caller; one row more than `limit`
+ * is fetched so the caller can say "more exist" instead of silently
+ * truncating.
+ *
+ * OPEN FIRST (COACHNEED-1 PR c, 23B-F5): reports with no current "handled"
+ * mark come first, then handled ones, each newest first. So up to the limit
+ * every open report is listed, and the coach's count of open reports is exact
+ * unless the whole page is open and more exist (then it is a floor). The
+ * current mark rides along (pilot.barrier_report_handled_marks, at most one
+ * uncleared row per report by its unique index).
  */
 export async function listBarrierReports(
   organizationId: string,
@@ -1132,15 +1145,19 @@ export async function listBarrierReports(
   const rows = await query<Omit<BarrierReportRow, 'athlete_is_adult'> & { athlete_dob: string | null }>(
     `select co.note_id, co.athlete_id, ath.full_name as athlete_name,
             acc.role as reporter_role, co.note_type, co.note_text, co.created_at::text,
-            to_char(ath.dob, 'YYYY-MM-DD') as athlete_dob
+            to_char(ath.dob, 'YYYY-MM-DD') as athlete_dob,
+            hm.marked_at::text as handled_at, hm.marked_by_account_id as handled_by_account_id,
+            hm.marked_by_role as handled_by_role
      from pilot.coach_observations co
      join pilot.accounts acc on acc.account_id = co.coach_account_id
      join pilot.athletes ath
        on ath.organization_id = co.organization_id and ath.athlete_id = co.athlete_id
+     left join pilot.barrier_report_handled_marks hm
+       on hm.organization_id = co.organization_id and hm.note_id = co.note_id and hm.cleared_at is null
      where co.organization_id = $1
        and co.athlete_id = any($2::text[])
        and co.note_type = any($3::text[])
-     order by co.created_at desc
+     order by (hm.mark_id is not null), co.created_at desc
      limit $4`,
     [organizationId, athleteIds, [...BARRIER_NOTE_TYPES], limit + 1],
   );
