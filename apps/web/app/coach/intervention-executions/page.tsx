@@ -376,7 +376,9 @@ export default function InterventionExecutionsPage() {
     setNotice(null);
     void reload()
       .then(() => setErrorMessage(null))
-      .catch(() => setErrorMessage(NOT_REFRESHED));
+      // A close that was refused stays "not saved" through a failed Retry:
+      // only a write that went through may be called Saved.
+      .catch(() => setErrorMessage((current) => (current === CLOSE_NOT_SAVED ? current : NOT_REFRESHED)));
   };
 
   const handleClose = async (executionId: string) => {

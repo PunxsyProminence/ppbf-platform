@@ -1311,4 +1311,20 @@ describe('INTERV-1 PR a: picker, start key, saved close-out', () => {
     await clickButton('Start execution');
     expect(s.starts[1].request_key).toBe(s.starts[0].request_key);
   });
+  test('a refused close stays NOT saved when Retry also fails', async () => {
+    const s = server({
+      rereadFails: true,
+      patch: { ok: false, status: 409, body: { error: 'changed', code: 'INTERVENTION_RECORD_CHANGED' } },
+    });
+    global.fetch = s.fetchMock;
+    await openPage();
+    await screen.findByText('in progress');
+    await closeOut();
+    await clickButton('Retry');
+    const alert = screen.getByRole('alert').textContent ?? '';
+    expect(alert).toContain('Failed');
+    expect(alert).toContain('not saved');
+    expect(alert).not.toContain('Saved');
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+  });
 });
