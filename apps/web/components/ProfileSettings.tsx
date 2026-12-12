@@ -174,10 +174,19 @@ export default function ProfileSettings() {
     setPhotoError(null);
     setPhotoNotice(null);
     try {
+      // The removal names the photo on screen: a newer one is not removed (HALFSAVE-1, 14C-F9).
       const response = await fetch(`${apiBase()}/api/pilot/profile/photo`, {
         method: 'DELETE',
         credentials: 'include',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ photo_version: settings?.photo_version ?? null }),
       });
+      if (response.status === 409) {
+        const payload = (await response.json().catch(() => ({}))) as { error?: string };
+        setPhotoError(payload.error ?? 'A newer photo replaced that one. Look again before removing.');
+        await load();
+        return;
+      }
       if (!response.ok) {
         setPhotoError('That photo could not be removed.');
         return;
@@ -187,7 +196,7 @@ export default function ProfileSettings() {
     } catch {
       setPhotoError('That photo could not be removed.');
     }
-  }, [load]);
+  }, [load, settings]);
 
   /* SIGN OUT OF EVERY DEVICE (OD-2026-10-06-025 r3 "Build all", feature C7).
      POST /api/pilot/auth/logout-all has existed with no control calling it:
@@ -317,7 +326,7 @@ export default function ProfileSettings() {
           <button type="button" className="btn" onClick={() => fileInput.current?.click()}>
             {settings.has_photo ? 'Replace photo' : 'Add a photo'}
           </button>
-          {settings.has_photo && (
+          {(settings.has_photo || settings.photo_removal_unfinished) && (
             <button type="button" className="btn btn--ghost" onClick={() => void removePhoto()}>
               Remove photo
             </button>

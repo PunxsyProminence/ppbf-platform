@@ -72,6 +72,14 @@ export interface AccountProfile {
    * (lane FIX-PRIV item 2). Null on a row stored before it was kept.
    */
   readonly photoSha256: string | null;
+  /**
+   * A self-removal whose file deletion failed (HALFSAVE-1, 14C-F9): the row is
+   * 'removed' but still names the file, so the deleted-data purge (which finds a
+   * portrait by photo_blob_path) and a later Remove can still delete it. Every
+   * reader gets photoBlobPath null for a removed row, so nothing names or serves
+   * it; only this field carries the path, for the deletion. Null otherwise.
+   */
+  readonly removedPhotoBlobPath: string | null;
 }
 
 /**
@@ -93,10 +101,14 @@ export function emptyProfile(organizationId: string, accountId: string): Account
     photoReviewState: 'pending_review',
     photoUploadedAt: null,
     photoSha256: null,
+    removedPhotoBlobPath: null,
   };
 }
 
 function toProfile(row: AccountProfileRow): AccountProfile {
+  const reviewState = normalizePhotoReviewState(row.photo_review_state);
+  // A removed photo is named to no reader, whatever the row still holds (14C-F9).
+  const removed = reviewState === 'removed';
   return {
     organizationId: row.organization_id,
     accountId: row.account_id,
@@ -104,11 +116,12 @@ function toProfile(row: AccountProfileRow): AccountProfile {
     nicknameClearedAt: row.nickname_cleared_at,
     corner: normalizeCorner(row.corner),
     program: normalizeProgram(row.program),
-    photoBlobPath: row.photo_blob_path,
-    photoContentType: row.photo_content_type,
-    photoReviewState: normalizePhotoReviewState(row.photo_review_state),
+    photoBlobPath: removed ? null : row.photo_blob_path,
+    photoContentType: removed ? null : row.photo_content_type,
+    photoReviewState: reviewState,
     photoUploadedAt: row.photo_uploaded_at,
     photoSha256: row.photo_sha256 ?? null,
+    removedPhotoBlobPath: removed ? row.photo_blob_path : null,
   };
 }
 
@@ -563,6 +576,36 @@ export async function setPhoto(
      where organization_id = $1 and account_id = $2`,
     [organizationId, accountId, photo.blobPath, photo.contentType, photo.bytes, photo.width, photo.height, photo.sha256],
   );
+}
+
+/**
+ * A member's own removal, first step (HALFSAVE-1, 14C-F9): the photo they named
+ * (its upload time and bytes, as read) becomes 'removed', so no reader names or
+ * serves it, while the row keeps the file's path until the file is deleted
+ * (clearPhoto, guarded on 'removed', then nulls it). A replacement since the read
+ * moves photo_uploaded_at and matches nothing: false, and nothing changes. A
+ * removal whose deletion failed is 'removed' already and is marked again, so a
+ * second Remove retries the deletion.
+ */
+export async function markPhotoRemovedBySelf(
+  organizationId: string,
+  accountId: string,
+  expectedPhotoUploadedAt: string,
+  expectedPhotoSha256: string | null,
+): Promise<boolean> {
+  const rows = await query<{ account_id: string }>(
+    `update pilot.account_profiles
+     set photo_review_state = 'removed',
+         photo_reviewed_at = now(),
+         photo_reviewed_by_account_id = $2,
+         updated_at = now()
+     where organization_id = $1 and account_id = $2 and photo_blob_path is not null
+       and photo_uploaded_at = $3
+       and photo_sha256 is not distinct from $4
+     returning account_id`,
+    [organizationId, accountId, expectedPhotoUploadedAt, expectedPhotoSha256],
+  );
+  return rows.length > 0;
 }
 
 export async function clearPhoto(

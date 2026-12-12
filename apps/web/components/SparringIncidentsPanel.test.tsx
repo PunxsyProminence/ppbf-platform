@@ -523,7 +523,9 @@ describe('review A: state and integrity', () => {
     expect(screen.getByRole('status').textContent).toBe('Incident saved.');
   });
 
-  test('a second Save when the list still does not show it is sent again, once', async () => {
+  // Codex on #2635 (P2), carried in PR b: a list that does not show it yet is not proof the first
+  // save failed (it may still be running), so Save never sends it again by itself.
+  test('a second Save when the list still does not show it sends nothing and stays not known', async () => {
     serveSeq([[]], 'reject');
     await act(async () => {
       render(<SparringIncidentsPanel athleteId="ath-1" segments={SEGMENTS} nameOf={(id) => NAMES[id]} />);
@@ -532,8 +534,69 @@ describe('review A: state and integrity', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Save incident' }));
     });
+    expect(posts()).toHaveLength(1);
+    expect(calls.filter((c) => c.method === 'GET')).toHaveLength(3);
+    expect(screen.getByRole('alert').textContent).toContain('Not known if saved');
+    expect(screen.getByRole('button', { name: 'Save incident' })).toBeTruthy();
+  });
+
+  test('"Save again anyway" is the coach\'s own choice, and sends it once', async () => {
+    serveSeq([[]], 'reject');
+    await act(async () => {
+      render(<SparringIncidentsPanel athleteId="ath-1" segments={SEGMENTS} nameOf={(id) => NAMES[id]} />);
+    });
+    expect(screen.queryByRole('button', { name: 'Save again anyway' })).toBeNull();
+    await recordOn();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save again anyway' }));
+    });
     expect(posts()).toHaveLength(2);
     expect(posts()[1]).toEqual(posts()[0]);
+  });
+
+  test('a saved "Save again anyway" closes the form and takes the button away', async () => {
+    let post = 0;
+    calls = [];
+    global.fetch = jest.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      calls.push({ url: String(url), method, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+      if (method === 'POST') {
+        if (post++ === 0) throw new TypeError('Failed to fetch');
+        return { ok: true, status: 200, json: async () => ({ ok: true }) } as Response;
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true, today: '2026-10-09', incidents: [] }) } as Response;
+    }) as unknown as typeof fetch;
+    await act(async () => {
+      render(<SparringIncidentsPanel athleteId="ath-1" segments={SEGMENTS} nameOf={(id) => NAMES[id]} />);
+    });
+    await recordOn();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save again anyway' }));
+    });
+    expect(posts()).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Save incident' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save again anyway' })).toBeNull();
+    expect(screen.getByRole('status').textContent).toBe('Incident saved.');
+  });
+
+  // Codex on #2635 (P2), carried in PR b: with no list read before the save, an older matching
+  // incident is not proof this one saved.
+  test('with no list read before the save, an older matching incident is not taken for it', async () => {
+    let gets = 0;
+    calls = [];
+    global.fetch = jest.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      calls.push({ url: String(url), method, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+      if (method === 'POST') throw new TypeError('Failed to fetch');
+      if (gets++ === 0) return { ok: false, status: 500, json: async () => ({}) } as Response;
+      return { ok: true, status: 200, json: async () => ({ ok: true, today: '2026-10-09', incidents: [thisRecord()] }) } as Response;
+    }) as unknown as typeof fetch;
+    await act(async () => {
+      render(<SparringIncidentsPanel athleteId="ath-1" segments={SEGMENTS} nameOf={(id) => NAMES[id]} />);
+    });
+    await recordOn();
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.getAllByRole('alert').map((a) => a.textContent).join(' ')).toContain('Not known if saved');
     expect(screen.getByRole('button', { name: 'Save incident' })).toBeTruthy();
   });
 
@@ -583,7 +646,7 @@ describe('review A: state and integrity', () => {
     expect(posts()[1]).toMatchObject({ coach_note: 'Strap snapped.' });
   });
 
-  test('a form changed after an unknown save that the list does not show is sent as changed', async () => {
+  test('a form changed after an unknown save that the list does not show is not sent by Save either', async () => {
     serveSeq([[]], 'reject');
     await act(async () => {
       render(<SparringIncidentsPanel athleteId="ath-1" segments={SEGMENTS} nameOf={(id) => NAMES[id]} />);
@@ -593,9 +656,14 @@ describe('review A: state and integrity', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Save incident' }));
     });
+    expect(posts()).toHaveLength(1);
+    expect(screen.getByRole('alert').textContent).toContain('Not known if saved');
+    // Sending the changed one is the coach's own choice.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save again anyway' }));
+    });
     expect(posts()).toHaveLength(2);
     expect(posts()[1]).toMatchObject({ coach_note: 'Strap snapped.' });
-    expect(calls.filter((c) => c.method === 'GET')).toHaveLength(4);
   });
 
   test('Cancel after an unknown save clears the form and what was pending', async () => {
