@@ -67,6 +67,14 @@ function complianceTone(check: string): BadgeTone {
 // neutral rather than briefly mislabeling the coach's own draft as somebody
 // else's.
 function nextStep(pub: VideoPublication, isSubmitter: boolean | null): string {
+  // A Private Archive never goes on the research library (VIDPRIV-1 10E-F1):
+  // publish refuses one, and the library hides any published before it did.
+  if (
+    pub.publication_type === 'private_archive'
+    && (pub.status === 'published' || (pub.status === 'approved' && pub.compliance_check_status === 'passed'))
+  ) {
+    return 'A Private Archive. It stays off the research library, so there is nothing to publish.';
+  }
   if (pub.status === 'published') {
     return 'Published to the research library.';
   }
@@ -454,7 +462,9 @@ export default function CoachVideoPublicationsPage() {
             ) : (
               publications.map((pub) => {
                 // Not cleared once its consent is withdrawn: publish refuses it, so no button (10E-F2).
-                const cleared = pub.status === 'approved' && pub.compliance_check_status === 'passed' && !pub.consent_withdrawn;
+                // Nor is a Private Archive: it never goes on the research library (10E-F1).
+                const cleared = pub.status === 'approved' && pub.compliance_check_status === 'passed' && !pub.consent_withdrawn
+                  && pub.publication_type !== 'private_archive';
                 const isSubmitter = session.accountId !== null && pub.submitted_by_account_id === session.accountId;
                 // null until the session resolves: ownership-dependent copy
                 // and controls hold back rather than flashing the wrong claim.
