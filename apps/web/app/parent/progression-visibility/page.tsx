@@ -96,7 +96,9 @@ const StatusBadge = ({ status, type }: { status: string; type: 'gap' | 'assignme
       assigned: { className: 'badge badge--monitor', glyph: '◉' },
       in_progress: { className: 'badge badge--monitor', glyph: '◉' },
       completed: { className: 'badge badge--cleared', glyph: '✓' },
-      deferred: null,
+      // TRAIN-3 PR c (30C-F3): a deferred gap says so, in the plain words the coach page and the
+      // athlete page use; no reason and nothing staff-only.
+      deferred: { className: 'badge badge--filed', glyph: '◌' },
     },
     assignment: {
       assigned: { className: 'badge badge--monitor', glyph: '◉' },
@@ -113,7 +115,8 @@ const StatusBadge = ({ status, type }: { status: string; type: 'gap' | 'assignme
   };
   const rung = statusRungs[type]?.[status];
   if (!rung) return null;
-  return <span className={rung.className}><i>{rung.glyph}</i>{status.replaceAll('_', ' ')}</span>;
+  const label = type === 'gap' && status === 'deferred' ? 'Put off for now' : status.replaceAll('_', ' ');
+  return <span className={rung.className}><i>{rung.glyph}</i>{label}</span>;
 };
 
 /**
