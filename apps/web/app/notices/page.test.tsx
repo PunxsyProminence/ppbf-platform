@@ -483,3 +483,40 @@ describe('offers only what the server will accept', () => {
     expect((screen.getByRole('button', { name: 'Publish' }) as HTMLButtonElement).disabled).toBe(false);
   });
 });
+
+// D25 (LISTWORDS-1): the server sends a board principal no message and no
+// author name, so the register leaves those two columns out and says so.
+describe('the register for a board principal', () => {
+  afterEach(() => {
+    mockSessionRole = 'coach';
+  });
+
+  test('shows neither column and states why, in neutral words', async () => {
+    mockSessionRole = 'board';
+    await renderPage(listFetch([item({ message: undefined as unknown as string, author_name: undefined as unknown as string })]));
+
+    const table = screen.getByRole('table');
+    expect(within(table).queryByText('What it says')).toBeNull();
+    expect(within(table).queryByText('Written by')).toBeNull();
+    expect(screen.getByText('Notice text and author names are not shown to the board role.')).toBeTruthy();
+  });
+
+  test('the Live Right Now panel does not leave a blank where the text would be', async () => {
+    mockSessionRole = 'board';
+    await renderPage(listFetch([item({ message: undefined as unknown as string })]));
+
+    const live = screen.getByRole('heading', { name: 'Live Right Now' }).parentElement as HTMLElement;
+    expect(within(live).getByText('Text not shown to the board role.')).toBeTruthy();
+  });
+
+  test('a coach still sees both columns and no such line', async () => {
+    mockSessionRole = 'coach';
+    await renderPage(listFetch([item()]));
+
+    const table = screen.getByRole('table');
+    expect(within(table).getByText('What it says')).toBeTruthy();
+    expect(within(table).getByText('Written by')).toBeTruthy();
+    expect(within(table).getByText('Gloves on at 5.')).toBeTruthy();
+    expect(screen.queryByText(/not shown to the board role/)).toBeNull();
+  });
+});

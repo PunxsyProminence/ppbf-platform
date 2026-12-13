@@ -677,6 +677,61 @@ describe('the USA Boxing medical restriction (P22c)', () => {
   });
 });
 
+/* 31B-F4 (Overwatch Q1 A on #2701): under any hold the restriction statement
+   drops "Training below sparring is fine.", as the child's own screen does
+   (MedicalRestrictionNotice, RESTRICT-1 20G-F4); the sparring line stays. With
+   no hold it is said, as before. */
+describe('a hold and a restriction together say one thing (31B-F4)', () => {
+  const RESTRICTED = { on_file: true, minimum_end_date: '2026-12-01', release_needed: true };
+  const SPARRING_LINE = 'No sparring until December 1, 2026 has passed and a physician’s release is on file.';
+
+  test.each([
+    ['all_training', 'Training is paused right now'],
+    ['contact_only', 'Contact work is paused right now'],
+    ['conditioning_only', 'Conditioning is paused right now'],
+  ] as const)('a %s hold: the sparring line stays, "Training below sparring is fine." is not said', async (scope, headline) => {
+    global.fetch = jest.fn().mockResolvedValue(jsonResponse({
+      ok: true,
+      items: [{ ...HELD_ATHLETE[0], hold: { ...HELD_ATHLETE[0].hold, scope }, medical_restriction: RESTRICTED }],
+    })) as unknown as typeof fetch;
+
+    render(<GuardianSafetyPage />);
+
+    await screen.findByText(headline);
+    const notice = await screen.findByTestId('medical-restriction-notice');
+    expect(notice.textContent).toBe('▲Restricted' + 'USA Boxing medical restriction on file' + SPARRING_LINE);
+    expect(notice.closest('article')?.textContent).not.toContain('Training below sparring is fine.');
+  });
+
+  test('no hold: the line is said, as before', async () => {
+    global.fetch = jest.fn().mockResolvedValue(jsonResponse({
+      ok: true, items: [{ ...CLEAR_ATHLETE[0], medical_restriction: RESTRICTED }],
+    })) as unknown as typeof fetch;
+
+    render(<GuardianSafetyPage />);
+
+    expect((await screen.findByTestId('medical-restriction-notice')).textContent).toContain(`${SPARRING_LINE} Training below sparring is fine.`);
+  });
+
+  test('two children: only the held one loses the line', async () => {
+    global.fetch = jest.fn().mockResolvedValue(jsonResponse({
+      ok: true,
+      items: [
+        { ...HELD_ATHLETE[0], medical_restriction: RESTRICTED },
+        { ...CLEAR_ATHLETE[0], medical_restriction: RESTRICTED },
+      ],
+    })) as unknown as typeof fetch;
+
+    render(<GuardianSafetyPage />);
+
+    const notices = await screen.findAllByTestId('medical-restriction-notice');
+    expect(notices).toHaveLength(2);
+    const byName = (name: string) => notices.find((n) => n.closest('article')?.textContent?.includes(name))!;
+    expect(byName('Jordan T.').textContent).not.toContain('Training below sparring is fine.');
+    expect(byName('Sam R.').textContent).toContain('Training below sparring is fine.');
+  });
+});
+
 /* THE KIOSK TYPE FLOOR (app scrub FAM-14). This page is a kiosk surface
    (layout.tsx), and the floor lifts the design system's text voices, not a
    raw size: a row set in `text-[length:var(--t-sm)]` stays small. The check

@@ -11,6 +11,7 @@ import {
   DRILL_DIFFICULTIES,
   DrillNameTakenError,
   ReferenceDrillAlreadyPromotedError,
+  ReferenceDrillWithdrawnError,
   isDrillDifficulty,
   promoteReferenceDrill,
 } from '@/src/server/pilot/drills';
@@ -240,6 +241,11 @@ export async function POST(request: NextRequest) {
       return conflict(error.message);
     }
     if (error instanceof DrillNameTakenError) {
+      return conflict(error.message);
+    }
+    // Withdrawn between the read above and the insert (lane DRILLOUT-1): the
+    // same words as the read's own refusal.
+    if (error instanceof ReferenceDrillWithdrawnError) {
       return conflict(error.message);
     }
     return jsonError(error);

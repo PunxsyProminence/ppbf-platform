@@ -138,6 +138,11 @@ function coachingRequestStatusText(item: SchedulerCoachingRequest, nowMs: number
   return COACHING_REQUEST_STATUS_WORDS[item.status] ?? item.status;
 }
 
+/* SCHED-2 31B-F5: the read after an answer that did not come back. Quiet, and in the background:
+   if it fails too, the page keeps what it shows and the "did not go through" words stay, rather
+   than being replaced by a failed read's (loadSchedulerState, REREAD-2). */
+const LOST_ANSWER_REREAD = { quiet: true, background: true } as const;
+
 /* SCHED-1 22B-F1: the approve form's start box starts at the family's
    preferred time, written as a datetime-local value on the gym's clock -- the
    form the server reads a typed time in (toIso, gym time). '' when the stored
@@ -639,7 +644,11 @@ export default function SchedulerPage() {
         // blocker B2; src/shared/attendanceDefaultClass.ts).
         const firstClassId = isFamilyReader
           ? familyDefaultClassId(scheduler.classes, scheduler.registrations || [], auth.athlete_id, todayIso) ?? scheduler.classes[0].class_id
-          : defaultStaffAttendanceClassId(scheduler.classes, Date.now()) ?? scheduler.classes[0].class_id;
+          // Never a private session (SCHED-2 31B-F1): with only those, nothing is chosen, so no
+          // register is offered until the coach picks one.
+          : defaultStaffAttendanceClassId(scheduler.classes, Date.now())
+            ?? scheduler.classes.find((item) => !item.coaching_request_id)?.class_id
+            ?? '';
         if (isFamilyReader) {
           // Only a page with nothing chosen picks here; a new day's pick is the effect's (below).
           if (!selectedRef.current) {
@@ -887,13 +896,16 @@ export default function SchedulerPage() {
         code?: string;
       };
       // The app's own answer, not a gateway page: a timeout there may have landed.
-      if (result.ok === true || typeof result.error === 'string') onAnswered?.();
+      const answered = result.ok === true || typeof result.error === 'string';
+      if (answered) onAnswered?.();
       if (!response.ok || !result.ok) {
         // A refusal carries its code beside its words (jsonError, src/server/pilot/http.ts:186-191).
         // Every refusal but CLASS_PLAN_NOT_FOUND is shown as the server words it, CLASS_PLAN_RETIRED's
         // approved text included (src/server/pilot/schedulerDb.ts:177-179).
         if (movedOn()) {
           previousFailed();
+          // An answer that did not come back may have landed (SCHED-2 31B-F5): read the schedule again.
+          if (!answered) await loadSchedulerState(LOST_ANSWER_REREAD);
           return;
         }
         const words = result.code === 'CLASS_PLAN_NOT_FOUND' ? CLASS_PLAN_NOT_FOUND_WORDS : result.error;
@@ -903,6 +915,10 @@ export default function SchedulerPage() {
         // SCHED-1 20A-F4) re-reads, so the row and its button show what is true now.
         if (payload.action === 'cancel_registration' || payload.action === 'withdraw_coaching_request') {
           await loadSchedulerState({ quiet: true });
+        } else if (!answered) {
+          // An answer that did not come back (a gateway page, no words of the app's own) may have
+          // landed: the words say to check the schedule, so the page reads it again (SCHED-2 31B-F5).
+          await loadSchedulerState(LOST_ANSWER_REREAD);
         }
         return;
       }
@@ -962,11 +978,14 @@ export default function SchedulerPage() {
     } catch (error) {
       if (movedOn()) {
         previousFailed();
-        return;
+      } else {
+        showError(error instanceof Error && !(error instanceof TypeError) && error.message
+          ? error.message
+          : 'That did not go through. Check the schedule before trying again.');
       }
-      showError(error instanceof Error && !(error instanceof TypeError) && error.message
-        ? error.message
-        : 'That did not go through. Check the schedule before trying again.');
+      // No answer came back, and the request may have landed (SCHED-2 31B-F5): a lost reply to
+      // Approve & Assign, for one, may have booked the session. Read the schedule again.
+      await loadSchedulerState(LOST_ANSWER_REREAD);
     } finally {
       setActionInFlight(false);
     }
@@ -1145,6 +1164,35 @@ export default function SchedulerPage() {
     return accountId.includes('@') ? deriveCoachDisplayName(accountId) : 'coach name not available';
   };
 
+  /* What a class is called on this screen (SCHED-2 31B-F2, App Overwatch's ruling on #2700).
+     Every private session is stored as "Private session", so two on one day read the same.
+     Staff see whose it is and when: the athlete named by the coaching request the session was
+     booked from, from the requests and the athlete list staff already read. Nothing new is sent:
+     the stored title stays, and a family (who only ever reads its own private session) reads it
+     as before. A name that is not in the athlete list is never shown as an id. */
+  const classTitle = (item: SchedulerClass, options: { withTime?: boolean } = {}): string => {
+    if (!item.coaching_request_id || !roleCanOverrideAttendance(role)) return item.title;
+    const request = coachingRequests.find((row) => row.request_id === item.coaching_request_id);
+    const name = (request && athleteMap.get(request.athlete_id)) || 'athlete name not available';
+    const time = options.withTime === false ? null : formatGymTimeOfDay(item.start_at);
+    return time ? `${item.title}: ${name}, ${time}` : `${item.title}: ${name}`;
+  };
+  /* The session an approved request booked (SCHED-2 31B-F2): its time is the booked one, which
+     the office may have moved from the preferred time. A family holds only its own (the
+     server's familyClasses), staff hold every class; without it the line keeps the preferred time. */
+  const requestTimeLine = (request: SchedulerCoachingRequest): string => {
+    const booked = request.status === 'approved'
+      ? classes.find((x) => x.coaching_request_id === request.request_id)
+      : undefined;
+    return booked
+      ? `Booked: ${formatGymStamp(booked.start_at)}${booked.status === 'cancelled' ? ' (cancelled)' : ''}`
+      : `Preferred: ${formatGymStamp(request.preferred_at)}`;
+  };
+  const classTitleById = (classId: string): string => {
+    const found = classes.find((x) => x.class_id === classId);
+    return (found && classTitle(found)) || classId;
+  };
+
   /* One class row, in the upcoming list or under Past and cancelled (#1536).
      A cancelled class offers only the office's Restore class; Cancel Class
      shows where the server would accept it (can_cancel). Both take a second
@@ -1153,7 +1201,7 @@ export default function SchedulerPage() {
     <div key={item.class_id} className="flex flex-wrap items-center justify-between gap-[var(--s4)] rounded-[var(--r-md)] mat-leather--raised p-[var(--s4)]">
       <div>
         <p className="t-command" style={{ fontSize: 'var(--t-sm)' }}>
-          {item.title}
+          {classTitle(item)}
           {item.status === 'cancelled' ? (
             <span className="badge badge--filed ml-[var(--s3)]"><i aria-hidden="true">✕</i>Cancelled</span>
           ) : null}
@@ -1173,7 +1221,7 @@ export default function SchedulerPage() {
         {opensClassScreen(item) ? (
           <Link href={classScreenHref(item.class_id)} className="btn">
             Open class screen
-            <span className="sr-only">: {item.title}</span>
+            <span className="sr-only">: {classTitle(item)}</span>
           </Link>
         ) : null}
         {canRegisterFor(item) ? (
@@ -1244,7 +1292,7 @@ export default function SchedulerPage() {
       {showRestore(item) && confirmRestoreClassId === item.class_id ? (
         // PROPOSED copy (lane LRC), the cancel's confirm read backwards.
         <p className="t-body w-full" role="status">
-          {`Restore ${item.title}, ${formatGymStamp(item.start_at)}? It will no longer be cancelled, and its attendance marks will count again in attendance reports, on families' screens, in the roster export and on the TV.`}
+          {`Restore ${classTitle(item, { withTime: false })}, ${formatGymStamp(item.start_at)}? It will no longer be cancelled, and its attendance marks will count again in attendance reports, on families' screens, in the roster export and on the TV.`}
         </p>
       ) : null}
       {showCancel(item) && confirmCancelClassId === item.class_id ? (
@@ -1252,7 +1300,7 @@ export default function SchedulerPage() {
         // where the marks stop counting: the per-day view behind the coach's
         // day and training days still counts them until a view migration.
         <p className="t-body w-full" role="status">
-          {`Cancel ${item.title}, ${formatGymStamp(item.start_at)}? Its attendance marks will stop counting in attendance reports, on families' screens, in the roster export and on the TV. They are kept, not deleted.`}
+          {`Cancel ${classTitle(item, { withTime: false })}, ${formatGymStamp(item.start_at)}? Its attendance marks will stop counting in attendance reports, on families' screens, in the roster export and on the TV. They are kept, not deleted.`}
         </p>
       ) : null}
     </div>
@@ -1746,7 +1794,7 @@ export default function SchedulerPage() {
                         register for it, and the route refuses it. */}
                     {pickerClasses.map((item) => (
                       <option key={item.class_id} value={item.class_id}>
-                        {item.title} ({formatGymDateNumeric(item.start_at)})
+                        {classTitle(item)} ({formatGymDateNumeric(item.start_at)})
                       </option>
                     ))}
                   </select>
@@ -1756,7 +1804,7 @@ export default function SchedulerPage() {
                   {selectedClass && opensClassScreen(selectedClass) ? (
                     <Link href={classScreenHref(selectedClass.class_id)} className="btn btn--ghost">
                       Open class screen
-                      <span className="sr-only">: {selectedClass.title}</span>
+                      <span className="sr-only">: {classTitle(selectedClass)}</span>
                     </Link>
                   ) : null}
 
@@ -1939,7 +1987,7 @@ export default function SchedulerPage() {
                         <p className="t-command" style={{ fontSize: 'var(--t-sm)' }}>
                           {registrationLine(
                             recordName(item.athlete_id),
-                            classes.find((x) => x.class_id === item.class_id)?.title || item.class_id,
+                            classTitleById(item.class_id),
                             item.status,
                           )}
                         </p>
@@ -1998,7 +2046,7 @@ export default function SchedulerPage() {
                     {attendance.map((item) => (
                       <div key={item.attendance_id} className="input">
                         <p className="t-command" style={{ fontSize: 'var(--t-sm)' }}>
-                          {`${recordName(item.athlete_id)} at ${classes.find((x) => x.class_id === item.class_id)?.title || item.class_id}`}
+                          {`${recordName(item.athlete_id)} at ${classTitleById(item.class_id)}`}
                         </p>
                         <p className="text-[color:var(--bone-300)]">{ATTENDANCE_STATUS_WORDS[item.status] ?? item.status}{attendanceMethodWords(item.method) ? `, via ${attendanceMethodWords(item.method)}` : ''}</p>
                         <p className="text-[color:var(--bone-400)]">{formatGymStamp(item.checked_in_at)}</p>
@@ -2019,7 +2067,7 @@ export default function SchedulerPage() {
                     <div key={item.request_id} className="input">
                       <p className="t-command" style={{ fontSize: 'var(--t-sm)' }}>{recordName(item.athlete_id)}</p>
                       <p className="text-[color:var(--bone-300)]">
-                        Preferred: {formatGymStamp(item.preferred_at)} | Status: {coachingRequestStatusText(item, cancelClockMs)}
+                        {requestTimeLine(item)} | Status: {coachingRequestStatusText(item, cancelClockMs)}
                         {/* A family reads the name the server built; when it could not
                             be read, the line says so rather than naming nobody. */}
                         {item.status === 'approved' && isFamily

@@ -1,6 +1,7 @@
 import { insertAthleteIfAbsent } from './entities';
 import { insertClubMemberIfAbsent, type ClubMembershipType } from './clubMembers';
 import { query } from './db';
+import { ageInYears } from '@/src/lib/minorAge';
 
 /**
  * Loading a gym's roster from a spreadsheet.
@@ -176,6 +177,21 @@ const GYM_STATUSES = new Set(['active', 'training', 'inactive']);
 const CALENDAR_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
+ * The oldest age a date of birth may give on the gym's day (Overwatch, GO on
+ * PR #2697, finding 9D-F6). A mistyped year such as 0212 or 1812 is a real
+ * calendar day, and it would make a child read as an adult.
+ */
+const OLDEST_PLAUSIBLE_AGE_YEARS = 110;
+
+/** A YYYY-MM-DD string that names a day the calendar has (not 2012-02-30). */
+function isRealCalendarDay(value: string): boolean {
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(Date.UTC(2000, month - 1, day));
+  date.setUTCFullYear(year);
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+/**
  * RFC 4180 by hand, because a roster is exactly the file that breaks a naive
  * split: a name with a comma, a note with a quoted phrase inside it, an address
  * spanning two lines. Handles CRLF and LF, doubled quotes inside quoted fields,
@@ -319,7 +335,7 @@ export function parseRosterCsv(text: string): ParsedRoster {
 }
 
 /** Why this row cannot be created, or empty if it can. */
-function rejectionReason(row: RosterImportRow, seen: Set<string>): string {
+function rejectionReason(row: RosterImportRow, seen: Set<string>, now: Date): string {
   if (!row.athlete_id) {
     return 'No athlete id.';
   }
@@ -352,6 +368,22 @@ function rejectionReason(row: RosterImportRow, seen: Set<string>): string {
   // one a parent wrote down.
   if (!CALENDAR_DAY.test(row.date_of_birth)) {
     return `Date of birth must look like 2012-03-14, not "${row.date_of_birth}".`;
+  }
+  // The right shape is not yet a birth date (finding 9D-F6). 2012-02-30 is
+  // not a day, and Postgres would refuse the row mid-import. A day after
+  // today gives a negative age, and a mistyped year (1812) makes a child read
+  // as an adult: either way the date would decide whether this person is
+  // treated as a minor. Age is read on the gym's day by the one rule,
+  // minorAge.ts.
+  if (!isRealCalendarDay(row.date_of_birth)) {
+    return `Date of birth "${row.date_of_birth}" is not a real day on the calendar.`;
+  }
+  const age = ageInYears(row.date_of_birth, now);
+  if (age === null || age < 0) {
+    return `Date of birth "${row.date_of_birth}" is after today.`;
+  }
+  if (age > OLDEST_PLAUSIBLE_AGE_YEARS) {
+    return `Date of birth "${row.date_of_birth}" would make this person over ${OLDEST_PLAUSIBLE_AGE_YEARS}. Check the year.`;
   }
   if (row.gym_status && !GYM_STATUSES.has(row.gym_status)) {
     return `Gym status must be active, training or inactive, not "${row.gym_status}".`;
@@ -415,6 +447,7 @@ function coachRejectionReason(row: RosterImportRow, activeCoaches: ReadonlySet<s
 export async function planRosterImport(
   organizationId: string,
   rows: readonly RosterImportRow[],
+  now: Date = new Date(),
 ): Promise<RosterImportPlan> {
   const ids = rows.map((row) => row.athlete_id).filter((id) => id !== '');
   // Checked against BOTH tables an id can land in: an athlete-type row that
@@ -457,7 +490,7 @@ export async function planRosterImport(
 
   const seen = new Set<string>();
   const planned: RosterRowPlan[] = rows.map((row, index) => {
-    const reason = rejectionReason(row, seen);
+    const reason = rejectionReason(row, seen, now);
     if (row.athlete_id) {
       seen.add(row.athlete_id);
     }

@@ -164,6 +164,7 @@ describe('GET', () => {
         athlete_id: 'ath-1',
         athlete_full_name: 'Alex Johnson',
         relationship_to_athlete: 'mother',
+        link_ended: false,
       },
     ]);
 

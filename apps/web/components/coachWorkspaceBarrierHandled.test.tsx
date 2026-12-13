@@ -13,6 +13,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { armOnly, pressArmed } from '@/src/testing/pressArmed';
 
 import CoachWorkspace from './CoachWorkspace';
+import { COACH_TILES_REFRESH_MS } from './CoachLiveTiles';
 
 function jsonResponse(body: unknown, init?: { ok?: boolean; status?: number }): Response {
   return {
@@ -329,3 +330,114 @@ describe('COACHNEED-1 PR c: handled barrier reports', () => {
   });
 });
 
+
+describe('COACHHOME-1 PR a (31B-F6, 31B-F8): a lost reply is not "not done", and the count reads on the timer', () => {
+  const barrierReads = (fetchMock: jest.Mock) => fetchMock.mock.calls.filter(([url, init]) => String(url).includes('/api/pilot/coach/barrier-reports')
+    && (init as RequestInit | undefined)?.method !== 'POST').length;
+
+  test('31B-F6: a lost reply to Mark handled says it is not known, reads the list again and shows what was stored', async () => {
+    let handled = false;
+    const fetchMock = await renderWorkspace({
+      barrierReports: () => jsonResponse({ ok: true, truncated: false, barrierReports: [barrier(OPEN_ID, 'Riley', handled ? JORDAN : null)] }),
+      barrierPost: () => {
+        handled = true; // stored, but the reply never came back
+        throw new TypeError('network lost');
+      },
+    });
+    const before = barrierReads(fetchMock);
+    pressArmed(panel().getByRole('button', { name: 'Mark handled' }));
+    await act(async () => {});
+    await act(async () => {});
+    expect(barrierReads(fetchMock)).toBe(before + 1);
+    const line = panel().getByRole('alert').textContent ?? '';
+    expect(line).toMatch(/^Not known whether it was marked handled\. Check the list before trying again\.$/);
+    expect(line).not.toMatch(/was not marked handled/i);
+    expect(countValue('barrier')).toBe('0');
+    expect(document.querySelector(`[data-barrier-handled="${OPEN_ID}"]`)?.textContent).toMatch(/^Handled by Jordan/);
+  });
+
+  test('31B-F6: a lost reply to Take back says it is not known and reads the list again', async () => {
+    const fetchMock = await renderWorkspace({
+      barrierReports: () => jsonResponse({ ok: true, truncated: false, barrierReports: [barrier(DONE_ID, 'Casey', JORDAN)] }),
+      barrierPost: () => { throw new TypeError('network lost'); },
+    });
+    const before = barrierReads(fetchMock);
+    await act(async () => {
+      fireEvent.click(panel().getByRole('button', { name: /^Take back/ }));
+    });
+    await act(async () => {});
+    expect(barrierReads(fetchMock)).toBe(before + 1);
+    expect(panel().getByRole('alert').textContent).toMatch(/^Not known whether the mark was taken back\. Check the list before trying again\.$/);
+  });
+
+  test('31B-F6: a 2xx whose body cannot be read is also "not known"; a readable refusal keeps its words', async () => {
+    await renderWorkspace({
+      barrierReports: () => jsonResponse({ ok: true, truncated: false, barrierReports: [barrier(OPEN_ID, 'Riley')] }),
+      barrierPost: () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError('bad'); } } as unknown as Response),
+    });
+    pressArmed(panel().getByRole('button', { name: 'Mark handled' }));
+    await act(async () => {});
+    await act(async () => {});
+    expect(panel().getByRole('alert').textContent).toMatch(/^Not known whether it was marked handled\. Check the list before trying again\.$/);
+  });
+
+  test('31B-F6: when the read after a lost reply fails too, the "not known" line still shows', async () => {
+    let failReads = false;
+    await renderWorkspace({
+      barrierReports: () => (failReads
+        ? jsonResponse({ error: 'down' }, { ok: false, status: 503 })
+        : jsonResponse({ ok: true, truncated: false, barrierReports: [barrier(OPEN_ID, 'Riley')] })),
+      barrierPost: () => { failReads = true; throw new TypeError('network lost'); },
+    });
+    pressArmed(panel().getByRole('button', { name: 'Mark handled' }));
+    await act(async () => {});
+    await act(async () => {});
+    expect(panel().getByText(/Unable to load family barrier reports/)).toBeTruthy();
+    expect(panel().getByRole('alert').textContent).toMatch(/^Not known whether it was marked handled\. Check the list before trying again\.$/);
+  });
+
+  describe('on the timer', () => {
+    beforeEach(() => { jest.useFakeTimers(); });
+    afterEach(() => { jest.useRealTimers(); });
+
+    test('31B-F8: a report another coach handled leaves the count after one interval, with no Refresh', async () => {
+      let handled = false;
+      const fetchMock = await renderWorkspace({
+        barrierReports: () => jsonResponse({ ok: true, truncated: false, barrierReports: [barrier(OPEN_ID, 'Riley', handled ? JORDAN : null)] }),
+      });
+      expect(countValue('barrier')).toBe('1');
+      const before = barrierReads(fetchMock);
+      handled = true;
+      await act(async () => { jest.advanceTimersByTime(COACH_TILES_REFRESH_MS + 50); });
+      await act(async () => {});
+      expect(barrierReads(fetchMock)).toBeGreaterThan(before);
+      expect(countValue('barrier')).toBe('0');
+      expect(document.querySelector(`[data-barrier-handled="${OPEN_ID}"]`)?.textContent).toMatch(/^Handled by Jordan/);
+    });
+
+    test('condition 1: the timed read does not clear a "not known" line or a refusal before the coach has read it', async () => {
+      const fetchMock = await renderWorkspace({
+        barrierReports: () => jsonResponse({ ok: true, truncated: false, barrierReports: [barrier(OPEN_ID, 'Riley'), barrier(DONE_ID, 'Casey', JORDAN)] }),
+        barrierPost: (body) => (body.note_id === OPEN_ID
+          ? jsonResponse({ error: 'Report not found.' }, { ok: false, status: 404 })
+          : (() => { throw new TypeError('network lost'); })()),
+      });
+      pressArmed(panel().getByRole('button', { name: 'Mark handled' }));
+      await act(async () => {});
+      await act(async () => {});
+      await act(async () => {
+        fireEvent.click(panel().getByRole('button', { name: /^Take back/ }));
+      });
+      await act(async () => {});
+      expect(panel().getAllByRole('alert')).toHaveLength(2);
+
+      const before = barrierReads(fetchMock);
+      await act(async () => { jest.advanceTimersByTime(COACH_TILES_REFRESH_MS + 50); });
+      await act(async () => {});
+      expect(barrierReads(fetchMock)).toBeGreaterThan(before);
+      const lines = panel().getAllByRole('alert').map((node) => node.textContent ?? '');
+      expect(lines).toHaveLength(2);
+      expect(lines.some((line) => /^Not known whether the mark was taken back\. Check the list before trying again\.$/.test(line))).toBe(true);
+    });
+  });
+});

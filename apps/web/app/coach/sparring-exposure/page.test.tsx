@@ -1860,3 +1860,40 @@ describe('SPAR-3 a wrong segment can be marked entered in error', () => {
     expect(screen.queryByText('Saved.')).toBeNull();
   });
 });
+
+describe('SPARREC-1 on the coach screen', () => {
+  test('5B-F1: the stop rule chosen is shown in its own words, with any reason typed; never blank, never an id', async () => {
+    await renderAndPick({ entries: [
+      entry({ exposure_id: 'r1', segment_number: 1, stopped_early: true, stop_rule_id: 'ust_bleeding', stop_reason: null }),
+      entry({ exposure_id: 'r2', segment_number: 2, stopped_early: true, stop_rule_id: 'ust_bleeding', stop_reason: 'Nose, round 2' }),
+      entry({ exposure_id: 'r3', segment_number: 3, stopped_early: true, stop_rule_id: 'ust_retired', stop_reason: null }),
+      entry({ exposure_id: 'r4', segment_number: 4, stopped_early: true, stop_rule_id: null, stop_reason: null }),
+    ] });
+    expect(screen.getByText('Stopped early: Bleeding')).toBeTruthy();
+    expect(screen.getByText('Stopped early: Bleeding — Nose, round 2')).toBeTruthy();
+    expect(screen.getByText("Stopped early: a stop rule no longer in the gym's list")).toBeTruthy();
+    expect(screen.getByText('Stopped early.')).toBeTruthy();
+    const text = screen.getByText('Recent sparring').closest('section')?.textContent ?? '';
+    expect(text).not.toContain('ust_');
+    expect(text).not.toMatch(/Stopped early: (?!\S)/);
+  });
+
+  test('5B-F2: a 365-day window, the oldest day a save accepts, reads the route with days=365', async () => {
+    await renderAndPick();
+    const windowPick = screen.getByLabelText('Window') as HTMLSelectElement;
+    expect([...windowPick.options].map((o) => o.value)).toEqual(['7', '28', '90', '365']);
+    await act(async () => {
+      fireEvent.change(windowPick, { target: { value: '365' } });
+    });
+    expect(gets.at(-1)).toContain('athlete_id=ath-1&days=365');
+  });
+
+  test('5B-F2: a cut-off list tells the incident form so: it says to pick a day, not to widen the window', async () => {
+    await renderAndPick({ entries: [entry()], truncated: true });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record a hard incident' }));
+    });
+    expect(screen.getByText('This list stops at the latest segments. For an older one, pick its day below.')).toBeTruthy();
+    expect(screen.queryByText(/Widen the window/)).toBeNull();
+  });
+});

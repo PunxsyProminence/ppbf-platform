@@ -4,7 +4,9 @@ import { useEffect, useState, type ReactNode } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateTime, formatGymDay } from '@/src/lib/gymTime';
+import { ENJOYMENT_LEVELS } from '@/src/shared/enjoyment';
 import { reviewDecisionWords } from '@/src/shared/reviewDecisionWords';
+import { SESSION_TYPES } from '@/src/shared/sessionTypes';
 
 /*
  * ONE RECORD, OPENED BY ITS ID (lane REC, REC-1; plan #2394, Overwatch GO Q1 A).
@@ -19,10 +21,12 @@ import { reviewDecisionWords } from '@/src/shared/reviewDecisionWords';
  * server did not send is not drawn, so "Why it matters" appears only where
  * the coach was sent it (OD-2026-10-12-011).
  *
- * Never drawn, though staff are sent them: account ids (coach_id), the
- * organization, and a session's session_type and enjoyment, which wait until
- * the code that writes them decides who reads them back
- * (familyRecordView.ts SESSION_WITHHELD_FROM_FAMILY_FIELDS).
+ * Never drawn, though staff are sent them: account ids (coach_id) and the
+ * organization. A session's session_type and enjoyment are drawn on the
+ * athlete's own screen only, and only when the server sent the key, which it
+ * does for an adult reading their own session by the stored date of birth
+ * (familyRecordView.ts toAdultOwnSession; lane ADULTVIEW-1, D18, an AI
+ * decision under Jason's 2026-12-11 words). The staff view draws neither.
  *
  * A read that failed says so; a record not found says so; neither is ever an
  * empty record. An answer about another id, or another athlete, than the one
@@ -164,6 +168,19 @@ function howItClosed(session: Loose, reader: RecordReader): string {
   return session.completed_flag === true ? 'Not recorded' : 'Still open';
 }
 
+/**
+ * One of the athlete's own check-out answers, as stored. Null is "Not
+ * recorded"; a value this screen has no words for is shown as written,
+ * never as "Not recorded", because something was recorded.
+ */
+function ownAnswer(value: unknown, labels: ReadonlyArray<{ value: unknown; label: string }>): string {
+  if (value === null || value === undefined) return 'Not recorded';
+  return labels.find((entry) => entry.value === value)?.label ?? humanize(String(value));
+}
+
+const SESSION_TYPE_WORDS = SESSION_TYPES.map((type) => ({ value: type.key as unknown, label: type.label }));
+const ENJOYMENT_WORDS = ENJOYMENT_LEVELS.map((level) => ({ value: level.value as unknown, label: level.label }));
+
 function checkedOut(session: Loose): string {
   const at = session.checked_out_at;
   if (typeof at === 'string' && at) return formatGymDateTime(at) ?? at;
@@ -203,6 +220,8 @@ export function SessionDetail({ sessionId, athleteId, reader }: { sessionId: str
               ['Minutes trained', minutesTrained(session)],
               ['Checked out', checkedOut(session)],
               ['How it closed', howItClosed(session, reader)],
+              reader === 'athlete' && session.session_type !== undefined ? ['Session type', ownAnswer(session.session_type, SESSION_TYPE_WORDS)] : null,
+              reader === 'athlete' && session.enjoyment !== undefined ? ['Enjoyment', ownAnswer(session.enjoyment, ENJOYMENT_WORDS)] : null,
             ]} />
           );
         }}

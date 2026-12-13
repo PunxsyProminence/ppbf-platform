@@ -611,3 +611,161 @@ describe('every note shared that gym day stays readable until withdrawn (SESSNOT
     }
   });
 });
+
+/* ENDTRAIN-1 (31A-F3, Overwatch GO on #2704). End training sends no `notes`
+   key. The update route then leaves the stored note exactly as it is, so a
+   note the adult withdrew elsewhere stays withdrawn (OD-2026-09-25-001), and
+   a shared one stays shared. A sent note behaves as before: a withdrawal is
+   the no-note sentinel, from the writer only. The create route still needs a
+   note. */
+describe('a check-out with no note leaves the stored note exactly as it is', () => {
+  const PLACEHOLDER = 'No athlete note provided at check-in.';
+
+  function noNote(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    const { notes: _omitted, ...rest } = body(overrides);
+    void _omitted;
+    return rest;
+  }
+  const CHECK_OUT = { completed_flag: true, rpe: 6, rpe_method: 'athlete_post_session_self_report' };
+
+  async function row(client: Client) {
+    const result = await client.query<{ athlete_id: string; notes: string; completed_flag: boolean; close_method: string | null; rpe: string | null }>(
+      'select athlete_id, notes, completed_flag, close_method, rpe from pilot.sessions where organization_id = $1 and session_id = $2',
+      [ORG_ID, SESSION_ID],
+    );
+    return result.rows[0];
+  }
+
+  test('withdrawn on another device, then End training here: it stays withdrawn and leaves the coach read', async () => {
+    const client = await freshDatabase('endtrain_withdrawn_stays');
+    try {
+      activeClient = client;
+      const { getTodaySessionNote } = jest.requireActual('./sessionNotes') as typeof import('./sessionNotes');
+      await athleteStartsSession();
+      expect((await getTodaySessionNote(ORG_ID, ATHLETE_ID))?.note).toBe(ATHLETE_TEXT);
+
+      // The other device's Withdraw, as the page sends it.
+      expect((await writeAs(WRITER, body({ notes: PLACEHOLDER }))).status).toBe(200);
+      // This device's End training: no note key at all.
+      const response = await writeAs(WRITER, noNote(CHECK_OUT));
+
+      expect(response.status).toBe(200);
+      expect(await row(client)).toEqual(expect.objectContaining({
+        notes: PLACEHOLDER, completed_flag: true, close_method: 'athlete_check_out', rpe: '6',
+      }));
+      expect(await getTodaySessionNote(ORG_ID, ATHLETE_ID)).toEqual({ note: null, notes: [] });
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a shared note stays shared through a check-out with no note', async () => {
+    const client = await freshDatabase('endtrain_shared_stays');
+    try {
+      activeClient = client;
+      await athleteStartsSession();
+
+      expect((await writeAs(WRITER, noNote(CHECK_OUT))).status).toBe(200);
+      expect(await row(client)).toEqual(expect.objectContaining({ notes: ATHLETE_TEXT, completed_flag: true }));
+    } finally {
+      await client.end();
+    }
+  });
+
+  test.each([
+    ['the coach of record', COACH_OF_RECORD_PRINCIPAL, 'staff_check_out'],
+    ['an organization admin', ORG_ADMIN_PRINCIPAL, 'staff_check_out'],
+  ])('%s completing it with no note leaves the note untouched', async (_label, caller, method) => {
+    const client = await freshDatabase('endtrain_staff_no_note');
+    try {
+      activeClient = client;
+      await athleteStartsSession();
+
+      const response = await writeAs(caller, noNote({ completed_flag: true }));
+
+      expect(response.status).toBe(200);
+      expect(await row(client)).toEqual(expect.objectContaining({ notes: ATHLETE_TEXT, completed_flag: true, close_method: method }));
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a coach cannot leave out `notes` and carry a note under another field: 400, nothing written', async () => {
+    const client = await freshDatabase('endtrain_coach_other_field');
+    try {
+      activeClient = client;
+      await athleteStartsSession();
+
+      for (const field of ['note', 'check_in_note', 'session_note', 'Notes']) {
+        const response = await writeAs(COACH_OF_RECORD_PRINCIPAL, { ...noNote({ completed_flag: true }), [field]: 'coach rewrote the kid' });
+        expect(response.status).toBe(400);
+        expect((await response.json()).error).toBe(`Unsupported fields: ${field}`);
+      }
+      expect(await row(client)).toEqual(expect.objectContaining({ notes: ATHLETE_TEXT, completed_flag: false }));
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a coach who sends no note still cannot move the session, and its note, to another athlete', async () => {
+    const client = await freshDatabase('endtrain_coach_move');
+    try {
+      activeClient = client;
+      await athleteStartsSession();
+
+      const response = await writeAs(COACH_OF_RECORD_PRINCIPAL, noNote({ athlete_id: OTHER_ATHLETE_ID }));
+
+      expect(response.status).toBe(403);
+      expect((await response.json()).code).toBe('SESSION_NOTE_WRITER_ONLY');
+      expect(await row(client)).toEqual(expect.objectContaining({ athlete_id: ATHLETE_ID, notes: ATHLETE_TEXT }));
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a sent note behaves as before: the writer withdraws with the sentinel; a coach sending it is refused', async () => {
+    const client = await freshDatabase('endtrain_sent_note');
+    try {
+      activeClient = client;
+      await athleteStartsSession();
+
+      const coach = await writeAs(COACH_OF_RECORD_PRINCIPAL, body({ notes: PLACEHOLDER }));
+      expect(coach.status).toBe(403);
+      expect(await storedNote(client)).toBe(ATHLETE_TEXT);
+
+      expect((await writeAs(WRITER, body({ notes: PLACEHOLDER }))).status).toBe(200);
+      expect(await storedNote(client)).toBe(PLACEHOLDER);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('an empty note string is refused as before (400), for the writer too; the note is untouched', async () => {
+    const client = await freshDatabase('endtrain_empty_string');
+    try {
+      activeClient = client;
+      await athleteStartsSession();
+
+      const response = await writeAs(WRITER, body({ notes: '' }));
+      expect(response.status).toBe(400);
+      expect(await storedNote(client)).toBe(ATHLETE_TEXT);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('creating a session still requires a note: 400, nothing stored', async () => {
+    const client = await freshDatabase('endtrain_create_needs_note');
+    try {
+      activeClient = client;
+
+      const response = await writeAs(WRITER, noNote(), 'create');
+      expect(response.status).toBe(400);
+      expect((await response.json()).error).toBe('Missing required fields: notes');
+      const count = await client.query('select count(*)::int as n from pilot.sessions where organization_id = $1', [ORG_ID]);
+      expect(count.rows[0].n).toBe(0);
+    } finally {
+      await client.end();
+    }
+  });
+});

@@ -1347,3 +1347,23 @@ describe('the Add Athlete coach picker names coaches', () => {
     expect(labels).not.toContain('jrivera@example.com');
   });
 });
+
+describe('D24: a guardian link that ended at 18', () => {
+  test('keeps the row and says the link ended; a live link still says Sees', async () => {
+    global.fetch = fetchMock({
+      members: [guardianMember()],
+      guardianLinks: [
+        { account_id: 'dana@example.com', parent_id: 'par-1', athlete_id: 'ath-1', athlete_full_name: 'Alex Johnson', relationship_to_athlete: 'mother', link_ended: true },
+        { account_id: 'dana@example.com', parent_id: 'par-1', athlete_id: 'ath-2', athlete_full_name: 'Sam Rivera', relationship_to_athlete: 'mother', link_ended: false },
+      ],
+      roster: ROSTER,
+    }) as never;
+
+    render(<PeopleConsolePage />);
+
+    const ended = (await screen.findByText('Alex Johnson')).parentElement as HTMLElement;
+    expect(ended.textContent).toMatch(/^Link ended at 18:\s*Alex Johnson\s*\(mother\)/);
+    const live = screen.getByText('Sam Rivera').parentElement as HTMLElement;
+    expect(live.textContent).toMatch(/^Sees\s*Sam Rivera/);
+  });
+});

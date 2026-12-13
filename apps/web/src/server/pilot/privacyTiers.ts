@@ -220,15 +220,18 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
     tier: 'athlete_record',
     enforcedBy: ['access.ts#assertActorCanAccessAthlete', 'familyRecordView.ts#SESSION_WITHHELD_FROM_FAMILY_FIELDS'],
     note: 'The athlete\'s own check-out tag (OD-2026-10-17-023). Staff reads as sessions.rpe; withheld from '
-      + 'every family read and from athlete session reads. The athlete\'s own after-sparring check reads a '
+      + 'every family read and from athlete session reads, except an athlete 18 or over by the stored date of '
+      + 'birth reading their own session through sessions/get (familyRecordView.ts toAdultOwnSession; D18, an AI '
+      + 'decision under Jason\'s 2026-12-11 words). The athlete\'s own after-sparring check reads a '
       + 'due flag derived from it (sparring-symptoms route, the athlete only), never the value itself.',
   },
   'sessions.enjoyment': {
     tier: 'athlete_record',
     enforcedBy: ['access.ts#assertActorCanAccessAthlete', 'familyRecordView.ts#SESSION_WITHHELD_FROM_FAMILY_FIELDS'],
     note: 'The athlete\'s own 1-5 answer to "How much did you enjoy it?" at check-out (OD-2026-10-17-026 (a)). '
-      + 'Staff read it as sessions.rpe; withheld from every family read and from athlete session reads until a '
-      + 'ruling says who reads it back. Written only by the athlete (validation.ts assertDurationWrittenByAthlete).',
+      + 'Staff read it as sessions.rpe; withheld from every family read and from athlete session reads, except an '
+      + 'athlete 18 or over by the stored date of birth reading their own session through sessions/get '
+      + '(familyRecordView.ts toAdultOwnSession; D18, an AI decision under Jason\'s 2026-12-11 words). Written only by the athlete (validation.ts assertDurationWrittenByAthlete).',
   },
   'sessions.notes': {
     tier: 'athlete_record',

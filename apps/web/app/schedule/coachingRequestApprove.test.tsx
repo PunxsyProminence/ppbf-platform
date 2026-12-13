@@ -199,7 +199,7 @@ describe('a private session offers no Register and no Cover (Q3 = A)', () => {
     { class_id: 'class-open', title: 'Youth Boxing', start_at: start, end_at: end, location: 'Main Floor', capacity: 16, coach_account_id: 'acct-jane', status: 'open', registered_count: 0, coaching_request_id: null },
   ];
   // The class row: the raised card each class is drawn in (page.tsx, the class list).
-  const card = (title: string) => {
+  const card = (title: string | RegExp) => {
     const found = screen.getAllByText(title).map((node) => node.closest('div[class*="mat-leather--raised"]')).find(Boolean);
     if (!found) throw new Error(`no class card for ${title}`);
     return found as HTMLElement;
@@ -211,7 +211,8 @@ describe('a private session offers no Register and no Cover (Q3 = A)', () => {
     await screen.findByText('Class Schedule');
     await screen.findAllByText('Youth Boxing');
 
-    const privateCard = within(card('Private session'));
+    // Staff read whose session it is (SCHED-2 31B-F2), so the title starts with the stored one.
+    const privateCard = within(card(/^Private session/));
     expect(privateCard.queryByRole('button', { name: /^Register/ })).not.toBeInTheDocument();
     expect(privateCard.queryByRole('button', { name: 'Cover Class' })).not.toBeInTheDocument();
     // The ordinary class, the control, still offers them.
