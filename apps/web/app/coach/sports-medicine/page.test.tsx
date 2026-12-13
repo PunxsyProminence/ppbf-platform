@@ -661,11 +661,13 @@ describe('HOLDFORM-1 a: hold form after a lost reply', () => {
     expect(screen.getByRole('button', { name: 'Place a training hold' })).toBeTruthy();
   });
 
-  test('6A-F2: lift drop, the re-read finds a DIFFERENT hold: it is shown, said so, and its own lift note box starts empty', async () => {
+  test('6A-F2: lift drop, the re-read finds a DIFFERENT hold: it is shown, no "Not Lifted" stamp, and its own lift note box starts empty', async () => {
     const OTHER = { ...HOLD, hold_id: 'hold-8', athlete_explanation: 'A different hold, placed meanwhile.' };
     await liftWithNoteThatDrops([OTHER]);
-    await screen.findByText(/the hold you lifted is no longer active, and a different hold is now active for this athlete\. It is the one shown\./);
-    expect(screen.getByText(OTHER.athlete_explanation)).toBeTruthy();
+    await screen.findByText(OTHER.athlete_explanation);
+    expect(screen.queryByText(HOLD.athlete_explanation)).toBeNull();
+    expect(screen.queryByText('Hold Not Lifted')).toBeNull();
+    expect(screen.queryByText(/It is not known whether the hold was lifted/)).toBeNull();
     expect(liftNoteBox().value).toBe('');
   });
 
@@ -725,6 +727,39 @@ describe('HOLDFORM-1 a: hold form after a lost reply', () => {
     await placeTypedThatDrops([{ ...SAME_AS_SENT, ...change }]);
     await screen.findByText(/a different hold is already active for this athlete\. It is the one shown\. Your sentences are kept for when it is lifted\./);
     expect(screen.getByText('Hold Not Placed')).toBeTruthy();
+  });
+
+  test('a placement the server did not confirm, whose re-read finds a DIFFERENT hold, keeps the sentences for when that hold is lifted', async () => {
+    let holds: Array<Record<string, unknown>> = [];
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        if (body.action === 'place') {
+          holds = [HOLD]; // someone else's hold landed; this answer confirms nothing
+          return { ok: true, json: async () => ({ ok: true }) } as Response;
+        }
+        holds = [];
+        return { ok: true, json: async () => ({ ok: true, hold: { ...HOLD, status: 'lifted' } }) } as Response;
+      }
+      if (url.includes('/athletes/list')) return { ok: true, json: async () => ({ items: [ATHLETE] }) } as Response;
+      if (url.includes('/shadow/medical-status')) {
+        return { ok: true, json: async () => ({ ok: true, status: CLEARED_STATUS, effectiveStatus: 'cleared' }) } as Response;
+      }
+      if (url.includes('/training-holds')) return { ok: true, json: async () => ({ ok: true, holds }) } as Response;
+      return { ok: true, json: async () => ({ items: [] }) } as Response;
+    }) as unknown as typeof fetch;
+
+    render(<SportsMedicinePage />);
+    await openPlaceForm();
+    fireEvent.change(screen.getByLabelText(/What this athlete reads/), { target: { value: 'Resting your wrist.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Place hold' }));
+    await screen.findByText(/Active Training Hold — sparring/);
+
+    pressArmed(screen.getByRole('button', { name: 'Lift this hold' }));
+    await waitFor(() => expect(screen.queryByText(/Active Training Hold — sparring/)).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Place a training hold' }));
+    expect((screen.getByLabelText(/What this athlete reads/) as HTMLTextAreaElement).value).toBe('Resting your wrist.');
   });
 
   // 6A-F3: the kept sentences stay under the athlete they were typed for.
@@ -807,6 +842,65 @@ describe('HOLDFORM-1 a: hold form after a lost reply', () => {
     fireEvent.click(within(rowOf('Riley Poe')).getByRole('button', { name: 'Place a training hold' }));
     fireEvent.click(within(rowOf('Jordan Doe')).getByRole('button', { name: 'Place a training hold' }));
     expect(explanationIn('Jordan Doe').value).toBe('');
+  });
+
+  test('6A-F3: sentences brought back once are still kept when the coach moves to another row again', async () => {
+    twoRowDropFetch();
+    render(<SportsMedicinePage />);
+    await failPlacementForJordan();
+    await within(rowOf('Jordan Doe')).findByText('Hold Not Placed');
+    fireEvent.click(within(rowOf('Riley Poe')).getByRole('button', { name: 'Place a training hold' }));
+    fireEvent.click(within(rowOf('Jordan Doe')).getByRole('button', { name: 'Place a training hold' }));
+    expect(explanationIn('Jordan Doe').value).toBe('Sentence for Jordan.');
+    fireEvent.change(explanationIn('Jordan Doe'), { target: { value: 'Sentence for Jordan, edited.' } });
+
+    fireEvent.click(within(rowOf('Riley Poe')).getByRole('button', { name: 'Place a training hold' }));
+    expect(explanationIn('Riley Poe').value).toBe('');
+    fireEvent.click(within(rowOf('Jordan Doe')).getByRole('button', { name: 'Place a training hold' }));
+    expect(explanationIn('Jordan Doe').value).toBe('Sentence for Jordan, edited.');
+  });
+
+  test('6A-F3: kept sentences that turn out to have saved (found by Check again) are not offered again after that hold is lifted', async () => {
+    let holds: Array<Record<string, unknown>> = [];
+    let readsFail = false;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        if (body.action === 'place') {
+          holds = [SAME_AS_SENT]; // it saved; the answer is lost and so is the next read
+          readsFail = true;
+          throw new TypeError('Failed to fetch');
+        }
+        holds = [];
+        return { ok: true, json: async () => ({ ok: true, hold: { ...SAME_AS_SENT, status: 'lifted' } }) } as Response;
+      }
+      if (url.includes('/athletes/list')) return { ok: true, json: async () => ({ items: [ATHLETE] }) } as Response;
+      if (url.includes('/shadow/medical-status')) {
+        return { ok: true, json: async () => ({ ok: true, status: CLEARED_STATUS, effectiveStatus: 'cleared' }) } as Response;
+      }
+      if (url.includes('/training-holds')) {
+        if (readsFail) throw new TypeError('Failed to fetch');
+        return { ok: true, json: async () => ({ ok: true, holds }) } as Response;
+      }
+      return { ok: true, json: async () => ({ items: [] }) } as Response;
+    }) as unknown as typeof fetch;
+
+    render(<SportsMedicinePage />);
+    await openPlaceForm();
+    fireEvent.change(screen.getByLabelText('What stops'), { target: { value: TYPED.scope } });
+    fireEvent.change(screen.getByLabelText(/What this athlete reads/), { target: { value: TYPED.athlete_explanation } });
+    fireEvent.change(screen.getByLabelText(/What lifts it/), { target: { value: TYPED.lift_condition_text } });
+    fireEvent.click(screen.getByRole('button', { name: 'Place hold' }));
+    await screen.findByText(/It is not known whether the hold was placed, and the screen could not check\./);
+
+    readsFail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    await screen.findByText(/Active Training Hold — contact only/);
+    pressArmed(screen.getByRole('button', { name: 'Lift this hold' }));
+    await waitFor(() => expect(screen.queryByText(/Active Training Hold — contact only/)).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Place a training hold' }));
+    expect((screen.getByLabelText(/What this athlete reads/) as HTMLTextAreaElement).value).toBe('');
   });
 
   test('6A-F3: Cancel discards the kept sentences', async () => {

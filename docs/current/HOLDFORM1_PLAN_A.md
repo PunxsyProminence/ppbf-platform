@@ -23,8 +23,9 @@ that now shows no hold.
   hold that was on screen is no longer active. No "Hold Not Lifted" stamp; the
   lift note for that row is cleared; the row shows what the read returned (as
   the confirmed-lift and unconfirmed-2xx paths already do at `:534-546`). Where
-  a different hold is now active, the row says so with the line already used at
-  `:548-549`.
+  a different hold is now active, the row shows that hold with its own empty
+  lift note box (built: no stamp and no extra line, after reviewer 1 found that
+  a "Not Lifted" stamp there contradicted the read).
 - read finds the same hold still active: stamp stays, worded as checked:
   the connection dropped, the screen checked again, the hold is still active;
   the note is kept.
