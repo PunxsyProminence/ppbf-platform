@@ -1343,6 +1343,132 @@ describe('the athlete\'s own coach can correct a mistyped weight (Jason 2026-10-
   });
 });
 
+// BODYMASS-1 (OVERWATCH GO on #2725). 19A-F5: an athlete whose only weight in
+// the last month is out of range (a stored 0, a 700-for-70 slip) still gets
+// "Correct" from their coach. 19A-F7: a correction whose results could not be
+// worked out again says so. Q3: a lost reply is read again, never "not saved".
+describe('BODYMASS-1: the coach corrects an out-of-range weight, and hears how it went', () => {
+  const ZERO = { observation_id: 'obs-zero', kilograms: 0, pounds: 0, observed_at: '2026-09-21T17:00:00.000Z' };
+  const FIXED = { observation_id: 'obs-fixed', kilograms: 52, pounds: 114.6, observed_at: '2026-09-21T17:00:00.000Z' };
+  const onlyZero = {
+    body_mass: { latest: null, correctable_entries: [ZERO], flagged: false, flag_text: null },
+    can_correct: true,
+  };
+  const afterFix = {
+    body_mass: { latest: FIXED, correctable_entries: [FIXED], flagged: false, flag_text: null },
+    can_correct: true,
+  };
+
+  async function correctZero(post: (init: RequestInit) => Response | Promise<Response>, reads: Array<Record<string, unknown>> = []) {
+    let read = 0;
+    await renderWorkspace(() => jsonResponse({ today: checkInRow('ath_1') }), NO_SESSION_TODAY_ROUTE, {
+      bodyMass: (_athleteId, init) => {
+        if (init?.method === 'POST') return post(init);
+        const answer = read === 0 ? onlyZero : (reads[read - 1] ?? onlyZero);
+        read += 1;
+        return jsonResponse(answer);
+      },
+    });
+    await pickAthlete('Jordan P.');
+    const block = await within(panel()).findByTestId('coach-body-mass');
+    fireEvent.click(within(block).getByRole('button', { name: /^Correct the 0 lb entry/ }));
+    fireEvent.change(within(block).getByLabelText('Correct weight'), { target: { value: '114.6' } });
+    await act(async () => {
+      fireEvent.click(within(block).getByRole('button', { name: 'Save correction' }));
+    });
+    return within(panel()).findByTestId('coach-body-mass');
+  }
+
+  it('with no in-range weight, the stored 0 is listed with Correct, and no weight line or flag is invented', async () => {
+    await renderWorkspace(() => jsonResponse({ today: checkInRow('ath_1') }), NO_SESSION_TODAY_ROUTE, {
+      bodyMass: () => jsonResponse(onlyZero),
+    });
+    await pickAthlete('Jordan P.');
+
+    const block = await within(panel()).findByTestId('coach-body-mass');
+    expect(block.textContent).not.toContain('Body mass:');
+    expect(within(block).queryByRole('status')).toBeNull();
+    expect(within(block).getByRole('button', { name: /^Correct the 0 lb entry/ })).toBeTruthy();
+  });
+
+  it('a reader the route does not let correct sees nothing for that athlete, as before', async () => {
+    await renderWorkspace(() => jsonResponse({ today: checkInRow('ath_1') }), NO_SESSION_TODAY_ROUTE, {
+      bodyMass: () => jsonResponse({ ...onlyZero, can_correct: false }),
+    });
+    await pickAthlete('Jordan P.');
+
+    await within(panel()).findByText(/Today's report for Jordan P\./);
+    expect(within(panel()).queryByTestId('coach-body-mass')).toBeNull();
+    expect(within(panel()).queryByTestId('coach-body-mass-unavailable')).toBeNull();
+  });
+
+  it('the correction lands and the corrected weight is shown', async () => {
+    const after = await correctZero(() => jsonResponse({
+      corrected: { observation_id: 'obs-fixed', supersedes_observation_id: 'obs-zero', calculation_failed: false },
+      ...afterFix,
+    }));
+    expect(after.textContent).toContain('Body mass: 114.6 lb');
+    expect(after.textContent).toContain('Corrected to 114.6 lb. The earlier entry stays on record.');
+    expect(after.textContent).not.toContain('could not be calculated');
+  });
+
+  it('a correction whose results could not be worked out again stands, and says so', async () => {
+    const after = await correctZero(() => jsonResponse({
+      corrected: { observation_id: 'obs-fixed', supersedes_observation_id: 'obs-zero', calculation_failed: true },
+      ...afterFix,
+    }));
+    expect(after.textContent).toContain('Body mass: 114.6 lb');
+    expect(after.textContent).toContain(
+      'Corrected to 114.6 lb. The earlier entry stays on record. Its results could not be calculated.',
+    );
+  });
+
+  it('a lost reply is read again: the entry replaced is said as replaced, never as saved or not saved', async () => {
+    const after = await correctZero(() => { throw new TypeError('Failed to fetch'); }, [afterFix]);
+    expect(after.textContent).toContain('No answer came back, so whether the correction saved was not known.');
+    expect(after.textContent).toContain('Reading again, the earlier entry has been replaced; it stays on record.');
+    expect(after.textContent).toContain('Body mass: 114.6 lb');
+    expect(after.textContent).not.toMatch(/was not saved/);
+  });
+
+  it('a lost reply whose read still lists the entry says the record shows the earlier weight, form kept', async () => {
+    const after = await correctZero(() => { throw new TypeError('Failed to fetch'); }, [onlyZero]);
+    expect(after.textContent).toContain('Reading again, the record still shows the earlier weight. Try again.');
+    expect((within(after).getByLabelText('Correct weight') as HTMLInputElement).value).toBe('114.6');
+    expect(after.textContent).not.toMatch(/was not saved/);
+  });
+
+  it.each([
+    ['the read fails too', () => jsonResponse({}, { ok: false, status: 500 })],
+    ['a server fault answers the correction, and the read fails', null],
+  ])('%s: not known, and the screen says to reload before correcting again', async (_label, readAnswer) => {
+    let read = 0;
+    await renderWorkspace(() => jsonResponse({ today: checkInRow('ath_1') }), NO_SESSION_TODAY_ROUTE, {
+      bodyMass: (_athleteId, init) => {
+        if (init?.method === 'POST') {
+          if (readAnswer) throw new TypeError('Failed to fetch');
+          return jsonResponse({ error: 'Internal error' }, { ok: false, status: 502 });
+        }
+        read += 1;
+        return read === 1 ? jsonResponse(onlyZero) : jsonResponse({}, { ok: false, status: 500 });
+      },
+    });
+    await pickAthlete('Jordan P.');
+    const block = await within(panel()).findByTestId('coach-body-mass');
+    fireEvent.click(within(block).getByRole('button', { name: /^Correct the 0 lb entry/ }));
+    fireEvent.change(within(block).getByLabelText('Correct weight'), { target: { value: '114.6' } });
+    await act(async () => {
+      fireEvent.click(within(block).getByRole('button', { name: 'Save correction' }));
+    });
+    const after = await within(panel()).findByTestId('coach-body-mass');
+    expect(after.textContent).toContain(
+      'No answer came back, so whether the correction saved was not known. The weights could not be read again. '
+      + 'Reload to check before correcting again.',
+    );
+    expect(after.textContent).not.toMatch(/was not saved/);
+  });
+});
+
 // OD-2026-10-06-024 ruling 1, "Warn only, both places": a staff member reading an
 // athlete's wellness check-in is told when that athlete is under an active
 // training hold. The check-in reads exactly as before and nothing is blocked.

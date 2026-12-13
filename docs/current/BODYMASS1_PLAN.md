@@ -184,3 +184,28 @@ says must never happen. Fix it here?
   existing re-read cannot be reached from the helper; if so, a QUESTION first.
 - B: no; leave it for another lane and record it as found.
 Checked, not answered in: the wave-3 brief, OD-2026-10-04-029.
+
+## Overwatch's answers (OVERWATCH: GO on #2725, 2026-12-13)
+
+- Q1: A, in words that are true there: "Enter a weight above 0." (not the
+  20-250 kg text). A 700-for-70 slip stays accepted and correctable.
+- Q2: A, each file only for its finding.
+- Q3: A. ATHWS-1 (#2720) holds `AthleteCheckInPanel.tsx`; it was not needed:
+  the shared helper reads again by the same route, and the athlete panel
+  already accepts the read it hands back.
+- Check recorded: a sparring log waiting to be sent, with a weight the server
+  refuses, is not lost (bodyMass1.page.test.tsx). The page keeps no stored
+  outbox (no browser storage on that page); a waiting log is the page's
+  in-memory retry. This page refuses 0 or below before sending; if the server
+  refuses a weight anyway, the page says the weight was not saved and why,
+  keeps every box, and a fixed (or cleared) weight finishes the same entry, so
+  nothing already on record is sent twice.
+- Check recorded: the coach's list for an athlete whose only weight is out of
+  range reaches the same readers as a weight does today, minors included
+  (bodyMass1.test.ts, "reaches the out-of-range list exactly as they reach an
+  in-range weight", for every role).
+
+Built as planned, with one addition found while testing: an organization
+admin reading an athlete whose only weight is out of range gets a list with
+no "Correct" (can_correct false); the coach screen shows nothing for that, as
+before, and never "could not be loaded".

@@ -38,6 +38,11 @@ import {
   type ObservationKind,
 } from '@/src/server/pilot/formulas/types';
 import { queryOne } from '@/src/server/pilot/db';
+import {
+  BODY_MASS_ABOVE_ZERO_MESSAGE,
+  BODY_MASS_AT_OR_BELOW_ZERO_CODE,
+  bodyWeightAtOrBelowZero,
+} from '@/src/server/pilot/athleteBodyMass';
 import { isMinor } from '@/src/lib/minorAge';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import { assertNoMedicalRestriction, gymDayOf, medicalRestrictionNote } from '@/src/server/pilot/medicalRestrictions';
@@ -306,6 +311,16 @@ export async function POST(request: NextRequest) {
       )
     ) {
       return invalidObservation('Formula observation payload is invalid.');
+    }
+    // BODYMASS-1, 19A-F4: a weight of 0 or below was stored here, left out of
+    // the flag and of the correction list, so it could never be fixed. It is
+    // refused before anything is read or stored. Only that: any other weight
+    // is accepted as before and stays correctable (Overwatch Q1 A on #2725).
+    if (body.kind === 'body_weight' && bodyWeightAtOrBelowZero(body.value)) {
+      return NextResponse.json(
+        { ok: false, error: BODY_MASS_ABOVE_ZERO_MESSAGE, code: BODY_MASS_AT_OR_BELOW_ZERO_CODE },
+        { status: 400 },
+      );
     }
     const normalized = normalizeDimensions(body.dimensions);
     if (!normalized) {
