@@ -470,6 +470,7 @@ export default function AttemptLogPage() {
   // ATTEMPTLINK-1 (18E-F4): the athlete's sessions, read only while the form is
   // on "Session". Kept with the athlete it was read for; a failed read is said,
   // with a retry, never shown as "no sessions".
+  const [noSessionsFor, setNoSessionsFor] = useState('');
   const [sessionRead, setSessionRead] = useState<{ athleteId: string; items: SessionOption[] | null; failed: boolean } | null>(null);
   const needSessions = form.context_type === 'session';
   const readSessions = useCallback(async (signal: AbortSignal) => {
@@ -482,7 +483,14 @@ export default function AttemptLogPage() {
       if (!response.ok) throw new Error('sessions');
       const payload = (await response.json()) as { items?: SessionOption[] };
       if (signal.aborted) return;
-      setSessionRead({ athleteId, items: payload.items ?? [], failed: false });
+      const items = payload.items ?? [];
+      setSessionRead({ athleteId, items, failed: false });
+      // No session the coach can read: say so and leave the choice at open
+      // floor, so an empty list never blocks the save.
+      if (items.length === 0) {
+        setNoSessionsFor(athleteId);
+        setForm((f) => (f.context_type === 'session' ? { ...f, context_type: 'open_floor' } : f));
+      }
     } catch {
       if (signal.aborted) return;
       setSessionRead((prev) => ({
@@ -495,21 +503,7 @@ export default function AttemptLogPage() {
   const reloadSessions = useRereadOnReturn(readSessions);
   const sessions = sessionRead && sessionRead.athleteId === athleteId ? sessionRead : null;
   const sessionOptions = sessions?.items ?? [];
-  // No session the coach can read: say so and leave the choice at open floor,
-  // so an empty list never blocks the save.
-  const noSessions = needSessions && !!athleteId && !!sessions?.items && sessions.items.length === 0;
-  useEffect(() => {
-    if (noSessions) setForm((f) => (f.context_type === 'session' ? { ...f, context_type: 'open_floor' } : f));
-  }, [noSessions]);
-  const [noSessionsFor, setNoSessionsFor] = useState('');
-  // Leaving "Session" drops the list read, so choosing it again reads afresh and
-  // an old empty list never flips the form back to open floor.
-  useEffect(() => {
-    if (!needSessions) setSessionRead(null);
-  }, [needSessions]);
-  useEffect(() => {
-    if (noSessions) setNoSessionsFor(athleteId);
-  }, [noSessions, athleteId]);
+
   const assignments = assignmentRead && assignmentRead.athleteId === athleteId ? assignmentRead : null;
   const openAssignments = (assignments?.items ?? []).filter((a) => OPEN_ASSIGNMENT_STATUSES.has(a.status));
 
@@ -623,7 +617,9 @@ export default function AttemptLogPage() {
   }, [athleteId, reloadAttempts]);
   useRereadOnReturn(readList);
 
-  latestForm.current = { form, partly, held, didNotHold };
+  useEffect(() => {
+    latestForm.current = { form, partly, held, didNotHold };
+  });
 
   const handleRecord = async () => {
     if (!athleteId) {
@@ -792,7 +788,13 @@ export default function AttemptLogPage() {
               <div className="field">
                 <label className="t-label" htmlFor="attempt-context">Context (where it happened)</label>
                 <select id="attempt-context" className="select" value={form.context_type}
-                  onChange={(e) => setForm((f) => ({ ...f, context_type: e.target.value }))}>
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setForm((f) => ({ ...f, context_type: value }));
+                    // Leaving "Session" drops the list read, so choosing it again
+                    // reads afresh and an old empty list never flips the form back.
+                    if (value !== 'session') setSessionRead(null);
+                  }}>
                   {CONTEXTS.map((context) => (
                     <option key={context.value} value={context.value}>{context.label}</option>
                   ))}

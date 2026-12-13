@@ -1,6 +1,6 @@
 'use client';
 
-import React, { type FormEvent, useCallback, useRef, useState } from 'react';
+import React, { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateTime } from '@/src/lib/gymTime';
@@ -154,7 +154,9 @@ export default function AthleteAttemptLog({ athleteId }: Props) {
   // sent is cleared (R2 B-F8 for this form).
   const pendingAttempt = useRef<{ id: string; signature: string } | null>(null);
   const latest = useRef({ achieved: '', target: '', note: '' });
-  latest.current = { achieved, target, note };
+  useEffect(() => {
+    latest.current = { achieved, target, note };
+  });
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
