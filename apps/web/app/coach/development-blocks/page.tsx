@@ -657,6 +657,17 @@ export default function CoachDevelopmentBlocksPage() {
     }
   };
 
+  /* Only the newest read of a kind, for a block, may paint (4C-F4, 4C-F5). A
+     link or unlink starts a fresh read while an earlier one may still be in
+     flight; an older answer landing last would put the old list back. */
+  const readSeqRef = useRef<Record<string, number>>({});
+  const startRead = (kind: string, blockId: string) => {
+    const key = `${kind}:${blockId}`;
+    const seq = (readSeqRef.current[key] ?? 0) + 1;
+    readSeqRef.current[key] = seq;
+    return () => readSeqRef.current[key] !== seq;
+  };
+
   /* The sessions one block was worked in.
    *
    * Read per block rather than in one sweep because the route gates each
@@ -665,6 +676,7 @@ export default function CoachDevelopmentBlocksPage() {
    * whose gate is a different shape. A failure marks THAT block unavailable
    * and leaves the others alone. */
   const loadSessionsForBlock = useCallback(async (blockId: string) => {
+    const stale = startRead('sessions', blockId);
     setSessionsStateByBlock((prior) => ({ ...prior, [blockId]: 'loading' }));
     try {
       const response = await fetch(
@@ -673,15 +685,19 @@ export default function CoachDevelopmentBlocksPage() {
       );
       if (!response.ok) throw new Error('sessions');
       const payload = (await response.json()) as { sessions?: LinkedSession[] };
-      setSessionsByBlock((prior) => ({ ...prior, [blockId]: payload.sessions ?? [] }));
-      setSessionsStateByBlock((prior) => ({ ...prior, [blockId]: 'loaded' }));
+      if (!stale()) {
+        setSessionsByBlock((prior) => ({ ...prior, [blockId]: payload.sessions ?? [] }));
+        setSessionsStateByBlock((prior) => ({ ...prior, [blockId]: 'loaded' }));
+      }
       return payload.sessions ?? [];
     } catch {
       // An empty list here would read as "no session has worked this plan",
       // which is a claim about the coach's own delivery that this failed read
       // did not establish.
-      setSessionsByBlock((prior) => ({ ...prior, [blockId]: [] }));
-      setSessionsStateByBlock((prior) => ({ ...prior, [blockId]: 'unavailable' }));
+      if (!stale()) {
+        setSessionsByBlock((prior) => ({ ...prior, [blockId]: [] }));
+        setSessionsStateByBlock((prior) => ({ ...prior, [blockId]: 'unavailable' }));
+      }
       return null;
     }
   }, []);
@@ -732,6 +748,7 @@ export default function CoachDevelopmentBlocksPage() {
      route returns them only while each objective link stands, newest first
      within each session and objective. */
   const loadOutcomesForBlock = useCallback(async (blockId: string) => {
+    const stale = startRead('outcomes', blockId);
     setOutcomesStateByBlock((prior) => ({ ...prior, [blockId]: 'loading' }));
     try {
       const response = await fetch(
@@ -740,9 +757,11 @@ export default function CoachDevelopmentBlocksPage() {
       );
       if (!response.ok) throw new Error('outcomes');
       const payload = (await response.json()) as { outcomes?: OutcomeEntry[] };
+      if (stale()) return;
       setOutcomesByBlock((prior) => ({ ...prior, [blockId]: payload.outcomes ?? [] }));
       setOutcomesStateByBlock((prior) => ({ ...prior, [blockId]: 'loaded' }));
     } catch {
+      if (stale()) return;
       setOutcomesStateByBlock((prior) => ({ ...prior, [blockId]: 'unavailable' }));
     }
   }, []);
@@ -755,6 +774,7 @@ export default function CoachDevelopmentBlocksPage() {
      read is allowed to render as zeroes. So the sources are cleared and the
      panel says it could not read them. */
   const loadReviewForBlock = useCallback(async (blockId: string) => {
+    const stale = startRead('review', blockId);
     setReviewStateByBlock((prior) => ({ ...prior, [blockId]: 'loading' }));
     try {
       const response = await fetch(
@@ -766,14 +786,18 @@ export default function CoachDevelopmentBlocksPage() {
         reviews?: BlockReview[];
         evidence?: EvidenceSource[];
       };
-      setReviewsByBlock((prior) => ({ ...prior, [blockId]: payload.reviews ?? [] }));
-      setEvidenceByBlock((prior) => ({ ...prior, [blockId]: payload.evidence ?? [] }));
-      setReviewStateByBlock((prior) => ({ ...prior, [blockId]: 'loaded' }));
+      if (!stale()) {
+        setReviewsByBlock((prior) => ({ ...prior, [blockId]: payload.reviews ?? [] }));
+        setEvidenceByBlock((prior) => ({ ...prior, [blockId]: payload.evidence ?? [] }));
+        setReviewStateByBlock((prior) => ({ ...prior, [blockId]: 'loaded' }));
+      }
       return payload.reviews ?? [];
     } catch {
-      setReviewsByBlock((prior) => ({ ...prior, [blockId]: [] }));
-      setEvidenceByBlock((prior) => ({ ...prior, [blockId]: [] }));
-      setReviewStateByBlock((prior) => ({ ...prior, [blockId]: 'unavailable' }));
+      if (!stale()) {
+        setReviewsByBlock((prior) => ({ ...prior, [blockId]: [] }));
+        setEvidenceByBlock((prior) => ({ ...prior, [blockId]: [] }));
+        setReviewStateByBlock((prior) => ({ ...prior, [blockId]: 'unavailable' }));
+      }
       return null;
     }
   }, []);
@@ -900,6 +924,13 @@ export default function CoachDevelopmentBlocksPage() {
      moved this plan; nothing infers it from overlapping dates or from the
      athlete having been present, and unlinking removes the claim while
      leaving both the session and the block exactly as they were. */
+  /* A link changes what the other panels count: outcomes are read only while a
+     session's link stands, and plan-versus-actual counts linked sessions. Both
+     are read again, so neither keeps the count from before the change. */
+  async function refreshLinkDependents(blockId: string) {
+    await Promise.all([loadOutcomesForBlock(blockId), loadReviewForBlock(blockId)]);
+  }
+
   async function linkSession(blockId: string, runId: string) {
     // One link at a time, and the select is disabled while it is in flight:
     // a second choice landing mid-write would attach a session the coach has
@@ -925,6 +956,7 @@ export default function CoachDevelopmentBlocksPage() {
       // one either.
       setMessage(payload.created === false ? 'Already linked.' : 'Session linked.');
       await loadSessionsForBlock(blockId);
+      await refreshLinkDependents(blockId);
     } catch {
       const list = await loadSessionsForBlock(blockId);
       reportLostReply(
@@ -932,6 +964,7 @@ export default function CoachDevelopmentBlocksPage() {
         'the session was linked',
         'the session is not linked',
       );
+      await refreshLinkDependents(blockId);
     } finally {
       setLinkBusyBlockId(null);
     }
@@ -956,6 +989,7 @@ export default function CoachDevelopmentBlocksPage() {
       }
       setMessage('Link removed.');
       await loadSessionsForBlock(blockId);
+      await refreshLinkDependents(blockId);
     } catch {
       const list = await loadSessionsForBlock(blockId);
       reportLostReply(
@@ -963,6 +997,7 @@ export default function CoachDevelopmentBlocksPage() {
         'the link was removed',
         'the link is still there',
       );
+      await refreshLinkDependents(blockId);
     } finally {
       setLinkBusyBlockId(null);
     }
