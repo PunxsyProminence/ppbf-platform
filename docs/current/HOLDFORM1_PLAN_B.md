@@ -46,8 +46,11 @@ The form's fields stay open while a press is out (comment at `:566`). On success
 **Fix, held by a ruling.** Overwatch's ruling on the keyed record paths (comment 7399446355, under
 OD-2026-11-19-009 "small honesty fixes"; built in #2457) says: when an earlier press is shown
 saved and the form was changed after it, close the form and say "the change made after that was
-not saved". That governs the 409 REUSED path (`:563-571`), the lost-answer `saved` path
-(`:623-630`) and the read in `load` (`:480-489`). This plan does not change those paths.
+not saved". That governs the keyed record paths: the 409 REUSED path (`:563-571`), the lost-answer `saved`
+path for a keyed record (`:623-630`) and the read in `load` (`:480-489`). This plan does not
+change those. (Built: reviewer 1 found that the same lost-answer `saved` path also wiped later
+typing for an UPDATE and for a record with no key, which the ruling does not cover; those now
+follow the rule below.)
 
 For the plain success path (`:575-579`), "clear only what was sent":
 - form unchanged since the press (equal on every field to what was sent): emptied, as today;

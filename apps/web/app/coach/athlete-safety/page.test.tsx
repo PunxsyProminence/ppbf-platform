@@ -2267,6 +2267,81 @@ describe('HOLDFORM-1 b: injury form after a lost reply', () => {
     expect((screen.getByLabelText('Date of injury') as HTMLInputElement).value).toBe('');
   });
 
+  /** POSTs of `action` wait until released, then get no answer; the list read after is `after`. */
+  function holdThenDrop(action: string, after: unknown[]) {
+    const base = global.fetch as jest.Mock;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes('/api/pilot/coach/injuries') && init?.method === 'POST' && JSON.parse(String(init.body)).action === action) {
+        posts.push(JSON.parse(String(init.body)));
+        await gate;
+        injuriesReply = after;
+        throw new TypeError('Failed to fetch');
+      }
+      return base(url, init);
+    }) as unknown as typeof fetch;
+    return () => act(async () => { release(); });
+  }
+
+  const LATER = /the injury record saved\. What you typed after you pressed it is still in the form below, as an edit of that injury, and is not saved yet/;
+
+  test('4D-F8: a dropped edit that the read shows saved keeps what was typed after the press, in the open edit', async () => {
+    await editWristChanging('Returned on', '2026-08-12');
+    const release = holdThenDrop('update', [PLAN_INJURY, { ...WRIST, returned_on: '2026-08-12' }]);
+    await press('Save changes');
+    fireEvent.change(screen.getByLabelText(/Staff note/), { target: { value: 'Typed after the press.' } });
+    await release();
+    expect(await screen.findByText(LATER)).toBeTruthy();
+    expect(screen.getByRole('form', { name: 'Edit injury' })).toBeTruthy();
+    expect((screen.getByLabelText(/Staff note/) as HTMLTextAreaElement).value).toBe('Typed after the press.');
+  });
+
+  test('4D-F8: a dropped record with no key that the read shows saved becomes an edit of that injury, holding the later typing', async () => {
+    const realUuid = globalThis.crypto.randomUUID;
+    Object.defineProperty(globalThis.crypto, 'randomUUID', { value: undefined, configurable: true });
+    try {
+      const saved = newRow({ injury_id: 'inj-new', body_area: 'other' });
+      const release = holdThenDrop('record', [PLAN_INJURY, WRIST, saved]);
+      await openAthlete();
+      fireEvent.change(screen.getByLabelText('Date of injury'), { target: { value: '2026-10-01' } });
+      await press('Record injury');
+      fireEvent.change(screen.getByLabelText(/Staff note/), { target: { value: 'Typed after the press.' } });
+      await release();
+      expect(await screen.findByText(LATER)).toBeTruthy();
+      expect((screen.getByLabelText(/Staff note/) as HTMLTextAreaElement).value).toBe('Typed after the press.');
+      await press('Save changes');
+      await waitFor(() => expect(posts).toHaveLength(2));
+      expect(posts[1]).toMatchObject({ action: 'update', injury_id: 'inj-new', staff_note: 'Typed after the press.' });
+    } finally {
+      Object.defineProperty(globalThis.crypto, 'randomUUID', { value: realUuid, configurable: true });
+    }
+  });
+
+  test('a dropped Entered in error whose read shows the injury gone ends an open Edit of that injury', async () => {
+    const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
+    const list = await editWristChanging('Returned on', '2026-08-12');
+    dropAction('mark_entered_in_error', [PLAN_INJURY]);
+    await act(async () => { fireEvent.click(within(list).getAllByRole('button', { name: 'Entered in error' })[1]); });
+    expect(await screen.findByText(/this injury is no longer listed\./)).toBeTruthy();
+    expect(screen.getByRole('form', { name: 'Record an injury' })).toBeTruthy();
+    expect((screen.getByLabelText('Returned on') as HTMLInputElement).value).toBe('');
+    confirm.mockRestore();
+  });
+
+  test('a record answer naming another athlete is never opened as an edit: the form closes and the later change is said not saved', async () => {
+    const release = holdAction('record', { status: 200, body: { ok: true, injury: newRow({ athlete_id: 'ath-x' }) } });
+    await openAthlete();
+    fireEvent.change(screen.getByLabelText('Date of injury'), { target: { value: '2026-10-01' } });
+    await press('Record injury');
+    fireEvent.change(screen.getByLabelText(/Staff note/), { target: { value: 'Typed after the press.' } });
+    await release();
+    expect(await screen.findByText('Injury recorded as it was when you pressed Record injury. The change made after that was not saved.')).toBeTruthy();
+    expect(screen.getByRole('form', { name: 'Record an injury' })).toBeTruthy();
+    expect((screen.getByLabelText(/Staff note/) as HTMLTextAreaElement).value).toBe('');
+  });
+
   test('another athlete chosen while the save was out: nothing is put into their form, and it is left alone', async () => {
     accessibleReply = ['ath-1', 'ath-x'];
     const release = holdAction('record', { status: 200, body: { ok: true, injury: newRow({ athlete_id: 'ath-1' }) } });

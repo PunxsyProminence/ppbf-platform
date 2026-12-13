@@ -129,6 +129,7 @@ function listedIsForm(i: Injury, s: SentInjury): boolean {
    unsaved, as an edit of the saved injury. */
 const UPDATED_LATER_KEPT = 'Injury updated as it was when you pressed Save changes. What you typed after that is still in the form below and is not saved yet: press Save changes to save it.';
 const RECORDED_LATER_KEPT = 'Injury recorded as it was when you pressed Record injury. What you typed after that is still in the form below, as an edit of that injury, and is not saved yet: press Save changes to save it.';
+const LATER_KEPT = 'What you typed after you pressed it is still in the form below, as an edit of that injury, and is not saved yet: press Save changes to save it.';
 const RECORDED_LATER_LOST = 'Injury recorded as it was when you pressed Record injury. The change made after that was not saved.';
 
 /** An earlier press of this entry is what saved, and the form was changed after it (OVERWATCH 7399446355; #2457 GO). */
@@ -690,13 +691,23 @@ export default function AthleteSafetyPage() {
       }
       if (outcome === 'saved') {
         recordKey.current = null;
-        // With a key: judged against the form as it stands now. Without one, the press that saved is this one.
-        setMessage({
-          text: kept?.key ? savedLine(kept.sent, sentOf(formNow.current), landed) : recheckLine('the injury record', 'saved'),
-          error: false,
-        });
-        setForm(EMPTY_FORM);
-        setEditing(null);
+        // Without a key (an update, or a record with no key), clear only what
+        // was sent (4D-F8): a form changed after the press stays open as an edit
+        // of the injury that saved, said so. A keyed record keeps the ruled ending
+        // (OVERWATCH 7399446355): the form closes and the line says what saved.
+        const savedId = body.action === 'update' ? String(body.injury_id) : landed?.injury_id ?? null;
+        if (!kept?.key && pressed && savedId && current.current === sentFor && !sameSent(pressed, sentOf(formNow.current))) {
+          setEditing(savedId);
+          setMessage({ text: `${recheckLine('the injury record', 'saved')} ${LATER_KEPT}`, error: false });
+        } else {
+          // With a key: judged against the form as it stands now. Without one, the press that saved is this one.
+          setMessage({
+            text: kept?.key ? savedLine(kept.sent, sentOf(formNow.current), landed) : recheckLine('the injury record', 'saved'),
+            error: false,
+          });
+          setForm(EMPTY_FORM);
+          setEditing(null);
+        }
       } else {
         fail(recheckLine('the injury record', outcome));
       }
