@@ -61,8 +61,9 @@ export async function GET(request: NextRequest) {
     // is unchanged, and an assignment in no workout reads as it always has.
     // Sent to staff, to the athlete, and to a linked guardian, who reads what
     // their child reads and nothing more (the family projection below). The
-    // athlete and the guardian are the named cases: a role added to this gate
-    // later gets none by default.
+    // step's coach note goes to staff only: the family projection sends it as
+    // null (STEPNOTE-1, 31E-F1). The athlete and the guardian are the named
+    // cases: a role added to this gate later gets none by default.
     const readWorkouts = () =>
       listIssuedWorkoutsForAssignments(
         principal.organizationId,

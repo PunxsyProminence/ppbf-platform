@@ -63,6 +63,8 @@ export interface SparringIncidentRow {
   /** Null when no partner was named, or the partner has since been deleted. */
   partner_athlete_id: string | null;
   segment_number: number;
+  /** The segment's gym day sparred (session_date, else its linked activity's day), as the sparring list reads it (5B-F7). */
+  sparring_day: string | null;
   incident_type: IncidentType;
   involved: Involved;
   body_area: BodyArea | null;
@@ -98,7 +100,11 @@ const selectSql = (athleteId: string, extra = '') => `
   select i.incident_id::text as incident_id, i.exposure_id, ${athleteId} as athlete_id,
          case when ${deletedMember('e.partner_athlete_id')}
               then null else e.partner_athlete_id end as partner_athlete_id,${extra}
-         e.segment_number, i.incident_type, i.involved, i.body_area, i.coach_note,
+         e.segment_number,
+         coalesce(e.session_date, (select l.occurred_on from pilot.activity_log l
+                                    where l.organization_id = e.organization_id and l.activity_id = e.activity_id))::text
+           as sparring_day,
+         i.incident_type, i.involved, i.body_area, i.coach_note,
          i.time_loss_from::text as time_loss_from, i.time_loss_recorded_by_account_id,
          i.time_loss_recorded_at::text as time_loss_recorded_at,
          i.fully_available_on::text as fully_available_on, i.return_recorded_by_account_id,

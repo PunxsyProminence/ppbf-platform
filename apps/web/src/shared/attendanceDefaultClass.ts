@@ -14,13 +14,19 @@ import { gymDayIso } from '@/src/lib/gymTime';
 //      class opens on it unless another starts sooner;
 //   2. with no class today, the latest class that has already begun (a register taken late);
 //   3. with every class still ahead, the next one.
-// Null only when there is no class that is not cancelled.
+// Never a private session either (SCHED-2 31B-F1, App Overwatch's ruling on #2700): a session
+// booked by approving a coaching request is a class with coaching_request_id set, and at 5:55 a
+// 5-6 PM private session running now would win over the 6 PM class an arriving athlete is for.
+// Private sessions stay in the picker; they are only left out of the default.
+// Null only when there is no class that is not cancelled and not a private session.
 
 export interface PickableClass {
   class_id: string;
   start_at: string;
   end_at: string;
   status: string;
+  /** Set on a private session booked by approving a coaching request; null or absent otherwise. */
+  coaching_request_id?: string | null;
 }
 
 function instant(value: string): number {
@@ -37,7 +43,9 @@ function distanceFromNow(item: PickableClass, nowMs: number): number {
 }
 
 export function defaultStaffAttendanceClassId(classes: readonly PickableClass[], nowMs: number): string | null {
-  const open = classes.filter((item) => item.status !== 'cancelled' && Number.isFinite(instant(item.start_at)));
+  const open = classes.filter((item) => item.status !== 'cancelled'
+    && !item.coaching_request_id
+    && Number.isFinite(instant(item.start_at)));
   if (open.length === 0) return null;
 
   const today = gymDayIso(nowMs);

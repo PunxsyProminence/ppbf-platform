@@ -393,12 +393,15 @@ export default function GuardianSafetyPage() {
                   )}
 
                   {/* While a restriction is in force, or when it could not be
-                      read; nothing once it lifts. */}
+                      read; nothing once it lifts. Under any hold "Training below
+                      sparring is fine." is dropped, as on the child's own screen
+                      (31B-F4, Overwatch Q1 A): the hold speaks for training below
+                      sparring, and a guardian and their child read the same thing. */}
                   {(() => {
                     const read = familyRestrictionRead(item.medical_restriction, item.medical_restriction_unread === true);
                     return read.kind === 'none' ? null : (
                       <div className="mt-[var(--s3)]">
-                        <MedicalRestrictionFromRead read={read} />
+                        <MedicalRestrictionFromRead read={read} belowSparring={!item.hold} />
                       </div>
                     );
                   })()}

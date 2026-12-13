@@ -1,4 +1,8 @@
+import { isMinor } from '@/src/lib/minorAge';
+import type { EnjoymentLevel } from '@/src/shared/enjoyment';
+import type { SessionType } from '@/src/shared/sessionTypes';
 import { getCoachDisplayName } from './achievements';
+import { queryOne } from './db';
 import type { PilotAthlete, PilotCoachReview, PilotRole, PilotSession, SessionCloseMethod, SessionCloseRecord, SessionRpeMethod } from './contracts';
 
 /*
@@ -133,12 +137,14 @@ export const FAMILY_SESSION_FIELDS = [
   'inactivity_minutes',
 ] as const;
 
-/** Columns of pilot.sessions an athlete is not sent. session_type (the
- *  athlete's own check-out tag, self-report measures migration) waits here
- *  until the code that writes it decides who reads it back (lane L58 PR-2). */
-/* enjoyment (the athlete's own 1-5 answer at check-out, athlete-metrics
- *  migration, OD-2026-10-17-026 (a)) waits here the same way, until the code
- *  that writes it (lane L60 PR B2) decides who reads it back. */
+/** Columns of pilot.sessions the family projection does not carry.
+ *  session_type (the athlete's own check-out tag, self-report measures
+ *  migration) and enjoyment (their own 1-5 answer at check-out, athlete-metrics
+ *  migration, OD-2026-10-17-026 (a)) stay off it: a minor, an athlete with no
+ *  readable date of birth, and every parent read get neither key. The one
+ *  reader who gets them back is an adult athlete reading their own session
+ *  (toAdultOwnSession below; lane ADULTVIEW-1, decision D18, an AI decision
+ *  under Jason's 2026-12-11 words, not his own ruling). */
 export const SESSION_WITHHELD_FROM_FAMILY_FIELDS = ['organization_id', 'session_type', 'enjoyment'] as const;
 
 export interface FamilySession {
@@ -179,6 +185,50 @@ export function toFamilySession(row: StoredSession): FamilySession {
     last_activity_at: row.last_activity_at ?? null,
     inactivity_minutes: row.inactivity_minutes ?? null,
   };
+}
+
+/** An adult athlete's own session: the family fields plus the two answers
+ *  they typed at check-out, as stored. The database refuses any other value
+ *  (pilot_sessions_session_type_check, pilot_sessions_enjoyment_range), so
+ *  the stored value is passed through; null is "not said". */
+export interface AdultOwnSession extends FamilySession {
+  session_type: SessionType | null;
+  enjoyment: EnjoymentLevel | null;
+}
+
+export function toAdultOwnSession(row: StoredSession): AdultOwnSession {
+  return {
+    ...toFamilySession(row),
+    session_type: row.session_type ?? null,
+    enjoyment: row.enjoyment ?? null,
+  };
+}
+
+/**
+ * D18: true only for a live athlete row in this gym whose STORED date of
+ * birth says 18 or over on the gym's day (isMinor, src/lib/minorAge.ts). A
+ * missing, unreadable or removed row is false: an unknown age is a minor
+ * (OD-2026-10-04-010). Same read as athlete/injuries/route.ts isAdultHere.
+ * A read that fails is also false, as there: the caller then gets today's
+ * family answer, so a minor's own read never fails on this extra query.
+ */
+export async function athleteIsAdultOnFile(
+  organizationId: string,
+  athleteId: string,
+  now: Date = new Date(),
+): Promise<boolean> {
+  try {
+    const row = await queryOne<{ dob: string | null }>(
+      `select to_char(dob, 'YYYY-MM-DD') as dob
+         from pilot.athletes
+        where organization_id = $1 and athlete_id = $2 and deleted_at is null`,
+      [organizationId, athleteId],
+    );
+    return row !== null && row !== undefined && !isMinor(row.dob, now);
+  } catch (error) {
+    console.error('sessions read: age read failed', error instanceof Error ? error.name : 'unknown');
+    return false;
+  }
 }
 
 export async function toFamilyCoachReviews(

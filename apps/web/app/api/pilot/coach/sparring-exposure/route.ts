@@ -14,6 +14,7 @@ import {
   type CapWarning,
   type ContactStage,
   entryCapWarnings,
+  isHardOrOpen,
   readCapForEntry,
 } from '@/src/server/pilot/athleteContactCaps';
 import { gymToday } from '@/src/server/pilot/competenceCohorts';
@@ -37,6 +38,7 @@ import {
   type SparringExposureVoidRole,
   type SparringType,
   voidSparringExposure,
+  worstHardOrOpenWeekThrough,
 } from '@/src/server/pilot/sparringExposure';
 
 export const runtime = 'nodejs';
@@ -172,7 +174,14 @@ async function capCheck(
   throughDay: string,
   entry?: { contactStage: ContactStage | null; sparringType: string },
 ): Promise<CapCheck> {
-  const [reading, days] = await Promise.all([
+  // 18D-F6: a backdated hard or open entry also counts in the windows ending
+  // on the 6 gym days after it (up to today); the warning reads the worst of
+  // them, its own window included, and names the window it ends.
+  const today = gymToday();
+  const lastEnd = entry && isHardOrOpen(entry) && throughDay < today
+    ? [daysAfter(throughDay, 6), today].sort()[0]
+    : null;
+  const [reading, days, worst] = await Promise.all([
     // readCapForEntry already never throws; this keeps that true here even if
     // it changes, because a throw now would report a SAVED entry as failed.
     Promise.resolve().then(() => readCapForEntry(actor, athleteId)).catch((error: unknown): CapReading => {
@@ -183,6 +192,13 @@ async function capCheck(
       console.error({ event: 'sparring-hard-open-count-failed', name: error instanceof Error ? error.name : 'unknown' });
       return null;
     }),
+    lastEnd === null
+      ? undefined
+      : Promise.resolve().then(() => worstHardOrOpenWeekThrough(actor.organizationId, athleteId, throughDay, lastEnd))
+        .catch((error: unknown) => {
+          console.error({ event: 'sparring-hard-open-week-count-failed', name: error instanceof Error ? error.name : 'unknown' });
+          return null;
+        }),
   ]);
   const check: CapCheck = {
     cap_state: reading.state,
@@ -191,7 +207,17 @@ async function capCheck(
     through_day: throughDay,
   };
   if (entry) {
-    check.warnings = entryCapWarnings(reading, { ...entry, sparringDay: throughDay }, days);
+    // worst undefined: no later window to read. null: that count failed: an
+    // own window already over the cap still warns; otherwise the 7-day limit
+    // reads as not checked, never as within it.
+    const own = entryCapWarnings(reading, { ...entry, sparringDay: throughDay }, days);
+    check.warnings = worst === undefined
+      ? own
+      : worst === null
+        ? (own.some((warning) => warning.kind === 'hard_open_days_over_cap')
+          ? own
+          : entryCapWarnings(reading, { ...entry, sparringDay: throughDay }, null))
+        : entryCapWarnings(reading, { ...entry, sparringDay: worst.endDay }, worst.days);
   }
   return check;
 }
@@ -223,19 +249,24 @@ function daysBefore(day: string, days: number): string {
   return at.toISOString().slice(0, 10);
 }
 
-function parseSessionDate(value: unknown): string {
+/** A gym day N days after another, both YYYY-MM-DD. */
+function daysAfter(day: string, days: number): string {
+  return daysBefore(day, -days);
+}
+
+function parseSessionDate(value: unknown, field = 'session_date'): string {
   const today = gymToday();
   if (value === undefined || value === null) return today;
   if (typeof value !== 'string' || !isRealDate(value)) {
-    throw new ValidationError('Unsupported session_date: must be a date (YYYY-MM-DD)');
+    throw new ValidationError(`Unsupported ${field}: must be a date (YYYY-MM-DD)`);
   }
   // YYYY-MM-DD compares correctly as text.
-  if (value > today) throw new ValidationError('Unsupported session_date: cannot be after today');
+  if (value > today) throw new ValidationError(`Unsupported ${field}: cannot be after today`);
   // Catching up a paper sheet is fine; a year-old date is a typo. The bound
   // is the GET window's own (MAX_WINDOW_DAYS gym days, today inclusive), so
   // anything accepted here can still be read back.
   if (value < daysBefore(today, MAX_WINDOW_DAYS - 1)) {
-    throw new ValidationError(`Unsupported session_date: at most ${MAX_WINDOW_DAYS} days ago`);
+    throw new ValidationError(`Unsupported ${field}: at most ${MAX_WINDOW_DAYS} days ago`);
   }
   return value;
 }
@@ -368,6 +399,22 @@ export async function GET(request: NextRequest) {
     await assertActorCanAccessAthlete(principal, athleteId);
 
     const daysParam = request.nextUrl.searchParams.get('days');
+
+    // 5B-F2: one gym day's segments, for picking a segment the windowed list
+    // no longer reaches (it stops at ENTRY_LIMIT). Any day a save accepts;
+    // the same roles and athlete check as above. Entries only.
+    const dayParam = request.nextUrl.searchParams.get('day');
+    if (dayParam !== null) {
+      if (daysParam !== null) throw new ValidationError('Unsupported day with days: send one of them');
+      const day = parseSessionDate(dayParam, 'day');
+      const dayRows = await listSparringExposure(principal.organizationId,
+        { athleteId, sinceDay: day, untilDay: day, limit: ENTRY_LIMIT + 1 });
+      return NextResponse.json({
+        day,
+        entries: dayRows.slice(0, ENTRY_LIMIT),
+        entries_truncated: dayRows.length > ENTRY_LIMIT,
+      });
+    }
     let windowDays = DEFAULT_WINDOW_DAYS;
     if (daysParam !== null) {
       const days = Number(daysParam);

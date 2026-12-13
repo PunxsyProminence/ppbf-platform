@@ -9461,6 +9461,34 @@
     }
   },
   {
+    "id": "app/api/pilot/drill-library/withdraw/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/drill-library/withdraw",
+    "gate": "requireMicrosoftAuthenticatedPrincipal + requireRole(['organization_admin', 'admin'])",
+    "rolesAdmitted": [
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": false,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Lane DRILLOUT-1 (D26, an AI decision under Jason's words of 2026-12-11). The gym admin withdraws a catalog drill (withdrawLibraryDrill, drillLibraryWithdraw.ts): active = false on every active version of the lineage, nothing deleted, one audit row, one transaction. The content import route's gate (admit()); the writer re-checks the account in the database (contentImport/actor.ts: active, not deleted, not the platform owner, active membership). The organization is the principal's; another gym's drill reads as not found. Refused while this gym runs the drill (an active pilot.drills row pins any version). No athlete data. Coach, athlete, guardian and platform_owner refused.",
+    "mechanical": {
+      "sessionGates": [
+        "requireMicrosoftAuthenticatedPrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/drills/lineage/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/drills/lineage",
@@ -14273,7 +14301,7 @@
     "missingGate": false,
     "looksWrong": "POST used as a read; a not-found session returns {found:false} before the athlete-access check, so session ids can be probed for existence within the gym.",
     "confidence": "high",
-    "notes": "requireRole (get/route.ts:12); getSessionById then assertActorCanAccessAthlete(principal, session.athlete_id). Read only (parser writesLikely wrong). Training session record for one athlete. Item three (#1558): the athlete gets named fields (familyRecordView.ts toFamilySession), not the storage row; staff unchanged.",
+    "notes": "requireRole (get/route.ts:12); getSessionById then assertActorCanAccessAthlete(principal, session.athlete_id). Read only (parser writesLikely wrong). Training session record for one athlete. Item three (#1558): the athlete gets named fields (familyRecordView.ts toFamilySession), not the storage row; staff unchanged. D18: an athlete 18 or over by stored dob reading their own session also gets session_type and enjoyment (toAdultOwnSession).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

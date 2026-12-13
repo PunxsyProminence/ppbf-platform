@@ -15,6 +15,7 @@ import {
   recordSparringExposure,
   sparringExposureAthlete,
   voidSparringExposure,
+  worstHardOrOpenWeekThrough,
 } from '@/src/server/pilot/sparringExposure';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 
@@ -62,6 +63,8 @@ jest.mock('@/src/server/pilot/db', () => ({
 
 jest.mock('@/src/server/pilot/sparringExposure', () => ({
   countHardOrOpenSparringDays: jest.fn(),
+  // 18D-F6: its SQL is proven in sparringExposureContactStage.pg.test.ts.
+  worstHardOrOpenWeekThrough: jest.fn(),
   recordSparringExposure: jest.fn(),
   listSparringExposure: jest.fn(),
   getSparringExposureCounts: jest.fn(),
@@ -105,6 +108,7 @@ const APP_NOTES = {
 };
 const mockReadCap = readCapForEntry as jest.Mock;
 const mockCountDays = countHardOrOpenSparringDays as jest.Mock;
+const mockWorstWeek = worstHardOrOpenWeekThrough as jest.Mock;
 const mockQueryOne = queryOne as jest.Mock;
 const mockRecord = recordSparringExposure as jest.Mock;
 const mockList = listSparringExposure as jest.Mock;
@@ -220,6 +224,7 @@ beforeEach(() => {
   mockRecord.mockImplementation(async (input: Record<string, unknown>) => ({ exposure_id: 'new', ...input }));
   mockReadCap.mockResolvedValue({ state: 'none', cap: null });
   mockCountDays.mockResolvedValue(0);
+  mockWorstWeek.mockImplementation(async (_org: string, _athlete: string, fromDay: string) => ({ days: 0, endDay: fromDay }));
   mockLinkedClips.mockResolvedValue(new Map());
   mockNotes.mockResolvedValue(APP_NOTES);
 });
@@ -307,6 +312,72 @@ describe('GET /api/pilot/coach/sparring-exposure', () => {
     mockRequirePrincipal.mockResolvedValue(COACH_OF_RECORD);
     const body = await (await GET(getRequest('athlete_id=ath-kid&days=1'))).json();
     expect(body.since_day).toBe(GYM_DAY);
+  });
+
+  describe('5B-F2: one day\'s segments (day=), for a segment the windowed list no longer reaches', () => {
+    test.each([
+      ['coach of record', COACH_OF_RECORD],
+      ['a same-gym coach with no relationship', UNRELATED_COACH],
+      ['organization admin', ORG_ADMIN],
+      ['legacy admin', LEGACY_ADMIN],
+    ])('%s reads that day\'s entries only: no counts, cap or stop rules', async (_label, who) => {
+      mockRequirePrincipal.mockResolvedValue(who);
+      mockList.mockResolvedValue([{ exposure_id: 'old-1', sparring_day: '2026-03-02', segment_number: 1 }]);
+      const response = await GET(getRequest('athlete_id=ath-kid&day=2026-03-02'));
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(Object.keys(body).sort()).toEqual(['day', 'entries', 'entries_truncated']);
+      expect(body).toEqual({ day: '2026-03-02', entries: [{ exposure_id: 'old-1', sparring_day: '2026-03-02', segment_number: 1 }], entries_truncated: false });
+      expect(mockList).toHaveBeenCalledWith(ORG, { athleteId: 'ath-kid', sinceDay: '2026-03-02', untilDay: '2026-03-02', limit: 101 });
+      expect(mockCounts).not.toHaveBeenCalled();
+      expect(mockReadCap).not.toHaveBeenCalled();
+      expect(mockStopRules).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ['a coach of another gym', OTHER_GYM_COACH, 'ath-kid'],
+      ['a coach naming another gym\'s athlete', COACH_OF_RECORD, 'ath-away'],
+      ['org admin, deleted athlete', ORG_ADMIN, 'ath-gone'],
+      ['another gym\'s admin', OTHER_GYM_ADMIN, 'ath-kid'],
+    ])('%s is refused before anything is read', async (_label, who, athleteId) => {
+      mockRequirePrincipal.mockResolvedValue(who);
+      expect((await GET(getRequest(`athlete_id=${athleteId}&day=2026-09-01`))).status).toBe(403);
+      expect(mockList).not.toHaveBeenCalled();
+    });
+
+    test.each(['athlete', 'parent', 'board', 'volunteer'] as const)('role %s is refused', async (role) => {
+      mockRequirePrincipal.mockResolvedValue(principal(role, `acct-${role}`));
+      expect((await GET(getRequest('athlete_id=ath-kid&day=2026-09-01'))).status).toBe(403);
+      expect(mockList).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ['not a date', 'day=2026-02-30'],
+      ['after the gym day', 'day=2026-10-04'],
+      ['older than a save accepts (365 gym days)', 'day=2025-10-03'],
+      ['sent with days', 'day=2026-09-01&days=7'],
+    ])('a day %s is a 400', async (_label, query) => {
+      mockRequirePrincipal.mockResolvedValue(COACH_OF_RECORD);
+      expect((await GET(getRequest(`athlete_id=ath-kid&${query}`))).status).toBe(400);
+      expect(mockList).not.toHaveBeenCalled();
+    });
+
+    test('the oldest day a save accepts can be read', async () => {
+      mockRequirePrincipal.mockResolvedValue(COACH_OF_RECORD);
+      expect((await GET(getRequest('athlete_id=ath-kid&day=2025-10-04'))).status).toBe(200);
+    });
+
+    test('an athlete with more than 100 entries: the window stops at 100, the day read still reaches an older segment', async () => {
+      mockRequirePrincipal.mockResolvedValue(COACH_OF_RECORD);
+      mockList.mockImplementation(async (_org: string, filter: { sinceDay: string; untilDay?: string }) => (filter.untilDay
+        ? [{ exposure_id: 'old-1', sparring_day: filter.untilDay, segment_number: 2 }]
+        : Array.from({ length: 101 }, (_, i) => ({ exposure_id: `e${i}`, sparring_day: '2026-10-01', segment_number: i + 1 }))));
+      const windowed = await (await GET(getRequest('athlete_id=ath-kid&days=365'))).json();
+      expect(windowed.entries_truncated).toBe(true);
+      expect(windowed.entries.some((entry: { exposure_id: string }) => entry.exposure_id === 'old-1')).toBe(false);
+      const day = await (await GET(getRequest('athlete_id=ath-kid&day=2026-01-15'))).json();
+      expect(day.entries.map((entry: { exposure_id: string }) => entry.exposure_id)).toEqual(['old-1']);
+    });
   });
 
   test('entries stop at 100 and say so; counts are not cut', async () => {
@@ -693,6 +764,75 @@ describe('cap check (map item 15): warn only, after the save', () => {
     savedAs({ contact_stage: null, sparring_type: 'technical', session_date: '2026-09-30' });
     await POST(postRequest({ ...VALID_BODY, session_date: '2026-09-30' }));
     expect(mockCountDays).toHaveBeenCalledWith(ORG, 'ath-kid', '2026-09-30');
+  });
+
+  describe('18D-F6: a backdated hard or open entry is checked against the later windows it falls in', () => {
+    const backdated = (day: string) => {
+      savedAs({ contact_stage: 'open_sparring', sparring_type: 'hard', session_date: day });
+      return POST(postRequest({ ...OPEN_ENTRY, contact_stage: 'controlled_sparring', session_date: day }));
+    };
+
+    test('a later window over the cap: the entry SAVES, the existing warning names that window', async () => {
+      mockRequirePrincipal.mockResolvedValue(COACH_OF_RECORD);
+      mockReadCap.mockResolvedValue({ state: 'set', cap: { ...CAP, highest_allowed_stage: null } });
+      mockCountDays.mockResolvedValue(1);
+      mockWorstWeek.mockResolvedValue({ days: 2, endDay: '2026-10-02' });
+      const response = await backdated('2026-09-30');
+      expect(response.status).toBe(201);
+      expect(mockRecord).toHaveBeenCalledTimes(1);
+      // Through today at most: the windows ending 09-30 to 10-03.
+      expect(mockWorstWeek).toHaveBeenCalledWith(ORG, 'ath-kid', '2026-09-30', GYM_DAY);
+      const { cap_check: check } = await response.json();
+      expect(check.warnings.map((w: { kind: string }) => w.kind)).toEqual(['hard_open_days_over_cap']);
+      expect(check.warnings[0].message).toBe('Over this athlete\'s cap: 2 hard or open sparring sessions in the 7 gym days '
+        + 'ending 2026-10-02 (sessions = gym days); the coach-set most is 1. Saved. The coach decides.');
+      // The saved day's own count is still what hard_open_days_in_7 reports.
+      expect(check.hard_open_days_in_7).toBe(1);
+      expect(check.through_day).toBe('2026-09-30');
+    });
+
+    test('an older entry reads the 7 windows it falls in, ending 6 gym days after it', async () => {
+      mockRequirePrincipal.mockResolvedValue(COACH_OF_RECORD);
+      await backdated('2026-08-01');
+      expect(mockWorstWeek).toHaveBeenCalledWith(ORG, 'ath-kid', '2026-08-01', '2026-08-07');
+    });
+
+    test('every window within the cap: no warning', async () => {
+      mockRequirePrincipal.mockResolvedValue(COACH_OF_RECORD);
+      mockReadCap.mockResolvedValue({ state: 'set', cap: { ...CAP, highest_allowed_stage: null } });
+      mockWorstWeek.mockResolvedValue({ days: 1, endDay: '2026-09-30' });
+      const { cap_check: check } = await (await backdated('2026-09-30')).json();
+      expect(check.warnings).toEqual([]);
+    });
+
+    test('that count failing says the 7-day limit was not checked, never that it was within', async () => {
+      mockRequirePrincipal.mockResolvedValue(COACH_OF_RECORD);
+      mockReadCap.mockResolvedValue({ state: 'set', cap: { ...CAP, highest_allowed_stage: null } });
+      mockWorstWeek.mockRejectedValue(new Error('connection terminated'));
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const response = await backdated('2026-09-30');
+        expect(response.status).toBe(201);
+        expect((await response.json()).cap_check.warnings.map((w: { kind: string }) => w.kind)).toEqual(['days_not_counted']);
+
+        // The entry's own window already over the cap still warns, naming its own day.
+        mockCountDays.mockResolvedValue(2);
+        const over = await (await backdated('2026-09-30')).json();
+        expect(over.cap_check.warnings.map((w: { kind: string }) => w.kind)).toEqual(['hard_open_days_over_cap']);
+        expect(over.cap_check.warnings[0].message).toContain('ending 2026-09-30');
+      } finally {
+        errorSpy.mockRestore();
+      }
+    });
+
+    test('a today entry, or one that is not hard or open, reads no later window', async () => {
+      mockRequirePrincipal.mockResolvedValue(COACH_OF_RECORD);
+      savedAs({ contact_stage: 'open_sparring', sparring_type: 'hard' });
+      await POST(postRequest(OPEN_ENTRY));
+      savedAs({ contact_stage: 'controlled_sparring', sparring_type: 'technical', session_date: '2026-09-30' });
+      await POST(postRequest({ ...VALID_BODY, contact_stage: 'controlled_sparring', session_date: '2026-09-30' }));
+      expect(mockWorstWeek).not.toHaveBeenCalled();
+    });
   });
 
   test('an unreadable cap is "unknown", never "no cap": the entry saves and says it was not checked', async () => {

@@ -94,7 +94,7 @@ it('opens on the template as it is, under "Edit <name>", with each item named by
 it('sends only what changed; a changed item goes in the whole ordered list, the others by id alone', async () => {
   const { fetchMock, onSaved, onSaving } = renderForm();
   change('Intent', 'Stance and guard.');
-  change('2. Jab return Note', 'Hands home.');
+  change('2. Jab return Note for coaches', 'Hands home.');
   change('2. Jab return Minutes', '');
   save();
   await waitFor(() => expect(onSaved).toHaveBeenCalledWith({ changed: true, templateId: 'wt-1-v2', version: 2 }));
@@ -111,7 +111,7 @@ const templateMinutes = () => screen.getByLabelText('Minutes', { selector: '#edi
 
 it('keeps the stored block and session type when their boxes are untouched, and sends a changed one as typed', async () => {
   const { fetchMock } = renderForm();
-  change('1. Rope intervals Note', 'Feet quiet, hands up.');
+  change('1. Rope intervals Note for coaches', 'Feet quiet, hands up.');
   change('2. Jab return Block', 'technical work');
   save();
   await waitFor(() => expect(fetchMock).toHaveBeenCalled());
@@ -252,7 +252,7 @@ it('cannot be typed past the route\'s bounds', () => {
   renderForm();
   expect(screen.getByLabelText('Name')).toHaveAttribute('maxLength', String(MAX_SHORT_TEXT));
   expect(screen.getByLabelText('Intent')).toHaveAttribute('maxLength', String(MAX_LONG_TEXT));
-  expect(screen.getByLabelText('1. Rope intervals Note')).toHaveAttribute('maxLength', String(MAX_NOTE_TEXT));
+  expect(screen.getByLabelText('1. Rope intervals Note for coaches')).toHaveAttribute('maxLength', String(MAX_NOTE_TEXT));
 });
 
 describe('a refusal in the form\'s words (Overwatch Q-PR1-1)', () => {
@@ -346,7 +346,7 @@ it('sends one save for two presses, and locks every field while it runs', async 
   act(() => { button.click(); button.click(); });
   expect(fetchMock).toHaveBeenCalledTimes(1);
   expect(screen.getByLabelText('Intent')).toBeDisabled();
-  expect(screen.getByLabelText('1. Rope intervals Note')).toBeDisabled();
+  expect(screen.getByLabelText('1. Rope intervals Note for coaches')).toBeDisabled();
   await act(async () => { answer(jsonResponse({ ok: true, changed: true, template_id: 'wt-1-v2', version: 2 })); });
 });
 

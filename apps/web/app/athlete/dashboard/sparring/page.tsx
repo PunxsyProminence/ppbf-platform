@@ -279,7 +279,7 @@ async function submitDeepTrackObservations(input: {
   }));
   const toSend = keyed.filter((observation) => !input.stored.has(observation.key));
 
-  const results = await Promise.allSettled(toSend.map(async (observation) => {
+  const sendOne = async (observation: (typeof toSend)[number]) => {
     const response = await fetch(`${apiBase()}/api/pilot/shadow/formulas/observations`, {
     method: 'POST',
     credentials: 'include',
@@ -320,7 +320,8 @@ async function submitDeepTrackObservations(input: {
           ? payload.error.replace(/^Not saved: /, '')
           : undefined,
     };
-  }));
+  };
+  const results = await Promise.allSettled(toSend.map(sendOne));
 
   const fulfilled = results.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
   const stored = new Set(input.stored);
@@ -336,8 +337,14 @@ async function submitDeepTrackObservations(input: {
      a stored key answers with the stored row (repository.ts,
      saveFormulaObservation). */
   const lost = toSend.filter((_, index) => results[index].status === 'rejected');
-  let confirmed = 0;
   let recheck: DeepTrackResult['recheck'] = 'none';
+  /* 24D-F3: the read-back proves a number is on record, not whether the
+     calculations after it ran; only the route's answer says that. So a found
+     number is sent once more under its same key: the stored key answers with
+     the stored row (no second record) and runs the calculations again, and
+     that answer is the one counted. If it is lost too, the number is not
+     confirmed and goes again on the next press, as a lost contact number. */
+  const found: typeof toSend = [];
   if (lost.length > 0) {
     const entries = await readSparringEntries(input.athleteId);
     recheck = entries ? 'read' : 'failed';
@@ -349,12 +356,17 @@ async function submitDeepTrackObservations(input: {
       if (CONTACT_KINDS.has(observation.kind)) continue;
       const sessionTotal = isSessionTotal({ dimensions: observation.dimensions ?? {} });
       if (onRecord.some((item) => item.kind === observation.kind && isSessionTotal(item) === sessionTotal)) {
-        stored.add(observation.key);
-        confirmed += 1;
+        found.push(observation);
       }
     }
   }
-  const savedCount = fulfilled.filter((value) => value.ok).length + confirmed;
+  const resent = await Promise.allSettled(found.map(sendOne));
+  for (const result of resent) {
+    if (result.status !== 'fulfilled') continue;
+    fulfilled.push(result.value);
+    if (result.value.ok) stored.add(result.value.key);
+  }
+  const savedCount = fulfilled.filter((value) => value.ok).length;
 
   return {
     sentCount: results.length,

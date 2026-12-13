@@ -844,3 +844,117 @@ describe('review B: words, outcomes and who is offered what', () => {
     expect((screen.getByRole('button', { name: 'Report filed today' }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
+
+describe('SPARREC-1: the sparring day on each incident, and a segment older than the list', () => {
+  test('5B-F7: each incident names the day sparred, so two segment-1 incidents on different days differ', async () => {
+    await show([
+      incident({ incident_id: 'a', sparring_day: '2026-10-02' }),
+      incident({ incident_id: 'b', sparring_day: '2026-09-18' }),
+      // An older server that sends no day keeps the words it had.
+      incident({ incident_id: 'c' }),
+    ]);
+    const [a, b, c] = screen.getAllByTestId('spar-incident').map((row) => row.querySelector('p')?.textContent ?? '');
+    expect(a).toMatch(/^Etiquette breach · sparred .*2.* · segment 1 · recorded /);
+    expect(a).not.toBe(b);
+    expect(b).toContain('sparred');
+    expect(c).toMatch(/^Etiquette breach · segment 1 · recorded /);
+  });
+
+  /** The incident read as serve() answers it, and the sparring list's day read for the athlete. */
+  function serveWithDays(days: Record<string, unknown[] | 'fail'>, truncated = false) {
+    serve([]);
+    const inner = global.fetch as jest.Mock;
+    global.fetch = jest.fn((url: RequestInfo | URL, init?: RequestInit) => {
+      const text = String(url);
+      if (text.includes('/api/pilot/coach/sparring-exposure?')) {
+        calls.push({ url: text, method: 'GET' });
+        const day = new URL(text, 'http://x').searchParams.get('day') ?? '';
+        const entries = days[day] ?? [];
+        if (entries === 'fail') return Promise.resolve({ ok: false, status: 500, json: async () => ({}) } as Response);
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ day, entries, entries_truncated: truncated }) } as Response);
+      }
+      return inner(url, init);
+    }) as unknown as typeof fetch;
+  }
+
+  async function open(segments: IncidentSegment[] | null, segmentsCutOff = false) {
+    await act(async () => {
+      render(<SparringIncidentsPanel athleteId="ath-1" segments={segments} segmentsCutOff={segmentsCutOff} nameOf={(id) => NAMES[id]} />);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Record a hard incident' }));
+  }
+
+  test('5B-F2: the page list is cut off: the panel says so, not "widen the window", and a picked day reaches an older segment', async () => {
+    serveWithDays({ '2026-03-02': [
+      { exposure_id: 'old-1', sparring_day: '2026-03-02', segment_number: 1, voided_at: null },
+      { exposure_id: 'old-void', sparring_day: '2026-03-02', segment_number: 2, voided_at: '2026-03-03T00:00:00Z' },
+    ] });
+    await open(SEGMENTS, true);
+    expect(screen.queryByText(/Widen the window/)).toBeNull();
+    expect(screen.getByText('This list stops at the latest segments. For an older one, pick its day below.')).toBeTruthy();
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Or a segment from another day'), { target: { value: '2026-03-02' } });
+    });
+    const dayRead = calls.find((c) => c.url.includes('/api/pilot/coach/sparring-exposure?'));
+    expect(dayRead?.url).toContain('athlete_id=ath-1&day=2026-03-02');
+    // That day's segments replace the list's; a voided one is not offered.
+    const options = [...(screen.getByLabelText('Segment') as HTMLSelectElement).options].map((o) => o.value);
+    expect(options).toEqual(['', 'old-1']);
+    fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'old-1' } });
+    fireEvent.change(screen.getByLabelText('What happened'), { target: { value: 'H4_first_aid_injury' } });
+    fireEvent.change(screen.getByLabelText('Who was involved'), { target: { value: 'athlete' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save incident' }));
+    });
+    expect(posts()).toEqual([{ action: 'record', exposure_id: 'old-1', incident_type: 'H4_first_aid_injury', involved: 'athlete' }]);
+  });
+
+  test('5B-F2: a segment of the list is not sent once another day is picked; clearing the day brings the list back', async () => {
+    serveWithDays({ '2026-03-02': [] });
+    await open(SEGMENTS);
+    fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'e1' } });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Or a segment from another day'), { target: { value: '2026-03-02' } });
+    });
+    expect(screen.getByText('No segment on that day.')).toBeTruthy();
+    expect((screen.getByLabelText('Segment') as HTMLSelectElement).value).toBe('');
+    fireEvent.change(screen.getByLabelText('What happened'), { target: { value: 'H4_first_aid_injury' } });
+    fireEvent.change(screen.getByLabelText('Who was involved'), { target: { value: 'athlete' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save incident' }));
+    });
+    expect(posts()).toEqual([]);
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Or a segment from another day'), { target: { value: '' } });
+    });
+    expect([...(screen.getByLabelText('Segment') as HTMLSelectElement).options].map((o) => o.value)).toEqual(['', 'e1', 'e2']);
+  });
+
+  test('5B-F2: a closed and reopened form starts from the page list, not the last day picked', async () => {
+    serveWithDays({ '2026-03-02': [{ exposure_id: 'old-1', sparring_day: '2026-03-02', segment_number: 1 }] });
+    await open(SEGMENTS);
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Or a segment from another day'), { target: { value: '2026-03-02' } });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Record a hard incident' }));
+    expect((screen.getByLabelText('Or a segment from another day') as HTMLInputElement).value).toBe('');
+    expect([...(screen.getByLabelText('Segment') as HTMLSelectElement).options].map((o) => o.value)).toEqual(['', 'e1', 'e2']);
+  });
+
+  test('5B-F2: a day read that fails never reads as "no segment"', async () => {
+    serveWithDays({ '2026-03-02': 'fail' });
+    await open(SEGMENTS);
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Or a segment from another day'), { target: { value: '2026-03-02' } });
+    });
+    expect(screen.getByText("That day's segments could not be read. This does not mean there were none.")).toBeTruthy();
+    expect(screen.queryByText('No segment on that day.')).toBeNull();
+  });
+
+  test('5B-F2: an empty window that is not cut off still points to the wider window, and to a day', async () => {
+    serveWithDays({});
+    await open([]);
+    expect(screen.getByText('No segment in this window. Widen the window under Recent sparring, or pick a day below.')).toBeTruthy();
+  });
+});

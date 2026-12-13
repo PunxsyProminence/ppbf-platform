@@ -15,7 +15,9 @@ export async function POST(request: NextRequest) {
     const principal = await requirePrincipal(request);
     requireRole(principal, ['organization_admin', 'coach', 'athlete']);
 
-    const payload = validateSessionPayload(await request.json());
+    // notesOptional: a body without `notes` leaves the stored note as it is
+    // (ENDTRAIN-1, 31A-F3) -- check-out sends none.
+    const payload = validateSessionPayload(await request.json(), { notesOptional: true });
     // Minutes are the athlete's own report; staff writes may not carry them.
     assertDurationWrittenByAthlete(principal.role, payload);
     const current = await getSessionById(principal.organizationId, payload.session_id);
