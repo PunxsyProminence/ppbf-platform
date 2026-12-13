@@ -242,10 +242,11 @@ describe('Cancel Class (#1536)', () => {
 
   // The register no longer opens on another day's class (SCHED-2 32C-F1, App Overwatch's ruling):
   // with no group class today, nothing is chosen and the picker asks the coach to choose.
-  test('a cancelled class is not offered in the picker (#1596), and tomorrow\'s class is offered but not chosen', async () => {
+  test('a cancelled class is not offered in the picker (#1596), and a later day\'s class is offered but not chosen', async () => {
     installFetchMock('coach', [
       classRow('gone', 'Called Off', 1 * HOUR, { status: 'cancelled' }),
-      classRow('upcoming', 'Still On', 24 * HOUR, { can_cancel: true }),
+      // Two days ahead: +24h can still be the same gym day on the night the clocks go back.
+      classRow('upcoming', 'Still On', 48 * HOUR, { can_cancel: true }),
     ]);
     await renderPage();
 
