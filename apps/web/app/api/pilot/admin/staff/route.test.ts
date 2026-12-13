@@ -435,7 +435,7 @@ describe('DELETE', () => {
     const payload = await response.json();
 
     expect(response.status).toBe(200);
-    expect(payload).toEqual({ ok: true, account_id: null, parent_id: 'par-paper-1', parent_ids: ['par-paper-1'], athlete_id: 'ath-2' });
+    expect(payload).toEqual({ ok: true, account_id: null, parent_id: 'par-paper-1', athlete_id: 'ath-2' });
     expect(mockRemoveLink).toHaveBeenCalledWith({
       organizationId: 'org-1',
       parentId: 'par-paper-1',
@@ -484,18 +484,16 @@ describe('DELETE', () => {
     );
   });
 
-  test('GUARDREC-1 a one-link removal names its one record in guardian_parent_ids too', async () => {
+  test('GUARDREC-1 a one-link removal answers and audits exactly as before (no parent_ids)', async () => {
     mockRemoveLink.mockResolvedValue({ parentId: 'par-1', athleteId: 'ath-2' });
 
     const response = await DELETE(jsonRequest('DELETE', { account_id: 'dana@example.com', athlete_id: 'ath-2' }));
 
     expect(response.status).toBe(200);
-    expect((await response.json()).parent_ids).toEqual(['par-1']);
-    expect(mockAudit).toHaveBeenCalledWith(
-      expect.objectContaining({
-        details: expect.objectContaining({ guardian_parent_id: 'par-1', guardian_parent_ids: ['par-1'] }),
-      }),
-    );
+    expect(await response.json()).toEqual({ ok: true, account_id: 'dana@example.com', parent_id: 'par-1', athlete_id: 'ath-2' });
+    const details = mockAudit.mock.calls[0][0].details;
+    expect(details).toMatchObject({ guardian_parent_id: 'par-1', guardian_athlete_id: 'ath-2' });
+    expect(details).not.toHaveProperty('guardian_parent_ids');
   });
 
   test('a parent_id alone, with no athlete, is refused', async () => {
