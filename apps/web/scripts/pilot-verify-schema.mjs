@@ -307,7 +307,7 @@ function clauseLiterals(statement, text, start) {
   if (clause.startsWith('foreign key')) return `fk:${foreignKeyShape(clause)}`;
   // Postgres rewrites an interval ('60 minutes' is stored as '01:00:00'), so an
   // interval literal is compared by count, not by text, on both sides.
-  return JSON.stringify([...clause.matchAll(/(interval )?'#(\d+)'(::interval)?/g)]
+  return JSON.stringify([...clause.matchAll(/(interval )?'#(\d+)'( ?: ?: ?interval)?/g)]
     .map((m) => (m[1] || m[3] ? '<interval>' : lit(statement, m[2]))).sort());
 }
 
@@ -346,6 +346,8 @@ export function wholeStatementObjectsFrom(sqlFiles) {
     present.delete(key);
     definitions.delete(key);
     validated.delete(key);
+    notNull.delete(key);
+    hasDefault.delete(key);
     comments.delete(key.startsWith('index:') || key.startsWith('table:') || key.startsWith('view:')
       ? `relation:${key.slice(key.indexOf(':') + 1)}` : key);
     // A function is keyed by name and Postgres overloads by argument types, so
@@ -355,6 +357,12 @@ export function wholeStatementObjectsFrom(sqlFiles) {
     else absent.add(key);
   };
 
+  // True while reading a DO body that reads pilot rows. A `validate constraint`
+  // there runs only when the gym's data allows it (athlete-placement-spine and
+  // pathway-catalog keep a key NOT VALID by design while a row names a stage
+  // the catalog lacks), so it is not expected: a correctly migrated database
+  // with such rows would fail every deploy. Review finding on #2711.
+  let doReadsRows = false;
   const read = (statement, inDo) => {
     let { text } = statement;
     if (inDo) {
@@ -364,7 +372,10 @@ export function wholeStatementObjectsFrom(sqlFiles) {
     }
     const doBlock = !inDo && text.match(/^do (?:language plpgsql )?'#(\d+)'/);
     if (doBlock) {
-      for (const inner of tokenStatements(lit(statement, doBlock[1]))) read(inner, true);
+      const inner = tokenStatements(lit(statement, doBlock[1]));
+      doReadsRows = inner.some((piece) => / (?:from|join) pilot\./.test(` ${piece.text}`));
+      for (const piece of inner) read(piece, true);
+      doReadsRows = false;
       return;
     }
     let m;
@@ -385,7 +396,9 @@ export function wholeStatementObjectsFrom(sqlFiles) {
         owner.set(key, table);
         definitions.set(key, clauseLiterals(statement, text, c.index + c[0].length));
       }
-      for (const c of text.matchAll(/validate constraint (\w+)/g)) validated.add(`constraint:${table}.${c[1]}`);
+      if (!(inDo && doReadsRows)) {
+        for (const c of text.matchAll(/validate constraint (\w+)/g)) validated.add(`constraint:${table}.${c[1]}`);
+      }
       for (const c of text.matchAll(/alter column (\w+) (set|drop) (not null|default)/g)) {
         (c[3] === 'not null' ? notNull : hasDefault).set(`column:${table}.${c[1]}`, c[2] === 'set');
       }
@@ -414,6 +427,9 @@ export function wholeStatementObjectsFrom(sqlFiles) {
               present.delete(key);
               absent.delete(key);
             }
+          }
+          for (const map of [definitions, notNull, hasDefault, validated]) {
+            for (const key of [...map.keys()]) if (key.startsWith(`column:${object}.`) || key.startsWith(`constraint:${object}.`)) map.delete(key);
           }
           for (const key of [...comments.keys()]) if (key === `relation:${object}` || key.startsWith(`column:${object}.`) || key.startsWith(`constraint:${object}.`)) comments.delete(key);
         }

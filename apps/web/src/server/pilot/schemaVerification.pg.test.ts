@@ -523,6 +523,29 @@ describe('the pre-deploy schema verifier', () => {
     expect(code).not.toBe(0);
   }, 180_000);
 
+  test('a key a migration validates only when the data allows it may stay NOT VALID', async () => {
+    // pathway-catalog validates pilot_content_stage_links_stage_fkey only when
+    // no row names a stage the gym's catalog lacks; otherwise it stays NOT VALID
+    // by design. A correctly migrated database holding such a row must pass.
+    const { rows } = await client.query(
+      `select pg_get_constraintdef(oid) as def from pg_constraint
+        where conrelid = 'pilot.content_stage_links'::regclass and conname = 'pilot_content_stage_links_stage_fkey'`,
+    );
+    const definition = rows[0].def as string;
+    await client.query(`alter table pilot.content_stage_links drop constraint pilot_content_stage_links_stage_fkey`);
+    try {
+      await client.query(
+        `alter table pilot.content_stage_links add constraint pilot_content_stage_links_stage_fkey ${definition} not valid`,
+      );
+      const { code, result } = await runVerifier();
+      expect(result.event).toBe('schema.verify.ok');
+      expect(code).toBe(0);
+    } finally {
+      await client.query(`alter table pilot.content_stage_links drop constraint pilot_content_stage_links_stage_fkey`);
+      await client.query(`alter table pilot.content_stage_links add constraint pilot_content_stage_links_stage_fkey ${definition}`);
+    }
+  });
+
   test('a foreign key redefined under the same name is compared by its actions', async () => {
     // waiver_parent_fk scoped ON DELETE SET NULL to parent_id; the unscoped
     // form, under the same name, is what an environment that never ran it has.
