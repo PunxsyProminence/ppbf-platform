@@ -264,6 +264,20 @@ describe('competition_loss_unresolved', () => {
     expect(suggestions[0].evidence.most_recent_lesson_note).toBe('kept dropping the right hand in round 2');
   });
 
+  test('31D-F1: a loss entered after the gap closed speaks even for a bout on or before the close day, and the words name the bout day', () => {
+    const closed = new Map([['ath-1', new Map([['technique', '2026-09-01']])]]);
+    const late = [{ ...LOSS[0], last_entered_day: '2026-09-05' }];
+    const suggestions = deriveSuggestions([rollupRow()], NO_STALLED, NO_OPEN_GAPS, [], late, [], [], closed, '2026-09-10');
+    expect(suggestions.map((s) => s.rule)).toEqual(['competition_loss_unresolved']);
+    expect(suggestions[0].suggested_description).toContain('(2026-08-01)');
+    expect(suggestions[0].suggested_description).not.toContain('2026-09-05');
+    // Entered on or before the close day: the coach already answered it.
+    const early = [{ ...LOSS[0], last_entered_day: '2026-09-01' }];
+    expect(deriveSuggestions([rollupRow()], NO_STALLED, NO_OPEN_GAPS, [], early, [], [], closed, '2026-09-10')).toHaveLength(0);
+    // A row with no entered day (an older caller) falls back to the bout day, as before.
+    expect(deriveSuggestions([rollupRow()], NO_STALLED, NO_OPEN_GAPS, [], LOSS, [], [], closed, '2026-09-10')).toHaveLength(0);
+  });
+
   test('an open technique gap suppresses the suggestion', () => {
     const suggestions = deriveSuggestions(
       [rollupRow()],
