@@ -473,6 +473,62 @@ describe('editing a class (CLASSEDIT-1)', () => {
       .toEqual(expect.objectContaining({ outcome: 'edited' }));
   });
 
+  test('a private session, read from its real coaching request: office only, start, end and place only (Q2 = A)', async () => {
+    const client = await freshDatabase('edit_class_private');
+    await client.query(
+      `insert into pilot.scheduler_coaching_requests
+         (organization_id, request_id, athlete_id, requested_by_role, requested_by_account_id, preferred_at, goals, status, assigned_coach_account_id)
+       values ($1, 'req-1', 'ATH-E1', 'coach', $2, now() + interval '1 day', 'Footwork', 'approved', $2)`,
+      [ORG_ID, COACH_ID],
+    );
+    await client.query(
+      `update pilot.scheduler_classes set coaching_request_id = 'req-1', title = 'Private session', capacity = 1 where class_id = $1`,
+      [CLASS_ID],
+    );
+    const opened = await stored(client);
+    const coach = { accountId: COACH_ID, isOffice: false, isCoach: true };
+    expect(await edit(opened, { ...opened, location: 'Ring Two' }, coach)).toEqual({ outcome: 'refused', refusal: 'private_session_office' });
+    expect(await edit(opened, { ...opened, coach_account_id: OTHER_COACH_ID })).toEqual({ outcome: 'refused', refusal: 'private_session_fields' });
+    expect(await edit(opened, { ...opened, location: 'Ring Two' })).toEqual(expect.objectContaining({ outcome: 'edited' }));
+    expect((await client.query(
+      `select coaching_request_id, coach_account_id from pilot.scheduler_classes where class_id = $1`, [CLASS_ID],
+    )).rows[0]).toEqual({ coaching_request_id: 'req-1', coach_account_id: COACH_ID });
+  });
+
+  test('a session run tied to the class holds its start and end; its place can still change (Q4 = A)', async () => {
+    const client = await freshDatabase('edit_class_tied_run');
+    await client.query(
+      `insert into pilot.disciplines (organization_id, discipline, display_name, lane, exposure_model)
+       values ($1, 'boxing', 'Boxing', 'striking', 'head_impact') on conflict do nothing`,
+      [ORG_ID],
+    );
+    await client.query(
+      `insert into pilot.session_scripts (organization_id, script_id, lineage_id, version, name, created_by_account_id)
+       values ($1, 'scr-1', 'scr-1', 1, 'Plan', $2)`,
+      [ORG_ID, COACH_ID],
+    );
+    await client.query(
+      `insert into pilot.session_script_runs (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on, class_id)
+       values ($1, 'run-1', 'scr-1', 1, $2, current_date, $3)`,
+      [ORG_ID, COACH_ID, CLASS_ID],
+    );
+    const opened = await stored(client);
+    const moved = new Date(Date.parse(opened.start_at) + 30 * 60_000).toISOString();
+    expect(await edit(opened, { ...opened, start_at: moved })).toEqual({ outcome: 'refused', refusal: 'session_tied' });
+    expect(await edit(opened, { ...opened, location: 'Ring Two' })).toEqual(expect.objectContaining({ outcome: 'edited' }));
+    expect((await client.query(`select class_id from pilot.session_script_runs where run_id = 'run-1'`)).rows[0].class_id).toBe(CLASS_ID);
+  });
+
+  test("an edit never moves the class's updated_at backwards", async () => {
+    const client = await freshDatabase('edit_class_updated_at');
+    await client.query(`update pilot.scheduler_classes set updated_at = now() + interval '5 minutes' where class_id = $1`, [CLASS_ID]);
+    const later = (await client.query(`select updated_at from pilot.scheduler_classes where class_id = $1`, [CLASS_ID])).rows[0].updated_at;
+    const opened = await stored(client);
+    await edit(opened, { ...opened, location: 'Ring Two' });
+    const after = (await client.query(`select updated_at from pilot.scheduler_classes where class_id = $1`, [CLASS_ID])).rows[0].updated_at;
+    expect(after.getTime()).toBeGreaterThanOrEqual(later.getTime());
+  });
+
   test("another gym's id edits nothing", async () => {
     const client = await freshDatabase('edit_class_other_gym');
     const opened = await stored(client);

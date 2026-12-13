@@ -71,6 +71,13 @@ describe('who may edit a class: the cancel rule (Q1)', () => {
     expect(classEditRefusal(otherCoach, facts(), CLASS, retitled)).toBe('not_class_coach');
   });
 
+  test('a stale form is answered as changed before any coach-change refusal', () => {
+    // Coach A scheduled it; the office has since handed it to coach B; A's form still names A.
+    const scheduler: CancelActor = { accountId: 'coach-own', isOffice: false, isCoach: true };
+    const handedOn = facts({ scheduledByAccountId: 'coach-own', current: { ...CLASS, coach_account_id: 'coach-b' } });
+    expect(classEditRefusal(scheduler, handedOn, CLASS, { ...CLASS, location: 'Ring two' })).toBe('changed');
+  });
+
   test('a coach, cover included, never changes who coaches it; the office may', () => {
     const recoached = { ...CLASS, coach_account_id: 'coach-other' };
     expect(classEditRefusal(ownCoach, facts(), CLASS, recoached)).toBe('coach_office_only');

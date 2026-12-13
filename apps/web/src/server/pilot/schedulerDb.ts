@@ -795,12 +795,16 @@ async function setClassOpenOrFull(
  * of their own and are not touched.
  *
  * One transaction under the class row lock register, cancel and
- * cancel_registration take (FOR UPDATE, class first). Everything the decision
- * reads is read under that lock: the row, the database clock, whether
- * attendance was taken, whether a session is tied, and the registered count.
- * So a registration racing a capacity cut is counted, and of two edits at
- * once the second compares its form with the first's committed values and is
- * refused as changed.
+ * cancel_registration take (FOR UPDATE, class first). The decision reads the
+ * row, the database clock, whether attendance was taken, whether a session is
+ * tied, and the registered count after taking that lock. So a registration
+ * racing a capacity cut is counted, and of two edits at once the second
+ * compares its form with the first's committed values and is refused as
+ * changed. A session tie locks the class first (lockSchedulerClass), so it is
+ * seen too. A staff register mark does NOT take the class lock
+ * (bulkUpsertSchedulerAttendance is one statement), so a mark committing in
+ * the same instant as an edit can land beside it; the edit then stands, and the
+ * mark and the registrations are untouched, as with cancel_class.
  */
 export interface ClassEditFields {
   title: string;
@@ -882,8 +886,10 @@ export function classEditRefusal(
   );
   if (who) return who;
   if (facts.isPrivateSession && !actor.isOffice) return 'private_session_office';
-  if (!actor.isOffice && next.coach_account_id !== facts.current.coach_account_id) return 'coach_office_only';
+  // A stale form first (reviewer 1): a coach whose class the office handed on
+  // since the form opened is shown the new values, not told they cannot re-coach it.
   if (changedClassFields(opened, facts.current).length > 0) return 'changed';
+  if (!actor.isOffice && next.coach_account_id !== facts.current.coach_account_id) return 'coach_office_only';
   const changed = changedClassFields(facts.current, next);
   if (facts.isPrivateSession && changed.some((field) => field === 'title' || field === 'capacity' || field === 'coach_account_id')) {
     return 'private_session_fields';
@@ -932,13 +938,14 @@ export async function editSchedulerClass(params: {
       title: string; start_ms: number; end_ms: number; location: string; capacity: number;
       coach_account_id: string; scheduled_by_account_id: string; covering_coach_account_id: string | null;
       status: SchedulerClass['status']; updated_at: string; coaching_request_id: string | null;
-      ended: boolean; now_ms: number;
+      ended: boolean; now_ms: number; updated_ms: number;
     }>(
       `select title, (extract(epoch from start_at) * 1000)::float8 as start_ms,
               (extract(epoch from end_at) * 1000)::float8 as end_ms, location, capacity,
               coach_account_id, scheduled_by_account_id, covering_coach_account_id, status,
               updated_at::text, coaching_request_id, end_at <= now() as ended,
-              (extract(epoch from now()) * 1000)::float8 as now_ms
+              (extract(epoch from now()) * 1000)::float8 as now_ms,
+              (extract(epoch from updated_at) * 1000)::float8 as updated_ms
          from pilot.scheduler_classes
         where organization_id = $1 and class_id = $2
         for update`,
@@ -991,20 +998,24 @@ export async function editSchedulerClass(params: {
     if (changed.length === 0) return { outcome: 'unchanged', status: row.status };
 
     const next = params.next;
+    // Never earlier than the row's own updated_at (reviewer 1): a cover committed
+    // while this edit waited on the lock may be later than the caller's clock, and
+    // coverTakenAtMs relies on updated_at never moving backwards.
+    const stamp = new Date(Math.max(Date.parse(params.updatedAt), Math.ceil(Number(row.updated_ms)))).toISOString();
     await client.query(
       `update pilot.scheduler_classes
           set title = $3, start_at = $4::timestamptz, end_at = $5::timestamptz, location = $6,
               capacity = $7, coach_account_id = $8, updated_at = $9::timestamptz
         where organization_id = $1 and class_id = $2`,
       [organizationId, classId, next.title, next.start_at, next.end_at, next.location, next.capacity,
-        next.coach_account_id, params.updatedAt],
+        next.coach_account_id, stamp],
     );
     // A raised capacity seats the waitlist first (Q3 = A), then the class reads open or full by the count.
     // Only a raise seats anyone: another edit leaves the waitlist exactly as it was.
     const movedUp = next.capacity > current.capacity
-      ? await promoteFromWaitlist(client, organizationId, classId, next.capacity - facts.registered, params.updatedAt)
+      ? await promoteFromWaitlist(client, organizationId, classId, next.capacity - facts.registered, stamp)
       : [];
-    await setClassOpenOrFull(client, organizationId, classId, next.capacity, params.updatedAt);
+    await setClassOpenOrFull(client, organizationId, classId, next.capacity, stamp);
     // The same count setClassOpenOrFull just wrote by, under the same lock.
     const status: SchedulerClass['status'] = facts.registered + movedUp.length >= next.capacity ? 'full' : 'open';
 
