@@ -580,9 +580,17 @@ export default function SessionScriptLiveDelivery({
   const notesNow = useRef<FinishNotes>(NO_NOTES);
   const olderNow = useRef<OlderFinishNotes>({});
   const finishTied = useRef(false);
+  // Kept notes are, or were, in this console's form since the last drop: at a drop the three fields
+  // and the older text are emptied, whatever was typed since, so the next person sees none of them
+  // (reviewer A, finding 1). Not tied to a run: the form is not either (finding 4).
+  const notesInForm = useRef(false);
+  // What the form holds now is the refused run's only while this console still has that run: after a
+  // takeover in place the form may hold the new run's notes (reviewer A, finding 7).
   const keepRefusedNotes = useCallback((runId: string): boolean => {
-    if (!finishTied.current || saveQueueGeneration() !== finishGeneration.current) return false;
-    return keepFinishNotes(runId, notesNow.current, olderNow.current);
+    if (!finishTied.current || runIdNow.current !== runId) return false;
+    const kept = keepFinishNotes(runId, notesNow.current, olderNow.current, finishGeneration.current);
+    if (kept) notesInForm.current = true;
+    return kept;
   }, []);
   const settledByThisConsole = useCallback((settled: SettledRunSummary) => {
     // Only this console's own run settling quiets it: a kept finish for the run it had before a
@@ -1300,17 +1308,35 @@ export default function SessionScriptLiveDelivery({
   // older text instead (OVERWATCH GO on #2705, point 1).
   const [olderFor, setOlderFor] = useState<{ runId: string; older: OlderFinishNotes }>({ runId: initialRun.run_id, older: {} });
   const olderNotes = olderFor.runId === run.run_id ? olderFor.older : {};
-  const olderShown = FINISH_NOTE_FIELDS.filter((field) => (olderNotes[field] ?? '') !== '');
+  // The older text is shown only while the queue has confirmed who is signed in (reviewer B, finding 1).
+  const [accountConfirmed, setAccountConfirmed] = useState(saveQueueAccountConfirmed);
+  const olderShown = accountConfirmed ? FINISH_NOTE_FIELDS.filter((field) => (olderNotes[field] ?? '') !== '') : [];
   useEffect(() => {
     notesNow.current = { deviation_note: deviationNote, what_worked: whatWorked, what_did_not: whatDidNot };
     olderNow.current = olderNotes;
   });
+  // A drop (a sign-out, another account, a 401): once kept notes have been in this form, the three
+  // fields and the older text go, so the next person sees none of them and their End session sends none.
+  useEffect(() => {
+    let seen = saveQueueGeneration();
+    return subscribeSaveQueue(() => {
+      setAccountConfirmed(saveQueueAccountConfirmed());
+      if (saveQueueGeneration() === seen) return;
+      seen = saveQueueGeneration();
+      if (!notesInForm.current) return;
+      notesInForm.current = false;
+      notesNow.current = NO_NOTES;
+      olderNow.current = {};
+      setDeviationNote('');
+      setWhatWorked('');
+      setWhatDidNot('');
+      setOlderFor((current) => ({ runId: current.runId, older: {} }));
+    });
+  }, []);
   useEffect(() => {
     const runId = run.run_id;
-    // The kept notes last put in the form, so the same ones are not put back again; and what each
-    // field was given then, so a drop can take back what is still as it came back.
+    // The kept notes last put in the form, so the same ones are not put back again.
     let taken: KeptFinishNotes | null = null;
-    let restored: Partial<Record<FinishNoteField, string>> = {};
     const setters: Record<FinishNoteField, (value: string) => void> = {
       deviation_note: setDeviationNote,
       what_worked: setWhatWorked,
@@ -1320,7 +1346,9 @@ export default function SessionScriptLiveDelivery({
       const kept = finishNotesFor(runId);
       if (!kept || (taken && kept.notes === taken.notes && kept.older === taken.older)) return;
       taken = kept;
+      notesInForm.current = true;
       const now = notesNow.current;
+      const next: Record<FinishNoteField, string> = { ...now };
       const older: Partial<Record<FinishNoteField, string>> = { ...olderNow.current };
       let changed = false;
       for (const field of FINISH_NOTE_FIELDS) {
@@ -1329,34 +1357,24 @@ export default function SessionScriptLiveDelivery({
         if (text.trim() === '' || text.trim() === now[field].trim()) continue;
         changed = true;
         if (now[field].trim() === '') {
+          next[field] = text;
           setters[field](text);
-          restored = { ...restored, [field]: text };
         } else {
           older[field] = withOlder(older[field], text);
         }
       }
       const olderChanged = FINISH_NOTE_FIELDS.some((field) => (older[field] ?? '') !== (olderNow.current[field] ?? ''));
+      // What the form holds from now, at once: a cleanup before the next commit (a strict-mode
+      // remount, a quick unmount) keeps these, not the empty form (reviewer A, finding 2).
+      notesNow.current = next;
+      olderNow.current = older;
       if (olderChanged) setOlderFor({ runId, older });
       if (changed || olderChanged) setSettleOpen(true);
     };
     take();
     const offNotes = subscribeFinishNotes(take);
-    // A drop (a sign-out, another account, a 401): what came back and is still as it came back goes,
-    // with the older text, so the next person sees none of it.
-    let seen = saveQueueGeneration();
-    const offQueue = subscribeSaveQueue(() => {
-      if (saveQueueGeneration() === seen) return;
-      seen = saveQueueGeneration();
-      for (const field of FINISH_NOTE_FIELDS) {
-        if (restored[field] !== undefined && notesNow.current[field] === restored[field]) setters[field]('');
-      }
-      restored = {};
-      taken = null;
-      setOlderFor({ runId, older: {} });
-    });
     return () => {
       offNotes();
-      offQueue();
       // Leaving the page: what the form holds now is kept in place of what was kept (emptied: forgotten).
       updateFinishNotes(runId, notesNow.current, olderNow.current);
     };

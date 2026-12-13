@@ -11,11 +11,14 @@ import { saveQueueAccountConfirmed, saveQueueGeneration, subscribeSaveQueue } fr
  * sign-out"). Nothing is written to localStorage, sessionStorage, IndexedDB or a cookie; a reload or a
  * closed tab loses them, as it loses the kept save itself. Nothing here is sent anywhere.
  *
- * TIED TO THE ACCOUNT THAT TYPED THEM. They are kept only under the save queue's generation of the
- * moment, and the queue moves to a new generation at every drop: a sign-out, a sign-in or sign-out mark
- * on the device, a 401, or another account confirmed (saveQueue.ts confirmAccount -> dropAll). An entry
- * made under an older generation is forgotten at once. They are handed to a screen only while the queue
- * has confirmed the account, so nobody being checked again is shown them.
+ * TIED TO THE ACCOUNT THAT TYPED THEM. They are kept only under the save queue's generation in which
+ * the refused finish was sent, and the queue moves to a new generation at every drop: a sign-out, a
+ * sign-in or sign-out mark on the device, a 401, or another account confirmed (saveQueue.ts
+ * confirmAccount -> dropAll). An unchanged generation is therefore the same account, even while the
+ * account is being checked again; the caller keeps only a finish that was tied to an account when sent
+ * (kept by the queue, or sent while the account was confirmed). An entry made under an older generation
+ * is forgotten at once. They are handed to a screen only while the queue has confirmed the account, so
+ * nobody being checked again is handed them.
  *
  * One entry at a time: the last refused finish's run.
  */
@@ -64,12 +67,12 @@ function isEmpty(notes: FinishNotes, older: OlderFinishNotes): boolean {
 }
 
 /**
- * Keep the notes of a refused finish of this run. Only while the queue has confirmed the account (the
- * caller also checks that no drop came since the finish was sent). Nothing to keep forgets the entry.
+ * Keep the notes of a refused finish of this run, sent under the queue generation `sentGeneration`:
+ * only if no drop came since. Nothing to keep forgets the entry.
  */
-export function keepFinishNotes(runId: string, notes: FinishNotes, older: OlderFinishNotes = {}): boolean {
+export function keepFinishNotes(runId: string, notes: FinishNotes, older: OlderFinishNotes, sentGeneration: number): boolean {
   install();
-  if (!saveQueueAccountConfirmed()) return false;
+  if (saveQueueGeneration() !== sentGeneration) return false;
   if (isEmpty(notes, older)) {
     forgetFinishNotes(runId);
     return false;
