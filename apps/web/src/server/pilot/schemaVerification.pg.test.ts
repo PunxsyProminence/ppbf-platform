@@ -16,11 +16,12 @@
 // Spins up the same disposable, local-only embedded Postgres the other
 // migration suites use. It NEVER connects to production or staging.
 
-import { type ChildProcessByStdio, execFile, spawn } from 'node:child_process';
+import { type ChildProcessByStdio, execFile, execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import readline from 'node:readline';
 import type { Readable } from 'node:stream';
 
@@ -35,6 +36,22 @@ const SERVER_SCRIPT_PATH = path.resolve(__dirname, '../../../scripts/test-embedd
 const VERIFY_SCRIPT = path.resolve(__dirname, '../../../scripts/pilot-verify-schema.mjs');
 const INFRA_DIR = path.resolve(__dirname, '../../../../../infra/azure');
 const TEST_DB_NAME = 'ppbf_test_schema_verify';
+const APPLY_ORDER_SCRIPT = path.resolve(__dirname, '../../../scripts/migration-apply-order.mjs');
+
+// The .mjs modules are read in a child Node, since this suite runs as CommonJS.
+function fromModule<T>(modulePath: string, expression: string): T {
+  const script = `const m = await import(${JSON.stringify(pathToFileURL(modulePath).href)});`
+    + ` process.stdout.write(JSON.stringify(${expression}));`;
+  return JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+    env: { ...process.env, PPBF_SCHEMA_VERIFY_SKIP_MAIN: 'true' },
+    maxBuffer: 10_000_000,
+  }).toString()) as T;
+}
+let cachedOrder: string[] | undefined;
+const applyOrder = (): string[] => {
+  cachedOrder ??= fromModule<string[]>(APPLY_ORDER_SCRIPT, 'm.migrationApplyOrder()');
+  return cachedOrder;
+};
 
 let PG_PORT: number;
 let serverProcess: ChildProcessByStdio<null, Readable, Readable>;
@@ -61,7 +78,7 @@ async function findFreePort(): Promise<number> {
   });
 }
 
-async function runVerifier(): Promise<{ code: number; result: Record<string, unknown> }> {
+async function runVerifier(database = TEST_DB_NAME): Promise<{ code: number; result: Record<string, unknown> }> {
   return new Promise((resolve, reject) => {
     execFile(
       process.execPath,
@@ -70,7 +87,7 @@ async function runVerifier(): Promise<{ code: number; result: Record<string, unk
         maxBuffer: 10_000_000,
         env: {
           ...process.env,
-          AZURE_POSTGRES_CONNECTION_STRING: connectionStringFor(TEST_DB_NAME),
+          AZURE_POSTGRES_CONNECTION_STRING: connectionStringFor(database),
           PPBF_POSTGRES_DISABLE_SSL: 'true',
           PPBF_SCHEMA_VERIFY_SKIP_MAIN: 'false',
         },
@@ -91,30 +108,26 @@ async function runVerifier(): Promise<{ code: number; result: Record<string, unk
   });
 }
 
-async function applyEverything(): Promise<void> {
-  const files = (await fs.readdir(INFRA_DIR))
-    .filter((name) => /^pilot_slice_postgres.*\.sql$/.test(name))
-    .sort();
-
-  // Base schema first; the increments alter what it creates.
-  await client.query(await fs.readFile(path.join(INFRA_DIR, 'pilot_slice_postgres.sql'), 'utf8'));
-
-  // Several increments depend on earlier ones, and a handful will fail on a
-  // first pass because of it. Repeat until nothing new applies -- every
-  // migration here is idempotent, which is the property the rebuild path
-  // already relies on. A pass that applies nothing ends the loop, so the cap
-  // only bounds a runaway. It was 4 until calibration-gold-body-points (PR 7a):
-  // in name order that file comes before calibration-gold, which needs the
-  // adjudication migration, which itself only applies on the fourth pass, so
-  // it needs a fifth.
-  let remaining = files.filter((name) => name !== 'pilot_slice_postgres.sql');
+// Builds a database in the order a rebuild applies the migrations -- the `all`
+// list of apply-migrations.yml, read by migration-apply-order.mjs -- leaving out
+// `skip` (file basenames). It used to apply them in filename order with retries,
+// which builds a database no environment has: calibration-remark-pass creates a
+// trigger only when pilot.calibration_adjudications already exists, and by
+// filename it runs before the migration that creates that table, so the trigger
+// was silently never made. The whole-statement reader (OPSCHECK-1) checks
+// triggers and so reported it -- correctly, for that database. Failures are
+// retried as before: a file left out may break the ones that need it, and what
+// they would have made is then missing, which is what the verifier must see.
+async function applyEverything(target: Client = client, skip: string[] = []): Promise<void> {
+  const files = applyOrder().filter((file) => !skip.includes(path.basename(file)));
+  let remaining = files;
   for (let pass = 0; pass < 10 && remaining.length > 0; pass += 1) {
     const failed: string[] = [];
-    for (const name of remaining) {
+    for (const file of remaining) {
       try {
-        await client.query(await fs.readFile(path.join(INFRA_DIR, name), 'utf8'));
+        await target.query(await fs.readFile(file, 'utf8'));
       } catch {
-        failed.push(name);
+        failed.push(file);
       }
     }
     if (failed.length === remaining.length) break;
@@ -432,5 +445,257 @@ describe('the pre-deploy schema verifier', () => {
              'shadow_routing','shadow_research_upload_requirement','data_deletion_initiated','data_purged'))`,
       );
     }
+  });
+
+  // ---------------------------------------------------------------------------
+  // OPSCHECK-1 PR a1. At origin/main 6cd0b926, 38 of the 257 migrations could
+  // be missing from a database while this check passed it (each left out of a
+  // real build in turn). Each case below is a database the old check passed.
+  // ---------------------------------------------------------------------------
+
+  const migrationFile = (slug: string) => `pilot_slice_postgres_${slug}_migration.sql`;
+
+  /** A second database with every migration but `slug`, in apply order. */
+  async function databaseWithout(slug: string, database: string): Promise<void> {
+    const admin = new Client({ connectionString: connectionStringFor('postgres') });
+    await admin.connect();
+    await admin.query(`drop database if exists ${database}`);
+    await admin.query(`create database ${database}`);
+    await admin.end();
+    const other = new Client({ connectionString: connectionStringFor(database) });
+    await other.connect();
+    try {
+      await applyEverything(other, [migrationFile(slug)]);
+    } finally {
+      await other.end();
+    }
+  }
+
+  test.each([
+    // a column and a unique index added inside a DO block
+    ['scheduler_class_coaching_request', 'columns', 'scheduler_classes.coaching_request_id'],
+    // a function and its trigger
+    ['calibration_events_freeze_old_parent', 'triggers',
+      'calibration_annotation_events.pilot_calibration_events_freeze_old_parent'],
+    // two function bodies rewritten in place
+    ['sparring_free_text_name_scrub', 'functionBodies', 'sparring_exposure_void_guard'],
+    // comments only
+    ['attendance_precedence', 'comments', 'relation:scheduler_attendance'],
+    ['waiver_parent_fk', 'comments', 'constraint:waivers.pilot_waivers_parent_fk'],
+    ['drill_long_road_label', 'comments', 'constraint:drill_library.pilot_drill_library_field_provenance_check'],
+  ])('a database that never ran %s fails, naming %s %s', async (slug, list, object) => {
+    await databaseWithout(slug, 'ppbf_test_schema_verify_without');
+    const { code, result } = await runVerifier('ppbf_test_schema_verify_without');
+    expect(result.event).toBe('schema.verify.failed');
+    expect((result.missing as Record<string, string[]>)[list]).toContain(object);
+    expect(code).not.toBe(0);
+  }, 180_000);
+
+  test('a database that never ran drill_library_check_drop fails: the dropped check is still there', async () => {
+    await databaseWithout('drill_library_check_drop', 'ppbf_test_schema_verify_without');
+    const { code, result } = await runVerifier('ppbf_test_schema_verify_without');
+    expect(result.event).toBe('schema.verify.failed');
+    expect((result.present as Record<string, string[]>).constraint)
+      .toContain('drill_library.pilot_drill_library_discipline_check');
+    expect(code).not.toBe(0);
+  }, 180_000);
+
+  test('a table dead_schema_removal drops, still there, fails', async () => {
+    // No migration creates pilot.messages: it predates them, so only an old
+    // environment that never ran the removal still has it. This is that one.
+    await client.query(`create table pilot.messages (message_id text primary key)`);
+    try {
+      const { code, result } = await runVerifier();
+      expect(result.event).toBe('schema.verify.failed');
+      expect((result.present as Record<string, string[]>).table).toContain('messages');
+      expect(code).not.toBe(0);
+    } finally {
+      await client.query(`drop table pilot.messages`);
+    }
+  });
+
+  test('a function body that differs by more than whitespace fails; line endings and edges do not', async () => {
+    const { rows } = await client.query(
+      `select pg_get_functiondef('pilot.sparring_incidents_guard'::regproc) as def`,
+    );
+    const def = rows[0].def as string;
+    try {
+      // Only CRLF and surrounding whitespace (OVERWATCH on #2707, item 2).
+      await client.query(def.replace(/AS \$function\$\n/, 'AS $function$\r\n  \n').replace(/\n/g, '\r\n'));
+      expect((await runVerifier()).result.event).toBe('schema.verify.ok');
+      // A real change inside the body.
+      await client.query(def.replace(/\breturn new;/i, 'return new; -- edited outside a migration'));
+      const { code, result } = await runVerifier();
+      expect(result.event).toBe('schema.verify.failed');
+      expect((result.missing as { functionBodies: string[] }).functionBodies)
+        .toContain('sparring_incidents_guard');
+      expect(code).not.toBe(0);
+    } finally {
+      await client.query(def);
+    }
+  });
+
+  /** Everything the catalog says about pilot, as one comparable list. */
+  async function catalogOf(database: string): Promise<string[]> {
+    const other = new Client({ connectionString: connectionStringFor(database) });
+    await other.connect();
+    try {
+      const { rows } = await other.query(`
+        select 'col ' || c.relname || '.' || a.attname || ' ' || format_type(a.atttypid, a.atttypmod)
+                 || ' ' || a.attnotnull || ' ' || coalesce(pg_get_expr(d.adbin, d.adrelid), '') as item
+          from pg_attribute a join pg_class c on c.oid = a.attrelid
+          join pg_namespace n on n.oid = c.relnamespace
+          left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
+         where n.nspname = 'pilot' and a.attnum > 0 and not a.attisdropped
+        union all
+        select 'con ' || r.relname || '.' || c.conname || ' ' || pg_get_constraintdef(c.oid) || ' ' || c.convalidated
+          from pg_constraint c join pg_class r on r.oid = c.conrelid
+          join pg_namespace n on n.oid = r.relnamespace where n.nspname = 'pilot'
+        union all
+        select 'idx ' || indexdef from pg_indexes where schemaname = 'pilot'
+        union all
+        select 'fn ' || p.proname || ' ' || p.prosrc from pg_proc p
+          join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'pilot'
+        union all
+        select 'trg ' || pg_get_triggerdef(t.oid) from pg_trigger t join pg_class r on r.oid = t.tgrelid
+          join pg_namespace n on n.oid = r.relnamespace where n.nspname = 'pilot' and not t.tgisinternal
+        union all
+        select 'rel ' || c.relname || ' ' || c.relkind::text || ' ' || coalesce(pg_get_viewdef(c.oid), '')
+          from pg_class c join pg_namespace n on n.oid = c.relnamespace
+         where n.nspname = 'pilot' and c.relkind in ('r', 'p', 'v', 'm')
+        union all
+        select 'com ' || c.relname || ' ' || d.objsubid || ' ' || d.description
+          from pg_description d join pg_class c on d.classoid = 'pg_class'::regclass and c.oid = d.objoid
+          join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'pilot'
+        union all
+        select 'com ' || r.relname || '.' || c.conname || ' ' || d.description
+          from pg_description d join pg_constraint c on d.classoid = 'pg_constraint'::regclass and c.oid = d.objoid
+          join pg_class r on r.oid = c.conrelid
+          join pg_namespace n on n.oid = r.relnamespace where n.nspname = 'pilot'
+         order by 1`);
+      return rows.map((row) => row.item as string);
+    } finally {
+      await other.end();
+    }
+  }
+
+  let fullBuild: string[] | undefined;
+  // NOT_CHECKED entries whose absence leaves nothing behind: the base schema
+  // or a later migration makes the same objects. The others in NOT_CHECKED
+  // do leave a difference (proven by the leave-one-out case below passing
+  // them anyway) and wait for PR a2, or are data only.
+  test.each([
+    'scheduler_tables',
+    'shadow_formula_foundation',
+    'training_holds',
+    'session_expiry',
+    'coach_coverage',
+    'research_requirement_subject',
+    'attendance_parent_method',
+    'safety_escalations',
+    'drill_owner_authored_label',
+    'sparring_exposure_void_reason_scrub',
+  ])('NOT_CHECKED %s is a no-op on a current build: the catalog without it is the same', async (slug) => {
+    // Compared with a fresh full build, not the suite's database, which the
+    // cases above have altered and restored.
+    if (!fullBuild) {
+      await databaseWithout('none', 'ppbf_test_schema_verify_full');
+      fullBuild = await catalogOf('ppbf_test_schema_verify_full');
+    }
+    await databaseWithout(slug, 'ppbf_test_schema_verify_without');
+    expect(await catalogOf('ppbf_test_schema_verify_without')).toEqual(fullBuild);
+  }, 180_000);
+
+  test('every migration: a database without it fails, unless NOT_CHECKED names it -- and then it passes', async () => {
+    // THE PROOF the static coverage test cannot give. A key the static walk
+    // loses can still be in the database, made inline by a CREATE TABLE
+    // elsewhere; the first, static count found 25 of the 38 on origin/main.
+    // So every one of the migrations is left out of a real build in turn and
+    // the verifier is run against it. To keep this to minutes, each build is
+    // cloned from a template holding the migrations before the one left out,
+    // then the rest are applied after it, as applyEverything does.
+    const named = fromModule<string[]>(VERIFY_SCRIPT, 'Object.keys(m.NOT_CHECKED)');
+    const files = applyOrder();
+    const slugOf = (file: string) => path.basename(file)
+      .replace(/^pilot_slice_postgres_?/, '').replace(/_migration\.sql$/, '');
+    const admin = new Client({ connectionString: connectionStringFor('postgres') });
+    await admin.connect();
+    const wrong: string[] = [];
+    try {
+      await admin.query('drop database if exists ppbf_test_schema_verify_prefix');
+      await admin.query('create database ppbf_test_schema_verify_prefix');
+      for (let index = 0; index < files.length; index += 1) {
+        const slug = slugOf(files[index]);
+        await admin.query('drop database if exists ppbf_test_schema_verify_without');
+        await admin.query(
+          'create database ppbf_test_schema_verify_without template ppbf_test_schema_verify_prefix',
+        );
+        const without = new Client({ connectionString: connectionStringFor('ppbf_test_schema_verify_without') });
+        await without.connect();
+        try {
+          await applyEverything(without, files.slice(0, index + 1).map((file) => path.basename(file)));
+        } finally {
+          await without.end();
+        }
+        const { result } = await runVerifier('ppbf_test_schema_verify_without');
+        const passed = result.event === 'schema.verify.ok';
+        // The base schema is not a migration a database can lack: everything
+        // stands on it. Left out, the rest cannot apply and the build fails.
+        // dead_schema_removal drops tables no migration creates (they predate
+        // the migrations), so a fresh build never has them and passes without
+        // it; the old environment that still has one fails, proven by "a table
+        // dead_schema_removal drops, still there, fails" above.
+        const expectedToPass = named.includes(slug) || slug === 'dead_schema_removal';
+        if (index > 0 && passed !== expectedToPass) {
+          wrong.push(`${slug}: ${passed ? 'passed without it, not named' : 'failed without it, but named'}`);
+        }
+        const prefix = new Client({ connectionString: connectionStringFor('ppbf_test_schema_verify_prefix') });
+        await prefix.connect();
+        try {
+          await prefix.query(await fs.readFile(files[index], 'utf8'));
+        } finally {
+          await prefix.end();
+        }
+      }
+    } finally {
+      await admin.end();
+    }
+    expect(files.length).toBeGreaterThan(250);
+    expect(wrong).toEqual([]);
+  }, 1_200_000);
+
+  test('the catalog comparison is not blind: leaving out a comment-only migration changes it', async () => {
+    if (!fullBuild) {
+      await databaseWithout('none', 'ppbf_test_schema_verify_full');
+      fullBuild = await catalogOf('ppbf_test_schema_verify_full');
+    }
+    await databaseWithout('waiver_parent_fk', 'ppbf_test_schema_verify_without');
+    expect(await catalogOf('ppbf_test_schema_verify_without')).not.toEqual(fullBuild);
+  }, 180_000);
+
+  test('every report names the migrations it did not check, pass or fail', async () => {
+    const named = fromModule<string[]>(VERIFY_SCRIPT, 'Object.keys(m.NOT_CHECKED)');
+    expect(named.length).toBeGreaterThan(0);
+    const ok = await runVerifier();
+    expect(ok.result.event).toBe('schema.verify.ok');
+    await client.query(`alter table pilot.scheduler_classes drop column coaching_request_id`);
+    try {
+      const failed = await runVerifier();
+      expect(failed.result.event).toBe('schema.verify.failed');
+      for (const { result } of [ok, failed]) {
+        const lines = result.notChecked as string[];
+        for (const migration of named) expect(lines.some((line) => line.startsWith(`${migration}: `))).toBe(true);
+      }
+    } finally {
+      await client.query(
+        await fs.readFile(path.join(INFRA_DIR, migrationFile('scheduler_class_coaching_request')), 'utf8'),
+      );
+    }
+  });
+
+  test('the database is whole again after every case above', async () => {
+    const { code, result } = await runVerifier();
+    expect(result.event).toBe('schema.verify.ok');
+    expect(code).toBe(0);
   });
 });
