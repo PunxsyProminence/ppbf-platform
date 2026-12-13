@@ -25,10 +25,14 @@ export interface SchedulerClass {
   created_at: string;
   updated_at: string;
   // The session plan this class runs (lane W4-5 SP-3); null = none. Only
-  // createSchedulerClasses writes it; listSchedulerStore and getSchedulerClassById
-  // do not select it, because reading a class's plan is SP-4's (the W4-5 plan's
-  // SP-4 allowlist, #2189).
+  // createSchedulerClasses writes it; neither listSchedulerStore nor
+  // getSchedulerClassById selects it.
   script_id?: string | null;
+  // The NAME of that plan (newest version of its lineage, as the coach's class
+  // screen reads it), or null for none. Read only by listSchedulerStore, which
+  // feeds one route; a family reader never gets it (familyClass is an
+  // allowlist) -- LISTWORDS-1 D12, an AI decision under Jason's 2026-12-11 words.
+  plan_name?: string | null;
   // The coaching request whose approval booked this class as a private session
   // (SCHED-1 22B-F1, Overwatch Q3 = A on #2597), or null for an ordinary class.
   // Only approveCoachingRequestWithSession writes it. A marked class takes no
@@ -92,12 +96,19 @@ export interface SchedulerStore {
 export async function listSchedulerStore(organizationId: string): Promise<SchedulerStore> {
   const [classes, registrations, coachingRequests, attendance] = await Promise.all([
     query<SchedulerClass>(
-      `select class_id, title, start_at::text, end_at::text, location, capacity,
-              scheduled_by_account_id, coach_account_id, covering_coach_account_id,
-              status, created_at::text, updated_at::text, coaching_request_id
-       from pilot.scheduler_classes
-       where organization_id = $1
-       order by start_at asc, created_at desc`,
+      `select c.class_id, c.title, c.start_at::text, c.end_at::text, c.location, c.capacity,
+              c.scheduled_by_account_id, c.coach_account_id, c.covering_coach_account_id,
+              c.status, c.created_at::text, c.updated_at::text, c.coaching_request_id,
+              (select s.name
+                 from pilot.session_scripts linked
+                 join pilot.session_scripts s
+                   on s.organization_id = linked.organization_id and s.lineage_id = linked.lineage_id
+                where linked.organization_id = c.organization_id and linked.script_id = c.script_id
+                order by s.version desc
+                limit 1) as plan_name
+       from pilot.scheduler_classes c
+       where c.organization_id = $1
+       order by c.start_at asc, c.created_at desc`,
       [organizationId],
     ),
     // Scope B: a deleted athlete's registrations, coaching requests and

@@ -3410,3 +3410,53 @@ describe('attendance check-in names a medical restriction in force, and blocks n
     errors.mockRestore();
   });
 });
+
+/* LISTWORDS-1 D12 (an AI decision under Jason's 2026-12-11 words): the class
+   row names its plan to staff only. familyClass is an allowlist, so an athlete
+   and a parent get neither plan_name nor script_id. */
+describe('GET /api/pilot/scheduler: the plan name is staff-only', () => {
+  const mockListStore = listSchedulerStore as jest.Mock;
+  const store = () => ({
+    classes: [{
+      class_id: 'cls-1',
+      title: 'Fundamentals',
+      start_at: '2026-09-01T10:00:00Z',
+      end_at: '2026-09-01T11:00:00Z',
+      location: 'Main Floor',
+      capacity: 20,
+      status: 'open',
+      created_at: 'now',
+      updated_at: 'now',
+      coach_account_id: 'acct-coach',
+      scheduled_by_account_id: 'acct-coach',
+      script_id: 'script-1',
+      plan_name: 'Friday sparring',
+    }],
+    registrations: [],
+    attendance: [],
+    coaching_requests: [],
+  });
+
+  test.each(['coach', 'admin', 'organization_admin'])('a %s reads the plan name', async (role) => {
+    mockRequirePrincipal.mockResolvedValue(principal(role));
+    mockListStore.mockResolvedValue(store());
+    mockGymAthleteIds.mockResolvedValue([]);
+
+    const body = await (await GET(new NextRequest('http://localhost/api/pilot/scheduler'))).json();
+
+    expect(body.classes[0].plan_name).toBe('Friday sparring');
+  });
+
+  test.each(['athlete', 'parent'])('a %s gets neither plan_name nor script_id', async (role) => {
+    mockRequirePrincipal.mockResolvedValue(principal(role, { athleteId: role === 'athlete' ? 'ath-1' : null }));
+    mockListStore.mockResolvedValue(store());
+    (guardianAthleteIds as jest.Mock).mockResolvedValue([]);
+
+    const body = await (await GET(new NextRequest('http://localhost/api/pilot/scheduler'))).json();
+
+    expect(body.classes).toHaveLength(1);
+    expect(body.classes[0]).not.toHaveProperty('plan_name');
+    expect(body.classes[0]).not.toHaveProperty('script_id');
+    expect(JSON.stringify(body)).not.toContain('Friday sparring');
+  });
+});

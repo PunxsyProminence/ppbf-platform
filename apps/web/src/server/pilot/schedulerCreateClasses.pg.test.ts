@@ -48,7 +48,7 @@ jest.mock('./db', () => ({
 }));
 
 import { ConflictError, PilotError, ValidationError } from './errors';
-import { createSchedulerClasses, type SchedulerClass } from './schedulerDb';
+import { createSchedulerClasses, listSchedulerStore, type SchedulerClass } from './schedulerDb';
 
 jest.setTimeout(180_000);
 
@@ -328,6 +328,27 @@ async function storedPlans(client: Client) {
 }
 
 describe('createSchedulerClasses names the plan the classes run (lane W4-5, SP-3)', () => {
+  // LISTWORDS-1 D12 (an AI decision under Jason's 2026-12-11 words): the class list names the
+  // plan from the newest version of its lineage, in the class's own gym, or null for no plan.
+  test('listSchedulerStore names the newest version of the plan, and null for a class with none', async () => {
+    const client = await freshDatabase('listwords_plan_name');
+    await seedPlans(client);
+    await client.query(
+      `insert into pilot.session_scripts (organization_id, script_id, lineage_id, version, name, created_by_account_id)
+       values ($1, 'plan-create-classes-1-v2', $2, 2, 'Evening plan, revised', 'acct-plan-author')`,
+      [ORG_ID, PLAN_ID],
+    );
+    await createSchedulerClasses(ORG_ID, weeklyClasses('a', { script_id: PLAN_ID }).slice(0, 1));
+    await createSchedulerClasses(ORG_ID, weeklyClasses('b').slice(0, 1));
+
+    const { classes } = await listSchedulerStore(ORG_ID);
+
+    expect(Object.fromEntries(classes.map((item) => [item.class_id, item.plan_name]))).toEqual({
+      'a-0': 'Evening plan, revised',
+      'b-0': null,
+    });
+  });
+
   test('a plan of the gym is stored on every class of a weekly repeat', async () => {
     const client = await freshDatabase('w45_plan_weekly');
     await seedPlans(client);
