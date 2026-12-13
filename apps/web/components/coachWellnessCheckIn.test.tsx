@@ -1423,10 +1423,10 @@ describe('BODYMASS-1: the coach corrects an out-of-range weight, and hears how i
     );
   });
 
-  it('a lost reply is read again: the entry replaced is said as replaced, never as saved or not saved', async () => {
+  it('a lost reply is read again: an entry no longer listed is said as exactly that, never as saved or not saved', async () => {
     const after = await correctZero(() => { throw new TypeError('Failed to fetch'); }, [afterFix]);
     expect(after.textContent).toContain('No answer came back, so whether the correction saved was not known.');
-    expect(after.textContent).toContain('Reading again, the earlier entry has been replaced; it stays on record.');
+    expect(after.textContent).toContain('Reading again, the earlier entry is no longer listed to correct.');
     expect(after.textContent).toContain('Body mass: 114.6 lb');
     expect(after.textContent).not.toMatch(/was not saved/);
   });

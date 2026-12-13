@@ -32,7 +32,7 @@ test('a lost reply reads the athlete\'s own weights again, by the same path and 
   expect(result).toEqual({
     ok: true,
     message: 'No answer came back, so whether the correction saved was not known. '
-      + 'Reading again, the earlier entry has been replaced; it stays on record.',
+      + 'Reading again, the earlier entry is no longer listed to correct.',
     payload: read,
   });
 });

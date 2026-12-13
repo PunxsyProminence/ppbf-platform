@@ -44,8 +44,9 @@ function calculationTail(payload: Record<string, unknown> | null): string {
 /* A lost reply (no answer came back) is never "saved" or "not saved"
    (wave-3 brief; Overwatch Q3 A on #2725). The weights are read again from
    the same route's GET, and the answer says what that read shows: the old
-   entry no longer listed means it was replaced, so the read is handed back as
-   the payload; still listed means the record does not show the correction.
+   entry no longer listed is said as exactly that (it may have been replaced,
+   or have left the 8-day window), and the read is handed back as the
+   payload; still listed means the record does not show the correction.
    `fields.athlete_id` (the coach's route) goes on the read as its query. */
 export const CORRECTION_ANSWER_LOST = 'No answer came back, so whether the correction saved was not known.';
 
@@ -77,7 +78,7 @@ async function readBack(
     }
     return {
       ok: true,
-      message: `${CORRECTION_ANSWER_LOST} Reading again, the earlier entry has been replaced; it stays on record.`,
+      message: `${CORRECTION_ANSWER_LOST} Reading again, the earlier entry is no longer listed to correct.`,
       payload,
     };
   } catch {
