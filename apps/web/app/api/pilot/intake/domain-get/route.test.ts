@@ -711,3 +711,41 @@ describe('the coach-observation projection is an explicit column list, never *',
     expect(params[2]).not.toBeNull();
   });
 });
+
+// TESTREC-1 (PR b): a sum of skinfolds (PP-T17) is withheld from the athlete and a parent, the whole
+// row. App Overwatch's decision on PR #2712, not Jason's ruling (OD-2026-10-17-026 keeps skinfolds in
+// the app and does not say who may see them). The fake below applies the clause the route sends, so
+// the test fails if the parameter stops being sent or is sent for the wrong role.
+describe('imported test rows: a family reader never gets the skinfolds row', () => {
+  const ROWS = [
+    { assessment_id: 'a-jump', protocol_id: 'ppbf-jump-cmj-height', result: { value: 40 } },
+    { assessment_id: 'a-skin', protocol_id: 'PP-T17', result: { value: 88, unit: 'mm' } },
+    { assessment_id: 'a-rsi', protocol_id: 'PP-T22', result: { value: 1.9, unit: 'm/s' } },
+    { assessment_id: 'a-old', protocol_id: null, result: { level: 3 } },
+  ];
+  beforeEach(() => {
+    mockQuery.mockImplementation(((sql: string, params: unknown[]) => {
+      if (!String(sql).includes('from pilot.assessments')) return Promise.resolve([]);
+      expect(String(sql)).toContain('protocol_id <> all($3::text[])');
+      const withheld = (params as string[][])[2];
+      return Promise.resolve(ROWS.filter((r) => !r.protocol_id || !withheld.includes(r.protocol_id)));
+    }) as never);
+  });
+
+  async function idsFor(overrides: Partial<PilotPrincipal>) {
+    mockRequirePrincipal.mockResolvedValue(principal(overrides));
+    const response = await POST(domainRequest({ athlete_id: 'ath-1' }));
+    const body = await response.json() as { assessments?: Array<{ assessment_id: string }> };
+    return (body.assessments ?? []).map((row) => row.assessment_id);
+  }
+
+  test.each(NON_STAFF_READERS)('imported test: %s gets no skinfolds row, and still gets a jump, the other two tests and an older row', async (_l, overrides) => {
+    const ids = await idsFor(overrides);
+    expect(ids).not.toContain('a-skin');
+    expect(ids).toEqual(expect.arrayContaining(['a-jump', 'a-rsi', 'a-old']));
+  });
+
+  test.each(STAFF_READERS)('imported test: %s still gets every row', async (_l, overrides) => {
+    expect(await idsFor(overrides)).toEqual(['a-jump', 'a-skin', 'a-rsi', 'a-old']);
+  });
+});

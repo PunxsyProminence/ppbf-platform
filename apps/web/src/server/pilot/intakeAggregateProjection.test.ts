@@ -507,3 +507,40 @@ describe('the aggregate coach-observation projection', () => {
     expect(columns).not.toContain('author_role');
   });
 });
+
+// TESTREC-1 (PR b): the aggregate half of the skinfolds withholding (see domain-get/route.test.ts).
+describe('imported test rows in the aggregate: a family reader never gets the skinfolds row', () => {
+  const ROWS = [
+    { assessment_id: 'a-jump', protocol_id: 'ppbf-jump-cmj-height' },
+    { assessment_id: 'a-skin', protocol_id: 'PP-T17' },
+    { assessment_id: 'a-rsi', protocol_id: 'PP-T22' },
+  ];
+  function applyClause() {
+    const base = mockQuery.getMockImplementation()!;
+    mockQuery.mockImplementation(((sql: string, params: unknown[]) => {
+      if (!String(sql).includes('from pilot.assessments')) return (base as (...a: unknown[]) => unknown)(sql, params);
+      expect(String(sql)).toContain('protocol_id <> all($3::text[])');
+      const withheld = (params as string[][])[2];
+      return Promise.resolve(ROWS.filter((r) => !withheld.includes(r.protocol_id)));
+    }) as never);
+  }
+  async function ids(actorRole?: PilotRole) {
+    applyClause();
+    const aggregate = await getIntakeCaseAggregate(
+      ORG, CASE_ID, actorRole ? { actorAccountId: `acct-${actorRole}`, actorRole } : undefined,
+    ) as { assessments?: Array<{ assessment_id: string }> } | null;
+    return (aggregate?.assessments ?? []).map((row) => row.assessment_id);
+  }
+
+  test.each(['athlete', 'parent'] as PilotRole[])('imported test: %s gets no skinfolds row but a jump and the other tests', async (role) => {
+    expect(await ids(role)).toEqual(['a-jump', 'a-rsi']);
+  });
+
+  test('imported test: a call that names no reader gets no skinfolds row', async () => {
+    expect(await ids(undefined)).toEqual(['a-jump', 'a-rsi']);
+  });
+
+  test.each(['coach', 'organization_admin', 'admin'] as PilotRole[])('imported test: %s still gets every row', async (role) => {
+    expect(await ids(role)).toEqual(['a-jump', 'a-skin', 'a-rsi']);
+  });
+});

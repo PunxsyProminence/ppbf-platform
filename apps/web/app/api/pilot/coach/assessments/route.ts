@@ -16,6 +16,7 @@ import {
   recordTimedTestResult,
 } from '@/src/server/pilot/assessmentResults';
 import { ValidationError } from '@/src/server/pilot/errors';
+import { listImportedTestResults, listImportedTests, recordImportedTestResult } from '@/src/server/pilot/importedTestResults';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import {
   MOBILITY_METHODS,
@@ -137,6 +138,19 @@ export async function GET(request: NextRequest) {
       console.error('coach assessments: mobility read failed', error instanceof Error ? error.name : 'unknown');
       return { mobility_unavailable: true };
     });
+    // TESTREC-1 (PR b): the imported tests' list and this athlete's results, coach side only. A failed
+    // read leaves the rest standing and sets imported_unavailable, which the panel shows as such.
+    const imported = await Promise.all([
+      listImportedTests(principal.organizationId),
+      listImportedTestResults(principal.organizationId, athleteId),
+    ]).then(([tests, read]) => ({
+      imported_tests: tests,
+      imported_results: read.results,
+      imported_results_truncated: read.truncated,
+    }), (error: unknown) => {
+      console.error('coach assessments: imported read failed', error instanceof Error ? error.name : 'unknown');
+      return { imported_unavailable: true };
+    });
     const wentBack = await wentBackRead;
     return NextResponse.json(
       {
@@ -146,6 +160,7 @@ export async function GET(request: NextRequest) {
         history_truncated: truncated,
         ...wentBack,
         ...mobility,
+        ...imported,
       },
       { headers: { 'Cache-Control': 'private, no-store' } },
     );
@@ -199,6 +214,20 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: true }, { status: 201 });
     }
 
+    // TESTREC-1 (PR b): one number for PP-T17, PP-T22 or PP-T29, behind the same gate. No ensure:
+    // this writer never creates a protocol row, and refuses a test the gym has not loaded.
+    if (body.kind === 'imported_test') {
+      const recorded = await recordImportedTestResult(writer, {
+        athleteId,
+        protocolId: body.protocol_id,
+        value: body.value,
+        administeredOn: body.administered_on,
+        note: body.note,
+        today,
+      });
+      return NextResponse.json({ ok: true, recorded: [recorded] }, { status: 201 });
+    }
+
     await ensurePpbfAssessmentProtocols(principal.organizationId);
 
     if (body.kind === 'jump') {
@@ -235,7 +264,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: true, recorded: entries }, { status: 201 });
     }
     throw new ValidationError(
-      "kind must be 'jump', 'timed_test', 'skill_ratings', 'skill_rating_pair_review', 'mobility_readings', 'mobility_test_add' or 'mobility_test_active'.",
+      "kind must be 'jump', 'timed_test', 'skill_ratings', 'skill_rating_pair_review', 'mobility_readings', 'mobility_test_add', 'mobility_test_active' or 'imported_test'.",
       'ASSESSMENT_KIND_INVALID',
     );
   } catch (error) {

@@ -940,3 +940,73 @@ describe('close request (TESTREC-1)', () => {
     expect(within(row('Retest CMJ') as HTMLElement).getByRole('button', { name: 'Cancel' }).className).toContain('btn--ghost');
   });
 });
+
+// TESTREC-1 (PR b, D1: an AI decision under Jason's 2026-12-11 words): the imported tests on this page.
+describe('imported test (TESTREC-1 PR b)', () => {
+  const IMPORTED_TESTS = [
+    { protocol_id: 'PP-T17', name: 'Sum of 7 skinfolds', summary: 'Same calipers.', unit: 'mm', max: 500, loaded: true },
+    { protocol_id: 'PP-T22', name: 'Drop jump RSI', summary: 'Step off a box.', unit: 'm/s', max: 10, loaded: true },
+    { protocol_id: 'PP-T29', name: '30-15 IFT', summary: 'Shuttle.', unit: 'km/h', max: 30, loaded: false },
+  ];
+  const IMPORTED_RESULTS = [
+    { assessment_id: 'i1', protocol_id: 'PP-T17', protocol_version: 1, test_name: 'Sum of 7 skinfolds', administered_on: '2026-12-01', value: 88.5, unit: 'mm' },
+    { assessment_id: 'i2', protocol_id: 'PP-T17', protocol_version: 2, test_name: 'Sum of 7 skinfolds', administered_on: '2026-12-02', value: 90, unit: 'mm' },
+  ];
+  const REQUESTS = [
+    { request_id: 'q1', athlete_id: 'ath-1', request_kind: 'physical_test', protocol_id: 'PP-T17', protocol_version: 1, prompt_text: 'Skinfolds again', capture_hint: '', due_on: null, priority: 'normal' },
+    { request_id: 'q2', athlete_id: 'ath-1', request_kind: 'physical_test', protocol_id: 'PP-T29', protocol_version: 1, prompt_text: 'Run the IFT', capture_hint: '', due_on: null, priority: 'normal' },
+    { request_id: 'q3', athlete_id: 'ath-1', request_kind: 'physical_test', protocol_id: 'PP-T22', protocol_version: 1, prompt_text: 'Drop jump', capture_hint: '', due_on: null, priority: 'normal' },
+  ];
+  const row = (text: string) => Array.from(queueSection('Ana Boxer').querySelectorAll('li')).find((li) => li.textContent?.includes(text))!;
+  let assessmentReads: () => number;
+
+  beforeEach(() => {
+    queueResponse = { status: 200, body: { requests: REQUESTS } };
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/api/pilot/coach/assessments?athlete_id=ath-1') && init?.method !== 'POST') {
+        return ({ ok: true, status: 200, json: async () => ({ ...PAYLOAD, imported_tests: IMPORTED_TESTS, imported_results: IMPORTED_RESULTS }) }) as Response;
+      }
+      return base(input, init);
+    });
+    assessmentReads = () => fetchMock.mock.calls.filter(([url, init]) => String(url).includes('/api/pilot/coach/assessments?athlete_id=ath-1') && init?.method !== 'POST').length;
+  });
+
+  test('imported test: the panel is mounted for the chosen athlete and lists that athlete\'s saved results as value, unit and date', async () => {
+    await chooseAthlete();
+    expect(screen.getByRole('heading', { name: 'Other physical tests for Ana Boxer' })).toBeTruthy();
+    const items = Array.from(document.querySelectorAll('li')).map((li) => li.textContent);
+    expect(items).toContain('December 1, 2026: 88.5 mm');
+  });
+
+  test('imported test: saving a result reads the athlete\'s record and the open requests again', async () => {
+    await chooseAthlete();
+    const before = assessmentReads();
+    fireEvent.change(screen.getByLabelText('Test', { selector: '#importedTest' }), { target: { value: 'PP-T22' } });
+    fireEvent.change(screen.getByLabelText('Result (m/s)'), { target: { value: '1.9' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save result' })); });
+    const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!;
+    expect(JSON.parse(post[1].body)).toMatchObject({ kind: 'imported_test', protocol_id: 'PP-T22', value: 1.9 });
+    expect(assessmentReads()).toBe(before + 1);
+  });
+
+  test('imported test: Close request offers only this test\'s results of the request\'s own version, and sends the id picked', async () => {
+    await chooseAthlete();
+    await act(async () => { fireEvent.click(within(row('Skinfolds again') as HTMLElement).getByRole('button', { name: 'Close request' })); });
+    const radios = within(row('Skinfolds again') as HTMLElement).getAllByRole('radio');
+    expect(radios).toHaveLength(1);
+    expect(row('Skinfolds again').textContent).toContain('88.5 mm');
+    expect(row('Skinfolds again').textContent).not.toContain('90 mm');
+    await act(async () => { fireEvent.click(radios[0]); });
+    await act(async () => { fireEvent.click(within(row('Skinfolds again') as HTMLElement).getAllByRole('button', { name: 'Close request' })[0]); });
+    const patch = fetchMock.mock.calls.find(([, init]) => init?.method === 'PATCH')!;
+    expect(JSON.parse(patch[1].body)).toEqual({ request_id: 'q1', resulting_assessment_id: 'i1' });
+  });
+
+  test('imported test: a request for a test not loaded says this screen cannot close it; one with no result yet says to save it', async () => {
+    await chooseAthlete();
+    expect(row('Run the IFT').textContent).toContain('This screen cannot close a request for this test yet.');
+    expect(row('Drop jump').textContent).toContain('Save the result first.');
+  });
+});
+

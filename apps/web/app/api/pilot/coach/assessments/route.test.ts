@@ -18,6 +18,11 @@ import {
   recordMobilityReadings,
   setMobilityTestActive,
 } from '@/src/server/pilot/mobilityTests';
+import {
+  listImportedTestResults,
+  listImportedTests,
+  recordImportedTestResult,
+} from '@/src/server/pilot/importedTestResults';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import { ConflictError } from '@/src/server/pilot/errors';
 import { listSkillRatingPairReviews, recordSkillRatingPairReview } from '@/src/server/pilot/skillRatingPairReviews';
@@ -60,6 +65,14 @@ jest.mock('@/src/server/pilot/mobilityTests', () => {
     setMobilityTestActive: jest.fn(),
   };
 });
+
+jest.mock('@/src/server/pilot/importedTestResults', () => {
+  const actual = jest.requireActual('@/src/server/pilot/importedTestResults');
+  return { ...actual, listImportedTests: jest.fn(), listImportedTestResults: jest.fn(), recordImportedTestResult: jest.fn() };
+});
+const importedTestsMock = listImportedTests as jest.MockedFunction<typeof listImportedTests>;
+const importedResultsMock = listImportedTestResults as jest.MockedFunction<typeof listImportedTestResults>;
+const importedRecordMock = recordImportedTestResult as jest.MockedFunction<typeof recordImportedTestResult>;
 
 jest.mock('@/src/server/pilot/skillRatingWentBack', () => {
   const actual = jest.requireActual('@/src/server/pilot/skillRatingWentBack');
@@ -123,6 +136,8 @@ beforeEach(() => {
   mobilityReadingsMock.mockResolvedValue({ readings: [], truncated: false });
   mobilityEnsureMock.mockResolvedValue(undefined);
   wentBackMock.mockResolvedValue([]);
+  importedTestsMock.mockResolvedValue([]);
+  importedResultsMock.mockResolvedValue({ results: [], truncated: false });
   reviewsMock.mockImplementation(async (_org, _athlete, pairs) => pairs.map((pair) => ({ ...pair, reviews: [] })));
 });
 
@@ -510,5 +525,60 @@ describe('timed tests (ATHL-1)', () => {
     const response = await POST(postRequest({ ...sprint, ...change }));
     expect(response.status).toBe(400);
     expect((await response.json()).code).toBe(code);
+  });
+});
+
+// TESTREC-1 (PR b): one number for PP-T17, PP-T22 or PP-T29.
+describe('imported tests (TESTREC-1)', () => {
+  const skin = { athlete_id: 'ath-1', kind: 'imported_test', protocol_id: 'PP-T17', value: 88.5, administered_on: '2026-12-01', note: 'same calipers' };
+
+  test('imported test: GET lists the three tests and this one athlete\'s results for the session\'s gym, behind the same gate', async () => {
+    importedTestsMock.mockResolvedValue([{ protocol_id: 'PP-T17', name: 'Sum of 7 skinfolds', summary: 's', unit: 'mm', max: 500, entry_note: '', loaded: true }]);
+    importedResultsMock.mockResolvedValue({ results: [], truncated: false });
+    const body = await (await GET(getRequest('?athlete_id=ath-1'))).json();
+    expect(accessMock).toHaveBeenCalledWith(expect.objectContaining({ organizationId: 'org-1' }), 'ath-1');
+    expect(importedTestsMock).toHaveBeenCalledWith('org-1');
+    expect(importedResultsMock).toHaveBeenCalledWith('org-1', 'ath-1');
+    expect(body.imported_tests).toHaveLength(1);
+    expect(body.imported_results).toEqual([]);
+  });
+
+  test('imported test: a failed read leaves the rest standing and says it is unavailable', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    importedTestsMock.mockRejectedValue(new Error('db'));
+    const response = await GET(getRequest('?athlete_id=ath-1'));
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body.imported_unavailable).toBe(true);
+    expect(body.imported_tests).toBeUndefined();
+    expect(body.skill_families).toHaveLength(12);
+  });
+
+  test('imported test: POST writes through the module after the gate, with the session\'s gym and role, and creates no protocol row', async () => {
+    importedRecordMock.mockResolvedValue({
+      assessment_id: 'a1', protocol_id: 'PP-T17', protocol_version: 1, test_name: 'Sum of 7 skinfolds',
+      administered_on: '2026-12-01', value: 88.5, unit: 'mm', recorded_at: '2026-12-01T00:00:00.000Z',
+    });
+    const response = await POST(postRequest(skin));
+    expect(response.status).toBe(201);
+    expect(accessMock).toHaveBeenCalledWith(expect.objectContaining({ organizationId: 'org-1' }), 'ath-1');
+    expect(importedRecordMock).toHaveBeenCalledWith(
+      { organizationId: 'org-1', accountId: 'acct-coach', role: 'coach' },
+      expect.objectContaining({ athleteId: 'ath-1', protocolId: 'PP-T17', value: 88.5, administeredOn: '2026-12-01', note: 'same calipers' }),
+    );
+    expect(ensureMock).not.toHaveBeenCalled();
+  });
+
+  test.each(['athlete', 'parent', 'board', 'platform_owner'] as const)('imported test: the %s role is refused before the gate and any write', async (role) => {
+    principalMock.mockResolvedValue(principal(role));
+    expect((await POST(postRequest(skin))).status).toBe(403);
+    expect(accessMock).not.toHaveBeenCalled();
+    expect(importedRecordMock).not.toHaveBeenCalled();
+  });
+
+  test('imported test: an unreachable athlete is refused before any write', async () => {
+    accessMock.mockRejectedValue(new Error('Forbidden: coach is not assigned to athlete'));
+    expect((await POST(postRequest({ ...skin, athlete_id: 'ath-other' }))).status).toBe(403);
+    expect(importedRecordMock).not.toHaveBeenCalled();
   });
 });
