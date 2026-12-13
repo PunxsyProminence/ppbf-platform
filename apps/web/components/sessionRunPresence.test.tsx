@@ -1672,6 +1672,25 @@ describe('here taps kept on a flaky connection (W4 item 7, OQ-4)', () => {
     expect(screen.getByText('Mark an athlete here: saved for Ada Reyes, but whether Ada Reyes has a USA Boxing medical restriction in force could not be read.')).toBeTruthy();
   });
 
+  test('a kept tap with a restriction in force, saved while a finish waits, names it in the page\'s list', async () => {
+    jest.useFakeTimers();
+    let present: Array<typeof ADA> = [];
+    serveKept({
+      tap: (send) => {
+        if (send === 1) return 'lost';
+        present = [ADA];
+        return answer({ outcome: 'marked', register: { effect: 'created' }, restriction_note: { on_file: true, minimum_end_date: '2026-12-20', release_needed: true } });
+      },
+      present: () => present,
+    });
+    await showKept({ finishWaiting: true });
+    await tapKept('Mark here Ada Reyes');
+    await wait(RESEND_MS);
+    expect(screen.getByText(
+      `Mark an athlete here: saved for Ada Reyes, but Ada Reyes has a USA Boxing medical restriction on file. No sparring until ${formatCalendarDay('2026-12-20')} has passed and a physician’s release is on file. The check-in was NOT blocked.`,
+    )).toBeTruthy();
+  });
+
   const ADA_CHECK = 'Mark an athlete here: saved for Ada Reyes, but the class register kept a mark set there after the tap; change it on the register if Ada Reyes is here.';
   const BEN_CHECK = 'Mark an athlete here: saved for Ben Ortiz, but Ben Ortiz has an active Training Hold; the mark was NOT blocked.';
 
@@ -1744,8 +1763,11 @@ describe('here taps kept on a flaky connection (W4 item 7, OQ-4)', () => {
     expect(screen.getByText(
       'Ada Reyes was marked here. Whether the class register has Ada Reyes Present is not known: check the class register.',
     ).closest('[role="alert"]')).not.toBeNull();
-    // The hold is read with the register's answer, which was lost: not known either (round 13, B).
-    expect(screen.getByText('Whether Ada Reyes is on a Training Hold could not be read.').closest('[role="alert"]')).not.toBeNull();
+    // The hold is read with the register's answer, which was lost: not known either (round 13, B). So is
+    // a medical restriction, said on the same line (LIVESESS-1 PR b; reviewer A on #2709, finding 2).
+    expect(screen.getByText(
+      'Whether Ada Reyes is on a Training Hold could not be read. Whether Ada Reyes has a USA Boxing medical restriction in force could not be read.',
+    ).closest('[role="alert"]')).not.toBeNull();
   });
 
   // Round 13, reviewer B: refused as no longer live, then found landed: the list goes with the run.

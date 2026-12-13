@@ -556,10 +556,11 @@ export default function SessionRunPresence({
           // value never looks complete or zero (AGENT_KERNEL.md, floor law 1; #2182 round 13, reviewer B).
           // It asserts no hold and blocks nothing, so it is no new warning (Jason's L1 rule).
           const hold = holdAnswer(answer?.hold_warning) ?? (registerUnknown && present ? 'unknown' : null);
-          // A restriction as the server answered it (LIVESESS-1 PR b): "could not be read" when its read
-          // failed. An answer with no register (the tap changed nothing) carries no read at all, and only the
-          // hold's earlier rule above says "not known" there.
-          const restriction = checkInRestrictionFrom(answer?.restriction_note);
+          // A restriction is read with the hold (LIVESESS-1 PR b), so the same rule: an answer with no
+          // register part on a tied session carries no read, and an unknown value is said as not read,
+          // never left to look like none (floor law 1; reviewer A on #2709, finding 2).
+          const restriction = checkInRestrictionFrom(answer?.restriction_note)
+            ?? (registerUnknown && present ? { kind: 'unreadable' as const } : null);
           // This list gone, or going with a kept finish: what the coach must still check goes to the
           // page's list, under "Saved, with something to check" (round 12, A and B), naming the athlete
           // (OVERWATCH 7170005958: the page's list has the named alert's protection, and unnamed lines

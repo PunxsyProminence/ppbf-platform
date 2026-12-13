@@ -18,6 +18,8 @@ import { classPlanStart, defaultClassChoice, type ClassChoice, type TieableClass
 import type { LiveSessionScriptRun } from '@/src/server/pilot/sessionScriptRuns';
 import { painTileRead, usePainReports, type PainReportsRead } from '@/components/usePainReports';
 import { prepareSaveQueue, saveQueueGeneration, subscribeSaveQueue } from '@/src/lib/saveQueue';
+import { readGymTabletSignedOutAt } from '@/src/lib/gymTabletMark';
+import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleSession';
 
 // THE CLASS SCREEN (lane U2-6a; app scrub AS-6; Overwatch GO 6a, Q4 = A, Q5 = A, Q6 = A, Q8 = A).
 //
@@ -126,20 +128,42 @@ function ClassScreen() {
   useEffect(() => {
     prepareSaveQueue();
   }, []);
+  // The "This session was recorded ..." line names no member and stays while no session is shown;
+  // its lines never come back. If another session is then shown, it goes with no lines, as a drop
+  // takes an earlier session's line and lines away.
+  const forgetSettledLines = useCallback(() => {
+    const last = lastSettled.current;
+    if (last) lastSettled.current = { ...last, earlier: null };
+    setSettledLevels(null);
+    setEarlierSettled([]);
+  }, []);
   useEffect(() => {
     let seen = saveQueueGeneration();
     return subscribeSaveQueue(() => {
       if (saveQueueGeneration() === seen) return;
       seen = saveQueueGeneration();
-      // The "This session was recorded ..." line names no member and stays while no session is shown;
-      // its lines never come back. If another session is then shown, it goes with no lines, as a drop
-      // takes an earlier session's line and lines away.
-      const last = lastSettled.current;
-      if (last) lastSettled.current = { ...last, earlier: null };
-      setSettledLevels(null);
-      setEarlierSettled([]);
+      forgetSettledLines();
     });
-  }, []);
+  }, [forgetSettledLines]);
+  // The queue's watch is armed only once it has confirmed who is signed in; until then (its first
+  // check could not answer), this screen watches the device itself: a sign-in or sign-out mark written
+  // since it opened (this tab or another), or the role session cleared, takes the lines off too
+  // (reviewer A on #2709, finding 1).
+  useEffect(() => {
+    let mark = readGymTabletSignedOutAt();
+    const check = () => {
+      const now = readGymTabletSignedOutAt();
+      if (now === mark && getRoleSessionSnapshot()) return;
+      mark = now;
+      forgetSettledLines();
+    };
+    window.addEventListener('storage', check);
+    const offRole = subscribeRoleSession(check);
+    return () => {
+      window.removeEventListener('storage', check);
+      offRole();
+    };
+  }, [forgetSettledLines]);
   // The words said after a start about what started (below), and the class they were said for:
   // they go if the session is tied to another class or untied, as they would then read as untrue
   // (reviewer Q on #2259).
