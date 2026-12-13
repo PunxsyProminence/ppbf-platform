@@ -84,8 +84,10 @@ export async function GET(request: NextRequest) {
         script_version: run.script_version,
         script_name: run.script_name,
         class_title: run.class_title,
-        // The session's own level, from the plan version it was delivered from; null for a plain
-        // session. Never an athlete's level (LISTWORDS-1 D27).
+        // The level the coach recorded at End session, or null; never filled from the plan. Never
+        // an athlete's level (LISTWORDS-1 D27 and its fix).
+        contact_level_reached: run.contact_level_reached,
+        // What the delivered plan version was written for, or null for a plain session.
         contact_structure: run.contact_structure,
         run_state: run.run_state,
         delivered_on: run.delivered_on,
