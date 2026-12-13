@@ -27,6 +27,7 @@ import {
   cancelSchedulerRegistration,
   createSchedulerClasses,
   createSchedulerCoachingRequest,
+  editSchedulerClass,
   getSchedulerClassById,
   getSchedulerCoachingRequestById,
   getSchedulerRegistrationById,
@@ -39,6 +40,8 @@ import {
   resolveSchedulerCoachingRequest,
   restoreSchedulerClass,
   setSchedulerClassCover,
+  type ClassEditFields,
+  type ClassEditRefusal,
   type SchedulerAttendance,
   type SchedulerClass,
   type SchedulerCoachingRequest,
@@ -70,6 +73,7 @@ type SchedulerAction =
   | 'cover_class'
   | 'cancel_class'
   | 'restore_class'
+  | 'edit_class'
   | 'register_class'
   | 'cancel_registration'
   | 'parent_review_registration'
@@ -540,6 +544,56 @@ const RESTORE_REFUSAL_MESSAGES = {
   not_cancelled: 'This class is not cancelled, so there is nothing to restore.',
 } as const;
 
+/* edit_class's refusals (CLASSEDIT-1, 12B-F11). PROPOSED copy for the owner.
+   Who may edit is the cancel rule (App Overwatch, GO on #2724, Q1). */
+const EDIT_REFUSAL_MESSAGES: Record<Exclude<ClassEditRefusal, 'capacity_below'>, string> = {
+  cancelled: 'This class was cancelled.',
+  ended: 'This class has ended, so it can no longer be changed.',
+  started: 'This class has already started, so only the office can change it now.',
+  not_class_coach: "Only this class's coach, its cover coach or the office can change it.",
+  cover_too_recent: 'A cover taken in the last hour cannot change this class. Its coach or the office can.',
+  private_session_office: 'Only the office can change a private session.',
+  coach_office_only: 'Only the office can change who coaches a class.',
+  changed: 'This class was changed by someone else. Here it is now.',
+  private_session_fields: 'A private session keeps its title, capacity and coach. Only its start, end and place can change.',
+  attendance_taken: 'Attendance has been taken for this class, so it can no longer be changed.',
+  session_tied: 'A session is tied to this class, so its start and end cannot change.',
+};
+
+const EDIT_FORBIDDEN: ReadonlySet<ClassEditRefusal> = new Set<ClassEditRefusal>([
+  'not_class_coach', 'cover_too_recent', 'private_session_office', 'coach_office_only',
+]);
+
+function capacityBelowMessage(registered: number): string {
+  return registered === 1
+    ? '1 athlete is registered. Capacity cannot be lower than that.'
+    : `${registered} athletes are registered. Capacity cannot be lower than that.`;
+}
+
+/* The six fields of a class an edit sends, twice: as changed, and as the form
+   was opened on them (`opened`), each checked as create checks them. */
+function readClassEditFields(source: unknown, prefix: string, asNew: boolean): ClassEditFields {
+  const value = (source && typeof source === 'object' ? source : {}) as Record<string, unknown>;
+  const field = (name: string) => (prefix ? `${prefix}.${name}` : name);
+  const fields: ClassEditFields = {
+    title: requiredString(value.title, field('title')),
+    start_at: toIso(value.start_at, field('start_at')),
+    end_at: toIso(value.end_at, field('end_at')),
+    location: requiredString(value.location, field('location')),
+    capacity: requiredInt(value.capacity, field('capacity')),
+    coach_account_id: requiredString(value.coach_account_id, field('coach_account_id')),
+  };
+  if (asNew) {
+    if (fields.capacity < 1 || fields.capacity > 200) {
+      throw new ValidationError('capacity must be between 1 and 200');
+    }
+    if (Date.parse(fields.end_at) <= Date.parse(fields.start_at)) {
+      throw new ValidationError('The class must end after it starts.');
+    }
+  }
+  return fields;
+}
+
 function cancelActor(actor: SchedulerActor): CancelActor {
   return { accountId: actor.accountId, isOffice: canManageAll(actor), isCoach: actor.role === 'coach' };
 }
@@ -961,6 +1015,8 @@ export async function POST(request: NextRequest) {
       request_key?: string;
       /** create_class: the session plan this class runs (lane W4-5, SP-3), or none. */
       script_id?: string;
+      /** edit_class: the class's six fields as the form was opened on them (CLASSEDIT-1). */
+      opened?: Partial<Record<keyof ClassEditFields, unknown>>;
       status?: 'present' | 'absent' | 'excused';
       note?: string;
       entries?: Array<{
@@ -1229,6 +1285,85 @@ export async function POST(request: NextRequest) {
       });
 
       return NextResponse.json({ ok: true, class_id: classId, status: restored });
+    }
+
+    if (action === 'edit_class') {
+      // CLASSEDIT-1 (12B-F11). The roles that may create a class may edit it,
+      // with the same organization check (App Overwatch's ruling, wave 3 brief);
+      // which classes, by the cancel rule (GO on #2724, Q1), decided in
+      // editSchedulerClass under the class row lock. Registrations, attendance,
+      // cover, the linked plan and any session tied to it stay. No email or
+      // message is sent.
+      if (!(actor.role === 'coach' || canManageAll(actor))) {
+        throw new ForbiddenError(EDIT_REFUSAL_MESSAGES.not_class_coach);
+      }
+      const classId = requiredString(body.class_id, 'class_id');
+      const next = readClassEditFields(body, '', true);
+      const opened = readClassEditFields(body.opened, 'opened', false);
+      const classItem = await getSchedulerClassById(actor.organizationId, classId);
+      if (!classItem) {
+        throw new Error('Missing class record');
+      }
+      // A new coach is one of the gym's active coaches, the create check. Only
+      // the office may name one; a coach's attempt is refused under the lock.
+      if (canManageAll(actor) && next.coach_account_id !== classItem.coach_account_id) {
+        await assertActiveCoachAccount(actor.organizationId, next.coach_account_id, 'coach_account_id');
+      }
+      const audits = await listLatestClassCoverAudits(actor.organizationId, [classId]);
+      const result = await editSchedulerClass({
+        organizationId: actor.organizationId,
+        classId,
+        actor: cancelActor(actor),
+        coverAudit: audits.get(classId) ?? null,
+        opened,
+        next,
+        updatedAt: new Date().toISOString(),
+        audit: ({ before, after, movedUp }) => ({
+          event_type: 'update',
+          actor_account_id: actor.accountId,
+          actor_role: actor.role,
+          organization_id: actor.organizationId,
+          entity_type: 'scheduler_class',
+          entity_id: classId,
+          details: {
+            action: 'edit_class',
+            class_id: classId,
+            before,
+            after,
+            moved_up: movedUp.map((row) => ({ registration_id: row.registrationId, athlete_id: row.athleteId })),
+          },
+          shadow_mirror: false,
+        }),
+      });
+      if (result.outcome === 'not_found') {
+        throw new Error('Missing class record');
+      }
+      if (result.outcome === 'refused') {
+        if (result.refusal === 'changed') {
+          return NextResponse.json(
+            { error: EDIT_REFUSAL_MESSAGES.changed, code: 'CLASS_CHANGED', class_id: classId, current: result.current },
+            { status: 409 },
+          );
+        }
+        if (result.refusal === 'capacity_below') {
+          throw new ValidationError(capacityBelowMessage(result.registered), 'CLASS_CAPACITY_BELOW_REGISTERED');
+        }
+        if (EDIT_FORBIDDEN.has(result.refusal)) {
+          throw new ForbiddenError(EDIT_REFUSAL_MESSAGES[result.refusal]);
+        }
+        throw new ValidationError(EDIT_REFUSAL_MESSAGES[result.refusal]);
+      }
+      if (result.outcome === 'unchanged') {
+        return NextResponse.json({ ok: true, class_id: classId, changed: false, status: result.status, moved_up: 0 });
+      }
+      // moved_up: how many waitlisted athletes a raised capacity seated (Q3 = A).
+      return NextResponse.json({
+        ok: true,
+        class_id: classId,
+        changed: true,
+        status: result.status,
+        moved_up: result.movedUp.length,
+      });
     }
 
     if (action === 'register_class') {

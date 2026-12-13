@@ -99,3 +99,17 @@ No role, gate or `requireRole` line changes: `edit_class` sits behind the same `
 - PR b: `npx jest app/schedule/editClass.test.tsx`: the form opens on the class, sends what it opened on, shows the 409's values, the lost-reply wording and re-read, and the family's booking line with the new time. Negative control: fails at origin/main's page.
 - PR c: `npx jest app/schedule/attendanceNote.test.tsx app/api/pilot/scheduler/attendanceNote.test.ts`: the stored note shows for staff, is sent only when changed, an untouched re-mark keeps it, a cleared field erases it; a coach beyond reach and a family see none. Negative control: the show and keep cases fail at origin/main.
 - Real-Postgres suites cannot start in this sandbox (earlier lanes record the embedded Postgres missing a library); they run in CI.
+
+## GO and answers (App Overwatch on #2724, comment 7680813632)
+"OVERWATCH: GO for PR a, with four answers. PR b and PR c open after it as planned."
+- Q1: the cancel rule (#1595, OD-2026-10-22-001), reused, not copied: the class's own coach or scheduler, its cover coach once the cover is an hour old, and the office; after the start, the office only. A coach, cover included, never changes who coaches the class. Built: `classEditRefusal` calls `classCancelRefusal`.
+- Q2: A. Q3: A, and the answer says how many moved up (`moved_up`). Q4: A.
+- Recorded in the pg suite: a lowered capacity against registrations read under the same lock, and two edits at once (`schedulerEditClass.pg.test.ts`, "two at once").
+
+## Readers of a moved class (checked at origin/main 721ae84, as the GO asked)
+OBSERVED: no reader keeps a copy of a class's time. Each one reads `pilot.scheduler_classes` when it runs, so a moved class is judged by its new time:
+- "Upcoming" and the family's lists: `GET /api/pilot/scheduler` reads `listSchedulerStore` (`schedulerDb.ts`), and the page judges upcoming from `start_at` and `end_at` as read.
+- The weekly set: each class is a row of its own (`createSchedulerClasses`); nothing links them, so the other weeks keep their own times, and the edit touches one row.
+- Gym TV and the public wall (`wallDisplayDb.ts:77-85`), on the floor (`onTheFloor.ts:179-184`), the floor count (`floorCount.ts`), attendance reports (`attendanceReporting.ts:138-139`), gym setup status (`gymSetupStatus.ts:180`), the roster export, and session-to-class ties (`sessionRunClass.ts:81`, `:418`, `:528-553`) all select the class's columns when they run.
+- Reminders: there is no class reminder. Email and push alert kinds are only `safety_escalation`, `parent_reply`, `guardian_message`, `gym_notice`, `family_note` and `coach_message` (`src/shared/emailAlerts.ts:69-73`), and nothing queues a message about a class. So no reminder can go out with the old time, and this lane sends none.
+- One edge: a lost-reply retry of the original create, arriving after the class was edited, is answered with `CLASS_REQUEST_KEY_REUSED` ("nothing was added this time"), because `createSchedulerClasses` compares its rows with the request. Nothing is duplicated.
