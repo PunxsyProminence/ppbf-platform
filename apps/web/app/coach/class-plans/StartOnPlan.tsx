@@ -42,6 +42,8 @@ interface BlockNeedingWeeks {
 }
 
 interface StartResult {
+  /** The first day the start was sent with: the result is shown only beside that day (CLASSRUN-1). */
+  startsOn: string;
   created: boolean;
   athleteName: string;
   blocks: StartedBlock[];
@@ -55,6 +57,8 @@ interface StartAnswer {
   readonly result: StartResult | null;
 }
 const NO_ANSWER: StartAnswer = { tickNeeded: false, needingWeeks: [], error: '', result: null };
+const NOT_CONFIRMED =
+  'The athlete could not be started on this plan. Nothing was confirmed; check the Development blocks page before trying again.';
 
 /** Today as YYYY-MM-DD in the browser's own calendar, not UTC (a late evening must not read as tomorrow). */
 export function todayLocal(): string {
@@ -90,7 +94,9 @@ export default function StartOnPlan({ trackId }: { readonly trackId: string }) {
   // answer (a load tick asked for, weeks asked for, a refusal, the result) never paints under B, and
   // B's start never sends a tick that was asked for A.
   const [answers, setAnswers] = useState<Readonly<Record<string, StartAnswer>>>({});
-  const { tickNeeded, needingWeeks, error, result } = answers[athleteId] ?? NO_ANSWER;
+  const { tickNeeded, needingWeeks, error, result: answered } = answers[athleteId] ?? NO_ANSWER;
+  // A result is about the day it was sent with; another day chosen since does not show it.
+  const result = answered && answered.startsOn === startsOn ? answered : null;
   const answerFor = (id: string, change: (answer: StartAnswer) => Partial<StartAnswer>) =>
     setAnswers((current) => {
       const answer = current[id] ?? NO_ANSWER;
@@ -123,6 +129,7 @@ export default function StartOnPlan({ trackId }: { readonly trackId: string }) {
 
   async function start() {
     const askedFor = athleteId;
+    const askedOn = startsOn;
     setBusy(true);
     answerFor(askedFor, () => ({ error: '', result: null }));
     try {
@@ -133,20 +140,26 @@ export default function StartOnPlan({ trackId }: { readonly trackId: string }) {
         body: JSON.stringify({
           athlete_id: askedFor,
           track_id: trackId,
-          starts_on: startsOn,
+          starts_on: askedOn,
           load_tick: tickNeeded && ticked,
           ...(needingWeeks.length > 0
             ? { block_weeks: Object.fromEntries(needingWeeks.map((block) => [block.track_block_id, Number(weeksText[block.track_block_id])])) }
             : {}),
         }),
       });
-      const payload = (await response.json().catch(() => ({}))) as {
+      const payload = (await response.json().catch(() => null)) as {
         error?: string;
         code?: string;
         created?: boolean;
         blocks?: StartedBlock[];
         blocks_needing_weeks?: BlockNeedingWeeks[];
-      };
+      } | null;
+      // An answer that cannot be read, or a success that does not say whether it wrote, proves nothing:
+      // it is said as not confirmed, never as written or not written (CLASSRUN-1, reviewer A on #2731).
+      if (payload === null || (response.ok && typeof payload.created !== 'boolean')) {
+        answerFor(askedFor, () => ({ error: NOT_CONFIRMED }));
+        return;
+      }
       if (!response.ok) {
         const weeks = payload.code === 'TRACK_BLOCK_WITHOUT_WEEKS' && Array.isArray(payload.blocks_needing_weeks)
           ? payload.blocks_needing_weeks
@@ -159,11 +172,11 @@ export default function StartOnPlan({ trackId }: { readonly trackId: string }) {
         return;
       }
       const name = athletes.find((athlete) => athlete.athlete_id === askedFor)?.full_name ?? 'This athlete';
-      answerFor(askedFor, () => ({ result: { created: payload.created === true, athleteName: name, blocks: payload.blocks ?? [] } }));
-    } catch {
       answerFor(askedFor, () => ({
-        error: 'The athlete could not be started on this plan. Nothing was confirmed; check the Development blocks page before trying again.',
+        result: { startsOn: askedOn, created: payload.created === true, athleteName: name, blocks: payload.blocks ?? [] },
       }));
+    } catch {
+      answerFor(askedFor, () => ({ error: NOT_CONFIRMED }));
     } finally {
       setBusy(false);
     }
@@ -221,10 +234,7 @@ export default function StartOnPlan({ trackId }: { readonly trackId: string }) {
           id="startDay"
           type="date"
           value={startsOn}
-          onChange={(event) => {
-            setStartsOn(event.target.value);
-            if (athleteId !== '') answerFor(athleteId, () => ({ result: null }));
-          }}
+          onChange={(event) => setStartsOn(event.target.value)}
           className="input"
         />
       </div>

@@ -247,4 +247,32 @@ describe('an answer belongs to the athlete it was asked for', () => {
     fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-1' } });
     expect(screen.getByRole('alert')).toHaveTextContent('Nothing was confirmed; check the Development blocks page');
   });
+
+  it('a reply whose body cannot be read is said as not confirmed, never "already started" or "Nothing was written"', async () => {
+    for (const ok of [true, false]) {
+      global.fetch = jest.fn(async (url: string) => (url.endsWith('/coach/athletes')
+        ? json(ROSTER)
+        : ({ ok, json: async () => { throw new SyntaxError('Unexpected token <'); } } as unknown as Response))) as unknown as typeof fetch;
+      const view = render(<StartOnPlan trackId="trk_9" />);
+      await openAndChoose('ath-1');
+      fireEvent.click(screen.getByRole('button', { name: 'Start on this plan' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Nothing was confirmed; check the Development blocks page');
+      expect(screen.queryByText(/already started|Nothing was written|is started/)).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it('a result is shown beside the day it was sent with only: the day changed during the start does not carry it', async () => {
+    const answer = heldStart();
+    render(<StartOnPlan trackId="trk_9" />);
+    await openAndChoose('ath-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Start on this plan' }));
+    fireEvent.change(screen.getByLabelText('First day of the first block'), { target: { value: '2026-12-15' } });
+    answer(json({ ...STARTED, created: false }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start on this plan' })).toBeEnabled());
+    expect(screen.queryByText(/already started on this plan from this day/)).toBeNull();
+    fireEvent.change(screen.getByLabelText('First day of the first block'), { target: { value: '2026-12-01' } });
+    expect(screen.getByText('Test Athlete One was already started on this plan from this day. Nothing new was written.')).toBeInTheDocument();
+    expect(JSON.parse(String(startCalls()[0][1]?.body)).starts_on).toBe('2026-12-01');
+  });
 });
