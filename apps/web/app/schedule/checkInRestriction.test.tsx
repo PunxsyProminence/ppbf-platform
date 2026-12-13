@@ -85,7 +85,14 @@ async function checkIn(): Promise<void> {
 const IN_FORCE = { on_file: true, minimum_end_date: '2026-12-20', release_needed: true };
 
 describe('attendance check-in on a restricted athlete', () => {
+  // The staff register opens only on a class of the gym's day (SCHED-2 32C-F1), so the clock is
+  // pinned to the fixture class's day, while it runs.
+  beforeEach(() => {
+    jest.useFakeTimers({ now: Date.parse('2026-08-03T13:30:00.000Z'), advanceTimers: true });
+  });
+
   afterEach(() => {
+    jest.useRealTimers();
     jest.restoreAllMocks();
   });
 

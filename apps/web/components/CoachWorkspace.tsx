@@ -429,6 +429,8 @@ interface CoachScheduledClass {
   end_at: string;
   location: string;
   status: 'open' | 'full' | 'cancelled';
+  /** Set on a private session booked by approving a coaching request (SCHED-1 22B-F1). */
+  coaching_request_id?: string | null;
 }
 
 /**
@@ -1280,6 +1282,9 @@ export default function CoachWorkspace() {
      here. Same three states and the same reason: an empty schedule and an
      unreadable one are different facts about a coach's evening. */
   const [todayClasses, setTodayClasses] = useState<CoachScheduledClass[]>([]);
+  // Whose each private session is: request id -> athlete id, from the coaching requests the same
+  // scheduler read already returns to a coach (SCHED-2 31B-F2). Nothing new is read.
+  const [privateSessionAthletes, setPrivateSessionAthletes] = useState<Map<string, string>>(new Map());
   const [todayClassesState, setTodayClassesState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
 
   /* This coach's own staff credentials, from /api/pilot/coach/credentials.
@@ -1755,6 +1760,18 @@ export default function CoachWorkspace() {
      is the one the rest of this platform names dates in (see src/lib/gymTime).
      Comparing with the viewer's local day would put a 7pm class on tomorrow
      for anyone reading from further east. */
+  /* A private session is stored as "Private session" (SCHED-1 22B-F1), so two on one day read the
+     same. As on the Schedule page (app/schedule/page.tsx, classTitle; SCHED-2 31B-F2), the coach
+     reads whose it is and when: "Private session: <athlete>, <time>", the name from the roster
+     this page already holds. A name not on it is never shown as an id. This page is coach-only. */
+  const scheduledClassTitle = (item: CoachScheduledClass): string => {
+    if (!item.coaching_request_id) return item.title;
+    const athleteId = privateSessionAthletes.get(item.coaching_request_id);
+    const name = (athleteId && athletes.find((athlete) => athlete.id === athleteId)?.name) || 'athlete name not available';
+    const time = formatGymTimeOfDay(item.start_at);
+    return time ? `${item.title}: ${name}, ${time}` : `${item.title}: ${name}`;
+  };
+
   const loadTodayClasses = useCallback(async () => {
     try {
       const response = await fetch(`${apiBase()}/api/pilot/scheduler`, {
@@ -1764,7 +1781,10 @@ export default function CoachWorkspace() {
       if (!response.ok) {
         throw new Error('scheduler');
       }
-      const payload = (await response.json()) as { classes?: CoachScheduledClass[] };
+      const payload = (await response.json()) as {
+        classes?: CoachScheduledClass[];
+        coaching_requests?: Array<{ request_id: string; athlete_id: string }>;
+      };
       const today = formatGymDateNumeric(new Date());
       const items = (payload.classes ?? [])
         .filter((item) => item && typeof item.start_at === 'string')
@@ -1774,6 +1794,7 @@ export default function CoachWorkspace() {
            not chronological order. */
         .sort((left, right) => new Date(left.start_at).getTime() - new Date(right.start_at).getTime());
       setTodayClasses(items);
+      setPrivateSessionAthletes(new Map((payload.coaching_requests ?? []).map((row) => [row.request_id, row.athlete_id])));
       setTodayClassesState('loaded');
     } catch {
       // An empty list would read as "nothing is on tonight", which is a
@@ -3838,7 +3859,7 @@ export default function CoachWorkspace() {
                             key={item.class_id}
                             className="rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s3)]"
                           >
-                            <p className="t-body font-semibold">{item.title}</p>
+                            <p className="t-body font-semibold">{scheduledClassTitle(item)}</p>
                             <p className="t-muted">
                               {formatGymTimeOfDay(item.start_at) ?? item.start_at}
                               {' - '}

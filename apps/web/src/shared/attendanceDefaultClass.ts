@@ -8,17 +8,17 @@ import { gymDayIso } from '@/src/lib/gymTime';
 // it opened on a test class from two weeks earlier, so one tap marked the wrong class. The
 // readiness check of 2026-10-20 lists it as pilot blocker B2.
 //
-// The order, never a cancelled class (the register refuses one):
-//   1. today's class (the gym's day): the one running now, else the one nearest now, by its start
-//      or its end, so 10 minutes before a 6 PM class opens on that class and 8 PM after a 6-7 PM
-//      class opens on it unless another starts sooner;
-//   2. with no class today, the latest class that has already begun (a register taken late);
-//   3. with every class still ahead, the next one.
+// The rule, never a cancelled class (the register refuses one): today's class (the gym's day),
+// the one running now, else the one nearest now, by its start or its end, so 10 minutes before a
+// 6 PM class opens on that class and 8 PM after a 6-7 PM class opens on it unless another starts
+// sooner. With no group class today, nothing (SCHED-2 32C-F1, App Overwatch's ruling): the page
+// then asks the coach to choose. A class of another day is never the default; it opened the
+// register on an earlier day's class, Save showing, on a day with only private sessions.
 // Never a private session either (SCHED-2 31B-F1, App Overwatch's ruling on #2700): a session
 // booked by approving a coaching request is a class with coaching_request_id set, and at 5:55 a
 // 5-6 PM private session running now would win over the 6 PM class an arriving athlete is for.
 // Private sessions stay in the picker; they are only left out of the default.
-// Null only when there is no class that is not cancelled and not a private session.
+// Null when today has no class that is not cancelled and not a private session.
 
 export interface PickableClass {
   class_id: string;
@@ -50,15 +50,7 @@ export function defaultStaffAttendanceClassId(classes: readonly PickableClass[],
 
   const today = gymDayIso(nowMs);
   const todays = open.filter((item) => today !== null && gymDayIso(item.start_at) === today);
-  if (todays.length > 0) {
-    return todays.reduce((best, item) => (distanceFromNow(item, nowMs) < distanceFromNow(best, nowMs) ? item : best))
-      .class_id;
-  }
-
-  const begun = open.filter((item) => instant(item.start_at) <= nowMs);
-  if (begun.length > 0) {
-    return begun.reduce((latest, item) => (instant(item.start_at) > instant(latest.start_at) ? item : latest)).class_id;
-  }
-
-  return open.reduce((next, item) => (instant(item.start_at) < instant(next.start_at) ? item : next)).class_id;
+  if (todays.length === 0) return null;
+  return todays.reduce((best, item) => (distanceFromNow(item, nowMs) < distanceFromNow(best, nowMs) ? item : best))
+    .class_id;
 }

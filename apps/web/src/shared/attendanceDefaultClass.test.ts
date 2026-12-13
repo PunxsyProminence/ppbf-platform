@@ -38,19 +38,22 @@ describe('the class the staff attendance picker opens on', () => {
     expect(defaultStaffAttendanceClassId([OLD_TEST_CLASS, cancelled, TONIGHT_8PM], NOW)).toBe('tonight-8');
   });
 
-  test('with no class today, the latest class that has already begun', () => {
-    expect(defaultStaffAttendanceClassId([OLD_TEST_CLASS, LAST_NIGHT, TOMORROW], NOW)).toBe('last-night');
+  // SCHED-2 32C-F1 (App Overwatch's ruling): with no group class today, nothing is chosen and the
+  // page asks the coach to choose. A class of another day is never the default. These two cases
+  // replace "the latest class that has already begun" and "the next one".
+  test('with no class today, nothing: not the latest class of an earlier day', () => {
+    expect(defaultStaffAttendanceClassId([OLD_TEST_CLASS, LAST_NIGHT, TOMORROW], NOW)).toBeNull();
   });
 
-  test('with every class still ahead, the next one', () => {
+  test('with every class still ahead on later days, nothing: not the next one', () => {
     const later = cls('later', '2026-10-29T22:00:00.000Z', '2026-10-29T23:00:00.000Z');
-    expect(defaultStaffAttendanceClassId([TOMORROW, later], NOW)).toBe('tomorrow');
+    expect(defaultStaffAttendanceClassId([TOMORROW, later], NOW)).toBeNull();
   });
 
   test('a class whose start does not read is skipped; one whose end does not read is placed by its start', () => {
     const noStart = cls('no-start', 'not a date', '2026-10-21T23:00:00.000Z');
     const noEnd = cls('no-end', '2026-10-21T22:40:00.000Z', '');
-    expect(defaultStaffAttendanceClassId([noStart, OLD_TEST_CLASS], NOW)).toBe('old');
+    expect(defaultStaffAttendanceClassId([noStart, TONIGHT_8PM], NOW)).toBe('tonight-8');
     expect(defaultStaffAttendanceClassId([OLD_TEST_CLASS, noEnd], NOW)).toBe('no-end');
   });
 
@@ -75,16 +78,14 @@ describe('a private session is not the class the staff picker opens on (SCHED-2 
     expect(defaultStaffAttendanceClassId([ordinary, TONIGHT_6PM], FIVE_FIFTY_FIVE)).toBe('private-5');
   });
 
-  test('a private session is skipped in every step: begun, ahead, and today', () => {
-    const privateLastNight = { ...LAST_NIGHT, class_id: 'private-last-night', coaching_request_id: 'req-2' };
-    const privateTomorrow = { ...TOMORROW, class_id: 'private-tomorrow', coaching_request_id: 'req-3' };
-    expect(defaultStaffAttendanceClassId([OLD_TEST_CLASS, privateLastNight, TOMORROW], NOW)).toBe('old');
-    const later = cls('later', '2026-10-29T22:00:00.000Z', '2026-10-29T23:00:00.000Z');
-    expect(defaultStaffAttendanceClassId([privateTomorrow, later], NOW)).toBe('later');
+  test('with only private sessions today, nothing to open on', () => {
+    expect(defaultStaffAttendanceClassId([private5pm], FIVE_FIFTY_FIVE)).toBeNull();
   });
 
-  test('with only private sessions, nothing to open on', () => {
-    expect(defaultStaffAttendanceClassId([private5pm], FIVE_FIFTY_FIVE)).toBeNull();
+  // SCHED-2 32C-F1: the day 31B-F1 left open. Only private sessions today, group classes on other
+  // days: the register opened on the latest earlier group class, with Save showing.
+  test('with only private sessions today, nothing: not an earlier day\'s group class, nor a later one', () => {
+    expect(defaultStaffAttendanceClassId([OLD_TEST_CLASS, LAST_NIGHT, private5pm, TOMORROW], FIVE_FIFTY_FIVE)).toBeNull();
   });
 
   test('a null coaching_request_id is an ordinary class', () => {
