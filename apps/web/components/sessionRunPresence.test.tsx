@@ -491,6 +491,88 @@ describe('a session tied to a class', () => {
   });
 });
 
+// Outside review 32A-F2 (OVERWATCH 7681020369 on #2709): every tap that marks an athlete present says the
+// hold and the restriction the route sends, whatever the register did and with or without a class; a mark
+// whose answer could not be read says neither is known; a second tap or a reload never stacks the words.
+describe('the hold and the restriction on every tap that marks an athlete present (32A-F2)', () => {
+  const DAY = formatCalendarDay('2026-12-20');
+  const HOLD_WORDS = 'Ada Reyes has an active Training Hold; the mark was NOT blocked.';
+  const RESTRICTION_WORDS = `Ada Reyes has a USA Boxing medical restriction on file. No sparring until ${DAY} has passed. The check-in was NOT blocked.`;
+  const RESTRICTION = { on_file: true, minimum_end_date: '2026-12-20', release_needed: false };
+
+  test.each([
+    ['an athlete already checked in on the class register', { register: { effect: 'already_present' } }, 'Ada Reyes was already Present on the class register. '],
+    ['a session with no class', {}, ''],
+  ])('%s, with a hold: the hold is said, and the mark stands', async (_label, extra, registerWords) => {
+    serve(() => read([]), () => respond({ outcome: 'marked', ...extra, hold_warning: { hold_id: 'h1' } }));
+    await show();
+    await tap('Mark here Ada Reyes');
+    expect(screen.getAllByText(`${registerWords}${HOLD_WORDS}`)).toHaveLength(2);
+    expect(screen.getByText('1 marked here.')).toBeTruthy();
+  });
+
+  test.each([
+    ['an athlete already checked in on the class register', { register: { effect: 'already_present' } }, 'Ada Reyes was already Present on the class register. '],
+    ['a session with no class', {}, ''],
+  ])('%s, with a restriction in force: the restriction is said, and the mark stands', async (_label, extra, registerWords) => {
+    serve(() => read([]), () => respond({ outcome: 'marked', ...extra, restriction_note: RESTRICTION }));
+    await show();
+    await tap('Mark here Ada Reyes');
+    expect(screen.getAllByText(`${registerWords}${RESTRICTION_WORDS}`)).toHaveLength(2);
+    expect(screen.getByText('1 marked here.')).toBeTruthy();
+  });
+
+  test('a mark whose answer could not be read says neither is known, never none', async () => {
+    serve(() => read([]), () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError('cut off'); } }) as unknown as Response);
+    await show();
+    await tap('Mark here Ada Reyes');
+    expect(screen.getAllByText(
+      'Whether Ada Reyes is on a Training Hold could not be read. Whether Ada Reyes has a USA Boxing medical restriction in force could not be read.',
+    )).toHaveLength(2);
+  });
+
+  test('a take-back says neither', async () => {
+    serve(() => read([ADA]), () => respond({ outcome: 'unmarked' }));
+    await show();
+    await tap('Here Ada Reyes');
+    expect(screen.queryByText(/Training Hold|medical restriction/)).toBeNull();
+  });
+
+  test('the same athlete tapped again, or the page reloaded, shows the words again but never stacks them', async () => {
+    let marked = false;
+    serve(
+      () => read(marked ? [ADA] : []),
+      (call) => {
+        marked = call.body?.present === true;
+        return marked
+          ? respond({ outcome: 'marked', hold_warning: { hold_id: 'h1' }, restriction_note: RESTRICTION })
+          : respond({ outcome: 'unmarked' });
+      },
+    );
+    const both = `${HOLD_WORDS} ${RESTRICTION_WORDS}`;
+    let page: ReturnType<typeof render> | undefined;
+    await act(async () => {
+      page = render(<SessionRunPresence runId="ssrun 1" />);
+    });
+    await tap('Mark here Ada Reyes');
+    expect(screen.getAllByText(both)).toHaveLength(2);
+    await tap('Here Ada Reyes');
+    await tap('Mark here Ada Reyes');
+    expect(screen.getAllByText(both)).toHaveLength(2);
+    expect(document.body.textContent?.split('has an active Training Hold').length).toBe(3);
+    // A reload: a fresh page, the athlete still marked; tapped off and on again, said once more, not twice.
+    page?.unmount();
+    await act(async () => {
+      render(<SessionRunPresence runId="ssrun 1" />);
+    });
+    expect(screen.queryByText(both)).toBeNull();
+    await tap('Here Ada Reyes');
+    await tap('Mark here Ada Reyes');
+    expect(screen.getAllByText(both)).toHaveLength(2);
+    expect(document.body.textContent?.split('has a USA Boxing medical restriction on file').length).toBe(3);
+  });
+});
+
 // THE CLASS REGISTER ON A TIED SESSION (lane 6C7, U2-6c; staging dry run 2026-11-19: "Who is here"
 // was empty for a class whose athletes had already pressed "I'm here"). The screen half: which read
 // it makes and when, what it lists and in what order, and that a read it could not make is never
@@ -1763,11 +1845,61 @@ describe('here taps kept on a flaky connection (W4 item 7, OQ-4)', () => {
     expect(screen.getByText(
       'Ada Reyes was marked here. Whether the class register has Ada Reyes Present is not known: check the class register.',
     ).closest('[role="alert"]')).not.toBeNull();
-    // The hold is read with the register's answer, which was lost: not known either (round 13, B). So is
-    // a medical restriction, said on the same line (LIVESESS-1 PR b; reviewer A on #2709, finding 2).
+    // Every present tap is answered with the hold and restriction reads (32A-F2; OVERWATCH 7681020369 on
+    // #2709), so this answer, with neither, says none is in force: nothing is said of them.
+    expect(screen.queryByText(/Training Hold|medical restriction/)).toBeNull();
+  });
+
+  // 32A-F2: only a mark here whose answer could not be read cannot say; it says so (floor law 1; round 13,
+  // B; reviewer A on #2709, finding 2).
+  test('a kept tap that lands with an answer that cannot be read says the hold and restriction could not be read', async () => {
+    jest.useFakeTimers();
+    let present: Array<typeof ADA> = [];
+    serveKept({
+      tap: (send) => {
+        present = [ADA];
+        if (send === 1) return 'lost';
+        const response = { ok: true, status: 200, json: async () => { throw new SyntaxError('cut off'); }, clone: () => response };
+        return response as unknown as Response;
+      },
+      present: () => present,
+    });
+    await showKept({ tied: true });
+    await tapKept('Mark here Ada Reyes');
+    await wait(RESEND_MS);
     expect(screen.getByText(
       'Whether Ada Reyes is on a Training Hold could not be read. Whether Ada Reyes has a USA Boxing medical restriction in force could not be read.',
     ).closest('[role="alert"]')).not.toBeNull();
+  });
+
+  // 32A-F2: a kept tap sent late to an athlete already on the register, or on a session with no class.
+  test.each([
+    ['already checked in on the class register', true, { outcome: 'marked', register: { effect: 'already_present' } }],
+    ['on a session with no class', false, { outcome: 'marked' }],
+  ])('a kept tap sent late for an athlete %s names the hold and the restriction in the list\'s alert, once, however often tapped', async (_label, tied, body) => {
+    jest.useFakeTimers();
+    let present: Array<typeof ADA> = [];
+    serveKept({
+      tap: (send) => {
+        if (send === 1) return 'lost';
+        const marking = sent[sent.length - 1].body.present === true;
+        present = marking ? [ADA] : [];
+        return marking
+          ? answer({ ...body, hold_warning: { hold_id: 'h' }, restriction_note: { on_file: true, details_withheld: true } })
+          : answer({ outcome: 'unmarked' });
+      },
+      present: () => present,
+    });
+    await showKept({ tied });
+    await tapKept('Mark here Ada Reyes');
+    await wait(RESEND_MS);
+    const said = 'Ada Reyes has an active Training Hold; the mark was NOT blocked. Ada Reyes has a USA Boxing medical restriction on file. The end date and release are not shown to you here. The check-in was NOT blocked.';
+    expect(screen.getByText(said).closest('[role="alert"]')).not.toBeNull();
+    // Tapped off and on again: said again, in the same one line, never stacked.
+    await tapKept('Here Ada Reyes');
+    await tapKept('Mark here Ada Reyes');
+    await wait(RESEND_MS);
+    expect(screen.getAllByText(said)).toHaveLength(1);
   });
 
   // Round 13, reviewer B: refused as no longer live, then found landed: the list goes with the run.
