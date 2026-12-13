@@ -13,6 +13,7 @@ import {
   createRecordingSession,
   findMyOpenSession,
   findOpenSessionByJoinCode,
+  forgetSessionJoin,
   generateJoinCode,
   isCaptureTrainingContext,
   listTakeFiles,
@@ -259,6 +260,34 @@ describe('remembering a join (VIDSTATE-1, 11E-F3)', () => {
 
     expect(warn).toHaveBeenCalledWith('capture-session join not recorded', { code: code ?? null });
     warn.mockRestore();
+  });
+});
+
+describe('forgetting a join: leave on this phone (VIDLIST-1 PR b, 31C-F1)', () => {
+  test('deletes only the caller\'s own row of that session in that organization', async () => {
+    mockQuery.mockResolvedValueOnce([] as never);
+
+    await forgetSessionJoin({ organizationId: 'org-a', recordingSessionId: 'rs-1', accountId: 'acct-2' });
+
+    expect(mockQuery).toHaveBeenCalledTimes(1);
+    const [sql, params] = mockQuery.mock.calls[0];
+    const text = String(sql).replace(/\s+/g, ' ').trim();
+    expect(text).toBe(
+      'delete from pilot.recording_session_joins where organization_id = $1 and recording_session_id = $2 and account_id = $3',
+    );
+    expect(params).toEqual(['org-a', 'rs-1', 'acct-2']);
+  });
+
+  test('before the migration (42P01) there is nothing to forget: it resolves', async () => {
+    mockQuery.mockRejectedValueOnce(Object.assign(new Error('relation does not exist'), { code: '42P01' }));
+    await expect(forgetSessionJoin({ organizationId: 'org-a', recordingSessionId: 'rs-1', accountId: 'acct-2' }))
+      .resolves.toBeUndefined();
+  });
+
+  test.each(['40P01', undefined])('any other failure (%s) throws, so a leave that did not happen is never reported', async (code) => {
+    mockQuery.mockRejectedValueOnce(Object.assign(new Error('down'), code ? { code } : {}));
+    await expect(forgetSessionJoin({ organizationId: 'org-a', recordingSessionId: 'rs-1', accountId: 'acct-2' }))
+      .rejects.toThrow('down');
   });
 });
 

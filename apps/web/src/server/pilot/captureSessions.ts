@@ -333,6 +333,37 @@ export async function recordSessionJoin(params: {
   }
 }
 
+/*
+ * "LEAVE ON THIS PHONE" (VIDLIST-1 PR b; REVIEW-3P 31C-F1). Forgets that this
+ * account joined this session, so findMyOpenSession stops putting the phone
+ * back in it on a reload. Only the caller's own row, with all three keys
+ * bound: the session, its takes, its files, its marks and every other phone's
+ * join stay exactly as they were. The row grants nothing (see the joins
+ * migration), so removing it takes nothing away: upload finds a take by
+ * capture_take_id and organization, and the clip reads never look here.
+ *
+ * Unlike recordSessionJoin a failure THROWS: a leave that did not happen must
+ * not be reported as one, or the session would come back on the next reload.
+ * Before the capture-session-joins migration (42P01) no join was ever
+ * remembered, so there is nothing to forget: done.
+ */
+export async function forgetSessionJoin(params: {
+  organizationId: string;
+  recordingSessionId: string;
+  accountId: string;
+}): Promise<void> {
+  try {
+    await query(
+      `delete from pilot.recording_session_joins
+        where organization_id = $1 and recording_session_id = $2 and account_id = $3`,
+      [params.organizationId, params.recordingSessionId, params.accountId],
+    );
+  } catch (error) {
+    const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
+    if (code !== '42P01') throw error;
+  }
+}
+
 export async function getOpenTake(recordingSessionId: string): Promise<CaptureTake | null> {
   const row = await queryOne<CaptureTakeRow>(
     `select capture_take_id, recording_session_id, take_number, state, created_at
