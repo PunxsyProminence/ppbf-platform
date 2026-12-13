@@ -78,6 +78,11 @@ const NOTE_LABELS: Record<FinishNoteField, string> = {
 // point 1): the new text is never overwritten. Wording PROPOSED, Overwatch's to change.
 export const OLDER_NOTES_WORDS =
   'Notes from an End session that was not saved came back. You had typed new notes since, so your new text stays in the form and the older text is below. The older text is not saved: copy into the form what you want to keep.';
+// Said when this console takes another live run over in place while notes were typed for the earlier
+// one (CLASSRUN-1, A-F2; App Overwatch's ruling in the wave 3 brief, words accepted on #2719): they move
+// here, out of the form, and are not sent with this session.
+export const EARLIER_SESSION_NOTES_WORDS =
+  'Notes you typed for the earlier session on this screen. They are not sent with this session: copy into the form what you want to keep, or clear them.';
 // The page's list, when the console had gone by the time End session was refused for someone the
 // levels list had not shown, and the notes were kept (LIVESESS-1 PR a).
 export const NOTES_KEPT_OFF_PAGE =
@@ -121,6 +126,8 @@ interface InterventionProtocolOption {
 
 interface LoggedIntervention {
   execution_id: string;
+  /** The run it was logged against: a run taken over in place lists only its own (CLASSRUN-1). */
+  run_id: string;
   athlete_name: string;
   protocol_title: string;
   created_at: string;
@@ -250,7 +257,7 @@ function namesNoKeys(items: readonly RunExecution[]): boolean {
   return items.length > 0 && items.every((item) => item.request_key === undefined);
 }
 /** One kept run action not yet answered: what it asks, and whether it ends the session. */
-type AskedRun = { save: object; asked: PendingRun; finish: boolean };
+type AskedRun = { save: object; asked: PendingRun; finish: boolean; runId: string };
 
 /** The part of the run a run action asks for, or null (a finish). */
 function askedByRunAction(body: Record<string, unknown>): PendingRun | null {
@@ -361,7 +368,8 @@ export default function SessionScriptLiveDelivery({
   const [run, setRun] = useState<LiveSessionScriptRun>(initialRun);
   // A plain session (issue #1523) has no plan: no blocks to show or move between. Everything
   // else -- the clock, pause, the TV switch, logging an intervention, finishing -- is the same.
-  const isPlain = initialRun.script_id === null;
+  // The run on screen decides: a run taken over in place brings its own plan, or none (CLASSRUN-1, A-F1).
+  const isPlain = run.script_id === null;
   // The displayed clock. Seeded from the server's elapsed_seconds and RESET to
   // the server's value on every response; between responses an interval ticks
   // it forward for smoothness. Presentation only -- it is never sent anywhere,
@@ -421,29 +429,38 @@ export default function SessionScriptLiveDelivery({
   // be paused or finished without it, but blocks cannot be named or navigated
   // until it loads -- so its failure is its own visible state, never an
   // empty plan.
-  const [detail, setDetail] = useState<SessionScriptWithDetail | null>(null);
-  const [detailState, setDetailState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
+  // Each read is kept with the plan it read: after a run on another plan is taken over in place, the
+  // earlier plan's read is not this run's, and the plan shows as loading until its own read answers
+  // (CLASSRUN-1, A-F1). Only the latest read is applied: a late answer for the earlier plan is dropped.
+  const [detailRead, setDetailRead] = useState<{
+    readonly scriptId: string | null;
+    readonly state: 'loading' | 'loaded' | 'unavailable';
+    readonly detail: SessionScriptWithDetail | null;
+  }>({ scriptId: initialRun.script_id, state: 'loading', detail: null });
+  const detailIsThisRuns = detailRead.scriptId === run.script_id;
+  const detail = detailIsThisRuns ? detailRead.detail : null;
+  const detailState = detailIsThisRuns ? detailRead.state : 'loading';
+  const detailSeq = useRef(0);
+  const scriptId = run.script_id;
 
-  // No state is set before the first await (the page's own convention): the
-  // initial state is already 'loading', and the retry button sets it back
-  // before calling this again.
+  // No state is set before the first await (the page's own convention): a plan not read yet shows
+  // as 'loading', and the retry button sets it back before calling this again.
   const loadDetail = useCallback(async () => {
-    if (initialRun.script_id === null) return;
+    const mine = ++detailSeq.current;
+    if (scriptId === null) return;
     try {
       const response = await fetch(
-        `${apiBase()}/api/pilot/session-scripts?script_id=${encodeURIComponent(initialRun.script_id)}`,
+        `${apiBase()}/api/pilot/session-scripts?script_id=${encodeURIComponent(scriptId)}`,
         { method: 'GET', credentials: 'include' },
       );
       if (!response.ok) throw new Error('detail');
       const payload = (await response.json()) as { script?: SessionScriptWithDetail };
       if (!payload.script) throw new Error('detail');
-      setDetail(payload.script);
-      setDetailState('loaded');
+      if (mine === detailSeq.current) setDetailRead({ scriptId, state: 'loaded', detail: payload.script });
     } catch {
-      setDetail(null);
-      setDetailState('unavailable');
+      if (mine === detailSeq.current) setDetailRead({ scriptId, state: 'unavailable', detail: null });
     }
-  }, [initialRun.script_id]);
+  }, [scriptId]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -458,7 +475,11 @@ export default function SessionScriptLiveDelivery({
   // save is kept and goes with that save's answer, never another's; a later one wins. What is shown
   // as the run stays the server's.
   const [askedRuns, setAskedRuns] = useState<readonly AskedRun[]>([]);
-  const asked = askedRuns.reduce<LiveSessionScriptRun>((all, entry) => ({ ...all, ...entry.asked }), run);
+  // Only what was asked of the run on screen: a save still kept for a run taken over in place does not
+  // move this run's block, pause or TV switch (CLASSRUN-1).
+  const asked = askedRuns
+    .filter((entry) => entry.runId === run.run_id)
+    .reduce<LiveSessionScriptRun>((all, entry) => ({ ...all, ...entry.asked }), run);
   const askedIndex = blocks.findIndex((block) => block.block_id === asked.current_block_id);
   const previousBlock = askedIndex > 0 ? blocks[askedIndex - 1] : null;
   const nextBlock = askedIndex >= 0 && askedIndex < blocks.length - 1 ? blocks[askedIndex + 1] : null;
@@ -664,6 +685,7 @@ export default function SessionScriptLiveDelivery({
   const [logsWaiting, setLogsWaiting] = useState<readonly { save: object; key: unknown }[]>([]);
   const logsWaitingCount = new Set(logsWaiting.map((entry) => entry.key)).size;
   const [loggedInterventions, setLoggedInterventions] = useState<LoggedIntervention[]>([]);
+  const loggedHere = loggedInterventions.filter((item) => item.run_id === run.run_id);
   // A drop (a sign-out, another account, a 401) tells this screen nothing: once nothing kept is
   // waiting on the page, nothing is asked, no finish waits and no log waits here either. (Each is
   // added only once its save is kept, so the queue's own notices while it takes a save clear nothing
@@ -752,7 +774,7 @@ export default function SessionScriptLiveDelivery({
         forgetPairKey();
         // A second tap of the same pair is answered with the same record: listed once.
         setLoggedInterventions((items) => (items.some((logged) => logged.execution_id === item.execution_id) ? items : [
-          { execution_id: item.execution_id, athlete_name: athleteName, protocol_title: protocolTitle, created_at: item.created_at },
+          { execution_id: item.execution_id, run_id: run.run_id, athlete_name: athleteName, protocol_title: protocolTitle, created_at: item.created_at },
           ...items,
         ]));
       };
@@ -872,7 +894,7 @@ export default function SessionScriptLiveDelivery({
     const showLogged = (item: { execution_id: string; created_at: string }) => {
       keys.delete(pair);
       setLoggedInterventions((items) => [
-        { execution_id: item.execution_id, athlete_name: athleteName, protocol_title: protocolTitle, created_at: item.created_at },
+        { execution_id: item.execution_id, run_id: run.run_id, athlete_name: athleteName, protocol_title: protocolTitle, created_at: item.created_at },
         ...items,
       ]);
       setLogProtocolId('');
@@ -1185,7 +1207,7 @@ export default function SessionScriptLiveDelivery({
           const askedHere = askedByRunAction(body);
           if (!resolved.done && (askedHere || body.action === 'finish')) {
             if (body.action === 'finish') finishKeptNow.current = true;
-            setAskedRuns((entries) => [...entries, { save: resolved, asked: askedHere ?? {}, finish: body.action === 'finish' }]);
+            setAskedRuns((entries) => [...entries, { save: resolved, asked: askedHere ?? {}, finish: body.action === 'finish', runId: run.run_id }]);
           }
           return;
         }
@@ -1273,6 +1295,7 @@ export default function SessionScriptLiveDelivery({
     touched: true,
   });
   // A count the coach stated when starting is theirs: it is kept, and the marks do not replace it.
+  // (A run taken over in place sets its own; see the CLASSRUN-1 effect below.)
   const startCount = typeof initialRun.athletes_present === 'number' ? String(initialRun.athletes_present) : '';
   const [athletesPresent, setAthletesPresent] = useState(startCount);
   // Once the coach types in the box (or stated a count at start), the marks no longer fill it.
@@ -1306,14 +1329,23 @@ export default function SessionScriptLiveDelivery({
   // shown come back here, for this run, to the account that typed them (src/lib/finishNotesKept.ts).
   // A field the coach has typed new text in keeps it: the kept text is shown below the fields as
   // older text instead (OVERWATCH GO on #2705, point 1).
-  const [olderFor, setOlderFor] = useState<{ runId: string; older: OlderFinishNotes }>({ runId: initialRun.run_id, older: {} });
+  // earlier: some of the older text was typed here for the run this console had before it took this
+  // one over in place (CLASSRUN-1, A-F2); refused: some came back from a refused End session.
+  const [olderFor, setOlderFor] = useState<{ runId: string; older: OlderFinishNotes; earlier?: boolean; refused?: boolean }>(
+    { runId: initialRun.run_id, older: {} },
+  );
   const olderNotes = olderFor.runId === run.run_id ? olderFor.older : {};
+  // The older text as last committed, whichever run it is for (the CLASSRUN-1 effect reads the earlier run's).
+  const olderForNow = useRef(olderFor);
+  const olderFromEarlier = olderFor.runId === run.run_id && olderFor.earlier === true;
+  const olderFromRefused = olderFor.runId === run.run_id && olderFor.refused === true;
   // The older text is shown only while the queue has confirmed who is signed in (reviewer B, finding 1).
   const [accountConfirmed, setAccountConfirmed] = useState(saveQueueAccountConfirmed);
   const olderShown = accountConfirmed ? FINISH_NOTE_FIELDS.filter((field) => (olderNotes[field] ?? '') !== '') : [];
   useEffect(() => {
     notesNow.current = { deviation_note: deviationNote, what_worked: whatWorked, what_did_not: whatDidNot };
     olderNow.current = olderNotes;
+    olderForNow.current = olderFor;
   });
   // A drop (a sign-out, another account, a 401): once kept notes have been in this form, the three
   // fields and the older text go, so the next person sees none of them and their End session sends none.
@@ -1333,6 +1365,51 @@ export default function SessionScriptLiveDelivery({
       setOlderFor((current) => ({ runId: current.runId, older: {} }));
     });
   }, []);
+  // CLASSRUN-1 (A-F2; App Overwatch's ruling in the wave 3 brief): another run taken over in place
+  // starts its finish form fresh. The numbers go back to the new run's own (blocks completed empty,
+  // athletes present as that run stated it at start or empty for the marks to fill, reset unticked).
+  // Typed notes are neither thrown away nor sent with the new run: they leave the fields and show as
+  // the earlier session's in the older-notes place (#2705), for the coach to copy back or clear. They
+  // are in this form now, so a drop (a sign-out, another account) clears them as it clears kept notes.
+  // Declared before the kept-notes effect, so it runs first: notes the new run already has kept come
+  // back into the emptied fields as its own, not as the earlier session's (reviewer B on #2719).
+  const formRunId = useRef(initialRun.run_id);
+  useEffect(() => {
+    if (formRunId.current === run.run_id) return;
+    formRunId.current = run.run_id;
+    const runId = run.run_id;
+    const typed = notesNow.current;
+    const stated = typeof run.athletes_present === 'number' ? String(run.athletes_present) : '';
+    setBlocksCompleted('');
+    setAthletesPresent(stated);
+    setAthletesPresentTyped(stated !== '');
+    setMarksKnown(false);
+    setResetProtocolUsed(false);
+    setSettleFieldError('');
+    // The new run's own older text, if any, then the earlier run's, then what was typed. Older text
+    // alone (nothing typed) is carried too, so it never goes without a word (reviewer A on #2719).
+    const last = olderForNow.current;
+    const earlierOlder = last.runId === runId ? {} : last.older;
+    const nothingTyped = FINISH_NOTE_FIELDS.every((field) => typed[field].trim() === '');
+    if (nothingTyped && FINISH_NOTE_FIELDS.every((field) => (earlierOlder[field] ?? '').trim() === '')) return;
+    notesInForm.current = true;
+    if (!nothingTyped) {
+      setDeviationNote('');
+      setWhatWorked('');
+      setWhatDidNot('');
+    }
+    const older: Partial<Record<FinishNoteField, string>> = last.runId === runId ? { ...last.older } : {};
+    for (const field of FINISH_NOTE_FIELDS) {
+      if (earlierOlder[field]) older[field] = withOlder(older[field], earlierOlder[field] as string);
+      older[field] = withOlder(older[field], typed[field]);
+      if (older[field] === '') delete older[field];
+    }
+    setOlderFor({ runId, older, earlier: true, refused: last.runId === runId && last.refused });
+    // What the form holds from now, at once, as the kept-notes effect does (reviewer A on #2705, finding 2):
+    // the kept-notes effect, next, puts any notes kept for this run into the emptied fields.
+    notesNow.current = NO_NOTES;
+    olderNow.current = older;
+  }, [run.run_id, run.athletes_present]);
   useEffect(() => {
     const runId = run.run_id;
     // The kept notes last put in the form, so the same ones are not put back again.
@@ -1368,7 +1445,9 @@ export default function SessionScriptLiveDelivery({
       // remount, a quick unmount) keeps these, not the empty form (reviewer A, finding 2).
       notesNow.current = next;
       olderNow.current = older;
-      if (olderChanged) setOlderFor({ runId, older });
+      if (olderChanged) {
+        setOlderFor((current) => ({ runId, older, earlier: current.runId === runId && current.earlier, refused: true }));
+      }
       if (changed || olderChanged) setSettleOpen(true);
     };
     take();
@@ -1379,6 +1458,7 @@ export default function SessionScriptLiveDelivery({
       updateFinishNotes(runId, notesNow.current, olderNow.current);
     };
   }, [run.run_id]);
+
   // SP-14 (lane SP14): the contact levels chosen in the panel (kept while it closes and opens again),
   // and who is marked here as the screen's own list shows it (SessionRunPresence, waiting taps
   // applied). Both belong to the run they were made on: a run swapped in by a resync starts at "Not
@@ -1578,9 +1658,10 @@ export default function SessionScriptLiveDelivery({
       />
 
       {/* The round clock (WO-N1-03): its own row and its own route, so a refused timer action never
-          reads as a refused session action. */}
+          reads as a refused session action. Keyed by run: a run taken over in place reads its own timer
+          and revision, never the earlier run's (CLASSRUN-1). */}
       <div className="coach-live-timer">
-        <RoundTimerControls runId={run.run_id} onRunNotLive={() => void resyncAfterNotLive()} />
+        <RoundTimerControls key={run.run_id} runId={run.run_id} onRunNotLive={() => void resyncAfterNotLive()} />
       </div>
 
       {actionError && (
@@ -1603,7 +1684,7 @@ export default function SessionScriptLiveDelivery({
           <button
             type="button"
             onClick={() => {
-              setDetailState('loading');
+              setDetailRead({ scriptId, state: 'loading', detail: null });
               void loadDetail();
             }}
             className="btn btn--ghost mt-[var(--s3)]"
@@ -1813,9 +1894,9 @@ export default function SessionScriptLiveDelivery({
                 : `${logsWaitingCount === 1 ? 'One intervention is' : `${logsWaitingCount} interventions are`} not saved yet. This page keeps sending ${logsWaitingCount === 1 ? 'it' : 'them'} while it stays open.`}
             </p>
 
-            {loggedInterventions.length > 0 && (
+            {loggedHere.length > 0 && (
               <ul className="space-y-[var(--s2)]">
-                {loggedInterventions.map((item) => (
+                {loggedHere.map((item) => (
                   <li key={item.execution_id} className="flex flex-wrap items-center gap-[var(--s3)] rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] px-[var(--s3)] py-[var(--s2)]">
                     <span className="badge badge--cleared"><i aria-hidden="true">✓</i>logged</span>
                     <span className="t-body text-[color:var(--bone-200)]">{item.protocol_title}</span>
@@ -1869,6 +1950,7 @@ export default function SessionScriptLiveDelivery({
             {/* Tied to a class: the one-tap no-shows offer (OD-2026-10-21-004 ruling 3), never automatic. */}
             {run.class_id && (
               <SessionNoShows
+                key={run.run_id}
                 runId={run.run_id}
                 classId={run.class_id}
                 presentCount={athletesPresentMarks}
@@ -1971,7 +2053,8 @@ export default function SessionScriptLiveDelivery({
             </label>
             {olderShown.length > 0 && (
               <div data-testid="older-finish-notes" role="status" className="space-y-[var(--s2)]">
-                <p className="t-body text-[length:var(--t-md)]">{OLDER_NOTES_WORDS}</p>
+                {(olderFromRefused || !olderFromEarlier) && <p className="t-body text-[length:var(--t-md)]">{OLDER_NOTES_WORDS}</p>}
+                {olderFromEarlier && <p className="t-body text-[length:var(--t-md)]">{EARLIER_SESSION_NOTES_WORDS}</p>}
                 <dl className="space-y-[var(--s2)]">
                   {olderShown.map((field) => (
                     <div key={field}>

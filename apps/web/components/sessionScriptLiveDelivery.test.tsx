@@ -6,12 +6,12 @@ import { StrictMode, type ReactElement } from 'react';
 import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
-import SessionScriptLiveDelivery, { NOTES_KEPT_OFF_PAGE, OLDER_NOTES_WORDS, RUN_GONE } from './SessionScriptLiveDelivery';
+import SessionScriptLiveDelivery, { EARLIER_SESSION_NOTES_WORDS, NOTES_KEPT_OFF_PAGE, OLDER_NOTES_WORDS, RUN_GONE } from './SessionScriptLiveDelivery';
 import SaveQueueNotice, { FAILED_WORDS, UNKNOWN_WORDS, WAITING_WORDS } from './SaveQueueNotice';
 import { unknownOffPage } from './SessionRunClass';
 import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
-import { RESEND_MS, keepSave, readSaveQueue, resetSaveQueueForTests } from '@/src/lib/saveQueue';
-import { resetFinishNotesForTests } from '@/src/lib/finishNotesKept';
+import { RESEND_MS, keepSave, readSaveQueue, resetSaveQueueForTests, saveQueueGeneration } from '@/src/lib/saveQueue';
+import { keepFinishNotes, resetFinishNotesForTests } from '@/src/lib/finishNotesKept';
 import type { LiveSessionScriptRun } from '@/src/server/pilot/sessionScriptRuns';
 import { REQUIRES_FLOOR_VALIDATION_PROVENANCE } from '@/src/lib/drillFloorValidation';
 
@@ -4548,5 +4548,310 @@ describe('refused finish keeps the notes', () => {
     await mountConsole();
     await wait(0);
     expect(screen.queryByLabelText('Deviation from the plan')).toBeNull();
+  });
+});
+
+// CLASSRUN-1 (R2 A-F1, A-F2): the console takes another live run over in place (a save or a read finds
+// this run no longer live, and another is). The page keys the console on the run it mounted, so the
+// console itself must follow the adopted run: its own plan and blocks, a fresh finish form (App
+// Overwatch's ruling in the wave 3 brief), and typed notes shown as the earlier session's, not sent.
+describe('a run taken over in place (CLASSRUN-1)', () => {
+  const OTHER_PLAN = () => scriptDetail({
+    script_id: 'scr-other',
+    name: 'Saturday pads',
+    blocks: [block('ob-1', 1, 'Pad rounds'), block('ob-2', 2, 'Cool down walk')],
+  });
+  const TYPED = { deviation: 'Swapped the bag rounds', worked: 'Partner slips', didNot: 'Warm-up ran long' };
+  let account = 'acct-a';
+  const session = () => jsonResponse({ authenticated: true, account_id: account });
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    account = 'acct-a';
+    createPersistentRoleSession('coach');
+    resetSaveQueueForTests();
+    resetFinishNotesForTests();
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    act(() => {
+      resetSaveQueueForTests();
+      resetFinishNotesForTests();
+    });
+  });
+
+  async function wait(ms: number) {
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(ms);
+    });
+  }
+
+  async function click(name: string) {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name }));
+      await jest.advanceTimersByTimeAsync(0);
+    });
+  }
+
+  function type(label: string, value: string) {
+    act(() => {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    });
+  }
+
+  function notes() {
+    return ['Deviation from the plan', 'What worked', 'What did not'].map((label) => (screen.getByLabelText(label) as HTMLTextAreaElement).value);
+  }
+
+  /**
+   * Mounts the console on `first`; takeOver() makes ssrun_1's next timer read answer "not live", so the
+   * console asks what is live and gets `other`. The earlier plan's read can be held with holdFirstPlan.
+   */
+  async function mountWithTakeover(
+    first: LiveSessionScriptRun,
+    other: LiveSessionScriptRun,
+    options: { holdFirstPlan?: boolean; patch?: Handlers['patch']; withSession?: boolean } = {},
+  ) {
+    let refuse = false;
+    let releaseFirstPlan: (() => void) | null = null;
+    const base = mockFetch({
+      ...(options.withSession === false ? {} : { session }),
+      runsGet: () => jsonResponse({ run: other }),
+      patch: options.patch ?? (() => jsonResponse({ run: { ...other, run_state: 'completed', ended_at: 'x' } })),
+    });
+    const fetchMock = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('script_id=scr-other')) return Promise.resolve(jsonResponse({ script: OTHER_PLAN() }));
+      if (url.includes('script_id=scr-friday') && options.holdFirstPlan) {
+        return new Promise<Response>((resolve) => { releaseFirstPlan = () => resolve(jsonResponse({ script: scriptDetail() })); });
+      }
+      if (refuse && url.endsWith('/runs/ssrun_1/timer')) {
+        refuse = false;
+        return Promise.resolve(jsonResponse({ error: 'SESSION_RUN_NOT_LIVE' }, false, 409));
+      }
+      return base(input, init);
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    await act(async () => {
+      render(
+        <>
+          <SessionScriptLiveDelivery initialRun={first} onSettled={jest.fn()} onRunGone={jest.fn()} />
+          <SaveQueueNotice />
+        </>,
+      );
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    return {
+      fetchMock,
+      takeOver: async () => {
+        refuse = true;
+        await wait(10_500);
+        expect(refuse).toBe(false);
+      },
+      releaseFirstPlan: async () => {
+        await act(async () => {
+          releaseFirstPlan?.();
+          await jest.advanceTimersByTimeAsync(0);
+        });
+      },
+    };
+  }
+
+  function finishBodies(fetchMock: jest.Mock) {
+    return patchCalls(fetchMock).filter((body) => body.action === 'finish');
+  }
+
+  it('A-F1: after the takeover the adopted run\'s own plan is read and its blocks are shown, not the first plan\'s', async () => {
+    const other = liveRun({ run_id: 'ssrun_2', script_id: 'scr-other', current_block_id: 'ob-2' });
+    const { fetchMock, takeOver } = await mountWithTakeover(liveRun(), other);
+    expect(screen.getByText('Friday sparring')).toBeInTheDocument();
+    await takeOver();
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toContain('/api/pilot/session-scripts?script_id=scr-other');
+    expect(screen.getByText('Saturday pads')).toBeInTheDocument();
+    expect(screen.queryByText('Friday sparring')).toBeNull();
+    const text = blockItems().map((item) => item.textContent).join(' | ');
+    expect(text).toContain('Pad rounds');
+    expect(text).toContain('Cool down walk');
+    expect(text).not.toContain('Arrival and wraps');
+    expect(text).not.toContain('Add slip and visual response');
+  });
+
+  it('A-F1: the first plan\'s read answering after the takeover is dropped; the adopted plan stays', async () => {
+    const other = liveRun({ run_id: 'ssrun_2', script_id: 'scr-other', current_block_id: 'ob-1' });
+    const { takeOver, releaseFirstPlan } = await mountWithTakeover(liveRun(), other, { holdFirstPlan: true });
+    expect(screen.getByText('Loading the plan...')).toBeInTheDocument();
+    await takeOver();
+    expect(screen.getByText('Saturday pads')).toBeInTheDocument();
+    await releaseFirstPlan();
+    expect(screen.getByText('Saturday pads')).toBeInTheDocument();
+    expect(screen.queryByText('Friday sparring')).toBeNull();
+    expect(blockItems().map((item) => item.textContent).join(' | ')).not.toContain('Arrival and wraps');
+  });
+
+  it('A-F1: a run on a plan taken over by a plain session shows no plan at all', async () => {
+    const other = liveRun({ run_id: 'ssrun_2', script_id: null, current_block_id: null });
+    const { takeOver } = await mountWithTakeover(liveRun(), other);
+    await takeOver();
+    expect(screen.getByText('Plain session')).toBeInTheDocument();
+    expect(screen.queryByText('Friday sparring')).toBeNull();
+    expect(blockItems().map((item) => item.textContent).join(' | ')).not.toContain('Add slip and visual response');
+  });
+
+  it('A-F2: the numbers start fresh, typed notes leave the fields for the older-notes place, and End session sends none of them', async () => {
+    // The first plan has not loaded, so its form has the typed Blocks completed box.
+    const other = liveRun({ run_id: 'ssrun_2', script_id: 'scr-other', current_block_id: 'ob-1' });
+    const { fetchMock, takeOver } = await mountWithTakeover(liveRun(), other, { holdFirstPlan: true });
+    await click('End session...');
+    type('Blocks completed', '4');
+    type('Athletes present', '9');
+    act(() => { fireEvent.click(screen.getByLabelText('Reset protocol was used')); });
+    type('Deviation from the plan', TYPED.deviation);
+    type('What worked', TYPED.worked);
+    type('What did not', TYPED.didNot);
+    await takeOver();
+    // The adopted plan is on screen: its blocks are ticked, and no typed count is left over.
+    expect(screen.queryByLabelText('Blocks completed')).toBeNull();
+    expect(screen.getByText('Blocks done')).toBeInTheDocument();
+    expect((screen.getByLabelText('Athletes present') as HTMLInputElement).value).toBe('');
+    expect(screen.getByLabelText('Reset protocol was used')).not.toBeChecked();
+    expect(notes()).toEqual(['', '', '']);
+    const older = screen.getByTestId('older-finish-notes');
+    expect(older).toHaveTextContent(EARLIER_SESSION_NOTES_WORDS);
+    expect(older).not.toHaveTextContent(OLDER_NOTES_WORDS);
+    for (const text of Object.values(TYPED)) expect(older).toHaveTextContent(text);
+    await click('Record as completed');
+    await wait(0);
+    const sent = finishBodies(fetchMock).at(-1)!;
+    expect(sent).toBeDefined();
+    expect(sent.blocks_done).toEqual(['ob-1', 'ob-2']);
+    for (const field of ['blocks_completed', 'athletes_present', 'reset_protocol_used', 'deviation_note', 'what_worked', 'what_did_not']) {
+      expect(sent).not.toHaveProperty(field);
+    }
+    for (const text of Object.values(TYPED)) expect(JSON.stringify(sent)).not.toContain(text);
+  });
+
+  it('A-F2: the adopted run\'s own stated count is its athletes present', async () => {
+    const plain = liveRun({ script_id: null, current_block_id: null, athletes_present: 12 });
+    const other = liveRun({ run_id: 'ssrun_2', script_id: null, current_block_id: null, athletes_present: 7 });
+    const { takeOver } = await mountWithTakeover(plain, other);
+    await click('End session...');
+    expect((screen.getByLabelText('Athletes present') as HTMLInputElement).value).toBe('12');
+    await takeOver();
+    expect((screen.getByLabelText('Athletes present') as HTMLInputElement).value).toBe('7');
+  });
+
+  it('A-F2: the coach can copy a note back (it is then sent) or clear the older notes (gone)', async () => {
+    const plain = liveRun({ script_id: null, current_block_id: null });
+    const other = liveRun({ run_id: 'ssrun_2', script_id: null, current_block_id: null });
+    const { fetchMock, takeOver } = await mountWithTakeover(plain, other);
+    await click('End session...');
+    type('What worked', TYPED.worked);
+    await takeOver();
+    expect(screen.getByTestId('older-finish-notes')).toHaveTextContent(TYPED.worked);
+    await click('Clear older notes');
+    expect(screen.queryByTestId('older-finish-notes')).toBeNull();
+    expect(document.body.textContent).not.toContain(TYPED.worked);
+    type('What worked', 'Copied back on purpose');
+    await click('Record as completed');
+    await wait(0);
+    expect(finishBodies(fetchMock).at(-1)).toEqual(expect.objectContaining({ what_worked: 'Copied back on purpose' }));
+  });
+
+  it('A-F2, #2705 sign-out rule on this path: another account signed in after the takeover sees none of the moved notes, and their End session sends none', async () => {
+    const plain = liveRun({ script_id: null, current_block_id: null });
+    const other = liveRun({ run_id: 'ssrun_2', script_id: null, current_block_id: null });
+    const { fetchMock, takeOver } = await mountWithTakeover(plain, other);
+    await click('End session...');
+    type('Deviation from the plan', TYPED.deviation);
+    type('What did not', TYPED.didNot);
+    await takeOver();
+    expect(screen.getByTestId('older-finish-notes')).toHaveTextContent(TYPED.deviation);
+    account = 'acct-b';
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.queryByTestId('older-finish-notes')).toBeNull();
+    for (const text of Object.values(TYPED)) expect(document.body.textContent).not.toContain(text);
+    // Confirmed as the new account: still nothing comes back.
+    await wait(0);
+    expect(screen.queryByTestId('older-finish-notes')).toBeNull();
+    for (const text of Object.values(TYPED)) expect(document.body.textContent).not.toContain(text);
+    await click('Record as completed');
+    await wait(0);
+    for (const text of Object.values(TYPED)) expect(JSON.stringify(finishBodies(fetchMock))).not.toContain(text);
+  });
+
+  it('A-F2: notes the adopted run already had kept come back into its fields as its own; the earlier run\'s typed notes go below as the earlier session\'s', async () => {
+    const plain = liveRun({ script_id: null, current_block_id: null });
+    const other = liveRun({ run_id: 'ssrun_2', script_id: null, current_block_id: null });
+    const { takeOver } = await mountWithTakeover(plain, other);
+    await click('End session...');
+    type('What worked', TYPED.worked);
+    act(() => {
+      keepFinishNotes('ssrun_2', { deviation_note: 'Kept for the adopted run', what_worked: '', what_did_not: '' }, {}, saveQueueGeneration());
+    });
+    await takeOver();
+    expect(notes()).toEqual(['Kept for the adopted run', '', '']);
+    const older = screen.getByTestId('older-finish-notes');
+    expect(older).toHaveTextContent(EARLIER_SESSION_NOTES_WORDS);
+    expect(older).toHaveTextContent(TYPED.worked);
+    expect(older).not.toHaveTextContent('Kept for the adopted run');
+  });
+
+  it('A-F2: older text of the earlier run, with nothing typed, is carried to the adopted run as the earlier session\'s', async () => {
+    const plain = liveRun({ script_id: null, current_block_id: null });
+    const other = liveRun({ run_id: 'ssrun_2', script_id: null, current_block_id: null });
+    const { takeOver } = await mountWithTakeover(plain, other);
+    await click('End session...');
+    act(() => {
+      keepFinishNotes('ssrun_1', { deviation_note: '', what_worked: '', what_did_not: '' }, { what_worked: 'Older text only' }, saveQueueGeneration());
+    });
+    await wait(0);
+    expect(screen.getByTestId('older-finish-notes')).toHaveTextContent('Older text only');
+    await takeOver();
+    expect(notes()).toEqual(['', '', '']);
+    const older = screen.getByTestId('older-finish-notes');
+    expect(older).toHaveTextContent('Older text only');
+    expect(older).toHaveTextContent(EARLIER_SESSION_NOTES_WORDS);
+  });
+
+  it('interventions logged against the earlier run are not listed as logged in the adopted run', async () => {
+    const other = liveRun({ run_id: 'ssrun_2', script_id: 'scr-other', current_block_id: 'ob-1' });
+    const { takeOver } = await mountWithTakeover(liveRun(), other);
+    await click('Log an intervention...');
+    await act(async () => {
+      fireEvent.change(await screen.findByLabelText('Athlete'), { target: { value: 'ath-1' } });
+      fireEvent.change(screen.getByLabelText('Protocol'), { target: { value: 'proto-1' } });
+    });
+    await click('Log intervention');
+    await wait(0);
+    expect(screen.getByText('logged')).toBeInTheDocument();
+    await takeOver();
+    expect(screen.queryByText('logged')).toBeNull();
+  });
+
+  it('a pause still kept for the earlier run does not show as asked of the adopted run', async () => {
+    const other = liveRun({ run_id: 'ssrun_2', script_id: 'scr-other', current_block_id: 'ob-1' });
+    const { takeOver } = await mountWithTakeover(liveRun(), other, {
+      patch: () => { throw new TypeError('Failed to fetch'); },
+    });
+    await click('Pause session');
+    // Kept and waiting: the next tap works from what was asked.
+    expect(screen.getByRole('button', { name: /Resume session/ })).toBeInTheDocument();
+    await takeOver();
+    expect(screen.getByRole('button', { name: /Pause session/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Resume session/ })).toBeNull();
+  });
+
+  it('the round timer reads the adopted run\'s own timer', async () => {
+    const other = liveRun({ run_id: 'ssrun_2', script_id: 'scr-other', current_block_id: 'ob-1' });
+    const { fetchMock, takeOver } = await mountWithTakeover(liveRun(), other);
+    const before = fetchMock.mock.calls.length;
+    await takeOver();
+    const since = fetchMock.mock.calls.slice(before).map(([url]) => String(url));
+    expect(since).toContain('/api/pilot/session-scripts/runs/ssrun_2/timer');
   });
 });
