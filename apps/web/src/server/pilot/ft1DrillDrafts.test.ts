@@ -26,6 +26,8 @@ import { readCsv } from './contentImport/csv';
 
 /** Jason's approval, as a source key (PK-26 form). It is not a source passage. */
 const APPROVAL = 'Jason 2026-11-14 (OD-2026-11-14-001)';
+/** Lane DRILLTEXT-1 (2026-12-12) redrafted the three optional punch drills' setup and steps. That text was approved by AI under Jason's 2026-12-11 words, not by the 2026-11-14 approval, so its label carries no APPROVAL key. */
+const DRILLTEXT_1_DRAFT = 'AI draft, lane DRILLTEXT-1, 2026-12-12';
 const LIBRARY_DIR = path.resolve(__dirname, '../../../seed-data/drill-library');
 const DRAFTED_FIELDS = ['standard_setup', 'execution', 'what_good_looks_like', 'scale_levels', 'stop_rules'] as const;
 
@@ -60,7 +62,8 @@ function checkLabel(where: string, label: Label | undefined, problems: string[])
   }
   const sources = Array.isArray(label.sources) ? (label.sources as unknown[]) : null;
   if (!sources) problems.push(`${where}: sources is not a list`);
-  if (sources && !sources.includes(APPROVAL)) problems.push(`${where}: no approval source`);
+  const redrafted = typeof label.draft === 'string' && label.draft.startsWith(DRILLTEXT_1_DRAFT);
+  if (sources && !redrafted && !sources.includes(APPROVAL)) problems.push(`${where}: no approval source`);
   const drafted = (sources ?? []).filter((source) => source !== APPROVAL);
   if (label.status === 'INFERRED') {
     if (drafted.length === 0) problems.push(`${where}: INFERRED with no source passage`);
@@ -156,7 +159,7 @@ describe('FT1 drill drafts (lane FT1d-1)', () => {
       }
     }
     expect(problems).toEqual([]);
-    // 128 setup + 128 steps + 57 what-good + 131 scale sets + 128 stop-rule sets.
-    expect(drafted).toBe(572);
+    // 131 setup + 131 steps (the three optional drills' were redrafted by DRILLTEXT-1) + 57 what-good + 131 scale sets + 128 stop-rule sets.
+    expect(drafted).toBe(578);
   });
 });
