@@ -103,6 +103,9 @@ beforeEach(() => {
   mockList.mockResolvedValue([]);
   mockSet.mockResolvedValue({ outcome: 'marked' });
   mockRestrictions.mockResolvedValue(new Map());
+  // No hold by default: every present tap now reads it (32A-F2), and a test's hold must not leak.
+  mockHold.mockReset();
+  mockHold.mockResolvedValue(null);
 });
 
 describe('who may see or record who was in a session', () => {
@@ -216,12 +219,15 @@ describe('POST', () => {
       await expect(response.json()).resolves.toEqual({ outcome: 'marked', athlete_id: 'ath-1', present: true, register, hold_warning: HOLD });
     }
     expect(mockHold).toHaveBeenCalledWith('coach', 'org-1', 'ath-1');
-    mockHold.mockClear();
+    // Already on the register, or not added to it: the tap still marked the athlete here, so the warning
+    // shows (32A-F2; OVERWATCH 7681020369 on #2709, which replaces 7165860051's condition).
     for (const register of [{ effect: 'already_present' }, { effect: 'skipped', reason: 'class_cancelled' }]) {
       mockSet.mockResolvedValueOnce({ outcome: 'marked', register });
       const response = await post({ athlete_id: 'ath-1', present: true });
-      await expect(response.json()).resolves.toEqual({ outcome: 'marked', athlete_id: 'ath-1', present: true, register });
+      await expect(response.json()).resolves.toEqual({ outcome: 'marked', athlete_id: 'ath-1', present: true, register, hold_warning: HOLD });
     }
+    // A take-back reads nothing.
+    mockHold.mockClear();
     for (const register of [{ effect: 'removed' }, { effect: 'kept' }, { effect: 'unchanged' }]) {
       mockSet.mockResolvedValueOnce({ outcome: 'unmarked', register });
       const response = await post({ athlete_id: 'ath-1', present: false });
@@ -264,17 +270,92 @@ describe('POST', () => {
       await expect(failed.json()).resolves.toEqual(expect.objectContaining({ outcome: 'marked', restriction_note: 'unreadable' }));
     });
 
-    it('not read when the tap did not write the register (already present, skipped, a take-back, no class)', async () => {
+    it('not read on a take-back, whatever the register did', async () => {
       mockRestrictions.mockResolvedValue(IN_FORCE);
       for (const answer of [
-        { outcome: 'marked', register: { effect: 'already_present' } },
-        { outcome: 'marked', register: { effect: 'skipped', reason: 'class_cancelled' } },
         { outcome: 'unmarked', register: { effect: 'removed' } },
-        { outcome: 'marked' },
+        { outcome: 'unmarked', register: { effect: 'kept' } },
+        { outcome: 'unmarked' },
+        { outcome: 'unchanged' },
       ]) {
         mockSet.mockResolvedValueOnce(answer);
-        const response = await post({ athlete_id: 'ath-1', present: answer.outcome === 'marked' });
-        expect(await response.json()).not.toHaveProperty('restriction_note');
+        const response = await post({ athlete_id: 'ath-1', present: false });
+        const body = await response.json();
+        expect(body).not.toHaveProperty('restriction_note');
+        expect(body).not.toHaveProperty('hold_warning');
+      }
+      expect(mockRestrictions).not.toHaveBeenCalled();
+      expect(mockHold).not.toHaveBeenCalled();
+    });
+  });
+
+  // Outside review 32A-F2 (OVERWATCH 7681020369 on #2709): the hold and the restriction are read on every
+  // tap that marks the athlete present, whatever the register did, with or without a class, and on a kept
+  // tap sent late. Same roles, same answer when a read fails; nothing blocked.
+  describe('every tap that marks an athlete present reads the hold and the restriction (32A-F2)', () => {
+    const HOLD = { hold_id: 'hold-1', scope: 'contact', reason_category: 'medical', athlete_explanation: '', lift_condition_text: '', expires_at: null };
+    const IN_FORCE = new Map([['ath-1', { minimum_end_date: '2026-12-20', release_needed: true }]]);
+    const NOTE = { on_file: true, minimum_end_date: '2026-12-20', release_needed: true };
+    const CASES: Array<[string, Record<string, unknown>]> = [
+      ['an athlete already checked in on the class register', { outcome: 'marked', register: { effect: 'already_present' } }],
+      ['a session with no class', { outcome: 'marked' }],
+      ['an athlete already marked here, tapped again', { outcome: 'unchanged' }],
+      ['a tied session already marked here, tapped again', { outcome: 'unchanged', register: { effect: 'already_present' } }],
+    ];
+
+    it.each(CASES)('%s, with a hold: hold_warning is sent', async (_label, answer) => {
+      mockHold.mockResolvedValue(HOLD);
+      mockSet.mockResolvedValueOnce(answer);
+      const response = await post({ athlete_id: 'ath-1', present: true });
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual({ ...answer, athlete_id: 'ath-1', present: true, hold_warning: HOLD });
+      expect(mockHold).toHaveBeenCalledWith('coach', 'org-1', 'ath-1');
+    });
+
+    it.each(CASES)('%s, with a restriction in force: restriction_note is sent', async (_label, answer) => {
+      mockHold.mockResolvedValue(null);
+      mockRestrictions.mockResolvedValue(IN_FORCE);
+      mockSet.mockResolvedValueOnce(answer);
+      const response = await post({ athlete_id: 'ath-1', present: true });
+      await expect(response.json()).resolves.toEqual({ ...answer, athlete_id: 'ath-1', present: true, restriction_note: NOTE });
+    });
+
+    it.each(CASES)('%s, reads that fail: both \'unreadable\', and the mark still answers 200', async (_label, answer) => {
+      jest.spyOn(console, 'error').mockImplementation(() => {});
+      mockHold.mockResolvedValue('unreadable');
+      mockRestrictions.mockRejectedValueOnce(new Error('db down'));
+      mockSet.mockResolvedValueOnce(answer);
+      const response = await post({ athlete_id: 'ath-1', present: true });
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual({ ...answer, athlete_id: 'ath-1', present: true, hold_warning: 'unreadable', restriction_note: 'unreadable' });
+    });
+
+    it('a kept tap sent late, with no class, and its replay: both read', async () => {
+      mockHold.mockResolvedValue(HOLD);
+      mockRestrictions.mockResolvedValue(IN_FORCE);
+      mockSet.mockResolvedValueOnce({ outcome: 'marked' });
+      const late = await post({ athlete_id: 'ath-1', present: true, tapped_ms_ago: 30_000, page_id: 'page-1', request_key: 'key-1' });
+      await expect(late.json()).resolves.toEqual({ outcome: 'marked', athlete_id: 'ath-1', present: true, hold_warning: HOLD, restriction_note: NOTE });
+      mockSet.mockResolvedValueOnce({ outcome: 'marked', replayed: true, live: true });
+      const again = await post({ athlete_id: 'ath-1', present: true, tapped_ms_ago: 60_000, page_id: 'page-1', request_key: 'key-1' });
+      await expect(again.json()).resolves.toEqual({ outcome: 'marked', athlete_id: 'ath-1', present: true, hold_warning: HOLD, restriction_note: NOTE, replayed: true, live: true });
+    });
+
+    it('roles that do not see them get neither (each read\'s own role check), and nothing is blocked', async () => {
+      // Every role this route lets in sees both: the same three roles as the Schedule check-in.
+      mockHold.mockImplementation(async (role: string) => (['coach', 'organization_admin', 'admin'].includes(role) ? HOLD : null));
+      mockRestrictions.mockResolvedValue(IN_FORCE);
+      for (const role of ['coach', 'organization_admin', 'admin']) {
+        mockPrincipal.mockResolvedValue(principal({ role }));
+        mockSet.mockResolvedValueOnce({ outcome: 'marked' });
+        const response = await post({ athlete_id: 'ath-1', present: true });
+        await expect(response.json()).resolves.toEqual({ outcome: 'marked', athlete_id: 'ath-1', present: true, hold_warning: HOLD, restriction_note: NOTE });
+      }
+      // The restriction read refuses a role outside MEDICAL_RESTRICTION_WRITER_ROLES before reading rows.
+      const { readCheckInRestrictions } = jest.requireActual('@/src/server/pilot/checkInRestrictionRead');
+      mockRestrictions.mockClear();
+      for (const role of ['platform_owner', 'athlete', 'parent', 'board', 'volunteer', 'staff']) {
+        await expect(readCheckInRestrictions(role, 'org-1', ['ath-1'], new Set())).resolves.toBeNull();
       }
       expect(mockRestrictions).not.toHaveBeenCalled();
     });

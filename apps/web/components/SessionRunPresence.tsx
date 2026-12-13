@@ -520,7 +520,7 @@ export default function SessionRunPresence({
         onSaved: async (response) => {
           const seen = saveQueueGeneration();
           const answer = response
-            ? ((await response.json().catch(() => null)) as { register?: RegisterAnswer; hold_warning?: unknown; restriction_note?: unknown; replayed?: unknown; live?: unknown } | null)
+            ? ((await response.json().catch(() => null)) as { outcome?: unknown; register?: RegisterAnswer; hold_warning?: unknown; restriction_note?: unknown; replayed?: unknown; live?: unknown } | null)
             : null;
           // Released with the mark below, in one render: no flicker back while the answer was read.
           release();
@@ -551,16 +551,17 @@ export default function SessionRunPresence({
           // On a tied session a tap that came back with no register answer (it changed nothing: the mark
           // already stood, from another tab or device): what the register holds is not known.
           const registerUnknown = tied && !answer?.register;
-          // The hold is read with the register's answer: a mark here whose answer was lost cannot say
-          // whether the athlete is on a Training Hold, so it says that, in the existing words: an unknown
-          // value never looks complete or zero (AGENT_KERNEL.md, floor law 1; #2182 round 13, reviewer B).
-          // It asserts no hold and blocks nothing, so it is no new warning (Jason's L1 rule).
-          const hold = holdAnswer(answer?.hold_warning) ?? (registerUnknown && present ? 'unknown' : null);
-          // A restriction is read with the hold (LIVESESS-1 PR b), so the same rule: an answer with no
-          // register part on a tied session carries no read, and an unknown value is said as not read,
-          // never left to look like none (floor law 1; reviewer A on #2709, finding 2).
+          // Every tap that marks an athlete present is answered with the hold and restriction reads, whatever
+          // the register did and with or without a class (32A-F2; OVERWATCH 7681020369 on #2709). So an answer
+          // with neither names none in force; only a mark here whose answer was lost (no body) cannot say, and
+          // it says that, in the existing words: an unknown value never looks complete or zero (AGENT_KERNEL.md,
+          // floor law 1; #2182 round 13, reviewer B; reviewer A on #2709, finding 2). It asserts no hold and no
+          // restriction and blocks nothing, so it is no new warning (Jason's L1 rule).
+          // An answer that is not this route's (no outcome: a cut-off body, or a proxy's page) is lost too.
+          const readLost = present && typeof answer?.outcome !== 'string';
+          const hold = holdAnswer(answer?.hold_warning) ?? (readLost ? 'unknown' : null);
           const restriction = checkInRestrictionFrom(answer?.restriction_note)
-            ?? (registerUnknown && present ? { kind: 'unreadable' as const } : null);
+            ?? (readLost ? { kind: 'unreadable' as const } : null);
           // This list gone, or going with a kept finish: what the coach must still check goes to the
           // page's list, under "Saved, with something to check" (round 12, A and B), naming the athlete
           // (OVERWATCH 7170005958: the page's list has the named alert's protection, and unnamed lines
@@ -711,10 +712,18 @@ export default function SessionRunPresence({
         if (response.ok) {
           // A yes from the server is a yes, whatever its body: the mark is now what was asked for.
           // On a tied session the body also says what the tap did to the class register.
-          const answer = (await response.json().catch(() => null)) as { register?: RegisterAnswer; hold_warning?: unknown; restriction_note?: unknown } | null;
+          const answer = (await response.json().catch(() => null)) as { outcome?: unknown; register?: RegisterAnswer; hold_warning?: unknown; restriction_note?: unknown } | null;
+          // A mark whose answer could not be read, or is not this route's (no outcome), cannot say whether a
+          // hold or restriction stands (32A-F2; reviewer on #2729).
+          const readLost = present && typeof answer?.outcome !== 'string';
           setNote({
             athleteId: athlete.athlete_id,
-            text: registerNote(athlete.full_name, answer?.register, holdAnswer(answer?.hold_warning), checkInRestrictionFrom(answer?.restriction_note)),
+            text: registerNote(
+              athlete.full_name,
+              answer?.register,
+              holdAnswer(answer?.hold_warning) ?? (readLost ? 'unknown' : null),
+              checkInRestrictionFrom(answer?.restriction_note) ?? (readLost ? { kind: 'unreadable' } : null),
+            ),
           });
           // A kept tap's refusal for this athlete is past: this tap went through.
           forgetRefusal(athlete.athlete_id);

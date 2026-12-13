@@ -630,7 +630,7 @@ async function pump(): Promise<void> {
       const words = await safely(() => head.save.onSaved?.(answered), undefined);
       if (seen !== generation) return;
       if (typeof words === 'string' && words !== '') {
-        failed.push({ label: head.save.label, words, known: true, saved: true });
+        addSavedCheck(head.save.label, words);
         notify();
       }
     } else {
@@ -646,7 +646,7 @@ async function pump(): Promise<void> {
         const words = await safely(() => head.save.onSaved?.(null), undefined);
         if (seen !== generation) return;
         if (typeof words === 'string' && words !== '') {
-          failed.push({ label: head.save.label, words, known: true, saved: true });
+          addSavedCheck(head.save.label, words);
           notify();
         }
       } else {
@@ -666,6 +666,16 @@ async function pump(): Promise<void> {
       else later();
     }
   }
+}
+
+/**
+ * A saved save's "saved, with something to check" line. The same words under the same label already in the
+ * list are not shown twice: the same athlete tapped present again while a finish waits says the same hold
+ * or restriction once (32A-F2, OVERWATCH 7681020369 on #2709: "must not stack up").
+ */
+function addSavedCheck(label: string, words: string): void {
+  if (failed.some((entry) => entry.saved === true && entry.label === label && entry.words === words)) return;
+  failed.push({ label, words, known: true, saved: true });
 }
 
 let thisPage: { id: string; account: string } | null = null;

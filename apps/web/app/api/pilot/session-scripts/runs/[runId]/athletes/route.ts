@@ -60,9 +60,9 @@ interface RouteContext {
 // A mark is session detail, not attendance (CT-13, docs/current/ATTENDANCE_PRECEDENCE.md), EXCEPT
 // on a session tied to a class (D4, OD-2026-10-21-002): there the same tap writes that class's
 // register, and `register` in the answer says what it did (created, already_present, flipped with
-// the previous status, skipped with the reason, removed or kept on an untap). A register mark
-// written for a held athlete carries the hold warning the register's own check-in gives
-// (OD-2026-10-06-024 ruling 1: warn, never block).
+// the previous status, skipped with the reason, removed or kept on an untap). Every tap that marks
+// an athlete present carries the hold warning the register's own check-in gives
+// (OD-2026-10-06-024 ruling 1: warn, never block; 32A-F2, OVERWATCH 7681020369 on #2709).
 const RUN_ROLES = ['coach', 'admin', 'organization_admin'] as const;
 
 const NUL = '\u0000';
@@ -164,18 +164,17 @@ export async function POST(request: NextRequest, context: RouteContext) {
       ...(pageId === undefined ? {} : { pageId }),
       ...(requestKey === undefined ? {} : { requestKey }),
     });
-    // The hold warning when the tap wrote a mark, and when a late kept tap marked the athlete here while
-    // the register kept a change made after it (register_newer): the tap is then the athlete's only
-    // check-in, and staff see the warning in both places (OD-2026-10-06-024 ruling 1; OVERWATCH
-    // 7165860051 on #2182: "Same ruled warning, same words; no new warning").
-    // A USA Boxing medical restriction in force is named the same way, with the Schedule check-in's own
-    // read (lane LIVESESS-1 PR b, 18B-F1, what remains; OVERWATCH GO on #2709): the same roles (the read's
-    // own MEDICAL_RESTRICTION_WRITER_ROLES check), after the mark is stored, 'unreadable' when the read
-    // fails. It informs and blocks nothing. Nobody is beyond reach here: the tap above already refused an
+    // The hold warning and a USA Boxing medical restriction in force, on every tap that marks the athlete
+    // present, whatever the class register did (wrote, already had them, kept a later change, skipped),
+    // with or without a class, and on a kept tap sent late or answered again (outside review 32A-F2;
+    // App Overwatch's ruling 7681020369 on #2709, which replaces the condition 7165860051 on #2182:
+    // OD-2026-10-06-024 ruling 1, "Warn only, both places"). Never on a take-back. Same roles (each
+    // read's own role check), same words; after the mark is stored; 'unreadable' when a read fails. It
+    // informs and blocks nothing, and writes nothing. The restriction is the Schedule check-in's own read
+    // (lane LIVESESS-1 PR b, 18B-F1). Nobody is beyond reach here: the tap above already refused an
     // athlete who is not live in this gym (staffRoleReachingAthlete), and a coach's reach is the whole
     // gym (OD-2026-10-11-007), so the scheduler's beyond-reach set would be empty for this athlete.
-    const wroteRegister = register?.effect === 'created' || register?.effect === 'flipped' || register?.effect === 'register_newer';
-    const [holdWarning, restrictionRead] = wroteRegister
+    const [holdWarning, restrictionRead] = record.present
       ? await Promise.all([
         readStaffHoldWarning(principal.role, principal.organizationId, athleteId),
         readCheckInRestrictions(principal.role, principal.organizationId, [athleteId], new Set<string>()),
