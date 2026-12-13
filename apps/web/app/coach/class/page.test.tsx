@@ -15,8 +15,9 @@ import CoachClassPage from './page';
 import { classPlanStart } from '@/src/shared/sessionClassChoice';
 import { COACH_TILES_REFRESH_MS } from '@/components/CoachLiveTiles';
 import { WAITING_WORDS } from '@/components/SaveQueueNotice';
-import { createPersistentRoleSession } from '@/components/roleSession';
+import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
 import { resetSaveQueueForTests } from '@/src/lib/saveQueue';
+import { writeGymTabletSignedOutAt } from '@/src/lib/gymTabletMark';
 
 const gate: { roles: readonly string[] | null } = { roles: null };
 jest.mock('@/components/RoleSessionGate', () => ({
@@ -1808,6 +1809,60 @@ describe('the finish answer after a reload', () => {
     await act(async () => { fireEvent.click(start); });
     expect(screen.queryByTestId('contact-levels-outcome')).toBeNull();
     expect(screen.queryByText(/recorded as abandoned/)).toBeNull();
+  });
+
+  // LIVESESS-1 PR b (31A-F2): with no session live there is no console, so the class screen starts the
+  // save queue's sign-out watch itself; a sign-in or sign-out from another tab takes the lines off.
+  test('no session live: someone signing in from another tab takes the lines, with the names, off this tab', async () => {
+    resetSaveQueueForTests();
+    window.localStorage.clear();
+    createPersistentRoleSession('coach');
+    serve({ finish: () => jsonResponse({ finish: FINISH }) });
+    const base = global.fetch;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => (String(input).endsWith('/api/pilot/auth/session')
+      ? jsonResponse({ authenticated: true, account_id: 'acct_coach_1' })
+      : base(input, init))) as unknown as typeof fetch;
+    await open();
+    await screen.findByTestId('contact-levels-outcome');
+    expect(document.body.textContent).toContain('Ada Reyes');
+    // Another tab of this browser signs someone in: the device's sign-in mark changes.
+    await act(async () => {
+      writeGymTabletSignedOutAt(Date.now());
+      window.dispatchEvent(new StorageEvent('storage'));
+    });
+    expect(screen.queryByTestId('contact-levels-outcome')).toBeNull();
+    expect(document.body.textContent).not.toContain('Ada Reyes');
+    expect(document.body.textContent).not.toContain('Ben Ortiz');
+    act(() => { resetSaveQueueForTests(); });
+  });
+
+  // Reviewer A on #2709, finding 1: the queue's first check of who is signed in could not answer, so its
+  // watch is not armed; the screen watches the device's mark and the role session itself.
+  test.each([
+    ['someone signs in from another tab', async () => {
+      writeGymTabletSignedOutAt(Date.now());
+      window.dispatchEvent(new StorageEvent('storage'));
+    }],
+    ['this tab signs out', async () => {
+      clearRoleSession();
+    }],
+  ])('the first check of who is signed in could not answer, then %s: the lines, with the names, go', async (_what, happen) => {
+    resetSaveQueueForTests();
+    window.localStorage.clear();
+    createPersistentRoleSession('coach');
+    serve({ finish: () => jsonResponse({ finish: FINISH }) });
+    const base = global.fetch;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => (String(input).endsWith('/api/pilot/auth/session')
+      ? jsonResponse({}, false, 503)
+      : base(input, init))) as unknown as typeof fetch;
+    await open();
+    await screen.findByTestId('contact-levels-outcome');
+    expect(document.body.textContent).toContain('Ada Reyes');
+    await act(async () => { await happen(); });
+    expect(screen.queryByTestId('contact-levels-outcome')).toBeNull();
+    expect(document.body.textContent).not.toContain('Ada Reyes');
+    expect(document.body.textContent).not.toContain('Ben Ortiz');
+    act(() => { resetSaveQueueForTests(); });
   });
 
   test('a session live: nothing of the last finish is asked for or shown', async () => {

@@ -33,12 +33,19 @@ jest.mock('@/src/server/pilot/sessionRunAthletes', () => ({
 jest.mock('@/src/server/pilot/trainingHolds', () => ({
   readStaffHoldWarning: jest.fn(),
 }));
+// The restriction read is the Schedule's own (checkInRestrictionRead.ts), not mocked: only the rows it
+// reads are (lane LIVESESS-1 PR b). By default none is in force.
+jest.mock('@/src/server/pilot/medicalRestrictions', () => ({
+  ...jest.requireActual('@/src/server/pilot/medicalRestrictions'),
+  familyMedicalRestrictionsFor: jest.fn(),
+}));
 
 const mockPrincipal = requirePrincipal as jest.Mock;
 const mockList = listPresentAthletes as jest.Mock;
 const mockSet = setRunAthletePresent as jest.Mock;
 const mockPermitted = staffPermittedAthletes as jest.Mock;
 const mockHold = jest.requireMock('@/src/server/pilot/trainingHolds').readStaffHoldWarning as jest.Mock;
+const mockRestrictions = jest.requireMock('@/src/server/pilot/medicalRestrictions').familyMedicalRestrictionsFor as jest.Mock;
 const ADA = { athlete_id: 'ath-1', full_name: 'Ada Reyes' };
 const BEN = { athlete_id: 'ath-2', full_name: 'Ben Ortiz' };
 
@@ -95,6 +102,7 @@ beforeEach(() => {
   mockPermitted.mockResolvedValue([ADA, BEN]);
   mockList.mockResolvedValue([]);
   mockSet.mockResolvedValue({ outcome: 'marked' });
+  mockRestrictions.mockResolvedValue(new Map());
 });
 
 describe('who may see or record who was in a session', () => {
@@ -220,6 +228,56 @@ describe('POST', () => {
       await expect(response.json()).resolves.toEqual({ outcome: 'unmarked', athlete_id: 'ath-1', present: false, register });
     }
     expect(mockHold).not.toHaveBeenCalled();
+  });
+
+  // LIVESESS-1 PR b (18B-F1, what remains): a medical restriction is named as the Schedule check-in names it.
+  describe('a USA Boxing medical restriction in force (the Schedule check-in\'s read)', () => {
+    const IN_FORCE = new Map([['ath-1', { minimum_end_date: '2026-12-20', release_needed: true }]]);
+
+    it('sent with the three fields when the tap wrote, flipped or lost to the register, for coach, organization admin and admin', async () => {
+      mockHold.mockResolvedValue(null);
+      mockRestrictions.mockResolvedValue(IN_FORCE);
+      for (const role of ['coach', 'organization_admin', 'admin']) {
+        mockPrincipal.mockResolvedValue(principal({ role }));
+        for (const register of [{ effect: 'created' }, { effect: 'flipped', previous_status: 'absent' }, { effect: 'register_newer', status: 'excused' }]) {
+          mockSet.mockResolvedValueOnce({ outcome: 'marked', register });
+          const response = await post({ athlete_id: 'ath-1', present: true });
+          await expect(response.json()).resolves.toEqual({
+            outcome: 'marked', athlete_id: 'ath-1', present: true, register,
+            restriction_note: { on_file: true, minimum_end_date: '2026-12-20', release_needed: true },
+          });
+        }
+      }
+      expect(mockRestrictions).toHaveBeenCalledWith('org-1', ['ath-1'], expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/));
+    });
+
+    it('none in force: no key; a read that fails: \'unreadable\', and the mark still answers 200', async () => {
+      mockHold.mockResolvedValue(null);
+      mockSet.mockResolvedValueOnce({ outcome: 'marked', register: { effect: 'created' } });
+      const none = await post({ athlete_id: 'ath-1', present: true });
+      expect(await none.json()).not.toHaveProperty('restriction_note');
+      jest.spyOn(console, 'error').mockImplementation(() => {});
+      mockRestrictions.mockRejectedValueOnce(new Error('db down'));
+      mockSet.mockResolvedValueOnce({ outcome: 'marked', register: { effect: 'created' } });
+      const failed = await post({ athlete_id: 'ath-1', present: true });
+      expect(failed.status).toBe(200);
+      await expect(failed.json()).resolves.toEqual(expect.objectContaining({ outcome: 'marked', restriction_note: 'unreadable' }));
+    });
+
+    it('not read when the tap did not write the register (already present, skipped, a take-back, no class)', async () => {
+      mockRestrictions.mockResolvedValue(IN_FORCE);
+      for (const answer of [
+        { outcome: 'marked', register: { effect: 'already_present' } },
+        { outcome: 'marked', register: { effect: 'skipped', reason: 'class_cancelled' } },
+        { outcome: 'unmarked', register: { effect: 'removed' } },
+        { outcome: 'marked' },
+      ]) {
+        mockSet.mockResolvedValueOnce(answer);
+        const response = await post({ athlete_id: 'ath-1', present: answer.outcome === 'marked' });
+        expect(await response.json()).not.toHaveProperty('restriction_note');
+      }
+      expect(mockRestrictions).not.toHaveBeenCalled();
+    });
   });
 
   it('takes a mark back with present: false', async () => {
