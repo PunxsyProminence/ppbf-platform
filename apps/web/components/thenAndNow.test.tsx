@@ -28,9 +28,9 @@ describe('the then-and-now frame', () => {
       if (url.includes('/sessions/list')) {
         return jsonResponse({
           items: [
-            { date: '2026-07-01', created_at: '2026-07-01T18:00:00Z' },
-            { date: '2026-01-12', created_at: '2026-01-12T18:00:00Z' },
-            { date: '2026-08-01', created_at: '2026-08-01T18:00:00Z' },
+            { date: '2026-07-01', created_at: '2026-07-01T18:00:00Z', completed_flag: true },
+            { date: '2026-01-12', created_at: '2026-01-12T18:00:00Z', completed_flag: true },
+            { date: '2026-08-01', created_at: '2026-08-01T18:00:00Z', completed_flag: true },
           ],
         });
       }
@@ -138,7 +138,7 @@ describe('the then-and-now frame', () => {
   it('does not carry one athlete’s failed read over to the next athlete', async () => {
     installFetch((url) => {
       if (url.includes('athlete_id=ath-1')) return jsonResponse({}, false);
-      if (url.includes('/sessions/list')) return jsonResponse({ items: [{ date: '2026-01-12' }] });
+      if (url.includes('/sessions/list')) return jsonResponse({ items: [{ date: '2026-01-12', completed_flag: true }] });
       return jsonResponse({ ok: true, items: [] });
     });
 
@@ -151,13 +151,13 @@ describe('the then-and-now frame', () => {
     await act(async () => {
       view.rerender(<ThenAndNow athleteId="ath-2" />);
     });
-    expect(await screen.findByText(/session on the card/)).toBeTruthy();
+    expect(await screen.findByText(/completed session on the card/)).toBeTruthy();
     expect(screen.queryByText(/could not be loaded/)).toBeNull();
   });
 
   it('names a catalogue milestone in its own words, never by its key (F-004)', async () => {
     installFetch((url) => {
-      if (url.includes('/sessions/list')) return jsonResponse({ items: [{ date: '2026-07-01' }] });
+      if (url.includes('/sessions/list')) return jsonResponse({ items: [{ date: '2026-07-01', completed_flag: true }] });
       if (url.includes('/achievements/milestones')) {
         return jsonResponse({
           ok: true,
@@ -200,5 +200,37 @@ describe('the then-and-now frame', () => {
     for (const forbidden of ['profile/photo', 'account_profiles', 'portraitUrl', 'gym-photos', '<img']) {
       expect({ forbidden, present: source.includes(forbidden) }).toEqual({ forbidden, present: false });
     }
+  });
+});
+
+// PROGNUM-1 (19E-F2): the same thing the training card counts.
+describe('the Now count is completed sessions', () => {
+  const sessionsBody = (extra: Record<string, unknown> = {}) => ({
+    items: [
+      { date: '2026-07-01', completed_flag: true },
+      { date: '2026-07-02', completed_flag: false },
+      { date: '2026-07-03', completed_flag: false },
+    ],
+    ...extra,
+  });
+  const install = (body: unknown) => installFetch((url) => (
+    url.includes('/sessions/list') ? jsonResponse(body) : jsonResponse({ ok: true, items: [] })
+  ));
+
+  it('asks for the summary and shows its completed count, not the row count', async () => {
+    install(sessionsBody({ summary: { completed_count: 240, total_count: 251, first_session_date: '2025-03-04' } }));
+    await act(async () => { render(<ThenAndNow athleteId="ath-1" />); });
+    expect(await screen.findByText(/completed sessions on the card/)).toBeTruthy();
+    expect(screen.getByText('240')).toBeTruthy();
+    const urls = (global.fetch as jest.Mock).mock.calls.map((c) => String(c[0]));
+    expect(urls.some((u) => u.includes('/sessions/list') && u.includes('summary=1'))).toBe(true);
+  });
+
+  it('with no summary it counts only the completed rows, so booked sessions are not counted', async () => {
+    install(sessionsBody());
+    await act(async () => { render(<ThenAndNow athleteId="ath-1" />); });
+    expect(await screen.findByText(/completed session on the card/)).toBeTruthy();
+    expect(screen.getByText('1')).toBeTruthy();
+    expect(screen.queryByText('3')).toBeNull();
   });
 });

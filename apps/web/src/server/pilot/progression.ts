@@ -912,13 +912,21 @@ export async function getAthleteGaps(
  * any, justify a given gap, then returns only the rule name and the allowed
  * numbers.
  */
+/** What the staff "Why?" needs per gap: the rule, and the numbers and date it was filed on. */
+export interface GapDetectionSource {
+  gap_id: string;
+  detected_from: string | null;
+  detection_data: Record<string, unknown> | null;
+  created_at: string | Date | null;
+}
+
 export async function getAthleteGapDetectionSources(
   organizationId: string,
   athleteId: string,
   status?: string,
-): Promise<{ gap_id: string; detected_from: string | null }[]> {
+): Promise<GapDetectionSource[]> {
   let sql = `
-    select gap_id, detected_from
+    select gap_id, detected_from, detection_data, created_at
     from pilot.progression_gaps
     where organization_id = $1 and athlete_id = $2
   `;
@@ -929,7 +937,7 @@ export async function getAthleteGapDetectionSources(
     params.push(status);
   }
 
-  return query<{ gap_id: string; detected_from: string | null }>(sql, params);
+  return query<GapDetectionSource>(sql, params);
 }
 
 /**
