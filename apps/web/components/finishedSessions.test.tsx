@@ -242,28 +242,58 @@ test('openVersionDisabled disables the version button (the page passes it while 
   expect(onOpenVersion).not.toHaveBeenCalled();
 });
 
-// LISTWORDS-1 D27: the session's own contact level, in the Session Plans screen's words; nothing
-// for a plain session; never an athlete's level.
-test.each([
-  ['non_contact', 'non contact'],
-  ['contact', 'contact'],
-  ['split_non_contact_then_contact', 'split non contact then contact'],
-  ['observation_only', 'observation only'],
-])('a scripted run with level %s reads "%s"', async (stored, words) => {
-  serve(() => respond({ runs: [{ ...SCRIPTED, contact_structure: stored }] }));
+// LISTWORDS-1 D27 and its fix: "Contact level:" is the level the coach RECORDED at End session, in
+// that form's words; none recorded says "not recorded"; it is never filled from the plan. The plan's
+// own level may sit beside it, labelled "Planned contact". Never an athlete's level.
+const levelLine = () => screen.getByText('Contact level:').parentElement as HTMLElement;
+
+test('NAMED: a plan written non contact but recorded as open sparring shows the recorded level, the plan beside it as planned', async () => {
+  serve(() => respond({ runs: [{ ...SCRIPTED, contact_structure: 'non_contact', contact_level_reached: 'open_sparring' }] }));
   await act(async () => {
     render(<FinishedSessions />);
   });
-  const line = screen.getByText('Contact level:').parentElement as HTMLElement;
-  expect(line.textContent).toBe(`Contact level: ${words}`);
+  expect(levelLine().textContent).toBe('Contact level: Open sparring · Planned contact: non contact');
 });
 
-test('a plain session shows no contact level, and no athlete gets one', async () => {
-  serve(() => respond({ runs: [{ ...PLAIN, contact_structure: null }, { ...PLAIN, run_id: 'ssrun_9' }] }));
+test.each([
+  ['none', 'No contact'],
+  ['light_technical', 'Light technical contact'],
+  ['conditioned', 'Conditioned contact'],
+  ['controlled_sparring', 'Controlled sparring'],
+  ['open_sparring', 'Open sparring'],
+])('a recorded level %s reads in the End session form\'s words', async (stored, words) => {
+  serve(() => respond({ runs: [{ ...PLAIN, contact_level_reached: stored }] }));
   await act(async () => {
     render(<FinishedSessions />);
   });
-  expect(screen.queryByText('Contact level:')).toBeNull();
-  expect(screen.getAllByText('Ada Reyes').length).toBeGreaterThan(0);
-  expect(screen.queryByText(/contact/i)).toBeNull();
+  expect(levelLine().textContent).toBe(`Contact level: ${words}`);
+});
+
+test('nothing recorded says not recorded, and is never filled from the plan', async () => {
+  serve(() => respond({ runs: [{ ...SCRIPTED, contact_structure: 'contact', contact_level_reached: null }] }));
+  await act(async () => {
+    render(<FinishedSessions />);
+  });
+  expect(levelLine().textContent).toBe('Contact level: not recorded · Planned contact: contact');
+});
+
+test('a plain session with a recorded level shows it; one without says not recorded and has no planned line', async () => {
+  serve(() => respond({ runs: [
+    { ...PLAIN, run_id: 'ssrun_a', contact_level_reached: 'controlled_sparring' },
+    { ...PLAIN, run_id: 'ssrun_b', contact_level_reached: null },
+  ] }));
+  await act(async () => {
+    render(<FinishedSessions />);
+  });
+  const lines = screen.getAllByText('Contact level:').map((node) => (node.parentElement as HTMLElement).textContent);
+  expect(lines).toEqual(['Contact level: Controlled sparring', 'Contact level: not recorded']);
+  expect(screen.queryByText(/Planned contact/)).toBeNull();
+});
+
+test('no athlete gets a level of their own', async () => {
+  serve(() => respond({ runs: [{ ...PLAIN, contact_level_reached: 'open_sparring' }] }));
+  await act(async () => {
+    render(<FinishedSessions />);
+  });
+  expect(screen.getAllByText('Contact level:')).toHaveLength(1);
 });

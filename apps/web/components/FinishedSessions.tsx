@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import SessionStaffNotesPanel from '@/components/SessionStaffNotesPanel';
+import { humanizeContactLevel } from '@/src/lib/drillPresentation';
 import { formatGymDate, formatGymTimeOfDay, gymDayIso } from '@/src/lib/gymTime';
 
 // The gym's finished sessions, plain and scripted (audit finding F-067).
@@ -34,8 +35,9 @@ interface FinishedRun {
   script_name: string | null;
   // The class it was tied to (D4); absent or null for open gym.
   class_title?: string | null;
-  // The session's own contact level, from the plan version it was delivered from; absent or null
-  // for a plain session, which has none (LISTWORDS-1 D27).
+  // The level the coach recorded at End session, or null/absent when none was (LISTWORDS-1 D27).
+  contact_level_reached?: string | null;
+  // The level the delivered plan was written for; absent or null for a plain session.
   contact_structure?: string | null;
   run_state: 'completed' | 'abandoned';
   started_at: string | null;
@@ -168,14 +170,22 @@ export default function FinishedSessions({
                   {' · '}
                   {run.delivered_by_me ? 'You ran it' : `Run by ${run.delivered_by_name}`}
                 </p>
-                {/* The session's own level, in the words the Session Plans screen uses for the same
-                    value (app/coach/session-scripts/page.tsx: the stored value with spaces for
-                    underscores). Nothing for a plain session: an unknown level is not "non contact". */}
-                {typeof run.contact_structure === 'string' && run.contact_structure !== '' && (
-                  <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
-                    <span className="t-label">Contact level: </span>{run.contact_structure.replace(/_/g, ' ')}
-                  </p>
-                )}
+                {/* The session's own level is the one the coach RECORDED at End session, in that
+                    form's words (humanizeContactLevel). None recorded says so; it is never filled
+                    from the plan, so a session with open sparring cannot read "non contact". The
+                    plan's own level, when there is a plan, sits beside it as planned. */}
+                <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
+                  <span className="t-label">Contact level: </span>
+                  {typeof run.contact_level_reached === 'string' && run.contact_level_reached !== ''
+                    ? humanizeContactLevel(run.contact_level_reached)
+                    : 'not recorded'}
+                  {typeof run.contact_structure === 'string' && run.contact_structure !== '' && (
+                    <>
+                      {' · '}
+                      <span className="t-label">Planned contact: </span>{run.contact_structure.replace(/_/g, ' ')}
+                    </>
+                  )}
+                </p>
                 {onOpenVersion && run.script_id !== null && run.script_version !== null && (
                   <button
                     type="button"
