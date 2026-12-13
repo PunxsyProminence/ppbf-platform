@@ -1332,6 +1332,8 @@ export default function SessionScriptLiveDelivery({
     { runId: initialRun.run_id, older: {} },
   );
   const olderNotes = olderFor.runId === run.run_id ? olderFor.older : {};
+  // The older text as last committed, whichever run it is for (the CLASSRUN-1 effect reads the earlier run's).
+  const olderForNow = useRef(olderFor);
   const olderFromEarlier = olderFor.runId === run.run_id && olderFor.earlier === true;
   const olderFromRefused = olderFor.runId === run.run_id && olderFor.refused === true;
   // The older text is shown only while the queue has confirmed who is signed in (reviewer B, finding 1).
@@ -1340,6 +1342,7 @@ export default function SessionScriptLiveDelivery({
   useEffect(() => {
     notesNow.current = { deviation_note: deviationNote, what_worked: whatWorked, what_did_not: whatDidNot };
     olderNow.current = olderNotes;
+    olderForNow.current = olderFor;
   });
   // A drop (a sign-out, another account, a 401): once kept notes have been in this form, the three
   // fields and the older text go, so the next person sees none of them and their End session sends none.
@@ -1359,6 +1362,47 @@ export default function SessionScriptLiveDelivery({
       setOlderFor((current) => ({ runId: current.runId, older: {} }));
     });
   }, []);
+  // CLASSRUN-1 (A-F2; App Overwatch's ruling in the wave 3 brief): another run taken over in place
+  // starts its finish form fresh. The numbers go back to the new run's own (blocks completed empty,
+  // athletes present as that run stated it at start or empty for the marks to fill, reset unticked).
+  // Typed notes are neither thrown away nor sent with the new run: they leave the fields and show as
+  // the earlier session's in the older-notes place (#2705), for the coach to copy back or clear. They
+  // are in this form now, so a drop (a sign-out, another account) clears them as it clears kept notes.
+  // Declared before the kept-notes effect, so it runs first: notes the new run already has kept come
+  // back into the emptied fields as its own, not as the earlier session's (reviewer B on #2719).
+  const formRunId = useRef(initialRun.run_id);
+  useEffect(() => {
+    if (formRunId.current === run.run_id) return;
+    formRunId.current = run.run_id;
+    const runId = run.run_id;
+    const typed = notesNow.current;
+    const stated = typeof run.athletes_present === 'number' ? String(run.athletes_present) : '';
+    setBlocksCompleted('');
+    setAthletesPresent(stated);
+    setAthletesPresentTyped(stated !== '');
+    setMarksKnown(false);
+    setResetProtocolUsed(false);
+    setSettleFieldError('');
+    if (FINISH_NOTE_FIELDS.every((field) => typed[field].trim() === '')) return;
+    notesInForm.current = true;
+    setDeviationNote('');
+    setWhatWorked('');
+    setWhatDidNot('');
+    // The new run's own older text, if any, then the earlier run's, then what was typed.
+    const last = olderForNow.current;
+    const older: Partial<Record<FinishNoteField, string>> = last.runId === runId ? { ...last.older } : {};
+    const earlierRuns = last.runId === runId ? {} : last.older;
+    for (const field of FINISH_NOTE_FIELDS) {
+      if (earlierRuns[field]) older[field] = withOlder(older[field], earlierRuns[field] as string);
+      older[field] = withOlder(older[field], typed[field]);
+      if (older[field] === '') delete older[field];
+    }
+    setOlderFor({ runId, older, earlier: true, refused: last.runId === runId && last.refused });
+    // What the form holds from now, at once, as the kept-notes effect does (reviewer A on #2705, finding 2):
+    // the kept-notes effect, next, puts any notes kept for this run into the emptied fields.
+    notesNow.current = NO_NOTES;
+    olderNow.current = older;
+  }, [run.run_id, run.athletes_present]);
   useEffect(() => {
     const runId = run.run_id;
     // The kept notes last put in the form, so the same ones are not put back again.
@@ -1408,44 +1452,6 @@ export default function SessionScriptLiveDelivery({
     };
   }, [run.run_id]);
 
-  // CLASSRUN-1 (A-F2; App Overwatch's ruling in the wave 3 brief): another run taken over in place
-  // starts its finish form fresh. The numbers go back to the new run's own (blocks completed empty,
-  // athletes present as that run stated it at start or empty for the marks to fill, reset unticked).
-  // Typed notes are neither thrown away nor sent with the new run: they leave the fields and show as
-  // the earlier session's in the older-notes place (#2705), for the coach to copy back or clear. They
-  // are in this form now, so a drop (a sign-out, another account) clears them as it clears kept notes.
-  const formRunId = useRef(initialRun.run_id);
-  useEffect(() => {
-    if (formRunId.current === run.run_id) return;
-    formRunId.current = run.run_id;
-    const runId = run.run_id;
-    const typed = notesNow.current;
-    const stated = typeof run.athletes_present === 'number' ? String(run.athletes_present) : '';
-    setBlocksCompleted('');
-    setAthletesPresent(stated);
-    setAthletesPresentTyped(stated !== '');
-    setMarksKnown(false);
-    setResetProtocolUsed(false);
-    setSettleFieldError('');
-    if (FINISH_NOTE_FIELDS.every((field) => typed[field].trim() === '')) return;
-    notesInForm.current = true;
-    setDeviationNote('');
-    setWhatWorked('');
-    setWhatDidNot('');
-    setOlderFor((current) => {
-      // The new run's own older text, if any came back already, and the earlier run's, then what was typed.
-      const older: Partial<Record<FinishNoteField, string>> = current.runId === runId ? { ...current.older } : {};
-      const earlierRuns = current.runId === runId ? {} : current.older;
-      for (const field of FINISH_NOTE_FIELDS) {
-        if (earlierRuns[field]) older[field] = withOlder(older[field], earlierRuns[field] as string);
-        older[field] = withOlder(older[field], typed[field]);
-        if (older[field] === '') delete older[field];
-      }
-      return { runId, older, earlier: true, refused: current.runId === runId && current.refused };
-    });
-    // What the form holds from now, at once, as the kept-notes effect does (reviewer A on #2705, finding 2).
-    notesNow.current = NO_NOTES;
-  }, [run.run_id, run.athletes_present]);
   // SP-14 (lane SP14): the contact levels chosen in the panel (kept while it closes and opens again),
   // and who is marked here as the screen's own list shows it (SessionRunPresence, waiting taps
   // applied). Both belong to the run they were made on: a run swapped in by a resync starts at "Not

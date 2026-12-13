@@ -10,8 +10,8 @@ import SessionScriptLiveDelivery, { EARLIER_SESSION_NOTES_WORDS, NOTES_KEPT_OFF_
 import SaveQueueNotice, { FAILED_WORDS, UNKNOWN_WORDS, WAITING_WORDS } from './SaveQueueNotice';
 import { unknownOffPage } from './SessionRunClass';
 import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
-import { RESEND_MS, keepSave, readSaveQueue, resetSaveQueueForTests } from '@/src/lib/saveQueue';
-import { resetFinishNotesForTests } from '@/src/lib/finishNotesKept';
+import { RESEND_MS, keepSave, readSaveQueue, resetSaveQueueForTests, saveQueueGeneration } from '@/src/lib/saveQueue';
+import { keepFinishNotes, resetFinishNotesForTests } from '@/src/lib/finishNotesKept';
 import type { LiveSessionScriptRun } from '@/src/server/pilot/sessionScriptRuns';
 import { REQUIRES_FLOOR_VALIDATION_PROVENANCE } from '@/src/lib/drillFloorValidation';
 
@@ -4782,6 +4782,23 @@ describe('a run taken over in place (CLASSRUN-1)', () => {
     await click('Record as completed');
     await wait(0);
     for (const text of Object.values(TYPED)) expect(JSON.stringify(finishBodies(fetchMock))).not.toContain(text);
+  });
+
+  it('A-F2: notes the adopted run already had kept come back into its fields as its own; the earlier run\'s typed notes go below as the earlier session\'s', async () => {
+    const plain = liveRun({ script_id: null, current_block_id: null });
+    const other = liveRun({ run_id: 'ssrun_2', script_id: null, current_block_id: null });
+    const { takeOver } = await mountWithTakeover(plain, other);
+    await click('End session...');
+    type('What worked', TYPED.worked);
+    act(() => {
+      keepFinishNotes('ssrun_2', { deviation_note: 'Kept for the adopted run', what_worked: '', what_did_not: '' }, {}, saveQueueGeneration());
+    });
+    await takeOver();
+    expect(notes()).toEqual(['Kept for the adopted run', '', '']);
+    const older = screen.getByTestId('older-finish-notes');
+    expect(older).toHaveTextContent(EARLIER_SESSION_NOTES_WORDS);
+    expect(older).toHaveTextContent(TYPED.worked);
+    expect(older).not.toHaveTextContent('Kept for the adopted run');
   });
 
   it('a pause still kept for the earlier run does not show as asked of the adopted run', async () => {
