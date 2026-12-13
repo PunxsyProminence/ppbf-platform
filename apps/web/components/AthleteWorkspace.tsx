@@ -1533,9 +1533,11 @@ export default function AthleteWorkspace() {
      Another athlete or another gym day makes a new one. */
   const pendingStartRef = useRef<{ athleteId: string; sessionId: string; date: string } | null>(null);
   /* End training held once for a typed note that is not shared (ENDTRAIN-1,
-     31A-F3, Overwatch Q2 A on #2704): the session id it held for. The hold
-     writes nothing; the next press ends training without the note. */
-  const [checkOutHold, setCheckOutHold] = useState<string | null>(null);
+     31A-F3, Overwatch Q2 A on #2704): the session id and the note text it held
+     for. The hold writes nothing; the next press ends training without the
+     note, unless the note changed since the hold (32A-F3), which holds once
+     more for the new words. */
+  const [checkOutHold, setCheckOutHold] = useState<{ sessionId: string; note: string } | null>(null);
   /* The last note the athlete pressed to share and whether it is still on
      its way or failed. End training pressed while that very text is on the
      wire does not hold (the athlete did share it); if the write then fails,
@@ -1692,7 +1694,8 @@ export default function AthleteWorkspace() {
     && checkOutFailure.sessionId === activeSessionRecord.sessionId
     ? checkOutFailure.text
     : null;
-  const shownCheckOutHold = activeSessionRecord !== null && checkOutHold === activeSessionRecord.sessionId
+  const shownCheckOutHold = activeSessionRecord !== null && checkOutHold?.sessionId === activeSessionRecord.sessionId
+    && checkOutHold.note === notesDraft
     && unsharedNoteDraft
     ? (() => {
       /* The note box is in the Dashboard's Session Log; End training is also
@@ -2940,10 +2943,11 @@ export default function AthleteWorkspace() {
        first press holds: nothing is written and the box keeps its text. The
        next press ends without it. Shared or emptied in between, nothing is
        left to hold for, and the press ends at once. */
-    const holdDue = unsharedNoteDraft && checkOutHold !== record.sessionId;
+    const holdDue = unsharedNoteDraft
+      && !(checkOutHold?.sessionId === record.sessionId && checkOutHold.note === notesDraft);
     const shareOnWire = noteShareRef.current?.state === 'pending' && noteShareRef.current.value === notesDraft;
     if (holdDue && !shareOnWire) {
-      setCheckOutHold(record.sessionId);
+      setCheckOutHold({ sessionId: record.sessionId, note: notesDraft });
       return;
     }
     const durationMinutes = parsedMinutes.status === 'valid' ? parsedMinutes.minutes : null;
@@ -2965,7 +2969,7 @@ export default function AthleteWorkspace() {
       // Only a share that was on its way when THIS press came: an older
       // failure was already said, and the next press ends without it.
       if (shareOnWire && noteShareRef.current?.state === 'failed' && noteShareRef.current.value === notesDraft) {
-        setCheckOutHold(record.sessionId);
+        setCheckOutHold({ sessionId: record.sessionId, note: notesDraft });
         return;
       }
 
