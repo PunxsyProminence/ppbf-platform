@@ -520,7 +520,7 @@ export default function SessionRunPresence({
         onSaved: async (response) => {
           const seen = saveQueueGeneration();
           const answer = response
-            ? ((await response.json().catch(() => null)) as { register?: RegisterAnswer; hold_warning?: unknown; restriction_note?: unknown; replayed?: unknown; live?: unknown } | null)
+            ? ((await response.json().catch(() => null)) as { outcome?: unknown; register?: RegisterAnswer; hold_warning?: unknown; restriction_note?: unknown; replayed?: unknown; live?: unknown } | null)
             : null;
           // Released with the mark below, in one render: no flicker back while the answer was read.
           release();
@@ -557,7 +557,8 @@ export default function SessionRunPresence({
           // it says that, in the existing words: an unknown value never looks complete or zero (AGENT_KERNEL.md,
           // floor law 1; #2182 round 13, reviewer B; reviewer A on #2709, finding 2). It asserts no hold and no
           // restriction and blocks nothing, so it is no new warning (Jason's L1 rule).
-          const readLost = present && !answer;
+          // An answer that is not this route's (no outcome: a cut-off body, or a proxy's page) is lost too.
+          const readLost = present && typeof answer?.outcome !== 'string';
           const hold = holdAnswer(answer?.hold_warning) ?? (readLost ? 'unknown' : null);
           const restriction = checkInRestrictionFrom(answer?.restriction_note)
             ?? (readLost ? { kind: 'unreadable' as const } : null);
@@ -711,9 +712,10 @@ export default function SessionRunPresence({
         if (response.ok) {
           // A yes from the server is a yes, whatever its body: the mark is now what was asked for.
           // On a tied session the body also says what the tap did to the class register.
-          const answer = (await response.json().catch(() => null)) as { register?: RegisterAnswer; hold_warning?: unknown; restriction_note?: unknown } | null;
-          // A mark whose answer could not be read cannot say whether a hold or restriction stands (32A-F2).
-          const readLost = present && !answer;
+          const answer = (await response.json().catch(() => null)) as { outcome?: unknown; register?: RegisterAnswer; hold_warning?: unknown; restriction_note?: unknown } | null;
+          // A mark whose answer could not be read, or is not this route's (no outcome), cannot say whether a
+          // hold or restriction stands (32A-F2; reviewer on #2729).
+          const readLost = present && typeof answer?.outcome !== 'string';
           setNote({
             athleteId: athlete.athlete_id,
             text: registerNote(

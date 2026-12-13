@@ -531,6 +531,15 @@ describe('the hold and the restriction on every tap that marks an athlete presen
     )).toHaveLength(2);
   });
 
+  test('a 200 that is not this route\'s answer (no outcome) says neither is known, never none', async () => {
+    serve(() => read([]), () => respond({}));
+    await show();
+    await tap('Mark here Ada Reyes');
+    expect(screen.getAllByText(
+      'Whether Ada Reyes is on a Training Hold could not be read. Whether Ada Reyes has a USA Boxing medical restriction in force could not be read.',
+    )).toHaveLength(2);
+  });
+
   test('a take-back says neither', async () => {
     serve(() => read([ADA]), () => respond({ outcome: 'unmarked' }));
     await show();
@@ -1771,6 +1780,31 @@ describe('here taps kept on a flaky connection (W4 item 7, OQ-4)', () => {
     expect(screen.getByText(
       `Mark an athlete here: saved for Ada Reyes, but Ada Reyes has a USA Boxing medical restriction on file. No sparring until ${formatCalendarDay('2026-12-20')} has passed and a physician’s release is on file. The check-in was NOT blocked.`,
     )).toBeTruthy();
+  });
+
+  // 32A-F2 (OVERWATCH 7681020369 on #2709; reviewer on #2729): tapped off and on again while a finish waits,
+  // on a session with no class, the page's list says the hold once, not once per tap.
+  test('the same athlete tapped present again while a finish waits is listed once in the page\'s list', async () => {
+    jest.useFakeTimers();
+    let present: Array<typeof ADA> = [];
+    serveKept({
+      tap: (send) => {
+        if (send === 1) return 'lost';
+        const marking = sent[sent.length - 1].body.present === true;
+        present = marking ? [ADA] : [];
+        return marking ? answer({ outcome: 'marked', hold_warning: { hold_id: 'h' } }) : answer({ outcome: 'unmarked' });
+      },
+      present: () => present,
+    });
+    await showKept({ finishWaiting: true });
+    await tapKept('Mark here Ada Reyes');
+    await wait(RESEND_MS);
+    const line = 'Mark an athlete here: saved for Ada Reyes, but Ada Reyes has an active Training Hold; the mark was NOT blocked.';
+    expect(screen.getAllByText(line)).toHaveLength(1);
+    await tapKept('Here Ada Reyes');
+    await tapKept('Mark here Ada Reyes');
+    await wait(RESEND_MS);
+    expect(screen.getAllByText(line)).toHaveLength(1);
   });
 
   const ADA_CHECK = 'Mark an athlete here: saved for Ada Reyes, but the class register kept a mark set there after the tap; change it on the register if Ada Reyes is here.';
