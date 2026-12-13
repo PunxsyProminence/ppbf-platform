@@ -610,6 +610,32 @@ describe('readers', () => {
     }
   });
 
+  test('5B-F2: past 100 entries, the window read stops short of an older segment and the one-day read reaches it', async () => {
+    const client = await freshDatabase('ppbf_test_sparsess_day_read');
+    try {
+      await recordSparringExposure(entry({ sessionDate: '2026-03-02', timeUnderImpactSec: 99 }));
+      // 101 newer segments, as the route's list read asks for (ENTRY_LIMIT + 1).
+      await client.query(
+        `insert into pilot.sparring_exposure
+           (organization_id, exposure_id, athlete_id, segment_number, sparring_type, time_under_impact_sec,
+            coach_observed_intensity, coach_observed_head_contact, supervising_coach_account_id, session_date)
+         select $1, 'bulk-' || n, $2, n, 'technical', 30, 'light', 'none', $3, date '2026-09-01' + (n % 30)
+           from generate_series(1, 101) n`,
+        [ORG_A, ATHLETE_NO_ACCOUNT, COACH_A],
+      );
+      const windowed = await listSparringExposure(ORG_A, { athleteId: ATHLETE_NO_ACCOUNT, sinceDay: '2025-10-03', limit: 101 });
+      expect(windowed).toHaveLength(101);
+      expect(windowed.some((row) => row.sparring_day === '2026-03-02')).toBe(false);
+      const day = await listSparringExposure(ORG_A,
+        { athleteId: ATHLETE_NO_ACCOUNT, sinceDay: '2026-03-02', untilDay: '2026-03-02', limit: 101 });
+      expect(day.map((row) => [row.sparring_day, row.time_under_impact_sec])).toEqual([['2026-03-02', 99]]);
+      expect(await listSparringExposure(ORG_B,
+        { athleteId: ATHLETE_NO_ACCOUNT, sinceDay: '2026-03-02', untilDay: '2026-03-02' })).toEqual([]);
+    } finally {
+      await closeClient(client);
+    }
+  });
+
   test('list is organization-scoped and honours limit; counts stay raw', async () => {
     const client = await freshDatabase('ppbf_test_sparsess_list');
     try {

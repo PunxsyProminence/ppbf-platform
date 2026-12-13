@@ -1555,7 +1555,8 @@ describe('SPAR-2b', () => {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
       posts.push(body);
       const answer = options.answer?.(body) ?? {};
-      if (answer.ok !== false) stored.push(body);
+      // As the route stores: one row per idempotency key; the same key again answers with it (repository.test.ts).
+      if (answer.ok !== false && !stored.some((row) => row.idempotencyKey === body.idempotencyKey)) stored.push(body);
       if (answer.lost) throw new TypeError('Failed to fetch');
       return {
         ok: answer.ok ?? true,
@@ -1764,9 +1765,20 @@ describe('SPAR-2b', () => {
   });
 
   describe('21H-F3: a lost answer is read back before anything is said', () => {
+    /* The first answer for each key is lost; the same key again is answered (24D-F3: a found number is sent once more). */
+    const firstLost = (lose: (body: Record<string, unknown>) => boolean, then: Answer = {}) => {
+      const seen = new Set<unknown>();
+      return (body: Record<string, unknown>): Answer => {
+        if (!lose(body)) return {};
+        if (seen.has(body.idempotencyKey)) return then;
+        seen.add(body.idempotencyKey);
+        return { lost: true };
+      };
+    };
+
     test('SPAR-2b: a lost answer the read-back finds on record counts as saved', async () => {
       const { container } = install({
-        answer: (body) => (body.kind === 'punch_attempted' ? { lost: true } : {}),
+        answer: firstLost((body) => body.kind === 'punch_attempted'),
         entries: listFrom,
       });
       await submit(container);
@@ -1774,8 +1786,41 @@ describe('SPAR-2b', () => {
       expect(gets).toHaveLength(1);
     });
 
+    test('24D-F3: a found number is sent again under its key, and its calculation-failed answer is said', async () => {
+      let rows: Array<Record<string, unknown>> = [];
+      const { container } = install({
+        answer: firstLost((body) => body.kind === 'punch_attempted',
+          { payload: { ok: true, calculation: { failed: true, steps: ['auto_calculation'] } } }),
+        entries: (stored) => { rows = stored; return listFrom(stored); },
+      });
+      await submit(container);
+      expect(status().textContent).toBe('Saved to your training record. The numbers are on record, but the results from '
+        + 'them were not worked out this time.');
+      const sent = posts.filter((post) => post.kind === 'punch_attempted');
+      expect(sent).toHaveLength(2);
+      expect(sent[1].idempotencyKey).toBe(sent[0].idempotencyKey);
+      // One stored row for that key: sending it again made no second record.
+      expect(rows.filter((row) => row.kind === 'punch_attempted')).toHaveLength(1);
+      expect(new Set(posts.map((post) => post.idempotencyKey)).size).toBe(posts.length - 1);
+    });
+
+    test('24D-F3: a found number whose second answer is lost too is not counted, and goes again on the next press', async () => {
+      const { container } = install({
+        answer: (body) => (body.kind === 'punch_attempted' ? { lost: true } : {}),
+        entries: listFrom,
+      });
+      await submit(container);
+      expect(status().textContent).toMatch(/^Some of it saved, some did not/);
+      const key = posts.find((post) => post.kind === 'punch_attempted')?.idempotencyKey;
+      const firstTry = posts.length;
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+      await waitFor(() => expect(posts.length).toBeGreaterThan(firstTry));
+      await waitFor(() => expect(logButton().disabled).toBe(false));
+      expect(posts.slice(firstTry).filter((post) => post.kind === 'punch_attempted')[0]?.idempotencyKey).toBe(key);
+    });
+
     test('SPAR-2b: all answers lost, some found: what is on record is said, and an open list is read again', async () => {
-      const { container } = install({ answer: () => ({ lost: true }), entries: listFrom });
+      const { container } = install({ answer: firstLost(() => true), entries: listFrom });
       await openList();
       const before = gets.length;
       await submit(container);
