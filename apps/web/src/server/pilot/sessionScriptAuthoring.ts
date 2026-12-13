@@ -87,6 +87,28 @@ export function cutToLength(text: string): string {
   return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
 }
 
+/** How long a typed step's plan title may be (App Overwatch on #2723, question 1 = A). */
+export const SHORT_TITLE_LENGTH = 60;
+
+/**
+ * A typed step's plan title: its first line, and when that is longer than SHORT_TITLE_LENGTH, cut at
+ * the last space that leaves room for "…" (at a code-point boundary when there is none). "…" is added
+ * whenever the title is not the whole text. Never empty for a non-blank text. Pure.
+ */
+export function shortTitle(text: string): string {
+  const whole = text.trim();
+  const firstLine = whole.split(/\r?\n/)[0].trim();
+  if (firstLine.length <= SHORT_TITLE_LENGTH && firstLine === whole) return firstLine;
+  if (firstLine.length <= SHORT_TITLE_LENGTH - 1) return `${firstLine}…`;
+  let cut = firstLine.slice(0, SHORT_TITLE_LENGTH - 1);
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
+  // The cut already ends a word when the next character is a space; else back up to the last space.
+  const endsWord = /^\s/.test(firstLine.slice(cut.length));
+  const space = endsWord ? cut.length : cut.search(/\s\S*$/);
+  const words = space > 0 ? cut.slice(0, space).trimEnd() : cut;
+  return `${words}…`;
+}
+
 export class SessionScriptAuthoringError extends Error {
   readonly status: number;
 
@@ -160,8 +182,16 @@ export interface TemplateScriptBlock {
  * comment 7181958209).
  *
  * what_to_explain carries the step's own facts (its section and rep count),
- * which a block has no columns for; a block must hold some text
- * (pilot_ssb_content), and a step with neither says which template it came from.
+ * which a block has no columns for, then the step's typed text (free_text_drill)
+ * whole: a drill step's dosage or set, or a typed step's own words (lane
+ * STEPWORDS-1, 3A-F4; a typed-only day is run from the plan, OD-2026-11-15-001).
+ * what_to_explain has no length limit and is coach-only: the TV allowlist
+ * (gymTvs.ts GYM_TV_BLOCK_FIELDS) and the family projection
+ * (sessionScriptProjection.ts) leave it out. A block must hold some text
+ * (pilot_ssb_content), and a step with none of these says which template it came from.
+ *
+ * The title is short: a drill step's is its drill's name; a typed step's is its
+ * typed text shortened (shortTitle), since its words are whole in what_to_explain.
  */
 export function blocksFromTemplateSteps(templateName: string, steps: readonly TemplateStep[]): TemplateScriptBlock[] {
   const parents = issueParents(steps);
@@ -181,14 +211,17 @@ export function blocksFromTemplateSteps(templateName: string, steps: readonly Te
     // in a newer version would otherwise title a block that opens the older one (audit 2026-10-17
     // item 4). A template keeps the version it was written against (the content-import default,
     // OD-2026-10-08-008 ruling 5), and so does the plan made from it.
-    const label = (step.drill_name ?? step.free_text_drill ?? '').trim() || `Step ${index + 1}`;
+    const typed = (step.free_text_drill ?? '').trim();
+    const drillName = (step.drill_name ?? '').trim();
+    const label = drillName !== '' ? cutToLength(drillName) : typed !== '' ? shortTitle(typed) : `Step ${index + 1}`;
+    const explain = [facts.join(', '), typed].filter((part) => part !== '').join('. ');
     return {
       block_order: index + 1,
       start_offset_min: start,
       end_offset_min: end,
-      block_label: cutToLength(label),
+      block_label: label,
       what_to_say: step.coach_note?.trim() || null,
-      what_to_explain: `${FROM_TEMPLATE}${facts.length > 0 ? facts.join(', ') : templateName}`,
+      what_to_explain: `${FROM_TEMPLATE}${explain !== '' ? explain : templateName}`,
       block_kind: step.drill_id === null ? 'instruction' : 'drill_round',
       drill_id: step.drill_id,
       scale_level: step.scale_level,

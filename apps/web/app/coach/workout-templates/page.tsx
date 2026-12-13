@@ -9,6 +9,7 @@ import WorkAxis from '@/components/WorkAxis';
 import { apiBase } from '@/lib/apiBase';
 import { NOT_SET, orNotWritten } from '@/src/lib/drillPresentation';
 import { AI_DRAFT_MARK, DRAFT_NOT_CHECKED } from '@/src/lib/sessionScriptWords';
+import { issueOrder } from '@/src/lib/templateIssueOrder';
 import MakeSessionScript from './MakeSessionScript';
 import TemplateEditForm, { type TemplateEditOutcome } from './TemplateEditForm';
 import type {
@@ -1207,8 +1208,10 @@ function CoachWorkoutTemplates() {
                   </p>
                 )}
 
+                {/* In the order the steps will be issued and planned (issueOrder; lane STEPWORDS-1,
+                    3A-F6): a step an owner placed inside another sits straight after it. */}
                 <ol className="mt-[var(--s4)] flex flex-col gap-[var(--s3)]">
-                  {detail.items.map((item) => (
+                  {issueOrder(detail.items).map((item) => (
                     <li
                       key={item.item_id}
                       className="rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s4)]"

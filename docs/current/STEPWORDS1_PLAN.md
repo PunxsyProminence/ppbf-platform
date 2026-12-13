@@ -1,6 +1,6 @@
 # STEPWORDS-1 plan: a template's step words reach the plan and the workout (3A-F4, 3A-F5, 3A-F6)
 
-Lane STEPWORDS-1, wave 3 (App Overwatch, 2026-12-13). Plan only; nothing is built before "OVERWATCH: GO". Read at origin/main `721ae84`. Paths are under `apps/web` unless they start with `docs/` or `infra/`. Labels: OBSERVED (read in code, file:line), INFERRED.
+Lane STEPWORDS-1, wave 3 (App Overwatch, 2026-12-13). Built after "OVERWATCH: GO for the one PR" (#2723, comment 7680813384): Q1 = A (60 characters at a word boundary), Q2 = A (leave it), 3A-F5 agreed as ruled. Read at origin/main `721ae84`. Paths are under `apps/web` unless they start with `docs/` or `infra/`. Labels: OBSERVED (read in code, file:line), INFERRED.
 
 ## Every field a template step has, and where it goes today (OBSERVED)
 
@@ -29,7 +29,7 @@ At `sessionScriptAuthoring.ts:184` (the brief's `:78-87, :184-189`; `:78-87` is 
 
 **Fix** (`blocksFromTemplateSteps` only):
 - The step's typed text, trimmed, is carried whole into the block's own text, `what_to_explain`, after the template's facts: `From the template: Warm-up, 3 reps. <typed text>`; with no facts, `From the template: <typed text>`; with neither, the template's name as today. It stays under "From the template" (`sessionScriptWords.ts:explainLine`), which says whose words they are. `what_to_explain` has no length limit (`text null`, session scripts migration `:80`).
-- The title stays short: a drill step keeps its drill's name (unchanged). A text-only step's title is the typed text shortened (see QUESTION 1), or `Step N` if empty, as today.
+- The title stays short: a drill step keeps its drill's name (unchanged). A text-only step's title is the typed text's first line, cut at a word boundary to `SHORT_TITLE_LENGTH` = 60 characters with "…" when it is not the whole text (`shortTitle`; Overwatch Q1 = A), or `Step N` if empty, as today.
 - Who reads it does not change: `what_to_explain` is coach-only (TV allowlist `gymTvs.ts:518-527` leaves it out; families get no `what_to_*` or `block_label`, OD-2026-10-11-008, `sessionScriptProjection.ts:64`). A shorter title sends fewer typed words to the gym TV, never more.
 - Plans already made are not rewritten (an edit never changes a stored plan; this changes only new plans from a template).
 
@@ -38,7 +38,7 @@ At `sessionScriptAuthoring.ts:184` (the brief's `:78-87, :184-189`; `:78-87` is 
 `workoutTemplates.ts` copies one written field into the issued workout: `coach_note` (`:1167`). That is the "Note for coaches" (label, `page.tsx:1252`). #2706 (STEPNOTE-1, `docs/current/STEPNOTE1_PLAN.md`) settled that it is not sent to athletes or parents (`workoutIssues.ts:330`). So the finding is ruled for them, and nothing is sent.
 - Issued record keeps it: written at `workoutIssues.ts:137-153`; pinned by `src/server/pilot/workoutIssues.pg.test.ts:489-504`.
 - Coach's card keeps it: the cards route reads `listIssuedWorkoutsForAssignments` (`route.ts:235-249`), which returns `coach_note: row.coach_note` (`workoutIssues.ts:283`).
-- The only other written field, `free_text_drill`, is not issued: a text-only step is refused (OD-2026-09-18-001), and on a drill step there is no column for it on the issued record, and OD-2026-09-18-001 item 3 forbids a replacement instructions field on the assignment. Carrying it to the issued record would need a migration, which this brief rules out. Reported, not built (QUESTION 2).
+- The only other written field, `free_text_drill`, is not issued: a text-only step is refused (OD-2026-09-18-001), and on a drill step there is no column for it on the issued record, and OD-2026-09-18-001 item 3 forbids a replacement instructions field on the assignment. Carrying it to the issued record would need a migration, which this brief rules out. Reported, not built (Overwatch Q2 = A: leave it).
 
 ## 3A-F6: CONFIRMED (OBSERVED)
 
@@ -58,9 +58,14 @@ The detail read returns items `order by i.ordinal asc` (`workoutTemplates.ts:224
 - `apps/web/src/server/pilot/workoutTemplates.ts` (the two functions replaced by a re-export)
 - `apps/web/app/coach/workout-templates/page.tsx` (the step list's order and one import)
 - `apps/web/app/coach/workout-templates/page.test.tsx`
+- `apps/web/src/server/pilot/sessionScriptAuthoring.pg.test.ts` (Overwatch's two checks; two fixture expectations now carry the typed step's words)
+- `scripts/ci-classify-paths.mjs` (one PG_SUITE_DEPENDENCIES line: `src/lib/templateIssueOrder.ts` is reached by pg suites through `workoutTemplates.ts`, per CLOUD_LANE_RULES)
 - `docs/current/STEPWORDS1_PLAN.md` (this plan)
 
-If `src/lib/templateIssueOrder.ts` is reached by a pg suite, it is registered in `scripts/ci-classify-paths.mjs` (PG_SUITE_DEPENDENCIES), per CLOUD_LANE_RULES.
+## Overwatch's checks (comment 7680813384), as recorded
+
+- **The block's own text on save and on later edits.** `what_to_explain` is `text null` with no length check (session scripts migration `:80`); `cleanText`'s 200 limit is applied to names and block titles only (`sessionScriptAuthoring.ts` `cleanText` calls), never to `what_to_explain`, which an edit copies as stored (in place: untouched; new version and copy: copied column for column). Pinned in `sessionScriptAuthoring.pg.test.ts`, "a step's typed words in the plan (STEPWORDS-1, 3A-F4)": a typed step over 4 x `MAX_NOTE_TEXT` (past the editor's 1000 and the import's no limit) saves whole; an in-place retitle and retime, a copy of the block, and a new-version edit after a delivered run are each not refused and keep the words whole.
+- **TV and family views.** Same describe: the gym TV read (`readGymTvSession`, a paired TV showing the run) carries the short title, as it carries any title, and none of the block text; a parent and an athlete (`projectSessionScriptDetailForReader`) get neither title nor text. Each asserts the words are in the stored rows first, so the absence is the projection's doing, and fails if they reach the payload.
 
 ## Named test
 
