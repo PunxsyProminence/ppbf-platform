@@ -57,7 +57,7 @@ test('imported test: saving sends the protocol, the number and the date, no unit
   fireEvent.change(screen.getByLabelText('Test date (blank = today)'), { target: { value: '2026-12-01' } });
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save result' })); });
   expect(posts()).toHaveLength(1);
-  expect(JSON.parse(posts()[0][1].body)).toEqual({ kind: 'imported_test', athlete_id: 'ath-1', protocol_id: 'PP-T17', value: 88.5, administered_on: '2026-12-01' });
+  expect(JSON.parse(posts()[0][1].body)).toEqual({ kind: 'imported_test', athlete_id: 'ath-1', protocol_id: 'PP-T17', value: 88.5, administered_on: '2026-12-01', request_key: expect.any(String) });
   expect(onSaved).toHaveBeenCalledTimes(1);
   expect(screen.getByRole('status').textContent).toBe('Result saved.');
 });
@@ -82,7 +82,9 @@ test('imported test: a refusal shows the server\'s words and a failed save is no
   expect(onSaved).not.toHaveBeenCalled();
   postResponse = { status: 500, body: {} };
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save result' })); });
-  expect(screen.getByRole('alert').textContent).toBe('Not saved: something went wrong. Try again.');
+  // TESTPANELS-1: a 500 may have saved, so it is "not known", never "not saved".
+  expect(screen.getByRole('alert').textContent).toContain('Not known whether this saved.');
+  expect(screen.getByRole('alert').textContent).not.toContain('Not saved');
 });
 
 test('imported test: a saved result shows its value, unit and date only, with no total, change or judgment', () => {

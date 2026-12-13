@@ -4,7 +4,7 @@ import { useCallback, useRef, useState, type FormEvent } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { useRereadOnReturn } from './useRereadOnReturn';
-import { formatGymDay } from '@/src/lib/gymTime';
+import { formatGymDay, gymDayIso } from '@/src/lib/gymTime';
 import { leftRightDifferences, type LeftRightLine } from '@/src/lib/mobilityDifference';
 
 /*
@@ -82,6 +82,12 @@ function errorText(status: number, serverText: string | undefined): string {
   return serverText;
 }
 
+function newKey(): string {
+  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `mobility-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
 const SIDE_LABEL = { left: 'Left', right: 'Right', none: 'No side' } as const;
 const ROLE_LABEL: Record<string, string> = { coach: 'coach', organization_admin: 'gym admin', admin: 'gym admin' };
 
@@ -113,16 +119,22 @@ export default function MobilityTestsPanel({ athleteId, athleteName, onSaved }: 
   // Every read is numbered; only the newest may set state, so an older answer (a slow return
   // read, a reload begun before another) never replaces a newer one (REREAD-4).
   const newest = useRef(0);
-  const reload = useCallback(async (): Promise<boolean> => {
+  const reload = useCallback(async (): Promise<MobilityPayload | null> => {
     const mine = ++newest.current;
     const payload = await fetchMobility(athleteId);
-    if (!payload) return false;
+    if (!payload) return null;
     if (newest.current === mine) {
       setData(payload);
       setLoadState('loaded');
     }
-    return true;
+    return payload;
   }, [athleteId]);
+
+  // TESTPANELS-1: one request key per press of save of a reading. It is sent again on a retry while
+  // what is being sent is unchanged, so a lost reply cannot record the reading twice. A refusal
+  // (4xx) wrote nothing and drops the key.
+  const pending = useRef<{ key: string; body: string } | null>(null);
+  const unknownSave = useRef(false);
 
   // Reads on mount and when the screen comes back into view. A re-read that fails keeps what is
   // on screen; only a panel that never read says it is unavailable.
@@ -139,7 +151,30 @@ export default function MobilityTestsPanel({ athleteId, athleteName, onSaved }: 
   }, [athleteId]);
   useRereadOnReturn(read);
 
-  async function post(body: Record<string, unknown>, done: string): Promise<boolean> {
+  /** `shows` marks a reading save: it is keyed, and says whether a re-read list holds what was sent. */
+  async function post(
+    body: Record<string, unknown>,
+    done: string,
+    shows?: (fresh: MobilityPayload) => boolean,
+  ): Promise<boolean> {
+    const bodyText = JSON.stringify(body);
+    let key: string | undefined;
+    if (shows) {
+      key = pending.current?.body === bodyText ? pending.current.key : newKey();
+      pending.current = { key, body: bodyText };
+    }
+    // A lost reply is not "not saved". Say it is not known, read again, then say what the list shows.
+    const lostReply = async () => {
+      unknownSave.current = true;
+      setMessage({ tone: 'error', text: 'Not known whether this saved. Reading the list again...' });
+      const fresh = await reload();
+      setMessage({
+        tone: 'error',
+        text: !fresh
+          ? 'Not known whether this saved, and the list could not be read. Press Save again: your numbers are kept, and it is recorded only if the first try did not.'
+          : `Not known whether this saved. The list was read again and ${shows!(fresh) ? 'shows a reading like this one' : 'does not show this reading yet'}. Pressing Save again records it only if the first try did not.`,
+      });
+    };
     setSaving(true);
     setMessage(null);
     try {
@@ -147,26 +182,48 @@ export default function MobilityTestsPanel({ athleteId, athleteName, onSaved }: 
         method: 'POST',
         credentials: 'include',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...body, athlete_id: athleteId }),
+        body: JSON.stringify({ ...body, athlete_id: athleteId, ...(key ? { request_key: key } : {}) }),
       });
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
       if (!response.ok) {
+        if (shows && response.status >= 500) {
+          await lostReply();
+          return false;
+        }
+        if (shows) pending.current = null;
         setMessage({ tone: 'error', text: errorText(response.status, payload.error) });
         return false;
       }
+      pending.current = null;
+      const afterLostReply = unknownSave.current;
+      unknownSave.current = false;
+      // The caller clears what was sent, before the list reloads.
       onSaved?.();
+      const text = afterLostReply ? `${done} It is recorded once.` : done;
       const reloaded = await reload();
-      setMessage({ tone: 'ok', text: reloaded ? done : `${done} The list could not be reloaded; refresh to see it.` });
+      setMessage({ tone: 'ok', text: reloaded ? text : `${text} The list could not be reloaded; refresh to see it.` });
       return true;
     } catch {
-      setMessage({ tone: 'error', text: 'Not saved: the server could not be reached.' });
+      if (shows) {
+        await lostReply();
+      } else {
+        setMessage({ tone: 'error', text: 'Not saved: the server could not be reached.' });
+      }
       return false;
     } finally {
       setSaving(false);
     }
   }
 
+  // A number belongs to the test and unit it was typed for: changing either clears the numbers.
+  function clearNumbers() {
+    setLeft('');
+    setRight('');
+    setSingle('');
+  }
+
   function chooseTest(id: string) {
+    if (id !== testId) clearNumbers();
     setTestId(id);
     const usual = data?.mobility_tests.find((t) => t.protocol_id === id)?.usual_unit;
     if (usual) setUnit(usual);
@@ -184,15 +241,20 @@ export default function MobilityTestsPanel({ athleteId, athleteName, onSaved }: 
       setMessage({ tone: 'error', text: 'Choose a test and how it was measured, and enter at least one reading.' });
       return;
     }
+    const sent = { left, right, single, note };
+    const on = date || gymDayIso();
     const ok = await post(
       { kind: 'mobility_readings', protocol_id: activeTestId, administered_on: date || undefined, method, unit, readings, note },
       'Mobility reading saved.',
+      (fresh) => readings.every((r) => fresh.mobility_readings.some((m) => m.protocol_id === activeTestId
+        && m.administered_on === on && m.side === r.side && m.unit === unit && m.value === Math.round(r.value * 10) / 10)),
     );
     if (ok) {
-      setLeft('');
-      setRight('');
-      setSingle('');
-      setNote('');
+      // Clear only what was sent: anything typed while the save ran stays.
+      setLeft((v) => (v === sent.left ? '' : v));
+      setRight((v) => (v === sent.right ? '' : v));
+      setSingle((v) => (v === sent.single ? '' : v));
+      setNote((v) => (v === sent.note ? '' : v));
     }
   }
 
@@ -268,7 +330,7 @@ export default function MobilityTestsPanel({ athleteId, athleteName, onSaved }: 
             </div>
             <div className="field">
               <label htmlFor="mobilityUnit" className="t-label">Unit</label>
-              <select id="mobilityUnit" className="input input--kiosk" value={unit} onChange={(e) => setUnit(e.target.value)}>
+              <select id="mobilityUnit" className="input input--kiosk" value={unit} onChange={(e) => { if (e.target.value !== unit) clearNumbers(); setUnit(e.target.value); }}>
                 {data.mobility_units.map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}
               </select>
             </div>

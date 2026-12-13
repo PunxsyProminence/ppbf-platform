@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
+import { findKeyedSave, keyedAssessmentId, type ExpectedKeyedRow } from './assessmentRequestKey';
+
 import { PPBF_ASSESSMENT_PROTOCOLS, readStoredNumber } from './assessmentResults';
 import { query, queryOne } from './db';
 import { ConflictError, NotFoundError, ValidationError } from './errors';
@@ -244,6 +246,8 @@ function parseDate(value: unknown, today: string): string {
 }
 
 export interface RecordMobilityInput {
+  /** TESTPANELS-1: one press of save; sent again on a retry. Absent = an unkeyed save. */
+  requestKey?: string | null;
   athleteId: string;
   protocolId: unknown;
   administeredOn?: unknown;
@@ -303,6 +307,32 @@ export async function recordMobilityReadings(writer: MobilityWriter, input: Reco
   );
   if (!athlete) throw new Error('Forbidden: athlete does not belong to organization');
 
+  // TESTPANELS-1: a keyed save has fixed ids, so a retry finds its own rows instead of writing again.
+  const keyed: ExpectedKeyedRow[] | null = input.requestKey
+    ? sides.map((side, i) => ({
+      assessmentId: keyedAssessmentId(writer.organizationId, input.requestKey as string, input.athleteId, input.protocolId as string, side),
+      protocolId: input.protocolId as string,
+      result: { value: values[i], unit: unit.id, side, method: method.id },
+    }))
+    : null;
+  const readKeyed = async (): Promise<MobilityReading[] | null> => {
+    const ids = keyed ? await findKeyedSave(writer.organizationId, input.athleteId, administeredOn, note, keyed) : null;
+    if (!ids) return null;
+    const stored = await query<ReadingRow>(
+      `select a.assessment_id, a.protocol_id, a.result, a.administered_on::text as administered_on, a.assessor_role,
+              a.conditions_note, a.created_at, p.name as test_name, p.active as test_active
+         from pilot.assessments a
+         join pilot.assessment_protocols p
+           on p.organization_id = a.organization_id and p.protocol_id = a.protocol_id and p.protocol_version = a.protocol_version
+        where a.organization_id = $1 and a.assessment_id = any($2::uuid[])
+        order by a.result->>'side', a.assessment_id`,
+      [writer.organizationId, ids],
+    );
+    return stored.map(toReading);
+  };
+  const prior = await readKeyed();
+  if (prior) return prior;
+
   // The joins repeat both checks inside the one statement, so a test taken off or an athlete
   // deleted between the checks above and this statement writes nothing at all.
   const rows = await query<ReadingRow>(
@@ -310,14 +340,15 @@ export async function recordMobilityReadings(writer: MobilityWriter, input: Reco
        insert into pilot.assessments
          (organization_id, assessment_id, athlete_id, assessor_account_id, assessment_type, result,
           protocol_id, protocol_version, administration_kind, administered_on, assessor_role, conditions_note)
-       select $1, gen_random_uuid(), ath.athlete_id, $3, 'physical_test',
+       select $1, r.id::uuid, ath.athlete_id, $3, 'physical_test',
               jsonb_build_object('value', r.value, 'unit', $4::text, 'side', r.side, 'method', $5::text),
               p.protocol_id, p.protocol_version, 'ad_hoc', $6::date, $7, $8
-       from unnest($9::text[], $10::numeric[]) as r(side, value)
+       from unnest($9::text[], $10::numeric[], $14::text[]) as r(side, value, id)
        join pilot.athletes ath on ath.organization_id = $1 and ath.athlete_id = $2 and ath.deleted_at is null
        join pilot.assessment_protocols p
          on p.organization_id = $1 and p.protocol_id = $11 and p.protocol_version = $12 and p.active
         and starts_with(p.protocol_id, $13)
+       on conflict (organization_id, assessment_id) do nothing
        returning *
      )
      select s.assessment_id, s.protocol_id, s.result, s.administered_on::text as administered_on, s.assessor_role,
@@ -327,9 +358,13 @@ export async function recordMobilityReadings(writer: MobilityWriter, input: Reco
        on p.organization_id = s.organization_id and p.protocol_id = s.protocol_id and p.protocol_version = s.protocol_version
      order by s.result->>'side', s.assessment_id`,
     [writer.organizationId, input.athleteId, writer.accountId, unit.id, method.id, administeredOn, writer.role, note,
-      sides, values, input.protocolId, VERSION, MOBILITY_PREFIX],
+      sides, values, input.protocolId, VERSION, MOBILITY_PREFIX,
+      keyed ? keyed.map((k) => k.assessmentId) : sides.map(() => randomUUID())],
   );
   if (rows.length !== sides.length) {
+    // A twin of this keyed save won the race: its rows are the answer.
+    const twin = await readKeyed();
+    if (twin) return twin;
     // Nothing was written (the joins are on constants). Say which check failed in between.
     const still = await queryOne<{ active: boolean }>(
       `select active from pilot.assessment_protocols where organization_id = $1 and protocol_id = $2 and protocol_version = $3`,
