@@ -904,7 +904,7 @@ function CoachSessionScripts() {
                         {block.scale_level && (
                           <span className="t-label">Scale {block.scale_level}</span>
                         )}
-                        {block.drill_withdrawn && (
+                        {(block as Block).drill_withdrawn && (
                           <span className="t-label" data-testid="block-drill-withdrawn">withdrawn</span>
                         )}
                       </div>
