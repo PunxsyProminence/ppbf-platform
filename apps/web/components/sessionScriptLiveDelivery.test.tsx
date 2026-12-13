@@ -4801,6 +4801,38 @@ describe('a run taken over in place (CLASSRUN-1)', () => {
     expect(older).not.toHaveTextContent('Kept for the adopted run');
   });
 
+  it('A-F2: older text of the earlier run, with nothing typed, is carried to the adopted run as the earlier session\'s', async () => {
+    const plain = liveRun({ script_id: null, current_block_id: null });
+    const other = liveRun({ run_id: 'ssrun_2', script_id: null, current_block_id: null });
+    const { takeOver } = await mountWithTakeover(plain, other);
+    await click('End session...');
+    act(() => {
+      keepFinishNotes('ssrun_1', { deviation_note: '', what_worked: '', what_did_not: '' }, { what_worked: 'Older text only' }, saveQueueGeneration());
+    });
+    await wait(0);
+    expect(screen.getByTestId('older-finish-notes')).toHaveTextContent('Older text only');
+    await takeOver();
+    expect(notes()).toEqual(['', '', '']);
+    const older = screen.getByTestId('older-finish-notes');
+    expect(older).toHaveTextContent('Older text only');
+    expect(older).toHaveTextContent(EARLIER_SESSION_NOTES_WORDS);
+  });
+
+  it('interventions logged against the earlier run are not listed as logged in the adopted run', async () => {
+    const other = liveRun({ run_id: 'ssrun_2', script_id: 'scr-other', current_block_id: 'ob-1' });
+    const { takeOver } = await mountWithTakeover(liveRun(), other);
+    await click('Log an intervention...');
+    await act(async () => {
+      fireEvent.change(await screen.findByLabelText('Athlete'), { target: { value: 'ath-1' } });
+      fireEvent.change(screen.getByLabelText('Protocol'), { target: { value: 'proto-1' } });
+    });
+    await click('Log intervention');
+    await wait(0);
+    expect(screen.getByText('logged')).toBeInTheDocument();
+    await takeOver();
+    expect(screen.queryByText('logged')).toBeNull();
+  });
+
   it('a pause still kept for the earlier run does not show as asked of the adopted run', async () => {
     const other = liveRun({ run_id: 'ssrun_2', script_id: 'scr-other', current_block_id: 'ob-1' });
     const { takeOver } = await mountWithTakeover(liveRun(), other, {

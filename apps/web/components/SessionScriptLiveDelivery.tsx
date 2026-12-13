@@ -126,6 +126,8 @@ interface InterventionProtocolOption {
 
 interface LoggedIntervention {
   execution_id: string;
+  /** The run it was logged against: a run taken over in place lists only its own (CLASSRUN-1). */
+  run_id: string;
   athlete_name: string;
   protocol_title: string;
   created_at: string;
@@ -683,6 +685,7 @@ export default function SessionScriptLiveDelivery({
   const [logsWaiting, setLogsWaiting] = useState<readonly { save: object; key: unknown }[]>([]);
   const logsWaitingCount = new Set(logsWaiting.map((entry) => entry.key)).size;
   const [loggedInterventions, setLoggedInterventions] = useState<LoggedIntervention[]>([]);
+  const loggedHere = loggedInterventions.filter((item) => item.run_id === run.run_id);
   // A drop (a sign-out, another account, a 401) tells this screen nothing: once nothing kept is
   // waiting on the page, nothing is asked, no finish waits and no log waits here either. (Each is
   // added only once its save is kept, so the queue's own notices while it takes a save clear nothing
@@ -771,7 +774,7 @@ export default function SessionScriptLiveDelivery({
         forgetPairKey();
         // A second tap of the same pair is answered with the same record: listed once.
         setLoggedInterventions((items) => (items.some((logged) => logged.execution_id === item.execution_id) ? items : [
-          { execution_id: item.execution_id, athlete_name: athleteName, protocol_title: protocolTitle, created_at: item.created_at },
+          { execution_id: item.execution_id, run_id: run.run_id, athlete_name: athleteName, protocol_title: protocolTitle, created_at: item.created_at },
           ...items,
         ]));
       };
@@ -891,7 +894,7 @@ export default function SessionScriptLiveDelivery({
     const showLogged = (item: { execution_id: string; created_at: string }) => {
       keys.delete(pair);
       setLoggedInterventions((items) => [
-        { execution_id: item.execution_id, athlete_name: athleteName, protocol_title: protocolTitle, created_at: item.created_at },
+        { execution_id: item.execution_id, run_id: run.run_id, athlete_name: athleteName, protocol_title: protocolTitle, created_at: item.created_at },
         ...items,
       ]);
       setLogProtocolId('');
@@ -1383,17 +1386,21 @@ export default function SessionScriptLiveDelivery({
     setMarksKnown(false);
     setResetProtocolUsed(false);
     setSettleFieldError('');
-    if (FINISH_NOTE_FIELDS.every((field) => typed[field].trim() === '')) return;
-    notesInForm.current = true;
-    setDeviationNote('');
-    setWhatWorked('');
-    setWhatDidNot('');
-    // The new run's own older text, if any, then the earlier run's, then what was typed.
+    // The new run's own older text, if any, then the earlier run's, then what was typed. Older text
+    // alone (nothing typed) is carried too, so it never goes without a word (reviewer A on #2719).
     const last = olderForNow.current;
+    const earlierOlder = last.runId === runId ? {} : last.older;
+    const nothingTyped = FINISH_NOTE_FIELDS.every((field) => typed[field].trim() === '');
+    if (nothingTyped && FINISH_NOTE_FIELDS.every((field) => (earlierOlder[field] ?? '').trim() === '')) return;
+    notesInForm.current = true;
+    if (!nothingTyped) {
+      setDeviationNote('');
+      setWhatWorked('');
+      setWhatDidNot('');
+    }
     const older: Partial<Record<FinishNoteField, string>> = last.runId === runId ? { ...last.older } : {};
-    const earlierRuns = last.runId === runId ? {} : last.older;
     for (const field of FINISH_NOTE_FIELDS) {
-      if (earlierRuns[field]) older[field] = withOlder(older[field], earlierRuns[field] as string);
+      if (earlierOlder[field]) older[field] = withOlder(older[field], earlierOlder[field] as string);
       older[field] = withOlder(older[field], typed[field]);
       if (older[field] === '') delete older[field];
     }
@@ -1887,9 +1894,9 @@ export default function SessionScriptLiveDelivery({
                 : `${logsWaitingCount === 1 ? 'One intervention is' : `${logsWaitingCount} interventions are`} not saved yet. This page keeps sending ${logsWaitingCount === 1 ? 'it' : 'them'} while it stays open.`}
             </p>
 
-            {loggedInterventions.length > 0 && (
+            {loggedHere.length > 0 && (
               <ul className="space-y-[var(--s2)]">
-                {loggedInterventions.map((item) => (
+                {loggedHere.map((item) => (
                   <li key={item.execution_id} className="flex flex-wrap items-center gap-[var(--s3)] rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] px-[var(--s3)] py-[var(--s2)]">
                     <span className="badge badge--cleared"><i aria-hidden="true">✓</i>logged</span>
                     <span className="t-body text-[color:var(--bone-200)]">{item.protocol_title}</span>
@@ -1943,6 +1950,7 @@ export default function SessionScriptLiveDelivery({
             {/* Tied to a class: the one-tap no-shows offer (OD-2026-10-21-004 ruling 3), never automatic. */}
             {run.class_id && (
               <SessionNoShows
+                key={run.run_id}
                 runId={run.run_id}
                 classId={run.class_id}
                 presentCount={athletesPresentMarks}
