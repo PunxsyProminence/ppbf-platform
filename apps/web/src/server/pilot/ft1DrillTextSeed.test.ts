@@ -63,4 +63,15 @@ describe('FT1 drill text (lane DRILLTEXT-1)', () => {
     const left = ft1.filter((row) => /not create more it\b/i.test(row.what_good_looks_like)).map((row) => row.drill_id);
     expect(left).toEqual([]);
   });
+
+  // 32D-F3: a drill whose setup says there is no target must not tell the athlete to rise through one.
+  it('no drill whose setup says "no target" says "through the target" in its target line or good list', () => {
+    const left = library
+      .filter((row) => /\bno target\b/i.test(row.standard_setup))
+      .filter((row) => /through the target/i.test(`${row.target_behavior} ${row.what_good_looks_like}`))
+      .map((row) => row.drill_id);
+    expect(left).toEqual([]);
+    const row = library.find((r) => r.drill_id === 'drl_f9bd51a246ea63');
+    expect(row?.target_behavior).toBe('Throws each shadow uppercut from a set, knees loading, rising and returning on the same path');
+  });
 });

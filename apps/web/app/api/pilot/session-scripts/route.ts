@@ -15,8 +15,9 @@ import {
 import {
   projectSessionScriptDetailForReader,
   projectSessionScriptsForReader,
+  readsFullSessionScripts,
 } from '@/src/server/pilot/sessionScriptProjection';
-import { getSessionScriptWithDetail, listSessionScripts } from '@/src/server/pilot/sessionScripts';
+import { getSessionScriptWithDetail, getWithdrawnDrillIds, listSessionScripts } from '@/src/server/pilot/sessionScripts';
 
 export const runtime = 'nodejs';
 
@@ -64,7 +65,23 @@ export async function GET(request: NextRequest) {
       if (!script) {
         return NextResponse.json({ error: 'SESSION_SCRIPT_NOT_FOUND' }, { status: 404 });
       }
-      return NextResponse.json({ script: projectSessionScriptDetailForReader(principal.role, script) });
+      const projected = projectSessionScriptDetailForReader(principal.role, script);
+      // 32D-F1: a coach or admin opening a plan is told which blocks use a withdrawn drill. Only the
+      // full reader gets it: the other readers' projection is an allow-list and carries no such field.
+      if (readsFullSessionScripts(principal.role)) {
+        // A failed mark read must not stop the plan opening: the blocks then carry no mark.
+        const withdrawn = await getWithdrawnDrillIds(
+          principal.organizationId,
+          script.blocks.flatMap((block) => (block.drill_id ? [block.drill_id] : [])),
+        ).catch(() => new Set<string>());
+        return NextResponse.json({
+          script: {
+            ...projected,
+            blocks: script.blocks.map((block) => (block.drill_id && withdrawn.has(block.drill_id) ? { ...block, drill_withdrawn: true } : block)),
+          },
+        });
+      }
+      return NextResponse.json({ script: projected });
     }
 
     const scripts = await listSessionScripts(principal.organizationId, {

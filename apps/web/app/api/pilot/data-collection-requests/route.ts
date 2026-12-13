@@ -200,15 +200,12 @@ export async function PATCH(request: NextRequest) {
       if (!assessment) {
         throw new ValidationError("resulting_assessment_id must be an assessment of this request's athlete.");
       }
-      // TESTREC-1 (D11): a result may close only a request for the same test, at the same version,
-      // so the stored tie never says a jump answered a different request. A request that names no
-      // protocol (a media request) is not held to this.
-      if (
-        owner.protocol_id
-        && (assessment.protocol_id !== owner.protocol_id
-          || (owner.protocol_version != null && String(assessment.protocol_version) !== String(owner.protocol_version)))
-      ) {
-        throw new ValidationError("resulting_assessment_id must be a result of this request's own test and version.");
+      // TESTREC-1 (D11) as changed by 32D-F2: a result may close only a request for the same test (the
+      // same protocol id, and above the same athlete) but of ANY version of it: an imported test's
+      // request for version 1 stays open once the gym loads version 2, and a result of either answers
+      // it. A request that names no protocol (a media request) is not held to this.
+      if (owner.protocol_id && assessment.protocol_id !== owner.protocol_id) {
+        throw new ValidationError("resulting_assessment_id must be a result of this request's own test.");
       }
     }
 
