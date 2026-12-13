@@ -13,6 +13,8 @@ import {
   listAttemptsPage,
   MAX_PARTIAL_TEXT_LENGTH,
   recordAttempt,
+  isAttemptId,
+  ATTEMPT_ID_INVALID,
 } from '@/src/server/pilot/trainingAttempts';
 
 export const runtime = 'nodejs';
@@ -88,6 +90,7 @@ export async function POST(request: NextRequest) {
       achieved_value?: number;
       note?: string;
       partial?: { held?: unknown; did_not_hold?: unknown } | null;
+      attempt_id?: unknown;
     };
 
     // Checked before anything is read or written: an athlete sending a mark is
@@ -104,6 +107,11 @@ export async function POST(request: NextRequest) {
         throw new ValidationError(`What held and what did not hold are each at most ${MAX_PARTIAL_TEXT_LENGTH} characters.`);
       }
       partial = { held, didNotHold };
+    }
+
+    // ATTEMPTLINK-1: a retry carries the id its first try was sent with.
+    if (body.attempt_id !== undefined && body.attempt_id !== null && !isAttemptId(body.attempt_id)) {
+      throw new ValidationError(ATTEMPT_ID_INVALID);
     }
 
     const athleteId = body.athlete_id?.trim();
@@ -146,6 +154,7 @@ export async function POST(request: NextRequest) {
       note: body.note,
       partial,
       recordedByAccountId: principal.accountId,
+      ...(typeof body.attempt_id === 'string' ? { attemptId: body.attempt_id } : {}),
     });
 
     if (!item) return hiddenNotFound();

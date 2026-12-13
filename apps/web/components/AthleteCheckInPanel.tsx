@@ -14,7 +14,7 @@ import {
   wellnessAnchor,
 } from '@/src/shared/wellnessScales';
 
-import { formatGymDateNumeric } from '@/src/lib/gymTime';
+import { formatGymDateNumeric, gymDayIso } from '@/src/lib/gymTime';
 
 import { BodyMassEntryList, parseBodyMassEntries, postBodyMassCorrection, type BodyMassEntryView } from './BodyMassCorrection';
 import SleepTrend from './SleepTrend';
@@ -95,7 +95,12 @@ export interface AthleteCheckInDraft {
   bodyMassUnit: 'lb' | 'kg';
   note: string;
   showExtended: boolean;
+  /** The gym day these answers were typed on. Answers from an earlier day are never restored (3B-F4). */
+  day?: string;
 }
+
+/** Said when answers were typed on one gym day and the day ended before they were sent. */
+export const CHECK_IN_YESTERDAY_LINE = 'What you typed was for yesterday, so it was not sent.';
 
 const MINIMAL_SCALES = WELLNESS_SCALES.filter((scale) => MINIMAL_CHECK_IN_KEYS.includes(scale.key));
 const EXTENDED_SCALES = WELLNESS_SCALES.filter((scale) => !MINIMAL_CHECK_IN_KEYS.includes(scale.key));
@@ -181,7 +186,19 @@ function StoredAnswers({ record }: { record: AthleteCheckInRecord }) {
 export default function AthleteCheckInPanel({
   today, recent, loading, loadError, onRetry, onSaved, readDraft, onDraftChange,
 }: Props) {
-  const [draft] = useState(() => readDraft?.() ?? null);
+  // An unsent draft from an earlier gym day is not today's (3B-F4): it is not
+  // put back, and the athlete is told it was for yesterday.
+  const [{ draft, staleDraft }] = useState(() => {
+    const raw = readDraft?.() ?? null;
+    const stale = raw !== null && raw.day !== undefined && raw.day !== gymDayIso(new Date());
+    const typed = raw !== null && (
+      Object.keys(raw.answers).length > 0 || raw.sleepHours.trim() !== ''
+      || raw.bodyMass.trim() !== '' || raw.note.trim() !== ''
+    );
+    return { draft: stale ? null : raw, staleDraft: stale && typed };
+  });
+  const formDayRef = useRef(draft?.day ?? gymDayIso(new Date()) ?? '');
+  const [yesterdayLine, setYesterdayLine] = useState(staleDraft ? CHECK_IN_YESTERDAY_LINE : '');
   // Starts EMPTY, or with the athlete's own unsaved picks when they come back
   // to the form. A key appears only when the athlete picks a value, and only
   // the keys present here are sent -- this object IS rule 1 above.
@@ -222,7 +239,7 @@ export default function AthleteCheckInPanel({
     // add-weight control edits the same fields and must not put it back, or the
     // next day's form would open with yesterday's answers (CHECKIN-1 review).
     if (today) return;
-    onDraftChange?.({ answers, sleepHours, bodyMass, bodyMassUnit, note, showExtended });
+    onDraftChange?.({ answers, sleepHours, bodyMass, bodyMassUnit, note, showExtended, day: formDayRef.current });
   }, [today, answers, sleepHours, bodyMass, bodyMassUnit, note, showExtended, onDraftChange]);
   const [saving, setSaving] = useState(false);
   // One save per press (#1529): a ref, because two presses in one tick both
@@ -230,14 +247,69 @@ export default function AthleteCheckInPanel({
   const savingRef = useRef(false);
   const [saveError, setSaveError] = useState('');
 
-  const pick = (key: WellnessScaleKey) => (value: number) =>
+  const pick = (key: WellnessScaleKey) => (value: number) => {
+    setYesterdayLine('');
     setAnswers((current) => ({ ...current, [key]: value }));
+  };
+
+  const clearForm = (keepBodyMass: boolean) => {
+    setAnswers({});
+    setSleepHours('');
+    if (!keepBodyMass) setBodyMass('');
+    setNote('');
+    setShowExtended(false);
+  };
+
+  /* THE GYM DAY ENDS UNDER AN OPEN FORM (3B-F4). Checked on a timer, when the
+     page comes back into view, and again at the moment of sending, because a
+     hidden page's timers are paused. Answers typed and not yet sent are never
+     sent as today's: they are cleared and said to be for yesterday. Returns
+     true when the day moved and something typed was cleared. */
+  const roll = (typed: boolean): boolean => {
+    // A save already on the wire has sent what was typed: not for yesterday.
+    if (savingRef.current) return false;
+    const nowDay = gymDayIso(new Date()) ?? '';
+    if (nowDay === formDayRef.current) return false;
+    formDayRef.current = nowDay;
+    setBodyMassNotice('');
+    setEarlierCheckInNotice('');
+    setAddMassOpen(false);
+    if (!typed) return false;
+    clearForm(false);
+    setYesterdayLine(CHECK_IN_YESTERDAY_LINE);
+    return true;
+  };
+  const typedNow = Object.keys(answers).length > 0 || sleepHours.trim() !== ''
+    || bodyMass.trim() !== '' || note.trim() !== '';
+  const rollRef = useRef(roll);
+  const typedRef = useRef(typedNow);
+  useEffect(() => {
+    rollRef.current = roll;
+    typedRef.current = typedNow;
+  });
+  useEffect(() => {
+    const check = () => { rollRef.current(typedRef.current); };
+    const timer = window.setInterval(check, 30_000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') check();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', check);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', check);
+    };
+  }, []);
 
   const handleSubmit = async () => {
     if (savingRef.current) return;
+    // The day is checked at the moment of sending, not only on the timer.
+    if (roll(typedNow)) return;
     savingRef.current = true;
     setSaving(true);
     setSaveError('');
+    setYesterdayLine('');
     try {
       const body: Record<string, number | string> = { ...answers };
       const trimmedSleep = sleepHours.trim();
@@ -298,6 +370,9 @@ export default function AthleteCheckInPanel({
       setEarlierCheckInNotice(payload.already_checked_in === true
         ? 'You had already said how you feel today, so what you just entered was not saved. These are your answers from earlier.'
         : '');
+      // Saved: the form is empty for the next day. A weight that did not save
+      // stays, because the add-weight control under the notice sends it.
+      clearForm(payload.body_mass_failed === true);
       onSaved(payload.item as AthleteCheckInRecord);
     } catch {
       setSaveError('That was not saved. Try again, or tell a coach how you feel.');
@@ -511,6 +586,9 @@ export default function AthleteCheckInPanel({
           Tell your coach how you feel. Every question is optional — you can save without
           answering any of them.
         </p>
+        {yesterdayLine !== '' && (
+          <p className="t-data" style={{ fontSize: 'var(--t-md)' }} role="status">{yesterdayLine}</p>
+        )}
 
         {MINIMAL_SCALES.map((scale) => (
           <ScaleQuestion

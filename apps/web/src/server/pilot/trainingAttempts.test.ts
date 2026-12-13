@@ -1,6 +1,8 @@
 import { query, queryOne, withTransaction } from './db';
 import { assertNoMedicalRestriction } from './medicalRestrictions';
 import {
+  ATTEMPT_ID_INVALID,
+  ATTEMPT_ID_REUSED,
   CONTEXT_ID_REFUSAL,
   DEFAULT_DIRECTION,
   computeMade,
@@ -187,6 +189,84 @@ describe('recordAttempt context id (ATTEMPTS-1, 26E-F2)', () => {
     const result = await recordAttempt({ ...base, contextType: 'session', contextId: 'rec-1' });
     expect(result).toBeNull();
     expect(mockQueryOne).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('recordAttempt replay by attempt id (ATTEMPTLINK-1, R2 B-F9)', () => {
+  const ID = '11111111-2222-4333-8444-555555555555';
+  const base = {
+    organizationId: 'org-1', athleteId: 'ath-1', metricKind: 'reps' as const,
+    targetValue: 10, achievedValue: 7, note: 'n', recordedByAccountId: 'acct-1', attemptId: ID,
+  };
+  const stored = {
+    athlete_id: 'ath-1', recorded_by_account_id: 'acct-1', context_type: 'open_floor', context_id: null,
+    metric_kind: 'reps', target_value: '10', achieved_value: '7', note: 'n',
+    partial_held: null, partial_did_not_hold: null,
+  };
+  // athlete lookup, insert (null = id already used), stored read, view read
+  const replayWith = (row: Record<string, unknown> | null, thenView = true) => {
+    mockQueryOne
+      .mockResolvedValueOnce({ athlete_id: 'ath-1' })
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(row);
+    if (thenView) mockQueryOne.mockResolvedValueOnce({ attempt_id: ID });
+  };
+
+  test('a new id is the stored id, and the insert is a no-op on a conflict', async () => {
+    mockQueryOne
+      .mockResolvedValueOnce({ athlete_id: 'ath-1' })
+      .mockResolvedValueOnce({ attempt_id: ID })
+      .mockResolvedValueOnce({ attempt_id: ID });
+    await recordAttempt(base);
+    const [sql, params] = mockQueryOne.mock.calls[1] as [string, unknown[]];
+    expect(sql).toContain('on conflict (organization_id, attempt_id) do nothing');
+    expect(params[1]).toBe(ID);
+  });
+
+  test('the same id with the same athlete, author and values returns the stored attempt', async () => {
+    replayWith(stored);
+    const result = await recordAttempt(base);
+    expect(result).toEqual({ attempt_id: ID });
+    const [sql, params] = mockQueryOne.mock.calls[2] as [string, unknown[]];
+    expect(sql).toContain('t.organization_id = $1 and t.attempt_id = $2');
+    expect(params).toEqual(['org-1', ID]);
+  });
+
+  test.each([
+    ['another athlete', { athlete_id: 'ath-9' }],
+    ['another author', { recorded_by_account_id: 'acct-9' }],
+    ['a different value', { achieved_value: '8' }],
+    ['a different target', { target_value: null }],
+    ['a different note', { note: 'other' }],
+    ['a different metric', { metric_kind: 'rounds' }],
+    ['a partial mark it did not carry', { partial_held: 'x', partial_did_not_hold: 'y' }],
+  ])('the same id from %s is one generic refusal naming nothing stored', async (_label, change) => {
+    replayWith({ ...stored, ...change }, false);
+    const error = await recordAttempt(base).catch((e: Error) => e);
+    expect((error as Error).message).toBe(ATTEMPT_ID_REUSED);
+    expect(mockQueryOne).toHaveBeenCalledTimes(3);
+  });
+
+  test('an id that is not stored at all reads as the same refusal', async () => {
+    replayWith(null, false);
+    await expect(recordAttempt(base)).rejects.toThrow(ATTEMPT_ID_REUSED);
+  });
+
+  test('a partly-done replay writes no second mark and is checked against the stored mark', async () => {
+    const client = { query: jest.fn(async () => ({ rows: [] })) };
+    mockTransaction.mockImplementationOnce(async (fn: (c: typeof client) => Promise<unknown>) => fn(client));
+    mockQueryOne
+      .mockResolvedValueOnce({ athlete_id: 'ath-1' })
+      .mockResolvedValueOnce({ ...stored, partial_held: 'a', partial_did_not_hold: 'b' })
+      .mockResolvedValueOnce({ attempt_id: ID });
+    const result = await recordAttempt({ ...base, partial: { held: 'a', didNotHold: 'b' } });
+    expect(result).toEqual({ attempt_id: ID });
+    expect(client.query).toHaveBeenCalledTimes(1);
+  });
+
+  test('an id that is not a UUID is refused before anything is read', async () => {
+    await expect(recordAttempt({ ...base, attemptId: 'att-1' })).rejects.toThrow(ATTEMPT_ID_INVALID);
+    expect(mockQueryOne).not.toHaveBeenCalled();
   });
 });
 

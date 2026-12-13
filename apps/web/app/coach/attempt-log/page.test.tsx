@@ -1054,3 +1054,136 @@ describe('ATTEMPTS-1 the drill assignment an attempt was for', () => {
     expect(screen.getAllByText(/drill assignment/)).toHaveLength(3);
   });
 });
+
+describe('ATTEMPTLINK-1 one id per press, the session an attempt was for, only what was sent is cleared', () => {
+  const SESSIONS = [
+    { session_id: 'ses-2', date: '2026-12-10', session_type: 'sparring' },
+    { session_id: 'ses-1', date: '2026-12-08', session_type: null },
+  ];
+  type Opts = { sessions?: unknown[]; failPosts?: number; gate?: Promise<void> | null; sessionsFail?: boolean };
+
+  function linkFetch(capture: { posts: Array<Record<string, unknown>> }, opts: Opts = {}) {
+    let fails = opts.failPosts ?? 0;
+    return jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/training-attempts') && init?.method === 'POST') {
+        capture.posts.push(JSON.parse(String(init.body)));
+        if (opts.gate) await opts.gate;
+        if (fails > 0) { fails -= 1; return { ok: false, status: 500, json: async () => ({}) } as Response; }
+        return { ok: true, json: async () => ({ item: {} }) } as Response;
+      }
+      if (url.includes('/training-attempts')) return { ok: true, json: async () => ({ items: [] }) } as Response;
+      if (url.includes('/sessions/list')) {
+        if (opts.sessionsFail) return { ok: false, json: async () => ({}) } as Response;
+        return { ok: true, json: async () => ({ items: opts.sessions ?? SESSIONS }) } as Response;
+      }
+      if (url.includes('/athletes/list')) {
+        return { ok: true, json: async () => ({ items: [{ athlete_id: 'ath-1', full_name: 'Jordan P.' }] }) } as Response;
+      }
+      return { ok: true, json: async () => ({ items: [] }) } as Response;
+    }) as unknown as typeof fetch;
+  }
+
+  async function open(capture: { posts: Array<Record<string, unknown>> }, opts: Opts = {}) {
+    global.fetch = linkFetch(capture, opts);
+    await act(async () => { render(<AttemptLogPage />); });
+    await act(async () => { fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } }); });
+  }
+  const record = async () => { await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Record attempt' })); }); };
+  const type = async (label: RegExp, value: string) => { await act(async () => { fireEvent.change(screen.getByLabelText(label), { target: { value } }); }); };
+
+  test('a retry of the same values sends the same attempt_id; a changed value sends a new one', async () => {
+    const capture = { posts: [] as Array<Record<string, unknown>> };
+    await open(capture, { failPosts: 2 });
+    await type(/Achieved/, '12');
+    await record();
+    await record();
+    expect(capture.posts).toHaveLength(2);
+    expect(capture.posts[0].attempt_id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(capture.posts[1].attempt_id).toBe(capture.posts[0].attempt_id);
+    await type(/Achieved/, '13');
+    await record();
+    expect(capture.posts[2].attempt_id).not.toBe(capture.posts[0].attempt_id);
+  });
+
+  test('two real attempts with the same numbers, one after the other, are two ids', async () => {
+    const capture = { posts: [] as Array<Record<string, unknown>> };
+    await open(capture);
+    await type(/Achieved/, '12');
+    await record();
+    await type(/Achieved/, '12');
+    await record();
+    expect(capture.posts).toHaveLength(2);
+    expect(capture.posts[1].attempt_id).not.toBe(capture.posts[0].attempt_id);
+  });
+
+  test('text typed while a save runs is kept when it succeeds', async () => {
+    const capture = { posts: [] as Array<Record<string, unknown>> };
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    await open(capture, { gate });
+    await type(/Achieved/, '12');
+    await type(/Note/, 'first');
+    await record();
+    await type(/Note/, 'first and next one');
+    await act(async () => { release(); });
+    expect((screen.getByLabelText(/Achieved/) as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText(/Note/) as HTMLInputElement).value).toBe('first and next one');
+  });
+
+  test('on "Session" the coach picks one of the athlete\'s sessions and the pick is posted as the context id', async () => {
+    const capture = { posts: [] as Array<Record<string, unknown>> };
+    await open(capture);
+    await act(async () => { fireEvent.change(screen.getByLabelText('Context (where it happened)'), { target: { value: 'session' } }); });
+    const picker = await screen.findByLabelText('Which session');
+    expect((picker as HTMLSelectElement).options).toHaveLength(3);
+    await record();
+    expect(capture.posts).toHaveLength(0);
+    await type(/Achieved/, '8');
+    await act(async () => { fireEvent.change(picker, { target: { value: 'ses-2' } }); });
+    await record();
+    expect(capture.posts).toHaveLength(1);
+    expect(capture.posts[0]).toMatchObject({ context_type: 'session', context_id: 'ses-2' });
+  });
+
+  test('an athlete with no readable sessions is told so and the choice goes back to open floor', async () => {
+    const capture = { posts: [] as Array<Record<string, unknown>> };
+    await open(capture, { sessions: [] });
+    await act(async () => { fireEvent.change(screen.getByLabelText('Context (where it happened)'), { target: { value: 'session' } }); });
+    await screen.findByText(/no sessions you can read/);
+    expect((screen.getByLabelText('Context (where it happened)') as HTMLSelectElement).value).toBe('open_floor');
+    await type(/Achieved/, '8');
+    await record();
+    expect(capture.posts[0]).toMatchObject({ context_type: 'open_floor' });
+    expect(capture.posts[0]).not.toHaveProperty('context_id');
+  });
+
+  test('an old empty sessions list does not send a later "Session" choice back to open floor', async () => {
+    const capture = { posts: [] as Array<Record<string, unknown>> };
+    const state = { sessions: [] as unknown[] };
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/sessions/list')) return { ok: true, json: async () => ({ items: state.sessions }) } as Response;
+      return (linkFetch(capture) as unknown as (i: RequestInfo | URL, n?: RequestInit) => Promise<Response>)(input, init);
+    }) as unknown as typeof fetch;
+    await act(async () => { render(<AttemptLogPage />); });
+    await act(async () => { fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } }); });
+    const ctx = () => screen.getByLabelText('Context (where it happened)') as HTMLSelectElement;
+    await act(async () => { fireEvent.change(ctx(), { target: { value: 'session' } }); });
+    await screen.findByText(/no sessions you can read/);
+    expect(ctx().value).toBe('open_floor');
+    state.sessions = SESSIONS;
+    await act(async () => { fireEvent.change(ctx(), { target: { value: 'session' } }); });
+    expect(await screen.findByLabelText('Which session')).toBeTruthy();
+    expect(ctx().value).toBe('session');
+  });
+
+  test('a failed sessions read is said with Try again, never shown as no sessions', async () => {
+    const capture = { posts: [] as Array<Record<string, unknown>> };
+    await open(capture, { sessionsFail: true });
+    await act(async () => { fireEvent.change(screen.getByLabelText('Context (where it happened)'), { target: { value: 'session' } }); });
+    await screen.findByText(/Could not read this athlete's sessions\./);
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(screen.queryByText(/no sessions you can read/)).toBeNull();
+  });
+});

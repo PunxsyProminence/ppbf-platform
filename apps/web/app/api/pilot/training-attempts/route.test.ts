@@ -233,3 +233,41 @@ test('a text context id reaches the module, which owns the record check; its ref
     athleteId: 'ath-1', contextType: 'drill_assignment', contextId: 'asg-of-another-athlete',
   }));
 });
+
+// ATTEMPTLINK-1 (R2 B-F9): the id a retry carries reaches the module; anything
+// that is not a UUID is refused before the athlete check or any write.
+test('an attempt_id is passed to the module as attemptId', async () => {
+  mockRequirePrincipal.mockResolvedValue(principal({}));
+  mockAccess.mockResolvedValue(undefined);
+  mockRecord.mockResolvedValue({ attempt_id: '11111111-2222-4333-8444-555555555555' });
+
+  const response = await POST(postRequest({
+    athlete_id: 'ath-1', metric_kind: 'reps', achieved_value: 5, attempt_id: '11111111-2222-4333-8444-555555555555',
+  }));
+
+  expect(response.status).toBe(200);
+  expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ attemptId: '11111111-2222-4333-8444-555555555555' }));
+});
+
+test('an attempt_id that is not a UUID is a 400 and nothing is recorded', async () => {
+  mockRequirePrincipal.mockResolvedValue(principal({}));
+  mockAccess.mockResolvedValue(undefined);
+
+  const response = await POST(postRequest({ athlete_id: 'ath-1', metric_kind: 'reps', achieved_value: 5, attempt_id: 'att-1' }));
+
+  expect(response.status).toBe(400);
+  expect(mockRecord).not.toHaveBeenCalled();
+});
+
+test('a refused replay is the module\'s one generic refusal, passed on unchanged', async () => {
+  mockRequirePrincipal.mockResolvedValue(principal({}));
+  mockAccess.mockResolvedValue(undefined);
+  mockRecord.mockRejectedValue(new ValidationError('That attempt id was already used for a different attempt.'));
+
+  const response = await POST(postRequest({
+    athlete_id: 'ath-1', metric_kind: 'reps', achieved_value: 5, attempt_id: '11111111-2222-4333-8444-555555555555',
+  }));
+
+  expect(response.status).toBe(400);
+  expect(JSON.stringify(await response.json())).toContain('already used for a different attempt');
+});
