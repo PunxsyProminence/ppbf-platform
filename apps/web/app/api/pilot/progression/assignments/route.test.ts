@@ -309,6 +309,8 @@ describe('GET /api/pilot/progression/assignments: the shape of an issued workout
     { ordinal: 2, block: 'technical', scale_level: null, contact_level: 'light_technical', coach_note: null, assignment_id: 'asg-2', free_text_step: false },
     { ordinal: 3, block: 'technical', scale_level: 'C', contact_level: 'controlled_sparring', coach_note: 'Two rounds, coach watching.', assignment_id: 'asg-3', free_text_step: false },
   ];
+  // What a family is sent: the same steps, with no step note (STEPNOTE-1, 31E-F1).
+  const FAMILY_STEPS = STEPS.map((step) => ({ ...step, coach_note: null }));
 
   beforeEach(() => {
     mockCoachName.mockResolvedValue('Coach J Rivera');
@@ -333,7 +335,7 @@ describe('GET /api/pilot/progression/assignments: the shape of an issued workout
     return { res, body: (await res.json()) as Record<string, unknown> };
   }
 
-  test("the athlete receives the workout: its steps in the coach's order, each with its block, levels and note, and the coach by name", async () => {
+  test("the athlete receives the workout: its steps in the coach's order, each with its block and levels, no step note, and the coach by name", async () => {
     const { res, body } = await read('athlete', ASSIGNMENTS, STEP_ROWS);
 
     expect(res.status).toBe(200);
@@ -345,7 +347,7 @@ describe('GET /api/pilot/progression/assignments: the shape of an issued workout
         template_version: 2,
         issued_at: '2026-10-11T10:00:00.000Z',
         issued_by_name: 'Coach J Rivera',
-        steps: STEPS,
+        steps: FAMILY_STEPS,
       },
     ]);
     // No account id reaches a family reader, under any key.
@@ -366,6 +368,26 @@ describe('GET /api/pilot/progression/assignments: the shape of an issued workout
     expect(Object.keys(workout.steps[2]).sort()).toEqual(
       ['assignment_id', 'block', 'coach_note', 'contact_level', 'free_text_step', 'ordinal', 'scale_level'],
     );
+  });
+
+  test('athletes and parents are sent no step note; coaches and admins are', async () => {
+    const notes = (body: Record<string, unknown>) =>
+      (body.workouts as Array<{ steps: Array<{ coach_note: unknown }> }>).flatMap((workout) => workout.steps.map((step) => step.coach_note));
+
+    for (const role of ['athlete', 'parent'] as const) {
+      const { res, body } = await read(role, ASSIGNMENTS, STEP_ROWS);
+      expect(res.status).toBe(200);
+      // The key stays, as null, so every screen's reader still reads the answer.
+      expect(notes(body)).toEqual([null, null, null]);
+      expect(JSON.stringify(body)).not.toContain('Easy pace.');
+      expect(JSON.stringify(body)).not.toContain('Two rounds, coach watching.');
+      // Everything else about the step is still sent.
+      expect(body.workouts).toEqual([expect.objectContaining({ steps: FAMILY_STEPS })]);
+    }
+    for (const role of ['coach', 'organization_admin', 'admin'] as const) {
+      const { body } = await read(role, ASSIGNMENTS, STEP_ROWS);
+      expect(notes(body)).toEqual(['Easy pace.', null, 'Two rounds, coach watching.']);
+    }
   });
 
   test('a step with no linked drill is passed as free_text_step true', async () => {
@@ -437,7 +459,7 @@ describe('GET /api/pilot/progression/assignments: the shape of an issued workout
         template_version: 2,
         issued_at: '2026-10-11T10:00:00.000Z',
         issued_by_name: 'Coach J Rivera',
-        steps: STEPS,
+        steps: FAMILY_STEPS,
       },
     ]);
     // Key for key what the athlete is sent, and nothing more.
