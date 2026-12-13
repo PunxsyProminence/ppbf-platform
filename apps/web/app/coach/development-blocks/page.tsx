@@ -685,10 +685,10 @@ export default function CoachDevelopmentBlocksPage() {
       );
       if (!response.ok) throw new Error('sessions');
       const payload = (await response.json()) as { sessions?: LinkedSession[] };
-      if (!stale()) {
-        setSessionsByBlock((prior) => ({ ...prior, [blockId]: payload.sessions ?? [] }));
-        setSessionsStateByBlock((prior) => ({ ...prior, [blockId]: 'loaded' }));
-      }
+      // A read a newer one has replaced says nothing about the record now.
+      if (stale()) return null;
+      setSessionsByBlock((prior) => ({ ...prior, [blockId]: payload.sessions ?? [] }));
+      setSessionsStateByBlock((prior) => ({ ...prior, [blockId]: 'loaded' }));
       return payload.sessions ?? [];
     } catch {
       // An empty list here would read as "no session has worked this plan",
@@ -786,11 +786,10 @@ export default function CoachDevelopmentBlocksPage() {
         reviews?: BlockReview[];
         evidence?: EvidenceSource[];
       };
-      if (!stale()) {
-        setReviewsByBlock((prior) => ({ ...prior, [blockId]: payload.reviews ?? [] }));
-        setEvidenceByBlock((prior) => ({ ...prior, [blockId]: payload.evidence ?? [] }));
-        setReviewStateByBlock((prior) => ({ ...prior, [blockId]: 'loaded' }));
-      }
+      if (stale()) return null;
+      setReviewsByBlock((prior) => ({ ...prior, [blockId]: payload.reviews ?? [] }));
+      setEvidenceByBlock((prior) => ({ ...prior, [blockId]: payload.evidence ?? [] }));
+      setReviewStateByBlock((prior) => ({ ...prior, [blockId]: 'loaded' }));
       return payload.reviews ?? [];
     } catch {
       if (!stale()) {
