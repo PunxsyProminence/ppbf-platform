@@ -665,7 +665,7 @@ function PeopleConsoleContent({
         setRoster(rosterPayload.items || []);
         setRosterAvailable(true);
         rosterRefreshed = true;
-      } else {
+      } else if (!keepOnFailure) {
         setRosterAvailable(false);
       }
 
@@ -2170,10 +2170,12 @@ function PeopleConsoleContent({
                                     </span>
                                     {/* No Remove on a link that ended at 18
                                         (ADMINRECS-1, 32B-F3, Overwatch's
-                                        ruling): for a guardian whose only
-                                        child it is, the server refuses it
-                                        (staffProvisioning.ts), so the button
-                                        is not offered. */}
+                                        ruling: "Leave the button out on an
+                                        ended link"). For a guardian whose
+                                        only child it is the server refuses it
+                                        (staffProvisioning.ts); the ruling
+                                        leaves it out on every ended link,
+                                        and the server rule is unchanged. */}
                                     {link.link_ended ? null : confirming ? (
                                       <>
                                         <button

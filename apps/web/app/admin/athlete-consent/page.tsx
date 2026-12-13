@@ -92,8 +92,11 @@ function yesNo(value: boolean | null): string {
    DISPLAYED, never compared; whether it counts is the server's `consented`.
    The scope is shown for a consent that counts, since that is what it limits;
    on an adult's row (`guardianCounts` false) no guardian's consent counts
-   (OD-2026-10-08-015), so only the status and day are shown there, and the
-   line says it no longer counts (ADMINRECS-1, 32B-F6).
+   for a new publication (OD-2026-10-08-015), so only the status and day are
+   shown there, and the line says so (ADMINRECS-1, 32B-F6). Only "for a new
+   publication": with no decision of the adult's own, playback of footage
+   already published still reads the guardian-era answer
+   (videoPlaybackConsent.ts adultOwnDecision).
    The date is the day the row was RECORDED (the route's signed_at is the
    waiver row's created_at), not the date printed on the paper. */
 function onFileDetail(guardian: GuardianConsentRow, guardianCounts: boolean): string | null {
@@ -104,7 +107,7 @@ function onFileDetail(guardian: GuardianConsentRow, guardianCounts: boolean): st
   if (guardianCounts && guardian.consented) {
     parts.push(`video: ${yesNo(guardian.covers_video)}`, `public use: ${yesNo(guardian.public_use_allowed)}`);
   }
-  if (!guardianCounts) parts.push('no longer counts (18 or over)');
+  if (!guardianCounts) parts.push('no longer counts for a new publication (18 or over)');
   return parts.join(' · ');
 }
 

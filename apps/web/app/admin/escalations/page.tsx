@@ -306,10 +306,19 @@ export default function EscalationsPage() {
         return;
       }
       if (response && payload !== null && !response.ok) {
-        // An answered refusal: the dialog stays open with the reason, the
-        // server's own words beside it, and the list is read again.
-        setNoteRefusal(`Not resolved: ${payload.error || 'the server refused it.'}`);
+        // An answered refusal: the list is read again, and the record checked
+        // first, since the server also refuses a close because the escalation
+        // is ALREADY resolved (by an earlier press whose reply was lost, or by
+        // another admin). Then the record is what is said. Otherwise the
+        // dialog stays open with the reason and the server's own words.
+        const refusedRead = await readEscalationStatus(escalationId);
         await load(shownFilter.current, true);
+        if (refusedRead.kind === 'found' && refusedRead.status === 'resolved') {
+          closeResolve();
+          setActionMessage('The record shows this escalation resolved.');
+        } else {
+          setNoteRefusal(`Not resolved: ${payload.error || 'the server refused it.'}`);
+        }
         return;
       }
       // A LOST REPLY (no answer, or one that could not be read): whether it
@@ -318,11 +327,15 @@ export default function EscalationsPage() {
       setNoteRefusal('Not known whether it was resolved. Reading it again…');
       const shown = await readEscalationStatus(escalationId);
       await load(shownFilter.current, true);
-      if (shown === 'resolved') {
+      if (shown.kind === 'found' && shown.status === 'resolved') {
         closeResolve();
         setActionMessage('The record shows this escalation resolved.');
-      } else if (shown === null) {
+      } else if (shown.kind === 'unreadable') {
         setNoteRefusal('Still not known whether it was resolved: the record could not be read. Your reason is still here.');
+      } else if (shown.kind === 'absent') {
+        // The read worked but no longer lists it (a resolved escalation about
+        // a deleted athlete leaves the list): that says nothing either way.
+        setNoteRefusal('Still not known whether it was resolved: the list no longer shows this escalation. Your reason is still here.');
       } else {
         setNoteRefusal('The record shows it is not resolved. Your reason is still here.');
       }
@@ -332,15 +345,18 @@ export default function EscalationsPage() {
     }
   }
 
-  /** The escalation's stored status, or null when the read failed or did not return it. */
-  async function readEscalationStatus(escalationId: string): Promise<EscalationStatus | null> {
+  /** The escalation as the record shows it now: its status, absent from a list that was read, or unreadable. */
+  async function readEscalationStatus(
+    escalationId: string,
+  ): Promise<{ kind: 'found'; status: EscalationStatus } | { kind: 'absent' } | { kind: 'unreadable' }> {
     try {
       const response = await fetch(`${apiBase()}/api/pilot/escalations`, { credentials: 'include' });
       const payload = (await response.json().catch(() => ({}))) as { escalations?: SafetyEscalation[] };
-      if (!response.ok || !Array.isArray(payload.escalations)) return null;
-      return payload.escalations.find((item) => item.escalation_id === escalationId)?.status ?? null;
+      if (!response.ok || !Array.isArray(payload.escalations)) return { kind: 'unreadable' };
+      const found = payload.escalations.find((item) => item.escalation_id === escalationId);
+      return found ? { kind: 'found', status: found.status } : { kind: 'absent' };
     } catch {
-      return null;
+      return { kind: 'unreadable' };
     }
   }
 

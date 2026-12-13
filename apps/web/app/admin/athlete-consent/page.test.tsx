@@ -727,7 +727,7 @@ describe('GUARDREC-1 what is on file is shown', () => {
     render(<AthleteConsentAuditPage />);
     await screen.findByText('Adult Linked');
     const row = rowOf('Adult Linked');
-    expect(within(row).getByText(`On file: signed, recorded ${AUG1} · no longer counts (18 or over)`)).toBeInTheDocument();
+    expect(within(row).getByText(`On file: signed, recorded ${AUG1} · no longer counts for a new publication (18 or over)`)).toBeInTheDocument();
     expect(within(row).queryByText(/video:/)).not.toBeInTheDocument();
   });
 
