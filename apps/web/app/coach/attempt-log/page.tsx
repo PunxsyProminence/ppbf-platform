@@ -1,11 +1,11 @@
 'use client';
 
-import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleSession';
 import { apiBase } from '@/lib/apiBase';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
-import { formatGymDateTimeShort } from '@/src/lib/gymTime';
+import { formatGymDateTimeShort, formatGymDayShort } from '@/src/lib/gymTime';
 import BackHome from '@/components/BackHome';
 import CoachAttemptRecovery from '@/components/CoachAttemptRecovery';
 import CoachBeyondBest from '@/components/CoachBeyondBest';
@@ -72,6 +72,12 @@ interface AthleteOption {
 
 // ATTEMPTS-1 (26E-F3): one of the athlete's drill assignments, as the
 // progression assignments read gives it to staff.
+interface SessionOption {
+  session_id: string;
+  date: string;
+  session_type?: string | null;
+}
+
 interface AssignmentOption {
   assignment_id: string;
   drill_name: string;
@@ -383,6 +389,15 @@ export default function AttemptLogPage() {
   // ATTEMPTS-1 (26E-F3): which assignment a "Drill assignment" attempt was for.
   // Required on this form (OVERWATCH on #2645, Q2 A); cleared on an athlete switch.
   const [assignmentId, setAssignmentId] = useState('');
+  // ATTEMPTLINK-1 (18E-F4): which session a "Session" attempt was for.
+  const [sessionId, setSessionId] = useState('');
+  // ATTEMPTLINK-1 (R2 B-F9): the id the last press of save was sent with, kept
+  // with the values it was sent for. A retry of the same values sends it
+  // again; once a save is confirmed it is dropped, so the next attempt, even
+  // with the same numbers, is a new record.
+  const pendingAttempt = useRef<{ id: string; signature: string } | null>(null);
+  // What is on the form now, for clearing only what was sent (R2 B-F8).
+  const latestForm = useRef<{ form: typeof form; partly: boolean; held: string; didNotHold: string } | null>(null);
 
   // The authoritative normalized role for the signed-in actor, from the same
   // session store the admin pages read. BASE-06 authorizes the review mutation
@@ -451,6 +466,45 @@ export default function AttemptLogPage() {
     }
   }, [athleteId, needAssignments]);
   const reloadAssignments = useRereadOnReturn(readAssignments);
+
+  // ATTEMPTLINK-1 (18E-F4): the athlete's sessions, read only while the form is
+  // on "Session". Kept with the athlete it was read for; a failed read is said,
+  // with a retry, never shown as "no sessions".
+  const [sessionRead, setSessionRead] = useState<{ athleteId: string; items: SessionOption[] | null; failed: boolean } | null>(null);
+  const needSessions = form.context_type === 'session';
+  const readSessions = useCallback(async (signal: AbortSignal) => {
+    if (!athleteId || !needSessions) return;
+    try {
+      const response = await fetch(
+        `${apiBase()}/api/pilot/sessions/list?athlete_id=${encodeURIComponent(athleteId)}`,
+        { credentials: 'include', signal },
+      );
+      if (!response.ok) throw new Error('sessions');
+      const payload = (await response.json()) as { items?: SessionOption[] };
+      if (signal.aborted) return;
+      setSessionRead({ athleteId, items: payload.items ?? [], failed: false });
+    } catch {
+      if (signal.aborted) return;
+      setSessionRead((prev) => ({
+        athleteId,
+        items: prev && prev.athleteId === athleteId ? prev.items : null,
+        failed: true,
+      }));
+    }
+  }, [athleteId, needSessions]);
+  const reloadSessions = useRereadOnReturn(readSessions);
+  const sessions = sessionRead && sessionRead.athleteId === athleteId ? sessionRead : null;
+  const sessionOptions = sessions?.items ?? [];
+  // No session the coach can read: say so and leave the choice at open floor,
+  // so an empty list never blocks the save.
+  const noSessions = needSessions && !!athleteId && !!sessions?.items && sessions.items.length === 0;
+  useEffect(() => {
+    if (noSessions) setForm((f) => (f.context_type === 'session' ? { ...f, context_type: 'open_floor' } : f));
+  }, [noSessions]);
+  const [noSessionsFor, setNoSessionsFor] = useState('');
+  useEffect(() => {
+    if (noSessions) setNoSessionsFor(athleteId);
+  }, [noSessions, athleteId]);
   const assignments = assignmentRead && assignmentRead.athleteId === athleteId ? assignmentRead : null;
   const openAssignments = (assignments?.items ?? []).filter((a) => OPEN_ASSIGNMENT_STATUSES.has(a.status));
 
@@ -474,6 +528,7 @@ export default function AttemptLogPage() {
       setDidNotHold('');
     }
     setAssignmentId('');
+    setSessionId('');
     currentAthlete.current = id;
     setAttempts([]);
     attemptsRef.current = [];
@@ -563,6 +618,8 @@ export default function AttemptLogPage() {
   }, [athleteId, reloadAttempts]);
   useRereadOnReturn(readList);
 
+  latestForm.current = { form, partly, held, didNotHold };
+
   const handleRecord = async () => {
     if (!athleteId) {
       setErrorMessage('Pick an athlete first.');
@@ -607,22 +664,40 @@ export default function AttemptLogPage() {
       }
       contextId = assignmentId;
     }
+    if (form.context_type === 'session') {
+      if (!sessions?.items) {
+        setErrorMessage('The sessions could not be read. Try again, or choose open floor.');
+        return;
+      }
+      if (!sessionId || !sessionOptions.some((x) => x.session_id === sessionId)) {
+        setErrorMessage('Pick which session this attempt was for.');
+        return;
+      }
+      contextId = sessionId;
+    }
+    const attemptBody = {
+      athlete_id: athleteId,
+      metric_kind: form.metric_kind,
+      context_type: form.context_type,
+      ...(contextId ? { context_id: contextId } : {}),
+      target_value: target,
+      achieved_value: achieved,
+      note: form.note,
+      ...(partial ? { partial } : {}),
+    };
+    // One id per press of save; the same values sent again keep it.
+    const signature = JSON.stringify(attemptBody);
+    if (!pendingAttempt.current || pendingAttempt.current.signature !== signature) {
+      pendingAttempt.current = { id: crypto.randomUUID(), signature };
+    }
+    const sent = { form, partly, held, didNotHold };
     setBusy(true);
     try {
       const response = await fetch(`${apiBase()}/api/pilot/training-attempts`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          athlete_id: athleteId,
-          metric_kind: form.metric_kind,
-          context_type: form.context_type,
-          ...(contextId ? { context_id: contextId } : {}),
-          target_value: target,
-          achieved_value: achieved,
-          note: form.note,
-          ...(partial ? { partial } : {}),
-        }),
+        body: JSON.stringify({ ...attemptBody, attempt_id: pendingAttempt.current.id }),
       });
       if (!response.ok) {
         const err = (await response.json().catch(() => ({}))) as { error?: string };
@@ -630,11 +705,19 @@ export default function AttemptLogPage() {
       }
       // Cleared only while the coach is still on that athlete: once they have
       // moved on, the form on screen is the next athlete's (WRONGREC-1).
+      pendingAttempt.current = null;
+      // Only what was sent is cleared (R2 B-F8): text typed while the save ran
+      // stays.
       if (currentAthlete.current === athleteId) {
-        setForm((f) => ({ ...f, target_value: '', achieved_value: '', note: '' }));
-        setPartly(false);
-        setHeld('');
-        setDidNotHold('');
+        const now = latestForm.current;
+        const keep = (field: 'target_value' | 'achieved_value' | 'note') =>
+          (now && now.form[field] !== sent.form[field] ? now.form[field] : '');
+        setForm((f) => ({ ...f, target_value: keep('target_value'), achieved_value: keep('achieved_value'), note: keep('note') }));
+        if (now && now.partly === sent.partly && now.held === sent.held && now.didNotHold === sent.didNotHold) {
+          setPartly(false);
+          setHeld('');
+          setDidNotHold('');
+        }
       }
       await reloadAttempts(athleteId);
       setErrorMessage(null);
@@ -745,6 +828,43 @@ export default function AttemptLogPage() {
                     </>
                   )}
                 </div>
+              )}
+              {form.context_type === 'session' && athleteId && (
+                <div className="field md:col-span-2">
+                  {sessions?.failed && (
+                    <div className="mb-[var(--s2)]">
+                      <p className="alert-msg" role="alert">
+                        {sessions.items
+                          ? 'Could not read this athlete\'s sessions again; the list below may be out of date.'
+                          : 'Could not read this athlete\'s sessions.'}
+                      </p>
+                      <button type="button" className="btn btn--ghost min-h-[var(--tap)]" onClick={() => reloadSessions()}>
+                        Try again
+                      </button>
+                    </div>
+                  )}
+                  {!sessions?.items ? (
+                    sessions?.failed ? null : <span className="working">Reading sessions…</span>
+                  ) : (
+                    <>
+                      <label className="t-label" htmlFor="attempt-session">Which session</label>
+                      <select id="attempt-session" className="select" value={sessionId} disabled={busy}
+                        onChange={(e) => setSessionId(e.target.value)}>
+                        <option value="">Choose a session</option>
+                        {sessionOptions.map((x) => (
+                          <option key={x.session_id} value={x.session_id}>
+                            {formatGymDayShort(x.date) ?? x.date}{x.session_type ? ` · ${String(x.session_type).replaceAll('_', ' ')}` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </>
+                  )}
+                </div>
+              )}
+              {form.context_type === 'open_floor' && athleteId && noSessionsFor === athleteId && (
+                <p className="t-body md:col-span-2" role="status">
+                  This athlete has no sessions you can read, so this is saved as open floor.
+                </p>
               )}
               <div className="field">
                 <label className="t-label" htmlFor="attempt-target">Target (optional — no target means a measurement)</label>

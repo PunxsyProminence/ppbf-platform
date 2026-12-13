@@ -148,6 +148,13 @@ export default function AthleteAttemptLog({ athleteId }: Props) {
   // One save per press (#1529): a ref, because two presses in one tick both
   // read the same `saving` and both got through.
   const savingRef = useRef(false);
+  // ATTEMPTLINK-1 (R2 B-F9): the id the last press was sent with, kept with the
+  // values it was sent for; a retry of the same values sends it again, and a
+  // confirmed save drops it. `latest` is what is typed now, so only what was
+  // sent is cleared (R2 B-F8 for this form).
+  const pendingAttempt = useRef<{ id: string; signature: string } | null>(null);
+  const latest = useRef({ achieved: '', target: '', note: '' });
+  latest.current = { achieved, target, note };
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
@@ -280,18 +287,25 @@ export default function AthleteAttemptLog({ athleteId }: Props) {
       const trimmedNote = note.trim();
       if (trimmedNote !== '') body.note = trimmedNote;
 
+      const signature = JSON.stringify(body);
+      if (!pendingAttempt.current || pendingAttempt.current.signature !== signature) {
+        pendingAttempt.current = { id: crypto.randomUUID(), signature };
+      }
+      const sent = { achieved, target, note };
       const response = await fetch(`${apiBase()}/api/pilot/training-attempts`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ ...body, attempt_id: pendingAttempt.current.id }),
       });
       if (!response.ok) {
         throw new Error(await readError(response, 'Attempt was not saved'));
       }
-      setAchieved('');
-      setTarget('');
-      setNote('');
+      pendingAttempt.current = null;
+      const now = latest.current;
+      setAchieved(now.achieved === sent.achieved ? '' : now.achieved);
+      setTarget(now.target === sent.target ? '' : now.target);
+      setNote(now.note === sent.note ? '' : now.note);
       setSaved(true);
       // The list is the server's. Re-read it rather than appending locally.
       reload();
