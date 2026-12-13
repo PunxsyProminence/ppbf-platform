@@ -8,6 +8,7 @@ import {
 } from '@/src/server/pilot/sessionRunAthletes';
 import { SessionScriptRunError } from '@/src/server/pilot/sessionScriptRuns';
 import { readStaffHoldWarning } from '@/src/server/pilot/trainingHolds';
+import { readCheckInRestrictions } from '@/src/server/pilot/checkInRestrictionRead';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -167,15 +168,28 @@ export async function POST(request: NextRequest, context: RouteContext) {
     // the register kept a change made after it (register_newer): the tap is then the athlete's only
     // check-in, and staff see the warning in both places (OD-2026-10-06-024 ruling 1; OVERWATCH
     // 7165860051 on #2182: "Same ruled warning, same words; no new warning").
-    const holdWarning = register?.effect === 'created' || register?.effect === 'flipped' || register?.effect === 'register_newer'
-      ? await readStaffHoldWarning(principal.role, principal.organizationId, athleteId)
-      : null;
+    // A USA Boxing medical restriction in force is named the same way, with the Schedule check-in's own
+    // read (lane LIVESESS-1 PR b, 18B-F1, what remains; OVERWATCH GO on #2709): the same roles (the read's
+    // own MEDICAL_RESTRICTION_WRITER_ROLES check), after the mark is stored, 'unreadable' when the read
+    // fails. It informs and blocks nothing. Nobody is beyond reach here: the tap above already refused an
+    // athlete who is not live in this gym (staffRoleReachingAthlete), and a coach's reach is the whole
+    // gym (OD-2026-10-11-007), so the scheduler's beyond-reach set would be empty for this athlete.
+    const wroteRegister = register?.effect === 'created' || register?.effect === 'flipped' || register?.effect === 'register_newer';
+    const [holdWarning, restrictionRead] = wroteRegister
+      ? await Promise.all([
+        readStaffHoldWarning(principal.role, principal.organizationId, athleteId),
+        readCheckInRestrictions(principal.role, principal.organizationId, [athleteId], new Set<string>()),
+      ])
+      : [null, null];
+    // Absent for a role that does not see it and when none is in force (as the scheduler sends it).
+    const restrictionNote = restrictionRead === 'unreadable' ? restrictionRead : restrictionRead?.get(athleteId);
     return NextResponse.json({
       outcome,
       athlete_id: athleteId,
       present: record.present,
       ...(register ? { register } : {}),
       ...(holdWarning ? { hold_warning: holdWarning } : {}),
+      ...(restrictionNote ? { restriction_note: restrictionNote } : {}),
       ...(replayed ? { replayed: true, live } : {}),
     });
   } catch (error) {
