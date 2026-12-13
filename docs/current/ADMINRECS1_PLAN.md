@@ -1,4 +1,4 @@
-STATUS: WAITING-FOR-OVERWATCH
+STATUS: BUILT under "OVERWATCH: GO for the one PR, as planned" (PR #2728), with its three points applied below
 
 # ADMINRECS-1 plan: what the office reads about guardians, consent and escalations
 
@@ -28,10 +28,10 @@ All paths below are under `apps/web/`.
 
 ## The fix, per finding
 
-- **32B-F1** (ruling: that row says photos only; video stays blocked exactly as now). `route.ts`: on a minor's row where `consent.ok` is true, add `retained_photo_only: true` when a retained row is signed and does not cover video, judged with the same `normalizeWaiverStatusText` the gates use (`waiverCompliance.ts:356`). Only the flag goes out, as with `retained_refusal`: no former guardian's key or record. `page.tsx`: that row's badge reads "Consent on file: photos only, not video", with the line beside it: "A former guardian, whose account was deleted, chose photos only. Video stays blocked until a current guardian records a new signed consent that covers video." (the same shape as the retained-refusal line at `:609-613`). The row stays under the "Consent on file" filter, since photo consent is on file. `guardianConsent.ts` and `videoPlaybackConsent.ts` are not changed.
+- **32B-F1** (ruling: that row says photos only; video stays blocked exactly as now). `route.ts`: on a minor's row where `consent.ok` is true, add `retained_photo_only: true` when a retained row is signed and does not cover video, judged with the same `normalizeWaiverStatusText` the gates use (`waiverCompliance.ts:356`). Only the flag goes out, as with `retained_refusal`: no former guardian's key or record. `page.tsx`: that row's badge reads "Consent on file: photos only, not video". Per Overwatch's GO, the badge carries the limit on its own, with no line beside it. The row stays under the "Consent on file" filter, since photo consent is on file. `guardianConsent.ts` and `videoPlaybackConsent.ts` are not changed.
 - **32B-F6**. `page.tsx` `onFileDetail`: on an adult's row the detail ends "· no longer counts (18 or over)", so it reads "On file: signed, recorded <day> · no longer counts (18 or over)".
-- **32B-F2**. `escalations/page.tsx` `handleResolve`: the dialog stays open, with the typed reason, while the close is sent (Resolve and Cancel disabled, Resolve reads "Resolving…", Escape does nothing meanwhile). On an answered success it closes as now. On an answered refusal it stays open with the server's words in the dialog's alert, and the list is read again. On a lost reply (fetch threw, or the answer could not be read) it says "Not known whether it was resolved. Reading it again…", reads the escalations again, and then says what the record shows: resolved (the dialog closes, "The record shows this escalation resolved."), still not resolved (dialog stays open with the reason: "The record shows it is not resolved. Your reason is still here."), or still not known (the read failed). The shown tab is re-read after every outcome.
-- **32B-F4**. `people/page.tsx` `removeGuardianLink`: an answered refusal (non-2xx with the server's error) is shown as now. A lost reply (fetch threw, or the answer could not be read) says "Not known whether the link was removed. Reading the list again…", calls `load()`, then says what the record shows: the link is still listed ("The record still shows <person> linked to <athlete>: not removed."), it is gone ("The record shows <person> no longer linked to <athlete>."), or the list could not be read ("Still not known: the list could not be read.").
+- **32B-F2**. `escalations/page.tsx` `handleResolve`: the dialog stays open, with the typed reason, while the close is sent (Resolve and Cancel disabled, Resolve reads "Resolving…", Escape does nothing meanwhile). On an answered success it closes as now. On an answered refusal it stays open with the server's words in the dialog's alert, and the list is read again. On a lost reply (fetch threw, or the answer could not be read) it says "Not known whether it was resolved. Reading it again…", reads the escalations again, and then says what the record shows: resolved (the dialog closes, "The record shows this escalation resolved."), still not resolved (dialog stays open with the reason: "The record shows it is not resolved. Your reason is still here."), or still not known (the read failed). The shown tab is re-read after every outcome. Per Overwatch's GO: the words say what the record shows, never that this press did it (another admin may have), and a re-read that fails after a refusal or lost reply leaves the list already on screen as it was.
+- **32B-F4**. `people/page.tsx` `removeGuardianLink`: an answered refusal (non-2xx with the server's error) is shown as now. A lost reply (fetch threw, or the answer could not be read) says "Not known whether the link was removed. Reading the list again…", calls `load()`, then says what the record shows: the link is still listed ("The record still shows <person> linked to <athlete>: not removed."), it is gone ("The record shows <person> no longer linked to <athlete>."), or the list could not be read ("Still not known whether <person>'s link to <athlete> was removed: the list could not be read."). Per Overwatch's GO, that re-read keeps the list already on screen when it fails (`load(true)`).
 - **32B-F3** (ruling: leave the button out on an ended link; the server's refusal stays). `people/page.tsx`: no Remove control on a link with `link_ended` true. `staffProvisioning.ts` is not changed.
 
 No role, gate, reader, consent rule or audit row changes; no new route, field write, message or migration. The one new response field (`retained_photo_only`) is on a route whose readers and roles do not change.
@@ -40,7 +40,7 @@ No role, gate, reader, consent rule or audit row changes; no new route, field wr
 
 - `app/api/pilot/admin/athlete-consent/route.ts`, `route.test.ts`
 - `app/admin/athlete-consent/page.tsx`, `page.test.tsx`
-- `app/admin/escalations/page.tsx`, `page.test.tsx`
+- `app/admin/escalations/page.tsx`, `page.render.test.tsx` (the dialog's existing tests live there)
 - `app/admin/people/page.tsx`, `page.test.tsx`
 - `src/server/pilot/videoPlaybackConsent.test.ts` (test only)
 - `docs/current/ADMINRECS1_PLAN.md` (this file)
@@ -49,7 +49,7 @@ Size: about 150 to 200 changed lines outside tests. One PR.
 
 ## Test (pass/fail)
 
-`cd apps/web && npx jest app/api/pilot/admin/athlete-consent/route.test.ts app/admin/athlete-consent/page.test.tsx app/admin/escalations/page.test.tsx app/admin/people/page.test.tsx src/server/pilot/videoPlaybackConsent.test.ts` passes. New cases:
+`cd apps/web && npx jest app/api/pilot/admin/athlete-consent/route.test.ts app/admin/athlete-consent/page.test.tsx app/admin/escalations/page.render.test.tsx app/admin/people/page.test.tsx src/server/pilot/videoPlaybackConsent.test.ts` passes. New cases:
 - F1: route gives `consent_ok: true, retained_photo_only: true` for linked guardians all signed with video plus a retained signed photo-only row; not on an adult's row, not on a plain row. The playback gate, given that same consent result (`ok` true), still refuses with `GUARDIAN_CONSENT_EXCLUDES_VIDEO`. The page prints the photos-only badge and line.
 - F6: an adult's row reads "no longer counts (18 or over)"; a minor's row does not.
 - F2: refusal keeps the dialog and the reason and re-reads; lost reply re-reads and says resolved / not resolved; success closes.

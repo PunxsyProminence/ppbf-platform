@@ -118,14 +118,22 @@ export default function EscalationsPage() {
   const [resolving, setResolving] = useState<SafetyEscalation | null>(null);
   const [resolutionNote, setResolutionNote] = useState('');
   const [noteRefusal, setNoteRefusal] = useState('');
+  // While a close is being sent the dialog stays open, with the reason, and
+  // cannot be dismissed (ADMINRECS-1, 32B-F2): it closes only once the record
+  // is known to be resolved.
+  const [resolveBusy, setResolveBusy] = useState(false);
   const closeResolve = useCallback(() => {
     setResolving(null);
     setResolutionNote('');
     setNoteRefusal('');
   }, []);
+  const resolveBusyRef = useRef(false);
+  const dismissResolve = useCallback(() => {
+    if (!resolveBusyRef.current) closeResolve();
+  }, [closeResolve]);
   const resolveDialogRef = useDialogFocusTrap<HTMLDivElement>({
     open: resolving !== null,
-    onClose: closeResolve,
+    onClose: dismissResolve,
   });
 
   const isAdmin = role === 'admin' || role === 'organization_admin';
@@ -171,7 +179,9 @@ export default function EscalationsPage() {
   // reader is looking at, not the one that was open when they pressed it.
   const shownFilter = useRef<EscalationStatus | 'all'>(statusFilter);
 
-  const load = useCallback(async (status: EscalationStatus | 'all') => {
+  // keepOnFailure: a re-read after a refused or lost close. A failed re-read
+  // then leaves the list already on screen as it was, rather than clearing it.
+  const load = useCallback(async (status: EscalationStatus | 'all', keepOnFailure = false) => {
     loadSeq.current += 1;
     const seq = loadSeq.current;
     const stale = () => seq !== loadSeq.current;
@@ -188,7 +198,7 @@ export default function EscalationsPage() {
       setItems(payload.escalations);
       setErrorMessage('');
     } catch (error) {
-      if (stale()) return;
+      if (stale() || keepOnFailure) return;
       setItems([]);
       // Never empty: the tiles and the list read this string to tell a failed
       // read from an empty one.
@@ -272,22 +282,65 @@ export default function EscalationsPage() {
       setNoteRefusal('A resolution needs a stated reason — the escalation was not resolved.');
       return;
     }
-    closeResolve();
+    resolveBusyRef.current = true;
+    setResolveBusy(true);
+    setNoteRefusal('');
     try {
-      const response = await fetch(`${apiBase()}/api/pilot/escalations`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'resolve', escalation_id: escalationId, resolution_note: note }),
-      });
-      if (!response.ok) {
-        const payload = (await response.json().catch(() => ({}))) as { error?: string };
-        throw new Error(payload.error || 'Unable to resolve.');
+      let response: Response | null = null;
+      let payload: { ok?: boolean; error?: string } | null = null;
+      try {
+        response = await fetch(`${apiBase()}/api/pilot/escalations`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'resolve', escalation_id: escalationId, resolution_note: note }),
+        });
+        payload = (await response.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+      } catch {
+        // No answer reached this page: handled below as a lost reply.
       }
-      setActionMessage('Escalation resolved.');
-      await load(shownFilter.current);
-    } catch (error) {
-      setActionMessage(error instanceof Error ? error.message : 'Unable to resolve.');
+      if (response && payload !== null && response.ok && payload.ok) {
+        closeResolve();
+        setActionMessage('Escalation resolved.');
+        await load(shownFilter.current);
+        return;
+      }
+      if (response && payload !== null && !response.ok) {
+        // An answered refusal: the dialog stays open with the reason, the
+        // server's own words beside it, and the list is read again.
+        setNoteRefusal(`Not resolved: ${payload.error || 'the server refused it.'}`);
+        await load(shownFilter.current, true);
+        return;
+      }
+      // A LOST REPLY (no answer, or one that could not be read): whether it
+      // was resolved is not known. Read the record again and say what it shows,
+      // not that this press did it: another admin may have.
+      setNoteRefusal('Not known whether it was resolved. Reading it again…');
+      const shown = await readEscalationStatus(escalationId);
+      await load(shownFilter.current, true);
+      if (shown === 'resolved') {
+        closeResolve();
+        setActionMessage('The record shows this escalation resolved.');
+      } else if (shown === null) {
+        setNoteRefusal('Still not known whether it was resolved: the record could not be read. Your reason is still here.');
+      } else {
+        setNoteRefusal('The record shows it is not resolved. Your reason is still here.');
+      }
+    } finally {
+      resolveBusyRef.current = false;
+      setResolveBusy(false);
+    }
+  }
+
+  /** The escalation's stored status, or null when the read failed or did not return it. */
+  async function readEscalationStatus(escalationId: string): Promise<EscalationStatus | null> {
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/escalations`, { credentials: 'include' });
+      const payload = (await response.json().catch(() => ({}))) as { escalations?: SafetyEscalation[] };
+      if (!response.ok || !Array.isArray(payload.escalations)) return null;
+      return payload.escalations.find((item) => item.escalation_id === escalationId)?.status ?? null;
+    } catch {
+      return null;
     }
   }
 
@@ -634,15 +687,16 @@ export default function EscalationsPage() {
                   {/* Cancel first in the DOM: the way out is the first thing a
                       keyboard user reaches and the first thing a screen reader
                       announces after the warning. */}
-                  <button type="button" onClick={closeResolve} className="btn btn--ghost btn--kiosk flex-1">
+                  <button type="button" onClick={closeResolve} disabled={resolveBusy} className="btn btn--ghost btn--kiosk flex-1">
                     Cancel
                   </button>
                   <button
                     type="button"
+                    disabled={resolveBusy}
                     onClick={() => void handleResolve(resolving.escalation_id, resolutionNote)}
                     className="btn btn--kiosk flex-1"
                   >
-                    Resolve
+                    {resolveBusy ? 'Resolving…' : 'Resolve'}
                   </button>
                 </div>
               </div>

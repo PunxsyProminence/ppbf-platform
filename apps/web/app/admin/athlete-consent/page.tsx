@@ -43,6 +43,9 @@ interface OrganizationConsentRow {
      retained "no" is what still blocks (GUARDREC-1, 8C-F7). Only the flag:
      nothing about that former guardian reaches this screen. */
   retained_refusal?: true;
+  /* true when consent is on file but a former guardian's retained choice was
+     photos only, so video stays blocked (ADMINRECS-1, 32B-F1). Only the flag. */
+  retained_photo_only?: true;
   guardian_count: number;
   missing_guardian_count: number;
   per_guardian: GuardianConsentRow[];
@@ -89,7 +92,8 @@ function yesNo(value: boolean | null): string {
    DISPLAYED, never compared; whether it counts is the server's `consented`.
    The scope is shown for a consent that counts, since that is what it limits;
    on an adult's row (`guardianCounts` false) no guardian's consent counts
-   (OD-2026-10-08-015), so only the status and day are shown there.
+   (OD-2026-10-08-015), so only the status and day are shown there, and the
+   line says it no longer counts (ADMINRECS-1, 32B-F6).
    The date is the day the row was RECORDED (the route's signed_at is the
    waiver row's created_at), not the date printed on the paper. */
 function onFileDetail(guardian: GuardianConsentRow, guardianCounts: boolean): string | null {
@@ -100,6 +104,7 @@ function onFileDetail(guardian: GuardianConsentRow, guardianCounts: boolean): st
   if (guardianCounts && guardian.consented) {
     parts.push(`video: ${yesNo(guardian.covers_video)}`, `public use: ${yesNo(guardian.public_use_allowed)}`);
   }
+  if (!guardianCounts) parts.push('no longer counts (18 or over)');
   return parts.join(' · ');
 }
 
@@ -598,7 +603,9 @@ export default function AthleteConsentAuditPage() {
                                 ? '18 or over: own consent on file'
                                 : ADULT_NOT_COUNTED[item.own_state ?? 'other'] ?? ADULT_NOT_COUNTED.other
                               : item.consent_ok
-                                ? 'Consent on file'
+                                ? item.retained_photo_only
+                                  ? 'Consent on file: photos only, not video'
+                                  : 'Consent on file'
                                 : item.retained_refusal
                                   ? 'Missing: a former guardian\u2019s no stands'
                                   : 'Missing'}

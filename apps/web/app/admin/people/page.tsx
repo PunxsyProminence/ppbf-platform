@@ -633,8 +633,10 @@ function PeopleConsoleContent({
 
   // Resolves to the guardian links this read returned, or null when it gave
   // none, for a caller that must check the fresh links (the guardian remove).
-  const load = useCallback(async (): Promise<GuardianLink[] | null> => {
-    setError('');
+  // keepOnFailure: the re-read after a lost reply (ADMINRECS-1, 32B-F4). A
+  // failed re-read then leaves the list already on screen as it was.
+  const load = useCallback(async (keepOnFailure = false): Promise<GuardianLink[] | null> => {
+    if (!keepOnFailure) setError('');
     // Whether THIS call replaced the roster. A reload that fails part way must
     // not leave the previous roster standing as though it were current: the
     // record-ID suggestion is worked out from it, and a stale one names the id
@@ -712,10 +714,13 @@ function PeopleConsoleContent({
         setGuardianLinksAvailable(true);
         return membersPayload.guardian_links;
       }
-      setGuardianLinks([]);
-      setGuardianLinksAvailable(false);
+      if (!keepOnFailure) {
+        setGuardianLinks([]);
+        setGuardianLinksAvailable(false);
+      }
       return null;
     } catch (loadError) {
+      if (keepOnFailure) return null;
       // A rejected request (the network, not a refusal) lands here without the
       // roster having been read at all. Same treatment as a refused roster
       // read: unavailable, which is what it is for this load.
@@ -1154,16 +1159,42 @@ function PeopleConsoleContent({
     setNotice('');
 
     try {
-      const response = await fetch(`${apiBase()}/api/pilot/admin/staff`, {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ account_id: accountId, athlete_id: athleteId }),
-      });
+      let response: Response | null = null;
+      let payload: { ok?: boolean; error?: string } | null = null;
+      try {
+        response = await fetch(`${apiBase()}/api/pilot/admin/staff`, {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ account_id: accountId, athlete_id: athleteId }),
+        });
+        payload = (await response.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+      } catch {
+        // No answer reached this page: handled below as a lost reply.
+      }
 
-      const payload = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-      if (!response.ok || !payload.ok) {
-        throw new Error(payload.error || 'Could not remove that guardian link');
+      if (response && payload !== null && !response.ok) {
+        // An answered refusal, in the server's own words, as before.
+        setError(payload.error || 'Could not remove that guardian link');
+        return;
+      }
+
+      if (!response || payload === null || !payload.ok) {
+        /* A LOST REPLY (ADMINRECS-1, 32B-F4): no answer, or one that could not
+           be read, so whether the link was removed is not known. Read the list
+           again (keeping what is on screen if that read fails too) and say what
+           the record shows, not that this press did it: another admin may have. */
+        setNotice('Not known whether the link was removed. Reading the list again…');
+        const reread = await load(true);
+        setNotice('');
+        if (reread === null) {
+          setError(`Still not known whether ${personLabel(accountId)}'s link to ${athleteName} was removed: the list could not be read.`);
+        } else if (reread.some((link) => link.account_id === accountId && link.athlete_id === athleteId)) {
+          setError(`The record still shows ${personLabel(accountId)} linked to ${athleteName}: not removed.`);
+        } else {
+          setNotice(`The record shows ${personLabel(accountId)} no longer linked to ${athleteName}.`);
+        }
+        return;
       }
 
       setPendingUnlink(null);
@@ -1182,8 +1213,6 @@ function PeopleConsoleContent({
       } else {
         setNotice(`${personLabel(accountId)} can no longer see ${athleteName}.`);
       }
-    } catch (unlinkError) {
-      setError(unlinkError instanceof Error ? unlinkError.message : 'Could not remove that guardian link');
     } finally {
       setBusy(false);
     }
@@ -2139,7 +2168,13 @@ function PeopleConsoleContent({
                                       <span className="font-bold">{link.athlete_full_name}</span>{' '}
                                       ({link.relationship_to_athlete})
                                     </span>
-                                    {confirming ? (
+                                    {/* No Remove on a link that ended at 18
+                                        (ADMINRECS-1, 32B-F3, Overwatch's
+                                        ruling): for a guardian whose only
+                                        child it is, the server refuses it
+                                        (staffProvisioning.ts), so the button
+                                        is not offered. */}
+                                    {link.link_ended ? null : confirming ? (
                                       <>
                                         <button
                                           type="button"
