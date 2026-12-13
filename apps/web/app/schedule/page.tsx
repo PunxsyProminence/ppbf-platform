@@ -62,6 +62,9 @@ type SchedulerClass = {
   // Set on a private session booked by approving a coaching request (SCHED-1
   // 22B-F1): it takes no other booking and no cover, so neither is offered.
   coaching_request_id?: string | null;
+  // Staff only: the name of the session plan this class runs, or null. Never
+  // sent to a family (LISTWORDS-1 D12).
+  plan_name?: string | null;
 };
 
 /** One coach the admin can assign a coaching request to (#1536), from
@@ -1209,6 +1212,7 @@ export default function SchedulerPage() {
         <p className="t-muted">
           {formatGymStamp(item.start_at)} - {formatGymTimeOfDay(item.end_at)} | {item.location}
         </p>
+        {item.plan_name ? <p className="t-muted">Plan: {item.plan_name}</p> : null}
         <p className="t-data">
           Seats: {item.registered_count ?? 0}/{item.capacity}
           {/* staffName() already reads as the coach ("Coach <name>", "Your coach" or
