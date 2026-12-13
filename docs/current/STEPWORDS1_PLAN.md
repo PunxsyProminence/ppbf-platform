@@ -46,8 +46,8 @@ The detail read returns items `order by i.ordinal asc` (`workoutTemplates.ts:224
 
 **Fix:**
 - `issueOrder` and `issueParents` move word for word to a new pure file `src/lib/templateIssueOrder.ts` (the page is a client component, `page.tsx:1`, and `workoutTemplates.ts` imports `pg` and `./db`, so the page cannot import it from there). `workoutTemplates.ts` re-exports both, so every importer (`sessionScriptAuthoring.ts:15`) and test is unchanged.
-- The step list on the template page draws `issueOrder(detail.items)`. Nothing else on the page changes.
-- Not changed: the edit form (`TemplateEditForm`, `itemNames` at `page.tsx:1164`) keeps ordinal order, because ordinals are what it edits. A refused step is named by its ordinal ("step 5", `page.tsx:178`), as today; the list shows no step numbers, so nothing on screen contradicts it.
+- The step list on the template page draws `issueOrder(detail.items)`, and each card shows the template's own step number ("Step 3", existing `t-label` class), the number a refused step and the edit form already use, so a moved step is still findable by its number (reviewer A, finding 1).
+- Not changed: the edit form (`TemplateEditForm`, `itemNames` at `page.tsx:1164`) keeps ordinal order, because ordinals are what it edits. A refused step is named by its ordinal ("step 5", `page.tsx:178`), as today, and now matches the number on its card.
 
 ## File allowlist (exact)
 

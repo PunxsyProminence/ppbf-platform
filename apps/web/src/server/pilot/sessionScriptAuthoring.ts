@@ -92,12 +92,14 @@ export const SHORT_TITLE_LENGTH = 60;
 
 /**
  * A typed step's plan title: its first line, and when that is longer than SHORT_TITLE_LENGTH, cut at
- * the last space that leaves room for "…" (at a code-point boundary when there is none). "…" is added
- * whenever the title is not the whole text. Never empty for a non-blank text. Pure.
+ * the last space that leaves room for "…". When that space would keep less than half the room (one
+ * long word or address after a short one), or there is none, it is cut at a code-point boundary
+ * instead, so most of the title is kept. "…" is added whenever the title is not the whole text. Never
+ * empty for a non-blank text. Pure.
  */
 export function shortTitle(text: string): string {
   const whole = text.trim();
-  const firstLine = whole.split(/\r?\n/)[0].trim();
+  const firstLine = whole.split(/\r\n|[\n\r\u0085\u2028\u2029]/)[0].trim();
   if (firstLine.length <= SHORT_TITLE_LENGTH && firstLine === whole) return firstLine;
   if (firstLine.length <= SHORT_TITLE_LENGTH - 1) return `${firstLine}…`;
   let cut = firstLine.slice(0, SHORT_TITLE_LENGTH - 1);
@@ -105,7 +107,7 @@ export function shortTitle(text: string): string {
   // The cut already ends a word when the next character is a space; else back up to the last space.
   const endsWord = /^\s/.test(firstLine.slice(cut.length));
   const space = endsWord ? cut.length : cut.search(/\s\S*$/);
-  const words = space > 0 ? cut.slice(0, space).trimEnd() : cut;
+  const words = space >= SHORT_TITLE_LENGTH / 2 ? cut.slice(0, space).trimEnd() : cut;
   return `${words}…`;
 }
 

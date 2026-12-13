@@ -241,6 +241,8 @@ describe('coach workout templates page', () => {
     const list = screen.getByRole('heading', { name: 'Warm-up rounds' }).closest('ol') as HTMLElement;
     expect(within(list).getAllByRole('heading', { level: 4 }).map((heading) => heading.textContent))
       .toEqual(['Warm-up rounds', 'Fresh technical check', 'Main set']);
+    // Each card keeps the template's own step number, the number a refused step and the edit form use.
+    expect(within(list).getAllByText(/^Step \d+$/).map((label) => label.textContent)).toEqual(['Step 1', 'Step 3', 'Step 2']);
   });
 
   it('says when an item uses an older drill version, and only on that item', async () => {

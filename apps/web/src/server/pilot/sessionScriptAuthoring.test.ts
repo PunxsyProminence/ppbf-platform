@@ -139,6 +139,28 @@ describe('shortTitle', () => {
     expect(shortTitle('Sparring observation\nCoach watches the guard.')).toBe('Sparring observation…');
   });
 
+  it('splits lines however they end, and skips a blank first line', () => {
+    expect(shortTitle('Sparring observation\r\nCoach watches.')).toBe('Sparring observation…');
+    expect(shortTitle('Hello\rworld')).toBe('Hello…');
+    expect(shortTitle('Hello\u2028world')).toBe('Hello…');
+    expect(shortTitle('\n\n  Second line words  ')).toBe('Second line words');
+  });
+
+  it('a first line of exactly 60 with more after it is cut, and still 60 at most', () => {
+    const title = shortTitle(`${'w'.repeat(SHORT_TITLE_LENGTH)}\nmore`);
+    expect(title).toBe(`${'w'.repeat(SHORT_TITLE_LENGTH - 1)}…`);
+    expect(title.length).toBe(SHORT_TITLE_LENGTH);
+  });
+
+  it('keeps most of the title when the only space is early: one long word is cut where it stands', () => {
+    const address = `See ${'u'.repeat(70)}`;
+    expect(shortTitle(address)).toBe(`${address.slice(0, SHORT_TITLE_LENGTH - 1)}…`);
+  });
+
+  it('gives nothing for a blank text (the caller titles that step "Step N")', () => {
+    expect(shortTitle('  \n ')).toBe('');
+  });
+
   it('cuts one long word at a code-point boundary, never half an emoji', () => {
     const title = shortTitle(`${'b'.repeat(SHORT_TITLE_LENGTH - 2)}🥊🥊🥊`);
     expect(title).toBe(`${'b'.repeat(SHORT_TITLE_LENGTH - 2)}…`);

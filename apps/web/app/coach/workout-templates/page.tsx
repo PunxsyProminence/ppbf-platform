@@ -1217,6 +1217,9 @@ function CoachWorkoutTemplates() {
                       className="rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s4)]"
                     >
                       <div className="flex flex-wrap items-baseline gap-[var(--s3)]">
+                        {/* The template's own step number, as a refused step and the edit form name it:
+                            once a nested step moves up, the list's place is not its number. */}
+                        <span className="t-label">{`Step ${item.ordinal}`}</span>
                         <span className="plaque" style={{ fontSize: 'var(--t-md)' }}>{item.block.replace(/_/g, ' ')}</span>
                         <h4 className="t-command text-[length:var(--t-md)]">
                           {/* The lineage head's name; the raw drill_id only
