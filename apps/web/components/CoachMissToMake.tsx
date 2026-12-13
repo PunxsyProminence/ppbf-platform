@@ -135,6 +135,8 @@ export default function CoachMissToMake({ athleteId, attempts }: { athleteId: st
   // As RECOVER-1: a row without its reviewed result cannot be read as made or missed.
   const unreadable = attempts.some((row) => row.effective_made === undefined);
   const pairs = unreadable ? [] : buildMissToMakePairs(attempts, athleteId);
+  // 27C-F3: the count actually read (the newest 50, plus any older ones the coach asked for).
+  const readWords = `${attempts.length} ${attempts.length === 1 ? 'attempt' : 'attempts'}`;
   const hasPairs = pairs.length > 0;
   const [executions, setExecutions] = useState<Read<ExecutionRecord>>({ state: 'loading' });
   const [holds, setHolds] = useState<Read<HoldRecord>>({ state: 'loading' });
@@ -178,7 +180,7 @@ export default function CoachMissToMake({ athleteId, attempts }: { athleteId: st
         <p className="t-body mt-[var(--s3)]">Not shown: these attempts came without their reviewed result.</p>
       ) : !hasPairs ? (
         <p className="t-body mt-[var(--s3)]">
-          No missed attempt in this athlete&apos;s newest 50 was made again at the same or a harder target.
+          No missed attempt in the {readWords} read for this athlete was made again at the same or a harder target.
         </p>
       ) : (
         <ul className="mt-[var(--s3)] space-y-[var(--s3)]">

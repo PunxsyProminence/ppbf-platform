@@ -272,7 +272,9 @@ function dayOffset(days: number): string {
   return at.toISOString().slice(0, 10);
 }
 
-async function lostEntry(athleteId: string, competitionDay: string, key: string): Promise<void> {
+async function lostEntry(
+  athleteId: string, competitionDay: string, key: string, opts: { enteredDaysAgo?: number; status?: 'entered' | 'withdrawn' } = {},
+): Promise<void> {
   await seededClient.query(
     `insert into pilot.external_competitions (organization_id, competition_id, competition_name, competition_date, created_by_account_id)
      values ($1, $2, 'Regional', $3, $4)`,
@@ -284,6 +286,15 @@ async function lostEntry(athleteId: string, competitionDay: string, key: string)
      values ($1, $2, $3, $4, $5, 'lost', 'Hands dropped in round two')`,
     [ORG_ID, `entry-${key}`, `comp-${key}`, athleteId, COACH_ID],
   );
+  // The loss's entered day is its updated_at (31D-F1): back-date it, or withdraw the entry, as asked.
+  if (opts.enteredDaysAgo !== undefined || opts.status) {
+    await seededClient.query(
+      `update pilot.external_competition_entries
+          set updated_at = now() - make_interval(days => $1), status = $2
+        where organization_id = $3 and entry_id = $4`,
+      [opts.enteredDaysAgo ?? 0, opts.status ?? 'entered', ORG_ID, `entry-${key}`],
+    );
+  }
 }
 
 interface Inputs {
@@ -310,7 +321,7 @@ const rules = (list: GapSuggestion[]) => list.map((s) => s.rule);
 describe('a completed gap is not suggested again from evidence older than its close day (30C-F1)', () => {
   test('Rule 5: a loss dated before the close day stays quiet; one after it speaks; no closed gap speaks as before', async () => {
     const before = await newAthlete();
-    await lostEntry(before, dayOffset(-3), `b-${before}`);
+    await lostEntry(before, dayOffset(-3), `b-${before}`, { enteredDaysAgo: 3 });
     await closedGap(before, 'technique', 0);
     expect(rules(await suggestionsFor(before))).not.toContain('competition_loss_unresolved');
 
@@ -328,6 +339,27 @@ describe('a completed gap is not suggested again from evidence older than its cl
     const control = await newAthlete();
     await lostEntry(control, dayOffset(-3), `c-${control}`);
     expect(rules(await suggestionsFor(control))).toContain('competition_loss_unresolved');
+  });
+
+  test('Rule 5 (31D-F1): a loss typed in late for a bout before the close day speaks, naming the bout day; a withdrawn loss neither counts nor comes back', async () => {
+    const late = await newAthlete();
+    await closedGap(late, 'technique', 10);
+    await lostEntry(late, dayOffset(-20), `l-${late}`); // bout 20 days ago, entered today, gap closed 10 days ago
+    const found = (await suggestionsFor(late)).find((s) => s.rule === 'competition_loss_unresolved');
+    expect(found).toBeDefined();
+    expect(found?.suggested_description).toContain(`(${dayOffset(-20)})`);
+
+    const withdrawn = await newAthlete();
+    await closedGap(withdrawn, 'technique', 10);
+    await lostEntry(withdrawn, dayOffset(-20), `w-${withdrawn}`, { enteredDaysAgo: 30 });
+    expect(rules(await suggestionsFor(withdrawn))).not.toContain('competition_loss_unresolved');
+    // Withdrawing it today moves updated_at past the close day; it still must not speak.
+    await seededClient.query(
+      `update pilot.external_competition_entries set status = 'withdrawn', updated_at = now() where entry_id = $1`,
+      [`entry-w-${withdrawn}`],
+    );
+    expect(rules(await suggestionsFor(withdrawn))).not.toContain('competition_loss_unresolved');
+    expect(await getCompetitionLosses(ORG_ID, [withdrawn])).toEqual([]);
   });
 
   test('Rule 3: drills due before the close day stay quiet; one due after it speaks', async () => {

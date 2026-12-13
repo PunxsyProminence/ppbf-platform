@@ -81,8 +81,18 @@ describe('CoachAttemptRecovery', () => {
     unmount();
 
     render(<CoachAttemptRecovery attempts={[attempt({ effective_achieved_value: '12', effective_made: true })]} />);
-    expect(screen.getByText("No missed attempts in this athlete's newest 50.")).toBeTruthy();
+    expect(screen.getByText('No missed attempts in the 1 attempt read for this athlete.')).toBeTruthy();
     expect(screen.queryByText(/^Missed ·/)).toBeNull();
+  });
+
+  test('27C-F3: after Show older the section says how many attempts were read, not "newest 50"', () => {
+    const rows = Array.from({ length: 120 }, (_, i) => attempt({
+      attempt_id: `att-${i}`, effective_achieved_value: '12', effective_made: true,
+    }));
+    render(<CoachAttemptRecovery attempts={rows} />);
+    expect(screen.getByText('No missed attempts in the 120 attempts read for this athlete.')).toBeTruthy();
+    expect(screen.getByText(/From the 120 attempts read for this athlete/)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/newest 50/);
   });
 
   test('rows without the reviewed result are not read as "no missed attempts"', () => {
