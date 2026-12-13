@@ -350,7 +350,7 @@ describe('COACHHOME-1 PR a (31B-F6, 31B-F8): a lost reply is not "not done", and
     await act(async () => {});
     expect(barrierReads(fetchMock)).toBe(before + 1);
     const line = panel().getByRole('alert').textContent ?? '';
-    expect(line).toMatch(/^Not known whether it was marked handled/);
+    expect(line).toMatch(/^Not known whether it was marked handled\. Check the list before trying again\.$/);
     expect(line).not.toMatch(/was not marked handled/i);
     expect(countValue('barrier')).toBe('0');
     expect(document.querySelector(`[data-barrier-handled="${OPEN_ID}"]`)?.textContent).toMatch(/^Handled by Jordan/);
@@ -367,7 +367,7 @@ describe('COACHHOME-1 PR a (31B-F6, 31B-F8): a lost reply is not "not done", and
     });
     await act(async () => {});
     expect(barrierReads(fetchMock)).toBe(before + 1);
-    expect(panel().getByRole('alert').textContent).toMatch(/^Not known whether the mark was taken back/);
+    expect(panel().getByRole('alert').textContent).toMatch(/^Not known whether the mark was taken back\. Check the list before trying again\.$/);
   });
 
   test('31B-F6: a 2xx whose body cannot be read is also "not known"; a readable refusal keeps its words', async () => {
@@ -378,7 +378,7 @@ describe('COACHHOME-1 PR a (31B-F6, 31B-F8): a lost reply is not "not done", and
     pressArmed(panel().getByRole('button', { name: 'Mark handled' }));
     await act(async () => {});
     await act(async () => {});
-    expect(panel().getByRole('alert').textContent).toMatch(/^Not known whether it was marked handled/);
+    expect(panel().getByRole('alert').textContent).toMatch(/^Not known whether it was marked handled\. Check the list before trying again\.$/);
   });
 
   test('31B-F6: when the read after a lost reply fails too, the "not known" line still shows', async () => {
@@ -393,7 +393,7 @@ describe('COACHHOME-1 PR a (31B-F6, 31B-F8): a lost reply is not "not done", and
     await act(async () => {});
     await act(async () => {});
     expect(panel().getByText(/Unable to load family barrier reports/)).toBeTruthy();
-    expect(panel().getByRole('alert').textContent).toMatch(/^Not known whether it was marked handled/);
+    expect(panel().getByRole('alert').textContent).toMatch(/^Not known whether it was marked handled\. Check the list before trying again\.$/);
   });
 
   describe('on the timer', () => {
@@ -437,7 +437,7 @@ describe('COACHHOME-1 PR a (31B-F6, 31B-F8): a lost reply is not "not done", and
       expect(barrierReads(fetchMock)).toBeGreaterThan(before);
       const lines = panel().getAllByRole('alert').map((node) => node.textContent ?? '');
       expect(lines).toHaveLength(2);
-      expect(lines.some((line) => /^Not known whether the mark was taken back/.test(line))).toBe(true);
+      expect(lines.some((line) => /^Not known whether the mark was taken back\. Check the list before trying again\.$/.test(line))).toBe(true);
     });
   });
 });

@@ -2293,8 +2293,8 @@ export default function CoachWorkspace() {
     setBarrierHandledErrors((prev) => ({ ...prev, [noteId]: '' }));
     const failed = handled ? 'It was not marked handled. Try again.' : 'The mark was not taken back. Try again.';
     const unknown = handled
-      ? 'Not known whether it was marked handled. The list was read again; check it below.'
-      : 'Not known whether the mark was taken back. The list was read again; check it below.';
+      ? 'Not known whether it was marked handled. Check the list before trying again.'
+      : 'Not known whether the mark was taken back. Check the list before trying again.';
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/barrier-reports`, {
         method: 'POST',
