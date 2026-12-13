@@ -1595,6 +1595,7 @@ export default function CoachWorkspace() {
     const mine = ++barrierReportsReadSeq.current;
     const superseded = () => signal?.aborted === true || mine !== barrierReportsReadSeq.current;
     if (!signal) setBarrierReportsLoading(true);
+    let refused = false;
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/barrier-reports`, {
         method: 'GET',
@@ -1602,6 +1603,8 @@ export default function CoachWorkspace() {
         signal,
       });
       if (!response.ok) {
+        // A refused read (sign-in ended, access changed) never keeps a list on screen (32B-F5).
+        if (response.status === 401 || response.status === 403) refused = true;
         throw new Error('Unable to load family barrier reports');
       }
 
@@ -1623,10 +1626,13 @@ export default function CoachWorkspace() {
       if (superseded()) return;
       // Never fall through to the "no reports" line: a coach reading that
       // after a failed read would believe no family had asked for help.
-      if (barrierReportsReadAtRef.current) {
+      if (barrierReportsReadAtRef.current && !refused) {
         // A good list was read earlier: keep it and say when (32B-F5, as MedicalRestrictionsPanel does).
         setBarrierReportsStale(true);
       } else {
+        barrierReportsReadAtRef.current = null;
+        setBarrierReportsStale(false);
+        setBarrierReportsReadAt(null);
         setBarrierReportsError(error instanceof Error ? error.message : 'Unable to load family barrier reports');
         setBarrierReports([]);
         setBarrierReportsTruncated(false);

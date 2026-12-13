@@ -173,4 +173,19 @@ describe('32B-F5: a failed read keeps the family barrier reports', () => {
     expect(panel().getByText(/Do not read this as/)).toBeTruthy();
     expect(screen.queryByTestId('barrier-reports-stale')).toBeNull();
   });
+
+  test('a refused read (403) does not keep the list', async () => {
+    let status = 200;
+    await renderWorkspace({
+      barrierReports: () => (status === 200
+        ? jsonResponse({ ok: true, truncated: false, barrierReports: [barrier(OPEN_ID, 'Riley')] })
+        : jsonResponse({ error: 'no' }, { ok: false, status })),
+    });
+    expect(panel().getByText('Riley')).toBeTruthy();
+    status = 403;
+    await refresh();
+    expect(panel().queryByText('Riley')).toBeNull();
+    expect(screen.queryByTestId('barrier-reports-stale')).toBeNull();
+    expect(panel().getByText('Unable to load family barrier reports')).toBeTruthy();
+  });
 });
