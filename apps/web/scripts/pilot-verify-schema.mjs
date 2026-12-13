@@ -33,13 +33,17 @@
  * 38 of 257 migrations could be missing from a database that still passed.
  * A second reader now checks those (wholeStatementObjectsFrom, below). What is
  * still unseen is named per migration in NOT_CHECKED and printed in EVERY
- * report, pass or fail, so a pass never reads as "all of them": a constraint
- * redefined under the same name (this proves the name exists, not that it
- * admits a new value), SQL a DO block builds at run time, a column's
- * nullability or default, a constraint's validated state, and data-only
- * migrations. pilot-verify-schema-coverage.test.ts fails any migration it
- * cannot see that is not named there. It is a floor, not a proof of every
- * possible drift.
+ * report, pass or fail, so a pass never reads as "all of them". Since PR a2 a
+ * constraint redefined under the same name is compared too (a check by the
+ * values it admits, a foreign key by its columns, target and actions), as are
+ * a column's not-null and default and a validated foreign key; NOT_CHECKED now
+ * holds only migrations that leave nothing of their own behind and data-only
+ * ones. Not compared: a check's expression beyond its string literals, an
+ * interval's value, a column's type, anything built by `execute`, renames.
+ * pilot-verify-schema-coverage.test.ts fails any migration the SQL walk
+ * cannot see that is not named, and schemaVerification.pg.test.ts proves the
+ * named list exact by leaving each migration out of a real build. It is a
+ * floor, not a proof of every possible drift.
  *
  * Views were in that list until 2026-08-07, when the research-triage migration
  * became the first one here to create a view -- and the gate reported the same
@@ -281,6 +285,39 @@ function tokenStatements(sql) {
   return statements;
 }
 
+/** A foreign key's text, compared without spaces and without what Postgres leaves unprinted. */
+export const foreignKeyShape = (text) => text.toLowerCase().replace(/\s+/g, '').replace(/pilot\./g, '')
+  .replace(/notvalid/g, '').replace(/on(delete|update)noaction/g, '').replace(/matchsimple/g, '')
+  .replace(/initiallyimmediate/g, '');
+
+/**
+ * What one ADD CONSTRAINT clause (from `start` to the next top-level comma)
+ * must look like in pg_get_constraintdef: a foreign key by its text, anything
+ * else by its string literals.
+ */
+function clauseLiterals(statement, text, start) {
+  let depth = 0;
+  let end = start;
+  for (; end < text.length; end += 1) {
+    if (text[end] === '(') depth += 1;
+    else if (text[end] === ')') depth -= 1;
+    else if (text[end] === ',' && depth === 0) break;
+  }
+  const clause = text.slice(start, end).trim();
+  if (clause.startsWith('foreign key')) return `fk:${foreignKeyShape(clause)}`;
+  // Postgres rewrites an interval ('60 minutes' is stored as '01:00:00'), so an
+  // interval literal is compared by count, not by text, on both sides.
+  return JSON.stringify([...clause.matchAll(/(interval )?'#(\d+)'(::interval)?/g)]
+    .map((m) => (m[1] || m[3] ? '<interval>' : lit(statement, m[2]))).sort());
+}
+
+/** The string literals Postgres prints in a constraint definition. */
+export function definitionLiterals(def) {
+  if (/^foreign key/i.test(def)) return `fk:${foreignKeyShape(def)}`;
+  return JSON.stringify([...def.matchAll(/'((?:[^']|'')*)'(::interval)?/g)]
+    .map((m) => (m[2] ? '<interval>' : m[1].replace(/''/g, "'"))).sort());
+}
+
 const DDL_START = /(?:^| )(?=alter table |create (?:unique )?index |create table |create (?:or replace )?(?:constraint )?trigger |create (?:or replace )?function |comment on |drop (?:table|view|materialized view|index|trigger|function) )/;
 const name = (raw) => raw.replace(/^pilot\./, '');
 const lit = (statement, ref) => statement.literals[Number(ref)];
@@ -300,9 +337,15 @@ export function wholeStatementObjectsFrom(sqlFiles) {
   const bodies = new Map();
   const comments = new Map();
   const owner = new Map(); // index or constraint key -> table it belongs to
+  const definitions = new Map(); // constraint key -> the shape of its last written definition
+  const notNull = new Map(); // column key -> expected attnotnull
+  const hasDefault = new Map(); // column key -> expected atthasdef
+  const validated = new Set(); // constraint keys a migration validated
   const add = (key) => { present.add(key); absent.delete(key); };
   const drop = (key) => {
     present.delete(key);
+    definitions.delete(key);
+    validated.delete(key);
     comments.delete(key.startsWith('index:') || key.startsWith('table:') || key.startsWith('view:')
       ? `relation:${key.slice(key.indexOf(':') + 1)}` : key);
     // A function is keyed by name and Postgres overloads by argument types, so
@@ -336,7 +379,16 @@ export function wholeStatementObjectsFrom(sqlFiles) {
       const table = m[1];
       for (const c of text.matchAll(/add column (?:if not exists )?(\w+)/g)) add(`column:${table}.${c[1]}`);
       for (const c of text.matchAll(/drop column (?:if exists )?(\w+)/g)) drop(`column:${table}.${c[1]}`);
-      for (const c of text.matchAll(/add constraint (\w+)/g)) { add(`constraint:${table}.${c[1]}`); owner.set(`constraint:${table}.${c[1]}`, table); }
+      for (const c of text.matchAll(/add constraint (\w+)/g)) {
+        const key = `constraint:${table}.${c[1]}`;
+        add(key);
+        owner.set(key, table);
+        definitions.set(key, clauseLiterals(statement, text, c.index + c[0].length));
+      }
+      for (const c of text.matchAll(/validate constraint (\w+)/g)) validated.add(`constraint:${table}.${c[1]}`);
+      for (const c of text.matchAll(/alter column (\w+) (set|drop) (not null|default)/g)) {
+        (c[3] === 'not null' ? notNull : hasDefault).set(`column:${table}.${c[1]}`, c[2] === 'set');
+      }
       for (const c of text.matchAll(/drop constraint (?:if exists )?(\w+)/g)) drop(`constraint:${table}.${c[1]}`);
     } else if ((m = text.match(/^create (?:or replace )?(?:constraint )?trigger (\w+) .*? on pilot\.(\w+)/))) {
       add(`trigger:${m[2]}.${m[1]}`);
@@ -382,7 +434,7 @@ export function wholeStatementObjectsFrom(sqlFiles) {
       throw new Error(`${file.split(/[\\/]/).pop()}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  return { present, absent, bodies, comments };
+  return { present, absent, bodies, comments, definitions, notNull, hasDefault, validated };
 }
 
 /**
@@ -405,14 +457,6 @@ export const NOT_CHECKED = {
   safety_escalations: 'its table is in the base schema and its check constraint is redefined again by athlete_self_report_measures',
   drill_owner_authored_label: 'its check constraint is rebuilt again by drill_long_road_label',
   sparring_exposure_void_reason_scrub: 'its function and trigger are replaced whole by sparring_free_text_name_scrub',
-  // A database without these differs, and this check cannot yet tell.
-  parent_hub_placement: 'widens a check constraint under the same name; the values it admits are not compared yet',
-  attendance_walk_in_method: 'widens a check constraint under the same name; the values it admits are not compared yet',
-  board_role: 'widens two check constraints under the same names; the values they admit are not compared yet',
-  progression_gap_recovery: 'widens a check constraint under the same name; the values it admits are not compared yet',
-  medical_restriction_issuer: 'widens a check constraint under the same name; the values it admits are not compared yet',
-  workout_template_not_set: 'redefines two check constraints and drops not-null and defaults; not compared yet',
-  discipline_fk_validation: 'validates three foreign keys; the validated state is not compared yet',
   // Data, not schema (OVERWATCH on #2707, Q1): named, never row-probed.
   compliance_rule_seeds: 'data only: seed rows, not schema',
   clearance_type_seeds: 'data only: seed rows, not schema',
@@ -431,6 +475,10 @@ export function expectationKeys(sqlFiles) {
   for (const key of whole.absent) keys.add(`absent:${key}`);
   for (const [fn, body] of whole.bodies) keys.add(`body:${fn}:${body}`);
   for (const [key, text] of whole.comments) keys.add(`comment:${key}:${text}`);
+  for (const [key, shape] of whole.definitions) keys.add(`definition:${key}:${shape}`);
+  for (const [key, value] of whole.notNull) keys.add(`notNull:${key}:${value}`);
+  for (const [key, value] of whole.hasDefault) keys.add(`hasDefault:${key}:${value}`);
+  for (const key of whole.validated) keys.add(`validated:${key}`);
   return keys;
 }
 
@@ -513,14 +561,23 @@ async function main() {
     // Catalog reads only (OVERWATCH on #2707, item 3): names, function source
     // and comments the migrations themselves wrote. Never a row.
     const rows = async (sql) => (await client.query(sql)).rows;
+    const constraintRows = await rows(`select r.relname, c.conname, c.convalidated, pg_get_constraintdef(c.oid) as def
+        from pg_constraint c join pg_class r on r.oid = c.conrelid
+        join pg_namespace n on n.oid = r.relnamespace where n.nspname = 'pilot'`);
+    const actualDefinitions = new Map(constraintRows.map((row) => [
+      `constraint:${row.relname}.${row.conname}`, { shape: definitionLiterals(row.def), validated: row.convalidated },
+    ]));
+    const actualColumnShape = new Map((await rows(`select c.relname, a.attname, a.attnotnull, a.atthasdef
+        from pg_attribute a join pg_class c on c.oid = a.attrelid
+        join pg_namespace n on n.oid = c.relnamespace
+       where n.nspname = 'pilot' and a.attnum > 0 and not a.attisdropped`))
+      .map((row) => [`column:${row.relname}.${row.attname}`, row]));
     const actual = new Set([
       ...[...actualTables].map((n) => `table:${n}`),
       ...[...actualViews].map((n) => `view:${n}`),
       ...[...actualIndexes].map((n) => `index:${n}`),
       ...[...actualColumns].map((n) => `column:${n}`),
-      ...(await rows(`select r.relname, c.conname from pg_constraint c join pg_class r on r.oid = c.conrelid
-          join pg_namespace n on n.oid = r.relnamespace where n.nspname = 'pilot'`))
-        .map((row) => `constraint:${row.relname}.${row.conname}`),
+      ...constraintRows.map((row) => `constraint:${row.relname}.${row.conname}`),
       ...(await rows(`select r.relname, t.tgname from pg_trigger t join pg_class r on r.oid = t.tgrelid
           join pg_namespace n on n.oid = r.relnamespace where n.nspname = 'pilot' and not t.tgisinternal`))
         .map((row) => `trigger:${row.relname}.${row.tgname}`),
@@ -561,6 +618,22 @@ async function main() {
       functionBodies: [...whole.bodies]
         .filter(([fn, body]) => actual.has(`function:${fn}`) && !actualBodies.get(fn).includes(body))
         .map(([fn]) => fn),
+      // A constraint redefined under the same name: the values a check admits
+      // (its string literals), or a foreign key's columns, target and actions.
+      constraintDefinitions: [...whole.definitions]
+        .filter(([key, shape]) => actualDefinitions.has(key) && actualDefinitions.get(key).shape !== shape)
+        .map(([key]) => nameOf(key)),
+      // `validate constraint` ran: the constraint is no longer NOT VALID.
+      validated: [...whole.validated]
+        .filter((key) => actualDefinitions.has(key) && !actualDefinitions.get(key).validated)
+        .map(nameOf),
+      // `alter column ... set/drop not null` and `set/drop default`.
+      columnShapes: [
+        ...[...whole.notNull].filter(([key, value]) => actualColumnShape.has(key)
+          && actualColumnShape.get(key).attnotnull !== value).map(([key]) => `${nameOf(key)} not null`),
+        ...[...whole.hasDefault].filter(([key, value]) => actualColumnShape.has(key)
+          && actualColumnShape.get(key).atthasdef !== value).map(([key]) => `${nameOf(key)} default`),
+      ],
       // Comments the migrations wrote, compared as text; the text is not printed.
       comments: [...whole.comments]
         .filter(([key, text]) => (actualComments.get(key) ?? null) !== text)
@@ -598,6 +671,9 @@ async function main() {
       droppedObjects: whole.absent.size,
       functionBodies: whole.bodies.size,
       comments: whole.comments.size,
+      constraintDefinitions: whole.definitions.size,
+      columnShapes: whole.notNull.size + whole.hasDefault.size,
+      validated: whole.validated.size,
     };
 
     if (missingCount > 0) {

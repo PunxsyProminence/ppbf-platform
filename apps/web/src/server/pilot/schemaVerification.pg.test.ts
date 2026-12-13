@@ -396,6 +396,15 @@ describe('the pre-deploy schema verifier', () => {
           'utf8',
         ),
       );
+      // That file adds the key NOT VALID; discipline-fk-validation validates it.
+      // Without this the suite's database kept an unvalidated key, which the
+      // validated-state check (OPSCHECK-1 a2) reports, correctly.
+      await client.query(
+        await fs.readFile(
+          path.join(INFRA_DIR, 'pilot_slice_postgres_discipline_fk_validation_migration.sql'),
+          'utf8',
+        ),
+      );
     }
   });
 
@@ -432,6 +441,14 @@ describe('the pre-deploy schema verifier', () => {
   test('fails when a constraint the code writes against is missing', async () => {
     // The audit vocabulary case: the deploy went out, the widened constraint had
     // not been applied, and every write of the new event type failed.
+    // Restored from its own definition, read first. It used to be restored
+    // from a hard-coded, older vocabulary; the definition check (OPSCHECK-1 a2)
+    // reported that, correctly, in every later case.
+    const { rows } = await client.query(
+      `select pg_get_constraintdef(oid) as def from pg_constraint
+        where conrelid = 'pilot.audit_events'::regclass and conname = 'audit_events_event_type_check'`,
+    );
+    const definition = rows[0].def as string;
     await client.query(`alter table pilot.audit_events drop constraint audit_events_event_type_check`);
     try {
       const { code, result } = await runVerifier();
@@ -440,9 +457,7 @@ describe('the pre-deploy schema verifier', () => {
       expect(code).not.toBe(0);
     } finally {
       await client.query(
-        `alter table pilot.audit_events add constraint audit_events_event_type_check
-           check (event_type in ('create','update','login','logout','shadow_classification',
-             'shadow_routing','shadow_research_upload_requirement','data_deletion_initiated','data_purged'))`,
+        `alter table pilot.audit_events add constraint audit_events_event_type_check ${definition}`,
       );
     }
   });
@@ -490,6 +505,43 @@ describe('the pre-deploy schema verifier', () => {
     expect((result.missing as Record<string, string[]>)[list]).toContain(object);
     expect(code).not.toBe(0);
   }, 180_000);
+
+  test.each([
+    // OPSCHECK-1 PR a2: what a same-name redefinition changes.
+    ['parent_hub_placement', 'constraintDefinitions', 'announcements.pilot_announcements_placement_check'],
+    ['attendance_walk_in_method', 'constraintDefinitions', 'scheduler_attendance.pilot_scheduler_attendance_method_check'],
+    ['board_role', 'constraintDefinitions', 'accounts.accounts_role_check'],
+    ['progression_gap_recovery', 'constraintDefinitions', 'progression_gaps.progression_gaps_gap_type_check'],
+    ['medical_restriction_issuer', 'constraintDefinitions', 'medical_restrictions.pilot_medical_restrictions_source_check'],
+    ['workout_template_not_set', 'columnShapes', 'workout_templates.difficulty not null'],
+    ['discipline_fk_validation', 'validated', 'drill_library.pilot_drill_library_discipline_fk'],
+  ])('a database that never ran %s fails, naming %s %s', async (slug, list, object) => {
+    await databaseWithout(slug, 'ppbf_test_schema_verify_without');
+    const { code, result } = await runVerifier('ppbf_test_schema_verify_without');
+    expect(result.event).toBe('schema.verify.failed');
+    expect((result.missing as Record<string, string[]>)[list]).toContain(object);
+    expect(code).not.toBe(0);
+  }, 180_000);
+
+  test('a foreign key redefined under the same name is compared by its actions', async () => {
+    // waiver_parent_fk scoped ON DELETE SET NULL to parent_id; the unscoped
+    // form, under the same name, is what an environment that never ran it has.
+    await client.query(`alter table pilot.waivers drop constraint pilot_waivers_parent_fk`);
+    await client.query(`alter table pilot.waivers add constraint pilot_waivers_parent_fk
+      foreign key (organization_id, parent_id) references pilot.parents(organization_id, parent_id) on delete set null`);
+    try {
+      const { code, result } = await runVerifier();
+      expect(result.event).toBe('schema.verify.failed');
+      expect((result.missing as { constraintDefinitions: string[] }).constraintDefinitions)
+        .toContain('waivers.pilot_waivers_parent_fk');
+      expect(code).not.toBe(0);
+    } finally {
+      await client.query(`alter table pilot.waivers drop constraint pilot_waivers_parent_fk`);
+      await client.query(
+        await fs.readFile(path.join(INFRA_DIR, migrationFile('waiver_parent_fk')), 'utf8'),
+      );
+    }
+  });
 
   test('a database that never ran drill_library_check_drop fails: the dropped check is still there', async () => {
     await databaseWithout('drill_library_check_drop', 'ppbf_test_schema_verify_without');
@@ -582,8 +634,7 @@ describe('the pre-deploy schema verifier', () => {
   let fullBuild: string[] | undefined;
   // NOT_CHECKED entries whose absence leaves nothing behind: the base schema
   // or a later migration makes the same objects. The others in NOT_CHECKED
-  // do leave a difference (proven by the leave-one-out case below passing
-  // them anyway) and wait for PR a2, or are data only.
+  // are data only (OVERWATCH on #2707, Q1).
   test.each([
     'scheduler_tables',
     'shadow_formula_foundation',
