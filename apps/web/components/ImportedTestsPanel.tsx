@@ -3,7 +3,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
-import { formatGymDay } from '@/src/lib/gymTime';
+import { formatGymDay, gymDayIso } from '@/src/lib/gymTime';
 
 /*
  * One number for three of the imported physical tests, for ONE athlete (TESTREC-1 PR b, D1: an AI
@@ -65,7 +65,7 @@ export default function ImportedTestsPanel({ athleteId, athleteName, tests, resu
   const [saving, setSaving] = useState(false);
   // TESTPANELS-1: one request key per press of save, sent again on a retry while what is sent is
   // unchanged, so a lost reply cannot record the result twice. A refusal (4xx) wrote nothing.
-  const pending = useRef<{ key: string; body: string } | null>(null);
+  const pending = useRef<{ key: string; body: string; on: string | undefined } | null>(null);
   const unknownSave = useRef(false);
 
   const heading = (text: string) => `${text}${athleteName ? ` for ${athleteName}` : ''}`;
@@ -101,17 +101,22 @@ export default function ImportedTestsPanel({ athleteId, athleteName, tests, resu
     const sentValue = value;
     const fields = { kind: 'imported_test', athlete_id: athleteId, protocol_id: chosen.protocol_id, value: number, administered_on: date || undefined };
     const bodyText = JSON.stringify(fields);
-    const key = pending.current?.body === bodyText ? pending.current.key : newKey();
-    pending.current = { key, body: bodyText };
-    // A lost reply is not "not saved". Say it is not known and read the list again. This panel only
-    // asks the page to read; it is not told whether that worked, so it points at the list below.
+    const reuse = pending.current?.body === bodyText ? pending.current : null;
+    const key = reuse ? reuse.key : newKey();
+    // A blank date means today: pin which day at the first press, so a retry after gym midnight
+    // asks for the same day and finds its own row.
+    const on = reuse ? reuse.on : date || gymDayIso() || undefined;
+    if (!reuse) unknownSave.current = false;
+    pending.current = { key, body: bodyText, on };
+    // A lost reply is not "not saved". Say it is not known and ask the page to read again. This panel
+    // is not told whether that read worked, so it does not claim it did: it points at the list below.
     const lostReply = async () => {
       unknownSave.current = true;
       setMessage({ tone: 'error', text: 'Not known whether this saved. Reading the list again...' });
       await Promise.resolve(onSaved()).catch(() => undefined);
       setMessage({
         tone: 'error',
-        text: 'Not known whether this saved. The list was read again: look for this result under "Other physical test results" below. Pressing Save again records it only if the first try did not.',
+        text: 'Not known whether this saved. Look for this result under "Other physical test results" below; if the list looks out of date, refresh the page. Pressing Save again records it only if the first try did not.',
       });
     };
     setSaving(true);
@@ -121,7 +126,7 @@ export default function ImportedTestsPanel({ athleteId, athleteName, tests, resu
         method: 'POST',
         credentials: 'include',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...fields, request_key: key }),
+        body: JSON.stringify({ ...fields, administered_on: on, request_key: key }),
       });
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
       if (!response.ok) {
@@ -130,6 +135,7 @@ export default function ImportedTestsPanel({ athleteId, athleteName, tests, resu
           return;
         }
         pending.current = null;
+        unknownSave.current = false;
         setMessage({ tone: 'error', text: errorText(response.status, payload.error) });
         return;
       }

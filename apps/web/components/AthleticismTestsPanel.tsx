@@ -111,7 +111,7 @@ export default function AthleticismTestsPanel({ athleteId, athleteName, onSaved 
   // TESTPANELS-1: one request key per press of save. It is sent again on a retry while what is
   // being sent is unchanged, so a lost reply cannot record the result twice. A refusal (4xx)
   // wrote nothing and drops the key.
-  const pending = useRef<{ key: string; body: string } | null>(null);
+  const pending = useRef<{ key: string; body: string; on: string | undefined } | null>(null);
   const unknownSave = useRef(false);
 
   // Reads on mount and when the screen comes back into view. A re-read that fails keeps what is
@@ -183,16 +183,21 @@ export default function AthleticismTestsPanel({ athleteId, athleteName, onSaved 
       administered_on: date || undefined, note,
     };
     const bodyText = JSON.stringify(fields);
-    const key = pending.current?.body === bodyText ? pending.current.key : newKey();
-    pending.current = { key, body: bodyText };
+    const reuse = pending.current?.body === bodyText ? pending.current : null;
+    const key = reuse ? reuse.key : newKey();
+    // A blank date means today: pin which day at the first press, so a retry after gym midnight
+    // asks for the same day and finds its own rows.
+    const on = reuse ? reuse.on : date || gymDayIso() || undefined;
+    if (!reuse) unknownSave.current = false;
+    pending.current = { key, body: bodyText, on };
     // A lost reply is not "not saved". Say it is not known, read again, then say what the list shows.
+    const pinnedOn = on;
     const lostReply = async () => {
       unknownSave.current = true;
       setMessage({ tone: 'error', text: 'Not known whether this saved. Reading the list again...' });
       const fresh = await reload();
-      const on = date || gymDayIso();
       const shows = !!fresh && times.every((t) => fresh.history.some((h) => h.protocol_id === chosen.protocol_id
-        && h.administered_on === on && h.timing.side === t.side && h.value === Math.round(t.seconds * 100) / 100));
+        && h.administered_on === pinnedOn && h.timing.side === t.side && h.value === Math.round(t.seconds * 100) / 100));
       setMessage({
         tone: 'error',
         text: !fresh
@@ -207,7 +212,7 @@ export default function AthleticismTestsPanel({ athleteId, athleteName, onSaved 
         method: 'POST',
         credentials: 'include',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...fields, request_key: key }),
+        body: JSON.stringify({ ...fields, administered_on: on, request_key: key }),
       });
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
       if (!response.ok) {
@@ -216,6 +221,7 @@ export default function AthleticismTestsPanel({ athleteId, athleteName, onSaved 
           return;
         }
         pending.current = null;
+        unknownSave.current = false;
         setMessage({ tone: 'error', text: errorText(response.status, payload.error) });
         return;
       }

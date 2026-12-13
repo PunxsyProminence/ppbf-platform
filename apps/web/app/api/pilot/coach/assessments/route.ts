@@ -181,7 +181,9 @@ export async function POST(request: NextRequest) {
     await assertActorCanAccessAthlete(principal, athleteId);
 
     // TESTPANELS-1: one press of save; optional, so every other caller saves as before.
-    const requestKey = parseOptionalRequestKey(body.request_key);
+    const requestKey = ['timed_test', 'mobility_readings', 'imported_test', 'jump'].includes(String(body.kind))
+      ? parseOptionalRequestKey(body.request_key)
+      : null;
     const today = gymDayIso();
     if (!today) throw new Error('Unable to resolve the gym date.');
     const writer = { organizationId: principal.organizationId, accountId: principal.accountId, role: principal.role };

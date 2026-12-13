@@ -133,7 +133,7 @@ export default function MobilityTestsPanel({ athleteId, athleteName, onSaved }: 
   // TESTPANELS-1: one request key per press of save of a reading. It is sent again on a retry while
   // what is being sent is unchanged, so a lost reply cannot record the reading twice. A refusal
   // (4xx) wrote nothing and drops the key.
-  const pending = useRef<{ key: string; body: string } | null>(null);
+  const pending = useRef<{ key: string; body: string; on: string | undefined } | null>(null);
   const unknownSave = useRef(false);
 
   // Reads on mount and when the screen comes back into view. A re-read that fails keeps what is
@@ -155,13 +155,19 @@ export default function MobilityTestsPanel({ athleteId, athleteName, onSaved }: 
   async function post(
     body: Record<string, unknown>,
     done: string,
-    shows?: (fresh: MobilityPayload) => boolean,
+    shows?: (fresh: MobilityPayload, on: string | undefined) => boolean,
   ): Promise<boolean> {
     const bodyText = JSON.stringify(body);
     let key: string | undefined;
+    // A blank date means today: pin which day at the first press, so a retry after gym midnight
+    // asks for the same day and finds its own rows.
+    let on: string | undefined = body.administered_on as string | undefined;
     if (shows) {
-      key = pending.current?.body === bodyText ? pending.current.key : newKey();
-      pending.current = { key, body: bodyText };
+      const reuse = pending.current?.body === bodyText ? pending.current : null;
+      key = reuse ? reuse.key : newKey();
+      on = reuse ? reuse.on : on || gymDayIso() || undefined;
+      if (!reuse) unknownSave.current = false;
+      pending.current = { key, body: bodyText, on };
     }
     // A lost reply is not "not saved". Say it is not known, read again, then say what the list shows.
     const lostReply = async () => {
@@ -172,7 +178,7 @@ export default function MobilityTestsPanel({ athleteId, athleteName, onSaved }: 
         tone: 'error',
         text: !fresh
           ? 'Not known whether this saved, and the list could not be read. Press Save again: your numbers are kept, and it is recorded only if the first try did not.'
-          : `Not known whether this saved. The list was read again and ${shows!(fresh) ? 'shows a reading like this one' : 'does not show this reading yet'}. Pressing Save again records it only if the first try did not.`,
+          : `Not known whether this saved. The list was read again and ${shows!(fresh, on) ? 'shows a reading like this one' : 'does not show this reading yet'}. Pressing Save again records it only if the first try did not.`,
       });
     };
     setSaving(true);
@@ -182,7 +188,7 @@ export default function MobilityTestsPanel({ athleteId, athleteName, onSaved }: 
         method: 'POST',
         credentials: 'include',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...body, athlete_id: athleteId, ...(key ? { request_key: key } : {}) }),
+        body: JSON.stringify({ ...body, athlete_id: athleteId, ...(key ? { request_key: key, administered_on: on } : {}) }),
       });
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
       if (!response.ok) {
@@ -190,13 +196,18 @@ export default function MobilityTestsPanel({ athleteId, athleteName, onSaved }: 
           await lostReply();
           return false;
         }
-        if (shows) pending.current = null;
+        if (shows) {
+          pending.current = null;
+          unknownSave.current = false;
+        }
         setMessage({ tone: 'error', text: errorText(response.status, payload.error) });
         return false;
       }
-      pending.current = null;
-      const afterLostReply = unknownSave.current;
-      unknownSave.current = false;
+      const afterLostReply = !!shows && unknownSave.current;
+      if (shows) {
+        pending.current = null;
+        unknownSave.current = false;
+      }
       // The caller clears what was sent, before the list reloads.
       onSaved?.();
       const text = afterLostReply ? `${done} It is recorded once.` : done;
@@ -242,11 +253,10 @@ export default function MobilityTestsPanel({ athleteId, athleteName, onSaved }: 
       return;
     }
     const sent = { left, right, single, note };
-    const on = date || gymDayIso();
     const ok = await post(
       { kind: 'mobility_readings', protocol_id: activeTestId, administered_on: date || undefined, method, unit, readings, note },
       'Mobility reading saved.',
-      (fresh) => readings.every((r) => fresh.mobility_readings.some((m) => m.protocol_id === activeTestId
+      (fresh, on) => readings.every((r) => fresh.mobility_readings.some((m) => m.protocol_id === activeTestId
         && m.administered_on === on && m.side === r.side && m.unit === unit && m.value === Math.round(r.value * 10) / 10)),
     );
     if (ok) {

@@ -103,6 +103,47 @@ describe('mobility panel', () => {
     expect(new Set(keys).size).toBe(3);
   });
 
+  test('a blank date is pinned at the first press: a retry after gym midnight asks for the same day', async () => {
+    jest.useFakeTimers({ now: new Date('2026-12-13T20:00:00-05:00'), doNotFake: ['setTimeout', 'setInterval', 'setImmediate', 'clearTimeout', 'clearInterval', 'queueMicrotask', 'nextTick'] });
+    try {
+      await fill();
+      postHandler = async () => { throw new Error('network'); };
+      await click('Save mobility reading');
+      jest.setSystemTime(new Date('2026-12-14T00:30:00-05:00'));
+      postHandler = async () => respond(201, { ok: true });
+      await click('Save mobility reading');
+      const [a, b] = posts();
+      expect(a.administered_on).toBe('2026-12-13');
+      expect(b.administered_on).toBe('2026-12-13');
+      expect(b.request_key).toBe(a.request_key);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('adding a test to the gym list in between does not drop the pending key', async () => {
+    await fill();
+    postHandler = async () => { throw new Error('network'); };
+    await click('Save mobility reading');
+    postHandler = async () => respond(201, { ok: true });
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Wrist extension' } });
+    fireEvent.change(screen.getByLabelText('How it is done'), { target: { value: 'Palm flat' } });
+    await click('Add test');
+    await click('Save mobility reading');
+    const saves = posts().filter((p) => p.kind === 'mobility_readings');
+    expect(saves[1].request_key).toBe(saves[0].request_key);
+  });
+
+  test('"recorded once" is not said after an edited, unrelated save', async () => {
+    await fill();
+    postHandler = async () => { throw new Error('network'); };
+    await click('Save mobility reading');
+    postHandler = async () => respond(201, { ok: true });
+    fireEvent.change(screen.getByLabelText('Left (cm)'), { target: { value: '12' } }); // another save, new key
+    await click('Save mobility reading');
+    expect(screen.getByRole('status').textContent).toBe('Mobility reading saved.');
+  });
+
   test('numbers typed while a save runs survive its success; what was sent is cleared', async () => {
     await fill();
     let release: () => void = () => {};
