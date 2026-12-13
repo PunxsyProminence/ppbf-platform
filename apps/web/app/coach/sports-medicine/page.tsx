@@ -150,6 +150,22 @@ const SET_STATUS_WORDS: Readonly<Record<ClearanceValue, string>> = {
 };
 const EMPTY_STATUS_DRAFT: { status: ClearanceValue; sourceReference: string } = { status: 'pending', sourceReference: '' };
 
+/* Whether an active hold the read found is the one this form sent: every
+   field the coach chose or typed, as the route stores it (trimmed). The staff
+   read returns the whole row, so the category and staff note are on it even
+   though the board's ActiveHold type does not name them; a row without them
+   is not called this form's hold. */
+function isTheHoldSent(found: ActiveHold, sent: typeof EMPTY_FORM): boolean {
+  const hold = found as ActiveHold & { reason_category?: unknown; reason_text?: unknown };
+  return (
+    hold.scope === sent.scope
+    && hold.reason_category === sent.reason_category
+    && hold.athlete_explanation === sent.athlete_explanation.trim()
+    && hold.lift_condition_text === sent.lift_condition_text.trim()
+    && (hold.reason_text ?? '') === sent.reason_text.trim()
+  );
+}
+
 /* The route answers a set with `{ ok: true, status: <the new row> }`. Only a
    row for THIS athlete, carrying the status that was sent and a status id, is
    this write's confirmation; anything else is a write the board cannot vouch
@@ -188,12 +204,19 @@ export default function SportsMedicinePage() {
   // back after the coach had opened B's form ran "close the form, empty the
   // form" against whatever was open: B's half-written hold vanished. A form
   // now belongs to its athlete, and only that athlete's own result closes it.
-  const [placing, setPlacing] = useState<{ athleteId: string; form: typeof EMPTY_FORM } | null>(null);
+  // `kept`: this form came back from a failed placement (6A-F3), so it is
+  // kept again if another row is opened, even once its row's stamp is gone.
+  const [placing, setPlacing] = useState<{ athleteId: string; form: typeof EMPTY_FORM; kept?: boolean } | null>(null);
   const openFor = placing?.athleteId ?? null;
-  // The typed form of a placement whose answer dropped and whose re-read found
-  // a DIFFERENT active hold: refreshHold takes the form down with the row's
-  // place control, so the sentences wait here for the next time it opens.
-  const droppedDraftRef = useRef<{ athleteId: string; form: typeof EMPTY_FORM } | null>(null);
+  // The typed forms of failed placements, each under the athlete it was typed
+  // for (HOLDFORM-1, 6A-F3). After a failed placement the page tells the coach
+  // the sentences are kept; opening another athlete's form, or a re-read that
+  // finds a DIFFERENT active hold (refreshHold takes the form down with the
+  // row's place control), used to throw them away. A form is only ever read
+  // back by its own athlete id, so it never shows under another child
+  // (OD-2026-10-01-002 section 5). Page memory only: gone when the page is
+  // left, which a sign-out always does.
+  const keptDraftsRef = useRef<Map<string, typeof EMPTY_FORM>>(new Map());
   const form = placing?.form ?? EMPTY_FORM;
   const setForm = (update: (current: typeof EMPTY_FORM) => typeof EMPTY_FORM) =>
     setPlacing((current) => (current ? { ...current, form: update(current.form) } : current));
@@ -366,6 +389,10 @@ export default function SportsMedicinePage() {
       }
       if (!next) return null;
       const settled = next;
+      // A read that finds this athlete's hold carrying the kept sentences
+      // means they saved: they are not offered again once it is lifted.
+      const keptDraft = keptDraftsRef.current.get(athleteId);
+      if (settled.hold && keptDraft && isTheHoldSent(settled.hold, keptDraft)) keptDraftsRef.current.delete(athleteId);
       // A row that turns out to be held has no place form. Left in `placing`,
       // the form came back by itself, old sentence and all, when the hold was
       // later lifted.
@@ -444,6 +471,9 @@ export default function SportsMedicinePage() {
 
     setBusy(athleteId, true);
     setRefusalFor(athleteId, null);
+    // What was sent, kept under this athlete if the placement fails: the
+    // answer can come back after the coach has opened another athlete's form.
+    const sentForm = form;
     try {
       const result = await postHoldAction({
         action: 'place',
@@ -461,11 +491,17 @@ export default function SportsMedicinePage() {
         true,
       );
       setPlacing((current) => (current?.athleteId === athleteId ? null : current));
+      // The sentences are kept for later unless the hold now active is this
+      // placement's own: a different hold found by the read does not throw
+      // them away.
+      if (confirmed || (settled?.hold && isTheHoldSent(settled.hold, sentForm))) keptDraftsRef.current.delete(athleteId);
+      else if (settled?.hold) keptDraftsRef.current.set(athleteId, sentForm);
       // A 2xx that was not this placement's confirmation, and no hold found by
       // the read either: the coach pressed "Place hold" and the row shows no
       // hold. Say why, on the row, instead of leaving an unknown row and an
       // emptied form with no explanation.
       if (!confirmed && !settled?.hold) {
+        keptDraftsRef.current.set(athleteId, sentForm);
         setRefusalFor(athleteId, {
           athleteId,
           stamp: 'Hold Not Placed',
@@ -479,12 +515,16 @@ export default function SportsMedicinePage() {
            that landed is refused). The typed sentences stay in the form
            unless the read finds a hold: nothing the coach wrote is thrown
            away on a guess. */
-        const typed = form.athlete_explanation.trim();
-        const typedForm = form;
+        const typedForm = sentForm;
         const settled = await refreshHold(athleteId, { hold: null, hold_read: 'unavailable' }, false);
         const found = settled?.hold_read === 'loaded' ? settled.hold : null;
-        const ownHold = found && (found as ActiveHold & { athlete_explanation?: unknown }).athlete_explanation === typed;
-        if (found && !ownHold) droppedDraftRef.current = { athleteId, form: typedForm };
+        // "It saved" only when the active hold carries everything that was
+        // sent, not the athlete's sentence alone (6A-F4): another hold with
+        // the same sentence but a different scope, reason or path back is a
+        // different hold. Compared as the route stores them (trimmed).
+        const ownHold = found !== null && isTheHoldSent(found, typedForm);
+        if (ownHold) keptDraftsRef.current.delete(athleteId);
+        else keptDraftsRef.current.set(athleteId, typedForm);
         if (ownHold) {
           // It saved. The row now shows the active hold itself; a "Hold Not
           // Placed" stamp beside it would be untrue.
@@ -502,6 +542,7 @@ export default function SportsMedicinePage() {
         }
         return;
       }
+      keptDraftsRef.current.set(athleteId, sentForm);
       setRefusalFor(athleteId, {
         athleteId,
         stamp: 'Hold Not Placed',
@@ -556,12 +597,32 @@ export default function SportsMedicinePage() {
           : 'The gym’s server did not confirm this lift. The hold is still shown; check again before relying on it.',
       );
     } catch (error) {
+      if (isConnectionDrop(error)) {
+        /* No usable answer: not known either way. Read again, then say what
+           the record shows (6A-F2). The server allows one active hold per
+           athlete, so a read that finds no hold, or a hold with another id,
+           says the hold on screen is no longer active: no "Not Lifted" stamp
+           for it, and its lift note goes with it -- a different hold's own
+           note box starts empty. A failed read leaves the row, the note and
+           the not-known line as they were. */
+        const settled = await refreshHold(athleteId, 'keep');
+        if (settled && settled.hold_read === 'loaded' && settled.hold?.hold_id !== holdId) {
+          setLiftNotes((current) => ({ ...current, [athleteId]: '' }));
+          return;
+        }
+        setRefusalFor(athleteId, {
+          athleteId,
+          stamp: 'Hold Not Lifted',
+          message: settled && settled.hold_read === 'loaded'
+            ? 'The connection dropped, and the screen checked again: the hold is still active. Your note is kept; lift it again if you mean to.'
+            : connectionDroppedLine('the hold was lifted', 'The hold is still shown until the lift is confirmed; look at the row before lifting it again.', true),
+        });
+        return;
+      }
       setRefusalFor(athleteId, {
         athleteId,
         stamp: 'Hold Not Lifted',
-        message: isConnectionDrop(error)
-          ? connectionDroppedLine('the hold was lifted', 'The hold is still shown until the lift is confirmed; look at the row before lifting it again.', true)
-          : error instanceof Error ? error.message : 'The hold was not lifted.',
+        message: error instanceof Error ? error.message : 'The hold was not lifted.',
       });
       // A refusal is news about the row here too: "hold is 'lifted' and
       // cannot be lifted" means the hold on screen is already gone. Without
@@ -1210,7 +1271,7 @@ export default function SportsMedicinePage() {
                             type="button"
                             className="btn btn--ghost"
                             disabled={busy}
-                            onClick={() => { setPlacing(null); setRefusalFor(row.athlete_id, null); }}
+                            onClick={() => { keptDraftsRef.current.delete(row.athlete_id); setPlacing(null); setRefusalFor(row.athlete_id, null); }}
                           >
                             Cancel
                           </button>
@@ -1257,9 +1318,17 @@ export default function SportsMedicinePage() {
                               // reads this tag with a quote-aware scanner.)
                               const discarded = placing?.athleteId;
                               if (discarded && refusals.get(discarded)?.aboutTheOpenForm) setRefusalFor(discarded, null);
-                              const kept = droppedDraftRef.current?.athleteId === row.athlete_id ? droppedDraftRef.current.form : null;
-                              droppedDraftRef.current = null;
-                              setPlacing({ athleteId: row.athlete_id, form: { ...(kept ?? EMPTY_FORM) } });
+                              // A form left after a failed placement is kept
+                              // under its own athlete (6A-F3); an ordinary
+                              // half-typed one is discarded, as before.
+                              const outgoing = placing;
+                              const outgoingRefusal = outgoing ? refusals.get(outgoing.athleteId) : undefined;
+                              if (outgoing && outgoing.athleteId !== row.athlete_id && (outgoing.kept || (outgoingRefusal?.stamp === 'Hold Not Placed' && !outgoingRefusal.aboutTheOpenForm))) {
+                                keptDraftsRef.current.set(outgoing.athleteId, outgoing.form);
+                              }
+                              const kept = keptDraftsRef.current.get(row.athlete_id) ?? null;
+                              keptDraftsRef.current.delete(row.athlete_id);
+                              setPlacing({ athleteId: row.athlete_id, form: { ...(kept ?? EMPTY_FORM) }, kept: kept !== null });
                               setRefusalFor(row.athlete_id, null);
                             }}
                           >
