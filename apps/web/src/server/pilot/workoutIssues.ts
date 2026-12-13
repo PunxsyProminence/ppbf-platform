@@ -213,7 +213,9 @@ export interface IssuedWorkout {
 /**
  * An issued workout as a family reader -- the athlete, or a linked guardian --
  * receives it (OD-2026-10-06-025 ruling 2: families see the coach's display
- * name, never the internal account id).
+ * name, never the internal account id). Every step's coach_note is null: a
+ * step note is written for coaches, and families are not sent it (STEPNOTE-1,
+ * 31E-F1).
  */
 export type FamilyIssuedWorkout = Omit<IssuedWorkout, 'issued_by_account_id'> & {
   issued_by_name: string;
@@ -295,6 +297,13 @@ const FAMILY_ISSUED_BY_FLOOR = 'Your coach';
  * spread: a spread carries the account id, and every column a later change
  * adds, to a family without anyone deciding it should. `nameFor` is asked once
  * per distinct coach; the route passes its cached getCoachDisplayName.
+ *
+ * THE STEP NOTE STAYS WITH STAFF (STEPNOTE-1, 31E-F1; App Overwatch's reading,
+ * 2026-12-12). A template step's note is an instruction to the coach ("Explain
+ * the tactical pace signals for 1 minute"), so the athlete and the guardian are
+ * sent null in its place. The key is kept, as null, so every screen's reader
+ * (src/lib/issuedWorkouts.ts, isTextOrNull) still reads the answer, and a null
+ * note draws no line. The stored note is untouched; staff read it as before.
  */
 export async function toFamilyIssuedWorkouts(
   workouts: IssuedWorkout[],
@@ -318,7 +327,7 @@ export async function toFamilyIssuedWorkouts(
       block: step.block,
       scale_level: step.scale_level,
       contact_level: step.contact_level,
-      coach_note: step.coach_note,
+      coach_note: null,
       assignment_id: step.assignment_id,
       free_text_step: step.free_text_step,
     })),

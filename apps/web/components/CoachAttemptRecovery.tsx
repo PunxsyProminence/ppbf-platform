@@ -76,17 +76,19 @@ export default function CoachAttemptRecovery({ attempts }: { attempts: readonly 
   // showing "no missed attempts" it does not know.
   const unreadable = attempts.some((row) => row.effective_made === undefined);
   const entries = unreadable ? [] : buildRecoveryEntries(attempts);
+  // 27C-F3: the count actually read (the newest 50, plus any older ones the coach asked for).
+  const readWords = `${attempts.length} ${attempts.length === 1 ? 'attempt' : 'attempts'}`;
   return (
     <section className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]" aria-labelledby="attempt-recovery-heading">
       <h2 id="attempt-recovery-heading" className="t-label">After a miss</h2>
       <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
         Each missed attempt below, the next attempt at the same metric and place, and when it was made
-        again. From this athlete&apos;s newest 50 attempts. What happened, not why.
+        again. From the {readWords} read for this athlete. What happened, not why.
       </p>
       {unreadable ? (
         <p className="t-body mt-[var(--s3)]">Not shown: these attempts came without their reviewed result.</p>
       ) : entries.length === 0 ? (
-        <p className="t-body mt-[var(--s3)]">No missed attempts in this athlete&apos;s newest 50.</p>
+        <p className="t-body mt-[var(--s3)]">No missed attempts in the {readWords} read for this athlete.</p>
       ) : (
         <ul className="mt-[var(--s3)] space-y-[var(--s2)]">
           {entries.map((entry) => (

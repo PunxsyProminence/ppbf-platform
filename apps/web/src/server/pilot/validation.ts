@@ -218,7 +218,7 @@ export function validateGoalPayload(payload: unknown): PilotGoal {
  * the stored minutes (see upsertSession). A second writer needs a
  * duration_method column in its own migration, as rpe_method did.
  */
-export function assertDurationWrittenByAthlete(role: string, session: PilotSession): void {
+export function assertDurationWrittenByAthlete(role: string, session: Omit<PilotSession, 'notes'>): void {
   if (session.duration_minutes !== undefined && role !== 'athlete') {
     throw new Error(
       'Forbidden: duration_minutes is recorded only by the athlete at check-out',
@@ -240,9 +240,27 @@ export function assertDurationWrittenByAthlete(role: string, session: PilotSessi
   }
 }
 
-export function validateSessionPayload(payload: unknown): PilotSession {
+/**
+ * A session write whose note may be absent (ENDTRAIN-1, 31A-F3). Only the
+ * update route accepts one: an absent `notes` key leaves the stored note
+ * exactly as it is, so a check-out never sends back a note its page last knew
+ * (OD-2026-09-25-001: a withdrawn note stays withdrawn). Creating a session
+ * still requires a note.
+ */
+export type PilotSessionWrite = Omit<PilotSession, 'notes'> & { notes?: string };
+
+export function validateSessionPayload(payload: unknown): PilotSession;
+export function validateSessionPayload(payload: unknown, options: { notesOptional: true }): PilotSessionWrite;
+export function validateSessionPayload(payload: unknown, options: { notesOptional?: boolean } = {}): PilotSessionWrite {
   const record = asRecord(payload);
-  assertOnlyAllowedKeys(record, SESSION_FIELDS, SESSION_OPTIONAL_FIELDS);
+  // With notesOptional, `notes` moves from the required keys to the optional
+  // ones: the allowed set is unchanged, so no other key gets through.
+  const notesOptional = options.notesOptional === true;
+  assertOnlyAllowedKeys(
+    record,
+    notesOptional ? SESSION_FIELDS.filter((field) => field !== 'notes') : SESSION_FIELDS,
+    notesOptional ? [...SESSION_OPTIONAL_FIELDS, 'notes'] : SESSION_OPTIONAL_FIELDS,
+  );
 
   const rpe = requireSessionRpe(record.rpe, 'rpe');
   const rpeMethod = requireSessionRpeMethod(record.rpe_method, 'rpe_method');
@@ -259,17 +277,22 @@ export function validateSessionPayload(payload: unknown): PilotSession {
     );
   }
 
-  const session: PilotSession = {
+  const session: PilotSessionWrite = {
     session_id: requireString(record.session_id, 'session_id'),
     athlete_id: requireString(record.athlete_id, 'athlete_id'),
     date: requireString(record.date, 'date'),
     rpe,
     rpe_method: rpeMethod,
-    notes: requireString(record.notes, 'notes'),
     completed_flag: requireBoolean(record.completed_flag, 'completed_flag'),
     created_at: requireString(record.created_at, 'created_at'),
     updated_at: requireString(record.updated_at, 'updated_at'),
   };
+  // A sent note is checked exactly as before (a non-empty string; a withdrawal
+  // sends the no-note sentinel). Absent stays absent -- never '' -- and only
+  // reaches here under notesOptional; without it the key check above refused.
+  if (Object.prototype.hasOwnProperty.call(record, 'notes')) {
+    session.notes = requireString(record.notes, 'notes');
+  }
   // Optional, and ABSENT is kept distinct from null. Every writer older than
   // this field -- a note publication, a cached client mid-deploy, the CSV
   // seeder -- omits it, and upsertSession leaves the stored minutes alone for

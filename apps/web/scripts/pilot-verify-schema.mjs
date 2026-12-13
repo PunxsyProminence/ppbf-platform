@@ -28,12 +28,18 @@
  *
  * WHAT IT CANNOT SEE
  *
- * Objects created by dynamic SQL inside a DO block, and any semantic change
- * that does not add a named object (a widened check constraint keeps its name,
- * so this proves the constraint exists, not that it admits a new value). It is
- * a floor, not a proof: it catches "the migration never ran", which is the
- * failure that has actually happened here, and it does not pretend to catch
- * every possible drift.
+ * Until OPSCHECK-1 (2026-12-12) it also could not see objects made inside a
+ * DO block, function bodies, triggers, comments or objects a migration drops:
+ * 38 of 257 migrations could be missing from a database that still passed.
+ * A second reader now checks those (wholeStatementObjectsFrom, below). What is
+ * still unseen is named per migration in NOT_CHECKED and printed in EVERY
+ * report, pass or fail, so a pass never reads as "all of them": a constraint
+ * redefined under the same name (this proves the name exists, not that it
+ * admits a new value), SQL a DO block builds at run time, a column's
+ * nullability or default, a constraint's validated state, and data-only
+ * migrations. pilot-verify-schema-coverage.test.ts fails any migration it
+ * cannot see that is not named there. It is a floor, not a proof of every
+ * possible drift.
  *
  * Views were in that list until 2026-08-07, when the research-triage migration
  * became the first one here to create a view -- and the gate reported the same
@@ -154,6 +160,280 @@ export function expectedObjectsFrom(sqlFiles) {
   return { tables, columns, indexes, constraints, views };
 }
 
+/*
+ * WHAT THE READER ABOVE CANNOT SEE, READ A SECOND WAY (OPSCHECK-1, 2026-12-12)
+ *
+ * The walk above is kept exactly as it was, so nothing it expects is lost. It
+ * splits on every `;`, including the ones inside a `do $$ ... $$` block or a
+ * function body, so a column added inside a DO block, a changed function body,
+ * a trigger, a comment and an object a migration DROPS were all invisible: a
+ * database that never ran such a migration passed. Removing each migration in
+ * turn from a real build showed 38 of 257 that a database could lack and still pass.
+ *
+ * This second walk tokenises the SQL the way Postgres does (strings, quoted
+ * names, dollar quotes, comments), reads each statement whole, and reads the
+ * statements inside a DO body too. A function body is opaque to it: DDL in a
+ * function runs when the function is called, not when the migration runs. SQL
+ * a DO block builds at run time (`execute format(...)`) is a string to it and
+ * stays unseen; those migrations are named in NOT_CHECKED below and in every
+ * report until they name what to look for.
+ */
+
+/** Postgres-style tokens: { t: 'word'|'str'|'dollar'|'punct', v }. Comments dropped. */
+function tokenize(sql) {
+  const src = sql.replace(/\r\n?/g, '\n');
+  const tokens = [];
+  let i = 0;
+  while (i < src.length) {
+    const c = src[i];
+    if (/\s/.test(c)) { i += 1; continue; }
+    if (c === '-' && src[i + 1] === '-') { while (i < src.length && src[i] !== '\n') i += 1; continue; }
+    if (c === '/' && src[i + 1] === '*') {
+      let depth = 1;
+      i += 2;
+      while (i < src.length && depth > 0) {
+        if (src[i] === '/' && src[i + 1] === '*') { depth += 1; i += 2; } else if (src[i] === '*' && src[i + 1] === '/') { depth -= 1; i += 2; } else i += 1;
+      }
+      continue;
+    }
+    const escaped = (c === 'e' || c === 'E') && src[i + 1] === "'";
+    if (c === "'" || escaped) {
+      let j = escaped ? i + 2 : i + 1;
+      let value = '';
+      for (;;) {
+        if (j >= src.length) throw new Error('unterminated string literal');
+        if (escaped && src[j] === '\\') {
+          const next = src[j + 1];
+          value += { n: '\n', t: '\t', r: '\r', f: '\f' }[next] ?? next;
+          j += 2;
+          continue;
+        }
+        if (src[j] === "'") {
+          if (src[j + 1] === "'") { value += "'"; j += 2; continue; }
+          break;
+        }
+        value += src[j];
+        j += 1;
+      }
+      // Adjacent literals separated by a new line are one literal in SQL.
+      const last = tokens[tokens.length - 1];
+      if (last && last.t === 'str' && last.joinable && /\n/.test(src.slice(last.end, i))) {
+        last.v += value;
+        last.end = j + 1;
+      } else tokens.push({ t: 'str', v: value, joinable: true, end: j + 1 });
+      i = j + 1;
+      continue;
+    }
+    const tag = c === '$' ? src.slice(i).match(/^\$([A-Za-z_][A-Za-z0-9_]*)?\$/) : null;
+    if (tag) {
+      const close = src.indexOf(tag[0], i + tag[0].length);
+      if (close < 0) throw new Error(`unterminated dollar quote ${tag[0]}`);
+      tokens.push({ t: 'dollar', v: src.slice(i + tag[0].length, close) });
+      i = close + tag[0].length;
+      continue;
+    }
+    if (c === '"') {
+      let j = i + 1;
+      let value = '';
+      for (;;) {
+        if (j >= src.length) throw new Error('unterminated quoted identifier');
+        if (src[j] === '"') {
+          if (src[j + 1] === '"') { value += '"'; j += 2; continue; }
+          break;
+        }
+        value += src[j];
+        j += 1;
+      }
+      tokens.push({ t: 'word', v: value });
+      i = j + 1;
+      continue;
+    }
+    const word = src.slice(i).match(/^[A-Za-z_][A-Za-z0-9_$]*/);
+    if (word) { tokens.push({ t: 'word', v: word[0].toLowerCase() }); i += word[0].length; continue; }
+    tokens.push({ t: 'punct', v: c });
+    i += 1;
+  }
+  return tokens;
+}
+
+/**
+ * Statements as { text, literals }: `text` is the statement lower-cased with
+ * every string and dollar-quoted literal replaced by `'#n'` (n indexes
+ * `literals`), so a regex can never match inside a string.
+ */
+function tokenStatements(sql) {
+  const statements = [];
+  let parts = [];
+  let literals = [];
+  const flush = () => {
+    if (parts.length) statements.push({ text: parts.join(' ').replace(/ ?([.(),]) ?/g, '$1'), literals });
+    parts = [];
+    literals = [];
+  };
+  for (const token of tokenize(sql)) {
+    if (token.t === 'punct' && token.v === ';') { flush(); continue; }
+    if (token.t === 'str' || token.t === 'dollar') {
+      parts.push(`'#${literals.length}'`);
+      literals.push(token.v);
+    } else parts.push(token.v);
+  }
+  flush();
+  return statements;
+}
+
+const DDL_START = /(?:^| )(?=alter table |create (?:unique )?index |create table |create (?:or replace )?(?:constraint )?trigger |create (?:or replace )?function |comment on |drop (?:table|view|materialized view|index|trigger|function) )/;
+const name = (raw) => raw.replace(/^pilot\./, '');
+const lit = (statement, ref) => statement.literals[Number(ref)];
+/** Line endings and surrounding whitespace only (OVERWATCH on #2707, item 2). */
+export const normaliseBody = (body) => (body ?? '').replace(/\r\n?/g, '\n').trim();
+
+/**
+ * Every pilot object the migrations leave behind, read whole, in apply order,
+ * DO bodies included. `present` and `absent` hold keys such as
+ * `column:t.c`, `index:i`, `constraint:t.c`, `trigger:t.x`, `function:f`;
+ * `bodies` maps a function name to its last body; `comments` maps a key to its
+ * last comment (null when the comment was removed).
+ */
+export function wholeStatementObjectsFrom(sqlFiles) {
+  const present = new Set();
+  const absent = new Set();
+  const bodies = new Map();
+  const comments = new Map();
+  const owner = new Map(); // index or constraint key -> table it belongs to
+  const add = (key) => { present.add(key); absent.delete(key); };
+  const drop = (key) => {
+    present.delete(key);
+    comments.delete(key.startsWith('index:') || key.startsWith('table:') || key.startsWith('view:')
+      ? `relation:${key.slice(key.indexOf(':') + 1)}` : key);
+    // A function is keyed by name and Postgres overloads by argument types, so
+    // a drop of one signature cannot say the name is gone: its body stops
+    // being expected, and nothing is expected absent. No migration drops one.
+    if (key.startsWith('function:')) bodies.delete(key.slice('function:'.length));
+    else absent.add(key);
+  };
+
+  const read = (statement, inDo) => {
+    let { text } = statement;
+    if (inDo) {
+      const start = text.match(DDL_START);
+      if (!start) return;
+      text = text.slice(start.index + start[0].length);
+    }
+    const doBlock = !inDo && text.match(/^do (?:language plpgsql )?'#(\d+)'/);
+    if (doBlock) {
+      for (const inner of tokenStatements(lit(statement, doBlock[1]))) read(inner, true);
+      return;
+    }
+    let m;
+    if ((m = text.match(/^create table (?:if not exists )?pilot\.(\w+)/))) {
+      add(`table:${m[1]}`);
+    } else if ((m = text.match(/^create (?:or replace )?(?:materialized )?view (?:if not exists )?pilot\.(\w+)/))) {
+      add(`view:${m[1]}`);
+    } else if ((m = text.match(/^create (?:unique )?index (?:concurrently )?(?:if not exists )?(\w+) on (?:only )?pilot\.(\w+)/))) {
+      add(`index:${m[1]}`);
+      owner.set(`index:${m[1]}`, m[2]);
+    } else if ((m = text.match(/^alter table (?:if exists )?(?:only )?pilot\.(\w+)/))) {
+      const table = m[1];
+      for (const c of text.matchAll(/add column (?:if not exists )?(\w+)/g)) add(`column:${table}.${c[1]}`);
+      for (const c of text.matchAll(/drop column (?:if exists )?(\w+)/g)) drop(`column:${table}.${c[1]}`);
+      for (const c of text.matchAll(/add constraint (\w+)/g)) { add(`constraint:${table}.${c[1]}`); owner.set(`constraint:${table}.${c[1]}`, table); }
+      for (const c of text.matchAll(/drop constraint (?:if exists )?(\w+)/g)) drop(`constraint:${table}.${c[1]}`);
+    } else if ((m = text.match(/^create (?:or replace )?(?:constraint )?trigger (\w+) .*? on pilot\.(\w+)/))) {
+      add(`trigger:${m[2]}.${m[1]}`);
+    } else if ((m = text.match(/^drop trigger (?:if exists )?(\w+) on pilot\.(\w+)/))) {
+      drop(`trigger:${m[2]}.${m[1]}`);
+    } else if ((m = text.match(/^create (?:or replace )?function pilot\.(\w+)\(/))) {
+      const body = text.match(/ as '#(\d+)'/);
+      if (!body) throw new Error(`function pilot.${m[1]}: no body found`);
+      add(`function:${m[1]}`);
+      bodies.set(m[1], normaliseBody(lit(statement, body[1])));
+    } else if ((m = text.match(/^drop function (?:if exists )?pilot\.(\w+)/))) {
+      drop(`function:${m[1]}`);
+    } else if ((m = text.match(/^drop (table|view|materialized view|index) (?:concurrently )?(?:if exists )?((?:pilot\.)?\w+(?:,(?:pilot\.)?\w+)*)/))) {
+      const kind = m[1] === 'table' ? 'table' : m[1] === 'index' ? 'index' : 'view';
+      for (const raw of m[2].split(',')) {
+        const object = name(raw);
+        drop(`${kind}:${object}`);
+        if (kind === 'table') {
+          // Everything on a dropped table goes with it; none of it is expected either way.
+          for (const key of [...present, ...absent]) {
+            const [k, rest] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
+            if (((k === 'column' || k === 'trigger' || k === 'constraint') && rest.startsWith(`${object}.`)) || owner.get(key) === object) {
+              present.delete(key);
+              absent.delete(key);
+            }
+          }
+          for (const key of [...comments.keys()]) if (key === `relation:${object}` || key.startsWith(`column:${object}.`) || key.startsWith(`constraint:${object}.`)) comments.delete(key);
+        }
+      }
+    } else if ((m = text.match(/^comment on (table|view|materialized view|index|column|constraint) (\w+(?:\.\w+){0,2})(?: on pilot\.(\w+))? is (?:'#(\d+)'|null)$/))) {
+      const target = m[1] === 'column' ? `column:${name(m[2])}`
+        : m[1] === 'constraint' ? `constraint:${m[3]}.${m[2]}`
+          : `relation:${name(m[2])}`;
+      // Postgres stores an empty comment as no comment at all.
+      comments.set(target, m[4] === undefined || lit(statement, m[4]) === '' ? null : normaliseBody(lit(statement, m[4])));
+    }
+  };
+
+  for (const file of sqlFiles) {
+    try {
+      for (const statement of tokenStatements(fs.readFileSync(file, 'utf8'))) read(statement, false);
+    } catch (error) {
+      throw new Error(`${file.split(/[\\/]/).pop()}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return { present, absent, bodies, comments };
+}
+
+/**
+ * Migrations this check cannot yet tell apart from their absence, named so a
+ * pass never reads as "all of them" (OVERWATCH on #2707, item 1). Printed in
+ * every report. The coverage test fails any migration it cannot see that is
+ * not on this list, and fails an entry that it can now see.
+ */
+export const NOT_CHECKED = {
+  // A database without these has the same catalog as one with them (proven by
+  // schemaVerification.pg.test.ts): what they make, the base schema or a later
+  // migration makes too. Nothing of their own is left to check.
+  scheduler_tables: 'everything it creates is also created by the base schema',
+  shadow_formula_foundation: 'everything it creates is also created by the base schema',
+  training_holds: 'everything it creates is also created by the base schema',
+  session_expiry: 'everything it creates is also created by the base schema',
+  coach_coverage: 'everything it creates is also created by the base schema',
+  research_requirement_subject: 'everything it creates is also created by the base schema',
+  attendance_parent_method: 'its check constraint is redefined again by attendance_walk_in_method',
+  safety_escalations: 'its table is in the base schema and its check constraint is redefined again by athlete_self_report_measures',
+  drill_owner_authored_label: 'its check constraint is rebuilt again by drill_long_road_label',
+  sparring_exposure_void_reason_scrub: 'its function and trigger are replaced whole by sparring_free_text_name_scrub',
+  // A database without these differs, and this check cannot yet tell.
+  parent_hub_placement: 'widens a check constraint under the same name; the values it admits are not compared yet',
+  attendance_walk_in_method: 'widens a check constraint under the same name; the values it admits are not compared yet',
+  board_role: 'widens two check constraints under the same names; the values they admit are not compared yet',
+  progression_gap_recovery: 'widens a check constraint under the same name; the values it admits are not compared yet',
+  medical_restriction_issuer: 'widens a check constraint under the same name; the values it admits are not compared yet',
+  workout_template_not_set: 'redefines two check constraints and drops not-null and defaults; not compared yet',
+  discipline_fk_validation: 'validates three foreign keys; the validated state is not compared yet',
+  // Data, not schema (OVERWATCH on #2707, Q1): named, never row-probed.
+  compliance_rule_seeds: 'data only: seed rows, not schema',
+  clearance_type_seeds: 'data only: seed rows, not schema',
+  safety_gate_matrix: 'data only beyond the base schema: seed rows, not schema',
+  contact_clearance_lesson: 'data only: updates one safety gate text, not schema',
+  org_quotes_d19: 'data only: one gym\'s quote rows, not schema',
+  intake_case_primary_athlete: 'data only: backfills existing rows, not schema',
+};
+
+/** Every expectation as one flat set, function bodies and comments included. */
+export function expectationKeys(sqlFiles) {
+  const legacy = expectedObjectsFrom(sqlFiles);
+  const whole = wholeStatementObjectsFrom(sqlFiles);
+  const keys = new Set(Object.entries(legacy).flatMap(([kind, set]) => [...set].map((n) => `${kind}:${n}`)));
+  for (const key of whole.present) keys.add(`present:${key}`);
+  for (const key of whole.absent) keys.add(`absent:${key}`);
+  for (const [fn, body] of whole.bodies) keys.add(`body:${fn}:${body}`);
+  for (const [key, text] of whole.comments) keys.add(`comment:${key}:${text}`);
+  return keys;
+}
+
 async function main() {
   const connectionString = process.env.AZURE_POSTGRES_CONNECTION_STRING;
   if (!connectionString) {
@@ -180,6 +460,19 @@ async function main() {
   }
 
   const expected = expectedObjectsFrom(files);
+  // A migration the second reader cannot parse is a refusal in the same shape,
+  // not a stack trace: it never shrinks to the objects it could read.
+  let whole;
+  try {
+    whole = wholeStatementObjectsFrom(files);
+  } catch (error) {
+    console.error(JSON.stringify({
+      event: 'schema.verify.failed',
+      reason: 'MIGRATION_SQL_UNREADABLE',
+      detail: error instanceof Error ? error.message : String(error),
+    }, null, 2));
+    process.exit(1);
+  }
   const client = new Client({
     connectionString,
     ssl: process.env.PPBF_POSTGRES_DISABLE_SSL === 'true' ? undefined : { rejectUnauthorized: false },
@@ -217,15 +510,78 @@ async function main() {
       )).rows.map((row) => row.relname),
     );
 
+    // Catalog reads only (OVERWATCH on #2707, item 3): names, function source
+    // and comments the migrations themselves wrote. Never a row.
+    const rows = async (sql) => (await client.query(sql)).rows;
+    const actual = new Set([
+      ...[...actualTables].map((n) => `table:${n}`),
+      ...[...actualViews].map((n) => `view:${n}`),
+      ...[...actualIndexes].map((n) => `index:${n}`),
+      ...[...actualColumns].map((n) => `column:${n}`),
+      ...(await rows(`select r.relname, c.conname from pg_constraint c join pg_class r on r.oid = c.conrelid
+          join pg_namespace n on n.oid = r.relnamespace where n.nspname = 'pilot'`))
+        .map((row) => `constraint:${row.relname}.${row.conname}`),
+      ...(await rows(`select r.relname, t.tgname from pg_trigger t join pg_class r on r.oid = t.tgrelid
+          join pg_namespace n on n.oid = r.relnamespace where n.nspname = 'pilot' and not t.tgisinternal`))
+        .map((row) => `trigger:${row.relname}.${row.tgname}`),
+    ]);
+    const actualBodies = new Map();
+    for (const row of await rows(`select p.proname, p.prosrc from pg_proc p
+        join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'pilot'`)) {
+      actual.add(`function:${row.proname}`);
+      actualBodies.set(row.proname, [...(actualBodies.get(row.proname) ?? []), normaliseBody(row.prosrc)]);
+    }
+    const actualComments = new Map((await rows(`
+        select case when d.classoid = 'pg_constraint'::regclass then 'constraint:' || r2.relname || '.' || con.conname
+                    when d.objsubid = 0 then 'relation:' || r.relname
+                    else 'column:' || r.relname || '.' || a.attname end as key, d.description
+          from pg_description d
+          left join pg_class r on d.classoid = 'pg_class'::regclass and r.oid = d.objoid
+          left join pg_attribute a on a.attrelid = r.oid and a.attnum = d.objsubid and d.objsubid > 0
+          left join pg_constraint con on d.classoid = 'pg_constraint'::regclass and con.oid = d.objoid
+          left join pg_class r2 on r2.oid = con.conrelid
+          join pg_namespace n on n.oid = coalesce(r.relnamespace, r2.relnamespace)
+         where n.nspname = 'pilot'`)).map((row) => [row.key, normaliseBody(row.description)]));
+
+    const kindOf = (key) => key.slice(0, key.indexOf(':'));
+    const nameOf = (key) => key.slice(key.indexOf(':') + 1);
+    const wholeMissing = [...whole.present].filter((key) => !actual.has(key));
+    const stillPresent = [...whole.absent].filter((key) => actual.has(key));
+
     const missing = {
       tables: [...expected.tables].filter((name) => !actualTables.has(name)),
       columns: [...expected.columns].filter((name) => !actualColumns.has(name)),
       indexes: [...expected.indexes].filter((name) => !actualIndexes.has(name)),
       constraints: [...expected.constraints].filter((name) => !actualConstraints.has(name)),
       views: [...expected.views].filter((name) => !actualViews.has(name)),
+      triggers: wholeMissing.filter((key) => kindOf(key) === 'trigger').map(nameOf),
+      functions: wholeMissing.filter((key) => kindOf(key) === 'function').map(nameOf),
+      // A function that exists with a different body: the migration that set
+      // the body never ran (or something rewrote it). Names only.
+      functionBodies: [...whole.bodies]
+        .filter(([fn, body]) => actual.has(`function:${fn}`) && !actualBodies.get(fn).includes(body))
+        .map(([fn]) => fn),
+      // Comments the migrations wrote, compared as text; the text is not printed.
+      comments: [...whole.comments]
+        .filter(([key, text]) => (actualComments.get(key) ?? null) !== text)
+        .map(([key]) => key),
     };
+    // Tables, views, indexes, columns and constraints the second reader found
+    // (inside DO blocks, or by table) that the first did not report already.
+    for (const key of wholeMissing) {
+      const kind = kindOf(key);
+      const list = { table: 'tables', view: 'views', index: 'indexes', column: 'columns', constraint: 'constraints' }[kind];
+      const reported = kind === 'constraint' ? nameOf(key).split('.')[1] : nameOf(key);
+      if (list && !missing[list].includes(reported)) missing[list].push(nameOf(key));
+    }
+    // Objects a migration DROPPED that are still there: that migration never ran.
+    const present = {};
+    for (const key of stillPresent) (present[kindOf(key)] ??= []).push(nameOf(key));
+    // Said in plain words every run, so a pass never reads as "all of them".
+    const notChecked = Object.entries(NOT_CHECKED).map(([migration, reason]) => `${migration}: ${reason}`);
 
-    const missingCount = Object.values(missing).reduce((total, list) => total + list.length, 0);
+    const missingCount = Object.values(missing).reduce((total, list) => total + list.length, 0)
+      + stillPresent.length;
 
     // `sqlFiles` is reported so the size of the run is visible, not just its
     // verdict. Every count below is derived from that many files; if the order
@@ -238,6 +594,10 @@ async function main() {
       indexes: expected.indexes.size,
       constraints: expected.constraints.size,
       views: expected.views.size,
+      wholeStatementObjects: whole.present.size,
+      droppedObjects: whole.absent.size,
+      functionBodies: whole.bodies.size,
+      comments: whole.comments.size,
     };
 
     if (missingCount > 0) {
@@ -246,13 +606,15 @@ async function main() {
         event: 'schema.verify.failed',
         reason: 'MIGRATIONS_NOT_APPLIED',
         missing,
+        present,
         checked,
+        notChecked,
       }, null, 2));
       process.exitCode = 1;
       return;
     }
 
-    console.log(JSON.stringify({ event: 'schema.verify.ok', checked }));
+    console.log(JSON.stringify({ event: 'schema.verify.ok', checked, notChecked }));
   } finally {
     await client.end();
   }

@@ -59,3 +59,35 @@ describe('the class the staff attendance picker opens on', () => {
     expect(defaultStaffAttendanceClassId([{ ...TONIGHT_6PM, status: 'cancelled' }], NOW)).toBeNull();
   });
 });
+
+// SCHED-2 31B-F1 (App Overwatch's ruling on #2700): a private session, a class booked by approving a
+// coaching request, is never the default. It stays on the list the picker offers.
+describe('a private session is not the class the staff picker opens on (SCHED-2 31B-F1)', () => {
+  const private5pm = { ...cls('private-5', '2026-10-21T21:00:00.000Z', '2026-10-21T22:00:00.000Z'), coaching_request_id: 'req-1' };
+  const FIVE_FIFTY_FIVE = Date.parse('2026-10-21T21:55:00.000Z');
+
+  test('at 5:55, the 6 PM class, not the 5-6 PM private session running now', () => {
+    expect(defaultStaffAttendanceClassId([private5pm, TONIGHT_6PM], FIVE_FIFTY_FIVE)).toBe('tonight-6');
+  });
+
+  test('the control: the same 5-6 PM class, not private, is the one running now and wins', () => {
+    const ordinary = { ...private5pm, coaching_request_id: null };
+    expect(defaultStaffAttendanceClassId([ordinary, TONIGHT_6PM], FIVE_FIFTY_FIVE)).toBe('private-5');
+  });
+
+  test('a private session is skipped in every step: begun, ahead, and today', () => {
+    const privateLastNight = { ...LAST_NIGHT, class_id: 'private-last-night', coaching_request_id: 'req-2' };
+    const privateTomorrow = { ...TOMORROW, class_id: 'private-tomorrow', coaching_request_id: 'req-3' };
+    expect(defaultStaffAttendanceClassId([OLD_TEST_CLASS, privateLastNight, TOMORROW], NOW)).toBe('old');
+    const later = cls('later', '2026-10-29T22:00:00.000Z', '2026-10-29T23:00:00.000Z');
+    expect(defaultStaffAttendanceClassId([privateTomorrow, later], NOW)).toBe('later');
+  });
+
+  test('with only private sessions, nothing to open on', () => {
+    expect(defaultStaffAttendanceClassId([private5pm], FIVE_FIFTY_FIVE)).toBeNull();
+  });
+
+  test('a null coaching_request_id is an ordinary class', () => {
+    expect(defaultStaffAttendanceClassId([{ ...TONIGHT_6PM, coaching_request_id: null }], NOW)).toBe('tonight-6');
+  });
+});

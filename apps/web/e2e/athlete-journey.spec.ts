@@ -1073,14 +1073,22 @@ test.describe('A-FIN-10 the session lifecycle on the wire', () => {
 
     await box.fill(unsent);
     await page.getByRole('button', { name: 'End training' }).click();
+    // ENDTRAIN-1 (Overwatch Q2 A on #2704): the changed note is not shared,
+    // so this press holds, writes nothing and keeps the text.
+    await page.getByRole('button', { name: 'End training' }).click();
+    await expect(page.getByText(/^Your changed note is not shared yet\./)).toBeVisible();
+    await expect(box).toHaveValue(unsent);
+    expect(updatesIn(writes), 'the hold writes nothing').toHaveLength(1);
     await page.getByRole('button', { name: 'End training' }).click();
     await expect(page.getByText('Your training has not started.')).toBeVisible();
 
     const updates = updatesIn(writes);
     expect(updates, 'the share, then the check-out -- nothing in between').toHaveLength(2);
     expect(updates[1].body.completed_flag).toBe(true);
-    expect(updates[1].body.notes, 'check-out replays what was SHARED').toBe(shared);
-    expect(updates[1].body.notes, 'checking out must not publish an unsent draft').not.toBe(unsent);
+    // ENDTRAIN-1 (31A-F3): check-out sends no note, so the SHARED one stays
+    // as the server holds it, and the unsent draft is never published.
+    expect(updates[1].body, 'check-out sends no note').not.toHaveProperty('notes');
+    expect(JSON.stringify(updates[1].body), 'checking out must not publish an unsent draft').not.toContain(unsent);
     expect(updates[1].body.athlete_id).toBe(OFFLINE_ATHLETE_ID);
   });
 
