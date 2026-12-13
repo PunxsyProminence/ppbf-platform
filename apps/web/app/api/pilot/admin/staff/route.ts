@@ -255,6 +255,9 @@ export async function DELETE(request: NextRequest) {
       details: {
         action: 'organization_admin_remove_guardian_link',
         guardian_parent_id: removed.parentId,
+        // Every record whose link was removed: one login can hold two guardian
+        // records linked to the same child, and both go (GUARDREC-1, 8A-F3).
+        guardian_parent_ids: removed.parentIds ?? [removed.parentId],
         guardian_athlete_id: removed.athleteId,
         ...(accountId ? {} : { paper_only: true }),
       },
@@ -264,6 +267,7 @@ export async function DELETE(request: NextRequest) {
       ok: true,
       account_id: accountId || null,
       parent_id: removed.parentId,
+      parent_ids: removed.parentIds ?? [removed.parentId],
       athlete_id: removed.athleteId,
     });
   } catch (error) {

@@ -709,7 +709,27 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
         [organizationId, accountId, derivedParentId, loginEmail],
       );
 
-      const ownRecord = parentRows.rows.find((row) => row.account_id === accountId);
+      /*
+       * ONE LOGIN CAN HOLD TWO GUARDIAN RECORDS (GUARDREC-1, 8A-F2):
+       * pilot.parents has no unique key on account_id. A re-invite for an
+       * athlete one of them already guards must land on THAT record; the first
+       * by id would give the athlete a second guardian record for the same
+       * person, whose consent would then be asked for twice. With none linked
+       * to this athlete, the first by id, as before.
+       */
+      const ownRecords = parentRows.rows.filter((row) => row.account_id === accountId);
+      let ownRecord = ownRecords[0];
+      if (ownRecords.length > 1) {
+        const alreadyLinked = await client.query<{ parent_id: string }>(
+          `select parent_id from pilot.guardian_links
+            where organization_id = $1 and athlete_id = $2 and parent_id = any($3::text[])
+            order by parent_id asc
+            limit 1`,
+          [organizationId, guardian.athleteId, ownRecords.map((row) => row.parent_id)],
+        );
+        const linkedId = alreadyLinked.rows[0]?.parent_id;
+        ownRecord = ownRecords.find((row) => row.parent_id === linkedId) ?? ownRecord;
+      }
 
       let parentId: string;
       if (ownRecord) {
@@ -999,7 +1019,7 @@ export async function removeGuardianLink(params: {
    * the withdrawn-consent refusal does, unchanged.
    */
   parentId?: string;
-}): Promise<{ parentId: string; athleteId: string }> {
+}): Promise<{ parentId: string; parentIds?: string[]; athleteId: string }> {
   const organizationId = params.organizationId.trim();
   const accountId = params.accountId?.trim() ?? '';
   const paperParentId = params.parentId?.trim() ?? '';
@@ -1054,7 +1074,17 @@ export async function removeGuardianLink(params: {
       [organizationId, parentIds],
     );
 
-    const target = links.rows.find((row) => row.athlete_id === athleteId);
+    /*
+     * EVERY LINK THIS LOGIN HOLDS TO THE ATHLETE (GUARDREC-1, 8A-F3). One
+     * login can hold two guardian records (pilot.parents has no unique key on
+     * account_id), each linked to the same child. Removing one left the other,
+     * so the child stayed visible while the screen said access had ended. The
+     * paper-only path names a single record, so it has at most one target.
+     */
+    const targets = links.rows
+      .filter((row) => row.athlete_id === athleteId)
+      .sort((a, b) => (a.parent_id < b.parent_id ? -1 : a.parent_id > b.parent_id ? 1 : 0));
+    const target = targets[0];
     if (!target) {
       throw new Error('Not found: that athlete is not linked to this guardian');
     }
@@ -1094,7 +1124,23 @@ export async function removeGuardianLink(params: {
      * No insert can land between the read and the DELETE. This comment said
      * otherwise until the write path took the lock.
      */
-    await lockGuardianLink(client, organizationId, target.parent_id, athleteId);
+    if (targets.length === 1) {
+      await lockGuardianLink(client, organizationId, target.parent_id, athleteId);
+    } else {
+      /* Several rows of ONE athlete, in one statement, in the shared order
+         (consent-set lock shared, then parent_id collate "C"): the order
+         lockGuardianLinksForAthlete, and so the withdrawal sweep, takes the
+         same athlete's rows in. Same athlete, same order: never the opposite
+         order of anything that waits on these rows. */
+      await lockConsentSet(client, organizationId, athleteId, 'shared');
+      await client.query(
+        `select 1 from pilot.guardian_links
+          where organization_id = $1 and athlete_id = $2 and parent_id = any($3::text[])
+          order by parent_id collate "C"
+          for update`,
+        [organizationId, athleteId, targets.map((row) => row.parent_id)],
+      );
+    }
 
     /*
      * A withdrawal is a standing NO, and this DELETE is the one action that
@@ -1133,16 +1179,25 @@ export async function removeGuardianLink(params: {
      * medical_release answer. Those two readers were read; the rest of the
      * codebase was not, so this says what was checked and no more.
      */
-    const currentConsent = await client.query<{ status: string }>(
-      `select status
-         from pilot.waivers
-        where organization_id = $1 and athlete_id = $2 and parent_id = $3 and waiver_type = $4
-        order by created_at desc
-        limit 1`,
-      [organizationId, athleteId, target.parent_id, MEDIA_CONSENT_WAIVER_TYPE],
-    );
+    // Every target is checked before anything is deleted: a withdrawal on
+    // either record refuses the whole removal.
+    let withdrawn = false;
+    for (const each of targets) {
+      const currentConsent = await client.query<{ status: string }>(
+        `select status
+           from pilot.waivers
+          where organization_id = $1 and athlete_id = $2 and parent_id = $3 and waiver_type = $4
+          order by created_at desc
+          limit 1`,
+        [organizationId, athleteId, each.parent_id, MEDIA_CONSENT_WAIVER_TYPE],
+      );
+      if (currentConsent.rows[0]?.status === 'withdrawn') {
+        withdrawn = true;
+        break;
+      }
+    }
 
-    if (currentConsent.rows[0]?.status === 'withdrawn') {
+    if (withdrawn) {
       throw new Error(
         'Forbidden: this guardian has withdrawn media consent for this athlete. Removing the link would '
         + 'drop that withdrawal out of the consent check rather than reverse it, so the athlete\'s media '
@@ -1155,18 +1210,28 @@ export async function removeGuardianLink(params: {
     // protecting anyone; a paper-only record may be unlinked entirely. The
     // pilot.parents row itself stays: pilot.waivers.parent_id references it
     // and an earlier signed consent may still cite it.
-    if (links.rowCount === 1 && !paperParentId) {
+    // Counted in ATHLETES, not link rows: a login reaching its only child
+    // through two records holds two rows and still only one child (GUARDREC-1).
+    const linkedAthletes = new Set(links.rows.map((row) => row.athlete_id));
+    if (linkedAthletes.size === 1 && !paperParentId) {
       throw new Error(
         'Forbidden: this is the only athlete this guardian is linked to, and removing it would leave an account that signs in and sees nothing. Link them to the correct athlete first, then remove this one.',
       );
     }
 
-    await client.query(
-      'delete from pilot.guardian_links where organization_id = $1 and parent_id = $2 and athlete_id = $3',
-      [organizationId, target.parent_id, athleteId],
-    );
+    for (const each of targets) {
+      await client.query(
+        'delete from pilot.guardian_links where organization_id = $1 and parent_id = $2 and athlete_id = $3',
+        [organizationId, each.parent_id, athleteId],
+      );
+    }
 
-    return { parentId: target.parent_id, athleteId };
+    // parentId is the first, as before. parentIds is present only when more
+    // than one record's link was removed, so the one-link answer every caller
+    // and test already reads keeps its exact shape.
+    return targets.length > 1
+      ? { parentId: target.parent_id, parentIds: targets.map((row) => row.parent_id), athleteId }
+      : { parentId: target.parent_id, athleteId };
   });
 }
 

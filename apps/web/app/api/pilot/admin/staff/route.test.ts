@@ -435,7 +435,7 @@ describe('DELETE', () => {
     const payload = await response.json();
 
     expect(response.status).toBe(200);
-    expect(payload).toEqual({ ok: true, account_id: null, parent_id: 'par-paper-1', athlete_id: 'ath-2' });
+    expect(payload).toEqual({ ok: true, account_id: null, parent_id: 'par-paper-1', parent_ids: ['par-paper-1'], athlete_id: 'ath-2' });
     expect(mockRemoveLink).toHaveBeenCalledWith({
       organizationId: 'org-1',
       parentId: 'par-paper-1',
@@ -457,6 +457,45 @@ describe('DELETE', () => {
 
     expect(response.status).toBe(403);
     expect(mockRemoveLink).not.toHaveBeenCalled();
+  });
+
+  // GUARDREC-1, 8A-F3: one login can hold two guardian records linked to the
+  // same child, and the removal takes both. The audit row names every one.
+  test('GUARDREC-1 the audit row and the answer name every guardian record whose link was removed', async () => {
+    mockRemoveLink.mockResolvedValue({ parentId: 'par-a', parentIds: ['par-a', 'par-b'], athleteId: 'ath-2' });
+
+    const response = await DELETE(jsonRequest('DELETE', { account_id: 'dana@example.com', athlete_id: 'ath-2' }));
+    const payload = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(payload).toEqual({ ok: true, account_id: 'dana@example.com', parent_id: 'par-a', parent_ids: ['par-a', 'par-b'], athlete_id: 'ath-2' });
+    expect(mockAudit).toHaveBeenCalledTimes(1);
+    expect(mockAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entity_type: 'account',
+        entity_id: 'dana@example.com',
+        details: {
+          action: 'organization_admin_remove_guardian_link',
+          guardian_parent_id: 'par-a',
+          guardian_parent_ids: ['par-a', 'par-b'],
+          guardian_athlete_id: 'ath-2',
+        },
+      }),
+    );
+  });
+
+  test('GUARDREC-1 a one-link removal names its one record in guardian_parent_ids too', async () => {
+    mockRemoveLink.mockResolvedValue({ parentId: 'par-1', athleteId: 'ath-2' });
+
+    const response = await DELETE(jsonRequest('DELETE', { account_id: 'dana@example.com', athlete_id: 'ath-2' }));
+
+    expect(response.status).toBe(200);
+    expect((await response.json()).parent_ids).toEqual(['par-1']);
+    expect(mockAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        details: expect.objectContaining({ guardian_parent_id: 'par-1', guardian_parent_ids: ['par-1'] }),
+      }),
+    );
   });
 
   test('a parent_id alone, with no athlete, is refused', async () => {
