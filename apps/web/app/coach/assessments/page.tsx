@@ -10,6 +10,7 @@ import { formatGymDay } from '@/src/lib/gymTime';
 import BackHome from '@/components/BackHome';
 import AthleticismTestsPanel from '@/components/AthleticismTestsPanel';
 import MobilityTestsPanel from '@/components/MobilityTestsPanel';
+import ImportedTestsPanel, { type ImportedResultInfo, type ImportedTestInfo } from '@/components/ImportedTestsPanel';
 import RetestTrainingPanel from '@/components/RetestTrainingPanel';
 import { ASSESSMENTS_PAGE } from '@/components/athleteRecordPages';
 import { takeArrivalAthlete } from '@/components/decisionLoopArrival';
@@ -122,6 +123,11 @@ interface AssessmentPayload {
   rating_levels: RatingLevel[];
   history: HistoryEntry[];
   history_truncated?: boolean;
+  /** TESTREC-1 PR b: the three imported tests, this athlete's saved results of them (coach side only). */
+  imported_tests?: ImportedTestInfo[];
+  imported_results?: ImportedResultInfo[];
+  imported_results_truncated?: boolean;
+  imported_unavailable?: boolean;
   /** Absent with skill_ratings_went_back_unavailable when the server could not check. */
   skill_ratings_went_back?: WentBackPair[];
   skill_ratings_went_back_unavailable?: boolean;
@@ -482,18 +488,26 @@ export default function CoachAssessmentsPage() {
       r.protocol_id.startsWith(SKILL_RATING_PREFIX)
       || data.jump_protocols.some((p) => p.protocol_id === r.protocol_id)
       || (data.timed_protocols ?? []).some((p) => p.protocol_id === r.protocol_id)
+      || (data.imported_tests ?? []).some((t) => t.loaded && t.protocol_id === r.protocol_id)
     );
     // The gym's own tests are all saved at PROTOCOL_VERSION 1 (assessmentResults.ts); a request for
     // another version cannot be answered by a result saved here, and the server would refuse it.
     const versionOk = r.protocol_version == null || r.protocol_version === 1;
-    const results = versionOk ? (data?.history ?? []).filter((h) => h.protocol_id === r.protocol_id) : [];
+    const results: { id: string; on: string; text: string }[] = [
+      ...(versionOk ? (data?.history ?? []).filter((h) => h.protocol_id === r.protocol_id) : [])
+        .map((h) => ({ id: h.assessment_id, on: h.administered_on, text: String(h.value) })),
+      // The imported tests carry their own version, so each result is matched to the request's.
+      ...(data?.imported_results ?? [])
+        .filter((i) => i.protocol_id === r.protocol_id && (r.protocol_version == null || i.protocol_version === r.protocol_version))
+        .map((i) => ({ id: i.assessment_id, on: i.administered_on, text: `${i.value} ${i.unit}` })),
+    ];
     if (results.length === 0) {
       if (!data) return null;
       return (
         <span className="block t-body text-[color:var(--bone-300)]">
-          {!recordedHere || !versionOk
+          {!recordedHere || (!versionOk && !(data.imported_tests ?? []).some((t) => t.protocol_id === r.protocol_id))
             ? 'This screen cannot close a request for this test yet.'
-            : data.history_truncated
+            : data.history_truncated || data.imported_results_truncated
               ? 'Older results are not shown here, so this screen cannot tell whether one was saved.'
               : 'Save the result first.'}
         </span>
@@ -510,9 +524,9 @@ export default function CoachAssessmentsPage() {
       <fieldset className="mt-[var(--s2)] space-y-[var(--s2)]">
         <legend className="t-label">Which saved result answers this request?</legend>
         {results.map((h) => (
-          <label key={h.assessment_id} className="flex items-center gap-[var(--s2)]">
-            <input type="radio" name={`close-${r.request_id}`} value={h.assessment_id} checked={closePick === h.assessment_id} onChange={() => setClosePick(h.assessment_id)} />
-            <span>{day(h.administered_on)} · {h.value}</span>
+          <label key={h.id} className="flex items-center gap-[var(--s2)]">
+            <input type="radio" name={`close-${r.request_id}`} value={h.id} checked={closePick === h.id} onChange={() => setClosePick(h.id)} />
+            <span>{day(h.on)} · {h.text}</span>
           </label>
         ))}
         <div className="flex gap-[var(--s2)]">
@@ -900,6 +914,18 @@ export default function CoachAssessmentsPage() {
         )}
 
         {athleteId && <AthleticismTestsPanel key={`timed-${athleteId}`} athleteId={athleteId} athleteName={athleteName} onSaved={bumpRetest} />}
+        {athleteId && data && dataState === 'loaded' && (
+          <ImportedTestsPanel
+            key={`imported-${athleteId}`}
+            athleteId={athleteId}
+            athleteName={athleteName}
+            tests={data.imported_tests ?? []}
+            results={data.imported_results ?? []}
+            truncated={!!data.imported_results_truncated}
+            unavailable={!!data.imported_unavailable}
+            onSaved={async () => { bumpRetest(); await Promise.all([loadAthlete(athleteId, true), loadQueue(athleteId, true)]); }}
+          />
+        )}
         {athleteId && <MobilityTestsPanel key={`mobility-${athleteId}`} athleteId={athleteId} athleteName={athleteName} onSaved={bumpRetest} />}
         {athleteId && <RetestTrainingPanel key={`retest-${athleteId}`} athleteId={athleteId} athleteName={athleteName} revision={retestRevision} />}
       </div>

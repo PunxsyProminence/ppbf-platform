@@ -10,7 +10,9 @@ import {
   resolveFamilyReader,
 } from '@/src/server/pilot/familyGuardianView';
 import {
+  ASSESSMENT_WITHHELD_CLAUSE,
   assessmentColumnsForReader,
+  withheldAssessmentProtocolIdsForReader,
   coachObservationColumnsForReader,
   coachObservationNoteTypesForReader,
   emergencyContactColumnsForReader,
@@ -108,8 +110,8 @@ export async function POST(request: NextRequest) {
       // the four that move to staff and the stated harm for each.
       query(
         `select ${assessmentColumns.join(', ')} from pilot.assessments
-         where organization_id = $1 and athlete_id = $2 order by created_at desc`,
-        [principal.organizationId, athleteId],
+         where organization_id = $1 and athlete_id = $2 ${ASSESSMENT_WITHHELD_CLAUSE} order by created_at desc`,
+        [principal.organizationId, athleteId, withheldAssessmentProtocolIdsForReader(principal.role)],
       ),
       query(
         `select ${attendanceColumns.join(', ')} from pilot.attendance

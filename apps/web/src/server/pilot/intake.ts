@@ -1597,6 +1597,25 @@ export const ASSESSMENT_STAFF_COLUMNS = [
   'conditions_note',
 ] as const;
 
+/**
+ * TESTREC-1 (PR b): ASSESSMENT ROWS WHOSE PROTOCOL A FAMILY READER NEVER GETS. A sum of skinfolds
+ * is a body measurement; OD-2026-10-17-026 keeps skinfolds in the app and does not say who may see
+ * them, so (App Overwatch's decision on PR #2712, NOT Jason's ruling; it goes on his end review)
+ * the athlete and parent do not get the row at all: no value, no date, no protocol id. Coach and
+ * organization admin reads are unchanged. A caller that names no role, or any role other than
+ * those two, has these rows withheld. Both readers of pilot.assessments in this file's family
+ * (the domain-get route and getIntakeCaseAggregate) take the list from here.
+ */
+export const FAMILY_WITHHELD_ASSESSMENT_PROTOCOL_IDS = ['PP-T17'] as const;
+
+export function withheldAssessmentProtocolIdsForReader(role: PilotRole | null | undefined): string[] {
+  if (role && (isOrganizationAdminRole(role) || role === 'coach')) return [];
+  return [...FAMILY_WITHHELD_ASSESSMENT_PROTOCOL_IDS];
+}
+
+/** The where-clause tail for a read of pilot.assessments, with the withheld list as `$3`. */
+export const ASSESSMENT_WITHHELD_CLAUSE = 'and (protocol_id is null or protocol_id <> all($3::text[]))';
+
 export function assessmentColumnsForReader(role: PilotRole): string[] {
   if (isOrganizationAdminRole(role) || role === 'coach') {
     return [...ASSESSMENT_IDENTITY_COLUMNS, ...ASSESSMENT_STAFF_COLUMNS];
@@ -2342,8 +2361,8 @@ export async function getIntakeCaseAggregate(
     ),
     query(
       `select ${assessmentColumns.join(', ')} from pilot.assessments
-       where organization_id = $1 and athlete_id = $2 order by created_at desc`,
-      [organizationId, intakeCase.primary_athlete_id],
+       where organization_id = $1 and athlete_id = $2 ${ASSESSMENT_WITHHELD_CLAUSE} order by created_at desc`,
+      [organizationId, intakeCase.primary_athlete_id, withheldAssessmentProtocolIdsForReader(readerRole)],
     ),
     query(
       `select ${attendanceColumns.join(', ')} from pilot.attendance
