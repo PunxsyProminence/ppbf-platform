@@ -2,15 +2,16 @@
  * @jest-environment jsdom
  */
 
-import type { ReactElement } from 'react';
+import { StrictMode, type ReactElement } from 'react';
 import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
-import SessionScriptLiveDelivery, { RUN_GONE } from './SessionScriptLiveDelivery';
+import SessionScriptLiveDelivery, { NOTES_KEPT_OFF_PAGE, OLDER_NOTES_WORDS, RUN_GONE } from './SessionScriptLiveDelivery';
 import SaveQueueNotice, { FAILED_WORDS, UNKNOWN_WORDS, WAITING_WORDS } from './SaveQueueNotice';
 import { unknownOffPage } from './SessionRunClass';
 import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
 import { RESEND_MS, keepSave, readSaveQueue, resetSaveQueueForTests } from '@/src/lib/saveQueue';
+import { resetFinishNotesForTests } from '@/src/lib/finishNotesKept';
 import type { LiveSessionScriptRun } from '@/src/server/pilot/sessionScriptRuns';
 import { REQUIRES_FLOOR_VALIDATION_PROVENANCE } from '@/src/lib/drillFloorValidation';
 
@@ -4187,5 +4188,365 @@ describe('the contact levels at End session (lane SP14)', () => {
       ...settledRow,
       levels: { answer: null, names: { 'ath-1': 'Ada Reyes', 'ath-2': 'Ben Ortiz' }, sentSparring: true },
     });
+  });
+});
+
+// LIVESESS-1 PR a (App Overwatch's ruling in the wave 2 brief; OVERWATCH GO on #2705): End session
+// refused because someone marked here was not on the levels list saves nothing. The coach's notes come
+// back to the End session form and stay on this page until a finish is saved or the coach clears
+// them, for the account that typed them only. A field typed in since keeps its new text.
+describe('refused finish keeps the notes', () => {
+  const NOT_SHOWN = () => jsonResponse({ error: 'SESSION_RUN_PRESENT_NOT_SHOWN', athlete_ids: ['ath-1'] }, false, 409);
+  const OLD = { deviation: 'Cut round three short', worked: 'Slip drill landed', didNot: 'Pace on the bags' };
+  let account = 'acct-a';
+  const session = () => jsonResponse({ authenticated: true, account_id: account });
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    account = 'acct-a';
+    createPersistentRoleSession('coach');
+    resetSaveQueueForTests();
+    resetFinishNotesForTests();
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    act(() => {
+      resetSaveQueueForTests();
+      resetFinishNotesForTests();
+    });
+  });
+
+  async function wait(ms: number) {
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(ms);
+    });
+  }
+
+  async function click(name: string) {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name }));
+      await jest.advanceTimersByTimeAsync(0);
+    });
+  }
+
+  function type(label: string, value: string) {
+    act(() => {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    });
+  }
+
+  function typeAll() {
+    type('Deviation from the plan', OLD.deviation);
+    type('What worked', OLD.worked);
+    type('What did not', OLD.didNot);
+  }
+
+  function fields() {
+    return ['Deviation from the plan', 'What worked', 'What did not'].map((label) => (screen.getByLabelText(label) as HTMLTextAreaElement).value);
+  }
+
+  async function mountConsole(run = liveRun(), strict = false) {
+    let view: ReturnType<typeof render> | undefined;
+    const element = <SessionScriptLiveDelivery initialRun={run} onSettled={jest.fn()} onRunGone={jest.fn()} />;
+    await act(async () => {
+      view = render(strict ? <StrictMode>{element}</StrictMode> : element);
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    return view!;
+  }
+
+  async function mountNotice() {
+    await act(async () => {
+      render(<SaveQueueNotice />);
+    });
+  }
+
+  function finishBodies(fetchMock: jest.Mock) {
+    return patchCalls(fetchMock).filter((body) => body.action === 'finish');
+  }
+
+  // Offline when End session is tapped, then the coach leaves the class screen; the kept finish is
+  // refused once it gets through.
+  async function refusedOffPage() {
+    let sends = 0;
+    const fetchMock = mockFetch({
+      session,
+      patch: () => {
+        sends += 1;
+        if (sends === 1) throw new TypeError('Failed to fetch');
+        return NOT_SHOWN();
+      },
+    });
+    await mountNotice();
+    const first = await mountConsole();
+    await click('End session...');
+    typeAll();
+    await click('Record as completed');
+    act(() => { first.unmount(); });
+    await wait(RESEND_MS);
+    return fetchMock;
+  }
+
+  it('refused off the page: the class screen opened again has the three notes back in the open End session form', async () => {
+    const fetchMock = await refusedOffPage();
+    expect(finishBodies(fetchMock)).toHaveLength(2);
+    expect(document.body.textContent).toContain(NOTES_KEPT_OFF_PAGE);
+    await mountConsole();
+    expect(fields()).toEqual([OLD.deviation, OLD.worked, OLD.didNot]);
+    expect(screen.getByRole('button', { name: 'Record as completed' })).toBeEnabled();
+    expect(screen.queryByTestId('older-finish-notes')).toBeNull();
+  });
+
+  it('refused on the page, then the coach leaves and comes back: the notes are back', async () => {
+    mockFetch({ session, patch: NOT_SHOWN });
+    const first = await mountConsole();
+    await click('End session...');
+    typeAll();
+    await click('Record as completed');
+    expect(fields()).toEqual([OLD.deviation, OLD.worked, OLD.didNot]);
+    act(() => { first.unmount(); });
+    await mountConsole();
+    expect(fields()).toEqual([OLD.deviation, OLD.worked, OLD.didNot]);
+  });
+
+  it('new text typed since is never overwritten: the older text is shown below, said, and can be cleared; the finish sends the new text only', async () => {
+    let sends = 0;
+    let refuse = true;
+    const fetchMock = mockFetch({
+      session,
+      patch: () => {
+        sends += 1;
+        if (sends === 1) throw new TypeError('Failed to fetch');
+        return refuse ? NOT_SHOWN() : jsonResponse({ run: { ...liveRun(), run_state: 'completed', ended_at: 'x' } });
+      },
+    });
+    await mountNotice();
+    const first = await mountConsole();
+    await click('End session...');
+    typeAll();
+    await click('Record as completed');
+    act(() => { first.unmount(); });
+    // Back on the class screen before the kept finish is answered: the coach types a new deviation.
+    await mountConsole();
+    await click('End session...');
+    type('Deviation from the plan', 'Ran it as planned after all');
+    await wait(RESEND_MS);
+    expect(fields()).toEqual(['Ran it as planned after all', OLD.worked, OLD.didNot]);
+    const older = screen.getByTestId('older-finish-notes');
+    expect(older).toHaveTextContent(OLDER_NOTES_WORDS);
+    expect(older).toHaveTextContent(`Deviation from the plan${OLD.deviation}`);
+    expect(older).not.toHaveTextContent(OLD.worked);
+    refuse = false;
+    await click('Record as completed');
+    const last = finishBodies(fetchMock).at(-1)!;
+    expect(last).toEqual(expect.objectContaining({ deviation_note: 'Ran it as planned after all', what_worked: OLD.worked, what_did_not: OLD.didNot }));
+    expect(JSON.stringify(last)).not.toContain(OLD.deviation);
+  });
+
+  it('"Clear older notes" takes the older text away, and it does not come back after leaving', async () => {
+    let sends = 0;
+    mockFetch({ session, patch: () => { sends += 1; if (sends === 1) throw new TypeError('Failed to fetch'); return NOT_SHOWN(); } });
+    const first = await mountConsole();
+    await click('End session...');
+    typeAll();
+    await click('Record as completed');
+    act(() => { first.unmount(); });
+    const second = await mountConsole();
+    await click('End session...');
+    type('What worked', 'Footwork');
+    await wait(RESEND_MS);
+    expect(screen.getByTestId('older-finish-notes')).toHaveTextContent(OLD.worked);
+    await click('Clear older notes');
+    expect(screen.queryByTestId('older-finish-notes')).toBeNull();
+    act(() => { second.unmount(); });
+    await mountConsole();
+    expect(fields()).toEqual([OLD.deviation, 'Footwork', OLD.didNot]);
+    expect(screen.queryByTestId('older-finish-notes')).toBeNull();
+  });
+
+  it('another account signed in before the return: the form is empty, no note is anywhere on the page, and their End session sends none', async () => {
+    const fetchMock = await refusedOffPage();
+    account = 'acct-b';
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    await mountConsole();
+    await click('End session...');
+    expect(fields()).toEqual(['', '', '']);
+    for (const text of Object.values(OLD)) expect(document.body.textContent).not.toContain(text);
+    mockFetch({ session, patch: () => jsonResponse({ run: { ...liveRun(), run_state: 'completed', ended_at: 'x' } }) });
+    await click('Record as completed');
+    const sent = [...finishBodies(fetchMock), ...finishBodies(global.fetch as unknown as jest.Mock)].at(-1)!;
+    expect(sent).not.toHaveProperty('deviation_note');
+    expect(sent).not.toHaveProperty('what_worked');
+    expect(sent).not.toHaveProperty('what_did_not');
+  });
+
+  it('another account signed in while the notes are back in the form: they go from the form, older text too', async () => {
+    let sends = 0;
+    mockFetch({ session, patch: () => { sends += 1; if (sends === 1) throw new TypeError('Failed to fetch'); return NOT_SHOWN(); } });
+    const first = await mountConsole();
+    await click('End session...');
+    typeAll();
+    await click('Record as completed');
+    act(() => { first.unmount(); });
+    await mountConsole();
+    await click('End session...');
+    type('What did not', 'Nothing');
+    await wait(RESEND_MS);
+    expect(fields()).toEqual([OLD.deviation, OLD.worked, 'Nothing']);
+    account = 'acct-b';
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    for (const text of Object.values(OLD)) expect(document.body.textContent).not.toContain(text);
+    expect(screen.queryByTestId('older-finish-notes')).toBeNull();
+  });
+
+  it('while the page checks again who is signed in, the notes are not shown; confirmed as the same account, they come back', async () => {
+    await refusedOffPage();
+    const held: Array<() => void> = [];
+    mockFetch({
+      session: () => new Promise<Response>((resolve) => { held.push(() => resolve(jsonResponse({ authenticated: true, account_id: 'acct-a' }))); }),
+      patch: NOT_SHOWN,
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    await mountConsole();
+    expect(screen.queryByLabelText('Deviation from the plan')).toBeNull();
+    for (const text of Object.values(OLD)) expect(document.body.textContent).not.toContain(text);
+    await act(async () => {
+      for (const answer of held.splice(0)) answer();
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(fields()).toEqual([OLD.deviation, OLD.worked, OLD.didNot]);
+  });
+
+  it('the coach clears the three notes and leaves: nothing comes back', async () => {
+    mockFetch({ session, patch: NOT_SHOWN });
+    const kept = await mountConsole();
+    await click('End session...');
+    typeAll();
+    await click('Record as completed');
+    // Kept, as the control: leaving and coming back has them.
+    act(() => { kept.unmount(); });
+    const first = await mountConsole();
+    expect(fields()).toEqual([OLD.deviation, OLD.worked, OLD.didNot]);
+    type('Deviation from the plan', '');
+    type('What worked', '');
+    type('What did not', '');
+    act(() => { first.unmount(); });
+    await mountConsole();
+    expect(screen.queryByLabelText('Deviation from the plan')).toBeNull();
+  });
+
+  it('a finish of the run saved after the refusal: nothing is kept', async () => {
+    let sends = 0;
+    mockFetch({ session, patch: () => { sends += 1; return sends === 1 ? NOT_SHOWN() : jsonResponse({ run: { ...liveRun(), run_state: 'completed', ended_at: 'x' } }); } });
+    const first = await mountConsole();
+    await click('End session...');
+    typeAll();
+    await click('Record as completed');
+    await click('Record as completed');
+    expect(sends).toBe(2);
+    act(() => { first.unmount(); });
+    await mountConsole();
+    expect(screen.queryByLabelText('Deviation from the plan')).toBeNull();
+  });
+
+  // Reviewer A, finding 1: the most common case, refused while the console is still open.
+  it('refused on the page, then another account signs in: the form empties and their End session sends none of the notes', async () => {
+    let refuse = true;
+    const fetchMock = mockFetch({ session, patch: () => (refuse ? NOT_SHOWN() : jsonResponse({ run: { ...liveRun(), run_state: 'completed', ended_at: 'x' } })) });
+    await mountConsole();
+    await click('End session...');
+    typeAll();
+    await click('Record as completed');
+    expect(fields()).toEqual([OLD.deviation, OLD.worked, OLD.didNot]);
+    account = 'acct-b';
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(fields()).toEqual(['', '', '']);
+    for (const text of Object.values(OLD)) expect(document.body.textContent).not.toContain(text);
+    refuse = false;
+    await click('Record as completed');
+    const sent = finishBodies(fetchMock).at(-1)!;
+    expect(sent).not.toHaveProperty('deviation_note');
+    expect(sent).not.toHaveProperty('what_worked');
+    expect(sent).not.toHaveProperty('what_did_not');
+  });
+
+  // Reviewer A, finding 2: strict mode runs each effect's cleanup once before the form re-renders.
+  it('in strict mode the notes come back, and leaving again keeps them', async () => {
+    await refusedOffPage();
+    const second = await mountConsole(liveRun(), true);
+    expect(fields()).toEqual([OLD.deviation, OLD.worked, OLD.didNot]);
+    act(() => { second.unmount(); });
+    await mountConsole(liveRun(), true);
+    expect(fields()).toEqual([OLD.deviation, OLD.worked, OLD.didNot]);
+  });
+
+  // Reviewer B, finding 1: the older text is not shown while the page checks again who is signed in.
+  it('the older text is hidden while the account is checked again, and shown again once it is confirmed', async () => {
+    let sends = 0;
+    let hold = false;
+    const held: Array<() => void> = [];
+    mockFetch({
+      session: () => (hold
+        ? new Promise<Response>((resolve) => { held.push(() => resolve(jsonResponse({ authenticated: true, account_id: 'acct-a' }))); })
+        : jsonResponse({ authenticated: true, account_id: 'acct-a' })),
+      patch: () => { sends += 1; if (sends === 1) throw new TypeError('Failed to fetch'); return NOT_SHOWN(); },
+    });
+    const first = await mountConsole();
+    await click('End session...');
+    typeAll();
+    await click('Record as completed');
+    act(() => { first.unmount(); });
+    await mountConsole();
+    await click('End session...');
+    type('What worked', 'Footwork');
+    await wait(RESEND_MS);
+    expect(screen.getByTestId('older-finish-notes')).toHaveTextContent(OLD.worked);
+    hold = true;
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.queryByTestId('older-finish-notes')).toBeNull();
+    await act(async () => {
+      for (const answer of held.splice(0)) answer();
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByTestId('older-finish-notes')).toHaveTextContent(OLD.worked);
+  });
+
+  it('another run\'s console never shows them', async () => {
+    await refusedOffPage();
+    await mountConsole(liveRun({ run_id: 'ssrun_2' }));
+    expect(screen.queryByLabelText('Deviation from the plan')).toBeNull();
+    for (const text of Object.values(OLD)) expect(document.body.textContent).not.toContain(text);
+  });
+
+  it('a finish sent while nobody is confirmed signed in keeps nothing after its refusal', async () => {
+    // No session check answers: the queue keeps nothing and the finish is sent once, as before.
+    mockFetch({ patch: NOT_SHOWN });
+    const first = await mountConsole();
+    await click('End session...');
+    typeAll();
+    await click('Record as completed');
+    expect(fields()).toEqual([OLD.deviation, OLD.worked, OLD.didNot]);
+    act(() => { first.unmount(); });
+    mockFetch({ session, patch: NOT_SHOWN });
+    await mountConsole();
+    await wait(0);
+    expect(screen.queryByLabelText('Deviation from the plan')).toBeNull();
   });
 });

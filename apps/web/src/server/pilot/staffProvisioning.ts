@@ -8,7 +8,7 @@ import { clearMicrosoftIdentityOnLoginEmailChangeTx } from './auth';
 import { accountDeletedSql, deletedLoginConflict, isDeletedAccount } from './deletedAccountSignIn';
 import { athleteNotDeletedSql } from './deletedAthletes';
 import { ConflictError } from './errors';
-import { refuseGuardianLinkToAdult } from './guardianAccess';
+import { guardianLinkEnded, refuseGuardianLinkToAdult } from './guardianAccess';
 // The waiver_type string only, not the readers. Imported rather than
 // re-typed because a second copy of 'photo_media' is exactly how one of the
 // two later stops matching the other.
@@ -118,6 +118,13 @@ export interface OrganizationGuardianLink {
   athlete_id: string;
   athlete_full_name: string;
   relationship_to_athlete: string;
+  /**
+   * The athlete is 18 or older on the gym's day, so the link no longer answers
+   * for the guardian (OD-2026-10-07-008). guardianLinkEnded's answer, not a
+   * second age rule; an unknown date of birth reads as a minor, so not ended.
+   * The date of birth itself stays on the server.
+   */
+  link_ended: boolean;
 }
 
 export interface OrganizationMember {
@@ -1261,13 +1268,14 @@ export async function listOrganizationMembers(
  * account.
  */
 export async function listOrganizationGuardianLinks(organizationId: string): Promise<OrganizationGuardianLink[]> {
-  return query<OrganizationGuardianLink>(
+  const rows = await query<Omit<OrganizationGuardianLink, 'link_ended'> & { dob: string | null }>(
     `select
        p.account_id,
        gl.parent_id,
        gl.athlete_id,
        ath.full_name as athlete_full_name,
-       gl.relationship_to_athlete
+       gl.relationship_to_athlete,
+       to_char(ath.dob, 'YYYY-MM-DD') as dob
      from pilot.guardian_links gl
      join pilot.parents p
        on p.organization_id = gl.organization_id and p.parent_id = gl.parent_id
@@ -1278,4 +1286,5 @@ export async function listOrganizationGuardianLinks(organizationId: string): Pro
      order by p.account_id asc, ath.full_name asc`,
     [organizationId],
   );
+  return rows.map(({ dob, ...link }) => ({ ...link, link_ended: guardianLinkEnded(dob) }));
 }

@@ -12,6 +12,7 @@ import type {
 import { query, queryOne, withTransaction } from './db';
 import { ConflictError, ForbiddenError } from './errors';
 import { assertSessionClearOfMedicalRestriction } from './medicalRestrictions';
+import type { PilotSessionWrite } from './validation';
 
 export async function getAthleteById(organizationId: string, athleteId: string): Promise<PilotAthlete | null> {
   return queryOne<PilotAthlete>('select * from pilot.athletes where organization_id = $1 and athlete_id = $2', [organizationId, athleteId]);
@@ -248,7 +249,7 @@ export const SESSION_NOTE_NOT_WRITER_MESSAGE =
 
 export async function upsertSession(
   organizationId: string,
-  payload: PilotSession,
+  payload: PilotSessionWrite,
   guard: SessionWriteGuard,
   options: SessionWriteOptions = {},
 ): Promise<void> {
@@ -274,7 +275,7 @@ export async function upsertSession(
 /** upsertSession's write, after the medical gate; on `client` when given. */
 async function writeSessionRow(
   organizationId: string,
-  payload: PilotSession,
+  payload: PilotSessionWrite,
   guard: SessionWriteGuard,
   options: SessionWriteOptions,
   client?: PoolClient,
@@ -291,7 +292,8 @@ async function writeSessionRow(
     // Writer-only note edits (OD-2026-10-06-025 ruling 4) are enforced in
     // the UPDATE's own WHERE, not by a read beforehand: a caller who is not
     // the writer ($13 false) matches the row only while the text they sent
-    // equals the stored text (spaces, tabs and line breaks at the ends ignored,
+    // (if they sent one: $20 false is no note, nothing to change) equals the
+    // stored text (spaces, tabs and line breaks at the ends ignored,
     // the same set the JS trim below removes: the validator
     // trims, older rows may not be) AND the session stays with its athlete
     // ($3 = $10). The second half is the review finding that moving a session
@@ -312,7 +314,12 @@ async function writeSessionRow(
            -- them as before.
            rpe = case when not $8::boolean and completed_flag and not $19::boolean then rpe else $5 end,
            rpe_method = case when not $8::boolean and completed_flag and not $19::boolean then rpe_method else $6 end,
-           notes = case when $13::boolean then $7 else notes end,
+           -- $20 says whether the caller sent a note at all (ENDTRAIN-1,
+           -- 31A-F3). Absent leaves the stored note exactly as it is, for
+           -- every caller: check-out sends none, so it can no longer write
+           -- back a note its page last knew over a withdrawal made elsewhere
+           -- (OD-2026-09-25-001).
+           notes = case when $13::boolean and $20::boolean then $7 else notes end,
            -- A closed row stays closed unless the caller asked to reopen it
            -- ($19, SessionWriteOptions.reopen): a note write sends false
            -- because the page thinks the session is open, and must not
@@ -348,7 +355,7 @@ async function writeSessionRow(
            last_activity_at = case when ($8::boolean or (completed_flag and not $19::boolean)) then last_activity_at else null end,
            inactivity_minutes = case when ($8::boolean or (completed_flag and not $19::boolean)) then inactivity_minutes else null end
        where organization_id = $1 and session_id = $2 and athlete_id = $10
-         and ($13::boolean or (btrim(notes, ' ' || chr(9) || chr(13) || chr(10)) = $7 and $3 = $10))
+         and ($13::boolean or ((not $20::boolean or btrim(notes, ' ' || chr(9) || chr(13) || chr(10)) = $7) and $3 = $10))
        returning session_id`,
       [
         organizationId,
@@ -357,7 +364,7 @@ async function writeSessionRow(
         payload.date,
         payload.rpe,
         payload.rpe_method,
-        payload.notes,
+        payload.notes ?? null,
         payload.completed_flag,
         payload.updated_at,
         guard.expectedAthleteId,
@@ -370,6 +377,7 @@ async function writeSessionRow(
         payload.enjoyment !== undefined,
         payload.enjoyment ?? null,
         options.reopen === true,
+        payload.notes !== undefined,
       ],
     );
     if (updated.length === 0) {
@@ -383,13 +391,22 @@ async function writeSessionRow(
         const stored = client
           ? (await client.query<{ notes: string }>(storedSql, storedParams)).rows[0] ?? null
           : await queryOne<{ notes: string }>(storedSql, storedParams);
-        if (stored && (stored.notes.trim() !== payload.notes || payload.athlete_id !== guard.expectedAthleteId)) {
+        // A caller who sent no note did not try to change it: only the move
+        // half can be theirs (matches the WHERE's `not $20` above).
+        const noteChanged = payload.notes !== undefined && stored !== null && stored.notes.trim() !== payload.notes;
+        if (stored && (noteChanged || payload.athlete_id !== guard.expectedAthleteId)) {
           throw new ForbiddenError(SESSION_NOTE_NOT_WRITER_MESSAGE, 'SESSION_NOTE_WRITER_ONLY');
         }
       }
       throw new ConflictError('This session changed before the update was applied. Reload it and try again.');
     }
     return;
+  }
+
+  // A new row has nowhere to keep "unchanged" from: only the update route
+  // accepts an absent note (validateSessionPayload's notesOptional).
+  if (payload.notes === undefined) {
+    throw new Error('Missing required fields: notes');
   }
 
   // A row CREATED already completed (a staff-entered past session, the

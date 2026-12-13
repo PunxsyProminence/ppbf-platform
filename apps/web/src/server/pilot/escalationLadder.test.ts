@@ -402,6 +402,14 @@ describe('acknowledgeEscalation / resolveEscalation', () => {
 });
 
 describe('detectRepeatedPatternEscalations', () => {
+  // A once-answer a test leaves unread must not leak into the next describe
+  // (clearAllMocks keeps queued once-answers). query/queryOne have no default
+  // implementation in the mock factory, so a reset loses nothing.
+  afterEach(() => {
+    mockQuery.mockReset();
+    mockQueryOne.mockReset();
+  });
+
   test('files a repeated_pattern escalation for a candidate crossing the threshold', async () => {
     mockQuery
       .mockResolvedValueOnce([
@@ -421,12 +429,68 @@ describe('detectRepeatedPatternEscalations', () => {
     mockQuery.mockResolvedValueOnce([
       { athlete_id: 'ATH-1', trigger_key: 'athlete_pain_report', occurrence_count: 5, max_severity: 'high' },
     ]);
-    mockQueryOne.mockResolvedValueOnce({ escalation_id: 'esc-existing' });
+    mockQueryOne.mockResolvedValueOnce({ status: 'open', resolved_at: null });
 
     const filed = await detectRepeatedPatternEscalations('org-1');
 
     expect(filed).toHaveLength(0);
     expect(currentClient.query).not.toHaveBeenCalled();
+  });
+
+  // Finding 9B-F5: acknowledging a pattern escalation is not a reason to file
+  // it again; a person has it in hand.
+  test('does not refile when the repeated_pattern escalation was acknowledged', async () => {
+    mockQuery.mockResolvedValueOnce([
+      { athlete_id: 'ATH-1', trigger_key: 'athlete_pain_report', occurrence_count: 5, max_severity: 'high' },
+    ]);
+    mockQueryOne.mockResolvedValueOnce({ status: 'acknowledged', resolved_at: null });
+
+    const filed = await detectRepeatedPatternEscalations('org-1');
+
+    expect(filed).toHaveLength(0);
+    expect(mockQueryOne).toHaveBeenCalledTimes(1);
+    expect(currentClient.query).not.toHaveBeenCalled();
+  });
+
+  test('after a resolve, the near misses it was closed over do not file it again', async () => {
+    mockQuery.mockResolvedValueOnce([
+      { athlete_id: 'ATH-1', trigger_key: 'athlete_pain_report', occurrence_count: 5, max_severity: 'high' },
+    ]);
+    mockQueryOne
+      .mockResolvedValueOnce({ status: 'resolved', resolved_at: '2026-12-10 12:00:00+00' })
+      .mockResolvedValueOnce({ occurrence_count: '2', max_severity: 'moderate' }); // under the threshold of 3
+
+    const filed = await detectRepeatedPatternEscalations('org-1');
+
+    expect(filed).toHaveLength(0);
+    const [sql, params] = mockQueryOne.mock.calls[1];
+    expect(sql).toContain('from pilot.shadow_near_misses');
+    expect(sql).toContain('created_at > $5::timestamptz');
+    expect(params).toEqual(['org-1', 'ATH-1', 'athlete_pain_report', 30, '2026-12-10 12:00:00+00']);
+    expect(currentClient.query).not.toHaveBeenCalled();
+  });
+
+  test('after a resolve, a new run reaching the threshold files once, with the new count and severity', async () => {
+    mockQuery.mockResolvedValueOnce([
+      { athlete_id: 'ATH-1', trigger_key: 'athlete_pain_report', occurrence_count: 7, max_severity: 'critical' },
+    ]);
+    mockQueryOne
+      .mockResolvedValueOnce({ status: 'resolved', resolved_at: '2026-12-10 12:00:00+00' })
+      .mockResolvedValueOnce({ occurrence_count: '3', max_severity: 'high' });
+
+    const filed = await detectRepeatedPatternEscalations('org-1');
+
+    expect(filed).toHaveLength(1);
+    expect(filed[0].severity).toBe('high');
+    expect(filed[0].metadata).toEqual({
+      trigger_key: 'athlete_pain_report',
+      occurrence_count: 3,
+      window_days: 30,
+      counted_since: '2026-12-10 12:00:00+00',
+      window_total: 7,
+    });
+    // The reason says what was counted: 3 since the close, 7 in the window.
+    expect(filed[0].reason).toContain("Triggered 'athlete_pain_report' 3 times since the last repeated-pattern escalation for it was closed (7 in the last 30 days)");
   });
 
   test('no candidates crossing the threshold files nothing', async () => {

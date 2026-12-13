@@ -507,6 +507,8 @@ interface StoredSession {
   updatedAt: string;
   /** The check-out time (a manual check-out's, or an auto-close's last activity plus the window). '' when absent. */
   checkedOutAt: string;
+  /** The app closed it after 20 minutes with nothing saved (close_method 'auto_inactivity'), read as the coach's session picker reads it. */
+  closedByApp: boolean;
 }
 
 type StoredSessionLoadState = 'loading' | 'loaded' | 'unavailable';
@@ -905,6 +907,7 @@ function normalizeStoredSession(row: unknown): StoredSession | null {
     createdAt,
     updatedAt: typeof record.updated_at === 'string' ? record.updated_at : '',
     checkedOutAt: typeof record.checked_out_at === 'string' ? record.checked_out_at : '',
+    closedByApp: record.close_method === 'auto_inactivity',
   };
 }
 
@@ -1528,19 +1531,15 @@ export default function AthleteWorkspace() {
      is known to have landed: a stored answer, or a session read that lists it.
      Another athlete or another gym day makes a new one. */
   const pendingStartRef = useRef<{ athleteId: string; sessionId: string; date: string } | null>(null);
-  /* The note the session row holds right now, as far as this tab knows -- what
-     a coach can read. A publication that lands WHILE check-out is waiting on
-     the chain updates it here, synchronously, so the note check-out replays is
-     the latest PUBLISHED one and not the one captured when Check Out was
-     pressed -- that capture predates the wait and would overwrite the newer
-     note with an older one. Kept in step with activeSessionRecord for every
-     other way the record changes (check-in, rehydrate). */
-  const storedNoteRef = useRef<{ sessionId: string; note: string } | null>(null);
-  useEffect(() => {
-    storedNoteRef.current = activeSessionRecord
-      ? { sessionId: activeSessionRecord.sessionId, note: activeSessionRecord.checkInNote }
-      : null;
-  }, [activeSessionRecord]);
+  /* End training held once for a typed note that is not shared (ENDTRAIN-1,
+     31A-F3, Overwatch Q2 A on #2704): the session id it held for. The hold
+     writes nothing; the next press ends training without the note. */
+  const [checkOutHold, setCheckOutHold] = useState<string | null>(null);
+  /* The last note the athlete pressed to share and whether it is still on
+     its way or failed. End training pressed while that very text is on the
+     wire does not hold (the athlete did share it); if the write then fails,
+     the words are still unshared and End training holds after all. */
+  const noteShareRef = useRef<{ value: string; state: 'pending' | 'failed' } | null>(null);
 
   /* The gym's own noises, off unless this browser opted in. play() is safe to
      call unconditionally: it returns false and does nothing when sound is off,
@@ -1598,6 +1597,9 @@ export default function AthleteWorkspace() {
     ? rawStoredNote
     : '';
   const notesStored = notesDraft.length > 0 && notesDraft === sharedNote;
+  /* The box holds words the coach cannot read: End training's hold is about
+     these (ENDTRAIN-1, Overwatch Q2 A on #2704). */
+  const unsharedNoteDraft = notesDraft.length > 0 && !notesStored;
   /* The single deliberate action the box offers, or null when there is nothing
      to do. Emptying the box does NOT withdraw on its own -- it offers the
      withdrawal, which is what keeps an accidental clear from erasing what a
@@ -1683,6 +1685,17 @@ export default function AthleteWorkspace() {
   const shownCheckOutFailure = checkOutFailure !== null && activeSessionRecord !== null
     && checkOutFailure.sessionId === activeSessionRecord.sessionId
     ? checkOutFailure.text
+    : null;
+  const shownCheckOutHold = activeSessionRecord !== null && checkOutHold === activeSessionRecord.sessionId
+    && unsharedNoteDraft
+    ? (() => {
+      /* The note box is in the Dashboard's Session Log; End training is also
+         on How I feel today and the Floor, so there the line says where. */
+      const where = activeTab === 'my-dashboard' ? '' : ' in the Session Log on the Dashboard';
+      return noteAction === 'update'
+        ? `Your changed note${where} is not shared yet. Press Update coach to send it to your coach, or press End training again to end without the change.`
+        : `Your note${where} is not shared yet. Press Share with coach to send it to your coach, or press End training again to end without it.`;
+    })()
     : null;
   // Only a successful read is a number. See AthleteCountRead.
   const openCoachWorkRead: AthleteCountRead = assignedWorkError
@@ -2224,9 +2237,9 @@ export default function AthleteWorkspace() {
    * list route orders by date alone, which cannot separate two sessions on the
    * same day, so ordering is redone here on created_at.
    */
-  const loadStoredSessions = useCallback(async () => {
+  const loadStoredSessions = useCallback(async (): Promise<StoredSession[] | null> => {
     if (!backendAthleteId) {
-      return;
+      return null;
     }
 
     setStoredSessionLoad('loading');
@@ -2292,11 +2305,13 @@ export default function AthleteWorkspace() {
       }
 
       setStoredSessionLoad('loaded');
+      return sessions;
     } catch {
       // "No open session" and "could not ask" have to stay distinguishable:
       // the first offers a check-in, the second must not claim the athlete is
       // checked out when nobody knows.
       setStoredSessionLoad('unavailable');
+      return null;
     }
   }, [backendAthleteId]);
 
@@ -2436,13 +2451,26 @@ export default function AthleteWorkspace() {
     setNotesSaveState('saving');
     setNotesFailedDraft(null);
 
+    noteShareRef.current = { value, state: 'pending' };
     const write = async () => {
       // Queued behind an earlier publish, and check-out began meanwhile.
-      if (checkingOutRef.current) return;
+      if (checkingOutRef.current) {
+        if (noteShareRef.current?.value === value) noteShareRef.current = { value, state: 'failed' };
+        // Said, and the button given back: a check-out that then holds for
+        // this note leaves it on screen, unsent, and sharable again.
+        setNotesSaveState('failed');
+        setNotesFailedDraft(attemptedDraft);
+        return;
+      }
       const landed = await writeSessionNote(record, value);
+      if (noteShareRef.current?.value === value) {
+        noteShareRef.current = landed ? null : { value, state: 'failed' };
+      }
 
       if (landed) {
-        storedNoteRef.current = { sessionId: record.sessionId, note: value };
+        // Shared: the hold, if any, is over (a later unshared change gets
+        // its own first press).
+        setCheckOutHold(null);
         setActiveSessionRecord((current) => (
           current && current.sessionId === record.sessionId
             ? { ...current, checkInNote: value }
@@ -2450,8 +2478,8 @@ export default function AthleteWorkspace() {
         ));
         setNotesSaveState('saved');
       } else {
-        /* Only the UI state fails here. activeSessionRecord and storedNoteRef
-           still hold what the server took last, which is what a coach can
+        /* Only the UI state fails here. activeSessionRecord still holds what
+           the server took last, which is what a coach can
            read, and nothing in this state machine may overwrite that. */
         setNotesSaveState('failed');
         setNotesFailedDraft(attemptedDraft);
@@ -2863,6 +2891,17 @@ export default function AthleteWorkspace() {
     if (parsedMinutes.status === 'invalid') {
       return;
     }
+    /* A typed note that is not shared (ENDTRAIN-1, Overwatch Q2 A on #2704).
+       Check-out never sends the box, so ending now would clear it unsaid. The
+       first press holds: nothing is written and the box keeps its text. The
+       next press ends without it. Shared or emptied in between, nothing is
+       left to hold for, and the press ends at once. */
+    const holdDue = unsharedNoteDraft && checkOutHold !== record.sessionId;
+    const shareOnWire = noteShareRef.current?.state === 'pending' && noteShareRef.current.value === notesDraft;
+    if (holdDue && !shareOnWire) {
+      setCheckOutHold(record.sessionId);
+      return;
+    }
     const durationMinutes = parsedMinutes.status === 'valid' ? parsedMinutes.minutes : null;
 
     checkingOutRef.current = true;
@@ -2875,9 +2914,15 @@ export default function AthleteWorkspace() {
       // publication records its own failure in notesSaveState -- so this only
       // waits.
       await sessionWriteChainRef.current;
-      const storedNote = storedNoteRef.current?.sessionId === record.sessionId
-        ? storedNoteRef.current.note
-        : record.checkInNote;
+      // The share this press waited for did not land: the typed note is
+      // still unshared, so this press holds after all (nothing is written) --
+      // also on a second press, since the share was the athlete's last word.
+      // Only a share that was on its way when THIS press came: an older
+      // failure was already said, and the next press ends without it.
+      if (shareOnWire && noteShareRef.current?.state === 'failed' && noteShareRef.current.value === notesDraft) {
+        setCheckOutHold(record.sessionId);
+        return;
+      }
 
       const response = await fetch(`${apiBase()}/api/pilot/sessions/update`, {
         method: 'POST',
@@ -2906,13 +2951,11 @@ export default function AthleteWorkspace() {
           // The athlete's 1-5 enjoyment, or null for "not answered" -- sent
           // explicitly so check-out is the one write that sets it.
           enjoyment,
-          // The last PUBLISHED value, replayed unchanged: check-out never
-          // reads the box, so checking out neither publishes a draft nor
-          // erases what was shared. Read AFTER the wait above, so a
-          // publication that landed during it counts -- see storedNoteRef. On
-          // a session nobody shared a note for, that is the no-note sentinel,
-          // still recognised as the system's in history and by the coach read.
-          notes: storedNote,
+          // No `notes` key (ENDTRAIN-1, 31A-F3). The update route leaves the
+          // stored note exactly as it is when the key is absent, so checking
+          // out neither publishes the box nor sends back a note this tab last
+          // knew -- one withdrawn on another device stays withdrawn
+          // (OD-2026-09-25-001).
           completed_flag: true,
           created_at: record.createdAt,
           updated_at: now.toISOString(),
@@ -2947,15 +2990,20 @@ export default function AthleteWorkspace() {
       const loadLine = rpe === null || durationMinutes === null
         ? ''
         : ` Session load: ${rpe} × ${durationMinutes} = ${rpe * durationMinutes} (effort × minutes; not validated for boxing).`;
-      // Says what is true of the SHARED note, not of the box. Telling an
-      // athlete their coach can read something they only drafted would be the
-      // same lie in the other direction.
-      setBackendSyncMessage((isSystemCheckInNote(storedNote)
-        ? "Logged. That one is on your card."
-        : "Logged. What you shared is on the session for your coach to read.") + effortLine + minutesLine + typeLine + enjoymentLine + loadLine);
       // Re-read rather than trust the write: the recent list below and the
       // "are you still checked in" question are both answered from the server.
-      await loadStoredSessions();
+      const reread = await loadStoredSessions();
+      // Says what is true of the SHARED note as the server now holds it, not
+      // of the box and not of what this tab last knew: a note withdrawn on
+      // another device is not "on the session for your coach" (31A-F3). The
+      // same predicate as sharedNote. A failed re-read says nothing about it.
+      const endedRow = reread?.find((session) => session.sessionId === record.sessionId) ?? null;
+      const noteLine = endedRow === null
+        ? 'Logged.'
+        : endedRow.notes.trim() !== '' && !isSystemCheckInNote(endedRow.notes)
+          ? 'Logged. What you shared is on the session for your coach to read.'
+          : 'Logged. That one is on your card.';
+      setBackendSyncMessage(noteLine + effortLine + minutesLine + typeLine + enjoymentLine + loadLine);
       setEndedAt((count) => count + 1);
       // And the card, which is where a completed session actually lands. This
       // was missing, so the count only moved on the next page load — which is
@@ -3276,13 +3324,20 @@ export default function AthleteWorkspace() {
      stamp the session details show. updated_at is not it -- an auto-close
      writes updated_at at the sweep time. A session with no checked_out_at
      contributes no time (never a guess from updated_at). */
-  const checkedOutStamps = storedSessions
+  const endedToday = storedSessions
     .filter((session) => session.completed && gymDayIso(session.createdAt) === gymToday)
-    .map((session) => Date.parse(session.checkedOutAt))
-    .filter((ms) => Number.isFinite(ms));
-  const checkedOutAt = checkedOutStamps.length > 0
-    ? formatGymStamp(new Date(Math.max(...checkedOutStamps)).toISOString())
+    .map((session) => ({ ms: Date.parse(session.checkedOutAt), closedByApp: session.closedByApp }))
+    .filter((ended) => Number.isFinite(ended.ms));
+  const latestEnded = endedToday.length > 0
+    ? endedToday.reduce((latest, ended) => (ended.ms > latest.ms ? ended : latest))
     : null;
+  const checkedOutAt = latestEnded ? formatGymStamp(new Date(latestEnded.ms).toISOString()) : null;
+  /* The app closed it after 20 minutes with nothing saved (31A-F1): said, in
+     the coach's picker's words, so a later End training that finds it closed
+     does not read as an ordinary end. The sweep always stamps
+     checked_out_at (sessionAutoClose.ts), so the session the line's time
+     comes from is the one it speaks for. */
+  const closedByAppLine = latestEnded?.closedByApp ? ', closed by the app' : '';
   /* The rail's line. Until the session read has landed nothing here is known,
      so it says nothing: "Not checked in yet" over a failed read would tell an
      athlete who did check in that they did not.
@@ -3298,7 +3353,7 @@ export default function AthleteWorkspace() {
     : storedSessionLoad !== 'loaded'
       ? null
       : checkedOutToday
-        ? (checkedOutAt ? `Training ended ${checkedOutAt}` : 'Training ended today')
+        ? (checkedOutAt ? `Training ended ${checkedOutAt}${closedByAppLine}` : 'Training ended today')
         : checkInLoading || checkInLoadError !== null
           ? null
           : todayCheckIn
@@ -3358,7 +3413,7 @@ export default function AthleteWorkspace() {
     ? <SparringSymptomCheck context="after_sparring" justCheckedOut={afterSparringCheck} />
     : null;
   const endTraining = athleteIdentityState === 'resolved' && storedSessionLoad === 'loaded' && activeSessionRecord ? (
-    <EndTrainingControl failure={shownCheckOutFailure}>
+    <EndTrainingControl failure={shownCheckOutFailure ?? shownCheckOutHold}>
       {/* POST-SESSION EFFORT (A-FIN-05). Eleven choices, 0 to 10,
           rather than a slider, for the reason the Wellness panel
           gives: a range input always has a position, so it
@@ -3991,15 +4046,17 @@ export default function AthleteWorkspace() {
                 ) : activeSessionRecord ? (
                   <div className="space-y-[var(--s4)]">
                     <p className="text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">Session active since {checkInTime}</p>
-                    {/* Held while check-out is in progress: check-out has already
-                        read what was published, and no publication may start
-                        now, so anything typed here could not be shared before
-                        the session closed. A refused check-out releases it
-                        again. */}
+                    {/* Held while check-out is in progress: check-out sends no
+                        note, and no publication may start now, so anything
+                        typed here could not be shared before the session
+                        closed. A refused check-out releases it again. */}
                     <textarea
                       value={checkInNotes}
                       onChange={(e) => {
                         setCheckInNotes(e.target.value);
+                        // Emptied: nothing is left to hold End training for,
+                        // so a note typed later gets its own first press.
+                        if (e.target.value.trim() === '') setCheckOutHold(null);
                         /* THE FAILURE BELONGS TO THE DRAFT IT WAS SENT FOR.
                            Change the draft and that attempt cannot be retried,
                            so its message goes. Only this flag is reset: what

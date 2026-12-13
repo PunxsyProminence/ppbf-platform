@@ -29,7 +29,7 @@ const ITEM_FIELDS = [
   { key: 'duration_minutes', label: 'Minutes' },
   { key: 'rep_count', label: 'Reps' },
   { key: 'contact_level', label: 'Contact' },
-  { key: 'coach_note', label: 'Note' },
+  { key: 'coach_note', label: 'Note for coaches' },
 ] as const;
 type ItemKey = (typeof ITEM_FIELDS)[number]['key'];
 const NUMBER_ITEM_KEYS: readonly ItemKey[] = ['duration_minutes', 'rep_count'];

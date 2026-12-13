@@ -201,15 +201,17 @@ describe('a panel left open reads the list again when the gym day moves on', () 
     await screen.findByText('In force', { selector: 'span' });
   });
 
-  test('a re-read that fails says the list was not read, never keeps the old state as if read', async () => {
+  test('a re-read that fails keeps the list and says when it was last read; the next good read takes the line away (31B-F7)', async () => {
     let gets = 0;
     calls = [];
     global.fetch = jest.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
       calls.push({ url: String(url), init });
-      if (gets++ === 0) {
+      const call = gets++;
+      if (call === 0) {
         return { ok: true, status: 200, json: async () => ({ ok: true, today: '2026-10-19', restrictions: [{ ...ROW, state: 'not_started' }] }) } as Response;
       }
-      return { ok: false, status: 500, json: async () => ({ error: 'boom' }) } as Response;
+      if (call === 1) return { ok: false, status: 500, json: async () => ({ error: 'boom' }) } as Response;
+      return { ok: true, status: 200, json: async () => ({ ok: true, today: '2026-10-20', restrictions: [{ ...ROW, state: 'in_force' }] }) } as Response;
     }) as unknown as typeof fetch;
     render(<MedicalRestrictionsPanel athletes={ATHLETES} />);
     fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
@@ -217,8 +219,20 @@ describe('a panel left open reads the list again when the gym day moves on', () 
     act(() => {
       window.dispatchEvent(new Event('focus'));
     });
-    await screen.findByText('Not read');
-    expect(screen.queryByText('Starts later')).toBeNull();
+    // 11 PM on 2026-10-19 at the gym (the fake clock), through gymTime.
+    const stale = await screen.findByTestId('medical-restrictions-stale');
+    expect(stale.textContent).toBe('The list could not be read again. This is the list as last read on October 19, 2026 at 11:00 PM.');
+    expect(stale.getAttribute('role')).toBe('status');
+    expect(stale.getAttribute('style')).toContain('font-size: var(--t-md)');
+    expect(screen.getByText('Starts later', { selector: 'span' })).toBeTruthy();
+    expect(screen.queryByText('Not read')).toBeNull();
+    expect(screen.queryByText('No medical restriction on file for this athlete.')).toBeNull();
+
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await screen.findByText('In force', { selector: 'span' });
+    expect(screen.queryByTestId('medical-restrictions-stale')).toBeNull();
   });
 });
 
@@ -695,6 +709,164 @@ describe('a save that gets no answer reads again before it invites a retry (SAVE
     await fillAndSave('fails');
     expect(await screen.findByText(/It is not known whether the restriction record saved, and the screen could not check\. Look at the list before you enter it again\./)).toBeTruthy();
     expect((screen.getByLabelText('Start date') as HTMLInputElement).value).toBe('2026-11-10');
+  });
+});
+
+/* 31B-F7: only the newest read paints, and a failed read after a save is "Not
+   read" -- never an older list standing as if current. */
+describe('only the newest read of the list paints (31B-F7)', () => {
+  const NEW_ROW = { ...ROW, restriction_id: 'f1d5c1aa-0000-4000-8000-0000000000bb', source: 'ringside_affidavit', loss_of_consciousness: 'unknown', note: '', linked_incident_id: null, start_date: '2026-11-10', minimum_end_date: '2026-12-10', state: 'in_force' };
+
+  function fillRecord() {
+    fireEvent.click(screen.getByRole('button', { name: 'Record a restriction' }));
+    fireEvent.change(screen.getByLabelText('Source'), { target: { value: 'ringside_affidavit' } });
+    fireEvent.change(screen.getByLabelText('Loss of consciousness'), { target: { value: 'unknown' } });
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-11-10' } });
+    fireEvent.change(screen.getByLabelText('Minimum end date'), { target: { value: '2026-12-10' } });
+  }
+  const listOf = (restrictions: unknown[]) => ({ ok: true, status: 200, json: async () => ({ ok: true, restrictions }) }) as Response;
+
+  test('a background read begun before a save, landing after the save\'s own re-read, does not paint the older list over it', async () => {
+    createPersistentRoleSession('coach');
+    let gets = 0;
+    let posted = false;
+    let landOld: () => void = () => {};
+    global.fetch = jest.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        posted = true;
+        return { ok: true, status: 200, json: async () => ({ ok: true }) } as Response;
+      }
+      const call = gets++;
+      if (call === 0) return listOf([]);
+      // The background read: held until after the save, then answers with the list from before it.
+      if (call === 1) return new Promise<Response>((resolve) => { landOld = () => resolve(listOf([])); });
+      return listOf(posted ? [NEW_ROW] : []);
+    }) as unknown as typeof fetch;
+    render(<MedicalRestrictionsPanel athletes={ATHLETES} />);
+    await openFor('No medical restriction on file for this athlete.');
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    fillRecord();
+    fireEvent.click(screen.getByRole('button', { name: 'Save restriction' }));
+    await screen.findByText('In force', { selector: 'span' });
+    await act(async () => {
+      landOld();
+    });
+    await act(async () => {});
+    expect(screen.getByText('In force', { selector: 'span' })).toBeTruthy();
+    expect(screen.queryByText('No medical restriction on file for this athlete.')).toBeNull();
+  });
+
+  test('a background read that fails after a newer read began does not cover the newer list with an old error', async () => {
+    createPersistentRoleSession('coach');
+    let gets = 0;
+    let failOld: () => void = () => {};
+    global.fetch = jest.fn(async () => {
+      const call = gets++;
+      if (call === 0) return listOf([]);
+      if (call === 1) return new Promise<Response>((_resolve, reject) => { failOld = () => reject(new TypeError('Failed to fetch')); });
+      return listOf([NEW_ROW]);
+    }) as unknown as typeof fetch;
+    render(<MedicalRestrictionsPanel athletes={ATHLETES} />);
+    await openFor('No medical restriction on file for this athlete.');
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await screen.findByText('In force', { selector: 'span' });
+    await act(async () => {
+      failOld();
+    });
+    await act(async () => {});
+    expect(screen.getByText('In force', { selector: 'span' })).toBeTruthy();
+    expect(screen.queryByTestId('medical-restrictions-stale')).toBeNull();
+    expect(screen.queryByText('Not read')).toBeNull();
+  });
+
+  test('a save that succeeded and whose own re-read fails says "Not read", never the older list as if current (OVERWATCH GO condition 1)', async () => {
+    createPersistentRoleSession('coach');
+    let posted = false;
+    global.fetch = jest.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        posted = true;
+        return { ok: true, status: 200, json: async () => ({ ok: true }) } as Response;
+      }
+      if (posted) return { ok: false, status: 500, json: async () => ({ error: 'boom' }) } as Response;
+      return listOf([]);
+    }) as unknown as typeof fetch;
+    render(<MedicalRestrictionsPanel athletes={ATHLETES} />);
+    await openFor('No medical restriction on file for this athlete.');
+    fillRecord();
+    fireEvent.click(screen.getByRole('button', { name: 'Save restriction' }));
+    await screen.findByText('Not read');
+    expect(screen.queryByText('No medical restriction on file for this athlete.')).toBeNull();
+    expect(screen.queryByTestId('medical-restrictions-stale')).toBeNull();
+  });
+
+  test('an empty list kept after a failed background re-read is never said as "none on file" now', async () => {
+    createPersistentRoleSession('coach');
+    let gets = 0;
+    global.fetch = jest.fn(async () => {
+      if (gets++ === 0) return listOf([]);
+      throw new TypeError('Failed to fetch');
+    }) as unknown as typeof fetch;
+    render(<MedicalRestrictionsPanel athletes={ATHLETES} />);
+    await openFor('No medical restriction on file for this athlete.');
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await screen.findByTestId('medical-restrictions-stale');
+    expect(screen.getByText('No medical restriction was on file when the list was last read.')).toBeTruthy();
+    expect(screen.queryByText('No medical restriction on file for this athlete.')).toBeNull();
+  });
+
+  test('a background read that overtakes a first read still out, and fails, says "Not read", not "Reading" forever', async () => {
+    createPersistentRoleSession('coach');
+    let gets = 0;
+    global.fetch = jest.fn(async () => {
+      if (gets++ === 0) return new Promise<Response>(() => {});
+      throw new TypeError('Failed to fetch');
+    }) as unknown as typeof fetch;
+    render(<MedicalRestrictionsPanel athletes={ATHLETES} />);
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
+    expect(screen.getByText('Reading medical restrictions...')).toBeTruthy();
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await screen.findByText('Not read');
+    expect(screen.queryByTestId('medical-restrictions-stale')).toBeNull();
+    expect(screen.queryByText(/No medical restriction/)).toBeNull();
+  });
+
+  test.each([401, 403, 404])('a background re-read refused with %s clears the list: the viewer may no longer read it', async (status) => {
+    createPersistentRoleSession('coach');
+    let gets = 0;
+    global.fetch = jest.fn(async () => {
+      if (gets++ === 0) return listOf([NEW_ROW]);
+      return { ok: false, status, json: async () => ({}) } as Response;
+    }) as unknown as typeof fetch;
+    render(<MedicalRestrictionsPanel athletes={ATHLETES} />);
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
+    await screen.findByText('In force', { selector: 'span' });
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await screen.findByText('Not read');
+    expect(screen.queryByText('In force', { selector: 'span' })).toBeNull();
+    expect(screen.queryByTestId('medical-restrictions-stale')).toBeNull();
+  });
+
+  test('a first read that fails says "Not read", never "No medical restriction on file", and no last-read line', async () => {
+    createPersistentRoleSession('coach');
+    global.fetch = jest.fn(async () => { throw new TypeError('Failed to fetch'); }) as unknown as typeof fetch;
+    render(<MedicalRestrictionsPanel athletes={ATHLETES} />);
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
+    await screen.findByText('Not read');
+    expect(screen.queryByText('No medical restriction on file for this athlete.')).toBeNull();
+    expect(screen.queryByTestId('medical-restrictions-stale')).toBeNull();
   });
 });
 
