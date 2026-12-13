@@ -1306,7 +1306,10 @@ export async function POST(request: NextRequest) {
       }
       // A new coach is one of the gym's active coaches, the create check. Only
       // the office may name one; a coach's attempt is refused under the lock.
-      if (canManageAll(actor) && next.coach_account_id !== classItem.coach_account_id) {
+      // Checked against both the row read here and the form, so a coach named
+      // again after another edit changed it is checked too (reviewer 2 nit).
+      if (canManageAll(actor) && (next.coach_account_id !== classItem.coach_account_id
+        || next.coach_account_id !== opened.coach_account_id)) {
         await assertActiveCoachAccount(actor.organizationId, next.coach_account_id, 'coach_account_id');
       }
       const audits = await listLatestClassCoverAudits(actor.organizationId, [classId]);

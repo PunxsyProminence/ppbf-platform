@@ -195,6 +195,12 @@ describe('edit_class: the checks create makes', () => {
     expect(mockEdit).not.toHaveBeenCalled();
   });
 
+  test('a coach the form did not open on is checked even when the stored row already names them', async () => {
+    mockGetClass.mockResolvedValue({ ...STORED, coach_account_id: 'acct-coach-2' });
+    await edit({ coach_account_id: 'acct-coach-2' });
+    expect(mockActiveCoach).toHaveBeenCalledWith('org-1', 'acct-coach-2', 'coach_account_id');
+  });
+
   test('the coach left as it is is not re-checked', async () => {
     await edit({ location: 'Ring two' });
     expect(mockActiveCoach).not.toHaveBeenCalled();
