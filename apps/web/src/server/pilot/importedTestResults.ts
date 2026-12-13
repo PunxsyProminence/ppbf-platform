@@ -23,11 +23,17 @@ export interface ImportedTestSpec {
   max: number;
   /** The phrase in the protocol's text that states the unit. */
   unit_phrase: string;
+  /** Said under the number box when the protocol's text allows more than one way to get the number. */
+  entry_note?: string;
 }
 
 export const IMPORTED_TESTS: readonly ImportedTestSpec[] = [
   { protocol_id: 'PP-T17', unit: 'mm', max: 500, unit_phrase: 'Track the raw sum in mm' },
-  { protocol_id: 'PP-T22', unit: 'm/s', max: 10, unit_phrase: 'height/contact-time in m/s' },
+  {
+    protocol_id: 'PP-T22', unit: 'm/s', max: 10, unit_phrase: 'height/contact-time in m/s',
+    // The protocol text also allows flight time ÷ contact time, which is a plain ratio, not m/s.
+    entry_note: 'Enter jump height divided by ground contact time, in m/s. The flight-time version the protocol also allows is a different number and is not recorded here.',
+  },
   { protocol_id: 'PP-T29', unit: 'km/h', max: 30, unit_phrase: 'increasing 0.5 km·h⁻¹ per stage' },
 ];
 export const IMPORTED_TEST_IDS = IMPORTED_TESTS.map((t) => t.protocol_id);
@@ -39,6 +45,8 @@ export interface ImportedTest {
   summary: string;
   unit: string;
   max: number;
+  /** How the number must be worked out, when the protocol allows more than one way. */
+  entry_note: string;
   /** False when this gym has no active row for the test: it can be listed, not recorded. */
   loaded: boolean;
 }
@@ -89,6 +97,7 @@ export async function listImportedTests(organizationId: string): Promise<Importe
       summary: row?.protocol_summary ?? '',
       unit: spec.unit,
       max: spec.max,
+      entry_note: spec.entry_note ?? '',
       loaded: !!row,
     };
   });

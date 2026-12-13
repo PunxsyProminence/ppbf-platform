@@ -14,7 +14,7 @@ import ImportedTestsPanel, { type ImportedResultInfo, type ImportedTestInfo } fr
 
 const TESTS: ImportedTestInfo[] = [
   { protocol_id: 'PP-T17', name: 'Sum of 7 skinfolds', summary: 'Same practitioner, same calipers.', unit: 'mm', max: 500, loaded: true },
-  { protocol_id: 'PP-T22', name: 'Drop jump RSI', summary: 'Step off a box.', unit: 'm/s', max: 10, loaded: true },
+  { protocol_id: 'PP-T22', name: 'Drop jump RSI', summary: 'Step off a box.', unit: 'm/s', max: 10, entry_note: 'Enter jump height divided by ground contact time, in m/s.', loaded: true },
   { protocol_id: 'PP-T29', name: '30-15 IFT', summary: 'Shuttle course.', unit: 'km/h', max: 30, loaded: false },
 ];
 const RESULTS: ImportedResultInfo[] = [
@@ -108,3 +108,12 @@ test('imported test: a gym with none of the three loaded says so and offers no f
   expect(document.body.textContent).toContain('None of these tests is loaded for this gym.');
   expect(screen.queryByRole('button', { name: 'Save result' })).toBeNull();
 });
+
+test('imported test: a test whose protocol allows two ways to get the number says which one the box takes', () => {
+  renderPanel();
+  fireEvent.change(screen.getByLabelText('Test'), { target: { value: 'PP-T22' } });
+  expect(document.body.textContent).toContain('Enter jump height divided by ground contact time, in m/s.');
+  fireEvent.change(screen.getByLabelText('Test'), { target: { value: 'PP-T17' } });
+  expect(document.body.textContent).not.toContain('ground contact time');
+});
+

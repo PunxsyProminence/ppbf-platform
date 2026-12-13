@@ -264,7 +264,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: true, recorded: entries }, { status: 201 });
     }
     throw new ValidationError(
-      "kind must be 'jump', 'timed_test', 'skill_ratings', 'skill_rating_pair_review', 'mobility_readings', 'mobility_test_add' or 'mobility_test_active'.",
+      "kind must be 'jump', 'timed_test', 'skill_ratings', 'skill_rating_pair_review', 'mobility_readings', 'mobility_test_add', 'mobility_test_active' or 'imported_test'.",
       'ASSESSMENT_KIND_INVALID',
     );
   } catch (error) {

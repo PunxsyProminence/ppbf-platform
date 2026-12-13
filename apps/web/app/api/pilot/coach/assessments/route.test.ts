@@ -533,7 +533,7 @@ describe('imported tests (TESTREC-1)', () => {
   const skin = { athlete_id: 'ath-1', kind: 'imported_test', protocol_id: 'PP-T17', value: 88.5, administered_on: '2026-12-01', note: 'same calipers' };
 
   test('imported test: GET lists the three tests and this one athlete\'s results for the session\'s gym, behind the same gate', async () => {
-    importedTestsMock.mockResolvedValue([{ protocol_id: 'PP-T17', name: 'Sum of 7 skinfolds', summary: 's', unit: 'mm', max: 500, loaded: true }]);
+    importedTestsMock.mockResolvedValue([{ protocol_id: 'PP-T17', name: 'Sum of 7 skinfolds', summary: 's', unit: 'mm', max: 500, entry_note: '', loaded: true }]);
     importedResultsMock.mockResolvedValue({ results: [], truncated: false });
     const body = await (await GET(getRequest('?athlete_id=ath-1'))).json();
     expect(accessMock).toHaveBeenCalledWith(expect.objectContaining({ organizationId: 'org-1' }), 'ath-1');

@@ -21,6 +21,7 @@ export interface ImportedTestInfo {
   summary: string;
   unit: string;
   max: number;
+  entry_note?: string;
   loaded: boolean;
 }
 
@@ -146,6 +147,7 @@ export default function ImportedTestsPanel({ athleteId, athleteName, tests, resu
                 <input id="importedDate" type="date" className="input input--kiosk" value={date} onChange={(e) => setDate(e.target.value)} />
               </div>
             </div>
+            {chosen?.entry_note && <p className={`t-body ${muted}`}>{chosen.entry_note}</p>}
             <button type="submit" className="btn min-h-[var(--tap)]" disabled={saving}>Save result</button>
           </form>
         )}

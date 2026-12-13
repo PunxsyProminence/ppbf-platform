@@ -120,6 +120,9 @@ describe('imported test: reading', () => {
     const tests = await listImportedTests('org-1');
     expect(tests.map((t) => [t.protocol_id, t.loaded, t.unit])).toEqual([['PP-T17', false, 'mm'], ['PP-T22', true, 'm/s'], ['PP-T29', false, 'km/h']]);
     expect(mockQuery.mock.calls[0][1]).toEqual(['org-1', ['PP-T17', 'PP-T22', 'PP-T29']]);
+    // PP-T22's text also allows a flight-time ratio that is not m/s, so the coach is told which one the number is.
+    expect(tests[1].entry_note).toContain('jump height divided by ground contact time, in m/s');
+    expect(tests[0].entry_note).toBe('');
   });
 
   test('imported test: results are one athlete\'s own, scoped to the gym, newest first, never a stored empty as 0, and say when older ones exist', async () => {
