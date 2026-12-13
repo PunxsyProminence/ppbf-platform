@@ -124,6 +124,13 @@ function listedIsForm(i: Injury, s: SentInjury): boolean {
   return FORM_FIELDS.every((k) => String(i[k] ?? '') === s[k]);
 }
 
+/* A save that succeeded while the form was changed after the press (HOLDFORM-1,
+   4D-F8): what was sent is saved, and what was typed after it stays in the form,
+   unsaved, as an edit of the saved injury. */
+const UPDATED_LATER_KEPT = 'Injury updated as it was when you pressed Save changes. What you typed after that is still in the form below and is not saved yet: press Save changes to save it.';
+const RECORDED_LATER_KEPT = 'Injury recorded as it was when you pressed Record injury. What you typed after that is still in the form below, as an edit of that injury, and is not saved yet: press Save changes to save it.';
+const RECORDED_LATER_LOST = 'Injury recorded as it was when you pressed Record injury. The change made after that was not saved.';
+
 /** An earlier press of this entry is what saved, and the form was changed after it (OVERWATCH 7399446355; #2457 GO). */
 const SAVED_NOT_CHANGE = 'The connection dropped, and the screen checked again: the injury record saved as an earlier Record injury press sent it. The change made after that was not saved.';
 
@@ -423,6 +430,11 @@ export default function AthleteSafetyPage() {
   useEffect(() => {
     formNow.current = form;
   }, [form]);
+  // The injury open in Edit now, for an answer that lands after the press.
+  const editingNow = useRef<string | null>(null);
+  useEffect(() => {
+    editingNow.current = editing;
+  }, [editing]);
   const fail = (text: string) => setMessage({ text, error: true });
 
   // `keep`: a re-read of the athlete already on screen leaves the list mounted,
@@ -542,9 +554,11 @@ export default function AthleteSafetyPage() {
     })();
   }, [choose]);
 
-  const post = async (body: Record<string, unknown>, done: string) => {
+  const post = async (body: Record<string, unknown>, done: string, pressed: SentInjury | null = null) => {
     // The Record injury entry this press belongs to (none for an update).
     const kept = body.action === 'record' ? recordKey.current : null;
+    // The athlete this press was sent for: an answer never changes another athlete's form.
+    const sentFor = current.current;
     setBusy(true);
     setMessage(null);
     try {
@@ -573,10 +587,46 @@ export default function AthleteSafetyPage() {
         fail(typeof refused?.error === 'string' && refused.error ? refused.error : 'That was not saved.');
         return;
       }
-      recordKey.current = null;
-      setMessage({ text: done, error: false });
-      setForm(EMPTY_FORM);
-      setEditing(null);
+      const answer = (await res.json().catch(() => null)) as { injury?: { injury_id?: unknown; athlete_id?: unknown } } | null;
+      if (body.action === 'mark_entered_in_error') {
+        // Only the injury marked leaves the list. A half-written new injury, an
+        // open Edit of another injury and the Record entry's key stay (4D-F2);
+        // an Edit of the injury marked ends, as that record is gone.
+        if (current.current === sentFor && editingNow.current === body.injury_id) {
+          setForm(EMPTY_FORM);
+          setEditing(null);
+        }
+        setMessage({ text: done, error: false });
+        await load(current.current, true);
+        return;
+      }
+      if (body.action === 'record') recordKey.current = null;
+      if (current.current !== sentFor) {
+        // Another athlete is on screen: their form is left alone.
+        setMessage({ text: done, error: false });
+        await load(current.current, true);
+        return;
+      }
+      // Clear only what was sent (4D-F8): a form changed after the press keeps
+      // what was typed, as an edit of the injury that saved, never as a second
+      // new injury from the same entry.
+      const now = sentOf(formNow.current);
+      const savedId = typeof answer?.injury?.injury_id === 'string' && answer.injury.injury_id
+        && answer.injury.athlete_id === sentFor ? answer.injury.injury_id : null;
+      if (!pressed || sameSent(pressed, now)) {
+        setMessage({ text: done, error: false });
+        setForm(EMPTY_FORM);
+        setEditing(null);
+      } else if (body.action === 'update') {
+        setMessage({ text: UPDATED_LATER_KEPT, error: false });
+      } else if (savedId) {
+        setEditing(savedId);
+        setMessage({ text: RECORDED_LATER_KEPT, error: false });
+      } else {
+        setMessage({ text: RECORDED_LATER_LOST, error: false });
+        setForm(EMPTY_FORM);
+        setEditing(null);
+      }
       await load(current.current, true);
     } catch {
       /* No usable answer: whether it saved is not known. Read the list again
@@ -600,14 +650,33 @@ export default function AthleteSafetyPage() {
       } catch {
         list = null;
       }
+      if (body.action === 'mark_entered_in_error') {
+        // Say what the list shows, not that this press did it: another person
+        // may have marked it (4D-F2 follow-up, OVERWATCH on #2732).
+        const listed = list ? list.some((i) => i.injury_id === body.injury_id) : null;
+        if (listed === false) {
+          if (current.current === sentFor && editingNow.current === body.injury_id) {
+            setForm(EMPTY_FORM);
+            setEditing(null);
+          }
+          setMessage({ text: 'The connection dropped, and the screen checked again: this injury is no longer listed.', error: false });
+        } else if (listed === true) {
+          fail('The connection dropped, and the screen checked again: this injury is still listed. Mark it again if it was entered in error.');
+        } else {
+          fail('The connection dropped. It is not known whether this injury was marked as entered in error, and the screen could not check. Look at the list before you mark it again.');
+        }
+        return;
+      }
       let outcome: RecheckOutcome = 'unknown';
       let landed: Injury | null = null;
       if (list) {
         const sent = body as Record<string, unknown>;
         const matches = (i: Injury) => LISTED_FIELDS.every((k) => String(i[k] ?? '') === String(sent[k] ?? ''));
         if (sent.action === 'update') {
+          // Every field the update sent, not six of them (4D-F1): an edit of only
+          // Expected back, Returned on or a link reads saved only when it shows.
           const now = list.find((i) => i.injury_id === sent.injury_id);
-          outcome = now && matches(now) ? 'saved' : 'unknown';
+          outcome = now && pressed && listedIsForm(now, pressed) ? 'saved' : 'unknown';
         } else if (before) {
           // "Did not save" only when nothing new is on the list at all: a new
           // row that differs in a trimmed word is not proof it did not save.
@@ -654,6 +723,7 @@ export default function AthleteSafetyPage() {
         ? { action: 'update', injury_id: editing, ...fields }
         : { action: 'record', athlete_id: athleteId, ...fields, ...(key ? { request_key: key } : {}) },
       editing ? 'Injury updated.' : 'Injury recorded.',
+      sentOf(form),
     );
   };
 
