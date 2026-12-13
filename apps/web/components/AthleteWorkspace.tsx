@@ -529,6 +529,8 @@ type AthleteIdentityState = 'loading' | 'resolved' | 'unavailable';
  * pre-session self-report is now the wellness check, a different record that
  * must never reach this one -- and neither may the pre-check-in note.
  */
+/** Said by the End training form when the app closed the held session (33D-F1). */
+export const CLOSED_BY_APP_LINE = 'The app closed this session after 20 minutes with nothing saved. You can still answer and press End training.';
 const POST_SESSION_EFFORT_QUESTION = 'How hard was the session you just finished?';
 const POST_SESSION_EFFORT_VALUES: readonly number[] = Array.from({ length: 11 }, (_, value) => value);
 
@@ -1196,7 +1198,7 @@ function AthleteRabbitHoleLibrary() {
  * focus moves to what opened. It holds only "open"; the questions and the end
  * are the workspace's (children). A refused end is said under it (Q2 A).
  */
-function EndTrainingControl({ children, failure }: { children: ReactNode; failure: string | null }) {
+function EndTrainingControl({ children, failure, note }: { children: ReactNode; failure: string | null; note?: string | null }) {
   const [open, setOpen] = useState(false);
   const questionsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -1204,6 +1206,7 @@ function EndTrainingControl({ children, failure }: { children: ReactNode; failur
   }, [open]);
   return (
     <div className="space-y-[var(--s4)]">
+      {note ? <p className="t-body" role="status">{note}</p> : null}
       {open ? (
         <div ref={questionsRef} tabIndex={-1} role="group" aria-label="End training" className="space-y-[var(--s4)]">
           {children}
@@ -1444,6 +1447,15 @@ export default function AthleteWorkspace() {
      athlete fills it. */
   const [checkInNotes, setCheckInNotes] = useState('');
   const [activeSessionRecord, setActiveSessionRecord] = useState<ActiveSessionRecord | null>(null);
+  // The held session the app closed after 20 minutes with nothing saved (33D-F1).
+  // It is still held, so the End training form and every answer picked stay;
+  // it is dropped once answered or when the gym day changes.
+  const [closedByAppId, setClosedByAppId] = useState<string | null>(null);
+  const heldClosedByApp = activeSessionRecord !== null && closedByAppId === activeSessionRecord.sessionId;
+  const activeSessionRef = useRef<ActiveSessionRecord | null>(null);
+  useEffect(() => {
+    activeSessionRef.current = activeSessionRecord;
+  });
   const [notesSaveState, setNotesSaveState] = useState<NotesSaveState>('idle');
   /* WHICH DRAFT THE 'failed' STATE IS ABOUT. A send error describes one attempt
      on one draft; it is not a property of the box. Held so the screen can stop
@@ -2306,6 +2318,24 @@ export default function AthleteWorkspace() {
       const open = sessions.find((session) => (
         !session.completed && gymDayIso(session.createdAt) === gymToday
       )) ?? null;
+
+      /* THE APP CLOSED THE HELD SESSION (33D-F1). Any read of this list runs
+         the 20-minute close, so a quiet read can find the session the athlete
+         is still in already closed by the app. Dropping it would take the End
+         training form, and every answer picked, away from someone who trained
+         for 25 minutes. It stays held, marked, and the server takes the
+         answers on a closed session without changing how or when it closed.
+         Closed any other way (another device, staff) or gone, it goes as before. */
+      const held = activeSessionRef.current;
+      const heldRow = quiet && !open && held
+        ? sessions.find((session) => session.sessionId === held.sessionId) ?? null
+        : null;
+      if (heldRow && heldRow.completed && heldRow.closedByApp && gymDayIso(heldRow.createdAt) === gymToday) {
+        setStoredSessions(sessions);
+        setClosedByAppId(heldRow.sessionId);
+        return sessions;
+      }
+      setClosedByAppId(null);
 
       setStoredSessions(sessions);
       setActiveSessionRecord(open
@@ -3396,7 +3426,7 @@ export default function AthleteWorkspace() {
      Floor has opened -- was reading "Not checked in yet" as if it had not
      counted (F-050). So when the wellness check is on record and no session is
      open, the line says both facts. */
-  const railCheckInLine = checkInTime
+  const railCheckInLine = checkInTime && !heldClosedByApp
     ? `Training started ${checkInTime}`
     : storedSessionLoad !== 'loaded'
       ? null
@@ -3461,7 +3491,7 @@ export default function AthleteWorkspace() {
     ? <SparringSymptomCheck context="after_sparring" justCheckedOut={afterSparringCheck} />
     : null;
   const endTraining = athleteIdentityState === 'resolved' && storedSessionLoad === 'loaded' && activeSessionRecord ? (
-    <EndTrainingControl failure={shownCheckOutFailure ?? shownCheckOutHold}>
+    <EndTrainingControl failure={shownCheckOutFailure ?? shownCheckOutHold} note={heldClosedByApp ? CLOSED_BY_APP_LINE : null}>
       {/* POST-SESSION EFFORT (A-FIN-05). Eleven choices, 0 to 10,
           rather than a slider, for the reason the Wellness panel
           gives: a range input always has a position, so it
@@ -4093,7 +4123,9 @@ export default function AthleteWorkspace() {
                   </div>
                 ) : activeSessionRecord ? (
                   <div className="space-y-[var(--s4)]">
-                    <p className="text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">Session active since {checkInTime}</p>
+                    {heldClosedByApp ? null : (
+                      <p className="text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">Session active since {checkInTime}</p>
+                    )}
                     {/* Held while check-out is in progress: check-out sends no
                         note, and no publication may start now, so anything
                         typed here could not be shared before the session
