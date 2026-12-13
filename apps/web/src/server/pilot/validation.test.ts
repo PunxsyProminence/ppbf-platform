@@ -543,3 +543,40 @@ describe("enjoyment is a whole 1-5, null, or absent -- and only the athlete's (O
     expect(() => assertDurationWrittenByAthlete('athlete', session)).not.toThrow();
   });
 });
+
+/* ENDTRAIN-1 (31A-F3). Only the update route passes notesOptional: an absent
+   `notes` key is then kept absent (the stored note stays as it is), and a sent
+   one is checked exactly as before. Without the option nothing changed. */
+describe('the session note may be absent on an update, and only there', () => {
+  function withoutNotes(): Record<string, unknown> {
+    const { notes: _omitted, ...rest } = sessionPayload();
+    void _omitted;
+    return rest;
+  }
+
+  test('without the option a missing note is still a 400 naming it', () => {
+    expect(statusOf(() => validateSessionPayload(withoutNotes()))).toBe(400);
+    expect(() => validateSessionPayload(withoutNotes())).toThrow('Missing required fields: notes');
+  });
+
+  test('with the option a missing note is accepted and stays absent', () => {
+    const parsed = validateSessionPayload(withoutNotes(), { notesOptional: true });
+    expect(parsed).not.toHaveProperty('notes');
+    expect(parsed.session_id).toBe(sessionPayload().session_id);
+  });
+
+  test('with the option a sent note is checked as before', () => {
+    expect(validateSessionPayload(sessionPayload({ notes: '  Wrist sore.  ' }), { notesOptional: true }).notes).toBe('Wrist sore.');
+    expect(statusOf(() => validateSessionPayload(sessionPayload({ notes: '' }), { notesOptional: true }))).toBe(400);
+    expect(statusOf(() => validateSessionPayload(sessionPayload({ notes: null }), { notesOptional: true }))).toBe(400);
+    expect(statusOf(() => validateSessionPayload(sessionPayload({ notes: 7 }), { notesOptional: true }))).toBe(400);
+  });
+
+  test('the option lets no other key in, and keeps every other key required', () => {
+    expect(() => validateSessionPayload({ ...withoutNotes(), note: 'x' }, { notesOptional: true })).toThrow('Unsupported fields: note');
+    expect(() => validateSessionPayload({ ...withoutNotes(), check_in_note: 'x' }, { notesOptional: true })).toThrow('Unsupported fields: check_in_note');
+    const { session_id: _id, ...noId } = withoutNotes();
+    void _id;
+    expect(() => validateSessionPayload(noId, { notesOptional: true })).toThrow('Missing required fields: session_id');
+  });
+});
