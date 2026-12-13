@@ -7,6 +7,7 @@ import {
   createRecordingSession,
   findMyOpenSession,
   findOpenSessionByJoinCode,
+  forgetSessionJoin,
   getOpenTake,
   getSessionById,
   listTakeFiles,
@@ -29,6 +30,7 @@ jest.mock('@/src/server/pilot/captureSessions', () => {
     closeRecordingSession: jest.fn(),
     listTakeFiles: jest.fn(),
     recordSessionJoin: jest.fn(),
+    forgetSessionJoin: jest.fn(),
   };
 });
 
@@ -64,6 +66,7 @@ const mockAdvance = jest.mocked(advanceTake);
 const mockClose = jest.mocked(closeRecordingSession);
 const mockListFiles = jest.mocked(listTakeFiles);
 const mockRecordJoin = jest.mocked(recordSessionJoin);
+const mockForgetJoin = jest.mocked(forgetSessionJoin);
 const mockReadMarks = jest.mocked(readTakeMarks);
 const mockReadFacts = jest.mocked(readFileFacts);
 const mockSetMarks = jest.mocked(setTakeMarks);
@@ -115,6 +118,96 @@ beforeEach(() => {
   mockReadMarks.mockResolvedValue('not_applied');
   mockReadFacts.mockResolvedValue('not_applied');
   mockRecordJoin.mockResolvedValue(true);
+  mockForgetJoin.mockResolvedValue(undefined);
+});
+
+/*
+ * "LEAVE ON THIS PHONE" (VIDLIST-1 PR b; REVIEW-3P 31C-F1; OVERWATCH on #2708
+ * Q1 A). A coach who joined forgets only their own join; nothing is closed,
+ * advanced or written anywhere else. The starter is refused.
+ */
+describe('leave on this phone (VIDLIST-1 PR b)', () => {
+  test('a coach who joined forgets only their own join, in their gym, and nothing is closed', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-joiner' }));
+
+    const response = await POST(jsonRequest({ action: 'leave', recording_session_id: 'rs-1' }));
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ ok: true, recording_session_id: 'rs-1', state: 'open', left: true });
+    expect(mockGetSession).toHaveBeenCalledWith('org-a', 'rs-1');
+    expect(mockForgetJoin).toHaveBeenCalledTimes(1);
+    expect(mockForgetJoin).toHaveBeenCalledWith({ organizationId: 'org-a', recordingSessionId: 'rs-1', accountId: 'acct-joiner' });
+    expect(mockClose).not.toHaveBeenCalled();
+    expect(mockAdvance).not.toHaveBeenCalled();
+    expect(mockRecordJoin).not.toHaveBeenCalled();
+  });
+
+  test('an organization admin who joined may leave too (the gate is unchanged)', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('organization_admin', { accountId: 'acct-admin' }));
+    const response = await POST(jsonRequest({ action: 'leave', recording_session_id: 'rs-1' }));
+    expect(response.status).toBe(200);
+    expect(mockForgetJoin).toHaveBeenCalledWith({ organizationId: 'org-a', recordingSessionId: 'rs-1', accountId: 'acct-admin' });
+  });
+
+  test('a session finished on another phone can still be left, and its state is told as it is', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-joiner' }));
+    mockGetSession.mockResolvedValueOnce({ ...SESSION, state: 'closed' as never });
+    const response = await POST(jsonRequest({ action: 'leave', recording_session_id: 'rs-1' }));
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual(expect.objectContaining({ state: 'closed', left: true }));
+  });
+
+  test('the coach who started the session is refused, and nothing is forgotten (Q1 A)', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-coach' }));
+
+    const response = await POST(jsonRequest({ action: 'leave', recording_session_id: 'rs-1' }));
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual(expect.objectContaining({ error: 'You started this session. Finish session ends it.' }));
+    expect(mockForgetJoin).not.toHaveBeenCalled();
+    expect(mockClose).not.toHaveBeenCalled();
+  });
+
+  test('a session not in the caller\'s gym is the same hidden 404, and nothing is forgotten', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-joiner', organizationId: 'org-b' }));
+    mockGetSession.mockResolvedValueOnce(null);
+
+    const response = await POST(jsonRequest({ action: 'leave', recording_session_id: 'rs-1' }));
+
+    expect(response.status).toBe(404);
+    expect(mockGetSession).toHaveBeenCalledWith('org-b', 'rs-1');
+    expect(mockForgetJoin).not.toHaveBeenCalled();
+  });
+
+  test('no recording_session_id is refused before any read', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-joiner' }));
+    const response = await POST(jsonRequest({ action: 'leave' }));
+    expect(response.status).toBe(400);
+    expect(mockGetSession).not.toHaveBeenCalled();
+    expect(mockForgetJoin).not.toHaveBeenCalled();
+  });
+
+  test.each(['athlete', 'parent', 'board', 'platform_owner', 'volunteer', 'staff'])(
+    '%s is refused a leave as before, and nothing is read or forgotten',
+    async (role) => {
+      mockRequirePrincipal.mockResolvedValueOnce(principal(role, { accountId: 'acct-joiner' }));
+      const response = await POST(jsonRequest({ action: 'leave', recording_session_id: 'rs-1' }));
+      expect(response.status).toBe(403);
+      expect(mockGetSession).not.toHaveBeenCalled();
+      expect(mockForgetJoin).not.toHaveBeenCalled();
+    },
+  );
+
+  test('a failed forget is an error, never a "left" answer', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-joiner' }));
+    mockForgetJoin.mockRejectedValueOnce(Object.assign(new Error('down'), { code: '40P01' }));
+    const errorLog = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const response = await POST(jsonRequest({ action: 'leave', recording_session_id: 'rs-1' }));
+    errorLog.mockRestore();
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(body.left).toBeUndefined();
+  });
 });
 
 describe('who may reach the recording session', () => {

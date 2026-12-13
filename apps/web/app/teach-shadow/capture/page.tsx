@@ -243,6 +243,12 @@ export default function TeachShadowCapturePage() {
   // The picked-up session was one this coach joined, not started: Finish then
   // ends another coach's filming, so the notice does not suggest it.
   const [resumedJoined, setResumedJoined] = useState(false);
+  /* The session on screen is one this coach JOINED (by code here, or picked
+     up as joined on a reload), not one they started. Only then is "Leave on
+     this phone" offered (VIDLIST-1 PR b, 31C-F1; OVERWATCH Q1 A): the coach
+     who started it is put back by having started it, so Finish is their way
+     off. Kept apart from resumedJoined, which is about the notice only. */
+  const [sessionJoined, setSessionJoined] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   /* The take "Add an angle from a file" was pressed on. The file goes to it,
@@ -346,6 +352,21 @@ export default function TeachShadowCapturePage() {
   } = recorder;
 
   /*
+   * WHY "LEAVE ON THIS PHONE" WAITS. Leaving loses no recorded clip: an
+   * uploaded clip is already on the server under its take. A clip still being
+   * recorded or uploaded, or one kept on this page after a failed upload, is
+   * not, so Leave waits and says why.
+   */
+  const leaveWaitReason =
+    phase === 'starting' || phase === 'recording'
+      ? 'Stop recording before you leave this session.'
+      : phase === 'uploading' || attaching
+        ? 'A clip is still uploading. You can leave when it has finished.'
+        : held
+          ? 'A recording on this page has not uploaded. Try again, save it to this phone, or discard it before you leave.'
+          : null;
+
+  /*
    * A RELOAD GOES BACK INTO THE COACH'S OWN OPEN SESSION. The session lived in
    * page memory only, so a phone that slept or reloaded landed on "Start a
    * session" with no way to see its join code again, and starting a new one
@@ -386,6 +407,7 @@ export default function TeachShadowCapturePage() {
           showSession(payload.session);
           setResumedFrom(payload.session.created_at ?? 'earlier');
           setResumedJoined(payload.session.joined === true);
+          setSessionJoined(payload.session.joined === true);
         }
         setResuming(false);
       } catch {
@@ -482,6 +504,68 @@ export default function TeachShadowCapturePage() {
       setErrorMessage(error instanceof Error ? error.message : 'That did not work.');
     } finally {
       setBusy(false);
+    }
+  }
+
+  /*
+   * "LEAVE ON THIS PHONE" (VIDLIST-1 PR b; REVIEW-3P 31C-F1). Takes this phone
+   * off a session it joined; the session stays open for every other phone.
+   * The server forgets this coach's join, so a reload does not put them back.
+   *
+   * A REFUSAL is shown in the server's words and the session stays on screen.
+   * A LOST ANSWER (no response, or one with no words: the network, a gateway)
+   * says nothing about whether the join was forgotten, so the page does not
+   * say it left: it asks the server which session this coach is in now and
+   * shows that (OVERWATCH condition 3). Leave is safe to press again.
+   */
+  async function leaveOnThisPhone(recordingSessionId: string) {
+    setBusy(true);
+    setErrorMessage('');
+    try {
+      await leaveAndCheck(recordingSessionId);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function leaveAndCheck(recordingSessionId: string) {
+    let refused = '';
+    let lost = false;
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/video/capture-session`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'leave', recording_session_id: recordingSessionId }),
+      });
+      const payload = (await response.json().catch(() => null)) as { left?: boolean; error?: string } | null;
+      if (response.ok && payload?.left === true) {
+        showSession(null);
+        setSessionJoined(false);
+        return;
+      }
+      if (payload?.error) refused = payload.error;
+      else lost = true;
+    } catch {
+      lost = true;
+    }
+    try {
+      if (refused) {
+        setErrorMessage(refused);
+        return;
+      }
+      if (!lost) return;
+      const response = await fetch(`${apiBase()}/api/pilot/video/capture-session?mine=1`, { credentials: 'include' });
+      const payload = (await response.json().catch(() => null)) as { session?: SessionState | null } | null;
+      if (!response.ok || !payload || payload.session === undefined) throw new Error('unread');
+      if (payload.session && payload.session.recording_session_id === recordingSessionId) {
+        setErrorMessage('Leaving did not go through. This phone is still in the session.');
+        return;
+      }
+      showSession(null);
+      setSessionJoined(false);
+    } catch {
+      setErrorMessage('Could not check whether this phone left the session. Press Leave on this phone again.');
     }
   }
 
@@ -657,6 +741,7 @@ export default function TeachShadowCapturePage() {
                   onClick={() => guarded(async () => {
                     const payload = await post({ action: 'create', training_context: trainingContext });
                     showSession(payload.session as SessionState);
+                    setSessionJoined(false);
                   })}
                 >
                   Start recording session
@@ -689,6 +774,7 @@ export default function TeachShadowCapturePage() {
                   onClick={() => guarded(async () => {
                     const payload = await post({ action: 'join', join_code: joinCodeInput });
                     showSession(payload.session as SessionState);
+                    setSessionJoined(true);
                   })}
                 >
                   Join session
@@ -700,7 +786,8 @@ export default function TeachShadowCapturePage() {
               <div className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
                 {resumedFrom && resumedJoined ? (
                   <p role="status" className="t-body mb-[var(--s3)]" data-testid="session-resumed">
-                    Picked up the session you joined. Finish session ends it for every phone.
+                    Picked up the session you joined. Finish session ends it for every phone; Leave on this phone
+                    takes only this phone off it.
                   </p>
                 ) : resumedFrom ? (
                   <p role="status" className="t-body mb-[var(--s3)]" data-testid="session-resumed">
@@ -887,11 +974,27 @@ export default function TeachShadowCapturePage() {
                     onClick={() => guarded(async () => {
                       await post({ action: 'close', recording_session_id: session.recording_session_id });
                       showSession(null);
+                      setSessionJoined(false);
                     })}
                   >
                     Finish session
                   </button>
+                  {sessionJoined ? (
+                    <button
+                      type="button"
+                      className="btn btn--ghost"
+                      disabled={busy || leaveWaitReason !== null}
+                      onClick={() => void leaveOnThisPhone(session.recording_session_id)}
+                    >
+                      Leave on this phone
+                    </button>
+                  ) : null}
                 </div>
+                {sessionJoined && leaveWaitReason ? (
+                  <p role="status" className="t-body mt-[var(--s2)]" data-testid="leave-wait">
+                    {leaveWaitReason}
+                  </p>
+                ) : null}
               </div>
 
               <div className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
