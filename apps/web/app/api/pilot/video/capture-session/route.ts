@@ -6,6 +6,7 @@ import {
   closeRecordingSession,
   createRecordingSession,
   findMyOpenSession,
+  forgetSessionJoin,
   findOpenSessionByJoinCode,
   getOpenTake,
   getSessionById,
@@ -51,7 +52,7 @@ export const runtime = 'nodejs';
  * upload; a wider one would let someone create sessions they cannot film.
  */
 
-const ACTIONS = new Set(['create', 'join', 'advance_take', 'close', 'set_take_marks', 'set_file_marks']);
+const ACTIONS = new Set(['create', 'join', 'advance_take', 'close', 'leave', 'set_take_marks', 'set_file_marks']);
 
 /*
  * THE TAKE MARKS (lane PUNCH-1, PR 1c; plan #2390): who is in frame, the
@@ -180,7 +181,7 @@ export async function POST(request: NextRequest) {
     const action = typeof body?.action === 'string' ? body.action : '';
     if (!ACTIONS.has(action)) {
       throw new Error(
-        'Unsupported action: expected "create", "join", "advance_take", "close", "set_take_marks" or "set_file_marks"',
+        'Unsupported action: expected "create", "join", "advance_take", "close", "leave", "set_take_marks" or "set_file_marks"',
       );
     }
 
@@ -331,7 +332,13 @@ export async function POST(request: NextRequest) {
       });
 
       const take = await getOpenTake(session.recordingSessionId);
-      return NextResponse.json({ ok: true, session: await sessionPayload(session, take) });
+      // joined, as the reload lookup says it (VIDLIST-1 PR b): a coach who
+      // joins their OWN session by code from a second phone did not join
+      // someone else's, so the page offers them no Leave (Q1 A).
+      return NextResponse.json({
+        ok: true,
+        session: { ...(await sessionPayload(session, take)), joined: session.createdByAccountId !== principal.accountId },
+      });
     }
 
     const recordingSessionId =
@@ -351,6 +358,27 @@ export async function POST(request: NextRequest) {
         recordingSessionId,
       });
       return NextResponse.json({ ok: true, session: await sessionPayload(session, take) });
+    }
+
+    /*
+     * "LEAVE ON THIS PHONE" (VIDLIST-1 PR b; REVIEW-3P 31C-F1; OVERWATCH Q1 A).
+     * A coach who JOINED takes this phone off the session: their own join row
+     * goes, so a reload no longer puts them back, and nothing else changes --
+     * the session stays open for every other phone, with its takes and files.
+     * The coach who STARTED it is refused: their way back is that they started
+     * it, which no join row decides, so Finish is their way off. Joining
+     * writes no audit row, so leaving writes none either.
+     */
+    if (action === 'leave') {
+      if (session.createdByAccountId === principal.accountId) {
+        throw new ValidationError('You started this session. Finish session ends it.');
+      }
+      await forgetSessionJoin({
+        organizationId: principal.organizationId,
+        recordingSessionId,
+        accountId: principal.accountId,
+      });
+      return NextResponse.json({ ok: true, recording_session_id: recordingSessionId, state: session.state, left: true });
     }
 
     await closeRecordingSession({ organizationId: principal.organizationId, recordingSessionId });

@@ -120,11 +120,39 @@ describe('upsertSession — write owner guard', () => {
     const [sql, params] = mockQuery.mock.calls[0];
     // Text unchanged (ends-trimmed) AND the session stays with its athlete:
     // a move would hand the note to a new "writer".
-    expect(sql).toMatch(/and \(\$13::boolean or \(btrim\(notes, ' ' \|\| chr\(9\) \|\| chr\(13\) \|\| chr\(10\)\) = \$7 and \$3 = \$10\)\)/);
-    // A non-writer's SET never touches the stored bytes of the note.
-    expect(sql).toMatch(/notes = case when \$13::boolean then \$7 else notes end/);
+    // ENDTRAIN-1: the text half applies when a note was sent ($20); the move
+    // half applies to every non-writer.
+    expect(sql).toMatch(/and \(\$13::boolean or \(\(not \$20::boolean or btrim\(notes, ' ' \|\| chr\(9\) \|\| chr\(13\) \|\| chr\(10\)\) = \$7\) and \$3 = \$10\)\)/);
+    // A non-writer's SET never touches the stored bytes of the note, and
+    // nobody's does when no note was sent.
+    expect(sql).toMatch(/notes = case when \$13::boolean and \$20::boolean then \$7 else notes end/);
     expect(params[6]).toBe('rewritten');
     expect(params[12]).toBe(false);
+    expect(params[19]).toBe(true);
+  });
+
+  // ENDTRAIN-1 (31A-F3): a write without a note (check-out) says so in $20,
+  // and $7 carries nothing.
+  test('update mode with no note sent leaves the note out of the write', async () => {
+    mockQuery.mockResolvedValueOnce([{ session_id: 'sess-1' }]);
+    const { notes: _omitted, ...withoutNote } = session();
+    void _omitted;
+
+    await upsertSession('org-1', withoutNote, { mode: 'update', expectedAthleteId: 'ath-owner', noteWriter: true });
+
+    const [, params] = mockQuery.mock.calls[0];
+    expect(params[6]).toBeNull();
+    expect(params[19]).toBe(false);
+  });
+
+  test('create mode still refuses a session with no note', async () => {
+    const { notes: _omitted, ...withoutNote } = session();
+    void _omitted;
+
+    await expect(
+      upsertSession('org-1', withoutNote, { mode: 'create' }),
+    ).rejects.toThrow('Missing required fields: notes');
+    expect(mockQuery).not.toHaveBeenCalled();
   });
 
   test('a non-writer who moves the session to another athlete is refused with a 403', async () => {

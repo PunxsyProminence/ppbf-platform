@@ -329,6 +329,8 @@ describe('record', () => {
     const row = await incident(seg.exposure_id, { incidentType: 'H4_first_aid_injury', bodyArea: 'hand', coachNote: 'secret words' });
     expect(row).toMatchObject({
       exposure_id: seg.exposure_id, athlete_id: ATHLETE_ID, partner_athlete_id: PARTNER_ID, segment_number: seg.segment_number,
+      // 5B-F7: the segment's day sparred, not the day the incident was recorded.
+      sparring_day: addDays(today, -10),
       incident_type: 'H4_first_aid_injury', involved: 'athlete', body_area: 'hand', coach_note: 'secret words',
       time_loss_from: null, fully_available_on: null, follow_up_note: '', usab_report_filed_on: null,
       recorded_by_account_id: COACH_ID, recorded_by_role: 'coach', voided_at: null,
@@ -471,7 +473,7 @@ describe('the list', () => {
     const second = (await incident(seg.exposure_id, { involved: 'partner' })).incident_id;
     const third = (await incident(seg.exposure_id, { involved: 'both' })).incident_id;
     await voidSparringIncident({ ...ADMIN, incidentId: first, reason: 'duplicate', actorRole: 'organization_admin' });
-    const partnerSeg = await segment({ athleteId: PARTNER_ID, partner: ATHLETE_ID }); // the partner's round
+    const partnerSeg = await segment({ athleteId: PARTNER_ID, partner: ATHLETE_ID, daysAgo: 3 }); // the partner's round
     const partnersOwn = (await incident(partnerSeg.exposure_id, { involved: 'athlete' })).incident_id;
     const athleteHurtThere = (await incident(partnerSeg.exposure_id, { involved: 'partner' })).incident_id;
     const otherGymSeg = await segment({ org: OTHER_ORG_ID, partner: null });
@@ -493,6 +495,8 @@ describe('the list', () => {
     ]);
     expect(athletes[3].voided_at).not.toBeNull();
     expect(athletes[0]).toMatchObject({ athlete_id: PARTNER_ID, partner_athlete_id: ATHLETE_ID });
+    // 5B-F7: each row carries its own segment's day sparred, either side.
+    expect(athletes.map((row) => row.sparring_day)).toEqual([addDays(today, -3), ...Array(3).fill(addDays(today, -10))]);
 
     // The partner: their own round, and the athlete's round where they were hurt.
     expect(view(await listSparringIncidents(ORG_ID, PARTNER_ID))).toEqual([

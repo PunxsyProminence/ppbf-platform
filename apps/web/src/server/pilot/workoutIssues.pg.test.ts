@@ -1403,7 +1403,8 @@ describe('reading an issued workout back (listIssuedWorkoutsForAssignments)', ()
     expect(nameFor).toHaveBeenCalledTimes(1);
     expect(nameFor).toHaveBeenCalledWith(gym.coachId);
     expect(family[0]).toMatchObject({ issue_id: result.issue_id, issued_by_name: 'Coach J Rivera' });
-    expect(family[0].steps).toEqual(workouts[0].steps);
+    // Every step as staff read it, except the step note, which families are not sent (STEPNOTE-1, 31E-F1).
+    expect(family[0].steps).toEqual(workouts[0].steps.map((step) => ({ ...step, coach_note: null })));
     expect(family[0]).not.toHaveProperty('issued_by_account_id');
     expect(JSON.stringify(family)).not.toContain(gym.coachId);
   });

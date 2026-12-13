@@ -9461,6 +9461,34 @@
     }
   },
   {
+    "id": "app/api/pilot/drill-library/withdraw/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/drill-library/withdraw",
+    "gate": "requireMicrosoftAuthenticatedPrincipal + requireRole(['organization_admin', 'admin'])",
+    "rolesAdmitted": [
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": false,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Lane DRILLOUT-1 (D26, an AI decision under Jason's words of 2026-12-11). The gym admin withdraws a catalog drill (withdrawLibraryDrill, drillLibraryWithdraw.ts): active = false on every active version of the lineage, nothing deleted, one audit row, one transaction. The content import route's gate (admit()); the writer re-checks the account in the database (contentImport/actor.ts: active, not deleted, not the platform owner, active membership). The organization is the principal's; another gym's drill reads as not found. Refused while this gym runs the drill (an active pilot.drills row pins any version). No athlete data. Coach, athlete, guardian and platform_owner refused.",
+    "mechanical": {
+      "sessionGates": [
+        "requireMicrosoftAuthenticatedPrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/drills/lineage/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/drills/lineage",
@@ -14273,7 +14301,7 @@
     "missingGate": false,
     "looksWrong": "POST used as a read; a not-found session returns {found:false} before the athlete-access check, so session ids can be probed for existence within the gym.",
     "confidence": "high",
-    "notes": "requireRole (get/route.ts:12); getSessionById then assertActorCanAccessAthlete(principal, session.athlete_id). Read only (parser writesLikely wrong). Training session record for one athlete. Item three (#1558): the athlete gets named fields (familyRecordView.ts toFamilySession), not the storage row; staff unchanged.",
+    "notes": "requireRole (get/route.ts:12); getSessionById then assertActorCanAccessAthlete(principal, session.athlete_id). Read only (parser writesLikely wrong). Training session record for one athlete. Item three (#1558): the athlete gets named fields (familyRecordView.ts toFamilySession), not the storage row; staff unchanged. D18: an athlete 18 or over by stored dob reading their own session also gets session_type and enjoyment (toAdultOwnSession).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -17893,7 +17921,7 @@
     "missingGate": false,
     "looksWrong": "No ownership check: any coach or org admin can advance_take or close any recording session in the org by id, or join by code, and can set_take_marks or set_file_marks on any take or capture file in the org by id; create rejects athlete_id, so sessions are anonymous.",
     "confidence": "medium",
-    "notes": "Teach Shadow recording session create/join/advance_take/close (a successful join also records the caller's own join in pilot.recording_session_joins so a reload can put them back, VIDSTATE-1; it grants nothing and is skipped before the capture-session-joins migration), and the take marks (PUNCH-1 1c): set_take_marks (Fighter 1 and 2 as boxer letters, the adults-only confirmation; 409 on a stale screen) and set_file_marks (angle, height, sync cue of a capture file), org-scoped through takeMarks.ts, 409 before the capture-take-marks migration. Teaching footage names nobody (athlete_id refused at create; the marks name boxers by letter only), so not athlete data.",
+    "notes": "Teach Shadow recording session create/join/advance_take/close (a successful join also records the caller's own join in pilot.recording_session_joins so a reload can put them back, VIDSTATE-1; it grants nothing and is skipped before the capture-session-joins migration; leave deletes only the caller's own join row so a reload no longer puts them back, closes nothing, and is refused to the coach who started the session, VIDLIST-1), and the take marks (PUNCH-1 1c): set_take_marks (Fighter 1 and 2 as boxer letters, the adults-only confirmation; 409 on a stale screen) and set_file_marks (angle, height, sync cue of a capture file), org-scoped through takeMarks.ts, 409 before the capture-take-marks migration. Teaching footage names nobody (athlete_id refused at create; the marks name boxers by letter only), so not athlete data.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

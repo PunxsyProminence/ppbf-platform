@@ -647,6 +647,18 @@ function CoachDrillLibrary() {
   // a time, mirrored in a ref for the same double-click reason as Promote.
   const [changingLifecycle, setChangingLifecycle] = useState(false);
   const changingLifecycleRef = useRef(false);
+  // Withdraw (lane DRILLOUT-1, D26): the organization admin takes a catalog drill
+  // out of this gym's library. It has no undo on any screen, so it asks once:
+  // the drill whose confirm is showing, and whether its request is running.
+  const [withdrawConfirmFor, setWithdrawConfirmFor] = useState('');
+  const [withdrawing, setWithdrawing] = useState(false);
+  const withdrawingRef = useRef(false);
+  // The Withdraw button is replaced by its confirm: focus moves to the confirm's
+  // words (not to a button, so a stray Enter withdraws nothing).
+  useEffect(() => {
+    if (!withdrawConfirmFor) return;
+    window.requestAnimationFrame(() => document.getElementById(`withdraw-what-${withdrawConfirmFor}`)?.focus());
+  }, [withdrawConfirmFor]);
   // What the alert says a failed action did (ActionOutcome, above).
   const [actionOutcome, setActionOutcome] = useState<ActionOutcome>('refused');
   // Edit (OD-2026-11-19-005, OW25-51): the reference drill whose form is open,
@@ -799,7 +811,7 @@ function CoachDrillLibrary() {
   // actions are disabled. Its notice, its alert, its re-read detail and its
   // focus move all describe THAT action on THAT drill, so none of them may
   // land on another drill or be mixed up with a second action.
-  const actionInFlight = promotingReferenceId !== '' || changingLifecycle || markingFloorTestedId !== '' || editBusy || savingHomeSafe || gymDrillBusy;
+  const actionInFlight = promotingReferenceId !== '' || changingLifecycle || markingFloorTestedId !== '' || editBusy || savingHomeSafe || gymDrillBusy || withdrawing;
   // While the Edit form is open, Cancel is its one way out: Back and every
   // control that opens a drill would close it and drop what the coach typed.
   const leavingLocked = actionInFlight || editingId !== '';
@@ -830,6 +842,7 @@ function CoachDrillLibrary() {
     openRequestRef.current = request;
     openerRef.current = openerId;
     setPromoteNotice('');
+    setWithdrawConfirmFor('');
     setLooksRightError('');
     setRestoreCueNeededFor('');
     setRestoreCues('');
@@ -894,6 +907,7 @@ function CoachDrillLibrary() {
     // A notice ("Retired. It can no longer...") speaks of the drill being
     // left; above the library it would name no drill at all.
     setPromoteNotice('');
+    setWithdrawConfirmFor('');
     setRestoreCueNeededFor('');
     setRestoreCues('');
     setEditingId('');
@@ -1237,6 +1251,48 @@ function CoachDrillLibrary() {
     } finally {
       changingLifecycleRef.current = false;
       setChangingLifecycle(false);
+      focusLifecycleControl(referenceDrillId);
+    }
+  }
+
+  // Withdraws the catalog drill from this gym's library (lane DRILLOUT-1, D26):
+  // POST /api/pilot/drill-library/withdraw, which admits organization admins
+  // only and refuses it while the gym runs the drill. Nothing is deleted; the
+  // lists and the open drill are read again so the page shows the server's
+  // answer, as after Retire.
+  async function withdrawReference(referenceDrillId: string) {
+    if (withdrawingRef.current || promotingRef.current || changingLifecycleRef.current || markingFloorTestedRef.current) return;
+    withdrawingRef.current = true;
+    const openRequest = openRequestRef.current;
+    setWithdrawing(true);
+    setPromoteError('');
+    setPromoteNotice('');
+    setActionOutcome('refused');
+    let status: number | null = null;
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/drill-library/withdraw`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ drill_id: referenceDrillId }),
+      });
+      status = response.status;
+      const payload = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) {
+        throw new Error(payload.error || 'The drill could not be withdrawn.');
+      }
+      setWithdrawConfirmFor('');
+      await Promise.all([load(), loadReferenceLibrary()]);
+      await rereadOpenDetail(referenceDrillId, openRequest);
+      setPromoteNotice('Withdrawn. It has left this gym\'s library, and athletes can no longer open its instructions. Issued and completed work keep their record.');
+    } catch (error) {
+      setWithdrawConfirmFor('');
+      const outcome = await afterFailedAction(status, referenceDrillId, openRequest);
+      setActionOutcome(outcome);
+      setPromoteError(error instanceof Error ? error.message : 'The drill could not be withdrawn.');
+    } finally {
+      withdrawingRef.current = false;
+      setWithdrawing(false);
       focusLifecycleControl(referenceDrillId);
     }
   }
@@ -1592,6 +1648,72 @@ function CoachDrillLibrary() {
                             {homeSafeError && (
                               <p role="alert" className="t-body text-[color:var(--restricted-ink)]">{homeSafeError}</p>
                             )}
+                          </div>
+                        );
+                      })()}
+                      {/* Withdraw (lane DRILLOUT-1, D26): organization admins only, the
+                          roles the route admits; on the current version of a drill
+                          still in the library. While the gym runs the drill the server
+                          refuses it, so the page says what to do instead. */}
+                      {canReview && openReferenceDetail?.active === true && openReferenceDetail.superseded_at === null && (() => {
+                        const id = openReference.id;
+                        const standing = lifecycle[id]?.state;
+                        if (standing === 'operational' || standing === 'newer_version_available') {
+                          return (
+                            <p className="t-body basis-full">
+                              To withdraw this drill from the library, retire the gym&apos;s drill first.
+                            </p>
+                          );
+                        }
+                        if (withdrawConfirmFor !== id) {
+                          return (
+                            <button
+                              type="button"
+                              id={`withdraw-${id}`}
+                              onClick={() => {
+                                setPromoteNotice('');
+                                setPromoteError('');
+                                setWithdrawConfirmFor(id);
+                              }}
+                              disabled={actionInFlight}
+                              className="btn btn--ghost"
+                              aria-label={`Withdraw from the library: ${openReference.name}`}
+                            >
+                              Withdraw from the library
+                            </button>
+                          );
+                        }
+                        // The one confirm: this action has no undo on any screen.
+                        return (
+                          <div className="basis-full space-y-[var(--s2)]" role="group" aria-labelledby={`withdraw-what-${id}`}>
+                            <p className="t-body" id={`withdraw-what-${id}`} tabIndex={-1}>
+                              Withdraw &ldquo;{openReference.name}&rdquo; from this gym&apos;s library? It leaves the library, and
+                              athletes can no longer open its instructions, open work included. Issued and completed work
+                              keep their record. Workout templates that use it can no longer be given out. It cannot be put
+                              back from the app.
+                            </p>
+                            <div className="flex flex-wrap gap-[var(--s2)]">
+                              <button
+                                type="button"
+                                id={`withdraw-confirm-${id}`}
+                                onClick={() => void withdrawReference(id)}
+                                disabled={actionInFlight}
+                                className="btn"
+                              >
+                                {withdrawing ? 'Withdrawing…' : 'Withdraw'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setWithdrawConfirmFor('');
+                                  window.requestAnimationFrame(() => document.getElementById(`withdraw-${id}`)?.focus());
+                                }}
+                                disabled={actionInFlight}
+                                className="btn btn--ghost"
+                              >
+                                Keep it
+                              </button>
+                            </div>
                           </div>
                         );
                       })()}

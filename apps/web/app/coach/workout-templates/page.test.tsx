@@ -149,6 +149,8 @@ describe('coach workout templates page', () => {
     expect(screen.getByText('10 min')).toBeInTheDocument();
     expect(screen.getByText('Scale B')).toBeInTheDocument();
     expect(screen.getByText(/Feet quiet, breathing loud/)).toBeInTheDocument();
+    // The step note is labelled for who reads it: coaches (STEPNOTE-1, 31E-F1).
+    expect(screen.getByText(/Feet quiet, breathing loud/)).toHaveTextContent(/^Note for coaches: Feet quiet, breathing loud\.$/);
     expect(screen.getByText(/Keep the room moving between blocks/)).toBeInTheDocument();
   });
 

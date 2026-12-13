@@ -58,6 +58,17 @@ test('the default view shows athletes with a missing waiver', async () => {
   expect(screen.getAllByText('Missing').length).toBeGreaterThan(0);
 });
 
+// SCHED-2 31B-F3: Tonight follows a medical restriction too (RESTRICT-1), so the sentence says so.
+test('the sentence above the list names what Tonight follows, medical restrictions included', async () => {
+  global.fetch = jest.fn().mockResolvedValue(jsonResponse({ ok: true, items: INCOMPLETE })) as unknown as typeof fetch;
+
+  render(<WaiverComplianceAuditPage />);
+
+  await screen.findByText('Jordan T.');
+  expect(screen.getByText(/It follows training holds, medical clearance and medical restrictions only\./)).toBeInTheDocument();
+  expect(screen.queryByText(/It follows training holds and medical clearance only\./)).not.toBeInTheDocument();
+});
+
 // Lane AS-10, AS10-6a (app scrub OFF-15): the footer link is named by its
 // page's title, Media Consent Audit (it read "Photo & Media Consent Audit").
 test('the footer link to the media consent page is named by that page\'s title', async () => {

@@ -239,6 +239,44 @@ describe('planRosterImport', () => {
     expect(plan.rows[0].reason).toMatch(/2012-03-14/);
   });
 
+  // Finding 9D-F6: the right shape is not yet a birth date. Each of these
+  // would either fail mid-import or decide wrongly whether the person is a
+  // minor. "Today" is fixed: noon at the gym on 2026-12-12.
+  describe('a date of birth that cannot be one (9D-F6)', () => {
+    const NOW = new Date('2026-12-12T17:00:00Z');
+    const reasonFor = async (dob: string) => {
+      const plan = await planRosterImport('org-1', [row({ date_of_birth: dob })], NOW);
+      return plan.rows[0].outcome === 'reject' ? plan.rows[0].reason : '';
+    };
+
+    it.each(['2012-02-30', '2011-02-29', '2012-13-01', '2012-00-10', '2012-04-31', '2012-04-00'])(
+      'refuses %s, which is not a day on the calendar',
+      async (dob) => {
+        expect(await reasonFor(dob)).toBe(`Date of birth "${dob}" is not a real day on the calendar.`);
+      },
+    );
+
+    it.each(['2026-12-13', '2031-03-14', '2027-01-01'])('refuses %s, which is after today', async (dob) => {
+      expect(await reasonFor(dob)).toBe(`Date of birth "${dob}" is after today.`);
+    });
+
+    it.each(['0212-03-14', '1812-03-14', '1915-12-12'])('refuses %s, which makes the person over 110', async (dob) => {
+      expect(await reasonFor(dob)).toBe(
+        `Date of birth "${dob}" would make this person over 110. Check the year.`,
+      );
+    });
+
+    it.each(['2012-02-29', '2026-12-12', '1915-12-13', '2008-12-12'])('accepts %s', async (dob) => {
+      expect(await reasonFor(dob)).toBe('');
+    });
+
+    it('reads "today" on the gym\'s day, not UTC: 2026-12-13 is still tomorrow at 9pm Eastern', async () => {
+      const lateEvening = new Date('2026-12-13T02:00:00Z');
+      const plan = await planRosterImport('org-1', [row({ date_of_birth: '2026-12-13' })], lateEvening);
+      expect(plan.rows[0].reason).toBe('Date of birth "2026-12-13" is after today.');
+    });
+  });
+
   it('rejects a gym status outside the vocabulary', async () => {
     const plan = await planRosterImport('org-1', [row({ gym_status: 'Active ' })]);
     // Trimmed by the parser in real use; here the raw value is invalid.

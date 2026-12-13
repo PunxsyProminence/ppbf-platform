@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
-import { gymDayIso } from '@/src/lib/gymTime';
+import { formatGymDateTime, gymDayIso } from '@/src/lib/gymTime';
 import { MEDICAL_RESTRICTION_SOURCE_WORDS } from '@/src/lib/medicalRestrictionWords';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
 import { RestrictedMark } from '@/components/MedicalRestrictionNotice';
@@ -192,6 +192,9 @@ export default function MedicalRestrictionsPanel({
   // never reads "No medical restriction on file" while one exists (P2).
   const [hiddenCount, setHiddenCount] = useState(0);
   const [readError, setReadError] = useState<string | null>(null);
+  // When the list on screen was last read, once a background re-read of it
+  // failed (31B-F7): the list stays, and this says how old it is.
+  const [staleSince, setStaleSince] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [recordOpen, setRecordOpen] = useState(false);
@@ -218,37 +221,65 @@ export default function MedicalRestrictionsPanel({
 
   // The gym day the server worked the shown states out on (the route sends it as `today`).
   const readOnDay = useRef<string | null>(null);
+  /* ONLY THE NEWEST READ PAINTS (31B-F7). Every read takes the next number; one
+     that lands after a later read started -- a background re-read begun before
+     a save, landing after the save's own re-read -- paints nothing, so an older
+     list (or "No medical restriction on file") never covers a newer one. */
+  const readSeq = useRef(0);
+  // When the list on screen was read, by this device's clock; null while no read list is on screen.
+  const listReadAt = useRef<string | null>(null);
   /** `quiet`: a re-read of the athlete already shown, which keeps the list on screen until it answers. */
   const read = useCallback(async (forAthlete: string, quiet = false): Promise<StaffRestriction[] | null> => {
     shownFor.current = forAthlete;
+    const seq = ++readSeq.current;
+    const current = () => readSeq.current === seq && shownFor.current === forAthlete;
     if (!quiet) {
       setRows(null);
       setHiddenCount(0);
       setReadError(null);
+      setStaleSince(null);
       readOnDay.current = null;
+      listReadAt.current = null;
     }
     if (!forAthlete) return null;
+    /* A background re-read that did not get through -- the connection, or the
+       server failing (5xx) -- keeps the list it would have replaced and says when
+       that list was read (31B-F7). A refusal (signed out, not staff, not this
+       athlete's gym: 401, 403, 404) clears the list as before: the viewer may no
+       longer read it. Any other failed read -- the first one, or the re-read
+       after a save -- says "Not read": its list is gone, and an older one must
+       not stand as if current. */
+    const failed = (words: string, status?: number) => {
+      const unreached = status === undefined || status >= 500;
+      if (quiet && unreached && listReadAt.current) setStaleSince(listReadAt.current);
+      else {
+        setReadError(words);
+        setStaleSince(null);
+      }
+    };
     try {
       const response = await fetch(
         `${apiBase()}/api/pilot/coach/medical-restrictions?athlete_id=${encodeURIComponent(forAthlete)}`,
         { method: 'GET', credentials: 'include' },
       );
       const payload = (await response.json().catch(() => ({}))) as { error?: string; restrictions?: unknown; today?: unknown };
-      if (shownFor.current !== forAthlete) return null;
+      if (!current()) return null;
       if (!response.ok || !Array.isArray(payload.restrictions)) {
-        setReadError(refusalWords({ error: payload.error, status: response.status }));
+        failed(refusalWords({ error: payload.error, status: response.status }), response.ok ? 500 : response.status);
         return null;
       }
       const shown = payload.restrictions.filter(isStaffRestriction);
       readOnDay.current = typeof payload.today === 'string' ? payload.today : null;
+      listReadAt.current = new Date().toISOString();
       setReadError(null);
+      setStaleSince(null);
       setHiddenCount(payload.restrictions.length - shown.length);
       setRows(shown);
       // Said only when no row failed the shape check: a row hidden from this
       // list could be the one that was just written.
       return payload.restrictions.length === shown.length ? shown : null;
     } catch {
-      if (shownFor.current === forAthlete) setReadError('The medical restrictions could not be read. Nothing is shown as clear because of it.');
+      if (current()) failed('The medical restrictions could not be read. Nothing is shown as clear because of it.');
       return null;
     }
   }, []);
@@ -514,6 +545,11 @@ export default function MedicalRestrictionsPanel({
       {athleteId ? (
         <div className="mt-[var(--s3)]">
           {/* Above the list, so it is read before any row looks like the whole record. */}
+          {rows !== null && !readError && staleSince ? (
+            <p className="t-body mb-[var(--s3)]" role="status" style={KIOSK_TEXT} data-testid="medical-restrictions-stale">
+              The list could not be read again. This is the list as last read on {formatGymDateTime(staleSince) ?? 'an earlier read'}.
+            </p>
+          ) : null}
           {rows !== null && !readError && hiddenCount > 0 ? (
             <p className="t-body mb-[var(--s3)]" data-testid="medical-restrictions-hidden">{hiddenWords(hiddenCount)}</p>
           ) : null}
@@ -530,7 +566,12 @@ export default function MedicalRestrictionsPanel({
           ) : rows.length === 0 ? (
             // "None on file" only when the server sent none; a row this screen
             // could not show is counted above instead.
-            hiddenCount === 0 ? <p className="t-body">No medical restriction on file for this athlete.</p> : null
+            // After a failed background re-read, an empty list is said as of its read, never as "none" now.
+            hiddenCount === 0 ? (
+              <p className="t-body">
+                {staleSince ? 'No medical restriction was on file when the list was last read.' : 'No medical restriction on file for this athlete.'}
+              </p>
+            ) : null
           ) : (
             <ul className="grid gap-[var(--s3)]" aria-label="Medical restrictions on file">
               {rows.map((row) => {

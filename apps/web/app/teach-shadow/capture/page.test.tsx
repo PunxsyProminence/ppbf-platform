@@ -89,6 +89,14 @@ let heldReads: Array<() => void> | null = null;
 // How a take-marks save answers (200 echoes the marks sent), and the session reads made.
 let takeMarksStatus = 200;
 let sessionReads = 0;
+/* VIDLIST-1 PR b: how the server answers "leave", and whether the "which
+   session am I in" read answers at all. */
+let leaveAnswer: 'left' | 'refused' | 'no-words' | 'throw' = 'left';
+/* What the join answer says: another coach's session (true) or the caller's own. */
+let joinAnswerJoined = true;
+let mineReadFails = false;
+/* Holds an upload open until a test releases it. */
+let uploadGate: Array<() => void> | null = null;
 
 function mockFetch() {
   return jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -104,6 +112,25 @@ function mockFetch() {
       if (init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>;
         sessionPosts.push(body);
+        if (body.action === 'join') {
+          const answered = { ...(JSON.parse(JSON.stringify(SESSION)) as typeof SESSION), joined: joinAnswerJoined };
+          return { ok: true, status: 200, json: async () => ({ ok: true, session: answered }) } as Response;
+        }
+        if (body.action === 'leave') {
+          if (leaveAnswer === 'throw') throw new TypeError('Failed to fetch');
+          if (leaveAnswer === 'no-words') {
+            return { ok: false, status: 502, json: async () => { throw new SyntaxError('not json'); } } as unknown as Response;
+          }
+          if (leaveAnswer === 'refused') {
+            const refused = { error: 'You started this session. Finish session ends it.' };
+            return { ok: false, status: 400, json: async () => refused } as Response;
+          }
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ ok: true, recording_session_id: body.recording_session_id, state: 'open', left: true }),
+          } as Response;
+        }
         if (body.action === 'set_take_marks') {
           if (takeMarksStatus !== 200) {
             const refused = { error: 'These marks were changed on another screen. Reload them and try again.' };
@@ -119,6 +146,7 @@ function mockFetch() {
         }
       }
       if (url.includes('mine=1')) {
+        if (mineReadFails) throw new TypeError('Failed to fetch');
         const answered = resumableSession ? (JSON.parse(JSON.stringify(resumableSession)) as typeof SESSION) : null;
         return { ok: true, status: 200, json: async () => ({ session: answered }) } as Response;
       }
@@ -137,6 +165,10 @@ function mockFetch() {
     }
     if (url.includes('/api/pilot/video/upload')) {
       uploads.push(init!.body as FormData);
+      if (uploadGate) {
+        const gate = uploadGate;
+        await new Promise<void>((release) => gate.push(release));
+      }
       const answer = uploadAnswers.shift();
       if (answer && !answer.ok) {
         return { ok: false, status: answer.status, json: async () => ({ error: answer.error }) } as Response;
@@ -163,6 +195,10 @@ beforeEach(() => {
   heldReads = null;
   takeMarksStatus = 200;
   sessionReads = 0;
+  leaveAnswer = 'left';
+  joinAnswerJoined = true;
+  mineReadFails = false;
+  uploadGate = null;
   (global as unknown as { MediaRecorder: unknown }).MediaRecorder = FakeMediaRecorder;
   Object.defineProperty(global.navigator, 'mediaDevices', {
     configurable: true,
@@ -605,14 +641,16 @@ describe('a reload goes back into the coach own open session (TEACH-04)', () => 
   // VIDSTATE-1 (OVERWATCH A on #2676): a session this coach JOINED is put
   // back too, but Finish would end another coach's filming, so the notice
   // says so and does not suggest it.
-  test('a joined session comes back with its own notice: whose it is, and that Finish ends it for every phone', async () => {
+  test('a joined session comes back with its own notice: whose it is, that Finish ends it for every phone, and that Leave takes only this phone off', async () => {
     resumableSession = { ...SESSION, created_at: '2026-10-01T10:00:00Z', joined: true } as unknown as typeof SESSION;
 
     await renderPage();
 
     expect(await screen.findByText('H7K2QP')).toBeInTheDocument();
     const notice = screen.getByTestId('session-resumed');
-    expect(notice).toHaveTextContent('Picked up the session you joined. Finish session ends it for every phone.');
+    expect(notice).toHaveTextContent(
+      'Picked up the session you joined. Finish session ends it for every phone; Leave on this phone takes only this phone off it.',
+    );
     expect(notice).not.toHaveTextContent(/your open session|If this is not the one you meant|started/);
     expect(sessionPosts).toEqual([]);
   });
@@ -1305,5 +1343,236 @@ describe('WRONGREC-1 PR c: a re-read or a picked file lands only on the take it 
     });
     expect(screen.queryByText(closedWords)).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+/*
+ * "LEAVE ON THIS PHONE" (VIDLIST-1 PR b; REVIEW-3P 31C-F1). A coach in a
+ * session they JOINED gets off it on this phone without ending it for the
+ * other phones, and loses no recorded clip. OVERWATCH on #2708: Q1 A (joined
+ * sessions only), Q2 A (the notice), condition 3 (a lost answer is re-read,
+ * never reported as a leave).
+ */
+describe('leave on this phone (VIDLIST-1 PR b)', () => {
+  async function joinSession() {
+    await renderPage();
+    fireEvent.change(screen.getByLabelText('Join code'), { target: { value: 'H7K2QP' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Join session' }));
+    });
+    await screen.findByText('H7K2QP');
+  }
+
+  const leaveButton = () => screen.getByRole('button', { name: 'Leave on this phone' });
+
+  async function pressLeave() {
+    await act(async () => {
+      fireEvent.click(leaveButton());
+    });
+  }
+
+  test('a session joined by code offers Leave beside Finish', async () => {
+    await joinSession();
+    expect(leaveButton()).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Finish session' })).toBeInTheDocument();
+  });
+
+  test('joining their own session by code from a second phone offers no Leave (Q1 A)', async () => {
+    joinAnswerJoined = false;
+    await joinSession();
+    expect(screen.queryByRole('button', { name: 'Leave on this phone' })).toBeNull();
+  });
+
+  test('after Finish on a joined session, a session started next offers no Leave', async () => {
+    await joinSession();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Finish session' }));
+    });
+    await waitFor(() => expect(screen.queryByText('H7K2QP')).toBeNull());
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Start recording session' }));
+    });
+    await screen.findByText('H7K2QP');
+    expect(screen.queryByRole('button', { name: 'Leave on this phone' })).toBeNull();
+  });
+
+  test('after Leave, a session started next offers no Leave', async () => {
+    await joinSession();
+    await pressLeave();
+    await waitFor(() => expect(screen.queryByText('H7K2QP')).toBeNull());
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Start recording session' }));
+    });
+    await screen.findByText('H7K2QP');
+    expect(screen.queryByRole('button', { name: 'Leave on this phone' })).toBeNull();
+  });
+
+  test('a session this coach started offers no Leave (Q1 A)', async () => {
+    await openSession();
+    expect(screen.queryByRole('button', { name: 'Leave on this phone' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Finish session' })).toBeInTheDocument();
+  });
+
+  test('a session picked up as joined on a reload offers Leave; one picked up as started does not', async () => {
+    resumableSession = { ...SESSION, created_at: '2026-10-01T10:00:00Z', joined: true } as unknown as typeof SESSION;
+    await renderPage();
+    await screen.findByText('H7K2QP');
+    expect(leaveButton()).toBeEnabled();
+  });
+
+  test('a session picked up as started on a reload offers no Leave', async () => {
+    resumableSession = { ...SESSION, created_at: '2026-10-01T10:00:00Z', joined: false } as unknown as typeof SESSION;
+    await renderPage();
+    await screen.findByText('H7K2QP');
+    expect(screen.queryByRole('button', { name: 'Leave on this phone' })).toBeNull();
+  });
+
+  test('Leave takes this phone off the session and closes nothing for the other phones', async () => {
+    await joinSession();
+    await pressLeave();
+
+    expect(sessionPosts.filter((post) => post.action === 'leave')).toEqual([{ action: 'leave', recording_session_id: 'rs-1' }]);
+    expect(sessionPosts.some((post) => post.action === 'close')).toBe(false);
+    await waitFor(() => expect(screen.queryByText('H7K2QP')).toBeNull());
+    // Back to Start or Join, and both can be pressed.
+    expect(screen.getByRole('button', { name: 'Join session' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Start recording session' })).toBeEnabled();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  test('a refused leave is shown in the server words and the session stays on this phone', async () => {
+    leaveAnswer = 'refused';
+    await joinSession();
+    await pressLeave();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('You started this session. Finish session ends it.');
+    expect(screen.getByText('H7K2QP')).toBeInTheDocument();
+  });
+
+  test.each(['throw', 'no-words'] as const)(
+    'a lost answer (%s) is re-read: still in the session, it says so and stays',
+    async (answer) => {
+      leaveAnswer = answer;
+      await joinSession();
+      resumableSession = { ...SESSION, joined: true } as unknown as typeof SESSION;
+      await pressLeave();
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('Leaving did not go through. This phone is still in the session.');
+      expect(screen.getByText('H7K2QP')).toBeInTheDocument();
+      expect(leaveButton()).toBeEnabled();
+    },
+  );
+
+  test('a lost answer is re-read: no longer in the session, the phone is off it', async () => {
+    leaveAnswer = 'throw';
+    await joinSession();
+    resumableSession = null;
+    await pressLeave();
+
+    await waitFor(() => expect(screen.queryByText('H7K2QP')).toBeNull());
+    expect(screen.getByRole('button', { name: 'Join session' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Start recording session' })).toBeEnabled();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  test('a lost answer whose re-read names ANOTHER session is unknown: this one stays, and Leave can be pressed again', async () => {
+    leaveAnswer = 'throw';
+    await joinSession();
+    resumableSession = { ...SESSION, recording_session_id: 'rs-2', joined: false } as unknown as typeof SESSION;
+    await pressLeave();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not check whether this phone left the session. Press Leave on this phone again.',
+    );
+    expect(screen.getByText('H7K2QP')).toBeInTheDocument();
+    expect(leaveButton()).toBeEnabled();
+  });
+
+  test('a lost answer whose re-read also fails never says the phone left', async () => {
+    leaveAnswer = 'throw';
+    await joinSession();
+    mineReadFails = true;
+    await pressLeave();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not check whether this phone left the session. Press Leave on this phone again.',
+    );
+    expect(screen.getByText('H7K2QP')).toBeInTheDocument();
+  });
+
+  test('while recording, Leave waits and says why', async () => {
+    await joinSession();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record Example for Shadow' }));
+    });
+
+    expect(leaveButton()).toBeDisabled();
+    expect(screen.getByTestId('leave-wait')).toHaveTextContent('Stop recording before you leave this session.');
+  });
+
+  test('while the camera is opening, Leave waits and says why', async () => {
+    await joinSession();
+    Object.defineProperty(global.navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: jest.fn(() => new Promise(() => {})) },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record Example for Shadow' }));
+    });
+
+    expect(leaveButton()).toBeDisabled();
+    expect(screen.getByTestId('leave-wait')).toHaveTextContent('Stop recording before you leave this session.');
+  });
+
+  test('while a file is being added to the take, Leave waits and says it is uploading', async () => {
+    uploadGate = [];
+    await joinSession();
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Add an angle from a file' }));
+      fireEvent.change(input, { target: { files: [new File(['x'], 'angle.mp4', { type: 'video/mp4' })] } });
+    });
+
+    await waitFor(() => expect(uploads).toHaveLength(1));
+    expect(leaveButton()).toBeDisabled();
+    expect(screen.getByTestId('leave-wait')).toHaveTextContent('A clip is still uploading. You can leave when it has finished.');
+
+    const gate = uploadGate;
+    uploadGate = null;
+    await act(async () => {
+      gate.forEach((release) => release());
+    });
+    await waitFor(() => expect(leaveButton()).toBeEnabled());
+  });
+
+  test('while a clip uploads, Leave waits and says why; once it has finished, Leave is back', async () => {
+    uploadGate = [];
+    await joinSession();
+    await recordOnce();
+
+    await waitFor(() => expect(uploads).toHaveLength(1));
+    expect(leaveButton()).toBeDisabled();
+    expect(screen.getByTestId('leave-wait')).toHaveTextContent('A clip is still uploading. You can leave when it has finished.');
+    expect(sessionPosts.some((post) => post.action === 'leave')).toBe(false);
+
+    const gate = uploadGate;
+    uploadGate = null;
+    await act(async () => {
+      gate.forEach((release) => release());
+    });
+    await waitFor(() => expect(leaveButton()).toBeEnabled());
+    expect(screen.queryByTestId('leave-wait')).toBeNull();
+  });
+
+  test('a recording kept after a failed upload holds Leave until it is retried, saved or discarded', async () => {
+    uploadAnswers = [{ ok: false, status: 503, error: 'Service unavailable' }];
+    await joinSession();
+    await recordOnce();
+
+    await screen.findByTestId('held-recording');
+    expect(leaveButton()).toBeDisabled();
+    expect(screen.getByTestId('leave-wait')).toHaveTextContent(
+      'A recording on this page has not uploaded. Try again, save it to this phone, or discard it before you leave.',
+    );
   });
 });

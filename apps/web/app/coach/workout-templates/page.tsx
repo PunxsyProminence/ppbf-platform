@@ -1249,7 +1249,7 @@ function CoachWorkoutTemplates() {
                       )}
                       {(item.coach_note ?? '').trim() !== '' && (
                         <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
-                          <span className="t-label">Note: </span>
+                          <span className="t-label">Note for coaches: </span>
                           {item.coach_note}
                         </p>
                       )}
