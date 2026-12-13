@@ -204,6 +204,8 @@ interface GuardianLink {
   athlete_id: string;
   athlete_full_name: string;
   relationship_to_athlete: string;
+  /** The athlete is 18 or older: the link no longer answers for the guardian. */
+  link_ended?: boolean;
 }
 
 type Tab = 'people' | 'invite-staff' | 'add-athlete';
@@ -2110,7 +2112,8 @@ function PeopleConsoleContent({
                                     className="flex flex-wrap items-center gap-[var(--s2)]"
                                   >
                                     <span>
-                                      Sees <span className="font-bold">{link.athlete_full_name}</span>{' '}
+                                      {link.link_ended ? 'Link ended at 18:' : 'Sees'}{' '}
+                                      <span className="font-bold">{link.athlete_full_name}</span>{' '}
                                       ({link.relationship_to_athlete})
                                     </span>
                                     {confirming ? (
