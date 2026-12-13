@@ -351,7 +351,11 @@ export function wholeStatementObjectsFrom(sqlFiles) {
   };
 
   for (const file of sqlFiles) {
-    for (const statement of tokenStatements(fs.readFileSync(file, 'utf8'))) read(statement, false);
+    try {
+      for (const statement of tokenStatements(fs.readFileSync(file, 'utf8'))) read(statement, false);
+    } catch (error) {
+      throw new Error(`${file.split(/[\\/]/).pop()}: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
   return { present, absent, bodies, comments };
 }
@@ -420,7 +424,19 @@ async function main() {
   }
 
   const expected = expectedObjectsFrom(files);
-  const whole = wholeStatementObjectsFrom(files);
+  // A migration the second reader cannot parse is a refusal in the same shape,
+  // not a stack trace: it never shrinks to the objects it could read.
+  let whole;
+  try {
+    whole = wholeStatementObjectsFrom(files);
+  } catch (error) {
+    console.error(JSON.stringify({
+      event: 'schema.verify.failed',
+      reason: 'MIGRATION_SQL_UNREADABLE',
+      detail: error instanceof Error ? error.message : String(error),
+    }, null, 2));
+    process.exit(1);
+  }
   const client = new Client({
     connectionString,
     ssl: process.env.PPBF_POSTGRES_DISABLE_SSL === 'true' ? undefined : { rejectUnauthorized: false },
