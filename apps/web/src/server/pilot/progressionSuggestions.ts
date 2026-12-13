@@ -130,6 +130,10 @@ export interface CompetitionLossRow {
   most_recent_lesson_note: string;
   most_recent_competition_name: string;
   most_recent_competition_date: string;
+  /** The gym day a loss of this athlete's was last entered or changed (31D-F1; OVERWATCH GO on #2710,
+   *  option A: `updated_at`). The silence rule compares this, not the bout day, so a loss typed in
+   *  late for an old bout is not hidden by a gap closed since the bout. */
+  last_entered_day?: string | null;
 }
 
 /**
@@ -303,7 +307,8 @@ export function deriveSuggestions(
   // per entry -- evidenced by the most recent lesson so the coach sees the
   // exact note that would otherwise stay stranded on the competition page.
   for (const row of competitionLosses) {
-    if (silencedByDate(row.athlete_id, 'technique', row.most_recent_competition_date)) continue;
+    // The suggestion's words still name the bout day; only the silence compares the entered day.
+    if (silencedByDate(row.athlete_id, 'technique', row.last_entered_day ?? row.most_recent_competition_date)) continue;
 
     suggestions.push({
       athlete_id: row.athlete_id,
@@ -496,18 +501,20 @@ export async function getCompetitionLosses(
   athleteIds: readonly string[],
 ): Promise<CompetitionLossRow[]> {
   if (athleteIds.length === 0) return [];
-  return query<CompetitionLossRow>(
+  const rows = await query<Omit<CompetitionLossRow, 'last_entered_day'> & { last_entered_at: Date | string }>(
     `select athlete_id,
             loss_count::int as loss_count,
             lesson_note as most_recent_lesson_note,
             competition_name as most_recent_competition_name,
-            competition_date::text as most_recent_competition_date
+            competition_date::text as most_recent_competition_date,
+            last_entered_at
      from (
        select e.athlete_id,
               e.lesson_note,
               c.competition_name,
               c.competition_date,
               count(*) over (partition by e.athlete_id) as loss_count,
+              max(e.updated_at) over (partition by e.athlete_id) as last_entered_at,
               row_number() over (
                 partition by e.athlete_id
                 order by c.competition_date desc, e.updated_at desc
@@ -516,10 +523,17 @@ export async function getCompetitionLosses(
        join pilot.external_competitions c
          on c.organization_id = e.organization_id and c.competition_id = e.competition_id
        where e.organization_id = $1 and e.athlete_id = any($2::text[]) and e.result = 'lost'
+         and e.status = 'entered'
      ) ranked
      where rn = 1`,
     [organizationId, [...athleteIds]],
   );
+  // Withdrawn entries are left out above: a withdrawn loss no longer stands, and withdrawing moves
+  // updated_at, which would otherwise bring a closed suggestion back for it (OVERWATCH GO on #2710).
+  return rows.map(({ last_entered_at, ...row }) => ({
+    ...row,
+    last_entered_day: gymDayIso(last_entered_at) ?? null,
+  }));
 }
 
 // The gap types that keep a suggestion quiet for an athlete. A DEFERRED gap counts (TRAIN-3, 22C-F8):

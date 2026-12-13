@@ -108,7 +108,8 @@ test('with no miss made again, nothing is fetched and the section says so', asyn
   const fetchMock = mockFetch({});
   global.fetch = fetchMock;
   await show([MISS, attempt('att-3', 9, D3)]);
-  expect(screen.getByText(/No missed attempt in this athlete.s newest 50 was made again/)).toBeTruthy();
+  expect(screen.getByText('No missed attempt in the 2 attempts read for this athlete was made again at the same or a harder target.')).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(/newest 50/);
   expect(fetchMock).not.toHaveBeenCalled();
 });
 

@@ -368,6 +368,74 @@ describe('with the capture-session-joins migration', () => {
     }
   });
 
+  /*
+   * VIDLIST-1 PR b (31C-F1): "Leave on this phone". The joiner's own row goes,
+   * so a reload no longer puts them back; the session stays open with its
+   * take, and the starter and every other joiner keep theirs.
+   */
+  test('leave forgets only the joiner\'s own row: the session stays open, the starter and another joiner are put back as before', async () => {
+    const client = await freshDatabase(FULL);
+    try {
+      const SECOND = coach('coach-joins-second', ORG_A);
+      await client.query(
+        `insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, 'coach', $2, 'microsoft')`,
+        [SECOND.accountId, ORG_A],
+      );
+      await post(JOINER, { action: 'join', join_code: CODE_A });
+      await post(SECOND, { action: 'join', join_code: CODE_A });
+
+      const left = await post(JOINER, { action: 'leave', recording_session_id: 'rs-joins-a' });
+      expect(left.status).toBe(200);
+      await expect(left.json()).resolves.toEqual({ ok: true, recording_session_id: 'rs-joins-a', state: 'open', left: true });
+
+      expect(await joinRows(client)).toEqual([{ recording_session_id: 'rs-joins-a', account_id: SECOND.accountId }]);
+      expect(await mine(JOINER)).toBeNull();
+      expect(await mineBody(SECOND)).toMatchObject({ recording_session_id: 'rs-joins-a', joined: true });
+      expect(await mineBody(STARTER)).toMatchObject({ recording_session_id: 'rs-joins-a', joined: false });
+      const { rows } = await client.query(
+        `select s.state as session_state, t.state as take_state
+           from pilot.recording_sessions s join pilot.capture_takes t on t.recording_session_id = s.recording_session_id
+          where s.recording_session_id = 'rs-joins-a'`,
+      );
+      expect(rows).toEqual([{ session_state: 'open', take_state: 'open' }]);
+
+      // Pressed again (a lost answer, retried): nothing left to forget, same answer.
+      const again = await post(JOINER, { action: 'leave', recording_session_id: 'rs-joins-a' });
+      expect(again.status).toBe(200);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('the coach who started the session is refused leave and stays put back (Q1 A)', async () => {
+    const client = await freshDatabase(FULL);
+    try {
+      // Joining their own session from a second phone answers joined: false.
+      const own = await post(STARTER, { action: 'join', join_code: CODE_A });
+      expect(((await own.json()) as { session: { joined: boolean } }).session.joined).toBe(false);
+      await client.query(`delete from pilot.recording_session_joins where account_id = $1`, [STARTER.accountId]);
+      await post(JOINER, { action: 'join', join_code: CODE_A });
+      const refused = await post(STARTER, { action: 'leave', recording_session_id: 'rs-joins-a' });
+      expect(refused.status).toBe(400);
+      expect(await mine(STARTER)).toBe('rs-joins-a');
+      expect(await joinRows(client)).toEqual([{ recording_session_id: 'rs-joins-a', account_id: JOINER.accountId }]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('another gym cannot leave this gym\'s session: the same 404, and no row is touched', async () => {
+    const client = await freshDatabase(FULL);
+    try {
+      await post(JOINER, { action: 'join', join_code: CODE_A });
+      const refused = await post(OTHER_GYM, { action: 'leave', recording_session_id: 'rs-joins-a' });
+      expect(refused.status).toBe(404);
+      expect(await joinRows(client)).toEqual([{ recording_session_id: 'rs-joins-a', account_id: JOINER.accountId }]);
+    } finally {
+      await client.end();
+    }
+  });
+
   test('the account and session keys cascade; neither restricts', async () => {
     const client = await freshDatabase(FULL);
     try {
@@ -402,6 +470,17 @@ describe('before the migration, then applied through its runner (condition 3)', 
       expect(warn).not.toHaveBeenCalledWith('capture-session join not recorded', expect.anything());
     } finally {
       warn.mockRestore();
+      await client.end();
+    }
+  });
+
+  test('leave before the migration answers 200 and changes nothing (VIDLIST-1 PR b)', async () => {
+    const client = await freshDatabase(BEFORE);
+    try {
+      const left = await post(JOINER, { action: 'leave', recording_session_id: 'rs-joins-a' });
+      expect(left.status).toBe(200);
+      expect(await mine(STARTER)).toBe('rs-joins-a');
+    } finally {
       await client.end();
     }
   });
