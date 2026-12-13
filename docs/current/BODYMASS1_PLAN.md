@@ -15,8 +15,8 @@ the three findings is already ruled or already fixed.
 
 - OBSERVED: the sparring page sends any typed number as `body_weight`
   (`app/athlete/dashboard/sparring/page.tsx:236-237`, `:1038`; the input has
-  `min={0}`, `:1431`), with no range check before sending (`:1010-1025` checks
-  rounds and minutes only).
+  `min={0}`, `:1431`), with no range check before sending (`:1000-1025` checks
+  rounds, punch totals and minutes only).
 - OBSERVED: the observations route accepts any finite value
   (`app/api/pilot/shadow/formulas/observations/route.ts:299-302`); nothing there
   checks a `body_weight` range.
@@ -28,7 +28,7 @@ the three findings is already ruled or already fixed.
 
 Fix:
 1. Sparring page: before sending, a typed weight of 0 or below is refused in the
-   page's own status line (as rounds and minutes are, `:1018-1024`), with the
+   page's own status line (as rounds and minutes are, `:1003`, `:1023`), with the
    text other out-of-range weights get: `bodyMassInputError(value, 'kg')`
    (exported from `athleteBodyMass.ts`, no new sentence). Nothing is sent, so the
    rest of the entry is not half-saved.
