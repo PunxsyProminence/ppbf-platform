@@ -631,7 +631,9 @@ function PeopleConsoleContent({
     athleteId: string | null;
   } | null>(null);
 
-  const load = useCallback(async () => {
+  // Resolves to the guardian links this read returned, or null when it gave
+  // none, for a caller that must check the fresh links (the guardian remove).
+  const load = useCallback(async (): Promise<GuardianLink[] | null> => {
     setError('');
     // Whether THIS call replaced the roster. A reload that fails part way must
     // not leave the previous roster standing as though it were current: the
@@ -708,10 +710,11 @@ function PeopleConsoleContent({
       if (Array.isArray(membersPayload.guardian_links)) {
         setGuardianLinks(membersPayload.guardian_links);
         setGuardianLinksAvailable(true);
-      } else {
-        setGuardianLinks([]);
-        setGuardianLinksAvailable(false);
+        return membersPayload.guardian_links;
       }
+      setGuardianLinks([]);
+      setGuardianLinksAvailable(false);
+      return null;
     } catch (loadError) {
       // A rejected request (the network, not a refusal) lands here without the
       // roster having been read at all. Same treatment as a refused roster
@@ -721,6 +724,7 @@ function PeopleConsoleContent({
       }
       setMembersAvailable(false);
       setError(loadError instanceof Error ? loadError.message : 'Unable to load your gym roster');
+      return null;
     } finally {
       setLoading(false);
     }
@@ -1163,8 +1167,21 @@ function PeopleConsoleContent({
       }
 
       setPendingUnlink(null);
-      setNotice(`${personLabel(accountId)} can no longer see ${athleteName}.`);
-      await load();
+      /* Said only once the re-read agrees (GUARDREC-1, 8A-F3): one login can
+         hold two guardian records, and the removal takes every link it holds
+         to this athlete; a link still listed means someone linked them again
+         meanwhile, and "can no longer see" would be false. With no links in
+         the re-read, the notice is the server's answer, as before. */
+      const freshLinks = await load();
+      if (freshLinks === null) {
+        // The removal was saved, but the list could not be read back, so
+        // nothing here can say what they see now (load shows why).
+        setNotice(`Removed ${personLabel(accountId)}'s link to ${athleteName}. The list could not be reloaded to confirm it.`);
+      } else if (freshLinks.some((link) => link.account_id === accountId && link.athlete_id === athleteId)) {
+        setError(`${personLabel(accountId)} can still see ${athleteName}: another guardian record still links them.`);
+      } else {
+        setNotice(`${personLabel(accountId)} can no longer see ${athleteName}.`);
+      }
     } catch (unlinkError) {
       setError(unlinkError instanceof Error ? unlinkError.message : 'Could not remove that guardian link');
     } finally {
@@ -2101,7 +2118,13 @@ function PeopleConsoleContent({
                           {!isGuardian && <span aria-hidden="true">—</span>}
                           {isGuardian && guardianLinksAvailable && memberLinks.length > 0 && (
                             <ul className="space-y-[var(--s1)]">
-                              {memberLinks.map((link) => {
+                              {/* One line per CHILD: a login holding two guardian
+                                  records linked to the same child would otherwise
+                                  list it twice, and one Remove takes both links
+                                  (GUARDREC-1, 8A-F3). */}
+                              {memberLinks
+                                .filter((link, index, all) => all.findIndex((other) => other.athlete_id === link.athlete_id) === index)
+                                .map((link) => {
                                 const confirming =
                                   pendingUnlink?.accountId === member.account_id
                                   && pendingUnlink?.athleteId === link.athlete_id;

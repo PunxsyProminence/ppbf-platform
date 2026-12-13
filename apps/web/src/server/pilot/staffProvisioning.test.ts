@@ -1833,3 +1833,170 @@ describe('intake guardian login: a deactivated login is refused, not reactivated
     expect(accountUpsertCalls()).toHaveLength(1);
   });
 });
+
+/* GUARDREC-1: one login can hold two guardian records (pilot.parents has no
+   unique key on account_id), each able to link the same child. */
+describe('GUARDREC-1 one login, two guardian records', () => {
+  const DANA_LOGIN = {
+    account_id: 'dana@example.com',
+    organization_id: 'org-1',
+    role: 'parent',
+    auth_provider: 'microsoft',
+    is_platform_owner: false,
+  };
+
+  // The invite's reads, plus which of the login's records already link the athlete.
+  function twoRecordInviteClient(linkedToAthlete: string[]) {
+    return fakeClient((sql, params) => {
+      if (sql.includes('from pilot.athletes')) return { rows: [{ athlete_id: 'ath-2' }], rowCount: 1 };
+      if (sql.includes('from pilot.parents')) {
+        const rows = [
+          { parent_id: 'par-a', account_id: 'dana@example.com' },
+          { parent_id: 'par-b', account_id: 'dana@example.com' },
+        ];
+        return { rows, rowCount: rows.length };
+      }
+      if (sql.includes('select parent_id from pilot.guardian_links')) {
+        const asked = (params?.[2] as string[]) ?? [];
+        const rows = linkedToAthlete.filter((id) => asked.includes(id)).map((parent_id) => ({ parent_id }));
+        return { rows, rowCount: rows.length };
+      }
+      return undefined;
+    });
+  }
+
+  test('8A-F2: a re-invite lands on the record that already links the athlete, not the first by id', async () => {
+    currentClient = twoRecordInviteClient(['par-b']);
+    stubLookups({ existingByEmail: DANA_LOGIN });
+
+    const result = await createOrUpdateMicrosoftStaffAccount({
+      loginEmail: 'dana@example.com',
+      organizationId: 'org-1',
+      role: 'parent',
+      guardian: { ...GUARDIAN, athleteId: 'ath-2' },
+    });
+
+    expect(result.guardianLink).toEqual({ parentId: 'par-b', athleteId: 'ath-2' });
+    expect(parentUpsertCalls()[0][1]?.[1]).toBe('par-b');
+    expect(guardianLinkInsertCalls()).toHaveLength(1);
+    expect(guardianLinkInsertCalls()[0][1]).toEqual(['org-1', 'par-b', 'ath-2', 'mother']);
+    // The question is scoped to this organization, this athlete and this login's records.
+    const asked = currentClient.query.mock.calls.find(([sql]) => String(sql).includes('select parent_id from pilot.guardian_links'));
+    expect(asked?.[1]).toEqual(['org-1', 'ath-2', ['par-a', 'par-b']]);
+  });
+
+  test('8A-F2: with neither record linked to the athlete, the first by id, as before', async () => {
+    currentClient = twoRecordInviteClient([]);
+    stubLookups({ existingByEmail: DANA_LOGIN });
+
+    const result = await createOrUpdateMicrosoftStaffAccount({
+      loginEmail: 'dana@example.com',
+      organizationId: 'org-1',
+      role: 'parent',
+      guardian: { ...GUARDIAN, athleteId: 'ath-2' },
+    });
+
+    expect(result.guardianLink).toEqual({ parentId: 'par-a', athleteId: 'ath-2' });
+  });
+
+  test('8A-F2: a login with one record asks nothing extra', async () => {
+    currentClient = guardianClient({ parentRows: [{ parent_id: 'par-7', account_id: 'dana@example.com' }] });
+    stubLookups({ existingByEmail: DANA_LOGIN });
+
+    await createOrUpdateMicrosoftStaffAccount({
+      loginEmail: 'dana@example.com',
+      organizationId: 'org-1',
+      role: 'parent',
+      guardian: { ...GUARDIAN, athleteId: 'ath-2' },
+    });
+
+    expect(currentClient.query.mock.calls.some(([sql]) => String(sql).includes('select parent_id from pilot.guardian_links'))).toBe(false);
+  });
+
+  const TWO_RECORDS = [
+    { parent_id: 'par-b', account_id: 'dana@example.com' },
+    { parent_id: 'par-a', account_id: 'dana@example.com' },
+  ];
+
+  test('8A-F3: removal deletes the link of BOTH records, locked in one ordered statement before any consent read', async () => {
+    currentClient = unlinkClient({
+      parentRows: TWO_RECORDS,
+      linkRows: [
+        { parent_id: 'par-b', athlete_id: 'ath-2' },
+        { parent_id: 'par-a', athlete_id: 'ath-2' },
+        { parent_id: 'par-a', athlete_id: 'ath-1' },
+      ],
+    });
+
+    const result = await removeGuardianLink({ organizationId: 'org-1', accountId: 'dana@example.com', athleteId: 'ath-2' });
+
+    expect(result).toEqual({ parentId: 'par-a', parentIds: ['par-a', 'par-b'], athleteId: 'ath-2' });
+    expect(deleteCalls().map(([, params]) => params)).toEqual([
+      ['org-1', 'par-a', 'ath-2'],
+      ['org-1', 'par-b', 'ath-2'],
+    ]);
+    // Every guardian row of this one athlete, by the shared helper, in the shared order.
+    expect(lockCalls()).toHaveLength(1);
+    expect(lockCalls()[0][1]).toEqual(['org-1', 'ath-2']);
+    expect(String(lockCalls()[0][0])).toContain('order by parent_id collate "C"');
+    expect(String(lockCalls()[0][0])).toContain('athlete_id = $2');
+    expect(callIndex((sql) => sql.includes('for update'))).toBeLessThan(callIndex((sql) => sql.includes('from pilot.waivers')));
+    // Each record's own consent is read.
+    expect(consentCalls().map(([, params]) => params)).toEqual([
+      ['org-1', 'ath-2', 'par-a', 'photo_media'],
+      ['org-1', 'ath-2', 'par-b', 'photo_media'],
+    ]);
+  });
+
+  test('8A-F3: a standing withdrawal on EITHER record refuses the whole removal, deleting nothing', async () => {
+    currentClient = fakeClient((sql, params) => {
+      if (sql.startsWith('delete from')) return { rows: [], rowCount: 1 };
+      if (sql.includes('from pilot.parents')) return { rows: TWO_RECORDS, rowCount: 2 };
+      if (sql.includes('from pilot.guardian_links') && !sql.includes('for update')) {
+        const rows = [
+          { parent_id: 'par-a', athlete_id: 'ath-2' },
+          { parent_id: 'par-b', athlete_id: 'ath-2' },
+          { parent_id: 'par-a', athlete_id: 'ath-1' },
+        ];
+        return { rows, rowCount: rows.length };
+      }
+      // Only the second record withdrew.
+      if (sql.includes('from pilot.waivers')) {
+        return params?.[2] === 'par-b' ? { rows: [{ status: 'withdrawn' }], rowCount: 1 } : { rows: [{ status: 'signed' }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    });
+
+    await expect(
+      removeGuardianLink({ organizationId: 'org-1', accountId: 'dana@example.com', athleteId: 'ath-2' }),
+    ).rejects.toThrow('Forbidden: this guardian has withdrawn media consent for this athlete');
+    expect(deleteCalls()).toHaveLength(0);
+  });
+
+  test('8A-F3 edge: a login reaching its only child through two records is refused by the last-link rule', async () => {
+    currentClient = unlinkClient({
+      parentRows: TWO_RECORDS,
+      linkRows: [
+        { parent_id: 'par-a', athlete_id: 'ath-1' },
+        { parent_id: 'par-b', athlete_id: 'ath-1' },
+      ],
+    });
+
+    await expect(
+      removeGuardianLink({ organizationId: 'org-1', accountId: 'dana@example.com', athleteId: 'ath-1' }),
+    ).rejects.toThrow('Forbidden: this is the only athlete this guardian is linked to');
+    expect(deleteCalls()).toHaveLength(0);
+  });
+
+  test('8A-F3: the paper-only path still removes exactly its one record', async () => {
+    currentClient = unlinkClient({
+      parentRows: [{ parent_id: 'par-paper-1', account_id: null }],
+      linkRows: [{ parent_id: 'par-paper-1', athlete_id: 'ath-1' }],
+    });
+
+    const result = await removeGuardianLink({ organizationId: 'org-1', parentId: 'par-paper-1', athleteId: 'ath-1' });
+
+    expect(result).toEqual({ parentId: 'par-paper-1', athleteId: 'ath-1' });
+    expect(lockCalls()[0][1]).toEqual(['org-1', 'par-paper-1', 'ath-1']);
+  });
+});

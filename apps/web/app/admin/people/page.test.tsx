@@ -676,6 +676,88 @@ describe('removing a guardian link', () => {
     expect(await screen.findByText(/only athlete this guardian is linked to/i)).toBeTruthy();
   });
 
+  /* GUARDREC-1, 8A-F3: "can no longer see" is said only when the re-read
+     agrees. The links below are the ones the staff read returns, so a
+     removal that takes them out of the array is the server having removed them. */
+  describe('GUARDREC-1 the notice follows the re-read', () => {
+    function linkedTwice() {
+      return [
+        ...LINKED.guardianLinks,
+        // A second guardian record held by the same login, linking the same child.
+        { ...LINKED.guardianLinks[1], parent_id: 'par-2' },
+      ];
+    }
+
+    test('every link to the child gone in the re-read: "can no longer see"', async () => {
+      const links = linkedTwice();
+      global.fetch = fetchMock({
+        ...LINKED,
+        guardianLinks: links,
+        onDelete: (body) => {
+          for (let i = links.length - 1; i >= 0; i -= 1) {
+            if (links[i].account_id === body.account_id && links[i].athlete_id === body.athlete_id) links.splice(i, 1);
+          }
+          return { ok: true };
+        },
+      }) as never;
+
+      render(<PeopleConsolePage />);
+      const removeButtons = await screen.findAllByRole('button', { name: 'Remove' });
+      fireEvent.click(removeButtons[1]);
+      fireEvent.click(screen.getByRole('button', { name: /Confirm Remove/i }));
+
+      expect(await screen.findByText(/can no longer see Sam Rivera\./)).toBeTruthy();
+      expect(screen.queryByText(/can still see Sam Rivera/)).toBeNull();
+    });
+
+    test('a child linked through two records is listed once, with one Remove', async () => {
+      global.fetch = fetchMock({ ...LINKED, guardianLinks: linkedTwice() }) as never;
+      render(<PeopleConsolePage />);
+      await screen.findAllByRole('button', { name: 'Remove' });
+      expect(screen.getAllByText('Sam Rivera')).toHaveLength(1);
+      expect(screen.getAllByRole('button', { name: 'Remove' })).toHaveLength(2);
+    });
+
+    test('a re-read that fails after the removal never says "can no longer see"', async () => {
+      global.fetch = fetchMock({
+        ...LINKED,
+        guardianLinks: linkedTwice(),
+        onDelete: () => ({ ok: true }),
+        // The first read loads the page; the one after the removal fails.
+        onStaffGet: (call) => (call >= 2 ? { ok: false, status: 500 } : undefined),
+      }) as never;
+
+      render(<PeopleConsolePage />);
+      const removeButtons = await screen.findAllByRole('button', { name: 'Remove' });
+      fireEvent.click(removeButtons[1]);
+      fireEvent.click(screen.getByRole('button', { name: /Confirm Remove/i }));
+
+      expect(await screen.findByText(/The list could not be reloaded to confirm it\./)).toBeTruthy();
+      expect(screen.queryByText(/can no longer see Sam Rivera/)).toBeNull();
+    });
+
+    test('a link to the child still in the re-read: says they can still see them, never "can no longer see"', async () => {
+      const links = linkedTwice();
+      global.fetch = fetchMock({
+        ...LINKED,
+        guardianLinks: links,
+        // The server removed one record's link; another record's still links the child.
+        onDelete: () => {
+          links.splice(links.findIndex((link) => link.parent_id === 'par-1' && link.athlete_id === 'ath-2'), 1);
+          return { ok: true };
+        },
+      }) as never;
+
+      render(<PeopleConsolePage />);
+      const removeButtons = await screen.findAllByRole('button', { name: 'Remove' });
+      fireEvent.click(removeButtons[1]);
+      fireEvent.click(screen.getByRole('button', { name: /Confirm Remove/i }));
+
+      expect(await screen.findByText(/can still see Sam Rivera: another guardian record still links them\./)).toBeTruthy();
+      expect(screen.queryByText(/can no longer see Sam Rivera/)).toBeNull();
+    });
+  });
+
   test('moves the guardian record to a new email only after it is typed and confirmed', async () => {
     const moves: Record<string, unknown>[] = [];
     global.fetch = fetchMock({
