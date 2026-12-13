@@ -1141,6 +1141,11 @@ export interface SettledSessionRun extends SessionScriptRunRow {
   script_name: string | null;
   // The title of the class it was tied to (D4), or null for an open-gym session.
   class_title: string | null;
+  // The delivered plan version's own contact structure (non_contact, contact,
+  // split_non_contact_then_contact, observation_only), or null for a plain session. One session's
+  // own level; no athlete's level and no total (LISTWORDS-1 D27, an AI decision under Jason's
+  // 2026-12-11 words; OD-2026-10-17-018 holds).
+  contact_structure: string | null;
 }
 
 // The gym's finished sessions, newest first: plain and scripted alike (audit finding F-067).
@@ -1161,7 +1166,8 @@ export async function listSettledRunsForOrganization(
 ): Promise<SettledSessionRun[]> {
   await sweepIdleRuns(organizationId);
   return query<SettledSessionRun>(
-    `select ${RUN_COLUMNS_QUALIFIED}, s.name as script_name, c.title as class_title
+    `select ${RUN_COLUMNS_QUALIFIED}, s.name as script_name, c.title as class_title,
+            s.contact_structure as contact_structure
        from pilot.session_script_runs r
        left join pilot.session_scripts s
          on s.organization_id = r.organization_id and s.script_id = r.script_id

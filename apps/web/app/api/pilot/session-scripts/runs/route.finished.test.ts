@@ -47,6 +47,7 @@ const run = (overrides: Record<string, unknown>) => ({
   script_version: null,
   script_name: null,
   class_title: null,
+  contact_structure: null,
   delivered_by_account_id: 'acct-coach',
   delivered_on: '2026-10-13',
   run_state: 'completed',
@@ -114,13 +115,29 @@ describe('GET ?finished=true', () => {
     expect(runs.map((row) => row.class_title)).toEqual(['Youth boxing', null]);
     // Exactly these fields: no account id (it can be an email address) and no organization id.
     expect(Object.keys(runs[1]).sort()).toEqual([
-      'athletes_present', 'blocks_completed', 'class_title', 'delivered_by_me', 'delivered_by_name', 'delivered_on', 'deviation_note',
+      'athletes_present', 'blocks_completed', 'class_title', 'contact_structure', 'delivered_by_me', 'delivered_by_name', 'delivered_on', 'deviation_note',
       'ended_at', 'present', 'run_id', 'run_state', 'script_id', 'script_name', 'script_version', 'started_at',
       'what_did_not', 'what_worked',
     ]);
     expect(JSON.stringify(runs)).not.toMatch(/acct-|org-1/);
     // It is not the live-run lookup.
     expect(mockLive).not.toHaveBeenCalled();
+  });
+
+  // LISTWORDS-1 D27: the session's own level, never an athlete's.
+  it("projects the session's own contact level, null for a plain session, and no level for any athlete", async () => {
+    mockSettled.mockResolvedValue([
+      run({ run_id: 'ssrun_2', script_id: 'scr-1', script_version: 1, script_name: 'Sparring night', contact_structure: 'split_non_contact_then_contact' }),
+      run({ run_id: 'ssrun_1', contact_structure: null }),
+    ]);
+    mockPresent.mockResolvedValue([{ run_id: 'ssrun_2', athlete_id: 'ath-1', full_name: 'Ada Reyes', contact_level: 'hard', marked_at: 'x' }]);
+
+    const { runs } = (await (await finished()).json()) as { runs: Array<Record<string, unknown>> };
+
+    expect(runs.map((row) => [row.run_id, row.contact_structure])).toEqual([['ssrun_2', 'split_non_contact_then_contact'], ['ssrun_1', null]]);
+    // A present athlete keeps exactly id and name: no level of theirs is sent.
+    expect(runs[0].present).toEqual([{ athlete_id: 'ath-1', full_name: 'Ada Reyes' }]);
+    expect(JSON.stringify(runs)).not.toMatch(/hard|contact_level/);
   });
 
   it('only the exact value true asks for it: anything else is the live-run lookup as before', async () => {

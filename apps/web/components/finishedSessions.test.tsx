@@ -241,3 +241,29 @@ test('openVersionDisabled disables the version button (the page passes it while 
   fireEvent.click(open);
   expect(onOpenVersion).not.toHaveBeenCalled();
 });
+
+// LISTWORDS-1 D27: the session's own contact level, in the Session Plans screen's words; nothing
+// for a plain session; never an athlete's level.
+test.each([
+  ['non_contact', 'non contact'],
+  ['contact', 'contact'],
+  ['split_non_contact_then_contact', 'split non contact then contact'],
+  ['observation_only', 'observation only'],
+])('a scripted run with level %s reads "%s"', async (stored, words) => {
+  serve(() => respond({ runs: [{ ...SCRIPTED, contact_structure: stored }] }));
+  await act(async () => {
+    render(<FinishedSessions />);
+  });
+  const line = screen.getByText('Contact level:').parentElement as HTMLElement;
+  expect(line.textContent).toBe(`Contact level: ${words}`);
+});
+
+test('a plain session shows no contact level, and no athlete gets one', async () => {
+  serve(() => respond({ runs: [{ ...PLAIN, contact_structure: null }, { ...PLAIN, run_id: 'ssrun_9' }] }));
+  await act(async () => {
+    render(<FinishedSessions />);
+  });
+  expect(screen.queryByText('Contact level:')).toBeNull();
+  expect(screen.getAllByText('Ada Reyes').length).toBeGreaterThan(0);
+  expect(screen.queryByText(/contact/i)).toBeNull();
+});
