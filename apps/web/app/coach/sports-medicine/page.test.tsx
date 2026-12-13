@@ -604,6 +604,8 @@ test('one press on Lift this hold lifts nothing; it says whose hold the next pre
 });
 
 test('a dropped connection on lift shows the plain line, never the browser text, and keeps the hold on screen', async () => {
+  // The re-read after the drop finds the same hold still active: that is what
+  // the record shows, so that is what the row says (HOLDFORM-1, 6A-F2).
   mockWriteFetch({
     holdsBefore: [HOLD],
     holdsAfter: [HOLD],
@@ -617,9 +619,218 @@ test('a dropped connection on lift shows the plain line, never the browser text,
   pressArmed(screen.getByRole('button', { name: 'Lift this hold' }));
 
   await screen.findByText('Hold Not Lifted');
-  expect(screen.getByText(/The connection dropped\. It is not known whether the hold was lifted\./)).toBeTruthy();
+  expect(screen.getByText(/The connection dropped, and the screen checked again: the hold is still active\./)).toBeTruthy();
   expect(screen.queryByText(/Failed to fetch/)).toBeNull();
   expect(screen.getByText(/Active Training Hold — sparring/)).toBeTruthy();
+});
+
+/* ---------------------------------------------------------------------------
+   HOLDFORM-1 a: the hold form after a lost reply (6A-F2, 6A-F3, 6A-F4).
+   ------------------------------------------------------------------------- */
+describe('HOLDFORM-1 a: hold form after a lost reply', () => {
+  const dropped = () => {
+    throw new TypeError('Failed to fetch');
+  };
+
+  function liftNoteBox(): HTMLInputElement {
+    return screen.getByLabelText('Lift note (optional)') as HTMLInputElement;
+  }
+
+  async function liftWithNoteThatDrops(holdsAfter: Array<Record<string, unknown>>, readsFail = false) {
+    let posted = false;
+    mockWriteFetch({ holdsBefore: [HOLD], holdsAfter, post: dropped });
+    if (readsFail) {
+      const base = global.fetch as jest.Mock;
+      global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === 'POST') posted = true;
+        else if (posted && String(input).includes('/training-holds')) throw new TypeError('Failed to fetch');
+        return base(input, init);
+      }) as unknown as typeof fetch;
+    }
+    render(<SportsMedicinePage />);
+    await screen.findByText(/Active Training Hold — sparring/);
+    fireEvent.change(liftNoteBox(), { target: { value: 'Cleared by the physio.' } });
+    pressArmed(screen.getByRole('button', { name: 'Lift this hold' }));
+  }
+
+  test('6A-F2: lift drop, the re-read finds no hold: no "Hold Not Lifted" stamp and the lift note is cleared', async () => {
+    await liftWithNoteThatDrops([]);
+    await waitFor(() => expect(screen.queryByText(/Active Training Hold — sparring/)).toBeNull());
+    expect(screen.queryByText('Hold Not Lifted')).toBeNull();
+    expect(screen.queryByText(/It is not known whether the hold was lifted/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Place a training hold' })).toBeTruthy();
+  });
+
+  test('6A-F2: lift drop, the re-read finds a DIFFERENT hold: it is shown, said so, and its own lift note box starts empty', async () => {
+    const OTHER = { ...HOLD, hold_id: 'hold-8', athlete_explanation: 'A different hold, placed meanwhile.' };
+    await liftWithNoteThatDrops([OTHER]);
+    await screen.findByText(/the hold you lifted is no longer active, and a different hold is now active for this athlete\. It is the one shown\./);
+    expect(screen.getByText(OTHER.athlete_explanation)).toBeTruthy();
+    expect(liftNoteBox().value).toBe('');
+  });
+
+  test('6A-F2: lift drop, the re-read finds the SAME hold: stamp kept, the note kept', async () => {
+    await liftWithNoteThatDrops([HOLD]);
+    await screen.findByText(/the screen checked again: the hold is still active\. Your note is kept/);
+    expect(screen.getByText('Hold Not Lifted')).toBeTruthy();
+    expect(liftNoteBox().value).toBe('Cleared by the physio.');
+  });
+
+  test('6A-F2: lift drop and a re-read that fails: not known, hold and note kept', async () => {
+    await liftWithNoteThatDrops([], true);
+    await screen.findByText(/The connection dropped\. It is not known whether the hold was lifted\./);
+    expect(screen.getByText('Hold Not Lifted')).toBeTruthy();
+    expect(screen.getByText(/Active Training Hold — sparring/)).toBeTruthy();
+    expect(liftNoteBox().value).toBe('Cleared by the physio.');
+  });
+
+  // 6A-F4: "it saved" needs every field that was sent, not the sentence alone.
+  const TYPED = {
+    scope: 'contact_only',
+    reason_category: 'medical',
+    athlete_explanation: 'Resting your wrist.',
+    lift_condition_text: 'A pain-free grip.',
+    reason_text: '',
+  };
+  const SAME_AS_SENT = {
+    hold_id: 'hold-20',
+    athlete_id: 'ath-1',
+    status: 'active',
+    ...TYPED,
+  };
+
+  async function placeTypedThatDrops(holdsAfter: Array<Record<string, unknown>>) {
+    mockWriteFetch({ holdsBefore: [], holdsAfter, post: dropped });
+    render(<SportsMedicinePage />);
+    await openPlaceForm();
+    fireEvent.change(screen.getByLabelText('What stops'), { target: { value: TYPED.scope } });
+    fireEvent.change(screen.getByLabelText(/Why \(category\)/), { target: { value: TYPED.reason_category } });
+    fireEvent.change(screen.getByLabelText(/What this athlete reads/), { target: { value: `  ${TYPED.athlete_explanation} ` } });
+    fireEvent.change(screen.getByLabelText(/What lifts it/), { target: { value: TYPED.lift_condition_text } });
+    fireEvent.click(screen.getByRole('button', { name: 'Place hold' }));
+  }
+
+  test('6A-F4: place drop, the re-read finds a hold with every sent field: it saved, no stamp', async () => {
+    await placeTypedThatDrops([SAME_AS_SENT]);
+    await screen.findByText(/Active Training Hold — contact only/);
+    expect(screen.queryByText('Hold Not Placed')).toBeNull();
+  });
+
+  test.each([
+    ['scope', { scope: 'all_training' }],
+    ['reason category', { reason_category: 'behavioral' }],
+    ['lift condition', { lift_condition_text: 'Something else.' }],
+    ['staff note', { reason_text: 'Another coach’s note.' }],
+  ])('6A-F4: place drop, the re-read finds a hold with the same sentence but a different %s: a different hold, not "saved"', async (_label, change) => {
+    await placeTypedThatDrops([{ ...SAME_AS_SENT, ...change }]);
+    await screen.findByText(/a different hold is already active for this athlete\. It is the one shown\. Your sentences are kept for when it is lifted\./);
+    expect(screen.getByText('Hold Not Placed')).toBeTruthy();
+  });
+
+  // 6A-F3: the kept sentences stay under the athlete they were typed for.
+  const SECOND = { athlete_id: 'ath-2', full_name: 'Riley Poe' };
+
+  function rowOf(name: string): HTMLElement {
+    return screen.getByText(name).closest('li') as HTMLElement;
+  }
+
+  function twoRowDropFetch(firstPost?: Promise<void>) {
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'POST') {
+        if (firstPost) await firstPost;
+        throw new TypeError('Failed to fetch');
+      }
+      if (url.includes('/athletes/list')) return { ok: true, json: async () => ({ items: [ATHLETE, SECOND] }) } as Response;
+      if (url.includes('/shadow/medical-status')) {
+        return { ok: true, json: async () => ({ ok: true, status: CLEARED_STATUS, effectiveStatus: 'cleared' }) } as Response;
+      }
+      if (url.includes('/training-holds')) return { ok: true, json: async () => ({ ok: true, holds: [] }) } as Response;
+      return { ok: true, json: async () => ({ items: [] }) } as Response;
+    }) as unknown as typeof fetch;
+  }
+
+  function explanationIn(name: string): HTMLTextAreaElement {
+    return within(rowOf(name)).getByLabelText(/What this athlete reads/) as HTMLTextAreaElement;
+  }
+
+  async function failPlacementForJordan() {
+    await screen.findByText('Riley Poe');
+    fireEvent.click(within(rowOf('Jordan Doe')).getByRole('button', { name: 'Place a training hold' }));
+    fireEvent.change(await screen.findByLabelText(/What this athlete reads/), { target: { value: 'Sentence for Jordan.' } });
+    fireEvent.change(screen.getByLabelText(/What lifts it/), { target: { value: 'Jordan’s path back.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Place hold' }));
+  }
+
+  test('6A-F3: after a failed placement, another athlete’s form opens empty, and the first athlete’s sentences come back on their own row', async () => {
+    twoRowDropFetch();
+    render(<SportsMedicinePage />);
+    await failPlacementForJordan();
+    await within(rowOf('Jordan Doe')).findByText(/Your sentences are kept\. Place it again\./);
+
+    fireEvent.click(within(rowOf('Riley Poe')).getByRole('button', { name: 'Place a training hold' }));
+    expect(explanationIn('Riley Poe').value).toBe('');
+    expect(screen.queryByDisplayValue('Sentence for Jordan.')).toBeNull();
+    expect(screen.queryByDisplayValue('Jordan’s path back.')).toBeNull();
+
+    fireEvent.click(within(rowOf('Jordan Doe')).getByRole('button', { name: 'Place a training hold' }));
+    expect(explanationIn('Jordan Doe').value).toBe('Sentence for Jordan.');
+    expect((within(rowOf('Jordan Doe')).getByLabelText(/What lifts it/) as HTMLInputElement).value).toBe('Jordan’s path back.');
+  });
+
+  test('6A-F3: a placement that fails after the coach opened another athlete’s form keeps the sentences under the first athlete only', async () => {
+    let release: (() => void) | undefined;
+    twoRowDropFetch(new Promise<void>((resolve) => { release = resolve; }));
+    render(<SportsMedicinePage />);
+    await failPlacementForJordan();
+    await within(rowOf('Jordan Doe')).findByRole('button', { name: 'Placing…' });
+
+    fireEvent.click(within(rowOf('Riley Poe')).getByRole('button', { name: 'Place a training hold' }));
+    fireEvent.change(explanationIn('Riley Poe'), { target: { value: 'Riley, half written' } });
+    await act(async () => { release?.(); });
+    await within(rowOf('Jordan Doe')).findByText('Hold Not Placed');
+    expect(explanationIn('Riley Poe').value).toBe('Riley, half written');
+
+    fireEvent.click(within(rowOf('Jordan Doe')).getByRole('button', { name: 'Place a training hold' }));
+    expect(explanationIn('Jordan Doe').value).toBe('Sentence for Jordan.');
+    // Riley's ordinary half-typed form had no failed placement: discarded, as before.
+    fireEvent.click(within(rowOf('Riley Poe')).getByRole('button', { name: 'Place a training hold' }));
+    expect(explanationIn('Riley Poe').value).toBe('');
+  });
+
+  test('6A-F3: an ordinary half-typed form with no failed placement is still discarded when another row opens', async () => {
+    twoRowDropFetch();
+    render(<SportsMedicinePage />);
+    await screen.findByText('Riley Poe');
+    fireEvent.click(within(rowOf('Jordan Doe')).getByRole('button', { name: 'Place a training hold' }));
+    fireEvent.change(explanationIn('Jordan Doe'), { target: { value: 'Never sent.' } });
+    fireEvent.click(within(rowOf('Riley Poe')).getByRole('button', { name: 'Place a training hold' }));
+    fireEvent.click(within(rowOf('Jordan Doe')).getByRole('button', { name: 'Place a training hold' }));
+    expect(explanationIn('Jordan Doe').value).toBe('');
+  });
+
+  test('6A-F3: Cancel discards the kept sentences', async () => {
+    twoRowDropFetch();
+    render(<SportsMedicinePage />);
+    await failPlacementForJordan();
+    await within(rowOf('Jordan Doe')).findByText('Hold Not Placed');
+    fireEvent.click(within(rowOf('Jordan Doe')).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(within(rowOf('Jordan Doe')).getByRole('button', { name: 'Place a training hold' }));
+    expect(explanationIn('Jordan Doe').value).toBe('');
+  });
+
+  test('6A-F3: kept sentences live in this page’s memory only: a fresh page (as after a sign-out) never shows them', async () => {
+    twoRowDropFetch();
+    const first = render(<SportsMedicinePage />);
+    await failPlacementForJordan();
+    await within(rowOf('Jordan Doe')).findByText('Hold Not Placed');
+    first.unmount();
+
+    render(<SportsMedicinePage />);
+    await screen.findByText('Riley Poe');
+    fireEvent.click(within(rowOf('Jordan Doe')).getByRole('button', { name: 'Place a training hold' }));
+    expect(explanationIn('Jordan Doe').value).toBe('');
+  });
 });
 
 test('a refused lift keeps the hold on screen — a child stays held until the server says otherwise', async () => {
