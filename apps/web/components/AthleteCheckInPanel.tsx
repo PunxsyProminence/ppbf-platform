@@ -266,6 +266,8 @@ export default function AthleteCheckInPanel({
      sent as today's: they are cleared and said to be for yesterday. Returns
      true when the day moved and something typed was cleared. */
   const roll = (typed: boolean): boolean => {
+    // A save already on the wire has sent what was typed: not for yesterday.
+    if (savingRef.current) return false;
     const nowDay = gymDayIso(new Date()) ?? '';
     if (nowDay === formDayRef.current) return false;
     formDayRef.current = nowDay;

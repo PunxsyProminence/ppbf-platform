@@ -1540,6 +1540,11 @@ export default function AthleteWorkspace() {
      its way or failed. End training pressed while that very text is on the
      wire does not hold (the athlete did share it); if the write then fails,
      the words are still unshared and End training holds after all. */
+  /* Moves when a note write is queued and when it lands, and when a start or
+     an End training begins and ends, so a background re-read that was out
+     across any of them is discarded rather than painting an
+     older note state over it (3B-F2). */
+  const noteWriteEpochRef = useRef(0);
   const noteShareRef = useRef<{ value: string; state: 'pending' | 'failed' } | null>(null);
 
   /* The gym's own noises, off unless this browser opted in. play() is safe to
@@ -2258,6 +2263,7 @@ export default function AthleteWorkspace() {
       checkingOutRef.current || checkingInRef.current || pendingStartRef.current !== null
     );
     if (quiet && actionInFlight()) return null;
+    const writeEpoch = noteWriteEpochRef.current;
 
     if (!quiet) setStoredSessionLoad('loading');
 
@@ -2275,7 +2281,7 @@ export default function AthleteWorkspace() {
         .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
 
       // An action the athlete took while this read was out has the newer word.
-      if (quiet && actionInFlight()) return null;
+      if (quiet && (actionInFlight() || noteWriteEpochRef.current !== writeEpoch)) return null;
 
       // A kept start these list has landed: the next press is a new one.
       if (sessions.some((session) => session.sessionId === pendingStartRef.current?.sessionId)) {
@@ -2354,17 +2360,19 @@ export default function AthleteWorkspace() {
    */
   const [, setGymDay] = useState<string | null>(() => gymDayIso(new Date()));
   const hasActiveSession = activeSessionRecord !== null;
+  // The day the reads belong to lives outside the effect, so re-running the
+  // effect (it depends on hasActiveSession) cannot swallow a day change.
+  const gymDayRef = useRef<string | null>(gymDayIso(new Date()));
   useEffect(() => {
-    let current = gymDayIso(new Date());
     const check = () => {
       const next = gymDayIso(new Date());
-      if (next === current) {
+      if (next === gymDayRef.current) {
         // Same day: a session the app closed meanwhile must stop showing as
         // active (3B-F2). Only while one is held; the read is quiet.
         if (hasActiveSession) void loadStoredSessions({ quiet: true });
         return;
       }
-      current = next;
+      gymDayRef.current = next;
       setGymDay(next);
       void loadCheckIn();
       void loadTrainingCard();
@@ -2517,7 +2525,10 @@ export default function AthleteWorkspace() {
     // Chained, never raced: this write leaves only after every earlier one has
     // landed, so check-out cannot overwrite it with an older value. write()
     // records its own failure, so the chain never rejects.
-    sessionWriteChainRef.current = sessionWriteChainRef.current.then(write);
+    noteWriteEpochRef.current += 1;
+    sessionWriteChainRef.current = sessionWriteChainRef.current.then(write).finally(() => {
+      noteWriteEpochRef.current += 1;
+    });
     await sessionWriteChainRef.current;
   };
 
@@ -2561,7 +2572,10 @@ export default function AthleteWorkspace() {
         setSave({ state: 'failed', failedDraft: attemptedDraft });
       }
     };
-    sessionWriteChainRef.current = sessionWriteChainRef.current.then(write);
+    noteWriteEpochRef.current += 1;
+    sessionWriteChainRef.current = sessionWriteChainRef.current.then(write).finally(() => {
+      noteWriteEpochRef.current += 1;
+    });
     await sessionWriteChainRef.current;
   };
 
@@ -2730,6 +2744,7 @@ export default function AthleteWorkspace() {
 
     setCheckInFailed(false);
     checkingInRef.current = true;
+    noteWriteEpochRef.current += 1; // a start or an end moves the session state: an older background read is discarded
     setIsCheckingIn(true);
 
     // The gym's day, not UTC's: from about 8 pm Eastern the UTC day is already
@@ -2886,6 +2901,7 @@ export default function AthleteWorkspace() {
       setCheckInFailed(true);
     } finally {
       checkingInRef.current = false;
+      noteWriteEpochRef.current += 1; // a start or an end moves the session state: an older background read is discarded
       setIsCheckingIn(false);
     }
 
@@ -2933,6 +2949,7 @@ export default function AthleteWorkspace() {
     const durationMinutes = parsedMinutes.status === 'valid' ? parsedMinutes.minutes : null;
 
     checkingOutRef.current = true;
+    noteWriteEpochRef.current += 1; // a start or an end moves the session state: an older background read is discarded
     setIsCheckingOut(true);
     setCheckOutFailure(null);
 
@@ -3050,6 +3067,7 @@ export default function AthleteWorkspace() {
       setCheckOutFailure({ sessionId: record.sessionId, text: failure });
     } finally {
       checkingOutRef.current = false;
+      noteWriteEpochRef.current += 1; // a start or an end moves the session state: an older background read is discarded
       setIsCheckingOut(false);
     }
 

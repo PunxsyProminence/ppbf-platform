@@ -89,6 +89,34 @@ describe('3B-F4: the check-in form and the gym day', () => {
     expect(sleep().value).toBe('');
   });
 
+  test('a weight that did not save stays, for the add-weight control', async () => {
+    global.fetch = jest.fn(async () => jsonResponse({
+      item: { check_in_id: 'ci1', checked_in_on: '2026-12-10' }, body_mass_failed: true,
+    })) as unknown as typeof fetch;
+    panel();
+    fireEvent.change(screen.getByLabelText(/Body mass|weigh/i, { selector: '#check-in-body-mass' }), { target: { value: '150' } });
+    fireEvent.change(sleep(), { target: { value: '8' } });
+    fireEvent.click(screen.getByRole('button', { name: /save how i feel/i }));
+    await flush();
+    expect(sleep().value).toBe('');
+    expect((document.getElementById('check-in-body-mass') as HTMLInputElement).value).toBe('150');
+  });
+
+  test('midnight passing while a save is on the wire does not say the answers were for yesterday', async () => {
+    let answer: (() => void) | null = null;
+    global.fetch = jest.fn(() => new Promise<Response>((resolve) => {
+      answer = () => resolve(jsonResponse({ item: { check_in_id: 'ci1', checked_in_on: '2026-12-10' } }));
+    })) as unknown as typeof fetch;
+    panel();
+    fireEvent.change(sleep(), { target: { value: '8' } });
+    fireEvent.click(screen.getByRole('button', { name: /save how i feel/i }));
+    jest.setSystemTime(DAY_TWO);
+    await act(async () => { jest.advanceTimersByTime(30_000); });
+    await act(async () => { (answer as (() => void) | null)?.(); });
+    await flush();
+    expect(screen.queryByText(CHECK_IN_YESTERDAY_LINE)).toBeNull();
+  });
+
   test('typed answers left past the gym midnight are cleared and said to be for yesterday', async () => {
     global.fetch = jest.fn() as unknown as typeof fetch;
     const { onDraftChange } = panel();
