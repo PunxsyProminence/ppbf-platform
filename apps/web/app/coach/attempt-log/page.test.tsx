@@ -1158,6 +1158,26 @@ describe('ATTEMPTLINK-1 one id per press, the session an attempt was for, only w
     expect(capture.posts[0]).not.toHaveProperty('context_id');
   });
 
+  test('an old empty sessions list does not send a later "Session" choice back to open floor', async () => {
+    const capture = { posts: [] as Array<Record<string, unknown>> };
+    const state = { sessions: [] as unknown[] };
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/sessions/list')) return { ok: true, json: async () => ({ items: state.sessions }) } as Response;
+      return (linkFetch(capture) as unknown as (i: RequestInfo | URL, n?: RequestInit) => Promise<Response>)(input, init);
+    }) as unknown as typeof fetch;
+    await act(async () => { render(<AttemptLogPage />); });
+    await act(async () => { fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } }); });
+    const ctx = () => screen.getByLabelText('Context (where it happened)') as HTMLSelectElement;
+    await act(async () => { fireEvent.change(ctx(), { target: { value: 'session' } }); });
+    await screen.findByText(/no sessions you can read/);
+    expect(ctx().value).toBe('open_floor');
+    state.sessions = SESSIONS;
+    await act(async () => { fireEvent.change(ctx(), { target: { value: 'session' } }); });
+    expect(await screen.findByLabelText('Which session')).toBeTruthy();
+    expect(ctx().value).toBe('session');
+  });
+
   test('a failed sessions read is said with Try again, never shown as no sessions', async () => {
     const capture = { posts: [] as Array<Record<string, unknown>> };
     await open(capture, { sessionsFail: true });

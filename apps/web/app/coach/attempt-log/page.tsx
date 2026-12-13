@@ -502,6 +502,11 @@ export default function AttemptLogPage() {
     if (noSessions) setForm((f) => (f.context_type === 'session' ? { ...f, context_type: 'open_floor' } : f));
   }, [noSessions]);
   const [noSessionsFor, setNoSessionsFor] = useState('');
+  // Leaving "Session" drops the list read, so choosing it again reads afresh and
+  // an old empty list never flips the form back to open floor.
+  useEffect(() => {
+    if (!needSessions) setSessionRead(null);
+  }, [needSessions]);
   useEffect(() => {
     if (noSessions) setNoSessionsFor(athleteId);
   }, [noSessions, athleteId]);
