@@ -66,3 +66,17 @@ test('the athlete hears that the results could not be calculated, after the corr
   const result = await postBodyMassCorrection(PATH, { observation_id: 'obs-zero' }, 114.6, 'lb');
   expect(result.message).toBe('Corrected to 114.6 lb. The earlier entry stays on record. Its results could not be calculated.');
 });
+
+test('a read-back with no weight at all is not handed back, so the panel keeps the sentence', async () => {
+  global.fetch = jest.fn()
+    .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    .mockResolvedValueOnce(json({ body_mass: null })) as unknown as typeof fetch;
+
+  const result = await postBodyMassCorrection(PATH, { observation_id: 'obs-zero' }, 114.6, 'lb');
+  expect(result).toEqual({
+    ok: true,
+    message: 'No answer came back, so whether the correction saved was not known. '
+      + 'Reading again, the earlier entry is no longer listed to correct. Reload to see the current weights.',
+    payload: null,
+  });
+});

@@ -76,6 +76,16 @@ async function readBack(
         payload: null,
       };
     }
+    // A read with no weight at all is not handed back: the athlete's panel
+    // would clear itself and this sentence with it (reviewer 1).
+    if (summary == null) {
+      return {
+        ok: true,
+        message: `${CORRECTION_ANSWER_LOST} Reading again, the earlier entry is no longer listed to correct. `
+          + 'Reload to see the current weights.',
+        payload: null,
+      };
+    }
     return {
       ok: true,
       message: `${CORRECTION_ANSWER_LOST} Reading again, the earlier entry is no longer listed to correct.`,

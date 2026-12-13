@@ -1142,7 +1142,14 @@ export default function SparringTelemetryPage() {
               + (restrictionMessage ? ` ${restrictionMessage}` : '')
             : '')
           + ' Fix the weight, or clear it, and press Log This Session again: what is already on '
-          + `${words.record} is not saved twice.`);
+          + `${words.record} is not saved twice.`
+          // What the numbers that did go through raised or missed: said now,
+          // since a stored number is not sent again (reviewer 1).
+          + (safetyReviewRaised
+            ? ' There is no current medical clearance on file for this athlete, so your coach has been asked to look at it.'
+            : '')
+          + (holdReviewRaised ? ` ${words.holdReview}` : '')
+          + (calculationFailed ? CALCULATION_NOT_RUN : ''));
         return;
       }
 

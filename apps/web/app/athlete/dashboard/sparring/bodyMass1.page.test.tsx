@@ -141,3 +141,22 @@ test('after a refused weight, clearing it finishes the entry without a weight', 
   await screen.findByText('Saved to your training record.');
   expect(sent).toEqual([]);
 });
+
+test('a refused weight still says what the numbers that went through raised', async () => {
+  refuseWeight = () => true;
+  const fetchBefore = global.fetch as jest.Mock;
+  global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const answer = await fetchBefore(input, init);
+    const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Sent) : null;
+    if (body && body.kind !== 'body_weight' && answer.ok) {
+      return { ok: true, status: 200, json: async () => ({ ok: true, calculation: { failed: true } }) } as Response;
+    }
+    return answer;
+  }) as unknown as typeof fetch;
+  const { container } = await renderPage();
+  fireEvent.change(weightBox(), { target: { value: '3' } });
+  await press(container);
+
+  const line = await screen.findByText(/The weight was not saved\./);
+  expect(line.textContent).toContain('the results from them were not worked out this time.');
+});
