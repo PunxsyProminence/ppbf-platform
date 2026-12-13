@@ -468,7 +468,7 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
                       key={session.block_session_id}
                       session={session}
                       isNext={plan.next?.block_session_id === session.block_session_id}
-                      issued={issued[session.block_session_id]}
+                      issued={issued[session.block_session_id] ?? session.issue_id ?? undefined}
                       busy={busy}
                       onMark={(state) => void mark(block, session, state)}
                       onUndo={() => void undo(block, session)}

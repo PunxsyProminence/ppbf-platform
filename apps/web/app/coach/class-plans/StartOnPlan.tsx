@@ -47,6 +47,15 @@ interface StartResult {
   blocks: StartedBlock[];
 }
 
+/** What a start answered, for the athlete it was sent for (CLASSRUN-1, B-F2). */
+interface StartAnswer {
+  readonly tickNeeded: boolean;
+  readonly needingWeeks: BlockNeedingWeeks[];
+  readonly error: string;
+  readonly result: StartResult | null;
+}
+const NO_ANSWER: StartAnswer = { tickNeeded: false, needingWeeks: [], error: '', result: null };
+
 /** Today as YYYY-MM-DD in the browser's own calendar, not UTC (a late evening must not read as tomorrow). */
 export function todayLocal(): string {
   const now = new Date();
@@ -73,13 +82,20 @@ export default function StartOnPlan({ trackId }: { readonly trackId: string }) {
   const [athletes, setAthletes] = useState<AuthorizedAthlete[]>([]);
   const [athleteId, setAthleteId] = useState('');
   const [startsOn, setStartsOn] = useState(todayLocal);
-  const [tickNeeded, setTickNeeded] = useState(false);
   const [ticked, setTicked] = useState(false);
-  const [needingWeeks, setNeedingWeeks] = useState<BlockNeedingWeeks[]>([]);
   const [weeksText, setWeeksText] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [result, setResult] = useState<StartResult | null>(null);
+  // CLASSRUN-1 (R2 B-F2): what a start answered is kept with the athlete it was sent for, and shown
+  // only while that athlete is chosen. The picker stays open during a slow start, so athlete A's
+  // answer (a load tick asked for, weeks asked for, a refusal, the result) never paints under B, and
+  // B's start never sends a tick that was asked for A.
+  const [answers, setAnswers] = useState<Readonly<Record<string, StartAnswer>>>({});
+  const { tickNeeded, needingWeeks, error, result } = answers[athleteId] ?? NO_ANSWER;
+  const answerFor = (id: string, change: (answer: StartAnswer) => Partial<StartAnswer>) =>
+    setAnswers((current) => {
+      const answer = current[id] ?? NO_ANSWER;
+      return { ...current, [id]: { ...answer, ...change(answer) } };
+    });
 
   useEffect(() => {
     if (!open || rosterState !== 'idle') return;
@@ -106,16 +122,16 @@ export default function StartOnPlan({ trackId }: { readonly trackId: string }) {
   }, [open, rosterState]);
 
   async function start() {
+    const askedFor = athleteId;
     setBusy(true);
-    setError('');
-    setResult(null);
+    answerFor(askedFor, () => ({ error: '', result: null }));
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/class-plans/start`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          athlete_id: athleteId,
+          athlete_id: askedFor,
           track_id: trackId,
           starts_on: startsOn,
           load_tick: tickNeeded && ticked,
@@ -132,17 +148,22 @@ export default function StartOnPlan({ trackId }: { readonly trackId: string }) {
         blocks_needing_weeks?: BlockNeedingWeeks[];
       };
       if (!response.ok) {
-        if (payload.code === 'TRACK_NEEDS_LOAD_TICK') setTickNeeded(true);
-        if (payload.code === 'TRACK_BLOCK_WITHOUT_WEEKS' && Array.isArray(payload.blocks_needing_weeks)) {
-          setNeedingWeeks(payload.blocks_needing_weeks);
-        }
-        setError(payload.error ?? 'The athlete could not be started on this plan. Nothing was written.');
+        const weeks = payload.code === 'TRACK_BLOCK_WITHOUT_WEEKS' && Array.isArray(payload.blocks_needing_weeks)
+          ? payload.blocks_needing_weeks
+          : null;
+        answerFor(askedFor, (answer) => ({
+          tickNeeded: answer.tickNeeded || payload.code === 'TRACK_NEEDS_LOAD_TICK',
+          needingWeeks: weeks ?? answer.needingWeeks,
+          error: payload.error ?? 'The athlete could not be started on this plan. Nothing was written.',
+        }));
         return;
       }
-      const name = athletes.find((athlete) => athlete.athlete_id === athleteId)?.full_name ?? 'This athlete';
-      setResult({ created: payload.created === true, athleteName: name, blocks: payload.blocks ?? [] });
+      const name = athletes.find((athlete) => athlete.athlete_id === askedFor)?.full_name ?? 'This athlete';
+      answerFor(askedFor, () => ({ result: { created: payload.created === true, athleteName: name, blocks: payload.blocks ?? [] } }));
     } catch {
-      setError('The athlete could not be started on this plan. Nothing was confirmed; check the Development blocks page before trying again.');
+      answerFor(askedFor, () => ({
+        error: 'The athlete could not be started on this plan. Nothing was confirmed; check the Development blocks page before trying again.',
+      }));
     } finally {
       setBusy(false);
     }
@@ -177,12 +198,8 @@ export default function StartOnPlan({ trackId }: { readonly trackId: string }) {
           value={athleteId}
           onChange={(event) => {
             setAthleteId(event.target.value);
-            setNeedingWeeks([]);
             setWeeksText({});
-            setTickNeeded(false);
             setTicked(false);
-            setError('');
-            setResult(null);
           }}
           disabled={rosterState !== 'loaded' || athletes.length === 0}
           className="select"
@@ -206,7 +223,7 @@ export default function StartOnPlan({ trackId }: { readonly trackId: string }) {
           value={startsOn}
           onChange={(event) => {
             setStartsOn(event.target.value);
-            setResult(null);
+            if (athleteId !== '') answerFor(athleteId, () => ({ result: null }));
           }}
           className="input"
         />
