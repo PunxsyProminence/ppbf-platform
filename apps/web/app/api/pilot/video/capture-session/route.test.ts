@@ -392,6 +392,16 @@ describe('a join is remembered for the reload (VIDSTATE-1)', () => {
     expect(mockRecordJoin).toHaveBeenCalledWith({ organizationId: 'org-a', recordingSessionId: 'rs-1', accountId: 'acct-joiner' });
   });
 
+  test('the join answer says joined: true for another coach\'s session and false for the caller\'s own (VIDLIST-1 PR b)', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-joiner' }));
+    const other = await POST(jsonRequest({ action: 'join', join_code: 'H7K2QP' }));
+    expect(((await other.json()) as { session: { joined: boolean } }).session.joined).toBe(true);
+
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-coach' }));
+    const own = await POST(jsonRequest({ action: 'join', join_code: 'H7K2QP' }));
+    expect(((await own.json()) as { session: { joined: boolean } }).session.joined).toBe(false);
+  });
+
   test('a code that matches nothing in this gym records nothing (same 404 as before)', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { organizationId: 'org-b' }));
     mockFindByCode.mockResolvedValueOnce(null);

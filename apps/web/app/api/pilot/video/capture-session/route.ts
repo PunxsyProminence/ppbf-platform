@@ -332,7 +332,13 @@ export async function POST(request: NextRequest) {
       });
 
       const take = await getOpenTake(session.recordingSessionId);
-      return NextResponse.json({ ok: true, session: await sessionPayload(session, take) });
+      // joined, as the reload lookup says it (VIDLIST-1 PR b): a coach who
+      // joins their OWN session by code from a second phone did not join
+      // someone else's, so the page offers them no Leave (Q1 A).
+      return NextResponse.json({
+        ok: true,
+        session: { ...(await sessionPayload(session, take)), joined: session.createdByAccountId !== principal.accountId },
+      });
     }
 
     const recordingSessionId =

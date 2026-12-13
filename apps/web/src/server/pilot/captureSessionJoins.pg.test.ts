@@ -410,6 +410,10 @@ describe('with the capture-session-joins migration', () => {
   test('the coach who started the session is refused leave and stays put back (Q1 A)', async () => {
     const client = await freshDatabase(FULL);
     try {
+      // Joining their own session from a second phone answers joined: false.
+      const own = await post(STARTER, { action: 'join', join_code: CODE_A });
+      expect(((await own.json()) as { session: { joined: boolean } }).session.joined).toBe(false);
+      await client.query(`delete from pilot.recording_session_joins where account_id = $1`, [STARTER.accountId]);
       await post(JOINER, { action: 'join', join_code: CODE_A });
       const refused = await post(STARTER, { action: 'leave', recording_session_id: 'rs-joins-a' });
       expect(refused.status).toBe(400);

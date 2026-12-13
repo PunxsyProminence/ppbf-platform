@@ -247,7 +247,9 @@ export default function TeachShadowCapturePage() {
      up as joined on a reload), not one they started. Only then is "Leave on
      this phone" offered (VIDLIST-1 PR b, 31C-F1; OVERWATCH Q1 A): the coach
      who started it is put back by having started it, so Finish is their way
-     off. Kept apart from resumedJoined, which is about the notice only. */
+     off. Kept apart from resumedJoined, which is about the notice only. Set
+     wherever a session is put on screen (Start, Join, the reload lookup);
+     with no session on screen it is not read. */
   const [sessionJoined, setSessionJoined] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -541,7 +543,6 @@ export default function TeachShadowCapturePage() {
       const payload = (await response.json().catch(() => null)) as { left?: boolean; error?: string } | null;
       if (response.ok && payload?.left === true) {
         showSession(null);
-        setSessionJoined(false);
         return;
       }
       if (payload?.error) refused = payload.error;
@@ -562,8 +563,11 @@ export default function TeachShadowCapturePage() {
         setErrorMessage('Leaving did not go through. This phone is still in the session.');
         return;
       }
+      // The read names only the coach's NEWEST open session. Another one there
+      // says nothing about this one, whose join may still be on file: unknown,
+      // so the session stays and Leave can be pressed again.
+      if (payload.session) throw new Error('unknown');
       showSession(null);
-      setSessionJoined(false);
     } catch {
       setErrorMessage('Could not check whether this phone left the session. Press Leave on this phone again.');
     }
@@ -774,7 +778,8 @@ export default function TeachShadowCapturePage() {
                   onClick={() => guarded(async () => {
                     const payload = await post({ action: 'join', join_code: joinCodeInput });
                     showSession(payload.session as SessionState);
-                    setSessionJoined(true);
+                    // False when this coach started it (on another phone).
+                    setSessionJoined((payload.session as SessionState).joined === true);
                   })}
                 >
                   Join session
@@ -974,7 +979,6 @@ export default function TeachShadowCapturePage() {
                     onClick={() => guarded(async () => {
                       await post({ action: 'close', recording_session_id: session.recording_session_id });
                       showSession(null);
-                      setSessionJoined(false);
                     })}
                   >
                     Finish session
