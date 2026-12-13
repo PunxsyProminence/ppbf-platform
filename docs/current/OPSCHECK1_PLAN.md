@@ -20,7 +20,23 @@ CONFIRMED (OBSERVED), `apps/web/scripts/pilot-verify-schema.mjs`:
   nullability or default, a constraint's validated state, or an object a
   migration drops. The file says so itself (:29-35, "WHAT IT CANNOT SEE").
 
-### Own count (OBSERVED, run 2026-12-12 at `6cd0b926`)
+### Corrected count (OBSERVED at build, 2026-12-13)
+
+The count below is static (the SQL walk only) and found 25. Review of PR a1
+found it undercounts: a key the walk loses can still be in the database, made
+inline by a CREATE TABLE elsewhere. Leaving each migration out of a real build
+on the test Postgres and running origin/main's verifier: **38 of 257 passed**.
+The 13 the static count missed: `session_expiry`, `first_login_pin`,
+`audit_event_vocabulary`, `board_role`, `coach_coverage`,
+`research_requirement_subject`, `one_percent_nomination_athlete_cascade`,
+`parent_password`, `progression_gap_recovery`, `microsoft_identity_binding`,
+`attendance_reconciled_cancelled`, `medical_restriction_issuer`,
+`composite_set_null_scope`. After a1: 15 of the 38 fail when left out
+(`dead_schema_removal` on an environment that still has its tables); 23 are in
+`NOT_CHECKED` with their reason and printed in every report; the pg suite's
+leave-one-out case proves that split exactly.
+
+### Own count (OBSERVED, run 2026-12-12 at `6cd0b926`) (superseded by the corrected count above)
 
 Method, rerunnable: walk the 257 files in apply order (`migrationApplyOrder()`),
 take `expectedObjectsFrom(all)`, and for each file M take
