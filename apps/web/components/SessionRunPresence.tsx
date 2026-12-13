@@ -10,6 +10,7 @@ import { keepSave, saveQueueAccountConfirmed, saveQueueGeneration, subscribeSave
 import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 import { formatGymTimeOfDay } from '@/src/lib/gymTime';
 import { attendanceMethodWords } from '@/src/shared/attendanceMethodWords';
+import { checkInRestrictionFrom, checkInRestrictionWords, type CheckInRestriction } from '@/src/lib/checkInRestriction';
 
 // "Who is here" on the live session screen (audit finding F-067).
 //
@@ -144,11 +145,30 @@ const WAS: Record<string, string> = { absent: 'marked Absent', excused: 'marked 
 const STAYS: Record<string, string> = { absent: 'Absent', excused: 'Excused' };
 const NOT_ADDED: Record<string, string> = { class_cancelled: 'the class was cancelled', not_your_class: 'you no longer run this class' };
 
-/** The line a tap leaves for the coach: what the class register now shows, and a hold if one stands. */
-export function registerNote(name: string, register: RegisterAnswer | undefined, hold: HoldAnswer): string {
-  const holdWords = hold === 'held'
+/**
+ * A USA Boxing medical restriction in force, in the Schedule check-in's own words (lane LIVESESS-1 PR b,
+ * 18B-F1, what remains; OVERWATCH GO on #2709, the words accepted). Informs; blocks nothing. Empty when
+ * none is in force.
+ */
+export function restrictionNote(name: string, restriction: CheckInRestriction | null): string {
+  if (!restriction) return '';
+  if (restriction.kind === 'unreadable') return `Whether ${name} has a USA Boxing medical restriction in force could not be read.`;
+  return `${name} has a USA Boxing medical restriction on file. ${restriction.kind === 'in_force'
+    ? checkInRestrictionWords(restriction)
+    : 'The end date and release are not shown to you here. The check-in was NOT blocked.'}`;
+}
+
+/** The line a tap leaves for the coach: what the class register now shows, a hold if one stands, and a restriction. */
+export function registerNote(
+  name: string,
+  register: RegisterAnswer | undefined,
+  hold: HoldAnswer,
+  restriction: CheckInRestriction | null = null,
+): string {
+  const holdWords = (hold === 'held'
     ? ` ${name} has an active Training Hold; the mark was NOT blocked.`
-    : hold === 'unknown' ? ` Whether ${name} is on a Training Hold could not be read.` : '';
+    : hold === 'unknown' ? ` Whether ${name} is on a Training Hold could not be read.` : '')
+    + (restriction ? ` ${restrictionNote(name, restriction)}` : '');
   if (!register) return holdWords.trim();
   const words: Record<string, string> = {
     created: `${name} is Present on the class register.`,
@@ -500,7 +520,7 @@ export default function SessionRunPresence({
         onSaved: async (response) => {
           const seen = saveQueueGeneration();
           const answer = response
-            ? ((await response.json().catch(() => null)) as { register?: RegisterAnswer; hold_warning?: unknown; replayed?: unknown; live?: unknown } | null)
+            ? ((await response.json().catch(() => null)) as { register?: RegisterAnswer; hold_warning?: unknown; restriction_note?: unknown; replayed?: unknown; live?: unknown } | null)
             : null;
           // Released with the mark below, in one render: no flicker back while the answer was read.
           release();
@@ -536,6 +556,10 @@ export default function SessionRunPresence({
           // value never looks complete or zero (AGENT_KERNEL.md, floor law 1; #2182 round 13, reviewer B).
           // It asserts no hold and blocks nothing, so it is no new warning (Jason's L1 rule).
           const hold = holdAnswer(answer?.hold_warning) ?? (registerUnknown && present ? 'unknown' : null);
+          // A restriction as the server answered it (LIVESESS-1 PR b): "could not be read" when its read
+          // failed. An answer with no register (the tap changed nothing) carries no read at all, and only the
+          // hold's earlier rule above says "not known" there.
+          const restriction = checkInRestrictionFrom(answer?.restriction_note);
           // This list gone, or going with a kept finish: what the coach must still check goes to the
           // page's list, under "Saved, with something to check" (round 12, A and B), naming the athlete
           // (OVERWATCH 7170005958: the page's list has the named alert's protection, and unnamed lines
@@ -552,6 +576,9 @@ export default function SessionRunPresence({
               registerUnknown && !present ? `whether the class register still has ${who} Present is not known; check the class register` : '',
               hold === 'held' ? `${who} has an active Training Hold; the mark was NOT blocked` : '',
               hold === 'unknown' ? `whether ${who} is on a Training Hold could not be read` : '',
+              restriction?.kind === 'unreadable'
+                ? `whether ${who} has a USA Boxing medical restriction in force could not be read`
+                : restrictionNote(who, restriction).replace(/\.$/, ''),
             ].filter((words) => words !== '');
             return checks.length > 0 ? `saved for ${who}, but ${checks.join('. And ')}.` : undefined;
           }
@@ -565,7 +592,7 @@ export default function SessionRunPresence({
               : present
                 ? `${name} was marked here. Whether the class register has ${name} Present is not known: check the class register.`
                 : `${name} was unmarked here. Whether the class register still has ${name} Present is not known: check the class register.`;
-          const holdWords = registerNote(name, undefined, hold);
+          const holdWords = registerNote(name, undefined, hold, restriction);
           if (registerWords || holdWords) {
             setKeptRefusals((current) => {
               const next = new Map(current);
@@ -683,8 +710,11 @@ export default function SessionRunPresence({
         if (response.ok) {
           // A yes from the server is a yes, whatever its body: the mark is now what was asked for.
           // On a tied session the body also says what the tap did to the class register.
-          const answer = (await response.json().catch(() => null)) as { register?: RegisterAnswer; hold_warning?: unknown } | null;
-          setNote({ athleteId: athlete.athlete_id, text: registerNote(athlete.full_name, answer?.register, holdAnswer(answer?.hold_warning)) });
+          const answer = (await response.json().catch(() => null)) as { register?: RegisterAnswer; hold_warning?: unknown; restriction_note?: unknown } | null;
+          setNote({
+            athleteId: athlete.athlete_id,
+            text: registerNote(athlete.full_name, answer?.register, holdAnswer(answer?.hold_warning), checkInRestrictionFrom(answer?.restriction_note)),
+          });
           // A kept tap's refusal for this athlete is past: this tap went through.
           forgetRefusal(athlete.athlete_id);
           setReading((current) => {

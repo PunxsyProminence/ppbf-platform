@@ -17,7 +17,7 @@ import { fetchOwnLiveRun, startClassSession, startRefusalWords } from '@/src/cli
 import { classPlanStart, defaultClassChoice, type ClassChoice, type TieableClassView } from '@/src/shared/sessionClassChoice';
 import type { LiveSessionScriptRun } from '@/src/server/pilot/sessionScriptRuns';
 import { painTileRead, usePainReports, type PainReportsRead } from '@/components/usePainReports';
-import { saveQueueGeneration, subscribeSaveQueue } from '@/src/lib/saveQueue';
+import { prepareSaveQueue, saveQueueGeneration, subscribeSaveQueue } from '@/src/lib/saveQueue';
 
 // THE CLASS SCREEN (lane U2-6a; app scrub AS-6; Overwatch GO 6a, Q4 = A, Q5 = A, Q6 = A, Q8 = A).
 //
@@ -119,7 +119,13 @@ function ClassScreen() {
   }, []);
   // They name members and carry P22's words: any drop of the save queue (a sign-out, another
   // account, a 401) takes them off the screen at once, as the queue's own words go (a shared floor
-  // tablet; SessionRunPresence does the same).
+  // tablet; SessionRunPresence does the same). The queue's sign-out watch starts when this screen
+  // opens, not only with a live console: after a reload with no session live, the lines read back
+  // from what is stored would otherwise stay when someone signs in from another tab (lane LIVESESS-1
+  // PR b, 31A-F2; OVERWATCH GO on #2709).
+  useEffect(() => {
+    prepareSaveQueue();
+  }, []);
   useEffect(() => {
     let seen = saveQueueGeneration();
     return subscribeSaveQueue(() => {
