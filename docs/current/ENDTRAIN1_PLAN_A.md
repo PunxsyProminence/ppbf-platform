@@ -114,8 +114,13 @@ OBSERVED at origin/main:
   reads it (`close_method === 'auto_inactivity'`).
 - The line takes the latest of today's ended sessions (the one whose time it
   already shows). If the app closed it: "Training ended <time>, closed by the
-  app"; with no time: "Training ended today, closed by the app". Otherwise
-  unchanged. The same line feeds the My Corner line and the rail.
+  app". Otherwise unchanged.
+- As built (reviewer correction): this is the rail line shown on the Today
+  tabs, which is the line the finding quotes. My Corner's own "Training ended
+  today" text lives in `components/AthleteCorner.tsx`, outside the allowlist,
+  and is unchanged. No "today, closed by the app" form was built: the sweep
+  always stamps `checked_out_at` (`sessionAutoClose.ts:193`), so an auto-closed
+  session always has a time.
 - Nothing else is added: no new warning, no new message after End training.
 
 ## File allowlist

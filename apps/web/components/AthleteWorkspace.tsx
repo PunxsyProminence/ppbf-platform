@@ -1688,9 +1688,14 @@ export default function AthleteWorkspace() {
     : null;
   const shownCheckOutHold = activeSessionRecord !== null && checkOutHold === activeSessionRecord.sessionId
     && unsharedNoteDraft
-    ? (noteAction === 'update'
-      ? 'Your changed note is not shared yet. Press Update coach to send it to your coach, or press End training again to end without the change.'
-      : 'Your note is not shared yet. Press Share with coach to send it to your coach, or press End training again to end without it.')
+    ? (() => {
+      /* The note box is in the Dashboard's Session Log; End training is also
+         on How I feel today and the Floor, so there the line says where. */
+      const where = activeTab === 'my-dashboard' ? '' : ' in the Session Log on the Dashboard';
+      return noteAction === 'update'
+        ? `Your changed note${where} is not shared yet. Press Update coach to send it to your coach, or press End training again to end without the change.`
+        : `Your note${where} is not shared yet. Press Share with coach to send it to your coach, or press End training again to end without it.`;
+    })()
     : null;
   // Only a successful read is a number. See AthleteCountRead.
   const openCoachWorkRead: AthleteCountRead = assignedWorkError
@@ -2451,6 +2456,10 @@ export default function AthleteWorkspace() {
       // Queued behind an earlier publish, and check-out began meanwhile.
       if (checkingOutRef.current) {
         if (noteShareRef.current?.value === value) noteShareRef.current = { value, state: 'failed' };
+        // Said, and the button given back: a check-out that then holds for
+        // this note leaves it on screen, unsent, and sharable again.
+        setNotesSaveState('failed');
+        setNotesFailedDraft(attemptedDraft);
         return;
       }
       const landed = await writeSessionNote(record, value);
@@ -2906,8 +2915,11 @@ export default function AthleteWorkspace() {
       // waits.
       await sessionWriteChainRef.current;
       // The share this press waited for did not land: the typed note is
-      // still unshared, so this press holds after all (nothing is written).
-      if (holdDue && noteShareRef.current?.state === 'failed' && noteShareRef.current.value === notesDraft) {
+      // still unshared, so this press holds after all (nothing is written) --
+      // also on a second press, since the share was the athlete's last word.
+      // Only a share that was on its way when THIS press came: an older
+      // failure was already said, and the next press ends without it.
+      if (shareOnWire && noteShareRef.current?.state === 'failed' && noteShareRef.current.value === notesDraft) {
         setCheckOutHold(record.sessionId);
         return;
       }

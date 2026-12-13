@@ -6991,6 +6991,19 @@ describe('End training holds once for a typed note that is not shared', () => {
     expect(box.value).toBe('Actually my wrist.');
   });
 
+  test('pressed on the Floor, the hold says where the note is', async () => {
+    const box = await openUnsharedSession();
+    fireEvent.change(box, { target: { value: 'Ribs sore on the left.' } });
+    openTab('Floor');
+    const floor = document.querySelector('.room > div > .space-y-6 > [data-section="end-training"]') as HTMLElement;
+    fireEvent.click(within(floor).getByRole('button', { name: 'End training' }));
+    fireEvent.click(within(floor).getByRole('button', { name: 'End training' }));
+    expect((await within(floor).findByRole('alert')).textContent)
+      .toBe('Your note in the Session Log on the Dashboard is not shared yet. Press Share with coach to send it to your coach, or press End training again to end without it.');
+    await settle();
+    expect(updates()).toHaveLength(0);
+  });
+
   test('a changed note says Update coach in the hold', async () => {
     storedSessions = [openSessionRow({ rpe: null, notes: 'Shoulder tight.' })];
     await renderWorkspace();
@@ -7043,6 +7056,27 @@ describe('End training holds once for a typed note that is not shared', () => {
     })));
   });
 
+  test('held, then shared, then End pressed while that share is in flight, and it fails: it holds again', async () => {
+    holdDraftSaves = true;
+    heldDraftSavesRefused = true;
+    const box = await openUnsharedSession();
+    fireEvent.change(box, { target: { value: 'Ribs sore on the left.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'End training' }));
+    expect(await screen.findByText(HOLD)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Share with coach' }));
+    await waitFor(() => expect(heldDraftSaves).toHaveLength(1));
+    fireEvent.click(screen.getByRole('button', { name: 'End training' }));
+    await settle();
+    await act(async () => {
+      heldDraftSaves.shift()?.();
+    });
+    expect(await screen.findByText(HOLD)).toBeTruthy();
+    await settle();
+    expect(endsSent()).toHaveLength(0);
+    expect(box.value).toBe('Ribs sore on the left.');
+  });
+
   test('pressed while that note is being shared, and the share fails: it holds after all', async () => {
     holdDraftSaves = true;
     heldDraftSavesRefused = true;
@@ -7089,6 +7123,27 @@ describe('End training on a session the app already closed says so', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'End training' }));
     expect(await screen.findByText(`Training ended ${formatGymStamp(closedAt)}, closed by the app`)).toBeTruthy();
+  });
+
+  test('two sessions ended today: the line speaks for the latest one', async () => {
+    const early = new Date(Date.parse(OPEN_SESSION_CREATED_AT) + 20 * 60 * 1000).toISOString();
+    const late = new Date(Date.parse(OPEN_SESSION_CREATED_AT) + 50 * 60 * 1000).toISOString();
+    const second = { session_id: 'session_1754000000001', created_at: new Date(Date.parse(OPEN_SESSION_CREATED_AT) + 30 * 60 * 1000).toISOString() };
+    storedSessions = [
+      openSessionRow({ completed_flag: true, close_method: 'auto_inactivity', checked_out_at: early }),
+      openSessionRow({ ...second, completed_flag: true, close_method: 'athlete_check_out', checked_out_at: late }),
+    ];
+    await renderWorkspace();
+    expect(await screen.findByText(`Training ended ${formatGymStamp(late)}`)).toBeTruthy();
+    expect(screen.queryByText(/closed by the app/)).toBeNull();
+    cleanup();
+
+    storedSessions = [
+      openSessionRow({ completed_flag: true, close_method: 'athlete_check_out', checked_out_at: early }),
+      openSessionRow({ ...second, completed_flag: true, close_method: 'auto_inactivity', checked_out_at: late }),
+    ];
+    await renderWorkspace();
+    expect(await screen.findByText(`Training ended ${formatGymStamp(late)}, closed by the app`)).toBeTruthy();
   });
 
   test('a session the athlete ended reads without it', async () => {
