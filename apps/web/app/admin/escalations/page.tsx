@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import ArmedButton from '@/components/ArmedButton';
 import { apiBase } from '@/lib/apiBase';
@@ -37,6 +37,10 @@ interface SafetyEscalation {
   created_at: string;
   // Read only to tell an escalation filed from a pain report (#1528).
   metadata?: Record<string, unknown> | null;
+  // Why it was closed, and when (9B-F7): the route already returns both to
+  // this page's readers; a resolved row shows them.
+  resolution_note?: string | null;
+  resolved_at?: string | null;
 }
 
 // #1528: an escalation filed from a pain report reads "Pain report", not a
@@ -157,11 +161,25 @@ export default function EscalationsPage() {
     athleteNames.get(athleteId) ?? (namesState === 'loading' ? '…' : 'Athlete (name not loaded)')
   );
 
+  // 9B-F2: only the newest read may fill the list. Open -> All -> Open in
+  // quick succession sent three reads; whichever answered last won, so the
+  // Open tab could show every row. Each read takes a number, and an answer
+  // that is not the newest is dropped.
+  const loadSeq = useRef(0);
+  // The tab on screen now, for a reload after an action: an Acknowledge,
+  // Resolve or Scan that finishes after a tab switch reloads the tab the
+  // reader is looking at, not the one that was open when they pressed it.
+  const shownFilter = useRef<EscalationStatus | 'all'>(statusFilter);
+
   const load = useCallback(async (status: EscalationStatus | 'all') => {
+    loadSeq.current += 1;
+    const seq = loadSeq.current;
+    const stale = () => seq !== loadSeq.current;
     try {
       const qs = status === 'all' ? '' : `?status=${status}`;
       const response = await fetch(`${apiBase()}/api/pilot/escalations${qs}`, { credentials: 'include' });
       const payload = (await response.json().catch(() => ({}))) as { escalations?: SafetyEscalation[]; error?: string };
+      if (stale()) return;
       // A 2xx whose body would not parse, or carries no list, is a read that
       // did not come back -- not an empty queue.
       if (!response.ok || !Array.isArray(payload.escalations)) {
@@ -170,6 +188,7 @@ export default function EscalationsPage() {
       setItems(payload.escalations);
       setErrorMessage('');
     } catch (error) {
+      if (stale()) return;
       setItems([]);
       // Never empty: the tiles and the list read this string to tell a failed
       // read from an empty one.
@@ -200,6 +219,7 @@ export default function EscalationsPage() {
   }, []);
 
   useEffect(() => {
+    shownFilter.current = statusFilter;
     void (async () => {
       await load(statusFilter);
     })();
@@ -235,7 +255,7 @@ export default function EscalationsPage() {
         throw new Error(payload.error || 'Unable to acknowledge.');
       }
       setActionMessage('Escalation acknowledged.');
-      await load(statusFilter);
+      await load(shownFilter.current);
     } catch (error) {
       setActionMessage(error instanceof Error ? error.message : 'Unable to acknowledge.');
     } finally {
@@ -265,7 +285,7 @@ export default function EscalationsPage() {
         throw new Error(payload.error || 'Unable to resolve.');
       }
       setActionMessage('Escalation resolved.');
-      await load(statusFilter);
+      await load(shownFilter.current);
     } catch (error) {
       setActionMessage(error instanceof Error ? error.message : 'Unable to resolve.');
     }
@@ -289,7 +309,7 @@ export default function EscalationsPage() {
           ? `Scan complete: ${payload.filed_count} new repeated-pattern escalation(s) filed.`
           : 'Scan complete: no new patterns crossed the threshold.',
       );
-      await load(statusFilter);
+      await load(shownFilter.current);
     } catch (error) {
       setActionMessage(error instanceof Error ? error.message : 'Unable to scan for patterns.');
     } finally {
@@ -382,7 +402,12 @@ export default function EscalationsPage() {
               <button
                 key={tab.value}
                 type="button"
-                onClick={() => setStatusFilter(tab.value)}
+                onClick={() => {
+                  if (tab.value === statusFilter) return;
+                  // 9B-F2: the last tab's rows do not stand in for this one while it loads.
+                  setItems(null);
+                  setStatusFilter(tab.value);
+                }}
                 className={`btn ${statusFilter === tab.value ? '' : 'btn--ghost'}`}
               >
                 {tab.label}
@@ -524,6 +549,22 @@ export default function EscalationsPage() {
                             <button type="button" onClick={() => setResolving(item)} className="btn--lever min-h-[44px]">
                               Resolve
                             </button>
+                          ) : item.status === 'resolved' ? (
+                            <div className="flex flex-col items-start gap-[var(--s2)]">
+                              <span className="badge badge--cleared"><i>✓</i>{item.status}</span>
+                              {/* 9B-F7: the note the dialog asks for, shown where the row is. */}
+                              {item.resolved_at ? (
+                                <span className="t-label">Closed {formatDate(item.resolved_at)}</span>
+                              ) : null}
+                              {item.resolution_note && item.resolution_note.trim() !== '' ? (
+                                <p className="t-body max-w-[32ch] whitespace-pre-wrap break-words">
+                                  <span className="t-label">Why it was closed: </span>
+                                  {item.resolution_note}
+                                </p>
+                              ) : (
+                                <span className="t-label">No reason was recorded.</span>
+                              )}
+                            </div>
                           ) : (
                             <span className="badge badge--cleared"><i>✓</i>{item.status}</span>
                           )}
@@ -562,8 +603,9 @@ export default function EscalationsPage() {
                   Close this escalation
                 </h2>
                 <p className="t-body mt-[var(--s3)]">
-                  This is the durable record of why the flag was closed, and it stays on the child&rsquo;s
-                  history. Closing the escalation closes the workflow only — it clears nothing and lifts no
+                  This is the durable record of why the flag was closed. It stays with this escalation and
+                  shows on it under Resolved and All, to admins and to the coaches who can see this escalation
+                  (once resolved, an escalation about a deleted athlete leaves the list). Closing the escalation closes the workflow only — it clears nothing and lifts no
                   training hold.
                 </p>
                 <div className="field mt-[var(--s4)]">
