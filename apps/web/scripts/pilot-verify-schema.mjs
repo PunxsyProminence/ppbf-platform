@@ -30,7 +30,7 @@
  *
  * Until OPSCHECK-1 (2026-12-12) it also could not see objects made inside a
  * DO block, function bodies, triggers, comments or objects a migration drops:
- * 25 of 257 migrations could be missing from a database that still passed.
+ * 38 of 257 migrations could be missing from a database that still passed.
  * A second reader now checks those (wholeStatementObjectsFrom, below). What is
  * still unseen is named per migration in NOT_CHECKED and printed in EVERY
  * report, pass or fail, so a pass never reads as "all of them": a constraint
@@ -168,7 +168,7 @@ export function expectedObjectsFrom(sqlFiles) {
  * function body, so a column added inside a DO block, a changed function body,
  * a trigger, a comment and an object a migration DROPS were all invisible: a
  * database that never ran such a migration passed. Removing each migration in
- * turn from the walk showed 25 of 257 that a database could lack and still pass.
+ * turn from a real build showed 38 of 257 that a database could lack and still pass.
  *
  * This second walk tokenises the SQL the way Postgres does (strings, quoted
  * names, dollar quotes, comments), reads each statement whole, and reads the
@@ -202,7 +202,12 @@ function tokenize(sql) {
       let value = '';
       for (;;) {
         if (j >= src.length) throw new Error('unterminated string literal');
-        if (escaped && src[j] === '\\') { value += src[j + 1]; j += 2; continue; }
+        if (escaped && src[j] === '\\') {
+          const next = src[j + 1];
+          value += { n: '\n', t: '\t', r: '\r', f: '\f' }[next] ?? next;
+          j += 2;
+          continue;
+        }
         if (src[j] === "'") {
           if (src[j + 1] === "'") { value += "'"; j += 2; continue; }
           break;
@@ -228,9 +233,19 @@ function tokenize(sql) {
       continue;
     }
     if (c === '"') {
-      const close = src.indexOf('"', i + 1);
-      tokens.push({ t: 'word', v: src.slice(i + 1, close) });
-      i = close + 1;
+      let j = i + 1;
+      let value = '';
+      for (;;) {
+        if (j >= src.length) throw new Error('unterminated quoted identifier');
+        if (src[j] === '"') {
+          if (src[j + 1] === '"') { value += '"'; j += 2; continue; }
+          break;
+        }
+        value += src[j];
+        j += 1;
+      }
+      tokens.push({ t: 'word', v: value });
+      i = j + 1;
       continue;
     }
     const word = src.slice(i).match(/^[A-Za-z_][A-Za-z0-9_$]*/);
@@ -286,7 +301,16 @@ export function wholeStatementObjectsFrom(sqlFiles) {
   const comments = new Map();
   const owner = new Map(); // index or constraint key -> table it belongs to
   const add = (key) => { present.add(key); absent.delete(key); };
-  const drop = (key) => { present.delete(key); absent.add(key); bodies.delete(key.slice('function:'.length)); };
+  const drop = (key) => {
+    present.delete(key);
+    comments.delete(key.startsWith('index:') || key.startsWith('table:') || key.startsWith('view:')
+      ? `relation:${key.slice(key.indexOf(':') + 1)}` : key);
+    // A function is keyed by name and Postgres overloads by argument types, so
+    // a drop of one signature cannot say the name is gone: its body stops
+    // being expected, and nothing is expected absent. No migration drops one.
+    if (key.startsWith('function:')) bodies.delete(key.slice('function:'.length));
+    else absent.add(key);
+  };
 
   const read = (statement, inDo) => {
     let { text } = statement;
@@ -346,7 +370,8 @@ export function wholeStatementObjectsFrom(sqlFiles) {
       const target = m[1] === 'column' ? `column:${name(m[2])}`
         : m[1] === 'constraint' ? `constraint:${m[3]}.${m[2]}`
           : `relation:${name(m[2])}`;
-      comments.set(target, m[4] === undefined ? null : normaliseBody(lit(statement, m[4])));
+      // Postgres stores an empty comment as no comment at all.
+      comments.set(target, m[4] === undefined || lit(statement, m[4]) === '' ? null : normaliseBody(lit(statement, m[4])));
     }
   };
 
@@ -367,17 +392,28 @@ export function wholeStatementObjectsFrom(sqlFiles) {
  * not on this list, and fails an entry that it can now see.
  */
 export const NOT_CHECKED = {
+  // A database without these has the same catalog as one with them (proven by
+  // schemaVerification.pg.test.ts): what they make, the base schema or a later
+  // migration makes too. Nothing of their own is left to check.
   scheduler_tables: 'everything it creates is also created by the base schema',
   shadow_formula_foundation: 'everything it creates is also created by the base schema',
   training_holds: 'everything it creates is also created by the base schema',
-  parent_hub_placement: 'redefines a check constraint under the same name; definitions are not compared yet',
-  attendance_parent_method: 'redefines a check constraint under the same name; definitions are not compared yet',
-  attendance_walk_in_method: 'redefines a check constraint under the same name; definitions are not compared yet',
-  safety_escalations: 'redefines a check constraint under the same name; definitions are not compared yet',
+  session_expiry: 'everything it creates is also created by the base schema',
+  coach_coverage: 'everything it creates is also created by the base schema',
+  research_requirement_subject: 'everything it creates is also created by the base schema',
+  attendance_parent_method: 'its check constraint is redefined again by attendance_walk_in_method',
+  safety_escalations: 'its table is in the base schema and its check constraint is redefined again by athlete_self_report_measures',
+  drill_owner_authored_label: 'its check constraint is rebuilt again by drill_long_road_label',
+  sparring_exposure_void_reason_scrub: 'its function and trigger are replaced whole by sparring_free_text_name_scrub',
+  // A database without these differs, and this check cannot yet tell.
+  parent_hub_placement: 'widens a check constraint under the same name; the values it admits are not compared yet',
+  attendance_walk_in_method: 'widens a check constraint under the same name; the values it admits are not compared yet',
+  board_role: 'widens two check constraints under the same names; the values they admit are not compared yet',
+  progression_gap_recovery: 'widens a check constraint under the same name; the values it admits are not compared yet',
+  medical_restriction_issuer: 'widens a check constraint under the same name; the values it admits are not compared yet',
   workout_template_not_set: 'redefines two check constraints and drops not-null and defaults; not compared yet',
-  drill_owner_authored_label: 'rebuilds a check constraint with SQL built at run time; not compared yet',
-  sparring_exposure_void_reason_scrub: 'its function and trigger are replaced whole by sparring_free_text_name_scrub, which is checked',
   discipline_fk_validation: 'validates three foreign keys; the validated state is not compared yet',
+  // Data, not schema (OVERWATCH on #2707, Q1): named, never row-probed.
   compliance_rule_seeds: 'data only: seed rows, not schema',
   clearance_type_seeds: 'data only: seed rows, not schema',
   safety_gate_matrix: 'data only beyond the base schema: seed rows, not schema',

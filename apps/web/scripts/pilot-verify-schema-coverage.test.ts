@@ -3,19 +3,19 @@
 //
 // The check derives what a migrated database must hold from the migration SQL.
 // A migration whose objects it cannot read is a migration a database can lack
-// while the check reports green. On 2026-12-12 there were 25 of 257: columns
-// and indexes added inside DO blocks, function bodies, triggers, comments,
-// dropped tables, redefined constraints and data-only files. The method here
-// is the one that counted them: remove each file in turn from the walk and see
-// whether anything the check expects changes. If nothing does, the check
-// cannot tell that file ran.
+// while the check reports green. On 2026-12-12 there were 38 of 257 (each left
+// out of a real build in turn): columns and indexes added inside DO blocks,
+// function bodies, triggers, comments, dropped tables, redefined constraints
+// and data-only files. This test walks the SQL the same way without a
+// database: remove each file from the walk and see whether anything the check
+// expects changes. If nothing does, the check cannot tell that file ran.
 //
 // A new migration the check cannot see turns this red until it is seen or
-// named. An entry in NOT_CHECKED that the check CAN now see turns it red too,
-// so the list printed in every report never names more than it should, and
-// never fewer.
-//
-// Static, no database: the database side is schemaVerification.pg.test.ts.
+// named. This is a NECESSARY condition only, and fast: a key this walk loses
+// can still be in the database, made inline by a CREATE TABLE elsewhere (the first,
+// static count found 25 of the 38). The proof, in both
+// directions -- every unnamed migration fails when left out, every named one
+// passes -- is the leave-one-out case in schemaVerification.pg.test.ts.
 
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
@@ -62,11 +62,6 @@ describe('the schema check sees every migration, or names it', () => {
   test('every migration it cannot see is named in NOT_CHECKED', () => {
     const unnamed = result.unseen.filter((migration) => !result.notChecked.includes(migration));
     expect(unnamed).toEqual([]);
-  });
-
-  test('NOT_CHECKED names nothing the check can already see', () => {
-    const seen = result.notChecked.filter((migration) => !result.unseen.includes(migration));
-    expect(seen).toEqual([]);
   });
 
   test('the eight it newly sees stay seen', () => {

@@ -47,7 +47,11 @@ function fromModule<T>(modulePath: string, expression: string): T {
     maxBuffer: 10_000_000,
   }).toString()) as T;
 }
-const applyOrder = (): string[] => fromModule<string[]>(APPLY_ORDER_SCRIPT, 'm.migrationApplyOrder()');
+let cachedOrder: string[] | undefined;
+const applyOrder = (): string[] => {
+  cachedOrder ??= fromModule<string[]>(APPLY_ORDER_SCRIPT, 'm.migrationApplyOrder()');
+  return cachedOrder;
+};
 
 let PG_PORT: number;
 let serverProcess: ChildProcessByStdio<null, Readable, Readable>;
@@ -444,10 +448,9 @@ describe('the pre-deploy schema verifier', () => {
   });
 
   // ---------------------------------------------------------------------------
-  // OPSCHECK-1 PR a1. At origin/main 6cd0b926, 25 of the 257 migrations could
-  // be missing from a database while this check passed it (counted by
-  // pilot-verify-schema-coverage.test.ts). Each case below is a database the
-  // old check passed.
+  // OPSCHECK-1 PR a1. At origin/main 6cd0b926, 38 of the 257 migrations could
+  // be missing from a database while this check passed it (each left out of a
+  // real build in turn). Each case below is a database the old check passed.
   // ---------------------------------------------------------------------------
 
   const migrationFile = (slug: string) => `pilot_slice_postgres_${slug}_migration.sql`;
@@ -577,14 +580,22 @@ describe('the pre-deploy schema verifier', () => {
   }
 
   let fullBuild: string[] | undefined;
+  // NOT_CHECKED entries whose absence leaves nothing behind: the base schema
+  // or a later migration makes the same objects. The others in NOT_CHECKED
+  // do leave a difference (proven by the leave-one-out case below passing
+  // them anyway) and wait for PR a2, or are data only.
   test.each([
     'scheduler_tables',
     'shadow_formula_foundation',
     'training_holds',
+    'session_expiry',
+    'coach_coverage',
+    'research_requirement_subject',
+    'attendance_parent_method',
+    'safety_escalations',
+    'drill_owner_authored_label',
     'sparring_exposure_void_reason_scrub',
   ])('NOT_CHECKED %s is a no-op on a current build: the catalog without it is the same', async (slug) => {
-    // Named rather than checked: the base schema (or, for the void-reason scrub,
-    // the later free-text scrub) makes the same objects. Proven here, not assumed.
     // Compared with a fresh full build, not the suite's database, which the
     // cases above have altered and restored.
     if (!fullBuild) {
@@ -594,6 +605,64 @@ describe('the pre-deploy schema verifier', () => {
     await databaseWithout(slug, 'ppbf_test_schema_verify_without');
     expect(await catalogOf('ppbf_test_schema_verify_without')).toEqual(fullBuild);
   }, 180_000);
+
+  test('every migration: a database without it fails, unless NOT_CHECKED names it -- and then it passes', async () => {
+    // THE PROOF the static coverage test cannot give. A key the static walk
+    // loses can still be in the database, made inline by a CREATE TABLE
+    // elsewhere; the first, static count found 25 of the 38 on origin/main.
+    // So every one of the migrations is left out of a real build in turn and
+    // the verifier is run against it. To keep this to minutes, each build is
+    // cloned from a template holding the migrations before the one left out,
+    // then the rest are applied after it, as applyEverything does.
+    const named = fromModule<string[]>(VERIFY_SCRIPT, 'Object.keys(m.NOT_CHECKED)');
+    const files = applyOrder();
+    const slugOf = (file: string) => path.basename(file)
+      .replace(/^pilot_slice_postgres_?/, '').replace(/_migration\.sql$/, '');
+    const admin = new Client({ connectionString: connectionStringFor('postgres') });
+    await admin.connect();
+    const wrong: string[] = [];
+    try {
+      await admin.query('drop database if exists ppbf_test_schema_verify_prefix');
+      await admin.query('create database ppbf_test_schema_verify_prefix');
+      for (let index = 0; index < files.length; index += 1) {
+        const slug = slugOf(files[index]);
+        await admin.query('drop database if exists ppbf_test_schema_verify_without');
+        await admin.query(
+          'create database ppbf_test_schema_verify_without template ppbf_test_schema_verify_prefix',
+        );
+        const without = new Client({ connectionString: connectionStringFor('ppbf_test_schema_verify_without') });
+        await without.connect();
+        try {
+          await applyEverything(without, files.slice(0, index + 1).map((file) => path.basename(file)));
+        } finally {
+          await without.end();
+        }
+        const { result } = await runVerifier('ppbf_test_schema_verify_without');
+        const passed = result.event === 'schema.verify.ok';
+        // The base schema is not a migration a database can lack: everything
+        // stands on it. Left out, the rest cannot apply and the build fails.
+        // dead_schema_removal drops tables no migration creates (they predate
+        // the migrations), so a fresh build never has them and passes without
+        // it; the old environment that still has one fails, proven by "a table
+        // dead_schema_removal drops, still there, fails" above.
+        const expectedToPass = named.includes(slug) || slug === 'dead_schema_removal';
+        if (index > 0 && passed !== expectedToPass) {
+          wrong.push(`${slug}: ${passed ? 'passed without it, not named' : 'failed without it, but named'}`);
+        }
+        const prefix = new Client({ connectionString: connectionStringFor('ppbf_test_schema_verify_prefix') });
+        await prefix.connect();
+        try {
+          await prefix.query(await fs.readFile(files[index], 'utf8'));
+        } finally {
+          await prefix.end();
+        }
+      }
+    } finally {
+      await admin.end();
+    }
+    expect(files.length).toBeGreaterThan(250);
+    expect(wrong).toEqual([]);
+  }, 1_200_000);
 
   test('the catalog comparison is not blind: leaving out a comment-only migration changes it', async () => {
     if (!fullBuild) {
