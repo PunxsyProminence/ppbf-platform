@@ -232,6 +232,54 @@ describe('SessionDetail', () => {
     expect(callsTo('/api/pilot/coach-reviews')).toEqual([]);
   });
 
+  /* D18 (lane ADULTVIEW-1; an AI decision under Jason's 2026-12-11 words): the
+     server sends session_type and enjoyment only to an adult reading their own
+     session; the athlete screen draws them only when they were sent. */
+  test('athlete, adult (the server sent both keys): reads back their own session type and enjoyment in words', async () => {
+    answers['/api/pilot/sessions/get'] = {
+      status: 200,
+      body: { found: true, session: without({ ...staffSessionRow(), session_type: 'bag_pads', enjoyment: 5 }, 'organization_id') },
+    };
+    await show(<SessionDetail sessionId="s1" athleteId="ath-1" reader="athlete" />);
+    const text = pageText();
+    expect(text).toContain('Session typeBag or pads');
+    expect(text).toContain('EnjoymentLoved it');
+    expect(text).not.toContain('bag_pads');
+  });
+
+  test('athlete, adult who left both blank: Not recorded, never a made-up answer', async () => {
+    answers['/api/pilot/sessions/get'] = {
+      status: 200,
+      body: { found: true, session: without({ ...staffSessionRow(), session_type: null, enjoyment: null }, 'organization_id') },
+    };
+    await show(<SessionDetail sessionId="s1" athleteId="ath-1" reader="athlete" />);
+    const text = pageText();
+    expect(text).toContain('Session typeNot recorded');
+    expect(text).toContain('EnjoymentNot recorded');
+  });
+
+  test('athlete, a stored value the screen has no words for is shown as written, never as Not recorded', async () => {
+    answers['/api/pilot/sessions/get'] = {
+      status: 200,
+      body: { found: true, session: without({ ...staffSessionRow(), session_type: 'open_mat', enjoyment: 9 }, 'organization_id') },
+    };
+    await show(<SessionDetail sessionId="s1" athleteId="ath-1" reader="athlete" />);
+    const text = pageText();
+    expect(text).toContain('Session typeopen mat');
+    expect(text).toContain('Enjoyment9');
+    expect(text).not.toContain('Not recorded');
+  });
+
+  test('athlete, minor or no date of birth (neither key sent): no session type or enjoyment row at all', async () => {
+    const minorBody = without(without(without(staffSessionRow(), 'organization_id'), 'session_type'), 'enjoyment');
+    answers['/api/pilot/sessions/get'] = { status: 200, body: { found: true, session: minorBody } };
+    await show(<SessionDetail sessionId="s1" athleteId="ath-1" reader="athlete" />);
+    const text = pageText();
+    expect(text).not.toContain('Session type');
+    expect(text).not.toMatch(/enjoy/i);
+    expect(text).toContain('RPE 7, your own rating after the session');
+  });
+
   test.each([
     ['found:false', { status: 200, body: { found: false } }, 'This session was not found.'],
     ['a refusal', { status: 403, body: { error: 'Forbidden' } }, 'You do not have access to this session.'],
