@@ -12,7 +12,7 @@ import { guardianLinkEnded, refuseGuardianLinkToAdult } from './guardianAccess';
 // The waiver_type string only, not the readers. Imported rather than
 // re-typed because a second copy of 'photo_media' is exactly how one of the
 // two later stops matching the other.
-import { lockGuardianLink, MEDIA_CONSENT_WAIVER_TYPE } from './guardianConsent';
+import { lockGuardianLink, lockGuardianLinksForAthlete, MEDIA_CONSENT_WAIVER_TYPE } from './guardianConsent';
 import { createVolunteer } from './volunteers';
 
 // Roles that can be provisioned as a Microsoft-authenticated account through
@@ -1127,19 +1127,12 @@ export async function removeGuardianLink(params: {
     if (targets.length === 1) {
       await lockGuardianLink(client, organizationId, target.parent_id, athleteId);
     } else {
-      /* Several rows of ONE athlete, in one statement, in the shared order
-         (consent-set lock shared, then parent_id collate "C"): the order
-         lockGuardianLinksForAthlete, and so the withdrawal sweep, takes the
-         same athlete's rows in. Same athlete, same order: never the opposite
-         order of anything that waits on these rows. */
-      await lockConsentSet(client, organizationId, athleteId, 'shared');
-      await client.query(
-        `select 1 from pilot.guardian_links
-          where organization_id = $1 and athlete_id = $2 and parent_id = any($3::text[])
-          order by parent_id collate "C"
-          for update`,
-        [organizationId, athleteId, targets.map((row) => row.parent_id)],
-      );
+      /* Several rows of ONE athlete: every guardian row of that athlete, by
+         the shared helper, in the shared order -- exactly what the withdrawal
+         sweep takes (publication.ts), so the two queue rather than cross.
+         Row locks on guardian_links go only through guardianConsent.ts
+         (guardianLinkLockOrderSource.test.ts). */
+      await lockGuardianLinksForAthlete(client, organizationId, athleteId, 'update');
     }
 
     /*

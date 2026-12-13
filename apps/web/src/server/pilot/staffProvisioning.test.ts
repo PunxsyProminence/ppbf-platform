@@ -1935,10 +1935,11 @@ describe('GUARDREC-1 one login, two guardian records', () => {
       ['org-1', 'par-a', 'ath-2'],
       ['org-1', 'par-b', 'ath-2'],
     ]);
-    // Both rows of this one athlete, one statement, the shared order.
+    // Every guardian row of this one athlete, by the shared helper, in the shared order.
     expect(lockCalls()).toHaveLength(1);
-    expect(lockCalls()[0][1]).toEqual(['org-1', 'ath-2', ['par-a', 'par-b']]);
+    expect(lockCalls()[0][1]).toEqual(['org-1', 'ath-2']);
     expect(String(lockCalls()[0][0])).toContain('order by parent_id collate "C"');
+    expect(String(lockCalls()[0][0])).toContain('athlete_id = $2');
     expect(callIndex((sql) => sql.includes('for update'))).toBeLessThan(callIndex((sql) => sql.includes('from pilot.waivers')));
     // Each record's own consent is read.
     expect(consentCalls().map(([, params]) => params)).toEqual([

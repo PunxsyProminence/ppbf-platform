@@ -1173,7 +1173,11 @@ function PeopleConsoleContent({
          meanwhile, and "can no longer see" would be false. With no links in
          the re-read, the notice is the server's answer, as before. */
       const freshLinks = await load();
-      if (freshLinks?.some((link) => link.account_id === accountId && link.athlete_id === athleteId)) {
+      if (freshLinks === null) {
+        // The removal was saved, but the list could not be read back, so
+        // nothing here can say what they see now (load shows why).
+        setNotice(`Removed ${personLabel(accountId)}'s link to ${athleteName}. The list could not be reloaded to confirm it.`);
+      } else if (freshLinks.some((link) => link.account_id === accountId && link.athlete_id === athleteId)) {
         setError(`${personLabel(accountId)} can still see ${athleteName}: another guardian record still links them.`);
       } else {
         setNotice(`${personLabel(accountId)} can no longer see ${athleteName}.`);
@@ -2114,7 +2118,13 @@ function PeopleConsoleContent({
                           {!isGuardian && <span aria-hidden="true">—</span>}
                           {isGuardian && guardianLinksAvailable && memberLinks.length > 0 && (
                             <ul className="space-y-[var(--s1)]">
-                              {memberLinks.map((link) => {
+                              {/* One line per CHILD: a login holding two guardian
+                                  records linked to the same child would otherwise
+                                  list it twice, and one Remove takes both links
+                                  (GUARDREC-1, 8A-F3). */}
+                              {memberLinks
+                                .filter((link, index, all) => all.findIndex((other) => other.athlete_id === link.athlete_id) === index)
+                                .map((link) => {
                                 const confirming =
                                   pendingUnlink?.accountId === member.account_id
                                   && pendingUnlink?.athleteId === link.athlete_id;

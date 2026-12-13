@@ -704,10 +704,36 @@ describe('removing a guardian link', () => {
       render(<PeopleConsolePage />);
       const removeButtons = await screen.findAllByRole('button', { name: 'Remove' });
       fireEvent.click(removeButtons[1]);
-      fireEvent.click(screen.getAllByRole('button', { name: /Confirm Remove/i })[0]);
+      fireEvent.click(screen.getByRole('button', { name: /Confirm Remove/i }));
 
       expect(await screen.findByText(/can no longer see Sam Rivera\./)).toBeTruthy();
       expect(screen.queryByText(/can still see Sam Rivera/)).toBeNull();
+    });
+
+    test('a child linked through two records is listed once, with one Remove', async () => {
+      global.fetch = fetchMock({ ...LINKED, guardianLinks: linkedTwice() }) as never;
+      render(<PeopleConsolePage />);
+      await screen.findAllByRole('button', { name: 'Remove' });
+      expect(screen.getAllByText('Sam Rivera')).toHaveLength(1);
+      expect(screen.getAllByRole('button', { name: 'Remove' })).toHaveLength(2);
+    });
+
+    test('a re-read that fails after the removal never says "can no longer see"', async () => {
+      global.fetch = fetchMock({
+        ...LINKED,
+        guardianLinks: linkedTwice(),
+        onDelete: () => ({ ok: true }),
+        // The first read loads the page; the one after the removal fails.
+        onStaffGet: (call) => (call >= 2 ? { ok: false, status: 500 } : undefined),
+      }) as never;
+
+      render(<PeopleConsolePage />);
+      const removeButtons = await screen.findAllByRole('button', { name: 'Remove' });
+      fireEvent.click(removeButtons[1]);
+      fireEvent.click(screen.getByRole('button', { name: /Confirm Remove/i }));
+
+      expect(await screen.findByText(/The list could not be reloaded to confirm it\./)).toBeTruthy();
+      expect(screen.queryByText(/can no longer see Sam Rivera/)).toBeNull();
     });
 
     test('a link to the child still in the re-read: says they can still see them, never "can no longer see"', async () => {
@@ -725,7 +751,7 @@ describe('removing a guardian link', () => {
       render(<PeopleConsolePage />);
       const removeButtons = await screen.findAllByRole('button', { name: 'Remove' });
       fireEvent.click(removeButtons[1]);
-      fireEvent.click(screen.getAllByRole('button', { name: /Confirm Remove/i })[0]);
+      fireEvent.click(screen.getByRole('button', { name: /Confirm Remove/i }));
 
       expect(await screen.findByText(/can still see Sam Rivera: another guardian record still links them\./)).toBeTruthy();
       expect(screen.queryByText(/can no longer see Sam Rivera/)).toBeNull();
