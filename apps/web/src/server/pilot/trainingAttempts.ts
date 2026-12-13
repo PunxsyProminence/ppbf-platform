@@ -202,6 +202,26 @@ export function computeMade(
   return direction === 'at_least' ? achievedValue >= targetValue : achievedValue <= targetValue;
 }
 
+export const ATTEMPT_ID_INVALID = 'attempt_id must be a UUID.';
+export const ATTEMPT_ID_REUSED = 'That attempt id was already used for a different attempt.';
+const ATTEMPT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export function isAttemptId(value: unknown): value is string {
+  return typeof value === 'string' && ATTEMPT_ID_PATTERN.test(value);
+}
+
+interface StoredAttemptForReplay {
+  athlete_id: string;
+  recorded_by_account_id: string;
+  context_type: string;
+  context_id: string | null;
+  metric_kind: string;
+  target_value: string | null;
+  achieved_value: string;
+  note: string;
+  partial_held: string | null;
+  partial_did_not_hold: string | null;
+}
+
 export async function recordAttempt(input: {
   organizationId: string;
   athleteId: string;
@@ -215,7 +235,14 @@ export async function recordAttempt(input: {
   // FAIL-1: set only when the attempt was partly done. Both parts are required.
   partial?: { held: string; didNotHold: string } | null;
   recordedByAccountId: string;
+  // ATTEMPTLINK-1 (R2 B-F9): the screen makes this once per press of save and
+  // sends it again on a retry. The same id with the same athlete, author and
+  // values returns the stored attempt; anything different is refused.
+  attemptId?: string;
 }): Promise<TrainingAttemptRow | null> {
+  if (input.attemptId !== undefined && !isAttemptId(input.attemptId)) {
+    throw new ValidationError(ATTEMPT_ID_INVALID);
+  }
   let partial: { held: string; didNotHold: string } | null = null;
   if (input.partial) {
     const held = input.partial.held.trim();
@@ -261,12 +288,13 @@ export async function recordAttempt(input: {
 
   const direction = input.direction ?? DEFAULT_DIRECTION[input.metricKind];
   const made = computeMade(input.targetValue, input.achievedValue, direction);
-  const attemptId = randomUUID();
+  const attemptId = input.attemptId ?? randomUUID();
 
   const insertAttemptSql = `insert into pilot.training_attempts
        (organization_id, attempt_id, athlete_id, context_type, context_id,
         metric_kind, direction, target_value, achieved_value, made, note, recorded_by_account_id)
      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+     on conflict (organization_id, attempt_id) do nothing
      returning attempt_id`;
   const insertAttemptParams = [
     input.organizationId,
@@ -283,11 +311,16 @@ export async function recordAttempt(input: {
     input.recordedByAccountId,
   ];
 
+  let inserted = true;
   if (partial) {
     // The attempt and its mark commit together or not at all.
     const mark = partial;
     await withTransaction(async (client) => {
-      await client.query(insertAttemptSql, insertAttemptParams);
+      const written = await client.query(insertAttemptSql, insertAttemptParams);
+      if (!written.rows || written.rows.length === 0) {
+        inserted = false;
+        return;
+      }
       await client.query(
         `insert into pilot.training_attempt_partials
            (organization_id, attempt_id, held, did_not_hold, marked_by_account_id)
@@ -296,7 +329,38 @@ export async function recordAttempt(input: {
       );
     });
   } else {
-    await queryOne(insertAttemptSql, insertAttemptParams);
+    inserted = (await queryOne(insertAttemptSql, insertAttemptParams)) !== null;
+  }
+
+  if (!inserted) {
+    // The id was already used in this organization. It is the same attempt
+    // only if athlete, author and every value match; the answer is one generic
+    // refusal otherwise, naming nothing from the stored row.
+    const stored = await queryOne<StoredAttemptForReplay>(
+      `select t.athlete_id, t.recorded_by_account_id, t.context_type, t.context_id,
+              t.metric_kind, t.target_value::text as target_value,
+              t.achieved_value::text as achieved_value, t.note,
+              p.held as partial_held, p.did_not_hold as partial_did_not_hold
+         from pilot.training_attempts t
+         left join pilot.training_attempt_partials p
+           on p.organization_id = t.organization_id and p.attempt_id = t.attempt_id
+        where t.organization_id = $1 and t.attempt_id = $2`,
+      [input.organizationId, attemptId],
+    );
+    const sameNumber = (a: string | null | undefined, b: number | null) =>
+      (a === null || a === undefined ? null : Number(a)) === b;
+    const same = !!stored
+      && stored.athlete_id === input.athleteId
+      && stored.recorded_by_account_id === input.recordedByAccountId
+      && stored.context_type === contextType
+      && (stored.context_id ?? null) === contextId
+      && stored.metric_kind === input.metricKind
+      && sameNumber(stored.target_value, input.targetValue)
+      && sameNumber(stored.achieved_value, input.achievedValue)
+      && stored.note === (input.note ?? '')
+      && (stored.partial_held ?? null) === (partial?.held ?? null)
+      && (stored.partial_did_not_hold ?? null) === (partial?.didNotHold ?? null);
+    if (!same) throw new ValidationError(ATTEMPT_ID_REUSED);
   }
 
   return queryOne<TrainingAttemptRow>(

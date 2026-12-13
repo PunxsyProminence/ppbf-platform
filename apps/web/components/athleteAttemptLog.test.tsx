@@ -23,6 +23,8 @@ let recordFails = false;
 // When set, the list read waits on it: the initial GET stays unresolved
 // until the test releases it.
 let listGate: Promise<void> | null = null;
+// When set, a record waits on it, so a test can type while a save is in flight.
+let postGate: Promise<void> | null = null;
 
 function parseBody(init?: RequestInit): Record<string, unknown> | null {
   if (!init?.body || typeof init.body !== 'string') return null;
@@ -66,6 +68,7 @@ beforeEach(() => {
   listFails = false;
   recordFails = false;
   listGate = null;
+  postGate = null;
 
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -76,6 +79,7 @@ beforeEach(() => {
       throw new Error(`unexpected request: ${method} ${url}`);
     }
     if (method === 'POST') {
+      if (postGate) await postGate;
       if (recordFails) return jsonResponse({ error: 'Forbidden: athlete cannot access another athlete record' }, false);
       const body = parseBody(init) ?? {};
       const row = attempt({
@@ -328,6 +332,47 @@ describe('AthleteAttemptLog', () => {
     await recordOne({ achieved: '8', target: '10' });
     await waitFor(() => expect(postCalls()).toHaveLength(1));
     expect(postCalls()[0].body?.context_type).toBe('open_floor');
+  });
+});
+
+describe('ATTEMPTLINK-1 one id per press, only what was sent is cleared', () => {
+  test('a retry of the same values after a failed save sends the same attempt_id', async () => {
+    render(<AthleteAttemptLog athleteId="ath_test" />);
+    await screen.findByText(/No attempts recorded yet/);
+    recordFails = true;
+    await recordOne({ achieved: '8', target: '10' });
+    await waitFor(() => expect(postCalls()).toHaveLength(1));
+    await screen.findByText(/Forbidden/);
+    recordFails = false;
+    fireEvent.click(screen.getByRole('button', { name: /record attempt/i }));
+    await waitFor(() => expect(postCalls()).toHaveLength(2));
+    const ids = postCalls().map((c) => c.body?.attempt_id);
+    expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(ids[1]).toBe(ids[0]);
+  });
+
+  test('two real attempts with the same numbers, one after the other, are sent with different ids', async () => {
+    render(<AthleteAttemptLog athleteId="ath_test" />);
+    await screen.findByText(/No attempts recorded yet/);
+    await recordOne({ achieved: '8', target: '10' });
+    await waitFor(() => expect(postCalls()).toHaveLength(1));
+    await waitFor(() => expect((screen.getByLabelText(/what you got/i) as HTMLInputElement).value).toBe(''));
+    await recordOne({ achieved: '8', target: '10' });
+    await waitFor(() => expect(postCalls()).toHaveLength(2));
+    expect(postCalls()[1].body?.attempt_id).not.toBe(postCalls()[0].body?.attempt_id);
+  });
+
+  test('text typed while a save runs is kept when the save succeeds', async () => {
+    let release: () => void = () => {};
+    postGate = new Promise<void>((resolve) => { release = resolve; });
+    render(<AthleteAttemptLog athleteId="ath_test" />);
+    await screen.findByText(/No attempts recorded yet/);
+    await recordOne({ achieved: '8', target: '10', note: 'first' });
+    await waitFor(() => expect(postCalls()).toHaveLength(1));
+    fireEvent.change(screen.getByLabelText(/note/i), { target: { value: 'first, then more' } });
+    await act(async () => { release(); });
+    await waitFor(() => expect((screen.getByLabelText(/what you got/i) as HTMLInputElement).value).toBe(''));
+    expect((screen.getByLabelText(/note/i) as HTMLTextAreaElement).value).toBe('first, then more');
   });
 });
 
