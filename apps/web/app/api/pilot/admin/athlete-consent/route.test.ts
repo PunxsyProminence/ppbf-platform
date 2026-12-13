@@ -815,3 +815,68 @@ describe('GET /api/pilot/admin/athlete-consent -- whose consent counts, by age',
     expect(item).toMatchObject({ consent_ok: false, consent_basis: 'own', own_state: state });
   });
 });
+
+/* GUARDREC-1, 8C-F7: a minor whose linked guardians all consented, held back
+   by a purged former guardian's retained "no", is told apart from a plain
+   Missing -- by a flag only, never by anything about that former guardian. */
+describe('GUARDREC-1 GET -- a retained refusal is said, not left as a bare Missing', () => {
+  const MINOR_DOB = `${new Date().getFullYear() - 10}-01-01`;
+  const ADULT_DOB = '1990-01-01';
+  const signed = { parentId: 'p1', status: 'signed', coversVideo: true, publicUseAllowed: false, signedAt: '2026-08-01T00:00:00Z' };
+  const retainedNo = { parentId: 'former-key-hash', status: 'withdrawn', coversVideo: false, publicUseAllowed: false, signedAt: '2026-07-01T00:00:00Z' };
+  type ConsentRow = Awaited<ReturnType<typeof listOrganizationConsentStatus>>[number];
+  const row = (consent: ConsentRow['consent']): ConsentRow => ({
+    athleteId: 'ath-r',
+    athleteName: 'Sample Athlete',
+    consent,
+    guardians: consent.guardianIds.map((parentId) => ({ parentId, fullName: 'Sample Guardian', hasLogin: true })),
+  });
+
+  async function onlyItem(consent: ConsentRow['consent'], dob: string = MINOR_DOB): Promise<{ item: Record<string, unknown>; raw: string }> {
+    mockList.mockResolvedValueOnce([row(consent)]);
+    mockQuery.mockResolvedValueOnce([{ athlete_id: 'ath-r', dob }]);
+    const response = await GET(request());
+    expect(response.status).toBe(200);
+    const raw = await response.text();
+    return { item: (JSON.parse(raw) as { items: Array<Record<string, unknown>> }).items[0], raw };
+  }
+
+  beforeEach(() => {
+    mockRequirePrincipal.mockResolvedValue(principal('organization_admin'));
+  });
+
+  test('every linked guardian consented and ok is false: retained_refusal true, and nothing of the former guardian goes out', async () => {
+    const { item, raw } = await onlyItem({ ok: false, guardianIds: ['p1'], missingParentIds: [], perGuardian: [signed], retained: [retainedNo] });
+    expect(item).toMatchObject({ consent_ok: false, retained_refusal: true, guardian_count: 1, missing_guardian_count: 0 });
+    expect(raw).not.toContain('former-key-hash');
+    expect(raw).not.toContain('2026-07-01');
+  });
+
+  test('a current guardian is missing: no flag (the missing guardian is the reason shown)', async () => {
+    const { item } = await onlyItem({
+      ok: false,
+      guardianIds: ['p1', 'p2'],
+      missingParentIds: ['p2'],
+      perGuardian: [signed, { ...signed, parentId: 'p2', status: null, coversVideo: null, publicUseAllowed: null, signedAt: null }],
+      retained: [retainedNo],
+    });
+    expect(item).not.toHaveProperty('retained_refusal');
+  });
+
+  test('no guardian linked: no flag ("No guardians on file" is the reason shown)', async () => {
+    const { item } = await onlyItem({ ok: false, guardianIds: [], missingParentIds: [], perGuardian: [], retained: [retainedNo] });
+    expect(item).not.toHaveProperty('retained_refusal');
+  });
+
+  test('consent on file: no flag', async () => {
+    const { item } = await onlyItem({ ok: true, guardianIds: ['p1'], missingParentIds: [], perGuardian: [signed], retained: [] });
+    expect(item).not.toHaveProperty('retained_refusal');
+  });
+
+  test("an adult's row never carries it, whatever the guardian answer", async () => {
+    mockOwn.mockResolvedValueOnce(null);
+    const { item } = await onlyItem({ ok: false, guardianIds: ['p1'], missingParentIds: [], perGuardian: [signed], retained: [retainedNo] }, ADULT_DOB);
+    expect(item).toMatchObject({ consent_basis: 'own', own_state: 'none' });
+    expect(item).not.toHaveProperty('retained_refusal');
+  });
+});
