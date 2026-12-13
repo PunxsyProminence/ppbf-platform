@@ -88,7 +88,9 @@ test('picked answers are sent under their own names; skipped ones are not sent a
   fetchMock.mockClear();
   fireEvent.click(screen.getByRole('button', { name: `${STRESS_Q} 2: A little` }));
   await submit();
-  expect(sentBody(fetchMock)).toEqual({ mood: 4, stress: 2 });
+  // The form is empty after a save (ATHWS-1, 3B-F4): the earlier mood answer
+  // is not sent again with the next save.
+  expect(sentBody(fetchMock)).toEqual({ stress: 2 });
 });
 
 test('a saved check-in reads mood back in the words picked', async () => {

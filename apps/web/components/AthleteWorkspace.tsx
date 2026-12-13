@@ -625,10 +625,10 @@ type ScheduleReadPayload = { ok?: boolean; classes?: ScheduleClassRow[]; registr
  * Words only, never a number that did not come from a read. PROPOSED wording.
  * The read is the one Today shares with the I'm here card (F-127).
  */
-function nextSessionLineFrom(read: TodaySchedulerRead): string {
+function nextSessionLineFrom(read: TodaySchedulerRead, clockMs: number): string {
   if (read.state === 'loading') return 'Checking...';
   if (read.state === 'failed') return 'Unavailable';
-  const next = scheduleLists(read.classes as ScheduleClassRow[], read.registrations, read.readAt)
+  const next = scheduleLists(read.classes as ScheduleClassRow[], read.registrations, Math.max(clockMs, read.readAt))
     .booked.find(({ item }) => item.status !== 'cancelled');
   return next
     ? `${next.item.title} · ${classWhen(next.item)}${next.registration.status === 'waitlisted' ? ' (waitlist)' : ''}`
@@ -736,7 +736,8 @@ export function AthleteScheduleView() {
     );
   }
 
-  const { booked, available } = scheduleLists(read.classes, read.registrations, read.readAt);
+  // Upcoming and finished are judged by the ticking clock, not by when the page was read (R1 C-F6).
+  const { booked, available } = scheduleLists(read.classes, read.registrations, Math.max(clockMs, read.readAt));
   return (
     <div className="space-y-[var(--s5)]">
       <section className={`${PANEL_RAISED} space-y-[var(--s3)]`} aria-label="Your sessions">
@@ -1750,7 +1751,14 @@ export default function AthleteWorkspace() {
     if (onToday && !wasOnToday.current) void reloadTodaySchedule();
     wasOnToday.current = onToday;
   }, [activeGroup, reloadTodaySchedule]);
-  const nextSessionRead = nextSessionLineFrom(todaySchedule.read);
+  // The tile judges "next" by a ticking clock too, so a class that has started
+  // leaves it without a re-read (R1 C-F6).
+  const [tileClockMs, setTileClockMs] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setTileClockMs(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, []);
+  const nextSessionRead = nextSessionLineFrom(todaySchedule.read, tileClockMs);
   const nextSessionLine = athleteIdentityState === 'unavailable'
     || (athleteIdentityState === 'resolved' && backendAthleteId === null)
     ? 'Unavailable'
@@ -2237,12 +2245,21 @@ export default function AthleteWorkspace() {
    * list route orders by date alone, which cannot separate two sessions on the
    * same day, so ordering is redone here on created_at.
    */
-  const loadStoredSessions = useCallback(async (): Promise<StoredSession[] | null> => {
+  /* `quiet` is the background re-read (3B-F2): same read, but it never shows
+     "loading", never refills the notes box (an athlete who emptied it meant
+     it, and End training stopped sending that note, #2704), says nothing when
+     it fails, and gives way to a start or an End training in flight. */
+  const loadStoredSessions = useCallback(async (options?: { quiet?: boolean }): Promise<StoredSession[] | null> => {
     if (!backendAthleteId) {
       return null;
     }
+    const quiet = options?.quiet === true;
+    const actionInFlight = () => (
+      checkingOutRef.current || checkingInRef.current || pendingStartRef.current !== null
+    );
+    if (quiet && actionInFlight()) return null;
 
-    setStoredSessionLoad('loading');
+    if (!quiet) setStoredSessionLoad('loading');
 
     try {
       const response = await fetch(
@@ -2256,6 +2273,9 @@ export default function AthleteWorkspace() {
         .map(normalizeStoredSession)
         .filter((session): session is StoredSession => session !== null)
         .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+
+      // An action the athlete took while this read was out has the newer word.
+      if (quiet && actionInFlight()) return null;
 
       // A kept start these list has landed: the next press is a new one.
       if (sessions.some((session) => session.sessionId === pendingStartRef.current?.sessionId)) {
@@ -2294,7 +2314,7 @@ export default function AthleteWorkspace() {
           }
         : null);
 
-      if (open && !isSystemCheckInNote(open.notes)) {
+      if (!quiet && open && !isSystemCheckInNote(open.notes)) {
         // Put back what the athlete had written -- and only that: the
         // no-note placeholder and the old readiness marker are the system's
         // words, and in this box they would read as the athlete's. A draft
@@ -2304,9 +2324,11 @@ export default function AthleteWorkspace() {
         setCheckInNotes((current) => current || open.notes);
       }
 
-      setStoredSessionLoad('loaded');
+      if (!quiet) setStoredSessionLoad('loaded');
       return sessions;
     } catch {
+      // A failed background read leaves the screen exactly as it was.
+      if (quiet) return null;
       // "No open session" and "could not ask" have to stay distinguishable:
       // the first offers a check-in, the second must not claim the athlete is
       // checked out when nobody knows.
@@ -2331,11 +2353,17 @@ export default function AthleteWorkspace() {
    * the day-derived values below (gymToday) re-render with the new day.
    */
   const [, setGymDay] = useState<string | null>(() => gymDayIso(new Date()));
+  const hasActiveSession = activeSessionRecord !== null;
   useEffect(() => {
     let current = gymDayIso(new Date());
     const check = () => {
       const next = gymDayIso(new Date());
-      if (next === current) return;
+      if (next === current) {
+        // Same day: a session the app closed meanwhile must stop showing as
+        // active (3B-F2). Only while one is held; the read is quiet.
+        if (hasActiveSession) void loadStoredSessions({ quiet: true });
+        return;
+      }
       current = next;
       setGymDay(next);
       void loadCheckIn();
@@ -2353,7 +2381,7 @@ export default function AthleteWorkspace() {
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('focus', check);
     };
-  }, [loadCheckIn, loadTrainingCard, loadStoredSessions]);
+  }, [loadCheckIn, loadTrainingCard, loadStoredSessions, hasActiveSession]);
 
   /* The uncertain-answer re-read (28C-F8): true only when the existing
      session read answers and its stored note is exactly what was sent (the
@@ -3229,7 +3257,8 @@ export default function AthleteWorkspace() {
   const handleSendCoachMessage = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    const message = coachMessageBody.trim();
+    const sentBody = coachMessageBody;
+    const message = sentBody.trim();
     if (!message) {
       setCoachMessageStatus('Write a message before sending.');
       return;
@@ -3272,7 +3301,8 @@ export default function AthleteWorkspace() {
         return;
       }
 
-      setCoachMessageBody('');
+      // Only what was sent goes: words typed while it was sending stay (3B-F12).
+      setCoachMessageBody((current) => (current === sentBody ? '' : current));
       // The old copy promised a coach reply. This posts to SHADOW, not to a
       // person: it is recorded in the athlete's own conversation and answered
       // by SHADOW. A coach or the gym office is alerted only when the message
