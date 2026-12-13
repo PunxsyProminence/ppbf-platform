@@ -21,6 +21,7 @@ jest.mock('./db', () => {
 import {
   DrillNameTakenError,
   DrillRestoreRefusedError,
+  ReferenceDrillWithdrawnError,
   assertDrillMeetsCueRule,
   createDrill,
   getDrill,
@@ -503,7 +504,7 @@ describe('promoteReferenceDrill: the optional transaction client', () => {
     expect(mockQuery).toHaveBeenCalledTimes(1);
     const [text, values] = mockQuery.mock.calls[0];
     expect(flat(text)).toMatch(
-      /^insert into pilot\.drills \(organization_id, drill_id, name, category, focus, cues, difficulty, reference_drill_id\) values \(\$1, \$2, \$3, \$4, \$5, \$6::text\[\], \$7, \$8\) returning /,
+      /^insert into pilot\.drills \(organization_id, drill_id, name, category, focus, cues, difficulty, reference_drill_id\) select \$1, \$2, \$3, \$4, \$5, \$6::text\[\], \$7, \$8 where exists \( select 1 from pilot\.drill_library r where r\.organization_id = \$1 and r\.drill_id = \$8 and r\.active for share \) returning /,
     );
     expect(valuesWithoutId(values)).toEqual([
       'org-1', 'Cross Return to Guard', 'technical', 'Return the rear hand to guard.', ['Hand home first'], 'advanced', 'drl_reference_1',
@@ -525,6 +526,15 @@ describe('promoteReferenceDrill: the optional transaction client', () => {
     const [text, values] = client.query.mock.calls[0] as unknown as [string, unknown[]];
     expect(text).toBe(pooledText);
     expect(valuesWithoutId(values)).toEqual(valuesWithoutId(pooledValues));
+  });
+
+  // Lane DRILLOUT-1 (App Overwatch answer A on #2696): the insert asks that the
+  // reference is still active; when it is not, nothing comes back and nothing was written.
+  test('a reference withdrawn by the time the insert runs is the named error, pooled or on a client', async () => {
+    mockQuery.mockResolvedValueOnce([]);
+    await expect(promoteReferenceDrill(PARAMS)).rejects.toBeInstanceOf(ReferenceDrillWithdrawnError);
+    const client = { query: jest.fn(async () => ({ rows: [] })) };
+    await expect(promoteReferenceDrill(PARAMS, client as never)).rejects.toThrow('This reference drill is retracted and cannot be promoted.');
   });
 
   test('a name collision on the client is still the named error, for the caller to roll back on', async () => {
