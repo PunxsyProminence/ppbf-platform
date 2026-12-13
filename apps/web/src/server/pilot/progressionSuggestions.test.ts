@@ -517,6 +517,17 @@ describe('buildGapJustifications', () => {
         readiness_early_count: 4,
         readiness_late_count: 5,
       },
+      // No stored evidence on these inputs: every filed number is "not kept",
+      // never today's number under the filed date.
+      filed: {
+        avg_readiness: null,
+        readiness_count: null,
+        readiness_early_avg: null,
+        readiness_late_avg: null,
+        readiness_early_count: null,
+        readiness_late_count: null,
+      },
+      filed_at: null,
     });
     // Never any field the rule did not use, including ones the rollup carries.
     expect(result[0].fields).not.toHaveProperty('training_days');
@@ -535,8 +546,32 @@ describe('buildGapJustifications', () => {
         gap_id: 'gap-2',
         rule: 'training_days_dropping',
         fields: { training_days: 14, training_days_early: 9, training_days_late: 3 },
+        filed: { training_days: null, training_days_early: null, training_days_late: null },
+        filed_at: null,
       },
     ]);
+  });
+
+  // PROGNUM-1 (6F-F4)
+  test('the filed numbers and date come from the gap, today\'s from the rollup, and a missing filed number is null, not today\'s', () => {
+    const row = rollupRow({ readiness_early_avg: 7.5, readiness_late_avg: 5.5, readiness_early_count: 4, readiness_late_count: 5, avg_readiness: 6.1, readiness_count: 9 });
+    const [item] = buildGapJustifications(row, [{
+      gap_id: 'g',
+      detected_from: 'deterministic_rule:readiness_falling',
+      detection_data: { readiness_early_avg: 8.1, readiness_late_avg: 6.2, readiness_late_count: 'junk', extra_key: 99 },
+      created_at: '2026-10-01T15:00:00.000Z',
+    }]);
+    expect(item.filed).toEqual({
+      avg_readiness: null,
+      readiness_count: null,
+      readiness_early_avg: 8.1,
+      readiness_late_avg: 6.2,
+      readiness_early_count: null,
+      readiness_late_count: null,
+    });
+    expect(item.filed).not.toHaveProperty('extra_key');
+    expect(item.filed_at).toBe('2026-10-01T15:00:00.000Z');
+    expect(item.fields.readiness_late_avg).toBe(5.5);
   });
 
   test('an assignments_stalled gap gets no fields at all -- nothing in the rollup backs it', () => {
@@ -813,8 +848,8 @@ describe('familyGapDescription for an under-18 reader', () => {
 describe('familyGapJustifications', () => {
   test('each justified gap becomes one plain sentence; the rule and the fields do not travel', () => {
     const items = familyGapJustifications([
-      { gap_id: 'g-r', rule: 'readiness_falling', fields: { avg_readiness: 6.1, readiness_late_avg: 5.5 } },
-      { gap_id: 'g-t', rule: 'training_days_dropping', fields: { training_days: 10 } },
+      { gap_id: 'g-r', rule: 'readiness_falling', fields: { avg_readiness: 6.1, readiness_late_avg: 5.5 }, filed: { readiness_late_avg: 7.7 }, filed_at: '2026-10-01T00:00:00.000Z' },
+      { gap_id: 'g-t', rule: 'training_days_dropping', fields: { training_days: 10 }, filed: {}, filed_at: null },
     ]);
     expect(items).toEqual([
       { gap_id: 'g-r', explanation: 'Your check-ins have been lower lately than they were earlier in the month. Your coach is keeping an eye on it.' },
@@ -824,9 +859,11 @@ describe('familyGapJustifications', () => {
     expect(text).not.toContain('rule');
     expect(text).not.toContain('fields');
     expect(text).not.toContain('6.1');
+    expect(text).not.toContain('filed');
+    expect(text).not.toContain('7.7');
   });
 
   test('a rule with no family sentence is dropped rather than named', () => {
-    expect(familyGapJustifications([{ gap_id: 'g-6', rule: 'load_jumped', fields: {} }])).toEqual([]);
+    expect(familyGapJustifications([{ gap_id: 'g-6', rule: 'load_jumped', fields: {}, filed: {}, filed_at: null }])).toEqual([]);
   });
 });

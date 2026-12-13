@@ -28,6 +28,7 @@ import { apiBase } from '@/lib/apiBase';
 interface SessionItem {
   date?: string;
   created_at?: string;
+  completed_flag?: boolean;
 }
 
 interface MilestoneItem {
@@ -82,7 +83,7 @@ export default function ThenAndNow({ athleteId }: ThenAndNowProps) {
       setMilestonesFailed(false);
       try {
         const [sessionsResponse, milestonesResponse, recognitionResponse] = await Promise.all([
-          fetch(`${apiBase()}/api/pilot/sessions/list?athlete_id=${encodeURIComponent(athleteId)}`, {
+          fetch(`${apiBase()}/api/pilot/sessions/list?athlete_id=${encodeURIComponent(athleteId)}&summary=1`, {
             method: 'GET',
             credentials: 'include',
           }),
@@ -98,13 +99,24 @@ export default function ThenAndNow({ athleteId }: ThenAndNowProps) {
         if (cancelled) return;
 
         if (sessionsResponse.ok) {
-          const payload = (await sessionsResponse.json()) as { items?: SessionItem[] };
+          const payload = (await sessionsResponse.json()) as {
+            items?: SessionItem[];
+            summary?: { completed_count?: unknown } | null;
+          };
           const dates = (payload.items ?? [])
             .map((item) => item.date ?? item.created_at)
             .filter((value): value is string => typeof value === 'string')
             .sort();
           if (!cancelled) {
-            setSessionCount((payload.items ?? []).length);
+            // Completed sessions, the same thing the training card counts
+            // (19E-F2). The server's own total when it sends one (the rows
+            // are only the newest few); otherwise the completed rows.
+            const total = payload.summary?.completed_count;
+            setSessionCount(
+              typeof total === 'number' && Number.isFinite(total) && total >= 0
+                ? total
+                : (payload.items ?? []).filter((item) => item.completed_flag === true).length,
+            );
             setFirstSession(dates[0] ?? null);
           }
           sessionsRead = true;
@@ -178,7 +190,7 @@ export default function ThenAndNow({ athleteId }: ThenAndNowProps) {
               <p className="t-muted mt-[var(--s2)]">Sessions could not be loaded just now.</p>
             ) : (
               <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-md)' }}>
-                <span className="t-data">{sessionCount}</span> {sessionCount === 1 ? 'session' : 'sessions'} on the card
+                <span className="t-data">{sessionCount}</span> completed {sessionCount === 1 ? 'session' : 'sessions'} on the card
               </p>
             )}
             {latestMilestone && (

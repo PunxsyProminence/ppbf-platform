@@ -3007,8 +3007,29 @@ describe('"Why?" on a gap card (staff shape of gap-justification)', () => {
     expect(asked[0]).toContain('athlete_id=athlete-001');
     const why = await screen.findByTestId('gap-why-gap-1');
     expect(within(why).getByText('Rule: Readiness falling')).toBeTruthy();
-    expect(within(why).getByText('Average readiness: 6.1')).toBeTruthy();
-    expect(within(why).getByText('Readiness, late window: 5.5')).toBeTruthy();
+    expect(within(why).getByText('Average readiness: filed not kept · today 6.1')).toBeTruthy();
+    expect(within(why).getByText('Readiness, late window: filed not kept · today 5.5')).toBeTruthy();
+  });
+
+  // PROGNUM-1 (6F-F4)
+  test('the filed numbers and date show beside today\'s, and a number that was not kept says so', async () => {
+    await renderWithAthlete(mockFetchWithJustification([
+      {
+        gap_id: 'gap-1',
+        rule: 'readiness_falling',
+        fields: { readiness_late_avg: 5.5, readiness_early_avg: 7.5 },
+        filed: { readiness_late_avg: 6.2, readiness_early_avg: null },
+        filed_at: '2026-10-01T15:00:00.000Z',
+      },
+    ], []));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Why?' }));
+    });
+    const why = await screen.findByTestId('gap-why-gap-1');
+    expect(within(why).getByText('Readiness, late window: filed 6.2 · today 5.5')).toBeTruthy();
+    // Not kept is said, and today's 7.5 is not shown as the filed number.
+    expect(within(why).getByText('Readiness, early window: filed not kept · today 7.5')).toBeTruthy();
+    expect(within(why).getByText(/^Filed .*2026.*, against today$/)).toBeTruthy();
   });
 
   test('a gap a coach filed by observation says so instead of showing nothing', async () => {
@@ -3685,13 +3706,13 @@ describe('21C-F1 / 21C-F4 / 21C-F6: the athlete on screen owns the screen', () =
     await screen.findByText('Guard drops after the third round.');
     await press('Why?');
     const why = await screen.findByTestId('gap-why-gap-2');
-    await within(why).findByText('Average readiness: 2.2');
+    await within(why).findByText('Average readiness: filed not kept · today 2.2');
 
     await act(async () => {
       world.whyGate?.open();
     });
 
-    expect(within(screen.getByTestId('gap-why-gap-2')).getByText('Average readiness: 2.2')).toBeTruthy();
+    expect(within(screen.getByTestId('gap-why-gap-2')).getByText('Average readiness: filed not kept · today 2.2')).toBeTruthy();
     expect(within(screen.getByTestId('gap-why-gap-2')).queryByText('Reading…')).toBeNull();
   });
 
@@ -3712,7 +3733,7 @@ describe('21C-F1 / 21C-F4 / 21C-F6: the athlete on screen owns the screen', () =
 
     await press('Why?');
     const why = await screen.findByTestId('gap-why-gap-1');
-    await within(why).findByText('Average readiness: 1.1');
+    await within(why).findByText('Average readiness: filed not kept · today 1.1');
   });
 });
 

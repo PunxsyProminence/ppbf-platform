@@ -3407,3 +3407,71 @@ describe('a save whose reply is lost (21B-F3)', () => {
     expect(document.body.textContent).not.toMatch(/Nothing was stored/);
   });
 });
+
+// PROGNUM-1 (4C-F4, 4C-F5): a link or unlink re-reads the panels that count
+// linked sessions, and only the newest read may paint.
+describe('after a link or unlink, the other panels are read again', () => {
+  const readsOf = (fetchMock: jest.Mock, part: string) => fetchMock.mock.calls
+    .filter((call) => String(call[0]).includes(part) && (call[1]?.method ?? 'GET') === 'GET').length;
+
+  test('unlinking re-reads outcomes and plan-versus-actual', async () => {
+    const fetchMock = await renderPage({ blocks: [blockRow()], linkedSessions: [sessionRow()] });
+    await pickAthlete('ath-1');
+    await openSessions();
+    const outcomesBefore = readsOf(fetchMock, 'session-objective-outcomes');
+    const reviewBefore = readsOf(fetchMock, 'block-review');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Unlink' }));
+    });
+
+    expect(readsOf(fetchMock, 'session-objective-outcomes')).toBe(outcomesBefore + 1);
+    expect(readsOf(fetchMock, 'block-review')).toBe(reviewBefore + 1);
+  });
+
+  test('linking does the same', async () => {
+    const fetchMock = await renderPage({ blocks: [blockRow()] });
+    await pickAthlete('ath-1');
+    await openSessions();
+    const outcomesBefore = readsOf(fetchMock, 'session-objective-outcomes');
+    const reviewBefore = readsOf(fetchMock, 'block-review');
+
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Link a session'), { target: { value: 'run-1' } });
+    });
+
+    expect(readsOf(fetchMock, 'session-objective-outcomes')).toBe(outcomesBefore + 1);
+    expect(readsOf(fetchMock, 'block-review')).toBe(reviewBefore + 1);
+  });
+
+  test('an older outcomes read that lands after the newer one does not paint', async () => {
+    const OBJ = [objectiveRow({ objective_id: 'obj-a', objective: 'Stop drifting to the ropes.', status: 'active' })];
+    const LINKS = [{ run_id: 'run-1', objective_id: 'obj-a', linked_by_account_id: 'acct-coach-a' }];
+    const fetchMock = await renderPage({
+      blocks: [blockRow()], linkedSessions: [sessionRow()], objectives: OBJ, objectiveLinks: LINKS,
+    });
+    const base = global.fetch;
+    const held: Array<(r: Response) => void> = [];
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('session-objective-outcomes') && (init?.method ?? 'GET') === 'GET') {
+        return new Promise<Response>((resolve) => { held.push(resolve); });
+      }
+      return base(input, init);
+    }) as unknown as typeof fetch;
+    const answer = (rows: unknown[]) => ({ ok: true, status: 200, json: async () => ({ ok: true, outcomes: rows }) } as Response);
+
+    await pickAthlete('ath-1');
+    await openSessions();           // outcomes read #1 held
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Unlink' }));
+    });                             // outcomes read #2 held
+    expect(held.length).toBe(2);
+
+    await act(async () => { held[1](answer([])); });
+    await act(async () => { held[0](answer([outcomeRow({ note: 'Old outcome from before the unlink.' })])); });
+
+    expect(document.body.textContent ?? '').not.toContain('Old outcome from before the unlink.');
+    void fetchMock;
+  });
+});
+

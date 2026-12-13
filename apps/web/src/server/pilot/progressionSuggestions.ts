@@ -915,12 +915,24 @@ export async function getFamilyGapReaders(
 export interface GapJustificationSource {
   gap_id: string;
   detected_from: string | null;
+  /** What the rule read when the gap was filed (the suggestion's evidence). */
+  detection_data?: Record<string, unknown> | null;
+  created_at?: string | Date | null;
 }
 
 export interface GapJustification {
   gap_id: string;
   rule: SuggestionRule;
+  /** Today's numbers, from the current rollup. */
   fields: Partial<Record<keyof AthletePerformanceRow, number | null>>;
+  /**
+   * The numbers the gap was filed on, staff only (6F-F4). One entry per allowed
+   * field; null means that number was not kept with the gap. It never falls back
+   * to today's number.
+   */
+  filed: Partial<Record<keyof AthletePerformanceRow, number | null>>;
+  /** When the gap was filed (ISO), or null when unknown. */
+  filed_at: string | null;
 }
 
 /** What an athlete or parent reads behind a gap: the gap and a plain
@@ -988,7 +1000,15 @@ export function buildGapJustifications(
     for (const field of allowedFields) {
       fields[field] = row[field] as number | null;
     }
-    justifications.push({ gap_id: gap.gap_id, rule, fields });
+    const stored = gap.detection_data && typeof gap.detection_data === 'object' ? gap.detection_data : {};
+    const filed: Partial<Record<keyof AthletePerformanceRow, number | null>> = {};
+    for (const field of allowedFields) {
+      const value = (stored as Record<string, unknown>)[field];
+      filed[field] = typeof value === 'number' && Number.isFinite(value) ? value : null;
+    }
+    const filedAtDate = gap.created_at ? new Date(gap.created_at) : null;
+    const filed_at = filedAtDate && !Number.isNaN(filedAtDate.getTime()) ? filedAtDate.toISOString() : null;
+    justifications.push({ gap_id: gap.gap_id, rule, fields, filed, filed_at });
   }
   return justifications;
 }

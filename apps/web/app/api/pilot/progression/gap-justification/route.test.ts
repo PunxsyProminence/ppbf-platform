@@ -194,8 +194,17 @@ describe('GET /api/pilot/progression/gap-justification', () => {
         readiness_early_count: 4,
         readiness_late_count: 4,
       },
+      filed: {
+        avg_readiness: null,
+        readiness_count: null,
+        readiness_early_avg: null,
+        readiness_late_avg: null,
+        readiness_early_count: null,
+        readiness_late_count: null,
+      },
+      filed_at: null,
     });
-    expect(byGap.get('gap-training')).toEqual({
+    expect(byGap.get('gap-training')).toMatchObject({
       gap_id: 'gap-training',
       rule: 'training_days_dropping',
       fields: { training_days: 10, training_days_early: 6, training_days_late: 2 },
@@ -240,5 +249,48 @@ describe('the general analytics endpoint is unaffected', () => {
     expect(mod.POST).toBeUndefined();
     expect(mod.PUT).toBeUndefined();
     expect(mod.DELETE).toBeUndefined();
+  });
+
+  // PROGNUM-1 (6F-F4): the filed numbers are staff's. Asserted on the whole
+  // payload for each family reader, not on what a screen hides.
+  const filedRows = [{
+    gap_id: 'gap-readiness',
+    detected_from: 'deterministic_rule:readiness_falling',
+    detection_data: { readiness_early_avg: 8.125, readiness_late_avg: 6.375 },
+    created_at: '2026-10-01T15:00:00.000Z',
+  }];
+
+  test.each([
+    ['athlete', { role: 'athlete', athleteId: 'ath-1' }],
+    ['parent', { role: 'parent', athleteId: null }],
+  ] as const)('a %s answer carries none of the filed numbers or the filed date', async (_label, who) => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ ...who }));
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' });
+    mockQuery.mockResolvedValueOnce(filedRows);
+    queueRollupQueries();
+
+    const res = await GET(getRequest('athlete_id=ath-1'));
+    const payload = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(Object.keys(payload.items[0]).sort()).toEqual(['explanation', 'gap_id']);
+    const text = JSON.stringify(payload);
+    expect(text).not.toContain('"filed"');
+    expect(text).not.toContain('"filed_at"');
+    expect(text).not.toContain('8.125');
+    expect(text).not.toContain('6.375');
+    expect(text).not.toContain('2026-10-01');
+  });
+
+  test('a coach gets the filed numbers and date beside today\'s', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach', athleteId: null, accountId: 'coach-1' }));
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' });
+    mockQuery.mockResolvedValueOnce(filedRows);
+    queueRollupQueries();
+
+    const payload = await (await GET(getRequest('athlete_id=ath-1'))).json();
+    expect(payload.items[0].filed).toMatchObject({ readiness_early_avg: 8.125, readiness_late_avg: 6.375, readiness_count: null });
+    expect(payload.items[0].filed_at).toBe('2026-10-01T15:00:00.000Z');
+    expect(payload.items[0].fields.readiness_late_avg).toBe(5.5);
   });
 });

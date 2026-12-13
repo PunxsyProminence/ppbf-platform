@@ -111,7 +111,11 @@ const suggestionKey = (item: GapSuggestionItem) => `${item.athlete_id}:${item.ru
 interface GapJustificationItem {
   gap_id: string;
   rule: string;
+  /** Today's numbers. */
   fields: Record<string, number | null>;
+  /** The numbers the gap was filed on; null for one that was not kept (6F-F4). */
+  filed?: Record<string, number | null>;
+  filed_at?: string | null;
 }
 
 const JUSTIFICATION_FIELD_LABEL: Record<string, string> = {
@@ -1597,12 +1601,20 @@ export default function CoachProgressionIntelligencePage() {
                                 <p className="t-data text-[color:var(--bone-300)]">
                                   Rule: {SUGGESTION_RULE_LABEL[item.rule] ?? item.rule}
                                 </p>
+                                <p className="t-data mt-[var(--s2)] text-[color:var(--bone-300)]">
+                                  Filed {(item.filed_at && formatGymDay(item.filed_at)) || '(date unknown)'}, against today
+                                </p>
                                 <ul className="mt-[var(--s2)] space-y-[var(--s1)]">
-                                  {Object.entries(item.fields).map(([field, value]) => (
-                                    <li key={field} className="t-data text-[color:var(--bone-200)]">
-                                      {JUSTIFICATION_FIELD_LABEL[field] ?? field}: {value === null ? 'no reading' : value}
-                                    </li>
-                                  ))}
+                                  {Object.entries(item.fields).map(([field, value]) => {
+                                    const filedValue = item.filed?.[field];
+                                    return (
+                                      <li key={field} className="t-data text-[color:var(--bone-200)]">
+                                        {JUSTIFICATION_FIELD_LABEL[field] ?? field}:{' '}
+                                        filed {typeof filedValue === 'number' ? filedValue : 'not kept'}
+                                        {' · '}today {value === null ? 'no reading' : value}
+                                      </li>
+                                    );
+                                  })}
                                 </ul>
                               </>
                             )}
