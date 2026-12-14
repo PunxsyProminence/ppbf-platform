@@ -6,6 +6,7 @@ import { handOffArrivalAthlete, isPlainClick } from './decisionLoopArrival';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AnnouncementBanner from './AnnouncementBanner';
 import ArmedButton from './ArmedButton';
+import { buildStepsBoard, type StepsTarget } from '@/src/lib/coachBoardSteps';
 import { BOARD_WORDS, buildClassBoard, classesToday, nextBoardMoment, type ClassBoardView } from '@/src/lib/coachBoardClasses';
 import CoachFloorFocus, { type FocusFeed, type FocusItem } from './CoachFloorFocus';
 import CoachNeedsYouStrip, { type NeedsYouCount } from './CoachNeedsYouStrip';
@@ -19,6 +20,7 @@ import PainReportsPanel, {
 } from './PainReportsPanel';
 import { COACH_TILES_REFRESH_MS } from './CoachLiveTiles';
 import { PAIN_READ_FAILED, usePainReports } from './usePainReports';
+import { useCoachBoardSteps } from './useCoachBoardSteps';
 import { useRereadOnReturn } from './useRereadOnReturn';
 import AthleteGoalsReadOnly from './AthleteGoalsReadOnly';
 import GoalOverlapPanel from './GoalOverlapPanel';
@@ -411,7 +413,8 @@ const GOAL_STATUS_BADGE: Record<CoachDevelopmentGoalStatus, { readonly tone: Bad
  */
 interface CoachLiveRun {
   run_id: string;
-  script_id: string;
+  /** Null on a plain session (no workout). */
+  script_id: string | null;
   script_version: number;
   started_at: string;
   elapsed_seconds: number;
@@ -420,6 +423,8 @@ interface CoachLiveRun {
   delivered_on: string;
   /** The coach's Show on TV switch (S1 of the gym TV work). Server state; off by default. */
   show_on_wall: boolean;
+  /** The class this session runs, or null (open gym). The run read already returns it. */
+  class_id?: string | null;
 }
 
 /**
@@ -440,6 +445,8 @@ interface CoachScheduledClass {
   coaching_request_id?: string | null;
   /** The newest name of the plan the class runs, or null (schedulerDb.ts listSchedulerStore). */
   plan_name?: string | null;
+  /** The newest version's id of that plan (BOARDCLASS-1 PR b). */
+  plan_script_id?: string | null;
   /** Who runs it: the coach board marks a class that is not this coach's (BOARDCLASS-1). */
   coach_account_id?: string | null;
   covering_coach_account_id?: string | null;
@@ -1292,6 +1299,17 @@ export default function CoachWorkspace() {
      while this read is failing. */
   const [liveRun, setLiveRun] = useState<CoachLiveRun | null>(null);
   const [liveRunState, setLiveRunState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
+  /* The running session is read on mount, on return, and every ten minutes while in view
+     (BOARDCLASS-1 PR b): `liveRunLastWasNone` = the last good read found none; `liveRunMayBeOld` =
+     a later read failed and what shows is the last good answer; `liveReading` = a read is running. */
+  const [liveRunLastWasNone, setLiveRunLastWasNone] = useState(false);
+  const [liveRunMayBeOld, setLiveRunMayBeOld] = useState(false);
+  const [liveReading, setLiveReading] = useState(false);
+  // Numbers the reads (an older answer is dropped) and, apart, the TV switch's answers: a read begun
+  // before a switch answered still applies, but keeps the switch value the screen has now.
+  const liveReadSeq = useRef(0);
+  const liveSwitchSeq = useRef(0);
+  const liveKnownRunning = useRef(false);
   const [showOnWallBusy, setShowOnWallBusy] = useState(false);
   const [showOnWallError, setShowOnWallError] = useState('');
   /* How many athletes the coach has marked here in that live session (F-067):
@@ -1718,25 +1736,51 @@ export default function CoachWorkspace() {
      /coach/session-scripts' own check -- { run: null } is a successful answer,
      not a missing resource -- so a null run here means "checked, nothing
      running" and only a thrown read means "unknown". */
-  const loadLiveRun = useCallback(async () => {
+  const loadLiveRun = useCallback(async (signal?: AbortSignal) => {
+    const seq = ++liveReadSeq.current;
+    const switchAtStart = liveSwitchSeq.current;
+    setLiveReading(true);
     try {
       const response = await fetch(`${apiBase()}/api/pilot/session-scripts/runs`, {
         method: 'GET',
         credentials: 'include',
+        signal,
       });
       if (!response.ok) {
         throw new Error('live-run');
       }
       const payload = (await response.json()) as { run?: CoachLiveRun | null };
-      setLiveRun(payload.run ?? null);
+      if (signal?.aborted || seq !== liveReadSeq.current) return;
+      const read = payload.run ?? null;
+      // The switch answered while this read was out: keep the value on screen, not the read's old one.
+      const switchedSince = liveSwitchSeq.current !== switchAtStart;
+      setLiveRun((current) => (
+        read && switchedSince && current && current.run_id === read.run_id
+          ? { ...read, show_on_wall: current.show_on_wall }
+          : read
+      ));
       setLiveRunState('loaded');
+      liveKnownRunning.current = Boolean(payload.run);
+      setLiveRunLastWasNone(!payload.run);
+      setLiveRunMayBeOld(false);
     } catch {
+      if (signal?.aborted || seq !== liveReadSeq.current) return;
+      setLiveRunMayBeOld(true);
+      // A session already known to be running stays on screen, with its buttons: a failed
+      // re-read is not a reason to take them away.
+      if (liveKnownRunning.current) return;
       // Never fall through to "no session in progress": a coach reading that
       // after a failed check could start a second delivery over a live one.
       setLiveRun(null);
       setLiveRunState('unavailable');
+    } finally {
+      if (seq === liveReadSeq.current) setLiveReading(false);
     }
   }, []);
+
+  /* On mount, on return and focus, and every ten minutes while in view, as the schedule beside it:
+     a session ended or started on another device reaches a tablet left on. */
+  const reloadLiveRun = useRereadOnReturn(loadLiveRun, { everyMs: 10 * 60_000 });
 
   const liveRunId = liveRun?.run_id ?? null;
   useEffect(() => {
@@ -1803,6 +1847,8 @@ export default function CoachWorkspace() {
           return;
         }
         if (payload.run && typeof payload.run.show_on_wall === 'boolean') {
+          // A session read begun before this answered carries the old switch: it keeps this value.
+          liveSwitchSeq.current += 1;
           setLiveRun((current) => (current ? { ...current, show_on_wall: payload.run!.show_on_wall as boolean } : current));
         }
       } finally {
@@ -1892,6 +1938,32 @@ export default function CoachWorkspace() {
     titleOf: (item) => scheduledClassTitle(item as CoachScheduledClass),
     mayBeOld: scheduleMayBeOld,
   });
+
+  /* THE STEPS ON THE BOARD (BOARDCLASS-1 PR b). While this coach has a live session the steps are
+     that session's (its plan, or none), with or without a class; otherwise the next class this coach
+     runs. Until the live-run read has answered nothing is guessed. One plan is read, for that
+     choice only (useCoachBoardSteps); the words are src/lib/coachBoardSteps.ts. */
+  const stepsTarget: StepsTarget = (() => {
+    // After a good read that found no session, a failed one leaves the next class's steps, marked as
+    // possibly old; if no read has ever answered, nothing is guessed.
+    if (liveRunState === 'unavailable' && !liveRunLastWasNone) return { kind: 'unknown' };
+    if (liveRunState === 'loading') return { kind: 'none' };
+    if (liveRun) {
+      const ran = liveRun.class_id ? scheduleClasses.find((item) => item.class_id === liveRun.class_id) : undefined;
+      return { kind: 'live', scriptId: liveRun.script_id, classTitle: ran ? scheduledClassTitle(ran) : null };
+    }
+    // Whose class it is cannot be told until the account id is known (the lines are then all
+    // unmarked): no plan is read for a class that may be another coach's.
+    if (coachAccountId.trim() === '') return { kind: 'none' };
+    const next = classBoard.lines.find((line) => !line.otherCoach && !line.cancelled);
+    return next ? { kind: 'class', scriptId: next.scriptId, classTitle: next.title } : { kind: 'none' };
+  })();
+  const stepsRead = useCoachBoardSteps(stepsTarget.kind === 'live' || stepsTarget.kind === 'class' ? stepsTarget.scriptId : null);
+  const stepsBoard = buildStepsBoard(stepsTarget, stepsRead.read, { sessionMayBeOld: liveRunMayBeOld });
+  const retryStepsBoard = () => {
+    if (stepsBoard?.retrySession) reloadLiveRun();
+    if (stepsBoard?.retrySteps) stepsRead.reload();
+  };
 
   /* This coach's own credential record. The route is self-scoped -- it takes
      no account id and answers for the caller -- so nothing here can widen to
@@ -2012,10 +2084,9 @@ export default function CoachWorkspace() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadCardsToVerify();
-    void loadLiveRun();
     void loadCredentials();
     void loadDevelopment();
-  }, [loadCardsToVerify, loadLiveRun, loadCredentials, loadDevelopment]);
+  }, [loadCardsToVerify, loadCredentials, loadDevelopment]);
 
   /* The coach board's clock (BOARDCLASS-1). One timeout, for the next class end or midnight at the
      gym, redrawn then; after midnight the schedule is read again. Cleared on unmount. */
@@ -3428,6 +3499,9 @@ export default function CoachWorkspace() {
             everythingElseHref="#coach-dashboard-details"
             classBoard={classBoard}
             onRetryClasses={reloadClasses}
+            stepsBoard={stepsBoard}
+            onRetrySteps={retryStepsBoard}
+            stepsReading={stepsRead.reading || liveReading}
             classesRetrying={scheduleReading}
           />
         )}

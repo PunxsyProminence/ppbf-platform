@@ -22,6 +22,8 @@ export interface BoardClassInput {
   readonly location?: string;
   readonly status: 'open' | 'full' | 'cancelled';
   readonly plan_name?: string | null;
+  /** The newest version's id of that plan, for the steps (BOARDCLASS-1 PR b). */
+  readonly plan_script_id?: string | null;
   readonly coach_account_id?: string | null;
   readonly covering_coach_account_id?: string | null;
   readonly scheduled_by_account_id?: string | null;
@@ -35,6 +37,8 @@ export interface BoardClassLine {
   /** "Workout: <plan name>" or "No workout picked". */
   readonly workout: string;
   readonly cancelled: boolean;
+  /** The plan's newest version id, or null for no workout picked. */
+  readonly scriptId: string | null;
   /** Not this coach's class: marked, and never linked. */
   readonly otherCoach: boolean;
   /** The class screen on this class; null on a cancelled class and on another coach's. */
@@ -115,6 +119,7 @@ export function buildClassBoard(args: {
       time: `${start} - ${end}`,
       workout: item.plan_name ? `Workout: ${item.plan_name}` : BOARD_WORDS.noWorkout,
       cancelled,
+      scriptId: item.plan_script_id ?? null,
       otherCoach,
       href: cancelled || otherCoach ? null : `/coach/class?class=${encodeURIComponent(item.class_id)}`,
     };

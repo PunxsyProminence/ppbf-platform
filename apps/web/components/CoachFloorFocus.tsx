@@ -6,6 +6,7 @@ import React, { useRef, useState } from 'react';
 import { apiBase } from '@/lib/apiBase';
 import { startClassSession, unconfirmedStartWords } from '@/src/client/startClassSession';
 import { defaultClassChoice } from '@/src/shared/sessionClassChoice';
+import { STEP_WORDS, type StepsBoardView } from '@/src/lib/coachBoardSteps';
 import { BOARD_WORDS, type ClassBoardView } from '@/src/lib/coachBoardClasses';
 import { fetchTieableClasses } from './SessionClassPicker';
 
@@ -149,6 +150,10 @@ export interface CoachFloorFocusProps {
   /** "Try again" beside a schedule that could not be loaded or may be old: the same read. */
   readonly onRetryClasses?: () => void;
   readonly classesRetrying?: boolean;
+  /** The workout's steps under the classes, already decided (src/lib/coachBoardSteps.ts). Absent: not drawn. */
+  readonly stepsBoard?: StepsBoardView | null;
+  readonly onRetrySteps?: () => void;
+  readonly stepsReading?: boolean;
 }
 
 const SESSIONS_HREF = '/coach/session-scripts';
@@ -237,6 +242,9 @@ export default function CoachFloorFocus({
   classBoard,
   onRetryClasses,
   classesRetrying = false,
+  stepsBoard,
+  onRetrySteps,
+  stepsReading = false,
 }: CoachFloorFocusProps) {
   /* START A SESSION, ONE TAP (Jason 2026-10-12, "allow a plain session"; issue #1523, Q2 A).
      With no live session, the tap asks which plans the gym has: none, and it starts a plain
@@ -248,6 +256,8 @@ export default function CoachFloorFocus({
      or each run by another live session) it starts as open gym; otherwise the session page asks. */
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState('');
+  // The step whose note is open, by id; a step that is no longer listed closes with it.
+  const [openStep, setOpenStep] = useState<string | null>(null);
   // One start per press. `starting` disables the button only after a render; two taps landing
   // before it would both start, so the in-flight mark is a ref (review 1 of #1523 PR 2).
   const inFlight = useRef(false);
@@ -449,6 +459,56 @@ export default function CoachFloorFocus({
             <Link href={sessionState !== 'loaded' ? SESSIONS_HREF : CLASS_HREF} className="btn coach-floor-focus__btn">
               {sessionState !== 'loaded' ? 'Open Session Plans' : 'Return to live delivery'}
             </Link>
+          )}
+          {stepsBoard && (
+            <div role="group" aria-label="The workout's steps">
+              {stepsBoard.heading && <p className="t-body font-semibold">{stepsBoard.heading}</p>}
+              {stepsBoard.notice && <p className="t-muted font-semibold">{stepsBoard.notice}</p>}
+              {stepsBoard.message && <p className="t-muted">{stepsBoard.message}</p>}
+              {stepsBoard.oldNote && <p role="status" className="coach-floor-focus__alert">{stepsBoard.oldNote}</p>}
+              {stepsBoard.link && (
+                <Link href={stepsBoard.link.href} className="btn btn--ghost">{stepsBoard.link.label}</Link>
+              )}
+              {stepsBoard.canRetry && onRetrySteps && (
+                <button type="button" className="btn coach-floor-focus__btn btn--ghost" onClick={onRetrySteps} disabled={stepsReading}>
+                  {stepsReading ? 'Trying again...' : 'Try again'}
+                </button>
+              )}
+              {stepsBoard.steps.length > 0 && (
+                <ol className="space-y-[var(--s2)]">
+                  {stepsBoard.steps.map((step) => {
+                    const open = openStep === step.id;
+                    return (
+                      <li key={step.id}>
+                        <button
+                          type="button"
+                          className="btn coach-floor-focus__btn btn--ghost"
+                          aria-expanded={open}
+                          onClick={() => setOpenStep(open ? null : step.id)}
+                        >
+                          {step.name}: {step.minutes} | {step.contact}
+                        </button>
+                        {step.drillWithdrawn && <p className="t-muted">{STEP_WORDS.drillWithdrawn}</p>}
+                        {open && (
+                          step.note.length > 0
+                            ? (
+                              <dl>
+                                {step.note.map((line) => (
+                                  <div key={line.label}>
+                                    <dt className="t-label">{line.label}</dt>
+                                    <dd className="t-body">{line.value}</dd>
+                                  </div>
+                                ))}
+                              </dl>
+                            )
+                            : <p className="t-muted">{step.noNote}</p>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ol>
+              )}
+            </div>
           )}
           <Link href="/coach/decision-loop" className="btn coach-floor-focus__btn btn--ghost">
             Open Decision Loop
