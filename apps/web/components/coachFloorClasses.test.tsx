@@ -123,6 +123,7 @@ function jsonResponse(body: unknown, ok = true): Response {
 describe('the board in the coach workspace', () => {
   let schedule: Array<() => Promise<Response>>;
   let scheduleCalls: number;
+  let scheduleUrls: string[];
   let accountFails: boolean;
   let accountPending: Promise<Response> | null;
   let runsReply: (() => Promise<Response>) | null;
@@ -131,6 +132,7 @@ describe('the board in the coach workspace', () => {
   beforeEach(() => {
     jest.useFakeTimers({ now: NOW });
     scheduleCalls = 0;
+    scheduleUrls = [];
     accountFails = false;
     accountPending = null;
     runsReply = null;
@@ -142,6 +144,7 @@ describe('the board in the coach workspace', () => {
       if (url.includes('/api/pilot/scheduler')) {
         const next = schedule[Math.min(scheduleCalls, schedule.length - 1)];
         scheduleCalls += 1;
+        scheduleUrls.push(url);
         return next();
       }
       if (url.includes('/api/pilot/auth/session')) {
@@ -273,6 +276,22 @@ describe('the board in the coach workspace', () => {
     });
     expect(board_()).toHaveTextContent(BOARD_WORDS.none);
     expect(scheduleCalls).toBeGreaterThanOrEqual(2);
+  });
+
+  it('asks for today\'s gym day on, and after gym midnight for the new day (SCHEDWIN-1)', async () => {
+    schedule = [async () => jsonResponse({ classes: [cls('a', '15:00', '16:00')] })];
+    await mount();
+    expect(scheduleUrls).toHaveLength(1);
+    expect(scheduleUrls[0]).toMatch(/\/api\/pilot\/scheduler\?from=2026-12-14$/);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(61 * 60 * 1000);
+    });
+    // 15:00Z is 10:00 at the gym: 14 hours on is past midnight there (05:00Z on the 15th).
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(14 * 60 * 60 * 1000);
+    });
+    expect(scheduleUrls.at(-1)).toMatch(/\/api\/pilot\/scheduler\?from=2026-12-15$/);
+    expect(scheduleUrls.every((url) => /\?from=2026-12-1[45]$/.test(url))).toBe(true);
   });
 
   it('reads again every ten minutes while in view, and not while hidden', async () => {

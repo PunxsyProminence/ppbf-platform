@@ -1913,7 +1913,11 @@ export default function CoachWorkspace() {
     const seq = ++scheduleReadSeq.current;
     setScheduleReading(true);
     try {
-      const response = await fetch(`${apiBase()}/api/pilot/scheduler`, {
+      // Today's gym day on (SCHEDWIN-1): every class the board draws ends after today began. Worked
+      // out at each read, so the read after gym midnight asks for the new day; no limit if the day
+      // cannot be told, never an empty one.
+      const day = gymDayIso();
+      const response = await fetch(`${apiBase()}/api/pilot/scheduler${day ? `?from=${day}` : ''}`, {
         method: 'GET',
         credentials: 'include',
         signal,
