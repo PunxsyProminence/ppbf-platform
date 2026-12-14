@@ -45,7 +45,8 @@ import ClusterNav from '@/components/ClusterNav';
 // into this client bundle and the shapes cannot drift from the route's own.
 type Script = SessionScriptRow;
 type ScriptDetail = SessionScriptWithDetail;
-type Block = SessionScriptBlockRow;
+/** `drill_withdrawn` is added by the coach and admin plan read only (32D-F1). */
+type Block = SessionScriptBlockRow & { drill_withdrawn?: boolean };
 
 // The block kinds a coach most wants to pick out of a dense plan at a glance.
 // Anything not listed simply renders without a marker rather than being forced
@@ -902,6 +903,9 @@ function CoachSessionScripts() {
                         )}
                         {block.scale_level && (
                           <span className="t-label">Scale {block.scale_level}</span>
+                        )}
+                        {(block as Block).drill_withdrawn && (
+                          <span className="t-label" data-testid="block-drill-withdrawn">withdrawn</span>
                         )}
                       </div>
 

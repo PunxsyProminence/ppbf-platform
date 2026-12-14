@@ -104,6 +104,7 @@ import {
   cutToLength,
   editSessionScript,
   markSessionScriptReviewed,
+  SHORT_TITLE_LENGTH,
   renderingFromBlocks,
   setSessionScriptRetired,
 } from './sessionScriptAuthoring';
@@ -111,10 +112,13 @@ import {
   finishSessionScriptRun,
   listSettledRunsForScript,
   moveSessionScriptRunCursor,
+  setSessionScriptRunShowOnWall,
   startSessionScriptRun,
 } from './sessionScriptRuns';
+import { mintGymTvPairCode, readGymTvSession, redeemGymTvPairCode, sendRunToGymTv } from './gymTvs';
 import { projectSessionScriptDetailForReader } from './sessionScriptProjection';
 import { getSessionScriptLineage, getSessionScriptWithDetail, listSessionScripts } from './sessionScripts';
+import { MAX_NOTE_TEXT } from './workoutTemplateEdit';
 
 jest.setTimeout(180_000);
 
@@ -445,7 +449,7 @@ describe('making a session script from a workout template', () => {
       explain: block.what_to_explain,
     }))).toEqual([
       { order: 1, window: [0, 6], label: 'Jab Drill', kind: 'drill_round', drill: 'ref-jab', scale: 'A', contact: 'none', say: 'Hands up.', explain: 'From the template: Warm-up' },
-      { order: 2, window: [6, 11], label: 'Partner mirror', kind: 'instruction', drill: null, scale: null, contact: 'none', say: null, explain: 'From the template: Technical, 10 reps' },
+      { order: 2, window: [6, 11], label: 'Partner mirror', kind: 'instruction', drill: null, scale: null, contact: 'none', say: null, explain: 'From the template: Technical, 10 reps. Partner mirror' },
       { order: 3, window: [11, 16], label: 'Sparring Round', kind: 'drill_round', drill: 'ref-spar', scale: null, contact: 'controlled_sparring', say: null, explain: 'From the template: Fixture Workout' },
     ]);
 
@@ -783,7 +787,7 @@ describe('editing a session script', () => {
     });
     expect(v2!.blocks.map((block) => [block.block_order, block.block_label, block.start_offset_min, block.end_offset_min, block.drill_id, block.what_to_say, block.what_to_explain])).toEqual([
       [1, 'Long jab round', 0, 12, 'ref-jab', 'Hands up.', 'From the template: Warm-up'],
-      [2, 'Partner mirror', 6, 11, null, null, 'From the template: Technical, 10 reps'],
+      [2, 'Partner mirror', 6, 11, null, null, 'From the template: Technical, 10 reps. Partner mirror'],
       [3, 'Sparring Round', 11, 16, 'ref-spar', null, 'From the template: Fixture Workout'],
     ]);
     // Re-minted, never shared: a version-1 run's cursor can never land on a version-2 block.
@@ -2363,5 +2367,114 @@ describe('a title cut at 200 never splits an emoji (lane W4-5 follow-up, App Ove
     expect(cutToLength(`${'x'.repeat(198)}\u{1F94A}tail`)).toBe(`${'x'.repeat(198)}\u{1F94A}`);
     expect(cutToLength('Jab Drill')).toBe('Jab Drill');
     expect(cutToLength('y'.repeat(200))).toBe('y'.repeat(200));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// STEPWORDS-1, 3A-F4 (App Overwatch's checks on #2723, comment 7680813384).
+// A step's typed text is carried whole into the block's own text
+// (what_to_explain): the longest typed step still saves whole, and an edit of
+// such a plan afterwards (in place, a copy, and a new version) is not refused
+// and keeps it whole. The gym TV and the family views still leave that text out.
+// ---------------------------------------------------------------------------
+
+describe("a step's typed words in the plan (STEPWORDS-1, 3A-F4)", () => {
+  // Longer than the in-app editor allows a typed step (MAX_NOTE_TEXT, workoutTemplateEdit.ts); a
+  // content import sets no limit (specs/templates.ts free_text_drill), so this is past both.
+  const sentence = 'Partner mirror: lead with the feet, keep the guard home, reset on the whistle. ';
+  const TYPED = `${sentence.repeat(Math.ceil((4 * MAX_NOTE_TEXT) / sentence.length))}TAILMARK the last words.`;
+  const DOSAGE = 'DOSAGEMARK 3 x 2 min, 1 min walk';
+
+  async function longTypedPlan(label: string) {
+    const gym = await newGym(label);
+    await insertTemplate(gym);
+    await client.query(
+      `update pilot.workout_template_items set free_text_drill = case item_id when 'wti_2' then $2 when 'wti_1' then $3 end
+        where organization_id = $1 and item_id in ('wti_1', 'wti_2')`,
+      [gym.organizationId, TYPED, DOSAGE],
+    );
+    const created = await create(gym);
+    return { gym, created };
+  }
+
+  const explainOf = async (gym: Gym, scriptId: string) =>
+    (await getSessionScriptWithDetail(gym.organizationId, scriptId))!.blocks.map((block) => [block.block_label, block.what_to_explain]);
+
+  test('the longest typed step saves whole in the block, with a short title; a drill step keeps its name and gains its typed text', async () => {
+    const { gym, created } = await longTypedPlan('words');
+    expect(TYPED.length).toBeGreaterThan(4 * MAX_NOTE_TEXT);
+
+    const blocks = await explainOf(gym, created.script_id);
+    expect(blocks[0]).toEqual(['Jab Drill', `From the template: Warm-up. ${DOSAGE}`]);
+    expect(blocks[1][1]).toBe(`From the template: Technical, 10 reps. ${TYPED}`);
+    expect(blocks[1][0]).toBe('Partner mirror: lead with the feet, keep the guard home,…');
+    expect((blocks[1][0] as string).length).toBeLessThanOrEqual(SHORT_TITLE_LENGTH);
+  });
+
+  test('editing such a plan afterwards is not refused and keeps the words whole: in place, a copy, and a new version', async () => {
+    const { gym, created } = await longTypedPlan('words-edit');
+    const v1 = await getSessionScriptWithDetail(gym.organizationId, created.script_id);
+    const typedBlock = v1!.blocks[1];
+    const whole = `From the template: Technical, 10 reps. ${TYPED}`;
+
+    // In place (nobody has run it): retitle and retime the long block, and copy it.
+    const inPlace = await edit(gym, created.script_id, {
+      blocks: [{ block_id: typedBlock.block_id, block_label: 'Mirror work', start_offset_min: 6, end_offset_min: 14 }],
+      add: [{ ref: 'c', kind: 'copy', block_id: typedBlock.block_id, start_offset_min: 16, end_offset_min: 20 }],
+    });
+    expect(inPlace).toMatchObject({ outcome: 'updated', script_id: created.script_id });
+    const edited = await explainOf(gym, created.script_id);
+    // The copy takes the title its source had when the edit was sent, and the words whole.
+    const shortTitle = 'Partner mirror: lead with the feet, keep the guard home,…';
+    expect(edited[1]).toEqual(['Mirror work', whole]);
+    expect(edited[3]).toEqual([shortTitle, whole]);
+
+    // Delivered once, so the next edit is a new version, re-minted with the words whole.
+    const run = await startSessionScriptRun(gym.organizationId, gym.coachId, { scriptId: created.script_id });
+    await finishSessionScriptRun(gym.organizationId, gym.coachId, run.run_id, { runState: 'completed' });
+    const current = await getSessionScriptWithDetail(gym.organizationId, created.script_id);
+    const next = await edit(gym, created.script_id, {
+      name: 'Longer night',
+      blocks: [{ block_id: current!.blocks[0].block_id, block_label: 'Jab rounds', start_offset_min: 0, end_offset_min: 8 }],
+    });
+    expect(next.outcome).toBe('new_version');
+    const v2 = await explainOf(gym, next.script_id);
+    expect(v2[0]).toEqual(['Jab rounds', `From the template: Warm-up. ${DOSAGE}`]);
+    expect(v2[1]).toEqual(['Mirror work', whole]);
+    expect(v2[3]).toEqual([shortTitle, whole]);
+  });
+
+  test('a parent and an athlete are sent none of the words: no title, no block text', async () => {
+    const { gym, created } = await longTypedPlan('words-family');
+    const stored = await getSessionScriptWithDetail(gym.organizationId, created.script_id);
+    // The words really are stored, so their absence below is the projection's doing.
+    expect(JSON.stringify(stored)).toContain('TAILMARK');
+
+    for (const role of ['parent', 'athlete'] as const) {
+      const text = JSON.stringify(projectSessionScriptDetailForReader(role, stored!));
+      for (const staffOnly of ['TAILMARK', 'DOSAGEMARK', 'Partner mirror', 'From the template']) {
+        expect(text).not.toContain(staffOnly);
+      }
+    }
+  });
+
+  test('the gym TV shows the short title as it shows any title, and never the block text', async () => {
+    const { gym, created } = await longTypedPlan('words-tv');
+    const minted = await mintGymTvPairCode(gym.organizationId, gym.coachId, 'Gym main');
+    const paired = await redeemGymTvPairCode(minted.code);
+    if (!paired) throw new Error('test bug: pairing failed');
+    const run = await startSessionScriptRun(gym.organizationId, gym.coachId, { scriptId: created.script_id });
+    await setSessionScriptRunShowOnWall(gym.organizationId, gym.coachId, run.run_id, true);
+    await sendRunToGymTv(gym.organizationId, gym.coachId, minted.tv_id, run.run_id);
+
+    const screen = await readGymTvSession(paired.device_key);
+    const text = JSON.stringify(screen);
+    // The TV really has the plan, so the absence below is its allowlist's doing.
+    expect(screen?.session?.blocks.map((block) => block.block_label)).toEqual([
+      'Jab Drill', 'Partner mirror: lead with the feet, keep the guard home,…', 'Sparring Round',
+    ]);
+    for (const coachOnly of ['TAILMARK', 'DOSAGEMARK', 'From the template', 'reset on the whistle']) {
+      expect(text).not.toContain(coachOnly);
+    }
   });
 });

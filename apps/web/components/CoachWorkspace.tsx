@@ -45,6 +45,7 @@ import { NICKNAME_LOCK_HOURS } from '@/src/server/pilot/profileIdentity';
 import {
   formatGymDateNumeric,
   formatGymDateShort,
+  formatGymDateTime,
   formatGymDateTimeShort,
   formatGymDay,
   formatGymTimeOfDay,
@@ -840,8 +841,9 @@ type WellnessCheckInRead =
    apart. The flag sentence
    is the server's, shown as written. */
 interface CoachBodyMass {
-  readonly pounds: number;
-  readonly observedAt: string;
+  /* Null when no weigh-in in the last month is in range but one can still be
+     corrected (BODYMASS-1, 19A-F5): then only the correction list shows. */
+  readonly latest: { readonly pounds: number; readonly observedAt: string } | null;
   readonly flagText: string | null;
   /* Shown with "Correct" only when the route answers can_correct: this coach
      is the athlete's own and an entry is inside the correction window. */
@@ -851,23 +853,30 @@ interface CoachBodyMass {
 const BODY_MASS_READ_FAILED =
   'Body mass could not be loaded, so a weight-change flag may not be shown. Try again in a minute.';
 
-function parseCoachBodyMass(value: unknown, canCorrect: unknown): CoachBodyMass | null {
+/* 'none': a well-formed answer with nothing for this reader -- no in-range
+   weigh-in, and no entry they may correct (the organization admin, for an
+   athlete whose only weight is out of range). Shown as nothing, like a null
+   answer; never as a failed read. Null: unreadable. */
+function parseCoachBodyMass(value: unknown, canCorrect: unknown): CoachBodyMass | 'none' | null {
   if (!value || typeof value !== 'object') return null;
   const record = value as { latest?: unknown; flag_text?: unknown; correctable_entries?: unknown };
   const latest = record.latest as { pounds?: unknown; observed_at?: unknown } | null | undefined;
-  if (
-    !latest
-    || typeof latest.pounds !== 'number'
-    || !Number.isFinite(latest.pounds)
-    || typeof latest.observed_at !== 'string'
-  ) {
-    return null;
-  }
+  const correctable = canCorrect === true ? parseBodyMassEntries(record.correctable_entries) : [];
+  const shownLatest = latest
+    && typeof latest.pounds === 'number'
+    && Number.isFinite(latest.pounds)
+    && typeof latest.observed_at === 'string'
+    ? { pounds: latest.pounds, observedAt: latest.observed_at }
+    : null;
+  // A malformed latest is not shown, and there is nothing to show without
+  // a latest weigh-in or an entry this coach may correct.
+  if (latest && !shownLatest) return null;
+  if (!shownLatest && correctable.length === 0) return 'none';
   return {
-    pounds: latest.pounds,
-    observedAt: latest.observed_at,
-    flagText: typeof record.flag_text === 'string' ? record.flag_text : null,
-    correctable: canCorrect === true ? parseBodyMassEntries(record.correctable_entries) : [],
+    latest: shownLatest,
+    // The flag compares in-range weigh-ins, so it never stands without one.
+    flagText: shownLatest && typeof record.flag_text === 'string' ? record.flag_text : null,
+    correctable,
   };
 }
 
@@ -1248,6 +1257,10 @@ export default function CoachWorkspace() {
   });
   const [barrierReportsLoading, setBarrierReportsLoading] = useState(true);
   const [barrierReportsError, setBarrierReportsError] = useState('');
+  /* 32B-F5: when the last good read of the family barrier reports was, kept while a later read fails
+     so the list stays and says how old it is. Null until a read has succeeded. */
+  const [barrierReportsReadAt, setBarrierReportsReadAt] = useState<string | null>(null);
+  const [barrierReportsStale, setBarrierReportsStale] = useState(false);
   /* SHARED SESSION NOTES (COACHNEED-1, 23B-F4): today's notes athletes shared
      with their coach, for the needs-you strip. Loading, failed and empty are
      distinct, as for every feed there. */
@@ -1585,6 +1598,7 @@ export default function CoachWorkspace() {
      or the other way round, must not let the older answer land last and show a report as open
      again. Only the newest read sets state. */
   const barrierReportsReadSeq = useRef(0);
+  const barrierReportsReadAtRef = useRef<string | null>(null);
   /* COACHHOME-1 (31B-F8): read again on return and every COACH_TILES_REFRESH_MS, as the lists beside
      it are, so a report another coach handled leaves this coach's needs-you count without Refresh.
      A background read (it carries a signal) does not flash "checking" and does not clear a row's
@@ -1594,6 +1608,7 @@ export default function CoachWorkspace() {
     const mine = ++barrierReportsReadSeq.current;
     const superseded = () => signal?.aborted === true || mine !== barrierReportsReadSeq.current;
     if (!signal) setBarrierReportsLoading(true);
+    let refused = false;
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/barrier-reports`, {
         method: 'GET',
@@ -1601,6 +1616,8 @@ export default function CoachWorkspace() {
         signal,
       });
       if (!response.ok) {
+        // A refused read (sign-in ended, access changed) never keeps a list on screen (32B-F5).
+        if (response.status === 401 || response.status === 403) refused = true;
         throw new Error('Unable to load family barrier reports');
       }
 
@@ -1612,15 +1629,27 @@ export default function CoachWorkspace() {
       setBarrierReports(payload.barrierReports ?? []);
       setBarrierReportsTruncated(payload.truncated === true);
       setBarrierReportsError('');
+      setBarrierReportsStale(false);
+      const readAt = new Date().toISOString();
+      barrierReportsReadAtRef.current = readAt;
+      setBarrierReportsReadAt(readAt);
       // A write's failure line belongs to the state it failed against; a fresh read replaces it.
       if (!signal) setBarrierHandledErrors({});
     } catch (error) {
       if (superseded()) return;
       // Never fall through to the "no reports" line: a coach reading that
       // after a failed read would believe no family had asked for help.
-      setBarrierReportsError(error instanceof Error ? error.message : 'Unable to load family barrier reports');
-      setBarrierReports([]);
-      setBarrierReportsTruncated(false);
+      if (barrierReportsReadAtRef.current && !refused) {
+        // A good list was read earlier: keep it and say when (32B-F5, as MedicalRestrictionsPanel does).
+        setBarrierReportsStale(true);
+      } else {
+        barrierReportsReadAtRef.current = null;
+        setBarrierReportsStale(false);
+        setBarrierReportsReadAt(null);
+        setBarrierReportsError(error instanceof Error ? error.message : 'Unable to load family barrier reports');
+        setBarrierReports([]);
+        setBarrierReportsTruncated(false);
+      }
     } finally {
       if (!superseded()) setBarrierReportsLoading(false);
     }
@@ -2530,7 +2559,8 @@ export default function CoachWorkspace() {
         if (!response.ok) return 'unavailable';
         const payload = (await response.json()) as { body_mass?: unknown; can_correct?: unknown };
         if (payload.body_mass === null) return null;
-        return parseCoachBodyMass(payload.body_mass, payload.can_correct) ?? 'unavailable';
+        const parsed = parseCoachBodyMass(payload.body_mass, payload.can_correct);
+        return parsed === 'none' ? null : parsed ?? 'unavailable';
       })
       .catch((): 'unavailable' | null => (controller.signal.aborted ? null : 'unavailable'));
 
@@ -3476,6 +3506,12 @@ export default function CoachWorkspace() {
             </div>
           )}
 
+          {!barrierReportsLoading && !barrierReportsError && barrierReportsStale && (
+            <p role="status" className="text-[length:var(--t-md)] text-[color:var(--bone-300)]" data-testid="barrier-reports-stale">
+              The list could not be read again. This is the list as last read on {formatGymDateTime(barrierReportsReadAt ?? '') ?? 'an earlier read'}.
+            </p>
+          )}
+
           {!barrierReportsLoading && !barrierReportsError && barrierReports.length === 0 && (
             <p className="text-[length:var(--t-md)] text-[color:var(--bone-400)]">
               No guardian on your roster has reported a barrier to training. A report appears here as
@@ -4308,9 +4344,11 @@ export default function CoachWorkspace() {
 
                   {wellnessShown?.status === 'loaded' && wellnessShown.bodyMass !== null && wellnessShown.bodyMass !== 'unavailable' && (
                     <div className="space-y-[var(--s2)]" data-testid="coach-body-mass">
-                      <p className="t-body">
-                        Body mass: {wellnessShown.bodyMass.pounds} lb, logged {formatGymDateNumeric(wellnessShown.bodyMass.observedAt)}.
-                      </p>
+                      {wellnessShown.bodyMass.latest !== null && (
+                        <p className="t-body">
+                          Body mass: {wellnessShown.bodyMass.latest.pounds} lb, logged {formatGymDateNumeric(wellnessShown.bodyMass.latest.observedAt)}.
+                        </p>
+                      )}
                       {wellnessShown.bodyMass.flagText !== null && (
                         <p className="t-body font-semibold text-[color:var(--status-warning)]" role="status">
                           {wellnessShown.bodyMass.flagText}
@@ -4330,7 +4368,7 @@ export default function CoachWorkspace() {
                           const next = result.payload
                             ? parseCoachBodyMass(result.payload.body_mass, result.payload.can_correct)
                             : null;
-                          if (next) {
+                          if (next && next !== 'none') {
                             setWellnessRead((current) => (current?.status === 'loaded' && current.athleteId === athleteId
                               ? { ...current, bodyMass: next }
                               : current));

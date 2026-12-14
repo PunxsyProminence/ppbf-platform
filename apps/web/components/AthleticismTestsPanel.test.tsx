@@ -94,7 +94,7 @@ test('a 505 save sends only the turning feet filled in, with the method and date
   await act(async () => { fireEvent.click(screen.getByText('Save time')); });
   expect(posts()).toEqual([{
     kind: 'timed_test', athlete_id: 'ath-1', protocol_id: 'ppbf-cod-505-5m', method: 'stopwatch',
-    times: [{ side: 'right', seconds: 2.47 }], administered_on: '2026-12-02', note: '',
+    times: [{ side: 'right', seconds: 2.47 }], administered_on: '2026-12-02', note: '', request_key: expect.any(String),
   }]);
   expect(screen.getByRole('status').textContent).toBe('Time saved.');
   expect(fetchMock.mock.calls.filter(([, init]) => init?.method !== 'POST')).toHaveLength(2);

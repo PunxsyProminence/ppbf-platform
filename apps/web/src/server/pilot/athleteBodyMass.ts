@@ -2,9 +2,11 @@ import { assertActorCanAccessAthlete, type ActorIdentity } from './access';
 import { type PilotAuditEvent, writePilotAuditEvent } from './audit';
 import { queryOne, query } from './db';
 import { ForbiddenError, NotFoundError, PilotError } from './errors';
+import { autoCalculateForObservationContext, canTriggerStoredCalculation } from './formulas/autoCalculation';
 import { calculateSevenDayWeightChange } from './formulas/engine';
 import { deterministicKey } from './formulas/identity';
 import { FormulaRepositoryError, saveFormulaObservation } from './formulas/repository';
+import { recalculateForSupersededObservation } from './formulas/runner';
 import type { NumericObservation } from './formulas/types';
 import { isMinor } from './wallDisplay';
 
@@ -50,6 +52,19 @@ export const BODY_MASS_POLICY_VERSION = 'check-in-body-mass-2026-10-04';
 // They refuse typing slips, not people.
 export const BODY_MASS_KG_MIN = 20;
 export const BODY_MASS_KG_MAX = 250;
+
+// BODYMASS-1, 19A-F4 (Overwatch Q1 A on #2725): the sparring form and the
+// observations route refuse a weight of 0 or below, in these words. Only that:
+// a 700-for-70 slip there stays accepted and correctable, so the check-in's
+// "from 20 to 250 kg" sentence would not be true on that path. The sparring
+// page (a client file) holds the same sentence; bodyMass1.test.ts pins both.
+export const BODY_MASS_ABOVE_ZERO_MESSAGE = 'Enter a weight above 0.';
+export const BODY_MASS_AT_OR_BELOW_ZERO_CODE = 'BODY_MASS_AT_OR_BELOW_ZERO';
+
+/** A sparring-path weight that is refused: a number of 0 or below. */
+export function bodyWeightAtOrBelowZero(value: unknown): boolean {
+  return typeof value === 'number' && Number.isFinite(value) && value <= 0;
+}
 
 export const BODY_MASS_UNITS = ['kg', 'lb'] as const;
 export type BodyMassUnit = (typeof BODY_MASS_UNITS)[number];
@@ -261,8 +276,11 @@ export async function summarizeBodyMass(
 
   const correctable = rows
     .map((row) => {
+      // A stored 0 or below (19A-F4: accepted by the sparring path before
+      // BODYMASS-1) is listed too, so it can be corrected like any other
+      // slip; the flag above still leaves it out.
       const raw = row.numeric_value == null ? null : Number(row.numeric_value);
-      if (raw == null || !Number.isFinite(raw) || raw <= 0) return null;
+      if (raw == null || !Number.isFinite(raw)) return null;
       if (row.unit !== 'kilograms' && row.unit !== 'pounds') return null;
       const observedAt = new Date(row.observed_at).toISOString();
       if (!bodyMassCorrectable(observedAt, now)) return null;
@@ -437,12 +455,20 @@ export async function canCorrectBodyMass(actor: ActorIdentity, athleteId: string
 }
 
 /** Replaces one current body_weight entry with a corrected value. The caller
- *  has validated the new value with bodyMassInputError. */
+ *  has validated the new value with bodyMassInputError.
+ *
+ *  RECALCULATION (BODYMASS-1, 19A-F7). Superseding the entry takes every
+ *  stored result it fed out of the readers (formulas/repository.ts). So, as a
+ *  weight entered through the observations route does, the correction then
+ *  re-runs the results the old entry fed and the detection for its context.
+ *  Each step runs after the correction and its audit row are stored, and a
+ *  failure is caught: the correction stands, `calculation_failed` is true and
+ *  the screen says the results could not be calculated. */
 export async function correctBodyMass(
   actor: ActorIdentity,
   input: { athleteId: string; observationId: string; kilograms: number },
   now: Date = new Date(),
-): Promise<{ observation_id: string; supersedes_observation_id: string }> {
+): Promise<{ observation_id: string; supersedes_observation_id: string; calculation_failed: boolean }> {
   if (!(await canCorrectBodyMass(actor, input.athleteId))) {
     throw new ForbiddenError('Only the athlete or a coach of their gym can correct a body mass entry.');
   }
@@ -513,7 +539,64 @@ export async function correctBodyMass(
     observationId: saved.observationId,
     supersedesObservationId: input.observationId,
   }));
-  return { observation_id: saved.observationId, supersedes_observation_id: input.observationId };
+  const calculationFailed = await recalculateAfterCorrection(actor, {
+    organizationId,
+    athleteId: input.athleteId,
+    contextId: original.context_id,
+    supersededObservationId: input.observationId,
+    replacementObservationId: saved.observationId,
+  });
+  return {
+    observation_id: saved.observationId,
+    supersedes_observation_id: input.observationId,
+    calculation_failed: calculationFailed,
+  };
+}
+
+/** The two steps the observations route runs after a superseding save, in
+ *  its order. True when either failed. Logs the step and the corrected
+ *  entry's id only: no weight, no name. */
+async function recalculateAfterCorrection(
+  actor: ActorIdentity,
+  input: {
+    organizationId: string;
+    athleteId: string;
+    contextId: string;
+    supersededObservationId: string;
+    replacementObservationId: string;
+  },
+): Promise<boolean> {
+  let failed = false;
+  const logFailure = (step: string, error: unknown) => {
+    failed = true;
+    console.error('[body-mass-correction] calculation after correction failed', {
+      step,
+      observationId: input.replacementObservationId,
+      error: error instanceof Error ? error.message.split('\n')[0] : String(error),
+    });
+  };
+  try {
+    await recalculateForSupersededObservation({
+      organizationId: input.organizationId,
+      athleteId: input.athleteId,
+      supersededObservationId: input.supersededObservationId,
+      replacementObservationId: input.replacementObservationId,
+    });
+  } catch (error) {
+    logFailure('recalculation', error);
+  }
+  if (canTriggerStoredCalculation(actor.role)) {
+    try {
+      await autoCalculateForObservationContext({
+        organizationId: input.organizationId,
+        athleteId: input.athleteId,
+        contextId: input.contextId,
+      });
+    } catch (error) {
+      logFailure('auto_calculation', error);
+    }
+  }
+  return failed;
 }
 
 /**

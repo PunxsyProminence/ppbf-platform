@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+
+import { findKeyedSave, keyedAssessmentId, type ExpectedKeyedRow } from './assessmentRequestKey';
 import { query, queryOne } from './db';
 import { ValidationError } from './errors';
 import { SKILL_FAMILY_IDS, SKILL_FAMILY_NAMES, type SkillFamilyId } from './skillFamilies';
@@ -282,6 +285,8 @@ export interface RecordJumpInput {
   valueCm: unknown;
   administeredOn?: unknown;
   note?: unknown;
+  /** TESTPANELS-1: one press of save; sent again on a retry. Absent = an unkeyed save. */
+  requestKey?: string | null;
   /** Gym-local today (YYYY-MM-DD), supplied by the caller so tests are deterministic. */
   today: string;
 }
@@ -303,7 +308,7 @@ export async function recordJumpResult(writer: AssessmentWriter, input: RecordJu
 
   const [entry] = await insertPhysicalTestRows(writer, input.athleteId, administeredOn, note, [
     { protocolId: input.protocolId, result: { value, unit: 'cm', best_of: 3 } },
-  ]);
+  ], input.requestKey);
   return entry;
 }
 
@@ -319,15 +324,38 @@ async function insertPhysicalTestRows(
   administeredOn: string,
   note: string,
   rows: ReadonlyArray<{ protocolId: string; result: Record<string, unknown> }>,
+  requestKey?: string | null,
 ): Promise<AssessmentHistoryEntry[]> {
+  // TESTPANELS-1: a keyed save has fixed ids, so a retry finds its own rows instead of writing again.
+  const keyed: ExpectedKeyedRow[] | null = requestKey
+    ? rows.map((r) => ({
+      assessmentId: keyedAssessmentId(writer.organizationId, requestKey, athleteId, r.protocolId, String(r.result.side ?? 'none')),
+      protocolId: r.protocolId,
+      result: r.result,
+    }))
+    : null;
+  const alreadySaved = async (): Promise<AssessmentHistoryEntry[] | null> => {
+    const ids = keyed ? await findKeyedSave(writer.organizationId, athleteId, administeredOn, note, keyed) : null;
+    if (!ids) return null;
+    const stored = await query<AssessmentHistoryRow>(
+      `select ${HISTORY_FIELDS} from pilot.assessments
+        where organization_id = $1 and assessment_id = any($2::uuid[]) order by assessment_id`,
+      [writer.organizationId, ids],
+    );
+    return stored.map(toEntry);
+  };
+  const prior = await alreadySaved();
+  if (prior) return prior;
+
   const inserted = await query<AssessmentHistoryRow>(
     `insert into pilot.assessments
        (organization_id, assessment_id, athlete_id, assessor_account_id, assessment_type, result,
         protocol_id, protocol_version, administration_kind, administered_on, assessor_role, conditions_note)
-     select $1, gen_random_uuid(), $2, $3, 'physical_test', r.result::jsonb, r.protocol_id, $4, 'ad_hoc', $5::date, $6, $7
-     from unnest($8::text[], $9::text[]) as r(protocol_id, result)
+     select $1, r.id::uuid, $2, $3, 'physical_test', r.result::jsonb, r.protocol_id, $4, 'ad_hoc', $5::date, $6, $7
+     from unnest($8::text[], $9::text[], $10::text[]) as r(protocol_id, result, id)
      join pilot.athletes ath
        on ath.organization_id = $1 and ath.athlete_id = $2 and ath.deleted_at is null
+     on conflict (organization_id, assessment_id) do nothing
      returning ${HISTORY_FIELDS}`,
     [
       writer.organizationId,
@@ -339,9 +367,15 @@ async function insertPhysicalTestRows(
       note,
       rows.map((r) => r.protocolId),
       rows.map((r) => JSON.stringify(r.result)),
+      keyed ? keyed.map((k) => k.assessmentId) : rows.map(() => randomUUID()),
     ],
   );
-  if (inserted.length !== rows.length) throw new Error('Forbidden: athlete does not belong to organization');
+  if (inserted.length !== rows.length) {
+    // A twin of this keyed save won the race: its rows are the answer.
+    const twin = await alreadySaved();
+    if (twin) return twin;
+    throw new Error('Forbidden: athlete does not belong to organization');
+  }
   return inserted.map(toEntry);
 }
 
@@ -353,6 +387,8 @@ export interface RecordTimedTestInput {
   times: unknown;
   administeredOn?: unknown;
   note?: unknown;
+  /** TESTPANELS-1: one press of save; sent again on a retry. Absent = an unkeyed save. */
+  requestKey?: string | null;
   today: string;
 }
 
@@ -409,7 +445,7 @@ export async function recordTimedTestResult(
   return insertPhysicalTestRows(writer, input.athleteId, administeredOn, note, times.map((t) => ({
     protocolId,
     result: { value: t.seconds, unit: 's', best_of: rules.bestOf, method, side: t.side },
-  })));
+  })), input.requestKey);
 }
 
 export interface RecordSkillRatingsInput {

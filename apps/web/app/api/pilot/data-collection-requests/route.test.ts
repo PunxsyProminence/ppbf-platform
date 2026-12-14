@@ -391,8 +391,8 @@ test('a coach naming a person on a request about their own athlete still gets th
 });
 
 // TESTREC-1 (D11, an AI decision under Jason's 2026-12-11 words): "Close request" ties a saved
-// result to the request. The tie must be to a result of the request's own test and version.
-describe('close request ties only a result of the request’s own test and version', () => {
+// result to the request. The tie must be to a result of the request's own test and athlete; 32D-F2 lets any version of the test answer.
+describe('close request ties only a result of the request’s own test (any version)', () => {
   const closeBody = { request_id: 'req-1', resulting_assessment_id: 'asmt-1' };
   beforeEach(() => {
     mockRequirePrincipal.mockResolvedValue(principal({ accountId: 'acct-coach' }));
@@ -405,9 +405,16 @@ describe('close request ties only a result of the request’s own test and versi
     expect(mockCapture).not.toHaveBeenCalled();
   });
 
-  test('close request: a result of another version is refused and nothing is captured', async () => {
+  test('close request: a result of another version of the same test closes it (32D-F2)', async () => {
     mockQueryOne.mockResolvedValueOnce({ found: 1, protocol_id: 'ppbf-jump-cmj-height', protocol_version: 2 });
+    expect((await PATCH(patchRequest(closeBody))).status).toBe(200);
+    expect(mockCapture).toHaveBeenCalledWith(expect.objectContaining({ requestId: 'req-1', resultingAssessmentId: 'asmt-1' }));
+  });
+
+  test('close request: a result that is not this athlete\'s is refused and nothing is captured', async () => {
+    mockQueryOne.mockResolvedValueOnce(null);
     expect((await PATCH(patchRequest(closeBody))).status).toBe(400);
+    expect(mockQueryOne.mock.calls[0][1]).toEqual(['org-1', 'asmt-1', 'ath-1']);
     expect(mockCapture).not.toHaveBeenCalled();
   });
 

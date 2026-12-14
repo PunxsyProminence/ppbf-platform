@@ -1689,7 +1689,8 @@ function CoachDrillLibrary() {
                             <p className="t-body" id={`withdraw-what-${id}`} tabIndex={-1}>
                               Withdraw &ldquo;{openReference.name}&rdquo; from this gym&apos;s library? It leaves the library, and
                               athletes can no longer open its instructions, open work included. Issued and completed work
-                              keep their record. Workout templates that use it can no longer be given out. It cannot be put
+                              keep their record. Workout templates that use it can no longer be given out. Class plans that
+                              already use it keep it, marked &ldquo;withdrawn&rdquo;, and still run. It cannot be put
                               back from the app.
                             </p>
                             <div className="flex flex-wrap gap-[var(--s2)]">

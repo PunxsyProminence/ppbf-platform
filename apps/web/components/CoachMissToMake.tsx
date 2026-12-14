@@ -138,22 +138,30 @@ export default function CoachMissToMake({ athleteId, attempts }: { athleteId: st
   // 27C-F3: the count actually read (the newest 50, plus any older ones the coach asked for).
   const readWords = `${attempts.length} ${attempts.length === 1 ? 'attempt' : 'attempts'}`;
   const hasPairs = pairs.length > 0;
-  const [executions, setExecutions] = useState<Read<ExecutionRecord>>({ state: 'loading' });
-  const [holds, setHolds] = useState<Read<HoldRecord>>({ state: 'loading' });
+  // CLASSRUN-1 (R2 B-F10): interventions and holds are read with each set of comparisons, not once per
+  // athlete. A read belongs to the comparisons it was made for: when they change (a new attempt, older
+  // ones loaded) the lines show "Reading…" until the new read answers, never "None recorded" from a
+  // read made before the new pair existed. An answer for an earlier set is dropped (the read is aborted).
+  const readKey = pairs.map((pair) => `${pair.miss.row.attempt_id}>${pair.make.row.attempt_id}`).join('|');
+  const [executionsRead, setExecutions] = useState<{ key: string; read: Read<ExecutionRecord> } | null>(null);
+  const [holdsRead, setHolds] = useState<{ key: string; read: Read<HoldRecord> } | null>(null);
+  const executions: Read<ExecutionRecord> = executionsRead?.key === readKey ? executionsRead.read : { state: 'loading' };
+  const holds: Read<HoldRecord> = holdsRead?.key === readKey ? holdsRead.read : { state: 'loading' };
 
   useEffect(() => {
     if (!hasPairs) return;
     const controller = new AbortController();
+    const key = readKey;
     const query = `athlete_id=${encodeURIComponent(athleteId)}`;
-    async function load<T>(path: string, pick: (payload: unknown) => unknown, set: (read: Read<T>) => void) {
+    async function load<T>(path: string, pick: (payload: unknown) => unknown, set: (read: { key: string; read: Read<T> }) => void) {
       try {
         const response = await fetch(`${apiBase()}${path}?${query}`, { credentials: 'include', signal: controller.signal });
         if (!response.ok) throw new Error('not read');
         const items = pick(await response.json());
         if (!Array.isArray(items)) throw new Error('not read');
-        if (!controller.signal.aborted) set({ state: 'loaded', items: items as T[] });
+        if (!controller.signal.aborted) set({ key, read: { state: 'loaded', items: items as T[] } });
       } catch {
-        if (!controller.signal.aborted) set({ state: 'failed' });
+        if (!controller.signal.aborted) set({ key, read: { state: 'failed' } });
       }
     }
     void load<ExecutionRecord>('/api/pilot/coach/intervention-executions',
@@ -163,7 +171,7 @@ export default function CoachMissToMake({ athleteId, attempts }: { athleteId: st
       return body?.ok === true ? body.holds : null;
     }, setHolds);
     return () => controller.abort();
-  }, [athleteId, hasPairs]);
+  }, [athleteId, hasPairs, readKey]);
 
   return (
     <section className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]" aria-labelledby="miss-to-make-heading">

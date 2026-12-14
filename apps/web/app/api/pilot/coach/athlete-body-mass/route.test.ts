@@ -47,6 +47,16 @@ jest.mock('@/src/server/pilot/formulas/repository', () => {
   return { ...actual, saveFormulaObservation: jest.fn() };
 });
 jest.mock('@/src/server/pilot/audit', () => ({ writePilotAuditEvent: jest.fn() }));
+// BODYMASS-1 (19A-F7): a correction re-runs its results. The two steps are
+// faked here (bodyMass1.test.ts covers their calls and failures).
+jest.mock('@/src/server/pilot/formulas/runner', () => {
+  const actual = jest.requireActual('@/src/server/pilot/formulas/runner');
+  return { ...actual, recalculateForSupersededObservation: jest.fn(async () => []) };
+});
+jest.mock('@/src/server/pilot/formulas/autoCalculation', () => {
+  const actual = jest.requireActual('@/src/server/pilot/formulas/autoCalculation');
+  return { ...actual, autoCalculateForObservationContext: jest.fn(async () => []) };
+});
 
 const mockRequirePrincipal = requirePrincipal as jest.Mock;
 const mockQuery = query as jest.Mock;
@@ -459,6 +469,7 @@ describe('correcting a weight: any coach of the athlete\'s gym', () => {
     expect(payload.corrected).toEqual({
       observation_id: 'fix-of-ath-youth-latest',
       supersedes_observation_id: 'ath-youth-latest',
+      calculation_failed: false,
     });
     expect(payload.body_mass).toMatchObject({
       latest: { observation_id: 'fix-of-ath-youth-latest', kilograms: 59.42 },

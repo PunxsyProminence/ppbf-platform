@@ -590,3 +590,22 @@ describe('the notes a sparring-level issue answers with', () => {
     expect(screen.queryByTestId('plan-issue-app-notes')).toBeNull();
   });
 });
+
+// CLASSRUN-1 (R2 B-F4, what remains): the stored workout link of a marked session is in the plan read
+// (athletePlanProgress.ts, issue_id), so after a reload the session still reads "Issued from here".
+describe('the stored workout link after a reload', () => {
+  it('a session whose saved mark carries an issue reads "Issued from here" on a fresh load; one without does not', async () => {
+    const linked = { ...session('s1', 1, 'done'), issue_id: 'iss-1' };
+    mockServer([plan({
+      next: { block_id: 'b1', block_order: 1, block_session_id: 's2', ordinal: 2, week: 2, day: 'Monday', template: TEMPLATE },
+      blocks: [
+        { block_id: 'b1', block_order: 1, title: 'Week 1: Stance', status: 'active', starts_on: '2026-12-01', ends_on: '2026-12-07', sessions: [linked, session('s2', 2, 'done')] },
+      ],
+    })]);
+    await openFor();
+    const rows = [await screen.findByText(/^Week 1, Monday/), screen.getByText(/^Week 2, Monday/)];
+    expect(rows[0].closest('li')).toHaveTextContent('Issued from here');
+    expect(rows[1].closest('li')).not.toHaveTextContent('Issued from here');
+  });
+});
+
