@@ -2260,6 +2260,117 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     });
   }
 
+  // OVERWATCH on #2754 (at f8ce58b5): a move tapped with no connection is kept, and the run on screen
+  // stays where the server last had it until the save lands. End session counts a block this screen
+  // moved to as reached from the tap: only the block moved to, a refused move's tick goes, and a
+  // saved one stays with no gap.
+  describe('End session counts kept moves from the tap (WEEKONE-1 PR b)', () => {
+    const FIVE = scriptDetail({
+      blocks: [1, 2, 3, 4, 5].map((n) => block(`blk-${n}`, n, `Block ${n}`)),
+    });
+    const ticks = () => (screen.getAllByRole('checkbox', { name: /min · / }) as HTMLInputElement[]).map((box) => box.checked);
+    /** Run PATCHes fail as a lost connection while offline; online, each is answered with the block it asked for. */
+    function connection() {
+      const state = { online: false, refuse: new Set<string>() };
+      const patch = (body: Record<string, unknown>) => {
+        if (!state.online) throw new TypeError('Failed to fetch');
+        if (body.action === 'advance') {
+          const to = String(body.to_block_id);
+          if (state.refuse.has(to)) return jsonResponse({ error: 'SESSION_RUN_BLOCK_NOT_IN_SCRIPT' }, false, 422);
+          return jsonResponse({ run: liveRun({ current_block_id: to }) });
+        }
+        return jsonResponse({ run: { ...liveRun(), run_state: body.run_state, ended_at: '2026-08-14T23:00:00.000Z' } });
+      };
+      return { state, patch };
+    }
+    const lastFinish = (fetchMock: jest.Mock) => patchCalls(fetchMock).filter((call) => call.action === 'finish').at(-1);
+
+    it('three Nexts with no connection, then End session: the record holds all five', async () => {
+      jest.useFakeTimers();
+      const net = connection();
+      const { fetchMock } = await renderKept(liveRun({ current_block_id: 'blk-2' }), { detail: () => jsonResponse({ script: FIVE }), patch: net.patch });
+      await tap('Next block');
+      await tap('Next block');
+      await tap('Next block');
+      await tap('End session...');
+      expect(ticks()).toEqual([true, true, true, true, true]);
+      await tap('Record as completed');
+      net.state.online = true;
+      await wait(RESEND_MS * 6);
+      expect(lastFinish(fetchMock)).toEqual(expect.objectContaining({ run_state: 'completed', blocks_done: ['blk-1', 'blk-2', 'blk-3', 'blk-4', 'blk-5'] }));
+    });
+
+    it('a kept jump from 2 to 5 sends 1, 2 and 5', async () => {
+      jest.useFakeTimers();
+      const net = connection();
+      const { fetchMock } = await renderKept(liveRun({ current_block_id: 'blk-2' }), { detail: () => jsonResponse({ script: FIVE }), patch: net.patch });
+      // From blk-2 the Go buttons are for blk-1, blk-3, blk-4 and blk-5: the last is blk-5.
+      await act(async () => {
+        const go = screen.getAllByRole('button', { name: 'Go to this block' });
+        fireEvent.click(go[go.length - 1]);
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      await tap('End session...');
+      expect(ticks()).toEqual([true, true, false, false, true]);
+      await tap('Record as completed');
+      net.state.online = true;
+      await wait(RESEND_MS * 6);
+      expect(lastFinish(fetchMock)).toEqual(expect.objectContaining({ blocks_done: ['blk-1', 'blk-2', 'blk-5'] }));
+    });
+
+    it('a kept jump from 2 to 5 that lands is a move made here: 3 and 4 stay unticked', async () => {
+      jest.useFakeTimers();
+      const net = connection();
+      await renderKept(liveRun({ current_block_id: 'blk-2' }), { detail: () => jsonResponse({ script: FIVE }), patch: net.patch });
+      await act(async () => {
+        const go = screen.getAllByRole('button', { name: 'Go to this block' });
+        fireEvent.click(go[go.length - 1]);
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      await tap('End session...');
+      expect(ticks()).toEqual([true, true, false, false, true]);
+      net.state.online = true;
+      await wait(RESEND_MS * 3);
+      expect(screen.queryByText(WAITING_WORDS)).toBeNull();
+      expect(ticks()).toEqual([true, true, false, false, true]);
+    });
+
+    it('a kept move that is refused takes its tick away', async () => {
+      jest.useFakeTimers();
+      const net = connection();
+      net.state.refuse.add('blk-3');
+      await renderKept(liveRun({ current_block_id: 'blk-2' }), { detail: () => jsonResponse({ script: FIVE }), patch: net.patch });
+      await tap('Next block');
+      await tap('End session...');
+      expect(ticks()).toEqual([true, true, true, false, false]);
+      net.state.online = true;
+      await wait(RESEND_MS * 3);
+      expect(ticks()).toEqual([true, true, false, false, false]);
+    });
+
+    it('as the kept moves land one by one the ticks stay as they were before they landed', async () => {
+      jest.useFakeTimers();
+      const net = connection();
+      await renderKept(liveRun({ current_block_id: 'blk-2' }), { detail: () => jsonResponse({ script: FIVE }), patch: net.patch });
+      await tap('Next block');
+      await tap('Next block');
+      await tap('Next block');
+      await tap('End session...');
+      const before = ticks();
+      expect(before).toEqual([true, true, true, true, true]);
+      net.state.online = true;
+      const seen: boolean[][] = [];
+      for (let step = 0; step < 12; step += 1) {
+        await wait(RESEND_MS / 2);
+        seen.push(ticks());
+      }
+      for (const shown of seen) expect(shown).toEqual(before);
+      // All three landed: the run on screen is at block 5, and nothing waits.
+      expect(screen.queryByText(WAITING_WORDS)).toBeNull();
+      expect(screen.getAllByRole('button', { name: 'Go to this block' })).toHaveLength(4);
+    });
+  });
+
   it('the console asks who is signed in when it opens', async () => {
     jest.useFakeTimers();
     const { fetchMock } = await renderKept(liveRun(), {});
