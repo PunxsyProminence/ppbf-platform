@@ -3463,6 +3463,18 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
         expect(screen.getByTestId('run-not-live-here')).toHaveTextContent(RUN_NOT_LIVE_TYPED);
       });
 
+      it('words kept behind a closed End session form are shown when the line comes', async () => {
+        jest.useFakeTimers();
+        await renderKept(liveRun(), { runsGet: () => jsonResponse({ run: null }) });
+        fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
+        fireEvent.change(screen.getByLabelText('What worked'), { target: { value: 'Jab drills landed' } });
+        await tap('Keep delivering');
+        expect(screen.queryByLabelText('What worked')).toBeNull();
+        await wake(5_000);
+        expect(screen.getByTestId('run-not-live-here')).toHaveTextContent(RUN_NOT_LIVE_TYPED);
+        expect(screen.getByLabelText('What worked')).toHaveValue('Jab drills landed');
+      });
+
       it('"Close this screen" reads again and closes the console', async () => {
         jest.useFakeTimers();
         const onRunGone = jest.fn();

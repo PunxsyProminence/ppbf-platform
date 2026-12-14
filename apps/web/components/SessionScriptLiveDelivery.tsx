@@ -1782,6 +1782,9 @@ export default function SessionScriptLiveDelivery({
       return;
     }
     if (wakeState.current.formHoldsTyping || !queueIdle()) {
+      // Words kept behind a closed End session form are shown: the line says to copy them, and
+      // "End session..." sits in the locked group (OVERWATCH comment 7701250290 on #2783).
+      if (wakeState.current.formHoldsTyping) setSettleOpen(true);
       setNotLiveFor(runIdNow.current);
       return;
     }
