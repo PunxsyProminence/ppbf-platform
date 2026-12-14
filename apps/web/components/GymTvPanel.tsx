@@ -178,6 +178,11 @@ export default function GymTvPanel({
   /** A quiet read was refused as signed out or not allowed (401/403): no more quiet reads. */
   const [quietStopped, setQuietStopped] = useState(false);
   const [pairedNotice, setPairedNotice] = useState('');
+  // The code on screen, for the list answer below to compare with (a ref: loadTvs stays stable).
+  const mintedRef = useRef<MintedPairCode | null>(null);
+  useEffect(() => {
+    mintedRef.current = minted;
+  }, [minted]);
 
   const loadTvs = useCallback(async (options: { quiet?: boolean } = {}): Promise<void> => {
     const quiet = options.quiet === true;
@@ -212,9 +217,17 @@ export default function GymTvPanel({
       }
       if (!stillCurrent()) return;
       appliedSeq.current = seq;
-      setTvs(payload.tvs as GymTvListItem[]);
+      const rows = payload.tvs as GymTvListItem[];
+      setTvs(rows);
       setStaleRows(false);
       setListState('loaded');
+      // The TV the code was made for shows as paired: the code comes off the screen, and the panel says so.
+      const shown = mintedRef.current;
+      if (shown && rows.some((tv) => tv.tv_id === shown.tv_id && tv.status === 'paired')) {
+        mintedRef.current = null;
+        setPairedNotice(`${shown.tv_name} is paired.`);
+        setMinted(null);
+      }
     } catch {
       failed(null);
     } finally {
@@ -308,14 +321,6 @@ export default function GymTvPanel({
     };
   }, [minted, panelOpen, quietStopped, loadTvs]);
 
-  // The TV the code was made for shows as paired: the code comes off the screen, and the panel says so.
-  useEffect(() => {
-    if (!minted) return;
-    if (tvs.some((tv) => tv.tv_id === minted.tv_id && tv.status === 'paired')) {
-      setPairedNotice(`${minted.tv_name} is paired.`);
-      setMinted(null);
-    }
-  }, [tvs, minted]);
 
   /**
    * One shape for the three per-TV actions. The server's answer (the TV's

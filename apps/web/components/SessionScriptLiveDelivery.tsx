@@ -1302,7 +1302,6 @@ export default function SessionScriptLiveDelivery({
     const at = ids.indexOf(run.current_block_id ?? '');
     if (at < 0) return;
     const madeHere = ownMoves.current.has(`${run.run_id}:${ids[at]}`);
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setReachedFor((current) => {
       const known = current.runId === run.run_id ? current.ids : [];
       const adds = known.length > 0 && madeHere ? [ids[at]] : ids.slice(0, at + 1);
