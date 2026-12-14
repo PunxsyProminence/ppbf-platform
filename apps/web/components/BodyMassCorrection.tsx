@@ -32,6 +32,70 @@ export function parseBodyMassEntries(value: unknown): BodyMassEntryView[] {
     && typeof entry.observed_at === 'string');
 }
 
+/* BODYMASS-1, 19A-F7: the correction stands when the results after it could
+   not be worked out again; the server says so in `corrected`. */
+export const CORRECTION_RESULTS_NOT_CALCULATED = ' Its results could not be calculated.';
+
+function calculationTail(payload: Record<string, unknown> | null): string {
+  const corrected = payload?.corrected as { calculation_failed?: unknown } | undefined;
+  return corrected?.calculation_failed === true ? CORRECTION_RESULTS_NOT_CALCULATED : '';
+}
+
+/* A lost reply (no answer came back) is never "saved" or "not saved"
+   (wave-3 brief; Overwatch Q3 A on #2725). The weights are read again from
+   the same route's GET, and the answer says what that read shows: the old
+   entry no longer listed is said as exactly that (it may have been replaced,
+   or have left the 8-day window), and the read is handed back as the
+   payload; still listed means the record does not show the correction.
+   `fields.athlete_id` (the coach's route) goes on the read as its query. */
+export const CORRECTION_ANSWER_LOST = 'No answer came back, so whether the correction saved was not known.';
+
+async function readBack(
+  path: string,
+  fields: Record<string, string>,
+  observationId: string | undefined,
+): Promise<CorrectionOutcome & { payload: Record<string, unknown> | null }> {
+  const unread = {
+    ok: false,
+    message: `${CORRECTION_ANSWER_LOST} The weights could not be read again. Reload to check before correcting again.`,
+    payload: null,
+  };
+  try {
+    const query = fields.athlete_id ? `?athlete_id=${encodeURIComponent(fields.athlete_id)}` : '';
+    const response = await fetch(`${apiBase()}${path}${query}`, { method: 'GET', credentials: 'include' });
+    if (!response.ok) return unread;
+    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!payload || !('body_mass' in payload)) return unread;
+    const summary = payload.body_mass as { correctable_entries?: unknown } | null;
+    const listed = parseBodyMassEntries(summary?.correctable_entries)
+      .some((entry) => entry.observation_id === observationId);
+    if (listed) {
+      return {
+        ok: false,
+        message: `${CORRECTION_ANSWER_LOST} Reading again, the record still shows the earlier weight. Try again.`,
+        payload: null,
+      };
+    }
+    // A read with no weight at all is not handed back: the athlete's panel
+    // would clear itself and this sentence with it (reviewer 1).
+    if (summary == null) {
+      return {
+        ok: true,
+        message: `${CORRECTION_ANSWER_LOST} Reading again, the earlier entry is no longer listed to correct. `
+          + 'Reload to see the current weights.',
+        payload: null,
+      };
+    }
+    return {
+      ok: true,
+      message: `${CORRECTION_ANSWER_LOST} Reading again, the earlier entry is no longer listed to correct.`,
+      payload,
+    };
+  } catch {
+    return unread;
+  }
+}
+
 /** POSTs one correction. `fields` carries the route's own keys. `payload` is
  *  the server's answer on success, null otherwise. */
 export async function postBodyMassCorrection(
@@ -40,28 +104,36 @@ export async function postBodyMassCorrection(
   value: number,
   unit: 'lb' | 'kg',
 ): Promise<CorrectionOutcome & { payload: Record<string, unknown> | null }> {
+  let response: Response;
   try {
-    const response = await fetch(`${apiBase()}${path}`, {
+    response = await fetch(`${apiBase()}${path}`, {
       method: 'POST',
       credentials: 'include',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ ...fields, body_mass: value, body_mass_unit: unit }),
     });
-    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!response.ok) {
-      return {
-        ok: false,
-        message: typeof payload?.error === 'string' ? payload.error : 'The correction was not saved. Try again.',
-        payload: null,
-      };
-    }
-    if (!payload) {
-      return { ok: true, message: `Corrected to ${value} ${unit}. Reload to see it.`, payload: null };
-    }
-    return { ok: true, message: `Corrected to ${value} ${unit}. The earlier entry stays on record.`, payload };
   } catch {
-    return { ok: false, message: 'The correction was not saved. Try again.', payload: null };
+    return readBack(path, fields, fields.observation_id);
   }
+  // A server or gateway fault may come after the correction stored (the
+  // route answers with a fresh read once it has), so it is a lost reply too.
+  if (response.status >= 500) return readBack(path, fields, fields.observation_id);
+  const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!response.ok) {
+    return {
+      ok: false,
+      message: typeof payload?.error === 'string' ? payload.error : 'The correction was not saved. Try again.',
+      payload: null,
+    };
+  }
+  if (!payload) {
+    return { ok: true, message: `Corrected to ${value} ${unit}. Reload to see it.`, payload: null };
+  }
+  return {
+    ok: true,
+    message: `Corrected to ${value} ${unit}. The earlier entry stays on record.${calculationTail(payload)}`,
+    payload,
+  };
 }
 
 function CorrectForm({ entry, onCorrect }: {

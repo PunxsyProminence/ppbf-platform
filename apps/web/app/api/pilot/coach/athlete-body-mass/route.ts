@@ -60,9 +60,16 @@ export async function GET(request: NextRequest) {
 // correctable_entries: this reader is the athlete's own (assigned or covering)
 // coach and there is an entry inside the correction window. The POST below
 // decides again on its own.
+//
+// BODYMASS-1, 19A-F5: the summary is answered when there is a latest
+// weigh-in OR an entry that can be corrected, as the athlete's own route
+// does. Before, an athlete whose only weight in the last month was out of
+// range (a slip, or a stored 0) answered null here, so their coach could not
+// correct it. Only readers past the gates above reach this, and the list
+// comes from the same scoped read as `latest`, so no one new sees a weight.
 async function readable(principal: PilotPrincipal, athleteId: string) {
   const summary = await summarizeBodyMass(principal.organizationId, athleteId);
-  if (!summary.latest) return { body_mass: null, can_correct: false };
+  if (!summary.latest && summary.correctable_entries.length === 0) return { body_mass: null, can_correct: false };
   const canCorrect = summary.correctable_entries.length > 0
     && (await canCorrectBodyMass(principal, athleteId));
   return { body_mass: summary, can_correct: canCorrect };
