@@ -1,0 +1,305 @@
+# ─────────────────────────────────────────────────────────────────────
+# Pre-release migration gate -- run this BEFORE dispatching apply-migrations.
+#
+# WHY THIS EXISTS
+#   On 2026-08-19 an `apply-migrations` dispatch (target `staging`, migration
+#   `all`) failed with ATHLETE_CHECK_INS_NOT_READY and stopped the release
+#   chain before every migration ordered after it. The schema was fine. The
+#   *assertion* was wrong: the runner matched `pg_get_constraintdef()` against
+#   `like '%between 1 and 5%'`, but Postgres deparses a CHECK from the parsed
+#   tree rather than echoing the submitted text, so BETWEEN comes back as
+#   `>= 1 AND <= 5`. That readiness check could not have passed on any
+#   database, ever -- and nothing told us until an operator burned a real
+#   staging dispatch on it. See PR #488 for the fix.
+#
+#   The point is not that one query had a typo. It is that a migration
+#   runner's post-apply readiness assertion is code that only executes at
+#   dispatch time, against a real environment, at the exact moment when being
+#   wrong is most expensive. The `.pg.test.ts` suites are the only place that
+#   code runs against a real Postgres somewhere cheap. So they have to run
+#   somewhere on a schedule, not only when someone happens to touch the right
+#   file.
+#
+# WHAT THE EXISTING GATES DO AND DO NOT COVER
+#   * `npm test` -- the always-on gate in ci.yml -- passes
+#     `--testPathIgnorePatterns=\.pg\.test\.ts$`. Every migration suite is
+#     excluded from it by construction. That exclusion is deliberate and stays:
+#     ~100 embedded-Postgres suites do not belong on every pull request.
+#   * ci.yml does run `npm run test:migrations`, but only when the changed-file
+#     classifier (scripts/ci-classify-paths.mjs) flags the diff as touching
+#     `apps/web/src/server/pilot/`, `apps/web/app/api/`,
+#     `apps/web/scripts/pilot-`, `infra/azure/`, the seed data and its
+#     loaders, the suite runner, any `.pg.test.ts` file, or the package
+#     manifests (isMigrationPath is the full list). That is per-PR coverage
+#     of a PR's own diff.
+#     Nothing verifies the migration suites against the *merged* state of
+#     `main` -- which is the state a release operator actually dispatches
+#     from, and which no single PR's CI run ever saw.
+#
+#   This workflow closes that second gap, and only that one. It does not add
+#   pg suites to pull-request CI.
+#
+# SAFETY PROPERTIES
+#   Mirroring apply-migrations.yml's framing, because this job is the thing
+#   that runs *before* it and the contrast matters:
+#     * This job holds NO Azure credentials. It requests no `id-token`
+#       permission, declares no `environment:`, and reads no secret. It
+#       cannot reach staging or production even by accident.
+#     * All 105 `.pg.test.ts` files spin up their own disposable, local-only
+#       embedded Postgres via apps/web/scripts/test-embedded-pg-server.mjs (a
+#       child process bound to 127.0.0.1, with a test-scoped data directory
+#       torn down on SIGTERM). The suites that drive a `pilot-apply-*` runner
+#       through its real entrypoint overwrite AZURE_POSTGRES_CONNECTION_STRING
+#       to point at that local server first. Every `postgres://` URL appearing
+#       anywhere in those 105 files resolves to `localhost`; none of them reads
+#       an Azure credential.
+#     * It is therefore safe to run unattended on a schedule, which is the
+#       whole reason it can be scheduled and apply-migrations.yml cannot.
+#
+# RELATIONSHIP TO apply-migrations.yml
+#   A green run here means: every migration's SQL applies from nothing, is
+#   idempotent on re-apply, and -- for the runners whose suites exercise them
+#   -- its post-apply readiness assertion actually passes against a real
+#   Postgres. It does NOT mean the target database is in the expected
+#   pre-migration state. It removes one specific failure mode (an assertion
+#   that could never pass) from the dispatch, not all of them.
+# ─────────────────────────────────────────────────────────────────────
+
+name: pre-release-migrations
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 07:17 UTC = 03:17 America/New_York in EDT, 02:17 in EST -- the middle of
+    # the night for the only people who dispatch releases here, so a ~20 minute
+    # run never contends with a working day's CI. The offset minute is
+    # deliberate: scheduled jobs at :00 queue behind the rest of GitHub's
+    # hourly spike, and this job is long enough already.
+    - cron: '17 7 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  # One verification run at a time per ref. Unlike ci.yml on pull requests,
+  # nothing is cancelled: an operator who dispatches this while the nightly is
+  # mid-run wants the answer, and a cancelled run reads as "never verified" --
+  # the same reasoning ci.yml applies to pushes on main.
+  group: pre-release-migrations-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  migrations:
+    runs-on: ubuntu-latest
+    # SHARDED (FIX-CI, 2026-12-05). Measured on run 47493690011: 465 suites
+    # ran serially in 83.6 min (mean 10 s, median 4 s) against the old 90 min
+    # cap, and 5 of the last 8 runs hit the cap. The suite count had grown
+    # about 4.6x since this job was sized for about 105 suites (467 on 2026-12-05).
+    #
+    # Six legs, each its own runner, each running every sixth suite
+    # (selectShard, the same function ci.yml's pg matrix uses). The suites'
+    # Postgres port race is within one machine (they bind :0 and read it
+    # back), and separate runners share no ports, so each leg is still serial.
+    # fail-fast is off so every leg reports its whole failure list; the `gate`
+    # job below fails the run if any leg failed or if the legs together did
+    # not run every discovered suite.
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    env:
+      CI: true
+      SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Resolve the migration suite list
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Single source of truth: the suite list is derived by the SAME
+          # function the runner uses, imported rather than reimplemented.
+          #
+          # WHY IMPORTED AND NOT PARSED. This step used to read the suite names
+          # out of `test:migrations` by matching /npm run (test:migrations:...)/
+          # against it, because that script was a 5,000-character `&&` chain.
+          # #722 replaced the chain with a discovery runner, so the value became
+          # `node scripts/run-migration-suites.mjs` -- which contains no
+          # `npm run` at all. The match returned zero, the step threw, and under
+          # `set -euo pipefail` the job died before running a single suite.
+          #
+          # That is not hypothetical. Scheduled runs 1-7 (2026-08-20 .. 08-26)
+          # succeeded; run 8, the first after #722 landed, failed at this step
+          # with "Run every migration suite" skipped. The gate that exists so a
+          # release operator never burns a staging dispatch on a broken
+          # readiness assertion verified nothing for that window.
+          #
+          # A second parser is a second thing to desync. Importing the runner's
+          # own `discoverSuiteScripts` makes the two sets equal by construction
+          # rather than by agreement, and migrationRunnerCoverage.test.ts pins
+          # that this step imports rather than reimplements.
+          node --input-type=module <<'NODE' > suites.txt
+          import fs from 'node:fs';
+          import { discoverSuiteScripts, selectShard } from './apps/web/scripts/run-migration-suites.mjs';
+
+          const { scripts } = JSON.parse(
+            fs.readFileSync('apps/web/package.json', 'utf8'),
+          );
+
+          const all = discoverSuiteScripts(scripts);
+          const suites = process.env.SHARD ? selectShard(all, [`--shard=${process.env.SHARD}`]) : all;
+          if (process.env.SHARD) {
+            fs.writeFileSync('suites-total.txt', `${all.length}\n`);
+          }
+
+          // The same floor the runner refuses on, for the same reason: a
+          // discovery that returns nothing would run zero suites and report a
+          // clean gate. A chain cannot fail this way; discovery can, so it is
+          // refused explicitly rather than trusted.
+          if (all.length < 50) {
+            throw new Error(
+              `discovered only ${all.length} migration suite scripts, which cannot be right. ` +
+                'Expected 100+. Either apps/web/package.json is truncated or the naming ' +
+                'convention changed. Refusing to report a clean gate while running almost nothing.',
+            );
+          }
+
+          process.stdout.write(`${suites.join('\n')}\n`);
+          NODE
+
+          echo "Shard ${SHARD}: resolved $(wc -l < suites.txt) of $(cat suites-total.txt) migration suites by discovery."
+
+      - name: Run every migration suite (report all failures)
+        shell: bash
+        run: |
+          # Deliberately NOT `npm run test:migrations`. That script chains its
+          # ~105 steps with `&&`, which is right for a human running it locally
+          # -- you want to stop and fix the first thing that broke. It is wrong
+          # for a release gate: it reports one failure and hides every later
+          # one, so an operator fixes it, re-runs the ~20 minute job, and
+          # discovers the next. Here each suite runs independently (they are
+          # independent -- every one stands up its own embedded Postgres from
+          # the base schema) and the job fails once at the end with the
+          # complete list.
+          #
+          # `test:migrations` itself is untouched, so local behaviour is
+          # unchanged.
+          #
+          # No `set -e`: a failing suite must not abort the loop.
+          set -uo pipefail
+
+          passed=0
+          failed=()
+
+          while read -r suite; do
+            [[ -n "$suite" ]] || continue
+            echo "::group::${suite}"
+            # `< /dev/null` because the loop is reading suites.txt on stdin: a
+            # child that touched stdin would swallow the remaining suite names.
+            if npm --workspace web run "$suite" < /dev/null; then
+              passed=$((passed + 1))
+            else
+              failed+=("$suite")
+              echo "::error title=Migration suite failed::${suite}"
+            fi
+            echo "::endgroup::"
+          done < suites.txt
+
+          {
+            echo "### Pre-release migration gate"
+            echo ""
+            echo "- passed: ${passed}"
+            echo "- failed: ${#failed[@]}"
+            if [[ ${#failed[@]} -gt 0 ]]; then
+              echo ""
+              echo "Failing suites:"
+              echo ""
+              for suite in "${failed[@]}"; do
+                echo "- \`npm --workspace web run ${suite}\`"
+              done
+              echo ""
+              echo "Do not dispatch \`apply-migrations\` until these are green."
+            fi
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          # What this leg ran, for the gate job. A leg that dies before here
+          # uploads nothing, and the gate treats a missing leg as a failure.
+          printf '{"shard":"%s","total":%s,"ran":%s,"failed":%s}\n' \
+            "${SHARD}" "$(cat suites-total.txt)" "$((passed + ${#failed[@]}))" "${#failed[@]}" \
+            > "shard-result-${{ matrix.shard }}.json"
+
+          if [[ ${#failed[@]} -gt 0 ]]; then
+            echo ""
+            echo "${#failed[@]} migration suite(s) failed:"
+            printf '  %s\n' "${failed[@]}"
+            exit 1
+          fi
+
+          echo ""
+          echo "All ${passed} migration suites passed."
+
+      - name: Upload this leg's result
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: shard-result-${{ matrix.shard }}
+          path: shard-result-${{ matrix.shard }}.json
+          if-no-files-found: error
+
+  # Fails the run unless all six legs reported, none failed, and together they
+  # ran every suite discovery found. This is the "every suite in, every suite out" check: a
+  # shard that silently ran too few suites cannot read as a clean gate.
+  gate:
+    needs: migrations
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download every leg's result
+        uses: actions/download-artifact@v7
+        with:
+          pattern: shard-result-*
+          merge-multiple: true
+
+      - name: Every suite ran, in some leg, and none failed
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(shard-result-*.json)
+          expected=6
+          ran=0; failed=0; total=-1
+          for f in "${files[@]}"; do
+            r=$(node -p "JSON.parse(require('fs').readFileSync('$f','utf8')).ran")
+            x=$(node -p "JSON.parse(require('fs').readFileSync('$f','utf8')).failed")
+            t=$(node -p "JSON.parse(require('fs').readFileSync('$f','utf8')).total")
+            ran=$((ran + r)); failed=$((failed + x))
+            if [[ $total -ge 0 && $total -ne $t ]]; then echo "legs disagree on the suite total"; exit 1; fi
+            total=$t
+          done
+          {
+            echo "### Pre-release migration gate (all legs)"
+            echo ""
+            echo "- legs reported: ${#files[@]} of ${expected}"
+            echo "- suites discovered: ${total}"
+            echo "- suites run across legs: ${ran}"
+            echo "- suites failed: ${failed}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ ${#files[@]} -ne $expected ]]; then echo "only ${#files[@]} of ${expected} legs reported"; exit 1; fi
+          if [[ $ran -ne $total ]]; then echo "ran ${ran} of ${total} suites"; exit 1; fi
+          if [[ $failed -gt 0 ]]; then echo "${failed} suite(s) failed; see the legs"; exit 1; fi
+          echo "All ${ran} of ${total} migration suites ran and passed."

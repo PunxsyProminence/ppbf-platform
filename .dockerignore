@@ -1,0 +1,18 @@
+.git
+.gitignore
+**/.gitignore
+**/node_modules
+**/.next
+**/out
+**/.turbo
+**/.cache
+**/dist
+**/build
+**/.DS_Store
+**/npm-debug.log*
+**/yarn-error.log*
+**/.env*
+# Agent worktrees are full second copies of the repo -- 13MB of build
+# context that no Dockerfile stage copies from.
+.claude
+**/.worktrees

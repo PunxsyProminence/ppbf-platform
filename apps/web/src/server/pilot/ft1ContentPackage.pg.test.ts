@@ -1,0 +1,469 @@
+// The FT1 track content (lane FT1b) added to a database that already holds the
+// committed library, against the full migrated schema.
+//
+// What this pins, each a way adding the 131 drills, 33 templates and the track
+// could have gone wrong:
+//   - the three label columns now on the drill and template files make an
+//     EXISTING row read as changed (a blank label cell means "none", so a
+//     database holding labels on existing items would show it; one that never
+//     had them must not): every row that was loaded from the files WITHOUT
+//     the columns stays unchanged;
+//   - the Backbone rows are the only new ones: the FT1 set (131 drills, 33
+//     templates, the track with its 8 blocks and 40 block sessions), lane 2's
+//     drills and lane YR's templates, tracks, blocks and block sessions, every
+//     count but FT1's read from the files;
+//   - a drill the Backbone left without setup and steps loads as '' (the
+//     columns are text not null), never as NULL;
+//   - a second plan over the loaded state finds everything unchanged.
+//
+// Spins up the same disposable, local-only embedded Postgres the other pg
+// suites use. It NEVER connects to production or staging.
+
+import { type ChildProcessByStdio, spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import readline from 'node:readline';
+import type { Readable } from 'node:stream';
+import { pathToFileURL } from 'node:url';
+
+import { Client } from 'pg';
+
+import { applyImport } from './contentImport/apply';
+import { readDatasetFiles } from './contentImport/cli';
+import { readCsv, writeCsv } from './contentImport/csv';
+import { type ImportPlan, planImport } from './contentImport/plan';
+import { claimIdsFromChunksCsv, LOADED_RESEARCH_CHUNKS } from './contentImport/referenceSets';
+import type { DatasetName } from './contentImport/types';
+
+jest.setTimeout(300_000);
+
+const PG_USER = 'postgres';
+const PG_PASSWORD = 'postgres';
+const DATABASE = 'content_ft1';
+const DATA_DIR = path.join(os.tmpdir(), `ppbf-content-ft1-pg-test-${Date.now()}`);
+const WEB_DIR = path.resolve(__dirname, '../../..');
+const SERVER_SCRIPT_PATH = path.join(WEB_DIR, 'scripts/test-embedded-pg-server.mjs');
+const INFRA_DIR = path.resolve(WEB_DIR, '../../infra/azure');
+const FULL_SCHEMA_HELPER_PATH = path.join(WEB_DIR, 'scripts/lib/full-schema.mjs');
+const SEED_DATA_DIR = path.join(WEB_DIR, 'seed-data');
+
+
+const nativeDynamicImport = new Function('specifier', 'return import(specifier)') as (
+  specifier: string,
+) => Promise<Record<string, unknown>>;
+
+let PG_PORT: number;
+let serverProcess: ChildProcessByStdio<null, Readable, Readable>;
+let client: Client;
+/** A second connection: sees only what is COMMITTED. */
+let observer: Client;
+
+function connectionStringFor(database: string): string {
+  return `postgres://${PG_USER}:${PG_PASSWORD}@localhost:${PG_PORT}/${database}`;
+}
+
+async function findFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      if (address && typeof address === 'object') {
+        const { port } = address;
+        server.close(() => resolve(port));
+      } else {
+        server.close(() => reject(new Error('Could not determine a free port')));
+      }
+    });
+  });
+}
+
+/**
+ * Every claim id of the LOADED research package, as chunks of the shared
+ * __platform__ library -- what referenceSetsDb.ts reads for every gym. The
+ * drills cite 115 of them; without them each citation is an orphan.
+ */
+async function loadPlatformClaims(): Promise<void> {
+  const ids = [...claimIdsFromChunksCsv(await fs.readFile(path.join(SEED_DATA_DIR, LOADED_RESEARCH_CHUNKS), 'utf8'))];
+  await client.query(
+    // ppbf_owned: the claims it stands in for are the research program's own
+    // synthesis, and full text loads only under such a source (source rights).
+    `insert into pilot.shadow_library_sources (source_id, organization_id, title, source_type, authority_tier, url, rights_status)
+     values ('src_ft1_test', '__platform__', 'Loaded research claims (test)', 'peer_reviewed', 1, 'https://example.org/ft1-test', 'ppbf_owned')`,
+  );
+  await client.query(
+    `insert into pilot.shadow_library_documents (document_id, source_id, organization_id, document_name, content_sha256)
+     values ('doc_ft1_test', 'src_ft1_test', '__platform__', 'Loaded research claims (test)', 'ft1-test')`,
+  );
+  await client.query(
+    `insert into pilot.shadow_library_chunks (chunk_id, document_id, source_id, organization_id, ordinal, text_content, metadata)
+     select 'chunk_' || claim_id, 'doc_ft1_test', 'src_ft1_test', '__platform__', ordinal::int, 'Claim ' || claim_id,
+            jsonb_build_object('claim_id', claim_id)
+       from unnest($1::text[]) with ordinality as claim(claim_id, ordinal)`,
+    [ids],
+  );
+}
+
+beforeAll(async () => {
+  PG_PORT = await findFreePort();
+  serverProcess = spawn(process.execPath, [SERVER_SCRIPT_PATH, DATA_DIR, String(PG_PORT)], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  let stderrOutput = '';
+  serverProcess.stderr.on('data', (chunk) => { stderrOutput += chunk.toString(); });
+
+  await new Promise<void>((resolve, reject) => {
+    const rl = readline.createInterface({ input: serverProcess.stdout });
+    const timeout = setTimeout(() => {
+      rl.close();
+      reject(new Error(`Embedded Postgres did not become ready in time. stderr:\n${stderrOutput}`));
+    }, 120_000);
+    rl.on('line', (line) => {
+      if (line.includes('EMBEDDED_PG_READY')) {
+        clearTimeout(timeout);
+        rl.close();
+        resolve();
+      }
+    });
+    serverProcess.once('exit', (code) => {
+      clearTimeout(timeout);
+      reject(new Error(`Embedded Postgres exited early (code ${code}). stderr:\n${stderrOutput}`));
+    });
+  });
+  // Keep draining the server's output: a full pipe would stall it.
+  serverProcess.stdout.resume();
+
+  const fullSchema = await nativeDynamicImport(pathToFileURL(FULL_SCHEMA_HELPER_PATH).href);
+  const applyFullSchema = fullSchema.applyFullSchema as (c: Client, opts?: { infraDir?: string }) => Promise<unknown>;
+
+  const admin = new Client({ connectionString: connectionStringFor('postgres') });
+  await admin.connect();
+  await admin.query(`drop database if exists ${DATABASE}`);
+  await admin.query(`create database ${DATABASE}`);
+  await admin.end();
+
+  client = new Client({ connectionString: connectionStringFor(DATABASE) });
+  await client.connect();
+  // Every migration in apply-migrations.yml's `all` order (scripts/lib/full-schema.mjs),
+  // pilot_slice_postgres_drill_vocabulary_widening_migration.sql among them:
+  // the committed CSVs carry literature_grounded_draft and warmup_decay, which
+  // drill_library_v3's CHECK constraints refuse without it, whichever loader
+  // writes them (drillSeedPrerequisite.test.ts).
+  await applyFullSchema(client, { infraDir: INFRA_DIR });
+
+  observer = new Client({ connectionString: connectionStringFor(DATABASE) });
+  await observer.connect();
+
+  await loadPlatformClaims();
+});
+
+afterAll(async () => {
+  await observer?.end().catch(() => {});
+  await client?.end().catch(() => {});
+  await new Promise<void>((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(safetyTimer);
+      resolve();
+    };
+    const safetyTimer = setTimeout(finish, 15_000);
+    safetyTimer.unref();
+    serverProcess.once('exit', finish);
+    serverProcess.kill('SIGTERM');
+  });
+  await fs.rm(DATA_DIR, { recursive: true, force: true }).catch(() => {});
+});
+
+// ---------------------------------------------------------------------------
+// Fixtures
+
+type Row = Record<string, string>;
+const DRILLS_CSV = 'drill-library/seed_drill_library.csv';
+const CUES_CSV = 'drill-library/seed_drill_cues.csv';
+const STOPS_CSV = 'drill-library/seed_drill_stop_rules.csv';
+const TEMPLATES_CSV = 'workout-templates/seed_workout_templates.csv';
+const ITEMS_CSV = 'workout-templates/seed_workout_template_items.csv';
+const TRACKS_CSV = 'training-tracks/seed_training_tracks.csv';
+const BLOCKS_CSV = 'training-tracks/seed_track_blocks.csv';
+const SESSIONS_CSV = 'training-tracks/seed_track_block_sessions.csv';
+const LABEL_COLUMNS = ['field_labels', 'evidence', 'stage_keys'];
+
+async function createGym(organizationId: string): Promise<string> {
+  const accountId = `admin@${organizationId}`;
+  await client.query(`insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'active')`, [organizationId]);
+  await client.query(
+    `insert into pilot.accounts (account_id, role, organization_id, is_platform_owner, active_flag) values ($1, 'organization_admin', $2, false, true)`,
+    [accountId, organizationId],
+  );
+  await client.query(
+    `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'organization_admin', true)`,
+    [accountId, organizationId],
+  );
+  return accountId;
+}
+
+function rowsOf(text: string): Row[] {
+  const table = readCsv(text);
+  return table.records.map((record) => Object.fromEntries(table.header.map((name, index) => [name, record.cells[index] ?? ''])));
+}
+
+/** A CSV text with `keep` rows only and `drop` columns removed, through the real reader and writer. */
+function reshape(text: string, keep: (row: Row) => boolean, drop: string[] = []): string {
+  const table = readCsv(text);
+  const header = table.header.filter((name) => !drop.includes(name));
+  return writeCsv(header, rowsOf(text).filter(keep).map((row) => header.map((name) => row[name] ?? '')));
+}
+
+const FT1_PACKAGES: readonly DatasetName[] = ['drill-library', 'workout-templates', 'training-tracks'];
+// The stages a stage_keys cell names must be loaded: the pathway catalog comes with the registries.
+const REGISTRIES: readonly DatasetName[] = ['disciplines', 'competence-levels', 'cohort-definitions', 'pathway-catalog'];
+/**
+ * Lane HW (OD-2026-11-19-005) came after this lane, so its rows are left out here, as a later lane's are:
+ * its six home templates and their items, the six drills it wrote with their child rows, and the cue (and
+ * that cue's label) it added to one existing drill. Its own checks are hwContentPackage.test.ts.
+ */
+const HW_MARK = '"draft":"AI draft, lane HW, 2026-11-19';
+const HW_SOURCE = 'research finding 2026-11-19-ppbf-home-week-six-sessions-draft.md';
+function withoutLaneHw(files: Record<string, string>): Record<string, string> {
+  const hwDrillIds = new Set(rowsOf(files[DRILLS_CSV]).filter((row) => row.content_class.startsWith('AI DRAFT - lane HW')).map((row) => row.drill_id));
+  const hwTemplateIds = new Set(rowsOf(files[TEMPLATES_CSV]).filter((row) => row.field_labels.includes(HW_MARK)).map((row) => row.template_id));
+  const rewrite = (text: string, keep: (row: Row) => boolean, edit: (row: Row) => Row = (row) => row) => {
+    const header = readCsv(text).header;
+    return writeCsv(header, rowsOf(text).filter(keep).map(edit).map((row) => header.map((name) => row[name] ?? '')));
+  };
+  const out = { ...files };
+  // The one existing drill lane HW touched carries only lane HW's label; before lane HW it had none.
+  out[DRILLS_CSV] = rewrite(files[DRILLS_CSV], (row) => !hwDrillIds.has(row.drill_id),
+    (row) => (row.field_labels.includes(HW_MARK) ? { ...row, field_labels: '' } : row));
+  for (const name of [CUES_CSV, STOPS_CSV, 'drill-library/seed_drill_scale_levels.csv']) {
+    out[name] = rewrite(files[name], (row) => !hwDrillIds.has(row.drill_id) && !(row.source_ref ?? '').startsWith(HW_SOURCE));
+  }
+  out[TEMPLATES_CSV] = rewrite(files[TEMPLATES_CSV], (row) => !hwTemplateIds.has(row.template_id));
+  out[ITEMS_CSV] = rewrite(files[ITEMS_CSV], (row) => !hwTemplateIds.has(row.template_id));
+  return out;
+}
+/**
+ * Lane RS (#2008) came after this lane too: one cue each, and that cue's label, on three existing drills
+ * (OD-2026-11-15-011 ruling 3: a new version). Left out of this lane's set the same way; the first case below
+ * plans them on top and finds exactly those three drills as new versions. committedTemplateIssueSweep.test.ts
+ * checks what they change.
+ */
+const RS_MARK = '"draft":"AI selection, lane RS, 2026-11-20';
+const RS_SOURCE = '(AI selection, lane RS)';
+const LANE_RS_DRILLS = ['drl_146f4afdc88839', 'drl_39ed71de8c14cd', 'drl_af8541eacc70e5'];
+function withoutLaneRs(files: Record<string, string>): Record<string, string> {
+  const rewrite = (text: string, keep: (row: Row) => boolean, edit: (row: Row) => Row = (row) => row) => {
+    const header = readCsv(text).header;
+    return writeCsv(header, rowsOf(text).filter(keep).map(edit).map((row) => header.map((name) => row[name] ?? '')));
+  };
+  return {
+    ...files,
+    // Each of the three carries only lane RS's label; before lane RS it had none.
+    [DRILLS_CSV]: rewrite(files[DRILLS_CSV], () => true, (row) => (row.field_labels.includes(RS_MARK) ? { ...row, field_labels: '' } : row)),
+    [CUES_CSV]: rewrite(files[CUES_CSV], (row) => !(row.source_ref ?? '').endsWith(RS_SOURCE)),
+  };
+}
+/**
+ * Lane W4-8 (OD-2026-11-19-030; #2162) came after this lane too: AI-drafted library drills for the typed steps
+ * of the mixed templates, with their child rows, and the steps it linked to them. Left out the same way: the drills
+ * go, each linked step gets its typed line back (each drill quotes its line word for word in its source_ref; a
+ * line a scripted step held only as its block title stays there), and its template's 'items' label loses the
+ * lane's 'drill_id' part (only that part: a template can hold an owner's top-level 'items.drill_id', D-OQ99). A step
+ * that took its own stated time as its duration (#2177; its block_time range, its title's minutes or its details.time, #2162) gets its blank duration back, and the template's 'items' label
+ * loses the lane's 'duration_minutes' part; no assertion here depends on that part of the restore (those templates are
+ * not in this package's plan), which keeps the stripped files equal to the pre-lane files. typedLinesContent.test.ts
+ * checks the lane's rows, and reads block times the same way. A step whose contact level the lane changed by a ruling
+ * (LANE_W48_CONTACT: Phase 1 step 1, light_technical as D-OQ94; App Overwatch on #2201) gets its pre-lane level back,
+ * and its template's 'items' label loses the lane's 'contact_level' part; its 'contact_structure' label loses the
+ * lane's note (a source starting 'lane W4-8').
+ */
+/**
+ * The approved Weeks 1-8 pilot rewrite (lane CONTENT-1, 2026-12-11, PR 2651) came after lane W4-8 and reuses two of its
+ * warm-up drills as step 1 of 12 Monday-Thursday workouts. Those links are the rewrite's own choice, not W4-8's, so
+ * their template holds the rewrite's draft label on 'items' (not the lane's 'drill_id' part), and the check that an
+ * AI-drafted link is labelled still stands for them: such a template must carry it or the load throws. The drills go
+ * with the rest of lane W4-8, so the stripped files drop each such step (the pre-lane files had no such link).
+ */
+const CONTENT1_DRAFT = 'AI draft, lane CONTENT-1';
+const LANE_W48_CONTACT: Record<string, Record<number, string>> = { wtp_c2c4bec001a56b: { 1: 'none' } };
+const LANE_W48_LINE = /typed line of (?:wtp_[0-9a-f]{14} step \d+)(?:, wtp_[0-9a-f]{14} step \d+)*: '([^]*)'$/;
+function withoutLaneW48(files: Record<string, string>): Record<string, string> {
+  const laneDrills = new Map(rowsOf(files[DRILLS_CSV]).filter((row) => row.content_class.startsWith('AI DRAFT - lane W4-8')).map((row) => [row.drill_id, row]));
+  const rewrite = (text: string, keep: (row: Row) => boolean, edit: (row: Row) => Row = (row) => row) => {
+    const header = readCsv(text).header;
+    return writeCsv(header, rowsOf(text).filter(keep).map(edit).map((row) => header.map((name) => row[name] ?? '')));
+  };
+  const laneTimed = new Set(rowsOf(files[TEMPLATES_CSV])
+    .filter((row) => String(JSON.parse(row.field_labels || '{}').items?.duration_minutes?.basis ?? '').startsWith('lane W4-8'))
+    .map((row) => row.template_id));
+  const blockMinutes = (blockTime: unknown): string => {
+    const match = /^(\d{1,2}):(\d{2})\s*(?:–|-|to)\s*(\d{1,2}):(\d{2})$/.exec(typeof blockTime === 'string' ? blockTime : '');
+    if (!match) return '';
+    const [a, b, c, d] = match.slice(1).map(Number);
+    const inBound = (minutes: number) => Number.isInteger(minutes) && minutes >= 1 && minutes <= 90;
+    if (a <= 23 && c <= 23 && b < 60 && d < 60 && inBound(c * 60 + d - (a * 60 + b))) return String(c * 60 + d - (a * 60 + b));
+    if (b < 60 && d < 60 && inBound((c * 60 + d - (a * 60 + b)) / 60)) return String((c * 60 + d - (a * 60 + b)) / 60);
+    return '';
+  };
+  const typedAgain = (row: Row): Row => {
+    const drill = laneDrills.get(row.drill_id);
+    if (!drill) return row;
+    const line = LANE_W48_LINE.exec(drill.source_ref)?.[1];
+    if (line === undefined) throw new Error(`${drill.drill_id}: source_ref quotes no typed line`);
+    const details = row.details !== '' ? JSON.parse(row.details) : {};
+    const heldInTitle = details.block_title === line;
+    const titleMinutes = [...String(details.block_title ?? '').matchAll(/\((\d{1,2}) MIN\)/g)].map((match) => match[1]);
+    const timeMinutes = /^(\d{1,2}) min$/.exec(String(details.time ?? ''))?.[1];
+    const stated = [blockMinutes(details.block_time), ...(titleMinutes.length === 1 ? titleMinutes : []), ...(timeMinutes ? [timeMinutes] : [])];
+    const timed = laneTimed.has(row.template_id) && row.duration_minutes !== '' && stated.includes(row.duration_minutes);
+    const contact = LANE_W48_CONTACT[row.template_id]?.[Number(row.ordinal)] ?? row.contact_level;
+    return { ...row, drill_id: '', free_text_drill: heldInTitle ? '' : line, duration_minutes: timed ? '' : row.duration_minutes, contact_level: contact };
+  };
+  const content1Templates = new Set(rowsOf(files[TEMPLATES_CSV])
+    .filter((row) => String(JSON.parse(row.field_labels || '{}').items?.draft ?? '').startsWith(CONTENT1_DRAFT))
+    .map((row) => row.template_id));
+  const linkedTemplates = new Set(rowsOf(files[ITEMS_CSV]).filter((row) => laneDrills.has(row.drill_id)).map((row) => row.template_id));
+  const unlabelled = (row: Row): Row => {
+    if (!linkedTemplates.has(row.template_id)) return row;
+    const labels = JSON.parse(row.field_labels);
+    if (content1Templates.has(row.template_id)) return row; // labelled by the rewrite (checked above); its links are dropped from the items
+    if (!String(labels.items?.drill_id?.draft ?? '').startsWith('AI draft, lane W4-8')) {
+      throw new Error(`${row.template_id}: links lane W4-8 drills but holds no lane label`);
+    }
+    delete labels.items.drill_id;
+    if (String(labels.items.duration_minutes?.basis ?? '').startsWith('lane W4-8')) delete labels.items.duration_minutes;
+    if (String(labels.items.contact_level?.basis ?? '').startsWith('lane W4-8')) delete labels.items.contact_level;
+    const structure = labels.contact_structure?.sources;
+    if (Array.isArray(structure)) labels.contact_structure.sources = structure.filter((source: unknown) => !String(source).startsWith('lane W4-8'));
+    return { ...row, field_labels: JSON.stringify(labels) };
+  };
+  const out = { ...files };
+  for (const name of [DRILLS_CSV, CUES_CSV, STOPS_CSV, 'drill-library/seed_drill_scale_levels.csv']) {
+    out[name] = rewrite(files[name], (row) => !laneDrills.has(row.drill_id));
+  }
+  out[ITEMS_CSV] = rewrite(files[ITEMS_CSV], (row) => !(content1Templates.has(row.template_id) && laneDrills.has(row.drill_id)), typedAgain);
+  out[TEMPLATES_CSV] = rewrite(files[TEMPLATES_CSV], () => true, unlabelled);
+  return out;
+}
+const committedWithLaneRs = withoutLaneHw(withoutLaneW48(readDatasetFiles(SEED_DATA_DIR, FT1_PACKAGES)));
+const committed = withoutLaneRs(committedWithLaneRs);
+const ft1DrillIds = new Set(rowsOf(committed[DRILLS_CSV]).filter((row) => row.stage_keys === 'FT1').map((row) => row.drill_id));
+const ft1TemplateIds = new Set(rowsOf(committed[TEMPLATES_CSV]).filter((row) => row.stage_keys === 'FT1').map((row) => row.template_id));
+// Every Backbone template (stage_keys not blank): FT1's 33 plus lane YR's youth and recreational ones.
+const backboneTemplateIds = new Set(rowsOf(committed[TEMPLATES_CSV]).filter((row) => row.stage_keys !== '').map((row) => row.template_id));
+// Every Backbone drill (stage_keys not blank): FT1's 131 plus lane L2b's 256, all new to a library loaded before them.
+const backboneDrillIds = new Set(rowsOf(committed[DRILLS_CSV]).filter((row) => row.stage_keys !== '').map((row) => row.drill_id));
+const existingDrills = rowsOf(committed[DRILLS_CSV]).filter((row) => !backboneDrillIds.has(row.drill_id));
+const existingTemplates = rowsOf(committed[TEMPLATES_CSV]).filter((row) => !backboneTemplateIds.has(row.template_id));
+/** The pre-Backbone drills lane R7 drafted (their labels carry its marker): the only existing drills that plan as new versions. */
+const R7_EXISTING_DRILLS = existingDrills.filter((row) => row.field_labels.includes('AI draft, lane R7, 2026-11-30')).map((row) => row.drill_id).sort();
+// Every committed track, block and block session: FT1's and lane YR's (counted from the files, never pinned).
+const committedTracks = rowsOf(committed[TRACKS_CSV]);
+
+/**
+ * The state before this lane: the committed files with the FT1 rows taken out and the three
+ * label columns removed from the two root files, as they were written before.
+ */
+function beforeFiles(): Record<string, string> {
+  return {
+    [DRILLS_CSV]: reshape(committed[DRILLS_CSV], (row) => !backboneDrillIds.has(row.drill_id), LABEL_COLUMNS),
+    [CUES_CSV]: reshape(committed[CUES_CSV], (row) => !backboneDrillIds.has(row.drill_id)),
+    [STOPS_CSV]: reshape(committed[STOPS_CSV], (row) => !backboneDrillIds.has(row.drill_id)),
+    'drill-library/seed_drill_scale_levels.csv': reshape(committed['drill-library/seed_drill_scale_levels.csv'], (row) => !backboneDrillIds.has(row.drill_id)),
+    'drill-library/seed_drill_secondary_skills.csv': committed['drill-library/seed_drill_secondary_skills.csv'],
+    [TEMPLATES_CSV]: reshape(committed[TEMPLATES_CSV], (row) => !backboneTemplateIds.has(row.template_id), [...LABEL_COLUMNS, 'details']),
+    [ITEMS_CSV]: reshape(committed[ITEMS_CSV], (row) => !backboneTemplateIds.has(row.template_id), ['details']),
+  };
+}
+
+async function plan(organizationId: string, actorAccountId: string, files: Record<string, string>): Promise<ImportPlan> {
+  return planImport({ client, organizationId, actorAccountId, files });
+}
+
+async function applyCommitted(organizationId: string, actorAccountId: string, files: Record<string, string>) {
+  const hash = (await plan(organizationId, actorAccountId, files)).planHash;
+  await client.query('BEGIN');
+  try {
+    const result = await applyImport({ client, organizationId, actorAccountId, files, expectedPlanHash: hash });
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  }
+}
+
+describe('FT1 content added to a loaded library', () => {
+  const ORG = 'ft1_gym';
+  let admin: string;
+
+  beforeAll(async () => {
+    admin = await createGym(ORG);
+    await applyCommitted(ORG, admin, readDatasetFiles(SEED_DATA_DIR, REGISTRIES));
+    // The library and templates as they were loaded before this lane: no label columns, no FT1 rows.
+    await applyCommitted(ORG, admin, beforeFiles());
+  });
+
+  it('plans the whole committed set with every existing drill and template unchanged and only the FT1 rows new', async () => {
+    const result = await plan(ORG, admin, committed);
+    // Lane R7 (OD-2026-11-29-002) drafts exit_condition and correction_path on pre-Backbone drills too; each such drill carries the R7 marker
+    // in its labels, which the "before" files leave out, so it plans as a new version (App Overwatch's answer A on #2295). Counted from the CSV.
+    expect(result.counts['drill-library']).toEqual({ new: 387, new_version: R7_EXISTING_DRILLS.length, unchanged: 119 - R7_EXISTING_DRILLS.length, absent: 0, reject: 0 });
+    expect(result.units.filter((unit) => unit.dataset === 'drill-library' && unit.outcome === 'new_version').map((unit) => unit.key).sort()).toEqual(R7_EXISTING_DRILLS);
+    expect(backboneDrillIds.size).toBe(387);
+    expect(existingDrills).toHaveLength(119);
+    expect(result.counts['workout-templates']).toEqual({ new: backboneTemplateIds.size, new_version: 0, unchanged: existingTemplates.length, absent: 0, reject: 0 });
+    expect(result.counts['training-tracks']).toEqual({ new: committedTracks.length, new_version: 0, unchanged: 0, absent: 0, reject: 0 });
+    expect(committedTracks.filter((row) => row.stage_keys === 'FT1')).toHaveLength(1);
+    expect(ft1DrillIds.size).toBe(131);
+    expect(ft1TemplateIds.size).toBe(33);
+    expect(result.blocking).toEqual([]);
+    // With lane RS's rows on top, its three drills, and only they, plan as new versions of drills already loaded.
+    const withLaneRs = await plan(ORG, admin, committedWithLaneRs);
+    const withRsExpected = [...new Set([...LANE_RS_DRILLS, ...R7_EXISTING_DRILLS])].sort();
+    expect(withLaneRs.counts['drill-library']).toEqual({ new: 387, new_version: withRsExpected.length, unchanged: 119 - withRsExpected.length, absent: 0, reject: 0 });
+    expect(withLaneRs.units.filter((unit) => unit.dataset === 'drill-library' && unit.outcome === 'new_version').map((unit) => unit.key).sort())
+      .toEqual(withRsExpected);
+    expect(withLaneRs.blocking).toEqual([]);
+  });
+
+  it('loads it, stores a blank setup as an empty string, and finds the next plan unchanged', async () => {
+    await applyCommitted(ORG, admin, committed);
+    const { rows } = await observer.query<{ nulls: string; blanks: string; total: string }>(
+      `select count(*) filter (where standard_setup is null or execution is null) as nulls,
+              count(*) filter (where standard_setup = '' or execution = '') as blanks,
+              count(*) as total
+         from pilot.drill_library where organization_id = $1 and drill_id = any($2::text[])`,
+      [ORG, [...ft1DrillIds]],
+    );
+    expect(Number(rows[0].total)).toBe(131);
+    expect(Number(rows[0].nulls)).toBe(0);
+    // No FT1 drill loads with a blank setup or steps: the drafts Jason approved fill them (OD-2026-11-12-005 ruling 3).
+    expect(Number(rows[0].blanks)).toBe(0);
+    const again = await plan(ORG, admin, committed);
+    expect(again.blocking).toEqual([]);
+    expect(again.changes).toBe(0);
+  });
+
+  it('keeps every committed track, block and block session, with the 8 blocks and 40 sessions of the FT1 track among them', async () => {
+    const { rows } = await observer.query<{ blocks: string; sessions: string; ft1_blocks: string; ft1_sessions: string }>(
+      `select (select count(*) from pilot.track_blocks where organization_id = $1) as blocks,
+              (select count(*) from pilot.track_block_sessions where organization_id = $1) as sessions,
+              (select count(*) from pilot.track_blocks where organization_id = $1 and track_id = 'trk_d104860a7eccef') as ft1_blocks,
+              (select count(*) from pilot.track_block_sessions where organization_id = $1 and track_id = 'trk_d104860a7eccef') as ft1_sessions`,
+      [ORG],
+    );
+    expect(rows[0]).toEqual({
+      blocks: String(rowsOf(committed[BLOCKS_CSV]).length),
+      sessions: String(rowsOf(committed[SESSIONS_CSV]).length),
+      ft1_blocks: '8',
+      ft1_sessions: '40',
+    });
+  });
+});

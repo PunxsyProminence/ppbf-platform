@@ -1,0 +1,454 @@
+/* ===========================================================================
+   PPBF NEUTRAL FOUNDATION
+   ---------------------------------------------------------------------------
+   Structure, accessibility and responsive mechanics. NO AESTHETIC.
+
+   This file prescribes no colour, no material, no texture, no typeface
+   personality and no page ground. It cannot make a screen look like anything.
+   That is the point: the visual identity lives in design-system/current/,
+   and swapping it must not disturb anything in here.
+
+   WHY THIS EXISTS. Until 2026-08-23 one 3,575-line sheet held the mechanics
+   and the "Leather & Brass" identity together in a single unlayered :root,
+   and apps/web/app/globals.css imported it whole. So the aesthetic controlled
+   the app by construction -- not through any page's choice -- and there was
+   no way to retire it without also taking the spacing scale, the type ladder
+   and the tap-target floor with it.
+
+   THE NAMES ARE THE CONTRACT. Every token below is copied VERBATIM from the
+   legacy sheet, values and comments intact, because 5,884 call sites across
+   apps/web already use these exact names (4,089 spacing, 977 type, 759
+   radius, 59 tap). Renaming any of them is not a refactor, it is a rewrite of
+   the application. foundationMatchesLegacy.test.ts now checks only the --tap,
+   --t-md and --focus floors in both sheets, not general equality.
+
+   WHAT MAY BE ADDED HERE. Only things that are true of any visual system:
+   box sizing, focus visibility, minimum control size, spacing/type/radius
+   mechanics, form geometry, disabled affordance, screen-reader utilities,
+   reduced motion, print legibility. If a rule could not survive a complete
+   change of look, it does not belong in this file.
+   =========================================================================== */
+
+:root {
+  /* --- Proportion — φ ---------------------------------------------------
+     Law 8. Every measurement in the system descends from the golden ratio.
+     Type climbs by √φ (1.272) so adjacent steps stay usable; space and radius
+     follow the Fibonacci sequence, which converges on φ; layout splits at
+     38.2 / 61.8. Nothing is sized by eye. */
+  --phi: 1.618;
+  --phi-inv: 0.618;
+  --phi-2: 2.618;     /* φ²  */
+  --root-phi: 1.272;  /* √φ  */
+
+  /* Type ladder — √φ steps from a 15px base */
+  --t-xs:  11.8px;   /* 15 ÷ √φ    · captions, mono labels        */
+  --t-sm:  15px;     /* base       · body copy                   */
+  --t-md:  19.1px;   /* 15 × √φ    · KIOSK MINIMUM (Law 5)        */
+  --t-lg:  24.3px;   /* 15 × φ     · panel headings               */
+  --t-xl:  30.9px;   /* 15 × φ√φ   · screen titles                */
+  --t-2xl: 39.3px;   /* 15 × φ²    · command headers              */
+  --t-3xl: 50px;     /* 15 × φ²√φ  · mottos                       */
+  --t-4xl: 63.6px;   /* 15 × φ³    · display                      */
+  --t-5xl: 80.9px;   /* 15 × φ³√φ  · hero, one per screen at most */
+
+  /* Space + radius — Fibonacci */
+  --s1: 3px;  --s2: 5px;  --s3: 8px;  --s4: 13px;
+  --s5: 21px; --s6: 34px; --s7: 55px; --s8: 89px;
+  --r-sm: 5px; --r-md: 8px; --r-lg: 13px; --r-xl: 21px; --r-pill: 999px;
+
+  /* Layout — the golden section */
+  --split-minor: 38.2%;
+  --split-major: 61.8%;
+
+  /* --- Ergonomics ------------------------------------------------------- */
+  --tap: 55px;        /* Fibonacci, and comfortably above the 44px WCAG floor */
+  /* Colour comes from whichever scope this is used in, with the foundation
+     supplying its own channels as the var() fallback. The fallback is what
+     keeps this layer independent: with no theme loaded --brass-400-rgb does
+     not exist and the ring is still the visible one it always was, so the
+     foundation does not depend on the theme. With a theme loaded, a scope
+     that redefines the brass ramp moves the focus ring with it instead of
+     leaving one legacy-gold ring inside a re-skinned room. */
+  --focus: 0 0 0 3px rgb(var(--brass-400-rgb, 212 175 74) / .55);
+
+  /* --- Motion — Law 8 applied to time ------------------------------------
+     Durations were the one axis still picked by eye (.12s, .28s, .34s, .42s,
+     .6s — no relationship to each other or to anything else in the system).
+     They are Fibonacci milliseconds now, the same series that governs space,
+     so a drawer opening and a gutter measuring 21px come from one source.
+
+     Easings are named for the PHYSICS, not for a curve. Nothing in this
+     building floats: a stamp is driven down by a hand and stops dead against
+     the paper, a drawer drags on its runners, a hung sign swings past level
+     before it settles. `ease` describes none of that, which is why every
+     skeuomorphic surface that uses it feels like software. */
+  --m-instant:  55ms;   /* state flip — pressed, checked. Perceived as "now" */
+  --m-quick:    89ms;   /* hover, focus ring, small colour shift */
+  --m-base:    144ms;   /* the default: buttons, tags, tiles */
+  --m-settle:  233ms;   /* something with mass arriving — a sheet, a panel */
+  --m-travel:  377ms;   /* something crossing distance — a drawer, a peeled corner */
+  --m-swing:   610ms;   /* a pendulum: gloves, a hung sign, the bell */
+
+  /* Driven and stopped: fast off the mark, dead halt. No overshoot — a stamp
+     does not bounce off paper, and a latch does not wobble shut. */
+  --e-stamp:  cubic-bezier(.2, .9, .1, 1);
+  /* Mass arriving under friction — decelerates long, never quite bounces. */
+  --e-settle: cubic-bezier(.16, .84, .28, 1);
+  /* Runners and grit: reluctant to start, then steady. */
+  --e-drawer: cubic-bezier(.45, .05, .35, 1);
+  /* Mechanical linkage — a lever is close to linear with a snap at the end. */
+  --e-lever:  cubic-bezier(.6, .04, .78, .9);
+  /* Pendulum: overshoots level, comes back. The one curve allowed to pass 1. */
+  --e-swing:  cubic-bezier(.34, 1.56, .64, 1);
+}
+
+/* ================================================================ RESET == */
+/* Border-box everywhere. Structural, and independent of any look. */
+*, *::before, *::after { box-sizing: border-box; }
+
+/* ========================================================= ACCESSIBILITY == */
+
+/* Visible focus is a functional requirement, not decoration. The RING COLOUR
+   is deliberately `currentColor` here rather than the legacy brass --focus:
+   a foundation must not choose a colour. A theme overrides this with its own
+   ring; if no theme loads, focus is still visible, which is the state that
+   matters. */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 2px;
+}
+
+/* Controls stay reachable by a thumb on the gym floor. --tap is the kiosk
+   figure; the 44px floor is the WCAG minimum every surface must clear. */
+:where([data-surface="kiosk"]) :where(button, [role="button"], input, select, textarea) {
+  min-block-size: var(--tap);
+}
+
+/* ---------------------------------------------------------------------------
+   THE OTHER HALF OF THE GYM-FLOOR FLOOR: THE TYPE.
+
+   Law 5 sets --t-md as the KIOSK MINIMUM and FRONTEND_STYLE_CONTRACT repeats
+   it: 55px targets and 19.1px type on a gym-floor surface. The target half has
+   been enforced above since the sweep that found a session-duration field at
+   36px. The type half was never written, and the gap was invisible for a
+   different reason than the usual one: every one of these voices pins a
+   LITERAL px size, so there is no var() in any of them for a token, a ramp or
+   a scope override to point somewhere else. FOUR of the six do it through a
+   `font:` SHORTHAND, which additionally welds the size to the family and the
+   weight -- .t-eyebrow `650 11px/1` (legacy/ppbf-leather-brass.css:675),
+   .t-label `650 11px/1` (:682), .t-data `650 13px/1.5` (:685) and .badge
+   `700 11px/1` (:807). The other TWO are ordinary declarations: .t-body
+   `font-size: 14px` (:679) and .t-muted `font-size: 12.5px` (:680). An earlier
+   version of this paragraph said the shorthand explained all six; it explains
+   four, and the literal explains all six, which is the fact the rules below
+   actually turn on.
+
+   Measured in Chromium on the athlete dashboard at 412x915, every element of
+   each voice counted: .t-eyebrow 3 at 11px, .t-label 25 at 11px, .t-muted 7 at
+   12.5px, .t-body 4 of 6 at 14px. Those are desk sizes, read at arm's length
+   on a tablet bolted to a wall, by a fourteen-year-old who has just come off
+   the bag. .badge was NOT in that count and is not claimed as measured -- its
+   11px is the value its rule declares (:807). It does render on the route:
+   every goal card prints one (components/AthleteWorkspace.tsx:2691, through
+   getGoalStatusBadge at :424).
+
+   WHAT THIS FLOOR CANNOT REACH, AND WHY IT DOES NOT REACH FOR IT. Seventeen of
+   the nineteen `.t-data` figures on that same page are pinned by an INLINE
+   `style={{ fontSize: 'var(--t-sm)' }}` or `--t-xs` at the call site -- the
+   RPE 0-10 buttons a child taps between rounds, the readiness readout, the
+   pain severity readout -- and an inline declaration beats every stylesheet
+   rule that is not !important. This floor deliberately does not reach for
+   !important: the same hammer would pull the legitimately LARGER inline
+   headings on the same page down to it. Those call sites are a component
+   change with its own slice, listed on this rule's PR, which is why this floor
+   moves 2 of the 19 data figures and says so rather than claiming 19.
+
+   THE VOICES MOVE, LAW 5 DOES NOT. Ruled by the visual owner's design lane on
+   2026-09-23 against the alternative of relaxing the 19.1px figure, and the
+   ruling is the conservative one: the law is what a surface owes a reader, and
+   RefusalStamp already sizes its explanatory prose at --t-md on exactly this
+   reasoning -- it may be the only text an athlete sees on the floor tablet.
+
+   SPECIFICITY IS DELIBERATE AND IT IS THE MINIMUM THAT WORKS. `:where()` --
+   which every other rule in this file uses so a theme can always win -- has
+   zero specificity and would lose to the (0,1,0) voice it is correcting, so
+   this floor would not exist. (0,2,0) beats the voice and still loses to a
+   scope rule at (0,3,0), which is the escape hatch: a route that genuinely
+   needs a different size can still take it, in one visible place, on purpose.
+
+   EVERYTHING ELSE THAT MOVES WITH THE SIZE, stated here because a reader can
+   see the font-size lines below at a glance and will not see these. SEVEN
+   line-heights change and THREE OF THEM GO DOWN. That is deliberate: leading
+   is a ratio, so carrying .t-body's 1.62 up to 19.1px would add about 5px of
+   gap to every line of prose on a screen whose type has just grown 36%.
+
+     .t-eyebrow  1     -> 1.2    (legacy/ppbf-leather-brass.css:675, `11px/1`)
+     .t-label    1     -> 1.2    (:682, `11px/1`)
+     .t-body     1.62  -> 1.5    (:679)                                  DOWN
+     .t-muted    1.55  -> 1.45   (:680)                                  DOWN
+     .badge      1     -> 1.15   (:807, `11px/1`)
+     .badge i    1     -> 1.15   (:813)
+     .t-data     1.5   -> 1.15   (:685, `13px/1.5`)                      DOWN
+
+   THREE trackings come in, not the two the rules below name. .t-eyebrow .16em
+   -> .08em (:676) and .t-label .13em -> .06em (:683) are named there; .badge
+   .1em -> .05em (:807) is the same halving for the same reason and was not,
+   so a reader of the earlier version concluded the badge was untouched.
+
+   NOT A DESKTOP CHANGE. Nothing here reaches an element that is not inside a
+   [data-surface="kiosk"] subtree, so the coach and admin ladders are untouched.
+   src/design/kioskTypeFloor.test.ts holds both halves of that claim.        */
+[data-surface="kiosk"] .t-eyebrow {
+  font-size: var(--t-md);
+  line-height: 1.2;
+  /* Wide tracking is a desk affordance. At 19.1px on a tablet it costs line
+     length that the small screen does not have, so the eyebrow and the label
+     come in from .16em / .13em. */
+  letter-spacing: 0.08em;
+}
+[data-surface="kiosk"] .t-label {
+  font-size: var(--t-md);
+  line-height: 1.2;
+  letter-spacing: 0.06em;
+}
+[data-surface="kiosk"] .t-body {
+  font-size: var(--t-md);
+  line-height: 1.5;
+}
+[data-surface="kiosk"] .t-muted {
+  font-size: var(--t-md);
+  line-height: 1.45;
+}
+[data-surface="kiosk"] .badge {
+  font-size: var(--t-md);
+  line-height: 1.15;
+  letter-spacing: 0.05em;
+}
+[data-surface="kiosk"] .badge i {
+  font-size: var(--t-md);
+  line-height: 1.15;
+}
+[data-surface="kiosk"] .t-data {
+  font-size: var(--t-lg);
+  line-height: 1.15;
+}
+/* The largest sanctioned data rung keeps its own size. Without this
+   restatement the rule above -- (0,2,0) against its (0,1,0) -- would pull
+   .t-data--xl DOWN from 30.9px to 24.3px, which is a floor shrinking a figure
+   it was never about.
+
+   .t-data--lg IS NOT RESTATED, and the absence is the decision rather than an
+   oversight. It asks for --t-lg (legacy/ppbf-leather-brass.css:690) and the
+   kiosk .t-data rule above also resolves --t-lg, so a restatement would set
+   the value that already wins whichever of the two the cascade picks -- on
+   `.t-data.t-data--lg` and on a bare `.t-data--lg` alike. The restatement was
+   written, measured to be a no-op, and removed together with the guard
+   assertion that was its only consumer; a rule whose sole effect is to satisfy
+   its own test is a rule that reports health it is not providing. If the kiosk
+   .t-data rung ever moves off --t-lg, --lg needs its restatement back, and
+   this paragraph is the note that says so. */
+[data-surface="kiosk"] .t-data--xl { font-size: var(--t-xl); }
+
+/* THE STATE VOICES, kiosk text-size sweep part A (research findings F-3, F-4,
+   A-1, A-2, A-3, 2026-11-22; re-checked at fce92a04, 2026-11-23). The alert,
+   empty-state and working voices pin desk sizes in the legacy sheet --
+   .alert-title 12px, .alert-msg and .empty-msg --t-sm (15px), .empty-title
+   14px, .working 11px -- and no kiosk rule reached them. They are what a
+   failed load, an empty list or a slow read SAYS on the floor tablet: the
+   parent Safety Status panels, the athlete home's "Could not load" alerts and
+   SafeSport box, My Film's alerts and "Loading...". Same weight and same
+   unlayered placement as the voices above; kioskTypeFloor.test.ts guards them.
+   .stat-label and .gauge-cap are left for part B: they sit inside gauges and
+   stat tiles whose layout needs a look on a screen first. */
+[data-surface="kiosk"] .alert-title {
+  font-size: var(--t-md);
+  line-height: 1.2;
+  letter-spacing: 0.06em;
+}
+[data-surface="kiosk"] .alert-msg {
+  font-size: var(--t-md);
+  line-height: 1.5;
+}
+[data-surface="kiosk"] .empty-title {
+  font-size: var(--t-md);
+  line-height: 1.3;
+}
+[data-surface="kiosk"] .empty-msg {
+  font-size: var(--t-md);
+  line-height: 1.5;
+}
+[data-surface="kiosk"] .working {
+  font-size: var(--t-md);
+}
+/* The ◴ mark before "Loading..." is pinned at 13px by the legacy sheet's
+   `.working::before`; on the tablet it grows with the line it leads.
+   (0,2,1) here beats that (0,1,1) whatever the order. */
+[data-surface="kiosk"] .working::before {
+  font-size: var(--t-md);
+}
+
+/* THE TAB PLAQUES, kiosk text-size sweep part A (finding N-1, 2026-11-23).
+   uiStyles.tabButtonBase carries min-h-[44px]; the 55px kiosk floor for bare
+   buttons lives in @layer base (apps/web/app/globals.css), where a utility on
+   the element outranks it, so the coach home tabs stayed at about 44px.
+   Unlayered and kiosk-scoped like the type floor: desk tab rows keep 44px. */
+[data-surface="kiosk"] .tab-rail button {
+  min-height: var(--tap);
+}
+
+/* THE CAPTIONS AND THE TRAINING CARD, kiosk text-size sweep part B (lane
+   KIOSK-SWEEP-B, 2026-11-23). Part A left these: .stat-label and .gauge-cap
+   are --t-xs (11.8px, legacy sheet :1171 and :1230), and the Training Card
+   pins literal px through `font:` shorthands -- .tcard-sub 11px (:2745),
+   .tcard-count span 9.5px (:2750), .tcard-stamp 10px (:2760),
+   .tcard-seal-lbl 9px (:2792), .tcard-legend 10.5px (:2867). The card's empty
+   state wears .empty-title / .empty-msg and is already floored by part A.
+   Same placement and weight as the voices above: unlayered, kiosk-scoped,
+   (0,2,0) against their (0,1,0), so the shorthand's size is replaced and its
+   family and weight are not. Tracking comes in with the size, as on
+   .t-eyebrow, because wide tracking costs line length the tablet lacks.
+   kioskTypeFloor.test.ts guards each of these. */
+[data-surface="kiosk"] .stat-label,
+[data-surface="kiosk"] .gauge-cap {
+  font-size: var(--t-md);
+  line-height: 1.25;
+  letter-spacing: 0.05em;
+}
+[data-surface="kiosk"] .tcard-sub {
+  font-size: var(--t-md);
+  letter-spacing: 0.04em;
+}
+[data-surface="kiosk"] .tcard-count span {
+  font-size: var(--t-md);
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+}
+[data-surface="kiosk"] .tcard-stamp {
+  font-size: var(--t-md);
+}
+[data-surface="kiosk"] .tcard-seal-slot .tcard-seal-lbl {
+  font-size: var(--t-md);
+  letter-spacing: 0.05em;
+}
+[data-surface="kiosk"] .tcard-legend {
+  font-size: var(--t-md);
+}
+
+/* ---------------------------------------------------------------------------
+   THE SAME FLOOR, ON THE CONTROLS.
+
+   Law 5's 19.1px is a property of the SURFACE, not of six class names. The
+   rules above only reach text that wears one of those classes, and the label
+   on a button wears none of them, so after the voices moved the gym floor
+   still had desk-sized controls on it. Swept before this rule was written:
+
+     app/schedule/page.tsx  three review controls at
+                           `text-[length:var(--t-xs)]`, 11.8px. That utility no
+                           longer stands at those call sites -- it was inert
+                           once this rule landed, and a class naming a size the
+                           surface forbids is worse than no class; the reason
+                           is recorded at the page's own kiosk marker.
+     components/CoachMilestoneMarker.tsx:173 `text-[length:var(--t-sm)]`, 15px
+     .btn                  15px (legacy/ppbf-leather-brass.css:828) -- every
+                           button on every kiosk surface that carries no size
+                           of its own
+     .btn--lever           12px (:2308)
+     .input/.select/.textarea  15px (:907)
+     .btn--kiosk           19px (:878) -- the opt-in kiosk button, 0.1px short
+                           of the figure it is named after
+
+   A STYLESHEET RULE RATHER THAN FORTY CALL-SITE EDITS. The five gym-floor
+   surfaces -- the whole /athlete subtree, /coach/floor-groups,
+   /coach/recognition, /coach/visualization and /schedule -- carry 133 control
+   or control-classed elements between them. Putting the floor at 133 call
+   sites puts it in 133 places that can each drift back, which is exactly how
+   the TAP floor failed the first time: .btn--kiosk and .input--kiosk existed
+   all along and were opt-in per control, and a session-duration field on a
+   child's screen sat at 36px through three accessibility sweeps.
+
+   AND IT DOES NOT DRAG LARGER TEXT DOWN, which is what the lane was protecting
+   when it refused a broad !important. This rule is UNLAYERED and Tailwind's
+   utilities sit in `@layer utilities`, so it beats a `text-[length:...]` at a
+   call site whatever that call site says -- a ceiling as well as a floor. It
+   was therefore only safe to write after counting. Of those 133 controls, SIX
+   declared a text size at all when the sweep ran, and not one asked for more
+   than --t-md: the four undersized ones listed above, plus
+   components/CoachRecognitionPad.tsx:226 and :261, which already sat at --t-md.
+   With the three stale /schedule utilities gone the count is THREE, and the
+   statement that matters is unchanged either way -- nothing on a gym-floor
+   surface is pulled down by this rule. A control that genuinely needs to be
+   larger keeps the same two escape hatches the voices have: a scope rule at
+   (0,3,0), or an inline style.
+
+   WHAT IT STILL CANNOT REACH, counted across all five surfaces rather than the
+   one page: 59 inline `style={{ fontSize: ... }}` pins, 31 of them below
+   --t-md (23 at --t-sm, 7 at --t-xs, one clamp that bottoms out at --t-sm).
+   An inline declaration beats every stylesheet rule that is not !important,
+   and the hammer that would reach them would also pull the 18 legitimately
+   LARGER inline pins (10 --t-lg, 7 --t-xl, 1 --t-2xl) down to 19.1px. Those
+   are a component slice of their own. So are the 79 ordinary non-control
+   texts on these surfaces that sit below --t-md -- prose, list items and
+   definition values that wear no semantic voice class. This rule claims the
+   controls and says so, rather than claiming the surface.
+
+   Checkboxes, radios and range inputs are inside the bare `input` selector and
+   are left there on purpose: their box is not font-relative in any engine, so
+   the declaration is inert on them rather than a geometry change nobody asked
+   for. The tap floor in apps/web/app/globals.css excludes them for the
+   opposite reason -- a 44px checkbox IS a layout bug.                      */
+[data-surface="kiosk"] .btn,
+[data-surface="kiosk"] .input,
+[data-surface="kiosk"] .select,
+[data-surface="kiosk"] .textarea,
+[data-surface="kiosk"] button,
+[data-surface="kiosk"] [role="button"],
+[data-surface="kiosk"] input,
+[data-surface="kiosk"] select,
+[data-surface="kiosk"] textarea {
+  font-size: var(--t-md);
+}
+
+/* A disabled control must be distinguishable without relying on colour. */
+:where(button, input, select, textarea):disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* Screen-reader-only text: present to assistive technology, absent visually.
+   Law 3 leans on this -- a state carries a glyph AND a label, and the label
+   is frequently only here. */
+.sr-only {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ================================================================ MOTION == */
+/* Honouring the OS setting is an accessibility obligation, so it lives here
+   rather than in a theme where a redesign could drop it. Durations collapse
+   to near-zero instead of 0s: a real 0s can cancel transitionend handlers
+   that code depends on firing. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ================================================================= PRINT == */
+/* Board packets and safety records get printed. Legibility on paper is a
+   functional requirement; the ink a theme uses is not this file's business. */
+@media print {
+  *, *::before, *::after {
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+}

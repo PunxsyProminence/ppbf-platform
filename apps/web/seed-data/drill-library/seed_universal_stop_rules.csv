@@ -1,0 +1,2 @@
+organization_id,universal_rule_id,ordinal,condition_text,rule_kind,applies_to_contact_levels
+{{PPBF_ORG_ID}},ust_57413ec14acab2,1,Stop the drill for any injury.,safety,

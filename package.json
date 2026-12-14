@@ -1,0 +1,32 @@
+{
+  "name": "ppbf-platform",
+  "version": "2.0.0",
+  "private": true,
+  "engines": {
+    "node": "22.x"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm --workspace web run dev --",
+    "build": "npm --workspace web run build",
+    "start": "npm --workspace web run start --",
+    "lint": "npm --workspace web run lint",
+    "typecheck": "npm --workspace web run typecheck",
+    "mutation:prove": "node scripts/mutate.mjs",
+    "test": "npm --workspace web run test --",
+    "test:migrations": "npm --workspace web run test:migrations --",
+    "design:manifest": "node design-system/build-manifest.mjs",
+    "shots": "npm --workspace web run shots --",
+    "deep:audit": "powershell -ExecutionPolicy Bypass -File ./scripts/deep-audit.ps1"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "csv-parse": "^7.0.3",
+    "sharp": "^0.35.6",
+    "tsx": "^4.23.15",
+    "typescript": "^5"
+  }
+}

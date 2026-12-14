@@ -1,0 +1,417 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "name": "PPBF Design System — Golden Era V1",
+  "description": "The design system for the Punxsy Prominence Boxing and Fitness platform. The active look is Golden Era V1 (../docs/GOLDEN-ERA-V1-CONTRACT.md): current/ppbf-theme.css imports current/ppbf-golden-era.css, which imports the retired Leather & Brass sheet (legacy/ppbf-leather-brass.css) as its base and overrides part of it. Laws 1, 4, 6 and 8 below are retired (OD-2026-09-28-009); laws 2, 3, 5 and 7 stand. build-manifest.mjs hardcodes the laws and the display voice. It generates the stylesheets, rooms and tokens by following the import chain from ppbf.css in the order the browser loads it, so a token declared in more than one sheet has the value of the last one, and it reads top-level :root blocks only, so print and other media overrides are not recorded.",
+  "license": "MIT",
+  "generatedBy": "design-system/build-manifest.mjs",
+  "entryPoints": {
+    "stylesheet": "ppbf.css",
+    "fonts": "legacy/legacy-fonts.css",
+    "sound": "ppbf-sound.js",
+    "gallery": "index.html",
+    "documentation": "README.md"
+  },
+  "paths": {
+    "previewsReference": "../ppbf.css",
+    "stylesheetImports": "./legacy/legacy-fonts.css",
+    "fontsReference": "fonts/*.woff2",
+    "absolutePaths": "none",
+    "externalRequests": "none"
+  },
+  "laws": [
+    "Brass is the chassis, never the message.",
+    "Saturated colour means safety or status. Nothing else may use it, except red, the club's colour (OD-2026-09-29-001); --locked still means a medical stop.",
+    "Colour is never the only channel — glyph + uppercase label, always.",
+    "Six voices, each with a job. Display is wood type, not stencil.",
+    "Kiosk-first sizing — 55px targets, 19.1px type on the gym floor.",
+    "Every screen is a room, and every panel in it is a real object.",
+    "Refusal is a stamp, not an error toast.",
+    "Proportion descends from φ. Nothing is sized by eye."
+  ],
+  "stylesheets": [
+    {
+      "path": "foundation/ppbf-foundation.css",
+      "role": "foundation",
+      "note": "Structure, accessibility and responsive mechanics. No look.",
+      "tokensDeclared": 41
+    },
+    {
+      "path": "legacy/legacy-fonts.css",
+      "role": "legacy",
+      "note": "Retired Leather & Brass (2026-08-23, legacy/README.md). Still loaded: the Golden Era sheet imports the Leather & Brass sheet as its base, and that sheet imports the legacy fonts.",
+      "tokensDeclared": 0
+    },
+    {
+      "path": "legacy/ppbf-leather-brass.css",
+      "role": "legacy",
+      "note": "Retired Leather & Brass (2026-08-23, legacy/README.md). Still loaded: the Golden Era sheet imports the Leather & Brass sheet as its base, and that sheet imports the legacy fonts.",
+      "tokensDeclared": 144
+    },
+    {
+      "path": "current/ppbf-golden-era.css",
+      "role": "current",
+      "note": "Golden Era V1, the current look (../docs/GOLDEN-ERA-V1-CONTRACT.md).",
+      "tokensDeclared": 12
+    },
+    {
+      "path": "current/ppbf-theme.css",
+      "role": "seam",
+      "note": "The theme seam: the one import that decides the look.",
+      "tokensDeclared": 0
+    },
+    {
+      "path": "ppbf.css",
+      "role": "entry",
+      "note": "The one stylesheet pages load; imports only.",
+      "tokensDeclared": 0
+    }
+  ],
+  "rooms": [
+    {
+      "class": "room--office",
+      "name": "office"
+    },
+    {
+      "class": "room--floor",
+      "name": "floor"
+    },
+    {
+      "class": "room--board",
+      "name": "board"
+    },
+    {
+      "class": "room--file",
+      "name": "file"
+    },
+    {
+      "class": "room--clinic",
+      "name": "clinic"
+    },
+    {
+      "class": "room--night",
+      "name": "night"
+    }
+  ],
+  "type": {
+    "displayVoice": "Alfa Slab One",
+    "faces": [
+      "Alfa Slab One",
+      "Oswald",
+      "Special Elite",
+      "Caveat",
+      "UnifrakturCook"
+    ],
+    "files": [
+      "alfa-slab-one-400.woff2",
+      "caveat-var.woff2",
+      "oswald-var.woff2",
+      "special-elite-400.woff2",
+      "unifrakturcook-700.woff2"
+    ],
+    "totalBytes": 186032,
+    "licence": "SIL OFL 1.1 — all faces free and self-hosted, no CDN"
+  },
+  "tokenCounts": {
+    "total": 152,
+    "type": 9,
+    "space": 8,
+    "motionDurations": 6,
+    "motionEasings": 5,
+    "fonts": 8
+  },
+  "tokens": {
+    "--phi": "1.618",
+    "--phi-inv": "0.618",
+    "--phi-2": "2.618",
+    "--root-phi": "1.272",
+    "--t-xs": "11.8px",
+    "--t-sm": "15px",
+    "--t-md": "19.1px",
+    "--t-lg": "24.3px",
+    "--t-xl": "30.9px",
+    "--t-2xl": "39.3px",
+    "--t-3xl": "50px",
+    "--t-4xl": "63.6px",
+    "--t-5xl": "80.9px",
+    "--s1": "3px",
+    "--s2": "5px",
+    "--s3": "8px",
+    "--s4": "13px",
+    "--s5": "21px",
+    "--s6": "34px",
+    "--s7": "55px",
+    "--s8": "89px",
+    "--r-sm": "5px",
+    "--r-md": "8px",
+    "--r-lg": "13px",
+    "--r-xl": "21px",
+    "--r-pill": "999px",
+    "--split-minor": "38.2%",
+    "--split-major": "61.8%",
+    "--tap": "55px",
+    "--focus": "0 0 0 3px rgb(var(--brass-400-rgb, 212 175 74) / .55)",
+    "--m-instant": "55ms",
+    "--m-quick": "89ms",
+    "--m-base": "144ms",
+    "--m-settle": "233ms",
+    "--m-travel": "377ms",
+    "--m-swing": "610ms",
+    "--e-stamp": "cubic-bezier(.2, .9, .1, 1)",
+    "--e-settle": "cubic-bezier(.16, .84, .28, 1)",
+    "--e-drawer": "cubic-bezier(.45, .05, .35, 1)",
+    "--e-lever": "cubic-bezier(.6, .04, .78, .9)",
+    "--e-swing": "cubic-bezier(.34, 1.56, .64, 1)",
+    "--hide-950": "#14100D",
+    "--hide-900": "#1E1712",
+    "--hide-800": "#2A1F18",
+    "--hide-700": "#3B2C21",
+    "--hide-600": "#4A3728",
+    "--hide-500": "#5C4632",
+    "--brass-900": "#4A340B",
+    "--brass-800": "#6B4E12",
+    "--brass-700": "#8C6B1F",
+    "--brass-600": "#A98126",
+    "--brass-500": "#B8912F",
+    "--brass-400": "#D4AF4A",
+    "--brass-300": "#E8CE7A",
+    "--brass-200": "#F2E2A8",
+    "--brass-900-rgb": "74 52 11",
+    "--brass-800-rgb": "107 78 18",
+    "--brass-700-rgb": "140 107 31",
+    "--brass-600-rgb": "169 129 38",
+    "--brass-500-rgb": "184 145 47",
+    "--brass-400-rgb": "212 175 74",
+    "--brass-300-rgb": "232 206 122",
+    "--brass-200-rgb": "242 226 168",
+    "--bone-100": "#F7F1E1",
+    "--bone-200": "#EFE6D0",
+    "--bone-300": "#DCCFB2",
+    "--bone-400": "#B5A688",
+    "--paper": "#F4EBD4",
+    "--card-ink": "#241C11",
+    "--card-ink-muted": "#6B5B44",
+    "--paper-2": "#E6DABE",
+    "--canvas-warm": "#EFE4C8",
+    "--slate-board": "#1C2420",
+    "--chalk": "#E6E3D6",
+    "--chalk-dim": "#9FA79C",
+    "--cork": "#C08E4E",
+    "--cork-dark": "#96682F",
+    "--wood-900": "#1F1409",
+    "--wood-800": "#2E1D0E",
+    "--wood-700": "#422A15",
+    "--wood-600": "#5A3A1E",
+    "--wood-500": "#7A5029",
+    "--wood-300": "#9C6B3A",
+    "--brick-900": "#2A1712",
+    "--brick-700": "#4A251C",
+    "--brick-500": "#6B3A2A",
+    "--mortar": "#5C5246",
+    "--lamp": "#FFE9B8",
+    "--lamp-hot": "#FFF6DF",
+    "--cleared": "#3F7D4E",
+    "--cleared-ink": "#C8E6CE",
+    "--monitor": "#2E6E96",
+    "--monitor-ink": "#C2E0F0",
+    "--restricted": "#C05A1E",
+    "--restricted-ink": "#F6D6B8",
+    "--locked": "#A81E22",
+    "--locked-ink": "#F3C9C6",
+    "--filed": "#6B6355",
+    "--filed-ink": "#E3DDD0",
+    "--cleared-deep": "#366A42",
+    "--monitor-deep": "#2A6488",
+    "--restricted-deep": "#9A4818",
+    "--locked-deep": "#A81E22",
+    "--stamp-red": "#A81E22",
+    "--stamp-green": "#2F7A3E",
+    "--patina-900": "#262418",
+    "--patina-700": "#46421F",
+    "--patina-500": "#6B6430",
+    "--patina-300": "#8E8548",
+    "--patina-100": "#B5AA6E",
+    "--rust-900": "#241009",
+    "--rust-700": "#3E1B12",
+    "--rust-500": "#5C2A1C",
+    "--rust-300": "#7A4130",
+    "--font-display": "\"Alfa Slab One\", Impact, Haettenschweiler, \"Arial Narrow Bold\", serif",
+    "--font-stencil": "var(--font-display)",
+    "--font-ui": "\"Oswald\", \"Inter\", ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+    "--font-body": "\"Inter\", ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+    "--font-type": "\"Special Elite\", \"Courier Prime\", Courier, monospace",
+    "--font-hand": "\"Caveat\", \"Segoe Print\", \"Bradley Hand\", \"Chalkboard SE\", cursive",
+    "--font-data": "ui-monospace, SFMono-Regular, \"SF Mono\", Menlo, Consolas, monospace",
+    "--font-gothic": "\"UnifrakturCook\", \"Cloister Black\", \"Old English Text MT\", serif",
+    "--grain": "<generated SVG data URI>",
+    "--grain-fine": "<generated SVG data URI>",
+    "--sx": "1",
+    "--sy": "1",
+    "--sh-len": "1",
+    "--sh-blur": "1",
+    "--sh-op": "1",
+    "--corner-red-900": "#2E141A",
+    "--corner-red-700": "#60303C",
+    "--corner-red-500": "#844F5C",
+    "--corner-red-300": "#AE7886",
+    "--corner-blue-900": "#1C1A2A",
+    "--corner-blue-700": "#42385C",
+    "--corner-blue-500": "#76668C",
+    "--corner-blue-300": "#A49CC6",
+    "--corner-none-edge-ink": "var(--patina-300)",
+    "--corner-none-edge-canvas": "var(--wood-700)",
+    "--corner-none-mid": "var(--patina-500)",
+    "--corner-edge": "var(--corner-none-edge-ink)",
+    "--corner-mid": "var(--corner-none-mid)",
+    "--corner-deep": "var(--patina-900)",
+    "--corner-wash": "color-mix(in srgb, var(--corner-mid) 6%, transparent)",
+    "--ppbf-visual-authority": "\"Golden Era V1\"",
+    "--ppbf-visual-contract": "\"docs/GOLDEN-ERA-V1-CONTRACT.md\"",
+    "--ppbf-real-gym-lock": "\"docs/REAL-GYM-REFERENCE-LOCK.md\"",
+    "--ppbf-visual-date": "\"2026-08-24\"",
+    "--shadow-contact": "0 1px 1px rgba(0, 0, 0, .42), 0 3px 8px rgba(0, 0, 0, .24)",
+    "--shadow-inset": "inset 0 1px 0 rgba(255, 255, 255, .045), inset 0 -1px 0 rgba(0, 0, 0, .58), inset 0 0 0 1px rgba(0, 0, 0, .22)",
+    "--edge-dark": "rgba(7, 8, 9, .72)",
+    "--edge-paper": "rgba(95, 72, 44, .36)"
+  },
+  "previews": [
+    {
+      "path": "foundations/corridor.html",
+      "group": "Foundations",
+      "name": "Corridor & Card Catalog",
+      "subtitle": "How you walk a building of 63 surfaces: room-level navigation, and a ⌘K drawer of index cards",
+      "bytes": 12720
+    },
+    {
+      "path": "foundations/materials.html",
+      "group": "Foundations",
+      "name": "Materials",
+      "subtitle": "Leather, brass, slate, cork, paper — and the stamp pad",
+      "bytes": 16627
+    },
+    {
+      "path": "foundations/matter.html",
+      "group": "Foundations",
+      "name": "Matter",
+      "subtitle": "The display voice, paper as stock × age × soil × damage, light that shadows obey, placement, the seal, discoverables",
+      "bytes": 22353
+    },
+    {
+      "path": "foundations/motion.html",
+      "group": "Foundations",
+      "name": "Motion & Sound",
+      "subtitle": "Fibonacci durations, five physical easings, pending states, the brass focus ring, and synthesized gym sound",
+      "bytes": 21996
+    },
+    {
+      "path": "foundations/palette.html",
+      "group": "Foundations",
+      "name": "Palette",
+      "subtitle": "Hide, brass and bone ramps + the four-rung status ladder",
+      "bytes": 9932
+    },
+    {
+      "path": "foundations/patterns.html",
+      "group": "Foundations",
+      "name": "Patterns & UX",
+      "subtitle": "Persistent notifications, form undo, empty states, command reference, print parity",
+      "bytes": 17955
+    },
+    {
+      "path": "foundations/proportion.html",
+      "group": "Foundations",
+      "name": "Proportion — φ",
+      "subtitle": "√φ type ladder, Fibonacci space, the golden section",
+      "bytes": 12234
+    },
+    {
+      "path": "foundations/rooms.html",
+      "group": "Foundations",
+      "name": "Rooms",
+      "subtitle": "Law 6: six rooms, each supplying a wall, a light and a shadow — plank, brick, wainscot, cork, cabinetry, ink",
+      "bytes": 17418
+    },
+    {
+      "path": "foundations/training-card.html",
+      "group": "Foundations",
+      "name": "Training Card",
+      "subtitle": "One stamp per logged session, milestone seals on the Fibonacci series — a record, not a score, and deliberately not a streak",
+      "bytes": 17875
+    },
+    {
+      "path": "components/forms.html",
+      "group": "Components",
+      "name": "Forms",
+      "subtitle": "Checkboxes, PIN entry grid, signature line, and a contact-risk acknowledgment",
+      "bytes": 8236
+    },
+    {
+      "path": "components/instruments.html",
+      "group": "Components",
+      "name": "Instruments",
+      "subtitle": "Brass gauges, workload satchels, capability tiles, badges, controls",
+      "bytes": 11134
+    },
+    {
+      "path": "components/surfaces.html",
+      "group": "Components",
+      "name": "Surfaces",
+      "subtitle": "Chalkboard schedule, cork board, leather tag navigation, governance banner",
+      "bytes": 10326
+    },
+    {
+      "path": "screens/athlete-kiosk.html",
+      "group": "Screens",
+      "name": "Athlete Kiosk",
+      "subtitle": "Gym-floor check-in: cleared and locked states, 19.1px type, 55px targets",
+      "bytes": 7662
+    },
+    {
+      "path": "screens/board-workspace.html",
+      "group": "Screens",
+      "name": "Board Workspace",
+      "subtitle": "Seat binder rail, governance metrics, k-anonymity suppression in context",
+      "bytes": 9113
+    },
+    {
+      "path": "screens/capability-console.html",
+      "group": "Screens",
+      "name": "Capability Console",
+      "subtitle": "Admin grid -- worn leather, patina brass, ledger tape",
+      "bytes": 7097
+    },
+    {
+      "path": "screens/coach-review-queue.html",
+      "group": "Screens",
+      "name": "Coach Review Queue",
+      "subtitle": "Layer 10 decision queue + Shadow refusal protocol (Layer 20)",
+      "bytes": 9040
+    },
+    {
+      "path": "screens/floor-card.html",
+      "group": "Screens",
+      "name": "Floor Card",
+      "subtitle": "The athlete's own locker bay and bench — earned gear, ringside. The space itself is the first thing you earn.",
+      "bytes": 27297
+    },
+    {
+      "path": "screens/guardian-portal.html",
+      "group": "Screens",
+      "name": "Guardian Portal",
+      "subtitle": "Warm canvas -- minor lookup, waiver renewal, on-canvas proof",
+      "bytes": 5991
+    },
+    {
+      "path": "screens/public-onboarding.html",
+      "group": "Screens",
+      "name": "Public Onboarding",
+      "subtitle": "Warm canvas — vintage enrollment intake",
+      "bytes": 6544
+    }
+  ],
+  "counts": {
+    "previews": 19,
+    "foundations": 9,
+    "components": 3,
+    "screens": 7
+  }
+}
