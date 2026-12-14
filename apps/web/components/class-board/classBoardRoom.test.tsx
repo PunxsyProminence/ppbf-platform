@@ -370,6 +370,11 @@ describe('the room keeps the floors (ruling 5)', () => {
     expect(bodyOf('.cb-stag')).toMatch(/max-width: 100%/);
     expect(bodyOf('.cb-stag b')).not.toMatch(/nowrap/);
   });
+  it('on the phone the stacked header leaves no empty band under the title: its words take no flex basis', () => {
+    const phone = /@media \(max-width: 699px\) \{([\s\S]*?)\n\}/.exec(SHEET)?.[1] ?? '';
+    expect(phone).toMatch(/\.cb-head \{[^}]*flex-direction: column/);
+    expect(phone).toMatch(/\.cb-head__words \{ flex: none; \}/);
+  });
   it('a notice shows at most four lines inside the torn edge, then "..."', () => {
     expect(bodyOf('.cb-notice__t')).toMatch(/-webkit-line-clamp: 4/);
     expect(bodyOf('.cb-notice__t')).toMatch(/overflow: hidden/);
