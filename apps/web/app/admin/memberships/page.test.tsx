@@ -549,6 +549,46 @@ describe('truthful roster and save states', () => {
     expect(screen.getByText('Programs could not be read')).toBeTruthy();
   });
 
+  test('an older row change that went in, then a newer one refused: the counts are still read again', async () => {
+    const base = scriptedFetch({
+      list: [{ status: 200, body: { items: [MEMBERSHIP, CASEY_ROW] } }],
+      programs: [counted(2), counted(1)],
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let patches = 0;
+    let programReads = 0;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/admin/programs')) programReads += 1;
+      if (url.includes('/admin/memberships') && init?.method === 'PATCH') {
+        patches += 1;
+        if (patches === 2) {
+          return { ok: false, status: 400, json: async () => ({ error: 'Not found' }) } as Response;
+        }
+        await gate;
+      }
+      return base(input, init);
+    }) as unknown as typeof fetch;
+    await renderPage();
+    expect(programReads).toBe(1);
+
+    const lapse = screen.getAllByRole('button', { name: 'Mark lapsed' });
+    await act(async () => {
+      fireEvent.click(lapse[0]);
+    });
+    await act(async () => {
+      fireEvent.click(lapse[1]);
+    });
+    expect(patches).toBe(2);
+
+    await act(async () => {
+      release();
+    });
+    expect(programReads).toBe(2);
+    expect(countCell()).toBe('1');
+  });
+
   test('a programs answer without a list leaves the programs on screen', async () => {
     global.fetch = scriptedFetch({
       programs: [counted(1), { status: 200, body: { error: 'odd' } }],

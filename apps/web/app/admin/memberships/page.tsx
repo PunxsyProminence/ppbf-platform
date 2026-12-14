@@ -680,6 +680,8 @@ export default function MembershipsPage() {
     setPendingRow(null);
     try {
       const response = await sendWrite('PATCH', { membership_id: row.membership_id, ...change });
+      // Not refused: the counts follow, even when a newer change speaks for the rows.
+      wrote = !(response && isRefusal(response.status));
       // One notice slot for the rows: the newest change speaks, and the
       // table shows every row as the server holds it.
       if (seq !== rowSeq.current) return;
@@ -688,7 +690,6 @@ export default function MembershipsPage() {
         if (seq === rowSeq.current) setRowNotice({ tone: 'critical', text: words, recheck: null });
         return;
       }
-      wrote = true;
       const payload = response?.ok ? ((await response.json().catch(() => null)) as { item?: Partial<MembershipRow> } | null) : null;
       if (payload?.item?.membership_id === row.membership_id && showsChange(payload.item, change)) {
         // The change is saved; a failed refresh is only a stale list.

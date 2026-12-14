@@ -1695,6 +1695,10 @@ describe('the SHADOW tab lets a coach act on review-queue items, as the Tasks ta
     await act(async () => { reread.open(); });
     await waitFor(() => expect(card('case_1').queryByText('Checking…')).toBeNull());
     expect(card('case_1').getByRole('button', { name: 'Approve' })).toBeDefined();
+    // The re-read started before case 2 was approved, so it says nothing
+    // about case 2: the card keeps "approved", with no buttons.
+    expect(card('case_2').queryByText('Status: approved')).not.toBeNull();
+    expect(card('case_2').queryByRole('button', { name: 'Approve' })).toBeNull();
     // "Being read again" is no longer true once it has been.
     expect(card('case_1').queryByText(/being read again/)).toBeNull();
     expect(card('case_1').queryByText(/The queue has been read again: check the status above before acting again\./)).not.toBeNull();
@@ -1815,6 +1819,75 @@ describe('the SHADOW tab lets a coach act on review-queue items, as the Tasks ta
 
     expect(screen.getByText('Observations could not be read.')).toBeDefined();
     expect(screen.queryByText('No SHADOW observation items returned.')).toBeNull();
+  });
+
+  test('a queue read that started after an approval wins over the answer', async () => {
+    let reads = 0;
+    let notes = 0;
+    await renderWorkspace({
+      reviewProjection: async () => {
+        reads += 1;
+        // Read after the approval: the case is waiting for review again.
+        return jsonResponse({ queue: [pending('case_2')] });
+      },
+      observationProjection: async () => {
+        notes += 1;
+        return notes === 1 ? jsonResponse({}, { ok: false, status: 503 }) : jsonResponse({ items: [] });
+      },
+    });
+    openTab('SHADOW Intel');
+
+    fireEvent.click(card('case_2').getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(card('case_2').queryByText('Status: approved')).not.toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry loading SHADOW queue' }));
+    await waitFor(() => expect(card('case_2').queryByText('Status: waiting for review')).not.toBeNull());
+    expect(card('case_2').getByRole('button', { name: 'Approve' })).toBeDefined();
+    expect(reads).toBe(2);
+  });
+
+  test('sending the same case again before its first re-read lands: that re-read does not clear the new send\'s mark', async () => {
+    const firstReread = gate();
+    const secondSend = gate();
+    let reads = 0;
+    let notes = 0;
+    let sends = 0;
+    const fetchMock = await renderWorkspace({
+      reviewProjection: async () => {
+        reads += 1;
+        if (reads === 2) await firstReread.shut;
+        return jsonResponse({ queue: [pending('case_1')] });
+      },
+      observationProjection: async () => {
+        notes += 1;
+        // The notes fail until the Retry, so the tab keeps offering it.
+        return notes <= 2 ? jsonResponse({}, { ok: false, status: 503 }) : jsonResponse({ items: [] });
+      },
+      intakeReviewAction: async (body) => {
+        sends += 1;
+        if (sends === 1) throw new TypeError('Failed to fetch');
+        await secondSend.shut;
+        return jsonResponse({ ok: true, intake_case_id: body.intake_case_id, status: 'approved' });
+      },
+    });
+    openTab('SHADOW Intel');
+
+    fireEvent.click(card('case_1').getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(card('case_1').queryByText('Checking…')).not.toBeNull());
+    // Retry: a read after the loss lands first and brings the buttons back.
+    fireEvent.click(screen.getByRole('button', { name: 'Retry loading SHADOW queue' }));
+    await waitFor(() => expect(card('case_1').queryByRole('button', { name: 'Approve' })).not.toBeNull());
+    fireEvent.click(card('case_1').getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(reviewActionCalls(fetchMock)).toHaveLength(2));
+
+    await act(async () => { firstReread.open(); });
+    const approve = card('case_1').getByRole('button', { name: 'Approve' });
+    expect(approve.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(approve);
+    expect(reviewActionCalls(fetchMock)).toHaveLength(2);
+
+    await act(async () => { secondSend.open(); });
+    await waitFor(() => expect(card('case_1').queryByText('Status: approved')).not.toBeNull());
   });
 
   test('a re-read that never answers ends at 15 seconds, and the card says what to do', async () => {

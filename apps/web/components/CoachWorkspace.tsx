@@ -1281,6 +1281,10 @@ export default function CoachWorkspace() {
     setIntakeHeldState(intakeHeldRef.current);
   }, []);
   const intakeBusyRef = useRef<string | null>(null);
+  // Cases answered 2xx: the status the answer gave, and the number of the last
+  // queue read started before it. A read at or below that number says nothing
+  // about the case; one that started after the answer wins.
+  const intakeAnsweredRef = useRef<Record<string, { at: number; status: ShadowReviewQueueItem['status'] }>>({});
   // Per-item, not a single shared flag: a coach can be resolving one case
   // while a different one's error is still on screen.
   const [intakeActionBusyId, setIntakeActionBusyId] = useState<string | null>(null);
@@ -2538,6 +2542,8 @@ export default function CoachWorkspace() {
       if (seq < queueSettledSeq.current) return true;
       queueSettledSeq.current = seq;
       const held = intakeHeldRef.current;
+      const answered = intakeAnsweredRef.current;
+      intakeAnsweredRef.current = Object.fromEntries(Object.entries(answered).filter(([, note]) => seq <= note.at));
       // The case's own status, not the one its latest event suggests: a
       // later event would make an approved or imported case read as
       // pending and offer Approve and Reject on it.
@@ -2545,15 +2551,17 @@ export default function CoachWorkspace() {
       // A read that started before an answer was lost says nothing about
       // that case: it keeps what the card showed.
       setShadowQueue((prev) => {
-        const kept = fresh.map((item) => {
-          const hold = held[item.intake_case_id];
-          return hold && seq <= hold.after ? prev.find((shown) => shown.intake_case_id === item.intake_case_id) ?? item : item;
-        });
-        // Nor does it take a held case off the screen.
-        const missing = prev.filter((shown) => {
-          const hold = held[shown.intake_case_id];
-          return hold && seq <= hold.after && !kept.some((item) => item.intake_case_id === shown.intake_case_id);
-        });
+        // Likewise a read from before an answer that came back: the card
+        // keeps the status that answer gave.
+        const readBefore = (id: string) => (held[id] !== undefined && seq <= held[id].after)
+          || (answered[id] !== undefined && seq <= answered[id].at);
+        const kept = fresh.map((item) => (
+          readBefore(item.intake_case_id) ? prev.find((shown) => shown.intake_case_id === item.intake_case_id) ?? item : item
+        ));
+        // Nor does it take such a case off the screen.
+        const missing = prev.filter((shown) => (
+          readBefore(shown.intake_case_id) && !kept.some((item) => item.intake_case_id === shown.intake_case_id)
+        ));
         return [...kept, ...missing];
       });
       // The projection reports how many cases exist, not just how many it
@@ -2770,7 +2778,12 @@ export default function CoachWorkspace() {
     setIntakeActionBusyId(intakeCaseId);
     // Only while the mark is still this case's: by the time a re-read lands,
     // another case may be the one being sent.
+    // Once per send: the same case may be sent again before this one's
+    // re-read lands, and that send's mark is not this one's to clear.
+    let released = false;
     const releaseBusy = () => {
+      if (released) return;
+      released = true;
       if (intakeBusyRef.current !== intakeCaseId) return;
       intakeBusyRef.current = null;
       setIntakeActionBusyId(null);
@@ -2820,6 +2833,7 @@ export default function CoachWorkspace() {
       // A 2xx is done, whatever its body.
       const nextStatus = payload.status ?? (action === 'approve' ? 'approved' : 'rejected');
       if (nextStatus === 'approved' || nextStatus === 'rejected') {
+        intakeAnsweredRef.current = { ...intakeAnsweredRef.current, [intakeCaseId]: { at: queueReadSeq.current, status: nextStatus } };
         setShadowQueue((prev) => prev.map((item) => (
           item.intake_case_id === intakeCaseId ? { ...item, status: nextStatus } : item
         )));
