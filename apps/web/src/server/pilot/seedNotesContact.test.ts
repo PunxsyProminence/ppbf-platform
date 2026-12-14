@@ -97,8 +97,9 @@ describe('wtp_bc964fe230d8f3 step 8 (Corner Escape) at its drill level', () => {
   });
 
   it('reads the same session-level contact label as before', () => {
-    expect(contactStructure(asBefore)).toBe('contact');
-    expect(contactStructure(steps)).toBe('contact');
+    const levels = (rows: readonly Record<string, string>[]) => rows.map((step) => ({ contact_level: step.contact_level }));
+    expect(contactStructure(levels(asBefore))).toBe('contact');
+    expect(contactStructure(levels(steps))).toBe('contact');
   });
 
   it('says in its label why step 8 is not the level D-OQ63 signed', () => {
