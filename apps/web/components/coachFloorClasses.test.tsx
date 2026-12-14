@@ -8,7 +8,7 @@
  */
 
 import '@testing-library/jest-dom';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
 import { BOARD_WORDS, buildClassBoard, nextBoardMoment, type BoardClassInput } from '@/src/lib/coachBoardClasses';
 import CoachWorkspace from './CoachWorkspace';
@@ -113,9 +113,11 @@ function jsonResponse(body: unknown, ok = true): Response {
 describe('the board in the coach workspace', () => {
   let schedule: Array<() => Promise<Response>>;
   let scheduleCalls: number;
+  let accountFails: boolean;
   beforeEach(() => {
     jest.useFakeTimers({ now: NOW });
     scheduleCalls = 0;
+    accountFails = false;
     schedule = [];
     global.fetch = jest.fn(async (input: unknown) => {
       const url = String(input);
@@ -124,7 +126,7 @@ describe('the board in the coach workspace', () => {
         scheduleCalls += 1;
         return next();
       }
-      if (url.includes('/api/pilot/auth/session')) return jsonResponse({ authenticated: true, account_id: ME });
+      if (url.includes('/api/pilot/auth/session')) return accountFails ? jsonResponse({}, false) : jsonResponse({ authenticated: true, account_id: ME });
       if (url.includes('/api/pilot/athletes/list')) return jsonResponse({ items: [] });
       if (url.includes('/api/pilot/session-scripts/runs')) return jsonResponse({ run: null });
       if (url.includes('/coach/attendance-today')) return jsonResponse({ ok: true, day: '2026-12-14', covered: [], marks: [] });
@@ -234,6 +236,20 @@ describe('the board in the coach workspace', () => {
     await act(async () => { release(jsonResponse({ classes: [cls('a', '15:00', '16:00')] })); });
     expect(board_()).toHaveTextContent('Class a');
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
+  it('a failed account read is named in the strip, and its Try again reads the account again (CHALKBOARD-1 PR b)', async () => {
+    accountFails = true;
+    schedule = [async () => jsonResponse({ classes: [cls('a', '15:00', '16:00')] })];
+    await mount();
+    const strip = () => document.querySelector('.cb-strip') as HTMLElement;
+    expect(strip()).toHaveTextContent('Which classes are yours could not be read.');
+    expect(screen.queryByRole('heading', { level: 2, name: 'Class a' })).toBeNull();
+    accountFails = false;
+    await act(async () => { fireEvent.click(within(strip()).getByRole('button', { name: 'Try again' })); });
+    await act(async () => {});
+    expect(screen.getByRole('heading', { level: 2, name: 'Class a' })).toBeInTheDocument();
+    expect(document.querySelector('.cb-strip')).toBeNull();
   });
 
   it('Try again also sits beside "may be out of date" and the list stays', async () => {
