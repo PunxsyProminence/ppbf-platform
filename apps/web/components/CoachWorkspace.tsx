@@ -3533,8 +3533,10 @@ export default function CoachWorkspace() {
 
           {!barrierReportsLoading && !barrierReportsError && barrierReports.length === 0 && (
             <p className="text-[length:var(--t-md)] text-[color:var(--bone-400)]">
-              No guardian on your roster has reported a barrier to training. A report appears here as
-              soon as one is sent.
+              {/* 36-F3: after a failed re-read the empty list is only what the last read found. */}
+              {barrierReportsStale
+                ? 'There were no reports when the list was last read.'
+                : 'No guardian on your roster has reported a barrier to training. A report appears here as soon as one is sent.'}
             </p>
           )}
 
