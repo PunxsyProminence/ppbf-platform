@@ -594,7 +594,8 @@ describe('block movement always names the target block', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Next block' }));
     });
 
-    expect(patchCalls(fetchMock)).toEqual([{ action: 'advance', to_block_id: 'blk-3' }]);
+    // With the step on screen at the tap (WEEKONE-1 PR c).
+    expect(patchCalls(fetchMock)).toEqual([{ action: 'advance', to_block_id: 'blk-3', from_block_id: 'blk-2' }]);
     const items = blockItems();
     expect(items[2].textContent).toContain('Current');
   });
@@ -608,7 +609,8 @@ describe('block movement always names the target block', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Previous block' }));
     });
 
-    expect(patchCalls(fetchMock)).toEqual([{ action: 'advance', to_block_id: 'blk-1' }]);
+    // Going back on purpose sends the step it is on now.
+    expect(patchCalls(fetchMock)).toEqual([{ action: 'advance', to_block_id: 'blk-1', from_block_id: 'blk-2' }]);
   });
 
   it('jumping straight to any listed block sends that block\'s id', async () => {
@@ -621,7 +623,52 @@ describe('block movement always names the target block', () => {
       fireEvent.click(screen.getAllByRole('button', { name: 'Go to this block' })[0]);
     });
 
-    expect(patchCalls(fetchMock)).toEqual([{ action: 'advance', to_block_id: 'blk-1' }]);
+    expect(patchCalls(fetchMock)).toEqual([{ action: 'advance', to_block_id: 'blk-1', from_block_id: 'blk-2' }]);
+  });
+
+  // WEEKONE-1 PR c: a tap sent straight away can be refused too, when this screen is behind another
+  // device. The words name the step, the run is read at once, and the buttons work from there.
+  it('a move sent at once and refused names the step, reads the run at once, and the next tap works from there', async () => {
+    let reads = 0;
+    const { fetchMock } = await renderLive(liveRun({ current_block_id: 'blk-1' }), {
+      patch: (body) => (body.from_block_id === 'blk-1'
+        ? jsonResponse({ error: 'SESSION_RUN_MOVED_ELSEWHERE', current_block_id: 'blk-3' }, false, 409)
+        : jsonResponse({ run: liveRun({ current_block_id: String(body.to_block_id) }) })),
+      runsGet: () => { reads += 1; return jsonResponse({ run: liveRun({ current_block_id: 'blk-3' }) }); },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Next block' }));
+    });
+    expect(screen.getByRole('alert').textContent).toBe('This move was not made: the class had already moved to Conditioning finish on another screen.');
+    expect(reads).toBe(1);
+    expect(blockItems()[2].textContent).toContain('Current');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Previous block' }));
+    });
+    expect(patchCalls(fetchMock).at(-1)).toEqual({ action: 'advance', to_block_id: 'blk-2', from_block_id: 'blk-3' });
+    expect(blockItems()[1].textContent).toContain('Current');
+  });
+
+  it('a refused move whose read fails still names the step the refusal gave, never the old one as current', async () => {
+    await renderLive(liveRun({ current_block_id: 'blk-1' }), {
+      patch: () => jsonResponse({ error: 'SESSION_RUN_MOVED_ELSEWHERE', current_block_id: 'blk-3' }, false, 409),
+      runsGet: () => jsonResponse({ error: 'unavailable' }, false, 503),
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Next block' }));
+    });
+    expect(screen.getByRole('alert').textContent).toBe('This move was not made: the class had already moved to Conditioning finish on another screen.');
+  });
+
+  it('a refusal that names no step on screen still says the class moved, never a blank name', async () => {
+    await renderLive(liveRun({ current_block_id: 'blk-1' }), {
+      patch: () => jsonResponse({ error: 'SESSION_RUN_MOVED_ELSEWHERE', current_block_id: null }, false, 409),
+      runsGet: () => jsonResponse({ error: 'unavailable' }, false, 503),
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Next block' }));
+    });
+    expect(screen.getByRole('alert').textContent).toBe('This move was not made: the class had already moved on another screen.');
   });
 
   it('the server\'s refusal of a block outside the script is shown and the cursor does not move', async () => {
@@ -2433,6 +2480,159 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       // All three landed: the run on screen is at block 5, and nothing waits.
       expect(screen.queryByText(WAITING_WORDS)).toBeNull();
       expect(screen.getAllByRole('button', { name: 'Go to this block' })).toHaveLength(4);
+    });
+  });
+
+  // WEEKONE-1 PR c (OVERWATCH on #2754 and #2763): a late Next must not move a class back. Each move
+  // carries the step on screen at the tap; the server moves the class only from that step.
+  describe('a kept move says the step it was tapped from (WEEKONE-1 PR c)', () => {
+    const SEVEN = scriptDetail({ blocks: [1, 2, 3, 4, 5, 6, 7].map((n) => block(`blk-${n}`, n, `Block ${n}`)) });
+    /** The server: offline, every send is lost; online, a move lands only from the class's own step. */
+    function classServer(start: string) {
+      const state = { online: false, current: start, answered: [] as Array<{ to: string; from: unknown; outcome: string }> };
+      const patch = (body: Record<string, unknown>) => {
+        if (!state.online) throw new TypeError('Failed to fetch');
+        const to = String(body.to_block_id);
+        const from = body.from_block_id;
+        let outcome: string;
+        if (state.current === to) outcome = 'already there';
+        else if (!('from_block_id' in body) || from === state.current) { state.current = to; outcome = 'moved'; }
+        else outcome = 'refused';
+        state.answered.push({ to, from, outcome });
+        return outcome === 'refused'
+          ? jsonResponse({ error: 'SESSION_RUN_MOVED_ELSEWHERE', current_block_id: state.current }, false, 409)
+          : jsonResponse({ run: liveRun({ current_block_id: state.current }) });
+      };
+      const runsGet = () => jsonResponse({ run: liveRun({ current_block_id: state.current }) });
+      return { state, patch, runsGet };
+    }
+    const MOVED = /This move was not made: the class had already moved/;
+    const current = () => blockItems().findIndex((item) => item.textContent?.includes('Current'));
+    const ticks = () => (screen.getAllByRole('checkbox', { name: /min · / }) as HTMLInputElement[]).map((box) => box.checked);
+
+    it('three Nexts kept with no wifi carry 2, 3 and 4, and all land', async () => {
+      jest.useFakeTimers();
+      const server = classServer('blk-2');
+      await renderKept(liveRun({ current_block_id: 'blk-2' }), { detail: () => jsonResponse({ script: SEVEN }), patch: server.patch, runsGet: server.runsGet });
+      await tap('Next block');
+      await tap('Next block');
+      await tap('Next block');
+      server.state.online = true;
+      await wait(RESEND_MS * 4);
+      expect(server.state.answered).toEqual([
+        { to: 'blk-3', from: 'blk-2', outcome: 'moved' },
+        { to: 'blk-4', from: 'blk-3', outcome: 'moved' },
+        { to: 'blk-5', from: 'blk-4', outcome: 'moved' },
+      ]);
+      expect(current()).toBe(4);
+      expect(screen.queryByText(MOVED)).toBeNull();
+    });
+
+    it('the mixed queue: on step 4, three kept Nexts, the other device on 6: refused, already there, lands on 7; said once', async () => {
+      jest.useFakeTimers();
+      const server = classServer('blk-4');
+      await renderKept(liveRun({ current_block_id: 'blk-4' }), { detail: () => jsonResponse({ script: SEVEN }), patch: server.patch, runsGet: server.runsGet });
+      await tap('Next block');
+      await tap('Next block');
+      await tap('Next block');
+      // The other device moves the class from 4 to 6 meanwhile.
+      server.state.current = 'blk-6';
+      server.state.online = true;
+      await wait(RESEND_MS * 6);
+      // Each answered once: the refused one is never sent again, and the taps behind it are still tried.
+      expect(server.state.answered).toEqual([
+        { to: 'blk-5', from: 'blk-4', outcome: 'refused' },
+        { to: 'blk-6', from: 'blk-5', outcome: 'already there' },
+        { to: 'blk-7', from: 'blk-6', outcome: 'moved' },
+      ]);
+      expect(server.state.current).toBe('blk-7');
+      expect(current()).toBe(6);
+      expect(screen.getAllByText(MOVED)).toHaveLength(1);
+      expect(screen.getByText(MOVED).textContent).toBe('This move was not made: the class had already moved to Block 6 on another screen.');
+      expect(waitingLine()).toBeNull();
+    });
+
+    // OVERWATCH on #2763 (7687669631): the queue does not wait for the read that follows a refusal.
+    // Held until tap 3 has landed, the read must not put the screen back, and the line names the
+    // step the other screen moved the class to, not this tablet's own later move.
+    it.each(['blk-6', 'blk-7'])('the mixed queue with the read held until tap 3 has landed, answering %s: the screen ends on 7 and the line names Block 6', async (readAnswer) => {
+      jest.useFakeTimers();
+      const server = classServer('blk-4');
+      const held: Array<() => void> = [];
+      const runsGet = () => new Promise<Response>((resolve) => {
+        held.push(() => resolve(jsonResponse({ run: liveRun({ current_block_id: readAnswer }) })));
+      });
+      await renderKept(liveRun({ current_block_id: 'blk-4' }), { detail: () => jsonResponse({ script: SEVEN }), patch: server.patch, runsGet });
+      await tap('Next block');
+      await tap('Next block');
+      await tap('Next block');
+      server.state.current = 'blk-6';
+      server.state.online = true;
+      await wait(RESEND_MS * 6);
+      expect(server.state.answered.map((answer) => answer.outcome)).toEqual(['refused', 'already there', 'moved']);
+      expect(server.state.current).toBe('blk-7');
+      expect(current()).toBe(6);
+      expect(held.length).toBeGreaterThan(0);
+      // Tap 3 has landed; now the read is served.
+      await act(async () => {
+        for (const release of held.splice(0)) release();
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      await wait(RESEND_MS);
+      expect(current()).toBe(6);
+      expect(screen.getAllByText(MOVED)).toHaveLength(1);
+      expect(screen.getByText(MOVED).textContent).toBe('This move was not made: the class had already moved to Block 6 on another screen.');
+    });
+
+    it('a refused kept move whose read finds the class moved on again shows the read\'s step and still names the refusal\'s', async () => {
+      jest.useFakeTimers();
+      const server = classServer('blk-4');
+      await renderKept(liveRun({ current_block_id: 'blk-4' }), {
+        detail: () => jsonResponse({ script: SEVEN }),
+        patch: server.patch,
+        // The other screen has moved the class on again, from 6 to 7, by the time the read is served.
+        runsGet: () => jsonResponse({ run: liveRun({ current_block_id: 'blk-7' }) }),
+      });
+      await tap('Next block');
+      server.state.current = 'blk-6';
+      server.state.online = true;
+      await wait(RESEND_MS * 3);
+      expect(server.state.answered).toEqual([{ to: 'blk-5', from: 'blk-4', outcome: 'refused' }]);
+      expect(current()).toBe(6);
+      expect(screen.getByText(MOVED).textContent).toBe('This move was not made: the class had already moved to Block 6 on another screen.');
+    });
+
+    it('a refused kept move loses its tick; one answered "already there" keeps it', async () => {
+      jest.useFakeTimers();
+      const server = classServer('blk-3');
+      await renderKept(liveRun({ current_block_id: 'blk-3' }), { detail: () => jsonResponse({ script: SEVEN }), patch: server.patch, runsGet: server.runsGet });
+      await tap('Next block');
+      await tap('End session...');
+      expect(ticks()).toEqual([true, true, true, true, false, false, false]);
+      // The other device took the class back to step 1: the kept Next from 3 is refused.
+      server.state.current = 'blk-1';
+      server.state.online = true;
+      await wait(RESEND_MS * 3);
+      expect(server.state.answered).toEqual([{ to: 'blk-4', from: 'blk-3', outcome: 'refused' }]);
+      expect(ticks()).toEqual([true, true, true, false, false, false, false]);
+    });
+
+    it('a kept move answered "already there" keeps its tick and moves nothing', async () => {
+      jest.useFakeTimers();
+      const server = classServer('blk-3');
+      await renderKept(liveRun({ current_block_id: 'blk-3' }), { detail: () => jsonResponse({ script: SEVEN }), patch: server.patch, runsGet: server.runsGet });
+      await act(async () => {
+        const go = screen.getAllByRole('button', { name: 'Go to this block' });
+        fireEvent.click(go[go.length - 1]);
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      await tap('End session...');
+      server.state.current = 'blk-7';
+      server.state.online = true;
+      await wait(RESEND_MS * 3);
+      expect(server.state.answered).toEqual([{ to: 'blk-7', from: 'blk-3', outcome: 'already there' }]);
+      expect(ticks()).toEqual([true, true, true, false, false, false, true]);
+      expect(screen.queryByText(MOVED)).toBeNull();
     });
   });
 
