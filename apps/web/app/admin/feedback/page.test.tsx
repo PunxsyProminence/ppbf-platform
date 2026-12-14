@@ -207,7 +207,7 @@ it('sends the chosen status and note, and shows the stored result', async () => 
   fireEvent.change(within(card).getByLabelText(/^status for submission sub-safeguarding$/i), {
     target: { value: 'triaged' },
   });
-  fireEvent.change(within(card).getByLabelText(/^note for submission sub-safeguarding$/i), {
+  fireEvent.change(within(card).getByLabelText(/^add a note for submission sub-safeguarding$/i), {
     target: { value: 'Spoke with her and her guardian the same afternoon.' },
   });
   fireEvent.click(within(card).getByRole('button', { name: /save triage/i }));
@@ -317,7 +317,7 @@ describe('SAFEQUEUE-1: open reports first, closed behind a control, the note and
   async function typeAndSave(note: string, status = 'triaged') {
     const card = (await screen.findByText('OPEN ONE')).closest('article') as HTMLElement;
     fireEvent.change(within(card).getByLabelText(/^status for submission o1$/i), { target: { value: status } });
-    fireEvent.change(within(card).getByLabelText(/^note for submission o1$/i), { target: { value: note } });
+    fireEvent.change(within(card).getByLabelText(/^add a note for submission o1$/i), { target: { value: note } });
     fireEvent.click(within(card).getByRole('button', { name: /save triage/i }));
     return card;
   }
@@ -326,14 +326,14 @@ describe('SAFEQUEUE-1: open reports first, closed behind a control, the note and
     await renderPage(withTriage(async () => jsonResponse({ error: 'Refused here' }, false)));
     const card = await typeAndSave('What was done.');
     expect(await within(card).findByText('Refused here')).toBeTruthy();
-    expect((within(card).getByLabelText(/^note for submission o1$/i) as HTMLTextAreaElement).value).toBe('What was done.');
+    expect((within(card).getByLabelText(/^add a note for submission o1$/i) as HTMLTextAreaElement).value).toBe('What was done.');
   });
 
   it('a lost answer keeps the note, reads the list again and says what it shows', async () => {
     await renderPage(withTriage(async () => { throw new TypeError('Failed to fetch'); }));
     const card = await typeAndSave('What was done.');
     expect(await within(card).findByText(/Not known whether this was saved\. The list was read again: this report reads new/)).toBeTruthy();
-    expect((within(card).getByLabelText(/^note for submission o1$/i) as HTMLTextAreaElement).value).toBe('What was done.');
+    expect((within(card).getByLabelText(/^add a note for submission o1$/i) as HTMLTextAreaElement).value).toBe('What was done.');
   });
 
   it('a report just closed stays where it is, with its answer, and the banner drops at once', async () => {
@@ -347,7 +347,7 @@ describe('SAFEQUEUE-1: open reports first, closed behind a control, the note and
     expect(await within(card).findByText('Marked done.')).toBeTruthy();
     expect(card.isConnected).toBe(true);
     expect(screen.queryByText(/need(s)? a person today/)).toBeNull();
-    expect((within(card).getByLabelText(/^note for submission o1$/i) as HTMLTextAreaElement).value).toBe('');
+    expect((within(card).getByLabelText(/^add a note for submission o1$/i) as HTMLTextAreaElement).value).toBe('');
   });
 
   it('a typed note survives a re-read that moves its report into the hidden closed list, or out of the list', async () => {
@@ -361,14 +361,14 @@ describe('SAFEQUEUE-1: open reports first, closed behind a control, the note and
     });
     await renderPage(fetchMock);
     const cardY = (await screen.findByText('REPORT Y')).closest('article') as HTMLElement;
-    fireEvent.change(within(cardY).getByLabelText(/^note for submission y$/i), { target: { value: 'Words on Y.' } });
+    fireEvent.change(within(cardY).getByLabelText(/^add a note for submission y$/i), { target: { value: 'Words on Y.' } });
     const cardZ = screen.getByText('REPORT Z').closest('article') as HTMLElement;
-    fireEvent.change(within(cardZ).getByLabelText(/^note for submission z$/i), { target: { value: 'Words on Z.' } });
+    fireEvent.change(within(cardZ).getByLabelText(/^add a note for submission z$/i), { target: { value: 'Words on Z.' } });
     await typeAndSave('What was done.');
     await screen.findByText(/Not known whether this was saved/);
     // Y is closed now, behind "Show closed", but shown with its note.
     const movedY = screen.getByText('REPORT Y').closest('article') as HTMLElement;
-    expect((within(movedY).getByLabelText(/^note for submission y$/i) as HTMLTextAreaElement).value).toBe('Words on Y.');
+    expect((within(movedY).getByLabelText(/^add a note for submission y$/i) as HTMLTextAreaElement).value).toBe('Words on Y.');
     // Z is gone from the list: its words stay, with a line.
     expect(screen.getByText(/no longer in this list\. Your note was not sent/)).toBeTruthy();
     expect(screen.getByText('Words on Z.')).toBeTruthy();
@@ -442,5 +442,110 @@ describe('SAFEQUEUE-1: open reports first, closed behind a control, the note and
     expect(saving.getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(saving);
     expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/triage'))).toHaveLength(1);
+  });
+});
+
+describe('SAFEQUEUE-1 b: notes are added, and the status box follows the report', () => {
+  const item = (id: string, status: string, body: string, note: string | null = null) => ({
+    submission_id: id,
+    organization_id: 'org-1',
+    submitted_by_role: 'athlete',
+    submitter_name: 'An athlete',
+    kind: 'other',
+    body,
+    route: 'product',
+    triage_status: status,
+    triage_note: note,
+    created_at: '2026-08-01T12:00:00.000Z',
+  });
+
+  /* Two reports. Saving TWO lands with no row in the answer, so the list is
+     read again: by then another admin has marked ONE planned. */
+  function anotherAdminMovesOne(sent: Array<Record<string, unknown>>) {
+    let reads = 0;
+    return jest.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/triage')) {
+        sent.push(JSON.parse(String(init?.body)));
+        return jsonResponse({ ok: true, updated: true });
+      }
+      reads += 1;
+      return jsonResponse(orgQueue([
+        item('one', reads === 1 ? 'new' : 'planned', 'REPORT ONE'),
+        item('two', 'new', 'REPORT TWO'),
+      ]));
+    });
+  }
+
+  const card = async (text: string) => (await screen.findByText(text)).closest('article') as HTMLElement;
+
+  async function saveTwoSoTheListIsReadAgain() {
+    const two = await card('REPORT TWO');
+    fireEvent.click(within(two).getByRole('button', { name: /save triage/i }));
+    await screen.findByText('Marked new.');
+  }
+
+  it('shows each note entry on its own, oldest first, and a box labelled "Add a note" that says earlier notes are kept', async () => {
+    const note = 'Called the family.\n\nAdded Aug 2, 2026, 9:05 AM by Dana:\nMet them at pickup.\n\nAdded Aug 3, 2026, 4:10 PM by A gym admin:\nClosed the loop.';
+    await renderPage(listOnly(orgQueue([item('one', 'triaged', 'REPORT ONE', note)])));
+    const one = await card('REPORT ONE');
+    const entries = within(one).getAllByText(/Called the family\.|^Added /);
+    expect(entries.map((entry) => entry.textContent)).toEqual([
+      'Called the family.',
+      'Added Aug 2, 2026, 9:05 AM by Dana:\nMet them at pickup.',
+      'Added Aug 3, 2026, 4:10 PM by A gym admin:\nClosed the loop.',
+    ]);
+    expect(within(one).getByText('Add a note')).toBeTruthy();
+    const box = within(one).getByLabelText(/^add a note for submission one$/i);
+    expect(document.getElementById(box.getAttribute('aria-describedby') ?? '')?.textContent).toMatch(/^Earlier notes are kept\./);
+  });
+
+  it('a box nobody changed follows the report: a note added after another admin moved it keeps their status', async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    await renderPage(anotherAdminMovesOne(sent));
+    await saveTwoSoTheListIsReadAgain();
+    const one = await card('REPORT ONE');
+    await waitFor(() => expect((within(one).getByLabelText(/^status for submission one$/i) as HTMLSelectElement).value).toBe('planned'));
+    fireEvent.change(within(one).getByLabelText(/^add a note for submission one$/i), { target: { value: 'Seen.' } });
+    fireEvent.click(within(one).getByRole('button', { name: /save triage/i }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toMatchObject({ submission_id: 'one', triage_status: 'planned', triage_note: 'Seen.' });
+    expect(within(one).queryByText(/while you were here/)).toBeNull();
+  });
+
+  it('a box this person changed says the report moved, before anything is sent, and lets them choose', async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    await renderPage(anotherAdminMovesOne(sent));
+    let one = await card('REPORT ONE');
+    fireEvent.change(within(one).getByLabelText(/^status for submission one$/i), { target: { value: 'done' } });
+    await saveTwoSoTheListIsReadAgain();
+    one = await card('REPORT ONE');
+    expect(await within(one).findByText('This report was marked planned while you were here. You chose done.')).toBeTruthy();
+    expect((within(one).getByLabelText(/^status for submission one$/i) as HTMLSelectElement).value).toBe('done');
+
+    // Save first: nothing is sent; the person is taken to the choice.
+    fireEvent.click(within(one).getByRole('button', { name: /save triage/i }));
+    expect(sent).toHaveLength(1);
+    const choice = within(one).getByText(/while you were here/).parentElement as HTMLElement;
+    expect(document.activeElement).toBe(choice);
+
+    fireEvent.click(within(one).getByRole('button', { name: 'Keep done' }));
+    expect(within(one).queryByText(/while you were here/)).toBeNull();
+    fireEvent.click(within(one).getByRole('button', { name: /save triage/i }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toMatchObject({ submission_id: 'one', triage_status: 'done' });
+  });
+
+  it('"Use planned" puts the box back on the report and it follows again', async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    await renderPage(anotherAdminMovesOne(sent));
+    let one = await card('REPORT ONE');
+    fireEvent.change(within(one).getByLabelText(/^status for submission one$/i), { target: { value: 'done' } });
+    await saveTwoSoTheListIsReadAgain();
+    one = await card('REPORT ONE');
+    fireEvent.click(await within(one).findByRole('button', { name: 'Use planned' }));
+    expect((within(one).getByLabelText(/^status for submission one$/i) as HTMLSelectElement).value).toBe('planned');
+    fireEvent.click(within(one).getByRole('button', { name: /save triage/i }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toMatchObject({ submission_id: 'one', triage_status: 'planned' });
   });
 });

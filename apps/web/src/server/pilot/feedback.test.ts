@@ -154,6 +154,8 @@ describe('the platform owner reads every gym without reading anyone', () => {
     'pilot.accounts',
     'pilot.athletes',
     'pilot.parents',
+    // The gym's own notes on a report, now signed with names (SAFEQUEUE-1 b).
+    'triage_note',
   ])('the cross-gym statement never mentions %p', (forbidden) => {
     expect(PLATFORM_FEEDBACK_SQL).not.toContain(forbidden);
   });
@@ -240,11 +242,13 @@ describe('triage moves, and nothing else does', () => {
       submissionId: 'sub-1',
       triageStatus: 'triaged',
       note: 'Called the family.',
+      authorName: 'Dana',
       triagedByAccountId: 'acct-admin',
     });
 
     expect(sqlOfCall(0)).toContain('where organization_id = $1 and submission_id = $2');
-    expect(paramsOfCall(0)).toEqual([ORG, 'sub-1', 'triaged', 'Called the family.', 'acct-admin']);
+    // The note goes signed: the writer's name, then the words; the time is the database's own, in the gym's zone.
+    expect(paramsOfCall(0)).toEqual([ORG, 'sub-1', 'triaged', ' by Dana:\nCalled the family.', 'acct-admin', 'America/New_York']);
     expect(result?.triage_status).toBe('triaged');
   });
 
@@ -254,6 +258,7 @@ describe('triage moves, and nothing else does', () => {
       submissionId: 'sub-1',
       triageStatus: 'done',
       note: null,
+      authorName: 'Dana',
       triagedByAccountId: 'acct-admin',
     });
 
@@ -270,10 +275,12 @@ describe('triage moves, and nothing else does', () => {
       submissionId: 'sub-1',
       triageStatus: 'planned',
       note: null,
+      authorName: 'Dana',
       triagedByAccountId: 'acct-admin',
     });
 
-    expect(sqlOfCall(0)).toContain('triage_note = coalesce($4, triage_note)');
+    expect(sqlOfCall(0)).toContain('when $4::text is null then triage_note');
+    expect(paramsOfCall(0)[3]).toBeNull();
   });
 
   test("another gym's submission id matches no row, so nothing is reported as changed", async () => {
@@ -284,6 +291,7 @@ describe('triage moves, and nothing else does', () => {
       submissionId: 'sub-1',
       triageStatus: 'done',
       note: null,
+      authorName: 'Pat',
       triagedByAccountId: 'acct-other-admin',
     });
 

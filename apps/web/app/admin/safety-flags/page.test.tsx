@@ -287,6 +287,10 @@ describe('unsafe-behaviour flags (lane SAFE-1)', () => {
     postOk?: boolean;
     postGate?: Promise<void>;
     reloadOk?: boolean;
+    /** How the POST is answered when not ok: dropped, or a status. */
+    postFails?: 'drop' | number;
+    /** The open list once a POST has been sent. */
+    flagsAfterPost?: unknown[];
     calls: Call[];
   }) {
     return jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -306,13 +310,19 @@ describe('unsafe-behaviour flags (lane SAFE-1)', () => {
       }
       if (method === 'POST') {
         if (options.postGate) await options.postGate;
+        if (options.postFails === 'drop') throw new TypeError('Failed to fetch');
+        if (typeof options.postFails === 'number') {
+          return { ok: false, status: options.postFails, json: async () => ({ error: 'Internal server error' }) } as Response;
+        }
         return {
           ok: options.postOk ?? true,
           status: options.postOk === false ? 403 : 201,
           json: async () => (options.postOk === false ? { error: 'Forbidden: not this gym' } : { flag: {} }),
         } as Response;
       }
-      return { ok: true, status: 200, json: async () => ({ flags: options.flags ?? [] }) } as Response;
+      const posted = options.calls.some((c) => c.method === 'POST');
+      const shown = posted && options.flagsAfterPost ? options.flagsAfterPost : options.flags ?? [];
+      return { ok: true, status: 200, json: async () => ({ flags: shown }) } as Response;
     }) as unknown as typeof fetch;
   }
 
@@ -430,12 +440,15 @@ describe('unsafe-behaviour flags (lane SAFE-1)', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Raise flag' }));
     });
-    expect((screen.getByRole('button', { name: 'Saving…' }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(true);
+    // aria-disabled, not disabled: the pressed button keeps focus.
+    expect(screen.getByRole('button', { name: 'Saving…' }).getAttribute('aria-disabled')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Cancel' }).getAttribute('aria-disabled')).toBe('true');
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Saving…' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     });
     expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+    expect(screen.getByLabelText('What was unsafe')).toBeTruthy();
     await act(async () => {
       release();
       await postGate;
@@ -473,7 +486,7 @@ describe('unsafe-behaviour flags (lane SAFE-1)', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Raise flag' }));
     });
     const alert = screen.getByRole('alert');
-    expect(within(alert).getByText('Forbidden: not this gym')).toBeTruthy();
+    expect(within(alert).getByText('Forbidden: not this gym. No flag was raised.')).toBeTruthy();
     expect(alert.className).toContain('alert--warning');
     expect(screen.getByLabelText('What was unsafe')).toBeTruthy();
   });
@@ -489,6 +502,129 @@ describe('unsafe-behaviour flags (lane SAFE-1)', () => {
     expect(screen.getByText('Athlete list unavailable')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Raise flag' }) as HTMLButtonElement).disabled).toBe(true);
     expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+  });
+});
+
+describe('SAFEQUEUE-1 b: raising a flag when the answer is not known', () => {
+  type Call = { url: string; method: string; body?: unknown };
+  const before = flag({ flag_id: 'f-other', athlete_id: 'ath-7', flag_code: 'unsafe_behavior.partner_role_broken' });
+  const raised = flag({ flag_id: 'f-new', athlete_id: 'ath-7', flag_code: 'unsafe_behavior.contact_above_level' });
+
+  function fetchFor(options: { postFails: 'drop' | number; flagsAfterPost?: unknown[]; reloadFails?: boolean; calls: Call[] }) {
+    return jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      options.calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      if (url.endsWith('/api/pilot/athletes/list')) {
+        return { ok: true, status: 200, json: async () => ({ items: [{ athlete_id: 'ath-7', full_name: 'Test Athlete' }] }) } as Response;
+      }
+      if (method === 'POST') {
+        if (options.postFails === 'drop') throw new TypeError('Failed to fetch');
+        return {
+          ok: false,
+          status: options.postFails,
+          json: async () => ({ error: options.postFails === 400 ? 'Unsupported flag_code' : 'Internal server error' }),
+        } as Response;
+      }
+      const posted = options.calls.some((c) => c.method === 'POST');
+      if (posted && options.reloadFails) return { ok: false, status: 503, json: async () => ({}) } as Response;
+      return { ok: true, status: 200, json: async () => ({ flags: posted && options.flagsAfterPost ? options.flagsAfterPost : [before] }) } as Response;
+    }) as unknown as typeof fetch;
+  }
+
+  async function raise(detail = 'Hit hard in a light round.') {
+    await act(async () => {
+      render(<SafetyFlagsBoardPage />);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Raise an unsafe-behaviour flag…' }));
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-7' } });
+      fireEvent.change(screen.getByLabelText('What was unsafe'), { target: { value: 'unsafe_behavior.contact_above_level' } });
+      fireEvent.change(screen.getByLabelText('What happened (optional)'), { target: { value: detail } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Raise flag' }));
+    });
+  }
+
+  test('a dropped answer is not known: the list is read again and what was typed stays', async () => {
+    const calls: Call[] = [];
+    global.fetch = fetchFor({ postFails: 'drop', calls });
+    await raise();
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('It is not known whether this flag was raised.');
+    expect(alert.textContent).toContain('shows no new flag of this kind for this athlete');
+    expect(alert.textContent).not.toContain('No flag was raised');
+    expect(calls.filter((c) => c.method === 'GET' && c.url.endsWith('/api/pilot/safety-flags'))).toHaveLength(2);
+    expect((screen.getByLabelText('What happened (optional)') as HTMLTextAreaElement).value).toBe('Hit hard in a light round.');
+    expect((screen.getByLabelText('What was unsafe') as HTMLSelectElement).value).toBe('unsafe_behavior.contact_above_level');
+  });
+
+  test('a 5xx is not known either, and a flag of the same kind for the same athlete that is new is named', async () => {
+    const calls: Call[] = [];
+    global.fetch = fetchFor({ postFails: 500, flagsAfterPost: [before, raised], calls });
+    await raise();
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('It is not known whether this flag was raised.');
+    expect(alert.textContent).toContain('now shows a flag of this kind for this athlete that was not there when you pressed');
+    expect(alert.textContent).not.toContain('No flag was raised');
+  });
+
+  test('a flag of the same kind that was already there before the press is not called new', async () => {
+    const calls: Call[] = [];
+    const already = flag({ flag_id: 'f-already', athlete_id: 'ath-7', flag_code: 'unsafe_behavior.contact_above_level' });
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, method: init?.method ?? 'GET' });
+      if (url.endsWith('/api/pilot/athletes/list')) {
+        return { ok: true, status: 200, json: async () => ({ items: [{ athlete_id: 'ath-7', full_name: 'Test Athlete' }] }) } as Response;
+      }
+      if (init?.method === 'POST') throw new TypeError('Failed to fetch');
+      return { ok: true, status: 200, json: async () => ({ flags: [already] }) } as Response;
+    }) as unknown as typeof fetch;
+    await raise();
+    expect(screen.getByRole('alert').textContent).toContain('shows no new flag of this kind for this athlete');
+  });
+
+  test('when the list cannot be read again, it says so and still does not say nothing was raised', async () => {
+    const calls: Call[] = [];
+    global.fetch = fetchFor({ postFails: 'drop', reloadFails: true, calls });
+    await raise();
+    const text = screen.getAllByRole('alert').map((node) => node.textContent).join(' ');
+    expect(text).toContain('It is not known whether this flag was raised. The open list could not be read again.');
+    expect(text).not.toContain('No flag was raised');
+  });
+
+  test('only a 4xx says no flag was raised', async () => {
+    const calls: Call[] = [];
+    global.fetch = fetchFor({ postFails: 400, calls });
+    await raise();
+    expect(screen.getByRole('alert').textContent).toContain('Unsupported flag_code. No flag was raised.');
+    // A refusal is an answer: the list is not read again for it.
+    expect(calls.filter((c) => c.method === 'GET' && c.url.endsWith('/api/pilot/safety-flags'))).toHaveLength(1);
+  });
+
+  test('two presses in the same moment send one flag', async () => {
+    const calls: Call[] = [];
+    global.fetch = fetchFor({ postFails: 'drop', calls });
+    await act(async () => {
+      render(<SafetyFlagsBoardPage />);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Raise an unsafe-behaviour flag…' }));
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-7' } });
+      fireEvent.change(screen.getByLabelText('What was unsafe'), { target: { value: 'unsafe_behavior.contact_above_level' } });
+    });
+    await act(async () => {
+      const button = screen.getByRole('button', { name: 'Raise flag' });
+      fireEvent.click(button);
+      fireEvent.click(button);
+    });
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
   });
 });
 

@@ -83,10 +83,26 @@ const EMPTY_RAISE = { athleteId: '', code: '', severity: 'advisory', detail: '' 
  * when the form is opened: a coach gets their whole gym, which is the same
  * set the POST gate admits. Nothing here warns, gates or blocks.
  */
-function RaiseUnsafeBehaviorForm({ onRaised, onCancel }: { onRaised: () => Promise<void>; onCancel: () => void }) {
+interface RaiseFormProps {
+  readonly onRaised: () => Promise<void>;
+  readonly onCancel: () => void;
+  /** The open flags the page holds now. */
+  readonly openFlags: () => readonly FlagRow[];
+  /** Reads the open list again; 'shown' when the page now holds a newer one. */
+  readonly reload: () => Promise<'shown' | 'failed' | 'stale'>;
+}
+
+/** The open flags of this kind for this athlete, by id. */
+function sameKindOpen(flags: readonly FlagRow[], athleteId: string, code: string): Set<string> {
+  return new Set(flags.filter((flag) => flag.athlete_id === athleteId && flag.flag_code === code).map((flag) => flag.flag_id));
+}
+
+function RaiseUnsafeBehaviorForm({ onRaised, onCancel, openFlags, reload }: RaiseFormProps) {
   const [roster, setRoster] = useState<RosterAthlete[] | null>(null);
   const [draft, setDraft] = useState(EMPTY_RAISE);
   const [busy, setBusy] = useState(false);
+  // Set at the press itself, so a second press in the same moment sends nothing.
+  const sending = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -112,30 +128,53 @@ function RaiseUnsafeBehaviorForm({ onRaised, onCancel }: { onRaised: () => Promi
   }, []);
 
   const submit = async () => {
-    if (!draft.athleteId || !draft.code) return;
+    if (sending.current || !draft.athleteId || !draft.code) return;
+    sending.current = true;
     setBusy(true);
+    const sent = draft;
+    // What the page held before the press, to tell a flag this press may have raised from one already there.
+    const before = sameKindOpen(openFlags(), sent.athleteId, sent.code);
     try {
-      const response = await fetch(`${apiBase()}/api/pilot/safety-flags`, {
+      const answer = await requestWithDeadline(`${apiBase()}/api/pilot/safety-flags`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          athlete_id: draft.athleteId,
+          athlete_id: sent.athleteId,
           flag_class: 'system_guidance',
-          flag_code: draft.code,
-          severity: draft.severity,
-          trigger_detail: draft.detail.trim(),
+          flag_code: sent.code,
+          severity: sent.severity,
+          trigger_detail: sent.detail.trim(),
         }),
       });
-      if (!response.ok) {
-        const err = (await response.json().catch(() => ({}))) as { error?: string };
-        throw new Error(err.error || `Raising the flag failed (${response.status}). No flag was raised.`);
+      if (answer.kind === 'answered' && answer.ok) {
+        setError(null);
+        await onRaised();
+        return;
       }
-      setError(null);
-      await onRaised();
-    } catch (raiseError) {
-      setError(raiseError instanceof Error ? raiseError.message : 'Raising the flag failed. No flag was raised.');
+      if (answer.kind === 'answered' && answer.status >= 400 && answer.status < 500) {
+        // Only a refusal says nothing was raised.
+        const reason = (answer.body as { error?: unknown } | undefined)?.error;
+        const said = typeof reason === 'string' && reason.trim() ? reason.trim() : `Raising the flag was refused (${answer.status})`;
+        setError(`${/[.!?]$/.test(said) ? said : `${said}.`} No flag was raised.`);
+        return;
+      }
+      // A lost answer or a 5xx: the flag may be there. Read the list again; what was typed stays.
+      const read = await reload();
+      const unknown = 'It is not known whether this flag was raised.';
+      if (read === 'shown') {
+        const now = sameKindOpen(openFlags(), sent.athleteId, sent.code);
+        const appeared = [...now].some((flagId) => !before.has(flagId));
+        setError(appeared
+          ? `${unknown} The open list now shows a flag of this kind for this athlete that was not there when you pressed. Check it before raising again.`
+          : `${unknown} The open list was read again and shows no new flag of this kind for this athlete.`);
+      } else if (read === 'failed') {
+        setError(`${unknown} The open list could not be read again. Check it before raising again.`);
+      } else {
+        setError(`${unknown} Check the open list before raising again.`);
+      }
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   };
@@ -188,11 +227,14 @@ function RaiseUnsafeBehaviorForm({ onRaised, onCancel }: { onRaised: () => Promi
             onChange={(e) => setDraft((d) => ({ ...d, detail: e.target.value }))} />
         </div>
         <div className="flex gap-[var(--s2)]">
-          <button type="button" className="btn" disabled={busy || !draft.athleteId || !draft.code} onClick={() => void submit()}>
+          {/* aria-disabled while it is sent, not disabled: a disabled button drops focus to the top of the page. */}
+          <button type="button" className="btn" disabled={!busy && (!draft.athleteId || !draft.code)}
+            aria-disabled={busy} aria-busy={busy} onClick={() => void submit()}>
             {busy ? 'Saving…' : 'Raise flag'}
           </button>
           {/* Not while saving: the flag may already be on its way. */}
-          <button type="button" className="btn btn--ghost" disabled={busy} onClick={onCancel}>Cancel</button>
+          <button type="button" className="btn btn--ghost" aria-disabled={busy}
+            onClick={() => { if (!sending.current) onCancel(); }}>Cancel</button>
         </div>
       </div>
     </section>
@@ -522,6 +564,8 @@ export default function SafetyFlagsBoardPage() {
 
           {raising ? (
             <RaiseUnsafeBehaviorForm
+              openFlags={() => flagsRef.current}
+              reload={reload}
               onCancel={() => setRaising(false)}
               onRaised={async () => {
                 setRaising(false);

@@ -102,9 +102,21 @@ interface SubmissionCardProps {
   readonly isSaving: boolean;
 }
 
+/** The notes on a report, one entry each: the server starts every added entry "Added <when> by <name>:". */
+function noteEntries(note: string): string[] {
+  return note.split(/\n\n(?=Added [^\n]* by [^\n]*:\n)/);
+}
+
 function SubmissionCard({ item, scope, onSave, note, setNote, answerLine, isSaving }: SubmissionCardProps) {
   const isSafeguarding = item.route === 'safeguarding';
-  const [status, setStatus] = useState<TriageStatus>(item.triage_status);
+  // The box follows the report until this person changes it. Once they have,
+  // their choice is kept with the status the report had when they made it.
+  const [chosen, setChosen] = useState<{ status: TriageStatus; from: TriageStatus } | null>(null);
+  const following = chosen === null || chosen.status === item.triage_status;
+  const status = following ? item.triage_status : chosen.status;
+  // Another admin moved the report after this person chose: said on the card before anything is sent.
+  const movedSince = !following && chosen.from !== item.triage_status;
+  const [askedToChoose, setAskedToChoose] = useState(false);
 
   const statusBadge = triageBadge(item.triage_status);
 
@@ -161,9 +173,14 @@ function SubmissionCard({ item, scope, onSave, note, setNote, answerLine, isSavi
       )}
 
       {item.triage_note ? (
-        <p className="mt-[var(--s3)] border-l-2 border-[color:var(--brass-700)] bg-[var(--hide-900)] px-[var(--s3)] py-[var(--s2)] text-[length:var(--t-sm)] leading-6 text-[color:var(--bone-300)]">
-          {item.triage_note}
-        </p>
+        // Oldest first, newest last.
+        <div className="mt-[var(--s3)] space-y-[var(--s2)]">
+          {noteEntries(item.triage_note).map((entry, index) => (
+            <p key={index} className="whitespace-pre-wrap border-l-2 border-[color:var(--brass-700)] bg-[var(--hide-900)] px-[var(--s3)] py-[var(--s2)] text-[length:var(--t-sm)] leading-6 text-[color:var(--bone-300)] [overflow-wrap:anywhere]">
+              {entry}
+            </p>
+          ))}
+        </div>
       ) : null}
 
       {scope === 'organization' ? (
@@ -173,7 +190,10 @@ function SubmissionCard({ item, scope, onSave, note, setNote, answerLine, isSavi
             <select
               aria-label={`Status for submission ${item.submission_id}`}
               value={status}
-              onChange={(event) => setStatus(event.target.value as TriageStatus)}
+              onChange={(event) => {
+                setChosen({ status: event.target.value as TriageStatus, from: item.triage_status });
+                setAskedToChoose(false);
+              }}
               className="select mt-[var(--s2)] normal-case tracking-normal"
             >
               {TRIAGE_STATUSES.map((value) => (
@@ -183,8 +203,24 @@ function SubmissionCard({ item, scope, onSave, note, setNote, answerLine, isSavi
               ))}
             </select>
           </label>
+          {movedSince ? (
+            <div id={`moved-${item.submission_id}`} tabIndex={-1} role={askedToChoose ? 'alert' : undefined} className="space-y-[var(--s2)] text-[length:var(--t-sm)] text-[color:var(--bone-100)]">
+              <p>This report was marked {item.triage_status} while you were here. You chose {status}.</p>
+              <div className="flex flex-wrap gap-[var(--s2)]">
+                <button type="button" className="btn btn--ghost" onClick={() => { setChosen({ status, from: item.triage_status }); setAskedToChoose(false); }}>
+                  Keep {status}
+                </button>
+                <button type="button" className="btn btn--ghost" onClick={() => { setChosen(null); setAskedToChoose(false); }}>
+                  Use {item.triage_status}
+                </button>
+              </div>
+            </div>
+          ) : null}
+          <label className="t-label block" htmlFor={`note-${item.submission_id}`}>Add a note</label>
           <textarea
-            aria-label={`Note for submission ${item.submission_id}`}
+            id={`note-${item.submission_id}`}
+            aria-label={`Add a note for submission ${item.submission_id}`}
+            aria-describedby={`note-kept-${item.submission_id}`}
             value={note}
             onChange={(event) => {
               const value = event.target.value;
@@ -193,12 +229,23 @@ function SubmissionCard({ item, scope, onSave, note, setNote, answerLine, isSavi
             placeholder="What was done about it"
             className="textarea h-20"
           />
+          <p id={`note-kept-${item.submission_id}`} className="text-[length:var(--t-sm)] text-[color:var(--bone-400)]">
+            Earlier notes are kept. This one is added under them, with the time and your name.
+          </p>
           {/* aria-disabled, not disabled: a disabled button drops focus to the top of the page. */}
           <button
             type="button"
             aria-disabled={isSaving}
             aria-busy={isSaving}
-            onClick={() => onSave(status)}
+            onClick={() => {
+              // A report moved by someone else is never saved over without this person choosing first.
+              if (movedSince) {
+                setAskedToChoose(true);
+                document.getElementById(`moved-${item.submission_id}`)?.focus({ preventScroll: true });
+                return;
+              }
+              onSave(status);
+            }}
             className="btn w-full"
           >
             {isSaving ? 'Saving…' : 'Save Triage'}

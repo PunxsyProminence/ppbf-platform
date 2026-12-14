@@ -1,8 +1,10 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { isOrganizationAdminRole } from '@/src/server/pilot/access';
+import { getStaffDisplayName } from '@/src/server/pilot/achievements';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import {
+  FEEDBACK_NOTE_AUTHOR_FLOOR,
   FEEDBACK_NOTE_MAX_LENGTH,
   isFeedbackTriageStatus,
   setFeedbackTriage,
@@ -41,8 +43,8 @@ export async function POST(request: NextRequest) {
     const submissionId = typeof payload.submission_id === 'string' ? payload.submission_id.trim() : '';
     const triageStatus = typeof payload.triage_status === 'string' ? payload.triage_status.trim() : '';
     const rawNote = typeof payload.triage_note === 'string' ? payload.triage_note.trim() : '';
-    // An empty field is "no note this time", which leaves whatever note is
-    // already on the row rather than blanking a colleague's handover.
+    // An empty field is "no note this time", which leaves the notes already on
+    // the row as they are. A typed note is added under them (setFeedbackTriage).
     const note = rawNote || null;
 
     if (!submissionId) {
@@ -53,6 +55,7 @@ export async function POST(request: NextRequest) {
       throw new Error('Unsupported triage_status');
     }
 
+    // The limit is for one typed note; the record of notes added up has none.
     if (note && note.length > FEEDBACK_NOTE_MAX_LENGTH) {
       throw new Error(`Unsupported triage_note: longer than ${FEEDBACK_NOTE_MAX_LENGTH} characters`);
     }
@@ -62,6 +65,10 @@ export async function POST(request: NextRequest) {
       submissionId,
       triageStatus,
       note,
+      // The name the admin pages show for this staff account; never an email or an id.
+      authorName: note === null
+        ? FEEDBACK_NOTE_AUTHOR_FLOOR
+        : (await getStaffDisplayName(principal.organizationId, principal.accountId)) ?? FEEDBACK_NOTE_AUTHOR_FLOOR,
       triagedByAccountId: principal.accountId,
     });
 
