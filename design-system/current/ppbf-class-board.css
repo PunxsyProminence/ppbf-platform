@@ -92,11 +92,13 @@
   background: #2a2a28 var(--cb-pic-slate) center / cover; background-clip: padding-box;
   box-shadow: 0 14px 26px rgba(0, 0, 0, .75); color: var(--cb-chalk);
 }
-.cb-head { display: flex; gap: 16px; align-items: center; padding: 8px 18px; border-bottom: 2.5px solid rgba(244, 242, 234, .55); }
-.cb-head__words { flex: 1; min-width: 0; }
-.cb-head__title { font: 700 46px/1 var(--font-hand, "Caveat", cursive); overflow-wrap: anywhere; }
+/* Title and tags share a row while both fit. When the tags are wide they take their own row under the title, never the title's room;
+   a tag is never wider than the board, and its names wrap inside it. The title breaks between words. */
+.cb-head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 8px 18px; border-bottom: 2.5px solid rgba(244, 242, 234, .55); }
+.cb-head__words { flex: 1 1 240px; min-width: 0; }
+.cb-head__title { font: 700 46px/1 var(--font-hand, "Caveat", cursive); overflow-wrap: break-word; }
 .cb-head__sub { font-size: 21px; line-height: 1.3; color: #fff; }
-.cb-head__safe { display: flex; gap: 10px; flex: none; filter: drop-shadow(0 4px 5px rgba(0, 0, 0, .7)); }
+.cb-head__safe { display: flex; flex-wrap: wrap; gap: 8px 10px; flex: 0 1 auto; min-width: 0; max-width: 100%; filter: drop-shadow(0 4px 5px rgba(0, 0, 0, .7)); }
 .cb-stage { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 10px 18px 8px; display: flex; flex-direction: column; }
 
 /* chalk buttons on the slate */
@@ -225,19 +227,24 @@
 
 /* ---- safety tags in the header: paper on a nail ---- */
 .cb-stag {
-  position: relative; min-height: 66px; min-width: 150px; padding: 8px 14px 8px 38px; text-align: left; color: var(--cb-ink);
+  position: relative; min-height: 66px; min-width: min(150px, 100%); max-width: 100%; padding: 8px 14px 8px 38px; text-align: left; color: var(--cb-ink);
   background: #e9dcb8 var(--cb-pic-paper) center / 100% 100%; border-radius: 4px;
 }
 .cb-stag::before { content: ""; position: absolute; left: 13px; top: 50%; width: 12px; height: 12px; margin-top: -6px; border-radius: 50%; background: #17110a; box-shadow: 0 0 0 4px #a8712f; }
-.cb-stag b { display: block; font-size: 20px; line-height: 1.15; font-weight: 700; white-space: nowrap; }
+.cb-stag b { display: block; font-size: 20px; line-height: 1.15; font-weight: 700; }
 .cb-stag--stop b { color: var(--cb-stop-ink); }
 .cb-stag--hold b { color: var(--cb-hold-ink); }
-.cb-stag span { display: block; font-size: 21px; line-height: 1.2; font-weight: 600; }
+.cb-stag span { display: block; font-size: 21px; line-height: 1.2; font-weight: 600; overflow-wrap: anywhere; }
 
 /* ---- "Check before contact" on a contact step ---- */
 .cb-check { display: flex; flex-direction: column; gap: 2px; border-left: 6px solid #ff9c90; padding: 2px 0 2px 18px; font-size: 30px; font-weight: 600; line-height: 1.3; color: #fff; }
 .cb-check b { color: #ffb7ad; font-size: 22px; line-height: 1.2; }
 .cb-check .cb-chalk-btn { align-self: flex-start; margin-top: 4px; }
+/* A failed check: the last known line is smaller (its names are also in the header tag), and Try again sits beside the words. */
+.cb-check--failed { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: center; }
+.cb-check--failed > :not(.cb-chalk-btn) { grid-column: 1; }
+.cb-check--failed .cb-chalk-btn { grid-column: 2; grid-row: 1 / span 4; align-self: center; margin: 0; }
+.cb-check__known { font-size: 22px; line-height: 1.25; }
 
 /* ---- new alert row, under the header ---- */
 .cb-alert { display: flex; align-items: center; gap: 14px; background: #e9dcb8 var(--cb-pic-paper) 10% 60% / 800px auto; color: var(--cb-ink); border-left: 14px solid var(--cb-red); }
@@ -245,12 +252,12 @@
 .cb-alert p { flex: 1; font-size: 28px; line-height: 1.15; font-weight: 600; padding: 9px 0 9px 16px; }
 .cb-alert p small { font-size: 21px; font-weight: 700; color: #8b1417; margin-right: 12px; white-space: nowrap; }
 .cb-alert__failed { display: block; font-size: 21px; font-weight: 700; color: var(--cb-hold-ink); }
-.cb-alert__open { flex: none; min-height: 58px; min-width: 120px; margin: 7px 12px 7px 0; border-radius: 8px; background: #2a180a; color: #fff; font-size: 23px; font-weight: 700; }
+.cb-alert__open { flex: none; text-align: center; min-height: 58px; min-width: 120px; margin: 7px 12px 7px 0; border-radius: 8px; background: #2a180a; color: #fff; font-size: 23px; font-weight: 700; }
 
 /* ---- connection strip: says so in words, stays until it is fixed ---- */
 .cb-strip { display: flex; align-items: center; gap: 14px; background: var(--cb-warn-bg); color: var(--cb-strip-ink); padding: 7px 18px; font-size: 21px; font-weight: 600; line-height: 1.25; }
 .cb-strip.cb-strip--ok { background: var(--cb-ok-bg); }
-.cb-strip__retry { margin-left: auto; min-height: var(--cb-tap, 55px); flex: none; padding: 0 18px; font-size: inherit; border: 2.5px solid var(--cb-strip-ink); border-radius: 8px; font-weight: 700; }
+.cb-strip__retry { margin-left: auto; text-align: center; min-height: var(--cb-tap, 55px); flex: none; padding: 0 18px; font-size: inherit; border: 2.5px solid var(--cb-strip-ink); border-radius: 8px; font-weight: 700; }
 /* On the yellow strip and the paper row a white ring would vanish: these rings are dark. */
 .cb .cb-strip__retry:focus-visible, .cb .cb-alert__open:focus-visible { outline-color: #17110a; }
 
@@ -319,7 +326,12 @@
 .cb-notice--1 { background-image: var(--cb-pic-notice-1); aspect-ratio: 379 / 446; }
 .cb-notice--2 { background-image: var(--cb-pic-notice-2); aspect-ratio: 379 / 475; transform: rotate(1.5deg) translateX(5px); }
 .cb-notice--3 { background-image: var(--cb-pic-notice-3); aspect-ratio: 370 / 470; transform: rotate(-2deg) translateX(-4px); }
-.cb-notice span { position: absolute; inset: 22% 9% 12%; display: flex; align-items: center; justify-content: center; text-align: center; font-weight: 500; font-size: var(--cb-text, 19.2px); line-height: 1.15; overflow-wrap: anywhere; }
+/* The words stay inside each paper's torn edge (measured from the pictures' opaque area, 2% in), at most four lines,
+   and a longer notice ends in "..."; the press shows it whole. The top fifth is the pin. */
+.cb-notice__words { position: absolute; inset: 22% 23.6% 12% 11.5%; display: flex; align-items: center; justify-content: center; text-align: center; }
+.cb-notice--2 .cb-notice__words { inset: 22% 16.8% 12% 23.6%; }
+.cb-notice--3 .cb-notice__words { inset: 22% 19.3% 12% 11.2%; }
+.cb-notice__t { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; min-width: 0; font-weight: 500; font-size: var(--cb-text, 19.2px); line-height: 1.15; overflow-wrap: break-word; }
 .cb-before { flex: 1; min-height: 0; display: flex; gap: 14px; }
 .cb-before > .cb-steps { flex: 1; min-width: 0; }
 
@@ -344,7 +356,6 @@
   .cb-watchbox { margin: 0; }
   .cb-side .cb-watchbox { flex-direction: row; align-items: center; gap: 14px; }
   .cb-side .cb-watch__note { max-width: 240px; text-align: left; }
-  .cb-head { flex-wrap: wrap; }
   .cb-shelf { gap: 8px; }
   .cb-shelf__go { grid-template-columns: 92px 1fr 92px; gap: 8px; }
   .cb-plate { font-size: 44px; }
@@ -410,7 +421,7 @@
   .cb-bag { width: 84px; }
   .cb-bag__n { font-size: 26px; }
   .cb-stag { width: 100%; min-width: 0; padding: 8px 4px 8px 34px; }
-  .cb-stag b { font-size: var(--cb-text, 19.2px); white-space: normal; }
+  .cb-stag b { font-size: var(--cb-text, 19.2px); }
   .cb-strip { font-size: var(--cb-text, 19.2px); padding: 7px 10px; }
   .cb-alert p { font-size: 22px; padding-left: 10px; }
   .cb-alert p small { display: block; }

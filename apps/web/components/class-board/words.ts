@@ -16,7 +16,8 @@
  * Safety words (PACKAGE.md rules 1-3; OD-2026-11-29-001, OD-2026-10-06-024,
  * OD-2026-11-10-002):
  *   - a USA Boxing restriction is "No sparring" (a stop);
- *   - a training hold is "Contact hold, your call" (a warning; the coach decides);
+ *   - a training hold is "Training hold, your call" (a warning; the coach decides;
+ *     "Training hold" is the one name on every screen, OD-2026-10-17-001 ruling 1);
  *   - a kept tap is "kept, not saved yet" until the server answers.
  */
 export const GLYPH = { stop: '▲', hold: '‖', here: '✓', unknown: '?' } as const;
@@ -83,12 +84,14 @@ export const W = {
   noClassToday: 'No class today',
 
   checkFirst: 'Check before contact',
-  checkFailed: 'Could not check holds',
-  holdsNeverRead: 'Holds not read. Check before contact.',
+  /* Holds and USA Boxing restrictions are two reads; each failure names what it could not read. */
+  checkFailed: { holds: 'Could not check holds', restrictions: 'Could not check restrictions', both: 'Could not check holds and restrictions' },
+  neverRead: { holds: 'Holds not read. Check before contact.', restrictions: 'Restrictions not read. Check before contact.', both: 'Holds and restrictions not read. Check before contact.' },
   noSparring: 'No sparring',
-  holdYourCall: 'Contact hold, your call',
-  holdShort: 'Contact hold',
+  holdYourCall: 'Training hold, your call',
+  holdShort: 'Training hold',
   holdsNotRead: 'Holds not read',
+  notReadWhat: { holds: 'Holds not read', restrictions: 'Restrictions not read', both: 'Holds and restrictions not read' },
   lastKnownShort: 'Last known',
   lastKnown: (at: string) => `Last known ${at}`,
   notHereYetShort: '(not here yet)',
@@ -102,7 +105,7 @@ export const W = {
   refused: 'Refused: look again',
   hereHoldUnknown: 'Here, ? hold',
   notHereHoldUnknown: 'Not here yet, ? hold',
-  nobodyFlagged: 'nobody flagged',
+  nobodyFlagged: { holds: 'no holds', restrictions: 'no restrictions', both: 'nobody flagged' },
   whosHere: "Who's here",
   hereCount: (n: number, of: number) => `${n} of ${of}`,
   nobodyDue: 'Nobody is due today. Anyone who walks in shows up here.',

@@ -9,7 +9,7 @@ export { Dial, type DialReading } from './Dial';
 export { NameTag, type Pending } from './NameTag';
 export { PinnedNotice } from './PinnedNotice';
 export { Rack } from './Rack';
-export { CheckBeforeContact, SafetyTag, type CheckState, type LastKnown, type SafetyTagProps } from './SafetyTag';
+export { CheckBeforeContact, SafetyTag, type CheckState, type LastKnown, type SafetyTagProps, type Unread } from './SafetyTag';
 export { boardSaying } from './saying';
 export { StepLine } from './StepLine';
 export { StepNow } from './StepNow';

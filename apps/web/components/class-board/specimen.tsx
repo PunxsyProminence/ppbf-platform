@@ -72,14 +72,17 @@ const MANY: Person[] = ['Ace', 'Bo', 'Cruz', 'Dee', 'Eli', 'Finn', 'Gia', 'Huck'
   here: i % 4 !== 3,
   flag: i < 8 ? (i % 2 ? 'hold' : 'restriction') : undefined,
 }));
-const NOTICES = ['Tournament prep starts Monday', 'New equipment arriving Thursday', 'Gym closed Sunday for maintenance'];
+/* The third is 90 letters: longer than four lines, so it ends in "..." and the press shows it whole. */
+const NOTICES = ['Tournament prep starts Monday', 'New equipment arriving Thursday', 'Gym closed Sunday for maintenance. Open gym moves to Saturday 10 AM, coaches on the floor.'];
 const LAST_KNOWN: LastKnown = { at: LAST_GOOD, stopped: ['Dee'], held: ['Jax'] };
+/* The eight flagged names of MANY, as last known: the widest header the board can get. */
+const MANY_KNOWN: LastKnown = { at: LAST_GOOD, stopped: MANY.filter((p) => p.flag === 'restriction').map((p) => p.n), held: MANY.filter((p) => p.flag === 'hold').map((p) => p.n) };
 /* A day with no class: the gym's own saying, picked as the members' chalkboard picks it (library unread here). */
 const SAYING = boardSaying(null, 'class-board-specimen');
 
 type Reads = 'ok' | 'failed';
-function Safety({ people, reads }: { people: Person[]; reads: Reads }) {
-  if (reads === 'failed') return <SafetyTag kind="notRead" lastKnown={LAST_KNOWN} onPress={NOOP} />;
+function Safety({ people, reads, known }: { people: Person[]; reads: Reads; known?: LastKnown }) {
+  if (reads === 'failed') return <SafetyTag kind="notRead" what="both" lastKnown={known ?? LAST_KNOWN} onPress={NOOP} />;
   return (
     <>
       <SafetyTag kind="restriction" names={people.filter((p) => p.flag === 'restriction').map((p) => p.n)} onPress={NOOP} />
@@ -128,10 +131,10 @@ function Room({ id, caption, live, board, face, paused, stale, go, rack, shelf }
   );
 }
 
-function Running({ id, caption, i, face, pace, paused, stale, bare, alert, strip, reads = 'ok' }: { id: string; caption: string; i: number; face: ClockFace; pace?: string; paused?: boolean; stale?: boolean; bare?: boolean; alert?: boolean; strip?: StripState; reads?: Reads }) {
+function Running({ id, caption, i, face, pace, paused, stale, bare, alert, strip, reads = 'ok', known = LAST_KNOWN }: { id: string; caption: string; i: number; face: ClockFace; pace?: string; paused?: boolean; stale?: boolean; bare?: boolean; alert?: boolean; strip?: StripState; reads?: Reads; known?: LastKnown }) {
   const s = STEPS[i];
   /* Check before contact: on a step with contact, the caller names who is stopped for its level and who is held. */
-  const check: CheckState | null = bare || s.contact === 'none' ? null : reads === 'failed' ? { kind: 'failed', lastKnown: LAST_KNOWN } : { kind: 'read', stopped: s.contact.endsWith('sparring') ? ['Dee'] : [], held: ['Jax'], notHere: ['Jax'] };
+  const check: CheckState | null = bare || s.contact === 'none' ? null : reads === 'failed' ? { kind: 'failed', what: 'both', lastKnown: known } : { kind: 'read', stopped: s.contact.endsWith('sparring') ? ['Dee'] : [], held: ['Jax'], notHere: ['Jax'] };
   const last = i === STEPS.length - 1;
   return (
     <Room
@@ -144,7 +147,7 @@ function Running({ id, caption, i, face, pace, paused, stale, bare, alert, strip
       board={
         <ClassBoard
           title="Week 1 Monday"
-          safety={bare ? undefined : <Safety people={PEOPLE} reads={reads} />}
+          safety={bare ? undefined : <Safety people={PEOPLE} reads={reads} known={known} />}
           alert={alert || reads === 'failed' ? <AlertRow alert={{ kind: 'pain', who: 'Cruz' }} failed={reads === 'failed' ? { at: LAST_GOOD } : undefined} onOpen={NOOP} /> : undefined}
           strip={strip ? <ConnectionStrip state={strip} onRetry={NOOP} /> : undefined}
           tray={<ChalkTray steps={tray(i)} />}
@@ -247,6 +250,7 @@ function Page() {
       <Running id="alert" caption="Running, a new alert in its own row" i={3} face={{ kind: 'round', n: 1, of: 2, leftSeconds: 145, ofSeconds: 180, rest: false }} pace="2 min behind" alert />
       <Running id="wifi" caption="Running, no wifi: taps kept, not saved yet" i={2} face={{ kind: 'plan', leftSeconds: 200, ofSeconds: 420 }} pace="On time" strip={{ kind: 'offline', since: LAST_GOOD, kept: 2 }} />
       <Running id="fail" caption="Running, the reads failed: last known names with their time" i={3} face={{ kind: 'round', n: 2, of: 2, leftSeconds: 64, ofSeconds: 180, rest: false }} stale strip={{ kind: 'readFailed', what: 'Readings', aboutPeople: true }} reads="failed" />
+      <Running id="fail-many" caption="Running, the reads failed with eight names last known: the tags take their own row" i={3} face={{ kind: 'round', n: 2, of: 2, leftSeconds: 64, ofSeconds: 180, rest: false }} stale strip={{ kind: 'readFailed', what: 'Readings', aboutPeople: true }} reads="failed" known={MANY_KNOWN} />
       <Message id="after" caption="After class">
         <BoardMessage
           heading="Week 1 Monday is done"
@@ -273,7 +277,7 @@ function Before({ id, caption, people, reads, pending }: { id: string; caption: 
       live={false}
       face={{ kind: 'before', minutes: 12, startsAt: CLASS_AT }}
       board={
-        <ClassBoard title="Week 1 Monday" sub="5:30 PM, 45 minutes, 7 steps." safety={reads === 'failed' ? <SafetyTag kind="notRead" lastKnown={null} /> : <Safety people={people} reads={reads} />}>
+        <ClassBoard title="Week 1 Monday" sub="5:30 PM, 45 minutes, 7 steps." safety={reads === 'failed' ? <SafetyTag kind="notRead" what="both" lastKnown={null} /> : <Safety people={people} reads={reads} />}>
           <div className="cb-before">
             <ol className="cb-steps">
               {STEPS.map((s, i) => (
