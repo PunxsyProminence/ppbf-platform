@@ -1847,6 +1847,16 @@ describe('a set step\'s end, and an end that cannot be read (LIVEMIN-1 PR c)', (
     });
   });
 
+  it('an end left as "015" on a step showing 15 is not typed by hand: the end above it still moves it (reviewer nit 1)', async () => {
+    const { sent } = setup(undefined, planOf([['A', 0, 10, false], ['B', 10, 15, true]]));
+    enter(2, '015');
+    expect(minutes(2)).toEqual(['10', '15']);
+    enter(1, '20');
+    expect(minutes(2)).toEqual(['20', '25']);
+    await act(async () => save());
+    expect(sent().blocks).toEqual([edit('A', 0, 20, true), edit('B', 20, 25)]);
+  });
+
   it('a plan with every step set: an end typed moves nothing, and Save sends that step only (case 10)', async () => {
     const { sent } = setup(undefined, planOf([['Warm-up', 0, 10, true], ['Bags', 10, 15, true]]));
     enter(1, '20');

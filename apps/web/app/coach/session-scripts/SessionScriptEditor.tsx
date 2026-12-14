@@ -273,15 +273,15 @@ function finishEnd<T extends BlockDraft>(plan: readonly T[], blockId: string, va
     next[index] = readEnd(block, value);
     return retime(plan, next, index);
   }
-  // Typed by hand only when the box is left with something other than it showed.
-  const owned = block.owned || value !== (block.half ?? block.end);
+  // Typed by hand only when the box is left with another end than it had: an end that can be read by its
+  // minute ("015" is 15), one that cannot by its text (Overwatch on #2779, 10:27Z).
   const start = wholeMinutes(block.start);
   const end = wholeMinutes(value);
   if (start === null || end === null || end <= start) {
-    next[index] = { ...block, half: value, owned };
+    next[index] = { ...block, half: value, owned: block.owned || value !== (block.half ?? block.end) };
     return next;
   }
-  next[index] = { ...block, end: String(end), half: undefined, owned };
+  next[index] = { ...block, end: String(end), half: undefined, owned: block.owned || String(end) !== block.end };
   return retime(plan, next, index, 'notSet');
 }
 
