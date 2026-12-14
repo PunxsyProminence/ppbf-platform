@@ -5,6 +5,7 @@ import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { withPoolClient, withTransaction } from '@/src/server/pilot/db';
 import { ConflictError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
+import { tryTakeTrainingExportLock } from '@/src/server/pilot/teachShadow/exportLock';
 import { exportTrainingData, listTrainingExports } from '@/src/server/pilot/teachShadow/trainingExport';
 
 export const runtime = 'nodejs';
@@ -43,9 +44,9 @@ function noStore(response: NextResponse): NextResponse {
   return response;
 }
 
-/** The per-gym lock is (hashtext(this namespace), hashtext(organization id)), the two-int form consentSetLock.ts uses. */
-const EXPORT_LOCK_NAMESPACE = 'pilot.teach_training_export';
-const busy = () => new ConflictError('An export is already running. Try again when it finishes.', 'TEACH_TRAINING_EXPORT_BUSY');
+/* The per-gym lock is teachShadow/exportLock.ts, shared with a hold-out (11F-F2), which holds it while it runs:
+   so "busy" names both (Q1 A on #2746). */
+const busy = () => new ConflictError('An export or a hold-out is running. Try again when it finishes.', 'TEACH_TRAINING_EXPORT_BUSY');
 /** Serialization failure and deadlock: something the export read changed before it committed. */
 const FOOTAGE_CHANGED = new Set(['40001', '40P01']);
 let exportRunning = false;
@@ -63,6 +64,7 @@ export async function GET(request: NextRequest) {
       files_by_split: row.files_by_split,
       footage_withdrawn_since: row.footage_withdrawn_since,
       no_longer_confirmed_adults_only: row.no_longer_confirmed_adults_only,
+      held_out_since_in_training: row.held_out_since_in_training,
     }));
     return NextResponse.json({ ok: true, exports }, { headers: PRIVATE_NO_STORE });
   } catch (error) {
@@ -84,12 +86,9 @@ export async function POST(request: NextRequest) {
         await client.query('set transaction isolation level repeatable read');
         // REPEATABLE READ takes its snapshot at the first statement after the SET, this select, a moment
         // before the lock is known to be held: an export of this gym committed in that moment is not seen
-        // by this one. Accepted: both are kept, and the next export sees both.
-        const lock = await client.query<{ locked: boolean }>(
-          'select pg_try_advisory_xact_lock(hashtext($1), hashtext($2)) as locked',
-          [EXPORT_LOCK_NAMESPACE, principal.organizationId],
-        );
-        if (lock.rows[0]?.locked !== true) throw busy();
+        // by this one. Accepted: both are kept, and the next export sees both. The same moment lets a hold-out
+        // committed just before the lock is granted go unseen: exportLock.ts says so, and the list marks it.
+        if (!(await tryTakeTrainingExportLock(client, principal.organizationId))) throw busy();
         const result = await exportTrainingData(client, principal.organizationId);
         await writePilotAuditEvent({
           event_type: 'create',
