@@ -133,17 +133,20 @@ export function parseSchedulerReadScope(params: URLSearchParams): SchedulerReadS
   }
   if (from.length > 0) {
     const day = from.length === 1 ? from[0] : '';
-    const fromInstant = /^\d{4}-\d{2}-\d{2}$/.test(day) ? parseInstantAsGymTime(`${day}T00:00:00`) : null;
+    // Years before 1900 are refused: Date.UTC reads a two-digit year as 19xx,
+    // so the gym-clock solve gives a wrong instant there (review on #2770).
+    const fromInstant = /^(19|[2-9]\d)\d{2}-\d{2}-\d{2}$/.test(day) ? parseInstantAsGymTime(`${day}T00:00:00`) : null;
     if (from.length !== 1 || !fromInstant) {
       throw new ValidationError('from must be one gym day written YYYY-MM-DD');
     }
     return { kind: 'from', fromInstant: fromInstant.toISOString() };
   }
   if (classIds.length > 0) {
-    if (classIds.length !== 1 || !classIds[0].trim()) {
+    const classId = classIds.length === 1 ? classIds[0].trim() : '';
+    if (!classId) {
       throw new ValidationError('class_id must be one class id');
     }
-    return { kind: 'class', classId: classIds[0] };
+    return { kind: 'class', classId };
   }
   return { kind: 'all' };
 }

@@ -114,7 +114,9 @@ type Klass = [classId: string, startAt: string, endAt: string, opts?: { org?: st
    private-2        ATH-WIN-2's private session: in, never shown to ATH-WIN-1's family.
    future           three bookings, so "Seats: 3/20" is checkable.
    recent           three days before now, for the class_id read.
-   other-gym        the same kind of row in another organization. */
+   other-gym        the same kind of row in another organization.
+   shared           one id in both organizations; only the other's is booked.
+   cancelled-ended  cancelled, and over, inside the window. */
 const CLASSES: Klass[] = [
   ['class-old', '2026-02-01T23:00:00Z', '2026-02-02T00:00:00Z'],
   ['class-eve', '2026-03-10T01:00:00Z', '2026-03-10T02:00:00Z'],
@@ -123,6 +125,11 @@ const CLASSES: Klass[] = [
   ['class-private-2', '2026-03-11T20:00:00Z', '2026-03-11T21:00:00Z', { coachingRequestId: 'req-approved-2' }],
   ['class-future', '2030-03-12T22:00:00Z', '2030-03-12T23:00:00Z'],
   ['class-other-gym', '2030-03-12T22:00:00Z', '2030-03-12T23:00:00Z', { org: OTHER_ORG_ID }],
+  // The same id in both gyms, booked and marked in the other gym only.
+  ['class-shared', '2030-03-13T22:00:00Z', '2030-03-13T23:00:00Z'],
+  ['class-shared', '2030-03-13T22:00:00Z', '2030-03-13T23:00:00Z', { org: OTHER_ORG_ID }],
+  // Cancelled and ended, after the limit day: a family is not sent it (familyView), staff are.
+  ['class-cancelled-ended', '2026-03-10T22:00:00Z', '2026-03-10T23:00:00Z', { status: 'cancelled' }],
 ];
 
 async function freshDatabase(name: string): Promise<Client> {
@@ -186,6 +193,30 @@ async function freshDatabase(name: string): Promise<Client> {
     await insertClass(client, classId, startAt, endAt, opts);
   }
   await client.query(
+    `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)
+     values ($1, 'ATH-OTHER-GYM', 'Other Gym Athlete', '2011-05-06', 'fly', 'active', 'contact', true, $2, now(), now())`,
+    [OTHER_ORG_ID, COACH_ID],
+  );
+  for (const classId of ['class-shared', 'class-other-gym']) {
+    await client.query(
+      `insert into pilot.scheduler_registrations (organization_id, registration_id, class_id, athlete_id, requested_by_role, requested_by_account_id, status)
+       values ($1, $2, $3, 'ATH-OTHER-GYM', 'coach', $4, 'registered')`,
+      [OTHER_ORG_ID, `reg-other-${classId}`, classId, COACH_ID],
+    );
+    await client.query(
+      `insert into pilot.scheduler_attendance (organization_id, attendance_id, class_id, athlete_id, status, method, checked_in_by_role, checked_in_by_account_id, note, checked_in_at)
+       values ($1, $2, $3, 'ATH-OTHER-GYM', 'present', 'coach_override', 'coach', $4, 'Other gym note', now())`,
+      [OTHER_ORG_ID, `att-other-${classId}`, classId, COACH_ID],
+    );
+  }
+  await client.query(
+    `insert into pilot.scheduler_coaching_requests
+       (organization_id, request_id, athlete_id, requested_by_role, requested_by_account_id, preferred_at, goals, status)
+     values ($1, 'req-approved-1', 'ATH-OTHER-GYM', 'coach', $2, '2026-01-20T17:00:00Z', 'Other gym goals', 'approved')`,
+    [OTHER_ORG_ID, COACH_ID],
+  );
+  await client.query(`update pilot.scheduler_classes set coaching_request_id = 'req-approved-1' where organization_id = $1 and class_id = 'class-other-gym'`, [OTHER_ORG_ID]);
+  await client.query(
     `insert into pilot.scheduler_classes (organization_id, class_id, title, start_at, end_at, location, capacity, scheduled_by_account_id, coach_account_id, status)
      values ($1, 'class-recent', 'Recent class', now() - interval '3 days', now() - interval '3 days' + interval '1 hour', 'Main Floor', 20, $2, $2, 'open')`,
     [ORG_ID, COACH_ID],
@@ -199,6 +230,7 @@ async function freshDatabase(name: string): Promise<Client> {
     ['class-private-1', ATHLETE_ID], ['class-private-2', SECOND_ATHLETE_ID],
     ['class-future', ATHLETE_ID], ['class-future', SECOND_ATHLETE_ID], ['class-future', THIRD_ATHLETE_ID],
     ['class-recent', ATHLETE_ID], ['class-recent', SECOND_ATHLETE_ID],
+    ['class-cancelled-ended', ATHLETE_ID],
   ];
   for (const [classId, athleteId] of bookings) {
     await client.query(
@@ -345,7 +377,8 @@ describe('a schedule read with no limit answers as before', () => {
       const whole = await read(CALLERS[4]);
       expect(whole.status).toBe(200);
       expect(ids(whole, 'classes')).toEqual([
-        'class-eve', 'class-future', 'class-old', 'class-private-1', 'class-private-2', 'class-recent', 'class-straddle',
+        'class-cancelled-ended', 'class-eve', 'class-future', 'class-old', 'class-private-1', 'class-private-2', 'class-recent',
+        'class-shared', 'class-straddle',
       ]);
       expect(ids(whole, 'attendance')).toContain('att-class-old-ATH-WIN-1');
       expect(ids(whole, 'coaching_requests')).toHaveLength(5);
@@ -404,6 +437,7 @@ describe(`from=${LIMIT_DAY}`, () => {
     try {
       const limited = await read(CALLERS[4], `?from=${LIMIT_DAY}`);
       expect(ids(limited, 'registrations')).toEqual([
+        'reg-class-cancelled-ended-ATH-WIN-1',
         'reg-class-future-ATH-WIN-1', 'reg-class-future-ATH-WIN-2', 'reg-class-future-ATH-WIN-3',
         'reg-class-private-1-ATH-WIN-1', 'reg-class-private-2-ATH-WIN-2',
         'reg-class-recent-ATH-WIN-1', 'reg-class-recent-ATH-WIN-2',
@@ -439,7 +473,7 @@ describe('class_id=', () => {
     const client = await freshDatabase('sw_class_subset');
     try {
       const whole = await read(caller);
-      for (const classId of ['class-straddle', 'class-old', 'class-private-1', 'class-private-2', 'class-recent']) {
+      for (const classId of ['class-straddle', 'class-old', 'class-private-1', 'class-private-2', 'class-recent', 'class-shared', 'class-cancelled-ended']) {
         const one = await read(caller, `?class_id=${classId}`);
         expectSubset(one, whole);
         for (const collection of ['classes', 'registrations', 'attendance'] as const) {
@@ -495,6 +529,75 @@ describe('class_id=', () => {
         for (const collection of Object.keys(COLLECTIONS) as Collection[]) {
           expect(rows(answer, collection)).toEqual([]);
         }
+      }
+    } finally {
+      await client.end();
+    }
+  });
+});
+
+describe('what a narrowed read still leaves out', () => {
+  test("one id in two gyms: only this gym's class, and none of the other gym's bookings, marks or requests", async () => {
+    const client = await freshDatabase('sw_shared_id');
+    try {
+      for (const query of ['?class_id=class-shared', `?from=${LIMIT_DAY}`, '?class_id=class-other-gym']) {
+        const answer = await read(CALLERS[4], query);
+        for (const row of rows(answer, 'registrations')) expect(row.athlete_id).not.toBe('ATH-OTHER-GYM');
+        for (const row of rows(answer, 'attendance')) expect(row.athlete_id).not.toBe('ATH-OTHER-GYM');
+        for (const row of rows(answer, 'coaching_requests')) expect(row.athlete_id).not.toBe('ATH-OTHER-GYM');
+      }
+      const shared = await read(CALLERS[4], '?class_id=class-shared');
+      expect(ids(shared, 'classes')).toEqual(['class-shared']);
+      expect(rows(shared, 'classes')[0].registered_count).toBe(0);
+      expect(rows(shared, 'registrations')).toEqual([]);
+      expect(rows(shared, 'attendance')).toEqual([]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a cancelled class that has ended reaches staff, not a family, under from and class_id alike', async () => {
+    const client = await freshDatabase('sw_cancelled_ended');
+    try {
+      for (const query of [`?from=${LIMIT_DAY}`, '?class_id=class-cancelled-ended']) {
+        expect(ids(await read(CALLERS[4], query), 'classes')).toContain('class-cancelled-ended');
+        for (const family of [CALLERS[0], CALLERS[1]]) {
+          const answer = await read(family, query);
+          expect(ids(answer, 'classes')).not.toContain('class-cancelled-ended');
+          for (const row of rows(answer, 'registrations')) expect(row.class_id).not.toBe('class-cancelled-ended');
+        }
+      }
+    } finally {
+      await client.end();
+    }
+  });
+
+  test("a deleted athlete's bookings, marks and requests stay out of a narrowed read", async () => {
+    const client = await freshDatabase('sw_deleted');
+    try {
+      await client.query(`update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2`, [ORG_ID, SECOND_ATHLETE_ID]);
+      for (const query of ['', `?from=${LIMIT_DAY}`, '?class_id=class-straddle', '?class_id=class-private-2']) {
+        const answer = await read(CALLERS[4], query);
+        for (const collection of ['registrations', 'attendance', 'coaching_requests'] as const) {
+          for (const row of rows(answer, collection)) expect(row.athlete_id).not.toBe(SECOND_ATHLETE_ID);
+        }
+      }
+      const seats = rows(await read(CALLERS[4], '?class_id=class-future'), 'classes')[0].registered_count;
+      expect(seats).toBe(2);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('the board role is refused before any ask is read, good or bad', async () => {
+    const client = await freshDatabase('sw_board');
+    try {
+      const board: Caller = { name: 'board', accountId: 'acct-win-board', role: 'board', athleteId: null };
+      const whole = await read(board);
+      expect(whole.status).toBe(403);
+      for (const query of [`?from=${LIMIT_DAY}`, '?class_id=class-straddle', '?from=bad', '?from=1&class_id=2']) {
+        const answer = await read(board, query);
+        expect({ status: answer.status, body: answer.body }).toEqual({ status: whole.status, body: whole.body });
       }
     } finally {
       await client.end();

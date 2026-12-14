@@ -230,6 +230,8 @@ describe('parseSchedulerReadScope', () => {
 
   test('class_id names one class', () => {
     expect(scope('class_id=class-1')).toEqual({ kind: 'class', classId: 'class-1' });
+    // Padding is not part of an id.
+    expect(scope('class_id=+class-1+')).toEqual({ kind: 'class', classId: 'class-1' });
   });
 
   test.each([
@@ -242,6 +244,10 @@ describe('parseSchedulerReadScope', () => {
     'from=2026-12-14T00:00:00',
     'from=2026-12-14&from=2026-12-15',
     'from=2026-12-14&from=2026-12-14',
+    'from=0100-01-01',
+    'from=1899-12-31',
+    'from=0000-01-01',
+    'from=12026-01-01',
   ])('a bad from is refused: %s', (query) => {
     expect(refusal(query)).toBe('from must be one gym day written YYYY-MM-DD');
   });
