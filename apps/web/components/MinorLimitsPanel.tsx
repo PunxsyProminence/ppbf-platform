@@ -250,7 +250,7 @@ export default function MinorLimitsPanel({ athleteId, athleteName, openAtStart =
       if (sent && only) {
         setChecked((was) => ({ ...withoutOld(was), [only]: same
           ? { alert: false, text: 'The save got no clear answer, so the screen read the limit again: the limit in force is the one you sent.' }
-          : { type: only, alert: true, text: 'The save got no clear answer, so the screen read the limit again: the limit in force is not the one you sent. '
+          : { alert: true, text: 'The save got no clear answer, so the screen read the limit again: the limit in force is not the one you sent. '
             + 'It is shown above, and what you typed is still in the form.' } }));
       }
     } catch {
