@@ -240,3 +240,62 @@ test('a limited answer that lands after the older classes were asked for does no
   expect(screen.queryByText(/from November 30, 2026 on/)).not.toBeInTheDocument();
   expect(screen.queryByText('The schedule could not be read again, so these records may be out of date.')).not.toBeInTheDocument();
 });
+
+test('when "Show older classes" fails, a limited answer that lands after it goes up: it holds the class just saved', async () => {
+  const NEW_CLASS = { ...RECENT_CLASS, class_id: 'class-new', title: 'Evening boxing', start_at: '2026-12-20T23:00:00.000Z', end_at: '2026-12-21T00:30:00.000Z' };
+  let limitedReads = 0;
+  let releaseReread: (response: Response) => void = () => {};
+  const json = (payload: unknown, ok = true) => ({ ok, json: () => Promise.resolve(payload) } as Response);
+  const answer = (classes: unknown[]) => json({ ok: true, role: 'coach', registrations: [], attendance: [], coaching_requests: [], classes });
+  const fetchMock = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith('/api/pilot/auth/session')) return Promise.resolve(json({ authenticated: true, role: 'coach', athlete_id: null }));
+    if (url.endsWith('/api/pilot/athletes/list')) return Promise.resolve(json({ items: [] }));
+    if (url.endsWith('/api/pilot/admin/staff')) return Promise.resolve(json({ ok: true, members: [] }));
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler') && init?.method === 'POST') return Promise.resolve(json({ ok: true, class_ids: ['class-new'] }));
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) {
+      if (!url.includes('?from=')) return Promise.resolve(json({ error: 'The schedule could not be loaded just now.' }, false));
+      limitedReads += 1;
+      // The re-read after the save is held open.
+      return limitedReads === 1 ? Promise.resolve(answer([RECENT_CLASS])) : new Promise<Response>((resolve) => { releaseReread = resolve; });
+    }
+    return Promise.resolve(json({}));
+  });
+  global.fetch = fetchMock as unknown as typeof fetch;
+  render(<SchedulerPage />);
+  await screen.findByText(`Showing classes from ${LIMIT_WORDS} on.`);
+
+  fireEvent.change(screen.getByPlaceholderText('Class title'), { target: { value: 'Evening boxing' } });
+  fireEvent.change(screen.getByLabelText('Class starts'), { target: { value: '2026-12-20T18:00' } });
+  fireEvent.change(screen.getByLabelText('Class ends'), { target: { value: '2026-12-20T19:30' } });
+  fireEvent.change(screen.getByPlaceholderText('Location'), { target: { value: 'Main Floor' } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Schedule Class' }));
+  });
+  await waitFor(() => expect(limitedReads).toBe(2));
+
+  fireEvent.click(screen.getAllByRole('button', { name: 'Show older classes' })[0]);
+  expect((await screen.findAllByText('The older classes could not be loaded just now.')).length).toBeGreaterThan(0);
+
+  await act(async () => {
+    releaseReread(answer([RECENT_CLASS, NEW_CLASS]));
+  });
+  expect((await screen.findAllByText(/Evening boxing/)).length).toBeGreaterThan(0);
+  expect(screen.getByText(`Showing classes from ${LIMIT_WORDS} on.`)).toBeInTheDocument();
+  expect(screen.queryByText('The schedule could not be read again, so these records may be out of date.')).not.toBeInTheDocument();
+});
+
+test('focus goes to "Past and cancelled" when the older classes land, or to the records heading from its own button', async () => {
+  installFetch('coach', { classes: [RECENT_CLASS] }, { classes: [OLD_CLASS, RECENT_CLASS] });
+  const { unmount } = render(<SchedulerPage />);
+  await screen.findByText(`Showing classes from ${LIMIT_WORDS} on.`);
+  fireEvent.click(screen.getAllByRole('button', { name: 'Show older classes' })[0]);
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'Past and cancelled' })).toHaveFocus());
+  unmount();
+
+  installFetch('coach', { classes: [RECENT_CLASS] }, { classes: [OLD_CLASS, RECENT_CLASS] });
+  render(<SchedulerPage />);
+  await screen.findByText(`Showing records from ${LIMIT_WORDS} on.`);
+  fireEvent.click(screen.getAllByRole('button', { name: 'Show older classes' })[1]);
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'Registrations and attendance' })).toHaveFocus());
+});

@@ -60,18 +60,12 @@ import {
 import type { SessionRpeMethod } from '@/src/server/pilot/contracts';
 import type { AthleteDrillDetail } from '@/src/server/pilot/drillLibraryV3';
 import { NO_ATHLETE_NOTE_PLACEHOLDER, isSystemCheckInNote } from '@/src/shared/sessionNoteSemantics';
-import AthleteImHere, { useTodaySchedulerRead, type TodaySchedulerRead } from './AthleteImHere';
+import AthleteImHere, { todaysLimit, useTodaySchedulerRead, type TodaySchedulerRead } from './AthleteImHere';
 import { ASK_SHADOW_HELP_LINE, ASK_SHADOW_SAFESPORT_LINE, ASK_SHADOW_SENT_LINE } from './askShadowWords';
 import { PAIN_REPORT_DID_NOT_SAVE_LINE, PAIN_REPORT_MAY_NOT_HAVE_SAVED_LINE, SaveRefusal, connectionDroppedLine, isConnectionDrop } from './saveFailureWords';
 import { useTabParam } from './useTabParam';
 import { AthleteCoachReviews } from './AthleteCoachReviews';
 import { SessionDetail } from './RecordDetails';
-
-/** The schedule read from today's gym day on (SCHEDWIN-1); no limit if the day cannot be told, never an empty one. */
-function todaysLimit(): string {
-  const day = gymDayIso();
-  return day ? `?from=${day}` : '';
-}
 
 type TabID = 'my-dashboard' | 'athlete-floor' | 'smart-goals' | 'attempt-log' | 'tracks' | 'assessments' | 'bio-checkin' | 'drill-library' | 'rabbit-holes' | 'message-coach' | 'schedule-session' | 'shadow';
 type GroupID = 'today' | 'development' | 'learn' | 'schedule' | 'shadow';

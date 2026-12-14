@@ -7,7 +7,7 @@ import { formatGymTimeOfDay, gymDayIso } from '@/src/lib/gymTime';
 import { useRereadOnReturn } from './useRereadOnReturn';
 
 /** The schedule read from today's gym day on (SCHEDWIN-1); no limit if the day cannot be told, never an empty one. */
-function todaysLimit(): string {
+export function todaysLimit(): string {
   const day = gymDayIso();
   return day ? `?from=${day}` : '';
 }

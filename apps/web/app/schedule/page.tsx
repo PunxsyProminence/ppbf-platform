@@ -610,6 +610,11 @@ export default function SchedulerPage() {
   // The read "Show older classes" started, for a limited read that lands after it to wait on.
   const olderLoad = useRef<Promise<void> | null>(null);
   const [olderRead, setOlderRead] = useState<'idle' | 'reading' | 'failed'>('idle');
+  // Where focus goes once the older classes are up, as the button pressed goes away with them.
+  const olderFocus = useRef<'classes' | 'records' | null>(null);
+  const classHeadingRef = useRef<HTMLHeadingElement>(null);
+  const pastHeadingRef = useRef<HTMLHeadingElement>(null);
+  const recordsHeadingRef = useRef<HTMLHeadingElement>(null);
 
   const [loading, setLoading] = useState(true);
   // True while a re-read after an action is in flight (F-167): the lists on
@@ -817,12 +822,13 @@ export default function SchedulerPage() {
       if (!schedulerRes.ok || !scheduler?.ok) {
         throw new Error(scheduler?.error || 'The schedule could not be loaded just now.');
       }
-      // A limited answer that lands after the older classes were asked for is not put on screen:
-      // it would take them away again. This read waits for the one that asked for them, so a caller
-      // reading back after a lost answer finds that read's lists, never an empty "not read again".
+      // A limited answer that lands after the older classes were asked for waits for the read that
+      // asked for them. When that read put the whole history up, this answer would take it away
+      // again and is dropped. When it failed, this answer is the newest there is and goes up
+      // (OVERWATCH on #2776).
       if (askedFrom && wantOlder.current) {
         await olderLoad.current;
-        return;
+        if (readFromDayRef.current === null) return;
       }
 
       setReadFromDay(askedFrom);
@@ -975,14 +981,26 @@ export default function SchedulerPage() {
 
   /* Show older classes (SCHEDWIN-1): the whole history, for every role whose page holds a limited
      list. A read that does not land keeps the list on screen and says the older ones did not load. */
-  const showOlderClasses = useCallback(async () => {
+  const showOlderClasses = useCallback(async (from: 'classes' | 'records') => {
+    olderFocus.current = from;
     wantOlder.current = true;
     setOlderRead('reading');
     const load = loadSchedulerState({ ...LOST_ANSWER_REREAD, olderOnly: true });
     olderLoad.current = load;
     await load;
-    setOlderRead(readFromDayRef.current === null ? 'idle' : 'failed');
+    const failed = readFromDayRef.current !== null;
+    // A read that failed keeps its button, and focus with it.
+    if (failed) olderFocus.current = null;
+    setOlderRead(failed ? 'failed' : 'idle');
   }, [loadSchedulerState]);
+  // Focus to "Past and cancelled", or to the records heading when that button was pressed; to the
+  // class heading when the one asked for is not on the page.
+  useEffect(() => {
+    if (readFromDay !== null || olderRead !== 'idle' || !olderFocus.current) return;
+    const asked = olderFocus.current === 'records' ? recordsHeadingRef.current : pastHeadingRef.current;
+    olderFocus.current = null;
+    (asked ?? pastHeadingRef.current ?? classHeadingRef.current)?.focus();
+  }, [readFromDay, olderRead]);
 
   // The plan named by ?plan= (ClassPlan above), until it is dropped. planRead: undefined while it
   // is read, null when it could not be read, so the class is scheduled without one.
@@ -1645,7 +1663,7 @@ export default function SchedulerPage() {
   /* What a limited list says about itself, and the way to the older days (SCHEDWIN-1). Drawn under
      the class list for every role, and under the records, whenever the page holds a limited list.
      PROPOSED copy. */
-  const olderClassesOffer = (what: string, announce: boolean) => (readFromWords ? (
+  const olderClassesOffer = (what: string, announce: boolean, from: 'classes' | 'records') => (readFromWords ? (
     <div className="mt-[var(--s3)] space-y-[var(--s2)]">
       <p className="t-muted">{`${what} from ${readFromWords} on.`}</p>
       {olderRead === 'failed' ? (
@@ -1653,7 +1671,7 @@ export default function SchedulerPage() {
       ) : null}
       <button
         type="button"
-        onClick={() => void showOlderClasses()}
+        onClick={() => void showOlderClasses(from)}
         disabled={olderRead === 'reading'}
         className="btn btn--ghost"
       >
@@ -2037,7 +2055,7 @@ export default function SchedulerPage() {
           ) : (
             <>
               <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
-                <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Class Schedule</h2>
+                <h2 ref={classHeadingRef} tabIndex={-1} className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Class Schedule</h2>
                 {schedulerFailed ? (
                   <div className="mt-[var(--s3)] space-y-[var(--s3)]">
                     <p className="t-muted">The schedule could not be loaded just now.</p>
@@ -2061,13 +2079,13 @@ export default function SchedulerPage() {
                     )}
                     {pastOrCancelledClasses.length > 0 ? (
                       <>
-                        <h3 className="t-label mt-[var(--s5)]">Past and cancelled</h3>
+                        <h3 ref={pastHeadingRef} tabIndex={-1} className="t-label mt-[var(--s5)]">Past and cancelled</h3>
                         <div className="mt-3 space-y-2">{pastOrCancelledClasses.map(renderClassRow)}</div>
                       </>
                     ) : null}
                   </>
                 )}
-                {!schedulerFailed ? olderClassesOffer('Showing classes', true) : null}
+                {!schedulerFailed ? olderClassesOffer('Showing classes', true, 'classes') : null}
               </section>
 
               <section className="grid gap-4 lg:grid-cols-2">
@@ -2591,7 +2609,7 @@ export default function SchedulerPage() {
                 <article className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
                   {/* Titled by what it lists for staff (CF-26; Overwatch Q2 = A on #2043):
                       a coach has nothing to review here. The family title is unchanged. */}
-                  <h3 className="t-command" style={{ fontSize: 'var(--t-md)' }}>
+                  <h3 ref={recordsHeadingRef} tabIndex={-1} className="t-command" style={{ fontSize: 'var(--t-md)' }}>
                     {isFamily && !viewerIsAdult ? 'Parent Review and Records' : 'Registrations and attendance'}
                   </h3>
                   <div className="mt-3 space-y-2 max-h-[340px] overflow-y-auto">
@@ -2686,7 +2704,7 @@ export default function SchedulerPage() {
                       </div>
                     ))}
                   </div>
-                  {!schedulerFailed ? olderClassesOffer('Showing records', false) : null}
+                  {!schedulerFailed ? olderClassesOffer('Showing records', false, 'records') : null}
                 </article>
                 )}
               </section>
