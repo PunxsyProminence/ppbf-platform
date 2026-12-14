@@ -6,7 +6,8 @@ import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import { ConflictError } from '@/src/server/pilot/errors';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { readStaffHoldWarning } from '@/src/server/pilot/trainingHolds';
-import { getWorkoutTemplateWithItems, issuedStepContactLevels, issueWorkoutTemplate } from '@/src/server/pilot/workoutTemplates';
+import * as workoutTemplates from '@/src/server/pilot/workoutTemplates';
+import { getWorkoutTemplateWithItems, issueWorkoutTemplate } from '@/src/server/pilot/workoutTemplates';
 
 // The route's contract: who may issue, to whom, and what each outcome of the
 // writer becomes on the wire. The writer is faked -- its decisions are proven
@@ -40,14 +41,23 @@ jest.mock('@/src/server/pilot/access', () => {
   return { ...actual, assertActorCanAccessAthlete: jest.fn() };
 });
 
-jest.mock('@/src/server/pilot/workoutTemplates', () => ({
-  issueWorkoutTemplate: jest.fn(),
+jest.mock('@/src/server/pilot/workoutTemplates', () => {
+  const issueWorkoutTemplate = jest.fn();
   // The issued steps' stored levels, below sparring: the P14 notes (lane BB2-FU, FU-6) add nothing to
   // these answers. appNotesAssignments.pg.test.ts proves the sparring-level answer. The issue
   // hands them over from the items it read (lane TPLSPEED-1 PR b); nothing reads the template again.
-  issuedStepContactLevels: jest.fn(() => new Map([['wti_1', 'none'], ['wti_2', 'light_technical']])),
-  getWorkoutTemplateWithItems: jest.fn(),
-}));
+  const issuedStepLevels = jest.fn(() => new Map([['wti_1', 'none'], ['wti_2', 'light_technical']]));
+  return {
+    issueWorkoutTemplate,
+    issuedStepLevels,
+    // The route's call: the issue (the mock every case below sets) and, for an issue written now, its levels.
+    issueWorkoutTemplateWithLevels: jest.fn(async (params: unknown) => {
+      const result = await issueWorkoutTemplate(params);
+      return { result, stepLevels: result?.outcome === 'issued' ? issuedStepLevels() : null };
+    }),
+    getWorkoutTemplateWithItems: jest.fn(),
+  };
+});
 
 jest.mock('@/src/server/pilot/trainingHolds', () => ({
   readStaffHoldWarning: jest.fn(),
@@ -482,7 +492,8 @@ describe('the USA Boxing medical restriction note', () => {
 // proved against real rows in appNotesAssignments.pg.test.ts.
 describe('the P14 notes on the answer', () => {
   const mockItems = getWorkoutTemplateWithItems as jest.Mock;
-  const mockLevels = issuedStepContactLevels as jest.Mock;
+  // Only the mock above has it: the levels an issue written now hands over.
+  const mockLevels = (workoutTemplates as unknown as { issuedStepLevels: jest.Mock }).issuedStepLevels;
 
   test("an issued step whose level is not there: app_notes null (not checked), and the issue still stands", async () => {
     const logged = jest.spyOn(console, 'error').mockImplementation(() => {});
@@ -499,7 +510,7 @@ describe('the P14 notes on the answer', () => {
     }
   });
 
-  test('no levels held for the result: app_notes null, and the issue still stands', async () => {
+  test('no levels handed over: app_notes null, and the issue still stands', async () => {
     const logged = jest.spyOn(console, 'error').mockImplementation(() => {});
     try {
       mockLevels.mockReturnValueOnce(null);
@@ -514,7 +525,7 @@ describe('the P14 notes on the answer', () => {
   test('below sparring the answer has no app_notes key, from the levels the issue itself read', async () => {
     const res = await POST(post(BODY));
     expect(await res.json()).not.toHaveProperty('app_notes');
-    expect(mockLevels).toHaveBeenCalledWith(ISSUED);
+    expect(mockLevels).toHaveBeenCalledTimes(1);
     // The template is not read a second time after the save (lane TPLSPEED-1 PR b).
     expect(mockItems).not.toHaveBeenCalled();
   });

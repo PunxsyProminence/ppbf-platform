@@ -582,27 +582,6 @@ export type TemplateIssueResult =
       step_count: number;
     };
 
-/**
- * The stored contact level of each step an issue just wrote, by template item
- * id, from the items the issue itself read (lane TPLSPEED-1 PR b). Held beside
- * the issued result rather than in it, so the result and the route's answer keep
- * their shape. Kept per result object only: nothing outlives the request.
- */
-const issuedStepLevels = new WeakMap<object, ReadonlyMap<string, WorkoutTemplateItemContactLevel>>();
-
-/**
- * The contact level of each step of THIS issued result, as its template item
- * stores it: the version just issued, read once by issueWorkoutTemplate (which
- * re-checks under lock that the version is still current). null for any other
- * result (a refusal, a repeat, or one this module did not make), which the
- * caller treats as not read. A step missing from the map is not read either.
- */
-export function issuedStepContactLevels(
-  result: TemplateIssueResult,
-): ReadonlyMap<string, WorkoutTemplateItemContactLevel> | null {
-  return issuedStepLevels.get(result) ?? null;
-}
-
 const TYPED_STEP_REASON =
   'This step is typed text, not a drill from the library, so it cannot be assigned.';
 const RETIRED_ADOPTION_REASON =
@@ -1068,7 +1047,7 @@ async function repeatOfIssuedRequest(
  * template that is withdrawn or has no steps, for a write that lost a race,
  * and for a request key already used for a different workout.
  */
-export async function issueWorkoutTemplate(params: {
+export interface WorkoutTemplateIssueParams {
   organizationId: string;
   templateId: string;
   athleteId: string;
@@ -1076,7 +1055,39 @@ export async function issueWorkoutTemplate(params: {
   actorRole: PilotRole;
   /** The request's key, when it sent one. See workoutIssues.ts. */
   requestKey?: string | null;
-}): Promise<TemplateIssueResult> {
+}
+
+export async function issueWorkoutTemplate(params: WorkoutTemplateIssueParams): Promise<TemplateIssueResult> {
+  return issueReadingSteps(params, {});
+}
+
+/**
+ * The issue, and the stored contact level of each step it wrote, by template
+ * item id (lane TPLSPEED-1 PR b): the route's notes check needs them after the
+ * save, and the issue has already read them, from the version it issued. Not
+ * in the result, so the result and the route's answer keep their shape.
+ * stepLevels is null for anything but an issue written now (a refusal, a
+ * repeat, not found), and a step missing from it is not read.
+ */
+export async function issueWorkoutTemplateWithLevels(params: WorkoutTemplateIssueParams): Promise<{
+  result: TemplateIssueResult;
+  stepLevels: ReadonlyMap<string, WorkoutTemplateItemContactLevel> | null;
+}> {
+  const read: { items?: readonly WorkoutTemplateItemWithDrillHead[] } = {};
+  const result = await issueReadingSteps(params, read);
+  return {
+    result,
+    stepLevels: result.outcome === 'issued' && read.items
+      ? new Map(read.items.map((item) => [item.item_id, item.contact_level]))
+      : null,
+  };
+}
+
+/** issueWorkoutTemplate; `read.items` is set to the steps as planned and written, once the plan has them. */
+async function issueReadingSteps(
+  params: WorkoutTemplateIssueParams,
+  read: { items?: readonly WorkoutTemplateItemWithDrillHead[] },
+): Promise<TemplateIssueResult> {
   // FIRST, before the template is read: a request whose key already names an
   // issue is a repeat, and is answered with that issue whatever has happened
   // to the template since.
@@ -1105,6 +1116,7 @@ export async function issueWorkoutTemplate(params: {
   // The steps as the plan judged them (head, or the gym's running version); the
   // writer reads the same resolved ids.
   const items = plan.items;
+  read.items = items;
   if (plan.refused.length > 0) {
     return { outcome: 'refused', message: refusalMessage(plan.refused), drills: plan.refused };
   }
@@ -1279,7 +1291,7 @@ export async function issueWorkoutTemplate(params: {
         client,
       );
 
-      const issued = {
+      return {
         outcome: 'issued' as const,
         issue_id: issueId,
         template: issuedTemplate,
@@ -1288,8 +1300,6 @@ export async function issueWorkoutTemplate(params: {
         updated,
         untested: plan.untested,
       };
-      issuedStepLevels.set(issued, new Map(items.map((item) => [item.item_id, item.contact_level])));
-      return issued;
     });
   } catch (error) {
     // The same request arrived twice at the same moment and the other one

@@ -9,7 +9,7 @@ import { ValidationError } from '@/src/server/pilot/errors';
 import { hiddenNotFound, jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import { drillIsAtSparringLevel, isGatedContactLevel, medicalRestrictionNote } from '@/src/server/pilot/medicalRestrictions';
 import { readStaffHoldWarning } from '@/src/server/pilot/trainingHolds';
-import { issuedStepContactLevels, issueWorkoutTemplate } from '@/src/server/pilot/workoutTemplates';
+import { issueWorkoutTemplateWithLevels } from '@/src/server/pilot/workoutTemplates';
 
 export const runtime = 'nodejs';
 
@@ -93,7 +93,8 @@ export async function POST(request: NextRequest) {
     const restrictionNote = await medicalRestrictionNote({ organizationId: principal.organizationId, athleteId });
 
     // The organization is the session's, never the body's.
-    const result = await issueWorkoutTemplate({
+    // With the stored contact level of each step it wrote, for the notes below.
+    const { result, stepLevels } = await issueWorkoutTemplateWithLevels({
       organizationId: principal.organizationId,
       templateId,
       athleteId,
@@ -156,9 +157,8 @@ export async function POST(request: NextRequest) {
       kind: 'workout_issue',
       members: [{ athleteId, sourceId: result.issue_id }],
       isSparringLevel: async () => {
-        const levels = issuedStepContactLevels(result);
         for (const step of result.steps) {
-          const level = levels?.get(step.item_id);
+          const level = stepLevels?.get(step.item_id);
           if (level === undefined) throw new Error('APP_NOTES_ISSUED_STEP_NOT_READ');
           if (isGatedContactLevel(level)) return true;
         }
