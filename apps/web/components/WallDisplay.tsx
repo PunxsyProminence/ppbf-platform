@@ -3,6 +3,7 @@
 import { type CSSProperties, type FormEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
+import { holdsUnsetMinutes, NO_SET_TIME } from '@/src/lib/sessionScriptWords';
 import type { RoundTimerView } from '@/src/server/pilot/roundTimers';
 import type { WallBoard, WallPublicBoard, WallSession } from '@/src/server/pilot/wallDisplay';
 
@@ -237,6 +238,8 @@ export interface WallSessionBlock {
   drill_name: string | null;
   start_offset_min: number;
   end_offset_min: number;
+  /** False when the step's minutes are not known (lane LIVEMIN-1): the strip shows no time for it. */
+  minutes_set: boolean;
 }
 
 /**
@@ -273,6 +276,8 @@ function pickBlock(raw: unknown): WallSessionBlock | null {
     drill_name: typeof block.drill_name === 'string' && block.drill_name.trim() !== '' ? block.drill_name : null,
     start_offset_min: start as number,
     end_offset_min: end as number,
+    // Only an explicit false is not set: a server from before the mark sends none.
+    minutes_set: block.minutes_set !== false,
   };
 }
 
@@ -1159,6 +1164,9 @@ function SessionNow({ live, now, roundLeads }: { live: ShownSession; now: number
   const left = live.scheduled_seconds_left === null ? null : Math.max(0, live.scheduled_seconds_left - elapsed);
   const currentOrder = current?.block_order ?? -Infinity;
   const at = live.blocks.findIndex((block) => block.block_id === live.current_block_id);
+  // A step whose minutes are not set makes every later step's clock unknown: each tile then shows its
+  // own length, and a step not set shows none (lane LIVEMIN-1; Q2 = A on #2747).
+  const unsetPlan = holdsUnsetMinutes(live.blocks);
 
   return (
     <section className="wall-panel ge-frame flex min-h-0 flex-col" aria-label="Now">
@@ -1208,9 +1216,16 @@ function SessionNow({ live, now, roundLeads }: { live: ShownSession; now: number
               {/* The block's own name (#1792 item 3): the pictogram already says its kind, and
                   seven tiles reading "Drill" told a boxer nothing. */}
               <span className="wall-strip-word">{block.block_label}</span>
-              <span className="wall-strip-min">
-                <span className="wall-strip-range">{block.start_offset_min}–{block.end_offset_min}</span> min
-              </span>
+              {!block.minutes_set ? (
+                <span className="wall-strip-min">{NO_SET_TIME}</span>
+              ) : (
+                <span className="wall-strip-min">
+                  <span className="wall-strip-range">
+                    {unsetPlan ? block.end_offset_min - block.start_offset_min : `${block.start_offset_min}–${block.end_offset_min}`}
+                  </span>{' '}
+                  min
+                </span>
+              )}
             </li>
           );
         })}

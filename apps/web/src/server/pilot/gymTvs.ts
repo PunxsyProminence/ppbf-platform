@@ -524,6 +524,9 @@ export const GYM_TV_BLOCK_FIELDS = [
   'scale_level',
   'start_offset_min',
   'end_offset_min',
+  // False when the step's minutes are not known (lane LIVEMIN-1): the TV shows no time for it. The
+  // only field this lane adds; no contact level reaches a TV (Q2 = A on #2747).
+  'minutes_set',
 ] as const;
 
 export const GYM_TV_SESSION_FIELDS = [
@@ -549,6 +552,7 @@ export interface GymTvSessionBlock {
   scale_level: string | null;
   start_offset_min: number;
   end_offset_min: number;
+  minutes_set: boolean;
 }
 
 export interface GymTvSession {
@@ -566,8 +570,12 @@ export interface GymTvSession {
    * reads 0 for the rest of the block, one running ahead reads more than the block's length. The
    * run stores no per-block start, so a true per-block countdown is S4's timer, not this field;
    * S3 labels it as "scheduled".
+   *
+   * Null when this step's minutes, or any earlier step's, are not set (lane LIVEMIN-1): the plan's
+   * clock is then not known, and a coach sets contact time in person (OD-2026-11-17-002 ruling 3).
+   * The round clock (`timer`), which the coach sets, is not touched.
    */
-  current_block: (GymTvSessionBlock & { seconds_to_scheduled_end: number }) | null;
+  current_block: (GymTvSessionBlock & { seconds_to_scheduled_end: number | null }) | null;
   next_block: GymTvSessionBlock | null;
   blocks: GymTvSessionBlock[];
   /**
@@ -593,6 +601,8 @@ function pickBlock(row: Record<string, unknown>): GymTvSessionBlock {
     scale_level: row.scale_level == null ? null : String(row.scale_level),
     start_offset_min: Number(row.start_offset_min),
     end_offset_min: Number(row.end_offset_min),
+    // Only an explicit false is not set: a row that never had the mark reads set.
+    minutes_set: row.minutes_set !== false,
   };
 }
 
@@ -711,7 +721,7 @@ async function readSessionForTv(tv: PairedGymTv): Promise<GymTvRead> {
   // A plain session has no plan, so no blocks: the TV gets the clock and nothing to step through.
   const blockRows = run.script_id == null ? [] : await query<Record<string, unknown>>(
     `select b.block_id, b.block_order, b.block_label, b.block_kind, d.name as drill_name,
-            b.scale_level, b.start_offset_min, b.end_offset_min
+            b.scale_level, b.start_offset_min, b.end_offset_min, b.minutes_set
        from pilot.session_script_blocks b
        left join pilot.drill_library d on d.organization_id = b.organization_id and d.drill_id = b.drill_id
       where b.organization_id = $1 and b.script_id = $2
@@ -723,6 +733,8 @@ async function readSessionForTv(tv: PairedGymTv): Promise<GymTvRead> {
   const currentIndex = blocks.findIndex((b) => b.block_id === run.current_block_id);
   const current = currentIndex >= 0 ? blocks[currentIndex] : null;
   const next = currentIndex >= 0 ? blocks[currentIndex + 1] ?? null : null;
+  // The plan's clock at the current step is known only when it and every step before it are set.
+  const clockKnown = currentIndex >= 0 && blocks.slice(0, currentIndex + 1).every((b) => b.minutes_set);
 
   return {
     tv: { tv_name: tv.tv_name },
@@ -735,7 +747,7 @@ async function readSessionForTv(tv: PairedGymTv): Promise<GymTvRead> {
       elapsed_seconds: elapsed,
       is_paused: run.is_paused === true,
       current_block: current
-        ? { ...current, seconds_to_scheduled_end: Math.max(0, current.end_offset_min * 60 - elapsed) }
+        ? { ...current, seconds_to_scheduled_end: clockKnown ? Math.max(0, current.end_offset_min * 60 - elapsed) : null }
         : null,
       next_block: next,
       blocks,

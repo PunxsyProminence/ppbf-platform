@@ -130,14 +130,16 @@ function isBlockEdit(value: unknown): value is SessionScriptBlockEdit {
   return typeof edit.block_id === 'string'
     && typeof edit.block_label === 'string'
     && typeof edit.start_offset_min === 'number'
-    && typeof edit.end_offset_min === 'number';
+    && typeof edit.end_offset_min === 'number'
+    // The coach typed this step's minutes (lane LIVEMIN-1); optional.
+    && (edit.set_minutes === undefined || typeof edit.set_minutes === 'boolean');
 }
 
 const PLACE_FIELDS = ['ref', 'kind', 'start_offset_min', 'end_offset_min'];
 const BLOCK_ADD_FIELDS = new Map<unknown, readonly string[]>([
   ['drill', [...PLACE_FIELDS, 'drill_id', 'block_label']],
   ['text', [...PLACE_FIELDS, 'block_kind', 'block_label', 'text', 'contact_level']],
-  ['copy', [...PLACE_FIELDS, 'block_id', 'block_label']],
+  ['copy', [...PLACE_FIELDS, 'block_id', 'block_label', 'set_minutes']],
 ]);
 
 const isId = (value: unknown) => typeof value === 'string' && value.trim() !== '';
@@ -156,7 +158,8 @@ function isBlockAdd(value: unknown): value is SessionScriptBlockAdd {
       && typeof add.text === 'string' && typeof add.contact_level === 'string';
   }
   return isId(add.kind === 'drill' ? add.drill_id : add.block_id)
-    && (add.block_label === undefined || typeof add.block_label === 'string');
+    && (add.block_label === undefined || typeof add.block_label === 'string')
+    && (add.set_minutes === undefined || typeof add.set_minutes === 'boolean');
 }
 
 function isIdList(value: unknown): value is string[] {
@@ -203,9 +206,9 @@ export async function POST(request: NextRequest) {
 // PATCH changes a script's name and its blocks' titles and minutes, and (lane
 // W4-5, SP-1a) its blocks themselves.
 // { script_id, expected_updated_at, name?,
-//   blocks?: [{ block_id, block_label, start_offset_min, end_offset_min }],
+//   blocks?: [{ block_id, block_label, start_offset_min, end_offset_min, set_minutes? }],
 //   add_blocks?: [{ ref, start_offset_min, end_offset_min } and one of
-//     { kind: 'drill', drill_id, block_label? }, { kind: 'copy', block_id, block_label? },
+//     { kind: 'drill', drill_id, block_label? }, { kind: 'copy', block_id, block_label?, set_minutes? },
 //     { kind: 'text', block_kind, block_label, text, contact_level }],
 //   remove_block_ids?: [block_id], order?: [block_id or ref, in running order] }.
 // A script that has been delivered is not changed: the edit becomes its next

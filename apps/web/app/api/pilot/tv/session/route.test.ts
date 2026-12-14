@@ -37,6 +37,7 @@ const BLOCK = {
   scale_level: 'B',
   start_offset_min: 0,
   end_offset_min: 10,
+  minutes_set: true,
 };
 
 // The paired board: the one with people on it (OD-2026-10-07-008). Initials
