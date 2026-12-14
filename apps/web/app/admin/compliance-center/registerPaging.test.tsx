@@ -73,7 +73,7 @@ const isRegister = (input: RequestInfo | URL) => String(input).includes('/api/pi
  * queue on the same page) gets an empty answer.
  */
 function serve(handlers: {
-  list: (params: URLSearchParams) => Response | Promise<Response>;
+  list: (params: URLSearchParams, init: RequestInit) => Response | Promise<Response>;
   row?: (id: string) => Response | Promise<Response>;
   write?: (url: string, init: RequestInit) => Response | Promise<Response>;
 }) {
@@ -86,7 +86,7 @@ function serve(handlers: {
     const params = paramsOf(input);
     const one = params.get('violation_id');
     if (one) return handlers.row ? handlers.row(one) : page([]);
-    return handlers.list(params);
+    return handlers.list(params, init ?? {});
   });
   global.fetch = fetchMock as unknown as typeof fetch;
   return fetchMock;
@@ -124,7 +124,10 @@ describe('a close keeps its dialog and its words until the server has answered',
     const dialog = await openClose('Resolve', WORDS);
     await press(dialog, 'Resolve');
 
-    expect((within(dialog).getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(true);
+    const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
+    expect(cancel.getAttribute('aria-disabled')).toBe('true');
+    // aria-disabled, not disabled: focus stays inside the dialog while the send is out.
+    expect(dialog.contains(document.activeElement)).toBe(true);
     await act(async () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
       fireEvent.keyDown(document, { key: 'Escape' });
@@ -160,7 +163,7 @@ describe('a close keeps its dialog and its words until the server has answered',
     expect((within(dialog).getByRole('textbox') as HTMLTextAreaElement).value).toBe(WORDS);
     expect(within(dialog).queryByText(/Internal server error/)).toBeNull();
     // The way out works again once the answer is in.
-    expect((within(dialog).getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(within(dialog).getByRole('button', { name: 'Cancel' }).getAttribute('aria-disabled')).toBe('false');
   });
 
   test('a dropped connection after which the record reads resolved says what the record says, never that the reason was saved', async () => {
@@ -225,13 +228,13 @@ describe('a close keeps its dialog and its words until the server has answered',
 
     const dialog = await openClose('Resolve', WORDS);
     await press(dialog, 'Resolve');
-    expect((within(dialog).getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(dialog).getByRole('button', { name: 'Cancel' }).getAttribute('aria-disabled')).toBe('true');
 
     await act(async () => {
       jest.advanceTimersByTime(30_000);
     });
     await waitFor(() => expect(within(dialog).getByText(/^It is not known whether this was recorded\./)).toBeTruthy());
-    expect((within(dialog).getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(within(dialog).getByRole('button', { name: 'Cancel' }).getAttribute('aria-disabled')).toBe('false');
     expect((within(dialog).getByRole('textbox') as HTMLTextAreaElement).value).toBe(WORDS);
   });
 });
@@ -312,7 +315,7 @@ describe('Show older reads by the server’s position and keeps what is shown', 
     expect((document.activeElement as HTMLElement).textContent).toContain('Older Kid');
   });
 
-  test('a failed older read keeps the rows and says so, and the figures say they may be out of date', async () => {
+  test('a failed older read keeps the rows and says so, and says the next older page could not be read', async () => {
     serve({
       list: (params) => (params.get('before') ? json({}, 503) : page([violation({ athlete_name: 'Shown Kid' })], NEXT)),
     });
@@ -323,7 +326,8 @@ describe('Show older reads by the server’s position and keeps what is shown', 
 
     expect(await screen.findByText('Older violations could not be read. Try again.')).toBeTruthy();
     expect(screen.getByText('Athlete: Shown Kid')).toBeTruthy();
-    expect(screen.getByText(/these figures may be out of date/i)).toBeTruthy();
+    expect(screen.getByText(/The next older page could not be read/)).toBeTruthy();
+    expect(screen.queryByText(/may be out of date/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Show older' })).toBeTruthy();
   });
 
@@ -506,5 +510,159 @@ describe('the card', () => {
 
     await waitFor(() => expect(screen.queryByText('Athlete: First Kid')).toBeNull());
     expect((document.activeElement as HTMLElement).textContent).toContain('Second Kid');
+  });
+});
+
+// A request held until the page gives up on it: the page's own 30-second
+// deadline aborts it.
+const neverAnswers = (init: RequestInit) => new Promise<Response>((_resolve, reject) => {
+  init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+});
+
+describe('every request has one deadline, and the dialog is free once the send has answered', () => {
+  test('after a refusal the dialog can be left while the row is still being read', async () => {
+    const rowRead = deferred<Response>();
+    serve({
+      list: () => page([violation()]),
+      write: () => json({ error: 'This violation cannot be resolved from its current state.' }, 409),
+      row: () => rowRead.promise,
+    });
+    await renderPage();
+
+    const dialog = await openClose('Resolve', WORDS);
+    await press(dialog, 'Resolve');
+
+    await waitFor(() => expect(within(dialog).getByText(/being read again/)).toBeTruthy());
+    expect(within(dialog).getByRole('button', { name: 'Cancel' }).getAttribute('aria-disabled')).toBe('false');
+    await act(async () => {
+      rowRead.release(page([violation()]));
+    });
+  });
+
+  test('a row read that never answers is given up after 30 seconds, and its row says it could not be read', async () => {
+    jest.useFakeTimers();
+    serve({
+      list: () => page([violation({ status: 'new' })]),
+      row: () => new Promise<Response>(() => undefined),
+    });
+    // The fetch mock ignores the signal for rows; read the abort instead.
+    const base = global.fetch;
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => (
+      paramsOf(input).get('violation_id') ? neverAnswers(init ?? {}) : base(input, init)
+    )) as unknown as typeof fetch;
+    await renderPage();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Acknowledge' }));
+    });
+    expect(screen.queryByText('Its current state could not be read. Reload to see it.')).toBeNull();
+    await act(async () => {
+      jest.advanceTimersByTime(30_000);
+    });
+    await waitFor(() => expect(screen.getByText('Its current state could not be read. Reload to see it.')).toBeTruthy());
+    expect(screen.getByText(/A row could not be read again after a change, so these figures may be out of date\./)).toBeTruthy();
+  });
+
+  test('a stuck older read is given up after 30 seconds, and the row acted on meanwhile is read again after it', async () => {
+    jest.useFakeTimers();
+    let rowReads = 0;
+    serve({
+      list: (params, init) => (params.get('before')
+        ? neverAnswers(init)
+        : page([violation({ status: 'new' })], '2026-08-10T00:00:00.000123Z|v1')),
+      row: () => {
+        rowReads += 1;
+        return page([violation({ status: 'acknowledged' })]);
+      },
+    });
+    await renderPage();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Show older' }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Acknowledge' }));
+    });
+    await waitFor(() => expect(rowReads).toBe(1));
+    await act(async () => {
+      jest.advanceTimersByTime(30_000);
+    });
+    await waitFor(() => expect(screen.getByText('Older violations could not be read. Try again.')).toBeTruthy());
+    await waitFor(() => expect(rowReads).toBe(2));
+  });
+});
+
+describe('what an answer says, and where focus goes', () => {
+  test('an acknowledge that answers after the list failed to load leaves the list’s failure on screen', async () => {
+    const write = deferred<Response>();
+    serve({
+      list: (params) => (params.get('status') === 'new' ? json({}, 500) : page([violation({ status: 'new' })])),
+      write: () => write.promise,
+    });
+    await renderPage();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Acknowledge' }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'new' }));
+    });
+    await waitFor(() => expect(screen.getByText('Unable to load compliance violations')).toBeTruthy());
+    await act(async () => {
+      write.release(json({ ok: true }));
+    });
+    expect(screen.getByText('Unable to load compliance violations')).toBeTruthy();
+  });
+
+  test('a 404 says the violation could not be found, not a bare "Not found"', async () => {
+    serve({
+      list: () => page([violation()]),
+      write: () => json({ error: 'Not found' }, 404),
+      row: () => page([]),
+    });
+    await renderPage();
+
+    const dialog = await openClose('Dismiss', WORDS);
+    await press(dialog, 'Dismiss');
+
+    await waitFor(() => expect(within(dialog).getByText('This violation could not be found, so nothing was recorded.')).toBeTruthy());
+    expect(within(dialog).queryByText('Not found')).toBeNull();
+  });
+
+  test('a last older page that adds nothing moves focus to the list heading', async () => {
+    serve({
+      list: (params) => (params.get('before')
+        ? page([violation()])
+        : page([violation()], '2026-08-10T00:00:00.000123Z|v1')),
+    });
+    await renderPage();
+
+    const older = screen.getByRole('button', { name: 'Show older' });
+    older.focus();
+    await act(async () => {
+      fireEvent.click(older);
+    });
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Show older' })).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: /Violations \(1 shown\)/ }));
+  });
+
+  test('after an escalate, when the button that had focus goes with the old row, focus goes to the row', async () => {
+    serve({
+      list: () => page([violation({ status: 'new', athlete_name: 'Jordan T.' })]),
+      row: () => page([violation({ status: 'escalated', athlete_name: 'Jordan T.' })]),
+    });
+    await renderPage();
+
+    const trigger = screen.getByRole('button', { name: 'Escalate' });
+    trigger.focus();
+    await act(async () => {
+      fireEvent.click(trigger);
+    });
+    await press(await screen.findByRole('dialog'), 'Escalate');
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Escalate' })).toBeNull());
+    const card = screen.getByText('Athlete: Jordan T.').closest('.mat-leather--raised');
+    await waitFor(() => expect(document.activeElement).toBe(card));
   });
 });
