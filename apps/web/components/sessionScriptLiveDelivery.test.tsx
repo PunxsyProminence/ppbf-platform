@@ -6,7 +6,7 @@ import { StrictMode, type ReactElement } from 'react';
 import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
-import SessionScriptLiveDelivery, { EARLIER_SESSION_NOTES_WORDS, NOTES_KEPT_OFF_PAGE, OLDER_NOTES_HELD_WORDS, OLDER_NOTES_WORDS, RUN_GONE } from './SessionScriptLiveDelivery';
+import SessionScriptLiveDelivery, { EARLIER_SESSION_NOTES_WORDS, FINISH_FIELDS_LOCKED, NOTES_KEPT_OFF_PAGE, OLDER_NOTES_HELD_WORDS, OLDER_NOTES_WORDS, RUN_GONE, RUN_LOGS_UNREAD, RUN_NOT_LIVE_KEPT } from './SessionScriptLiveDelivery';
 import SaveQueueNotice, { FAILED_WORDS, UNKNOWN_WORDS, WAITING_WORDS } from './SaveQueueNotice';
 import { unknownOffPage } from './SessionRunClass';
 import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
@@ -123,6 +123,8 @@ interface Handlers {
   logPost?: (body: Record<string, unknown>) => Response | Promise<Response>;
   /** GET of the intervention ledger for one athlete (the before picture and the recovery read). */
   logGet?: () => Response | Promise<Response>;
+  /** GET of this run's logs, the list in the log panel (LIVECLASS-1). Unset: none logged yet. */
+  runLogGet?: (url: string) => Response | Promise<Response>;
   /** GET /runs?finished=true: the gym's finished sessions (the recovery read after a finish). */
   finishedGet?: () => Response | Promise<Response>;
   roster?: () => Response | Promise<Response>;
@@ -150,6 +152,9 @@ function mockFetch(handlers: Handlers = {}) {
     if (url.endsWith('/api/pilot/auth/session')) {
       if (handlers.session) return handlers.session();
       throw new Error('No session check in this test: the queue does not keep saves');
+    }
+    if (url.includes('/api/pilot/coach/intervention-executions?session_run_id=')) {
+      return handlers.runLogGet ? handlers.runLogGet(url) : jsonResponse({ items: [] });
     }
     if (url.includes('/api/pilot/coach/intervention-executions')) {
       if (init?.method !== 'POST') return handlers.logGet ? handlers.logGet() : jsonResponse({ items: [] });
@@ -1626,7 +1631,7 @@ describe('a write whose answer proves nothing is checked against the server (aud
       await pickAndLog();
       expect(screen.getByRole('alert')).toHaveTextContent('Not found');
       const ledgerReads = fetchMock.mock.calls.filter(
-        (call) => String(call[0]).includes('/intervention-executions') && (call[1] as RequestInit | undefined)?.method !== 'POST',
+        (call) => String(call[0]).includes('/intervention-executions?athlete_id=') && (call[1] as RequestInit | undefined)?.method !== 'POST',
       );
       // The before picture only.
       expect(ledgerReads).toHaveLength(1);
@@ -3214,7 +3219,7 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     await wait(RESEND_MS);
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByText('logged')).toBeInTheDocument();
-    const ledgerReads = signalsTo(fetchMock, (url, init) => url.includes('/api/pilot/coach/intervention-executions') && init?.method !== 'POST');
+    const ledgerReads = signalsTo(fetchMock, (url, init) => url.includes('/api/pilot/coach/intervention-executions?athlete_id=') && init?.method !== 'POST');
     expect(ledgerReads[ledgerReads.length - 1]).toBeInstanceOf(AbortSignal);
   });
 
@@ -3313,6 +3318,200 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     fireEvent.click(screen.getByRole('button', { name: 'Log an intervention...' }));
     await wait(0);
   }
+
+  // LIVECLASS-1 (OVERWATCH GO on #2783): the class screen while a class is running.
+  describe('LIVECLASS-1: the clock after sleep, the logs of this run, and the locked finish', () => {
+    const clock = () => screen.getByLabelText('Elapsed delivery time').textContent;
+    /** The tablet wakes: the device's clock has moved on with no timer firing, then the page is shown again. */
+    async function wake(ms: number) {
+      await act(async () => {
+        jest.setSystemTime(Date.now() + ms);
+        document.dispatchEvent(new Event('visibilitychange'));
+        await jest.advanceTimersByTimeAsync(0);
+      });
+    }
+    const never = () => new Promise<Response>(() => {});
+    const runLog = (id: string, runId: string, athlete: string, protocol: string, lineage = id) => ({
+      execution_id: id, lineage_id: lineage, session_run_id: runId, protocol_id: 'proto-1', athlete_id: 'ath-1',
+      athlete_name: athlete, protocol_title: protocol, created_at: '2026-08-17T00:00:00.000Z', version: 1,
+    });
+
+    it('the clock after a 10-minute sleep with no timer firing reads ten minutes on, before any read answers', async () => {
+      jest.useFakeTimers();
+      let reads = 0;
+      await renderKept(liveRun({ elapsed_seconds: 125 }), { runsGet: () => { reads += 1; return never(); } });
+      expect(clock()).toBe('2:05');
+      await wake(600_000);
+      expect(clock()).toBe('12:05');
+      expect(reads).toBe(1);
+    });
+
+    it('asleep while paused: the clock stays at the server\'s frozen reading', async () => {
+      jest.useFakeTimers();
+      let reads = 0;
+      await renderKept(liveRun({ is_paused: true, paused_at: '2026-08-14T22:05:00.000Z', elapsed_seconds: 300 }), {
+        runsGet: () => { reads += 1; return never(); },
+      });
+      await wake(600_000);
+      expect(reads).toBe(1);
+      expect(clock()).toBe('5:00');
+      expect(screen.getByText('PAUSED')).toBeInTheDocument();
+    });
+
+    it('waking reads the run again and takes its seconds; a read that lands after a newer answer is dropped', async () => {
+      jest.useFakeTimers();
+      const releases: ((response: Response) => void)[] = [];
+      await renderKept(liveRun({ elapsed_seconds: 125 }), {
+        runsGet: () => new Promise<Response>((resolve) => { releases.push(resolve); }),
+        patch: () => jsonResponse({ run: liveRun({ is_paused: true, paused_at: 'x', elapsed_seconds: 200 }) }),
+      });
+      await wake(60_000);
+      expect(releases).toHaveLength(1);
+      await act(async () => {
+        releases[0](jsonResponse({ run: liveRun({ elapsed_seconds: 1000 }) }));
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      expect(clock()).toBe('16:40');
+      await wake(60_000);
+      expect(releases).toHaveLength(2);
+      await tap('Pause session');
+      expect(clock()).toBe('3:20');
+      await act(async () => {
+        releases[1](jsonResponse({ run: liveRun({ elapsed_seconds: 9999 }) }));
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      expect(clock()).toBe('3:20');
+      expect(screen.getByText('PAUSED')).toBeInTheDocument();
+    });
+
+    it('waking with typed notes and no live run keeps the console and the notes, stops the clock, and says so', async () => {
+      jest.useFakeTimers();
+      const onRunGone = jest.fn();
+      await renderKept(liveRun({ elapsed_seconds: 125 }), { runsGet: () => jsonResponse({ run: null }) }, { onRunGone });
+      fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
+      fireEvent.change(screen.getByLabelText('What worked'), { target: { value: 'Jab drills landed' } });
+      await wake(5_000);
+      expect(onRunGone).not.toHaveBeenCalled();
+      expect(screen.getByTestId('run-not-live-here')).toHaveTextContent(RUN_NOT_LIVE_KEPT);
+      expect(screen.queryByText('RUNNING')).toBeNull();
+      expect(screen.getByLabelText('What worked')).toHaveValue('Jab drills landed');
+      expect(clock()).toBe('2:05');
+      await wait(5_000);
+      expect(clock()).toBe('2:05');
+    });
+
+    it('waking with nothing typed and no live run goes the screen\'s own way', async () => {
+      jest.useFakeTimers();
+      const onRunGone = jest.fn();
+      await renderKept(liveRun(), { runsGet: () => jsonResponse({ run: null }) }, { onRunGone });
+      await wake(5_000);
+      expect(onRunGone).toHaveBeenCalledWith(RUN_GONE);
+    });
+
+    it('waking with a finish in hand and no live run does nothing: the finish\'s own answer says how it ended', async () => {
+      jest.useFakeTimers();
+      const onRunGone = jest.fn();
+      let reads = 0;
+      await renderKept(liveRun(), {
+        patch: () => { throw new TypeError('Failed to fetch'); },
+        runsGet: () => { reads += 1; return jsonResponse({ run: reads === 1 ? liveRun() : null }); },
+      }, { onRunGone });
+      // Woken once with no finish in hand: the run is read.
+      await wake(5_000);
+      expect(reads).toBe(1);
+      fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
+      await tap('Record as completed');
+      await wake(5_000);
+      expect(reads).toBe(1);
+      expect(onRunGone).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('run-not-live-here')).toBeNull();
+    });
+
+    it('a reload shows the logs of this run, by anyone, and no other run\'s', async () => {
+      jest.useFakeTimers();
+      const urls: string[] = [];
+      await renderKept(liveRun(), {
+        runLogGet: (url) => {
+          urls.push(url);
+          return jsonResponse({ items: [
+            runLog('exec-a', 'ssrun_1', 'Jordan P.', 'Round-3 endurance block'),
+            runLog('exec-b', 'ssrun_2', 'Sam Q.', 'Other run protocol'),
+          ] });
+        },
+      });
+      await openLog();
+      expect(urls[0]).toContain('/api/pilot/coach/intervention-executions?session_run_id=ssrun_1');
+      expect(screen.getAllByText('logged')).toHaveLength(1);
+      expect(screen.getByText('Round-3 endurance block', { selector: 'span' })).toBeInTheDocument();
+      expect(screen.queryByText('Other run protocol')).toBeNull();
+    });
+
+    it('a kept log the server returns first shows once, and still once after it lands', async () => {
+      jest.useFakeTimers();
+      let posts = 0;
+      let landed = false;
+      await renderKept(liveRun(), {
+        logPost: () => {
+          posts += 1;
+          if (posts === 1) throw new TypeError('Failed to fetch');
+          return jsonResponse({ item: { execution_id: 'exec-1', created_at: '2026-08-17T00:00:00.000Z' }, replayed: true });
+        },
+        runLogGet: () => jsonResponse({ items: landed ? [runLog('exec-2', 'ssrun_1', 'Jordan P.', 'Round-3 endurance block', 'exec-1')] : [] }),
+      });
+      await openLog();
+      await logPair();
+      expect(screen.queryAllByText('logged')).toHaveLength(0);
+      // It lands on the server (and is corrected there) before this tablet hears; the page is shown again.
+      landed = true;
+      await wake(2_000);
+      expect(screen.getAllByText('logged')).toHaveLength(1);
+      await wait(RESEND_MS);
+      expect(posts).toBe(2);
+      expect(screen.getAllByText('logged')).toHaveLength(1);
+    });
+
+    it('a failed read of this run\'s logs says so and never stops a log', async () => {
+      jest.useFakeTimers();
+      await renderKept(liveRun(), { runLogGet: () => jsonResponse({}, false, 500) });
+      await openLog();
+      expect(screen.getByTestId('run-logs-unread')).toHaveTextContent(RUN_LOGS_UNREAD);
+      await logPair();
+      expect(screen.getAllByText('logged')).toHaveLength(1);
+    });
+
+    it('the finish fields are locked while a finish is kept, and open again after a refusal with the words still there', async () => {
+      jest.useFakeTimers();
+      let sends = 0;
+      await renderKept(liveRun(), {
+        patch: () => {
+          sends += 1;
+          if (sends === 1) throw new TypeError('Failed to fetch');
+          return jsonResponse({ error: 'SESSION_RUN_PRESENT_NOT_SHOWN', athlete_ids: [] }, false, 409);
+        },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
+      fireEvent.change(screen.getByLabelText('What worked'), { target: { value: 'Good footwork' } });
+      await tap('Record as completed');
+      const note = screen.getByLabelText('What worked');
+      expect(note).toHaveAttribute('readonly');
+      expect(note).not.toBeDisabled();
+      expect(screen.getByLabelText('Athletes present')).toHaveAttribute('readonly');
+      expect(screen.getByLabelText('Contact level reached')).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByTestId('finish-fields-locked')).toHaveTextContent(FINISH_FIELDS_LOCKED);
+      const reset = screen.getByRole('checkbox', { name: 'Reset protocol was used' });
+      expect(reset).toHaveAttribute('aria-disabled', 'true');
+      fireEvent.click(reset);
+      expect(reset).not.toBeChecked();
+      fireEvent.change(screen.getByLabelText('Contact level reached'), { target: { value: 'light_technical' } });
+      expect(screen.getByLabelText('Contact level reached')).toHaveValue('');
+      await wait(RESEND_MS);
+      expect(sends).toBe(2);
+      expect(note).not.toHaveAttribute('readonly');
+      expect(note).toHaveValue('Good footwork');
+      expect(reset).not.toHaveAttribute('aria-disabled');
+      expect(screen.queryByTestId('finish-fields-locked')).toBeNull();
+    });
+  });
 
   const lost = (): never => {
     throw new TypeError('Failed to fetch');
@@ -3824,7 +4023,7 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     expect(logPostCalls(fetchMock)).toHaveLength(1);
     expect(screen.getAllByText('logged')).toHaveLength(1);
     const ledgerReads = fetchMock.mock.calls.filter(
-      (call) => String(call[0]).includes('/intervention-executions') && (call[1] as RequestInit | undefined)?.method !== 'POST',
+      (call) => String(call[0]).includes('/intervention-executions?athlete_id=') && (call[1] as RequestInit | undefined)?.method !== 'POST',
     );
     expect(ledgerReads).toHaveLength(0);
   });

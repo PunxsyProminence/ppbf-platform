@@ -305,8 +305,23 @@ export async function getExecution(organizationId: string, executionId: string):
 }
 
 /** Current records only (superseded corrections are history), newest
- * first; optionally narrowed to one athlete. */
-export async function listExecutions(organizationId: string, athleteId?: string): Promise<InterventionExecutionRow[]> {
+ * first; optionally narrowed to one athlete, and (LIVECLASS-1) to one session
+ * run: the class screen's list of what was logged in this class. Who may see
+ * which athlete's rows is the route's to decide. */
+export async function listExecutions(
+  organizationId: string,
+  athleteId?: string,
+  sessionRunId?: string,
+): Promise<InterventionExecutionRow[]> {
+  if (sessionRunId) {
+    return query<InterventionExecutionRow>(
+      `select ${FIELDS} ${FROM}
+       where e.organization_id = $1 and e.session_run_id = $2 and e.status <> 'superseded'
+         and ($3::text is null or e.athlete_id = $3::text)
+       order by e.created_at desc, e.execution_id desc`,
+      [organizationId, sessionRunId, athleteId ?? null],
+    );
+  }
   if (athleteId) {
     return query<InterventionExecutionRow>(
       `select ${FIELDS} ${FROM}

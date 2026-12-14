@@ -26,7 +26,7 @@ Labels: OBSERVED (read in code at that sha, file:line), INFERRED, UNVERIFIED.
 - Load on the server: one GET of the live run each time the page is shown again. No timer.
 
 ### Fault 2: the list of logs in this class
-- Route GET (`route.ts`): takes `session_run_id` as well. It must be a UUID, otherwise 400. Roles stay `EXECUTION_ROLES`. The athlete gate stays as today: with `athlete_id`, `assertActorCanAccessAthlete`; without it, rows are kept only for athletes in `accessibleAthleteIds`. So a coach never gets a log about an athlete they do not reach, also with a run id.
+- Route GET (`route.ts`): takes `session_run_id` as well. It must look like a run id (letters, digits, `_` and `-`, at most 100), otherwise 400. (As built: run ids are `ssrun_<ms>_<8 hex>`, `sessionScriptRuns.ts:474`, not UUIDs; the plan said UUID, which was wrong.) Roles stay `EXECUTION_ROLES`. The athlete gate stays as today: with `athlete_id`, `assertActorCanAccessAthlete`; without it, rows are kept only for athletes in `accessibleAthleteIds`. So a coach never gets a log about an athlete they do not reach, also with a run id.
 - `listExecutions` (only): an optional run id adds `and e.session_run_id = $n`. It stays scoped by `organization_id` and drops superseded rows. Sort is `created_at desc`, then `execution_id`.
 - Console: reads `?session_run_id=<run>` when it opens, when the run changes (takeover in place), and when the page is shown again. Reads are numbered: an answer for a read that is not the newest, or for a run no longer on screen, is dropped.
 - Merge: the list shown is the server's rows for this run, plus this tablet's own logs that the server did not return yet. A row is matched by `execution_id`, and also by `lineage_id` (a corrected log has a new `execution_id` and keeps the first one's id as `lineage_id`, `interventionExecutions.ts:105`, `:522`). So a log made here shows once, including a kept log that lands later.
@@ -88,3 +88,11 @@ Two fresh-context reviewers: one for kept saves, takeovers and late answers; one
 3. QUESTION FOR App Overwatch: The new words (the lock line, the log-list failure, the picker lines) are PROPOSED. Accept, or name others.
 
 Checked, not answered in: the LIVECLASS-1 section and house rules of `WAVE6_2026-12-14.md`; "Every lane" in `WAVE3_2026-12-13.md`; "Every lane, added" in `WAVE5_2026-12-14.md`; `docs/current/CLOUD_LANE_RULES.md`; a search of `docs/current/OWNER_DECISIONS.md` for the clock, the wake and the class picker.
+
+## 6. As built, after OVERWATCH GO (comment 7699157398 on #2783)
+- Answers taken: 1 A (and "Tick every block" was already locked by `controlsLocked`, unchanged); 2 as ruled (this run: take it; another or none with nothing to lose: `showOtherLiveRun`; something to lose: the console stays, the clock stops, "This session is no longer live on the server. What you typed is still here."; a finish in hand or settled here: nothing); 3 with the changed sentence "The fields above are locked until this is answered."
+- Change 1: all three reads on return use `components/useRereadOnReturn.ts`. The run read skips the hook's read on mount, in the read itself.
+- Change 2: the clock is drawn again at the start of the run read on return, before any fetch.
+- Changes 3-5: the picker treats a choice on screen that it did not report as its own default as chosen (a `?class=` link), reports it as picked, and clears it when the class is held or gone. A first read that failed and a later one that lands: the line goes and the default comes from the list, unless the coach chose No class (a tap on No class while it already shows chosen now counts as the coach's choice). While Start or a tie is being sent (`holding`), no read again starts and one that lands changes nothing.
+- Change 5 needed the three places that use the picker to pass `holding`, one line each: `app/coach/class/page.tsx` (`starting`), `app/coach/session-scripts/page.tsx` (`startBusyScriptId !== null`), `components/SessionRunClass.tsx` (`busy`). No other line in them changes.
+- Change 6: rows of this run logged by anyone show with the same words as this tablet's own.

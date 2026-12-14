@@ -492,6 +492,67 @@ describe('the real intervention-execution lifecycle against real rows', () => {
     }
   });
 
+
+  // LIVECLASS-1: the class screen lists what was logged in one session run. Only that run's current
+  // records, newest first, in this organization; a corrected one once, under its lineage.
+  test('listExecutions with a session run returns that run\'s current records and no other run\'s', async () => {
+    const client = await freshDatabase('executions_by_run');
+    activeClient = client;
+    try {
+      await client.query(migrationSql);
+      await client.query(evidenceSql);
+      for (const [org, runId, coach] of [
+        [ORG_ID, 'ssrun_a', COACH_ID],
+        [ORG_ID, 'ssrun_b', COACH_ID],
+        [OTHER_ORG_ID, 'ssrun_a', OTHER_ADMIN_ID],
+      ]) {
+        await client.query(
+          `insert into pilot.session_script_runs
+             (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on,
+              run_state, started_at, ended_at)
+           values ($1, $2, null, null, $3, current_date, 'in_progress', now(), null)`,
+          [org, runId, coach],
+        );
+      }
+      const start = (runId: string | null) => startExecution({
+        organizationId: ORG_ID,
+        athleteId: ATHLETE_ID,
+        protocolId: 'proto-1',
+        sessionRunId: runId,
+        recordedByAccountId: COACH_ID,
+      });
+      const first = (await start('ssrun_a'))!;
+      const second = (await start('ssrun_a'))!;
+      const otherRun = (await start('ssrun_b'))!;
+      const noRun = (await start(null))!;
+      const corrected = (await correctExecution({
+        organizationId: ORG_ID,
+        executionId: first.execution_id,
+        correctionReason: 'wrong rounds',
+        actualExposure: { rounds: 4 },
+        correctedByAccountId: COACH_ID,
+      }))!;
+
+      const rows = await listExecutions(ORG_ID, undefined, 'ssrun_a');
+      const ids = rows.map((row) => row.execution_id);
+      expect(new Set(ids)).toEqual(new Set([second.execution_id, corrected.execution_id]));
+      expect(ids).not.toContain(first.execution_id);
+      expect(ids).not.toContain(otherRun.execution_id);
+      expect(ids).not.toContain(noRun.execution_id);
+      expect(rows.find((row) => row.execution_id === corrected.execution_id)).toMatchObject({
+        lineage_id: first.execution_id,
+        session_run_id: 'ssrun_a',
+        athlete_name: 'Executions Athlete',
+        protocol_title: 'Round-3 endurance block',
+      });
+      // One athlete within the run narrows the same way; another organization's run of the same id sees none.
+      expect((await listExecutions(ORG_ID, ATHLETE_ID, 'ssrun_a')).map((row) => row.execution_id).sort()).toEqual([...ids].sort());
+      expect(await listExecutions(ORG_ID, OTHER_ATHLETE_ID, 'ssrun_a')).toEqual([]);
+      expect(await listExecutions(OTHER_ORG_ID, undefined, 'ssrun_a')).toEqual([]);
+    } finally {
+      await client.end();
+    }
+  });
   test('startExecution refuses a non-active protocol, and a protocol scoped to a different athlete', async () => {
     const client = await freshDatabase('executions_start_refusals');
     activeClient = client;
