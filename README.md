@@ -25,3 +25,10 @@ People and times are made up. This branch holds pictures only and is never merge
 - the parts sheet.
 
 `over-1024-before-after.png` puts the a1 watch (left) beside the a2 watch (right), "Next when ready" against the red ring.
+
+## a2, Overwatch's round (7c1e406)
+
+`a2r2/` is the specimen at commit 7c1e406, at the four sizes:
+- `fail`, `many` and the new `fail-many` (the reads failed, with eight names last known);
+- `alert`, where "Open" is centred;
+- `before`, with the 90-letter notice cut after four lines.
