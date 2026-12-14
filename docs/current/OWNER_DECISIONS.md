@@ -373,7 +373,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 | OD-2026-10-12-002 | 2026-10-12 | A flagged guardian chat about a child who left first goes with the child: "A: With the child (Recommended)" (#1493) | PRIMARY |  |  |
 | OD-2026-10-12-001 | 2026-10-12 | Release 18: "A: Yes, release (Recommended)"; "I clicked it" | PRIMARY |  |  |
 | OD-2026-10-11-010 | 2026-10-11 | "ok send more tasks to idle AI if they can acess git hub let them do some building"; "keeo VS busy its probably one of the more powerful builder" | PRIMARY |  | yes |
-| OD-2026-10-11-009 | 2026-10-11 | Eight numbered questions | PRIMARY |  |  |
+| OD-2026-10-11-009 | 2026-10-11 | Eight numbered questions | PRIMARY | partly replaced by OD-2026-12-11-005 (item 3: drafted cues no longer wait for a coach to approve them before they go in the app; two AI readers and staging do that check) (2026-12-14) |  |
 | OD-2026-10-11-008 | 2026-10-11 | Remaining coach-written text is stripped for family readers: "strip them" (PR #1479) | PRIMARY |  |  |
 | OD-2026-10-11-007 | 2026-10-11 | A coach's reach is the whole gym: "lets make it coaches to whole gym" (issue #1480) | PRIMARY |  |  |
 | OD-2026-10-11-006 | 2026-10-11 | Restore the retired drills | PRIMARY |  | yes |
@@ -802,13 +802,15 @@ and should not try to.
 
 ## OD-2026-12-14-006 -- Work through the night, questions wait for the morning: "keep going with the next five"
 
-**Provenance: PRIMARY.** Read by script from the workouts session's transcript `~/.claude/projects/C--Dev/8c16304f-b6b4-450b-ae22-24f77653dea7.jsonl`, line 2207 (2026-12-14 02:39:46.254 UTC, typed, origin human).
+**Provenance: PRIMARY.** Read by script from two transcripts. The workouts session's, `~/.claude/projects/C--Dev/8c16304f-b6b4-450b-ae22-24f77653dea7.jsonl`, line 2207 (2026-12-14 02:39:46.254 UTC, typed, origin human). The third-party review lane's, `~/.claude/projects/C--Dev/ac0a6872-bc83-4a64-b6e5-1ad5f3103227.jsonl`, line 2802 (02:46:53.654 UTC, typed, stored as a queued message, origin human).
 
 **Jason (2026-12-14 02:39:46 UTC):** *"keep going with the next five and work all work oust i am going to bed if you have question save for morning and keep going"*
 
-**Ruling:** the workouts session writes the next five workouts and then all of them; it does not stop for questions that night, it saves them for the morning.
+**Jason (2026-12-14 02:46:53 UTC, to the review lane):** *"Im going to beb keep working if you have a Question save it for morning for me to answer and move to the next"*
 
-**Not ruled here:** whether the same holds on other nights or for other sessions. App Overwatch and the two lanes applied it to their own questions that night (their reading).
+**Ruling:** the workouts session writes the next five workouts and then all of them. Both sessions keep working through the night: they do not stop for questions, they save them for the morning and move to the next item.
+
+**Not ruled here:** whether the same holds on other nights. App Overwatch and the App build lane applied it to their own questions that night (their reading).
 
 **Status:** recorded 2026-12-14 by PR.
 
@@ -822,7 +824,9 @@ and should not try to.
 
 **Jason (2026-12-14 02:32:59 UTC):** *"Chalkboard screen"*
 
-**Ruling:** the coach floor screen is built as the chalkboard screen: the workout takes most of the tablet. He chose the recommended option.
+**Jason (2026-12-14 02:45:19 UTC, same transcript, line 2636, typed, origin human; his words follow a system note in the same message):** *"i want them atleast this sty;e, use chat gpt to validat and work on them with you to get them into the app so it is more dynamic"*
+
+**Ruling:** the coach floor screen is built as the chalkboard screen: the workout takes most of the tablet. He chose the recommended option. The style he was shown is the least the screens may look like, ChatGPT checks them and works on them with Claude, and they go into the app so that it is more dynamic.
 
 **Not ruled here:** the details he was shown after his pick (the running-class view and the phone view, 02:33:16Z) and has not answered; the order the parts are built in (the lanes' own: today's class and its workout first).
 
@@ -10869,6 +10873,8 @@ Overwatch sent him the other three PR 1 screenshots and asked lane L39 for an Op
 6. **Reopening a reviewed intervention.** "A: not allowed, as built" / "B: allow it and retire the old verdict". Answer 6B. Reopening is allowed and the earlier verdict is retired to history. Issue #1481.
 7. **Gemini is on his psu.edu account.** "A: fine" / "B: stop using it for gym work". Answer "7 A". Gemini on that account is fine for gym work.
 8. **Grok.** "Sign it in when convenient, or skip it". The row had no lettered options; he answered *"8 a"*. Overwatch read it as: he signs Grok in himself (its reply: "you'll sign Grok in"). That reading is overwatch's; the letter does not map to a lettered option.
+
+**Status, 2026-12-14:** partly replaced by OD-2026-12-11-005 (item 3: drafted cues no longer wait for a coach to approve them before they go in the app; two AI readers and staging do that check). The newer entry's own words: "B: AI will finish everything, review check with each other ect". The rest of item 3 stands: the cues are drafts and are marked as drafts. OD-2026-12-14-007 item 1 says which drills.
 
 **Status (2026-10-17), item 2 (REPORTED, live audit LA1, `Documents\PPBF-overwatch\audit\LIVE-AUDIT-2026-10-17.md` and the findings register row F-009):** the gym named Audit Test Gym reads `inactive` with 0 members (OBSERVED by that audit through the platform read routes). Still to check or do: the other Audit Test Gyms, and the ZZ-AUDIT Test Class, which still shows in the athlete's `/schedule` records.
 
