@@ -17,14 +17,16 @@ export type Alert = { kind: keyof typeof W.alertKind; who: string; count?: numbe
 export function AlertRow({ alert, failed, onOpen }: { alert?: Alert | null; failed?: { at?: Date | string }; onOpen?: () => void }) {
   if (!alert && !failed) return null;
   const at = failed?.at ? formatGymTimeOfDay(failed.at) : null;
-  const count = alert?.count ?? 1;
+  const count = alert?.count != null && Number.isInteger(alert.count) && alert.count > 1 ? alert.count : 1;
+  /* A kind the board does not know is never printed as data: the row keeps the name and NEW, without a kind word. */
+  const kind = alert && Object.hasOwn(W.alertKind, alert.kind) ? W.alertKind[alert.kind] : null;
   return (
     <div className={`cb-alert${alert ? '' : ' cb-alert--quiet'}`} role={alert && !failed ? 'alert' : 'status'}>
       <p>
         {alert ? (
           <>
             <small>{failed ? `${at ? W.lastKnown(at) : W.lastKnownShort}:` : `${GLYPH.stop} ${W.newAlert(count)}`}</small>
-            {`${W.alertKind[alert.kind]}: ${alert.who}${count > 1 ? W.andMore(count - 1) : ''}`}
+            {`${kind ? `${kind}: ` : ''}${alert.who}${count > 1 ? W.andMore(count - 1) : ''}`}
           </>
         ) : null}
         {failed ? <span className="cb-alert__failed">{`${GLYPH.unknown} ${W.alertsNotChecked}`}</span> : null}

@@ -36,10 +36,19 @@ export function NameTag({
   const glyph = flag === 'restriction' ? GLYPH.stop : flag === 'hold' ? GLYPH.hold : GLYPH.here;
   const flagWord = flag === 'restriction' ? W.noSparring : flag === 'hold' ? W.holdYourCall : null;
   const pendingWord = pending === 'saving' ? W.saving : pending === 'kept' ? W.kept : pending === 'refused' ? W.refused : null;
-  const front =
-    pendingWord ??
-    (!flagsRead ? (flag ? `${glyph} ${W.lastKnownShort}` : `${GLYPH.here} ${W.hereHoldUnknown}`) : `${glyph} ${flag === 'restriction' ? W.noSparring : flag === 'hold' ? W.holdShort : W.here}`);
-  const back = pendingWord ?? (flag ? `${glyph} ${W.notHereYet}` : flagsRead ? W.notHereYet : W.notHereHoldUnknown);
+  /* A flag or unread holds always keep their words; a tap in flight adds its own line, never replacing them. */
+  const marked = flag != null || !flagsRead;
+  const front = !flagsRead ? (flag ? `${glyph} ${W.lastKnownShort}` : `${GLYPH.here} ${W.hereHoldUnknown}`) : `${glyph} ${flag === 'restriction' ? W.noSparring : flag === 'hold' ? W.holdShort : W.here}`;
+  const back = flag ? `${glyph} ${W.notHereYet}` : flagsRead ? W.notHereYet : W.notHereHoldUnknown;
+  const line = (status: string) =>
+    pendingWord && !marked ? (
+      <em className="cb-tag__wait">{pendingWord}</em>
+    ) : (
+      <>
+        <span>{status}</span>
+        {pendingWord ? <em className="cb-tag__wait">{pendingWord}</em> : null}
+      </>
+    );
   const label = [
     name,
     saved ? W.here : W.notHereYet,
@@ -53,11 +62,11 @@ export function NameTag({
     <span className="cb-tag__card" aria-hidden="true">
       <span className="cb-tag__front">
         <b>{name}</b>
-        <span>{front}</span>
+        {line(front)}
       </span>
       <span className="cb-tag__back">
         <b>{name}</b>
-        <span>{back}</span>
+        {line(back)}
       </span>
     </span>
   );

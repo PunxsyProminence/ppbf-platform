@@ -6,7 +6,7 @@ import { W } from './words';
  * (PACKAGE.md). With no press it is not a button.
  */
 export function PinnedNotice({ text, index, onPress }: { text: string | null; index: number; onPress?: () => void }) {
-  if (text === '') return null;
+  if (text != null && text.trim() === '') return null;
   const cls = `cb-notice cb-notice--${(index % 3) + 1}`;
   const words = <span>{text ?? W.noticesNotRead}</span>;
   return onPress && text != null ? (

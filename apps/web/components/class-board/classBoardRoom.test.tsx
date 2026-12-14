@@ -61,6 +61,10 @@ describe('the bag: Not checked, never 0', () => {
 });
 
 describe('alerts: kind and name only; a failed check keeps the last known row', () => {
+  it('a kind the board does not know, or a bad count, is never printed as data', () => {
+    render(<AlertRow alert={{ kind: 'note text' as 'pain', who: 'Cruz', count: Number.NaN }} />);
+    expect(screen.getByRole('alert')).toHaveTextContent(/^▲ NEWCruz$/);
+  });
   it('a new alert is its own row, with Open only when it opens something', () => {
     const { unmount } = render(<AlertRow alert={{ kind: 'pain', who: 'Cruz', count: 2 }} onOpen={PRESS} />);
     expect(screen.getByRole('alert')).toHaveTextContent('▲ 2 NEWPain report: Cruz, and 1 more');
@@ -181,6 +185,24 @@ describe('name tags: the side shown is the side the server saved (ruling 3)', ()
     expect(face(container).front).toHaveTextContent(`Ace${words}`);
     expect(tag).toHaveAccessibleName(`Ace, Here, ${words}`);
   });
+  it.each([
+    [{ flag: 'restriction' as const }, '▲ No sparring'],
+    [{ flag: 'hold' as const }, '‖ Contact hold'],
+    [{ flagsRead: false }, '✓ Here, ? hold'],
+    [{ flag: 'restriction' as const, flagsRead: false }, '▲ Last known'],
+  ])('a tap in flight keeps the flag words (%j): %s, then its own line', (props, words) => {
+    for (const pending of ['saving', 'kept', 'refused'] as const) {
+      const { container, unmount } = render(<NameTag name="Dee" saved pending={pending} {...props} />);
+      const front = face(container).front;
+      expect(front.querySelector('span')).toHaveTextContent(words);
+      expect(front.querySelector('.cb-tag__wait')).toHaveTextContent(pending === 'saving' ? 'Saving' : pending === 'kept' ? 'Kept, not saved yet' : 'Refused: look again');
+      unmount();
+    }
+  });
+  it('a tap in flight on an away tag with a flag keeps its words too', () => {
+    const { container } = render(<NameTag name="Jax" saved={false} flag="hold" pending="kept" />);
+    expect(face(container).back).toHaveTextContent('Jax‖ Not here yetKept, not saved yet');
+  });
   it('saved Here shows Here; a flag is optional and shows only when given (ruling 7)', () => {
     const { container } = render(<NameTag name="Ace" saved onPress={PRESS} />);
     expect(screen.getByRole('button')).toHaveAttribute('aria-pressed', 'true');
@@ -237,7 +259,11 @@ describe('rack, notices and the board message', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
   it('a blank notice draws nothing, not an empty paper', () => {
-    expect(render(<PinnedNotice text="" index={0} onPress={PRESS} />).container.innerHTML).toBe('');
+    for (const text of ['', '   ']) {
+      const { container, unmount } = render(<PinnedNotice text={text} index={0} onPress={PRESS} />);
+      expect(container.innerHTML).toBe('');
+      unmount();
+    }
   });
   it('a number that was not read says Not read, never 0', () => {
     const { container } = render(<BoardMessage heading="Week 1 Monday is done" numbers={[{ value: '8 of 12', label: 'were here' }, { value: null, label: 'still need you' }]} />);
@@ -298,6 +324,7 @@ describe('the room keeps the floors (ruling 5)', () => {
   it('on a small watch the bottom line wraps, so "Next when ready" clears the red ring (OVERWATCH on #2759)', () => {
     const small = /@container \(max-width: 260px\) \{([\s\S]*?)\n\}/.exec(SHEET)?.[1] ?? '';
     expect(small).toMatch(/\.cb-watch__b \{[^}]*max-width: 50cqw[^}]*text-wrap: balance/);
+    expect(small).toMatch(/\.cb-watch__t \{[^}]*font-size: 25\.5cqw[^}]*line-height: \.9/);
   });
   it('a tag grows to fit long words instead of cutting them', () => {
     expect(bodyOf('.cb-tag__front')).not.toMatch(/nowrap|position: absolute/);
