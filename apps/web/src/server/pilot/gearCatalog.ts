@@ -1,4 +1,5 @@
 import { query } from './db';
+import { ConflictError, NotFoundError, ValidationError } from './errors';
 
 /**
  * The gym's equipment catalogue: one product, two prices, two audiences.
@@ -52,7 +53,7 @@ const PUBLIC_FIELDS =
  */
 const INTERNAL_FIELDS =
   'product_id, name, brand, description, category, vendor_id, wholesale_cost_cents, retail_price_cents, '
-  + 'listed_publicly, availability, checkout_url, created_at, updated_at';
+  + 'listed_publicly, availability, checkout_url, created_at, updated_at, updated_at::text as version';
 
 export interface PublicGearProduct {
   product_id: string;
@@ -71,6 +72,12 @@ export interface InternalGearProduct extends PublicGearProduct {
   listed_publicly: boolean;
   created_at: string;
   updated_at: string;
+  /**
+   * updated_at as text, to the microsecond. The driver turns a timestamp into a
+   * JS Date, which keeps milliseconds only, so a compare on that Date would
+   * refuse every good save. Sent back as `expected_version`.
+   */
+  version: string;
 }
 
 export interface GearStoreSummary {
@@ -229,6 +236,112 @@ export function gearValidationError(input: GearProductInput): string {
   return '';
 }
 
+/**
+ * How a save names what it is doing. `create` must find the id free; `update`
+ * must find the row as the admin opened it. No mode is a page left open across
+ * an update, and is refused rather than guessed (ADMINFORMS-1).
+ */
+export type SaveMode = { mode: 'create' } | { mode: 'update'; expectedVersion: string };
+
+export const OUT_OF_DATE_PAGE = 'This page is out of date. Reload it and try again.';
+export const ID_TAKEN = 'That id is already in use. Open that item to change it.';
+export const ITEM_CHANGED =
+  'This item changed after you opened it, possibly by your own last save. Open it again to see what is stored.';
+export const ITEM_GONE = 'That item no longer exists.';
+
+// What `updated_at::text` prints: 2026-12-14 02:35:11.123456+00. Checked before
+// it reaches SQL so a bad value is a 400 and not a driver error.
+const VERSION_SHAPE = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}(:?\d{2})?)$/;
+
+export function parseSaveMode(body: Record<string, unknown>): SaveMode {
+  if (!body || typeof body !== 'object') {
+    throw new ValidationError(OUT_OF_DATE_PAGE);
+  }
+  if (body.mode === 'create') {
+    return { mode: 'create' };
+  }
+  if (body.mode !== 'update') {
+    throw new ValidationError(OUT_OF_DATE_PAGE);
+  }
+  const version = typeof body.expected_version === 'string' ? body.expected_version.trim() : '';
+  if (!VERSION_SHAPE.test(version)) {
+    throw new ValidationError(OUT_OF_DATE_PAGE);
+  }
+  return { mode: 'update', expectedVersion: version };
+}
+
+/** Adds a product only if the id is free. Writes nothing and refuses if it is taken. */
+export async function createGearProduct(organizationId: string, input: GearProductInput): Promise<void> {
+  const rows = await query<{ product_id: string }>(
+    `insert into pilot.gear_products
+       (organization_id, product_id, name, brand, description, category, vendor_id,
+        wholesale_cost_cents, retail_price_cents, listed_publicly, availability,
+        checkout_url, updated_at)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, now())
+     on conflict (organization_id, product_id) do nothing
+     returning product_id`,
+    gearWriteParams(organizationId, input),
+  );
+  if (rows.length === 0) {
+    throw new ConflictError(ID_TAKEN);
+  }
+}
+
+/**
+ * Changes a product only if it is still the row the admin opened. The version
+ * is compared as a moment (::timestamptz), not as text: the text a connection
+ * prints depends on its time zone setting.
+ */
+export async function updateGearProduct(
+  organizationId: string,
+  input: GearProductInput,
+  expectedVersion: string,
+): Promise<void> {
+  const rows = await query<{ product_id: string }>(
+    `update pilot.gear_products
+        set name = $3, brand = $4, description = $5, category = $6, vendor_id = $7,
+            wholesale_cost_cents = $8, retail_price_cents = $9, listed_publicly = $10,
+            availability = $11, checkout_url = $12, updated_at = now()
+      where organization_id = $1
+        and product_id = $2
+        and updated_at = $13::timestamptz
+      returning product_id`,
+    [...gearWriteParams(organizationId, input), expectedVersion],
+  );
+  if (rows.length > 0) {
+    return;
+  }
+  const still = await query<{ product_id: string }>(
+    'select product_id from pilot.gear_products where organization_id = $1 and product_id = $2',
+    [organizationId, input.product_id.trim()],
+  );
+  throw still.length > 0 ? new ConflictError(ITEM_CHANGED) : new NotFoundError(ITEM_GONE);
+}
+
+function gearWriteParams(organizationId: string, input: GearProductInput): unknown[] {
+  return [
+    organizationId,
+    input.product_id.trim(),
+    input.name.trim(),
+    input.brand.trim(),
+    input.description.trim(),
+    input.category.trim() || 'general',
+    // Null, never '': the foreign key is MATCH SIMPLE, so a null means "no
+    // supplier recorded" and is not checked, while '' would be checked and
+    // fail against a vendor that cannot exist.
+    input.vendor_id?.trim() || null,
+    input.wholesale_cost_cents,
+    input.retail_price_cents,
+    input.listed_publicly,
+    input.availability,
+    input.checkout_url.trim(),
+  ];
+}
+
+/**
+ * Blind insert-or-overwrite. No route calls this any more (ADMINFORMS-1): it
+ * is kept as the fixture writer the database suites seed with.
+ */
 export async function upsertGearProduct(
   organizationId: string,
   input: GearProductInput,

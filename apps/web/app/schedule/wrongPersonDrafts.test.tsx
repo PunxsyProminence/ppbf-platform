@@ -61,6 +61,21 @@ function installFetchMock() {
   posts = [];
   heldAnswer = null;
   const classes = [classAt('class-now', 'Tonight', -10), classAt('class-later', 'Later tonight', 30)];
+  // The register as the server holds it: a plain answered mark is stored, a note kept when none
+  // is sent (18A-F5), so a read after a save shows what was saved.
+  const register: Array<Record<string, unknown>> = [];
+  const store = (body: Record<string, unknown>) => {
+    if (body.action !== 'attendance_checkin') return;
+    const at = register.findIndex((row) => row.class_id === body.class_id && row.athlete_id === body.athlete_id);
+    const before = at === -1 ? { note: '' } : register[at];
+    const row = {
+      attendance_id: `att-${String(body.athlete_id)}`, class_id: body.class_id, athlete_id: body.athlete_id,
+      status: body.status, method: 'coach_override', checked_in_at: '2026-10-14T16:00:00.000Z',
+      note: typeof body.note === 'string' ? body.note.trim() : before.note,
+    };
+    if (at === -1) register.push(row);
+    else register[at] = row;
+  };
   global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith('/api/pilot/auth/session')) {
@@ -84,10 +99,11 @@ function installFetchMock() {
           ok: answer.ok, status: answer.ok ? 200 : 403, json: () => Promise.resolve(answer),
         } as Response));
       }
+      store(posts[posts.length - 1]);
       return jsonResponse({ ok: true });
     }
     if (url.endsWith('/api/pilot/scheduler')) {
-      return jsonResponse({ ok: true, role: 'coach', classes, registrations: [], coaching_requests: [], attendance: [] });
+      return jsonResponse({ ok: true, role: 'coach', classes, registrations: [], coaching_requests: [], attendance: [...register] });
     }
     throw new Error(`Unexpected fetch: ${url}`);
   }) as unknown as typeof fetch;
@@ -147,8 +163,10 @@ test('WRONGREC-1 12B-F2: a register status and note typed for one athlete are no
   });
   await waitFor(() => expect(posts).toHaveLength(1));
   expect(posts[0]).toMatchObject({
-    action: 'attendance_checkin', class_id: 'class-now', athlete_id: 'athlete-2', status: 'present', note: '',
+    action: 'attendance_checkin', class_id: 'class-now', athlete_id: 'athlete-2', status: 'present',
   });
+  // Nothing typed for this athlete, so no note goes: the stored one is kept (18A-F5).
+  expect(posts[0]).not.toHaveProperty('note');
 });
 
 test('WRONGREC-1 12B-F5: a register status and note typed for one class are not sent for another', async () => {
@@ -164,7 +182,8 @@ test('WRONGREC-1 12B-F5: a register status and note typed for one class are not 
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   });
   await waitFor(() => expect(posts).toHaveLength(1));
-  expect(posts[0]).toMatchObject({ class_id: 'class-later', status: 'present', note: '' });
+  expect(posts[0]).toMatchObject({ class_id: 'class-later', status: 'present' });
+  expect(posts[0]).not.toHaveProperty('note');
 });
 
 describe('WRONGREC-1 an answer for the athlete chosen before', () => {
@@ -224,6 +243,8 @@ describe('WRONGREC-1 an answer for the athlete chosen before', () => {
 // WRONGREC-1 PR b (12B-F2; OVERWATCH: B, 2026-12-10T17:09Z): after a save the
 // form keeps showing the mark just stored for that athlete and class, so a
 // second press stores the same mark; switching athlete still empties it.
+// Since 18A-F5 (OVERWATCH: GO on #2756, condition 1) the saved note counts as
+// not changed, so the second press sends the status and leaves the stored note.
 describe('WRONGREC-1 PR b a saved register mark stays on screen', () => {
   test('WRONGREC-1 PR b after a save, the status and note stay, and a second press sends the same mark', async () => {
     const { athletePicker } = await openAsCoach();
@@ -240,7 +261,10 @@ describe('WRONGREC-1 PR b a saved register mark stays on screen', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     });
     await waitFor(() => expect(posts).toHaveLength(2));
-    expect(posts[1]).toMatchObject({ athlete_id: 'athlete-1', status: 'absent', note: 'Called in sick' });
+    expect(posts[1]).toMatchObject({ athlete_id: 'athlete-1', status: 'absent' });
+    expect(posts[1]).not.toHaveProperty('note');
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false));
+    expect(noteBox().value).toBe('Called in sick');
 
     fireEvent.change(athletePicker, { target: { value: 'athlete-2' } });
     expect(statusBox().value).toBe('present');

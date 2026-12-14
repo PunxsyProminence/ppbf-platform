@@ -71,7 +71,7 @@ const BY_SPLIT = { train: 3, validation: 1, test: 2 };
 
 const NO_STORE = 'private, no-store, max-age=0';
 const LOCK = 'select pg_try_advisory_xact_lock(hashtext($1), hashtext($2))';
-const BUSY = { error: 'An export is already running. Try again when it finishes.', code: 'TEACH_TRAINING_EXPORT_BUSY' };
+const BUSY = { error: 'An export or a hold-out is running. Try again when it finishes.', code: 'TEACH_TRAINING_EXPORT_BUSY' };
 const CHANGED = { error: 'The footage changed while the export was being built. Try again.', code: 'TEACH_TRAINING_EXPORT_CHANGED' };
 
 type FakeClient = { query: jest.Mock; release: jest.Mock; texts: () => string[] };
@@ -267,11 +267,11 @@ describe('POST', () => {
 describe('GET', () => {
   const ROW = {
     export_id: EXPORT_ID, exported_at: new Date('2026-12-05T12:00:00.000Z'), ontology_versions: ['boxing-ontology-0.4'], files_by_split: BY_SPLIT,
-    footage_withdrawn_since: true, no_longer_confirmed_adults_only: false,
+    footage_withdrawn_since: true, no_longer_confirmed_adults_only: false, held_out_since_in_training: true,
   };
 
-  test('date, versions, files per split and the two flags, and no other id; no transaction and no audit row', async () => {
-    const second = { ...ROW, export_id: '8b8b8b8b-0000-4000-8000-00000000b202', footage_withdrawn_since: false, no_longer_confirmed_adults_only: true };
+  test('date, versions, files per split and the three flags, and no other id; no transaction and no audit row', async () => {
+    const second = { ...ROW, export_id: '8b8b8b8b-0000-4000-8000-00000000b202', footage_withdrawn_since: false, no_longer_confirmed_adults_only: true, held_out_since_in_training: false };
     // Columns a careless list could carry, which must not reach the caller.
     mockList.mockResolvedValue([{ ...ROW, organization_id: ORG, capture_take_id: TAKE_ID, video_session_id: FILE_ID } as never, second]);
     const response = await GET(request('GET'));

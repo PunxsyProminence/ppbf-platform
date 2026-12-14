@@ -746,6 +746,37 @@ describe('the evidence read: what was actually recorded', () => {
     }
   });
 
+  // WEEKONE-1 PR a: a 9:42 PM class on Aug 20 (01:42 UTC on Aug 21), stored by the old writer on
+  // the UTC day, reads and sorts as Aug 20; a morning class on Aug 21 stays Aug 21.
+  test('a linked session is dated and ordered by its night, not the UTC day', async () => {
+    const client = await seededDatabase('br_night');
+    try {
+      await seedEvidence(client);
+      await client.query(
+        `insert into pilot.session_script_runs
+           (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on,
+            run_state, started_at, ended_at)
+         values ($1, 'run-a-evening', null, null, $2, '2026-08-21', 'completed', '2026-08-21T01:42:00Z', '2026-08-21T02:40:00Z'),
+                ($1, 'run-b-morning', null, null, $2, '2026-08-21', 'completed', '2026-08-21T14:00:00Z', '2026-08-21T15:00:00Z')`,
+        [ORG_ID, COACH_ID],
+      );
+      for (const runId of ['run-a-evening', 'run-b-morning']) {
+        await client.query(
+          `insert into pilot.session_run_development_block_links
+             (organization_id, run_id, block_id, linked_by_account_id)
+           values ($1, $2, 'blk-1', $3)`,
+          [ORG_ID, runId, COACH_ID],
+        );
+      }
+
+      const sources = await blockEvidence(ORG_ID, ATHLETE_ID, 'blk-1', STARTS_ON, ENDS_ON);
+      const sessions = sources.find((s) => s.key === 'sessions');
+      expect(sessions?.recent.map((row) => row.when)).toEqual(['2026-08-21', '2026-08-20', INSIDE]);
+    } finally {
+      await client.end();
+    }
+  });
+
   test('the window is a window, and the athlete is the athlete', async () => {
     const client = await seededDatabase('br_window');
     try {

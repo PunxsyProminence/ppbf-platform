@@ -995,9 +995,11 @@ describe('a plain session', () => {
     });
     expect(live.elapsed_seconds).toBeGreaterThanOrEqual(0);
     expect((await getLiveRunForCoach(ORG_A, COACH_A))?.run_id).toBe(live.run_id);
-    // For today, as a scripted session is (delivered_on defaults to the database date; issue #1523 Q3 A).
+    // For today, as a scripted session is (issue #1523 Q3 A): the gym's today, not the database's
+    // UTC day (WEEKONE-1 PR a).
     const today = await client.query(
-      'select delivered_on = current_date as today from pilot.session_script_runs where run_id = $1',
+      `select delivered_on = (now() at time zone 'America/New_York')::date as today
+         from pilot.session_script_runs where run_id = $1`,
       [live.run_id],
     );
     expect(today.rows[0].today).toBe(true);
@@ -1150,5 +1152,106 @@ describe('a repeated run action changes nothing (W4 item 7 retry queue)', () => 
     expect(again).toMatchObject({ message: 'SESSION_RUN_NOT_LIVE', status: 409 });
     // run_state, ended_at, paused_seconds and every end note, exactly as the first finish wrote them.
     expect(await wholeRun(live.run_id)).toEqual(before);
+  });
+});
+
+// WEEKONE-1 PR a: an evening class was dated the next day. With no day given, the writer filled in
+// the database's current_date, which is UTC: a class at 9:42 PM Eastern on Dec 13 (02:42 UTC on
+// Dec 14) was stored as Dec 14. The writer now stores the gym's day, and every reader maps a row the
+// old writer stored to the gym's day it started (sessionRunNight.ts), without changing the row.
+//
+// The clock: now() cannot be set in Postgres, so this suite puts a fakeclock.now() ahead of
+// pg_catalog on the search path for the duration of each call. The module's SQL calls now()
+// unqualified, so its writer, its started_at and its ended_at all read the instant given here.
+describe('which night a run was (WEEKONE-1 PR a)', () => {
+  beforeAll(async () => {
+    await client.query('create schema if not exists fakeclock');
+    await client.query(
+      `create or replace function fakeclock.now() returns timestamptz language sql stable
+         as $$ select current_setting('fakeclock.at')::timestamptz $$`,
+    );
+  });
+
+  async function atInstant<T>(instant: string, fn: () => Promise<T>): Promise<T> {
+    await client.query(`select set_config('fakeclock.at', $1, false)`, [instant]);
+    await client.query('set search_path = fakeclock, pg_catalog, public');
+    try {
+      return await fn();
+    } finally {
+      await client.query('reset search_path');
+    }
+  }
+
+  // A raw pg client returns a DATE as a local-midnight Date (db.ts's string parser is mocked away).
+  function day(value: unknown): string {
+    if (value instanceof Date) {
+      const pad = (n: number) => String(n).padStart(2, '0');
+      return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+    }
+    return String(value).slice(0, 10);
+  }
+
+  async function runAt(start: string, end: string, deliveredOn?: string): Promise<string> {
+    const live = await atInstant(start, () =>
+      startSessionScriptRun(ORG_A, COACH_A, { scriptId: 'scr-night', deliveredOn }),
+    );
+    await atInstant(end, () => finishSessionScriptRun(ORG_A, COACH_A, live.run_id, { runState: 'completed' }));
+    return live.run_id;
+  }
+
+  async function storedDay(runId: string): Promise<string> {
+    const { rows } = await client.query(
+      'select delivered_on from pilot.session_script_runs where run_id = $1',
+      [runId],
+    );
+    return day(rows[0].delivered_on);
+  }
+
+  it('stores a 9:42 PM class as that evening, and reads every kind of row as its night', async () => {
+    await seedScript(ORG_A, COACH_A, 'scr-night', ['blk-n1']);
+
+    // A new evening run: 9:42 PM Eastern on Dec 13 is 02:42 UTC on Dec 14.
+    const evening = await runAt('2026-12-14T02:42:00Z', '2026-12-14T03:40:00Z');
+    // A new morning run: 10:00 AM Eastern on Dec 14.
+    const morning = await runAt('2026-12-14T15:00:00Z', '2026-12-14T16:00:00Z');
+    // A day the coach gave is kept, whatever the clock says.
+    const given = await runAt('2026-12-15T15:00:00Z', '2026-12-15T16:00:00Z', '2026-12-10');
+    // An evening run the OLD writer stored on the UTC day: 9:42 PM Eastern on Dec 12.
+    await client.query(
+      `insert into pilot.session_script_runs
+         (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on,
+          run_state, started_at, ended_at, paused_seconds)
+       values ($1, 'run-old-evening', 'scr-night', 1, $2, '2026-12-13', 'completed',
+               '2026-12-13T02:42:00Z', '2026-12-13T03:40:00Z', 0)`,
+      [ORG_A, COACH_A],
+    );
+
+    // The writer: the gym's day, not the database's UTC day.
+    expect(await storedDay(evening)).toBe('2026-12-13');
+    expect(await storedDay(morning)).toBe('2026-12-14');
+    expect(await storedDay(given)).toBe('2026-12-10');
+    // The old row is left as it was stored.
+    expect(await storedDay('run-old-evening')).toBe('2026-12-13');
+
+    // The reader: each row's night, most recent night first.
+    const settled = await listSettledRunsForScript(ORG_A, 'scr-night');
+    expect(settled.map((row) => [row.run_id, day(row.delivered_on)])).toEqual([
+      [morning, '2026-12-14'],
+      [evening, '2026-12-13'],
+      ['run-old-evening', '2026-12-12'],
+      [given, '2026-12-10'],
+    ]);
+
+    // The rule takes the UTC day of the start explicitly: a connection set to the gym's zone reads
+    // the same nights (reviewer A on #2752: started_at::date followed the connection's TimeZone).
+    await client.query(`set timezone = 'America/New_York'`);
+    try {
+      const underEastern = await listSettledRunsForScript(ORG_A, 'scr-night');
+      expect(underEastern.map((row) => [row.run_id, day(row.delivered_on)])).toEqual(
+        settled.map((row) => [row.run_id, day(row.delivered_on)]),
+      );
+    } finally {
+      await client.query('reset timezone');
+    }
   });
 });

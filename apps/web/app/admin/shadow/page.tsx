@@ -17,7 +17,6 @@ import {
 // (audit AS-2): the real workflow is document review -> approve/reject ->
 // import, so only statuses the backend can actually produce remain.
 type IntakeStatus = 'Pending' | 'Approved' | 'Rejected' | 'Imported';
-type ConfidenceLevel = 'Low' | 'Medium' | 'High';
 type DataType =
   | 'System'
   | 'Command'
@@ -63,11 +62,8 @@ interface IntakeItem {
   suggestedDestination: IntakeDestination;
   status: IntakeStatus;
   reviewNeeded: boolean;
-  requiresJasonReview: boolean;
-  detectedType: DataType;
-  confidence: ConfidenceLevel;
-  notes: string;
-  destinationRoute: string;
+  /** The server's own count of documents, athlete and event for the case. Plain text, never an input. */
+  caseFacts: string;
   timestamp: string;
   lastUpdatedAt: string;
 }
@@ -212,19 +208,6 @@ const DESTINATION_OPTIONS: IntakeDestination[] = [
   'Evidence Library',
   'Incident / Safety Log',
   'SHADOW Local State',
-];
-
-const QUICK_ADD_OPTIONS: Array<{ label: DataType; source: string; destination: IntakeDestination; route: string }> = [
-  { label: 'Workout', source: 'Coach', destination: 'Coach Workspace', route: '/coach/environment/intake-router' },
-  { label: 'Biometric', source: 'Athlete Device', destination: 'Athlete Workspace', route: '/athlete/dashboard' },
-  { label: 'Coach Note', source: 'Coach', destination: 'Coach Workspace', route: '/coach/environment/intake-router' },
-  { label: 'Video', source: 'Media Upload', destination: 'Evidence Library', route: '/evidence' },
-  { label: 'Athlete Check-In', source: 'Athlete', destination: 'Athlete Workspace', route: '/athlete/dashboard' },
-  { label: 'Parent Observation', source: 'Parent / Guardian', destination: 'Parent Hub', route: '/parent/dashboard' },
-  { label: 'Board Document', source: 'Board', destination: 'Board Hub', route: '/board' },
-  { label: 'Policy Draft', source: 'Admin', destination: 'Capability Registry', route: '/admin' },
-  { label: 'Incident Note', source: 'Safety', destination: 'Incident / Safety Log', route: '/audit' },
-  { label: 'Assessment Result', source: 'Program Team', destination: 'Evidence Library', route: '/evidence' },
 ];
 
 // Upload, case review-action, document review, and feedback promotion are all
@@ -430,20 +413,32 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
-function routeForDestination(destination: IntakeDestination): string {
-  if (destination === 'Athlete Workspace') return '/athlete/dashboard';
-  if (destination === 'Coach Workspace') return '/coach/environment/intake-router';
-  if (destination === 'Parent Hub') return '/parent/dashboard';
-  if (destination === 'Admin Hub') return '/admin';
-  if (destination === 'Board Hub') return '/board';
-  if (destination === 'Capability Registry') return '/admin';
-  if (destination === 'Evidence Library') return '/evidence';
-  if (destination === 'Incident / Safety Log') return '/audit';
-  return '/admin/shadow';
-}
-
-// The server said no to a Promote (a non-OK reply carrying its own words).
+// The server said no to a Promote (a 4xx reply carrying its own words).
 class PromoteRefusal extends Error {}
+// The server said no to an Approve or a Reject (a 4xx reply carrying its own words).
+class ReviewRefusal extends Error {}
+// A 5xx or a dropped connection: the server may or may not have acted.
+class ResultUnknown extends Error {}
+// The server accepted, but the queue could not be read again to show it.
+class ReadbackFailed extends Error {}
+
+const STATUS_WORDS: Record<IntakeStatus, string> = {
+  Pending: 'Pending review',
+  Approved: 'Approved',
+  Rejected: 'Rejected',
+  Imported: 'Imported',
+};
+
+type RowAction = 'approve' | 'reject' | 'promote';
+
+/** What the record shows after a result that is not known. Approved after a Promote means not imported yet. */
+function recordSays(action: RowAction, status: IntakeStatus | null): string {
+  if (status === null) return 'The record no longer lists this case.';
+  if (action === 'promote' && status === 'Approved') {
+    return 'The record shows Approved, which means it was not imported yet.';
+  }
+  return `The record shows ${STATUS_WORDS[status]}.`;
+}
 
 function parsePromotionPayloadFromNotes(notes: string): Record<string, unknown> | null {
   const trimmed = notes.trim();
@@ -467,25 +462,6 @@ function statusBadge(status: IntakeStatus): { rung: string; glyph: string } {
   if (status === 'Approved') return { rung: 'badge--cleared', glyph: '✓' };
   if (status === 'Rejected') return { rung: 'badge--restricted', glyph: '▲' };
   return { rung: 'badge--monitor', glyph: '◉' };
-}
-
-function toDataType(value: string): DataType {
-  const known: DataType[] = [
-    'System',
-    'Command',
-    'Workout',
-    'Biometric',
-    'Coach Note',
-    'Video',
-    'Athlete Check-In',
-    'Parent Observation',
-    'Board Document',
-    'Policy Draft',
-    'Incident Note',
-    'Assessment Result',
-    'File Intake',
-  ];
-  return known.includes(value as DataType) ? (value as DataType) : 'File Intake';
 }
 
 function toDestination(value: string): IntakeDestination {
@@ -1186,6 +1162,16 @@ export default function AdminShadowConsolePage() {
   // The server's refusal of a Promote, by queue item id, shown on that item's
   // row (TSCAP-1, 21A-F1). Cleared when that item's Promote is tried again.
   const [promoteRefusals, setPromoteRefusals] = useState<Record<string, string>>({});
+  // Whole sentences for a row: a refused Approve or Reject, or a result that is
+  // not known. By case id; cleared when that case's action is tried again.
+  const [rowNotices, setRowNotices] = useState<Record<string, { name: string; text: string }>>({});
+  // What the admin typed in the Notes box, by case id. Kept here, not on the
+  // queue item, because every read rebuilds the items. The ref is the same
+  // value for code that runs after an await.
+  const [typedNotes, setTypedNotes] = useState<Record<string, string>>({});
+  const typedNotesRef = useRef<Record<string, string>>({});
+  // What the upload's reply said about each case, by case id, for the same reason.
+  const [uploadAnswers, setUploadAnswers] = useState<Record<string, { classification: string; routed_queue: string; document_type: string }>>({});
   const [commandInput, setCommandInput] = useState('');
   const [pendingQueue, setPendingQueue] = useState<IntakeItem[]>([]);
   const [intakeQueueRead, setIntakeQueueRead] = useState<ReadState>('loading');
@@ -1300,8 +1286,8 @@ export default function AdminShadowConsolePage() {
 
   // The read state is set here, not in a caller's catch: this runs on mount
   // and again after every review action, promotion and upload.
-  async function refreshBackendQueue() {
-    if (gymReads !== true) return;
+  async function refreshBackendQueue(): Promise<IntakeItem[]> {
+    if (gymReads !== true) return [];
     try {
       const response = await fetch(`${apiBase()}/api/pilot/shadow/review-projection`, {
         credentials: 'include',
@@ -1330,11 +1316,7 @@ export default function AdminShadowConsolePage() {
         suggestedDestination: 'Admin Hub',
         status: fromBackendStatus(entry.status),
         reviewNeeded: entry.status === 'pending_review',
-        requiresJasonReview: entry.status === 'pending_review',
-        detectedType: 'File Intake',
-        confidence: 'Medium',
-        notes: `Documents in case: ${entry.document_count}${athleteSuffix}${eventSuffix}`,
-        destinationRoute: '/admin/shadow',
+        caseFacts: `Documents in case: ${entry.document_count}${athleteSuffix}${eventSuffix}`,
         timestamp: entry.created_at,
         lastUpdatedAt: entry.updated_at,
         };
@@ -1344,6 +1326,13 @@ export default function AdminShadowConsolePage() {
       backendQueueReadyRef.current = true;
       setBackendQueueReady(true);
       setIntakeQueueRead('loaded');
+      // A queue read worked, so a message that is only about a failed re-read
+      // is no longer true. Refusals and "not known ... the record shows" stay.
+      setRowNotices((current) => {
+        const kept = Object.fromEntries(Object.entries(current).filter(([, notice]) => !notice.text.includes('could not be read again')));
+        return Object.keys(kept).length === Object.keys(current).length ? current : kept;
+      });
+      return mapped;
     } catch (error) {
       setIntakeQueueRead('unavailable');
       // The list is no longer on screen, so the review and promotion writes
@@ -1501,29 +1490,77 @@ export default function AdminShadowConsolePage() {
     ]);
   }
 
-  function applyQueueUpdate(itemId: string, updater: (item: IntakeItem) => IntakeItem) {
-    setPendingQueue((current) => current.map((item) => (item.id === itemId ? updater(item) : item)));
+  // Only a 4xx is a refusal. A 5xx or a dropped connection leaves the result
+  // not known. An OK reply is the server's answer; if the queue then cannot be
+  // read again that is a separate, named failure.
+  async function sendReviewAction(
+    body: Record<string, unknown>,
+    refusal: new (message: string) => Error,
+    fallback: string,
+    onAccepted: () => void,
+  ) {
+    let response: Response;
+    try {
+      response = await fetch(`${apiBase()}/api/pilot/intake/review-action`, {
+        credentials: 'include',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    } catch {
+      throw new ResultUnknown();
+    }
+    const payload = (await response.json().catch(() => ({}))) as { error?: string; athlete_id?: string };
+    if (!response.ok) {
+      if (response.status < 500) throw new refusal(payload.error || fallback);
+      throw new ResultUnknown();
+    }
+    // The server answered OK: the notes were used, whatever the re-read does.
+    onAccepted();
+    try {
+      await refreshBackendQueue();
+    } catch {
+      throw new ReadbackFailed();
+    }
+    // The telemetry and authority streams are other panels' reads. They set
+    // their own unavailable state; their failure says nothing about the queue.
+    try {
+      await refreshShadowOperationalReads();
+    } catch {
+      // not the queue's failure
+    }
+    return payload;
+  }
+
+  // After a result that is not known: read the queue again and say what the
+  // record shows, never "saved" or "not saved".
+  async function describeUnknown(item: IntakeItem, action: RowAction): Promise<string> {
+    if (gymReads !== true) {
+      return 'It is not known whether this went through, and the queue could not be read again to check.';
+    }
+    try {
+      const fresh = await refreshBackendQueue();
+      const now = fresh.find((entry) => entry.intakeCaseId === item.intakeCaseId);
+      return `It is not known whether this went through. ${recordSays(action, now ? now.status : null)}`;
+    } catch {
+      return 'It is not known whether this went through, and the queue could not be read again to check.';
+    }
   }
 
   async function processReviewAction(item: IntakeItem, backendAction: 'approve' | 'reject') {
     if (!backendQueueReady) {
       throw new Error('Review action blocked: backend review queue is unavailable.');
     }
-
-    const response = await fetch(`${apiBase()}/api/pilot/intake/review-action`, {
-      credentials: 'include',
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ intake_case_id: item.intakeCaseId, action: backendAction, notes: item.notes }),
-    });
-
-    const payload = (await response.json()) as { error?: string };
-    if (!response.ok) {
-      throw new Error(payload.error || `Failed to ${backendAction} intake case`);
-    }
-
-    await refreshBackendQueue();
-    await refreshShadowOperationalReads();
+    const sentNotes = typedNotesRef.current[item.intakeCaseId] ?? '';
+    await sendReviewAction(
+      { intake_case_id: item.intakeCaseId, action: backendAction, notes: sentNotes },
+      ReviewRefusal,
+      `Failed to ${backendAction} intake case`,
+      // Used: a Reject is final. An Approve keeps the notes, because Promote reads them next.
+      () => {
+        if (backendAction === 'reject') clearNotesIfUnchanged(item.intakeCaseId, sentNotes);
+      },
+    );
   }
 
   async function processPromotion(item: IntakeItem) {
@@ -1531,7 +1568,8 @@ export default function AdminShadowConsolePage() {
       throw new Error('Promotion blocked: backend review queue is unavailable.');
     }
 
-    const promotionPayload = parsePromotionPayloadFromNotes(item.notes);
+    const sentNotes = typedNotesRef.current[item.intakeCaseId] ?? '';
+    const promotionPayload = parsePromotionPayloadFromNotes(sentNotes);
     if (!promotionPayload) {
       appendConsoleLog({
         source: 'SHADOW',
@@ -1543,25 +1581,18 @@ export default function AdminShadowConsolePage() {
       return null;
     }
 
-    const promoteResponse = await fetch(`${apiBase()}/api/pilot/intake/review-action`, {
-      credentials: 'include',
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    const promotePayload = await sendReviewAction(
+      {
         intake_case_id: item.intakeCaseId,
         action: 'promote',
         notes: 'Promoted from SHADOW Admin Console',
         promotion: promotionPayload,
-      }),
-    });
-
-    const promotePayload = (await promoteResponse.json()) as { error?: string; athlete_id?: string };
-    if (!promoteResponse.ok) {
-      throw new PromoteRefusal(promotePayload.error || 'Promotion failed');
-    }
-
-    await refreshBackendQueue();
-    await refreshShadowOperationalReads();
+      },
+      PromoteRefusal,
+      'Promotion failed',
+      // Used: the notes were the promotion payload and it is now in the records.
+      () => clearNotesIfUnchanged(item.intakeCaseId, sentNotes),
+    );
     return promotePayload;
   }
 
@@ -1579,7 +1610,36 @@ export default function AdminShadowConsolePage() {
   async function handleReviewAction(item: IntakeItem, action: 'APPROVE' | 'REJECT') {
     const isApprove = action === 'APPROVE';
     const backendAction = isApprove ? 'approve' : 'reject';
-    await processReviewAction(item, backendAction);
+    setRowNotices((current) => {
+      const next = { ...current };
+      delete next[item.id];
+      return next;
+    });
+    try {
+      await processReviewAction(item, backendAction);
+    } catch (error) {
+      // Shown on the row, as a Promote refusal is. Only a 4xx is the server's
+      // "no"; the rest say what is and is not known.
+      let notice: string;
+      if (error instanceof ReviewRefusal) {
+        notice = `${isApprove ? 'Approve' : 'Reject'} refused: ${error.message}`;
+      } else if (error instanceof ResultUnknown) {
+        notice = await describeUnknown(item, backendAction);
+      } else if (error instanceof ReadbackFailed) {
+        notice = 'The server accepted this, but the queue could not be read again to show it. Reload the queue to see the record.';
+      } else {
+        notice = error instanceof Error ? error.message : 'That did not go through.';
+      }
+      setRowNotices((current) => ({ ...current, [item.id]: { name: item.itemName, text: notice } }));
+      appendConsoleLog({
+        source: 'SHADOW',
+        dataType: item.dataType,
+        status: 'Blocked',
+        message: notice,
+        destination: item.suggestedDestination,
+      });
+      return;
+    }
     appendTelemetry(isApprove ? 'item approved' : 'item rejected', { itemId: item.id, itemName: item.itemName });
     appendConsoleLog({
       source: 'Admin',
@@ -1609,6 +1669,11 @@ export default function AdminShadowConsolePage() {
       delete next[item.id];
       return next;
     });
+    setRowNotices((current) => {
+      const next = { ...current };
+      delete next[item.id];
+      return next;
+    });
     let promotePayload: Awaited<ReturnType<typeof processPromotion>>;
     try {
       promotePayload = await processPromotion(item);
@@ -1617,14 +1682,23 @@ export default function AdminShadowConsolePage() {
       // failed re-read after the server accepted is not a refusal: it gets a
       // generic console line and no browser error text.
       const refused = error instanceof PromoteRefusal;
-      if (refused) setPromoteRefusals((current) => ({ ...current, [item.id]: error.message }));
+      let unknownNotice = '';
+      if (refused) {
+        setPromoteRefusals((current) => ({ ...current, [item.id]: error.message }));
+      } else if (error instanceof ResultUnknown) {
+        unknownNotice = await describeUnknown(item, 'promote');
+        setRowNotices((current) => ({ ...current, [item.id]: { name: item.itemName, text: unknownNotice } }));
+      } else if (error instanceof ReadbackFailed) {
+        unknownNotice = 'The server accepted this, but the queue could not be read again to show it. Reload the queue to see the record.';
+        setRowNotices((current) => ({ ...current, [item.id]: { name: item.itemName, text: unknownNotice } }));
+      }
       appendConsoleLog({
         source: 'SHADOW',
         dataType: item.dataType,
         status: 'Promotion Blocked',
         message: refused
           ? error.message
-          : 'Promotion could not be confirmed. Reload the queue to see whether it went through.',
+          : unknownNotice || 'Promotion could not be confirmed. Reload the queue to see whether it went through.',
         destination: item.suggestedDestination,
       });
       return;
@@ -1832,7 +1906,6 @@ export default function AdminShadowConsolePage() {
       }
 
       const destination = toDestination('Admin Hub');
-      const detectedType = toDataType('File Intake');
       const now = nowIso();
 
       const newItem: IntakeItem = {
@@ -1844,15 +1917,19 @@ export default function AdminShadowConsolePage() {
         suggestedDestination: destination,
         status: 'Pending',
         reviewNeeded: true,
-        requiresJasonReview: true,
-        detectedType,
-        confidence: 'Medium',
-        notes: `Classification=${payload.classification}; Queue=${payload.routed_queue}; DocumentType=${payload.document_type}`,
-        destinationRoute: routeForDestination(destination),
+        caseFacts: '',
         timestamp: now,
         lastUpdatedAt: now,
       };
 
+      setUploadAnswers((prev) => ({
+        ...prev,
+        [payload.intake_case_id]: {
+          classification: payload.classification,
+          routed_queue: payload.routed_queue,
+          document_type: payload.document_type,
+        },
+      }));
       setPendingQueue((prev) => [newItem, ...prev.filter((entry) => entry.intakeCaseId !== newItem.intakeCaseId)]);
       setSelectedItemId(newItem.id);
       setLastIngestSummary(payload);
@@ -1903,31 +1980,18 @@ export default function AdminShadowConsolePage() {
     void processUploadedPdf(file);
   }
 
-  function handleQuickAdd(dataType: DataType, source: string, destination: IntakeDestination, route: string) {
-    appendConsoleLog({
-      source: 'SHADOW',
-      dataType: 'Command',
-      status: 'Blocked',
-      message: `Quick Add disabled in backend-required mode (${dataType} from ${source} to ${destination} via ${route}). Use Upload File so actions are persisted.`,
-      destination: 'SHADOW Local State',
-    });
+  /** Typed notes for a case. Emptying the box clears them. */
+  function setNotesFor(caseId: string, value: string) {
+    const next = { ...typedNotesRef.current };
+    if (value === '') delete next[caseId];
+    else next[caseId] = value;
+    typedNotesRef.current = next;
+    setTypedNotes(next);
   }
 
-  function updateSelectedItem(fields: Partial<Pick<IntakeItem, 'detectedType' | 'suggestedDestination' | 'confidence' | 'requiresJasonReview' | 'notes' | 'destinationRoute'>>) {
-    if (!selectedItemId) {
-      return;
-    }
-
-    applyQueueUpdate(selectedItemId, (item) => {
-      const nextDestination = fields.suggestedDestination ?? item.suggestedDestination;
-      return {
-        ...item,
-        ...fields,
-        reviewNeeded: fields.requiresJasonReview ?? item.requiresJasonReview,
-        destinationRoute: fields.destinationRoute ?? routeForDestination(nextDestination),
-        lastUpdatedAt: nowIso(),
-      };
-    });
+  /** Clears the typed notes only if they are still what was sent: more typed while the request ran stays. */
+  function clearNotesIfUnchanged(caseId: string, sent: string) {
+    if ((typedNotesRef.current[caseId] ?? '') === sent) setNotesFor(caseId, '');
   }
 
   useEffect(() => {
@@ -2146,9 +2210,17 @@ export default function AdminShadowConsolePage() {
             </div>
 
             {intakeQueueNotRead ? (
-              <p className="t-body">{intakeQueueNotRead}</p>
+              <>
+                <p className="t-body">{intakeQueueNotRead}</p>
+                {/* The rows are not on screen, so what an Approve, Reject or Import just said shows here. */}
+                {Object.entries(rowNotices).map(([caseId, notice]) => (
+                  <p key={caseId} role="alert" data-testid="row-notice" className="mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]">
+                    {notice.name}: {notice.text}
+                  </p>
+                ))}
+              </>
             ) : filteredSortedQueue.length === 0 ? (
-              <p className="t-body">No pending intake items. Use Upload File or Quick Add to create staging entries.</p>
+              <p className="t-body">No pending intake items. Use Upload File to create staging entries.</p>
             ) : (
               <div className="space-y-3">
                 {filteredSortedQueue.map((item) => (
@@ -2158,9 +2230,7 @@ export default function AdminShadowConsolePage() {
                   >
                     <div className="grid gap-2 text-[length:var(--t-sm)] text-[color:var(--bone-200)] md:grid-cols-2">
                       <p><span className="font-semibold text-[color:var(--brass-300)]">Item Name:</span> {item.itemName}</p>
-                      <p><span className="font-semibold text-[color:var(--brass-300)]">Data Type:</span> {item.dataType}</p>
                       <p><span className="font-semibold text-[color:var(--brass-300)]">Source:</span> {item.source}</p>
-                      <p><span className="font-semibold text-[color:var(--brass-300)]">Suggested Destination:</span> {item.suggestedDestination}</p>
                       <p>
                         <span className="font-semibold text-[color:var(--brass-300)]">Status:</span>{' '}
                         <span className={`badge ${statusBadge(item.status).rung}`}><i>{statusBadge(item.status).glyph}</i>{item.status}</span>
@@ -2191,6 +2261,11 @@ export default function AdminShadowConsolePage() {
                     {promoteRefusals[item.id] ? (
                       <p role="alert" data-testid="promote-refusal" className="mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]">
                         Promotion refused: {promoteRefusals[item.id]}
+                      </p>
+                    ) : null}
+                    {rowNotices[item.id] ? (
+                      <p role="alert" data-testid="row-notice" className="mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]">
+                        {rowNotices[item.id].text}
                       </p>
                     ) : null}
                     {item.reviewNeeded && !intakeWriteRefusal ? <CaseDocumentsPanel intakeCaseId={item.intakeCaseId} /> : null}
@@ -2254,22 +2329,6 @@ export default function AdminShadowConsolePage() {
                 )}
               </div>
             )}
-
-            <div className="mt-[var(--s4)] border-t border-[color:rgb(var(--brass-400-rgb)_/_.2)] pt-[var(--s4)]">
-              <p className="t-label">Quick Add:</p>
-              <div className="mt-2 grid grid-cols-2 gap-2">
-                {QUICK_ADD_OPTIONS.map((option) => (
-                  <button
-                    key={option.label}
-                    type="button"
-                    onClick={() => handleQuickAdd(option.label, option.source, option.destination, option.route)}
-                    className="btn--lever min-h-[44px] justify-center"
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-            </div>
           </section>
 
           <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]">
@@ -2279,85 +2338,31 @@ export default function AdminShadowConsolePage() {
             ) : (
               <div className="mt-[var(--s4)] space-y-[var(--s4)] text-[length:var(--t-sm)] text-[color:var(--bone-200)]">
                 <p className="font-semibold text-[color:var(--brass-300)]">Selected: {selectedItem.itemName}</p>
-                <p className={`badge ${selectedItem.requiresJasonReview ? 'badge--restricted' : 'badge--cleared'}`}>
-                  <i>{selectedItem.requiresJasonReview ? '▲' : '✓'}</i>{selectedItem.requiresJasonReview ? 'PENDING JASON REVIEW' : 'APPROVED FOR IMPORT'}
-                </p>
+                {intakeQueueNotRead ? (
+                  // The item on screen is from an older read; its status is not known now.
+                  <p data-testid="panel-not-read">The queue could not be read just now, so the status of this case is not known here.</p>
+                ) : (
+                  <p className={`badge ${statusBadge(selectedItem.status).rung}`} data-testid="record-status">
+                    <i>{statusBadge(selectedItem.status).glyph}</i>{STATUS_WORDS[selectedItem.status]}
+                  </p>
+                )}
 
-                <label className="field">
-                  <span className="t-label mb-[var(--s2)] block">Detected Type</span>
-                  <select
-                    value={selectedItem.detectedType}
-                    onChange={(event) => updateSelectedItem({ detectedType: event.target.value as DataType })}
-                    className="select"
-                  >
-                    {QUICK_ADD_OPTIONS.map((option) => (
-                      <option key={option.label} value={option.label}>
-                        {option.label}
-                      </option>
-                    ))}
-                    <option value="File Intake">File Intake</option>
-                    <option value="System">System</option>
-                  </select>
-                </label>
+                {selectedItem.caseFacts ? <p data-testid="case-facts">{selectedItem.caseFacts}</p> : null}
 
-                <label className="field">
-                  <span className="t-label mb-[var(--s2)] block">Suggested Destination</span>
-                  <select
-                    value={selectedItem.suggestedDestination}
-                    onChange={(event) => {
-                      const destination = event.target.value as IntakeDestination;
-                      updateSelectedItem({ suggestedDestination: destination, destinationRoute: routeForDestination(destination) });
-                    }}
-                    className="select"
-                  >
-                    {DESTINATION_OPTIONS.map((destination) => (
-                      <option key={destination} value={destination}>
-                        {destination}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="field">
-                  <span className="t-label mb-[var(--s2)] block">Confidence</span>
-                  <select
-                    value={selectedItem.confidence}
-                    onChange={(event) => updateSelectedItem({ confidence: event.target.value as ConfidenceLevel })}
-                    className="select"
-                  >
-                    <option value="Low">Low</option>
-                    <option value="Medium">Medium</option>
-                    <option value="High">High</option>
-                  </select>
-                </label>
-
-                <label className="field">
-                  <span className="t-label mb-[var(--s2)] block">Requires Jason Review</span>
-                  <select
-                    value={selectedItem.requiresJasonReview ? 'Yes' : 'No'}
-                    onChange={(event) => updateSelectedItem({ requiresJasonReview: event.target.value === 'Yes' })}
-                    className="select"
-                  >
-                    <option value="Yes">Yes</option>
-                    <option value="No">No</option>
-                  </select>
-                </label>
+                {uploadAnswers[selectedItem.intakeCaseId] ? (
+                  <div data-testid="upload-answer">
+                    <p>Classification: {uploadAnswers[selectedItem.intakeCaseId].classification}</p>
+                    <p>Queue: {uploadAnswers[selectedItem.intakeCaseId].routed_queue}</p>
+                    <p>Document type: {uploadAnswers[selectedItem.intakeCaseId].document_type}</p>
+                  </div>
+                ) : null}
 
                 <label className="field">
                   <span className="t-label mb-[var(--s2)] block">Notes</span>
                   <textarea
-                    value={selectedItem.notes}
-                    onChange={(event) => updateSelectedItem({ notes: event.target.value })}
+                    value={typedNotes[selectedItem.intakeCaseId] ?? ''}
+                    onChange={(event) => setNotesFor(selectedItem.intakeCaseId, event.target.value)}
                     className="textarea min-h-[89px]"
-                  />
-                </label>
-
-                <label className="field">
-                  <span className="t-label mb-[var(--s2)] block">Destination Route</span>
-                  <input
-                    value={selectedItem.destinationRoute}
-                    onChange={(event) => updateSelectedItem({ destinationRoute: event.target.value })}
-                    className="input"
                   />
                 </label>
               </div>

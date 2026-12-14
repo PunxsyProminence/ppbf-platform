@@ -222,6 +222,20 @@ describe('coach session plans page', () => {
     expect(screen.getByText('Tuesday technical')).toBeInTheDocument();
   });
 
+  // WEEKONE-1 PR b: a plan's contact in words from its blocks' own levels. Week 1 Monday, one light
+  // technical block of seven, is stored as 'contact'; an imported plan with no levels keeps its words.
+  it('says the highest contact level and how many blocks hold it, or the stored words where no block says', async () => {
+    mockFetch(() => jsonResponse({ scripts: [
+      { ...FRIDAY, contact_structure: 'contact', block_contact_levels: ['none', 'none', 'none', 'light_technical', 'none', 'none', 'none'] },
+      { ...TUESDAY, contact_structure: 'contact', block_contact_levels: [] },
+    ] }));
+
+    render(<CoachSessionScriptsPage />);
+
+    expect(await screen.findByText('Light technical contact in 1 of 7 blocks')).toBeInTheDocument();
+    expect(screen.getByText('contact')).toBeInTheDocument();
+  });
+
   it('reads the list from `scripts`, the key the route actually sends', async () => {
     // The drill library shipped broken for exactly this reason: the page read a
     // key the route never sent, so it rendered empty while every test passed.
@@ -697,6 +711,29 @@ describe('coach session plans page', () => {
     // Empty notes and null counts are omitted, never rendered as blanks or zeroes.
     expect(screen.queryByText(/Did not:/)).not.toBeInTheDocument();
     expect(screen.queryByText(/0 athletes present/)).not.toBeInTheDocument();
+  });
+
+  it('a past delivery with one block and one athlete says so in the singular', async () => {
+    routedFetch({
+      runsGet: () => jsonResponse({ run: null }),
+      runsHistory: () => jsonResponse({
+        runs: [
+          liveRunRow({
+            run_id: 'ssrun_one',
+            run_state: 'completed',
+            delivered_on: '2026-12-13',
+            blocks_completed: 1,
+            athletes_present: 1,
+          }),
+        ],
+      }),
+    });
+
+    render(<CoachSessionScriptsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /open plan/i }));
+
+    expect(await screen.findByText(/^1 block completed\. 1 athlete present\.\s*$/)).toBeInTheDocument();
+    expect(screen.queryByText(/1 blocks completed|1 athletes present/)).not.toBeInTheDocument();
   });
 
   it('an undelivered plan says so, distinctly from a failed history read', async () => {

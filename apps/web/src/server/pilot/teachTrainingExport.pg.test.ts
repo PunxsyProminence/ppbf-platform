@@ -864,7 +864,7 @@ describe('the governed export', () => {
       // The lock another process's POST holds (route.ts: its namespace, then the organization id).
       const held = await db.query(`select pg_try_advisory_xact_lock(hashtext('pilot.teach_training_export'), hashtext($1)) as locked`, [ORG]);
       expect(held.rows[0].locked).toBe(true);
-      expect(await post(ORG)).toEqual({ status: 409, body: { error: 'An export is already running. Try again when it finishes.', code: 'TEACH_TRAINING_EXPORT_BUSY' } });
+      expect(await post(ORG)).toEqual({ status: 409, body: { error: 'An export or a hold-out is running. Try again when it finishes.', code: 'TEACH_TRAINING_EXPORT_BUSY' } });
       // Another gym takes its own lock and reaches the module, whose isolation check passes: its refusal is "nothing to export", not a 500.
       expect(await post(EMPTY_ORG)).toMatchObject({ status: 409, body: { code: 'TEACH_TRAINING_EXPORT_EMPTY' } });
     } finally {
@@ -965,7 +965,7 @@ describe('the export list', () => {
   const rowOf = async (exportId: string, organizationId = ORG) =>
     (await exportModule.listTrainingExports(db, organizationId)).find((row) => row.export_id === exportId);
 
-  test('each export: date, versions, files per split and the two flags; no other id; newest first; this gym only', async () => {
+  test('each export: date, versions, files per split and the three flags; no other id; newest first; this gym only', async () => {
     const result = await runExport();
     const list = await exportModule.listTrainingExports(db, ORG);
     expect(list[0]).toEqual({
@@ -977,6 +977,8 @@ describe('the export list', () => {
       files_by_split: result.filesBySplit,
       footage_withdrawn_since: false,
       no_longer_confirmed_adults_only: false,
+      // Its held-out boxers' takes are in test only (11F-F2).
+      held_out_since_in_training: false,
     });
     const stored = await db.query<{ split: string; n: number }>(
       'select split, count(*)::int as n from pilot.teach_training_export_items where organization_id = $1 and training_export_id = $2 group by split',
@@ -1043,5 +1045,125 @@ describe('the wall-clock check', () => {
     for (const time of ['"t":1764966660', '"t":1764966660000', '"at":"2026-12-05T20:31:00Z"']) {
       expect(withoutUuids(`{"export_id":"${randomId}",${time}}`)).toMatch(WALL_CLOCK);
     }
+  });
+});
+
+/* 11F-F2 (REVIEW-3P; SHADOWFIX-1 PR b, OVERWATCH GO with Q1 A, Q2 A). A boxer
+   held out while an export ran could land in that export's training part: the
+   export reads the split from one snapshot, and the hold-out took no lock. A
+   hold-out now takes the export's own per-gym lock first and waits for a
+   running export; while it holds it, an export is refused. And the list marks
+   an export that trained on a boxer held out since (train and validation, not
+   test). Runs last: it holds boxers out. */
+describe('a hold-out and an export at the same time (11F-F2)', () => {
+  const BUSY_WORDS = 'An export or a hold-out is running. Try again when it finishes.';
+  let gold: typeof import('./calibration/gold');
+  const rowOf = async (exportId: string, organizationId = ORG) =>
+    (await exportModule.listTrainingExports(db, organizationId)).find((row) => row.export_id === exportId);
+
+  /** True once some session waits on an advisory lock; polls for up to five seconds. */
+  async function someoneWaitsOnAdvisoryLock(): Promise<boolean> {
+    const probe = new Client({ connectionString: connectionStringFor(DB_NAME) });
+    await probe.connect();
+    try {
+      for (let tries = 0; tries < 50; tries += 1) {
+        const waiting = await probe.query(`select 1 from pg_locks where locktype = 'advisory' and not granted`);
+        if (waiting.rowCount) return true;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      return false;
+    } finally {
+      await probe.end();
+    }
+  }
+
+  async function trainTake(name: string): Promise<string> {
+    const group = await boxer();
+    const [file] = await take(name, { f1: group });
+    await reading(await clip(file), COACH_A);
+    return group;
+  }
+
+  beforeAll(async () => {
+    gold = await import('./calibration/gold');
+  });
+
+  test('hold-out first: while it runs, an export is refused with words true for both, and writes nothing; the next export puts the boxer in test', async () => {
+    const group = await trainTake('raceHoldFirst');
+    const { POST } = await import('@/app/api/pilot/teach-shadow/training-exports/route');
+    jest.mocked(requirePrincipal).mockResolvedValue({ accountId: 'acct-txpg-admin', role: 'organization_admin', organizationId: ORG, athleteId: null } as unknown as PilotPrincipal);
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let entered!: () => void;
+    const inside = new Promise<void>((resolve) => { entered = resolve; });
+    // The hold-out pauses inside its own transaction, after its writes, before it commits.
+    const holdOut = gold.holdOutBoxerGroup({ organizationId: ORG, boxerGroupId: group, recordWithin: async () => { entered(); await gate; } });
+    try {
+      await inside;
+      const before = await exportCount();
+      const response = await POST(new NextRequest('http://localhost/api/pilot/teach-shadow/training-exports', { method: 'POST' }));
+      expect({ status: response.status, body: await response.json() }).toEqual({ status: 409, body: { error: BUSY_WORDS, code: 'TEACH_TRAINING_EXPORT_BUSY' } });
+      expect(await exportCount()).toBe(before);
+    } finally {
+      release();
+      await holdOut.catch(() => undefined);
+    }
+    await holdOut;
+
+    const after = await runExport();
+    expect(splitsByTake(await itemsOf(after.exportId)).raceHoldFirst).toBe('test');
+    // Held out before this export, so in test only: not "held out since".
+    expect(await rowOf(after.exportId)).toMatchObject({ held_out_since_in_training: false });
+  });
+
+  test('export first: a hold-out waits for the running export, which keeps the boxer in train; once it lands, the list marks that export', async () => {
+    const group = await trainTake('raceExportFirst');
+    let settled = false;
+    let holdOut: Promise<unknown> | null = null;
+    let exportId = '';
+    await db.query('begin isolation level repeatable read');
+    try {
+      // A running export of this gym, as the route runs one: the lock first, then the module.
+      const locked = await db.query(`select pg_try_advisory_xact_lock(hashtext('pilot.teach_training_export'), hashtext($1)) as locked`, [ORG]);
+      expect(locked.rows[0].locked).toBe(true);
+      exportId = (await exportModule.exportTrainingData(db, ORG)).exportId;
+
+      holdOut = gold.holdOutBoxerGroup({ organizationId: ORG, boxerGroupId: group }).finally(() => { settled = true; });
+      expect(await someoneWaitsOnAdvisoryLock()).toBe(true);
+      expect(settled).toBe(false);
+      expect(splitsByTake(await itemsOf(exportId)).raceExportFirst).toBe('train');
+      expect(await rowOf(exportId)).toMatchObject({ held_out_since_in_training: false });
+      await db.query('commit');
+    } catch (error) {
+      await db.query('rollback');
+      throw error;
+    } finally {
+      await holdOut?.catch(() => undefined);
+    }
+    expect(settled).toBe(true);
+    expect((await db.query('select 1 from pilot.teach_heldout_boxer_groups where organization_id = $1 and boxer_group_id = $2', [ORG, group])).rowCount).toBe(1);
+
+    expect(await rowOf(exportId)).toMatchObject({ held_out_since_in_training: true, footage_withdrawn_since: false, no_longer_confirmed_adults_only: false });
+    // Another gym's list is untouched.
+    for (const row of await exportModule.listTrainingExports(db, OTHER_ORG)) expect(row.held_out_since_in_training).toBe(false);
+  });
+
+  test('a boxer held out since as Fighter 2 marks the export too', async () => {
+    const group = await boxer();
+    const [file] = await take('heldSinceFighter2', { f1: await boxer(), f2: group });
+    await reading(await clip(file), COACH_A);
+    const result = await runExport();
+    expect(splitsByTake(await itemsOf(result.exportId)).heldSinceFighter2).toBe('train');
+    expect(await rowOf(result.exportId)).toMatchObject({ held_out_since_in_training: false });
+    await insertRow('pilot.teach_heldout_boxer_groups', { organization_id: ORG, boxer_group_id: group });
+    expect(await rowOf(result.exportId)).toMatchObject({ held_out_since_in_training: true });
+  });
+
+  test('the mark counts train and validation, not test: an export whose held-out boxers are all in test reads No', async () => {
+    // EARLIER_EXPORT carries two takes, both in test; hold one of their boxers out now.
+    const [earlierGroup] = takeGroups.earlier;
+    await insertRow('pilot.teach_heldout_boxer_groups', { organization_id: ORG, boxer_group_id: earlierGroup });
+    expect(await rowOf(EARLIER_EXPORT)).toMatchObject({ held_out_since_in_training: false });
   });
 });

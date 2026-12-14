@@ -62,6 +62,8 @@ export interface SessionScriptRow {
   created_by_account_id: string;
   created_at: string;
   updated_at: string;
+  /** The blocks' contact levels in running order: listSessionScripts only (WEEKONE-1 PR b, the words). */
+  block_contact_levels?: string[];
 }
 
 export interface SessionScriptBlockRow {
@@ -157,7 +159,11 @@ export async function listSessionScripts(
   } = {},
 ): Promise<SessionScriptRow[]> {
   return query<SessionScriptRow>(
-    `select ${SCRIPT_FIELDS}
+    `select ${SCRIPT_FIELDS},
+            -- WEEKONE-1 PR b: the blocks' own levels, for the planned-contact words; read only.
+            array(select b.contact_level from pilot.session_script_blocks b
+                   where b.organization_id = s.organization_id and b.script_id = s.script_id
+                   order by b.block_order) as block_contact_levels
      from pilot.session_scripts s
      where s.organization_id = $1
        and not exists (

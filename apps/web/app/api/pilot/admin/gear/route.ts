@@ -5,9 +5,11 @@ import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import {
   gearMargin,
+  createGearProduct,
   gearValidationError,
   listGearForOrganization,
-  upsertGearProduct,
+  parseSaveMode,
+  updateGearProduct,
   type GearProductInput,
 } from '@/src/server/pilot/gearCatalog';
 import { getVendorForOrganization } from '@/src/server/pilot/gearVendors';
@@ -70,6 +72,10 @@ export async function POST(request: NextRequest) {
 
     const body = (await request.json()) as Record<string, unknown>;
 
+    // First, before anything is read or written: a request that does not say
+    // whether it is adding or changing is a page left open across an update.
+    const saveMode = parseSaveMode(body);
+
     const input: GearProductInput = {
       product_id: String(body.product_id ?? '').trim(),
       name: String(body.name ?? '').trim(),
@@ -103,7 +109,14 @@ export async function POST(request: NextRequest) {
       throw new Error('Unsupported vendor: no supplier with that id is recorded for this gym');
     }
 
-    await upsertGearProduct(principal.organizationId, input);
+    // The write itself refuses a taken id (create) or a row that changed since
+    // it was opened (update), so the audit below is written only for a save
+    // that changed a row, never for a refusal.
+    if (saveMode.mode === 'create') {
+      await createGearProduct(principal.organizationId, input);
+    } else {
+      await updateGearProduct(principal.organizationId, input, saveMode.expectedVersion);
+    }
 
     // Listing a product publicly is the consequential act here -- it is the
     // moment a price becomes visible outside the gym -- so the audit records
@@ -119,6 +132,7 @@ export async function POST(request: NextRequest) {
       entity_id: input.product_id,
       details: {
         action: 'gear_product_saved',
+        mode: saveMode.mode,
         listed_publicly: input.listed_publicly,
         availability: input.availability,
         has_checkout_link: input.checkout_url !== '',

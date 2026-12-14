@@ -465,9 +465,13 @@ export interface TrainingExportListRow {
   footage_withdrawn_since: boolean;
   /** An item's take is still here and no longer confirmed adults-only. */
   no_longer_confirmed_adults_only: boolean;
+  /** A train or validation item's take is still here and names a boxer held out now (11F-F2). A boxer held out
+   *  when the export ran is split test, so one in train or validation was held out since, or in the moment
+   *  exportLock.ts names. The test split does not count. */
+  held_out_since_in_training: boolean;
 }
 
-/** This gym's exports, newest first, with the two flags read now (design 8b-2). Reads only; opens nothing. */
+/** This gym's exports, newest first, with the three flags read now (design 8b-2; 11F-F2). Reads only; opens nothing. */
 export async function listTrainingExports(client: Pick<PoolClient, 'query'>, organizationId: string): Promise<TrainingExportListRow[]> {
   const result = await client
     .query<TrainingExportListRow>(
@@ -475,7 +479,11 @@ export async function listTrainingExports(client: Pick<PoolClient, 'query'>, org
               json_build_object('train', count(*) filter (where i.split = 'train'), 'validation', count(*) filter (where i.split = 'validation'),
                                 'test', count(*) filter (where i.split = 'test')) as files_by_split,
               bool_or(i.video_session_id is null or v.status = 'archived') as footage_withdrawn_since,
-              bool_or(t.capture_take_id is not null and t.adults_only_confirmed_at is null) as no_longer_confirmed_adults_only
+              bool_or(t.capture_take_id is not null and t.adults_only_confirmed_at is null) as no_longer_confirmed_adults_only,
+              bool_or(i.split in ('train', 'validation') and t.capture_take_id is not null and exists (
+                select 1 from pilot.teach_heldout_boxer_groups h
+                 where h.organization_id = t.organization_id
+                   and h.boxer_group_id in (t.fighter_1_boxer_group_id, t.fighter_2_boxer_group_id))) as held_out_since_in_training
          from pilot.teach_training_exports e
          join pilot.teach_training_export_items i on i.organization_id = e.organization_id and i.training_export_id = e.training_export_id
          left join pilot.video_sessions v on v.organization_id = i.organization_id and v.video_session_id = i.video_session_id

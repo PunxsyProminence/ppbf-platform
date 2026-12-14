@@ -17,7 +17,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { ReactNode } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import EscalationsPage from './page';
 import { ARM_SETTLE_MS } from '@/components/ArmedButton';
@@ -40,8 +40,10 @@ jest.mock('next/link', () => ({
   ),
 }));
 
-function jsonResponse(body: unknown, ok = true) {
-  return { ok, json: async () => body } as Response;
+// A refusal is a 4xx unless a test names another status (only a 4xx is a
+// refusal; a 5xx is a reply whose result is not known).
+function jsonResponse(body: unknown, ok = true, status = ok ? 200 : 403) {
+  return { ok, status, json: async () => body } as Response;
 }
 
 const ESCALATION = {
@@ -663,7 +665,7 @@ describe('closing an escalation that fails or whose reply is lost (ADMINRECS-1, 
     });
     await pressResolve();
     const dialog = await screen.findByRole('dialog');
-    await waitFor(() => expect(within(dialog).getByText('The record shows it is not resolved. Your reason is still here.')).toBeTruthy());
+    await waitFor(() => expect(within(dialog).getByText('The record does not show it resolved yet. Your reason is still here.')).toBeTruthy());
     expect((within(dialog).getByRole('textbox') as HTMLTextAreaElement).value).toBe(REASON);
   });
 
@@ -719,5 +721,279 @@ describe('closing an escalation that fails or whose reply is lost (ADMINRECS-1, 
     expect((within(dialog).getByRole('textbox') as HTMLTextAreaElement).value).toBe(REASON);
     expect(screen.getByText(ESCALATION.reason)).toBeTruthy();
     expect(screen.queryByText('Unable to load escalations.')).toBeNull();
+  });
+});
+
+// ADMINRECS-2 (36-F14, 36-F13, and a 5xx on Resolve). The reads are scripted in
+// order: the page's own load first, then whatever follows. A GET with no
+// ?status= is the record read (or the All tab); one with ?status= is a tab read.
+describe('closing an escalation: the row follows the record, and the box stops waiting (ADMINRECS-2)', () => {
+  const REASON = 'Seen by the office; guardian called.';
+  const RESOLVED = { ...ESCALATION, status: 'resolved' as const, resolution_note: REASON, resolved_at: '2026-08-11T14:00:00.000Z' };
+  const failed = async (): Promise<Response> => { throw new TypeError('Failed to fetch'); };
+  const never = (): Promise<Response> => new Promise<Response>(() => undefined);
+
+  function scripted(options: { post: () => Promise<Response>; gets: Array<() => Promise<Response>> }) {
+    const urls: string[] = [];
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/auth/session')) return jsonResponse({ ok: true, role: 'admin' });
+      if (url.includes('/athletes/list')) return jsonResponse({ ok: true, items: [] });
+      if (init?.method === 'POST') return options.post();
+      urls.push(url);
+      const next = options.gets[urls.length - 1] ?? options.gets[options.gets.length - 1];
+      return next();
+    }) as unknown as typeof fetch;
+    return { urls };
+  }
+
+  async function pressResolve(tab?: 'All') {
+    render(<EscalationsPage />);
+    if (tab) {
+      await screen.findByText(ESCALATION.reason);
+      fireEvent.click(screen.getByRole('button', { name: tab }));
+    }
+    const dialog = await openResolveDialog();
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: REASON } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Resolve' }));
+    return dialog;
+  }
+
+  const staleLine = /The list could not be read again\. It shows what was read before/;
+
+  describe('36-F14: the record shows it resolved and the tab could not be read again', () => {
+    test('on Open: the row leaves the list, the tiles and the empty line say the read failed', async () => {
+      scripted({
+        post: failed,
+        gets: [
+          async () => jsonResponse({ ok: true, escalations: [ESCALATION] }), // the Open tab
+          async () => jsonResponse({ ok: true, escalations: [RESOLVED] }), // the record
+          failed, // the Open tab again
+        ],
+      });
+      await pressResolve();
+      await waitFor(() => expect(screen.getByText('The record shows this escalation resolved.')).toBeTruthy());
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.queryByText(ESCALATION.reason)).toBeNull();
+      expect(screen.getByText(staleLine)).toBeTruthy();
+      expect(screen.getAllByText('Unavailable')).toHaveLength(4);
+      expect(screen.getByText('Escalations could not be read again')).toBeTruthy();
+      expect(screen.queryByText(/escalations right now/)).toBeNull();
+    });
+
+    test('on All: the row stays, and reads resolved with its reason', async () => {
+      scripted({
+        post: failed,
+        gets: [
+          async () => jsonResponse({ ok: true, escalations: [ESCALATION] }), // the Open tab
+          async () => jsonResponse({ ok: true, escalations: [ESCALATION] }), // the All tab
+          async () => jsonResponse({ ok: true, escalations: [RESOLVED] }), // the record
+          failed, // the All tab again
+        ],
+      });
+      await pressResolve('All');
+      await waitFor(() => expect(screen.getByText('The record shows this escalation resolved.')).toBeTruthy());
+      const row = screen.getByText(ESCALATION.reason).closest('tr') as HTMLElement;
+      expect(within(row).getByText(REASON)).toBeTruthy();
+      expect(within(row).queryByRole('button', { name: 'Resolve' })).toBeNull();
+      expect(screen.getByText(staleLine)).toBeTruthy();
+      expect(screen.getAllByText('Unavailable')).toHaveLength(4);
+    });
+
+    test('a refusal because it is already resolved, then a failed re-read: the same', async () => {
+      scripted({
+        post: async () => jsonResponse({ error: "Unsupported transition: escalation is 'resolved'" }, false, 409),
+        gets: [
+          async () => jsonResponse({ ok: true, escalations: [ESCALATION] }),
+          async () => jsonResponse({ ok: true, escalations: [RESOLVED] }),
+          failed,
+        ],
+      });
+      await pressResolve();
+      await waitFor(() => expect(screen.getByText('The record shows this escalation resolved.')).toBeTruthy());
+      expect(screen.queryByText(ESCALATION.reason)).toBeNull();
+      expect(screen.getByText(staleLine)).toBeTruthy();
+    });
+
+    test('a re-read overtaken by a tab switch touches nothing, even when it then fails', async () => {
+      let failReread: (error: Error) => void = () => undefined;
+      scripted({
+        post: failed,
+        gets: [
+          async () => jsonResponse({ ok: true, escalations: [ESCALATION] }), // the Open tab
+          async () => jsonResponse({ ok: true, escalations: [RESOLVED] }), // the record
+          () => new Promise<Response>((_, reject) => { failReread = reject; }), // the Open tab again, held
+          async () => jsonResponse({ ok: true, escalations: [RESOLVED] }), // the All tab
+        ],
+      });
+      await pressResolve();
+      await waitFor(() => expect((global.fetch as jest.Mock).mock.calls.filter(([u]) => !String(u).includes('/auth/') && !String(u).includes('/athletes/')).length).toBeGreaterThanOrEqual(4));
+      fireEvent.click(screen.getByRole('button', { name: 'All' }));
+      await waitFor(() => expect(screen.getByText(REASON)).toBeTruthy());
+      failReread(new TypeError('Failed to fetch'));
+      await waitFor(() => expect(screen.getByText('The record shows this escalation resolved.')).toBeTruthy());
+      expect(screen.queryByText(staleLine)).toBeNull();
+      expect(screen.queryByText('Unavailable')).toBeNull();
+      expect(screen.getByText(ESCALATION.reason)).toBeTruthy();
+    });
+
+    test('with no list on screen (a tab still loading), a failed re-read says the list could not be loaded, not "Loading" for good', async () => {
+      let releaseRecord: (response: Response) => void = () => undefined;
+      scripted({
+        post: failed,
+        gets: [
+          async () => jsonResponse({ ok: true, escalations: [ESCALATION] }), // the Open tab
+          () => new Promise<Response>((resolve) => { releaseRecord = resolve; }), // the record, held
+          never, // the All tab's own read, which the re-read takes over
+          failed, // the re-read of All
+        ],
+      });
+      const dialog = await pressResolve();
+      await waitFor(() => expect(within(dialog).getByText('Not known whether it was resolved. Reading it again…')).toBeTruthy());
+      fireEvent.click(screen.getByRole('button', { name: 'All' }));
+      await waitFor(() => expect(screen.getByText('Loading escalations…')).toBeTruthy());
+      releaseRecord(jsonResponse({ ok: true, escalations: [RESOLVED] }));
+      await waitFor(() => expect(screen.getByText('Escalations could not be loaded')).toBeTruthy());
+      expect(screen.queryByText('Loading escalations…')).toBeNull();
+      expect(screen.getByText('The record shows this escalation resolved.')).toBeTruthy();
+    });
+
+    test('changing tab clears the line and the tiles count again', async () => {
+      scripted({
+        post: failed,
+        gets: [
+          async () => jsonResponse({ ok: true, escalations: [ESCALATION] }),
+          async () => jsonResponse({ ok: true, escalations: [RESOLVED] }),
+          failed,
+          async () => jsonResponse({ ok: true, escalations: [RESOLVED] }), // the All tab
+        ],
+      });
+      await pressResolve();
+      await waitFor(() => expect(screen.getByText(staleLine)).toBeTruthy());
+      fireEvent.click(screen.getByRole('button', { name: 'All' }));
+      await waitFor(() => expect(screen.getByText(ESCALATION.reason)).toBeTruthy());
+      expect(screen.queryByText(staleLine)).toBeNull();
+      expect(screen.queryByText('Unavailable')).toBeNull();
+    });
+  });
+
+  describe('36-F13: after 15 seconds with no answer, the box stops waiting', () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    async function elapse(ms: number) {
+      await act(async () => {
+        jest.advanceTimersByTime(ms);
+      });
+    }
+
+    test('a close that never answers: nothing is said before 15 s; then not known, the record is read, and the reason stays', async () => {
+      scripted({
+        post: never,
+        gets: [
+          async () => jsonResponse({ ok: true, escalations: [ESCALATION] }),
+          async () => jsonResponse({ ok: true, escalations: [ESCALATION] }), // the record: still open
+          async () => jsonResponse({ ok: true, escalations: [ESCALATION] }),
+        ],
+      });
+      const dialog = await pressResolve();
+      await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Resolving…' })).toBeTruthy());
+      await elapse(14_900);
+      expect(within(dialog).getByRole('button', { name: 'Resolving…' })).toBeTruthy();
+      expect(within(dialog).queryByText(/Not known/)).toBeNull();
+      await elapse(200);
+      // The server may still be working on it: an open record is not its answer.
+      await waitFor(() => expect(within(dialog).getByText('The record does not show it resolved yet. Your reason is still here.')).toBeTruthy());
+      expect((within(dialog).getByRole('textbox') as HTMLTextAreaElement).value).toBe(REASON);
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    test('a close that never answers and a record read that never answers: still not known after another 15 s', async () => {
+      scripted({
+        post: never,
+        gets: [async () => jsonResponse({ ok: true, escalations: [ESCALATION] }), never, never],
+      });
+      const dialog = await pressResolve();
+      await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Resolving…' })).toBeTruthy());
+      await elapse(15_000);
+      await waitFor(() => expect(within(dialog).getByText('Not known whether it was resolved. Reading it again…')).toBeTruthy());
+      await elapse(15_000);
+      await elapse(15_000);
+      await waitFor(() => expect(within(dialog).getByText('Still not known whether it was resolved: the record could not be read. Your reason is still here.')).toBeTruthy());
+      expect((within(dialog).getByRole('textbox') as HTMLTextAreaElement).value).toBe(REASON);
+      expect(within(dialog).getByRole('button', { name: 'Resolve' })).toBeTruthy();
+      // The tab re-read ran out of time too: the list kept says so.
+      expect(screen.getByText(staleLine)).toBeTruthy();
+      expect(screen.getByText(ESCALATION.reason)).toBeTruthy();
+    });
+  });
+
+  describe('the dialog says the newest read, so it never contradicts the row', () => {
+    test('the record read shows it open, then the re-read shows it resolved (All): the dialog says resolved and closes', async () => {
+      scripted({
+        post: failed,
+        gets: [
+          async () => jsonResponse({ ok: true, escalations: [ESCALATION] }), // the Open tab
+          async () => jsonResponse({ ok: true, escalations: [ESCALATION] }), // the All tab
+          async () => jsonResponse({ ok: true, escalations: [ESCALATION] }), // the record: still open
+          async () => jsonResponse({ ok: true, escalations: [RESOLVED] }), // the All tab again: the close landed
+        ],
+      });
+      await pressResolve('All');
+      await waitFor(() => expect(screen.getByText('The record shows this escalation resolved.')).toBeTruthy());
+      expect(screen.queryByRole('dialog')).toBeNull();
+      const row = screen.getByText(ESCALATION.reason).closest('tr') as HTMLElement;
+      expect(within(row).getByText(REASON)).toBeTruthy();
+    });
+
+    test('the record read shows it open, then the Open tab no longer lists it: not known, not "not resolved yet"', async () => {
+      scripted({
+        post: failed,
+        gets: [
+          async () => jsonResponse({ ok: true, escalations: [ESCALATION] }), // the Open tab
+          async () => jsonResponse({ ok: true, escalations: [ESCALATION] }), // the record: still open
+          async () => jsonResponse({ ok: true, escalations: [] }), // the Open tab again: it moved
+        ],
+      });
+      const dialog = await pressResolve();
+      await waitFor(() => expect(within(dialog).getByText(/^Still not known whether it was resolved: the list no longer shows this escalation\./)).toBeTruthy());
+      expect(within(dialog).queryByText(/resolved yet/)).toBeNull();
+      expect((within(dialog).getByRole('textbox') as HTMLTextAreaElement).value).toBe(REASON);
+    });
+
+    test('the record could not be read, and the re-read shows it resolved (All): the dialog says resolved', async () => {
+      scripted({
+        post: failed,
+        gets: [
+          async () => jsonResponse({ ok: true, escalations: [ESCALATION] }), // the Open tab
+          async () => jsonResponse({ ok: true, escalations: [ESCALATION] }), // the All tab
+          failed, // the record
+          async () => jsonResponse({ ok: true, escalations: [RESOLVED] }), // the All tab again
+        ],
+      });
+      await pressResolve('All');
+      await waitFor(() => expect(screen.getByText('The record shows this escalation resolved.')).toBeTruthy());
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+  });
+
+  test('a server error (5xx) on Resolve is not known, not a refusal', async () => {
+    scripted({
+      post: async () => jsonResponse({ error: 'Internal error' }, false, 500),
+      gets: [
+        async () => jsonResponse({ ok: true, escalations: [ESCALATION] }),
+        async () => jsonResponse({ ok: true, escalations: [ESCALATION] }),
+        async () => jsonResponse({ ok: true, escalations: [ESCALATION] }),
+      ],
+    });
+    const dialog = await pressResolve();
+    await waitFor(() => expect(within(dialog).getByText('The record does not show it resolved yet. Your reason is still here.')).toBeTruthy());
+    expect(screen.queryByText(/^Not resolved:/)).toBeNull();
+    expect((within(dialog).getByRole('textbox') as HTMLTextAreaElement).value).toBe(REASON);
   });
 });

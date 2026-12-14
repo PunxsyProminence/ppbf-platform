@@ -715,3 +715,224 @@ test('describeRefusal words the not-on-TV refusal with the switch it is given', 
   expect(describeRefusal('SESSION_RUN_NOT_ON_TV', 409, { name: 'Allow on a TV' })).toBe('Switch "Allow on a TV" on for your session first, then send it.');
   expect(describeRefusal('SESSION_RUN_NOT_ON_TV', 409)).toBe('Switch "Allow on a TV" on for your session first, then send it.');
 });
+
+// WEEKONE-1 PR b: while a pairing code is on screen, the list is re-read quietly every 5 seconds,
+// so a TV that has paired shows as paired without a Refresh.
+describe('the list re-reads itself while a pairing code is open (WEEKONE-1 PR b)', () => {
+  const NOW = new Date('2026-12-14T15:00:00.000Z');
+  const CODE = { tv_id: 'gymtv_new', tv_name: 'Ring wall', code: 'ABC234', expires_at: '2026-12-14T15:05:00.000Z' };
+  const waiting = () => tv({ tv_id: 'gymtv_new', status: 'pending', paired_at: null, last_seen_at: null });
+  const paired = () => tv({ tv_id: 'gymtv_new', status: 'paired', last_seen_at: '2026-12-14T15:00:04.000Z' });
+
+  beforeEach(() => {
+    jest.useFakeTimers({ now: NOW });
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+  });
+
+  /** Lets every pending promise settle (fetch doubles, setState). */
+  const flush = async () => {
+    await act(async () => {
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    });
+  };
+  const fiveSeconds = async (times = 1) => {
+    for (let i = 0; i < times; i += 1) {
+      await act(async () => {
+        jest.advanceTimersByTime(5000);
+      });
+      await flush();
+    }
+  };
+
+  /** Serves the POST that mints, then each GET from `reads` in turn (the last one repeats). */
+  function serveReads(reads: Array<() => Response | Promise<Response>>, onAction?: Handler) {
+    let n = 0;
+    serve((call) => {
+      if (call.method === 'POST' && call.url === LIST_URL) return respond({ tv: CODE }, 201);
+      if (call.method !== 'GET') {
+        if (onAction) return onAction(call);
+        throw new Error(`Unexpected ${call.method} ${call.url}`);
+      }
+      const read = reads[Math.min(n, reads.length - 1)];
+      n += 1;
+      return read();
+    });
+  }
+
+  async function mint(props: PanelProps = {}) {
+    openPanel(props);
+    await flush();
+    fireEvent.change(screen.getByLabelText('TV name'), { target: { value: 'Ring wall' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Make a pairing code' }));
+    await flush();
+    expect(screen.getByText('ABC234')).toBeTruthy();
+  }
+
+  test('a TV that pairs shows as paired within 5 seconds: the code comes off and the panel says so', async () => {
+    serveReads([
+      () => respond({ tvs: [] }),
+      () => respond({ tvs: [waiting()] }),
+      () => respond({ tvs: [paired()] }),
+    ]);
+    await mint({ liveRun: LIVE });
+    expect(screen.getByText('WAITING FOR CODE')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Send to TV Ring wall' })).toBeNull();
+    expect(gets()).toHaveLength(2);
+
+    await fiveSeconds();
+    expect(gets()).toHaveLength(3);
+    // Quiet: no "Refreshing..." at any point.
+    expect(screen.queryByText('Refreshing...')).toBeNull();
+    expect(screen.queryByText('ABC234')).toBeNull();
+    expect(screen.getByRole('status').textContent).toContain('Ring wall is paired.');
+    expect(screen.getByRole('button', { name: 'Send to TV Ring wall' })).toBeTruthy();
+
+    // Paired: the reading stops.
+    await fiveSeconds(3);
+    expect(gets()).toHaveLength(3);
+  });
+
+  test('no quiet read while the page is hidden; one as soon as it shows again', async () => {
+    serveReads([() => respond({ tvs: [] }), () => respond({ tvs: [waiting()] })]);
+    await mint();
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    await fiveSeconds(3);
+    expect(gets()).toHaveLength(2);
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await flush();
+    expect(gets()).toHaveLength(3);
+  });
+
+  test('the reads stop when the coach hides the code, and when the panel goes', async () => {
+    serveReads([() => respond({ tvs: [] }), () => respond({ tvs: [waiting()] })]);
+    const view = await (async () => {
+      const v = openPanel();
+      await flush();
+      fireEvent.change(screen.getByLabelText('TV name'), { target: { value: 'Ring wall' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Make a pairing code' }));
+      await flush();
+      return v;
+    })();
+    await fiveSeconds();
+    expect(gets()).toHaveLength(3);
+    fireEvent.click(screen.getByRole('button', { name: 'Done, hide the code' }));
+    await fiveSeconds(3);
+    expect(gets()).toHaveLength(3);
+
+    // A new code starts the reading again; unmounting the panel ends it.
+    fireEvent.change(screen.getByLabelText('TV name'), { target: { value: 'Ring wall' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Make a pairing code' }));
+    await flush();
+    const afterSecondCode = gets().length;
+    view.unmount();
+    await fiveSeconds(3);
+    expect(gets()).toHaveLength(afterSecondCode);
+  });
+
+  test('the reads stop once the code has run out', async () => {
+    serveReads([() => respond({ tvs: [] }), () => respond({ tvs: [waiting()] })]);
+    await mint();
+    await fiveSeconds(); // 15:00:05
+    const before = gets().length;
+    await act(async () => {
+      jest.setSystemTime(new Date('2026-12-14T15:05:00.000Z'));
+    });
+    await fiveSeconds(3);
+    expect(gets()).toHaveLength(before);
+  });
+
+  test('a failed quiet read keeps the rows, and says beside the Send button that they may be out of date', async () => {
+    serveReads([
+      () => respond({ tvs: [] }),
+      () => respond({ tvs: [tv(), waiting()] }),
+      () => respond({ error: 'INTERNAL' }, 500),
+      () => respond({ tvs: [tv(), waiting()] }),
+    ]);
+    await mint({ liveRun: LIVE });
+    await fiveSeconds();
+    // The rows are still there, and each row says so beside its buttons.
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+    const row = screen.getByRole('button', { name: 'Send to TV Ring wall' }).closest('li') as HTMLElement;
+    expect(within(row).getByText(/Could not re-read the TV list\. These rows may be out of date\./)).toBeTruthy();
+    expect(screen.queryByText('The TV list could not be read. TVs may be paired that are not shown here.')).toBeNull();
+    // The next good read takes the line away.
+    await fiveSeconds();
+    expect(screen.queryByText(/These rows may be out of date/)).toBeNull();
+  });
+
+  test('a dropped connection on a quiet read also keeps the rows and says so', async () => {
+    serveReads([
+      () => respond({ tvs: [] }),
+      () => respond({ tvs: [waiting()] }),
+      () => Promise.reject(new TypeError('Failed to fetch')),
+    ]);
+    await mint();
+    await fiveSeconds();
+    expect(screen.getByText('WAITING FOR CODE')).toBeTruthy();
+    expect(screen.getByText(/These rows may be out of date/)).toBeTruthy();
+  });
+
+  test.each([401, 403])('a quiet read answered %s stops the reading and leaves the line', async (status) => {
+    serveReads([
+      () => respond({ tvs: [] }),
+      () => respond({ tvs: [waiting()] }),
+      () => respond({ error: 'UNAUTHENTICATED' }, status),
+    ]);
+    await mint();
+    await fiveSeconds();
+    expect(gets()).toHaveLength(3);
+    expect(screen.getByText(/These rows may be out of date/)).toBeTruthy();
+    await fiveSeconds(5);
+    expect(gets()).toHaveLength(3);
+  });
+
+  test('an older answer arriving after a newer one does not replace it', async () => {
+    let releaseSlow: () => void = () => {};
+    serveReads([
+      () => respond({ tvs: [] }),
+      () => respond({ tvs: [waiting()] }),
+      // The first quiet read hangs, so the coach presses Refresh; that newer read answers first.
+      () => new Promise<Response>((resolve) => {
+        releaseSlow = () => resolve(respond({ tvs: [waiting()] }));
+      }),
+      () => respond({ tvs: [waiting(), tv({ tv_id: 'gymtv_2', tv_name: 'Bag wall' })] }),
+    ]);
+    await mint();
+    await fiveSeconds();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh the list' }));
+    await flush();
+    expect(screen.getByText('Bag wall')).toBeTruthy();
+    await act(async () => releaseSlow());
+    await flush();
+    expect(screen.getByText('Bag wall')).toBeTruthy();
+  });
+
+  test('a quiet read out while an action answers does not replace the row the action changed', async () => {
+    let releaseQuiet: () => void = () => {};
+    serveReads(
+      [
+        () => respond({ tvs: [] }),
+        () => respond({ tvs: [tv(), waiting()] }),
+        // The quiet read leaves before the send and answers after it, with the old row.
+        () => new Promise<Response>((resolve) => {
+          releaseQuiet = () => resolve(respond({ tvs: [tv(), waiting()] }));
+        }),
+      ],
+      () => respond({ tv: tv({ current_run_id: 'run_mine', current_run_set_by_account_id: ME }) }),
+    );
+    await mint({ liveRun: LIVE });
+    await fiveSeconds();
+    fireEvent.click(screen.getByRole('button', { name: 'Send to TV Ring wall' }));
+    await flush();
+    expect(screen.getByText('Showing your session')).toBeTruthy();
+    await act(async () => releaseQuiet());
+    await flush();
+    expect(screen.getByText('Showing your session')).toBeTruthy();
+  });
+});

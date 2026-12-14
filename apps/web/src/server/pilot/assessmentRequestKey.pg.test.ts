@@ -34,7 +34,7 @@ jest.mock('./db', () => ({
 }));
 
 import { ConflictError, ValidationError } from './errors';
-import { ensurePpbfAssessmentProtocols, recordTimedTestResult } from './assessmentResults';
+import { ensurePpbfAssessmentProtocols, recordJumpResult, recordTimedTestResult } from './assessmentResults';
 import { ensureMobilityStarterTests, recordMobilityReadings } from './mobilityTests';
 import { recordImportedTestResult } from './importedTestResults';
 import { keyedAssessmentId, parseOptionalRequestKey } from './assessmentRequestKey';
@@ -290,6 +290,55 @@ describe('test panel saves with a request key, against real Postgres', () => {
     await imported('press-8');
     await expect(imported('press-8', { value: 90 })).rejects.toBeInstanceOf(ConflictError);
     expect(await assessmentCount()).toBe(before + 2 + 1);
+  });
+
+  // TESTPANELS-2 (36-F9): a save sent with no date takes the server's gym day; a retry after gym
+  // midnight (the server's `today` is the next day) must still find its own rows, store nothing twice
+  // and keep the first day. A changed number or note on the same key is still refused.
+  const NEXT_DAY = '2026-12-08';
+  const storedDays = async (ids: string[]) => (await client.query(
+    'select administered_on::text as d from pilot.assessments where assessment_id = any($1::uuid[]) order by assessment_id', [ids],
+  )).rows.map((r) => r.d);
+
+  test('a blank-date retry after gym midnight finds its own rows: mobility, timed, imported and jump', async () => {
+    const before = await assessmentCount();
+    const m1 = await mobility('blank-1', { administeredOn: undefined });
+    const m2 = await mobility('blank-1', { administeredOn: undefined, today: NEXT_DAY });
+    const t1 = await timed('blank-2', { administeredOn: undefined });
+    const t2 = await timed('blank-2', { administeredOn: undefined, today: NEXT_DAY });
+    const i1 = await imported('blank-3', { administeredOn: undefined });
+    const i2 = await imported('blank-3', { administeredOn: undefined, today: NEXT_DAY });
+    const jump = (today: string) => recordJumpResult(WRITER_A, {
+      requestKey: 'blank-4', athleteId: ATHLETE_A, protocolId: 'ppbf-jump-cmj-height', valueCm: 41.5, note: '', today,
+    } as Parameters<typeof recordJumpResult>[1]);
+    const j1 = await jump(TODAY);
+    const j2 = await jump(NEXT_DAY);
+    // 2 mobility rows, 2 timed rows, 1 imported, 1 jump: nothing written by the retries.
+    expect(await assessmentCount()).toBe(before + 6);
+    expect(m2.map((r) => r.assessment_id).sort()).toEqual(m1.map((r) => r.assessment_id).sort());
+    expect(t2.map((r) => r.assessment_id).sort()).toEqual(t1.map((r) => r.assessment_id).sort());
+    expect(i2.assessment_id).toBe(i1.assessment_id);
+    expect(j2.assessment_id).toBe(j1.assessment_id);
+    // The day stored is the day of the first try, not the retry's.
+    expect(await storedDays([...m1.map((r) => r.assessment_id), ...t1.map((r) => r.assessment_id), i1.assessment_id, j1.assessment_id]))
+      .toEqual(Array(6).fill(TODAY));
+  });
+
+  test('a blank-date save stores the server day, and a typed date is stored as typed', async () => {
+    const blank = await imported('blank-5', { administeredOn: undefined });
+    const typed = await imported('blank-6', { administeredOn: '2026-12-01' });
+    expect(await storedDays([blank.assessment_id, typed.assessment_id])).toEqual(expect.arrayContaining([TODAY, '2026-12-01']));
+  });
+
+  test('a blank-date retry with another number or note is still refused and writes nothing', async () => {
+    await imported('blank-7', { administeredOn: undefined });
+    await timed('blank-8', { administeredOn: undefined, protocolId: SPRINT, times: [{ side: 'none', seconds: 2.1 }] });
+    await mobility('blank-9', { administeredOn: undefined });
+    const before = await assessmentCount();
+    await expect(imported('blank-7', { administeredOn: undefined, today: NEXT_DAY, value: 90 })).rejects.toBeInstanceOf(ConflictError);
+    await expect(timed('blank-8', { administeredOn: undefined, today: NEXT_DAY, protocolId: SPRINT, times: [{ side: 'none', seconds: 2.1 }], note: 'other' })).rejects.toBeInstanceOf(ConflictError);
+    await expect(mobility('blank-9', { administeredOn: undefined, today: NEXT_DAY, readings: [{ side: 'left', value: 39 }, { side: 'right', value: 32 }] })).rejects.toBeInstanceOf(ConflictError);
+    expect(await assessmentCount()).toBe(before);
   });
 
   test("a key never finds another athlete's or another gym's rows, and the refusal names no one", async () => {
