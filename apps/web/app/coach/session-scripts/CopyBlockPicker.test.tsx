@@ -64,8 +64,20 @@ describe('the copy picker', () => {
       block_label: 'Body shots',
       block_kind: 'drill_round',
       contact_level: 'controlled_sparring',
+      // A block read without the mark is set, as the plan shows it.
+      minutes_set: true,
       plan_name: 'Saturday seniors',
     });
+  });
+
+  it('hands up a step with no set minutes as not set, so the copy keeps that (LIVEMIN-1)', async () => {
+    const unset = { script: { ...SENIORS.script, blocks: [{ ...SENIORS.script.blocks[0], minutes_set: false }] } };
+    routed(() => reply(true, unset));
+    const { onPick } = setup();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Saturday seniors' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Body shots (Drill, Controlled sparring)' }));
+    expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ block_id: 'blk-90', minutes_set: false }));
   });
 
   it('says it is loading the plans, and then the blocks', async () => {

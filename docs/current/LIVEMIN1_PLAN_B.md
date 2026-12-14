@@ -6,6 +6,15 @@ Labels: OBSERVED (read in code at that sha, file:line), INFERRED, UNVERIFIED.
 
 PR a (#2747, READY-FOR-MERGE-CHECK at `7b994f9`) supplies what this PR reads and sends: `minutes_set` on every plan step the coach reads (`SessionScriptBlockRow`, `sessionScripts.ts` `BLOCK_FIELDS`), the words `YOU_SET_THE_TIME` / `NO_SET_TIME` with `holdsUnsetMinutes` and `stepMinutesWords` in `src/lib/sessionScriptWords.ts`, and the optional `set_minutes` on an edit and a copy add (`app/api/pilot/session-scripts/route.ts`). The rulings are PR a's: a live step not set reads "You set the time", any other "No set time"; a plan holding a step not set shows each step's own length, never a range.
 
+## 0. OVERWATCH: GO (#2751, read against main `90c512e2`), and what it changed
+- Q1: A. The later steps move by the difference in both directions, earlier as well as later.
+- Condition 1: the steps that move, and their offsets, are fixed ONCE from the plan as it stood before this step's end was touched (not from the draft before each keystroke), so the end typed now always gives the same plan. Clearing the field puts them back; while the end is not a whole number after the start they stay where they were. Tested keystroke by keystroke on sparring 20-25 with a step nested at 20-25 and bag work 25-33. This replaces "the previous end is the draft's own value before this change" in section 2.
+- Condition 2: only the end is empty; the start is shown. Only typing the end sets the minutes.
+- Condition 3: `SessionScriptLiveDelivery.tsx:1982` is the "Blocks done" tick list in the end-of-session form, not the jump list; named so in the tests, and the file is searched for every `start_offset_min`.
+- Condition 4: a block added after a step not set starts at its placeholder end (as now) and moves with the rest. One test.
+- Order: #2747, then WEEKONE-1 PR b (#2754), then this PR. The editor part is built now, stacked on #2747 (declared); the two screens are added from a main that holds #2747 and #2754.
+- Allowlist, added: `app/coach/session-scripts/CopyBlockPicker.tsx` (and its test). A copy must carry its source's mark for its end to show empty (section 2, "A copy of a step not set"); the picker already reads the block, so this passes `minutes_set` on, nothing else.
+
 ## 1. The fault on these screens, confirmed at origin/main
 
 - OBSERVED `components/SessionScriptLiveDelivery.tsx:1708` (the current step's plaque), `:1782` (the running order), `:1982` (the jump list): `${start_offset_min}-${end_offset_min} min`. A sparring step made from a workout reads "10-15 min" and every later step's range sits on the placeholder.

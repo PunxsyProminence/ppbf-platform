@@ -1093,3 +1093,171 @@ describe('writing a text block and copying a block (SP-2b)', () => {
     expect(block(3).getByText(/New, not saved yet: copy of Body shots/)).toBeInTheDocument();
   });
 });
+
+// LIVEMIN-1 PR b (App Overwatch GO on #2751): a step with no set minutes shows its start and an EMPTY
+// end with the plan's words; only typing the end sets it (set_minutes: true); while it is typed, the
+// later steps that started at or after its placeholder end move by the difference, fixed once from the
+// plan before the end was touched, so a step nested in it never moves.
+describe('a step with no set minutes (LIVEMIN-1)', () => {
+  const SPARRING = {
+    ...SCRIPT,
+    blocks: [
+      { block_id: 'blk-w', block_order: 1, block_label: 'Warm-up', start_offset_min: 0, end_offset_min: 20, minutes_set: true, contact_level: 'none' },
+      { block_id: 'blk-s', block_order: 2, block_label: 'Sparring', start_offset_min: 20, end_offset_min: 25, minutes_set: false, contact_level: 'controlled_sparring' },
+      { block_id: 'blk-i', block_order: 3, block_label: 'Inside work', start_offset_min: 20, end_offset_min: 25, minutes_set: false, contact_level: 'none' },
+      { block_id: 'blk-b', block_order: 4, block_label: 'Bag work', start_offset_min: 25, end_offset_min: 33, minutes_set: true, contact_level: 'none' },
+    ],
+  } as unknown as SessionScriptWithDetail;
+
+  const minutes = (number: number) => [
+    block(number).getByLabelText('Starts at minute'),
+    block(number).getByLabelText('Ends at minute'),
+  ].map((field) => (field as HTMLInputElement).value);
+
+  it('shows its start, an empty end and the plan\'s words, never the placeholder end; a set step shows both', () => {
+    setup(undefined, SPARRING);
+
+    expect(minutes(1)).toEqual(['0', '20']);
+    expect(minutes(2)).toEqual(['20', '']);
+    expect(block(2).getByLabelText('Ends at minute')).toHaveAccessibleDescription('You set the time. Type the minute it ends to set its time.');
+    expect(minutes(3)).toEqual(['20', '']);
+    expect(block(3).getByText('No set time. Type the minute it ends to set its time.')).toBeInTheDocument();
+    expect(minutes(4)).toEqual(['25', '33']);
+    expect(block(4).queryByText(/set time|set the time/)).toBeNull();
+  });
+
+  it('keystroke by keystroke: "4" moves nothing, "45" moves the bag work to 45-53, the nested step never moves, and clearing puts it back', () => {
+    setup(undefined, SPARRING);
+    const end = block(2).getByLabelText('Ends at minute');
+
+    type(end, '4');
+    expect(minutes(2)).toEqual(['20', '4']);
+    expect(minutes(3)).toEqual(['20', '']);
+    expect(minutes(4)).toEqual(['25', '33']);
+
+    type(end, '45');
+    expect(minutes(3)).toEqual(['20', '']);
+    expect(minutes(4)).toEqual(['45', '53']);
+
+    type(end, '4');
+    expect(minutes(3)).toEqual(['20', '']);
+    expect(minutes(4)).toEqual(['25', '33']);
+
+    type(end, '45');
+    expect(minutes(4)).toEqual(['45', '53']);
+
+    type(end, '');
+    expect(minutes(2)).toEqual(['20', '']);
+    expect(block(2).getByText('You set the time. Type the minute it ends to set its time.')).toBeInTheDocument();
+    expect(minutes(3)).toEqual(['20', '']);
+    expect(minutes(4)).toEqual(['25', '33']);
+  });
+
+  it('the end typed now gives the same plan whatever was typed on the way: "4" then "40" moves the rest once', () => {
+    setup(undefined, SPARRING);
+    const end = block(2).getByLabelText('Ends at minute');
+
+    type(end, '4');
+    type(end, '40');
+    expect(minutes(4)).toEqual(['40', '48']);
+    type(end, 'x');
+    expect(minutes(4)).toEqual(['25', '33']);
+    type(end, '22');
+    // Shorter than the placeholder: the rest moves earlier (Q1 = A), never below the typed end.
+    expect(minutes(4)).toEqual(['22', '30']);
+  });
+
+  it('Save sends set_minutes for the typed step only; the moved step and an untouched nested step go without it', async () => {
+    const { sent } = setup(undefined, SPARRING);
+
+    type(block(2).getByLabelText('Ends at minute'), '45');
+    type(block(3).getByLabelText('Title'), 'Inside work, close');
+    await act(async () => save());
+
+    expect(sent()).toEqual({
+      script_id: 'scr-1',
+      expected_updated_at: READ_AT,
+      blocks: [
+        { block_id: 'blk-s', block_label: 'Sparring', start_offset_min: 20, end_offset_min: 45, set_minutes: true },
+        // A title change keeps it not set: its placeholder minutes, no set_minutes.
+        { block_id: 'blk-i', block_label: 'Inside work, close', start_offset_min: 20, end_offset_min: 25 },
+        { block_id: 'blk-b', block_label: 'Bag work', start_offset_min: 45, end_offset_min: 53 },
+      ],
+    });
+  });
+
+  it('typing the placeholder\'s own end still sets the step', async () => {
+    const { sent } = setup(undefined, SPARRING);
+
+    type(block(2).getByLabelText('Ends at minute'), '25');
+    expect(minutes(4)).toEqual(['25', '33']);
+    await act(async () => save());
+
+    expect(sent().blocks).toEqual([
+      { block_id: 'blk-s', block_label: 'Sparring', start_offset_min: 20, end_offset_min: 25, set_minutes: true },
+    ]);
+  });
+
+  it('a step not set that is only moved is sent with its new minutes and no set_minutes, and still shows an empty end', async () => {
+    const { sent } = setup(undefined, SPARRING);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Move up, block 2' }));
+    expect(block(1).getByLabelText('Title')).toHaveValue('Sparring');
+    expect(minutes(1)).toEqual(['0', '']);
+    await act(async () => save());
+
+    const sentBlocks = sent().blocks as Array<Record<string, unknown>>;
+    expect(sentBlocks.find((edit) => edit.block_id === 'blk-s')).toEqual({ block_id: 'blk-s', block_label: 'Sparring', start_offset_min: 0, end_offset_min: 5 });
+    expect(sentBlocks.some((edit) => 'set_minutes' in edit)).toBe(false);
+  });
+
+  it('a block added after a step not set starts at its placeholder end and moves with the rest when that end is typed', async () => {
+    const LAST_UNSET = {
+      ...SCRIPT,
+      blocks: [SCRIPT.blocks[0], { ...SCRIPT.blocks[1], minutes_set: false, contact_level: 'controlled_sparring' }],
+    } as unknown as SessionScriptWithDetail;
+    const fetchMock = jest.fn(async (url: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === 'PATCH'
+        ? answer(200, { outcome: 'updated', script: SCRIPT })
+        : String(url).includes('/api/pilot/drill-library')
+          ? answer(200, { drills: [{ drill_id: 'drl-1', name: 'Slip and counter' }] })
+          : answer(404, {}));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    render(<SessionScriptEditor script={LAST_UNSET} onSaved={jest.fn()} onCancel={jest.fn()} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add a drill from the library' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Slip and counter' }));
+    expect(minutes(3)).toEqual(['11', '16']);
+
+    type(block(2).getByLabelText('Ends at minute'), '20');
+    expect(minutes(3)).toEqual(['20', '25']);
+  });
+
+  it('a copy of a step not set shows an empty end; typing it sends set_minutes on the copy add', async () => {
+    const fetchMock = jest.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'PATCH') return answer(200, { outcome: 'updated', script: SCRIPT });
+      const address = String(url);
+      if (address.includes('script_id=')) {
+        return answer(200, { script: { script_id: 'scr-9', name: 'Saturday seniors', blocks: [
+          { block_id: 'blk-90', block_label: 'Body shots', block_kind: 'drill_round', contact_level: 'controlled_sparring', minutes_set: false },
+        ] } });
+      }
+      return answer(200, { scripts: [{ script_id: 'scr-9', name: 'Saturday seniors' }] });
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    render(<SessionScriptEditor script={SCRIPT} onSaved={jest.fn()} onCancel={jest.fn()} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy a block from a plan' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Saturday seniors' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Body shots (Drill, Controlled sparring)' }));
+    expect(minutes(3)).toEqual(['11', '']);
+    expect(block(3).getByText('You set the time. Type the minute it ends to set its time.')).toBeInTheDocument();
+
+    type(block(3).getByLabelText('Ends at minute'), '20');
+    await act(async () => save());
+    const body = JSON.parse(String(fetchMock.mock.calls.find((call) => call[1]?.method === 'PATCH')?.[1]?.body)) as Record<string, unknown>;
+    expect(body.add_blocks).toEqual([
+      { ref: expect.any(String), kind: 'copy', block_id: 'blk-90', block_label: 'Body shots', start_offset_min: 11, end_offset_min: 20, set_minutes: true },
+    ]);
+  });
+});
