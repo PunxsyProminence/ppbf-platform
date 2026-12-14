@@ -5165,3 +5165,39 @@ describe('a run taken over in place (CLASSRUN-1)', () => {
     expect(since).toContain('/api/pilot/session-scripts/runs/ssrun_2/timer');
   });
 });
+
+// LIVEMIN-1 PR b: a step with no set minutes never shows its placeholder minutes on the class screen:
+// the current block's plaque, the running order list, and the "Blocks done" ticks in End session.
+// In a plan that holds such a step, every other step shows its own length.
+describe('a plan with a step that has no set minutes (LIVEMIN-1)', () => {
+  const UNSET_DETAIL = scriptDetail({
+    blocks: [
+      block('blk-1', 1, 'Arrival and wraps', { minutes_set: true }),
+      block('blk-2', 2, 'Sparring', { start_offset_min: 10, end_offset_min: 15, minutes_set: false, contact_level: 'controlled_sparring' }),
+      block('blk-3', 3, 'Inside work', { start_offset_min: 10, end_offset_min: 15, minutes_set: false, contact_level: 'none' }),
+      block('blk-4', 4, 'Bag work', { start_offset_min: 15, end_offset_min: 23, minutes_set: true }),
+    ],
+  });
+  const plaque = (item: HTMLElement) => item.querySelector('.plaque')?.textContent;
+
+  it('the current block\'s plaque and the running order show the words and the own lengths, never a range', async () => {
+    await renderLive(liveRun(), { detail: () => jsonResponse({ script: UNSET_DETAIL }) });
+
+    expect(plaque(screen.getByText('Current block').parentElement as HTMLElement)).toBe('You set the time');
+    const order = screen.getByRole('heading', { name: 'All blocks, in running order' }).nextElementSibling as HTMLElement;
+    expect(Array.from(order.children).map((item) => plaque(item as HTMLElement))).toEqual(['10 min', 'You set the time', 'No set time', '8 min']);
+    expect(screen.queryByText(/\d+-\d+ min/)).toBeNull();
+  });
+
+  it('the "Blocks done" ticks in End session show the same words', async () => {
+    await renderLive(liveRun(), { detail: () => jsonResponse({ script: UNSET_DETAIL }) });
+
+    fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
+    expect(screen.getAllByRole('checkbox', { name: / · / }).map((box) => box.getAttribute('aria-label') ?? box.closest('label')?.textContent)).toEqual([
+      '10 min · Arrival and wraps',
+      'You set the time · Sparring',
+      'No set time · Inside work',
+      '8 min · Bag work',
+    ]);
+  });
+});

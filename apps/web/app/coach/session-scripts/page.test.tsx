@@ -1706,3 +1706,38 @@ describe('Schedule a class from the opened plan', () => {
     expect(screen.queryByRole('button', { name: 'Schedule a class' })).toBeNull();
   });
 });
+
+// LIVEMIN-1 PR b: a step with no set minutes never shows its placeholder minutes on the plan page.
+describe('a plan with a step that has no set minutes (LIVEMIN-1)', () => {
+  it('shows "You set the time" on the sparring step, "No set time" on a quiet one, and every other step\'s own length', async () => {
+    const [arrival, drill] = detail().blocks;
+    const unset = detail({
+      blocks: [
+        { ...arrival, minutes_set: true },
+        { ...drill, block_id: 'blk-s', block_order: 2, block_label: 'Sparring', minutes_set: false, contact_level: 'controlled_sparring' },
+        { ...drill, block_id: 'blk-i', block_order: 3, block_label: 'Inside work', minutes_set: false, contact_level: 'none' },
+        { ...drill, block_id: 'blk-b', block_order: 4, block_label: 'Bag work', start_offset_min: 25, end_offset_min: 33, minutes_set: true },
+      ],
+    });
+    mockFetch((url) => (url.includes('script_id') ? jsonResponse({ script: unset }) : jsonResponse({ scripts: [FRIDAY] })));
+
+    render(<CoachSessionScriptsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /open plan/i }));
+
+    const list = await screen.findByRole('list', { name: 'Session blocks, in the order they run' });
+    const plaques = within(list).getAllByRole('listitem').map((item) => item.querySelector('.plaque')?.textContent);
+    expect(plaques).toEqual(['10 min', 'You set the time', 'No set time', '8 min']);
+    expect(within(list).queryByText(/\d+-\d+ min/)).toBeNull();
+  });
+
+  it('a plan whose steps are all set shows the minute ranges as before', async () => {
+    const set = detail({ blocks: detail().blocks.map((stored) => ({ ...stored, minutes_set: true })) });
+    mockFetch((url) => (url.includes('script_id') ? jsonResponse({ script: set }) : jsonResponse({ scripts: [FRIDAY] })));
+
+    render(<CoachSessionScriptsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /open plan/i }));
+
+    expect(await screen.findByText('0-10 min')).toBeInTheDocument();
+    expect(screen.getByText('10-25 min')).toBeInTheDocument();
+  });
+});
