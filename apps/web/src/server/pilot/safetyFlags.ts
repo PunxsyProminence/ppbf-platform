@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
+import type { PoolClient } from 'pg';
+
 import { query, queryOne, withTransaction } from './db';
 import { ConflictError, NotFoundError, ValidationError } from './errors';
 import { hasUnsafeBehaviorPrefix, isUnsafeBehaviorFlagCode } from './unsafeBehaviorFlags';
@@ -371,9 +373,14 @@ export interface CreateReturnToTrainingPlanInput {
  */
 export async function createReturnToTrainingPlan(
   input: CreateReturnToTrainingPlanInput,
+  // Given, the insert joins the caller's transaction (createPlanLinkedToInjury).
+  client?: PoolClient,
 ): Promise<ReturnToTrainingPlanRow> {
   const planId = randomUUID();
-  const row = await queryOne<ReturnToTrainingPlanRow>(
+  const insert = (text: string, params: unknown[]) => (client
+    ? client.query<ReturnToTrainingPlanRow>(text, params).then((result) => result.rows[0] ?? null)
+    : queryOne<ReturnToTrainingPlanRow>(text, params));
+  const row = await insert(
     `insert into pilot.return_to_training_plans
        (organization_id, plan_id, athlete_id, triggering_event, event_date, authority_source,
         rest_period_days, earliest_return_date, medical_clearance_on_file, entered_by_account_id,

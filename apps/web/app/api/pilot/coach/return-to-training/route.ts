@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { assertActorCanAccessAthlete } from '@/src/server/pilot/access';
-import { getInjuryById, linkInjuryToPlan } from '@/src/server/pilot/athleteInjuries';
+import { createPlanLinkedToInjury, getInjuryById } from '@/src/server/pilot/athleteInjuries';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import { ConflictError, NotFoundError, ValidationError } from '@/src/server/pilot/errors';
@@ -10,7 +10,6 @@ import {
   addReturnToTrainingStep,
   advanceReturnToTrainingStep,
   completeReturnToTrainingPlan,
-  createReturnToTrainingPlan,
   listReturnToTrainingPlans,
   listReturnToTrainingSteps,
   type ReturnToTrainingPlanRow,
@@ -49,13 +48,11 @@ const NO_STORE = { headers: { 'cache-control': 'private, no-store' } };
  *
  * Creating a plan on an injury links the injury to it (the injury's expected
  * return then reads from the plan, athleteInjuries.ts:24). The plan row, its
- * audit row and the link are separate writes, not one transaction (neither
- * module takes a client). The link itself is atomic and link-only
- * (linkInjuryToPlan): an injury edit made meanwhile is kept, and of two
- * coaches creating a plan on the same injury at once only the first links;
- * the second sees a 409 and their plan stays unlinked. A plan whose link
- * failed is audited and listed as a link candidate on the injury page; link
- * it from the injury record rather than creating another.
+ * audit row and the link are one transaction (createPlanLinkedToInjury), with
+ * the injury row locked first and the link link-only: an injury edit made
+ * meanwhile is kept, and of two coaches creating a plan on the same injury at
+ * once only the first writes anything; the second sees a 409 and no plan of
+ * theirs is left unlinked (HOLDFORM-1 PR c, 20G-F6).
  */
 
 const TRIGGERING_EVENTS: readonly RttTriggeringEvent[] = [
@@ -195,41 +192,27 @@ export async function POST(request: NextRequest) {
         throw new ValidationError('medical_clearance_on_file must be true or false.');
       }
 
-      const plan = await createReturnToTrainingPlan({
-        organizationId: principal.organizationId,
-        athleteId: injury.athlete_id,
-        triggeringEvent: oneOf(TRIGGERING_EVENTS, body.triggering_event, 'triggering_event', 'injury'),
-        eventDate: dateOrNull(body.event_date, 'event_date') ?? injury.injury_date,
-        authoritySource,
-        restPeriodDays: positiveIntOrNull(body.rest_period_days, 'rest_period_days', 3650),
-        earliestReturnDate,
-        medicalClearanceOnFile: clearanceOnFile === true,
-        enteredByAccountId: principal.accountId,
-        enteredByRole: principal.role,
-        note: text(body, 'note'),
-      });
-
-      // Audited as soon as the record exists, before the link: a link that
-      // fails must not leave a health record with no audit row.
-      await writePilotAuditEvent({
-        event_type: 'create',
-        actor_account_id: principal.accountId,
-        actor_role: principal.role,
-        organization_id: principal.organizationId,
-        entity_type: 'return_to_training_plan',
-        entity_id: plan.plan_id,
-        // Ids and enums only: authority_source is free text and can name a
-        // physician, and details are mirrored into the shadow event stream.
-        details: { injury_id: injuryId, triggering_event: plan.triggering_event, medical_clearance_on_file: plan.medical_clearance_on_file },
-      });
-
-      // Link only: the row's other fields are left as they are now, not as
-      // they were read above, and a plan linked meanwhile wins (409).
-      const linked = await linkInjuryToPlan({
+      // The plan, its audit row and the link: all of them or none. The audit
+      // row carries ids and enums only (authority_source is free text and can
+      // name a physician). A plan linked meanwhile wins (409), and nothing of
+      // this request is written.
+      const { plan, injury: linked } = await createPlanLinkedToInjury({
         organizationId: principal.organizationId,
         injuryId,
-        planId: plan.plan_id,
-        updatedByAccountId: principal.accountId,
+        plan: {
+          organizationId: principal.organizationId,
+          athleteId: injury.athlete_id,
+          triggeringEvent: oneOf(TRIGGERING_EVENTS, body.triggering_event, 'triggering_event', 'injury'),
+          eventDate: dateOrNull(body.event_date, 'event_date') ?? injury.injury_date,
+          authoritySource,
+          restPeriodDays: positiveIntOrNull(body.rest_period_days, 'rest_period_days', 3650),
+          earliestReturnDate,
+          medicalClearanceOnFile: clearanceOnFile === true,
+          enteredByAccountId: principal.accountId,
+          enteredByRole: principal.role,
+          note: text(body, 'note'),
+        },
+        actorRole: principal.role,
       });
       return NextResponse.json({ ok: true, plan: { ...plan, steps: [], current_step_id: null }, injury: linked }, NO_STORE);
     }
