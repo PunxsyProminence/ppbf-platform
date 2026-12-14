@@ -212,7 +212,7 @@ describe('Edit class (CLASSEDIT-1 PR b)', () => {
     });
     await renderPage();
     await save(openEdit('Boxing Basics'));
-    expect(await screen.findByText('Nothing was changed.')).toBeInTheDocument();
+    expect(await screen.findByText('The class already shows these values. Nothing more was changed.')).toBeInTheDocument();
   });
 
   test('changed by someone else: the server sentence shows and the form reopens on the class as it is now', async () => {
@@ -353,6 +353,59 @@ describe('Edit class (CLASSEDIT-1 PR b)', () => {
     await renderPage();
     expect(within(rowFor('Still To Come')).getByRole('button', { name: /^Edit class/ })).toBeInTheDocument();
     expect(within(rowFor('Last Week')).queryByRole('button', { name: /^Edit class/ })).not.toBeInTheDocument();
+  });
+
+  test('36-F5: a lost reply, then a second press on the same form, says the class already shows the values, not "changed by someone else"', async () => {
+    // A fake server that answers as edit_class does after 36-F5: a class already holding every value
+    // sent is unchanged; any other stale form is CLASS_CHANGED.
+    let stored = { ...OPENED };
+    let readFails = false;
+    let presses = 0;
+    const fetchMock = installFetchMock({
+      role: 'coach',
+      classes: () => [classRow('c1', stored.title, { location: stored.location })],
+      readFails: () => readFails,
+      post: (body) => {
+        presses += 1;
+        const sent = { ...OPENED, title: String(body.title), location: String(body.location) };
+        if (presses === 1) {
+          stored = sent; // saved, but the answer and the read after it are both lost
+          readFails = true;
+          return 'lost';
+        }
+        readFails = false;
+        const holds = stored.title === sent.title && stored.location === sent.location;
+        return holds
+          ? { status: 200, body: { ok: true, class_id: 'c1', changed: false, status: 'open', moved_up: 0 } }
+          : { status: 409, body: { error: 'This class was changed by someone else. Here it is now.', code: 'CLASS_CHANGED', class_id: 'c1', current: stored } };
+      },
+    });
+    await renderPage();
+    const form = openEdit('Boxing Basics');
+    fireEvent.change(within(form).getByLabelText('Class title'), { target: { value: 'Boxing Basics II' } });
+    await save(form);
+    expect(await screen.findByText('Not known whether the change was saved: the schedule could not be read again. Check the class before trying again.')).toBeInTheDocument();
+
+    // The form is still open as typed; the person presses Save again.
+    await save(screen.getByRole('form', { name: 'Edit class' }));
+    expect(posts(fetchMock)[1]).toMatchObject({ title: 'Boxing Basics II', opened: OPENED });
+    expect(await screen.findByText('The class already shows these values. Nothing more was changed.')).toBeInTheDocument();
+    expect(screen.queryByText('This class was changed by someone else. Here it is now.')).not.toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: 'Edit class' })).not.toBeInTheDocument();
+  });
+
+  test('36-F4: a time already passed is refused with the server words, and the form stays as typed', async () => {
+    installFetchMock({
+      role: 'organization_admin',
+      classes: () => [classRow('c1', 'Boxing Basics')],
+      post: () => ({ status: 400, body: { error: 'That time has already passed. Pick a later one.' } }),
+    });
+    await renderPage();
+    const form = openEdit('Boxing Basics');
+    fireEvent.change(within(form).getByLabelText('Class starts'), { target: { value: '2020-01-05T18:00' } });
+    await save(form);
+    expect(await screen.findByText('That time has already passed. Pick a later one.')).toBeInTheDocument();
+    expect(within(screen.getByRole('form', { name: 'Edit class' })).getByLabelText('Class starts')).toHaveValue('2020-01-05T18:00');
   });
 
   test('the office picks the coach; a private session shows only start, end and place', async () => {

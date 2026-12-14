@@ -558,6 +558,8 @@ const EDIT_REFUSAL_MESSAGES: Record<Exclude<ClassEditRefusal, 'capacity_below'>,
   private_session_fields: 'A private session keeps its title, capacity and coach. Only its start, end and place can change.',
   attendance_taken: 'Attendance has been taken for this class, so it can no longer be changed.',
   session_tied: 'A session is tied to this class, so its start and end cannot change.',
+  // 36-F4, App Overwatch's words on #2738.
+  time_passed: 'That time has already passed. Pick a later one.',
 };
 
 const EDIT_FORBIDDEN: ReadonlySet<ClassEditRefusal> = new Set<ClassEditRefusal>([

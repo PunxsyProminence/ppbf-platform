@@ -254,7 +254,9 @@ function classShowsEdit(item: SchedulerClass, sent: ClassEditValues): boolean {
 /* After a saved edit (PROPOSED copy). moved_up: waitlisted athletes a raised
    capacity seated (CLASSEDIT-1 Q3 = A). */
 function classEditSavedWords(changed: boolean, movedUp: number): string {
-  if (!changed) return 'Nothing was changed.';
+  // Unchanged: the class already holds every value sent, a second press after a lost reply
+  // included (36-F5), so the words say what the class holds, not that nothing was saved.
+  if (!changed) return 'The class already shows these values. Nothing more was changed.';
   if (movedUp === 1) return 'Class changed. 1 athlete moved up from the waitlist.';
   if (movedUp > 1) return `Class changed. ${movedUp} athletes moved up from the waitlist.`;
   return 'Class changed.';
