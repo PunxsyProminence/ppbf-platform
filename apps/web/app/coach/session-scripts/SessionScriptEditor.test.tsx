@@ -1159,8 +1159,8 @@ describe('a step with no set minutes (LIVEMIN-1)', () => {
     expect(minutes(3)).toEqual(['22', '26']);
     expect(minutes(4)).toEqual(['45', '53']);
     // The words keep their place, unseen, so nothing below moves as the box is left (reviewer K).
-    expect(block(2).getByText(/Type the minute it ends/)).toHaveClass('invisible');
-    expect(block(2).getByText(/Type the minute it ends/)).toHaveAttribute('aria-hidden', 'true');
+    expect(block(2).getByText(/Type the minute it ends/).closest('p')).toHaveClass('invisible');
+    expect(block(2).getByText(/Type the minute it ends/).closest('p')).toHaveAttribute('aria-hidden', 'true');
     expect(endBox(2)).not.toHaveAttribute('aria-describedby');
   });
 
@@ -1239,38 +1239,6 @@ describe('a step with no set minutes (LIVEMIN-1)', () => {
     expect(minutes(3)).toEqual(['7', '8']);
     enter(2, '7');
     expect(minutes(3)).toEqual(['8', '9']);
-  });
-
-  it('a block added with no start (the end above it half typed) can have its start typed, even when it is not set (reviewer J)', async () => {
-    const fetchMock = jest.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
-      if (init?.method === 'PATCH') return answer(200, { outcome: 'updated', script: SCRIPT });
-      const address = String(url);
-      if (address.includes('script_id=')) {
-        return answer(200, { script: { script_id: 'scr-9', name: 'Saturday seniors', blocks: [
-          { block_id: 'blk-90', block_label: 'Body shots', block_kind: 'drill_round', contact_level: 'controlled_sparring', minutes_set: false },
-        ] } });
-      }
-      return answer(200, { scripts: [{ script_id: 'scr-9', name: 'Saturday seniors' }] });
-    });
-    global.fetch = fetchMock as unknown as typeof fetch;
-    render(<SessionScriptEditor script={planOf([['A', 0, 5, true]])} onSaved={jest.fn()} onCancel={jest.fn()} />);
-
-    enter(1, '5x');
-    fireEvent.click(screen.getByRole('button', { name: 'Copy a block from a plan' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Saturday seniors' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Body shots (Drill, Controlled sparring)' }));
-    expect(minutes(2)).toEqual(['', '']);
-    expect(block(2).getByLabelText('Starts at minute')).not.toHaveAttribute('readonly');
-
-    enter(1, '5');
-    enter(2, '5', 'Starts at minute');
-    enter(2, '12');
-    expect(minutes(2)).toEqual(['5', '12']);
-    await act(async () => save());
-    const body = JSON.parse(String(fetchMock.mock.calls.find((call) => call[1]?.method === 'PATCH')?.[1]?.body)) as Record<string, unknown>;
-    expect(body.add_blocks).toEqual([
-      { ref: expect.any(String), kind: 'copy', block_id: 'blk-90', block_label: 'Body shots', start_offset_min: 5, end_offset_min: 12, set_minutes: true },
-    ]);
   });
 
   it('typing in a second end box while one is open finishes the first, with no blur between (reviewer K)', () => {
@@ -1504,10 +1472,12 @@ describe('a step with no set minutes (LIVEMIN-1)', () => {
 //   1. A half-typed end keeps its text exactly until that box is typed again, and counts as the placeholder end until then.
 //   2. One visit to a box gives the same plan as typing the final value once, whatever was typed on the way.
 //   3. Steps that followed one another still do: no new hole and no new overlap, except beside a step with set
-//      minutes that the coach typed by hand.
+//      minutes that the coach typed by hand. And (#2779) no new hole or overlap at a step not set, except beside a
+//      step typed by hand that is not the one just left. After a move, a remove or an add, 5 is the rule.
 //   4. No step changes its length except the one being typed.
 //   5. A move, a remove or an add gives exactly what runOn gives on the plan shown.
 // Two forms run the same edits: the first gets the keystrokes on the way, the second only the final value (2).
+// Every sixth seed is a plan with every step set: no step moves when another is typed, as before #2779.
 function mulberry32(seed: number): () => number {
   let state = seed >>> 0;
   return () => {
@@ -1519,7 +1489,8 @@ function mulberry32(seed: number): () => number {
 }
 
 describe('random edits keep the five sentences (LIVEMIN-1, seeded)', () => {
-  interface Mark { set: boolean; placeholder: number; owned: boolean; typed: boolean; half?: string }
+  /** `length`: a set step with `half` keeps the last end that could be read, its start plus this. */
+  interface Mark { set: boolean; placeholder: number; owned: boolean; typed: boolean; half?: string; length?: number }
   interface Shown { label: string; start: number; end: number; text: string }
 
   it.each(Array.from({ length: 30 }, (_, at) => at + 1))('seed %i: 30 random edits', (seed) => {
@@ -1543,7 +1514,7 @@ describe('random edits keep the five sentences (LIVEMIN-1, seeded)', () => {
         end = start + 1 + int(before[2] - start);
       }
       cursor = Math.max(cursor, end);
-      rows.push([`S${at + 1}`, start, end, random() < 0.5]);
+      rows.push([`S${at + 1}`, start, end, seed % 6 === 0 || random() < 0.5]);
     }
     const marks = new Map<string, Mark>(rows.map(([label, start, end, set]) => [label, { set, placeholder: end - start, owned: false, typed: false }]));
 
@@ -1560,7 +1531,8 @@ describe('random edits keep the five sentences (LIVEMIN-1, seeded)', () => {
       const start = Number((scope.getByLabelText('Starts at minute') as HTMLInputElement).value);
       const text = (scope.getByLabelText('Ends at minute') as HTMLInputElement).value;
       const mark = marks.get(label)!;
-      return { label, start, text, end: mark.set || mark.typed ? Number(text) : start + mark.placeholder };
+      const end = mark.half !== undefined && mark.set ? start + mark.length! : mark.set || mark.typed ? Number(text) : start + mark.placeholder;
+      return { label, start, text, end };
     });
     const box = (form: HTMLElement, index: number, field: string) => within(groups(form)[index]).getByLabelText(field);
     const click = (name: string) => forms.forEach((form) => fireEvent.click(within(form).getByRole('button', { name })));
@@ -1574,6 +1546,9 @@ describe('random edits keep the five sentences (LIVEMIN-1, seeded)', () => {
       let expected: Shown[] | null = null;
       let typedAt = -1;
       let byHand = false;
+      // A set step's end: only steps not set move, and a set step below one of them that moved (#2779).
+      let notSetOnly = false;
+      let setEnd = false;
 
       if (kind <= 4 && notSet.length > 0) {
         const { row, index } = notSet[int(notSet.length)];
@@ -1594,16 +1569,40 @@ describe('random edits keep the five sentences (LIVEMIN-1, seeded)', () => {
         typedAt = index;
       } else if (kind <= 6 && isSet.length > 0) {
         const { row, index } = isSet[int(isSet.length)];
+        const mark = marks.get(row.label)!;
         const field = int(2) === 0 ? 'Starts at minute' : 'Ends at minute';
-        const value = field === 'Ends at minute' ? row.start + 1 + int(10) : int(row.end);
-        forms.forEach((form) => {
-          type(box(form, index, field), String(value));
-          fireEvent.blur(box(form, index, field));
-        });
-        // Typing the number already there changes nothing, so the step is not the coach's by that.
-        if (value !== (field === 'Ends at minute' ? row.end : row.start)) marks.get(row.label)!.owned = true;
+        const pick = random();
+        // Now and then the box is left as it was, after keys on the way (2: no event, no change).
+        const final = field === 'Starts at minute' ? (pick < 0.2 ? String(row.start) : String(int(row.end)))
+          : pick < 0.1 ? row.text
+            : pick < 0.6 ? String(row.start + 1 + int(10))
+            : pick < 0.8 ? (int(2) === 0 ? String(Math.max(0, row.start - int(3))) : `${row.start + int(5)}x`)
+              : '';
+        const path = [...(int(2) === 0 ? [String(int(40)), ''] : []), ...Array.from(final, (_, at) => final.slice(0, at + 1))];
+        if (final === '') path.push('');
+        for (const value of path) type(box(forms[0], index, field), value);
+        type(box(forms[1], index, field), final);
+        forms.forEach((form) => fireEvent.blur(box(form, index, field)));
         typedAt = index;
-        byHand = true;
+        if (field === 'Starts at minute') {
+          if (final !== String(row.start)) mark.owned = true;
+          const end = mark.half !== undefined && /^\d+$/.test(mark.half) && Number(mark.half) > Number(final) ? Number(mark.half) : null;
+          if (mark.half !== undefined && end === null) mark.length = row.end - Number(final);
+          if (end === null) byHand = true;
+          else mark.half = undefined;
+        } else {
+          // Typed by hand when left with something other than the box showed.
+          if (final !== row.text) mark.owned = true;
+          const end = /^\d+$/.test(final) && Number(final) > row.start ? Number(final) : null;
+          if (end === null) {
+            mark.half = final;
+            mark.length = row.end - row.start;
+          } else {
+            mark.half = undefined;
+          }
+          setEnd = end !== null;
+        }
+        notSetOnly = true;
       } else if (kind === 7 && before.length > 1) {
         const index = int(before.length);
         const by = index === 0 ? 1 : index === before.length - 1 ? -1 : int(2) === 0 ? -1 : 1;
@@ -1654,15 +1653,19 @@ describe('random edits keep the five sentences (LIVEMIN-1, seeded)', () => {
       }
       if (typedAt < 0) continue;
       expect(after.map((row) => row.label)).toEqual(before.map((row) => row.label));
+      let notSetMoved = false;
       for (const [at, row] of after.entries()) {
         const was = before[at];
+        const mark = marks.get(row.label)!;
         if (at === typedAt) {
-          if (!byHand) expect(row.start).toBe(was.start);
+          if (!byHand && !notSetOnly) expect(row.start).toBe(was.start);
           continue;
         }
         // 4: no other step changes its length.
         expect(row.end - row.start).toBe(was.end - was.start);
-        if (at < typedAt || byHand || marks.get(row.label)!.owned) {
+        // Every step set: nothing else moves when a step is typed, as before.
+        if (seed % 6 === 0 && mark.set) expect([row.start, row.end]).toEqual([was.start, was.end]);
+        if (at < typedAt || (byHand && !setEnd) || mark.owned || (notSetOnly && mark.set && !notSetMoved)) {
           expect([row.start, row.end]).toEqual([was.start, was.end]);
           continue;
         }
@@ -1675,14 +1678,25 @@ describe('random edits keep the five sentences (LIVEMIN-1, seeded)', () => {
         const then = Math.max(...above.map(({ one }) => one.end));
         const now = Math.max(...above.map(({ index }) => after[index].end));
         expect(row.start - now).toBe(was.start - then);
+        if (!mark.set && row.start !== was.start) notSetMoved = true;
+      }
+      // 3 (#2779): a step not set that began where the steps above it ended still does, unless a step above it,
+      // other than the one just left, was typed by hand.
+      for (let at = 1; at < after.length; at += 1) {
+        if (marks.get(after[at].label)!.set) continue;
+        const reach = (plan: Shown[]) => Math.max(...plan.slice(0, at).map((one) => one.end));
+        if (before[at].start !== reach(before)) continue;
+        if (after.slice(0, at).some((one, index) => index !== typedAt && marks.get(one.label)!.owned)) continue;
+        expect(after[at].start).toBe(reach(after));
       }
     }
   });
 });
 
-// Overwatch on #2751 (08:57Z): a copy of a step not set that came with no start (the end above it could
-// not be read). Typing its start carries what hangs on the start with it, checked by what Save sends.
-describe('a step not set that came with no start (LIVEMIN-1 follow-up)', () => {
+// LIVEMIN-1 PR c (Overwatch on #2779, 09:47Z and GO at 09:56Z): the end of a set step is read once on leaving its
+// box, and carries the steps not set below it (and a set step below one of them that moved); an end that cannot
+// be read is kept as typed, in `half`, and can be seen. Each case through what the screen shows and what Save sends.
+describe('a set step\'s end, and an end that cannot be read (LIVEMIN-1 PR c)', () => {
   const minutes = (number: number) => [
     block(number).getByLabelText('Starts at minute'),
     block(number).getByLabelText('Ends at minute'),
@@ -1692,88 +1706,190 @@ describe('a step not set that came with no start (LIVEMIN-1 follow-up)', () => {
     type(box, value);
     fireEvent.blur(box);
   };
-
-  /** A 0-5 set (or the plan given); the last step's end typed "x" after it, a copy of a step not set
-   *  added below (no start), then that end put back. */
-  async function withOpenStart(rows: readonly Row[] = [['A', 0, 5, true]]) {
-    const fetchMock = jest.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
-      if (init?.method === 'PATCH') return answer(200, { outcome: 'updated', script: SCRIPT });
-      const address = String(url);
-      if (address.includes('script_id=')) {
-        return answer(200, { script: { script_id: 'scr-9', name: 'Saturday seniors', blocks: [
-          { block_id: 'blk-90', block_label: 'Body shots', block_kind: 'drill_round', contact_level: 'controlled_sparring', minutes_set: false },
-        ] } });
-      }
-      return answer(200, { scripts: [{ script_id: 'scr-9', name: 'Saturday seniors' }] });
-    });
-    global.fetch = fetchMock as unknown as typeof fetch;
-    render(<SessionScriptEditor script={planOf(rows)} onSaved={jest.fn()} onCancel={jest.fn()} />);
-    const last = rows.length;
-    enter(last, `${rows[last - 1][2]}x`);
-    fireEvent.click(screen.getByRole('button', { name: 'Copy a block from a plan' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Saturday seniors' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Body shots (Drill, Controlled sparring)' }));
-    expect(minutes(last + 1)).toEqual(['', '']);
-    enter(last, String(rows[last - 1][2]));
-    const sent = async () => {
-      await act(async () => save());
-      const call = fetchMock.mock.calls.find((one) => one[1]?.method === 'PATCH');
-      return call ? JSON.parse(String(call[1]?.body)) as Record<string, unknown> : null;
-    };
-    return { sent };
-  }
-  const copyAt = (start: number, end: number, setMinutes = false) => ({
-    ref: expect.any(String), kind: 'copy', block_id: 'blk-90', block_label: 'Body shots', start_offset_min: start, end_offset_min: end,
+  const edit = (label: string, start: number, end: number, setMinutes = false) => ({
+    block_id: `blk-${label.toLowerCase()}`, block_label: label, start_offset_min: start, end_offset_min: end,
     ...(setMinutes ? { set_minutes: true } : {}),
   });
+  const saveRefused = async (fetchMock: jest.Mock, words: string) => {
+    await act(async () => save());
+    expect(fetchMock.mock.calls.filter((call) => call[1]?.method === 'PATCH')).toHaveLength(0);
+    expect(screen.getByRole('alert')).toHaveTextContent(words);
+  };
 
-  it('start typed, end left empty: it runs its placeholder length, stays not set, and Save sends it', async () => {
-    const { sent } = await withOpenStart();
-    enter(2, '10', 'Starts at minute');
+  it('a half-typed end that a move put at minute 0 is marked, and the line says how to finish it (Overwatch case 1)', async () => {
+    const { fetchMock } = setup(undefined, planOf([['A', 0, 5, true], ['B', 5, 10, false]]));
+    enter(2, '3');
+    fireEvent.click(screen.getByRole('button', { name: 'Move up, block 2' }));
+    expect(minutes(1)).toEqual(['0', '3']);
+    const endBox = block(1).getByLabelText('Ends at minute');
+    expect(endBox).toHaveAttribute('aria-invalid', 'true');
+    const unfinished = block(1).getByText('You set the time. Not finished: type a whole minute after 0, or clear the box.');
+    const hint = block(1).getByText('You set the time. Type the minute it ends to set its time.');
+    expect(unfinished).not.toHaveClass('invisible');
+    expect(unfinished).toHaveClass('font-bold');
+    expect([hint.className.includes('invisible'), hint.getAttribute('aria-hidden')]).toEqual([true, 'true']);
+    // One grid cell for both, so the line is as tall whichever shows.
+    expect(unfinished.parentElement).toBe(hint.parentElement);
+    expect(unfinished.parentElement).toHaveClass('grid');
+    expect([unfinished.className, hint.className].every((name) => name.includes('[grid-area:1/1]'))).toBe(true);
+    await saveRefused(fetchMock, 'Block 1: finish typing the minute it ends, or clear it, before you save.');
+
+    enter(1, '');
+    expect(endBox).not.toHaveAttribute('aria-invalid');
+    expect(hint).not.toHaveClass('invisible');
+    expect(unfinished).toHaveClass('invisible');
+  });
+
+  it('Warm-up 0-10, Sparring 10-20 not set: warm-up 20 moves sparring to 20-30, then 30 sets it; Save sends both (case 2)', async () => {
+    const { sent } = setup(undefined, planOf([['Warm-up', 0, 10, true], ['Sparring', 10, 20, false]]));
+    enter(1, '20');
+    expect(minutes(2)).toEqual(['20', '']);
+    enter(2, '30');
+    expect(minutes(2)).toEqual(['20', '30']);
+    await act(async () => save());
+    expect(sent().blocks).toEqual([edit('Warm-up', 0, 20), edit('Sparring', 20, 30, true)]);
+  });
+
+  it('with Bags 20-25 set below: 20 gives sparring 20-30 and Bags 30-35, and 30 for sparring keeps them (case 3)', async () => {
+    const { sent } = setup(undefined, planOf([['Warm-up', 0, 10, true], ['Sparring', 10, 20, false], ['Bags', 20, 25, true]]));
+    enter(1, '20');
+    expect([minutes(2), minutes(3)]).toEqual([['20', ''], ['30', '35']]);
+    enter(2, '30');
+    expect([minutes(2), minutes(3)]).toEqual([['20', '30'], ['30', '35']]);
+    await act(async () => save());
+    expect(sent().blocks).toEqual([edit('Warm-up', 0, 20), edit('Sparring', 20, 30, true), edit('Bags', 30, 35)]);
+  });
+
+  it('a smaller end, warm-up 10 to 5, gives sparring 5-15 and Bags 15-20 (case 4)', async () => {
+    const { sent } = setup(undefined, planOf([['Warm-up', 0, 10, true], ['Sparring', 10, 20, false], ['Bags', 20, 25, true]]));
+    enter(1, '5');
+    expect([minutes(2), minutes(3)]).toEqual([['5', ''], ['15', '20']]);
+    await act(async () => save());
+    expect(sent().blocks).toEqual([edit('Warm-up', 0, 5), edit('Sparring', 5, 15), edit('Bags', 15, 20)]);
+  });
+
+  it('an end cleared and left moves nothing and is marked; Save refuses; then 20 moves sparring from 10 (case 5)', async () => {
+    const { fetchMock, sent } = setup(undefined, planOf([['Warm-up', 5, 10, true], ['Sparring', 10, 20, false]]));
+    enter(1, '');
+    expect([minutes(1), minutes(2)]).toEqual([['5', ''], ['10', '']]);
+    expect(block(1).getByLabelText('Ends at minute')).toHaveAttribute('aria-invalid', 'true');
+    expect(block(1).queryByText(/Not finished/)).toBeNull();
+    await saveRefused(fetchMock, 'Block 1 needs whole minutes, with its end after its start.');
+    enter(1, '20');
+    expect(block(1).getByLabelText('Ends at minute')).not.toHaveAttribute('aria-invalid');
+    expect(minutes(2)).toEqual(['20', '']);
+    await act(async () => save());
+    expect(sent().blocks).toEqual([edit('Warm-up', 5, 20), edit('Sparring', 20, 30)]);
+  });
+
+  it('an end not after its start ("3" on 5-10) moves nothing and Save refuses; then 20 moves sparring from 10 (case 6)', async () => {
+    const { fetchMock, sent } = setup(undefined, planOf([['Warm-up', 5, 10, true], ['Sparring', 10, 20, false]]));
+    enter(1, '3');
+    expect([minutes(1), minutes(2)]).toEqual([['5', '3'], ['10', '']]);
+    await saveRefused(fetchMock, 'Block 1 needs whole minutes, with its end after its start.');
+    enter(1, '20');
+    await act(async () => save());
+    expect(sent().blocks).toEqual([edit('Warm-up', 5, 20), edit('Sparring', 20, 30)]);
+  });
+
+  it('a set step\'s start moves nothing below it (case 7)', async () => {
+    const { sent } = setup(undefined, planOf([['Warm-up', 0, 10, true], ['Sparring', 10, 20, false]]));
+    enter(1, '2', 'Starts at minute');
     expect(minutes(2)).toEqual(['10', '']);
-    expect((await sent())?.add_blocks).toEqual([copyAt(10, 15)]);
+    await act(async () => save());
+    expect(sent().blocks).toEqual([edit('Warm-up', 2, 10)]);
   });
 
-  it('end typed first ("25"), then start 10: the end is read again against the start and Save sends 10-25, set', async () => {
-    const { sent } = await withOpenStart();
-    enter(2, '25');
-    enter(2, '10', 'Starts at minute');
-    expect(minutes(2)).toEqual(['10', '25']);
-    expect((await sent())?.add_blocks).toEqual([copyAt(10, 25, true)]);
+  it('a set step typed by hand stays where it was put; sparring above it moves (case 8)', async () => {
+    const { sent } = setup(undefined, planOf([['Warm-up', 0, 10, true], ['Sparring', 10, 20, false], ['Bags', 20, 25, true]]));
+    enter(3, '26');
+    enter(1, '20');
+    expect([minutes(2), minutes(3)]).toEqual([['20', ''], ['20', '26']]);
+    await act(async () => save());
+    expect(sent().blocks).toEqual([edit('Warm-up', 0, 20), edit('Sparring', 20, 30), edit('Bags', 20, 26)]);
   });
 
-  it('start 10, end typed and cleared, then start 30: the unseen end follows the start and Save sends 30-35', async () => {
-    const { sent } = await withOpenStart();
-    enter(2, '10', 'Starts at minute');
-    enter(2, '20');
-    enter(2, '');
-    enter(2, '30', 'Starts at minute');
-    expect(minutes(2)).toEqual(['30', '']);
-    expect((await sent())?.add_blocks).toEqual([copyAt(30, 35)]);
+  describe('a set step\'s end box is read once, on leaving it (case 9)', () => {
+    const plan = () => planOf([['Warm-up', 0, 10, true], ['Sparring', 10, 20, false], ['Bags', 20, 25, true]]);
+
+    it('while it is typed in, nothing below moves; Enter finishes it', () => {
+      setup(undefined, plan());
+      const box = block(1).getByLabelText('Ends at minute');
+      type(box, '2');
+      type(box, '20');
+      expect([minutes(2), minutes(3)]).toEqual([['10', ''], ['20', '25']]);
+      expect(fireEvent.keyDown(box, { key: 'Enter' })).toBe(false);
+      expect([minutes(2), minutes(3)]).toEqual([['20', ''], ['30', '35']]);
+    });
+
+    it('Save finishes it', async () => {
+      const { sent } = setup(undefined, plan());
+      type(block(1).getByLabelText('Ends at minute'), '20');
+      await act(async () => save());
+      expect(sent().blocks).toEqual([edit('Warm-up', 0, 20), edit('Sparring', 20, 30), edit('Bags', 30, 35)]);
+    });
+
+    it('a Move finishes it first, and runOn runs on the plan after it', () => {
+      setup(undefined, planOf([['Warm-up', 0, 10, true], ['Sparring', 10, 20, false], ['Bags', 20, 25, true], ['Pads', 25, 28, true]]));
+      type(block(1).getByLabelText('Ends at minute'), '20');
+      // Below sparring, so the run starts from sparring's end: 30 once the box is finished, not 20.
+      fireEvent.click(screen.getByRole('button', { name: 'Move down, block 3' }));
+      expect([minutes(2), minutes(3), minutes(4)]).toEqual([['20', ''], ['30', '33'], ['33', '38']]);
+    });
+
+    it('typing in another box finishes it first', async () => {
+      const { sent } = setup(undefined, plan());
+      type(block(1).getByLabelText('Ends at minute'), '20');
+      type(block(2).getByLabelText('Ends at minute'), '35');
+      expect(minutes(2)).toEqual(['20', '35']);
+      await act(async () => save());
+      expect(sent().blocks).toEqual([edit('Warm-up', 0, 20), edit('Sparring', 20, 35, true), edit('Bags', 35, 40)]);
+    });
   });
 
-  it('a start typed one digit at a time ("3", then "30") with no end: Save sends 30-35', async () => {
-    const { sent } = await withOpenStart();
-    const box = block(2).getByLabelText('Starts at minute');
-    type(box, '3');
-    type(box, '30');
-    fireEvent.blur(box);
-    expect((await sent())?.add_blocks).toEqual([copyAt(30, 35)]);
+  it('a plan with every step set: an end typed moves nothing, and Save sends that step only (case 10)', async () => {
+    const { sent } = setup(undefined, planOf([['Warm-up', 0, 10, true], ['Bags', 10, 15, true]]));
+    enter(1, '20');
+    expect(minutes(2)).toEqual(['10', '15']);
+    await act(async () => save());
+    expect(sent().blocks).toEqual([edit('Warm-up', 0, 20)]);
   });
 
-  it('a start cleared again leaves no unseen end behind, and Save names the block', async () => {
-    const { sent } = await withOpenStart();
-    enter(2, '10', 'Starts at minute');
-    enter(2, '', 'Starts at minute');
-    expect(minutes(2)).toEqual(['', '']);
-    expect(await sent()).toBeNull();
-    expect(screen.getByRole('alert')).toHaveTextContent('Block 2 needs whole minutes, with its end after its start.');
-    enter(2, '12', 'Starts at minute');
-    expect((await sent())?.add_blocks).toEqual([copyAt(12, 17)]);
+  it('A 0-3, B 3-5, C* 5-14: A cleared, remove B gives C 3-12, then A 24 gives C 24-33 (Overwatch, GO)', async () => {
+    const { sent } = setup(undefined, planOf([['A', 0, 3, true], ['B', 3, 5, true], ['C', 5, 14, false]]));
+    enter(1, '');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove, block 2' }));
+    expect(minutes(2)).toEqual(['3', '']);
+    enter(1, '24');
+    expect(minutes(2)).toEqual(['24', '']);
+    await act(async () => save());
+    expect(sent().blocks).toEqual([edit('A', 0, 24), edit('C', 24, 33)]);
   });
 
-  it('a step added below it before its start is typed keeps its own minutes, and Save sends both', async () => {
-    const { sent } = await withOpenStart();
+  it('A 0-6, B 6-12, C* 12-20: B\'s end 3, then its start 2, gives B 2-3 and C 6-14 (Overwatch, GO)', async () => {
+    const { sent } = setup(undefined, planOf([['A', 0, 6, true], ['B', 6, 12, true], ['C', 12, 20, false]]));
+    enter(2, '3');
+    expect([minutes(2), minutes(3)]).toEqual([['6', '3'], ['12', '']]);
+    enter(2, '2', 'Starts at minute');
+    expect([minutes(2), minutes(3)]).toEqual([['2', '3'], ['6', '']]);
+    await act(async () => save());
+    expect(sent().blocks).toEqual([edit('B', 2, 3), edit('C', 6, 14)]);
+  });
+
+  it('Warm-up 10-15, Sparring* 15-25, Bags 25-30: end 8, then start 2, gives 2-8, 8-18, 18-23 (Overwatch, GO)', async () => {
+    const { sent } = setup(undefined, planOf([['Warm-up', 10, 15, true], ['Sparring', 15, 25, false], ['Bags', 25, 30, true]]));
+    enter(1, '8');
+    expect(block(1).getByLabelText('Ends at minute')).toHaveAttribute('aria-invalid', 'true');
+    enter(1, '2', 'Starts at minute');
+    expect([minutes(1), minutes(2), minutes(3)]).toEqual([['2', '8'], ['8', ''], ['18', '23']]);
+    expect(block(1).getByLabelText('Ends at minute')).not.toHaveAttribute('aria-invalid');
+    await act(async () => save());
+    expect(sent().blocks).toEqual([edit('Warm-up', 2, 8), edit('Sparring', 8, 18), edit('Bags', 18, 23)]);
+  });
+
+  it('a block added while an end cannot be read starts at the last end that could be (no empty start)', async () => {
+    const { sent } = setup(undefined, planOf([['Warm-up', 0, 10, true]]));
+    enter(1, '10x');
     fireEvent.click(screen.getByRole('button', { name: 'Write a text block' }));
     const form = within(screen.getByRole('region', { name: 'Write a text block' }));
     type(form.getByLabelText('Kind of block'), 'instruction');
@@ -1781,58 +1897,10 @@ describe('a step not set that came with no start (LIVEMIN-1 follow-up)', () => {
     type(form.getByLabelText('What to say'), 'Hands up.');
     type(form.getByLabelText('Contact level'), 'none');
     fireEvent.click(form.getByRole('button', { name: 'Add this block' }));
-    expect(minutes(3)).toEqual(['', '']);
-    enter(2, '10', 'Starts at minute');
-    expect(minutes(2)).toEqual(['10', '']);
-    expect(minutes(3)).toEqual(['', '']);
-    enter(3, '15', 'Starts at minute');
-    enter(3, '20');
-    const body = await sent();
-    expect(body?.add_blocks).toEqual([
-      copyAt(10, 15),
-      { ref: expect.any(String), kind: 'text', block_kind: 'instruction', block_label: 'Guard talk', text: 'Hands up.', contact_level: 'none', start_offset_min: 15, end_offset_min: 20 },
-    ]);
-  });
-
-  it('typing a start moves nothing below it: A 0-5, copy, B 40-45, "2" then "20" leaves B out of Save (Overwatch on #2774)', async () => {
-    const { sent } = await withOpenStart([['A', 0, 5, true], ['B', 40, 45, true], ['D', 50, 55, true]]);
-    fireEvent.click(screen.getByRole('button', { name: 'Move up, block 4' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Move up, block 3' }));
-    const box = block(2).getByLabelText('Starts at minute');
-    type(box, '2');
-    type(box, '20');
-    fireEvent.blur(box);
-    expect([minutes(1), minutes(2), minutes(3), minutes(4)]).toEqual([['0', '5'], ['20', ''], ['40', '45'], ['50', '55']]);
-    const body = await sent();
-    expect(body?.add_blocks).toEqual([copyAt(20, 25)]);
-    expect(Object.keys(body ?? {}).sort()).toEqual(['add_blocks', 'expected_updated_at', 'order', 'script_id']);
-    expect(body?.order).toEqual(['blk-a', expect.any(String), 'blk-b', 'blk-d']);
-  });
-
-  it('the same with A 0-5, B 10-15, C 20-25: "1" then "10" leaves B at 10-15 (follow-up reviewer)', async () => {
-    const { sent } = await withOpenStart([['A', 0, 5, true], ['B', 10, 15, true], ['C', 20, 25, true]]);
-    fireEvent.click(screen.getByRole('button', { name: 'Move up, block 4' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Move up, block 3' }));
-    const box = block(2).getByLabelText('Starts at minute');
-    type(box, '1');
-    type(box, '10');
-    fireEvent.blur(box);
-    expect([minutes(2), minutes(3), minutes(4)]).toEqual([['10', ''], ['10', '15'], ['20', '25']]);
-    const body = await sent();
-    expect(body?.add_blocks).toEqual([copyAt(10, 15)]);
-    expect(Object.keys(body ?? {}).sort()).toEqual(['add_blocks', 'expected_updated_at', 'order', 'script_id']);
-  });
-
-  it('typing its end still re-times the steps below: A 0-5, copy, B 10-15, C 20-25; copy 5 moves nothing, then end 8 moves B to 8-13, C typed stays', async () => {
-    const { sent } = await withOpenStart([['A', 0, 5, true], ['B', 10, 15, true], ['C', 20, 25, true]]);
-    fireEvent.click(screen.getByRole('button', { name: 'Move up, block 4' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Move up, block 3' }));
-    enter(2, '5', 'Starts at minute');
-    expect([minutes(2), minutes(3), minutes(4)]).toEqual([['5', ''], ['10', '15'], ['20', '25']]);
-    enter(2, '8');
-    expect([minutes(2), minutes(3), minutes(4)]).toEqual([['5', '8'], ['8', '13'], ['20', '25']]);
-    const body = await sent();
-    expect(body?.add_blocks).toEqual([copyAt(5, 8, true)]);
-    expect(body?.blocks).toEqual([{ block_id: 'blk-b', block_label: 'B', start_offset_min: 8, end_offset_min: 13 }]);
+    expect(minutes(2)).toEqual(['10', '15']);
+    enter(1, '12');
+    await act(async () => save());
+    expect(sent().blocks).toEqual([edit('Warm-up', 0, 12)]);
+    expect(sent().add_blocks).toEqual([expect.objectContaining({ block_label: 'Guard talk', start_offset_min: 10, end_offset_min: 15 })]);
   });
 });
