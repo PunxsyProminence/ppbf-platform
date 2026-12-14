@@ -170,3 +170,19 @@ test('TESTPANELS-2 36-F12: with the same test still chosen, the number sent is c
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save result' })); });
   expect((screen.getByLabelText('Result (mm)') as HTMLInputElement).value).toBe('');
 });
+
+test('TESTPANELS-2 36-F7: a save that finishes after the panel is gone tells nobody to read again', async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  fetchMock.mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST') await held;
+    return ({ ok: true, status: 201, json: async () => ({ ok: true }) }) as Response;
+  });
+  const view = renderPanel();
+  fireEvent.change(screen.getByLabelText('Test'), { target: { value: 'PP-T17' } });
+  fireEvent.change(screen.getByLabelText('Result (mm)'), { target: { value: '10' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save result' })); });
+  view.unmount();
+  await act(async () => { release(); });
+  expect(onSaved).not.toHaveBeenCalled();
+});

@@ -67,6 +67,13 @@ export default function ImportedTestsPanel({ athleteId, athleteName, tests, resu
   // unchanged, so a lost reply cannot record the result twice. A refusal (4xx) wrote nothing.
   const pending = useRef<{ key: string; body: string } | null>(null);
   const unknownSave = useRef(false);
+  // TESTPANELS-2 (36-F7): set inside the effect. A save that finishes after the coach chose another
+  // athlete tells nobody to read again.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   // The test chosen now, read when a save finishes.
   const liveTestId = useRef(testId);
   useEffect(() => { liveTestId.current = testId; }, [testId]);
@@ -116,7 +123,7 @@ export default function ImportedTestsPanel({ athleteId, athleteName, tests, resu
     const lostReply = async () => {
       unknownSave.current = true;
       setMessage({ tone: 'error', text: 'Not known whether this saved. Reading the list again...' });
-      await Promise.resolve(onSaved()).catch(() => undefined);
+      if (mounted.current) await Promise.resolve(onSaved()).catch(() => undefined);
       setMessage({
         tone: 'error',
         text: 'Not known whether this saved. Look for this result under "Other physical test results" below; if the list looks out of date, refresh the page. Pressing Save again records it only if the first try did not. If you change anything, it is saved as a new result.',
@@ -148,7 +155,7 @@ export default function ImportedTestsPanel({ athleteId, athleteName, tests, resu
       // Clear only what was sent: a number typed while the save ran stays.
       // TESTPANELS-2 (36-F12): the number goes only while the test chosen is still the one sent.
       if (liveTestId.current === sentTestId) setValue((v) => (v === sentValue ? '' : v));
-      await Promise.resolve(onSaved()).catch(() => undefined);
+      if (mounted.current) await Promise.resolve(onSaved()).catch(() => undefined);
       setMessage({ tone: 'ok', text: afterLostReply ? 'Result saved. It is recorded once.' : 'Result saved.' });
     } catch {
       await lostReply();
