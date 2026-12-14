@@ -80,6 +80,8 @@ Build 3 carries the live reads because of ChatGPT's one change to my order: do n
 
 Plain-step clock before build 5: label it "Plan time left" or "Over plan", never "step time". The pictures still say "Step time", "Step 6:24" and "Time is up"; those words are right only after build 5.
 
+Clock moments the working design does not show, found while checking `#2759`. The app needs words for each: the class time has passed and nobody has started it; more than an hour to go (say the start time, not "240 minutes"); one minute ("1 minute"); rounds set but not started; all rounds done. When a reading is old, "REST" or "Round 2 of 3" stays and the time it was read goes under the number.
+
 ## How often it reads (settled by App Overwatch, 2026-12-14)
 One combined read every 10 seconds while a class runs and the screen is visible; the 2 minutes of today otherwise (`COACH_TILES_REFRESH_MS`); and at once after a tap, on return to the screen, and on entering a contact step. The gym TV reads every 5 seconds when live, the round clock every 10. `useRereadOnReturn` already does the timer and the return. An older answer must never replace a newer saved one.
 
