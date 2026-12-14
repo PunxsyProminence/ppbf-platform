@@ -83,6 +83,7 @@ export const EXPECTED_COUNTS = {
 };
 // Blocks per track (Overwatch, lane AP step 1): two tracks carry no block_ids, so their blocks are
 // taken by their own track_id and counted here.
+// P1CONTENT-1 PR b: blocks 2 and 3 of trk_eaa2ecb5091bff are rebuilt by hand from the Phase 1 day map; a re-run refuses over those rows, and --allow-overwrite would put the Backbone's rows back over them.
 export const BLOCKS_BY_TRACK = { trk_2e224d9fc9f63c: 3, trk_89c3ba325a7e0d: 2, trk_a5e16184502c0f: 8, trk_eaa2ecb5091bff: 3 };
 export const HELD_TEMPLATES = {};
 

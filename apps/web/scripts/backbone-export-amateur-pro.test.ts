@@ -358,10 +358,13 @@ describe('the committed amateur + pro rows', () => {
   const trackIds = new Set(tracks.map((row) => row.track_id));
   const items = rows(ITEMS).filter((row) => templateIds.has(row.template_id));
 
-  it('are 66 templates, 162 items, 14 tracks, 16 blocks and 498 block sessions, with blocks 8, 3, 3 and 2 per track', () => {
-    expect([templates.length, items.length, tracks.length]).toEqual([66, 162, 14]);
+  it('are 81 templates, 320 items, 14 tracks, 16 blocks and 745 block sessions, with blocks 8, 3, 3 and 2 per track', () => {
+    // 81 templates since P1CONTENT-1 PR d and its batch 4 and 5 follow-up (15 new Phase 1 pages, 9 one-line pages rewritten);
+    // 162 items as exported, 170 after PR a rewrote the Scenario B Friday (1 -> 9 steps), 320 with PR d's pages.
+    // 498 block sessions as exported, 745 after PR b rebuilt blocks 2 and 3 of trk_eaa2ecb5091bff from the day map (455 rows -> 702).
+    expect([templates.length, items.length, tracks.length]).toEqual([81, 320, 14]);
     const blocks = rows(BLOCKS).filter((row) => trackIds.has(row.track_id));
-    expect([blocks.length, rows(SESSIONS).filter((row) => trackIds.has(row.track_id)).length]).toEqual([16, 498]);
+    expect([blocks.length, rows(SESSIONS).filter((row) => trackIds.has(row.track_id)).length]).toEqual([16, 745]);
     const perTrack: Record<string, number> = {};
     for (const row of blocks) perTrack[row.track_id] = (perTrack[row.track_id] ?? 0) + 1;
     expect(perTrack).toEqual({ trk_2e224d9fc9f63c: 3, trk_89c3ba325a7e0d: 2, trk_a5e16184502c0f: 8, trk_eaa2ecb5091bff: 3 });
@@ -370,20 +373,44 @@ describe('the committed amateur + pro rows', () => {
   // OD-2026-11-17-001: every blank session_type, difficulty, duration_minutes and intent is drafted.
   const DRAFTED = ['session_type', 'difficulty', 'duration_minutes', 'intent'];
   type Label = { status?: string; draft?: string; basis?: string; sources?: string[]; caveat?: string };
-  const drafted = templates.flatMap((row) => {
+  // Lane P1CONTENT-1 (2026-12-14) rewrote the written intent of the Scenario B Friday under its own draft mark (PR a),
+  // and PR d's Phase 1 pages carry the lane's mark too; neither is this lane's draft of a blank cell, so both are left
+  // out here and pinned in the tests below.
+  const P1CONTENT = 'AI draft, lane P1CONTENT-1, 2026-12-14';
+  const allDrafted = templates.flatMap((row) => {
     const labelsOf = JSON.parse(row.field_labels) as Record<string, Label>;
     return DRAFTED.filter((field) => labelsOf[field]?.draft).map((field) => ({ row, field, label: labelsOf[field] }));
   });
+  const P1CONTENT_D = 'AI draft, lane P1CONTENT-1, 2026-12-14 (OD-2026-12-11-004; OD-2026-12-14-001; OD-2026-12-11-005; OD-2026-11-15-011)';
+  const drafted = allDrafted.filter(({ label }) => !label.draft?.startsWith(P1CONTENT));
 
-  it('fill all four fields on every template, 68 of them drafted: 44 INFERRED, 24 UNVERIFIED, each with the marker, basis and the review sheet', () => {
+  it('leave out of the drafted cells exactly the one PR a rewrite beside PR d\'s pages (lane P1CONTENT-1)', () => {
+    expect(allDrafted.filter(({ label }) => label.draft?.startsWith(P1CONTENT) && label.draft !== P1CONTENT_D).map(({ row, field }) => `${row.template_id} ${field}`))
+      .toEqual(['wtp_f76a229c0ca26a intent']);
+  });
+
+  it('hold lane P1CONTENT-1 drafts on exactly the 15 new Phase 1 pages (all four fields) and the 9 rewritten ones (intent)', () => {
+    const own = allDrafted.filter(({ label }) => label.draft === P1CONTENT_D);
+    const pages = (field: string) => own.filter((entry) => entry.field === field).map(({ row }) => row.template_id).sort();
+    const added = pages('session_type');
+    expect(added).toHaveLength(15);
+    for (const field of ['difficulty', 'duration_minutes']) expect(pages(field)).toEqual(added);
+    expect(pages('intent')).toHaveLength(24);
+    expect(pages('intent').filter((id) => !added.includes(id))).toEqual([
+      'wtp_000d2b85b29bbb', 'wtp_43010f10a6b0b3', 'wtp_485b1e28f6cf9a', 'wtp_5303f3ce867b0c', 'wtp_6664906527b540',
+      'wtp_73621edf20014a', 'wtp_996aa8be552ed0', 'wtp_c4ce7036fc104d', 'wtp_d359ba85193b3b',
+    ]);
+  });
+
+  it('fill all four fields on every template, 64 of them drafted: 40 INFERRED, 24 UNVERIFIED, each with the marker, basis and the review sheet', () => {
     for (const row of templates) for (const field of DRAFTED) expect({ id: row.template_id, field, blank: row[field] === '' }).toEqual({ id: row.template_id, field, blank: false });
     const byField = (field: string) => drafted.filter((entry) => entry.field === field).length;
-    expect([drafted.length, byField('session_type'), byField('difficulty'), byField('duration_minutes'), byField('intent')]).toEqual([68, 10, 5, 46, 7]);
+    expect([drafted.length, byField('session_type'), byField('difficulty'), byField('duration_minutes'), byField('intent')]).toEqual([64, 10, 5, 46, 3]); // 68 and 7 until P1CONTENT-1 PR d (three) and its follow-up (one) rewrote four of the drafted intents
     for (const { row, field, label } of drafted) {
       expect({ id: row.template_id, field, draft: label.draft, basis: Boolean(label.basis), sheet: label.sources?.at(-1) })
         .toEqual({ id: row.template_id, field, draft: MARK, basis: true, sheet: SHEET });
     }
-    expect([drafted.filter(({ label }) => label.status === 'INFERRED').length, drafted.filter(({ label }) => label.status === 'UNVERIFIED').length]).toEqual([44, 24]);
+    expect([drafted.filter(({ label }) => label.status === 'INFERRED').length, drafted.filter(({ label }) => label.status === 'UNVERIFIED').length]).toEqual([40, 24]);
     // Every UNVERIFIED draft names a sheet beyond the template's own sources.
     for (const { row, label } of drafted.filter((entry) => entry.label.status === 'UNVERIFIED')) {
       expect({ id: row.template_id, sheets: (label.sources ?? []).some((source) => /\((wtp|trk)_[0-9a-f]{14}/.test(source)) }).toEqual({ id: row.template_id, sheets: true });

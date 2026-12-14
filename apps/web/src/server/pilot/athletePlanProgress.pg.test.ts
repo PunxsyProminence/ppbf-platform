@@ -14,6 +14,9 @@
 //     exact keys are pinned;
 //   * the same people who may mark may read, and an athlete the actor does not
 //     reach answers null.
+//   * a content load that revises a started plan (a new track version) leaves a
+//     started athlete on the version they started, days and marks as they were,
+//     and a new start reads the new version (P1CONTENT-1 PR b).
 //
 // Spins up the same disposable, local-only embedded Postgres the other
 // migration suites use. It NEVER connects to production or staging.
@@ -66,6 +69,10 @@ jest.mock('./db', () => ({
 
 import type { ActorIdentity } from './access';
 import { getAthletePlanProgress } from './athletePlanProgress';
+import { applyImport } from './contentImport/apply';
+import { writeCsv } from './contentImport/csv';
+import { hex14 } from './contentImport/ids';
+import { planImport } from './contentImport/plan';
 import type { PilotRole } from './contracts';
 import { ForbiddenError } from './errors';
 
@@ -731,6 +738,94 @@ describe('who may read', () => {
       expect((await getAthletePlanProgress(ADMIN, ATHLETE_ID))?.plans.length).toBe(3);
       expect(await getAthletePlanProgress(COACH, OTHER_ORG_ATHLETE_ID)).toBeNull();
       expect(await getAthletePlanProgress(COACH, 'ath-mk-missing')).toBeNull();
+    } finally {
+      await client.end();
+    }
+  });
+});
+
+describe('a plan revised by a content load (P1CONTENT-1 PR b)', () => {
+  // A training-tracks package through the importer's own plan and apply, as trainingTracks.pg.test.ts loads one.
+  const PKG_ORG = '{{PPBF_ORG_ID}}';
+  const T_A = `wtp_${hex14('Revised Day A')}`;
+  const T_B = `wtp_${hex14('Revised Day B')}`;
+  const TRACK = `trk_${hex14('revised:track')}`;
+  const BLOCK = `trb_${hex14('revised:block-1')}`;
+  type Row = Record<string, string>;
+  const csv = (rows: Row[]) => writeCsv(Object.keys(rows[0]), rows.map((row) => Object.values(row)));
+  const template = (id: string, name: string): Row => ({
+    organization_id: PKG_ORG, template_id: id, name, session_type: 'technical', difficulty: 'beginner', duration_minutes: '60', intent: `${name} intent`,
+  });
+  const session = (ordinal: number, day: string, templateId: string): Row => ({
+    organization_id: PKG_ORG, block_session_id: '', track_id: TRACK, block_order: '1', ordinal: String(ordinal), week: '1', day, template_lineage_id: templateId,
+  });
+  const packageWith = (sessions: Row[]): Record<string, string> => ({
+    'pathway-catalog/seed_pathway_stages.csv': csv([{
+      organization_id: PKG_ORG, stage_key: 'FT1', segment: 'recreational', ordinal: '17', name: 'Fitness Track', contact_default: 'none', backbone_version: 'test',
+    }]),
+    'workout-templates/seed_workout_templates.csv': csv([template(T_A, 'Revised Day A'), template(T_B, 'Revised Day B')]),
+    'training-tracks/seed_training_tracks.csv': csv([{
+      organization_id: PKG_ORG, track_id: TRACK, name: 'Revised Plan', lane: 'standard', track: 'fitness', duration_weeks: '1', age_band: 'all ages',
+      status: 'REPORTED', stage_keys: 'FT1',
+    }]),
+    'training-tracks/seed_track_blocks.csv': csv([{
+      organization_id: PKG_ORG, track_block_id: BLOCK, block_lineage_id: BLOCK, track_id: TRACK, block_order: '1', title: 'Week 1', weeks: '1',
+      status: 'REPORTED', stage_keys: '["FT1"]',
+    }]),
+    'training-tracks/seed_track_block_sessions.csv': csv(sessions),
+  });
+  async function load(client: Client, files: Record<string, string>) {
+    const shown = await planImport({ client, organizationId: ORG_ID, actorAccountId: ADMIN_ID, files });
+    expect(shown.blocking).toEqual([]);
+    await client.query('BEGIN');
+    try {
+      await applyImport({ client, organizationId: ORG_ID, actorAccountId: ADMIN_ID, files, expectedPlanHash: shown.planHash });
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    }
+  }
+  const currentBlock = async (client: Client) => (await client.query<{ track_block_id: string; track_id: string }>(
+    `select b.track_block_id, b.track_id from pilot.track_blocks b
+       join pilot.training_tracks t on t.organization_id = b.organization_id and t.track_id = b.track_id
+      where b.organization_id = $1 and t.lineage_id = $2 and t.superseded_at is null`,
+    [ORG_ID, TRACK],
+  )).rows[0];
+  const daysAndMarks = (plan: { blocks: { sessions: { day: string; state: string | null }[] }[] }) =>
+    plan.blocks.flatMap((block) => block.sessions.map((s) => [s.day, s.state]));
+
+  test('an athlete started on the old version keeps its days and marks; a new start reads the new version', async () => {
+    const client = await database('pp_revised');
+    try {
+      await load(client, packageWith([session(1, 'Monday', T_A), session(2, 'Tuesday', T_B)]));
+      const v1 = await currentBlock(client);
+      expect(v1.track_id).toBe(TRACK);
+      await insertBlock(client, 'blk-rev-1', { source: v1.track_block_id });
+      const v1Sessions = (await client.query<{ block_session_id: string }>(
+        'select block_session_id from pilot.track_block_sessions where organization_id = $1 and track_id = $2 order by ordinal',
+        [ORG_ID, TRACK],
+      )).rows.map((row) => row.block_session_id);
+      await mark(client, 'blk-rev-1', v1Sessions[0], 'done', '2026-01-12');
+      const before = (await getAthletePlanProgress(COACH, ATHLETE_ID, TRACK))!;
+      expect(before.plans.map(daysAndMarks)).toEqual([[['Monday', 'done'], ['Tuesday', null]]]);
+
+      // The day map's shape: a day with a morning and an evening row.
+      await load(client, packageWith([session(1, 'Monday morning', T_A), session(2, 'Monday evening', T_B), session(3, 'Tuesday', T_B)]));
+      const v2 = await currentBlock(client);
+      expect(v2.track_id).not.toBe(TRACK);
+      expect((await client.query(
+        'select version, superseded_at is not null as superseded from pilot.training_tracks where organization_id = $1 and lineage_id = $2 order by version',
+        [ORG_ID, TRACK],
+      )).rows).toEqual([{ version: 1, superseded: true }, { version: 2, superseded: false }]);
+
+      // The started athlete reads exactly what they read before the load.
+      expect(await getAthletePlanProgress(COACH, ATHLETE_ID, TRACK)).toEqual(before);
+
+      await insertBlock(client, 'blk-rev-2', { athleteId: ATHLETE_2_ID, source: v2.track_block_id });
+      const fresh = (await getAthletePlanProgress(COACH, ATHLETE_2_ID, TRACK))!;
+      expect(fresh.plans.map((plan) => plan.track_id)).toEqual([v2.track_id]);
+      expect(fresh.plans.map(daysAndMarks)).toEqual([[['Monday morning', null], ['Monday evening', null], ['Tuesday', null]]]);
     } finally {
       await client.end();
     }
