@@ -246,8 +246,8 @@ function withoutLaneHw(files: Record<string, string>): Record<string, string> {
   }
   out[TEMPLATES_CSV] = rewrite(files[TEMPLATES_CSV], (row) => !hwTemplateIds.has(row.template_id));
   // A P1CONTENT-1 page (2026-12-14, after lane HW) that links a lane HW drill does so by its own choice, labelled by
-  // its items draft mark; the drill goes with lane HW, so that step goes too. None of PR d's pages links one (PR a's
-  // Strength page links the Glute bridge as its step 2).
+  // its items draft mark; the drill goes with lane HW, so that step goes too: the easy run page (wtp_3fddf4d7eaf797)
+  // links the Wall calf raise as its step 3 (and PR a's Strength page the Glute bridge as its step 2).
   out[ITEMS_CSV] = rewrite(files[ITEMS_CSV], (row) => !hwTemplateIds.has(row.template_id)
     && !(P1CONTENT_PAGES.includes(row.template_id) && hwDrillIds.has(row.drill_id)));
   return out;
@@ -298,7 +298,8 @@ const CONTENT1_DRAFT = 'AI draft, lane CONTENT-1';
 const P1CONTENT_DRAFT = 'AI draft, lane P1CONTENT-1';
 /**
  * The P1CONTENT-1 pages whose lane W4-8 (and lane HW) links are the lane's own choice, new pages and rewrites alike:
- * exactly PR d's 11 (docs/content-review/phase1/PHASE1_PAGES_D_IDS.md). With PR a (#2748) the list is the two joined.
+ * exactly the 24 of PR d and its part 2 (docs/content-review/phase1/PHASE1_PAGES_D_IDS.md). With PR a (#2748) the list
+ * is the two joined.
  * A new page did not exist before lane W4-8 at all: it has stage_keys, so beforeFiles() leaves it out and the first case
  * counts it among the new templates (backboneTemplateIds, read from the files); only its steps on lane W4-8 drills are
  * dropped here, so the rest of the page plans as written. A rewritten page is a T1 Backbone template, counted the same way.
@@ -307,6 +308,9 @@ const P1CONTENT_PAGES = [
   'wtp_13859f719dd656', 'wtp_2a46bb0b7f2b98', 'wtp_42fb02a15e1899', 'wtp_5d852e1b01bd44', 'wtp_98ea97d14080c3', // new
   'wtp_df6a83de907263', 'wtp_f56ec03e8566f4', // new
   'wtp_43010f10a6b0b3', 'wtp_5303f3ce867b0c', 'wtp_6664906527b540', 'wtp_d359ba85193b3b', // rewritten
+  'wtp_0ee1b32c5dfe03', 'wtp_2b55206c7f8e1d', 'wtp_3fddf4d7eaf797', 'wtp_4d757fca541c2b', 'wtp_9271c7076030f2', // part 2, new
+  'wtp_b07ddcabcb0af1', 'wtp_c4ec35325a9042', 'wtp_ebc31b98ac5c5f', // part 2, new
+  'wtp_000d2b85b29bbb', 'wtp_485b1e28f6cf9a', 'wtp_73621edf20014a', 'wtp_996aa8be552ed0', 'wtp_c4ce7036fc104d', // part 2, rewritten
 ].sort();
 const LANE_W48_CONTACT: Record<string, Record<number, string>> = { wtp_c2c4bec001a56b: { 1: 'none' } };
 const LANE_W48_LINE = /typed line of (?:wtp_[0-9a-f]{14} step \d+)(?:, wtp_[0-9a-f]{14} step \d+)*: '([^]*)'$/;
