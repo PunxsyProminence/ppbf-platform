@@ -108,6 +108,8 @@ interface ShadowAIResult {
 // timed-out job poll, etc.) has no real evidence to grade -- always render
 // it as the flattest/least-shadowed tier rather than defaulting to blank.
 const NO_SERVER_EVIDENCE_TIER: ShadowEvidenceTier = 'RESEARCH_NEEDED';
+// The key a chat that has no saved session yet keeps its typed words under.
+const NEW_CHAT_DRAFT_KEY = '\u0000new-chat';
 
 // Darkest (most evidenced) to lightest (least evidenced) -- "the bigger the
 // shadow, the more authentic the message."
@@ -560,6 +562,15 @@ function ShadowChatPageContent() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const restoreAbortRef = useRef<AbortController | null>(null);
   const restoreRequestIdRef = useRef(0);
+  // Words typed in a chat stay with that chat (kept in this page's memory only). The box and the open
+  // chat as of the last render, for a restore that lands after the person typed on.
+  const draftsRef = useRef<Map<string, string>>(new Map());
+  const userInputRef = useRef('');
+  const openChatRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    userInputRef.current = userInput;
+    openChatRef.current = conversationId;
+  });
   // The reopened-pending watch (21G-F1) runs while this holds the id it was
   // started with; a new chat, another restore, a send or leaving the page
   // changes it and the watch ends.
@@ -913,6 +924,16 @@ function ShadowChatPageContent() {
   }
 
   function handleNewChat() {
+    // The words typed in the open saved chat wait for it; going back to that chat brings them back.
+    // A new chat has its own words too: from a saved chat they come back, and from a new chat the
+    // box is emptied as it always was and nothing is kept for it.
+    let newChatWords = '';
+    if (conversationId) {
+      if (userInput) draftsRef.current.set(conversationId, userInput);
+      else draftsRef.current.delete(conversationId);
+      newChatWords = draftsRef.current.get(NEW_CHAT_DRAFT_KEY) ?? '';
+    }
+    draftsRef.current.delete(NEW_CHAT_DRAFT_KEY);
     pendingWatchRef.current += 1;
     restoreRequestIdRef.current += 1;
     restoreAbortRef.current?.abort();
@@ -922,7 +943,7 @@ function ShadowChatPageContent() {
     setConversationAthleteId(undefined);
     setMessages([welcomeMessage()]);
     setHeavyBagMode(false);
-    setUserInput('');
+    setUserInput(newChatWords);
     setSessionNotice(undefined);
   }
 
@@ -997,6 +1018,15 @@ function ShadowChatPageContent() {
         });
       }
 
+      // The words in the box belong to the chat they were typed in: put them away under it, and show
+      // the chat just opened its own (or an empty box). Reopening the chat already open changes nothing.
+      const leaving = openChatRef.current ?? NEW_CHAT_DRAFT_KEY;
+      if (leaving !== session.conversationId) {
+        if (userInputRef.current) draftsRef.current.set(leaving, userInputRef.current);
+        else draftsRef.current.delete(leaving);
+        setUserInput(draftsRef.current.get(session.conversationId) ?? '');
+        draftsRef.current.delete(session.conversationId);
+      }
       setConversationId(session.conversationId);
       setConversationAthleteId(session.athleteId ?? undefined);
       setMessages(restoredMessages.length > 0 ? restoredMessages : [welcomeMessage()]);
