@@ -4,6 +4,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { forgetCelebrated, useAchievementCeremony } from './achievementCeremony';
 import useGymSound from './useGymSound';
+import {
+  RecognitionReadError,
+  addOlder,
+  joinFreshPage,
+  readNext,
+  readRecognitionPage,
+  type RecognitionCursor,
+} from './recognitionPages';
 import { apiBase } from '@/lib/apiBase';
 import { useRereadOnReturn } from './useRereadOnReturn';
 import { formatCalendarDay } from '@/lib/calendarDay';
@@ -121,6 +129,17 @@ export default function AthleteAchievements({
   const [completedSessions, setCompletedSessions] = useState(0);
   const [state, setState] = useState<LoadState>('loading');
   const [recognitionFailed, setRecognitionFailed] = useState(false);
+  // CAPS-2 (23F-F8): where "Show older" starts (the position of the LAST row shown), and its own state.
+  const [recognitionNext, setRecognitionNext] = useState<RecognitionCursor | null>(null);
+  const [olderState, setOlderState] = useState<'idle' | 'loading' | 'failed'>('idle');
+  const [olderShown, setOlderShown] = useState(false);
+  // The wall as one pair, for reads that finish after a render.
+  const wall = useRef<{ items: RecognitionItem[]; next: RecognitionCursor | null }>({ items: [], next: null });
+  // A read of the whole panel is out (loud or quiet): "Show older" does nothing until it lands.
+  const loadsOut = useRef(0);
+  const [loadOut, setLoadOut] = useState(false);
+  const wallListRef = useRef<HTMLUListElement | null>(null);
+  const focusRow = useRef<string | null>(null);
   // MENTOR-1 (23F-F5): a mentorship read that could not be read is said, not hidden.
   const [mentorshipFailed, setMentorshipFailed] = useState(false);
   const [savingProgram, setSavingProgram] = useState(false);
@@ -158,6 +177,10 @@ export default function AthleteAchievements({
     // numbered and only the newest lands, so an older answer never replaces a newer one.
     if (quiet && loudLoads.current > 0) return;
     const mine = ++newest.current;
+    loadsOut.current += 1;
+    setLoadOut(true);
+    // An older read still out is dropped by the number above: do not leave it on "Reading".
+    setOlderState((current) => (current === 'loading' ? 'idle' : current));
     if (!quiet) loudLoads.current += 1;
     // Set when the server refused the read (signed out, no longer allowed): a refusal drops the panel.
     let refused = false;
@@ -195,9 +218,28 @@ export default function AthleteAchievements({
          read, so a failed read gets one quiet line in place of that sentence.
          Mentorship has no empty sentence (the section hides when empty), but a failed read says so (MENTOR-1). */
       if (recognitionResponse.ok) {
-        const body = (await recognitionResponse.json()) as { items?: RecognitionItem[] };
+        const body = (await recognitionResponse.json()) as { items?: RecognitionItem[]; next?: unknown };
         if (signal?.aborted || newest.current !== mine) return;
-        setRecognitions(body.items ?? []);
+        const fresh = body.items ?? [];
+        let freshNext: RecognitionCursor | null = null;
+        try {
+          freshNext = readNext(body.next);
+        } catch {
+          freshNext = null;
+        }
+        // The same athlete's wall a moment later: new rows in front, every row shown stays, and
+        // "Show older" keeps the position of the last row shown. A page that shares no row with it,
+        // or another athlete, starts again from the fresh page and its own position.
+        const joined = readFor.current === athleteId
+          ? joinFreshPage(wall.current.items, wall.current.next, fresh, freshNext)
+          : { items: fresh, next: freshNext };
+        if (readFor.current !== athleteId) {
+          setOlderState('idle');
+          setOlderShown(false);
+        }
+        wall.current = joined;
+        setRecognitions(joined.items);
+        setRecognitionNext(joined.next);
         setRecognitionFailed(false);
       } else {
         setRecognitionFailed(true);
@@ -229,8 +271,50 @@ export default function AthleteAchievements({
       setState((current) => (quiet && sameAthlete && !refused && current === 'ready' ? current : 'unavailable'));
     } finally {
       if (!quiet) loudLoads.current -= 1;
+      loadsOut.current -= 1;
+      if (loadsOut.current <= 0) setLoadOut(false);
     }
   }, [athleteId]);
+
+  /** "Show older": the next page by the last row's position, under the rows shown. */
+  async function showOlder() {
+    const cursor = wall.current.next;
+    if (!cursor || !athleteId || loadsOut.current > 0 || olderState === 'loading') return;
+    // The same number as every read of the panel: a re-read that lands during this one drops it.
+    const mine = ++newest.current;
+    const forAthlete = athleteId;
+    setOlderState('loading');
+    setOlderShown(false);
+    try {
+      const page = await readRecognitionPage<RecognitionItem>(forAthlete, { before: cursor });
+      if (newest.current !== mine || readFor.current !== forAthlete) return;
+      const items = addOlder(wall.current.items, page.items);
+      focusRow.current = items.length > wall.current.items.length ? items[wall.current.items.length].recognition_id : null;
+      wall.current = { items, next: page.next };
+      setRecognitions(items);
+      setRecognitionNext(page.next);
+      setOlderState('idle');
+      setOlderShown(true);
+    } catch (error) {
+      if (newest.current !== mine) return;
+      // Only a refusal (signed out, not allowed, gone) drops the panel, as a refused first read does.
+      // A 400 is a fault in our own position, a 5xx or a dropped line is not known: the wall stays.
+      if (error instanceof RecognitionReadError && error.refused) {
+        setState('unavailable');
+        return;
+      }
+      setOlderState('failed');
+    }
+  }
+
+  // Focus the first row just added, so it does not fall back to the top of the page.
+  useEffect(() => {
+    if (!focusRow.current) return;
+    const id = focusRow.current;
+    focusRow.current = null;
+    const row = Array.from(wallListRef.current?.children ?? []).find((el) => el.getAttribute('data-recognition-id') === id);
+    (row as HTMLElement | undefined)?.focus();
+  }, [recognitions]);
 
   // On mount and whenever the screen comes back into view (REREAD-4), so a mark or a note another
   // person made shows without a reload.
@@ -457,14 +541,19 @@ export default function AthleteAchievements({
               : 'Nothing here yet. This fills up when a coach catches you doing something right.'}
           </p>
         ) : (
-          <ul className="mt-[var(--s3)] space-y-[var(--s3)]" role="list">
+          <ul ref={wallListRef} className="mt-[var(--s3)] space-y-[var(--s3)]" role="list">
             {recognitions.map((item) => {
               const phrase = recognitionPhrase(item.kind);
               const said = isFamily
                 ? phrase?.family ?? item.kind
                 : phrase?.said ?? item.kind;
               return (
-                <li key={item.recognition_id} className={NOTE_CARD(isFamily)}>
+                <li
+                  key={item.recognition_id}
+                  data-recognition-id={item.recognition_id}
+                  tabIndex={-1}
+                  className={NOTE_CARD(isFamily)}
+                >
                   {/* Typed on a card, not rendered as a system row: the hand
                       font is what makes it read as something a person wrote. */}
                   <p
@@ -493,6 +582,29 @@ export default function AthleteAchievements({
             })}
           </ul>
         )}
+
+        {/* Older ones exist: said in words, in the athlete's form and the family's, with no number. */}
+        {!recognitionFailed && recognitionNext ? (
+          <div className="mt-[var(--s3)]">
+            <p className={isFamily ? 't-muted' : 'text-[length:var(--t-md)] text-[color:var(--card-ink-muted)]'}>
+              {isFamily ? 'There are older ones from the coaches.' : 'There are older ones from your coaches.'}
+            </p>
+            {olderState === 'failed' ? (
+              <p className={isFamily ? 't-muted mt-[var(--s1)]' : 'mt-[var(--s1)] text-[length:var(--t-md)] text-[color:var(--card-ink-muted)]'}>
+                Older ones could not be read just now.
+              </p>
+            ) : null}
+            <button
+              type="button"
+              className="btn btn--ghost mt-[var(--s2)] disabled:cursor-not-allowed disabled:opacity-60"
+              disabled={loadOut || olderState === 'loading'}
+              onClick={() => void showOlder()}
+            >
+              {olderState === 'loading' ? 'Reading older ones…' : olderState === 'failed' ? 'Try again' : 'Show older'}
+            </button>
+          </div>
+        ) : null}
+        {olderShown ? <p role="status" className="t-muted mt-[var(--s2)]">Older ones are shown.</p> : null}
       </div>
 
       {/* ------------------------------------------------------------------ */}

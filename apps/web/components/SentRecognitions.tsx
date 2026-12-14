@@ -2,10 +2,16 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { apiBase } from '@/lib/apiBase';
 import { recognitionPhrase } from '@/src/shared/achievementPaths';
 import { formatGymDateNumeric } from '@/src/lib/gymTime';
 import type { RosterAthlete } from './CoachRecognitionPad';
+import {
+  RecognitionReadError,
+  addOlder,
+  joinFreshPage,
+  readRecognitionPage,
+  type RecognitionCursor,
+} from './recognitionPages';
 
 /**
  * WHAT HAS BEEN SAID TO ONE ATHLETE -- recognition read back for a coach
@@ -30,14 +36,23 @@ export interface SentRecognition {
   created_at: string;
 }
 
-/** More than a coach reads between rounds; the route keeps every one. */
+/** More than a coach reads between rounds; the route keeps every one, and "Show older" reads the next. */
 const SHOWN = 20;
 
 type Reading =
   | { state: 'idle' }
   | { state: 'loading' }
   | { state: 'failed' }
-  | { state: 'loaded'; items: SentRecognition[]; more: boolean };
+  | {
+    state: 'loaded';
+    items: SentRecognition[];
+    /** Where "Show older" starts: the position of the LAST row shown; null when nothing is older. */
+    next: RecognitionCursor | null;
+    /** An older read is out / did not come back. */
+    older: 'idle' | 'loading' | 'failed';
+    /** Older rows were just added: the one line said, with no count. */
+    olderShown: boolean;
+  };
 
 function isRecognitionOf(entry: unknown, athleteId: string): entry is SentRecognition {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
@@ -65,39 +80,91 @@ export default function SentRecognitions({
 }) {
   const [athleteId, setAthleteId] = useState('');
   const [reading, setReading] = useState<Reading>({ state: 'idle' });
+  // One number for both kinds of read (a first read and "Show older"): an
+  // answer counts only while it is the latest, so a re-read that lands during an
+  // older read is never joined to an older answer it was not asked for.
   const readSeq = useRef(0);
+  // A first (or re-) read is out: "Show older" does nothing until it lands.
+  const [firstReadOut, setFirstReadOut] = useState(false);
+  const listRef = useRef<HTMLUListElement | null>(null);
+  const focusRow = useRef<string | null>(null);
 
   // `quiet`: a re-read after a send keeps the list on screen until the new
   // answer lands, rather than blanking it to "Reading".
   const read = useCallback(async (id: string, quiet = false) => {
     const seq = ++readSeq.current;
     if (!id) {
+      setFirstReadOut(false);
       setReading({ state: 'idle' });
       return;
     }
+    setFirstReadOut(true);
     if (!quiet) setReading({ state: 'loading' });
     try {
-      const response = await fetch(
-        // One more than is shown, so "older ones are kept" is said only when there is one.
-        `${apiBase()}/api/pilot/achievements/recognition?athlete_id=${encodeURIComponent(id)}&limit=${SHOWN + 1}`,
-        { method: 'GET', credentials: 'include' },
-      );
-      if (!response.ok) throw new Error('unreadable');
-      const payload = (await response.json()) as { ok?: unknown; items?: unknown } | null;
-      if (
-        !payload
-        || payload.ok !== true
-        || !Array.isArray(payload.items)
-        || !payload.items.every((entry) => isRecognitionOf(entry, id))
-      ) {
-        throw new Error('unreadable');
-      }
-      const items = payload.items as SentRecognition[];
-      if (readSeq.current === seq) setReading({ state: 'loaded', items: items.slice(0, SHOWN), more: items.length > SHOWN });
+      const page = await readRecognitionPage<SentRecognition>(id, {
+        limit: SHOWN,
+        isRow: (entry): entry is SentRecognition => isRecognitionOf(entry, id),
+      });
+      if (readSeq.current !== seq) return;
+      setFirstReadOut(false);
+      setReading((previous) => {
+        // A re-read after a send: the new rows go in front by id and the older
+        // rows already loaded stay, if the pages meet; else start again.
+        if (quiet && previous.state === 'loaded') {
+          const joined = joinFreshPage(previous.items, previous.next, page.items, page.next);
+          return { state: 'loaded', items: joined.items, next: joined.next, older: 'idle', olderShown: false };
+        }
+        return { state: 'loaded', items: page.items, next: page.next, older: 'idle', olderShown: false };
+      });
     } catch {
-      if (readSeq.current === seq) setReading({ state: 'failed' });
+      if (readSeq.current === seq) {
+        setFirstReadOut(false);
+        setReading({ state: 'failed' });
+      }
     }
   }, []);
+
+  /** "Show older": the next page by the last row's position, under the rows shown. */
+  async function showOlder() {
+    if (reading.state !== 'loaded' || !reading.next || firstReadOut || reading.older === 'loading') return;
+    const id = athleteId;
+    const cursor = reading.next;
+    const seq = ++readSeq.current;
+    setReading({ ...reading, older: 'loading', olderShown: false });
+    try {
+      const page = await readRecognitionPage<SentRecognition>(id, {
+        limit: SHOWN,
+        before: cursor,
+        isRow: (entry): entry is SentRecognition => isRecognitionOf(entry, id),
+      });
+      if (readSeq.current !== seq) return;
+      setReading((previous) => {
+        if (previous.state !== 'loaded') return previous;
+        const items = addOlder(previous.items, page.items);
+        focusRow.current = items.length > previous.items.length ? items[previous.items.length].recognition_id : null;
+        return { state: 'loaded', items, next: page.next, older: 'idle', olderShown: true };
+      });
+    } catch (error) {
+      if (readSeq.current !== seq) return;
+      // Only a refusal (signed out, not allowed, gone) drops the list. A 400 is a
+      // fault in our own position, a 5xx or a dropped line is not known: the rows
+      // stay and the older ones are offered again.
+      if (error instanceof RecognitionReadError && error.refused) {
+        setReading({ state: 'failed' });
+        return;
+      }
+      setReading((previous) => (previous.state === 'loaded' ? { ...previous, older: 'failed', olderShown: false } : previous));
+    }
+  }
+
+  // Focus the first row just added, so it does not fall back to the top of the page.
+  useEffect(() => {
+    if (!focusRow.current || reading.state !== 'loaded') return;
+    const id = focusRow.current;
+    focusRow.current = null;
+    const row = Array.from(listRef.current?.children ?? []).find((el) => el.getAttribute('data-recognition-id') === id);
+    (row as HTMLElement | undefined)?.focus();
+  }, [reading]);
 
   const lastKey = useRef(reloadKey);
   useEffect(() => {
@@ -171,10 +238,12 @@ export default function SentRecognitions({
 
       {reading.state === 'loaded' && reading.items.length > 0 ? (
         <>
-          <ul className="mt-[var(--s3)] space-y-[var(--s2)]" aria-label={`Recognition sent to ${name}, newest first`}>
+          <ul ref={listRef} className="mt-[var(--s3)] space-y-[var(--s2)]" aria-label={`Recognition sent to ${name}, newest first`}>
             {reading.items.map((item) => (
               <li
                 key={item.recognition_id}
+                data-recognition-id={item.recognition_id}
+                tabIndex={-1}
                 className="rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s3)]"
               >
                 <p className="t-body font-semibold">
@@ -187,11 +256,23 @@ export default function SentRecognitions({
               </li>
             ))}
           </ul>
-          {reading.more ? (
-            <p className="t-body mt-[var(--s2)] text-[color:var(--bone-400)]">
-              Only the newest {SHOWN} are shown here. Older ones are kept.
-            </p>
+          {reading.next ? (
+            <div className="mt-[var(--s2)]">
+              <p className="t-body text-[color:var(--bone-400)]">The newest are shown here. Older ones are kept.</p>
+              {reading.older === 'failed' ? (
+                <p className="t-body mt-[var(--s1)]">Older ones could not be read just now.</p>
+              ) : null}
+              <button
+                type="button"
+                className="btn btn--ghost mt-[var(--s2)] disabled:cursor-not-allowed disabled:opacity-60"
+                disabled={firstReadOut || reading.older === 'loading'}
+                onClick={() => void showOlder()}
+              >
+                {reading.older === 'loading' ? 'Reading older ones…' : reading.older === 'failed' ? 'Try again' : 'Show older'}
+              </button>
+            </div>
           ) : null}
+          {reading.olderShown ? <p role="status" className="t-body mt-[var(--s2)]">Older ones are shown.</p> : null}
         </>
       ) : null}
     </section>
