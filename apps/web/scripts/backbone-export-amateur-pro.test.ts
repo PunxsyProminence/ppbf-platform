@@ -358,12 +358,13 @@ describe('the committed amateur + pro rows', () => {
   const trackIds = new Set(tracks.map((row) => row.track_id));
   const items = rows(ITEMS).filter((row) => templateIds.has(row.template_id));
 
-  it('are 81 templates, 320 items, 14 tracks, 16 blocks and 498 block sessions, with blocks 8, 3, 3 and 2 per track', () => {
+  it('are 81 templates, 320 items, 14 tracks, 16 blocks and 745 block sessions, with blocks 8, 3, 3 and 2 per track', () => {
     // 81 templates since P1CONTENT-1 PR d and its batch 4 and 5 follow-up (15 new Phase 1 pages, 9 one-line pages rewritten);
     // 162 items as exported, 170 after PR a rewrote the Scenario B Friday (1 -> 9 steps), 320 with PR d's pages.
+    // 498 block sessions as exported, 745 after PR b rebuilt blocks 2 and 3 of trk_eaa2ecb5091bff from the day map (455 rows -> 702).
     expect([templates.length, items.length, tracks.length]).toEqual([81, 320, 14]);
     const blocks = rows(BLOCKS).filter((row) => trackIds.has(row.track_id));
-    expect([blocks.length, rows(SESSIONS).filter((row) => trackIds.has(row.track_id)).length]).toEqual([16, 498]);
+    expect([blocks.length, rows(SESSIONS).filter((row) => trackIds.has(row.track_id)).length]).toEqual([16, 745]);
     const perTrack: Record<string, number> = {};
     for (const row of blocks) perTrack[row.track_id] = (perTrack[row.track_id] ?? 0) + 1;
     expect(perTrack).toEqual({ trk_2e224d9fc9f63c: 3, trk_89c3ba325a7e0d: 2, trk_a5e16184502c0f: 8, trk_eaa2ecb5091bff: 3 });

@@ -60,6 +60,8 @@ describe('Class plans page', () => {
       url.includes('?track=') ? json({ track: DETAIL }) : json({ tracks: [SUMMARY] })) as unknown as typeof fetch;
     render(<ClassPlansPage />);
     expect(await screen.findByText('8-Week Non-Contact Boxing Pilot Program')).toBeInTheDocument();
+    // day_count counts rows, and a Phase 1 day can hold a morning and an evening row (P1CONTENT-1 PR b).
+    expect(screen.getByText('8 weeks · 40 sessions · all ages')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Open plan' }));
 
     expect(await screen.findByText('Week 1: Hold Position')).toBeInTheDocument();

@@ -185,7 +185,7 @@ function ClassPlans() {
               <h3 className="t-command text-[length:var(--t-md)]">{track.name}</h3>
               <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
                 {track.duration_weeks !== null ? `${track.duration_weeks} weeks` : `${track.block_count} blocks`}
-                {` · ${track.day_count} days · ${track.age_band}`}
+                {` · ${track.day_count} sessions · ${track.age_band}`}
               </p>
               <button
                 type="button"
