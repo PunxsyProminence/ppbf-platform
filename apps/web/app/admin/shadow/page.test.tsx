@@ -1032,3 +1032,73 @@ describe('ADMINFORMS-1b: a refused or unknown Approve or Reject is shown on the 
     expect((await screen.findByTestId('row-notice')).textContent).toContain('not imported yet');
   });
 });
+
+describe('ADMINFORMS-1b: accepted, but the read-back fails', () => {
+  it('Approve: says the server accepted it and the queue could not be read again', async () => {
+    let reads = 0;
+    await openConsole([queueEntry], {
+      '/shadow/review-projection': async () => {
+        reads += 1;
+        return reads > 1 ? notOk() : jsonResponse({ ok: true, queue: [queueEntry] });
+      },
+      '/intake/review-action': async () => jsonResponse({ ok: true }),
+    });
+    viewFirst();
+    await screen.findByTestId('record-status');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'APPROVE' }));
+    });
+    expect((await screen.findByTestId('row-notice')).textContent).toContain('The server accepted this, but the queue could not be read again');
+  });
+
+  it('a telemetry-only failure after an accepted Approve does not blame the queue', async () => {
+    let telemetryReads = 0;
+    await openConsole([queueEntry], {
+      '/shadow/telemetry': async () => {
+        telemetryReads += 1;
+        return telemetryReads > 1 ? notOk() : jsonResponse({ ok: true, telemetry: [] });
+      },
+      '/intake/review-action': async () => jsonResponse({ ok: true }),
+    });
+    viewFirst();
+    await screen.findByTestId('record-status');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'APPROVE' }));
+    });
+    await waitFor(() => expect(pageText()).toContain('Backend approval recorded'));
+    expect(screen.queryByTestId('row-notice')).toBeNull();
+  });
+
+  it('Promote: the server accepted, the queue read fails: the row says so and the used notes are cleared', async () => {
+    let reads = 0;
+    await openConsole([{ ...queueEntry, status: 'approved' }], {
+      '/shadow/review-projection': async () => {
+        reads += 1;
+        return reads > 1 ? notOk() : jsonResponse({ ok: true, queue: [{ ...queueEntry, status: 'approved' }] });
+      },
+      '/intake/review-action': async () => jsonResponse({ ok: true }),
+    });
+    viewFirst();
+    fireEvent.change(await screen.findByLabelText('Notes'), { target: { value: '{"athlete_id":"a-1"}' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'IMPORT' }));
+    });
+    expect((await screen.findByTestId('row-notice')).textContent).toContain('The server accepted this');
+    // The server used the notes, so the box is empty even though the re-read failed.
+    expect(notesBox().value).toBe('');
+  });
+
+  it('a Reject refused with a 4xx shows the words and keeps the typed notes', async () => {
+    await openConsole([queueEntry], {
+      '/intake/review-action': async () => jsonResponse({ error: 'Not allowed for this case.' }, false, 403),
+    });
+    viewFirst();
+    fireEvent.change(await screen.findByLabelText('Notes'), { target: { value: 'my reason' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'REJECT' }));
+    });
+    expect((await screen.findByTestId('row-notice')).textContent).toBe('Reject refused: Not allowed for this case.');
+    expect(notesBox().value).toBe('my reason');
+  });
+});
+

@@ -1487,7 +1487,12 @@ export default function AdminShadowConsolePage() {
   // Only a 4xx is a refusal. A 5xx or a dropped connection leaves the result
   // not known. An OK reply is the server's answer; if the queue then cannot be
   // read again that is a separate, named failure.
-  async function sendReviewAction(body: Record<string, unknown>, refusal: new (message: string) => Error, fallback: string) {
+  async function sendReviewAction(
+    body: Record<string, unknown>,
+    refusal: new (message: string) => Error,
+    fallback: string,
+    onAccepted: () => void,
+  ) {
     let response: Response;
     try {
       response = await fetch(`${apiBase()}/api/pilot/intake/review-action`, {
@@ -1504,11 +1509,19 @@ export default function AdminShadowConsolePage() {
       if (response.status < 500) throw new refusal(payload.error || fallback);
       throw new ResultUnknown();
     }
+    // The server answered OK: the notes were used, whatever the re-read does.
+    onAccepted();
     try {
       await refreshBackendQueue();
-      await refreshShadowOperationalReads();
     } catch {
       throw new ReadbackFailed();
+    }
+    // The telemetry and authority streams are other panels' reads. They set
+    // their own unavailable state; their failure says nothing about the queue.
+    try {
+      await refreshShadowOperationalReads();
+    } catch {
+      // not the queue's failure
     }
     return payload;
   }
@@ -1516,6 +1529,9 @@ export default function AdminShadowConsolePage() {
   // After a result that is not known: read the queue again and say what the
   // record shows, never "saved" or "not saved".
   async function describeUnknown(item: IntakeItem, action: RowAction): Promise<string> {
+    if (gymReads !== true) {
+      return 'It is not known whether this went through, and the queue could not be read again to check.';
+    }
     try {
       const fresh = await refreshBackendQueue();
       const now = fresh.find((entry) => entry.intakeCaseId === item.intakeCaseId);
@@ -1534,9 +1550,11 @@ export default function AdminShadowConsolePage() {
       { intake_case_id: item.intakeCaseId, action: backendAction, notes: sentNotes },
       ReviewRefusal,
       `Failed to ${backendAction} intake case`,
+      // Used: a Reject is final. An Approve keeps the notes, because Promote reads them next.
+      () => {
+        if (backendAction === 'reject') clearNotesIfUnchanged(item.intakeCaseId, sentNotes);
+      },
     );
-    // Used: a Reject is final. An Approve keeps the notes, because Promote reads them next.
-    if (backendAction === 'reject') clearNotesIfUnchanged(item.intakeCaseId, sentNotes);
   }
 
   async function processPromotion(item: IntakeItem) {
@@ -1566,9 +1584,9 @@ export default function AdminShadowConsolePage() {
       },
       PromoteRefusal,
       'Promotion failed',
+      // Used: the notes were the promotion payload and it is now in the records.
+      () => clearNotesIfUnchanged(item.intakeCaseId, sentNotes),
     );
-    // Used: the notes were the promotion payload and it is now in the records.
-    clearNotesIfUnchanged(item.intakeCaseId, sentNotes);
     return promotePayload;
   }
 
@@ -1663,6 +1681,9 @@ export default function AdminShadowConsolePage() {
         setPromoteRefusals((current) => ({ ...current, [item.id]: error.message }));
       } else if (error instanceof ResultUnknown) {
         unknownNotice = await describeUnknown(item, 'promote');
+        setRowNotices((current) => ({ ...current, [item.id]: unknownNotice }));
+      } else if (error instanceof ReadbackFailed) {
+        unknownNotice = 'The server accepted this, but the queue could not be read again to show it. Reload the queue to see the record.';
         setRowNotices((current) => ({ ...current, [item.id]: unknownNotice }));
       }
       appendConsoleLog({
