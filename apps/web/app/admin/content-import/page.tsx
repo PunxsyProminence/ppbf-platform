@@ -5,6 +5,7 @@ import { useRef, useState } from 'react';
 import RefusalStamp from '@/components/RefusalStamp';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
+import { notUtf8Message, readUtf8 } from '@/src/server/pilot/contentImport/encoding';
 import type { PlanUnitView, PlanView } from '@/src/server/pilot/contentImport/upload';
 import BackHome from '@/components/BackHome';
 
@@ -173,13 +174,14 @@ function trimTrailingPeriod(message: string): string {
 }
 
 /* FileReader rather than File.text(): the same answer in every browser the
-   gym has, and in the test DOM, which has no File.text(). */
-function readText(file: File): Promise<string> {
+   gym has, and in the test DOM, which has no File.text(). Bytes, not readAsText,
+   so a file that is not UTF-8 is seen and refused rather than loaded with "\uFFFD" (34A-F1). */
+function readBytes(file: File): Promise<Uint8Array> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onload = () => resolve(reader.result instanceof ArrayBuffer ? new Uint8Array(reader.result) : new Uint8Array());
     reader.onerror = () => reject(reader.error ?? new Error('unreadable'));
-    reader.readAsText(file);
+    reader.readAsArrayBuffer(file);
   });
 }
 
@@ -308,12 +310,19 @@ function ContentImportScreen() {
     setHandBack(null);
     setReading(true);
     try {
-      const read = await Promise.all(chosen.map(async (file) => ({
-        name: file.name,
-        text: isCsv(file.name) ? await readText(file) : '',
-        bytes: file.size,
-      })));
-      setFiles(read);
+      const read = await Promise.all(chosen.map(async (file) => {
+        if (!isCsv(file.name)) return { name: file.name, text: '', bytes: file.size, notUtf8: null };
+        const { text, badLines } = readUtf8(await readBytes(file));
+        return { name: file.name, text, bytes: file.size, notUtf8: badLines.length > 0 ? notUtf8Message(file.name, badLines) : null };
+      }));
+      const refused = read.find((file) => file.notUtf8 !== null);
+      if (refused) {
+        // Before anything is checked or written: the whole choice goes, so a half-loaded package cannot be sent.
+        setFiles([]);
+        setResult({ kind: 'refused', during: 'check', httpStatus: 400, message: refused.notUtf8 ?? '' });
+        return;
+      }
+      setFiles(read.map(({ name, text, bytes }) => ({ name, text, bytes })));
     } catch {
       setFiles([]);
       setResult({ kind: 'refused', during: 'check', httpStatus: 400, message: 'one of the files could not be read on this device' });

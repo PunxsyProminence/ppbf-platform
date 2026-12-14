@@ -5,6 +5,7 @@ import {
   completeJob,
   enqueueJob,
   failJob,
+  findActiveJobForRequest,
   getJobsForActor,
   getJobStatusForActor,
   JOB_LIST_BATCH_ROWS,
@@ -358,5 +359,48 @@ describe('SHADOW job queue safeguards', () => {
     // Pending and running rows are never retention targets.
     expect(sql).not.toContain("'pending'");
     expect(sql).not.toContain("'running'");
+  });
+});
+
+
+describe('findActiveJobForRequest (34C-F3)', () => {
+  const lookup = { jobType: 'film_study' as const, videoSessionId: 'vs-1', subjectId: 'athlete-1' };
+  const running = { job_id: 'job-9', job_type: 'film_study', account_id: 'coach-1', subject_id: 'athlete-1', status: 'running' };
+
+  beforeEach(() => {
+    mockQuery.mockReset();
+    mockAssertSubjectAccess.mockReset();
+    mockAssertSubjectAccess.mockResolvedValue(undefined as never);
+  });
+
+  it('asks only for this gym, this video, this athlete, waiting or running', async () => {
+    mockQuery.mockResolvedValueOnce([] as never);
+    await expect(findActiveJobForRequest(coach, lookup)).resolves.toBeNull();
+    const [sql, params] = mockQuery.mock.calls[0] as [string, unknown[]];
+    expect(sql).toContain("status IN ('pending', 'running')");
+    expect(sql).toContain("input_payload ->> 'videoSessionId'");
+    expect(params).toEqual(['org-1', 'film_study', 'vs-1', 'athlete-1']);
+  });
+
+  it("hands back the owner's running job", async () => {
+    mockQuery.mockResolvedValueOnce([running] as never);
+    await expect(findActiveJobForRequest(coach, lookup)).resolves.toEqual({ jobId: 'job-9', status: 'running' });
+  });
+
+  it("never names another coach's job to a coach who may not open it", async () => {
+    mockQuery.mockResolvedValueOnce([{ ...running, account_id: 'coach-2' }] as never);
+    await expect(findActiveJobForRequest(coach, lookup)).resolves.toBeNull();
+  });
+
+  it('an organization admin may be handed a coach\'s job', async () => {
+    mockQuery.mockResolvedValueOnce([{ ...running, account_id: 'coach-2', status: 'pending' }] as never);
+    const admin = { ...coach, accountId: 'admin-1', role: 'organization_admin' as const };
+    await expect(findActiveJobForRequest(admin, lookup)).resolves.toEqual({ jobId: 'job-9', status: 'pending' });
+  });
+
+  it('never names a job whose athlete the actor can no longer read', async () => {
+    mockQuery.mockResolvedValueOnce([running] as never);
+    mockAssertSubjectAccess.mockRejectedValueOnce(new Error('Forbidden'));
+    await expect(findActiveJobForRequest(coach, lookup)).resolves.toBeNull();
   });
 });

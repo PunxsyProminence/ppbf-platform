@@ -120,6 +120,11 @@ function labelled(items: readonly JobItem[]): Array<{ href: string; label: strin
   });
 }
 
+/** The "Not known whether ..." lines setBarrierReportHandled shows after a lost reply or a server error. */
+function isBarrierNotKnownLine(line: string): boolean {
+  return line.startsWith('Not known whether ');
+}
+
 /**
  * The four jobs and More on the coach home. Display only, like every menu: it
  * decides no gate, and each page keeps its own.
@@ -1635,6 +1640,11 @@ export default function CoachWorkspace() {
       setBarrierReportsReadAt(readAt);
       // A write's failure line belongs to the state it failed against; a fresh read replaces it.
       if (!signal) setBarrierHandledErrors({});
+      // 34C-F2: a "not known" line is answered once the list is read; the row now shows what the
+      // server stored. A background read still leaves a refusal the coach has not read.
+      else setBarrierHandledErrors((prev) => (Object.values(prev).some(isBarrierNotKnownLine)
+        ? Object.fromEntries(Object.entries(prev).map(([id, line]) => [id, isBarrierNotKnownLine(line) ? '' : line]))
+        : prev));
     } catch (error) {
       if (superseded()) return;
       // Never fall through to the "no reports" line: a coach reading that
@@ -2354,6 +2364,8 @@ export default function CoachWorkspace() {
       });
       const payload = (await response.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
       if (response.ok && payload === null) throw new Error('reply unreadable');
+      // 34C-F1: a server error may have come after the write was stored, so it is a lost reply, not "not marked".
+      if (response.status >= 500) throw new Error('server error');
       if (!response.ok || !payload?.ok) {
         setBarrierHandledErrors((prev) => ({ ...prev, [noteId]: refusalWords({ error: payload?.error, status: response.status }, {}, failed) }));
         return;

@@ -582,6 +582,44 @@ export async function enqueueJob(input: CreateJobInput): Promise<string> {
   return row.job_id;
 }
 
+export interface ActiveJobLookup {
+  jobType: JobType;
+  /** Compared with input_payload->>'videoSessionId'. */
+  videoSessionId: string;
+  subjectId: string | null;
+}
+
+/**
+ * 34C-F3: a job already waiting or running for the SAME request (same gym, same job type, same
+ * video, same athlete), if the actor may open it. A job the actor may not open is never named:
+ * the caller starts a new request as it always did. Two requests in the same instant can still
+ * both start; there is no lock here and no database change.
+ */
+export async function findActiveJobForRequest(
+  actor: ActorIdentity,
+  lookup: ActiveJobLookup,
+): Promise<{ jobId: string; status: 'pending' | 'running' } | null> {
+  const rows = await query<JobAccessRow & { status: string }>(
+    `SELECT job_id, job_type, account_id, subject_id, status
+     FROM pilot.shadow_jobs
+     WHERE organization_id = $1
+       AND job_type = $2
+       AND status IN ('pending', 'running')
+       AND expires_at > NOW()
+       AND input_payload ->> 'videoSessionId' = $3
+       AND subject_id IS NOT DISTINCT FROM $4
+     ORDER BY created_at ASC
+     LIMIT 20`,
+    [actor.organizationId, lookup.jobType, lookup.videoSessionId, lookup.subjectId],
+  );
+  for (const row of rows) {
+    if (await actorCanAccessJob(actor, row)) {
+      return { jobId: row.job_id, status: row.status === 'running' ? 'running' : 'pending' };
+    }
+  }
+  return null;
+}
+
 // Terminal rows are not history the product reads -- completed output is
 // adopted into the conversation at poll time, and failed/cancelled rows only
 // matter while someone might still ask about them. Before this sweep existed
