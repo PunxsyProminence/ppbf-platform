@@ -8,12 +8,12 @@ import {
   bulkUpsertSchedulerAttendance,
   listRegisteredAthleteIdsForClass,
   listSchedulerStore,
-  parseSchedulerReadScope,
   upsertSchedulerAttendance,
   type SchedulerAttendance,
 } from './schedulerDb';
 import { query, withTransaction } from './db';
 import { ValidationError } from './errors';
+import { parseSchedulerReadScope } from './schedulerReadScope';
 
 const mockQuery = query as jest.Mock;
 

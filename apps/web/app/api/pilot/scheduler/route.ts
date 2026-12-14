@@ -36,7 +36,6 @@ import {
   listRegisteredAthleteIdsForClass,
   listSchedulerStore,
   markSchedulerRegistrationReviewed,
-  parseSchedulerReadScope,
   registerForClassTransactionally,
   resolveSchedulerCoachingRequest,
   restoreSchedulerClass,
@@ -59,6 +58,7 @@ import {
   coverTakenAtMs,
   type CancelActor,
 } from '@/src/server/pilot/schedulerCancelRule';
+import { parseSchedulerReadScope } from '@/src/server/pilot/schedulerReadScope';
 import { SESSION_MAX_MINUTES } from '@/src/server/pilot/sessionLength';
 import {
   readStaffHoldWarning,
