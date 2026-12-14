@@ -175,8 +175,9 @@ describe('36-F4: a moved time must still be to come (App Overwatch on #2738)', (
       .toBe('time_passed');
   });
 
-  test('a moved time that ends after now is allowed, even one that has started', () => {
-    expect(classEditRefusal(office, facts(), CLASS, { ...CLASS, start_at: at(NOW - HOUR), end_at: at(NOW + 1) })).toBeNull();
+  test('a moved end that is still to come is allowed on a class under way (its start left alone)', () => {
+    const running = facts({ nowMs: Date.parse(CLASS.start_at) + 1 });
+    expect(classEditRefusal(office, running, CLASS, { ...CLASS, end_at: at(Date.parse(CLASS.start_at) + 2) })).toBeNull();
   });
 
   test('"now" is the database clock in the facts, not this machine\'s clock', () => {
@@ -219,5 +220,46 @@ describe('36-F5: a class that already holds what was sent is unchanged (App Over
     expect(classEditRefusal(ownCoach, { ...afterFirst, isPrivateSession: true }, CLASS, retitled)).toBe('private_session_office');
     expect(classEditRefusal(office, { ...afterFirst, status: 'cancelled' }, CLASS, retitled)).toBe('cancelled');
     expect(classEditRefusal(office, { ...afterFirst, ended: true }, CLASS, retitled)).toBe('ended');
+  });
+});
+
+describe('PR d item 1: a start moved into the past (App Overwatch on #2756)', () => {
+  const at = (ms: number) => new Date(ms).toISOString();
+
+  test('moving a future class\'s start to a time already gone is refused, though its end is still to come', () => {
+    const startGone = { ...CLASS, start_at: at(NOW - HOUR), end_at: at(NOW + HOUR) };
+    expect(classEditRefusal(office, facts(), CLASS, startGone)).toBe('time_passed');
+    expect(classEditRefusal(ownCoach, facts(), CLASS, startGone)).toBe('time_passed');
+    // A start of exactly now has passed.
+    expect(classEditRefusal(office, facts(), CLASS, { ...startGone, start_at: at(NOW) })).toBe('time_passed');
+  });
+
+  test('a start moved to a time still to come is allowed, by the database clock in the facts', () => {
+    const later = { ...CLASS, start_at: at(NOW + 1), end_at: at(NOW + HOUR) };
+    expect(classEditRefusal(office, facts(), CLASS, later)).toBeNull();
+    expect(classEditRefusal(office, facts({ nowMs: NOW + 1 }), CLASS, later)).toBe('time_passed');
+  });
+
+  test('an edit that leaves the start alone is judged as now: a class under way changes its place or places', () => {
+    const running = facts({ nowMs: Date.parse(CLASS.start_at) + 1 });
+    expect(classEditRefusal(office, running, CLASS, { ...CLASS, location: 'Ring two' })).toBeNull();
+    expect(classEditRefusal(office, running, CLASS, { ...CLASS, capacity: 14 })).toBeNull();
+  });
+});
+
+describe('PR d item 3: a private session is held to booking\'s length limit', () => {
+  const at = (ms: number) => new Date(ms).toISOString();
+  const privateSession = facts({ isPrivateSession: true, registered: 1, current: { ...CLASS, title: 'Private session', capacity: 1 } });
+  const opened = privateSession.current;
+  const start = Date.parse(CLASS.start_at);
+  const MINUTE = 60 * 1000;
+
+  test('an end moved past 480 minutes after the start is refused; 480 exactly is allowed', () => {
+    expect(classEditRefusal(office, privateSession, opened, { ...opened, end_at: at(start + 481 * MINUTE) })).toBe('session_too_long');
+    expect(classEditRefusal(office, privateSession, opened, { ...opened, end_at: at(start + 480 * MINUTE) })).toBeNull();
+  });
+
+  test('a class that is not a private session keeps no such limit', () => {
+    expect(classEditRefusal(office, facts(), CLASS, { ...CLASS, end_at: at(start + 600 * MINUTE) })).toBeNull();
   });
 });

@@ -1,9 +1,9 @@
 'use client';
 
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
-import { formatGymDay, gymDayIso } from '@/src/lib/gymTime';
+import { formatGymDay } from '@/src/lib/gymTime';
 
 /*
  * One number for three of the imported physical tests, for ONE athlete (TESTREC-1 PR b, D1: an AI
@@ -65,8 +65,18 @@ export default function ImportedTestsPanel({ athleteId, athleteName, tests, resu
   const [saving, setSaving] = useState(false);
   // TESTPANELS-1: one request key per press of save, sent again on a retry while what is sent is
   // unchanged, so a lost reply cannot record the result twice. A refusal (4xx) wrote nothing.
-  const pending = useRef<{ key: string; body: string; on: string | undefined } | null>(null);
+  const pending = useRef<{ key: string; body: string } | null>(null);
   const unknownSave = useRef(false);
+  // TESTPANELS-2 (36-F7): set inside the effect. A save that finishes after the coach chose another
+  // athlete tells nobody to read again.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  // The test chosen now, read when a save finishes.
+  const liveTestId = useRef(testId);
+  useEffect(() => { liveTestId.current = testId; }, [testId]);
 
   const heading = (text: string) => `${text}${athleteName ? ` for ${athleteName}` : ''}`;
   const day = (iso: string) => formatGymDay(iso) ?? iso;
@@ -103,20 +113,20 @@ export default function ImportedTestsPanel({ athleteId, athleteName, tests, resu
     const bodyText = JSON.stringify(fields);
     const reuse = pending.current?.body === bodyText ? pending.current : null;
     const key = reuse ? reuse.key : newKey();
-    // A blank date means today: pin which day at the first press, so a retry after gym midnight
-    // asks for the same day and finds its own row.
-    const on = reuse ? reuse.on : date || gymDayIso() || undefined;
+    // TESTPANELS-2 (36-F9): a blank date is sent blank and the server uses its own gym day; a retry
+    // finds its own row by the key.
     if (!reuse) unknownSave.current = false;
-    pending.current = { key, body: bodyText, on };
+    pending.current = { key, body: bodyText };
+    const sentTestId = chosen.protocol_id;
     // A lost reply is not "not saved". Say it is not known and ask the page to read again. This panel
     // is not told whether that read worked, so it does not claim it did: it points at the list below.
     const lostReply = async () => {
       unknownSave.current = true;
       setMessage({ tone: 'error', text: 'Not known whether this saved. Reading the list again...' });
-      await Promise.resolve(onSaved()).catch(() => undefined);
+      if (mounted.current) await Promise.resolve(onSaved()).catch(() => undefined);
       setMessage({
         tone: 'error',
-        text: 'Not known whether this saved. Look for this result under "Other physical test results" below; if the list looks out of date, refresh the page. Pressing Save again records it only if the first try did not.',
+        text: 'Not known whether this saved. Look for this result under "Other physical test results" below; if the list looks out of date, refresh the page. Pressing Save again records it only if the first try did not. If you change anything, it is saved as a new result.',
       });
     };
     setSaving(true);
@@ -126,7 +136,7 @@ export default function ImportedTestsPanel({ athleteId, athleteName, tests, resu
         method: 'POST',
         credentials: 'include',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...fields, administered_on: on, request_key: key }),
+        body: JSON.stringify({ ...fields, request_key: key }),
       });
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
       if (!response.ok) {
@@ -143,8 +153,9 @@ export default function ImportedTestsPanel({ athleteId, athleteName, tests, resu
       const afterLostReply = unknownSave.current;
       unknownSave.current = false;
       // Clear only what was sent: a number typed while the save ran stays.
-      setValue((v) => (v === sentValue ? '' : v));
-      await Promise.resolve(onSaved()).catch(() => undefined);
+      // TESTPANELS-2 (36-F12): the number goes only while the test chosen is still the one sent.
+      if (liveTestId.current === sentTestId) setValue((v) => (v === sentValue ? '' : v));
+      if (mounted.current) await Promise.resolve(onSaved()).catch(() => undefined);
       setMessage({ tone: 'ok', text: afterLostReply ? 'Result saved. It is recorded once.' : 'Result saved.' });
     } catch {
       await lostReply();

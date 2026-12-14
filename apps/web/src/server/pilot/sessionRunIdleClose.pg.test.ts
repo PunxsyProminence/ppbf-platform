@@ -70,6 +70,7 @@ jest.mock('./db', () => ({
 
 import { listGymTvs, mintGymTvPairCode, readGymTvSession, redeemGymTvPairCode, sendRunToGymTv } from './gymTvs';
 import {
+  finishSessionScriptRun,
   getLiveRunForCoach,
   listSettledRunsForOrganization,
   setSessionScriptRunShowOnWall,
@@ -451,6 +452,43 @@ describe('a live session idle for three hours closes itself (D2)', () => {
     const theirRun = await liveRunStarted(gym, 4, gym.otherCoach);
     expect(await getLiveRunForCoach(gym.organizationId, gym.coach)).toBeNull();
     expect((await runRow(theirRun)).run_state).toBe('abandoned');
+  });
+});
+
+// WEEKONE-1 PR b: the finished read carries the delivered version's block contact levels in running
+// order (for "Planned contact: Light technical contact in 1 of 7 blocks"), and null for a plain session.
+describe('the finished read carries the plan\'s block levels (WEEKONE-1 PR b)', () => {
+  test('a scripted run carries its version\'s levels in running order; a plain run carries none', async () => {
+    const gym = await newGym('levels');
+    // The plan's discipline (boxing, the default) must be one of the gym's.
+    await client.query(
+      `insert into pilot.disciplines (organization_id, discipline, display_name, lane, exposure_model)
+       values ($1, 'boxing', 'Boxing', 'striking', 'head_impact') on conflict do nothing`,
+      [gym.organizationId],
+    );
+    await client.query(
+      `insert into pilot.session_scripts (organization_id, script_id, lineage_id, version, name, created_by_account_id)
+       values ($1, 'scr-levels', 'scr-levels', 1, 'Week 1 Monday', $2)`,
+      [gym.organizationId, gym.coach],
+    );
+    for (const [order, level] of [[2, 'light_technical'], [1, 'none'], [3, 'none']] as const) {
+      await client.query(
+        `insert into pilot.session_script_blocks
+           (organization_id, block_id, script_id, block_order, start_offset_min, end_offset_min, block_label, what_to_say, contact_level)
+         values ($1, $2, 'scr-levels', $3, $4, $5, $6, 'cue', $7)`,
+        [gym.organizationId, `blk-l${order}`, order, (order - 1) * 10, order * 10, `block ${order}`, level],
+      );
+    }
+    const scripted = await startSessionScriptRun(gym.organizationId, gym.coach, { scriptId: 'scr-levels' });
+    await finishSessionScriptRun(gym.organizationId, gym.coach, scripted.run_id, { runState: 'completed' });
+    const plain = await startSessionScriptRun(gym.organizationId, gym.coach, {});
+    await finishSessionScriptRun(gym.organizationId, gym.coach, plain.run_id, { runState: 'completed' });
+
+    const settled = await listSettledRunsForOrganization(gym.organizationId);
+    expect(Object.fromEntries(settled.map((run) => [run.run_id, run.block_contact_levels]))).toEqual({
+      [scripted.run_id]: ['none', 'light_technical', 'none'],
+      [plain.run_id]: null,
+    });
   });
 });
 

@@ -1,4 +1,4 @@
-import { GYM_TIME_ZONE } from '@/src/lib/gymTime';
+import { sessionRunNight } from './sessionRunNight';
 import type { PilotRole } from './contracts';
 import { query } from './db';
 import { NotFoundError } from './errors';
@@ -121,19 +121,8 @@ export interface AdultEarnedItems {
 
 const ISO_UTC = `'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'`;
 
-/**
- * WHICH NIGHT A RUN WAS. delivered_on is "which night this was" when the
- * coach's client sends it (runs/route.ts). When it does not (no page sends it
- * today), the writer fills in the database server's current_date
- * (sessionScriptRuns.ts), and that server runs on UTC (athleteCheckIns.ts),
- * so an evening class from 7 or 8pm Eastern is filed under the next day. That
- * default is exactly the server's day the run started (current_date and now()
- * share the transaction), so where delivered_on equals it, the night is the
- * gym's day the run started instead; a date the coach gave is kept as given.
- */
-const RUN_NIGHT = `case when delivered_on = started_at::date
-                       then (started_at at time zone '${GYM_TIME_ZONE}')::date
-                       else delivered_on end`;
+// WHICH NIGHT A RUN WAS: the shared rule in sessionRunNight.ts.
+const RUN_NIGHT = sessionRunNight();
 
 /** Each seal this coach's completed runs have crossed, dated by the night of the crossing run. */
 export async function listCoachedSessionSeals(organizationId: string, accountId: string): Promise<CoachedSessionSeal[]> {

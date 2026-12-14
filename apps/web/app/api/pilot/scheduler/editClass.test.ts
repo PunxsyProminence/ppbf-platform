@@ -158,12 +158,17 @@ describe('edit_class: the checks create makes', () => {
   beforeEach(() => mockPrincipal.mockResolvedValue(principal('organization_admin')));
 
   test.each([
-    [{ title: ' ' }, 'title must be a non-empty string'],
-    [{ location: '' }, 'location must be a non-empty string'],
-    [{ start_at: 'soon' }, 'start_at must be a valid date string'],
-    [{ capacity: 0 }, 'capacity must be between 1 and 200'],
-    [{ capacity: 201 }, 'capacity must be between 1 and 200'],
-    [{ capacity: 2.5 }, 'capacity must be an integer'],
+    // 37-F1 (PR d item 4): the class field words, the same as Create class.
+    [{ title: ' ' }, 'Give the class a title.'],
+    [{ location: '' }, 'Say where the class is.'],
+    [{ start_at: '' }, 'Pick a start time.'],
+    [{ start_at: 'soon' }, 'Pick a start time.'],
+    [{ end_at: '' }, 'Pick an end time.'],
+    [{ capacity: 0 }, 'Places must be a whole number from 1 to 200.'],
+    [{ capacity: null }, 'Places must be a whole number from 1 to 200.'],
+    [{ capacity: 201 }, 'Places must be a whole number from 1 to 200.'],
+    [{ capacity: 2.5 }, 'Places must be a whole number from 1 to 200.'],
+    [{ coach_account_id: '' }, 'Pick a coach.'],
     [{ end_at: '2026-12-14T18:00' }, 'The class must end after it starts.'],
   ])('%o is refused: %s', async (changes, message) => {
     const res = await edit(changes);
@@ -285,6 +290,8 @@ describe('edit_class: how each outcome is answered', () => {
     ['coach_office_only', 403, 'Only the office can change who coaches a class.'],
     // 36-F4, App Overwatch's words on #2738.
     ['time_passed', 400, 'That time has already passed. Pick a later one.'],
+    // PR d item 3: booking's limit.
+    ['session_too_long', 400, 'A private session can be at most 480 minutes long.'],
   ])('%s answers %i with its reason', async (refusal, status, message) => {
     mockEdit.mockResolvedValue({ outcome: 'refused', refusal });
     const res = await edit({ location: 'Ring two' });

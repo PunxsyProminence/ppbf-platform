@@ -29,6 +29,16 @@ function uuidFromHash(hex: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
+/**
+ * TESTPANELS-2 (36-F9): a save sent with no date takes the server's gym day when it is first
+ * written, so a retry after gym midnight asks for a day that is not the stored one. The caller
+ * passes `null` for the day then; the returning key still has to match its own rows on athlete,
+ * test, side, note and result, and the stored day is the answer. A typed date is compared as before.
+ */
+export function dateIsBlank(value: unknown): boolean {
+  return value === undefined || value === null || value === '';
+}
+
 /** The assessment id of one row of one keyed save. */
 export function keyedAssessmentId(
   organizationId: string, requestKey: string, athleteId: string, protocolId: string, side: string,
@@ -73,7 +83,8 @@ function sameResult(stored: Record<string, unknown> | null, sent: Record<string,
 export async function findKeyedSave(
   organizationId: string,
   athleteId: string,
-  administeredOn: string,
+  /** The day the save asked for, or `null` when it asked for none (the stored day is then not compared). */
+  administeredOn: string | null,
   note: string,
   expected: readonly ExpectedKeyedRow[],
 ): Promise<string[] | null> {
@@ -87,7 +98,7 @@ export async function findKeyedSave(
   for (const want of expected) {
     const have = stored.find((s) => s.assessment_id === want.assessmentId);
     if (!have || have.athlete_id !== athleteId || have.protocol_id !== want.protocolId
-      || have.administered_on !== administeredOn || (have.conditions_note ?? '') !== note
+      || (administeredOn !== null && have.administered_on !== administeredOn) || (have.conditions_note ?? '') !== note
       || !sameResult(have.result, want.result)) throw KEY_REUSED();
   }
   return ids;

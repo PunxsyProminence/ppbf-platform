@@ -127,14 +127,25 @@ export async function fileUnansweredShadowQuestion(input: {
   const subjectId = staff ? (input.athleteId?.trim() || null) : null;
   const base = unansweredQuestionKey(input.question, subjectId);
   if (!base) return false;
+  // The athlete a non-staff row is tied to: the asker, or the child a parent
+  // asks about. Deletion and the purge find the row by it.
+  const tiedAthleteId = staff ? null : (input.askerAthleteId?.trim() || input.athleteId?.trim() || null);
   // A non-staff asker's row is their own: its own entity type (so no staff key
   // can collide with it) and a key of the account plus a hash of the WHOLE
   // question. A hash, so the key carries neither the words nor a 500-character
   // prefix two long questions could share; the account, so a second asker of
   // the same words still gets a row they can read.
+  // And the tied athlete (11A-F1): without it a parent's same question about a
+  // second child found the first child's row, the upsert handed it back still
+  // tied to the first child, and deleting that child hid both questions. A
+  // question about no athlete keeps the old key exactly; rows filed under it
+  // are left as they are (`ath:` never equals the old form's 64-hex hash).
+  const questionHash = createHash('sha256').update(normalizeResearchQuestion(input.question)).digest('hex');
   const key = staff
     ? base
-    : `acct:${input.accountId}:${createHash('sha256').update(normalizeResearchQuestion(input.question)).digest('hex')}`;
+    : tiedAthleteId
+      ? `acct:${input.accountId}:ath:${tiedAthleteId}:${questionHash}`
+      : `acct:${input.accountId}:${questionHash}`;
   try {
     const id = await createShadowResearchRequirement({
       organizationId: input.organizationId,
@@ -153,9 +164,7 @@ export async function fileUnansweredShadowQuestion(input: {
       metadata: {
         asked_in: 'shadow',
         auto_filed: true,
-        ...(!staff && (input.askerAthleteId?.trim() || input.athleteId?.trim())
-          ? { asker_athlete_id: (input.askerAthleteId?.trim() || input.athleteId?.trim()) as string }
-          : {}),
+        ...(tiedAthleteId ? { asker_athlete_id: tiedAthleteId } : {}),
       },
     });
     // The upsert returns an existing row unchanged, which may already be
