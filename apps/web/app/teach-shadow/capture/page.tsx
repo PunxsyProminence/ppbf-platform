@@ -253,6 +253,18 @@ export default function TeachShadowCapturePage() {
   const [sessionJoined, setSessionJoined] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  /* The held panel, focused when a button waits on it so its three ways out are in view (FILMCAP-1). */
+  const heldPanelRef = useRef<HTMLDivElement | null>(null);
+  // Focus without the browser's jump, then bring the panel into view (OVERWATCH GO item 4).
+  const showHeldPanel = () => {
+    const panel = heldPanelRef.current;
+    if (!panel) return;
+    panel.focus({ preventScroll: true });
+    panel.scrollIntoView?.({ block: 'nearest' });
+  };
+  /* "Next take" answered with a take another press had already opened (FILMCAP-1, 11E-F5). */
+  // Keyed to the take it was about: a later take on screen (a refresh, another press) is not what it said.
+  const [movedOnNotice, setMovedOnNotice] = useState<string | null>(null);
   /* The take "Add an angle from a file" was pressed on. The file goes to it,
      never to whichever take is current when the picker returns (WRONGREC-1
      PR c, 11E-F9): a take that closed meanwhile is refused by the server. */
@@ -275,6 +287,7 @@ export default function TeachShadowCapturePage() {
     setResumedFrom(null);
     setResumedJoined(false);
     setAnglesUnreadable(false);
+    setMovedOnNotice(null);
   }, []);
 
   /* Never throws. A re-read that fails after an upload used to surface as
@@ -350,7 +363,7 @@ export default function TeachShadowCapturePage() {
   // access on that object as touching a ref during render.
   const {
     phase, errorMessage, setErrorMessage, videoRef, recordedBytes, stoppedAtLimit, stop,
-    held, retryHeld, saveHeld, discardHeld,
+    held, retryHeld, saveHeld, discardHeld, heldSavedToPhone,
   } = recorder;
 
   /*
@@ -617,6 +630,14 @@ export default function TeachShadowCapturePage() {
   }
 
   const take = session?.current_take ?? null;
+  /*
+   * NEXT TAKE AND FINISH WAIT FOR A HELD FILE OF THE OPEN TAKE (FILMCAP-1,
+   * 11E-F6): either one closes the take, and the server then rightly refuses
+   * the file. A file for a take already closed locks nothing, and neither does
+   * one the person has pressed Save to this phone for. Another phone can still
+   * move on; the held panel says what that means.
+   */
+  const heldLocksTake = held !== null && take !== null && held.context.captureTakeId === take.capture_take_id && !heldSavedToPhone;
   const marksNow = session?.marks_available === true && Boolean(take?.marks);
   if (marksNow && sessionId !== null && marksSeenFor !== sessionId) setMarksSeenFor(sessionId);
   const marksOn = marksNow || (sessionId !== null && marksSeenFor === sessionId);
@@ -684,13 +705,20 @@ export default function TeachShadowCapturePage() {
               whether or not the session is still open, and this is the only
               place it can be sent again, saved, or let go. */}
           {held ? (
-            <div className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]">
+            <div
+              ref={heldPanelRef}
+              tabIndex={-1}
+              data-testid="held-panel"
+              className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]"
+            >
               <p role="status" className="t-body" data-testid="held-recording">
                 A recording did not upload. It is being kept on this page ({(held.file.size / (1024 * 1024)).toFixed(1)} MB
                 {held.context.marksOn
                   ? held.context.cameraAngle ? `, ${ANGLE_WORDS[held.context.cameraAngle]}` : ''
-                  : held.context.cameraView ? `, ${held.context.cameraView}` : ''}) and nothing has been thrown away. It is
-                not saved to your phone yet: use Save to this phone, and do not close or reload this page until you have.
+                  : held.context.cameraView ? `, ${held.context.cameraView}` : ''}) and nothing has been thrown away.{' '}
+                {heldSavedToPhone
+                  ? 'Save to this phone was pressed. Check that the copy is on your phone before you discard it here or close this page.'
+                  : 'It is not saved to your phone yet: use Save to this phone, and do not close or reload this page until you have.'}
               </p>
               {!take || take.capture_take_id !== held.context.captureTakeId ? (
                 <p role="status" className="t-body mt-[var(--s2)]" data-testid="held-take-closed">
@@ -713,7 +741,9 @@ export default function TeachShadowCapturePage() {
                   className="btn btn--ghost"
                   disabled={phase !== 'idle'}
                   onClick={() => {
-                    if (window.confirm('Discard this recording? It is not saved anywhere else.')) discardHeld();
+                    if (window.confirm(heldSavedToPhone
+                      ? 'Discard this recording? Check first that the copy is on this phone.'
+                      : 'Discard this recording? It is not saved anywhere else.')) discardHeld();
                   }}
                 >
                   Discard recording
@@ -911,7 +941,8 @@ export default function TeachShadowCapturePage() {
                     Adding that file to this take&hellip; large files take a while on gym wifi.
                   </p>
                 ) : null}
-                {stoppedAtLimit && phase !== 'recording' ? (
+                {/* Not over a held file: the held panel says what to do with it. */}
+                {stoppedAtLimit && phase !== 'recording' && !held ? (
                   <p role="status" className="t-body mt-[var(--s3)]">
                     Recording stopped at the {limitMb} MB limit and is being kept. Start the next take to carry on.
                   </p>
@@ -964,11 +995,26 @@ export default function TeachShadowCapturePage() {
                     type="button"
                     className="btn btn--ghost"
                     disabled={busy || phase !== 'idle' || session.state !== 'open'}
-                    onClick={() => guarded(async () => {
-                      const payload = await post({ action: 'advance_take', recording_session_id: session.recording_session_id });
-                      showSession(payload.session as SessionState);
-                      recorder.dismissLimitNotice();
-                    })}
+                    aria-disabled={heldLocksTake || undefined}
+                    aria-describedby={heldLocksTake ? 'held-locks-take' : undefined}
+                    onClick={() => {
+                      if (heldLocksTake) {
+                        showHeldPanel();
+                        return;
+                      }
+                      void guarded(async () => {
+                        // The take on screen, so a second press moves on once (11E-F5).
+                        const payload = await post({
+                          action: 'advance_take',
+                          recording_session_id: session.recording_session_id,
+                          ...(take ? { capture_take_id: take.capture_take_id } : {}),
+                        });
+                        const shown = payload.session as SessionState;
+                        showSession(shown);
+                        if (payload.moved_on_elsewhere === true) setMovedOnNotice(shown?.current_take?.capture_take_id ?? null);
+                        recorder.dismissLimitNotice();
+                      });
+                    }}
                   >
                     Next take
                   </button>
@@ -976,10 +1022,18 @@ export default function TeachShadowCapturePage() {
                     type="button"
                     className="btn btn--ghost"
                     disabled={busy || phase !== 'idle'}
-                    onClick={() => guarded(async () => {
-                      await post({ action: 'close', recording_session_id: session.recording_session_id });
-                      showSession(null);
-                    })}
+                    aria-disabled={heldLocksTake || undefined}
+                    aria-describedby={heldLocksTake ? 'held-locks-take' : undefined}
+                    onClick={() => {
+                      if (heldLocksTake) {
+                        showHeldPanel();
+                        return;
+                      }
+                      void guarded(async () => {
+                        await post({ action: 'close', recording_session_id: session.recording_session_id });
+                        showSession(null);
+                      });
+                    }}
                   >
                     Finish session
                   </button>
@@ -994,6 +1048,16 @@ export default function TeachShadowCapturePage() {
                     </button>
                   ) : null}
                 </div>
+                {heldLocksTake ? (
+                  <p id="held-locks-take" className="t-body mt-[var(--s2)]" data-testid="held-locks-take">
+                    A recording for this take has not uploaded. Send it again, save it to this phone, or discard it first.
+                  </p>
+                ) : null}
+                {movedOnNotice !== null && movedOnNotice === take?.capture_take_id ? (
+                  <p role="status" className="t-body mt-[var(--s2)]" data-testid="moved-on-elsewhere">
+                    The next take was already open. This is the take that is open now.
+                  </p>
+                ) : null}
                 {sessionJoined && leaveWaitReason ? (
                   <p role="status" className="t-body mt-[var(--s2)]" data-testid="leave-wait">
                     {leaveWaitReason}

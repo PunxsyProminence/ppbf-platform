@@ -404,6 +404,23 @@ export async function advanceTake(params: {
   organizationId: string;
   recordingSessionId: string;
 }): Promise<CaptureTake> {
+  return (await advanceShownTake(params)).take;
+}
+
+/*
+ * TWO PRESSES OF "NEXT TAKE" MOVE ON ONCE (FILMCAP-1, 11E-F5). The screen
+ * sends the take it showed. Under the session lock, if the open take is a
+ * different one -- another phone moved on first, or this phone's first press
+ * landed and its answer was lost -- nothing changes and the open take comes
+ * back. An id from another session is never the open take, so it changes
+ * nothing either. Without shownTakeId (a page loaded before this) it works as
+ * before, and so does a session with no open take: there is nothing to compare.
+ */
+export async function advanceShownTake(params: {
+  organizationId: string;
+  recordingSessionId: string;
+  shownTakeId?: string;
+}): Promise<{ take: CaptureTake; movedOnElsewhere: boolean }> {
   return withTransaction(async (client) => {
     const session = await client.query<{ state: string }>(
       `select state from pilot.recording_sessions
@@ -416,6 +433,19 @@ export async function advanceTake(params: {
     }
     if (session.rows[0].state !== 'open') {
       throw new Error('Unsupported: that recording session is closed');
+    }
+
+    if (params.shownTakeId !== undefined) {
+      const open = await client.query<CaptureTakeRow>(
+        `select capture_take_id, recording_session_id, take_number, state, created_at
+           from pilot.capture_takes
+          where recording_session_id = $1 and state = 'open'`,
+        [params.recordingSessionId],
+      );
+      const openTake = open.rows[0];
+      if (openTake && openTake.capture_take_id !== params.shownTakeId) {
+        return { take: toTake(openTake), movedOnElsewhere: true };
+      }
     }
 
     await client.query(
@@ -436,7 +466,7 @@ export async function advanceTake(params: {
       [randomUUID(), params.recordingSessionId, params.organizationId],
     );
 
-    return toTake(next.rows[0]);
+    return { take: toTake(next.rows[0]), movedOnElsewhere: false };
   });
 }
 

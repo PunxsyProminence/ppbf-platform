@@ -33,6 +33,11 @@ import { CAPTURE_MAX_BLOB_BYTES } from '@/lib/capturePolicy';
 export default function FilmStudyCapturePage() {
   const [athletes, setAthletes] = useState<Array<{ athlete_id: string; full_name: string }>>([]);
   const [athleteId, setAthleteId] = useState('');
+  // Read by a late upload answer, which must not clear another athlete's title.
+  const athleteIdRef = useRef('');
+  useEffect(() => {
+    athleteIdRef.current = athleteId;
+  }, [athleteId]);
   const [title, setTitle] = useState('');
   const [uploaded, setUploaded] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -41,6 +46,15 @@ export default function FilmStudyCapturePage() {
   const [attaching, setAttaching] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  /* Focused when Record waits on it, so its three ways out are in view (FILMCAP-1). */
+  const heldPanelRef = useRef<HTMLDivElement | null>(null);
+  // Focus without the browser's jump, then bring the panel into view (OVERWATCH GO item 4).
+  const showHeldPanel = () => {
+    const panel = heldPanelRef.current;
+    if (!panel) return;
+    panel.focus({ preventScroll: true });
+    panel.scrollIntoView?.({ block: 'nearest' });
+  };
 
   // WRONGREC-1 (10D-F11): the athlete AND the title are fixed when Record (or
   // "Choose a file instead") is pressed, and the upload uses those, never
@@ -68,8 +82,11 @@ export default function FilmStudyCapturePage() {
     if (!response.ok) throw new Error(payload.error || 'The recording could not be uploaded.');
     setUploaded((count) => count + 1);
     // The title named that footage; the next recording starts without it,
-    // unless the coach has already typed a new one.
-    setTitle((current) => (current === subject.title ? '' : current));
+    // unless the coach has already typed a new one, or the box is now about
+    // another athlete (a held file sent again after the box moved on).
+    if (athleteIdRef.current === subject.athleteId) {
+      setTitle((current) => (current === subject.title ? '' : current));
+    }
   }
 
   const recorder = useCameraRecorder<{ athleteId: string; title: string }>({
@@ -78,12 +95,27 @@ export default function FilmStudyCapturePage() {
     onRecorded: async (file, { recordedAt, context }) => {
       await sendToFilmStudy(file, context, recordedAt, 'in_app_recording');
     },
+    /*
+     * A FAILED UPLOAD KEEPS THE FOOTAGE (FILMCAP-1, 10D-F1): it is held in this
+     * page's memory, with the athlete and title fixed at Record, until the
+     * coach sends it again, saves it to the phone or discards it.
+     */
+    keepFailedRecording: true,
+    // Nothing recorded here goes to SHADOW, so the saved file is not called a shadow capture.
+    savedFileName: 'film-study',
   });
 
   // Destructured rather than read through `recorder.` at each use: the hook
   // hands back a ref among its values, and the lint rule reads a member
   // access on that object as touching a ref during render.
-  const { phase, errorMessage, setErrorMessage, videoRef, recordedBytes, stoppedAtLimit, stop } = recorder;
+  const {
+    phase, errorMessage, setErrorMessage, videoRef, recordedBytes, stoppedAtLimit, stop,
+    held, retryHeld, saveHeld, discardHeld, heldSavedToPhone,
+  } = recorder;
+  // The held file's athlete as the roster names it; the panel still reads without it.
+  const heldAthleteName = held
+    ? athletes.find((athlete) => athlete.athlete_id === held.context.athleteId)?.full_name ?? null
+    : null;
 
   /*
    * The roster, because this recording MUST name the athlete it is of -- both
@@ -108,6 +140,12 @@ export default function FilmStudyCapturePage() {
   }, [setErrorMessage]);
 
   function record() {
+    // Record waits while a file is held (the hook refuses too, and says why).
+    if (held) {
+      void recorder.start({ athleteId, title });
+      showHeldPanel();
+      return;
+    }
     if (!athleteId) {
       setErrorMessage('Choose which athlete this is of before recording.');
       return;
@@ -198,6 +236,55 @@ export default function FilmStudyCapturePage() {
             </div>
           ) : null}
 
+          {/* The footage is kept, and this is the only place it can be sent
+              again, saved or let go. It names the athlete and title fixed at
+              Record, whatever the boxes below hold now. */}
+          {held ? (
+            <div
+              ref={heldPanelRef}
+              tabIndex={-1}
+              data-testid="held-panel"
+              className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]"
+            >
+              <p role="status" className="t-body" data-testid="held-recording">
+                A recording of {heldAthleteName ?? 'the athlete it was recorded for'}
+                {held.context.title.trim() ? <>, &ldquo;{held.context.title.trim()}&rdquo;,</> : null} did not upload. It is
+                being kept on this page ({(held.file.size / (1024 * 1024)).toFixed(1)} MB) and nothing has been thrown
+                away.{' '}
+                {heldSavedToPhone
+                  ? 'Save to this phone was pressed. Check that the copy is on your phone before you discard it here or close this page.'
+                  : 'It is not saved to your phone yet: use Save to this phone, and do not close or reload this page until you have.'}
+              </p>
+              <div className="mt-[var(--s3)] flex flex-wrap gap-[var(--s3)]">
+                <button
+                  type="button"
+                  className="btn"
+                  aria-disabled={phase !== 'idle' || busy ? true : undefined}
+                  onClick={() => {
+                    if (phase !== 'idle' || busy) return;
+                    void retryHeld();
+                  }}
+                >
+                  {phase === 'uploading' ? 'Uploading…' : 'Try again'}
+                </button>
+                <button type="button" className="btn btn--ghost" onClick={saveHeld}>Save to this phone</button>
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  aria-disabled={phase !== 'idle' ? true : undefined}
+                  onClick={() => {
+                    if (phase !== 'idle') return;
+                    if (window.confirm(heldSavedToPhone
+                      ? 'Discard this recording? Check first that the copy is on this phone.'
+                      : 'Discard this recording? It is not saved anywhere else.')) discardHeld();
+                  }}
+                >
+                  Discard recording
+                </button>
+              </div>
+            </div>
+          ) : null}
+
           <section className="mt-[var(--s5)] flex flex-col gap-[var(--s5)]">
             <div className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
               {/* REQUIRED, and the server refuses without it. An unattributed
@@ -217,7 +304,8 @@ export default function FilmStudyCapturePage() {
                     // for the next one; a title typed before the first pick stays.
                     if (athleteId && e.target.value !== athleteId) {
                       setTitle('');
-                      setErrorMessage('');
+                      // An error about a held file is about that file, not this box (FILMCAP-1).
+                      if (!held) setErrorMessage('');
                     }
                     setAthleteId(e.target.value);
                   }}
@@ -258,7 +346,8 @@ export default function FilmStudyCapturePage() {
                   Uploading that file&hellip; large files take a while on gym wifi.
                 </p>
               ) : null}
-              {stoppedAtLimit && phase !== 'recording' ? (
+              {/* Not over a held file: the held panel says what to do with it. */}
+              {stoppedAtLimit && phase !== 'recording' && !held ? (
                 <p role="status" className="t-body mt-[var(--s3)]">
                   Recording stopped at the {limitMb} MB limit and is being kept. Record again to carry on.
                 </p>
@@ -278,6 +367,7 @@ export default function FilmStudyCapturePage() {
                     type="button"
                     className="btn"
                     disabled={phase !== 'idle' || busy}
+                    aria-disabled={held ? true : undefined}
                     onClick={record}
                   >
                     {phase === 'uploading' ? 'Uploading…' : phase === 'starting' ? 'Opening camera…' : 'Record for Film Study'}
@@ -291,7 +381,14 @@ export default function FilmStudyCapturePage() {
                   type="button"
                   className="btn btn--ghost"
                   disabled={phase !== 'idle' || busy || !athleteId}
+                  aria-disabled={held ? true : undefined}
                   onClick={() => {
+                    // Waits while a file is held, as Record does, so nothing
+                    // said about another file shows beside it (FILMCAP-1).
+                    if (held) {
+                      showHeldPanel();
+                      return;
+                    }
                     fileSubject.current = { athleteId, title };
                     fileInputRef.current?.click();
                   }}

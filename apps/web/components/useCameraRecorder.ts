@@ -56,6 +56,12 @@ interface Options<TContext> {
    * held recording would be holding footage nobody can reach.
    */
   keepFailedRecording?: boolean;
+  /*
+   * How a held recording saved to the phone is named, before its time and
+   * extension. The page gives it (FILMCAP-1): "shadow-capture" is right for
+   * Teach Shadow and wrong for Film Study, where nothing goes to SHADOW.
+   */
+  savedFileName?: string;
 }
 
 /** A finished recording whose upload failed, kept exactly as it was recorded. */
@@ -88,6 +94,12 @@ export interface CameraRecorder<TContext> {
   retryHeld: () => Promise<void>;
   /** Hands the held recording to the phone as a file download. Keeps it held. */
   saveHeld: () => void;
+  /*
+   * True once Save to this phone was pressed for the recording held now. The
+   * page cannot know the save finished, only that it was asked for; it resets
+   * when another recording is held or the held one is let go.
+   */
+  heldSavedToPhone: boolean;
   /** The ONLY way a held recording is dropped. The person chooses it. */
   discardHeld: () => void;
 }
@@ -96,12 +108,14 @@ export function useCameraRecorder<TContext>({
   onRecorded,
   unsupportedFormatMessage,
   keepFailedRecording = false,
+  savedFileName = 'shadow-capture',
 }: Options<TContext>): CameraRecorder<TContext> {
   const [phase, setPhase] = useState<RecorderPhase>('idle');
   const [recordedBytes, setRecordedBytes] = useState(0);
   const [stoppedAtLimit, setStoppedAtLimit] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [held, setHeld] = useState<HeldRecording<TContext> | null>(null);
+  const [heldSavedToPhone, setHeldSavedToPhone] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -111,10 +125,19 @@ export function useCameraRecorder<TContext>({
   // Read synchronously by start(), which must not wait for a render to learn
   // that a recording is still being kept.
   const heldRef = useRef<HeldRecording<TContext> | null>(null);
+  // The last thing said about the held file, so Discard clears that and nothing else.
+  const heldMessageRef = useRef<string | null>(null);
+  const sayAboutHeld = useCallback((message: string) => {
+    heldMessageRef.current = message;
+    setErrorMessage(message);
+  }, []);
 
   const holdRecording = useCallback((recording: HeldRecording<TContext> | null) => {
     heldRef.current = recording;
     setHeld(recording);
+    setHeldSavedToPhone(false);
+    // A file let go (sent or discarded) is no longer "being kept": the limit line must not say so.
+    if (recording === null) setStoppedAtLimit(false);
   }, []);
 
   /*
@@ -220,7 +243,7 @@ export function useCameraRecorder<TContext>({
 
       await onRecordedRef.current(file, { recordedAt, context });
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : 'The recording could not be uploaded.');
+      sayAboutHeld(error instanceof Error ? error.message : 'The recording could not be uploaded.');
       // The bytes are the one thing that cannot be re-shot, so they outlive the
       // failure. chunksRef is still cleared below; the File holds a copy.
       // Nothing to keep when no bytes arrived (Stop before the first chunk).
@@ -230,11 +253,14 @@ export function useCameraRecorder<TContext>({
       stopStream();
       setPhase('idle');
     }
-  }, [stopStream, keepFailedRecording, holdRecording]);
+  }, [stopStream, keepFailedRecording, holdRecording, sayAboutHeld]);
 
+  // One send of the held file at a time, whatever the last render said.
+  const retryingRef = useRef(false);
   const retryHeld = useCallback(async () => {
     const recording = heldRef.current;
-    if (!recording) return;
+    if (!recording || retryingRef.current) return;
+    retryingRef.current = true;
     setErrorMessage('');
     setPhase('uploading');
     try {
@@ -244,11 +270,12 @@ export function useCameraRecorder<TContext>({
       });
       holdRecording(null);
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : 'The recording could not be uploaded.');
+      sayAboutHeld(error instanceof Error ? error.message : 'The recording could not be uploaded.');
     } finally {
+      retryingRef.current = false;
       setPhase('idle');
     }
-  }, [holdRecording]);
+  }, [holdRecording, sayAboutHeld]);
 
   const saveHeld = useCallback(() => {
     const recording = heldRef.current;
@@ -256,7 +283,7 @@ export function useCameraRecorder<TContext>({
     const url = URL.createObjectURL(recording.file);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `shadow-capture-${recording.recordedAt.replace(/[:.]/g, '-')}${
+    link.download = `${savedFileName}-${recording.recordedAt.replace(/[:.]/g, '-')}${
       recording.file.name.includes('.') ? recording.file.name.slice(recording.file.name.lastIndexOf('.')) : ''
     }`;
     document.body.appendChild(link);
@@ -264,9 +291,17 @@ export function useCameraRecorder<TContext>({
     link.remove();
     // Not revoked at once: some mobile browsers start the save after the click returns.
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  }, []);
+    setHeldSavedToPhone(true);
+  }, [savedFileName]);
 
-  const discardHeld = useCallback(() => holdRecording(null), [holdRecording]);
+  // What was said about the file (its failed upload, Record waiting on it) goes
+  // with it; an error about anything else that is still showing stays.
+  const discardHeld = useCallback(() => {
+    holdRecording(null);
+    const said = heldMessageRef.current;
+    heldMessageRef.current = null;
+    if (said !== null) setErrorMessage((current) => (current === said ? '' : current));
+  }, [holdRecording]);
 
   const start = useCallback(async (context: TContext) => {
     /*
@@ -275,7 +310,7 @@ export function useCameraRecorder<TContext>({
      * would be gone without anyone having chosen that.
      */
     if (heldRef.current) {
-      setErrorMessage('A recording that did not upload is still being kept. Try it again, save it to this phone, or discard it before recording another.');
+      sayAboutHeld('A recording that did not upload is still being kept. Try it again, or save it to this phone and then discard it here, before recording another.');
       return;
     }
     setErrorMessage('');
@@ -348,7 +383,7 @@ export function useCameraRecorder<TContext>({
           : message,
       );
     }
-  }, [finish, stopStream, unsupportedFormatMessage]);
+  }, [finish, stopStream, unsupportedFormatMessage, sayAboutHeld]);
 
   const dismissLimitNotice = useCallback(() => setStoppedAtLimit(false), []);
 
@@ -370,6 +405,7 @@ export function useCameraRecorder<TContext>({
     held,
     retryHeld,
     saveHeld,
+    heldSavedToPhone,
     discardHeld,
   };
 }

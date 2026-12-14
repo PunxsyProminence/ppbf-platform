@@ -7,6 +7,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react';
 
 import FilmStudyCapturePage from './page';
+import { CAPTURE_MAX_BLOB_BYTES } from '@/lib/capturePolicy';
 
 jest.mock('@/components/RoleSessionGate', () => ({
   __esModule: true,
@@ -70,6 +71,8 @@ class FakeMediaRecorder implements RecorderInstance {
 
 const uploads: FormData[] = [];
 let athleteListStatus = 200;
+// How the next uploads answer, front first; empty means success.
+let uploadAnswers: Array<{ status: number; error: string }> = [];
 
 function mockFetch() {
   return jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -88,6 +91,8 @@ function mockFetch() {
     }
     if (url.includes('/api/pilot/video/upload')) {
       uploads.push(init!.body as FormData);
+      const answer = uploadAnswers.shift();
+      if (answer) return { ok: false, status: answer.status, json: async () => ({ error: answer.error }) } as Response;
       return { ok: true, status: 202, json: async () => ({ ok: true }) } as Response;
     }
     /*
@@ -104,6 +109,7 @@ beforeEach(() => {
   recorderInstances = [];
   uploads.length = 0;
   athleteListStatus = 200;
+  uploadAnswers = [];
   (global as unknown as { MediaRecorder: unknown }).MediaRecorder = FakeMediaRecorder;
   Object.defineProperty(global.navigator, 'mediaDevices', {
     configurable: true,
@@ -291,5 +297,160 @@ describe('WRONGREC-1 (10D-F11): footage, its athlete and its title stay together
     await waitFor(() => expect(uploads).toHaveLength(1));
     expect(uploads[0]!.get('athlete_id')).toBe('ath-1');
     expect(uploads[0]!.get('title')).toBe('First athlete, bag work');
+  });
+});
+
+/*
+ * FILMCAP-1 PR a (10D-F1). A Film Study recording whose upload failed is kept
+ * in this page's memory with the athlete and title fixed at Record, and offered
+ * back: Try again, Save to this phone, Discard with a confirmation.
+ */
+describe('FILMCAP-1: a failed upload keeps the recording', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  function stubSaveToPhone() {
+    (URL as unknown as { createObjectURL: unknown }).createObjectURL = jest.fn(() => 'blob:saved');
+    (URL as unknown as { revokeObjectURL: unknown }).revokeObjectURL = jest.fn();
+    const clicked: HTMLAnchorElement[] = [];
+    jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      clicked.push(this);
+    });
+    return clicked;
+  }
+
+  async function holdOne() {
+    uploadAnswers = [{ status: 503, error: 'Service unavailable' }];
+    await renderPage();
+    fireEvent.change(screen.getByLabelText(/what this is/i), { target: { value: 'Southpaw counters' } });
+    await recordOneClip();
+    return screen.findByTestId('held-recording');
+  }
+
+  test('FILMCAP-1 the held panel names the athlete and title fixed at Record, and Try again sends the same', async () => {
+    const held = await holdOne();
+    expect(held).toHaveTextContent(/A recording of Neeko Neale, .Southpaw counters., did not upload/);
+    expect(held).toHaveTextContent(/being kept on this page/);
+    expect(held).toHaveTextContent(/not saved to your phone yet/);
+
+    // The athlete box moves to somebody else: the held file does not.
+    fireEvent.change(screen.getByLabelText(/which athlete/i), { target: { value: 'ath-2' } });
+    expect(screen.getByTestId('held-recording')).toHaveTextContent(/A recording of Neeko Neale/);
+    // And the error about the held file is not wiped by that change.
+    expect(screen.getByRole('alert')).toHaveTextContent('Service unavailable');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    });
+    await waitFor(() => expect(uploads).toHaveLength(2));
+    expect(uploads[1]!.get('athlete_id')).toBe('ath-1');
+    expect(uploads[1]!.get('title')).toBe('Southpaw counters');
+    expect((uploads[1]!.get('file') as File).size).toBe((uploads[0]!.get('file') as File).size);
+    await waitFor(() => expect(screen.queryByTestId('held-recording')).toBeNull());
+  });
+
+  test('FILMCAP-1 Record waits while a file is held: aria-disabled, no camera, and the held panel is shown', async () => {
+    await holdOne();
+    const record = screen.getByRole('button', { name: 'Record for Film Study' });
+    expect(record).toBeEnabled();
+    expect(record).toHaveAttribute('aria-disabled', 'true');
+    await act(async () => {
+      fireEvent.click(record);
+    });
+    expect(recorderInstances).toHaveLength(1);
+    expect(screen.getByTestId('held-panel')).toHaveFocus();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'A recording that did not upload is still being kept. Try it again, or save it to this phone and then discard it here, before recording another.',
+    );
+  });
+
+  test('FILMCAP-1 "Choose a file instead" waits too, and the held file\'s error stays', async () => {
+    await holdOne();
+    const choose = screen.getByRole('button', { name: 'Choose a file instead' });
+    expect(choose).toHaveAttribute('aria-disabled', 'true');
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const opened = jest.spyOn(input, 'click');
+    fireEvent.click(choose);
+    expect(opened).not.toHaveBeenCalled();
+    expect(screen.getByTestId('held-panel')).toHaveFocus();
+    expect(screen.getByRole('alert')).toHaveTextContent('Service unavailable');
+    expect(uploads).toHaveLength(1);
+  });
+
+  test('FILMCAP-1 a held file sent again after the box moved on does not clear the other athlete\'s title', async () => {
+    await holdOne();
+    fireEvent.change(screen.getByLabelText(/which athlete/i), { target: { value: 'ath-2' } });
+    fireEvent.change(screen.getByLabelText(/what this is/i), { target: { value: 'Southpaw counters' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    });
+    await waitFor(() => expect(screen.queryByTestId('held-recording')).toBeNull());
+    expect((screen.getByLabelText(/what this is/i) as HTMLInputElement).value).toBe('Southpaw counters');
+  });
+
+  test('FILMCAP-1 after Save to this phone the panel no longer says it is not saved yet', async () => {
+    await holdOne();
+    expect(screen.getByTestId('held-recording')).toHaveTextContent(/not saved to your phone yet/);
+    stubSaveToPhone();
+    fireEvent.click(screen.getByRole('button', { name: 'Save to this phone' }));
+    const held = screen.getByTestId('held-recording');
+    expect(held).toHaveTextContent('Save to this phone was pressed. Check that the copy is on your phone before you discard it here or close this page.');
+    expect(held).not.toHaveTextContent(/not saved to your phone yet/);
+  });
+
+  test('FILMCAP-1 hold, press Record, discard: no alert is left about the file that is gone', async () => {
+    await holdOne();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record for Film Study' }));
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(/still being kept/);
+    jest.spyOn(window, 'confirm').mockReturnValue(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard recording' }));
+    await waitFor(() => expect(screen.queryByTestId('held-recording')).toBeNull());
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  test('FILMCAP-1 the saved file is named for Film Study, never shadow-capture', async () => {
+    await holdOne();
+    const clicked = stubSaveToPhone();
+    fireEvent.click(screen.getByRole('button', { name: 'Save to this phone' }));
+    expect(clicked).toHaveLength(1);
+    expect(clicked[0]!.download).toMatch(/^film-study-/);
+    expect(screen.getByTestId('held-recording')).toBeInTheDocument();
+  });
+
+  test('FILMCAP-1 discard asks first; after a save it asks to check the copy', async () => {
+    await holdOne();
+    const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard recording' }));
+    expect(confirm).toHaveBeenLastCalledWith('Discard this recording? It is not saved anywhere else.');
+    expect(screen.getByTestId('held-recording')).toBeInTheDocument();
+    stubSaveToPhone();
+    fireEvent.click(screen.getByRole('button', { name: 'Save to this phone' }));
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard recording' }));
+    expect(confirm).toHaveBeenLastCalledWith('Discard this recording? Check first that the copy is on this phone.');
+    await waitFor(() => expect(screen.queryByTestId('held-recording')).toBeNull());
+  });
+
+  test('FILMCAP-1 the limit line is not shown over a held file', async () => {
+    uploadAnswers = [{ status: 503, error: 'down' }];
+    await renderPage();
+    fireEvent.change(screen.getByLabelText(/which athlete/i), { target: { value: 'ath-1' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record for Film Study' }));
+    });
+    await act(async () => {
+      // Only its size is read to stop the recorder.
+      recorderInstances[0]!.ondataavailable?.({ data: { size: CAPTURE_MAX_BLOB_BYTES } as unknown as Blob });
+    });
+    await screen.findByTestId('held-recording');
+    expect(screen.queryByText(/is being kept\. Record again to carry on/)).toBeNull();
+    // Nor after it is discarded: it is not being kept any more.
+    jest.spyOn(window, 'confirm').mockReturnValue(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard recording' }));
+    await waitFor(() => expect(screen.queryByTestId('held-recording')).toBeNull());
+    expect(screen.queryByText(/is being kept\. Record again to carry on/)).toBeNull();
   });
 });

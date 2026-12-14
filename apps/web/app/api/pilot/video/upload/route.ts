@@ -514,7 +514,40 @@ export async function POST(request: NextRequest) {
       throw insertError;
     }
 
-    await emitShadowEvent({
+    /*
+     * THE ROW IS IN, SO THE FOOTAGE IS SAVED (FILMCAP-1, 11E-F2). Neither of the
+     * two writes below may turn that into a failure: the phone would send the
+     * same footage again. Each failure is logged by its step and error code
+     * only, and the answer stays 202.
+     */
+    const logNotWritten = (step: string, error: unknown) => {
+      const raw = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
+      // A SQLSTATE only (as db.ts sanitizedSqlState): a driver can put any text in `code`.
+      const code = typeof raw === 'string' && /^[0-9A-Z]{5}$/.test(raw) ? raw : null;
+      console.error('video upload saved; a record of it was not written', { step, code });
+    };
+    /*
+     * BOUNDED: a write that hangs (a full pool waits for a connection without
+     * end) would hold the 202 until the phone gives up and sends the footage
+     * again. After the deadline the answer goes; the write may still finish.
+     */
+    const RECORD_WRITE_DEADLINE_MS = 5_000;
+    const bounded = async (step: string, write: Promise<void>) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const deadline = new Promise<'timeout'>((resolve) => {
+        timer = setTimeout(() => resolve('timeout'), RECORD_WRITE_DEADLINE_MS);
+      });
+      try {
+        const outcome = await Promise.race([write.then(() => 'written' as const), deadline]);
+        if (outcome === 'timeout') console.error('video upload saved; a record of it was not written', { step, code: 'timeout' });
+      } catch (error) {
+        logNotWritten(step, error);
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    await bounded('shadow_event', emitShadowEvent({
       organizationId: principal.organizationId,
       eventName: 'video.uploaded',
       entityType: 'video_session',
@@ -531,9 +564,9 @@ export async function POST(request: NextRequest) {
         file_size_bytes: file.size,
         status: 'quarantined',
       },
-    });
+    }));
 
-    await writeShadowTelemetryEvent({
+    await bounded('telemetry', writeShadowTelemetryEvent({
       organizationId: principal.organizationId,
       metricName: 'video.uploaded',
       actorAccountId: principal.accountId,
@@ -543,7 +576,7 @@ export async function POST(request: NextRequest) {
         video_session_id: videoSessionId,
         status: 'quarantined',
       },
-    });
+    }));
 
     // Say whether anything will actually review it. Until #49 the answer was
     // "no" in every environment -- nothing in the platform could move a video
