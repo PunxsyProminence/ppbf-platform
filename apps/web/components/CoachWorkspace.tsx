@@ -1305,8 +1305,10 @@ export default function CoachWorkspace() {
   const [liveRunLastWasNone, setLiveRunLastWasNone] = useState(false);
   const [liveRunMayBeOld, setLiveRunMayBeOld] = useState(false);
   const [liveReading, setLiveReading] = useState(false);
-  // Numbers the reads: an older answer, or one begun before the TV switch answered, is dropped.
+  // Numbers the reads (an older answer is dropped) and, apart, the TV switch's answers: a read begun
+  // before a switch answered still applies, but keeps the switch value the screen has now.
   const liveReadSeq = useRef(0);
+  const liveSwitchSeq = useRef(0);
   const liveKnownRunning = useRef(false);
   const [showOnWallBusy, setShowOnWallBusy] = useState(false);
   const [showOnWallError, setShowOnWallError] = useState('');
@@ -1736,6 +1738,7 @@ export default function CoachWorkspace() {
      running" and only a thrown read means "unknown". */
   const loadLiveRun = useCallback(async (signal?: AbortSignal) => {
     const seq = ++liveReadSeq.current;
+    const switchAtStart = liveSwitchSeq.current;
     setLiveReading(true);
     try {
       const response = await fetch(`${apiBase()}/api/pilot/session-scripts/runs`, {
@@ -1748,7 +1751,14 @@ export default function CoachWorkspace() {
       }
       const payload = (await response.json()) as { run?: CoachLiveRun | null };
       if (signal?.aborted || seq !== liveReadSeq.current) return;
-      setLiveRun(payload.run ?? null);
+      const read = payload.run ?? null;
+      // The switch answered while this read was out: keep the value on screen, not the read's old one.
+      const switchedSince = liveSwitchSeq.current !== switchAtStart;
+      setLiveRun((current) => (
+        read && switchedSince && current && current.run_id === read.run_id
+          ? { ...read, show_on_wall: current.show_on_wall }
+          : read
+      ));
       setLiveRunState('loaded');
       liveKnownRunning.current = Boolean(payload.run);
       setLiveRunLastWasNone(!payload.run);
@@ -1837,8 +1847,8 @@ export default function CoachWorkspace() {
           return;
         }
         if (payload.run && typeof payload.run.show_on_wall === 'boolean') {
-          // A session read begun before this answered carries the old switch: drop it.
-          liveReadSeq.current += 1;
+          // A session read begun before this answered carries the old switch: it keeps this value.
+          liveSwitchSeq.current += 1;
           setLiveRun((current) => (current ? { ...current, show_on_wall: payload.run!.show_on_wall as boolean } : current));
         }
       } finally {

@@ -375,6 +375,39 @@ describe('the steps on the board in the coach workspace', () => {
     expect(screen.getByRole('switch', { name: 'Allow on a TV' })).toHaveAttribute('aria-checked', 'true');
   });
 
+  it('a session read overtaken by the TV switch answer does not leave Try again stuck', async () => {
+    classes = [cls('a', '15:00', '20:00')];
+    liveRun = running('S-live');
+    scriptReads['S-live'] = [planFor('S-live', [block('l1')])];
+    await mount();
+    let releaseSlow: (response: Response) => void = () => {};
+    liveReads = [() => new Promise<Response>((resolve) => { releaseSlow = resolve; })];
+    await comeBack();
+    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: 'Allow on a TV' })); });
+    await act(async () => {});
+    await act(async () => { releaseSlow(jsonResponse({}, false)); });
+    expect(steps()).toHaveTextContent(STEP_WORDS.sessionMayBeOld);
+    expect(within(steps()).getByRole('button', { name: 'Try again' })).toBeEnabled();
+    expect(screen.getByRole('switch', { name: 'Allow on a TV' })).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('a late answer that says the session has ended still reaches the board after the TV switch answered', async () => {
+    classes = [cls('a', '15:00', '20:00')];
+    liveRun = running('S-live');
+    scriptReads['S-live'] = [planFor('S-live', [block('l1')])];
+    scriptReads['S-a'] = [planFor('S-a', [block('a1')])];
+    await mount();
+    let releaseSlow: (response: Response) => void = () => {};
+    liveReads = [() => new Promise<Response>((resolve) => { releaseSlow = resolve; })];
+    await comeBack();
+    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: 'Allow on a TV' })); });
+    await act(async () => {});
+    await act(async () => { releaseSlow(jsonResponse({ run: null })); });
+    await act(async () => {});
+    expect(screen.queryByRole('switch', { name: 'Allow on a TV' })).toBeNull();
+    expect(steps()).toHaveTextContent('Workout: Plan S-a for Class a');
+  });
+
   it('a workout taken out of use mid-session keeps its steps, with one line above them', async () => {
     classes = [cls('a', '15:00', '20:00')];
     liveRun = running('S-live');
