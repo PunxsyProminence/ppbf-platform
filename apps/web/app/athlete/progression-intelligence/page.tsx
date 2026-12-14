@@ -443,6 +443,8 @@ export default function AthleteProgressionIntelligencePage() {
   const readPage = useCallback(async (signal: AbortSignal) => {
     if (!athleteId) return;
     void reloadToken; // a log changes this read's identity, so the hook reads again
+    // The saved logs this read can speak for: a log saved after it began is not in its answer.
+    const awaitingAtStart = new Set(logsAwaitingReadRef.current);
     try {
       if (!loadedOnceRef.current) setLoading(true);
       // Only a load error is cleared here: a log that did not save keeps its line through a re-read.
@@ -510,7 +512,7 @@ export default function AthleteProgressionIntelligencePage() {
       setCompletions(nextCompletions);
       setHistoryUnread(nextUnread);
       // A saved log is read back once its drill is on the list and its own history was read.
-      for (const id of [...logsAwaitingReadRef.current]) {
+      for (const id of awaitingAtStart) {
         if (!nextUnread.has(id) || !nextAssignments.some((a: DrillAssignment) => a.assignment_id === id)) {
           logsAwaitingReadRef.current.delete(id);
         }
