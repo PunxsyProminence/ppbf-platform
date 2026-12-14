@@ -285,6 +285,15 @@ describe('the attendance report period (RP-01)', () => {
       // `since` is a period too.
       const since = await getOrganizationAttendanceSummary(ORG, { sinceIso: '2000-01-01T00:00:00Z' });
       expect(since.find((row) => row.athlete_id === 'ATH-LEFT')?.active_flag).toBe(false);
+      // Marks only before `since` (which counts by when the mark was made): not listed.
+      await client.query(
+        `update pilot.scheduler_attendance set checked_in_at = '2026-09-20 22:00Z'
+         where organization_id = $1 and athlete_id = 'ATH-LEFT-EARLY'`,
+        [ORG],
+      );
+      const late = await getOrganizationAttendanceSummary(ORG, { sinceIso: '2026-10-01T00:00:00Z' });
+      expect(late.some((row) => row.athlete_id === 'ATH-LEFT-EARLY')).toBe(false);
+      expect(late.some((row) => row.athlete_id === 'ATH-LEFT')).toBe(true);
 
       // No period: nobody who has left, as the dashboard reads it today.
       const all = await getOrganizationAttendanceSummary(ORG);

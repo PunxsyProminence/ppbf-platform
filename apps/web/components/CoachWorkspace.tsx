@@ -119,6 +119,8 @@ const HOME_JOBS: ReadonlyArray<{ section: string; title: string; extra?: readonl
 ];
 
 // A case whose answer was lost, when the queue could not be read again to check.
+// The same case once a queue read that started after the loss has come back.
+const INTAKE_READ_AGAIN_WORDS = 'It is not known whether this went through. The queue has been read again: check the status above before acting again.';
 const INTAKE_HOLD_FAILED_WORDS = 'The queue could not be read again, so it is not known whether this went through. Press Retry below, or reload the page, before acting on this case.';
 
 const doorLabel = (href: string): string | null => BUILDING.find((door) => door.href === href)?.label ?? null;
@@ -1267,6 +1269,8 @@ export default function CoachWorkspace() {
   // Queue reads are numbered: an older answer never repaints a newer one.
   const queueReadSeq = useRef(0);
   const queueSettledSeq = useRef(0);
+  const notesReadSeq = useRef(0);
+  const notesSettledSeq = useRef(0);
   // Cases whose answer was lost: no buttons until a queue read that started
   // after the loss (number above `after`) comes back. `failed`: one did not.
   type IntakeHold = { after: number; failed: boolean };
@@ -2540,10 +2544,18 @@ export default function CoachWorkspace() {
       const fresh = (queuePayload.queue as ShadowReviewQueueItem[]).map((item) => ({ ...item, status: item.case_status ?? item.status }));
       // A read that started before an answer was lost says nothing about
       // that case: it keeps what the card showed.
-      setShadowQueue((prev) => fresh.map((item) => {
-        const hold = held[item.intake_case_id];
-        return hold && seq <= hold.after ? prev.find((shown) => shown.intake_case_id === item.intake_case_id) ?? item : item;
-      }));
+      setShadowQueue((prev) => {
+        const kept = fresh.map((item) => {
+          const hold = held[item.intake_case_id];
+          return hold && seq <= hold.after ? prev.find((shown) => shown.intake_case_id === item.intake_case_id) ?? item : item;
+        });
+        // Nor does it take a held case off the screen.
+        const missing = prev.filter((shown) => {
+          const hold = held[shown.intake_case_id];
+          return hold && seq <= hold.after && !kept.some((item) => item.intake_case_id === shown.intake_case_id);
+        });
+        return [...kept, ...missing];
+      });
       // The projection reports how many cases exist, not just how many it
       // returned. Kept so the panel can say what it is not showing rather
       // than letting a coach believe the queue ends at the last card.
@@ -2551,6 +2563,13 @@ export default function CoachWorkspace() {
       // Tracked apart from the notes because the task board is built from the
       // review queue alone: a notes failure must not flag the board.
       setShadowQueueUnavailable(false);
+      const released = Object.keys(held).filter((id) => seq > held[id].after);
+      if (released.length > 0) {
+        setIntakeActionErrors((prev) => ({
+          ...prev,
+          ...Object.fromEntries(released.map((id) => [id, INTAKE_READ_AGAIN_WORDS])),
+        }));
+      }
       updateIntakeHeld((current) => Object.fromEntries(Object.entries(current).filter(([, hold]) => seq <= hold.after)));
       return true;
     } catch {
@@ -2566,19 +2585,31 @@ export default function CoachWorkspace() {
   }, [updateIntakeHeld]);
 
   const readShadowNotes = useCallback(async () => {
+    const seq = ++notesReadSeq.current;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
     try {
       const response = await fetch(`${apiBase()}/api/pilot/shadow/observation-projection`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ limit: 20 }),
+        signal: controller.signal,
       });
       if (!response.ok) throw new Error('notes');
-      const observationPayload = (await response.json()) as { items?: ShadowObservationItem[] };
-      setShadowObservations(observationPayload.items ?? []);
+      const observationPayload = (await response.json()) as { items?: unknown };
+      // A reply without a list is not "no notes".
+      if (!Array.isArray(observationPayload.items)) throw new Error('notes');
+      if (seq < notesSettledSeq.current) return;
+      notesSettledSeq.current = seq;
+      setShadowObservations(observationPayload.items as ShadowObservationItem[]);
       setShadowObservationsUnavailable(false);
     } catch {
+      if (seq < notesSettledSeq.current) return;
+      notesSettledSeq.current = seq;
       setShadowObservationsUnavailable(true);
+    } finally {
+      clearTimeout(timer);
     }
   }, []);
 
@@ -5439,7 +5470,9 @@ export default function CoachWorkspace() {
                       {shadowQueue.filter((item) => intakeHeld[item.intake_case_id]).map((item) => (
                         <div key={item.intake_case_id} className="mt-[var(--s3)] rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.18)] bg-[rgba(0,0,0,.28)] p-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-300)]">
                           <p className="font-semibold text-[color:var(--bone-200)]">{item.summary}</p>
-                          <p className="mt-[var(--s2)] text-[color:var(--restricted-ink)]">{INTAKE_HOLD_FAILED_WORDS}</p>
+                          <p className="mt-[var(--s2)] text-[color:var(--restricted-ink)]" role="status">
+                            {intakeHeld[item.intake_case_id].failed ? INTAKE_HOLD_FAILED_WORDS : 'Checking…'}
+                          </p>
                         </div>
                       ))}
                     </>

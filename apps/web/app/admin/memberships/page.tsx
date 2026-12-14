@@ -487,7 +487,10 @@ export default function MembershipsPage() {
     try {
       await reloadPrograms();
     } catch {
-      if (programsSeq.current === mine) setCountsStale(true);
+      if (programsSeq.current !== mine) return;
+      setCountsStale(true);
+      // It may have overtaken the first read: "loading" would then stand for good.
+      setProgramsLoad((current) => (current === 'loading' ? 'unavailable' : current));
     }
   };
 

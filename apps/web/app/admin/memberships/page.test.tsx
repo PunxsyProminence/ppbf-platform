@@ -526,6 +526,29 @@ describe('truthful roster and save states', () => {
     expect(countCell()).toBe('3');
   });
 
+  test('a count read that overtakes the first programs read and fails does not leave "Loading programs…" for good', async () => {
+    const base = scriptedFetch({
+      programs: [counted(1), { status: 500 }],
+      list: [{ status: 200, body: { items: [MEMBERSHIP] } }, { status: 200, body: { items: [MEMBERSHIP, CASEY_ROW] } }],
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let programReads = 0;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const reply = await base(input, init);
+      if (String(input).includes('/admin/programs') && ++programReads === 1) await gate;
+      return reply;
+    }) as unknown as typeof fetch;
+    await renderPage();
+    await fillAndSave();
+
+    await act(async () => {
+      release();
+    });
+    expect(screen.queryByText('Loading programs…')).toBeNull();
+    expect(screen.getByText('Programs could not be read')).toBeTruthy();
+  });
+
   test('a programs answer without a list leaves the programs on screen', async () => {
     global.fetch = scriptedFetch({
       programs: [counted(1), { status: 200, body: { error: 'odd' } }],
