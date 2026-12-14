@@ -86,6 +86,9 @@ function installTransaction(answers: {
         if (sql.includes('update pilot.shadow_chat_memory_corrections')) {
           return { rows: [], rowCount: answers.typedCleared ?? 0 };
         }
+        if (sql.includes('insert into pilot.audit_events')) {
+          return { rows: [], rowCount: 1 };
+        }
         throw new Error(`Unexpected transaction query: ${sql}`);
       },
     };
@@ -130,7 +133,7 @@ describe('the queue', () => {
 
     const [sql, params] = mockQuery.mock.calls[0];
     expect(String(sql)).toContain('where r.organization_id = $1');
-    expect(params).toEqual(['org-a', null]);
+    expect(params).toEqual(['org-a', null, 201]);
     // Counted per row at read time, not stored. The number an admin acts on
     // changes while a request sits -- the person can delete conversations
     // themselves, and can start new ones.
@@ -148,7 +151,7 @@ describe('the queue', () => {
     await listShadowDataDeletionRequests(admin, 'pending');
 
     const [sql, params] = mockQuery.mock.calls[0];
-    expect(params).toEqual(['org-a', 'pending']);
+    expect(params).toEqual(['org-a', 'pending', 201]);
     expect(String(sql)).not.toContain("= 'pending'");
   });
 
@@ -162,9 +165,10 @@ describe('the queue', () => {
       processed_by: null,
       conversations_pending: 11,
       conversations_held: 1,
+      part: 0,
     }] as never);
 
-    const [item] = await listShadowDataDeletionRequests(admin);
+    const { items: [item] } = await listShadowDataDeletionRequests(admin);
 
     expect(item.requestedAt).toBe('2026-08-20T10:00:00.000Z');
     // Null stays null. A completed_at defaulted to "now" would make every open
@@ -328,14 +332,14 @@ describe('completing a request deletes, and then records that it deleted', () =>
 
 describe('denying a request', () => {
   it('records who denied it and when, and clears nothing', async () => {
-    mockQuery.mockResolvedValue([{ request_id: 'req-1' }] as never);
+    installTransaction({ claimedAccountId: 'acct-child' });
 
     const outcome = await denyShadowDataDeletionRequest(admin, 'req-1');
 
     expect(outcome).toEqual({
       requestId: 'req-1', status: 'denied', conversationsCleared: 0, conversationsHeld: 0, correctionTextsCleared: 0,
     });
-    const [sql, params] = mockQuery.mock.calls[0];
+    const { sql, params } = transactionCalls[0];
     // "Nobody ever looked at it" and "an admin considered it and said no" are
     // different facts about a child's data request. processed_by is what keeps
     // the second from decaying into the first.
@@ -344,20 +348,55 @@ describe('denying a request', () => {
     expect(params).toEqual(['req-1', 'org-a', 'admin-1']);
   });
 
-  it('refuses a request that is not open', async () => {
-    mockQuery.mockResolvedValue([] as never);
+  it('refuses a request that is not open, and writes no audit row', async () => {
+    installTransaction({ claimedAccountId: null });
 
     await expect(denyShadowDataDeletionRequest(admin, 'req-1')).rejects.toThrow(
       'SHADOW_DELETION_REQUEST_NOT_ACTIONABLE',
     );
+    expect(transactionCalls.some((call) => call.sql.includes('audit_events'))).toBe(false);
   });
 
   it('cannot reach another organization\'s request', async () => {
-    mockQuery.mockResolvedValue([] as never);
+    installTransaction({ claimedAccountId: null });
 
     await denyShadowDataDeletionRequest(admin, 'req-1').catch(() => undefined);
 
-    expect(String(mockQuery.mock.calls[0][0])).toContain('organization_id = $2');
+    expect(transactionCalls[0].sql).toContain('organization_id = $2');
+  });
+});
+
+// COMPREG-1 item 8: the decision and its audit row are saved together or not
+// at all, so the audit row is written on the decision's own transaction.
+describe('the audit row is written in the decision\'s transaction', () => {
+  const auditCall = () => transactionCalls.find((call) => call.sql.includes('insert into pilot.audit_events'));
+
+  it('a completion writes its counts, and never a conversation id, last in its transaction', async () => {
+    installTransaction({ claimedAccountId: 'acct-child', ownedConversationIds: ['conv-1', 'conv-2'], cleared: 2, held: 1, typedCleared: 3 });
+
+    await completeShadowDataDeletionRequest(admin, 'req-1');
+
+    const audit = auditCall();
+    expect(audit).toBeDefined();
+    expect(transactionCalls[transactionCalls.length - 1]).toBe(audit);
+    expect(audit?.params.slice(0, 6)).toEqual(['update', 'admin-1', 'organization_admin', 'org-a', 'shadow_data_deletion_request', 'req-1']);
+    expect(JSON.parse(String(audit?.params[6]))).toEqual({
+      action: 'complete', conversations_cleared: 2, conversations_held: 1, correction_texts_cleared: 3,
+    });
+    expect(String(audit?.params[6])).not.toContain('conv-');
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  it('a denial writes its row after the claim, in the same transaction', async () => {
+    installTransaction({ claimedAccountId: 'acct-child' });
+
+    await denyShadowDataDeletionRequest(admin, 'req-1');
+
+    expect(transactionCalls.map((call) => (call.sql.includes('audit_events') ? 'audit' : 'claim'))).toEqual(['claim', 'audit']);
+    expect(JSON.parse(String(auditCall()?.params[6]))).toEqual({
+      action: 'deny', conversations_cleared: 0, conversations_held: 0, correction_texts_cleared: 0,
+    });
+    expect(mockQuery).not.toHaveBeenCalled();
   });
 });
 

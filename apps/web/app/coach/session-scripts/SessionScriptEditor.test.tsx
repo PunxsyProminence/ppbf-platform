@@ -1679,3 +1679,160 @@ describe('random edits keep the five sentences (LIVEMIN-1, seeded)', () => {
     }
   });
 });
+
+// Overwatch on #2751 (08:57Z): a copy of a step not set that came with no start (the end above it could
+// not be read). Typing its start carries what hangs on the start with it, checked by what Save sends.
+describe('a step not set that came with no start (LIVEMIN-1 follow-up)', () => {
+  const minutes = (number: number) => [
+    block(number).getByLabelText('Starts at minute'),
+    block(number).getByLabelText('Ends at minute'),
+  ].map((field) => (field as HTMLInputElement).value);
+  const enter = (number: number, value: string, field = 'Ends at minute') => {
+    const box = block(number).getByLabelText(field);
+    type(box, value);
+    fireEvent.blur(box);
+  };
+
+  /** A 0-5 set (or the plan given); the last step's end typed "x" after it, a copy of a step not set
+   *  added below (no start), then that end put back. */
+  async function withOpenStart(rows: readonly Row[] = [['A', 0, 5, true]]) {
+    const fetchMock = jest.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'PATCH') return answer(200, { outcome: 'updated', script: SCRIPT });
+      const address = String(url);
+      if (address.includes('script_id=')) {
+        return answer(200, { script: { script_id: 'scr-9', name: 'Saturday seniors', blocks: [
+          { block_id: 'blk-90', block_label: 'Body shots', block_kind: 'drill_round', contact_level: 'controlled_sparring', minutes_set: false },
+        ] } });
+      }
+      return answer(200, { scripts: [{ script_id: 'scr-9', name: 'Saturday seniors' }] });
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    render(<SessionScriptEditor script={planOf(rows)} onSaved={jest.fn()} onCancel={jest.fn()} />);
+    const last = rows.length;
+    enter(last, `${rows[last - 1][2]}x`);
+    fireEvent.click(screen.getByRole('button', { name: 'Copy a block from a plan' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Saturday seniors' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Body shots (Drill, Controlled sparring)' }));
+    expect(minutes(last + 1)).toEqual(['', '']);
+    enter(last, String(rows[last - 1][2]));
+    const sent = async () => {
+      await act(async () => save());
+      const call = fetchMock.mock.calls.find((one) => one[1]?.method === 'PATCH');
+      return call ? JSON.parse(String(call[1]?.body)) as Record<string, unknown> : null;
+    };
+    return { sent };
+  }
+  const copyAt = (start: number, end: number, setMinutes = false) => ({
+    ref: expect.any(String), kind: 'copy', block_id: 'blk-90', block_label: 'Body shots', start_offset_min: start, end_offset_min: end,
+    ...(setMinutes ? { set_minutes: true } : {}),
+  });
+
+  it('start typed, end left empty: it runs its placeholder length, stays not set, and Save sends it', async () => {
+    const { sent } = await withOpenStart();
+    enter(2, '10', 'Starts at minute');
+    expect(minutes(2)).toEqual(['10', '']);
+    expect((await sent())?.add_blocks).toEqual([copyAt(10, 15)]);
+  });
+
+  it('end typed first ("25"), then start 10: the end is read again against the start and Save sends 10-25, set', async () => {
+    const { sent } = await withOpenStart();
+    enter(2, '25');
+    enter(2, '10', 'Starts at minute');
+    expect(minutes(2)).toEqual(['10', '25']);
+    expect((await sent())?.add_blocks).toEqual([copyAt(10, 25, true)]);
+  });
+
+  it('start 10, end typed and cleared, then start 30: the unseen end follows the start and Save sends 30-35', async () => {
+    const { sent } = await withOpenStart();
+    enter(2, '10', 'Starts at minute');
+    enter(2, '20');
+    enter(2, '');
+    enter(2, '30', 'Starts at minute');
+    expect(minutes(2)).toEqual(['30', '']);
+    expect((await sent())?.add_blocks).toEqual([copyAt(30, 35)]);
+  });
+
+  it('a start typed one digit at a time ("3", then "30") with no end: Save sends 30-35', async () => {
+    const { sent } = await withOpenStart();
+    const box = block(2).getByLabelText('Starts at minute');
+    type(box, '3');
+    type(box, '30');
+    fireEvent.blur(box);
+    expect((await sent())?.add_blocks).toEqual([copyAt(30, 35)]);
+  });
+
+  it('a start cleared again leaves no unseen end behind, and Save names the block', async () => {
+    const { sent } = await withOpenStart();
+    enter(2, '10', 'Starts at minute');
+    enter(2, '', 'Starts at minute');
+    expect(minutes(2)).toEqual(['', '']);
+    expect(await sent()).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent('Block 2 needs whole minutes, with its end after its start.');
+    enter(2, '12', 'Starts at minute');
+    expect((await sent())?.add_blocks).toEqual([copyAt(12, 17)]);
+  });
+
+  it('a step added below it before its start is typed keeps its own minutes, and Save sends both', async () => {
+    const { sent } = await withOpenStart();
+    fireEvent.click(screen.getByRole('button', { name: 'Write a text block' }));
+    const form = within(screen.getByRole('region', { name: 'Write a text block' }));
+    type(form.getByLabelText('Kind of block'), 'instruction');
+    type(form.getByLabelText('Title'), 'Guard talk');
+    type(form.getByLabelText('What to say'), 'Hands up.');
+    type(form.getByLabelText('Contact level'), 'none');
+    fireEvent.click(form.getByRole('button', { name: 'Add this block' }));
+    expect(minutes(3)).toEqual(['', '']);
+    enter(2, '10', 'Starts at minute');
+    expect(minutes(2)).toEqual(['10', '']);
+    expect(minutes(3)).toEqual(['', '']);
+    enter(3, '15', 'Starts at minute');
+    enter(3, '20');
+    const body = await sent();
+    expect(body?.add_blocks).toEqual([
+      copyAt(10, 15),
+      { ref: expect.any(String), kind: 'text', block_kind: 'instruction', block_label: 'Guard talk', text: 'Hands up.', contact_level: 'none', start_offset_min: 15, end_offset_min: 20 },
+    ]);
+  });
+
+  it('typing a start moves nothing below it: A 0-5, copy, B 40-45, "2" then "20" leaves B out of Save (Overwatch on #2774)', async () => {
+    const { sent } = await withOpenStart([['A', 0, 5, true], ['B', 40, 45, true], ['D', 50, 55, true]]);
+    fireEvent.click(screen.getByRole('button', { name: 'Move up, block 4' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move up, block 3' }));
+    const box = block(2).getByLabelText('Starts at minute');
+    type(box, '2');
+    type(box, '20');
+    fireEvent.blur(box);
+    expect([minutes(1), minutes(2), minutes(3), minutes(4)]).toEqual([['0', '5'], ['20', ''], ['40', '45'], ['50', '55']]);
+    const body = await sent();
+    expect(body?.add_blocks).toEqual([copyAt(20, 25)]);
+    expect(Object.keys(body ?? {}).sort()).toEqual(['add_blocks', 'expected_updated_at', 'order', 'script_id']);
+    expect(body?.order).toEqual(['blk-a', expect.any(String), 'blk-b', 'blk-d']);
+  });
+
+  it('the same with A 0-5, B 10-15, C 20-25: "1" then "10" leaves B at 10-15 (follow-up reviewer)', async () => {
+    const { sent } = await withOpenStart([['A', 0, 5, true], ['B', 10, 15, true], ['C', 20, 25, true]]);
+    fireEvent.click(screen.getByRole('button', { name: 'Move up, block 4' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move up, block 3' }));
+    const box = block(2).getByLabelText('Starts at minute');
+    type(box, '1');
+    type(box, '10');
+    fireEvent.blur(box);
+    expect([minutes(2), minutes(3), minutes(4)]).toEqual([['10', ''], ['10', '15'], ['20', '25']]);
+    const body = await sent();
+    expect(body?.add_blocks).toEqual([copyAt(10, 15)]);
+    expect(Object.keys(body ?? {}).sort()).toEqual(['add_blocks', 'expected_updated_at', 'order', 'script_id']);
+  });
+
+  it('typing its end still re-times the steps below: A 0-5, copy, B 10-15, C 20-25; copy 5 moves nothing, then end 8 moves B to 8-13, C typed stays', async () => {
+    const { sent } = await withOpenStart([['A', 0, 5, true], ['B', 10, 15, true], ['C', 20, 25, true]]);
+    fireEvent.click(screen.getByRole('button', { name: 'Move up, block 4' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move up, block 3' }));
+    enter(2, '5', 'Starts at minute');
+    expect([minutes(2), minutes(3), minutes(4)]).toEqual([['5', ''], ['10', '15'], ['20', '25']]);
+    enter(2, '8');
+    expect([minutes(2), minutes(3), minutes(4)]).toEqual([['5', '8'], ['8', '13'], ['20', '25']]);
+    const body = await sent();
+    expect(body?.add_blocks).toEqual([copyAt(5, 8, true)]);
+    expect(body?.blocks).toEqual([{ block_id: 'blk-b', block_label: 'B', start_offset_min: 8, end_offset_min: 13 }]);
+  });
+});

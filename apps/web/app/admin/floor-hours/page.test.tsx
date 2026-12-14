@@ -199,23 +199,29 @@ describe('recorded and corrected are shown apart, never netted', () => {
 });
 
 describe('the cap is stated', () => {
-  it('says how many sessions are not listed and cannot be corrected here', async () => {
+  it('says how many sessions are shown of the total, and offers the older ones', async () => {
     // Silently showing the newest 200 of 400 would hide the older half, which
-    // is exactly where a stale mistake sits.
+    // is exactly where a stale mistake sits. CAPS-2: it can be reached.
     await renderPage({
       person: () => ({
         ok: true,
         body: {
           floor_hours: [totalsRow()],
-          activities: { rows: [activityRow()], total: 400, limit: 200 },
+          activities: {
+            rows: [activityRow()],
+            total: 400,
+            limit: 200,
+            next: { occurred_on: '2026-08-01', activity_id: 'act-1' },
+          },
           adjustments: [],
         },
       }),
     });
     await openSessions();
 
-    const notice = await screen.findByText(/Showing the most recent 1 of 400 sessions/);
-    expect(notice.textContent).toContain('cannot be corrected from this screen');
+    const notice = await screen.findByText(/Showing 1 of 400 sessions/);
+    expect(notice.textContent).not.toContain('cannot be corrected from this screen');
+    expect(screen.getByRole('button', { name: 'Show older' })).not.toBeNull();
   });
 
   it('says nothing about a cap when everything is listed', async () => {
@@ -223,7 +229,8 @@ describe('the cap is stated', () => {
     await openSessions();
 
     await screen.findByText(/90 min recorded/);
-    expect(screen.queryByText(/Showing the most recent/)).toBeNull();
+    expect(screen.queryByText(/Showing \d+ of/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Show older' })).toBeNull();
   });
 });
 
@@ -381,7 +388,7 @@ describe('a correction that did not happen', () => {
     expect(screen.queryByText(/Correction recorded/)).toBeNull();
   });
 
-  it('says nothing was recorded when the request never landed', async () => {
+  it('says it is not known when the reply never arrived, and keeps what was typed', async () => {
     await renderPage({
       post: () => {
         throw new Error('offline');
@@ -398,7 +405,9 @@ describe('a correction that did not happen', () => {
       fireEvent.click(screen.getByRole('button', { name: 'File the correction' }));
     });
 
-    expect(await screen.findByText(/nothing was recorded/)).not.toBeNull();
+    expect(await screen.findByText(/It is not known whether the correction was recorded/)).not.toBeNull();
+    expect(screen.queryByText(/nothing was recorded/)).toBeNull();
+    expect((screen.getByLabelText('Minutes to add or subtract') as HTMLInputElement).value).toBe('-30');
   });
 });
 

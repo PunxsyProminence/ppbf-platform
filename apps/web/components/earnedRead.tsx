@@ -55,7 +55,13 @@ export type EarnedReading =
   | { readonly state: 'idle' }
   | { readonly state: 'loading'; readonly athleteId: string }
   | { readonly state: 'failed'; readonly athleteId: string }
-  | { readonly state: 'loaded'; readonly athleteId: string; readonly earned: EarnedItemsPayload };
+  | {
+    readonly state: 'loaded';
+    readonly athleteId: string;
+    readonly earned: EarnedItemsPayload;
+    /** What the card calls when its "Show older" is refused: this athlete's reading becomes `failed`. */
+    readonly refuse?: () => void;
+  };
 
 /**
  * The reading for the athlete picked last, on a page where a person picks one
@@ -70,6 +76,14 @@ export function useEarnedReading(): { reading: EarnedReading; read: (athleteId: 
   // The athlete last picked: the one a return re-reads (REREAD-4).
   const picked = useRef('');
 
+  // A refused "Show older" on the card is a refused read of the page: the card is dropped, as it is
+  // for a refused re-read below (a guardian whose link was removed must not keep the child's card).
+  const refuseFor = useCallback((athleteId: string) => () => {
+    setReading((current) => (current.state === 'loaded' && current.athleteId === athleteId
+      ? { state: 'failed', athleteId }
+      : current));
+  }, []);
+
   const read = useCallback((athleteId: string) => {
     const mine = ++newest.current;
     picked.current = athleteId;
@@ -80,13 +94,13 @@ export function useEarnedReading(): { reading: EarnedReading; read: (athleteId: 
     setReading({ state: 'loading', athleteId });
     readEarnedFor(athleteId).then(
       (earned) => {
-        if (newest.current === mine) setReading({ state: 'loaded', athleteId, earned });
+        if (newest.current === mine) setReading({ state: 'loaded', athleteId, earned, refuse: refuseFor(athleteId) });
       },
       () => {
         if (newest.current === mine) setReading({ state: 'failed', athleteId });
       },
     );
-  }, []);
+  }, [refuseFor]);
 
   // When the screen comes back into view the athlete on screen is read again, quietly: no
   // "Reading..." flash, a failed re-read keeps the card, and it shares the picker's numbering so
@@ -98,7 +112,7 @@ export function useEarnedReading(): { reading: EarnedReading; read: (athleteId: 
     try {
       const earned = await readEarnedFor(athleteId, signal);
       if (signal.aborted || newest.current !== mine) return;
-      setReading({ state: 'loaded', athleteId, earned });
+      setReading({ state: 'loaded', athleteId, earned, refuse: refuseFor(athleteId) });
     } catch (error) {
       if (signal.aborted || newest.current !== mine) return;
       // The card already read stays through a network error or a server fault, never through a
@@ -107,7 +121,7 @@ export function useEarnedReading(): { reading: EarnedReading; read: (athleteId: 
         ? current
         : { state: 'failed', athleteId }));
     }
-  }, []);
+  }, [refuseFor]);
   useRereadOnReturn(rereadPicked);
 
   return { reading, read };
@@ -157,7 +171,7 @@ export function EarnedReadingView({
           </button>
         </div>
       )}
-      {reading.state === 'loaded' && <EarnedItemsCard earned={reading.earned} audience={audience} />}
+      {reading.state === 'loaded' && <EarnedItemsCard earned={reading.earned} audience={audience} onRefused={reading.refuse} />}
     </section>
   );
 }

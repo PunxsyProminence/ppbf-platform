@@ -229,6 +229,12 @@ export interface ActivityLedgerRow {
   effective_minutes: number;
 }
 
+/** Where the next page of a person's sessions starts: the last row of the page before. */
+export interface ActivityCursor {
+  occurred_on: string;
+  activity_id: string;
+}
+
 /** How many activity rows one read returns. */
 export const ACTIVITY_LEDGER_LIMIT = 200;
 
@@ -259,18 +265,29 @@ export const ACTIVITY_LEDGER_LIMIT = 200;
  * Bounded, and the caller is told when the bound bit: a correction console
  * that silently showed the newest 200 of somebody's 400 sessions would hide
  * the older half, which is where a stale mistake is most likely to be
- * sitting.
+ * sitting. `next` names where the following page starts (CAPS-2, 9A-F2), and
+ * `total` is always the whole count, whatever page was read.
  */
 export async function listPersonActivities(
   organizationId: string,
   personAccountId: string,
   filter: { activityDomain?: string } = {},
-): Promise<{ rows: ActivityLedgerRow[]; total: number; limit: number }> {
+  /**
+   * Where to start: the rows AFTER this one in the list's own order
+   * (`occurred_on desc, activity_id`). A position in that order, never an
+   * offset, so a session added or corrected between two reads neither skips a
+   * row nor repeats one: a correction changes a row's minutes, not its date or
+   * id.
+   */
+  after: ActivityCursor | null = null,
+): Promise<{ rows: ActivityLedgerRow[]; total: number; limit: number; next: ActivityCursor | null }> {
   if (!personAccountId.trim()) {
     throw new Error('Missing person_account_id');
   }
 
-  const rows = await query<ActivityLedgerRow>(
+  /* One row past the page, so "is there more" is read from the data and the
+     page never ends on a guess. */
+  const read = await query<ActivityLedgerRow>(
     `select organization_id, activity_id, person_account_id, athlete_id, activity_domain,
             activity_type, occurred_on, recorded_minutes, adjustment_minutes, effective_minutes
      from pilot.v_activity_effective_minutes
@@ -279,10 +296,27 @@ export async function listPersonActivities(
        and ($3::text is null or activity_domain = $3)
        -- Scope B: a deleted athlete's activity is marked deleted with them.
        and ${athleteNotDeletedSql('pilot.v_activity_effective_minutes')}
+       -- The order is date descending, id ascending: a row comes later when
+       -- its date is older, or the date is the same and its id is greater.
+       and ($5::date is null
+            or occurred_on < $5::date
+            or (occurred_on = $5::date and activity_id > $6::text))
      order by occurred_on desc, activity_id
      limit $4`,
-    [organizationId, personAccountId, filter.activityDomain ?? null, ACTIVITY_LEDGER_LIMIT],
+    [
+      organizationId,
+      personAccountId,
+      filter.activityDomain ?? null,
+      ACTIVITY_LEDGER_LIMIT + 1,
+      after?.occurred_on ?? null,
+      after?.activity_id ?? null,
+    ],
   );
+  const rows = read.slice(0, ACTIVITY_LEDGER_LIMIT);
+  const last = rows[rows.length - 1];
+  const next: ActivityCursor | null = read.length > ACTIVITY_LEDGER_LIMIT && last
+    ? { occurred_on: last.occurred_on, activity_id: last.activity_id }
+    : null;
 
   /* Counted, not inferred from rows.length === limit. That comparison
      reports a truncation for somebody with exactly 200 sessions and nothing
@@ -302,6 +336,7 @@ export async function listPersonActivities(
     rows,
     total: counted?.total ?? rows.length,
     limit: ACTIVITY_LEDGER_LIMIT,
+    next,
   };
 }
 
