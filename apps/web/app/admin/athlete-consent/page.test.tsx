@@ -744,11 +744,14 @@ describe('GUARDREC-1 what is on file is shown', () => {
     expect(within(row).queryByText(/no longer counts/)).not.toBeInTheDocument();
   });
 
-  test("consent on file with a former guardian's retained photos-only choice: the badge carries the limit (ADMINRECS-1, 32B-F1)", async () => {
+  test.each([
+    ["a former guardian's retained photos-only choice (ADMINRECS-1, 32B-F1)", true],
+    ["a current guardian's photos-only choice (ADMINRECS-2, 36-F15)", false],
+  ])('consent on file with %s: the badge carries the limit', async (_label, currentCoversVideo) => {
     const items = [
       {
-        athlete_id: 'ath-po', athlete_name: 'Photo Athlete', consent_ok: true, retained_photo_only: true, guardian_count: 1, missing_guardian_count: 0,
-        per_guardian: [guardian('p-po', 'Po Current', { status: 'signed', consented: true, covers_video: true, public_use_allowed: false })],
+        athlete_id: 'ath-po', athlete_name: 'Photo Athlete', consent_ok: true, photo_only: true, guardian_count: 1, missing_guardian_count: 0,
+        per_guardian: [guardian('p-po', 'Po Current', { status: 'signed', consented: true, covers_video: currentCoversVideo, public_use_allowed: false })],
       },
       {
         athlete_id: 'ath-pl', athlete_name: 'Plain Athlete', consent_ok: true, guardian_count: 1, missing_guardian_count: 0,
