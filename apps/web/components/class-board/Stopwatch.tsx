@@ -1,0 +1,144 @@
+import { LAST_SECONDS, mmss } from './clock';
+import { W } from './words';
+
+/**
+ * What the clock shows. Each kind is a moment in the design; the caller picks
+ * one from what it has read. No kind runs a timer: the seconds come in as
+ * props (CHALKBOARD-1 ruling 2).
+ *   plan       a plain step against its planned minutes: "Plan time left".
+ *              "Step time" and "Time is up" wait for PR e (a saved step start).
+ *   over       the plan's minutes are used up: "Over plan +0:35".
+ *   round      the round timer the coach set, work or rest. Rounds come only
+ *              from that timer; plan steps hold none (ruling 10).
+ *   noSetTime  a sparring step, or any step with no set minutes: "You set the
+ *              time", never a countdown (ruling 11).
+ *   notRead    the round timer could not be loaded: no number, no hand, no ring.
+ * `stale` keeps the last good reading on the face and says so in the class
+ * screen's own words (PACKAGE.md, failed-read table; RoundTimerControls.tsx).
+ */
+export type ClockFace =
+  | { kind: 'before'; minutes: number }
+  | { kind: 'none' }
+  | { kind: 'after'; ranSeconds: number; plannedSeconds: number | null }
+  | { kind: 'plan'; leftSeconds: number; ofSeconds: number }
+  | { kind: 'over'; overSeconds: number }
+  | { kind: 'round'; n: number; of: number | null; leftSeconds: number; ofSeconds: number; rest: boolean; sparring?: boolean }
+  | { kind: 'noSetTime'; sparring?: boolean }
+  | { kind: 'notRead' };
+
+type Shown = { a: string; t: string; b: string; word?: boolean; angle: number | null; warn?: boolean; rest?: boolean };
+
+export function clockShows(face: ClockFace): Shown {
+  switch (face.kind) {
+    case 'before':
+      return { a: W.startsIn, t: String(face.minutes), b: W.minutesWord, angle: -face.minutes * 6 };
+    case 'none':
+      return { a: '', t: W.noClass, b: W.today, word: true, angle: null };
+    case 'after':
+      return {
+        a: W.classRan,
+        t: mmss(face.ranSeconds) ?? '',
+        b: face.plannedSeconds == null ? W.plannedUnknown : W.planned(mmss(face.plannedSeconds) ?? ''),
+        angle: 0,
+      };
+    case 'plan': {
+      const warn = face.leftSeconds <= LAST_SECONDS;
+      return {
+        a: W.planLeft,
+        t: mmss(face.leftSeconds) ?? '',
+        b: warn ? W.lastTen : W.ofPlan(mmss(face.ofSeconds) ?? ''),
+        angle: face.ofSeconds > 0 ? (-360 * face.leftSeconds) / face.ofSeconds : 0,
+        warn,
+      };
+    }
+    case 'over':
+      return { a: W.overPlan, t: `+${mmss(face.overSeconds) ?? ''}`, b: W.nextWhenReady, angle: 0, warn: true };
+    case 'round': {
+      const warn = face.leftSeconds <= LAST_SECONDS;
+      return {
+        a: face.rest ? W.rest : W.round(face.n, face.of),
+        t: mmss(face.leftSeconds) ?? '',
+        b: warn ? (face.rest ? W.getReady : W.lastTen) : face.sparring ? W.sparring : '',
+        angle: face.ofSeconds > 0 ? (-360 * face.leftSeconds) / face.ofSeconds : 0,
+        warn: warn && !face.rest,
+        rest: face.rest,
+      };
+    }
+    case 'noSetTime':
+      return { a: face.sparring ? W.sparring : '', t: W.youSetTime, b: W.tapToSet, word: true, angle: null };
+    case 'notRead':
+      return { a: '', t: W.clockNotRead, b: W.tryAgain, word: true, angle: null };
+  }
+}
+
+/**
+ * The brass stopwatch. Its words are real text in the face, so a screen
+ * reader gets the time without the hand (ruling 5). Under reduced motion the
+ * hand is not drawn; the numbers carry it (PACKAGE.md). `bar` is the phone's
+ * flat brass strip that stands in for it while a class runs.
+ */
+export function Stopwatch({
+  face,
+  paused = false,
+  stale = false,
+  variant = 'dial',
+  onPress,
+}: {
+  face: ClockFace;
+  paused?: boolean;
+  stale?: boolean;
+  variant?: 'dial' | 'bar';
+  onPress?: () => void;
+}) {
+  const s = clockShows(face);
+  const top = stale && face.kind !== 'notRead' ? W.lastReading : s.a;
+  const note = face.kind === 'notRead' ? W.timerNotLoaded : stale ? W.timerStale : null;
+  const state = `${s.warn ? ' cb-watch--warn' : ''}${s.rest ? ' cb-watch--rest' : ''}${s.word ? ' cb-watch--word' : ''}${stale ? ' cb-watch--stale' : ''}${!s.word && s.t.length > 4 ? ' cb-watch--long' : ''}`;
+  const label = `${W.clockLabel} ${paused ? W.paused : ''} ${top} ${s.t} ${paused ? '' : s.b} ${note ?? ''}`.replace(/\s+/g, ' ').trim();
+  if (variant === 'bar') {
+    return (
+      <button type="button" className={`cb-watchbar${state}`} aria-label={label} onClick={onPress}>
+        <span>{paused ? W.paused : top}</span>
+        <b>{s.t}</b>
+      </button>
+    );
+  }
+  return (
+    <div className="cb-watchbox">
+      <button type="button" className={`cb-watch${state}`} aria-label={label} onClick={onPress}>
+        <svg viewBox="0 0 300 300" aria-hidden="true">
+          <circle cx="150" cy="150" r="148" className="cb-watch__rim" />
+          <circle cx="150" cy="150" r="128" className="cb-watch__bezel" />
+          <circle cx="150" cy="150" r="125" className="cb-watch__dialface" />
+          {/* sixty minute ticks and twelve five-minute ticks, as dashes round the face */}
+          <circle cx="150" cy="150" r="115" className="cb-watch__ticks" strokeDasharray={`1.8 ${(Math.PI * 230) / 60 - 1.8}`} strokeDashoffset="0.9" />
+          <circle cx="150" cy="150" r="113.5" className="cb-watch__ticks cb-watch__ticks--big" strokeDasharray={`4 ${(Math.PI * 227) / 12 - 4}`} strokeDashoffset="2" />
+          {s.angle == null ? null : (
+            <>
+              <circle className="cb-watch__ring cb-watch__ring--rest" cx="150" cy="150" r="116" />
+              <circle className="cb-watch__ring cb-watch__ring--warn" cx="150" cy="150" r="116" />
+              <g className="cb-watch__hand" style={{ transform: `rotate(${s.angle}deg)` }}>
+                <path d="M150 21L160 47L150 42L140 47Z" />
+              </g>
+            </>
+          )}
+        </svg>
+        <span className="cb-watch__face" aria-hidden="true">
+          <span className="cb-watch__a">{top}</span>
+          <span className="cb-watch__t">{s.t}</span>
+          <span className="cb-watch__b">{paused ? ' ' : s.b}</span>
+        </span>
+        {paused ? (
+          <span className="cb-watch__stamp" aria-hidden="true">
+            {W.paused}
+          </span>
+        ) : null}
+      </button>
+      {note ? (
+        <p className="cb-watch__note" aria-hidden="true">
+          {note}
+        </p>
+      ) : null}
+    </div>
+  );
+}
