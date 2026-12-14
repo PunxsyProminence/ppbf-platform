@@ -11,6 +11,7 @@ import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import React from 'react';
 
+import { buildClassBoard } from '@/src/lib/coachBoardClasses';
 import { buildStepsBoard, type BoardPlan } from '@/src/lib/coachBoardSteps';
 import CoachFloorFocus, { type CoachFloorFocusProps, type FocusAthlete, type RegisterMark, type ShownClass } from './CoachFloorFocus';
 import CoachWorkspace from './CoachWorkspace';
@@ -260,6 +261,11 @@ describe('the clock waits for its reads (reviewers\' points 2 and 3)', () => {
     rerender(<CoachFloorFocus {...live({ stepsPlan: null, stepsBoard: buildStepsBoard({ kind: 'live', scriptId: 's1', classTitle: SHOWN.title }, { state: 'failed' }) })} />);
     expect(screen.getAllByRole('timer')[0].getAttribute('aria-label')).toMatch(/could not be/);
     expect(screen.queryByText(/You set the time/)).toBeNull();
+  });
+
+  it('no class and no session, both read: the clock says so', () => {
+    render(<CoachFloorFocus {...props({ shownClass: null, stepsBoard: null, stepsPlan: null, classBoard: buildClassBoard({ state: 'loaded', classes: [], accountId: 'me', nowMs: Date.now(), titleOf: (c) => c.title }) })} />);
+    expect(screen.getAllByRole('timer')[0].getAttribute('aria-label')).not.toMatch(/could not be/);
   });
 
   it('a session with no plan has no set time', () => {

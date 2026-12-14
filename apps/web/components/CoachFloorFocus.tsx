@@ -504,7 +504,8 @@ export default function CoachFloorFocus({
     // "Starts in" only once it is known no session is running.
     face = { kind: 'before', minutes: (Date.parse(shownClass.startAt) - nowMs) / 60_000, startsAt: shownClass.startAt };
   } else if (sessionState === 'error' || classBoard?.state === 'error') {
-    face = { kind: 'notRead', what: 'time' };
+    face = { kind: 'notRead', what: 'time' };  } else if (sessionState === 'loaded' && classBoard?.state === 'loaded') {
+    face = { kind: 'none' };
   }
   const stale = sessionLive && liveRead ? { at: liveRead.readAt, failed: liveRead.mayBeOld } : undefined;
 

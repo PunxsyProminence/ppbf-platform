@@ -384,7 +384,8 @@
   .cb-side .cb-watchbox { flex-direction: row; align-items: center; gap: 14px; }
   .cb-side .cb-watch__note { max-width: 240px; text-align: left; }
   /* Inside the dashboard the room is narrower: the note goes under a smaller watch, so the rack keeps its width. */
-  .cb-room--home { --cb-watch: 232px; }
+  /* Upright the screen is tall: the room takes it, so the step's own words are not left under a scroll. */
+  .cb-room--home { --cb-watch: 232px; height: clamp(620px, calc(100dvh - 24px), 1240px); }
   .cb-room--home .cb-side .cb-watchbox { flex-direction: column; gap: 4px; }
   .cb-room--home .cb-side .cb-watch__note { max-width: var(--cb-watch); text-align: center; }
   .cb-shelf { gap: 8px; }
@@ -471,6 +472,10 @@
   .cb-msg__big li, .cb-msg__line { font-size: 21px; }
   .cb-msg__quote p { font-size: 34px; }
   .cb-room--home { height: auto; }
+  /* The clock's bar keeps a whole row, so a failed read's sentence stays on the plate. */
+  .cb-room--home .cb-watchbar { flex-basis: 100%; }
+  .cb-room--home .cb-home__more { max-width: none; flex-basis: 100%; min-height: 55px; }
+  .cb-room--home .cb-dials { flex-basis: 100%; }
 }
 @media (min-width: 1001px) and (max-height: 870px) { .cb-tag, .cb-tag__card { min-height: 55px; } .cb-rack__tags { gap: 5px; } }
 
