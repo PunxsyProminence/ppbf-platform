@@ -1184,6 +1184,8 @@ export default function SessionScriptLiveDelivery({
       // No run live and words typed here: they were never saved, so the console keeps them, with the
       // form open, until "Close this screen" (OVERWATCH comment 7701544713 on #2783).
       if (!closePressed && holdsTypingNow.current) {
+        // A finish still kept here answers for itself (landed or refused); no line over it.
+        if (finishKeptNow.current) return;
         setSettleOpen(true);
         setNotLiveFor(runIdNow.current);
         return;
@@ -1375,9 +1377,9 @@ export default function SessionScriptLiveDelivery({
             void resyncAfterNotLive();
             if (body.action !== 'finish') return undefined;
             // A finish the session ended without (another tab or device, the idle close) loses what was
-            // entered when ending it. The console only says the session has ended and then goes, so the
-            // page's list names this finish too: not saved, or not known (round 17, reviewers A and B).
-            // The coach's notes themselves are never repeated there.
+            // entered when ending it. The console says the session has ended (typed words stay on screen
+            // until Close, LIVECLASS-1 PR b), so the page's list names this finish too: not saved, or not
+            // known (round 17, reviewers A and B). The coach's notes themselves are never repeated there.
             return landed === null
               ? unknownOffPage('Check this session under Finished sessions.')
               : `This tap did not end the session: ${goneWords(refusal.error)}. What was entered with it was not recorded.`;

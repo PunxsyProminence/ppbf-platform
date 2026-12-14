@@ -3638,14 +3638,18 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
         it(`awake, typed words, ${press.name} finds no live run: the line shows, the form is open with the words, and only Close closes it`, async () => {
           jest.useFakeTimers();
           const onRunGone = jest.fn();
-          await renderKept(liveRun(), refusedHandlers(), { onRunGone });
+          const { onSettled } = await renderKept(liveRun(), refusedHandlers(), { onRunGone });
           fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
           fireEvent.change(screen.getByLabelText('What worked'), { target: { value: 'Jab drills landed' } });
           await press.typedThenPress();
           await wait(0);
           expect(onRunGone).not.toHaveBeenCalled();
+          expect(onSettled).not.toHaveBeenCalled();
           expect(screen.getByTestId('run-not-live-here')).toHaveTextContent(RUN_NOT_LIVE_TYPED);
           expect(screen.getByLabelText('What worked')).toHaveValue('Jab drills landed');
+          // No finish is in hand behind the line: the fields are not locked.
+          expect(screen.getByLabelText('What worked')).not.toHaveAttribute('readonly');
+          expect(screen.queryByTestId('finish-fields-locked')).toBeNull();
           await tap('Close this screen');
           expect(onRunGone).toHaveBeenCalledWith(RUN_GONE);
         });
@@ -3659,6 +3663,35 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
           expect(onRunGone).toHaveBeenCalledWith(RUN_GONE);
         });
       }
+
+      it('a kept finish still in hand: another read finding no live run puts no line over it, and the finish answers for itself', async () => {
+        jest.useFakeTimers();
+        const onRunGone = jest.fn();
+        let sends = 0;
+        const { onSettled } = await renderKept(liveRun(), {
+          patch: (body) => {
+            sends += 1;
+            if (sends === 1) throw new TypeError('Failed to fetch');
+            return jsonResponse({ run: { ...liveRun(), run_state: body.run_state, ended_at: 'x' }, replayed: true });
+          },
+          runsGet: () => jsonResponse({ run: null }),
+        }, { onRunGone });
+        fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
+        fireEvent.change(screen.getByLabelText('What worked'), { target: { value: 'Jab drills landed' } });
+        await tap('Record as completed');
+        // The first send landed but its answer was lost; before the resend, the round timer's read is refused.
+        await timerRefused();
+        expect(sends).toBe(1);
+        expect(screen.queryByTestId('run-not-live-here')).toBeNull();
+        expect(onRunGone).not.toHaveBeenCalled();
+        expect(screen.getByTestId('finish-fields-locked')).toBeInTheDocument();
+        expect(screen.getByLabelText('What worked')).toHaveValue('Jab drills landed');
+        await wait(RESEND_MS);
+        await wait(0);
+        expect(sends).toBe(2);
+        expect(onSettled).toHaveBeenCalled();
+        expect(onRunGone).not.toHaveBeenCalled();
+      });
 
       it('awake, typed words, a kept tap refused as no longer live: the line shows and the words stay', async () => {
         jest.useFakeTimers();
