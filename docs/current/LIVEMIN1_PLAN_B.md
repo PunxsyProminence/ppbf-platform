@@ -15,6 +15,16 @@ PR a (#2747, READY-FOR-MERGE-CHECK at `7b994f9`) supplies what this PR reads and
 - Order: #2747, then WEEKONE-1 PR b (#2754), then this PR. The editor part is built now, stacked on #2747 (declared); the two screens are added from a main that holds #2747 and #2754.
 - Allowlist, added: `app/coach/session-scripts/CopyBlockPicker.tsx` (and its test). A copy must carry its source's mark for its end to show empty (section 2, "A copy of a step not set"); the picker already reads the block, so this passes `minutes_set` on, nothing else.
 
+## 0b. App Overwatch's decision of 2026-12-14 (#2751, 07:51Z and 07:56Z): the simpler editor
+
+This replaces condition 1 and the editor part of section 2. After eight review rounds the two-plan design (a hidden base plan with typed ends laid over it) kept drifting, so App Overwatch decided on one plan, the one on screen:
+1. While the coach types the end of a step not set, only that box changes.
+2. On leaving the box (blur, Enter, or Save, a Move, a Remove or an Add, which finish it first): a whole number after its start is its end (Save sends `set_minutes: true`); empty puts it back at its placeholder length, not set; anything else is half typed, kept exactly as typed until that box is typed again, counted at its placeholder length, and Save refuses it and names the step.
+3. Then each later step keeps its distance from the latest end before it, among the steps that ended at or before its start. A step with set minutes whose start or end the coach typed by hand stays where it was put. An end typed on a step not set belongs to that step: it moves with an earlier end and keeps its length.
+4. Move, remove and add run `runOn` on the plan shown, a half-typed step at its placeholder length.
+5. Accepted: correcting an end after leaving the box can give another plan than typing it right at once, when steps lie inside or beside one another. The plan on screen is what Save sends.
+The test: Overwatch's seven cases, one test per button with a box left open and changed, and five sentences checked after every random edit.
+
 ## 1. The fault on these screens, confirmed at origin/main
 
 - OBSERVED `components/SessionScriptLiveDelivery.tsx:1708` (the current step's plaque), `:1782` (the running order), `:1982` (the jump list): `${start_offset_min}-${end_offset_min} min`. A sparring step made from a workout reads "10-15 min" and every later step's range sits on the placeholder.
