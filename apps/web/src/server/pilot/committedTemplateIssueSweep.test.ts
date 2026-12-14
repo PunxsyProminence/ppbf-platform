@@ -233,6 +233,7 @@ async function sweep(
  * id -> its typed steps (ordinals).
  */
 const COACH_RUN: Record<string, number[]> = {
+  wtp_000d2b85b29bbb: [1], // Phase 1 — Foundation / Novice — Scenario B Saturday
   wtp_0053dde5c924db: [1, 2, 3, 4, 5, 6, 7], // The Cool-Down — Standard Protocol
   wtp_010bb6fbf7c731: [1, 2, 3, 4, 5, 6], // The First 90 Days — A Concrete Start — Weeks 1–4 Thursday
   wtp_040289603033b6: [1, 2, 3, 4, 5], // Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Sta
@@ -257,6 +258,7 @@ const COACH_RUN: Record<string, number[]> = {
   wtp_363e43d4f3f870: [1, 2, 3, 4, 5, 6], // Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3
   wtp_3ba3110f2428d2: [1, 2, 3, 4, 5, 6], // Template D - Feint and Read Mitts
   wtp_4346e280d811e3: [1, 2, 3, 4, 5, 6, 7], // Strength session B — upper explosive + power, 70 min
+  wtp_485b1e28f6cf9a: [1], // Phase 1 — Foundation / Novice — Scenario C Sunday
   wtp_4b192f174699bc: [1, 2, 3, 4, 5], // VERTICAL LINE & HOOK PLANE AWARENESS SESSION
   wtp_4d509fa48087ab: [1], // Block Templates — Copy and Adapt — Anatomical adaptation block Saturda
   wtp_4d5eb0ed94d617: [1, 2], // Phase 1 — Foundation / Novice — Scenario C Friday
@@ -273,10 +275,12 @@ const COACH_RUN: Record<string, number[]> = {
   wtp_6de6cb7607bb2b: [1, 2, 3, 4], // Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT
   wtp_7069f515b9b84e: [1, 2, 3, 4, 5, 6], // Phase 2 — Competitive Amateur — Strength session — lower-body emphasis
   wtp_70dc2415bd2c93: [1, 2], // Phase 3 — Advanced — Peak-specific week Saturday
+  wtp_73621edf20014a: [1], // Phase 1 — Foundation / Novice — Scenario B Sunday
   wtp_7db7ce1a5c11d8: [1], // Block Templates — Copy and Adapt — Anatomical adaptation block Sunday
   wtp_7e4b1fcacf2a9b: [1, 2, 3], // Phase 3 — Advanced — Peak-specific week Tuesday
   wtp_840621865a088d: [1, 2, 3, 4, 5, 6, 7, 8], // FULL ACTIVE RECOVERY BOXING SESSION
   wtp_84cb2cf887a94a: [1], // Phase 1 — Foundation / Novice — Scenario A Sunday
+  wtp_996aa8be552ed0: [1], // Phase 1 — Foundation / Novice — Scenario B Wednesday
   wtp_9cd67911f6c526: [1, 2], // Block Templates — Copy and Adapt — Buffering block Sunday
   wtp_9e9710b7ff5736: [1, 2, 3, 4, 5, 6, 7], // The Warm-Up — Standard Protocol
   wtp_a2d9f97418ec52: [1, 2, 3, 4, 5, 6], // Tactical session, 90 min (archetype focus)
@@ -291,6 +295,7 @@ const COACH_RUN: Record<string, number[]> = {
   wtp_bdb23cdf150b86: [1, 2], // Block Templates — Copy and Adapt — Buffering block Monday
   wtp_c0c9286e8bc870: [1, 2, 3, 4, 5, 6, 7, 8, 9], // Eight-week camp — Competition-day warm-up, 35–40 min
   wtp_c49ef523671d1d: [1, 2, 3, 4, 5, 6], // Template B - Defense-to-Counter Mitts
+  wtp_c4ce7036fc104d: [1, 2], // Phase 1 — Foundation / Novice — Scenario C Wednesday
   wtp_c90799996823b7: [1], // The First 90 Days — A Concrete Start — Weeks 1–4 Friday
   wtp_ca384cb3b5581a: [1], // Block Templates — Copy and Adapt — Anatomical adaptation block Wednesd
   wtp_cfa42f86002f98: [1, 2, 3], // Phase 3 — Advanced — Peak-specific week Thursday
@@ -335,11 +340,9 @@ const DRILL_REFUSALS: Record<string, string[]> = {
   // Technique Hold Under Volume: needs coach text (OD-2026-10-11-009 item 3:
   // its cue is drafted for a coach to approve, not put in the app).
   wtp_e3c1f50475379b: ["drl_b755caac79e37e"], // Intermediate Combinations — Random Practice (step 6)
-  // P1CONTENT-1 PR d: three rewritten Phase 1 pages link Pad Round With Called Sequences and Bag Work With
-  // Stated Purpose, neither of which has a committed cue; before, all three were typed text and coach-run.
+  // P1CONTENT-1 PR d: the rewritten Scenario C Tuesday links Pad Round With Called Sequences and Bag Work With
+  // Stated Purpose, neither of which has a committed cue; before, it was typed text and coach-run.
   wtp_6664906527b540: ["drl_111f0a8ae15fc3", "drl_3c2aad1eb8baa9"], // Scenario C Tuesday (steps 3, 4)
-  wtp_996aa8be552ed0: ["drl_111f0a8ae15fc3", "drl_3c2aad1eb8baa9"], // Scenario B Wednesday (steps 3, 4)
-  wtp_c4ce7036fc104d: ["drl_3c2aad1eb8baa9"], // Scenario C Wednesday (step 7)
 };
 
 function bySignature(refusals: readonly Refusal[]) {

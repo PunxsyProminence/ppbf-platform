@@ -1,4 +1,4 @@
-// P1CONTENT-1 PR d: the 24 Phase 1 pages of batches 2 to 5 (15 new, 9 rewritten one-line pages), read from the
+// P1CONTENT-1 PR d: the 11 Phase 1 pages of batches 2 and 3 (7 new, 4 rewritten one-line pages; batches 4 and 5 follow in the next PR), read from the
 // committed CSVs through the content-import core's own parser.
 //
 // - No draft placeholder (`NEW-...`) reaches a seed file; each new page has the id every committed template has:
@@ -32,7 +32,7 @@ const templates = committedFile('workout-templates', 'seed_workout_templates.csv
 const items = committedFile('workout-templates', 'seed_workout_template_items.csv').rows.map(({ values }) => values);
 const drills = new Map(committedFile('drill-library', 'seed_drill_library.csv').rows.map(({ values }) => [values.drill_id, values]));
 
-/** The 15 new pages, draft name in the comment (docs/content-review/phase1/PHASE1_PAGES_D_IDS.md). */
+/** The 7 new pages of batches 2 and 3, draft name in the comment (docs/content-review/phase1/PHASE1_PAGES_D_IDS.md). */
 const NEW_PAGES = [
   'wtp_f56ec03e8566f4', // NEW-morning-mobility-10
   'wtp_5d852e1b01bd44', // NEW-mobility-and-neck-25
@@ -41,24 +41,11 @@ const NEW_PAGES = [
   'wtp_13859f719dd656', // NEW-strength-upper-explosive-70
   'wtp_42fb02a15e1899', // NEW-restoration-40
   'wtp_df6a83de907263', // NEW-sprints-40
-  'wtp_3fddf4d7eaf797', // NEW-easy-run-40
-  'wtp_ebc31b98ac5c5f', // NEW-boxing-skill-defend-then-answer
-  'wtp_2b55206c7f8e1d', // NEW-boxing-skill-body-and-feints
-  'wtp_b07ddcabcb0af1', // NEW-boxing-skill-longer-combinations
-  'wtp_c4ec35325a9042', // NEW-boxing-skill-counterpunching
-  'wtp_4d757fca541c2b', // NEW-boxing-skill-distance
-  'wtp_0ee1b32c5dfe03', // NEW-boxing-skill-ring-control
-  'wtp_9271c7076030f2', // NEW-boxing-skill-pivots-and-angles
 ];
 const REWRITTEN = [
-  'wtp_000d2b85b29bbb',
   'wtp_43010f10a6b0b3',
-  'wtp_485b1e28f6cf9a',
   'wtp_5303f3ce867b0c',
   'wtp_6664906527b540',
-  'wtp_73621edf20014a',
-  'wtp_996aa8be552ed0',
-  'wtp_c4ce7036fc104d',
   'wtp_d359ba85193b3b',
 ];
 const PAGES = new Set([...NEW_PAGES, ...REWRITTEN]);
@@ -96,7 +83,7 @@ describe('the Phase 1 pages of batches 2 to 5 (P1CONTENT-1 PR d)', () => {
   it('place every step with no minutes: live, or inside a step with minutes on its own page', () => {
     expect(unplaced(items)).toEqual([]);
     const pageSteps = items.filter((item) => PAGES.has(item.template_id));
-    expect(pageSteps.filter((item) => within(item) !== undefined)).toHaveLength(14);
+    expect(pageSteps.filter((item) => within(item) !== undefined)).toHaveLength(6);
     // A live step sits inside nothing.
     expect(pageSteps.filter((item) => item.contact_level === 'controlled_sparring' && within(item) !== undefined)).toEqual([]);
   });
