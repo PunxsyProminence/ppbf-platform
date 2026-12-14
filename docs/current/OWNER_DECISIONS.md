@@ -20,7 +20,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
-| OD-2026-12-14-007 | 2026-12-14 | Overwatch's application, NOT a new ruling of Jason's: App Overwatch's calls overnight, 2026-12-14 02:59Z to 06:47Z (drill cues as AI drafts, chalkboard reads, a late Next, the approval window) | App |  |  |
+| OD-2026-12-14-007 | 2026-12-14 | Overwatch's application, NOT a new ruling of Jason's: App Overwatch's calls overnight, 2026-12-14 02:59Z to 06:47Z (drill cues before a coach has approved them, chalkboard reads, a late Next, the approval window) | App |  |  |
 | OD-2026-12-14-006 | 2026-12-14 | Work through the night, questions wait for the morning | PRIMARY |  | yes |
 | OD-2026-12-14-005 | 2026-12-14 | The coach floor screen | PRIMARY |  | yes |
 | OD-2026-12-14-004 | 2026-12-14 | Scenario C's week: "Sparring is Fri,", then "Yes, as shown" and "Yes, use it" | PRIMARY |  | yes |
@@ -782,14 +782,14 @@ and should not try to.
 
 ---
 
-## OD-2026-12-14-007 -- Overwatch's application, NOT a new ruling of Jason's: App Overwatch's calls overnight, 2026-12-14 02:59Z to 06:47Z (drill cues as AI drafts, chalkboard reads, a late Next, the approval window)
+## OD-2026-12-14-007 -- Overwatch's application, NOT a new ruling of Jason's: App Overwatch's calls overnight, 2026-12-14 02:59Z to 06:47Z (drill cues before a coach has approved them, chalkboard reads, a late Next, the approval window)
 
 **Provenance: App Overwatch's own calls**, not Jason's words, made under OD-2026-12-11-005. Source: STATUS.md in the App Overwatch working folder (REPORTED; read 2026-12-14).
 
 **For Jason's end review (an AI decision):**
 1. **Cues for five drills that have none** may go in without a coach approving them first, labelled as drafts not tested on the floor. Two AI readers check them.
    - Four take the AI drafts of October: Outside Control, Bag Work With Stated Purpose, Pad Round With Called Sequences, Support-Assisted Footwork.
-   - **Technique Hold Under Volume** takes the words Jason picked himself on 2026-12-04 (OD-2026-12-03-019 ruling 3): "Guard returns after every punch.", "Land the last one like the first." and the stop rule that goes with them. It does not take the October set.
+   - **Technique Hold Under Volume** takes the words Jason picked himself on 2026-12-04 (OD-2026-12-03-019 ruling 3): "Guard returns after every punch.", "Land the last one like the first." and the stop rule that goes with them. The first cue is PPBF's own coaching standard, not an AI draft. It does not take the October set.
 
    A technique drill needs a cue before a workout that uses it can be issued (OD-2026-10-06-026 ruling 2). Two drills are left for a coach to write: Single-Arm Adaptation and Sensory-Adapted Cue Drill.
 
