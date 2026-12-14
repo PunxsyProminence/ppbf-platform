@@ -368,6 +368,7 @@
 .cb-home__h { font: 700 42px/1 var(--font-hand, "Caveat", cursive); }
 .cb-home__h:focus { outline: none; }
 .cb-home__h:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+.cb-home__list :where(.coach-floor-focus__badge, .coach-floor-focus__quiet, .coach-floor-focus__athlete-name) { font-size: var(--cb-text, 19.2px); }
 .cb-home__list ul { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
 .cb-home__list > .cb-chalk-btn { align-self: flex-start; }
 .cb-home__more { max-width: 150px; line-height: 1.15; padding: 4px 12px; }

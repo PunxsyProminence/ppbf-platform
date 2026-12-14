@@ -188,7 +188,12 @@ export type RegisterMark = 'present' | 'absent' | 'excused';
 export interface RegisterRead {
   readonly state: 'loading' | 'loaded' | 'failed';
   /** null until one read has answered. */
-  readonly last: { readonly marks: ReadonlyMap<string, RegisterMark>; readonly covered: ReadonlySet<string> } | null;
+  readonly last: {
+    readonly marks: ReadonlyMap<string, RegisterMark>;
+    readonly covered: ReadonlySet<string>;
+    /** The gym day the register was for, as the route said it. */
+    readonly day?: string;
+  } | null;
 }
 export interface RunHereRead {
   readonly state: 'loading' | 'loaded' | 'failed';
@@ -197,9 +202,8 @@ export interface RunHereRead {
 export interface ShownClass {
   readonly id: string;
   readonly title: string;
-  /** "6:00 PM - 7:00 PM" and "Workout: ..." as the class list says them. */
+  /** "6:00 PM - 7:00 PM", as the class list says it. */
   readonly time: string;
-  readonly workout: string;
   readonly startAt: string;
   readonly href: string | null;
   readonly capacity: number | null;
@@ -216,6 +220,8 @@ export interface LiveRead {
   readonly mayBeOld: boolean;
   /** No class (open gym), or a class the schedule did not list. */
   readonly openGym: boolean;
+  /** The session runs a plan (its steps are read for the clock); false for a plain session. */
+  readonly planned: boolean;
 }
 
 /* The board's own words on the coach home (CHALKBOARD-1 PR b). */
@@ -375,16 +381,23 @@ export default function CoachFloorFocus({
 
   // The list of readings, open on the board in place of the plan; focus goes back to what opened it.
   const [readingsOpen, setReadingsOpen] = useState(false);
-  const opener = useRef<HTMLElement | null>(null);
+  // By reference, not the focused element: a tablet's browser does not focus a tapped button.
+  const openedBy = useRef<'dial' | 'more'>('dial');
+  const dials = useRef<HTMLDivElement | null>(null);
+  const moreButton = useRef<HTMLButtonElement | null>(null);
   const listHeading = useRef<HTMLHeadingElement | null>(null);
   const wasOpen = useRef(false);
   useEffect(() => {
     if (readingsOpen) listHeading.current?.focus();
-    else if (wasOpen.current) opener.current?.focus();
+    else if (wasOpen.current) {
+      const dial = dials.current?.querySelector('button');
+      if (openedBy.current === 'dial' && dial) dial.focus();
+      else moreButton.current?.focus();
+    }
     wasOpen.current = readingsOpen;
   }, [readingsOpen]);
-  const openReadings = () => {
-    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const openReadings = (by: 'dial' | 'more') => {
+    openedBy.current = by;
     setReadingsOpen(true);
   };
 
@@ -425,7 +438,7 @@ export default function CoachFloorFocus({
     ? shownClass.capacity != null && shownClass.registeredCount != null
       ? { state: 'read', value: shownClass.registeredCount, of: shownClass.capacity }
       : { state: 'notRead' }
-    : classBoard?.state === 'loaded' && !sessionLive ? { state: 'none' } : classBoard?.state === 'loading' ? { state: 'loading' } : { state: 'notRead' };
+    : (classBoard?.state === 'loaded' && !sessionLive) || liveRead?.openGym ? { state: 'none' } : classBoard?.state === 'loading' ? { state: 'loading' } : { state: 'notRead' };
 
   /* THE RACK. A tag is on Here when either saved mark says so (OD-2026-11-21-006, "C: Either one"):
      today's register, or the live session's here mark. Its other side says what the register says. */
@@ -451,7 +464,8 @@ export default function CoachFloorFocus({
   const tags = athletes.map((athlete) => ({ athlete, ...tagOf(athlete) }));
   const rank = (tag: (typeof tags)[number]) => (tag.here ? 0 : shownClass?.registered?.has(tag.athlete.id) ? 1 : 2);
   const racked = tags.map((tag, i) => ({ tag, i })).sort((a, b) => rank(a.tag) - rank(b.tag) || a.i - b.i).map(({ tag }) => tag);
-  const marksKnown = registerMarks !== null || (runHere?.ids.size ?? 0) > 0 || runHere?.state === 'loaded';
+  // The register is the count's base; the session's marks alone are not a count of who is here.
+  const marksKnown = registerMarks !== null;
   // A count resting on a read that failed is not a count: "Not read", while each tag keeps its last known side.
   const hereCount = rosterRead && marksKnown && register.state !== 'failed' && runHere?.state !== 'failed'
     ? tags.filter((tag) => tag.here).length
@@ -475,16 +489,21 @@ export default function CoachFloorFocus({
      last read, with its time ("Read 5:42 PM"); it never counts on its own. */
   const blocks = stepsPlan?.blocks ?? [];
   const planSeconds = blocks.length > 0 && !holdsUnsetMinutes(blocks) ? Math.max(...blocks.map((block) => block.end_offset_min)) * 60 : null;
-  let face: ClockFace = { kind: 'none' };
+  // No clock while what it would say is still being read; a failed read says so, never "no class".
+  let face: ClockFace | null = null;
+  const stepsFailed = stepsBoard?.message === STEP_WORDS.failed || stepsBoard?.message === STEP_WORDS.notFound;
   if (sessionLive && liveRead) {
-    face = planSeconds === null
+    face = liveRead.planned && !stepsPlan
+      ? stepsFailed ? { kind: 'notRead', what: 'time' } : null
+      : planSeconds === null
       ? { kind: 'noSetTime' }
       : liveRead.elapsedSeconds <= planSeconds
         ? { kind: 'plan', leftSeconds: planSeconds - liveRead.elapsedSeconds, ofSeconds: planSeconds }
         : { kind: 'over', overSeconds: liveRead.elapsedSeconds - planSeconds };
-  } else if (shownClass) {
+  } else if (shownClass && sessionState === 'loaded') {
+    // "Starts in" only once it is known no session is running.
     face = { kind: 'before', minutes: (Date.parse(shownClass.startAt) - nowMs) / 60_000, startsAt: shownClass.startAt };
-  } else if (sessionState !== 'loaded' || classBoard?.state !== 'loaded') {
+  } else if (sessionState === 'error' || classBoard?.state === 'error') {
     face = { kind: 'notRead', what: 'time' };
   }
   const stale = sessionLive && liveRead ? { at: liveRead.readAt, failed: liveRead.mayBeOld } : undefined;
@@ -492,7 +511,8 @@ export default function CoachFloorFocus({
   const title = sessionLive
     ? shownClass?.title ?? (liveRead?.openGym ? HOME.openGym : HOME.classRunning)
     : shownClass?.title ?? (classBoard?.state === 'error' ? W.classNotRead : HOME.floor);
-  const sub = shownClass ? `${shownClass.time}. ${shownClass.workout}` : undefined;
+  // The workout is named once, by the steps' own heading (#2760's words), not again here.
+  const sub = shownClass?.time || undefined;
 
   const blockById = new Map(blocks.map((block) => [block.block_id, block]));
   const stepLines = stepsBoard && stepsBoard.steps.length > 0 ? (
@@ -645,7 +665,7 @@ export default function CoachFloorFocus({
             )}
           </ClassBoard>
           <div className="cb-side">
-            <Stopwatch face={face} paused={sessionLive && sessionPaused} stale={stale} />
+            {face && <Stopwatch face={face} paused={sessionLive && sessionPaused} stale={stale} />}
             <Rack here={hereCount} empty={HOME.noRoster}>
               {rosterRead && racked.map(({ athlete, here, away, lastKnown }) => (
                 <NameTag
@@ -668,13 +688,13 @@ export default function CoachFloorFocus({
           </div>
         </div>
         <footer className="cb-shelf">
-          <Stopwatch face={face} paused={sessionLive && sessionPaused} stale={stale} variant="bar" />
-          <div className="cb-dials">
-            <Dial label={HOME.readings} reading={readingsDial} note={readingsNote} onPress={openReadings} />
+          {face && <Stopwatch face={face} paused={sessionLive && sessionPaused} stale={stale} variant="bar" />}
+          <div className="cb-dials" ref={dials}>
+            <Dial label={HOME.readings} reading={readingsDial} note={readingsNote} onPress={() => openReadings('dial')} />
             <Dial label={HOME.seats} reading={seatsDial} />
           </div>
           {/* The list without the dial: the phone hides the dials while a class runs. */}
-          <button type="button" className="cb-chalk-btn cb-home__more" onClick={openReadings} aria-expanded={readingsOpen}>{HOME.readingsList}</button>
+          <button type="button" ref={moreButton} className="cb-chalk-btn cb-home__more" onClick={() => openReadings('more')} aria-expanded={readingsOpen}>{HOME.readingsList}</button>
           <div className="cb-shelf__go cb-shelf__go--one">
             {go}
             {startError ? (

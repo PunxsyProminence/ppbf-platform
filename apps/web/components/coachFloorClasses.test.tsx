@@ -155,7 +155,7 @@ describe('the board in the coach workspace', () => {
     schedule = [async () => jsonResponse({ classes: [cls('a', '15:00', '16:00', { plan_name: 'Plan A' })] })];
     await mount();
     expect(board_()).toHaveTextContent('Class a');
-    expect(board_()).toHaveTextContent('Workout: Plan A');
+    // The workout is said once, by the steps group (its own read), not again under the title.
     expect(scheduleCalls).toBe(1);
     await act(async () => {
       await jest.advanceTimersByTimeAsync(61 * 60 * 1000);

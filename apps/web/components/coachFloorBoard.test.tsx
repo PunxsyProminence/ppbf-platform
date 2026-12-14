@@ -12,7 +12,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import React from 'react';
 
 import { buildStepsBoard, type BoardPlan } from '@/src/lib/coachBoardSteps';
-import CoachFloorFocus, { type CoachFloorFocusProps, type RegisterMark, type ShownClass } from './CoachFloorFocus';
+import CoachFloorFocus, { type CoachFloorFocusProps, type FocusAthlete, type RegisterMark, type ShownClass } from './CoachFloorFocus';
 import CoachWorkspace from './CoachWorkspace';
 
 jest.mock('next/link', () => ({
@@ -34,7 +34,7 @@ const PLAN: BoardPlan = {
 };
 
 const SHOWN: ShownClass = {
-  id: 'c1', title: 'Week 1 Monday', time: '5:30 PM - 6:15 PM', workout: 'Workout: Week 1 Monday',
+  id: 'c1', title: 'Week 1 Monday', time: '5:30 PM - 6:15 PM',
   startAt: new Date(Date.now() + 12 * 60_000).toISOString(), href: '/coach/class?class=c1',
   capacity: 16, registeredCount: 3, registered: new Set(['reg_none', 'reg_absent', 'reg_here']),
 };
@@ -70,7 +70,7 @@ function props(over: Partial<CoachFloorFocusProps> = {}): CoachFloorFocusProps {
 }
 const live = (over: Partial<CoachFloorFocusProps> = {}) => props({
   sessionLive: true,
-  liveRead: { currentBlockId: 'b1', elapsedSeconds: 400, readAt: '2026-12-14T22:42:00Z', mayBeOld: false, openGym: false },
+  liveRead: { currentBlockId: 'b1', elapsedSeconds: 400, readAt: '2026-12-14T22:42:00Z', mayBeOld: false, openGym: false, planned: true },
   runHere: { state: 'loaded', ids: new Set(['run_here']) },
   stepsBoard: buildStepsBoard({ kind: 'live', scriptId: 's1', classTitle: SHOWN.title }, { state: 'loaded', plan: PLAN, mayBeOld: false }),
   ...over,
@@ -176,10 +176,10 @@ describe('4. the plate says what the press does', () => {
 });
 
 describe('5. readings: never on the tag; the floor panel\'s list on the board', () => {
-  const six: Array<[Partial<(typeof ATHLETES)[number]> & { readiness: 'GREEN' | 'YELLOW' | 'RED' | 'UNKNOWN' }, string]> = [
+  const six: Array<[Pick<FocusAthlete, 'readiness' | 'unvalidatedReading' | 'checkedInToday'>, string]> = [
     [{ readiness: 'GREEN' }, 'Green'], [{ readiness: 'YELLOW' }, 'Yellow'], [{ readiness: 'RED' }, 'Red'],
-    [{ readiness: 'UNKNOWN' }, 'No reading'], [{ readiness: 'UNKNOWN', unvalidatedReading: true } as never, 'Not validated'],
-    [{ readiness: 'UNKNOWN', checkedInToday: true } as never, 'Checked in'],
+    [{ readiness: 'UNKNOWN' }, 'No reading'], [{ readiness: 'UNKNOWN', unvalidatedReading: true }, 'Not validated'],
+    [{ readiness: 'UNKNOWN', checkedInToday: true }, 'Checked in'],
   ];
   const athletes = six.map(([r], i) => ({ id: `r${i}`, name: `Reader ${i}`, ...r }));
 
@@ -241,7 +241,7 @@ describe('while a session runs', () => {
   });
 
   it('7. after a failed re-read: the last step stays, it says so, Start stays hidden, and Return to live delivery still works', () => {
-    render(<CoachFloorFocus {...live({ liveRead: { currentBlockId: 'b1', elapsedSeconds: 400, readAt: '2026-12-14T22:42:00Z', mayBeOld: true, openGym: false } })} />);
+    render(<CoachFloorFocus {...live({ liveRead: { currentBlockId: 'b1', elapsedSeconds: 400, readAt: '2026-12-14T22:42:00Z', mayBeOld: true, openGym: false, planned: true } })} />);
     expect(screen.getByRole('heading', { level: 3, name: 'High guard' })).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('Whether a session is running could not be read.');
     expect(screen.queryByRole('button', { name: 'Start or pick a session' })).toBeNull();
@@ -250,7 +250,47 @@ describe('while a session runs', () => {
   });
 });
 
+describe('the clock waits for its reads (reviewers\' points 2 and 3)', () => {
+  it('no clock while the session or the plan is still being read; a failed read says so; never "You set the time" for an unread plan', () => {
+    const { rerender } = render(<CoachFloorFocus {...props({ sessionState: 'loading' })} />);
+    expect(screen.queryAllByRole('timer')).toHaveLength(0);
+    rerender(<CoachFloorFocus {...live({ stepsPlan: null, stepsBoard: buildStepsBoard({ kind: 'live', scriptId: 's1', classTitle: SHOWN.title }, { state: 'loading' }) })} />);
+    expect(screen.queryAllByRole('timer')).toHaveLength(0);
+    expect(screen.queryByText(/You set the time/)).toBeNull();
+    rerender(<CoachFloorFocus {...live({ stepsPlan: null, stepsBoard: buildStepsBoard({ kind: 'live', scriptId: 's1', classTitle: SHOWN.title }, { state: 'failed' }) })} />);
+    expect(screen.getAllByRole('timer')[0].getAttribute('aria-label')).toMatch(/could not be/);
+    expect(screen.queryByText(/You set the time/)).toBeNull();
+  });
+
+  it('a session with no plan has no set time', () => {
+    render(<CoachFloorFocus {...live({ stepsPlan: null, liveRead: { currentBlockId: null, elapsedSeconds: 400, readAt: '2026-12-14T22:42:00Z', mayBeOld: false, openGym: false, planned: false },
+      stepsBoard: buildStepsBoard({ kind: 'live', scriptId: null, classTitle: SHOWN.title }, null) })} />);
+    expect(screen.getAllByRole('timer')[0].getAttribute('aria-label')).not.toMatch(/could not be/);
+  });
+});
+
+describe('the count and the readings list (reviewers\' points 1 and 5)', () => {
+  it('no count from the session\'s marks alone while the register is still being read', () => {
+    render(<CoachFloorFocus {...live({ register: { state: 'loading', last: null } })} />);
+    expect(rack()).not.toHaveAccessibleName(/\d here/);
+  });
+
+  it('closing the list returns to the button that opened it', () => {
+    render(<CoachFloorFocus {...props()} />);
+    const more = screen.getByRole('button', { name: "Today's readings" });
+    fireEvent.click(more);
+    fireEvent.click(within(screen.getByRole('region', { name: 'Readings' })).getByRole('button', { name: 'Back to the plan' }));
+    expect(more).toHaveFocus();
+  });
+});
+
 describe('the dials', () => {
+  it('open gym while a session runs: Seats says "No class", not "could not be read" (reviewers\' point 4)', () => {
+    render(<CoachFloorFocus {...live({ shownClass: null, liveRead: { currentBlockId: 'b1', elapsedSeconds: 400, readAt: '2026-12-14T22:42:00Z', mayBeOld: false, openGym: true, planned: true } })} />);
+    expect(screen.getByRole('img', { name: 'Seats: No class.' })).toBeInTheDocument();
+  });
+
+
   it('Seats only from the read fields; no class read is never a number; no Here dial', () => {
     const { rerender } = render(<CoachFloorFocus {...props()} />);
     expect(screen.getByRole('img', { name: 'Seats: 3 of 16.' })).toBeInTheDocument();

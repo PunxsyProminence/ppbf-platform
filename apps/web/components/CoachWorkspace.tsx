@@ -52,6 +52,7 @@ import {
   formatGymDateTimeShort,
   formatGymDay,
   formatGymTimeOfDay,
+  gymDayIso,
 } from '@/src/lib/gymTime';
 import { formatCalendarDay } from '@/lib/calendarDay';
 import {
@@ -1829,7 +1830,10 @@ export default function CoachWorkspace() {
     // Read again with each good read of the run (every two minutes), so the board's Here is no older.
   }, [liveRunId, liveReadCount]);
   // A read of another run (or none yet) is still loading for this one.
-  const liveRunMarks = liveRunMarksRead && liveRunMarksRead.runId === liveRunId ? liveRunMarksRead : { state: 'loading' as const };
+  // The panel below says "could not be read" for kept marks, as it did before they were read again.
+  const liveRunMarks = liveRunMarksRead && liveRunMarksRead.runId === liveRunId
+    ? (liveRunMarksRead.state === 'loaded' && liveRunMarksRead.old ? { state: 'unavailable' as const } : liveRunMarksRead)
+    : { state: 'loading' as const };
 
   /* The dashboard's copy of the live screen's Show on TV switch (Jason, Q3:
      "it should be a capability in the coaches dashboard"). Same contract as
@@ -2007,13 +2011,13 @@ export default function CoachWorkspace() {
       id: item.class_id,
       title: line?.title ?? scheduledClassTitle(item),
       time: line?.time ?? '',
-      workout: line?.workout ?? '',
       startAt: item.start_at,
       href: line?.href ?? null,
       capacity: count(item.capacity),
       registeredCount: count(item.registered_count),
       // Sent to a coach for the classes they run; for another's, the schedule says nothing.
-      registered: line && !line.otherCoach
+      // Whose class it is is known only with the account id; until then nobody is taken as registered or not.
+      registered: line && !line.otherCoach && coachAccountId.trim() !== ''
         ? new Set(scheduleRegistrations.filter((row) => row.class_id === item.class_id && row.status === 'registered').map((row) => row.athlete_id))
         : null,
     };
@@ -2064,7 +2068,7 @@ export default function CoachWorkspace() {
   const [registerRead, setRegisterRead] = useState<RegisterRead>({ state: 'loading', last: null });
   const loadAttendanceToday = useCallback(async (signal?: AbortSignal) => {
     // Numbered as it starts: an older answer never replaces a newer one (REREAD-3).
-    const mine = ++attendanceReadSeq.current;
+    const readNo = ++attendanceReadSeq.current;
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/attendance-today`, {
         method: 'GET',
@@ -2076,13 +2080,15 @@ export default function CoachWorkspace() {
         covered?: string[];
         mine?: string[];
         marks?: Array<{ athlete_id: string; status: 'present' | 'absent' | 'excused' }>;
+        day?: string;
       };
-      if (signal?.aborted) return;
+      // An older answer landing after a newer read (one with no signal, from the roster load) is dropped.
+      if (signal?.aborted || readNo !== attendanceReadSeq.current) return;
       const byAthlete = new Map(
         (payload.marks ?? []).map((mark) => [mark.athlete_id, mark.status] as const),
       );
       const covered = new Set(payload.covered ?? []);
-      setRegisterRead({ state: 'loaded', last: { marks: byAthlete, covered } });
+      setRegisterRead({ state: 'loaded', last: { marks: byAthlete, covered, day: typeof payload.day === 'string' ? payload.day : undefined } });
       /* The coach's own athletes, sent only to a coach. Since issue #1480 a
          coach's register covers the whole gym, so "Not your athlete" comes
          from here rather than from `covered`; it only ever says false. */
@@ -2103,7 +2109,7 @@ export default function CoachWorkspace() {
         return { ...athlete, attendance: 'Unknown' as const };
       }));
     } catch {
-      if (signal?.aborted || mine !== attendanceReadSeq.current) return;
+      if (signal?.aborted || readNo !== attendanceReadSeq.current) return;
       /* Everyone, not just the ones without a mark: the read that failed
          covered the whole roster, so no athlete's attendance on this screen
          rests on anything. Leaving stale marks up would be worse than saying
@@ -3566,7 +3572,8 @@ export default function CoachWorkspace() {
             register={registerRead}
             runHere={liveRun && liveRunMarksRead && liveRunMarksRead.runId === liveRun.run_id
               ? liveRunMarksRead.state === 'loaded'
-                ? { state: liveRunMarksRead.old ? 'failed' : 'loaded', ids: liveRunMarksRead.ids }
+                // Kept marks, or marks not read again because the run's own read failed, are old.
+                ? { state: liveRunMarksRead.old || liveRunMayBeOld ? 'failed' : 'loaded', ids: liveRunMarksRead.ids }
                 : { state: 'failed', ids: new Set() }
               : liveRun ? { state: 'loading', ids: new Set() } : null}
             shownClass={shownClass}
@@ -3576,6 +3583,7 @@ export default function CoachWorkspace() {
               readAt: liveReadAt,
               mayBeOld: liveRunMayBeOld,
               openGym: !liveRun.class_id,
+              planned: liveRun.script_id !== null,
             } : null}
             stepsPlan={stepsRead.read?.state === 'loaded' ? stepsRead.read.plan : null}
             onRetryReads={() => {
