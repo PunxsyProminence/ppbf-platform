@@ -312,8 +312,18 @@ async function writeSessionRow(
            -- (SESSNOTE-1: a note never changes the session). A write that
            -- sends completed_flag true (check-out, a staff correction) sets
            -- them as before.
-           rpe = case when not $8::boolean and completed_flag and not $19::boolean then rpe else $5 end,
-           rpe_method = case when not $8::boolean and completed_flag and not $19::boolean then rpe_method else $6 end,
+           -- $21: the athlete is ending a row that is ALREADY closed (closed by
+           -- the app, or ended on another device; ATHEND-1, 35A-F1). A blank
+           -- never replaces an answer already stored there; a new answer
+           -- does. The effort keeps its own stored method with it: one is
+           -- never paired with the other's. Staff writes ($21 false) set
+           -- every value as sent, so a correction that clears still clears.
+           rpe = case when not $8::boolean and completed_flag and not $19::boolean then rpe
+             when $21::boolean and $8::boolean and completed_flag and $5::numeric is null then rpe
+             else $5 end,
+           rpe_method = case when not $8::boolean and completed_flag and not $19::boolean then rpe_method
+             when $21::boolean and $8::boolean and completed_flag and $5::numeric is null then rpe_method
+             else $6 end,
            -- $20 says whether the caller sent a note at all (ENDTRAIN-1,
            -- 31A-F3). Absent leaves the stored note exactly as it is, for
            -- every caller: check-out sends none, so it can no longer write
@@ -329,11 +339,11 @@ async function writeSessionRow(
            -- $11 says whether the caller sent duration_minutes at all. A
            -- writer that omits it (note publication, older client) keeps the
            -- stored minutes; only check-out sets or clears them.
-           duration_minutes = case when $11::boolean then $12::integer else duration_minutes end,
+           duration_minutes = case when $11::boolean and not ($21::boolean and $8::boolean and completed_flag and $12::integer is null) then $12::integer else duration_minutes end,
            -- $15 the same for session_type (self-report measures migration).
-           session_type = case when $15::boolean then $16::text else session_type end,
+           session_type = case when $15::boolean and not ($21::boolean and $8::boolean and completed_flag and $16::text is null) then $16::text else session_type end,
            -- $17 the same for enjoyment (athlete-metrics migration).
-           enjoyment = case when $17::boolean then $18::integer else enjoyment end,
+           enjoyment = case when $17::boolean and not ($21::boolean and $8::boolean and completed_flag and $18::integer is null) then $18::integer else enjoyment end,
            -- The close record (session-close migration). Every column on the
            -- right of these CASEs is the row BEFORE this write, so
            -- "not completed_flag" is "was open". The one write that closes an
@@ -378,6 +388,7 @@ async function writeSessionRow(
         payload.enjoyment ?? null,
         options.reopen === true,
         payload.notes !== undefined,
+        options.closedBy === 'athlete',
       ],
     );
     if (updated.length === 0) {

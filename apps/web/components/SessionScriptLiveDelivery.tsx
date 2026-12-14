@@ -83,6 +83,10 @@ export const OLDER_NOTES_WORDS =
 // here, out of the form, and are not sent with this session.
 export const EARLIER_SESSION_NOTES_WORDS =
   'Notes you typed for the earlier session on this screen. They are not sent with this session: copy into the form what you want to keep, or clear them.';
+// Said while older notes are held for this run and the page checks again who is signed in (CLASSLINE-1,
+// 33B-F1; words from OVERWATCH: GO on #2735): none of their words and no earlier class until it is
+// confirmed. A different account does not get them back: the drop clears them.
+export const OLDER_NOTES_HELD_WORDS = 'Earlier notes are kept. They show again once the page has checked it is still you.';
 // The page's list, when the console had gone by the time End session was refused for someone the
 // levels list had not shown, and the notes were kept (LIVESESS-1 PR a).
 export const NOTES_KEPT_OFF_PAGE =
@@ -1341,7 +1345,8 @@ export default function SessionScriptLiveDelivery({
   const olderFromRefused = olderFor.runId === run.run_id && olderFor.refused === true;
   // The older text is shown only while the queue has confirmed who is signed in (reviewer B, finding 1).
   const [accountConfirmed, setAccountConfirmed] = useState(saveQueueAccountConfirmed);
-  const olderShown = accountConfirmed ? FINISH_NOTE_FIELDS.filter((field) => (olderNotes[field] ?? '') !== '') : [];
+  const olderHeld = FINISH_NOTE_FIELDS.filter((field) => (olderNotes[field] ?? '') !== '');
+  const olderShown = accountConfirmed ? olderHeld : [];
   useEffect(() => {
     notesNow.current = { deviation_note: deviationNote, what_worked: whatWorked, what_did_not: whatDidNot };
     olderNow.current = olderNotes;
@@ -2067,6 +2072,9 @@ export default function SessionScriptLiveDelivery({
                   Clear older notes
                 </button>
               </div>
+            )}
+            {!accountConfirmed && olderHeld.length > 0 && (
+              <p data-testid="older-finish-notes-held" role="status" className="t-body text-[length:var(--t-md)]">{OLDER_NOTES_HELD_WORDS}</p>
             )}
             {settleFieldError && (
               <p role="alert" className="text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">{settleFieldError}</p>
