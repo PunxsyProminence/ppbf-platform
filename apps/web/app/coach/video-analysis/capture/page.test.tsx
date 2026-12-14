@@ -363,7 +363,7 @@ describe('FILMCAP-1: a failed upload keeps the recording', () => {
     expect(recorderInstances).toHaveLength(1);
     expect(screen.getByTestId('held-panel')).toHaveFocus();
     expect(screen.getByRole('alert')).toHaveTextContent(
-      'A recording that did not upload is still being kept. Try it again, or save it to this phone and then discard it here, before recording another.',
+      'A recording is still being kept on this page. Try it again, or save it to this phone and then discard it here, before recording another.',
     );
   });
 
@@ -541,9 +541,9 @@ describe('FILMCAP-1 PR b: one id per recording, and a lost answer is not known',
       await recordOneClip();
       const held = await screen.findByTestId('held-recording');
       expect(uploads[0]!.get('video_session_id')).toBeNull();
-      expect(held).toHaveTextContent('It is not known whether this recording arrived. This phone could not mark it, so trying again may store it twice.');
-      expect(held).not.toHaveTextContent(/never stored twice/);
-    } finally {
+      expect(held).toHaveTextContent(/^It is not known whether this recording arrived\. (A recording|It is being kept)/);
+      expect(held).not.toHaveTextContent(/twice/);
+          } finally {
       Object.defineProperty(globalThis, 'crypto', { configurable: true, value: realCrypto });
     }
   });
@@ -555,7 +555,28 @@ describe('FILMCAP-1 PR b: one id per recording, and a lost answer is not known',
     await screen.findByTestId('held-recording');
     const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);
     fireEvent.click(screen.getByRole('button', { name: 'Discard recording' }));
-    expect(confirm).toHaveBeenLastCalledWith('Discard this recording? It may not have arrived, and it is not saved anywhere else.');
+    expect(confirm).toHaveBeenLastCalledWith('Discard this recording? It is not known whether it arrived, and it is not saved on this phone.');
     expect(screen.getByTestId('held-recording')).toBeInTheDocument();
+  });
+
+  test('FILMCAP-1 a chosen file whose answer was lost says to choose the same file again; a refusal does not', async () => {
+    uploadAnswers = [{ status: 0, error: '' }, { status: 413, error: 'Too large.' }];
+    await renderPage();
+    const picker = screen.getByLabelText(/which athlete/i);
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const choose = async () => {
+      fireEvent.change(picker, { target: { value: 'ath-1' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Choose a file instead' }));
+      await act(async () => {
+        fireEvent.change(input, { target: { files: [new File(['x'], 'clip.mp4', { type: 'video/mp4', lastModified: 7 })] } });
+      });
+    };
+    await choose();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No answer came back, so it is not known whether this recording arrived. Choose the same file again: it is never stored twice.',
+    );
+    await choose();
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Too large.'));
+    expect(screen.getByRole('alert')).not.toHaveTextContent(/Choose the same file again/);
   });
 });

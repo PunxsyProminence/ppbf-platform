@@ -328,7 +328,7 @@ export function useCameraRecorder<TContext>({
      * would be gone without anyone having chosen that.
      */
     if (heldRef.current) {
-      sayAboutHeld('A recording that did not upload is still being kept. Try it again, or save it to this phone and then discard it here, before recording another.');
+      sayAboutHeld('A recording is still being kept on this page. Try it again, or save it to this phone and then discard it here, before recording another.');
       return;
     }
     setErrorMessage('');

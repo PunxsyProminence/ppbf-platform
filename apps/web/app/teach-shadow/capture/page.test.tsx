@@ -1884,9 +1884,9 @@ describe('FILMCAP-1 PR b: one id per recording, and a lost answer is not known',
       await recordOnce();
       const held = await screen.findByTestId('held-recording');
       expect(uploads[0]!.get('video_session_id')).toBeNull();
-      expect(held).toHaveTextContent('It is not known whether this recording arrived. This phone could not mark it, so trying again may store it twice.');
-      expect(held).not.toHaveTextContent(/never stored twice/);
-    } finally {
+      expect(held).toHaveTextContent(/^It is not known whether this recording arrived\. (A recording|It is being kept)/);
+      expect(held).not.toHaveTextContent(/twice/);
+          } finally {
       Object.defineProperty(globalThis, 'crypto', { configurable: true, value: realCrypto });
     }
   });
@@ -1898,7 +1898,59 @@ describe('FILMCAP-1 PR b: one id per recording, and a lost answer is not known',
     await screen.findByTestId('held-recording');
     const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);
     fireEvent.click(screen.getByRole('button', { name: 'Discard recording' }));
-    expect(confirm).toHaveBeenLastCalledWith('Discard this recording? It may not have arrived, and it is not saved anywhere else.');
+    expect(confirm).toHaveBeenLastCalledWith('Discard this recording? It is not known whether it arrived, and it is not saved on this phone.');
     expect(screen.getByTestId('held-recording')).toBeInTheDocument();
+  });
+
+  test('FILMCAP-1 lost, then signed out (401), then the take closes: still not known, Try again on', async () => {
+    jest.useFakeTimers();
+    uploadAnswers = [{ ok: false, status: 0 }, { ok: false, status: 401, error: 'Sign in again to upload.' }];
+    await openSession();
+    await recordOnce();
+    await screen.findByTestId('held-recording');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    });
+    await waitFor(() => expect(uploads).toHaveLength(2));
+    expect(screen.getByRole('alert')).toHaveTextContent('Sign in again to upload.');
+    SESSION.current_take = { capture_take_id: 'take-2', take_number: 2, state: 'open', files: [] };
+    await act(async () => {
+      jest.advanceTimersByTime(5000);
+    });
+    expect(screen.getByTestId('held-recording')).toHaveTextContent(/^It is not known whether this recording arrived\./);
+    expect(screen.getByTestId('held-take-closed')).toHaveTextContent(/If it arrived before that, Try again says so/);
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
+  });
+
+  test('FILMCAP-1 lost, then a 409 after the take closed: refused, and Try again is off', async () => {
+    jest.useFakeTimers();
+    uploadAnswers = [{ ok: false, status: 0 }, { ok: false, status: 409, error: 'That attempt is already closed. Start the next take and record again.' }];
+    await openSession();
+    await recordOnce();
+    await screen.findByTestId('held-recording');
+    SESSION.current_take = { capture_take_id: 'take-2', take_number: 2, state: 'open', files: [] };
+    await act(async () => {
+      jest.advanceTimersByTime(5000);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    });
+    await waitFor(() => expect(uploads).toHaveLength(2));
+    expect(screen.getByTestId('held-recording')).toHaveTextContent(/^A recording did not upload\./);
+    expect(screen.getByTestId('held-take-closed')).toHaveTextContent(/so it will be refused/);
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeDisabled();
+  });
+
+  test('FILMCAP-1 a chosen angle whose answer was lost says to choose the same file again', async () => {
+    uploadAnswers = [{ ok: false, status: 0 }];
+    await openSession();
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.click(screen.getByRole('button', { name: 'Add an angle from a file' }));
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [new File(['x'], 'angle.mp4', { type: 'video/mp4', lastModified: 7 })] } });
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No answer came back, so it is not known whether this recording arrived. Choose the same file again: it is never stored twice.',
+    );
   });
 });

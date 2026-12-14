@@ -5,7 +5,7 @@ import RoleSessionGate from '@/components/RoleSessionGate';
 import { useCameraRecorder } from '@/components/useCameraRecorder';
 import { apiBase } from '@/lib/apiBase';
 import { CAPTURE_MAX_BLOB_BYTES } from '@/lib/capturePolicy';
-import { chosenFileIds, postUpload } from '@/lib/uploadId';
+import { chosenFileIds, isUploadNotKnown, postUpload } from '@/lib/uploadId';
 
 /*
  * FILM STUDY: the recorder.
@@ -164,14 +164,17 @@ export default function FilmStudyCapturePage() {
     setErrorMessage('');
     setAttaching(true);
     setBusy(true);
+    // The same file for the same athlete keeps its id, so choosing it again is stored once.
+    const uploadId = idForChosen(chosen, subject.athleteId);
     try {
       // capture_source says a file was chosen, not recorded. Calling a file
       // this app never recorded an in-app recording would be a false
       // provenance claim on somebody else's bytes.
-      // The same file for the same athlete keeps its id, so choosing it again is stored once.
-      await sendToFilmStudy(chosen, subject, null, 'file_upload', idForChosen(chosen, subject.athleteId));
+      await sendToFilmStudy(chosen, subject, null, 'file_upload', uploadId);
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : 'That file could not be uploaded.');
+      // A chosen file has no held panel: its only next step is choosing it again.
+      const again = isUploadNotKnown(error) && uploadId ? ' Choose the same file again: it is never stored twice.' : '';
+      setErrorMessage((error instanceof Error ? error.message : 'That file could not be uploaded.') + again);
     } finally {
       setAttaching(false);
       setBusy(false);
@@ -252,7 +255,7 @@ export default function FilmStudyCapturePage() {
                 {/* A lost answer is not "did not upload": it may have arrived (GO 13). */}
                 {held.notKnown ? (held.uploadId
                     ? 'It is not known whether this recording arrived. Try again: it is never stored twice. '
-                    : 'It is not known whether this recording arrived. This phone could not mark it, so trying again may store it twice. ') : null}
+                    : 'It is not known whether this recording arrived. ') : null}
                 A recording of {heldAthleteName ?? 'the athlete it was recorded for'}
                 {held.context.title.trim() ? <>, &ldquo;{held.context.title.trim()}&rdquo;,</> : null}{' '}
                 {held.notKnown ? 'is' : 'did not upload. It is'} being kept on this page
@@ -283,7 +286,7 @@ export default function FilmStudyCapturePage() {
                     if (window.confirm(heldSavedToPhone
                       ? 'Discard this recording? Check first that the copy is on this phone.'
                       : held.notKnown
-                        ? 'Discard this recording? It may not have arrived, and it is not saved anywhere else.'
+                        ? 'Discard this recording? It is not known whether it arrived, and it is not saved on this phone.'
                         : 'Discard this recording? It is not saved anywhere else.')) discardHeld();
                   }}
                 >

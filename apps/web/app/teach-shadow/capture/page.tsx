@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { useCameraRecorder } from '@/components/useCameraRecorder';
 import { apiBase } from '@/lib/apiBase';
-import { chosenFileIds, postUpload } from '@/lib/uploadId';
+import { chosenFileIds, isUploadNotKnown, postUpload } from '@/lib/uploadId';
 import { CAPTURE_MAX_BLOB_BYTES } from '@/lib/capturePolicy';
 import { formatGymDateTime } from '@/lib/gymTime';
 import ClusterNav from '@/components/ClusterNav';
@@ -605,21 +605,23 @@ export default function TeachShadowCapturePage() {
     setErrorMessage('');
     setAttaching(true);
     setBusy(true);
+    // The same file for the same take keeps its id, so choosing it again is stored once.
+    const uploadId = idForChosen(chosen, captureTakeId);
     try {
       const form = new FormData();
       form.append('file', chosen);
       form.append('capture_take_id', captureTakeId);
       form.append('capture_source', 'file_upload');
       await appendHowFilmed(form, chosen, contextFor(captureTakeId));
-      // The same file for the same take keeps its id, so choosing it again is stored once.
-      const uploadId = idForChosen(chosen, captureTakeId);
       if (uploadId) form.append('video_session_id', uploadId);
 
       const payload = await postUpload<UploadAnswer>(`${apiBase()}/api/pilot/video/upload`, form, 'That file could not be added to this take.');
       noteAngleNotSaved(payload);
       if (session) await refresh(session.recording_session_id);
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : 'That file could not be added to this take.');
+      // A chosen file has no held panel: its only next step is choosing it again.
+      const again = isUploadNotKnown(error) && uploadId ? ' Choose the same file again: it is never stored twice.' : '';
+      setErrorMessage((error instanceof Error ? error.message : 'That file could not be added to this take.') + again);
     } finally {
       setAttaching(false);
       setBusy(false);
@@ -717,7 +719,7 @@ export default function TeachShadowCapturePage() {
                 {held.notKnown
                   ? (held.uploadId
                     ? 'It is not known whether this recording arrived. Try again: it is never stored twice. '
-                    : 'It is not known whether this recording arrived. This phone could not mark it, so trying again may store it twice. ')
+                    : 'It is not known whether this recording arrived. ')
                   : 'A recording did not upload. '}
                 It is being kept on this page ({(held.file.size / (1024 * 1024)).toFixed(1)} MB
                 {held.context.marksOn
@@ -752,7 +754,7 @@ export default function TeachShadowCapturePage() {
                     if (window.confirm(heldSavedToPhone
                       ? 'Discard this recording? Check first that the copy is on this phone.'
                       : held.notKnown
-                        ? 'Discard this recording? It may not have arrived, and it is not saved anywhere else.'
+                        ? 'Discard this recording? It is not known whether it arrived, and it is not saved on this phone.'
                         : 'Discard this recording? It is not saved anywhere else.')) discardHeld();
                   }}
                 >
