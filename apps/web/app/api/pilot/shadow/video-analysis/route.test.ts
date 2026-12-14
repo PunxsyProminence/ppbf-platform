@@ -8,7 +8,8 @@ import {
   checkGuardianMediaConsent,
   GuardianConsentMissingError,
 } from '@/src/server/pilot/guardianConsent';
-import { enqueueJob, findActiveJobForRequest } from '@/src/server/pilot/shadowJobQueue';
+import { enqueueJob } from '@/src/server/pilot/shadowJobQueue';
+import { findActiveJobForRequest } from '@/src/server/pilot/shadowJobLookup';
 import { isFilmStudyVisionConfigured } from '@/src/server/pilot/shadowFilmStudy';
 import { getVideoSessionById } from '@/src/server/pilot/videoSessions';
 import { assertVideoIsFilmStudyMedia } from '@/src/server/pilot/videoDestination';
@@ -40,8 +41,10 @@ jest.mock('@/src/server/pilot/videoDestination', () => ({
 }));
 jest.mock('@/src/server/pilot/shadowJobQueue', () => ({
   enqueueJob: jest.fn(),
-  findActiveJobForRequest: jest.fn(),
   getJobStatusForActor: jest.fn(),
+}));
+jest.mock('@/src/server/pilot/shadowJobLookup', () => ({
+  findActiveJobForRequest: jest.fn(),
 }));
 jest.mock('@/src/server/pilot/shadowFilmStudy', () => ({
   isFilmStudyVisionConfigured: jest.fn(),
