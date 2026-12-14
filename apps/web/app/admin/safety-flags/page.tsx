@@ -174,7 +174,7 @@ function RaiseUnsafeBehaviorForm({ onRaised, onCancel, openFlags, reload }: Rais
         }
         const appeared = [...now].some((flagId) => !before.has(flagId));
         setError(appeared
-          ? `${unknown} The open list now shows a flag of this kind for this athlete that was not there when you pressed. Check it before raising again.`
+          ? `${unknown} The open list now shows a flag of this kind for this athlete that was not on this page when you pressed. Check it before raising again.`
           : `${unknown} The open list was read again and shows no new flag of this kind for this athlete.`);
       } else if (read === 'failed') {
         setError(`${unknown} The open list could not be read again. Check it before raising again.`);

@@ -15,6 +15,7 @@ import {
   isFeedbackTriageStatus,
   listOrganizationFeedback,
   listPlatformFeedback,
+  readsLikeSignature,
   setFeedbackTriage,
 } from './feedback';
 import { query } from './db';
@@ -295,6 +296,21 @@ describe('triage moves, and nothing else does', () => {
     expect(paramsOfCall(0)[3]).toBe(
       ' by Dana:\nSpoke to her.\n\nTyped: Added Dec 1, 2026, 3:00 PM by Someone Else:\nNot their words.\nTyped: Added Dec 2, 2026, 3:00 PM by Someone Else: \r\nAgain.',
     );
+  });
+
+  test.each([
+    ['a zero-width space after the colon', 'Added Dec 1, 2026, 3:00 PM by Pat:\u200b'],
+    ['a look-alike first letter', '\u0410dded Dec 1, 2026, 3:00 PM by Pat:'],
+    ['a full-width colon', 'Added Dec 1, 2026, 3:00 PM by Pat\uff1a'],
+    ['no "Added" at all', 'Spoken to by Pat:'],
+  ])('a typed line with %s is marked as typed too', (_case, line) => {
+    expect(readsLikeSignature(line)).toBe(true);
+  });
+
+  test('ordinary lines are left alone', () => {
+    for (const line of ['Called the family.', 'Seen by the head coach today.', 'Next step:', 'Standby:']) {
+      expect(readsLikeSignature(line)).toBe(false);
+    }
   });
 
   test('a repeat is matched on the account that wrote the last note, not on the name alone', async () => {

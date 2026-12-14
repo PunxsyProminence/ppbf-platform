@@ -102,13 +102,15 @@ interface SubmissionCardProps {
   readonly isSaving: boolean;
 }
 
-/* The server writes a typed line that reads like an entry's first line as "Typed: ..."
-   (feedback.ts unsignedTypedNote); the same marking here, so the words compare. */
-const ENTRY_LINE = /^Added [^\n]* by [^\n]*:$/;
+/* The server writes a typed line that could read as a signature as "Typed: ..."
+   (feedback.ts readsLikeSignature); the same test here, so the words compare. */
+function readsLikeSignature(line: string): boolean {
+  return /\bby\b.*:$/iu.test(line.normalize('NFKC').replace(/\p{Cf}/gu, '').trim());
+}
 
 /** How many added entries in these notes carry exactly these words. */
 function noteEndings(notes: string, words: string): number {
-  const typed = words.trim().split('\n').map((line) => (ENTRY_LINE.test(line.trim()) ? `Typed: ${line}` : line)).join('\n');
+  const typed = words.trim().split('\n').map((line) => (readsLikeSignature(line) ? `Typed: ${line}` : line)).join('\n');
   if (!typed) return 0;
   return noteEntries(notes).filter((entry) => entry.startsWith('Added ') && entry.slice(entry.indexOf(':\n') + 2) === typed).length;
 }
@@ -290,6 +292,8 @@ export default function FeedbackTriagePage() {
   const [isLoaded, setIsLoaded] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const newestRead = useRef(0);
+  // Saves that landed, by report, with the number of the newest read when they did.
+  const landedSaves = useRef(new Map<string, { read: number; fields: Partial<FeedbackItem> }>());
   // Typed triage notes, answers and saves by report, so a card that moves or leaves on a re-read keeps them.
   const [notes, setNotes] = useState<Record<string, string>>({});
   const notesRef = useRef<Record<string, string>>({});
@@ -338,7 +342,13 @@ export default function FeedbackTriagePage() {
       return 'failed';
     }
     setScope(nextScope);
-    setLists(payload?.items as FeedbackItem[], nextScope === 'platform' ? [] : payload?.closed as FeedbackItem[]);
+    // A save that landed after this read set out wins over what the read found for that report.
+    const kept = (rows: FeedbackItem[]) => rows.map((item) => {
+      const landed = landedSaves.current.get(item.submission_id);
+      return landed && mine <= landed.read ? { ...item, ...landed.fields } : item;
+    });
+    for (const [id, landed] of landedSaves.current) if (mine > landed.read) landedSaves.current.delete(id);
+    setLists(kept(payload?.items as FeedbackItem[]), nextScope === 'platform' ? [] : kept(payload?.closed as FeedbackItem[]));
     setClosedMore(nextScope === 'organization' && payload?.closed_more === true);
     setErrorMessage('');
     setIsLoaded(true);
@@ -441,7 +451,7 @@ export default function FeedbackTriagePage() {
         reportReads: now,
         line: now
           ? `Not known whether this was saved. The list was read again: this report reads ${now}. ${seen
-            ? 'Its notes now hold a new entry with your words, so it may have been saved: look before saving again, or it is added twice. Your note is kept.'
+            ? 'Its notes now hold a new entry with your words, so it may have been saved: look before saving again. Your note is kept.'
             : 'Your note is kept.'}`
           : 'Not known whether this was saved, and the list could not show this report. Your note is kept.',
       };
@@ -465,17 +475,20 @@ export default function FeedbackTriagePage() {
     }
 
     const submission = payload?.submission;
+    // What this landed save makes the report: the answer's row, or, with none, the status sent.
+    const landedAs = submission
+      ? { triage_status: submission.triage_status, triage_note: submission.triage_note }
+      : { triage_status: status };
+    // A read that set out before now cannot put the report back to what it was before this save.
+    landedSaves.current.set(submissionId, { read: newestRead.current, fields: landedAs });
+    const update = (rows: FeedbackItem[]) => rows.map((item) => (item.submission_id === submissionId ? { ...item, ...landedAs } : item));
+    // The report stays where it is, with its answer, until the list is next read.
+    setLists(update(itemsRef.current), update(closedRef.current));
     if (!submission) {
       // A 2xx is a save that landed, whatever its body; the list is read again for what it now holds.
       void load();
       return { landed: true, line: `Marked ${status}.` };
     }
-
-    // The report stays where it is, with its answer, until the list is next read.
-    const update = (rows: FeedbackItem[]) => rows.map((item) => (item.submission_id === submissionId
-      ? { ...item, triage_status: submission.triage_status, triage_note: submission.triage_note }
-      : item));
-    setLists(update(itemsRef.current), update(closedRef.current));
     return { landed: true, line: `Marked ${submission.triage_status}.` };
   }
 

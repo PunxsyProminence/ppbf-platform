@@ -349,13 +349,21 @@ export interface FeedbackTriageResult {
   triaged_at: string | null;
 }
 
-/** A line that reads like the start of an added entry ("Added <when> by <name>:"). */
-export const FEEDBACK_NOTE_ENTRY_LINE = /^Added [^\n]* by [^\n]*:$/;
+/**
+ * Whether a typed line could read as a signature ("... by <name>:"). Tested
+ * after invisible characters go and look-alike forms are folded (a zero-width
+ * space, a full-width colon), and on any line with " by " ending in a colon,
+ * not only one starting "Added": the mark costs nothing, a forged signature
+ * on a safeguarding record does.
+ */
+export function readsLikeSignature(line: string): boolean {
+  const plain = line.normalize('NFKC').replace(/\p{Cf}/gu, '').trim();
+  return /\bby\b.*:$/iu.test(plain);
+}
 
-/** The typed words, with any line that would read as a signature marked as typed. Nothing is cut. */
+/** The typed words, with any line that could read as a signature marked as typed. Nothing is cut. */
 function unsignedTypedNote(note: string): string {
-  // Tested trimmed, so a trailing space or carriage return cannot slip one past.
-  return note.split('\n').map((line) => (FEEDBACK_NOTE_ENTRY_LINE.test(line.trim()) ? `Typed: ${line}` : line)).join('\n');
+  return note.split('\n').map((line) => (readsLikeSignature(line) ? `Typed: ${line}` : line)).join('\n');
 }
 
 /** The gym time an added entry starts with, as SQL: "Dec 14, 2026, 3:05 PM". */
@@ -413,6 +421,9 @@ export async function setFeedbackTriage(params: {
            when $4::text is null then triage_note
            when triage_note is not null
              and right(triage_note, length($4::text)) = $4::text
+             -- ... right after a real entry's first words, never after typed look-alike text.
+             and left(triage_note, length(triage_note) - length($4::text))
+               ~ E'(^|\\n\\n)Added [A-Z][a-z]{2} [0-9]{1,2}, [0-9]{4}, [0-9]{1,2}:[0-9]{2} [AP]M$'
              and (select note_audit.actor_account_id
                   from pilot.audit_events note_audit
                   where note_audit.organization_id = $1

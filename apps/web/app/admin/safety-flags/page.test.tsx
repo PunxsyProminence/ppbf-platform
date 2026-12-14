@@ -568,7 +568,7 @@ describe('SAFEQUEUE-1 b: raising a flag when the answer is not known', () => {
     await raise();
     const alert = screen.getByRole('alert');
     expect(alert.textContent).toContain('It is not known whether this flag was raised.');
-    expect(alert.textContent).toContain('now shows a flag of this kind for this athlete that was not there when you pressed');
+    expect(alert.textContent).toContain('now shows a flag of this kind for this athlete that was not on this page when you pressed');
     expect(alert.textContent).not.toContain('No flag was raised');
   });
 
@@ -624,7 +624,7 @@ describe('SAFEQUEUE-1 b: raising a flag when the answer is not known', () => {
     await raise();
     const text = screen.getAllByRole('alert').map((node) => node.textContent).join(' ');
     expect(text).toContain('It is not known whether this flag was raised. The open list now shows a flag of this kind for this athlete; it may be this one.');
-    expect(text).not.toContain('was not there when you pressed');
+    expect(text).not.toContain('was not on this page when you pressed');
   });
 
   test('two presses in the same moment send one flag', async () => {

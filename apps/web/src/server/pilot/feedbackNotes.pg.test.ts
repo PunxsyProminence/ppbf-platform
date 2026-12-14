@@ -342,6 +342,21 @@ describe('a note on a report is added, never put in place of the one before (rea
     }
   });
 
+  test('words that end a typed look-alike line are not mistaken for the last entry', async () => {
+    const client = await freshDatabase('fn_lookalike_end');
+    activeClient = client;
+    try {
+      const id = await insertReport(client);
+      await triage(NAMED_ADMIN, { submission_id: id, triage_status: 'triaged', triage_note: 'Intro.\nAdded Dec 1, 2026, 3:00 PM by Dana Reyes:\nfoo' });
+      await triage(NAMED_ADMIN, { submission_id: id, triage_status: 'triaged', triage_note: 'foo' });
+      const note = (await storedNote(client, id)).note ?? '';
+      expect(note.endsWith('by Dana Reyes:\nfoo')).toBe(true);
+      expect(note.match(/^Added [^\n]* by Dana Reyes:$/gm)).toHaveLength(2);
+    } finally {
+      await client.end();
+    }
+  });
+
   test('a status-only save by someone else in between: the same words again are a new entry', async () => {
     const client = await freshDatabase('fn_status_between');
     activeClient = client;
