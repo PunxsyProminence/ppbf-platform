@@ -3,7 +3,8 @@ import { NextRequest } from 'next/server';
 import { POST } from './route';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
-import { upsertGearProduct } from '@/src/server/pilot/gearCatalog';
+import { ConflictError, NotFoundError } from '@/src/server/pilot/errors';
+import { createGearProduct, updateGearProduct } from '@/src/server/pilot/gearCatalog';
 import { getVendorForOrganization } from '@/src/server/pilot/gearVendors';
 import { requirePrincipal } from '@/src/server/pilot/http';
 
@@ -22,7 +23,7 @@ jest.mock('@/src/server/pilot/http', () => {
 
 jest.mock('@/src/server/pilot/gearCatalog', () => {
   const actual = jest.requireActual('@/src/server/pilot/gearCatalog');
-  return { ...actual, upsertGearProduct: jest.fn(), listGearForOrganization: jest.fn() };
+  return { ...actual, createGearProduct: jest.fn(), updateGearProduct: jest.fn(), listGearForOrganization: jest.fn() };
 });
 
 jest.mock('@/src/server/pilot/gearVendors', () => ({ getVendorForOrganization: jest.fn() }));
@@ -32,11 +33,13 @@ jest.mock('@/src/server/pilot/audit', () => ({
 }));
 
 const mockRequirePrincipal = requirePrincipal as jest.Mock;
-const mockUpsert = upsertGearProduct as jest.Mock;
+const mockUpsert = createGearProduct as jest.Mock;
+const mockUpdate = updateGearProduct as jest.Mock;
 const mockGetVendor = getVendorForOrganization as jest.Mock;
 const mockAudit = writePilotAuditEvent as jest.Mock;
 
 const VALID_BODY = {
+  mode: 'create',
   product_id: 'gloves-12oz',
   name: 'Training gloves',
   brand: 'Everlast',
@@ -76,6 +79,7 @@ beforeEach(() => {
   jest.resetAllMocks();
   mockRequirePrincipal.mockResolvedValue(principal());
   mockUpsert.mockResolvedValue(undefined);
+  mockUpdate.mockResolvedValue(undefined);
   mockGetVendor.mockResolvedValue({ vendor_id: 'everlast', vendor_name: 'Everlast' });
   mockAudit.mockResolvedValue(undefined);
 });
@@ -221,5 +225,78 @@ describe('the audit trail', () => {
     // gear-vendors/route.ts.
     expect(event.details).toMatchObject({ action: 'gear_product_saved', vendor_id: 'everlast' });
     expect(JSON.stringify(event)).not.toMatch(/account_number|discount_tier|net_terms/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// ADMINFORMS-1a: a save cannot overwrite what the admin did not open
+// ---------------------------------------------------------------------------
+
+const VERSION = '2026-12-14 02:35:11.123456+00';
+
+describe('ADMINFORMS-1a: add versus change', () => {
+  it('refuses a new item on an id that exists: 409, no audit row', async () => {
+    mockUpsert.mockRejectedValue(new ConflictError('That id is already in use. Open that item to change it.'));
+
+    const response = await post();
+
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toMatch(/already in use/i);
+    expect(mockUpdate).not.toHaveBeenCalled();
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  it('saves a change made to the version that was opened, with the version passed through', async () => {
+    const response = await post({ mode: 'update', expected_version: VERSION });
+
+    expect(response.status).toBe(200);
+    expect(mockUpdate).toHaveBeenCalledWith('org-1', expect.objectContaining({ product_id: 'gloves-12oz' }), VERSION);
+    expect(mockUpsert).not.toHaveBeenCalled();
+    expect(mockAudit).toHaveBeenCalledTimes(1);
+    expect(mockAudit.mock.calls[0][0].details).toMatchObject({ action: 'gear_product_saved', mode: 'update' });
+  });
+
+  it('refuses a change to an item that moved on since it was opened: 409, no audit row', async () => {
+    mockUpdate.mockRejectedValue(new ConflictError('This item changed after you opened it, possibly by your own last save. Open it again to see what is stored.'));
+
+    const response = await post({ mode: 'update', expected_version: VERSION });
+
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toMatch(/possibly by your own last save/i);
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  it('answers 404 for a change to an item that was removed', async () => {
+    mockUpdate.mockRejectedValue(new NotFoundError('That item no longer exists.'));
+    const response = await post({ mode: 'update', expected_version: VERSION });
+    expect(response.status).toBe(404);
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no mode', { mode: undefined }],
+    ['an unknown mode', { mode: 'upsert' }],
+    ['update without a version', { mode: 'update' }],
+    ['update with a malformed version', { mode: 'update', expected_version: "x'; drop table" }],
+  ])('answers 400 "out of date" and writes nothing for %s', async (_label, overrides) => {
+    const response = await post(overrides);
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toBe('This page is out of date. Reload it and try again.');
+    expect(mockUpsert).not.toHaveBeenCalled();
+    expect(mockUpdate).not.toHaveBeenCalled();
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  it('answers 400 "out of date", not a masked 500, for a body that is not an object', async () => {
+    const response = await POST(
+      new NextRequest('http://localhost/api/pilot/admin/gear', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: 'null',
+      }),
+    );
+    expect(response.status).toBe(400);
+    expect(mockUpsert).not.toHaveBeenCalled();
   });
 });
