@@ -89,24 +89,37 @@ const PILOT_REWRITE_REUSE: Record<string, string> = {
   'wtp_2baa98806e5a72 1': 'drl_40f93d01bd4b69', // Week 8 Tuesday
 };
 /**
- * The 11 Phase 1 pages of P1CONTENT-1 PR d (batches 2 and 3; AI drafts, App Overwatch GO 2026-12-14). Their steps reuse
+ * The 24 Phase 1 pages of P1CONTENT-1 PR d and its follow-up (batches 2 to 5; AI drafts, App Overwatch GO 2026-12-14). Their steps reuse
  * lane W4-8 warm-up and cool-down drills as whole steps, naming no typed line, so the same checks leave them out. The
- * exception is pinned below: 27 steps, each at the drill's own contact level.
+ * exception is pinned below: 66 steps, each at the drill's own contact level.
  */
 const PHASE1_PAGES_D = new Set([
+  'wtp_000d2b85b29bbb',
+  'wtp_0ee1b32c5dfe03',
   'wtp_13859f719dd656',
   'wtp_2a46bb0b7f2b98',
+  'wtp_2b55206c7f8e1d',
+  'wtp_3fddf4d7eaf797',
   'wtp_42fb02a15e1899',
   'wtp_43010f10a6b0b3',
+  'wtp_485b1e28f6cf9a',
+  'wtp_4d757fca541c2b',
   'wtp_5303f3ce867b0c',
   'wtp_5d852e1b01bd44',
   'wtp_6664906527b540',
+  'wtp_73621edf20014a',
+  'wtp_9271c7076030f2',
   'wtp_98ea97d14080c3',
+  'wtp_996aa8be552ed0',
+  'wtp_b07ddcabcb0af1',
+  'wtp_c4ce7036fc104d',
+  'wtp_c4ec35325a9042',
   'wtp_d359ba85193b3b',
   'wtp_df6a83de907263',
+  'wtp_ebc31b98ac5c5f',
   'wtp_f56ec03e8566f4',
 ]);
-const PHASE1_PAGES_D_REUSE_COUNT = 27;
+const PHASE1_PAGES_D_REUSE_COUNT = 66;
 const isPilotReuse = (item: Row) => PILOT_REWRITE_REUSE[`${item.template_id} ${item.ordinal}`] === item.drill_id
   || PHASE1_PAGES_D.has(item.template_id);
 

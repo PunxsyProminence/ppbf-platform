@@ -1,5 +1,5 @@
-// P1CONTENT-1 PR d: the 11 Phase 1 pages of batches 2 and 3 (7 new, 4 rewritten one-line pages; batches 4 and 5 follow in the next PR), read from the
-// committed CSVs through the content-import core's own parser.
+// P1CONTENT-1 PR d (batches 2 and 3) and its follow-up (batches 4 and 5): the 24 Phase 1 pages, 15 new and 9
+// rewritten one-line pages, read from the committed CSVs through the content-import core's own parser.
 //
 // - No draft placeholder (`NEW-...`) reaches a seed file; each new page has the id every committed template has:
 //   'wtp_' and the first 14 hex of sha256 of its name (contentImport/ids.ts MINT.template).
@@ -7,6 +7,8 @@
 //   of its own page (details.within_item_id), and that step has minutes (App Overwatch on #2748, 2026-12-14):
 //   without it the plan puts the step after its parent and the session reads too long.
 // - Every step links a drill at that drill's contact level, and a page without a live step adds up to its length.
+// - Each rewritten page keeps its one-line steps in details.replaced_steps, and each names the committed page that
+//   now does its work (now_on; PR d left one out until its batch 4 page landed), or says it is not carried.
 // - A replaced live step is said to stay only on a page that has a live step; where the drafts drop the live work
 //   (Scenario C Thursday, "Pads and footwork, nothing live"), it is marked not_carried instead.
 
@@ -34,7 +36,7 @@ const templates = committedFile('workout-templates', 'seed_workout_templates.csv
 const items = committedFile('workout-templates', 'seed_workout_template_items.csv').rows.map(({ values }) => values);
 const drills = new Map(committedFile('drill-library', 'seed_drill_library.csv').rows.map(({ values }) => [values.drill_id, values]));
 
-/** The 7 new pages of batches 2 and 3, draft name in the comment (docs/content-review/phase1/PHASE1_PAGES_D_IDS.md). */
+/** The 15 new pages, draft name in the comment (docs/content-review/phase1/PHASE1_PAGES_D_IDS.md). */
 const NEW_PAGES = [
   'wtp_f56ec03e8566f4', // NEW-morning-mobility-10
   'wtp_5d852e1b01bd44', // NEW-mobility-and-neck-25
@@ -43,11 +45,24 @@ const NEW_PAGES = [
   'wtp_13859f719dd656', // NEW-strength-upper-explosive-70
   'wtp_42fb02a15e1899', // NEW-restoration-40
   'wtp_df6a83de907263', // NEW-sprints-40
+  'wtp_3fddf4d7eaf797', // NEW-easy-run-40
+  'wtp_ebc31b98ac5c5f', // NEW-boxing-skill-defend-then-answer
+  'wtp_2b55206c7f8e1d', // NEW-boxing-skill-body-and-feints
+  'wtp_b07ddcabcb0af1', // NEW-boxing-skill-longer-combinations
+  'wtp_c4ec35325a9042', // NEW-boxing-skill-counterpunching
+  'wtp_4d757fca541c2b', // NEW-boxing-skill-distance
+  'wtp_0ee1b32c5dfe03', // NEW-boxing-skill-ring-control
+  'wtp_9271c7076030f2', // NEW-boxing-skill-pivots-and-angles
 ];
 const REWRITTEN = [
+  'wtp_000d2b85b29bbb',
   'wtp_43010f10a6b0b3',
+  'wtp_485b1e28f6cf9a',
   'wtp_5303f3ce867b0c',
   'wtp_6664906527b540',
+  'wtp_73621edf20014a',
+  'wtp_996aa8be552ed0',
+  'wtp_c4ce7036fc104d',
   'wtp_d359ba85193b3b',
 ];
 const PAGES = new Set([...NEW_PAGES, ...REWRITTEN]);
@@ -56,12 +71,20 @@ const PAGES = new Set([...NEW_PAGES, ...REWRITTEN]);
  * ("inside the last minute of step 7"), and on the sprints page step 4 is inside step 3.
  */
 const WITHIN_LINKS = [
+  'wtp_0ee1b32c5dfe03 7 in 6',
   'wtp_2a46bb0b7f2b98 8 in 7',
+  'wtp_2b55206c7f8e1d 8 in 7',
   'wtp_43010f10a6b0b3 8 in 7',
+  'wtp_4d757fca541c2b 7 in 6',
   'wtp_6664906527b540 7 in 6',
+  'wtp_9271c7076030f2 7 in 6',
   'wtp_98ea97d14080c3 8 in 7',
+  'wtp_996aa8be552ed0 8 in 7',
+  'wtp_b07ddcabcb0af1 7 in 6',
+  'wtp_c4ec35325a9042 7 in 6',
   'wtp_d359ba85193b3b 9 in 8',
   'wtp_df6a83de907263 4 in 3',
+  'wtp_ebc31b98ac5c5f 8 in 7',
 ];
 
 const stepsOf = (all: readonly Row[], templateId: string) => all
@@ -95,7 +118,7 @@ function unplaced(all: readonly Row[]): string[] {
   return out;
 }
 
-describe('the Phase 1 pages of batches 2 and 3 (P1CONTENT-1 PR d)', () => {
+describe('the Phase 1 pages of batches 2 to 5 (P1CONTENT-1 PR d and its follow-up)', () => {
   it('are all committed, the new ones under the id minted from their name, with no draft placeholder anywhere', () => {
     const byId = new Map(templates.map((row) => [row.template_id, row]));
     for (const id of PAGES) expect({ id, present: byId.has(id) }).toEqual({ id, present: true });
@@ -119,6 +142,18 @@ describe('the Phase 1 pages of batches 2 and 3 (P1CONTENT-1 PR d)', () => {
     expect(links).toEqual(WITHIN_LINKS);
     // A live step sits inside nothing.
     expect(pageSteps.filter((item) => item.contact_level === 'controlled_sparring' && within(item) !== undefined)).toEqual([]);
+  });
+
+  it('name, for every replaced one-line step, the committed page that now does its work, unless it is not carried', () => {
+    const ids = new Set(templates.map((row) => row.template_id));
+    for (const templateId of REWRITTEN) {
+      const replaced = replacedOf(templates, templateId);
+      expect({ templateId, steps: replaced.length > 0 }).toEqual({ templateId, steps: true });
+      for (const step of replaced) {
+        expect({ templateId, ordinal: step.ordinal, placed: step.not_carried ? !step.now_on : ids.has(step.now_on ?? '') })
+          .toEqual({ templateId, ordinal: step.ordinal, placed: true });
+      }
+    }
   });
 
   it('keep a replaced live step only where live work stays: on a page with a live step, or marked not carried', () => {
