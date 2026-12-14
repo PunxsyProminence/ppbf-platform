@@ -5529,13 +5529,13 @@ describe('a run taken over in place (CLASSRUN-1)', () => {
   async function mountWithTakeover(
     first: LiveSessionScriptRun,
     other: LiveSessionScriptRun,
-    options: { holdFirstPlan?: boolean; patch?: Handlers['patch']; withSession?: boolean } = {},
+    options: { holdFirstPlan?: boolean; patch?: Handlers['patch']; withSession?: boolean; live?: () => LiveSessionScriptRun | null } = {},
   ) {
     let refuse = false;
     let releaseFirstPlan: (() => void) | null = null;
     const base = mockFetch({
       ...(options.withSession === false ? {} : { session }),
-      runsGet: () => jsonResponse({ run: other }),
+      runsGet: () => jsonResponse({ run: options.live ? options.live() : other }),
       patch: options.patch ?? (() => jsonResponse({ run: { ...other, run_state: 'completed', ended_at: 'x' } })),
     });
     const fetchMock = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -5762,6 +5762,46 @@ describe('a run taken over in place (CLASSRUN-1)', () => {
     await click('Record as completed');
     await wait(0);
     for (const text of Object.values(TYPED)) expect(JSON.stringify(finishBodies(fetchMock))).not.toContain(text);
+  });
+
+  // OVERWATCH comment 7701280397 on #2783: older kept notes alone, behind a closed form, when the tablet
+  // wakes to no live run while the account check is still out.
+  async function olderOnlyThenWokenToNoRun() {
+    let live: LiveSessionScriptRun | null = liveRun({ run_id: 'ssrun_2', script_id: null, current_block_id: null });
+    const plain = liveRun({ script_id: null, current_block_id: null });
+    const mounted = await mountWithTakeover(plain, live, { live: () => live });
+    await click('End session...');
+    type('What worked', TYPED.worked);
+    await mounted.takeOver();
+    expect(screen.getByTestId('older-finish-notes')).toHaveTextContent(TYPED.worked);
+    await click('Keep delivering');
+    expect(screen.queryByLabelText('What worked')).toBeNull();
+    live = null;
+    await wait(5_000);
+    await recheckHeld();
+    return mounted;
+  }
+
+  it('LIVECLASS-1: only older notes held, the form closed, woken to no live run during the account check: the console stays, the form opens, the notes come back', async () => {
+    await olderOnlyThenWokenToNoRun();
+    expect(screen.getByTestId('run-not-live-here')).toBeInTheDocument();
+    expect(screen.getByLabelText('What worked')).toBeInTheDocument();
+    expect(screen.getByTestId('older-finish-notes-held').textContent).toBe(OLDER_NOTES_HELD_WORDS);
+    expect(document.body.textContent).not.toContain(TYPED.worked);
+    await answerRecheck();
+    expect(screen.getByTestId('older-finish-notes')).toHaveTextContent(TYPED.worked);
+    expect(screen.getByTestId('run-not-live-here')).toBeInTheDocument();
+  });
+
+  it('LIVECLASS-1: the same, and a different account answers the check: the older notes still go', async () => {
+    await olderOnlyThenWokenToNoRun();
+    expect(screen.getByTestId('older-finish-notes-held').textContent).toBe(OLDER_NOTES_HELD_WORDS);
+    account = 'acct-b';
+    await answerRecheck();
+    await wait(0);
+    expect(screen.queryByTestId('older-finish-notes-held')).toBeNull();
+    expect(screen.queryByTestId('older-finish-notes')).toBeNull();
+    expect(document.body.textContent).not.toContain(TYPED.worked);
   });
 
   it('A-F2: notes the adopted run already had kept come back into its fields as its own; the earlier run\'s typed notes go below as the earlier session\'s', async () => {

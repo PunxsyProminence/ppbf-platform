@@ -1752,7 +1752,7 @@ export default function SessionScriptLiveDelivery({
     || blocksCompleted.trim() !== ''
     // A count stated at Start is the run's own, not typed here (reviewer A).
     || (athletesPresentTyped && athletesPresent.trim() !== '' && athletesPresent.trim() !== String(run.athletes_present ?? ''))
-    || resetProtocolUsed || ticksTouched || olderShown.length > 0
+    || resetProtocolUsed || ticksTouched || olderHeld.length > 0
     || levelChoices.session !== null || Object.values(levelChoices.own).some((level) => level !== null);
   const wakeState = useRef({ formHoldsTyping, finishInHand, showOtherLiveRun });
   useEffect(() => {
