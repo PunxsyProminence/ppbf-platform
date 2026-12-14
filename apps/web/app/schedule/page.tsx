@@ -607,6 +607,8 @@ export default function SchedulerPage() {
   const readFromDayRef = useRef<string | null>(null);
   // Set once "Show older classes" is pressed; from then on every read of this visit asks for all.
   const wantOlder = useRef(false);
+  // The read "Show older classes" started, for a limited read that lands after it to wait on.
+  const olderLoad = useRef<Promise<void> | null>(null);
   const [olderRead, setOlderRead] = useState<'idle' | 'reading' | 'failed'>('idle');
 
   const [loading, setLoading] = useState(true);
@@ -778,7 +780,7 @@ export default function SchedulerPage() {
   // 04:31Z: two lost replies in a row). Kept until the form is re-based, saved, closed or opened
   // again; a refusal does not clear it, as an earlier send may still land.
   const [classEditUnsure, setClassEditUnsure] = useState<{ classId: string; sents: ClassEditSentValues[] } | null>(null);
-  const loadSchedulerState = useCallback(async (options?: { quiet?: boolean; background?: boolean }) => {
+  const loadSchedulerState = useCallback(async (options?: { quiet?: boolean; background?: boolean; olderOnly?: boolean }) => {
     loadsRunning.current += 1;
     // One reading of the clock per load, for the page's clock and its "today" alike.
     const readAt = Date.now();
@@ -816,8 +818,12 @@ export default function SchedulerPage() {
         throw new Error(scheduler?.error || 'The schedule could not be loaded just now.');
       }
       // A limited answer that lands after the older classes were asked for is not put on screen:
-      // it would take them away again. The read that asked for them puts its own answer there.
-      if (askedFrom && wantOlder.current) return;
+      // it would take them away again. This read waits for the one that asked for them, so a caller
+      // reading back after a lost answer finds that read's lists, never an empty "not read again".
+      if (askedFrom && wantOlder.current) {
+        await olderLoad.current;
+        return;
+      }
 
       setReadFromDay(askedFrom);
       readFromDayRef.current = askedFrom;
@@ -929,7 +935,9 @@ export default function SchedulerPage() {
     } catch (error) {
       // A read on return that fails leaves the page as it is: a loaded schedule is not replaced by
       // an error the coach did not ask for (REREAD-2).
-      if (!schedulerRead && hadGoodRead.current) setScheduleReadFailed(true);
+      // A failed "Show older classes" leaves the limited lists on screen, and they are as current as
+      // before: it says so on its own line, not that these lists may be out of date.
+      if (!schedulerRead && hadGoodRead.current && !options?.olderOnly) setScheduleReadFailed(true);
       if (options?.background) return;
       if (!schedulerRead) setSchedulerFailed(true);
       // A TypeError is the browser's own network failure text ("Failed to fetch").
@@ -970,7 +978,9 @@ export default function SchedulerPage() {
   const showOlderClasses = useCallback(async () => {
     wantOlder.current = true;
     setOlderRead('reading');
-    await loadSchedulerState(LOST_ANSWER_REREAD);
+    const load = loadSchedulerState({ ...LOST_ANSWER_REREAD, olderOnly: true });
+    olderLoad.current = load;
+    await load;
     setOlderRead(readFromDayRef.current === null ? 'idle' : 'failed');
   }, [loadSchedulerState]);
 
@@ -1625,7 +1635,7 @@ export default function SchedulerPage() {
     /* A limited read (SCHEDWIN-1) holds no session from before its first day, so an approved
        request's booked time, if it has one, may be with the older classes (App Overwatch on #2770). */
     return request.status === 'approved' && readFromWords
-      ? `${preferred}. Any booked time before ${readFromWords} shows with the older classes.`
+      ? `${preferred}. A booked time before ${readFromWords}, if it has one, shows with the older classes.`
       : preferred;
   };
   const classTitleById = (classId: string): string => {
@@ -1635,11 +1645,11 @@ export default function SchedulerPage() {
   /* What a limited list says about itself, and the way to the older days (SCHEDWIN-1). Drawn under
      the class list for every role, and under the records, whenever the page holds a limited list.
      PROPOSED copy. */
-  const olderClassesOffer = (what: string) => (readFromWords ? (
+  const olderClassesOffer = (what: string, announce: boolean) => (readFromWords ? (
     <div className="mt-[var(--s3)] space-y-[var(--s2)]">
       <p className="t-muted">{`${what} from ${readFromWords} on.`}</p>
       {olderRead === 'failed' ? (
-        <p className="t-muted" role="status">The older classes could not be loaded just now.</p>
+        <p className="t-muted" role={announce ? 'status' : undefined}>The older classes could not be loaded just now.</p>
       ) : null}
       <button
         type="button"
@@ -2057,7 +2067,7 @@ export default function SchedulerPage() {
                     ) : null}
                   </>
                 )}
-                {!schedulerFailed ? olderClassesOffer('Showing classes') : null}
+                {!schedulerFailed ? olderClassesOffer('Showing classes', true) : null}
               </section>
 
               <section className="grid gap-4 lg:grid-cols-2">
@@ -2381,7 +2391,7 @@ export default function SchedulerPage() {
                     className="input"
                   >
                     {pickerHasSelection ? null : (
-                      <option value="">{pickerClasses.length > 0 ? 'Choose a class' : 'No class to mark'}</option>
+                      <option value="">{pickerClasses.length > 0 ? 'Choose a class' : readFromWords ? `No class to mark from ${readFromWords} on` : 'No class to mark'}</option>
                     )}
                     {/* A cancelled class is not offered (#1596): nobody marks a
                         register for it, and the route refuses it. */}
@@ -2676,7 +2686,7 @@ export default function SchedulerPage() {
                       </div>
                     ))}
                   </div>
-                  {!schedulerFailed ? olderClassesOffer('Showing records') : null}
+                  {!schedulerFailed ? olderClassesOffer('Showing records', false) : null}
                 </article>
                 )}
               </section>

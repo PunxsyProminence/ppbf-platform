@@ -158,12 +158,85 @@ test('an approved request whose session is older says where its booked time is, 
   render(<SchedulerPage />);
 
   expect(
-    await screen.findByText(new RegExp(`Preferred: .*10:00 AM\\. Any booked time before ${LIMIT_WORDS} shows with the older classes\\.`)),
+    await screen.findByText(new RegExp(`Preferred: .*10:00 AM\\. A booked time before ${LIMIT_WORDS}, if it has one, shows with the older classes\\.`)),
   ).toBeInTheDocument();
   expect(screen.queryByText(/Booked: /)).not.toBeInTheDocument();
 
   fireEvent.click(screen.getAllByRole('button', { name: 'Show older classes' })[0]);
 
   expect(await screen.findByText(/Booked: .*5:00 PM/)).toBeInTheDocument();
-  expect(screen.queryByText(/Any booked time before/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/A booked time before/)).not.toBeInTheDocument();
+});
+
+test('a failed older read does not call the lists on screen out of date: they are as current as before', async () => {
+  installFetch('coach', { classes: [RECENT_CLASS] }, 'fails');
+  render(<SchedulerPage />);
+  await screen.findByText(`Showing classes from ${LIMIT_WORDS} on.`);
+
+  fireEvent.click(screen.getAllByRole('button', { name: 'Show older classes' })[0]);
+
+  expect((await screen.findAllByText('The older classes could not be loaded just now.')).length).toBe(2);
+  // Read out once, not twice.
+  expect(screen.getAllByRole('status').filter((node) => node.textContent === 'The older classes could not be loaded just now.')).toHaveLength(1);
+  expect(screen.queryByText('The schedule could not be read again, so these records may be out of date.')).not.toBeInTheDocument();
+});
+
+test('a parent with a limited list gets the way to the older classes too', async () => {
+  const fetchMock = jest.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    const json = (payload: unknown) => Promise.resolve({ ok: true, json: () => Promise.resolve(payload) } as Response);
+    if (url.endsWith('/api/pilot/auth/session')) return json({ authenticated: true, role: 'parent', athlete_id: null });
+    if (url.endsWith('/api/pilot/athletes/list')) return json({ items: [{ athlete_id: 'athlete-1', full_name: 'My Athlete' }] });
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) {
+      return json({ ok: true, role: 'parent', registrations: [], attendance: [], coaching_requests: [], classes: url.includes('?from=') ? [RECENT_CLASS] : [OLD_CLASS, RECENT_CLASS] });
+    }
+    return json({});
+  });
+  global.fetch = fetchMock as unknown as typeof fetch;
+  render(<SchedulerPage />);
+
+  expect(await screen.findByText(`Showing classes from ${LIMIT_WORDS} on.`)).toBeInTheDocument();
+  fireEvent.click(screen.getAllByRole('button', { name: 'Show older classes' })[0]);
+  expect((await screen.findAllByText(/Old Youth Boxing/)).length).toBeGreaterThan(0);
+});
+
+test('a limited answer that lands after the older classes were asked for does not take them away', async () => {
+  let limitedReads = 0;
+  let releaseLate: (response: Response) => void = () => {};
+  const json = (payload: unknown) => ({ ok: true, json: () => Promise.resolve(payload) } as Response);
+  const limited = json({ ok: true, role: 'coach', registrations: [], attendance: [], coaching_requests: [], classes: [RECENT_CLASS] });
+  const fetchMock = jest.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith('/api/pilot/auth/session')) return Promise.resolve(json({ authenticated: true, role: 'coach', athlete_id: null }));
+    if (url.endsWith('/api/pilot/athletes/list')) return Promise.resolve(json({ items: [] }));
+    if (url.endsWith('/api/pilot/admin/staff')) return Promise.resolve(json({ ok: true, members: [] }));
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) {
+      if (!url.includes('?from=')) {
+        return Promise.resolve(json({ ok: true, role: 'coach', registrations: [], attendance: [], coaching_requests: [], classes: [OLD_CLASS, RECENT_CLASS] }));
+      }
+      limitedReads += 1;
+      // The second limited read (on return to the page) is slow.
+      return limitedReads === 1 ? Promise.resolve(limited) : new Promise<Response>((resolve) => { releaseLate = resolve; });
+    }
+    return Promise.resolve(json({}));
+  });
+  global.fetch = fetchMock as unknown as typeof fetch;
+  render(<SchedulerPage />);
+  await screen.findByText(`Showing classes from ${LIMIT_WORDS} on.`);
+
+  // A read on return starts and does not answer yet; then the older classes are asked for.
+  await act(async () => {
+    jest.advanceTimersByTime(5_000);
+    window.dispatchEvent(new Event('focus'));
+  });
+  await waitFor(() => expect(limitedReads).toBe(2));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Show older classes' })[0]);
+  expect((await screen.findAllByText(/Old Youth Boxing/)).length).toBeGreaterThan(0);
+
+  await act(async () => {
+    releaseLate(limited);
+  });
+  expect(screen.getAllByText(/Old Youth Boxing/).length).toBeGreaterThan(0);
+  expect(screen.queryByText(/from November 30, 2026 on/)).not.toBeInTheDocument();
+  expect(screen.queryByText('The schedule could not be read again, so these records may be out of date.')).not.toBeInTheDocument();
 });
