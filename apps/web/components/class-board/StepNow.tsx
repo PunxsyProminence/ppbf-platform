@@ -18,6 +18,7 @@ export function StepNow({
   index,
   total,
   name,
+  level = 2,
   contact,
   pace,
   lastRead,
@@ -30,6 +31,8 @@ export function StepNow({
   index: number;
   total: number;
   name: string;
+  /** The step name's heading level: one below the board's title (default 2). */
+  level?: 2 | 3 | 4;
   contact?: string;
   pace?: string;
   lastRead?: { at: Date | string; onRetry?: () => void };
@@ -39,6 +42,7 @@ export function StepNow({
   next: { name: string; minutes: number | null } | null;
   onFullDrill?: () => void;
 }) {
+  const Name = `h${level}` as const;
   const c = contact ? contactLabel(contact) : null;
   const at = lastRead ? formatGymTimeOfDay(lastRead.at) : null;
   return (
@@ -59,7 +63,7 @@ export function StepNow({
             ) : null}
           </p>
         ) : null}
-        <h2 className={`cb-now__name${name.length > 44 ? ' cb-now__name--long' : ''}`}>{name}</h2>
+        <Name className={`cb-now__name${name.length > 44 ? ' cb-now__name--long' : ''}`}>{name}</Name>
       </div>
       {check}
       {cue ? <p className="cb-now__cue">{cue}</p> : null}

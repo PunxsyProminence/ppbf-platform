@@ -152,10 +152,13 @@
 .cb-watchbox { flex: none; display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 0 auto; }
 .cb-watch__note { max-width: var(--cb-watch); font-size: var(--cb-text, 19.2px); line-height: 1.25; text-align: center; color: var(--cb-warn-bg); }
 .cb-watch { position: relative; display: block; width: var(--cb-watch); aspect-ratio: 1; flex: none; margin: 0 auto; container-type: inline-size; filter: drop-shadow(0 9px 10px rgba(0, 0, 0, .75)); }
-.cb-watch svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-.cb-watch__rim { fill: #c39a48; stroke: #5e4316; stroke-width: 3; }
-.cb-watch__bezel { fill: #3a2810; }
-.cb-watch__dialface { fill: #f6ead0; }
+.cb-watch > svg:not(.cb-watch__bell) { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.cb-watch__brass { position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(85% 85% at 35% 28%, #fbe9b4, #c39a48 45%, #5e4316); }
+.cb-watch__dial { position: absolute; inset: 8.33%; border-radius: 50%; background: radial-gradient(70% 70% at 45% 38%, #fff8e2, #e6d3a2); box-shadow: 0 0 0 1cqw #3a2810; }
+.cb-watch__bell { position: absolute; right: -1.5%; top: -3%; width: 22%; height: 22%; overflow: visible; }
+.cb-watch__bell-body { fill: #d2a955; stroke: #3a2810; stroke-width: 2.5; }
+.cb-watch__bell-shine { fill: rgba(255, 244, 205, .7); }
+.cb-watch__bell-clapper { fill: #8a6a2c; stroke: #3a2810; stroke-width: 2.5; }
 .cb-watch__ticks { fill: none; stroke: #2a1c0a; stroke-width: 8; }
 .cb-watch__ticks--big { stroke-width: 15; }
 .cb-watch__ring { fill: none; stroke-width: 17; opacity: 0; transition: opacity .25s; }
@@ -163,13 +166,15 @@
 .cb-watch__ring--warn { stroke: var(--cb-red); }
 .cb-watch--rest .cb-watch__ring--rest, .cb-watch--warn .cb-watch__ring--warn { opacity: 1; }
 .cb-watch__hand { transform-origin: 150px 150px; transition: transform 1s linear; fill: var(--cb-red); stroke: #3b0a0b; stroke-width: 2; }
-.cb-watch--stale .cb-watch__dialface { fill: #ddd5c2; }
+.cb-watch--stale .cb-watch__dial { background: radial-gradient(70% 70% at 45% 38%, #eee8da, #cfc6b0); }
 .cb-watch--stale .cb-watch__hand { fill: #8a8070; stroke: #4a443a; }
-.cb-watch__face { position: absolute; inset: 17% 13%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; color: #1d1307; line-height: 1; }
+.cb-watch__face { position: absolute; inset: 18.5% 13% 18%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; color: #1d1307; line-height: 1; }
 .cb-watch__a { font-size: max(var(--cb-text, 19.2px), 8.2cqw); font-weight: 700; letter-spacing: .03em; }
-.cb-watch__t { font-size: 30.5cqw; font-weight: 700; font-variant-numeric: tabular-nums; margin: 2px 0 4px; }
-.cb-watch--long .cb-watch__t { font-size: 25cqw; }
-.cb-watch--word .cb-watch__t { font-size: 15.5cqw; line-height: 1.02; }
+.cb-watch__t { font-size: 28.5cqw; font-weight: 700; font-variant-numeric: tabular-nums; margin: 2px 0 4px; }
+.cb-watch--long .cb-watch__t { font-size: 24cqw; }
+.cb-watch--word .cb-watch__face { inset: 21% 20%; }
+.cb-watch--word .cb-watch__t { font-size: 13cqw; line-height: 1.02; text-wrap: balance; }
+.cb-watch--word .cb-watch__b { max-width: 50cqw; text-wrap: balance; line-height: 1; }
 .cb-watch__b { font-size: max(var(--cb-text, 19.2px), 7.8cqw); font-weight: 600; line-height: 1.1; }
 .cb-watch__stamp {
   position: absolute; left: 50%; top: 78%; transform: translate(-50%, -50%) rotate(-11deg);
@@ -210,7 +215,10 @@
   .cb-room__main { grid-template-columns: minmax(0, 1fr); grid-template-rows: 296px minmax(0, 1fr); }
   .cb-side { order: -1; flex-direction: row; gap: 14px; }
   .cb { --cb-watch: 276px; }
+  /* the failed-read note sits beside the watch, so the board keeps its height */
   .cb-watchbox { margin: 0; }
+  .cb-side .cb-watchbox { flex-direction: row; align-items: center; gap: 14px; }
+  .cb-side .cb-watch__note { max-width: 240px; text-align: left; }
   .cb-head { flex-wrap: wrap; }
   .cb-shelf { gap: 8px; }
   .cb-shelf__go { grid-template-columns: 92px 1fr 92px; gap: 8px; }

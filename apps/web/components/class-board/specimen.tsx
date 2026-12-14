@@ -159,6 +159,7 @@ function Page() {
       <Running id="over" caption="Running, over plan" i={2} face={{ kind: 'over', overSeconds: 35 }} pace="1 min behind" />
       <Running id="spar" caption="Running, sparring" i={5} face={{ kind: 'noSetTime', sparring: true }} />
       <Running id="stale" caption="Running, the read failed: last good step and reading kept" i={3} face={{ kind: 'round', n: 2, of: 2, leftSeconds: 64, ofSeconds: 180, rest: false }} pace="2 min behind" stale />
+      <Running id="notread" caption="Running, the round timer could not be loaded" i={3} face={{ kind: 'notRead' }} pace="2 min behind" />
       <Running id="bare" caption="Running, with no contact level and no coach notes (ruling 7)" i={4} face={{ kind: 'plan', leftSeconds: 385, ofSeconds: 480 }} pace="On time" bare />
       <Running id="paused" caption="Running, paused" i={2} face={{ kind: 'plan', leftSeconds: 200, ofSeconds: 420 }} pace="On time" paused />
     </>

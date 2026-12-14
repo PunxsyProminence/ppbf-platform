@@ -180,6 +180,15 @@ describe('the words wait for what is real', () => {
     );
     expect(screen.getByRole('region', { name: 'The board' }).textContent).toBe('Week 1 Monday5:30 PMALERTSTRIPSTAGETRAY');
   });
+
+  it('the board takes a heading level, so the coach home and the class screen keep their own h1', () => {
+    const { rerender } = render(<ClassBoard title="Week 1 Monday"><p>STAGE</p></ClassBoard>);
+    expect(screen.getByRole('heading', { level: 1, name: 'Week 1 Monday' })).toBeInTheDocument();
+    rerender(<ClassBoard title="Week 1 Monday" level={2}><StepNow index={1} total={3} name="Jab" next={null} level={3} /></ClassBoard>);
+    expect(screen.getByRole('heading', { level: 2, name: 'Week 1 Monday' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: 'Jab' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+  });
 });
 
 describe('the floors (ruling 5)', () => {
@@ -249,6 +258,22 @@ describe('the parts are joined to the design system', () => {
 
   it('the specimen page is in step with the parts', () => {
     expect(readFileSync(join(REPO, 'design-system', 'components', 'class-board.html'), 'utf8')).toBe(specimenHtml());
+  });
+
+  it('the watch is drawn as the design: brass rim, lit face, and a bell that stands still', () => {
+    const { container } = render(<Stopwatch face={{ kind: 'plan', leftSeconds: 300, ofSeconds: 600 }} />);
+    for (const part of ['cb-watch__brass', 'cb-watch__dial', 'cb-watch__bell']) expect(container.querySelector(`.${part}`)).not.toBeNull();
+    const css = noComments(SHEET);
+    expect(css).toMatch(/\.cb-watch__brass \{[^}]*radial-gradient/);
+    expect(css).toMatch(/\.cb-watch__dial \{[^}]*radial-gradient/);
+    expect(css).not.toMatch(/\.cb-watch__bell[^{]*\{[^}]*(animation|transition)/);
+  });
+
+  it('the word faces wrap inside the marks, and on the upright tablet the failed-read note sits beside the watch', () => {
+    const css = noComments(SHEET);
+    expect(css).toMatch(/\.cb-watch--word \.cb-watch__t \{[^}]*text-wrap: balance/);
+    expect(css).toMatch(/\.cb-watch--word \.cb-watch__b \{[^}]*max-width: 50cqw[^}]*text-wrap: balance/);
+    expect(css).toMatch(/@media \(max-width: 1000px\) and \(min-width: 700px\) \{[^@]*\.cb-side \.cb-watchbox \{[^}]*flex-direction: row/);
   });
 
   it('the brass plate and tabs are real buttons with their words', () => {

@@ -132,10 +132,10 @@ export function Stopwatch({
   return (
     <div className="cb-watchbox">
       <button type="button" className={`cb-watch${state}`} aria-label={label} onClick={onPress}>
+        {/* brass rim, dark bezel and the lit face, as in the design; drawn in CSS so no SVG id repeats */}
+        <span className="cb-watch__brass" aria-hidden="true" />
+        <span className="cb-watch__dial" aria-hidden="true" />
         <svg viewBox="0 0 300 300" aria-hidden="true">
-          <circle cx="150" cy="150" r="148" className="cb-watch__rim" />
-          <circle cx="150" cy="150" r="128" className="cb-watch__bezel" />
-          <circle cx="150" cy="150" r="125" className="cb-watch__dialface" />
           {/* sixty minute ticks and twelve five-minute ticks, as dashes round the face */}
           <circle cx="150" cy="150" r="115" className="cb-watch__ticks" strokeDasharray={`1.8 ${(Math.PI * 230) / 60 - 1.8}`} strokeDashoffset="0.9" />
           <circle cx="150" cy="150" r="113.5" className="cb-watch__ticks cb-watch__ticks--big" strokeDasharray={`4 ${(Math.PI * 227) / 12 - 4}`} strokeDashoffset="2" />
@@ -154,6 +154,12 @@ export function Stopwatch({
           <span className="cb-watch__t">{s.t}</span>
           <span className="cb-watch__b">{paused ? ' ' : s.b}</span>
         </span>
+        {/* the small bell on the rim; it stands still (its ring is PR d's) */}
+        <svg className="cb-watch__bell" viewBox="0 0 60 60" aria-hidden="true">
+          <path className="cb-watch__bell-body" d="M30 5c3 0 5 2 5 5 9 2 13 10 13 19 0 9 3 12 6 15H6c3-3 6-6 6-15 0-9 4-17 13-19 0-3 2-5 5-5z" />
+          <path className="cb-watch__bell-shine" d="M22 18c-4 4-5 10-5 16 0 2 3 2 3 0 0-6 1-11 4-14 1-1-1-3-2-2z" />
+          <circle className="cb-watch__bell-clapper" cx="30" cy="49" r="6" />
+        </svg>
         {paused ? (
           <span className="cb-watch__stamp" aria-hidden="true">
             {W.paused}
