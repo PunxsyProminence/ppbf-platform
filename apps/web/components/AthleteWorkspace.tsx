@@ -2336,6 +2336,15 @@ export default function AthleteWorkspace() {
       if (heldRow && heldRow.completed && heldRow.closedByApp && gymDayIso(heldRow.createdAt) === gymToday) {
         setStoredSessions(sessions);
         setClosedByAppId(heldRow.sessionId);
+        /* The shared note as this read has it (35A-F2): one withdrawn on
+           another device must stop reading "Your coach can read this". Only
+           the note: the box (typed, not shared) and every answer picked for
+           End training are left exactly as they are. */
+        setActiveSessionRecord((current) => (
+          current && current.sessionId === heldRow.sessionId && current.checkInNote !== heldRow.notes
+            ? { ...current, checkInNote: heldRow.notes }
+            : current
+        ));
         return sessions;
       }
       setClosedByAppId(null);
@@ -3042,6 +3051,10 @@ export default function AthleteWorkspace() {
       });
 
       if (!response.ok) {
+        // A 5xx may have committed before the reply was lost: not known, never
+        // "did not take" (ATHEND-1 review; saveFailureWords.ts). Only a 4xx is
+        // the server refusing.
+        if (response.status >= 500) throw new Error('no usable answer');
         const payload = (await response.json().catch(() => ({}))) as { error?: string };
         throw new SaveRefusal(payload.error || '');
       }
@@ -3093,10 +3106,19 @@ export default function AthleteWorkspace() {
       // Nothing is cleared on a failure. The session is still open, and the
       // notes and the effort answer are still on screen, so the athlete can
       // try again instead of watching the screen empty itself.
-      const failure = isConnectionDrop(error)
-        ? connectionDroppedLine('your training was ended', 'It may still be going. Press End training again, and tell a coach anything they need to know.')
-        : `That did not take and your training is still going${error instanceof Error && error.message ? `: ${error.message}` : '.'} `
-          + "Press End training again, and tell a coach anything they need to know.";
+      // The app already closed the held session (35A-F3): it is not "still
+      // going"; what is not known, or not taken, is the answers.
+      const closedByApp = closedByAppId === record.sessionId;
+      const reason = error instanceof Error && error.message ? `: ${error.message}` : '.';
+      const failure = closedByApp
+        ? (isConnectionDrop(error)
+          ? connectionDroppedLine('your answers were saved', 'The app closed this session. Press End training again, and tell a coach anything they need to know.')
+          : `That did not take${reason}${/[.!?]$/.test(reason) ? '' : '.'} The app closed this session, and your answers are still here. `
+            + 'Press End training again, and tell a coach anything they need to know.')
+        : isConnectionDrop(error)
+          ? connectionDroppedLine('your training was ended', 'It may still be going. Press End training again, and tell a coach anything they need to know.')
+          : `That did not take and your training is still going${reason} `
+            + "Press End training again, and tell a coach anything they need to know.";
       setBackendSyncMessage(failure);
       setCheckOutFailure({ sessionId: record.sessionId, text: failure });
     } finally {
@@ -3721,6 +3743,7 @@ export default function AthleteWorkspace() {
             sessionState={storedSessionLoad}
             identityState={athleteIdentityState}
             checkedInAt={checkInTime}
+            closedByApp={heldClosedByApp}
             checkingIn={isCheckingIn}
             onCheckIn={() => void handleCheckIn()}
             onRetrySession={() => void loadStoredSessions()}

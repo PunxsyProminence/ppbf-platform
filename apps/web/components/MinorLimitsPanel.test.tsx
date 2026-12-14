@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
 import MinorLimitsPanel, { LIMIT_TYPES, describeLimit } from './MinorLimitsPanel';
@@ -250,13 +250,157 @@ test('the server’s refusal is shown under the type it refused, in its own word
   expect(bodies).toHaveLength(1);
 });
 
-test('a failed connection says nothing changed', async () => {
-  serve({ post: () => { throw new Error('offline'); } });
-  openPanel();
-  await screen.findByText(/Minor — these limits/);
-  fireEvent.change(document.getElementById('minor-limits-ath-1-heat_exposure_minutes_per_session')!, { target: { value: '10' } });
-  fireEvent.click(screen.getAllByRole('button', { name: 'Save limit' })[0]);
-  expect(await screen.findByText(/connection failed\. Nothing changed/)).toBeTruthy();
+// HOLDFORM-1 PR c (5B-F5): a save with no clear answer is never reported as
+// saved or not saved. The panel reads again and says what the record shows.
+describe('a save with no clear answer reads the limits again', () => {
+  const HEAT_ID = 'minor-limits-ath-1-heat_exposure_minutes_per_session';
+  const SENT = { ...HEAT, limit_id: 'lim-heat-2', value_number: 10, note: 'Hot week' };
+  const heatValue = () => document.getElementById(HEAT_ID) as HTMLInputElement;
+  const heatNote = () => document.getElementById(`${HEAT_ID}-note`) as HTMLInputElement;
+  const minor = (limits: Record<string, unknown>, history: unknown[] = []) =>
+    respond({ ok: true, athlete_is_minor: true, limit_types: MINOR_LIMIT_TYPES, limits: { ...NONE, ...limits }, history });
+
+  /** Opens on no limits, types a heat limit, presses Save; reads after the save answer `after`. */
+  async function saveWithNoAnswer(post: () => Response, after: () => Response) {
+    let saveSent = false;
+    serve({ post: () => { saveSent = true; return post(); }, limits: () => (saveSent ? after() : minor({})) });
+    openPanel();
+    await screen.findByText(/Minor — these limits/);
+    fireEvent.change(heatValue(), { target: { value: '10' } });
+    fireEvent.change(heatNote(), { target: { value: ' Hot week  ' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save limit' })[0]);
+    await waitFor(() => expect(calls.filter((c) => c.init?.method !== 'POST' && c.url.includes(LIMITS_URL))).toHaveLength(2));
+  }
+
+  const expectNoGuess = () => {
+    expect(screen.queryByText(/Nothing changed/)).toBeNull();
+    expect(screen.queryByText(/NOT SAVED/)).toBeNull();
+    expect(screen.queryByText(/not saved/i)).toBeNull();
+    expect(screen.queryByText('Saved')).toBeNull();
+  };
+
+  test.each([
+    ['the connection fails', () => { throw new Error('offline'); }],
+    ['the server fails (500)', () => respond({ error: 'boom' }, 500)],
+    ['a 502 with no body', () => respond(null, 502)],
+    ['a success comes back unreadable', () => respond(null, 200)],
+  ])('%s, and the limit in force is the one sent: it says so and refills that type', async (_how, post) => {
+    await saveWithNoAnswer(post, () => minor({ heat_exposure_minutes_per_session: SENT }, [SENT]));
+    expect(await screen.findByText('The save got no clear answer, so the screen read the limit again: the limit in force is the one you sent.'))
+      .toBeTruthy();
+    expectNoGuess();
+    expect(screen.getAllByText('Heat exposure: at most 10 minutes per session').length).toBeGreaterThan(0);
+    expect(heatValue().value).toBe('10');
+    // Refilled as after a normal save: the reason box is empty for the next change.
+    expect(heatNote().value).toBe('');
+    expect(bodies).toHaveLength(1);
+  });
+
+  test('the limit in force is not the one sent: the record is shown and the typing is kept', async () => {
+    await saveWithNoAnswer(() => respond({ error: 'boom' }, 503), () => minor({ heat_exposure_minutes_per_session: HEAT }, [HEAT]));
+    expect(await screen.findByText(/the limit in force is not the one you sent\. It is shown above, and what you typed is still in the form\./))
+      .toBeTruthy();
+    expectNoGuess();
+    expect(screen.getAllByText('Heat exposure: at most 20 minutes per session').length).toBeGreaterThan(0);
+    expect(heatValue().value).toBe('10');
+    expect(heatNote().value).toBe(' Hot week  ');
+    expect(bodies).toHaveLength(1);
+  });
+
+  const UNKNOWN = 'The save got no clear answer, so it is not known whether the limit saved, and the screen could not read it again. Check the limit before you save it again.';
+  const heatSection = () => heatValue().closest('section') as HTMLElement;
+
+  test('the read again fails too: it is not known, and only the limit sent is called old', async () => {
+    await saveWithNoAnswer(() => { throw new Error('offline'); }, () => { throw new Error('offline'); });
+    expect(await screen.findByText(UNKNOWN)).toBeTruthy();
+    expectNoGuess();
+    expect(within(heatSection()).getByText('When last read, before your save, no limit was set.')).toBeTruthy();
+    expect(within(heatSection()).queryByText(/No limit set/)).toBeNull();
+    // The other limits were not sent: they keep their own words.
+    expect(screen.getAllByText(/No limit set/)).toHaveLength(LIMIT_TYPES.length - 1);
+    expect(heatValue().value).toBe('10');
+    expect(heatNote().value).toBe(' Hot week  ');
+    expect(screen.queryByText(/could not be read just now/)).toBeNull();
+  });
+
+  test('the read again fails too, over a limit that was set: it is shown as last read, before the save', async () => {
+    let saveSent = false;
+    serve({ post: () => { saveSent = true; return respond(null, 503); }, limits: () => { if (saveSent) throw new Error('offline'); return minor({ heat_exposure_minutes_per_session: HEAT }, [HEAT]); } });
+    openPanel();
+    await screen.findByText('Heat exposure: at most 20 minutes per session');
+    fireEvent.change(heatValue(), { target: { value: '10' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save limit' })[0]);
+    expect(await screen.findByText(UNKNOWN)).toBeTruthy();
+    expect(within(heatSection()).getByText('As last read, before your save:')).toBeTruthy();
+    expect(within(heatSection()).getByText('Heat exposure: at most 20 minutes per session')).toBeTruthy();
+    expect(screen.getAllByText(/before your save/)).toHaveLength(1);
+  });
+
+  test('Check again runs the same check, keeps what was typed, and a good read clears the old-value words', async () => {
+    let readWorks = false;
+    await saveWithNoAnswer(
+      () => { throw new Error('offline'); },
+      () => { if (!readWorks) throw new Error('offline'); return minor({ heat_exposure_minutes_per_session: SENT }, [SENT]); },
+    );
+    await screen.findByText(UNKNOWN);
+    fireEvent.change(heatNote(), { target: { value: 'Typed after' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    await waitFor(() => expect(calls.filter((c) => c.init?.method !== 'POST' && c.url.includes(LIMITS_URL))).toHaveLength(3));
+    expect(await screen.findByText(UNKNOWN)).toBeTruthy();
+    expect(screen.getByText('When last read, before your save, no limit was set.')).toBeTruthy();
+    readWorks = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    expect(await screen.findByText('The save got no clear answer, so the screen read the limit again: the limit in force is the one you sent.')).toBeTruthy();
+    expect(screen.queryByText(/before your save/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
+    expect(screen.getByText('Heat exposure: at most 10 minutes per session')).toBeTruthy();
+    expect(heatNote().value).toBe('Typed after');
+    expect(bodies).toHaveLength(1);
+  });
+
+  test('a save of another limit keeps the old-value words of the first, and a failed read of its own adds its own', async () => {
+    let saveSent = false;
+    serve({ post: () => { saveSent = true; throw new Error('offline'); }, limits: () => { if (saveSent) throw new Error('offline'); return minor({}); } });
+    openPanel();
+    await screen.findByText(/Minor — these limits/);
+    fireEvent.change(heatValue(), { target: { value: '10' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save limit' })[0]);
+    await screen.findByText(UNKNOWN);
+    const weight = document.getElementById('minor-limits-ath-1-weight_cut_max_percent_body_weight') as HTMLInputElement;
+    // Refused by the form: nothing is read, and the heat limit is still called old.
+    fireEvent.change(weight, { target: { value: 'lots' } });
+    fireEvent.click(within(weight.closest('section') as HTMLElement).getByRole('button', { name: 'Save limit' }));
+    expect(within(heatSection()).getByText('When last read, before your save, no limit was set.')).toBeTruthy();
+    // Sent with no clear answer, and its read fails too: both are called old.
+    fireEvent.change(weight, { target: { value: '3' } });
+    fireEvent.click(within(weight.closest('section') as HTMLElement).getByRole('button', { name: 'Save limit' }));
+    await waitFor(() => expect(screen.getAllByText(UNKNOWN)).toHaveLength(2));
+    expect(screen.getAllByText('When last read, before your save, no limit was set.')).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: 'Check again' })).toHaveLength(2);
+  });
+
+  test('supervision is compared as stored: trimmed text and note', async () => {
+    const SUP = { ...SUPERVISION, value_text: 'Coach present', note: 'Parent asked' };
+    let saveSent = false;
+    serve({ post: () => { saveSent = true; throw new Error('offline'); }, limits: () => (saveSent ? minor({ supervision: SUP }, [SUP]) : minor({})) });
+    openPanel();
+    await screen.findByText(/Minor — these limits/);
+    fireEvent.change(document.getElementById('minor-limits-ath-1-supervision')!, { target: { value: '  Coach present ' } });
+    fireEvent.change(document.getElementById('minor-limits-ath-1-supervision-note')!, { target: { value: 'Parent asked ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save supervision' }));
+    expect(await screen.findByText(/the limit in force is the one you sent/)).toBeTruthy();
+  });
+
+  test('a 4xx refusal keeps the server’s own words and does not read again', async () => {
+    serve({ post: () => respond({ error: 'This account may not set limits for this athlete.' }, 403) });
+    openPanel();
+    await screen.findByText(/Minor — these limits/);
+    fireEvent.change(heatValue(), { target: { value: '10' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save limit' })[0]);
+    expect(await screen.findByText('This account may not set limits for this athlete.')).toBeTruthy();
+    expect(screen.getByText(/NOT SAVED/)).toBeTruthy();
+    expect(calls.filter((c) => c.init?.method !== 'POST' && c.url.includes(LIMITS_URL))).toHaveLength(1);
+  });
 });
 
 test.each([

@@ -6,6 +6,7 @@ import { apiBase } from '@/lib/apiBase';
 import SessionStaffNotesPanel from '@/components/SessionStaffNotesPanel';
 import { humanizeContactLevel } from '@/src/lib/drillPresentation';
 import { formatGymDate, formatGymTimeOfDay, gymDayIso } from '@/src/lib/gymTime';
+import { plannedContactWords } from '@/src/lib/sessionContactWords';
 
 // The gym's finished sessions, plain and scripted (audit finding F-067).
 //
@@ -39,6 +40,7 @@ interface FinishedRun {
   contact_level_reached?: string | null;
   // The level the delivered plan was written for; absent or null for a plain session.
   contact_structure?: string | null;
+  block_contact_levels?: string[] | null;
   run_state: 'completed' | 'abandoned';
   started_at: string | null;
   ended_at: string | null;
@@ -182,7 +184,7 @@ export default function FinishedSessions({
                   {typeof run.contact_structure === 'string' && run.contact_structure !== '' && (
                     <>
                       {' · '}
-                      <span className="t-label">Planned contact: </span>{run.contact_structure.replace(/_/g, ' ')}
+                      <span className="t-label">Planned contact: </span>{plannedContactWords(run.contact_structure, run.block_contact_levels)}
                     </>
                   )}
                 </p>

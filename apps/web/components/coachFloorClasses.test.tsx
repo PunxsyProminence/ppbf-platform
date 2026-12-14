@@ -1,0 +1,280 @@
+/**
+ * @jest-environment jsdom
+ */
+
+/**
+ * BOARDCLASS-1 PR a: today's class on the coach board. The rules (src/lib/coachBoardClasses.ts)
+ * on their own, then the board as the coach workspace draws it from its one schedule read.
+ */
+
+import '@testing-library/jest-dom';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+
+import { BOARD_WORDS, buildClassBoard, nextBoardMoment, type BoardClassInput } from '@/src/lib/coachBoardClasses';
+import CoachWorkspace from './CoachWorkspace';
+
+// 2026-12-14 10:00 at the gym (EST, UTC-5).
+const NOW = Date.parse('2026-12-14T15:00:00Z');
+const ME = 'acct_me';
+const cls = (id: string, startUtc: string, endUtc: string, extra: Partial<BoardClassInput> = {}): BoardClassInput => ({
+  class_id: id,
+  title: `Class ${id}`,
+  start_at: `2026-12-14T${startUtc}:00Z`,
+  end_at: `2026-12-14T${endUtc}:00Z`,
+  status: 'open',
+  plan_name: null,
+  coach_account_id: ME,
+  ...extra,
+});
+const board = (classes: BoardClassInput[], over: Partial<Parameters<typeof buildClassBoard>[0]> = {}) =>
+  buildClassBoard({ state: 'loaded', classes, accountId: ME, nowMs: NOW, titleOf: (item) => item.title, ...over });
+
+describe('which classes the board lists', () => {
+  it('lists this coach\'s classes that have not ended, with the plan name or "No workout picked", linked', () => {
+    const view = board([
+      cls('ended', '13:00', '14:00'),
+      cls('b', '16:00', '17:00', { plan_name: 'Week 1 Monday' }),
+      cls('a', '15:00', '16:00'),
+    ]);
+    expect(view.lines.map((line) => line.id)).toEqual(['a', 'b']);
+    expect(view.lines[0].workout).toBe(BOARD_WORDS.noWorkout);
+    expect(view.lines[1].workout).toBe('Workout: Week 1 Monday');
+    expect(view.lines[1].href).toBe('/coach/class?class=b');
+    expect(view.message).toBe('');
+  });
+
+  it('lists another coach\'s class after this coach\'s, marked, with no link; cover and scheduler count as mine', () => {
+    const view = board([
+      cls('other', '15:30', '16:30', { coach_account_id: 'acct_x' }),
+      cls('cover', '18:00', '19:00', { coach_account_id: 'acct_x', covering_coach_account_id: ME }),
+      cls('sched', '19:00', '20:00', { coach_account_id: 'acct_x', scheduled_by_account_id: ME }),
+    ]);
+    expect(view.lines.map((line) => [line.id, line.otherCoach, line.href !== null])).toEqual([
+      ['cover', false, true],
+      ['sched', false, true],
+      ['other', true, false],
+    ]);
+  });
+
+  it('only other coaches\' classes: they are listed as theirs and the board says none for you if all ended', () => {
+    const live = board([cls('other', '15:30', '16:30', { coach_account_id: 'acct_x' })]);
+    expect(live.lines).toHaveLength(1);
+    expect(live.message).toBe('');
+    const ended = board([cls('other', '12:00', '13:00', { coach_account_id: 'acct_x' })]);
+    expect(ended.lines).toHaveLength(0);
+    expect(ended.message).toBe(BOARD_WORDS.noneForYou);
+  });
+
+  it('with no account id known, lists every class unmarked and guesses nothing', () => {
+    const view = board([cls('o', '15:30', '16:30', { coach_account_id: 'acct_x' })], { accountId: '' });
+    expect(view.lines[0].otherCoach).toBe(false);
+  });
+
+  it('says none only when the gym has none; says over when every one of this coach\'s ends has passed, cancelled included', () => {
+    expect(board([]).message).toBe(BOARD_WORDS.none);
+    expect(board([cls('y', '13:00', '14:00'), cls('z', '12:00', '13:00', { status: 'cancelled' })]).message).toBe(BOARD_WORDS.over);
+  });
+
+  it('says "You have no more classes today." when another coach\'s class is still listed', () => {
+    const view = board([cls('mine', '13:00', '14:00'), cls('other', '16:00', '17:00', { coach_account_id: 'acct_x' })]);
+    expect(view.message).toBe(BOARD_WORDS.overYours);
+    expect(view.lines.map((line) => line.id)).toEqual(['other']);
+  });
+
+  it('lists a cancelled class whose time has not passed, as Cancelled with no link, and says nothing is over', () => {
+    const view = board([cls('c', '16:00', '17:00', { status: 'cancelled' }), cls('e', '13:00', '14:00')]);
+    expect(view.lines).toHaveLength(1);
+    expect(view.lines[0]).toMatchObject({ cancelled: true, href: null });
+    expect(view.message).toBe('');
+  });
+
+  it('does not show yesterday\'s class as today\'s', () => {
+    const yesterday = cls('old', '16:00', '17:00', { start_at: '2026-12-13T16:00:00Z', end_at: '2026-12-13T17:00:00Z' });
+    expect(board([yesterday]).message).toBe(BOARD_WORDS.none);
+  });
+
+  it('says loading and failed in their own words and never "none"', () => {
+    expect(board([], { state: 'loading' }).message).toBe(BOARD_WORDS.loading);
+    expect(board([], { state: 'error' }).message).toBe(BOARD_WORDS.failed);
+  });
+
+  it('picks the next class end, else midnight at the gym', () => {
+    const next = nextBoardMoment([cls('a', '15:00', '16:00'), cls('b', '17:00', '18:00')], NOW);
+    expect(next).toEqual({ at: Date.parse('2026-12-14T16:00:00Z') + 1000, midnight: false });
+    const night = nextBoardMoment([cls('e', '13:00', '14:00')], NOW);
+    expect(night).toEqual({ at: Date.parse('2026-12-15T05:00:00Z') + 1000, midnight: true });
+  });
+});
+
+function jsonResponse(body: unknown, ok = true): Response {
+  return { ok, status: ok ? 200 : 500, json: async () => body } as unknown as Response;
+}
+
+describe('the board in the coach workspace', () => {
+  let schedule: Array<() => Promise<Response>>;
+  let scheduleCalls: number;
+  beforeEach(() => {
+    jest.useFakeTimers({ now: NOW });
+    scheduleCalls = 0;
+    schedule = [];
+    global.fetch = jest.fn(async (input: unknown) => {
+      const url = String(input);
+      if (url.includes('/api/pilot/scheduler')) {
+        const next = schedule[Math.min(scheduleCalls, schedule.length - 1)];
+        scheduleCalls += 1;
+        return next();
+      }
+      if (url.includes('/api/pilot/auth/session')) return jsonResponse({ authenticated: true, account_id: ME });
+      if (url.includes('/api/pilot/athletes/list')) return jsonResponse({ items: [] });
+      if (url.includes('/api/pilot/session-scripts/runs')) return jsonResponse({ run: null });
+      if (url.includes('/coach/attendance-today')) return jsonResponse({ ok: true, day: '2026-12-14', covered: [], marks: [] });
+      if (url.includes('/coach/pain-reports')) return jsonResponse({ ok: true, painReports: [], windowDays: 14, truncated: false });
+      if (url.includes('/coach/shared-session-notes')) return jsonResponse({ ok: true, sharedNotes: [], truncated: false });
+      if (url.includes('/coach/barrier-reports')) return jsonResponse({ ok: true, barrierReports: [], truncated: false });
+      if (url.includes('/coach/cards')) return jsonResponse({ items: [], workouts: [] });
+      if (url.includes('/api/pilot/escalations')) return jsonResponse({ ok: true, escalations: [] });
+      if (url.includes('/coach/credentials')) return jsonResponse({ ok: true, items: [] });
+      if (url.includes('/coach/development')) return jsonResponse({ ok: true, goals: [], activities: [] });
+      if (url.includes('/announcements/get')) return jsonResponse({ ok: true, announcements: [] });
+      if (url.includes('/readiness-board')) return jsonResponse({ items: [] });
+      return jsonResponse({ items: [], queue: [] });
+    }) as unknown as typeof fetch;
+  });
+  afterEach(() => jest.useRealTimers());
+
+  const mount = async () => {
+    await act(async () => {
+      render(<CoachWorkspace />);
+    });
+    await act(async () => {});
+  };
+  const board_ = () => screen.getByLabelText("Today's classes");
+
+  it('draws today\'s class from the one read, and drops it when its end passes (redrawn by the timeout, not by a read)', async () => {
+    schedule = [async () => jsonResponse({ classes: [cls('a', '15:00', '16:00', { plan_name: 'Plan A' })] })];
+    await mount();
+    expect(board_()).toHaveTextContent('Class a');
+    expect(board_()).toHaveTextContent('Workout: Plan A');
+    expect(scheduleCalls).toBe(1);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(61 * 60 * 1000);
+    });
+    expect(board_()).toHaveTextContent(BOARD_WORDS.over);
+    expect(board_()).not.toHaveTextContent('Class a');
+  });
+
+  it('after midnight at the gym, yesterday\'s class is gone and the schedule is read again', async () => {
+    schedule = [async () => jsonResponse({ classes: [cls('a', '15:00', '16:00')] })];
+    await mount();
+    // Each timeout is set after a redraw, so each step is its own act: the class end, then midnight.
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(61 * 60 * 1000);
+    });
+    expect(board_()).toHaveTextContent(BOARD_WORDS.over);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(14 * 60 * 60 * 1000);
+    });
+    expect(board_()).toHaveTextContent(BOARD_WORDS.none);
+    expect(scheduleCalls).toBeGreaterThanOrEqual(2);
+  });
+
+  it('reads again every ten minutes while in view, and not while hidden', async () => {
+    schedule = [async () => jsonResponse({ classes: [cls('a', '15:00', '20:00')] })];
+    await mount();
+    expect(scheduleCalls).toBe(1);
+    await act(async () => { await jest.advanceTimersByTimeAsync(10 * 60_000 + 100); });
+    expect(scheduleCalls).toBe(2);
+    const hidden = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await act(async () => { await jest.advanceTimersByTimeAsync(30 * 60_000); });
+    expect(scheduleCalls).toBe(2);
+    hidden.mockRestore();
+  });
+
+  it('a class cancelled between two reads loses its link', async () => {
+    schedule = [
+      async () => jsonResponse({ classes: [cls('a', '15:00', '20:00')] }),
+      async () => jsonResponse({ classes: [cls('a', '15:00', '20:00', { status: 'cancelled' })] }),
+    ];
+    await mount();
+    expect(board_().querySelector('a[href="/coach/class?class=a"]')).not.toBeNull();
+    await act(async () => { await jest.advanceTimersByTimeAsync(10 * 60_000 + 100); });
+    expect(board_()).toHaveTextContent(BOARD_WORDS.cancelled);
+    expect(board_().querySelector('a')).toBeNull();
+  });
+
+  it('after a failed read past midnight the list below does not show yesterday\'s class as today\'s, and says it may be old', async () => {
+    schedule = [async () => jsonResponse({ classes: [cls('a', '15:00', '16:00', { title: 'Yesterday Class' })] }), async () => jsonResponse({}, false)];
+    await mount();
+    expect(screen.getAllByText('Yesterday Class')).toHaveLength(2); // the board and the list below
+    await act(async () => { await jest.advanceTimersByTimeAsync(61 * 60 * 1000); });
+    await act(async () => { await jest.advanceTimersByTimeAsync(14 * 60 * 60 * 1000); });
+    await act(async () => {});
+    expect(screen.queryByText('Yesterday Class')).toBeNull();
+    expect(screen.getAllByText(BOARD_WORDS.mayBeOld).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('a failed first read says it could not be loaded, never "no class"', async () => {
+    schedule = [async () => jsonResponse({}, false)];
+    await mount();
+    expect(board_()).toHaveTextContent(BOARD_WORDS.failed);
+    expect(board_()).not.toHaveTextContent(BOARD_WORDS.none);
+  });
+
+  it('Try again on a failed read reads again, is off while it runs, and shows the class when it answers', async () => {
+    let release: (response: Response) => void = () => {};
+    schedule = [
+      async () => jsonResponse({}, false),
+      () => new Promise<Response>((resolve) => { release = resolve; }),
+    ];
+    await mount();
+    const retry = screen.getByRole('button', { name: 'Try again' });
+    await act(async () => { fireEvent.click(retry); });
+    expect(screen.getByRole('button', { name: 'Trying again...' })).toBeDisabled();
+    await act(async () => { release(jsonResponse({ classes: [cls('a', '15:00', '16:00')] })); });
+    expect(board_()).toHaveTextContent('Class a');
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
+  it('Try again also sits beside "may be out of date" and the list stays', async () => {
+    schedule = [async () => jsonResponse({ classes: [cls('a', '15:00', '16:00')] }), async () => jsonResponse({}, false)];
+    await mount();
+    await act(async () => { await jest.advanceTimersByTimeAsync(1500); document.dispatchEvent(new Event('visibilitychange')); });
+    await act(async () => {});
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
+    expect(board_()).toHaveTextContent('Class a');
+  });
+
+  it('coming back to the front reads again; a failed re-read keeps the list and says it may be old', async () => {
+    schedule = [
+      async () => jsonResponse({ classes: [cls('a', '15:00', '16:00')] }),
+      async () => jsonResponse({}, false),
+    ];
+    await mount();
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(1500); document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await act(async () => {});
+    expect(scheduleCalls).toBe(2);
+    expect(board_()).toHaveTextContent('Class a');
+    expect(board_()).toHaveTextContent(BOARD_WORDS.mayBeOld);
+  });
+
+  it('an older read that answers last does not replace a newer one', async () => {
+    let releaseSlow: (response: Response) => void = () => {};
+    schedule = [
+      async () => jsonResponse({ classes: [cls('first', '15:00', '16:00')] }),
+      () => new Promise<Response>((resolve) => { releaseSlow = resolve; }),
+      async () => jsonResponse({ classes: [cls('newest', '15:00', '16:00')] }),
+    ];
+    await mount();
+    await act(async () => { await jest.advanceTimersByTimeAsync(1500); document.dispatchEvent(new Event('visibilitychange')); });
+    await act(async () => { await jest.advanceTimersByTimeAsync(1500); document.dispatchEvent(new Event('visibilitychange')); });
+    await act(async () => {});
+    expect(board_()).toHaveTextContent('Class newest');
+    await act(async () => {
+      releaseSlow(jsonResponse({ classes: [cls('stale', '15:00', '16:00')] }));
+    });
+    expect(board_()).toHaveTextContent('Class newest');
+    expect(board_()).not.toHaveTextContent('Class stale');
+  });
+});

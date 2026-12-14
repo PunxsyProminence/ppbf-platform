@@ -43,9 +43,10 @@ interface OrganizationConsentRow {
      retained "no" is what still blocks (GUARDREC-1, 8C-F7). Only the flag:
      nothing about that former guardian reaches this screen. */
   retained_refusal?: true;
-  /* true when consent is on file but a former guardian's retained choice was
-     photos only, so video stays blocked (ADMINRECS-1, 32B-F1). Only the flag. */
-  retained_photo_only?: true;
+  /* true when consent is on file but the video gate refuses on a signed
+     photos-only choice, a current guardian's or a former one's, so video stays
+     blocked (ADMINRECS-1 32B-F1, ADMINRECS-2 36-F15). Only the flag. */
+  photo_only?: true;
   guardian_count: number;
   missing_guardian_count: number;
   per_guardian: GuardianConsentRow[];
@@ -606,7 +607,7 @@ export default function AthleteConsentAuditPage() {
                                 ? '18 or over: own consent on file'
                                 : ADULT_NOT_COUNTED[item.own_state ?? 'other'] ?? ADULT_NOT_COUNTED.other
                               : item.consent_ok
-                                ? item.retained_photo_only
+                                ? item.photo_only
                                   ? 'Consent on file: photos only, not video'
                                   : 'Consent on file'
                                 : item.retained_refusal

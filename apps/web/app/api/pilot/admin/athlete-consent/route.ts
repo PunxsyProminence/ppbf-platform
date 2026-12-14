@@ -16,6 +16,7 @@ import { guardianLinkEnded } from '@/src/server/pilot/guardianAccess';
 import { normalizeWaiverStatusText } from '@/src/server/pilot/waiverCompliance';
 import { assertAthleteBelongsToOrganization } from '@/src/server/pilot/access';
 import { recordMediaConsentAndSuppress } from '@/src/server/pilot/publication';
+import { assertConsentCoversVideo, coverageRefusalKind } from '@/src/server/pilot/videoPlaybackConsent';
 import {
   hiddenNotFound,
   jsonError,
@@ -259,6 +260,44 @@ async function adultOwnConsent(organizationId: string): Promise<Map<string, Adul
   );
 }
 
+/*
+ * PHOTOS ONLY, AS THE VIDEO GATE READS IT (ADMINRECS-2, 36-F15). A minor whose
+ * consent is on file can still have video blocked by a signed photos-only
+ * choice, from a current guardian or a former one: consent.ok counts a signed
+ * row whatever it says about video, and the playback gate refuses it. So each
+ * such row asks the gate itself, assertConsentCoversVideo, and keeps the
+ * athletes it refuses as excluding video -- the rule is the gate's, not a copy
+ * of it here. withdrawnConsentAthleteIds (videoPlaybackConsent.ts) does the
+ * same for withdrawals. Read-only: no lock, no audit row, nobody attempted
+ * anything.
+ *
+ * With consent on file a minor's refusal can only be this one: a linked
+ * guardian whose row is not signed is missing, and a former guardian's kept
+ * choice that is not signed makes ok false (guardianConsent.ts). A thrown
+ * error that is not a refusal is a fault: it fails the read, and is never
+ * taken to mean video is covered.
+ *
+ * The cost: one more run of the gate's reads (the guardian consent read and a
+ * date-of-birth read) per minor on file, in small batches, after the list.
+ */
+async function photoOnlyAthleteIds(organizationId: string, athleteIds: readonly string[]): Promise<Set<string>> {
+  const photoOnly = new Set<string>();
+  for (let i = 0; i < athleteIds.length; i += PHOTO_ONLY_READ_BATCH) {
+    await Promise.all(athleteIds.slice(i, i + PHOTO_ONLY_READ_BATCH).map(async (athleteId) => {
+      try {
+        await assertConsentCoversVideo(organizationId, athleteId);
+      } catch (error) {
+        const kind = coverageRefusalKind(error);
+        if (kind === null) throw error;
+        if (kind === 'excludes_video') photoOnly.add(athleteId);
+      }
+    }));
+  }
+  return photoOnly;
+}
+
+const PHOTO_ONLY_READ_BATCH = 8;
+
 export async function GET(request: NextRequest) {
   try {
     const principal = await requirePrincipal(request);
@@ -268,6 +307,10 @@ export async function GET(request: NextRequest) {
       listOrganizationConsentStatus(principal.organizationId),
       adultOwnConsent(principal.organizationId),
     ]);
+    const photoOnly = await photoOnlyAthleteIds(
+      principal.organizationId,
+      rows.filter((row) => !adults.has(row.athleteId) && row.consent.ok).map((row) => row.athleteId),
+    );
     const guardianNames = new Map(
       rows.flatMap((row) => row.guardians.map((g) => [g.parentId, g] as const)),
     );
@@ -300,19 +343,13 @@ export async function GET(request: NextRequest) {
             && row.consent.missingParentIds.length === 0
             ? { retained_refusal: true as const }
             : {}),
-          /* PHOTOS ONLY, FROM A FORMER GUARDIAN (ADMINRECS-1, 32B-F1): a purged
-             guardian's signed photo-only choice is not a refusal, so ok stays
-             true, but the video gate still refuses on it
-             (videoPlaybackConsent.ts walks consent.retained). Said here so the
-             audit does not read plain "Consent on file" for a child whose video
-             is blocked. Same normalisation as the gates; only the flag goes
-             out, as with retained_refusal. Never on an adult's row. */
-          ...(!adult
-            && row.consent.ok
-            && row.consent.retained.some((g) =>
-              normalizeWaiverStatusText(g.status) === 'signed' && g.coversVideo === false)
-            ? { retained_photo_only: true as const }
-            : {}),
+          /* PHOTOS ONLY (ADMINRECS-1 32B-F1, ADMINRECS-2 36-F15): consent is on
+             file, but the video gate refuses on a signed photos-only choice,
+             a current guardian's or a former one's (photoOnlyAthleteIds
+             above). Said here so the audit does not read plain "Consent on
+             file" for a child whose video is blocked. Only the flag goes out,
+             as with retained_refusal. Never on an adult's row. */
+          ...(photoOnly.has(row.athleteId) ? { photo_only: true as const } : {}),
           guardian_count: row.consent.guardianIds.length,
           missing_guardian_count: row.consent.missingParentIds.length,
           per_guardian: row.consent.perGuardian.map((g) => ({

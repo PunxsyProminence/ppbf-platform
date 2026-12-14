@@ -144,30 +144,13 @@ describe('the 006 scope never spends the --locked medical-stop token', () => {
 });
 
 describe('the 006 mockup did not delete or invent SHADOW controls', () => {
-  /** The QUICK_ADD_OPTIONS array literal only, so the same word appearing in a
-   *  union type or a comment cannot satisfy or break these assertions. */
-  function quickAddBlock(): string {
-    const m = PAGE.match(/const QUICK_ADD_OPTIONS[^=]*=\s*\[([\s\S]*?)\n\];/);
-    expect(m).not.toBeNull();
-    return (m as RegExpMatchArray)[1];
-  }
-
-  const QUICK_ADD_LABELS = [
-    'Workout',
-    'Biometric',
-    'Coach Note',
-    'Video',
-    'Athlete Check-In',
-    'Parent Observation',
-    'Board Document',
-    'Policy Draft',
-    'Incident Note',
-    'Assessment Result',
-  ] as const;
-
-  test.each(QUICK_ADD_LABELS)('the real Quick Add option %s still exists', (label) => {
-    expect(quickAddBlock()).toContain(`label: '${label}'`);
-  });
+  /* ADMINFORMS-1b (10A-F5, F6, F8): the ten Quick Add buttons and five of the
+     Classification Panel's boxes were removed on purpose. They saved nothing:
+     Quick Add only wrote "disabled" to a log, and Detected Type, Suggested
+     Destination, Confidence, Requires Jason Review and Destination Route edited
+     local state the next read threw away (and one of them faked an "APPROVED
+     FOR IMPORT" badge). This list guards working controls against a restyle;
+     these were not working controls. Do not put them back. */
 
   test('the seven command hints are unchanged', () => {
     expect(PAGE).toContain(
@@ -185,12 +168,7 @@ describe('the 006 mockup did not delete or invent SHADOW controls', () => {
   const LABELLED_CONTROLS = [
     'Filter Status',
     'Sort',
-    'Detected Type',
-    'Suggested Destination',
-    'Confidence',
-    'Requires Jason Review',
     'Notes',
-    'Destination Route',
     'Upload PDF',
     'Submit Command',
     'telemetry and authority streams',

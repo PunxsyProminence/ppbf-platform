@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { findKeyedSave, keyedAssessmentId, type ExpectedKeyedRow } from './assessmentRequestKey';
+import { dateIsBlank, findKeyedSave, keyedAssessmentId, type ExpectedKeyedRow } from './assessmentRequestKey';
 import { query, queryOne } from './db';
 import { ValidationError } from './errors';
 import { SKILL_FAMILY_IDS, SKILL_FAMILY_NAMES, type SkillFamilyId } from './skillFamilies';
@@ -308,7 +308,7 @@ export async function recordJumpResult(writer: AssessmentWriter, input: RecordJu
 
   const [entry] = await insertPhysicalTestRows(writer, input.athleteId, administeredOn, note, [
     { protocolId: input.protocolId, result: { value, unit: 'cm', best_of: 3 } },
-  ], input.requestKey);
+  ], input.requestKey, !dateIsBlank(input.administeredOn));
   return entry;
 }
 
@@ -325,6 +325,8 @@ async function insertPhysicalTestRows(
   note: string,
   rows: ReadonlyArray<{ protocolId: string; result: Record<string, unknown> }>,
   requestKey?: string | null,
+  /** False when the save named no day (36-F9): a retry then finds its rows whatever day it is now. */
+  dayAsked = true,
 ): Promise<AssessmentHistoryEntry[]> {
   // TESTPANELS-1: a keyed save has fixed ids, so a retry finds its own rows instead of writing again.
   const keyed: ExpectedKeyedRow[] | null = requestKey
@@ -335,7 +337,7 @@ async function insertPhysicalTestRows(
     }))
     : null;
   const alreadySaved = async (): Promise<AssessmentHistoryEntry[] | null> => {
-    const ids = keyed ? await findKeyedSave(writer.organizationId, athleteId, administeredOn, note, keyed) : null;
+    const ids = keyed ? await findKeyedSave(writer.organizationId, athleteId, dayAsked ? administeredOn : null, note, keyed) : null;
     if (!ids) return null;
     const stored = await query<AssessmentHistoryRow>(
       `select ${HISTORY_FIELDS} from pilot.assessments
@@ -445,7 +447,7 @@ export async function recordTimedTestResult(
   return insertPhysicalTestRows(writer, input.athleteId, administeredOn, note, times.map((t) => ({
     protocolId,
     result: { value: t.seconds, unit: 's', best_of: rules.bestOf, method, side: t.side },
-  })), input.requestKey);
+  })), input.requestKey, !dateIsBlank(input.administeredOn));
 }
 
 export interface RecordSkillRatingsInput {

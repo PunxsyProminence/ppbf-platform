@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg';
 
 import { query, queryOne, withTransaction } from '../db';
 import { ConflictError, ServiceUnavailableError, ValidationError } from '../errors';
+import { takeTrainingExportLock } from '../teachShadow/exportLock';
 import { currentAdjudicationPredicate } from './adjudication';
 import { isInVocabulary } from './ontology';
 
@@ -799,6 +800,10 @@ export async function holdOutBoxerGroup(input: HoldOutBoxerGroupInput): Promise<
   const boxerGroupId = requireNonEmpty(input.boxerGroupId, 'boxer_group_id');
 
   return withTransaction(async (client) => {
+    // The export's own per-gym lock, before the first write (11F-F2): this waits for a running export of this
+    // gym, so the boxer cannot land in the training part of an export being written, and while this holds it
+    // an export is refused. Ends with this transaction. Not a complete guarantee: teachShadow/exportLock.ts.
+    await takeTrainingExportLock(client, organizationId);
     const inserted = await client
       .query('insert into pilot.teach_heldout_boxer_groups (organization_id, boxer_group_id) values ($1, $2)', [organizationId, boxerGroupId])
       .catch(translateHeldOutError);

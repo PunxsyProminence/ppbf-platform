@@ -1178,6 +1178,41 @@ describe('ATTEMPTLINK-1 one id per press, the session an attempt was for, only w
     expect(ctx().value).toBe('session');
   });
 
+  // CLASSLINE-1 (33A-F2): the line says why the form went back to open floor; it goes once that stops
+  // being the reason.
+  test('CLASSLINE-1: the no-sessions line goes when the coach changes the context, and does not come back on a chosen open floor', async () => {
+    const capture = { posts: [] as Array<Record<string, unknown>> };
+    await open(capture, { sessions: [] });
+    const ctx = () => screen.getByLabelText('Context (where it happened)') as HTMLSelectElement;
+    await act(async () => { fireEvent.change(ctx(), { target: { value: 'session' } }); });
+    await screen.findByText(/no sessions you can read/);
+    expect(ctx().value).toBe('open_floor');
+    await act(async () => { fireEvent.change(ctx(), { target: { value: 'assessment' } }); });
+    await act(async () => { fireEvent.change(ctx(), { target: { value: 'open_floor' } }); });
+    expect(ctx().value).toBe('open_floor');
+    expect(screen.queryByText(/no sessions you can read/)).toBeNull();
+  });
+
+  test('CLASSLINE-1: once the list returns a session, a later open floor does not say the athlete has none', async () => {
+    const capture = { posts: [] as Array<Record<string, unknown>> };
+    const state = { sessions: [] as unknown[] };
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/sessions/list')) return { ok: true, json: async () => ({ items: state.sessions }) } as Response;
+      return (linkFetch(capture) as unknown as (i: RequestInfo | URL, n?: RequestInit) => Promise<Response>)(input, init);
+    }) as unknown as typeof fetch;
+    await act(async () => { render(<AttemptLogPage />); });
+    await act(async () => { fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } }); });
+    const ctx = () => screen.getByLabelText('Context (where it happened)') as HTMLSelectElement;
+    await act(async () => { fireEvent.change(ctx(), { target: { value: 'session' } }); });
+    await screen.findByText(/no sessions you can read/);
+    state.sessions = SESSIONS;
+    await act(async () => { fireEvent.change(ctx(), { target: { value: 'session' } }); });
+    expect(await screen.findByLabelText('Which session')).toBeTruthy();
+    await act(async () => { fireEvent.change(ctx(), { target: { value: 'open_floor' } }); });
+    expect(screen.queryByText(/no sessions you can read/)).toBeNull();
+  });
+
   test('a failed sessions read is said with Try again, never shown as no sessions', async () => {
     const capture = { posts: [] as Array<Record<string, unknown>> };
     await open(capture, { sessionsFail: true });

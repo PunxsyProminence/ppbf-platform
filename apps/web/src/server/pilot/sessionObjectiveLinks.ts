@@ -1,6 +1,7 @@
 import { hasBlockWriteMembership } from './athleteDevelopmentBlocks';
 import { query, queryOne } from './db';
 import { ForbiddenError } from './errors';
+import { sessionRunNight } from './sessionRunNight';
 
 // Which Full Spectrum objectives a coach says a delivered session addressed.
 //
@@ -300,7 +301,7 @@ export async function listSessionsForObjective(
   return query<ObjectiveSessionRow>(
     `select r.run_id,
             coalesce(s.name, 'Plain session') as script_name,
-            r.delivered_on::text as delivered_on,
+            ${sessionRunNight('r')}::text as delivered_on,
             r.deviation_note,
             r.what_worked,
             r.what_did_not,
@@ -313,7 +314,7 @@ export async function listSessionsForObjective(
      left join pilot.session_scripts s
        on s.organization_id = r.organization_id and s.script_id = r.script_id
      where l.organization_id = $1 and l.objective_id = $2
-     order by r.delivered_on desc, r.created_at desc, r.run_id`,
+     order by ${sessionRunNight('r')} desc, r.created_at desc, r.run_id`,
     [organizationId, objectiveId],
   );
 }

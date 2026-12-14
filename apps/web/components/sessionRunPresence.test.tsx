@@ -4,7 +4,7 @@
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
-import SessionRunPresence from './SessionRunPresence';
+import SessionRunPresence, { HOLDS_CHECKED_ON_SAVE } from './SessionRunPresence';
 import SaveQueueNotice, { FAILED_WORDS, SAVED_CHECK_WORDS, UNKNOWN_WORDS, WAITING_WORDS } from './SaveQueueNotice';
 import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
 import { ANSWER_WAIT_MS, RESEND_MS, prepareSaveQueue, resetSaveQueueForTests } from '@/src/lib/saveQueue';
@@ -1129,7 +1129,7 @@ describe('here taps kept on a flaky connection (W4 item 7, OQ-4)', () => {
   }
 
   const waitingLine = () => (screen.queryByText(WAITING_WORDS)?.closest('[role="status"]') as HTMLElement | null | undefined) ?? null;
-  const WAITING_ROW = 'Marked here: not saved yet. This page keeps sending it while it stays open.';
+  const WAITING_ROW = 'Marked here: not saved yet. This page keeps sending it while it stays open. Holds and restrictions are checked when it saves.';
 
   test('a tap whose send is lost is kept, unnamed in the page\'s list, said on its row, resent with its signal and the time since the tap, and lands once', async () => {
     jest.useFakeTimers();
@@ -1288,6 +1288,38 @@ describe('here taps kept on a flaky connection (W4 item 7, OQ-4)', () => {
     await wait(RESEND_MS);
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByText('Nobody marked here yet. Tap each athlete in the room.')).toBeTruthy();
+  });
+
+  test('CLASSLINE-1 (33A-F1): a waiting here tap says holds and restrictions are checked when it saves; an unmark does not; once saved the real answer shows', async () => {
+    jest.useFakeTimers();
+    let present: Array<typeof ADA> = [];
+    serveKept({
+      tap: (send) => {
+        if (send === 1) return 'lost';
+        present = [ADA];
+        return answer({ outcome: 'marked', hold_warning: { hold_id: 'h1' } });
+      },
+      present: () => present,
+    });
+    await showKept();
+    await tapKept('Mark here Ada Reyes');
+    expect(screen.getByText(WAITING_ROW)).toBeTruthy();
+    expect(WAITING_ROW.endsWith(` ${HOLDS_CHECKED_ON_SAVE}`)).toBe(true);
+    // Nothing is asserted about a hold while it waits, and nothing is blocked.
+    expect(screen.queryByText(/has an active Training Hold/)).toBeNull();
+    await wait(RESEND_MS);
+    expect(screen.queryByText(/Holds and restrictions are checked when it saves/)).toBeNull();
+    expect(screen.getAllByText(/Ada Reyes has an active Training Hold; the mark was NOT blocked\./).length).toBeGreaterThan(0);
+  });
+
+  test('CLASSLINE-1 (33A-F1): a waiting unmark says nothing about holds', async () => {
+    jest.useFakeTimers();
+    serveKept({ tap: () => 'lost', present: () => [ADA] });
+    await showKept();
+    await tapKept('Here Ada Reyes');
+    const row = screen.getByText(/^Unmarked here: not saved yet\./);
+    expect(row.textContent).toBe('Unmarked here: not saved yet. This page keeps sending it while it stays open.');
+    expect(screen.queryByText(/Holds and restrictions are checked/)).toBeNull();
   });
 
   test('a tap refused because the run cannot be found tells the live screen, as today', async () => {

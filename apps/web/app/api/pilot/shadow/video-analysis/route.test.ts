@@ -9,6 +9,7 @@ import {
   GuardianConsentMissingError,
 } from '@/src/server/pilot/guardianConsent';
 import { enqueueJob } from '@/src/server/pilot/shadowJobQueue';
+import { findActiveJobForRequest } from '@/src/server/pilot/shadowJobLookup';
 import { isFilmStudyVisionConfigured } from '@/src/server/pilot/shadowFilmStudy';
 import { getVideoSessionById } from '@/src/server/pilot/videoSessions';
 import { assertVideoIsFilmStudyMedia } from '@/src/server/pilot/videoDestination';
@@ -42,6 +43,9 @@ jest.mock('@/src/server/pilot/shadowJobQueue', () => ({
   enqueueJob: jest.fn(),
   getJobStatusForActor: jest.fn(),
 }));
+jest.mock('@/src/server/pilot/shadowJobLookup', () => ({
+  findActiveJobForRequest: jest.fn(),
+}));
 jest.mock('@/src/server/pilot/shadowFilmStudy', () => ({
   isFilmStudyVisionConfigured: jest.fn(),
 }));
@@ -60,6 +64,7 @@ const mockPrincipal = jest.mocked(requirePrincipal);
 const mockAccess = jest.mocked(assertActorCanAccessAthlete);
 const mockAssertConsent = jest.mocked(assertGuardianMediaConsent);
 const mockEnqueue = jest.mocked(enqueueJob);
+const mockFindActive = jest.mocked(findActiveJobForRequest);
 const mockConfigured = jest.mocked(isFilmStudyVisionConfigured);
 const mockVideo = jest.mocked(getVideoSessionById);
 const mockDestination = jest.mocked(assertVideoIsFilmStudyMedia);
@@ -93,6 +98,7 @@ beforeEach(() => {
   mockConfigured.mockReturnValue(true);
   mockVideo.mockResolvedValue(readyVideo as never);
   mockEnqueue.mockResolvedValue('job-1' as never);
+  mockFindActive.mockResolvedValue(null);
   mockTagSubjects.mockResolvedValue([]);
   // Every guardian signed, video included, unless a test says otherwise. The
   // playback scope gate (videoPlaybackConsent.ts) runs REAL against this.
@@ -159,6 +165,34 @@ describe('POST video-analysis enqueues Film Study', () => {
         blobPath: 'org-1/vs-1.mp4',
       }),
     }));
+  });
+
+  test('34C-F3: the same request already running is handed back, not queued twice', async () => {
+    mockFindActive.mockResolvedValueOnce({ jobId: 'job-run', status: 'running' });
+
+    const response = await POST(post({ videoSessionId: 'vs-1' }));
+
+    expect(response.status).toBe(202);
+    await expect(response.json()).resolves.toMatchObject({ ok: true, jobId: 'job-run', status: 'processing' });
+    expect(mockEnqueue).not.toHaveBeenCalled();
+    // From the row, never from the caller: same video, same athlete.
+    expect(mockFindActive).toHaveBeenCalledWith(expect.objectContaining({ accountId: 'coach-1' }), {
+      jobType: 'film_study', videoSessionId: 'vs-1', subjectId: 'ATH-1',
+    });
+  });
+
+  test('34C-F3: no job the caller may open means a new request, as before', async () => {
+    const response = await POST(post({ videoSessionId: 'vs-1' }));
+
+    expect(response.status).toBe(202);
+    await expect(response.json()).resolves.toMatchObject({ jobId: 'job-1', status: 'queued' });
+    expect(mockEnqueue).toHaveBeenCalledTimes(1);
+  });
+
+  test('34C-F3: the lookup runs only after consent, so a refused video never learns of a job', async () => {
+    mockCheckConsent.mockImplementation(async () => signedConsent(true, 'withdrawn'));
+    await POST(post({ videoSessionId: 'vs-1' }));
+    expect(mockFindActive).not.toHaveBeenCalled();
   });
 
   test('a caller-supplied athlete or blob path is ignored entirely', async () => {

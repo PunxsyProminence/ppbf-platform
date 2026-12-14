@@ -58,6 +58,7 @@ import {
   coverTakenAtMs,
   type CancelActor,
 } from '@/src/server/pilot/schedulerCancelRule';
+import { SESSION_MAX_MINUTES } from '@/src/server/pilot/sessionLength';
 import {
   readStaffHoldWarning,
   readStaffHoldWarnings,
@@ -137,9 +138,37 @@ function requiredString(value: unknown, field: string): string {
   return value.trim();
 }
 
-// The longest private session an approval may book (SCHED-1 22B-F1): a
-// sanity bound on a typed length, not a policy on how long coaching runs.
-const SESSION_MAX_MINUTES = 480;
+
+/* The words for a class field left empty or unreadable on Create class or
+   Edit class (CLASSEDIT-1 PR d, 37-F1, App Overwatch's words on #2756). The
+   same for both; other actions keep their own messages. */
+const CLASS_FIELD_WORDS = {
+  title: 'Give the class a title.',
+  start_at: 'Pick a start time.',
+  end_at: 'Pick an end time.',
+  location: 'Say where the class is.',
+  capacity: 'Places must be a whole number from 1 to 200.',
+  coach_account_id: 'Pick a coach.',
+} as const;
+
+function classFieldText(value: unknown, field: 'title' | 'location' | 'coach_account_id'): string {
+  if (typeof value !== 'string' || !value.trim()) throw new ValidationError(CLASS_FIELD_WORDS[field]);
+  return value.trim();
+}
+
+function classFieldTime(value: unknown, field: 'start_at' | 'end_at'): string {
+  if (typeof value !== 'string' || !value.trim()) throw new ValidationError(CLASS_FIELD_WORDS[field]);
+  const d = parseInstantAsGymTime(value);
+  if (!d) throw new ValidationError(CLASS_FIELD_WORDS[field]);
+  return d.toISOString();
+}
+
+function classFieldPlaces(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 200) {
+    throw new ValidationError(CLASS_FIELD_WORDS.capacity);
+  }
+  return value;
+}
 
 function requiredInt(value: unknown, field: string): number {
   if (typeof value !== 'number' || Number.isNaN(value) || !Number.isInteger(value)) {
@@ -558,6 +587,10 @@ const EDIT_REFUSAL_MESSAGES: Record<Exclude<ClassEditRefusal, 'capacity_below'>,
   private_session_fields: 'A private session keeps its title, capacity and coach. Only its start, end and place can change.',
   attendance_taken: 'Attendance has been taken for this class, so it can no longer be changed.',
   session_tied: 'A session is tied to this class, so its start and end cannot change.',
+  // 36-F4, App Overwatch's words on #2738.
+  time_passed: 'That time has already passed. Pick a later one.',
+  // PR d item 3: the limit booking holds a private session to.
+  session_too_long: `A private session can be at most ${SESSION_MAX_MINUTES} minutes long.`,
 };
 
 const EDIT_FORBIDDEN: ReadonlySet<ClassEditRefusal> = new Set<ClassEditRefusal>([
@@ -574,6 +607,21 @@ function capacityBelowMessage(registered: number): string {
    was opened on them (`opened`), each checked as create checks them. */
 function readClassEditFields(source: unknown, prefix: string, asNew: boolean): ClassEditFields {
   const value = (source && typeof source === 'object' ? source : {}) as Record<string, unknown>;
+  if (asNew) {
+    // What the person typed (37-F1): the same words as Create class.
+    const typed: ClassEditFields = {
+      title: classFieldText(value.title, 'title'),
+      start_at: classFieldTime(value.start_at, 'start_at'),
+      end_at: classFieldTime(value.end_at, 'end_at'),
+      location: classFieldText(value.location, 'location'),
+      capacity: classFieldPlaces(value.capacity),
+      coach_account_id: classFieldText(value.coach_account_id, 'coach_account_id'),
+    };
+    if (Date.parse(typed.end_at) <= Date.parse(typed.start_at)) {
+      throw new ValidationError('The class must end after it starts.');
+    }
+    return typed;
+  }
   const field = (name: string) => (prefix ? `${prefix}.${name}` : name);
   const fields: ClassEditFields = {
     title: requiredString(value.title, field('title')),
@@ -583,14 +631,6 @@ function readClassEditFields(source: unknown, prefix: string, asNew: boolean): C
     capacity: requiredInt(value.capacity, field('capacity')),
     coach_account_id: requiredString(value.coach_account_id, field('coach_account_id')),
   };
-  if (asNew) {
-    if (fields.capacity < 1 || fields.capacity > 200) {
-      throw new ValidationError('capacity must be between 1 and 200');
-    }
-    if (Date.parse(fields.end_at) <= Date.parse(fields.start_at)) {
-      throw new ValidationError('The class must end after it starts.');
-    }
-  }
   return fields;
 }
 
@@ -1034,14 +1074,12 @@ export async function POST(request: NextRequest) {
         throw new Error('Forbidden: only coach/admin can schedule classes');
       }
 
-      const title = requiredString(body.title, 'title');
-      const startAt = toIso(body.start_at, 'start_at');
-      const endAt = toIso(body.end_at, 'end_at');
-      const location = requiredString(body.location, 'location');
-      const capacity = requiredInt(body.capacity, 'capacity');
-      if (capacity < 1 || capacity > 200) {
-        throw new ValidationError('capacity must be between 1 and 200');
-      }
+      // 37-F1: the class field words, the same as Edit class.
+      const title = classFieldText(body.title, 'title');
+      const startAt = classFieldTime(body.start_at, 'start_at');
+      const endAt = classFieldTime(body.end_at, 'end_at');
+      const location = classFieldText(body.location, 'location');
+      const capacity = classFieldPlaces(body.capacity);
 
       // WHO RUNS IT (lane L31 P6, Overwatch Q4). An admin is not a coach, and a
       // class an admin scheduled used to name the admin as its coach until a
@@ -1051,9 +1089,7 @@ export async function POST(request: NextRequest) {
       const namedCoach = typeof body.coach_account_id === 'string' ? body.coach_account_id.trim() : '';
       let coachAccountId = actor.accountId;
       if (canManageAll(actor)) {
-        if (!namedCoach) {
-          throw new ValidationError('coach_account_id must name the coach who runs this class');
-        }
+        if (!namedCoach) throw new ValidationError(CLASS_FIELD_WORDS.coach_account_id);
         await assertActiveCoachAccount(actor.organizationId, namedCoach, 'coach_account_id');
         coachAccountId = namedCoach;
       } else if (namedCoach && namedCoach !== actor.accountId) {
@@ -1919,6 +1955,9 @@ export async function POST(request: NextRequest) {
       // is the coach's field (privacyTiers.ts), so one sent anyway is dropped.
       const note = !isFamily && typeof body.note === 'string' ? body.note.trim() : '';
       assertNoNoteBeyondReach(beyondReach, athleteId, note);
+      // 18A-F5 (CLASSEDIT-1 PR c): a staff mark that sends no note keeps the stored one; the screen
+      // sends a note only when the coach changed it, and note: '' erases on purpose. A new row gets ''.
+      const noteSent = !isFamily && typeof body.note === 'string';
 
       const now = new Date().toISOString();
 
@@ -1943,7 +1982,7 @@ export async function POST(request: NextRequest) {
         recorded = await upsertFamilySchedulerAttendance(actor.organizationId, attendanceRecord);
       } else {
         await upsertSchedulerAttendance(actor.organizationId, attendanceRecord, {
-          keepExistingNote: beyondReach.has(athleteId),
+          keepExistingNote: beyondReach.has(athleteId) || !noteSent,
         });
       }
 
@@ -2010,6 +2049,8 @@ export async function POST(request: NextRequest) {
       const now = new Date().toISOString();
       const seenAthleteIds = new Set<string>();
       const records: SchedulerAttendance[] = [];
+      // 18A-F5 (CLASSEDIT-1 PR c): an entry that sends no note keeps the stored one; note: '' erases.
+      const noNoteSent = new Set<string>();
 
       for (const entry of entries) {
         const entryAthleteId = requiredString(entry?.athlete_id, 'entries[].athlete_id');
@@ -2018,6 +2059,7 @@ export async function POST(request: NextRequest) {
           throw new Error(`Unsupported entries: duplicate athlete_id ${entryAthleteId}`);
         }
         seenAthleteIds.add(entryAthleteId);
+        if (typeof entry?.note !== 'string') noNoteSent.add(entryAthleteId);
 
         // Every athlete in the batch passes the same register check a single
         // mark would (resolveRegisterMark): registered to this class, or a
@@ -2043,7 +2085,9 @@ export async function POST(request: NextRequest) {
       for (const record of records) assertNoNoteBeyondReach(beyondReach, record.athlete_id, record.note);
 
       await bulkUpsertSchedulerAttendance(actor.organizationId, records, {
-        keepExistingNoteFor: records.filter((record) => beyondReach.has(record.athlete_id)).map((record) => record.athlete_id),
+        keepExistingNoteFor: records
+          .filter((record) => beyondReach.has(record.athlete_id) || noNoteSent.has(record.athlete_id))
+          .map((record) => record.athlete_id),
       });
 
       // Same ruling as the single check-in above: warn, never block. Staff

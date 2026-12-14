@@ -322,8 +322,84 @@ test('a refused start whose injury then shows another plan is still said on the 
   expect(within(alert).getByText('This injury already has a return-to-training plan.')).toBeTruthy();
 });
 
-test('a refused start after the route had already made the plan names that plan: it is linked to nothing', async () => {
-  // The route creates, then links; a link refused because another coach linked first leaves the new plan loose.
+// HOLDFORM-1 PR c (20G-F6): the second coach is told a plan was already
+// started and is shown it; what they typed stays until they leave it.
+describe('a start refused because another plan was linked first keeps what was typed', () => {
+  async function refusedOnWrist() {
+    planPostReply = {
+      status: 409, body: { error: 'This injury already has a return-to-training plan.', code: 'RTT_PLAN_ALREADY_LINKED' },
+      injuries: [PLAN_INJURY, WRIST_LINKED_ELSEWHERE],
+    };
+    const { list, form } = await openStartOnWrist();
+    fireEvent.change(within(form).getByLabelText('Plan note (optional)'), { target: { value: 'Ice after each session' } });
+    await act(async () => { fireEvent.click(within(form).getByRole('button', { name: 'Save plan' })); });
+    await waitFor(() => expect(within(list).queryByText('No return plan on this injury.')).toBeNull());
+    const block = within(list).getAllByRole('region', { name: 'Return plan' })[1];
+    return { list, block };
+  }
+
+  test('the plan that won is shown, and the typing is kept beside it, unsaved and without a Save button', async () => {
+    const { block } = await refusedOnWrist();
+    expect(await within(block).findByText('Who set the rest period: USA Boxing rulebook')).toBeTruthy();
+    const kept = within(block).getByRole('form', { name: 'What you typed for a return plan' });
+    expect(within(kept).getByText(/It was not saved: this injury already has the plan above\./)).toBeTruthy();
+    expect((within(kept).getByLabelText('Triggering event') as HTMLSelectElement).value).toBe('injury');
+    expect((within(kept).getByLabelText('Medical clearance on file') as HTMLSelectElement).value).toBe('no');
+    expect((within(kept).getByLabelText('Who set the rest period (rulebook, physician)') as HTMLInputElement).value).toBe('Dr. Reyes');
+    expect((within(kept).getByLabelText('Plan note (optional)') as HTMLTextAreaElement).value).toBe('Ice after each session');
+    expect(within(block).queryByRole('button', { name: 'Save plan' })).toBeNull();
+    expect(screen.getAllByRole('alert').some((a) => (a.textContent ?? '').includes('This injury already has a return-to-training plan.'))).toBe(true);
+    expect(planPosts).toHaveLength(1);
+  });
+
+  test('Clear what I typed removes it', async () => {
+    const { block } = await refusedOnWrist();
+    const kept = await within(block).findByRole('form', { name: 'What you typed for a return plan' });
+    fireEvent.click(within(kept).getByRole('button', { name: 'Clear what I typed' }));
+    expect(within(block).queryByRole('form', { name: 'What you typed for a return plan' })).toBeNull();
+  });
+
+  test('typing in the kept fields is what stays', async () => {
+    const { block } = await refusedOnWrist();
+    const kept = await within(block).findByRole('form', { name: 'What you typed for a return plan' });
+    fireEvent.change(within(kept).getByLabelText('Plan note (optional)'), { target: { value: 'Ice twice a day' } });
+    expect((within(kept).getByLabelText('Plan note (optional)') as HTMLTextAreaElement).value).toBe('Ice twice a day');
+  });
+
+  test('only that refusal keeps it: after another refusal, a start with no clear answer whose plan is then on the injury shows no "not saved" typing', async () => {
+    planPostReply = { status: 400, body: { error: "earliest_return_date is before this injury's date." } };
+    const { list, form } = await openStartOnWrist();
+    await act(async () => { fireEvent.click(within(form).getByRole('button', { name: 'Save plan' })); });
+    expect(await screen.findByText("earliest_return_date is before this injury's date.")).toBeTruthy();
+    // The press that follows lands, but its answer is lost; the re-read finds this coach's own plan on the injury.
+    planPostReply = {
+      status: 500, body: { error: 'Internal server error' },
+      injuries: [PLAN_INJURY, { ...WRIST, linked_rtt_plan_id: 'plan-2', expected_return_date: null }],
+    };
+    plansReply = [...RTT_PLANS, NEW_PLAN];
+    await act(async () => { fireEvent.click(within(form).getByRole('button', { name: 'Save plan' })); });
+    await waitFor(() => expect(within(list).queryByText('No return plan on this injury.')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('Reading the injuries again\u2026')).toBeNull());
+    expect(within(list).queryByRole('form', { name: 'What you typed for a return plan' })).toBeNull();
+    expect(screen.queryByText(/It was not saved/)).toBeNull();
+    // What the page shows is the record: the plan on the injury.
+    const block = within(list).getAllByRole('region', { name: 'Return plan' })[1];
+    expect(await within(block).findByText('Who set the rest period: USA Boxing rulebook')).toBeTruthy();
+  });
+
+  test('leaving the athlete drops it', async () => {
+    await refusedOnWrist();
+    const select = screen.getByLabelText('Athlete');
+    await act(async () => { fireEvent.change(select, { target: { value: '' } }); });
+    await act(async () => { fireEvent.change(select, { target: { value: 'ath-1' } }); });
+    const list = await screen.findByRole('region', { name: 'Injuries' });
+    await waitFor(() => expect(within(list).getAllByRole('region', { name: 'Return plan' })).toHaveLength(2));
+    expect(within(list).queryByRole('form', { name: 'What you typed for a return plan' })).toBeNull();
+  });
+});
+
+test('a refused start still names a return plan of this athlete that is linked to nothing', async () => {
+  // The route now makes and links a plan in one transaction, so a refused start leaves none; a loose plan can still be there from before that, and the refusal must still name it.
   planPostReply = {
     status: 409, body: { error: 'This injury already has a return-to-training plan.', code: 'RTT_PLAN_ALREADY_LINKED' },
     injuries: [PLAN_INJURY, WRIST_LINKED_ELSEWHERE],
@@ -2114,8 +2190,6 @@ describe('the family-page link and an adult athlete', () => {
    dropped "Entered in error" (OVERWATCH on #2732, question A).
    ------------------------------------------------------------------------- */
 describe('HOLDFORM-1 b: injury form after a lost reply', () => {
-  const UPDATED_LATER_KEPT = 'Injury updated as it was when you pressed Save changes. What you typed after that is still in the form below and is not saved yet: press Save changes to save it.';
-  const RECORDED_LATER_KEPT = 'Injury recorded as it was when you pressed Record injury. What you typed after that is still in the form below, as an edit of that injury, and is not saved yet: press Save changes to save it.';
 
   /** POSTs of `action` get no answer; the list read after the drop is `after`, or fails. */
   function dropAction(action: string, after: unknown[] | 'fails') {
@@ -2169,7 +2243,8 @@ describe('HOLDFORM-1 b: injury form after a lost reply', () => {
     await editWristChanging(label, value);
     dropAction('update', [PLAN_INJURY, WRIST]);
     await press('Save changes');
-    expect(await screen.findByText(/It is not known whether the injury record saved/)).toBeTruthy();
+    // 36-F11: the list was read and shows the old value: say that, not "could not check".
+    expect(await screen.findByText('The connection dropped, and the screen checked again: the list does not show your change. Look at it before you save again.')).toBeTruthy();
     expect(screen.queryByText(/the injury record saved\./)).toBeNull();
     expect((screen.getByLabelText(label) as HTMLInputElement).value).toBe(value);
   });
@@ -2223,39 +2298,6 @@ describe('HOLDFORM-1 b: injury form after a lost reply', () => {
     confirm.mockRestore();
   });
 
-  // 4D-F8
-  test('4D-F8: typing after Save changes stays in the open edit, unsaved, and is said so', async () => {
-    await editWristChanging('Returned on', '2026-08-12');
-    const release = holdAction('update', { status: 200, body: { ok: true, injury: { ...WRIST, returned_on: '2026-08-12', athlete_id: 'ath-1' } } });
-    await press('Save changes');
-    fireEvent.change(screen.getByLabelText(/Staff note/), { target: { value: 'Typed after the press.' } });
-    await release();
-    expect(await screen.findByText(UPDATED_LATER_KEPT)).toBeTruthy();
-    expect(screen.getByRole('form', { name: 'Edit injury' })).toBeTruthy();
-    expect((screen.getByLabelText(/Staff note/) as HTMLTextAreaElement).value).toBe('Typed after the press.');
-    expect((screen.getByLabelText('Returned on') as HTMLInputElement).value).toBe('2026-08-12');
-  });
-
-  test('4D-F8: typing after Record injury becomes an edit of the injury just recorded; its Save changes updates it and records no second one', async () => {
-    const saved = newRow({ injury_id: 'inj-new', injury_date: '2026-10-01', body_area: 'other', athlete_id: 'ath-1' });
-    const release = holdAction('record', { status: 200, body: { ok: true, injury: saved } });
-    await openAthlete();
-    fireEvent.change(screen.getByLabelText('Date of injury'), { target: { value: '2026-10-01' } });
-    await press('Record injury');
-    fireEvent.change(screen.getByLabelText(/Staff note/), { target: { value: 'Typed after the press.' } });
-    injuriesReply = [PLAN_INJURY, WRIST, saved];
-    await release();
-    expect(await screen.findByText(RECORDED_LATER_KEPT)).toBeTruthy();
-    expect(screen.getByRole('form', { name: 'Edit injury' })).toBeTruthy();
-    expect((screen.getByLabelText(/Staff note/) as HTMLTextAreaElement).value).toBe('Typed after the press.');
-
-    await press('Save changes');
-    await waitFor(() => expect(posts).toHaveLength(2));
-    expect(posts.filter((p) => p.action === 'record')).toHaveLength(1);
-    expect(posts[1]).toMatchObject({ action: 'update', injury_id: 'inj-new', staff_note: 'Typed after the press.', injury_date: '2026-10-01' });
-    expect(posts[1]).not.toHaveProperty('request_key');
-  });
-
   test('4D-F8: a form unchanged since the press is emptied, as before', async () => {
     const release = holdAction('record', { status: 200, body: { ok: true, injury: newRow({ athlete_id: 'ath-1' }) } });
     await openAthlete();
@@ -2285,40 +2327,6 @@ describe('HOLDFORM-1 b: injury form after a lost reply', () => {
     return () => act(async () => { release(); });
   }
 
-  const LATER = /the injury record saved\. What you typed after you pressed it is still in the form below, as an edit of that injury, and is not saved yet/;
-
-  test('4D-F8: a dropped edit that the read shows saved keeps what was typed after the press, in the open edit', async () => {
-    await editWristChanging('Returned on', '2026-08-12');
-    const release = holdThenDrop('update', [PLAN_INJURY, { ...WRIST, returned_on: '2026-08-12' }]);
-    await press('Save changes');
-    fireEvent.change(screen.getByLabelText(/Staff note/), { target: { value: 'Typed after the press.' } });
-    await release();
-    expect(await screen.findByText(LATER)).toBeTruthy();
-    expect(screen.getByRole('form', { name: 'Edit injury' })).toBeTruthy();
-    expect((screen.getByLabelText(/Staff note/) as HTMLTextAreaElement).value).toBe('Typed after the press.');
-  });
-
-  test('4D-F8: a dropped record with no key that the read shows saved becomes an edit of that injury, holding the later typing', async () => {
-    const realUuid = globalThis.crypto.randomUUID;
-    Object.defineProperty(globalThis.crypto, 'randomUUID', { value: undefined, configurable: true });
-    try {
-      const saved = newRow({ injury_id: 'inj-new', body_area: 'other' });
-      const release = holdThenDrop('record', [PLAN_INJURY, WRIST, saved]);
-      await openAthlete();
-      fireEvent.change(screen.getByLabelText('Date of injury'), { target: { value: '2026-10-01' } });
-      await press('Record injury');
-      fireEvent.change(screen.getByLabelText(/Staff note/), { target: { value: 'Typed after the press.' } });
-      await release();
-      expect(await screen.findByText(LATER)).toBeTruthy();
-      expect((screen.getByLabelText(/Staff note/) as HTMLTextAreaElement).value).toBe('Typed after the press.');
-      await press('Save changes');
-      await waitFor(() => expect(posts).toHaveLength(2));
-      expect(posts[1]).toMatchObject({ action: 'update', injury_id: 'inj-new', staff_note: 'Typed after the press.' });
-    } finally {
-      Object.defineProperty(globalThis.crypto, 'randomUUID', { value: realUuid, configurable: true });
-    }
-  });
-
   test('a dropped Entered in error whose read shows the injury gone ends an open Edit of that injury', async () => {
     const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
     const list = await editWristChanging('Returned on', '2026-08-12');
@@ -2330,16 +2338,64 @@ describe('HOLDFORM-1 b: injury form after a lost reply', () => {
     confirm.mockRestore();
   });
 
-  test('a record answer naming another athlete is never opened as an edit: the form closes and the later change is said not saved', async () => {
-    const release = holdAction('record', { status: 200, body: { ok: true, injury: newRow({ athlete_id: 'ath-x' }) } });
-    await openAthlete();
-    fireEvent.change(screen.getByLabelText('Date of injury'), { target: { value: '2026-10-01' } });
-    await press('Record injury');
-    fireEvent.change(screen.getByLabelText(/Staff note/), { target: { value: 'Typed after the press.' } });
-    await release();
-    expect(await screen.findByText('Injury recorded as it was when you pressed Record injury. The change made after that was not saved.')).toBeTruthy();
-    expect(screen.getByRole('form', { name: 'Record an injury' })).toBeTruthy();
-    expect((screen.getByLabelText(/Staff note/) as HTMLTextAreaElement).value).toBe('');
+  // 36-F6 (OVERWATCH on #2737): the form's fields are locked while its save is
+  // out, so nothing is typed during a save and a new entry never becomes an
+  // edit of the record just saved.
+  describe('36-F6: the form is locked while its save is out', () => {
+    const FIRST = newRow({ injury_id: 'inj-new', injury_date: '2026-10-01', body_area: 'other', athlete_id: 'ath-1' });
+
+    test.each([
+      ['a save that answers', 'answers', true],
+      ['the tablet that cannot make a key, with a lost reply', 'drops', false],
+      ['a lost reply with a key', 'drops', true],
+    ])('%s: a change to the body area during the save is not taken, and the next press never updates the first record', async (_label, how, uuid) => {
+      const realUuid = globalThis.crypto.randomUUID;
+      if (!uuid) Object.defineProperty(globalThis.crypto, 'randomUUID', { value: undefined, configurable: true });
+      try {
+        const release = how === 'answers'
+          ? holdAction('record', { status: 200, body: { ok: true, injury: FIRST } })
+          : holdThenDrop('record', [PLAN_INJURY, WRIST, FIRST]);
+        await openAthlete();
+        fireEvent.change(screen.getByLabelText('Date of injury'), { target: { value: '2026-10-01' } });
+        fireEvent.change(screen.getByLabelText('Body area'), { target: { value: 'other' } });
+        await press('Record injury');
+        // While the save is out: every field is locked, and a change does not take.
+        expect((screen.getByLabelText('Body area') as HTMLSelectElement).disabled).toBe(true);
+        expect((screen.getByLabelText(/Staff note/) as HTMLTextAreaElement).disabled).toBe(true);
+        fireEvent.change(screen.getByLabelText('Body area'), { target: { value: 'knee' } });
+        expect((screen.getByLabelText('Body area') as HTMLSelectElement).value).toBe('other');
+        if (how === 'answers') injuriesReply = [PLAN_INJURY, WRIST, FIRST];
+        await release();
+        await waitFor(() => expect(screen.getByRole('form', { name: 'Record an injury' })).toBeTruthy());
+        await waitFor(() => expect((screen.getByLabelText('Body area') as HTMLSelectElement).disabled).toBe(false));
+        expect(screen.queryByRole('form', { name: 'Edit injury' })).toBeNull();
+        // The first injury is intact: the save answered, or the re-read found it as sent.
+        expect(screen.getByText(how === 'answers' ? 'Injury recorded.' : 'The connection dropped, and the screen checked again: the injury record saved.')).toBeTruthy();
+        // Pressed again: never an update of the first record.
+        fireEvent.change(screen.getByLabelText('Date of injury'), { target: { value: '2026-10-02' } });
+        fireEvent.change(screen.getByLabelText('Body area'), { target: { value: 'knee' } });
+        await press('Record injury');
+        await waitFor(() => expect(posts.length).toBeGreaterThanOrEqual(2));
+        expect(posts.filter((p) => p.action === 'update')).toEqual([]);
+        expect(posts[0]).toMatchObject({ action: 'record', body_area: 'other', injury_date: '2026-10-01' });
+        expect(posts[1]).toMatchObject({ action: 'record', body_area: 'knee', injury_date: '2026-10-02' });
+      } finally {
+        Object.defineProperty(globalThis.crypto, 'randomUUID', { value: realUuid, configurable: true });
+      }
+    });
+
+    test('Save changes: the fields are locked while it is out, and the form ends as before when it lands', async () => {
+      await editWristChanging('Returned on', '2026-08-12');
+      const release = holdAction('update', { status: 200, body: { ok: true, injury: { ...WRIST, returned_on: '2026-08-12', athlete_id: 'ath-1' } } });
+      await press('Save changes');
+      expect((screen.getByLabelText(/Staff note/) as HTMLTextAreaElement).disabled).toBe(true);
+      fireEvent.change(screen.getByLabelText(/Staff note/), { target: { value: 'Typed during the save.' } });
+      expect((screen.getByLabelText(/Staff note/) as HTMLTextAreaElement).value).not.toBe('Typed during the save.');
+      await release();
+      expect(await screen.findByText('Injury updated.')).toBeTruthy();
+      expect(screen.getByRole('form', { name: 'Record an injury' })).toBeTruthy();
+      expect(posts.filter((p) => p.action === 'update')).toHaveLength(1);
+    });
   });
 
   test('another athlete chosen while the save was out: nothing is put into their form, and it is left alone', async () => {
@@ -2361,11 +2417,133 @@ describe('HOLDFORM-1 b: injury form after a lost reply', () => {
     expect((screen.getByLabelText('Athlete') as HTMLSelectElement).disabled).toBe(true);
     await act(async () => { fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-x' } }); });
     const date = await screen.findByLabelText('Date of injury');
-    fireEvent.change(date, { target: { value: '2026-11-01' } });
+    // The form's fields are locked while the save is out (36-F6), for this athlete too.
+    expect((date as HTMLInputElement).disabled).toBe(true);
     await release();
     await waitFor(() => expect(screen.queryByText('Injury recorded.')).toBeTruthy());
-    expect((screen.getByLabelText('Date of injury') as HTMLInputElement).value).toBe('2026-11-01');
+    expect((screen.getByLabelText('Date of injury') as HTMLInputElement).value).toBe('');
     expect((screen.getByLabelText(/Staff note/) as HTMLTextAreaElement).value).toBe('');
     expect(screen.getByRole('form', { name: 'Record an injury' })).toBeTruthy();
+  });
+});
+
+// INJWORDS-1: a 5xx is a lost reply, a re-read that shows the old values says
+// so, and a save that stalls is given up on after 15 seconds.
+describe('INJWORDS-1: lost replies on the injury form', () => {
+  const NOT_SHOWN = 'The connection dropped, and the screen checked again: the list does not show your change. Look at it before you save again.';
+
+  async function fillRecord() {
+    await openAthlete();
+    fireEvent.change(screen.getByLabelText('Date of injury'), { target: { value: '2026-10-01' } });
+    fireEvent.change(screen.getByLabelText('Body area'), { target: { value: 'knee' } });
+  }
+  const pressRecord = () => act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Record injury' })); });
+
+  test.each([500, 502, 503])('36-F10: a %i on Record injury is a lost reply: read again, say what it shows, keep the form and the key', async (status) => {
+    postReply = { status, body: { error: 'Bad gateway' } };
+    await fillRecord();
+    await pressRecord();
+    expect(screen.queryByText('That was not saved.')).toBeNull();
+    expect(await screen.findByText(/the screen checked again: the injury record did not save\. Try again\./)).toBeTruthy();
+    expect((screen.getByLabelText('Date of injury') as HTMLInputElement).value).toBe('2026-10-01');
+    await pressRecord();
+    expect(posts).toHaveLength(2);
+    expect(posts[1].request_key).toBe(posts[0].request_key);
+  });
+
+  test('36-F10: a 500 whose re-read lists the record says it saved', async () => {
+    postReply = { status: 500, body: {} };
+    await fillRecord();
+    injuriesReply = [...injuriesReply, { ...WRIST, injury_id: 'inj-new', injury_date: '2026-10-01', body_area: 'knee', injury_type: 'other', context: 'training', reported_by: 'athlete', staff_note: '' }];
+    await pressRecord();
+    expect(await screen.findByText(/the injury record saved\./)).toBeTruthy();
+  });
+
+  test('36-F10: a 4xx is still a refusal in the server\'s words', async () => {
+    postReply = { status: 422, body: { error: 'Nope.' } };
+    await fillRecord();
+    await pressRecord();
+    expect(await screen.findByText('Nope.')).toBeTruthy();
+  });
+
+  async function editWrist(status: number) {
+    postReply = { status, body: {} };
+    const list = await openAthlete();
+    fireEvent.click(within(list).getAllByRole('button', { name: 'Edit' })[1]);
+    fireEvent.change(screen.getByLabelText('Returned on'), { target: { value: '2026-08-12' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save changes' })); });
+  }
+
+  test('36-F11: a lost edit whose re-read shows the old values says what it found, not "could not check"', async () => {
+    await editWrist(503);
+    expect(await screen.findByText(NOT_SHOWN)).toBeTruthy();
+    expect(screen.queryByText(/could not check/)).toBeNull();
+    expect((screen.getByLabelText('Returned on') as HTMLInputElement).value).toBe('2026-08-12');
+  });
+
+  test('36-F11: a lost edit whose re-read cannot be read keeps "could not check"', async () => {
+    const base = global.fetch as jest.Mock;
+    const list = await openAthlete();
+    global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      if (init?.method === 'POST' && JSON.parse(String(init.body)).action === 'update') throw new TypeError('Failed to fetch');
+      if (u.includes('/api/pilot/coach/injuries?athlete_id=ath-1') && posts.length === 0 && (global as { __dropped?: boolean }).__dropped) throw new TypeError('x');
+      return base(url, init);
+    }) as unknown as typeof fetch;
+    (global as { __dropped?: boolean }).__dropped = true;
+    fireEvent.click(within(list).getAllByRole('button', { name: 'Edit' })[1]);
+    fireEvent.change(screen.getByLabelText('Returned on'), { target: { value: '2026-08-12' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save changes' })); });
+    expect(await screen.findByText(/the screen could not check\./)).toBeTruthy();
+    delete (global as { __dropped?: boolean }).__dropped;
+  });
+
+  describe('the time limit', () => {
+    afterEach(() => jest.useRealTimers());
+
+    test('a save that never answers is given up on after 15 seconds, as a lost reply; fields unlock, the typing and the key stay', async () => {
+      const base = global.fetch as jest.Mock;
+      await fillRecord();
+      let hang = true;
+      global.fetch = jest.fn((url: string, init?: RequestInit) => {
+        if (hang && init?.method === 'POST') {
+          return new Promise<Response>((_, reject) => { init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))); });
+        }
+        return base(url, init);
+      }) as unknown as typeof fetch;
+      jest.useFakeTimers();
+      await pressRecord();
+      expect((screen.getByLabelText('Date of injury') as HTMLInputElement).disabled).toBe(true);
+      await act(async () => { jest.advanceTimersByTime(14_000); });
+      expect((screen.getByLabelText('Date of injury') as HTMLInputElement).disabled).toBe(true);
+      await act(async () => { jest.advanceTimersByTime(1_000); });
+      await act(async () => { await Promise.resolve(); });
+      expect(screen.getByText(/the screen checked again: the injury record did not save\. Try again\./)).toBeTruthy();
+      const date = screen.getByLabelText('Date of injury') as HTMLInputElement;
+      expect(date.disabled).toBe(false);
+      expect(date.value).toBe('2026-10-01');
+      hang = false;
+      await pressRecord();
+      expect(posts).toHaveLength(1);
+    });
+
+    test('the read after a stalled save gets the same limit: said could not check', async () => {
+      const base = global.fetch as jest.Mock;
+      await fillRecord();
+      const stall = (init?: RequestInit) => new Promise<Response>((_, reject) => { init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))); });
+      global.fetch = jest.fn((url: string, init?: RequestInit) => {
+        if (init?.method === 'POST' || String(url).includes('/api/pilot/coach/injuries?athlete_id=ath-1')) return stall(init);
+        return base(url, init);
+      }) as unknown as typeof fetch;
+      jest.useFakeTimers();
+      await pressRecord();
+      await act(async () => { jest.advanceTimersByTime(15_000); });
+      expect((screen.getByLabelText('Date of injury') as HTMLInputElement).disabled).toBe(true);
+      await act(async () => { jest.advanceTimersByTime(15_000); });
+      await act(async () => { await Promise.resolve(); });
+      expect(screen.getByText(/the screen could not check\./)).toBeTruthy();
+      expect((screen.getByLabelText('Date of injury') as HTMLInputElement).disabled).toBe(false);
+      expect((screen.getByLabelText('Date of injury') as HTMLInputElement).value).toBe('2026-10-01');
+    });
   });
 });

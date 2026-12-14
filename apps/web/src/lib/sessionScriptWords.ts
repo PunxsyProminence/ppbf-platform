@@ -204,3 +204,51 @@ export function renderingOriginWords(format: string, generatedFromBlocks: boolea
     ? 'Made from the blocks.'
     : 'Made from the blocks when it was written. Edits to the blocks do not change it.';
 }
+
+// ---------------------------------------------------------------------------------------------
+// A STEP'S MINUTES (lane LIVEMIN-1; OVERWATCH GO on #2747). A step whose minutes were never set
+// (session_script_blocks.minutes_set false: a workout step with no minutes) has only a placeholder
+// window, which no reader shows. A live step says the coach sets its time in person (OD-2026-11-17-002
+// ruling 3); any other says it has none. Once one step's minutes are unknown, the clock of every step
+// after it is too, so a plan holding one shows each step's own length, never a range.
+// ---------------------------------------------------------------------------------------------
+
+/** A live step's minutes, when they were not set: the coach sets contact time in person. */
+export const YOU_SET_THE_TIME = 'You set the time';
+/** Any other step's minutes, when they were not set. */
+export const NO_SET_TIME = 'No set time';
+
+/**
+ * Whether a contact level is live: above light_technical, as the workout table's own check reads it
+ * (pilot_wti_no_contact_volume). An unknown level reads live, so it never reads as having no contact.
+ */
+export function isLiveContact(contactLevel: string): boolean {
+  return contactLevel !== 'none' && contactLevel !== 'light_technical';
+}
+
+interface StepMinutes {
+  start_offset_min: number;
+  end_offset_min: number;
+  /** Missing reads set: a reader that never had the mark (an import, an older payload). */
+  minutes_set?: boolean;
+  /** Missing reads not live: "No set time" (the TV carries no contact level; Q2 = A on #2747). */
+  contact_level?: string;
+}
+
+/** True when some step's minutes were not set: then no step's clock after it is known. */
+export function holdsUnsetMinutes(steps: readonly { minutes_set?: boolean }[]): boolean {
+  return steps.some((step) => step.minutes_set === false);
+}
+
+/**
+ * A step's minutes in words: "You set the time" or "No set time" when they were not set; its own
+ * length ("12 min") when the plan holds a step that was not set (`unsetPlan`, holdsUnsetMinutes);
+ * else its window on the plan's clock ("12-17 min"), as before.
+ */
+export function stepMinutesWords(step: StepMinutes, unsetPlan: boolean): string {
+  if (step.minutes_set === false) {
+    return step.contact_level !== undefined && isLiveContact(step.contact_level) ? YOU_SET_THE_TIME : NO_SET_TIME;
+  }
+  if (unsetPlan) return `${step.end_offset_min - step.start_offset_min} min`;
+  return `${step.start_offset_min}-${step.end_offset_min} min`;
+}

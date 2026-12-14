@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { findKeyedSave, keyedAssessmentId, type ExpectedKeyedRow } from './assessmentRequestKey';
+import { dateIsBlank, findKeyedSave, keyedAssessmentId, type ExpectedKeyedRow } from './assessmentRequestKey';
 
 import { PPBF_ASSESSMENT_PROTOCOLS, readStoredNumber } from './assessmentResults';
 import { query, queryOne } from './db';
@@ -316,7 +316,7 @@ export async function recordMobilityReadings(writer: MobilityWriter, input: Reco
     }))
     : null;
   const readKeyed = async (): Promise<MobilityReading[] | null> => {
-    const ids = keyed ? await findKeyedSave(writer.organizationId, input.athleteId, administeredOn, note, keyed) : null;
+    const ids = keyed ? await findKeyedSave(writer.organizationId, input.athleteId, dateIsBlank(input.administeredOn) ? null : administeredOn, note, keyed) : null;
     if (!ids) return null;
     const stored = await query<ReadingRow>(
       `select a.assessment_id, a.protocol_id, a.result, a.administered_on::text as administered_on, a.assessor_role,
