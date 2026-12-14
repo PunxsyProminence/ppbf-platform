@@ -473,6 +473,8 @@ export default function SessionScriptLiveDelivery({
 
   const blocks: Block[] = detail?.blocks ?? [];
   const currentIndex = blocks.findIndex((block) => block.block_id === run.current_block_id);
+  /** Moves this screen asked for ("run:block"): only those add a single block to End session's ticks. */
+  const ownMoves = useRef(new Set<string>());
   const currentBlock = currentIndex >= 0 ? blocks[currentIndex] : null;
   // Run actions kept and not yet saved (W4 item 7): what each asks, in the order tapped, so the next
   // tap works from what the coach asked, not from the run as last read. Each entry is added once its
@@ -1195,6 +1197,10 @@ export default function SessionScriptLiveDelivery({
       if (actionBusy) return;
       setActionBusy(busyKey);
       setActionError('');
+      // A move made here adds only the block moved to the blocks this session reached (End session's ticks).
+      if (body.action === 'advance' && typeof body.to_block_id === 'string') {
+        ownMoves.current.add(`${run.run_id}:${body.to_block_id}`);
+      }
       if (body.action === 'finish') {
         finishAskedNow.current = true;
         setNotShown(null);
@@ -1276,28 +1282,53 @@ export default function SessionScriptLiveDelivery({
   const [settleOpen, setSettleOpen] = useState(false);
   const [blocksCompleted, setBlocksCompleted] = useState('');
   // WHICH BLOCKS WERE DONE (RUNS-1, 26C-F2). With this run's own plan on screen the coach ticks the
-  // blocks done instead of typing a count: every block starts ticked, and the blocks unticked are
-  // kept per run (a run swapped in by a resync starts all ticked). Without the plan (a plain session,
-  // or a plan that could not be read here) the typed box stays, so nothing is made up.
+  // blocks done instead of typing a count. Without the plan (a plain session, or a plan that could
+  // not be read here) the typed box stays, so nothing is made up.
+  // THE TICKS START AS THE BLOCKS THIS SESSION REACHED (WEEKONE-1 PR b; Overwatch on #2754, replacing
+  // its #2661 choice of "every block"). Nothing stores which blocks a run passed through, so this
+  // screen keeps them (reachedFor): what it did not see itself (the first read, a reload, a takeover,
+  // a move made on another screen) counts as every block up to the current one; a move this screen
+  // made adds only the block moved to, so a jump leaves the blocks jumped over unticked; and nothing
+  // is ever taken away, so stepping back keeps the blocks already taught. The starting ticks follow
+  // the session until the coach changes one (tickedFor.ids then holds the coach's own).
   // touched: the coach changed a tick on this run. An ABANDONED finish records the ticks only then
-  // (Overwatch on #2661, option A): a session ended early is not claimed as the whole plan taught
-  // unless the coach said so. A completed finish keeps "every block ticked" as its default.
-  const [untickedFor, setUntickedFor] = useState<{ runId: string; ids: readonly string[]; touched: boolean }>(
-    { runId: initialRun.run_id, ids: [], touched: false },
+  // (Overwatch on #2661, option A). A completed finish records the ticks shown.
+  const [reachedFor, setReachedFor] = useState<{ runId: string; ids: readonly string[] }>(
+    { runId: initialRun.run_id, ids: [] },
   );
-  const unticked = untickedFor.runId === run.run_id ? untickedFor.ids : [];
-  const ticksTouched = untickedFor.runId === run.run_id && untickedFor.touched;
-  // A count typed while the plan was still loading is kept as typed (the ticks would replace it
-  // with "all"), and a plan longer than the route takes in one finish keeps the typed box too.
+  const blockIdsKey = blocks.map((block) => block.block_id).join('|');
+  useEffect(() => {
+    const ids = blockIdsKey === '' ? [] : blockIdsKey.split('|');
+    const at = ids.indexOf(run.current_block_id ?? '');
+    if (at < 0) return;
+    const madeHere = ownMoves.current.has(`${run.run_id}:${ids[at]}`);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setReachedFor((current) => {
+      const known = current.runId === run.run_id ? current.ids : [];
+      const adds = known.length > 0 && madeHere ? [ids[at]] : ids.slice(0, at + 1);
+      const next = ids.filter((id) => known.includes(id) || adds.includes(id));
+      return current.runId === run.run_id && next.length === known.length ? current : { runId: run.run_id, ids: next };
+    });
+  }, [run.run_id, run.current_block_id, blockIdsKey]);
+  const reached = reachedFor.runId === run.run_id ? reachedFor.ids : [];
+  const [tickedFor, setTickedFor] = useState<{ runId: string; ids: readonly string[] | null; touched: boolean }>(
+    { runId: initialRun.run_id, ids: null, touched: false },
+  );
+  const ticked = (tickedFor.runId === run.run_id ? tickedFor.ids : null) ?? reached;
+  const ticksTouched = tickedFor.runId === run.run_id && tickedFor.touched;
+  // A count typed while the plan was still loading is kept as typed, and a plan longer than the
+  // route takes in one finish keeps the typed box too, as does a current block not in the plan on
+  // screen (the ticks would have nothing to start from).
   const tickBlocks = !isPlain && detailState === 'loaded' && detail !== null
     && detail.script_id === run.script_id && blocks.length > 0 && blocks.length <= BLOCKS_DONE_MAX
-    && blocksCompleted.trim() === '';
-  const blocksDone = blocks.filter((block) => !unticked.includes(block.block_id)).map((block) => block.block_id);
-  const toggleBlockDone = (blockId: string) => setUntickedFor({
+    && currentIndex >= 0 && blocksCompleted.trim() === '';
+  const blocksDone = blocks.filter((block) => ticked.includes(block.block_id)).map((block) => block.block_id);
+  const toggleBlockDone = (blockId: string) => setTickedFor({
     runId: run.run_id,
-    ids: unticked.includes(blockId) ? unticked.filter((id) => id !== blockId) : [...unticked, blockId],
+    ids: ticked.includes(blockId) ? ticked.filter((id) => id !== blockId) : [...ticked, blockId],
     touched: true,
   });
+  const tickEveryBlock = () => setTickedFor({ runId: run.run_id, ids: blocks.map((block) => block.block_id), touched: true });
   // A count the coach stated when starting is theirs: it is kept, and the marks do not replace it.
   // (A run taken over in place sets its own; see the CLASSRUN-1 effect below.)
   const startCount = typeof initialRun.athletes_present === 'number' ? String(initialRun.athletes_present) : '';
@@ -1967,8 +1998,18 @@ export default function SessionScriptLiveDelivery({
               <fieldset className="space-y-[var(--s2)]">
                 <legend className="t-label">Blocks done</legend>
                 <p className="t-body text-[color:var(--bone-300)]">
-                  Untick any block that was not done. {blocksDone.length} of {blocks.length} ticked.
+                  Ticked: the blocks this session reached. Change any that are wrong. {blocksDone.length} of {blocks.length} ticked.
                 </p>
+                {blocksDone.length < blocks.length && (
+                  <button
+                    type="button"
+                    onClick={tickEveryBlock}
+                    disabled={controlsLocked}
+                    className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    Tick every block
+                  </button>
+                )}
                 <ul className="space-y-[var(--s2)]">
                   {blocks.map((block) => (
                     <li key={block.block_id}>
@@ -1976,7 +2017,7 @@ export default function SessionScriptLiveDelivery({
                         <input
                           type="checkbox"
                           className="h-[var(--s5)] w-[var(--s5)]"
-                          checked={!unticked.includes(block.block_id)}
+                          checked={ticked.includes(block.block_id)}
                           onChange={() => toggleBlockDone(block.block_id)}
                         />
                         <span className="t-body">{`${block.start_offset_min}-${block.end_offset_min} min · ${block.block_label}`}</span>
