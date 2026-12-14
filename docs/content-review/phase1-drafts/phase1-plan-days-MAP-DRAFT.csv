@@ -1,0 +1,703 @@
+track_id,block_order,scenario,week,day,slot,template_id,page_name,minutes,topic,lighter_week,page_in_plan_today
+trk_eaa2ecb5091bff,2,Scenario B,1,Monday,PM,NEW-boxing-skill-slip-and-hook,"Phase 1 — Foundation / Novice — Boxing skill session, slip and lead hook, 90 minutes",90,slip and lead hook,,wtp_6bdab8e5169726
+trk_eaa2ecb5091bff,2,Scenario B,1,Tuesday,AM,NEW-morning-mobility-10,"Phase 1 — Foundation / Novice — Morning mobility, 10 minutes",10,slip and lead hook,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,1,Tuesday,PM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,slip and lead hook,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,1,Wednesday,PM,wtp_996aa8be552ed0,Phase 1 — Foundation / Novice — Scenario B Wednesday,90,slip and lead hook,,wtp_996aa8be552ed0
+trk_eaa2ecb5091bff,2,Scenario B,1,Thursday,AM,NEW-easy-run-40,"Phase 1 — Foundation / Novice — Easy run, 30 to 40 minutes",40,slip and lead hook,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,1,Thursday,PM,wtp_5303f3ce867b0c,Phase 1 — Foundation / Novice — Scenario B Thursday,75,slip and lead hook,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,1,Friday,PM,wtp_f76a229c0ca26a,Phase 1 — Foundation / Novice — Scenario B Friday,90,slip and lead hook,,wtp_f76a229c0ca26a
+trk_eaa2ecb5091bff,2,Scenario B,1,Saturday,AM,wtp_000d2b85b29bbb,Phase 1 — Foundation / Novice — Scenario B Saturday,60,slip and lead hook,,wtp_000d2b85b29bbb
+trk_eaa2ecb5091bff,2,Scenario B,1,Sunday,AM,wtp_73621edf20014a,Phase 1 — Foundation / Novice — Scenario B Sunday,30,slip and lead hook,,wtp_73621edf20014a
+trk_eaa2ecb5091bff,2,Scenario B,2,Monday,PM,NEW-boxing-skill-slip-and-hook,"Phase 1 — Foundation / Novice — Boxing skill session, slip and lead hook, 90 minutes",90,slip and lead hook,,wtp_6bdab8e5169726
+trk_eaa2ecb5091bff,2,Scenario B,2,Tuesday,AM,NEW-morning-mobility-10,"Phase 1 — Foundation / Novice — Morning mobility, 10 minutes",10,slip and lead hook,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,2,Tuesday,PM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,slip and lead hook,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,2,Wednesday,PM,wtp_996aa8be552ed0,Phase 1 — Foundation / Novice — Scenario B Wednesday,90,slip and lead hook,,wtp_996aa8be552ed0
+trk_eaa2ecb5091bff,2,Scenario B,2,Thursday,AM,NEW-easy-run-40,"Phase 1 — Foundation / Novice — Easy run, 30 to 40 minutes",40,slip and lead hook,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,2,Thursday,PM,wtp_5303f3ce867b0c,Phase 1 — Foundation / Novice — Scenario B Thursday,75,slip and lead hook,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,2,Friday,PM,wtp_f76a229c0ca26a,Phase 1 — Foundation / Novice — Scenario B Friday,90,slip and lead hook,,wtp_f76a229c0ca26a
+trk_eaa2ecb5091bff,2,Scenario B,2,Saturday,AM,wtp_000d2b85b29bbb,Phase 1 — Foundation / Novice — Scenario B Saturday,60,slip and lead hook,,wtp_000d2b85b29bbb
+trk_eaa2ecb5091bff,2,Scenario B,2,Sunday,AM,wtp_73621edf20014a,Phase 1 — Foundation / Novice — Scenario B Sunday,30,slip and lead hook,,wtp_73621edf20014a
+trk_eaa2ecb5091bff,2,Scenario B,3,Monday,PM,NEW-boxing-skill-slip-and-hook,"Phase 1 — Foundation / Novice — Boxing skill session, slip and lead hook, 90 minutes",90,slip and lead hook,,wtp_6bdab8e5169726
+trk_eaa2ecb5091bff,2,Scenario B,3,Tuesday,AM,NEW-morning-mobility-10,"Phase 1 — Foundation / Novice — Morning mobility, 10 minutes",10,slip and lead hook,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,3,Tuesday,PM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,slip and lead hook,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,3,Wednesday,PM,wtp_996aa8be552ed0,Phase 1 — Foundation / Novice — Scenario B Wednesday,90,slip and lead hook,,wtp_996aa8be552ed0
+trk_eaa2ecb5091bff,2,Scenario B,3,Thursday,AM,NEW-easy-run-40,"Phase 1 — Foundation / Novice — Easy run, 30 to 40 minutes",40,slip and lead hook,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,3,Thursday,PM,wtp_5303f3ce867b0c,Phase 1 — Foundation / Novice — Scenario B Thursday,75,slip and lead hook,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,3,Friday,PM,wtp_f76a229c0ca26a,Phase 1 — Foundation / Novice — Scenario B Friday,90,slip and lead hook,,wtp_f76a229c0ca26a
+trk_eaa2ecb5091bff,2,Scenario B,3,Saturday,AM,wtp_000d2b85b29bbb,Phase 1 — Foundation / Novice — Scenario B Saturday,60,slip and lead hook,,wtp_000d2b85b29bbb
+trk_eaa2ecb5091bff,2,Scenario B,3,Sunday,AM,wtp_73621edf20014a,Phase 1 — Foundation / Novice — Scenario B Sunday,30,slip and lead hook,,wtp_73621edf20014a
+trk_eaa2ecb5091bff,2,Scenario B,4,Monday,PM,NEW-boxing-skill-slip-and-hook,"Phase 1 — Foundation / Novice — Boxing skill session, slip and lead hook, 90 minutes",90,slip and lead hook,yes,wtp_6bdab8e5169726
+trk_eaa2ecb5091bff,2,Scenario B,4,Tuesday,AM,NEW-morning-mobility-10,"Phase 1 — Foundation / Novice — Morning mobility, 10 minutes",10,slip and lead hook,yes,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,4,Tuesday,PM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,slip and lead hook,yes,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,4,Wednesday,PM,wtp_996aa8be552ed0,Phase 1 — Foundation / Novice — Scenario B Wednesday,90,slip and lead hook,yes,wtp_996aa8be552ed0
+trk_eaa2ecb5091bff,2,Scenario B,4,Thursday,AM,NEW-easy-run-40,"Phase 1 — Foundation / Novice — Easy run, 30 to 40 minutes",40,slip and lead hook,yes,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,4,Thursday,PM,wtp_5303f3ce867b0c,Phase 1 — Foundation / Novice — Scenario B Thursday,75,slip and lead hook,yes,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,4,Friday,PM,wtp_f76a229c0ca26a,Phase 1 — Foundation / Novice — Scenario B Friday,90,slip and lead hook,yes,wtp_f76a229c0ca26a
+trk_eaa2ecb5091bff,2,Scenario B,4,Saturday,AM,wtp_000d2b85b29bbb,Phase 1 — Foundation / Novice — Scenario B Saturday,60,slip and lead hook,yes,wtp_000d2b85b29bbb
+trk_eaa2ecb5091bff,2,Scenario B,4,Sunday,AM,wtp_73621edf20014a,Phase 1 — Foundation / Novice — Scenario B Sunday,30,slip and lead hook,yes,wtp_73621edf20014a
+trk_eaa2ecb5091bff,2,Scenario B,5,Monday,PM,NEW-boxing-skill-rear-hook-and-uppercut,"Phase 1 — Foundation / Novice — Boxing skill session, rear hook and uppercut, 90 minutes",90,rear hook and uppercut,,wtp_6bdab8e5169726
+trk_eaa2ecb5091bff,2,Scenario B,5,Tuesday,AM,NEW-morning-mobility-10,"Phase 1 — Foundation / Novice — Morning mobility, 10 minutes",10,rear hook and uppercut,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,5,Tuesday,PM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,rear hook and uppercut,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,5,Wednesday,PM,wtp_996aa8be552ed0,Phase 1 — Foundation / Novice — Scenario B Wednesday,90,rear hook and uppercut,,wtp_996aa8be552ed0
+trk_eaa2ecb5091bff,2,Scenario B,5,Thursday,AM,NEW-easy-run-40,"Phase 1 — Foundation / Novice — Easy run, 30 to 40 minutes",40,rear hook and uppercut,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,5,Thursday,PM,wtp_5303f3ce867b0c,Phase 1 — Foundation / Novice — Scenario B Thursday,75,rear hook and uppercut,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,5,Friday,PM,wtp_f76a229c0ca26a,Phase 1 — Foundation / Novice — Scenario B Friday,90,rear hook and uppercut,,wtp_f76a229c0ca26a
+trk_eaa2ecb5091bff,2,Scenario B,5,Saturday,AM,wtp_000d2b85b29bbb,Phase 1 — Foundation / Novice — Scenario B Saturday,60,rear hook and uppercut,,wtp_000d2b85b29bbb
+trk_eaa2ecb5091bff,2,Scenario B,5,Sunday,AM,wtp_73621edf20014a,Phase 1 — Foundation / Novice — Scenario B Sunday,30,rear hook and uppercut,,wtp_73621edf20014a
+trk_eaa2ecb5091bff,2,Scenario B,6,Monday,PM,NEW-boxing-skill-rear-hook-and-uppercut,"Phase 1 — Foundation / Novice — Boxing skill session, rear hook and uppercut, 90 minutes",90,rear hook and uppercut,,wtp_6bdab8e5169726
+trk_eaa2ecb5091bff,2,Scenario B,6,Tuesday,AM,NEW-morning-mobility-10,"Phase 1 — Foundation / Novice — Morning mobility, 10 minutes",10,rear hook and uppercut,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,6,Tuesday,PM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,rear hook and uppercut,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,6,Wednesday,PM,wtp_996aa8be552ed0,Phase 1 — Foundation / Novice — Scenario B Wednesday,90,rear hook and uppercut,,wtp_996aa8be552ed0
+trk_eaa2ecb5091bff,2,Scenario B,6,Thursday,AM,NEW-easy-run-40,"Phase 1 — Foundation / Novice — Easy run, 30 to 40 minutes",40,rear hook and uppercut,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,6,Thursday,PM,wtp_5303f3ce867b0c,Phase 1 — Foundation / Novice — Scenario B Thursday,75,rear hook and uppercut,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,6,Friday,PM,wtp_f76a229c0ca26a,Phase 1 — Foundation / Novice — Scenario B Friday,90,rear hook and uppercut,,wtp_f76a229c0ca26a
+trk_eaa2ecb5091bff,2,Scenario B,6,Saturday,AM,wtp_000d2b85b29bbb,Phase 1 — Foundation / Novice — Scenario B Saturday,60,rear hook and uppercut,,wtp_000d2b85b29bbb
+trk_eaa2ecb5091bff,2,Scenario B,6,Sunday,AM,wtp_73621edf20014a,Phase 1 — Foundation / Novice — Scenario B Sunday,30,rear hook and uppercut,,wtp_73621edf20014a
+trk_eaa2ecb5091bff,2,Scenario B,7,Monday,PM,NEW-boxing-skill-rear-hook-and-uppercut,"Phase 1 — Foundation / Novice — Boxing skill session, rear hook and uppercut, 90 minutes",90,rear hook and uppercut,,wtp_6bdab8e5169726
+trk_eaa2ecb5091bff,2,Scenario B,7,Tuesday,AM,NEW-morning-mobility-10,"Phase 1 — Foundation / Novice — Morning mobility, 10 minutes",10,rear hook and uppercut,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,7,Tuesday,PM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,rear hook and uppercut,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,7,Wednesday,PM,wtp_996aa8be552ed0,Phase 1 — Foundation / Novice — Scenario B Wednesday,90,rear hook and uppercut,,wtp_996aa8be552ed0
+trk_eaa2ecb5091bff,2,Scenario B,7,Thursday,AM,NEW-easy-run-40,"Phase 1 — Foundation / Novice — Easy run, 30 to 40 minutes",40,rear hook and uppercut,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,7,Thursday,PM,wtp_5303f3ce867b0c,Phase 1 — Foundation / Novice — Scenario B Thursday,75,rear hook and uppercut,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,7,Friday,PM,wtp_f76a229c0ca26a,Phase 1 — Foundation / Novice — Scenario B Friday,90,rear hook and uppercut,,wtp_f76a229c0ca26a
+trk_eaa2ecb5091bff,2,Scenario B,7,Saturday,AM,wtp_000d2b85b29bbb,Phase 1 — Foundation / Novice — Scenario B Saturday,60,rear hook and uppercut,,wtp_000d2b85b29bbb
+trk_eaa2ecb5091bff,2,Scenario B,7,Sunday,AM,wtp_73621edf20014a,Phase 1 — Foundation / Novice — Scenario B Sunday,30,rear hook and uppercut,,wtp_73621edf20014a
+trk_eaa2ecb5091bff,2,Scenario B,8,Monday,PM,NEW-boxing-skill-rear-hook-and-uppercut,"Phase 1 — Foundation / Novice — Boxing skill session, rear hook and uppercut, 90 minutes",90,rear hook and uppercut,yes,wtp_6bdab8e5169726
+trk_eaa2ecb5091bff,2,Scenario B,8,Tuesday,AM,NEW-morning-mobility-10,"Phase 1 — Foundation / Novice — Morning mobility, 10 minutes",10,rear hook and uppercut,yes,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,8,Tuesday,PM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,rear hook and uppercut,yes,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,8,Wednesday,PM,wtp_996aa8be552ed0,Phase 1 — Foundation / Novice — Scenario B Wednesday,90,rear hook and uppercut,yes,wtp_996aa8be552ed0
+trk_eaa2ecb5091bff,2,Scenario B,8,Thursday,AM,NEW-easy-run-40,"Phase 1 — Foundation / Novice — Easy run, 30 to 40 minutes",40,rear hook and uppercut,yes,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,8,Thursday,PM,wtp_5303f3ce867b0c,Phase 1 — Foundation / Novice — Scenario B Thursday,75,rear hook and uppercut,yes,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,8,Friday,PM,wtp_f76a229c0ca26a,Phase 1 — Foundation / Novice — Scenario B Friday,90,rear hook and uppercut,yes,wtp_f76a229c0ca26a
+trk_eaa2ecb5091bff,2,Scenario B,8,Saturday,AM,wtp_000d2b85b29bbb,Phase 1 — Foundation / Novice — Scenario B Saturday,60,rear hook and uppercut,yes,wtp_000d2b85b29bbb
+trk_eaa2ecb5091bff,2,Scenario B,8,Sunday,AM,wtp_73621edf20014a,Phase 1 — Foundation / Novice — Scenario B Sunday,30,rear hook and uppercut,yes,wtp_73621edf20014a
+trk_eaa2ecb5091bff,2,Scenario B,9,Monday,PM,NEW-boxing-skill-defend-then-answer,"Phase 1 — Foundation / Novice — Boxing skill session, defend then answer, 90 minutes",90,"defend, then answer",,wtp_6bdab8e5169726
+trk_eaa2ecb5091bff,2,Scenario B,9,Tuesday,AM,NEW-morning-mobility-10,"Phase 1 — Foundation / Novice — Morning mobility, 10 minutes",10,"defend, then answer",,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,9,Tuesday,PM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,"defend, then answer",,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,9,Wednesday,PM,wtp_996aa8be552ed0,Phase 1 — Foundation / Novice — Scenario B Wednesday,90,"defend, then answer",,wtp_996aa8be552ed0
+trk_eaa2ecb5091bff,2,Scenario B,9,Thursday,AM,NEW-easy-run-40,"Phase 1 — Foundation / Novice — Easy run, 30 to 40 minutes",40,"defend, then answer",,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,9,Thursday,PM,wtp_5303f3ce867b0c,Phase 1 — Foundation / Novice — Scenario B Thursday,75,"defend, then answer",,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,9,Friday,PM,wtp_f76a229c0ca26a,Phase 1 — Foundation / Novice — Scenario B Friday,90,"defend, then answer",,wtp_f76a229c0ca26a
+trk_eaa2ecb5091bff,2,Scenario B,9,Saturday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,"defend, then answer",,wtp_000d2b85b29bbb
+trk_eaa2ecb5091bff,2,Scenario B,9,Sunday,AM,wtp_73621edf20014a,Phase 1 — Foundation / Novice — Scenario B Sunday,30,"defend, then answer",,wtp_73621edf20014a
+trk_eaa2ecb5091bff,2,Scenario B,10,Monday,PM,NEW-boxing-skill-defend-then-answer,"Phase 1 — Foundation / Novice — Boxing skill session, defend then answer, 90 minutes",90,"defend, then answer",,wtp_6bdab8e5169726
+trk_eaa2ecb5091bff,2,Scenario B,10,Tuesday,AM,NEW-morning-mobility-10,"Phase 1 — Foundation / Novice — Morning mobility, 10 minutes",10,"defend, then answer",,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,10,Tuesday,PM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,"defend, then answer",,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,10,Wednesday,PM,wtp_996aa8be552ed0,Phase 1 — Foundation / Novice — Scenario B Wednesday,90,"defend, then answer",,wtp_996aa8be552ed0
+trk_eaa2ecb5091bff,2,Scenario B,10,Thursday,AM,NEW-easy-run-40,"Phase 1 — Foundation / Novice — Easy run, 30 to 40 minutes",40,"defend, then answer",,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,10,Thursday,PM,wtp_5303f3ce867b0c,Phase 1 — Foundation / Novice — Scenario B Thursday,75,"defend, then answer",,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,10,Friday,PM,wtp_f76a229c0ca26a,Phase 1 — Foundation / Novice — Scenario B Friday,90,"defend, then answer",,wtp_f76a229c0ca26a
+trk_eaa2ecb5091bff,2,Scenario B,10,Saturday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,"defend, then answer",,wtp_000d2b85b29bbb
+trk_eaa2ecb5091bff,2,Scenario B,10,Sunday,AM,wtp_73621edf20014a,Phase 1 — Foundation / Novice — Scenario B Sunday,30,"defend, then answer",,wtp_73621edf20014a
+trk_eaa2ecb5091bff,2,Scenario B,11,Monday,PM,NEW-boxing-skill-defend-then-answer,"Phase 1 — Foundation / Novice — Boxing skill session, defend then answer, 90 minutes",90,"defend, then answer",,wtp_6bdab8e5169726
+trk_eaa2ecb5091bff,2,Scenario B,11,Tuesday,AM,NEW-morning-mobility-10,"Phase 1 — Foundation / Novice — Morning mobility, 10 minutes",10,"defend, then answer",,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,11,Tuesday,PM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,"defend, then answer",,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,11,Wednesday,PM,wtp_996aa8be552ed0,Phase 1 — Foundation / Novice — Scenario B Wednesday,90,"defend, then answer",,wtp_996aa8be552ed0
+trk_eaa2ecb5091bff,2,Scenario B,11,Thursday,AM,NEW-easy-run-40,"Phase 1 — Foundation / Novice — Easy run, 30 to 40 minutes",40,"defend, then answer",,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,11,Thursday,PM,wtp_5303f3ce867b0c,Phase 1 — Foundation / Novice — Scenario B Thursday,75,"defend, then answer",,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,11,Friday,PM,wtp_f76a229c0ca26a,Phase 1 — Foundation / Novice — Scenario B Friday,90,"defend, then answer",,wtp_f76a229c0ca26a
+trk_eaa2ecb5091bff,2,Scenario B,11,Saturday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,"defend, then answer",,wtp_000d2b85b29bbb
+trk_eaa2ecb5091bff,2,Scenario B,11,Sunday,AM,wtp_73621edf20014a,Phase 1 — Foundation / Novice — Scenario B Sunday,30,"defend, then answer",,wtp_73621edf20014a
+trk_eaa2ecb5091bff,2,Scenario B,12,Monday,PM,NEW-boxing-skill-defend-then-answer,"Phase 1 — Foundation / Novice — Boxing skill session, defend then answer, 90 minutes",90,"defend, then answer",yes,wtp_6bdab8e5169726
+trk_eaa2ecb5091bff,2,Scenario B,12,Tuesday,AM,NEW-morning-mobility-10,"Phase 1 — Foundation / Novice — Morning mobility, 10 minutes",10,"defend, then answer",yes,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,12,Tuesday,PM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,"defend, then answer",yes,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,12,Wednesday,PM,wtp_996aa8be552ed0,Phase 1 — Foundation / Novice — Scenario B Wednesday,90,"defend, then answer",yes,wtp_996aa8be552ed0
+trk_eaa2ecb5091bff,2,Scenario B,12,Thursday,AM,NEW-easy-run-40,"Phase 1 — Foundation / Novice — Easy run, 30 to 40 minutes",40,"defend, then answer",yes,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,12,Thursday,PM,wtp_5303f3ce867b0c,Phase 1 — Foundation / Novice — Scenario B Thursday,75,"defend, then answer",yes,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,12,Friday,PM,wtp_f76a229c0ca26a,Phase 1 — Foundation / Novice — Scenario B Friday,90,"defend, then answer",yes,wtp_f76a229c0ca26a
+trk_eaa2ecb5091bff,2,Scenario B,12,Saturday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,"defend, then answer",yes,wtp_000d2b85b29bbb
+trk_eaa2ecb5091bff,2,Scenario B,12,Sunday,AM,wtp_73621edf20014a,Phase 1 — Foundation / Novice — Scenario B Sunday,30,"defend, then answer",yes,wtp_73621edf20014a
+trk_eaa2ecb5091bff,2,Scenario B,13,Monday,PM,NEW-boxing-skill-body-and-feints,"Phase 1 — Foundation / Novice — Boxing skill session, body shots and feints, 90 minutes",90,body and feints,,wtp_6bdab8e5169726
+trk_eaa2ecb5091bff,2,Scenario B,13,Tuesday,AM,NEW-morning-mobility-10,"Phase 1 — Foundation / Novice — Morning mobility, 10 minutes",10,body and feints,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,13,Tuesday,PM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,body and feints,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,13,Wednesday,PM,wtp_996aa8be552ed0,Phase 1 — Foundation / Novice — Scenario B Wednesday,90,body and feints,,wtp_996aa8be552ed0
+trk_eaa2ecb5091bff,2,Scenario B,13,Thursday,AM,NEW-easy-run-40,"Phase 1 — Foundation / Novice — Easy run, 30 to 40 minutes",40,body and feints,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,13,Thursday,PM,wtp_5303f3ce867b0c,Phase 1 — Foundation / Novice — Scenario B Thursday,75,body and feints,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,13,Friday,PM,wtp_f76a229c0ca26a,Phase 1 — Foundation / Novice — Scenario B Friday,90,body and feints,,wtp_f76a229c0ca26a
+trk_eaa2ecb5091bff,2,Scenario B,13,Saturday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,body and feints,,wtp_000d2b85b29bbb
+trk_eaa2ecb5091bff,2,Scenario B,13,Sunday,AM,wtp_73621edf20014a,Phase 1 — Foundation / Novice — Scenario B Sunday,30,body and feints,,wtp_73621edf20014a
+trk_eaa2ecb5091bff,2,Scenario B,14,Monday,PM,NEW-boxing-skill-body-and-feints,"Phase 1 — Foundation / Novice — Boxing skill session, body shots and feints, 90 minutes",90,body and feints,,wtp_6bdab8e5169726
+trk_eaa2ecb5091bff,2,Scenario B,14,Tuesday,AM,NEW-morning-mobility-10,"Phase 1 — Foundation / Novice — Morning mobility, 10 minutes",10,body and feints,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,14,Tuesday,PM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,body and feints,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,14,Wednesday,PM,wtp_996aa8be552ed0,Phase 1 — Foundation / Novice — Scenario B Wednesday,90,body and feints,,wtp_996aa8be552ed0
+trk_eaa2ecb5091bff,2,Scenario B,14,Thursday,AM,NEW-easy-run-40,"Phase 1 — Foundation / Novice — Easy run, 30 to 40 minutes",40,body and feints,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,14,Thursday,PM,wtp_5303f3ce867b0c,Phase 1 — Foundation / Novice — Scenario B Thursday,75,body and feints,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,14,Friday,PM,wtp_f76a229c0ca26a,Phase 1 — Foundation / Novice — Scenario B Friday,90,body and feints,,wtp_f76a229c0ca26a
+trk_eaa2ecb5091bff,2,Scenario B,14,Saturday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,body and feints,,wtp_000d2b85b29bbb
+trk_eaa2ecb5091bff,2,Scenario B,14,Sunday,AM,wtp_73621edf20014a,Phase 1 — Foundation / Novice — Scenario B Sunday,30,body and feints,,wtp_73621edf20014a
+trk_eaa2ecb5091bff,2,Scenario B,15,Monday,PM,NEW-boxing-skill-body-and-feints,"Phase 1 — Foundation / Novice — Boxing skill session, body shots and feints, 90 minutes",90,body and feints,,wtp_6bdab8e5169726
+trk_eaa2ecb5091bff,2,Scenario B,15,Tuesday,AM,NEW-morning-mobility-10,"Phase 1 — Foundation / Novice — Morning mobility, 10 minutes",10,body and feints,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,15,Tuesday,PM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,body and feints,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,15,Wednesday,PM,wtp_996aa8be552ed0,Phase 1 — Foundation / Novice — Scenario B Wednesday,90,body and feints,,wtp_996aa8be552ed0
+trk_eaa2ecb5091bff,2,Scenario B,15,Thursday,AM,NEW-easy-run-40,"Phase 1 — Foundation / Novice — Easy run, 30 to 40 minutes",40,body and feints,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,15,Thursday,PM,wtp_5303f3ce867b0c,Phase 1 — Foundation / Novice — Scenario B Thursday,75,body and feints,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,15,Friday,PM,wtp_f76a229c0ca26a,Phase 1 — Foundation / Novice — Scenario B Friday,90,body and feints,,wtp_f76a229c0ca26a
+trk_eaa2ecb5091bff,2,Scenario B,15,Saturday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,body and feints,,wtp_000d2b85b29bbb
+trk_eaa2ecb5091bff,2,Scenario B,15,Sunday,AM,wtp_73621edf20014a,Phase 1 — Foundation / Novice — Scenario B Sunday,30,body and feints,,wtp_73621edf20014a
+trk_eaa2ecb5091bff,2,Scenario B,16,Monday,PM,NEW-boxing-skill-body-and-feints,"Phase 1 — Foundation / Novice — Boxing skill session, body shots and feints, 90 minutes",90,body and feints,yes,wtp_6bdab8e5169726
+trk_eaa2ecb5091bff,2,Scenario B,16,Tuesday,AM,NEW-morning-mobility-10,"Phase 1 — Foundation / Novice — Morning mobility, 10 minutes",10,body and feints,yes,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,16,Tuesday,PM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,body and feints,yes,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,16,Wednesday,PM,wtp_996aa8be552ed0,Phase 1 — Foundation / Novice — Scenario B Wednesday,90,body and feints,yes,wtp_996aa8be552ed0
+trk_eaa2ecb5091bff,2,Scenario B,16,Thursday,AM,NEW-easy-run-40,"Phase 1 — Foundation / Novice — Easy run, 30 to 40 minutes",40,body and feints,yes,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,16,Thursday,PM,wtp_5303f3ce867b0c,Phase 1 — Foundation / Novice — Scenario B Thursday,75,body and feints,yes,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,16,Friday,PM,wtp_f76a229c0ca26a,Phase 1 — Foundation / Novice — Scenario B Friday,90,body and feints,yes,wtp_f76a229c0ca26a
+trk_eaa2ecb5091bff,2,Scenario B,16,Saturday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,body and feints,yes,wtp_000d2b85b29bbb
+trk_eaa2ecb5091bff,2,Scenario B,16,Sunday,AM,wtp_73621edf20014a,Phase 1 — Foundation / Novice — Scenario B Sunday,30,body and feints,yes,wtp_73621edf20014a
+trk_eaa2ecb5091bff,2,Scenario B,17,Monday,PM,NEW-boxing-skill-longer-combinations,"Phase 1 — Foundation / Novice — Boxing skill session, longer combinations, 90 minutes",90,longer combinations,,wtp_6bdab8e5169726
+trk_eaa2ecb5091bff,2,Scenario B,17,Tuesday,AM,NEW-morning-mobility-10,"Phase 1 — Foundation / Novice — Morning mobility, 10 minutes",10,longer combinations,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,17,Tuesday,PM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,longer combinations,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,17,Wednesday,PM,wtp_996aa8be552ed0,Phase 1 — Foundation / Novice — Scenario B Wednesday,90,longer combinations,,wtp_996aa8be552ed0
+trk_eaa2ecb5091bff,2,Scenario B,17,Thursday,AM,NEW-easy-run-40,"Phase 1 — Foundation / Novice — Easy run, 30 to 40 minutes",40,longer combinations,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,17,Thursday,PM,wtp_5303f3ce867b0c,Phase 1 — Foundation / Novice — Scenario B Thursday,75,longer combinations,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,17,Friday,PM,wtp_f76a229c0ca26a,Phase 1 — Foundation / Novice — Scenario B Friday,90,longer combinations,,wtp_f76a229c0ca26a
+trk_eaa2ecb5091bff,2,Scenario B,17,Saturday,AM,wtp_000d2b85b29bbb,Phase 1 — Foundation / Novice — Scenario B Saturday,60,longer combinations,,wtp_000d2b85b29bbb
+trk_eaa2ecb5091bff,2,Scenario B,17,Sunday,AM,wtp_73621edf20014a,Phase 1 — Foundation / Novice — Scenario B Sunday,30,longer combinations,,wtp_73621edf20014a
+trk_eaa2ecb5091bff,2,Scenario B,18,Monday,PM,NEW-boxing-skill-longer-combinations,"Phase 1 — Foundation / Novice — Boxing skill session, longer combinations, 90 minutes",90,longer combinations,,wtp_6bdab8e5169726
+trk_eaa2ecb5091bff,2,Scenario B,18,Tuesday,AM,NEW-morning-mobility-10,"Phase 1 — Foundation / Novice — Morning mobility, 10 minutes",10,longer combinations,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,18,Tuesday,PM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,longer combinations,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,18,Wednesday,PM,wtp_996aa8be552ed0,Phase 1 — Foundation / Novice — Scenario B Wednesday,90,longer combinations,,wtp_996aa8be552ed0
+trk_eaa2ecb5091bff,2,Scenario B,18,Thursday,AM,NEW-easy-run-40,"Phase 1 — Foundation / Novice — Easy run, 30 to 40 minutes",40,longer combinations,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,18,Thursday,PM,wtp_5303f3ce867b0c,Phase 1 — Foundation / Novice — Scenario B Thursday,75,longer combinations,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,18,Friday,PM,wtp_f76a229c0ca26a,Phase 1 — Foundation / Novice — Scenario B Friday,90,longer combinations,,wtp_f76a229c0ca26a
+trk_eaa2ecb5091bff,2,Scenario B,18,Saturday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,longer combinations,,wtp_000d2b85b29bbb
+trk_eaa2ecb5091bff,2,Scenario B,18,Sunday,AM,wtp_73621edf20014a,Phase 1 — Foundation / Novice — Scenario B Sunday,30,longer combinations,,wtp_73621edf20014a
+trk_eaa2ecb5091bff,2,Scenario B,19,Monday,PM,NEW-boxing-skill-longer-combinations,"Phase 1 — Foundation / Novice — Boxing skill session, longer combinations, 90 minutes",90,longer combinations,,wtp_6bdab8e5169726
+trk_eaa2ecb5091bff,2,Scenario B,19,Tuesday,AM,NEW-morning-mobility-10,"Phase 1 — Foundation / Novice — Morning mobility, 10 minutes",10,longer combinations,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,19,Tuesday,PM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,longer combinations,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,19,Wednesday,PM,wtp_996aa8be552ed0,Phase 1 — Foundation / Novice — Scenario B Wednesday,90,longer combinations,,wtp_996aa8be552ed0
+trk_eaa2ecb5091bff,2,Scenario B,19,Thursday,AM,NEW-easy-run-40,"Phase 1 — Foundation / Novice — Easy run, 30 to 40 minutes",40,longer combinations,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,19,Thursday,PM,wtp_5303f3ce867b0c,Phase 1 — Foundation / Novice — Scenario B Thursday,75,longer combinations,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,19,Friday,PM,wtp_f76a229c0ca26a,Phase 1 — Foundation / Novice — Scenario B Friday,90,longer combinations,,wtp_f76a229c0ca26a
+trk_eaa2ecb5091bff,2,Scenario B,19,Saturday,AM,wtp_000d2b85b29bbb,Phase 1 — Foundation / Novice — Scenario B Saturday,60,longer combinations,,wtp_000d2b85b29bbb
+trk_eaa2ecb5091bff,2,Scenario B,19,Sunday,AM,wtp_73621edf20014a,Phase 1 — Foundation / Novice — Scenario B Sunday,30,longer combinations,,wtp_73621edf20014a
+trk_eaa2ecb5091bff,2,Scenario B,20,Monday,PM,NEW-boxing-skill-longer-combinations,"Phase 1 — Foundation / Novice — Boxing skill session, longer combinations, 90 minutes",90,longer combinations,yes,wtp_6bdab8e5169726
+trk_eaa2ecb5091bff,2,Scenario B,20,Tuesday,AM,NEW-morning-mobility-10,"Phase 1 — Foundation / Novice — Morning mobility, 10 minutes",10,longer combinations,yes,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,20,Tuesday,PM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,longer combinations,yes,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,20,Wednesday,PM,wtp_996aa8be552ed0,Phase 1 — Foundation / Novice — Scenario B Wednesday,90,longer combinations,yes,wtp_996aa8be552ed0
+trk_eaa2ecb5091bff,2,Scenario B,20,Thursday,AM,NEW-easy-run-40,"Phase 1 — Foundation / Novice — Easy run, 30 to 40 minutes",40,longer combinations,yes,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,20,Thursday,PM,wtp_5303f3ce867b0c,Phase 1 — Foundation / Novice — Scenario B Thursday,75,longer combinations,yes,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,20,Friday,PM,wtp_f76a229c0ca26a,Phase 1 — Foundation / Novice — Scenario B Friday,90,longer combinations,yes,wtp_f76a229c0ca26a
+trk_eaa2ecb5091bff,2,Scenario B,20,Saturday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,longer combinations,yes,wtp_000d2b85b29bbb
+trk_eaa2ecb5091bff,2,Scenario B,20,Sunday,AM,wtp_73621edf20014a,Phase 1 — Foundation / Novice — Scenario B Sunday,30,longer combinations,yes,wtp_73621edf20014a
+trk_eaa2ecb5091bff,2,Scenario B,21,Monday,PM,NEW-boxing-skill-pivots-and-angles,"Phase 1 — Foundation / Novice — Boxing skill session, pivots and angles, 90 minutes",90,pivots and angles,,wtp_6bdab8e5169726
+trk_eaa2ecb5091bff,2,Scenario B,21,Tuesday,AM,NEW-morning-mobility-10,"Phase 1 — Foundation / Novice — Morning mobility, 10 minutes",10,pivots and angles,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,21,Tuesday,PM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,pivots and angles,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,21,Wednesday,PM,wtp_996aa8be552ed0,Phase 1 — Foundation / Novice — Scenario B Wednesday,90,pivots and angles,,wtp_996aa8be552ed0
+trk_eaa2ecb5091bff,2,Scenario B,21,Thursday,AM,NEW-easy-run-40,"Phase 1 — Foundation / Novice — Easy run, 30 to 40 minutes",40,pivots and angles,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,21,Thursday,PM,wtp_5303f3ce867b0c,Phase 1 — Foundation / Novice — Scenario B Thursday,75,pivots and angles,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,21,Friday,PM,wtp_f76a229c0ca26a,Phase 1 — Foundation / Novice — Scenario B Friday,90,pivots and angles,,wtp_f76a229c0ca26a
+trk_eaa2ecb5091bff,2,Scenario B,21,Saturday,AM,wtp_000d2b85b29bbb,Phase 1 — Foundation / Novice — Scenario B Saturday,60,pivots and angles,,wtp_000d2b85b29bbb
+trk_eaa2ecb5091bff,2,Scenario B,21,Sunday,AM,wtp_73621edf20014a,Phase 1 — Foundation / Novice — Scenario B Sunday,30,pivots and angles,,wtp_73621edf20014a
+trk_eaa2ecb5091bff,2,Scenario B,22,Monday,PM,NEW-boxing-skill-pivots-and-angles,"Phase 1 — Foundation / Novice — Boxing skill session, pivots and angles, 90 minutes",90,pivots and angles,,wtp_6bdab8e5169726
+trk_eaa2ecb5091bff,2,Scenario B,22,Tuesday,AM,NEW-morning-mobility-10,"Phase 1 — Foundation / Novice — Morning mobility, 10 minutes",10,pivots and angles,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,22,Tuesday,PM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,pivots and angles,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,22,Wednesday,PM,wtp_996aa8be552ed0,Phase 1 — Foundation / Novice — Scenario B Wednesday,90,pivots and angles,,wtp_996aa8be552ed0
+trk_eaa2ecb5091bff,2,Scenario B,22,Thursday,AM,NEW-easy-run-40,"Phase 1 — Foundation / Novice — Easy run, 30 to 40 minutes",40,pivots and angles,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,22,Thursday,PM,wtp_5303f3ce867b0c,Phase 1 — Foundation / Novice — Scenario B Thursday,75,pivots and angles,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,22,Friday,PM,wtp_f76a229c0ca26a,Phase 1 — Foundation / Novice — Scenario B Friday,90,pivots and angles,,wtp_f76a229c0ca26a
+trk_eaa2ecb5091bff,2,Scenario B,22,Saturday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,pivots and angles,,wtp_000d2b85b29bbb
+trk_eaa2ecb5091bff,2,Scenario B,22,Sunday,AM,wtp_73621edf20014a,Phase 1 — Foundation / Novice — Scenario B Sunday,30,pivots and angles,,wtp_73621edf20014a
+trk_eaa2ecb5091bff,2,Scenario B,23,Monday,PM,NEW-boxing-skill-pivots-and-angles,"Phase 1 — Foundation / Novice — Boxing skill session, pivots and angles, 90 minutes",90,pivots and angles,,wtp_6bdab8e5169726
+trk_eaa2ecb5091bff,2,Scenario B,23,Tuesday,AM,NEW-morning-mobility-10,"Phase 1 — Foundation / Novice — Morning mobility, 10 minutes",10,pivots and angles,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,23,Tuesday,PM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,pivots and angles,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,23,Wednesday,PM,wtp_996aa8be552ed0,Phase 1 — Foundation / Novice — Scenario B Wednesday,90,pivots and angles,,wtp_996aa8be552ed0
+trk_eaa2ecb5091bff,2,Scenario B,23,Thursday,AM,NEW-easy-run-40,"Phase 1 — Foundation / Novice — Easy run, 30 to 40 minutes",40,pivots and angles,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,23,Thursday,PM,wtp_5303f3ce867b0c,Phase 1 — Foundation / Novice — Scenario B Thursday,75,pivots and angles,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,23,Friday,PM,wtp_f76a229c0ca26a,Phase 1 — Foundation / Novice — Scenario B Friday,90,pivots and angles,,wtp_f76a229c0ca26a
+trk_eaa2ecb5091bff,2,Scenario B,23,Saturday,AM,wtp_000d2b85b29bbb,Phase 1 — Foundation / Novice — Scenario B Saturday,60,pivots and angles,,wtp_000d2b85b29bbb
+trk_eaa2ecb5091bff,2,Scenario B,23,Sunday,AM,wtp_73621edf20014a,Phase 1 — Foundation / Novice — Scenario B Sunday,30,pivots and angles,,wtp_73621edf20014a
+trk_eaa2ecb5091bff,2,Scenario B,24,Monday,PM,NEW-boxing-skill-pivots-and-angles,"Phase 1 — Foundation / Novice — Boxing skill session, pivots and angles, 90 minutes",90,pivots and angles,yes,wtp_6bdab8e5169726
+trk_eaa2ecb5091bff,2,Scenario B,24,Tuesday,AM,NEW-morning-mobility-10,"Phase 1 — Foundation / Novice — Morning mobility, 10 minutes",10,pivots and angles,yes,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,24,Tuesday,PM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,pivots and angles,yes,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,24,Wednesday,PM,wtp_996aa8be552ed0,Phase 1 — Foundation / Novice — Scenario B Wednesday,90,pivots and angles,yes,wtp_996aa8be552ed0
+trk_eaa2ecb5091bff,2,Scenario B,24,Thursday,AM,NEW-easy-run-40,"Phase 1 — Foundation / Novice — Easy run, 30 to 40 minutes",40,pivots and angles,yes,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,24,Thursday,PM,wtp_5303f3ce867b0c,Phase 1 — Foundation / Novice — Scenario B Thursday,75,pivots and angles,yes,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,24,Friday,PM,wtp_f76a229c0ca26a,Phase 1 — Foundation / Novice — Scenario B Friday,90,pivots and angles,yes,wtp_f76a229c0ca26a
+trk_eaa2ecb5091bff,2,Scenario B,24,Saturday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,pivots and angles,yes,wtp_000d2b85b29bbb
+trk_eaa2ecb5091bff,2,Scenario B,24,Sunday,AM,wtp_73621edf20014a,Phase 1 — Foundation / Novice — Scenario B Sunday,30,pivots and angles,yes,wtp_73621edf20014a
+trk_eaa2ecb5091bff,2,Scenario B,25,Monday,PM,wtp_c2c4bec001a56b,"Phase 1 — Foundation / Novice — Boxing skill session, 90 minutes (months 3–9)",90,weakest topic,,wtp_6bdab8e5169726
+trk_eaa2ecb5091bff,2,Scenario B,25,Tuesday,AM,NEW-morning-mobility-10,"Phase 1 — Foundation / Novice — Morning mobility, 10 minutes",10,weakest topic,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,25,Tuesday,PM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,weakest topic,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,25,Wednesday,PM,wtp_996aa8be552ed0,Phase 1 — Foundation / Novice — Scenario B Wednesday,90,weakest topic,,wtp_996aa8be552ed0
+trk_eaa2ecb5091bff,2,Scenario B,25,Thursday,AM,NEW-easy-run-40,"Phase 1 — Foundation / Novice — Easy run, 30 to 40 minutes",40,weakest topic,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,25,Thursday,PM,wtp_5303f3ce867b0c,Phase 1 — Foundation / Novice — Scenario B Thursday,75,weakest topic,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,25,Friday,PM,wtp_f76a229c0ca26a,Phase 1 — Foundation / Novice — Scenario B Friday,90,weakest topic,,wtp_f76a229c0ca26a
+trk_eaa2ecb5091bff,2,Scenario B,25,Saturday,AM,wtp_000d2b85b29bbb,Phase 1 — Foundation / Novice — Scenario B Saturday,60,weakest topic,,wtp_000d2b85b29bbb
+trk_eaa2ecb5091bff,2,Scenario B,25,Sunday,AM,wtp_73621edf20014a,Phase 1 — Foundation / Novice — Scenario B Sunday,30,weakest topic,,wtp_73621edf20014a
+trk_eaa2ecb5091bff,2,Scenario B,26,Monday,PM,wtp_c2c4bec001a56b,"Phase 1 — Foundation / Novice — Boxing skill session, 90 minutes (months 3–9)",90,weakest topic,,wtp_6bdab8e5169726
+trk_eaa2ecb5091bff,2,Scenario B,26,Tuesday,AM,NEW-morning-mobility-10,"Phase 1 — Foundation / Novice — Morning mobility, 10 minutes",10,weakest topic,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,26,Tuesday,PM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,weakest topic,,wtp_b604cd74564a8c
+trk_eaa2ecb5091bff,2,Scenario B,26,Wednesday,PM,wtp_996aa8be552ed0,Phase 1 — Foundation / Novice — Scenario B Wednesday,90,weakest topic,,wtp_996aa8be552ed0
+trk_eaa2ecb5091bff,2,Scenario B,26,Thursday,AM,NEW-easy-run-40,"Phase 1 — Foundation / Novice — Easy run, 30 to 40 minutes",40,weakest topic,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,26,Thursday,PM,wtp_5303f3ce867b0c,Phase 1 — Foundation / Novice — Scenario B Thursday,75,weakest topic,,wtp_5303f3ce867b0c
+trk_eaa2ecb5091bff,2,Scenario B,26,Friday,PM,wtp_f76a229c0ca26a,Phase 1 — Foundation / Novice — Scenario B Friday,90,weakest topic,,wtp_f76a229c0ca26a
+trk_eaa2ecb5091bff,2,Scenario B,26,Saturday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,weakest topic,,wtp_000d2b85b29bbb
+trk_eaa2ecb5091bff,2,Scenario B,26,Sunday,AM,wtp_73621edf20014a,Phase 1 — Foundation / Novice — Scenario B Sunday,30,weakest topic,,wtp_73621edf20014a
+trk_eaa2ecb5091bff,3,Scenario C,1,Monday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,counterpunching,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,1,Monday,PM,NEW-boxing-skill-counterpunching,"Phase 1 — Foundation / Novice — Boxing skill session, counterpunching, 90 minutes",90,counterpunching,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,1,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,counterpunching,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,1,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,counterpunching,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,1,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,counterpunching,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,1,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,counterpunching,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,1,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,counterpunching,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,1,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,counterpunching,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,1,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,counterpunching,,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,1,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,counterpunching,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,1,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,counterpunching,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,1,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,counterpunching,,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,2,Monday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,counterpunching,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,2,Monday,PM,NEW-boxing-skill-counterpunching,"Phase 1 — Foundation / Novice — Boxing skill session, counterpunching, 90 minutes",90,counterpunching,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,2,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,counterpunching,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,2,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,counterpunching,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,2,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,counterpunching,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,2,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,counterpunching,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,2,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,counterpunching,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,2,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,counterpunching,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,2,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,counterpunching,,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,2,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,counterpunching,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,2,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,counterpunching,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,2,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,counterpunching,,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,3,Monday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,counterpunching,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,3,Monday,PM,NEW-boxing-skill-counterpunching,"Phase 1 — Foundation / Novice — Boxing skill session, counterpunching, 90 minutes",90,counterpunching,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,3,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,counterpunching,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,3,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,counterpunching,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,3,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,counterpunching,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,3,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,counterpunching,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,3,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,counterpunching,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,3,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,counterpunching,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,3,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,counterpunching,,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,3,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,counterpunching,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,3,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,counterpunching,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,3,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,counterpunching,,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,4,Monday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,counterpunching,yes,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,4,Monday,PM,NEW-boxing-skill-counterpunching,"Phase 1 — Foundation / Novice — Boxing skill session, counterpunching, 90 minutes",90,counterpunching,yes,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,4,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,counterpunching,yes,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,4,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,counterpunching,yes,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,4,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,counterpunching,yes,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,4,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,counterpunching,yes,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,4,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,counterpunching,yes,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,4,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,counterpunching,yes,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,4,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,counterpunching,yes,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,4,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,counterpunching,yes,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,4,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,counterpunching,yes,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,4,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,counterpunching,yes,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,5,Monday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,distance,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,5,Monday,PM,NEW-boxing-skill-distance,"Phase 1 — Foundation / Novice — Boxing skill session, distance, 90 minutes",90,distance,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,5,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,distance,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,5,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,distance,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,5,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,distance,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,5,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,distance,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,5,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,distance,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,5,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,distance,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,5,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,distance,,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,5,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,distance,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,5,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,distance,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,5,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,distance,,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,6,Monday,AM,NEW-sprints-40,"Phase 1 — Foundation / Novice — Conditioning session, sprints, 40 minutes",40,distance,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,6,Monday,PM,NEW-boxing-skill-distance,"Phase 1 — Foundation / Novice — Boxing skill session, distance, 90 minutes",90,distance,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,6,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,distance,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,6,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,distance,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,6,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,distance,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,6,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,distance,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,6,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,distance,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,6,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,distance,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,6,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,distance,,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,6,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,distance,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,6,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,distance,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,6,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,distance,,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,7,Monday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,distance,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,7,Monday,PM,NEW-boxing-skill-distance,"Phase 1 — Foundation / Novice — Boxing skill session, distance, 90 minutes",90,distance,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,7,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,distance,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,7,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,distance,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,7,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,distance,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,7,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,distance,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,7,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,distance,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,7,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,distance,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,7,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,distance,,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,7,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,distance,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,7,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,distance,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,7,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,distance,,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,8,Monday,AM,NEW-sprints-40,"Phase 1 — Foundation / Novice — Conditioning session, sprints, 40 minutes",40,distance,yes,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,8,Monday,PM,NEW-boxing-skill-distance,"Phase 1 — Foundation / Novice — Boxing skill session, distance, 90 minutes",90,distance,yes,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,8,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,distance,yes,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,8,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,distance,yes,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,8,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,distance,yes,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,8,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,distance,yes,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,8,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,distance,yes,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,8,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,distance,yes,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,8,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,distance,yes,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,8,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,distance,yes,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,8,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,distance,yes,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,8,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,distance,yes,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,9,Monday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,ring control,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,9,Monday,PM,NEW-boxing-skill-ring-control,"Phase 1 — Foundation / Novice — Boxing skill session, ring control, 90 minutes",90,ring control,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,9,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,ring control,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,9,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,ring control,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,9,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,ring control,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,9,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,ring control,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,9,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,ring control,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,9,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,ring control,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,9,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,ring control,,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,9,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,ring control,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,9,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,ring control,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,9,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,ring control,,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,10,Monday,AM,NEW-sprints-40,"Phase 1 — Foundation / Novice — Conditioning session, sprints, 40 minutes",40,ring control,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,10,Monday,PM,NEW-boxing-skill-ring-control,"Phase 1 — Foundation / Novice — Boxing skill session, ring control, 90 minutes",90,ring control,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,10,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,ring control,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,10,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,ring control,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,10,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,ring control,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,10,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,ring control,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,10,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,ring control,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,10,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,ring control,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,10,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,ring control,,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,10,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,ring control,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,10,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,ring control,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,10,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,ring control,,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,11,Monday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,ring control,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,11,Monday,PM,NEW-boxing-skill-ring-control,"Phase 1 — Foundation / Novice — Boxing skill session, ring control, 90 minutes",90,ring control,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,11,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,ring control,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,11,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,ring control,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,11,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,ring control,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,11,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,ring control,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,11,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,ring control,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,11,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,ring control,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,11,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,ring control,,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,11,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,ring control,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,11,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,ring control,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,11,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,ring control,,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,12,Monday,AM,NEW-sprints-40,"Phase 1 — Foundation / Novice — Conditioning session, sprints, 40 minutes",40,ring control,yes,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,12,Monday,PM,NEW-boxing-skill-ring-control,"Phase 1 — Foundation / Novice — Boxing skill session, ring control, 90 minutes",90,ring control,yes,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,12,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,ring control,yes,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,12,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,ring control,yes,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,12,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,ring control,yes,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,12,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,ring control,yes,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,12,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,ring control,yes,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,12,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,ring control,yes,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,12,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,ring control,yes,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,12,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,ring control,yes,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,12,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,ring control,yes,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,12,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,ring control,yes,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,13,Monday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,slip and lead hook,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,13,Monday,PM,NEW-boxing-skill-slip-and-hook,"Phase 1 — Foundation / Novice — Boxing skill session, slip and lead hook, 90 minutes",90,slip and lead hook,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,13,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,slip and lead hook,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,13,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,slip and lead hook,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,13,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,slip and lead hook,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,13,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,slip and lead hook,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,13,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,slip and lead hook,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,13,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,slip and lead hook,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,13,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,slip and lead hook,,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,13,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,slip and lead hook,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,13,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,slip and lead hook,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,13,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,slip and lead hook,,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,14,Monday,AM,NEW-sprints-40,"Phase 1 — Foundation / Novice — Conditioning session, sprints, 40 minutes",40,slip and lead hook,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,14,Monday,PM,NEW-boxing-skill-slip-and-hook,"Phase 1 — Foundation / Novice — Boxing skill session, slip and lead hook, 90 minutes",90,slip and lead hook,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,14,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,slip and lead hook,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,14,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,slip and lead hook,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,14,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,slip and lead hook,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,14,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,slip and lead hook,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,14,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,slip and lead hook,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,14,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,slip and lead hook,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,14,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,slip and lead hook,,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,14,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,slip and lead hook,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,14,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,slip and lead hook,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,14,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,slip and lead hook,,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,15,Monday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,slip and lead hook,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,15,Monday,PM,NEW-boxing-skill-slip-and-hook,"Phase 1 — Foundation / Novice — Boxing skill session, slip and lead hook, 90 minutes",90,slip and lead hook,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,15,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,slip and lead hook,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,15,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,slip and lead hook,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,15,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,slip and lead hook,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,15,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,slip and lead hook,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,15,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,slip and lead hook,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,15,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,slip and lead hook,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,15,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,slip and lead hook,,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,15,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,slip and lead hook,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,15,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,slip and lead hook,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,15,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,slip and lead hook,,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,16,Monday,AM,NEW-sprints-40,"Phase 1 — Foundation / Novice — Conditioning session, sprints, 40 minutes",40,slip and lead hook,yes,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,16,Monday,PM,NEW-boxing-skill-slip-and-hook,"Phase 1 — Foundation / Novice — Boxing skill session, slip and lead hook, 90 minutes",90,slip and lead hook,yes,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,16,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,slip and lead hook,yes,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,16,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,slip and lead hook,yes,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,16,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,slip and lead hook,yes,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,16,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,slip and lead hook,yes,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,16,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,slip and lead hook,yes,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,16,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,slip and lead hook,yes,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,16,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,slip and lead hook,yes,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,16,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,slip and lead hook,yes,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,16,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,slip and lead hook,yes,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,16,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,slip and lead hook,yes,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,17,Monday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,rear hook and uppercut,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,17,Monday,PM,NEW-boxing-skill-rear-hook-and-uppercut,"Phase 1 — Foundation / Novice — Boxing skill session, rear hook and uppercut, 90 minutes",90,rear hook and uppercut,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,17,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,rear hook and uppercut,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,17,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,rear hook and uppercut,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,17,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,rear hook and uppercut,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,17,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,rear hook and uppercut,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,17,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,rear hook and uppercut,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,17,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,rear hook and uppercut,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,17,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,rear hook and uppercut,,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,17,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,rear hook and uppercut,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,17,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,rear hook and uppercut,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,17,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,rear hook and uppercut,,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,18,Monday,AM,NEW-sprints-40,"Phase 1 — Foundation / Novice — Conditioning session, sprints, 40 minutes",40,rear hook and uppercut,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,18,Monday,PM,NEW-boxing-skill-rear-hook-and-uppercut,"Phase 1 — Foundation / Novice — Boxing skill session, rear hook and uppercut, 90 minutes",90,rear hook and uppercut,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,18,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,rear hook and uppercut,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,18,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,rear hook and uppercut,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,18,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,rear hook and uppercut,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,18,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,rear hook and uppercut,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,18,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,rear hook and uppercut,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,18,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,rear hook and uppercut,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,18,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,rear hook and uppercut,,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,18,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,rear hook and uppercut,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,18,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,rear hook and uppercut,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,18,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,rear hook and uppercut,,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,19,Monday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,rear hook and uppercut,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,19,Monday,PM,NEW-boxing-skill-rear-hook-and-uppercut,"Phase 1 — Foundation / Novice — Boxing skill session, rear hook and uppercut, 90 minutes",90,rear hook and uppercut,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,19,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,rear hook and uppercut,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,19,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,rear hook and uppercut,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,19,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,rear hook and uppercut,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,19,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,rear hook and uppercut,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,19,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,rear hook and uppercut,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,19,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,rear hook and uppercut,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,19,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,rear hook and uppercut,,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,19,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,rear hook and uppercut,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,19,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,rear hook and uppercut,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,19,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,rear hook and uppercut,,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,20,Monday,AM,NEW-sprints-40,"Phase 1 — Foundation / Novice — Conditioning session, sprints, 40 minutes",40,rear hook and uppercut,yes,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,20,Monday,PM,NEW-boxing-skill-rear-hook-and-uppercut,"Phase 1 — Foundation / Novice — Boxing skill session, rear hook and uppercut, 90 minutes",90,rear hook and uppercut,yes,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,20,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,rear hook and uppercut,yes,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,20,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,rear hook and uppercut,yes,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,20,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,rear hook and uppercut,yes,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,20,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,rear hook and uppercut,yes,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,20,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,rear hook and uppercut,yes,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,20,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,rear hook and uppercut,yes,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,20,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,rear hook and uppercut,yes,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,20,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,rear hook and uppercut,yes,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,20,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,rear hook and uppercut,yes,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,20,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,rear hook and uppercut,yes,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,21,Monday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,"defend, then answer",,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,21,Monday,PM,NEW-boxing-skill-defend-then-answer,"Phase 1 — Foundation / Novice — Boxing skill session, defend then answer, 90 minutes",90,"defend, then answer",,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,21,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,"defend, then answer",,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,21,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,"defend, then answer",,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,21,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,"defend, then answer",,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,21,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,"defend, then answer",,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,21,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,"defend, then answer",,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,21,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,"defend, then answer",,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,21,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,"defend, then answer",,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,21,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,"defend, then answer",,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,21,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,"defend, then answer",,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,21,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,"defend, then answer",,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,22,Monday,AM,NEW-sprints-40,"Phase 1 — Foundation / Novice — Conditioning session, sprints, 40 minutes",40,"defend, then answer",,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,22,Monday,PM,NEW-boxing-skill-defend-then-answer,"Phase 1 — Foundation / Novice — Boxing skill session, defend then answer, 90 minutes",90,"defend, then answer",,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,22,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,"defend, then answer",,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,22,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,"defend, then answer",,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,22,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,"defend, then answer",,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,22,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,"defend, then answer",,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,22,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,"defend, then answer",,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,22,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,"defend, then answer",,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,22,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,"defend, then answer",,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,22,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,"defend, then answer",,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,22,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,"defend, then answer",,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,22,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,"defend, then answer",,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,23,Monday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,"defend, then answer",,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,23,Monday,PM,NEW-boxing-skill-defend-then-answer,"Phase 1 — Foundation / Novice — Boxing skill session, defend then answer, 90 minutes",90,"defend, then answer",,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,23,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,"defend, then answer",,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,23,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,"defend, then answer",,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,23,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,"defend, then answer",,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,23,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,"defend, then answer",,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,23,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,"defend, then answer",,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,23,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,"defend, then answer",,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,23,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,"defend, then answer",,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,23,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,"defend, then answer",,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,23,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,"defend, then answer",,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,23,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,"defend, then answer",,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,24,Monday,AM,NEW-sprints-40,"Phase 1 — Foundation / Novice — Conditioning session, sprints, 40 minutes",40,"defend, then answer",yes,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,24,Monday,PM,NEW-boxing-skill-defend-then-answer,"Phase 1 — Foundation / Novice — Boxing skill session, defend then answer, 90 minutes",90,"defend, then answer",yes,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,24,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,"defend, then answer",yes,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,24,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,"defend, then answer",yes,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,24,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,"defend, then answer",yes,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,24,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,"defend, then answer",yes,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,24,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,"defend, then answer",yes,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,24,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,"defend, then answer",yes,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,24,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,"defend, then answer",yes,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,24,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,"defend, then answer",yes,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,24,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,"defend, then answer",yes,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,24,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,"defend, then answer",yes,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,25,Monday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,body and feints,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,25,Monday,PM,NEW-boxing-skill-body-and-feints,"Phase 1 — Foundation / Novice — Boxing skill session, body shots and feints, 90 minutes",90,body and feints,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,25,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,body and feints,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,25,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,body and feints,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,25,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,body and feints,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,25,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,body and feints,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,25,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,body and feints,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,25,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,body and feints,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,25,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,body and feints,,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,25,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,body and feints,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,25,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,body and feints,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,25,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,body and feints,,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,26,Monday,AM,NEW-sprints-40,"Phase 1 — Foundation / Novice — Conditioning session, sprints, 40 minutes",40,body and feints,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,26,Monday,PM,NEW-boxing-skill-body-and-feints,"Phase 1 — Foundation / Novice — Boxing skill session, body shots and feints, 90 minutes",90,body and feints,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,26,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,body and feints,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,26,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,body and feints,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,26,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,body and feints,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,26,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,body and feints,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,26,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,body and feints,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,26,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,body and feints,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,26,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,body and feints,,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,26,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,body and feints,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,26,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,body and feints,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,26,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,body and feints,,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,27,Monday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,body and feints,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,27,Monday,PM,NEW-boxing-skill-body-and-feints,"Phase 1 — Foundation / Novice — Boxing skill session, body shots and feints, 90 minutes",90,body and feints,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,27,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,body and feints,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,27,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,body and feints,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,27,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,body and feints,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,27,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,body and feints,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,27,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,body and feints,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,27,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,body and feints,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,27,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,body and feints,,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,27,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,body and feints,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,27,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,body and feints,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,27,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,body and feints,,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,28,Monday,AM,NEW-sprints-40,"Phase 1 — Foundation / Novice — Conditioning session, sprints, 40 minutes",40,body and feints,yes,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,28,Monday,PM,NEW-boxing-skill-body-and-feints,"Phase 1 — Foundation / Novice — Boxing skill session, body shots and feints, 90 minutes",90,body and feints,yes,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,28,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,body and feints,yes,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,28,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,body and feints,yes,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,28,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,body and feints,yes,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,28,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,body and feints,yes,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,28,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,body and feints,yes,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,28,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,body and feints,yes,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,28,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,body and feints,yes,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,28,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,body and feints,yes,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,28,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,body and feints,yes,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,28,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,body and feints,yes,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,29,Monday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,longer combinations,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,29,Monday,PM,NEW-boxing-skill-longer-combinations,"Phase 1 — Foundation / Novice — Boxing skill session, longer combinations, 90 minutes",90,longer combinations,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,29,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,longer combinations,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,29,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,longer combinations,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,29,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,longer combinations,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,29,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,longer combinations,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,29,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,longer combinations,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,29,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,longer combinations,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,29,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,longer combinations,,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,29,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,longer combinations,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,29,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,longer combinations,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,29,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,longer combinations,,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,30,Monday,AM,NEW-sprints-40,"Phase 1 — Foundation / Novice — Conditioning session, sprints, 40 minutes",40,longer combinations,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,30,Monday,PM,NEW-boxing-skill-longer-combinations,"Phase 1 — Foundation / Novice — Boxing skill session, longer combinations, 90 minutes",90,longer combinations,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,30,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,longer combinations,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,30,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,longer combinations,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,30,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,longer combinations,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,30,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,longer combinations,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,30,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,longer combinations,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,30,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,longer combinations,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,30,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,longer combinations,,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,30,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,longer combinations,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,30,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,longer combinations,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,30,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,longer combinations,,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,31,Monday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,longer combinations,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,31,Monday,PM,NEW-boxing-skill-longer-combinations,"Phase 1 — Foundation / Novice — Boxing skill session, longer combinations, 90 minutes",90,longer combinations,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,31,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,longer combinations,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,31,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,longer combinations,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,31,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,longer combinations,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,31,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,longer combinations,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,31,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,longer combinations,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,31,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,longer combinations,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,31,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,longer combinations,,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,31,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,longer combinations,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,31,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,longer combinations,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,31,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,longer combinations,,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,32,Monday,AM,NEW-sprints-40,"Phase 1 — Foundation / Novice — Conditioning session, sprints, 40 minutes",40,longer combinations,yes,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,32,Monday,PM,NEW-boxing-skill-longer-combinations,"Phase 1 — Foundation / Novice — Boxing skill session, longer combinations, 90 minutes",90,longer combinations,yes,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,32,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,longer combinations,yes,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,32,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,longer combinations,yes,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,32,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,longer combinations,yes,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,32,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,longer combinations,yes,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,32,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,longer combinations,yes,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,32,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,longer combinations,yes,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,32,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,longer combinations,yes,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,32,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,longer combinations,yes,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,32,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,longer combinations,yes,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,32,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,longer combinations,yes,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,33,Monday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,pivots and angles,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,33,Monday,PM,NEW-boxing-skill-pivots-and-angles,"Phase 1 — Foundation / Novice — Boxing skill session, pivots and angles, 90 minutes",90,pivots and angles,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,33,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,pivots and angles,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,33,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,pivots and angles,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,33,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,pivots and angles,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,33,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,pivots and angles,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,33,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,pivots and angles,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,33,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,pivots and angles,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,33,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,pivots and angles,,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,33,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,pivots and angles,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,33,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,pivots and angles,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,33,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,pivots and angles,,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,34,Monday,AM,NEW-sprints-40,"Phase 1 — Foundation / Novice — Conditioning session, sprints, 40 minutes",40,pivots and angles,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,34,Monday,PM,NEW-boxing-skill-pivots-and-angles,"Phase 1 — Foundation / Novice — Boxing skill session, pivots and angles, 90 minutes",90,pivots and angles,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,34,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,pivots and angles,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,34,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,pivots and angles,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,34,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,pivots and angles,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,34,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,pivots and angles,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,34,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,pivots and angles,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,34,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,pivots and angles,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,34,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,pivots and angles,,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,34,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,pivots and angles,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,34,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,pivots and angles,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,34,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,pivots and angles,,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,35,Monday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,pivots and angles,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,35,Monday,PM,NEW-boxing-skill-pivots-and-angles,"Phase 1 — Foundation / Novice — Boxing skill session, pivots and angles, 90 minutes",90,pivots and angles,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,35,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,pivots and angles,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,35,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,pivots and angles,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,35,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,pivots and angles,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,35,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,pivots and angles,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,35,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,pivots and angles,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,35,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,pivots and angles,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,35,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,pivots and angles,,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,35,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,pivots and angles,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,35,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,pivots and angles,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,35,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,pivots and angles,,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,36,Monday,AM,NEW-sprints-40,"Phase 1 — Foundation / Novice — Conditioning session, sprints, 40 minutes",40,pivots and angles,yes,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,36,Monday,PM,NEW-boxing-skill-pivots-and-angles,"Phase 1 — Foundation / Novice — Boxing skill session, pivots and angles, 90 minutes",90,pivots and angles,yes,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,36,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,pivots and angles,yes,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,36,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,pivots and angles,yes,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,36,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,pivots and angles,yes,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,36,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,pivots and angles,yes,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,36,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,pivots and angles,yes,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,36,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,pivots and angles,yes,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,36,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,pivots and angles,yes,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,36,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,pivots and angles,yes,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,36,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,pivots and angles,yes,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,36,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,pivots and angles,yes,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,37,Monday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,weakest topic,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,37,Monday,PM,wtp_c2c4bec001a56b,"Phase 1 — Foundation / Novice — Boxing skill session, 90 minutes (months 3–9)",90,weakest topic,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,37,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,weakest topic,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,37,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,weakest topic,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,37,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,weakest topic,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,37,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,weakest topic,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,37,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,weakest topic,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,37,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,weakest topic,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,37,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,weakest topic,,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,37,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,weakest topic,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,37,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,weakest topic,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,37,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,weakest topic,,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,38,Monday,AM,NEW-sprints-40,"Phase 1 — Foundation / Novice — Conditioning session, sprints, 40 minutes",40,weakest topic,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,38,Monday,PM,wtp_c2c4bec001a56b,"Phase 1 — Foundation / Novice — Boxing skill session, 90 minutes (months 3–9)",90,weakest topic,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,38,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,weakest topic,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,38,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,weakest topic,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,38,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,weakest topic,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,38,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,weakest topic,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,38,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,weakest topic,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,38,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,weakest topic,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,38,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,weakest topic,,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,38,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,weakest topic,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,38,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,weakest topic,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,38,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,weakest topic,,wtp_485b1e28f6cf9a
+trk_eaa2ecb5091bff,3,Scenario C,39,Monday,AM,wtp_6de6cb7607bb2b,"Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)",45,weakest topic,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,39,Monday,PM,wtp_c2c4bec001a56b,"Phase 1 — Foundation / Novice — Boxing skill session, 90 minutes (months 3–9)",90,weakest topic,,wtp_e3aa9cda9f1675
+trk_eaa2ecb5091bff,3,Scenario C,39,Tuesday,AM,wtp_363e43d4f3f870,"Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)",70,weakest topic,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,39,Tuesday,PM,wtp_6664906527b540,Phase 1 — Foundation / Novice — Scenario C Tuesday,75,weakest topic,,wtp_6664906527b540
+trk_eaa2ecb5091bff,3,Scenario C,39,Wednesday,AM,NEW-mobility-and-neck-25,"Phase 1 — Foundation / Novice — Mobility and neck, 25 minutes",25,weakest topic,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,39,Wednesday,PM,wtp_c4ce7036fc104d,Phase 1 — Foundation / Novice — Scenario C Wednesday,75,weakest topic,,wtp_c4ce7036fc104d
+trk_eaa2ecb5091bff,3,Scenario C,39,Thursday,AM,NEW-strength-upper-explosive-70,"Phase 1 — Foundation / Novice — Strength session, upper explosive, 70 minutes",70,weakest topic,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,39,Thursday,PM,wtp_43010f10a6b0b3,Phase 1 — Foundation / Novice — Scenario C Thursday,75,weakest topic,,wtp_43010f10a6b0b3
+trk_eaa2ecb5091bff,3,Scenario C,39,Friday,PM,wtp_040289603033b6,"Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)",75,weakest topic,,wtp_4d5eb0ed94d617
+trk_eaa2ecb5091bff,3,Scenario C,39,Saturday,AM,NEW-restoration-40,"Phase 1 — Foundation / Novice — Restoration, 40 minutes",40,weakest topic,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,39,Saturday,PM,wtp_d359ba85193b3b,Phase 1 — Foundation / Novice — Scenario C Saturday,90,weakest topic,,wtp_d359ba85193b3b
+trk_eaa2ecb5091bff,3,Scenario C,39,Sunday,AM,wtp_485b1e28f6cf9a,Phase 1 — Foundation / Novice — Scenario C Sunday,20,weakest topic,,wtp_485b1e28f6cf9a
