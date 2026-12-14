@@ -360,7 +360,9 @@ describe('FILMCAP-1: a failed upload keeps the recording', () => {
     });
     expect(recorderInstances).toHaveLength(1);
     expect(screen.getByTestId('held-panel')).toHaveFocus();
-    expect(screen.getByRole('alert')).toHaveTextContent(/still being kept/);
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'A recording that did not upload is still being kept. Try it again, or save it to this phone and then discard it here, before recording another.',
+    );
   });
 
   test('FILMCAP-1 the saved file is named for Film Study, never shadow-capture', async () => {

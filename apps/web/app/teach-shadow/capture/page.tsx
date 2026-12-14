@@ -1044,7 +1044,7 @@ export default function TeachShadowCapturePage() {
                 ) : null}
                 {movedOnNotice ? (
                   <p role="status" className="t-body mt-[var(--s2)]" data-testid="moved-on-elsewhere">
-                    This session had already moved on. This is the take that is open now.
+                    The next take was already open. This is the take that is open now.
                   </p>
                 ) : null}
                 {sessionJoined && leaveWaitReason ? (

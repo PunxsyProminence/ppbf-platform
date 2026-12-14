@@ -1712,7 +1712,7 @@ describe('FILMCAP-1: a held file and the take it belongs to', () => {
 
     expect(sessionPosts.at(-1)).toEqual({ action: 'advance_take', recording_session_id: 'rs-1', capture_take_id: 'take-1' });
     expect(await screen.findByTestId('moved-on-elsewhere')).toHaveTextContent(
-      'This session had already moved on. This is the take that is open now.',
+      'The next take was already open. This is the take that is open now.',
     );
     expect(screen.getByText(/Take 3 ·/)).toBeInTheDocument();
   });
