@@ -148,7 +148,8 @@ describe('the board in the coach workspace', () => {
     });
     await act(async () => {});
   };
-  const board_ = () => screen.getByLabelText("Today's classes");
+  // The floor: the class shown on the board (CHALKBOARD-1 PR b), and the rest of today's list under it.
+  const board_ = () => screen.getByRole('region', { name: 'The floor' });
 
   it('draws today\'s class from the one read, and drops it when its end passes (redrawn by the timeout, not by a read)', async () => {
     schedule = [async () => jsonResponse({ classes: [cls('a', '15:00', '16:00', { plan_name: 'Plan A' })] })];
@@ -199,7 +200,7 @@ describe('the board in the coach workspace', () => {
     expect(board_().querySelector('a[href="/coach/class?class=a"]')).not.toBeNull();
     await act(async () => { await jest.advanceTimersByTimeAsync(10 * 60_000 + 100); });
     expect(board_()).toHaveTextContent(BOARD_WORDS.cancelled);
-    expect(board_().querySelector('a')).toBeNull();
+    expect(board_().querySelector('a[href^="/coach/class?class="]')).toBeNull();
   });
 
   it('after a failed read past midnight the list below does not show yesterday\'s class as today\'s, and says it may be old', async () => {

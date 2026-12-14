@@ -108,9 +108,23 @@ export const W = {
   nobodyFlagged: { holds: 'no holds', restrictions: 'no restrictions', both: 'nobody flagged' },
   whosHere: "Who's here",
   hereCount: (n: number, of: number) => `${n} of ${of}`,
+  /* With no due number yet (PR d brings one): the tags on Here, never "of" the roster. */
+  hereNow: (n: number) => `${n} here`,
+  /* The other side of a tag, from the register (the coach home's roster rows, CoachWorkspace.tsx). */
+  away: {
+    notHereYet: 'Not here yet',
+    noMarkYet: 'No mark yet',
+    absent: 'Absent',
+    excused: 'Excused',
+    notYourAthlete: 'Not your athlete',
+    registerUnavailable: 'Register unavailable',
+    registerLoading: 'Loading the register',
+  },
   nobodyDue: 'Nobody is due today. Anyone who walks in shows up here.',
 
   dialNotRead: 'Not read',
+  dialLoading: '…',
+  dialSrLoading: (label: string) => `${label}: still reading.`,
   dialNone: 'No class',
   dialOf: (value: number, of: number) => `${value} of ${of}`,
   dialSr: (label: string, text: string) => `${label}: ${text}.`,

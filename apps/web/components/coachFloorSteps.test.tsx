@@ -192,7 +192,9 @@ describe('the steps on the board in the coach workspace', () => {
     await mount();
     expect(scriptCalls).toEqual(['S-a']);
     expect(steps()).toHaveTextContent('Workout: Plan S-a for Class a');
-    expect(steps()).toHaveTextContent('Step 1: 0-5 min | No contact');
+    // CHALKBOARD-1 PR b: the step's line on the slate, its minutes and its contact under its name.
+    expect(steps()).toHaveTextContent('Step 1');
+    expect(steps()).toHaveTextContent('0-5 min, No contact');
     expect(steps()).not.toHaveTextContent('Stay long.');
     fireEvent.click(screen.getByRole('button', { name: /Step 1/ }));
     expect(steps()).toHaveTextContent('Stay long.');
