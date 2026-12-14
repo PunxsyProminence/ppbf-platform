@@ -148,11 +148,26 @@ describe('35A-F3: the app closed it, said in both places', () => {
     await appCloses();
     updateAnswer = () => jsonResponse({ error: 'Refused for the test' }, false, 400);
     await openEndForm();
+    fireEvent.click(screen.getByRole('button', { name: EFFORT(7) }));
     fireEvent.click(screen.getByRole('button', { name: 'End training' }));
     await flush();
     expect(updates).toHaveLength(1);
     expect(screen.queryAllByText(/still going/)).toHaveLength(0);
     expect(screen.getAllByText(/That did not take: Refused for the test\. The app closed this session, and your answers are still here\./).length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: EFFORT(7) })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('a server error on the closed session is not known, not "did not take"', async () => {
+    await openDashboard();
+    await appCloses();
+    updateAnswer = () => jsonResponse({ error: 'Bad gateway' }, false, 502);
+    await openEndForm();
+    fireEvent.click(screen.getByRole('button', { name: EFFORT(7) }));
+    fireEvent.click(screen.getByRole('button', { name: 'End training' }));
+    await flush();
+    expect(screen.queryAllByText(/did not take/)).toHaveLength(0);
+    expect(screen.getAllByText(/It is not known whether your answers were saved\. The app closed this session\./).length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: EFFORT(7) })).toHaveAttribute('aria-pressed', 'true');
   });
 
   test('a lost reply on the closed session says the answers are not known to be saved', async () => {

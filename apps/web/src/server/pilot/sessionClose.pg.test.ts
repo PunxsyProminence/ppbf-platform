@@ -847,6 +847,43 @@ describe('End training on a session that is already closed (ATHEND-1, 35A-F1)', 
     }
   });
 
+  test("an open row's first close writes the athlete's blanks as sent, over older values", async () => {
+    const client = await freshDatabase('athend_first_close');
+    try {
+      await applyMigrationTransaction(client, migrationSql);
+      activeClient = client;
+      await upsertSession(ORG_ID, session({ session_id: 'first', date: '2026-10-06' }), { mode: 'create' });
+      await storeAnswers(client, 'first', { ...STORED, rpe: '5', rpe_method: 'UNKNOWN' });
+      await upsertSession(ORG_ID, endTraining('first', {}), ATHLETE_UPDATE, { closedBy: 'athlete' });
+      expect(await answersOf(client, 'first')).toEqual({ rpe: null, rpe_method: 'UNKNOWN', duration_minutes: null, session_type: null, enjoyment: null });
+      expect((await readClose(client, 'first')).close_method).toBe('athlete_check_out');
+    } finally {
+      await client.end();
+    }
+  });
+
+  test("the athlete's note write on a closed row keeps every stored answer", async () => {
+    const client = await freshDatabase('athend_note_write');
+    try {
+      await applyMigrationTransaction(client, migrationSql);
+      activeClient = client;
+      await insertAutoClosed(client, 'note', {
+        checked_out_at: '2026-10-06T19:20:00Z', close_method: 'auto_inactivity',
+        last_activity_at: '2026-10-06T19:00:00Z', inactivity_minutes: 20,
+      });
+      await storeAnswers(client, 'note');
+      const noteWrite = validateSessionPayload(JSON.parse(JSON.stringify(session({
+        session_id: 'note', notes: 'shared after', completed_flag: false, date: '2026-10-06',
+        created_at: '2026-10-06T18:00:00Z',
+      }))));
+      await upsertSession(ORG_ID, noteWrite, ATHLETE_UPDATE, { closedBy: 'athlete' });
+      expect(await answersOf(client, 'note')).toEqual(STORED);
+      expect((await client.query(`select notes from pilot.sessions where session_id = 'note'`)).rows[0].notes).toBe('shared after');
+    } finally {
+      await client.end();
+    }
+  });
+
   test('a staff correction that clears a value on a closed session still clears it', async () => {
     const client = await freshDatabase('athend_staff_clear');
     try {

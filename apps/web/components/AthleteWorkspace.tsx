@@ -3051,6 +3051,10 @@ export default function AthleteWorkspace() {
       });
 
       if (!response.ok) {
+        // A 5xx may have committed before the reply was lost: not known, never
+        // "did not take" (ATHEND-1 review; saveFailureWords.ts). Only a 4xx is
+        // the server refusing.
+        if (response.status >= 500) throw new Error('no usable answer');
         const payload = (await response.json().catch(() => ({}))) as { error?: string };
         throw new SaveRefusal(payload.error || '');
       }
@@ -3109,7 +3113,7 @@ export default function AthleteWorkspace() {
       const failure = closedByApp
         ? (isConnectionDrop(error)
           ? connectionDroppedLine('your answers were saved', 'The app closed this session. Press End training again, and tell a coach anything they need to know.')
-          : `That did not take${reason}${reason.endsWith('.') ? '' : '.'} The app closed this session, and your answers are still here. `
+          : `That did not take${reason}${/[.!?]$/.test(reason) ? '' : '.'} The app closed this session, and your answers are still here. `
             + 'Press End training again, and tell a coach anything they need to know.')
         : isConnectionDrop(error)
           ? connectionDroppedLine('your training was ended', 'It may still be going. Press End training again, and tell a coach anything they need to know.')
