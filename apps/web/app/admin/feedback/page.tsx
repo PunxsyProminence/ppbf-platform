@@ -53,15 +53,15 @@ const REQUEST_DEADLINE_MS = 20_000;
 
 type Answer = { kind: 'answered'; ok: boolean; status: number; body: unknown } | { kind: 'lost' };
 
-/** One request under one deadline, the body included. A dropped connection or the deadline is 'lost': not known. */
+/** One request under one deadline, the body included. No status by the deadline, or a dropped connection, is 'lost': not known. */
 async function requestWithDeadline(url: string, init: RequestInit): Promise<Answer> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_DEADLINE_MS);
   try {
     const response = await fetch(url, { ...init, signal: controller.signal });
+    // The status has arrived: whatever happens to the body now, this is an answer (a 2xx send is done).
     const body: unknown = await response.json().catch(() => undefined);
-    if (controller.signal.aborted) return { kind: 'lost' };
-    return { kind: 'answered', ok: response.ok, status: response.status, body };
+    return { kind: 'answered', ok: response.ok, status: response.status, body: controller.signal.aborted ? undefined : body };
   } catch {
     return { kind: 'lost' };
   } finally {
@@ -93,18 +93,18 @@ function triageBadge(status: TriageStatus): { className: string; glyph: string }
 interface SubmissionCardProps {
   readonly item: FeedbackItem;
   readonly scope: Scope;
-  readonly onTriage: (submissionId: string, status: TriageStatus, note: string) => Promise<TriageResult>;
+  /** Sends this report's status and its typed note; the page keeps the note, the answer and the saving mark. */
+  readonly onSave: (status: TriageStatus) => void;
+  /** Kept by the page by report, so a re-read that moves the card never loses them. */
+  readonly note: string;
+  readonly setNote: (update: (current: string) => string) => void;
+  readonly answerLine: string;
+  readonly isSaving: boolean;
 }
 
-function SubmissionCard({ item, scope, onTriage }: SubmissionCardProps) {
+function SubmissionCard({ item, scope, onSave, note, setNote, answerLine, isSaving }: SubmissionCardProps) {
   const isSafeguarding = item.route === 'safeguarding';
   const [status, setStatus] = useState<TriageStatus>(item.triage_status);
-  const [note, setNote] = useState('');
-  const [isSaving, setIsSaving] = useState(false);
-  // Set before the first await, so a second press that lands before React re-renders sends nothing.
-  const savingRef = useRef(false);
-  // The answer to this card's last save, shown on this card and nowhere else.
-  const [answerLine, setAnswerLine] = useState('');
 
   const statusBadge = triageBadge(item.triage_status);
 
@@ -186,7 +186,10 @@ function SubmissionCard({ item, scope, onTriage }: SubmissionCardProps) {
           <textarea
             aria-label={`Note for submission ${item.submission_id}`}
             value={note}
-            onChange={(event) => setNote(event.target.value)}
+            onChange={(event) => {
+              const value = event.target.value;
+              setNote(() => value);
+            }}
             placeholder="What was done about it"
             className="textarea h-20"
           />
@@ -195,23 +198,7 @@ function SubmissionCard({ item, scope, onTriage }: SubmissionCardProps) {
             type="button"
             aria-disabled={isSaving}
             aria-busy={isSaving}
-            onClick={() => {
-              if (savingRef.current) return;
-              savingRef.current = true;
-              setIsSaving(true);
-              setAnswerLine('');
-              const sent = note;
-              void onTriage(item.submission_id, status, sent)
-                .then((result) => {
-                  setAnswerLine(result.line);
-                  // Only a save that landed clears the note, and only if the box still holds what was sent.
-                  if (result.landed) setNote((current) => (current === sent ? '' : current));
-                })
-                .finally(() => {
-                  savingRef.current = false;
-                  setIsSaving(false);
-                });
-            }}
+            onClick={() => onSave(status)}
             className="btn w-full"
           >
             {isSaving ? 'Saving…' : 'Save Triage'}
@@ -238,6 +225,19 @@ export default function FeedbackTriagePage() {
   const [isLoaded, setIsLoaded] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const newestRead = useRef(0);
+  // Typed triage notes, answers and saves by report, so a card that moves or leaves on a re-read keeps them.
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const notesRef = useRef<Record<string, string>>({});
+  const [answerLines, setAnswerLines] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState<ReadonlySet<string>>(new Set());
+  // Set before the first await, so a second press that lands before React re-renders sends nothing.
+  const savingRef = useRef(new Set<string>());
+  const noteSetter = useCallback((submissionId: string) => (update: (current: string) => string) => {
+    const next = { ...notesRef.current, [submissionId]: update(notesRef.current[submissionId] ?? '') };
+    if (!next[submissionId]) delete next[submissionId];
+    notesRef.current = next;
+    setNotes(next);
+  }, []);
 
   const setLists = useCallback((nextItems: FeedbackItem[], nextClosed: FeedbackItem[]) => {
     itemsRef.current = nextItems;
@@ -295,13 +295,36 @@ export default function FeedbackTriagePage() {
   const safeguarding = useMemo(() => items.filter((item) => item.route === 'safeguarding'), [items]);
   const product = useMemo(() => items.filter((item) => item.route !== 'safeguarding'), [items]);
   // A closed report is shown when asked for; one re-opened here stays on screen whatever the control says.
+  // A report with a note typed on it stays shown too.
   const closedShown = useMemo(
-    () => closed.filter((item) => showClosed || OPEN_STATUSES.has(item.triage_status)),
-    [closed, showClosed],
+    () => closed.filter((item) => showClosed || OPEN_STATUSES.has(item.triage_status) || Boolean(notes[item.submission_id]?.trim())),
+    [closed, showClosed, notes],
+  );
+  // A note typed on a report the newest list no longer holds: kept on screen, never dropped without a word.
+  const notesNotSent = useMemo(
+    () => Object.entries(notes).filter(([id, text]) => text.trim() && !allRows.some((item) => item.submission_id === id)),
+    [notes, allRows],
   );
 
   const statusNow = (submissionId: string): TriageStatus | null =>
     [...itemsRef.current, ...closedRef.current].find((item) => item.submission_id === submissionId)?.triage_status ?? null;
+
+  async function saveTriage(submissionId: string, status: TriageStatus) {
+    if (savingRef.current.has(submissionId)) return;
+    savingRef.current.add(submissionId);
+    setSaving(new Set(savingRef.current));
+    setAnswerLines((current) => ({ ...current, [submissionId]: '' }));
+    const sent = notesRef.current[submissionId] ?? '';
+    try {
+      const result = await handleTriage(submissionId, status, sent);
+      setAnswerLines((current) => ({ ...current, [submissionId]: result.line }));
+      // Only a save that landed clears the note, and only if the box still holds what was sent.
+      if (result.landed) noteSetter(submissionId)((current) => (current === sent ? '' : current));
+    } finally {
+      savingRef.current.delete(submissionId);
+      setSaving(new Set(savingRef.current));
+    }
+  }
 
   async function handleTriage(submissionId: string, status: TriageStatus, note: string): Promise<TriageResult> {
     const answer = await requestWithDeadline(`${apiBase()}/api/pilot/feedback/triage`, {
@@ -392,10 +415,23 @@ export default function FeedbackTriagePage() {
             ) : null}
           </header>
 
-          {safeguarding.length > 0 ? (
+          {notesNotSent.map(([id, text]) => (
+            <div key={id} role="status" className="alert alert--warning mt-[var(--s5)]">
+              <span className="alert-icon" aria-hidden="true">▲</span>
+              <div className="alert-body">
+                <p className="alert-title">No longer in the list</p>
+                <p className="alert-msg">A report you typed a note on is no longer in this list. Your note was not sent:</p>
+                <p className="t-body mt-[var(--s2)] whitespace-pre-wrap">{text}</p>
+                <button type="button" className="btn btn--ghost mt-[var(--s2)]" onClick={() => noteSetter(id)(() => '')}>
+                  Put away
+                </button>
+              </div>
+            </div>
+          ))}
+
+          {/* Counted by status over every row on the page, wherever it sits: only open safeguarding reports. None open, no banner. */}
+          {openSafeguarding > 0 ? (
             <section className="mt-[var(--s5)]">
-              {/* Counted by status over every row on the page: only open safeguarding reports. None open, no banner. */}
-              {openSafeguarding > 0 ? (
               <div className="mat-leather--raised rounded-[var(--r-lg)] border border-[color:var(--restricted)] px-[var(--s4)] py-[var(--s3)]">
                 <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>
                   {openSafeguarding === 1
@@ -407,15 +443,28 @@ export default function FeedbackTriagePage() {
                   told is: &ldquo;{FEEDBACK_ACKNOWLEDGEMENT}&rdquo; They were not promised a reply or a
                   conversation, so they do not know one is coming.
                 </p>
+                {errorMessage ? (
+                  <p className="t-body mt-[var(--s2)]">
+                    The list could not be read again, so this count is from the last list that could be read.
+                  </p>
+                ) : null}
               </div>
-              ) : null}
-              <div className="mt-[var(--s4)] grid gap-[var(--s4)]">
+            </section>
+          ) : null}
+
+          {safeguarding.length > 0 ? (
+            <section className="mt-[var(--s5)]">
+              <div className="grid gap-[var(--s4)]">
                 {safeguarding.map((item) => (
                   <SubmissionCard
                     key={item.submission_id}
                     item={item}
                     scope={scope}
-                    onTriage={handleTriage}
+                    onSave={(status) => void saveTriage(item.submission_id, status)}
+                    note={notes[item.submission_id] ?? ''}
+                    setNote={noteSetter(item.submission_id)}
+                    answerLine={answerLines[item.submission_id] ?? ''}
+                    isSaving={saving.has(item.submission_id)}
                   />
                 ))}
               </div>
@@ -433,7 +482,11 @@ export default function FeedbackTriagePage() {
                     key={item.submission_id}
                     item={item}
                     scope={scope}
-                    onTriage={handleTriage}
+                    onSave={(status) => void saveTriage(item.submission_id, status)}
+                    note={notes[item.submission_id] ?? ''}
+                    setNote={noteSetter(item.submission_id)}
+                    answerLine={answerLines[item.submission_id] ?? ''}
+                    isSaving={saving.has(item.submission_id)}
                   />
                 ))}
               </div>
@@ -463,7 +516,11 @@ export default function FeedbackTriagePage() {
                       key={item.submission_id}
                       item={item}
                       scope={scope}
-                      onTriage={handleTriage}
+                      onSave={(status) => void saveTriage(item.submission_id, status)}
+                      note={notes[item.submission_id] ?? ''}
+                      setNote={noteSetter(item.submission_id)}
+                      answerLine={answerLines[item.submission_id] ?? ''}
+                      isSaving={saving.has(item.submission_id)}
                     />
                   ))}
                 </div>

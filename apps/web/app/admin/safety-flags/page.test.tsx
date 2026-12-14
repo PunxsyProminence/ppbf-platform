@@ -593,6 +593,8 @@ describe('SAFEQUEUE-1: who a flag is about, and one draft per flag', () => {
     expect(screen.getByText(/About Rosa Delgado\) is no longer open/)).toBeTruthy();
     expect(screen.getByText(/Your note was not sent/)).toBeTruthy();
     expect(screen.getByText('Words the coach typed.')).toBeTruthy();
+    // The pressed button has gone with its card: focus goes to the line that says why, not to the top.
+    expect(document.activeElement?.textContent).toBe('A flag you were resolving is no longer open. Your note is kept below.');
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Put away' }));
     });
@@ -609,7 +611,7 @@ describe('SAFEQUEUE-1: who a flag is about, and one draft per flag', () => {
       fireEvent.click(within(cardA).getByRole('button', { name: 'Resolve flag' }));
     });
     const a = screen.getByText('code_a').closest('li') as HTMLElement;
-    expect(within(a).getByText(/Not saved: this flag is still open/)).toBeTruthy();
+    expect(within(a).getByText(/Not known whether this was saved\. The list read since still shows this flag open/)).toBeTruthy();
     expect((within(a).getByLabelText('Note (required)') as HTMLTextAreaElement).value).toBe('Note for A, long enough.');
   });
 
@@ -639,6 +641,25 @@ describe('SAFEQUEUE-1: who a flag is about, and one draft per flag', () => {
       fireEvent.click(saving);
     });
     expect(sent).toHaveLength(1);
+  });
+
+  test('a refusal on a flag that is still listed shows the server words, not "no longer open"', async () => {
+    const own = flag({ flag_id: 'flag-own', athlete_id: null, flag_code: 'code_own', subject_label: 'About Jordan Lee' });
+    global.fetch = scripted(
+      [list(own), list(own)],
+      [{ ok: false, status: 404, body: { error: 'That safety flag does not exist.', code: 'SAFETY_FLAG_NOT_FOUND' } }],
+    );
+    await act(async () => {
+      render(<SafetyFlagsBoardPage />);
+    });
+    const card = await openAndType('code_own', 'A note long enough.');
+    await act(async () => {
+      fireEvent.click(within(card).getByRole('button', { name: 'Resolve flag' }));
+    });
+    const after = screen.getByText('code_own').closest('li') as HTMLElement;
+    expect(within(after).getByText('That safety flag does not exist.')).toBeTruthy();
+    expect(screen.queryByText(/no longer open/)).toBeNull();
+    expect((within(after).getByLabelText('Note (required)') as HTMLTextAreaElement).value).toBe('A note long enough.');
   });
 
   test('a 2xx read without its list is a failed read, not an empty one', async () => {

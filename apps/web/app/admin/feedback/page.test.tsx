@@ -350,6 +350,58 @@ describe('SAFEQUEUE-1: open reports first, closed behind a control, the note and
     expect((within(card).getByLabelText(/^note for submission o1$/i) as HTMLTextAreaElement).value).toBe('');
   });
 
+  it('a typed note survives a re-read that moves its report into the hidden closed list, or out of the list', async () => {
+    let reads = 0;
+    const fetchMock = jest.fn(async (url: string) => {
+      if (String(url).includes('/triage')) throw new TypeError('Failed to fetch');
+      reads += 1;
+      return jsonResponse(reads === 1
+        ? orgQueue([item('o1', 'safeguarding', 'new', 'OPEN ONE'), item('y', 'product', 'new', 'REPORT Y'), item('z', 'product', 'new', 'REPORT Z')])
+        : orgQueue([item('o1', 'safeguarding', 'new', 'OPEN ONE')], [item('y', 'product', 'done', 'REPORT Y')]));
+    });
+    await renderPage(fetchMock);
+    const cardY = (await screen.findByText('REPORT Y')).closest('article') as HTMLElement;
+    fireEvent.change(within(cardY).getByLabelText(/^note for submission y$/i), { target: { value: 'Words on Y.' } });
+    const cardZ = screen.getByText('REPORT Z').closest('article') as HTMLElement;
+    fireEvent.change(within(cardZ).getByLabelText(/^note for submission z$/i), { target: { value: 'Words on Z.' } });
+    await typeAndSave('What was done.');
+    await screen.findByText(/Not known whether this was saved/);
+    // Y is closed now, behind "Show closed", but shown with its note.
+    const movedY = screen.getByText('REPORT Y').closest('article') as HTMLElement;
+    expect((within(movedY).getByLabelText(/^note for submission y$/i) as HTMLTextAreaElement).value).toBe('Words on Y.');
+    // Z is gone from the list: its words stay, with a line.
+    expect(screen.getByText(/no longer in this list\. Your note was not sent/)).toBeTruthy();
+    expect(screen.getByText('Words on Z.')).toBeTruthy();
+  });
+
+  it('a safeguarding report re-opened from "Show closed" brings the banner back', async () => {
+    await renderPage(jest.fn(async (url: string) => {
+      if (String(url).includes('/triage')) {
+        return jsonResponse({ ok: true, updated: true, submission: { triage_status: 'triaged', triage_note: null } });
+      }
+      return jsonResponse(orgQueue([], [item('c1', 'safeguarding', 'done', 'CLOSED ONE')]));
+    }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Show closed' }));
+    expect(screen.queryByText(/need(s)? a person today/)).toBeNull();
+    const card = screen.getByText('CLOSED ONE').closest('article') as HTMLElement;
+    fireEvent.change(within(card).getByLabelText(/^status for submission c1$/i), { target: { value: 'triaged' } });
+    fireEvent.click(within(card).getByRole('button', { name: /save triage/i }));
+    expect(await screen.findByText('1 submission needs a person today')).toBeTruthy();
+  });
+
+  it('after a failed re-read the banner says its count is from the last list read', async () => {
+    let reads = 0;
+    await renderPage(jest.fn(async (url: string) => {
+      if (String(url).includes('/triage')) throw new TypeError('Failed to fetch');
+      reads += 1;
+      if (reads > 1) throw new TypeError('Failed to fetch');
+      return jsonResponse(orgQueue([item('o1', 'safeguarding', 'new', 'OPEN ONE')]));
+    }));
+    await typeAndSave('What was done.');
+    expect(await screen.findByText(/this count is from the last list that could be read/)).toBeTruthy();
+    expect(screen.getByText('1 submission needs a person today')).toBeTruthy();
+  });
+
   it('a 2xx without its lists is a failed read, never "nobody has sent anything"', async () => {
     await renderPage(listOnly({ ok: true, scope: 'organization' }));
     expect(await screen.findByText('Unable to load submissions.')).toBeTruthy();

@@ -203,15 +203,15 @@ const REQUEST_DEADLINE_MS = 20_000;
 
 type Answer = { kind: 'answered'; ok: boolean; status: number; body: unknown } | { kind: 'lost' };
 
-/** One request under one deadline, the body included. A dropped connection or the deadline is 'lost': not known. */
+/** One request under one deadline, the body included. No status by the deadline, or a dropped connection, is 'lost': not known. */
 async function requestWithDeadline(url: string, init: RequestInit): Promise<Answer> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_DEADLINE_MS);
   try {
     const response = await fetch(url, { ...init, signal: controller.signal });
+    // The status has arrived: whatever happens to the body now, this is an answer (a 2xx send is done).
     const body: unknown = await response.json().catch(() => undefined);
-    if (controller.signal.aborted) return { kind: 'lost' };
-    return { kind: 'answered', ok: response.ok, status: response.status, body };
+    return { kind: 'answered', ok: response.ok, status: response.status, body: controller.signal.aborted ? undefined : body };
   } catch {
     return { kind: 'lost' };
   } finally {
@@ -401,15 +401,19 @@ export default function SafetyFlagsBoardPage() {
       return;
     }
 
+    const stillOpen = () => flagsRef.current.some((flag) => flag.flag_id === flagId);
     if (answer.kind === 'lost' || answer.status >= 500) {
       answerLost.current.add(flagId);
       setCardLine(flagId, 'Not known whether this was saved. Reading the list again.');
+      // 'stale' means a newer read has already been shown: what it shows is the answer too.
       const result = await reload();
-      if (result === 'shown' && flagsRef.current.some((flag) => flag.flag_id === flagId)) {
-        answerLost.current.delete(flagId);
-        setCardLine(flagId, 'Not saved: this flag is still open. Your note is kept.');
-      } else if (result === 'failed') {
+      if (result === 'failed') {
         setCardLine(flagId, 'Not known whether this was saved, and the list could not be read again. Your note is kept.');
+      } else if (stillOpen()) {
+        setCardLine(flagId, 'Not known whether this was saved. The list read since still shows this flag open. Your note is kept.');
+      } else {
+        // Its note is kept in "No longer open", as not known whether it was saved.
+        setStatusLine('A flag you were resolving is no longer open. Your note is kept below.');
       }
       setSettled((count) => count + 1);
       return;
@@ -417,9 +421,15 @@ export default function SafetyFlagsBoardPage() {
 
     const body = answer.body as { error?: string; code?: string } | undefined;
     if (answer.status === 404 || (answer.status === 409 && body?.code === 'SAFETY_FLAG_NOT_FOUND_OR_NOT_OPEN')) {
-      // Someone else resolved it. The newer list moves the typed note to "not sent".
-      setCardLine(flagId, 'This flag is no longer open. Reading the list again.');
-      await reload();
+      setCardLine(flagId, 'Reading the list again.');
+      const result = await reload();
+      if (result !== 'failed' && !stillOpen()) {
+        // Someone else resolved it: the newer list moved the typed note to "No longer open".
+        setStatusLine('A flag you were resolving is no longer open. Your note is kept below.');
+      } else {
+        // Still listed (a flag this person may see but not resolve, for one): the server's own words.
+        setCardLine(flagId, body?.error || `Resolve failed (${answer.status}).`);
+      }
       setSettled((count) => count + 1);
       return;
     }
@@ -479,7 +489,7 @@ export default function SafetyFlagsBoardPage() {
             </div>
           )}
 
-          <p ref={statusRef} tabIndex={-1} role="status" className="t-body mb-[var(--s3)] empty:hidden">{statusLine}</p>
+          <p ref={statusRef} tabIndex={-1} role="status" className="t-body mb-[var(--s3)]">{statusLine}</p>
 
           {notSent.map((item) => (
             <div key={item.flagId} className="alert alert--warning mb-[var(--s3)]" role="status">

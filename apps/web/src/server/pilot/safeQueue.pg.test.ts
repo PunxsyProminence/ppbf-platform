@@ -438,6 +438,36 @@ describe("the gym's feedback queue (real database)", () => {
   });
 });
 
+describe('staff who share a name are numbered once over open and closed (real database)', () => {
+  test("one person's open and closed reports carry the same number; the other person another", async () => {
+    const client = await freshDatabase('sq_feedback_numbers');
+    activeClient = client;
+    try {
+      await insertAccount(client, 'acct-sq-alex-1', 'coach', ORG_ID, 'alex.kim@example.test');
+      await insertAccount(client, 'acct-sq-alex-2', 'coach', ORG_ID, 'alex.kim@example.org');
+      const write = async (account: string, status: string, body: string, at: string) => {
+        await client.query(
+          `insert into pilot.feedback_submissions (organization_id, submitted_by_account_id, submitted_by_role, kind, body, route, triage_status, created_at)
+           values ($1, $2, 'coach', 'bug', $3, 'product', $4, $5::timestamptz)`,
+          [ORG_ID, account, body, status, at],
+        );
+      };
+      await write('acct-sq-alex-1', 'new', 'ONE OPEN', '2026-03-01T09:00:00Z');
+      await write('acct-sq-alex-1', 'done', 'ONE CLOSED', '2026-03-02T09:00:00Z');
+      await write('acct-sq-alex-2', 'done', 'TWO CLOSED', '2026-03-03T09:00:00Z');
+
+      const queue = await feedbackList({ queue: true });
+      const rows = [...(queue.items as Array<{ body: string; submitter_name: string }>), ...(queue.closed as Array<{ body: string; submitter_name: string }>)];
+      const label = (body: string) => rows.find((row) => row.body === body)?.submitter_name;
+      expect(label('ONE OPEN')).toBe(label('ONE CLOSED'));
+      expect(label('TWO CLOSED')).not.toBe(label('ONE OPEN'));
+      expect(JSON.stringify(rows.map((row) => row.submitter_name))).not.toContain('@');
+    } finally {
+      await client.end();
+    }
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Board escalation count
 // ---------------------------------------------------------------------------

@@ -288,24 +288,41 @@ export async function listOrganizationFeedback(
    ORGANIZATION_FEEDBACK_SQL (OD-2026-09-30-004). Same columns, same joins. */
 export const FEEDBACK_CLOSED_LIST_LIMIT = 100;
 
-const ORGANIZATION_FEEDBACK_OPEN_SQL = `${ORGANIZATION_FEEDBACK_SELECT}  where s.organization_id = $1
-    and s.triage_status in ('new', 'triaged', 'planned')
-  order by case when s.route = 'safeguarding' then 0 else 1 end, s.created_at desc, s.submission_id`;
-
-const ORGANIZATION_FEEDBACK_CLOSED_SQL = `${ORGANIZATION_FEEDBACK_SELECT}  where s.organization_id = $1
-    and s.triage_status in ('done', 'declined')
-    and ${submissionWriterNotDeletedSql('s', 'submitted_by_account_id', 'submitted_by_role')}
-  order by s.created_at desc, s.submission_id
-  limit $2`;
+// One statement, so the open and the closed part are one snapshot: a report
+// closed or re-opened while the page reads is in exactly one of them.
+const ORGANIZATION_FEEDBACK_QUEUE_SQL = `
+  select * from (
+    select q.*, 0 as queue_part,
+           row_number() over (
+             order by case when q.route = 'safeguarding' then 0 else 1 end, q.created_at desc, q.submission_id
+           ) as queue_position
+    from (${ORGANIZATION_FEEDBACK_SELECT}  where s.organization_id = $1
+        and s.triage_status in ('new', 'triaged', 'planned')) q
+    union all
+    select q.*, 1 as queue_part,
+           row_number() over (order by q.created_at desc, q.submission_id) as queue_position
+    from (${ORGANIZATION_FEEDBACK_SELECT}  where s.organization_id = $1
+        and s.triage_status in ('done', 'declined')
+        and ${submissionWriterNotDeletedSql('s', 'submitted_by_account_id', 'submitted_by_role')}) q
+  ) queue
+  where queue_part = 0 or queue_position <= $2
+  order by queue_part, queue_position`;
 
 export async function listOrganizationFeedbackQueue(
   organizationId: string,
 ): Promise<{ open: OrganizationFeedbackItem[]; closed: OrganizationFeedbackItem[]; closedMore: boolean }> {
-  const open = await query<OrganizationFeedbackItem>(ORGANIZATION_FEEDBACK_OPEN_SQL, [organizationId]);
-  const closed = await query<OrganizationFeedbackItem>(ORGANIZATION_FEEDBACK_CLOSED_SQL, [
-    organizationId,
-    FEEDBACK_CLOSED_LIST_LIMIT + 1,
-  ]);
+  const rows = await query<OrganizationFeedbackItem & { queue_part: number; queue_position: string | number }>(
+    ORGANIZATION_FEEDBACK_QUEUE_SQL,
+    [organizationId, FEEDBACK_CLOSED_LIST_LIMIT + 1],
+  );
+  const strip = (row: (typeof rows)[number]): OrganizationFeedbackItem => {
+    const item: Partial<(typeof rows)[number]> = { ...row };
+    delete item.queue_part;
+    delete item.queue_position;
+    return item as OrganizationFeedbackItem;
+  };
+  const open = rows.filter((row) => row.queue_part === 0).map(strip);
+  const closed = rows.filter((row) => row.queue_part === 1).map(strip);
   return {
     open,
     closed: closed.slice(0, FEEDBACK_CLOSED_LIST_LIMIT),
