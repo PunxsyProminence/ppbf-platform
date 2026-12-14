@@ -662,7 +662,7 @@ export default function CardCatalog() {
       role="presentation"
     >
       {/* The room goes dark around the open drawer. */}
-      <div className="absolute inset-0 bg-[rgba(8,6,4,.72)] backdrop-blur-[2px]" onMouseDown={close} />
+      <div className="absolute inset-0 bg-[rgba(8,6,4,.72)] backdrop-blur-[2px]" onMouseDown={(e) => { e.preventDefault(); close(); }} />
 
       <div
         role="dialog"

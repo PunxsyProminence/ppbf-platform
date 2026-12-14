@@ -924,6 +924,11 @@ function ShadowChatPageContent() {
   }
 
   function handleNewChat() {
+    // The words typed in the open saved chat wait for it; going back to that chat brings them back.
+    if (conversationId) {
+      if (userInput) draftsRef.current.set(conversationId, userInput);
+      else draftsRef.current.delete(conversationId);
+    }
     pendingWatchRef.current += 1;
     restoreRequestIdRef.current += 1;
     restoreAbortRef.current?.abort();

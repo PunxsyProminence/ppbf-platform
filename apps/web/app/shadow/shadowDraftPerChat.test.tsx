@@ -124,3 +124,12 @@ test('opening the chat that is already open leaves the words alone', async () =>
   await openChat(/Footwork talk/);
   expect(box().value).toBe('Still typing');
 });
+
+test('New chat keeps the words for the chat they were typed in', async () => {
+  await start();
+  fireEvent.change(box(), { target: { value: 'Before I started over' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: /new chat/i })); });
+  expect(box().value).toBe('');
+  await openChat(/Footwork talk/);
+  expect(box().value).toBe('Before I started over');
+});

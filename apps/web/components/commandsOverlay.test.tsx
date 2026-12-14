@@ -164,4 +164,16 @@ describe('CommandsOverlay', () => {
     act(() => { fireEvent.mouseDown(darkLayer); });
     expect(screen.queryByRole('dialog')).toBeNull();
   });
+
+  it('a press on the dark layer hands focus back and keeps the browser from taking it', () => {
+    render(<><button data-testid="origin">origin</button><CommandsOverlay /></>);
+    const origin = screen.getByTestId('origin');
+    origin.focus();
+    press('?');
+    const darkLayer = screen.getByRole('dialog').previousElementSibling as HTMLElement;
+    let notPrevented = true;
+    act(() => { notPrevented = fireEvent.mouseDown(darkLayer); });
+    expect(notPrevented).toBe(false); // default prevented: the page does not move focus after the close
+    expect(document.activeElement).toBe(origin);
+  });
 });
