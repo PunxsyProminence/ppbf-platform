@@ -303,6 +303,8 @@ describe('triage moves, and nothing else does', () => {
     ['a look-alike first letter', '\u0410dded Dec 1, 2026, 3:00 PM by Pat:'],
     ['a full-width colon', 'Added Dec 1, 2026, 3:00 PM by Pat\uff1a'],
     ['no "Added" at all', 'Spoken to by Pat:'],
+    ['a line separator before the name', 'Added Dec 1, 2026, 3:00 PM by \u2028Pat:'],
+    ['a carriage return before the colon', 'Added Dec 1, 2026, 3:00 PM by Pat\r:'],
   ])('a typed line with %s is marked as typed too', (_case, line) => {
     expect(readsLikeSignature(line)).toBe(true);
   });
@@ -321,6 +323,8 @@ describe('triage moves, and nothing else does', () => {
     expect(sqlOfCall(0)).toMatch(/from pilot\.audit_events note_audit\s+where note_audit\.organization_id = \$1/);
     expect(sqlOfCall(0)).toContain("note_audit.details->>'note_written' = 'true'");
     expect(sqlOfCall(0)).toMatch(/limit 1\) = \$5 then triage_note/);
+    // ... and only within 15 minutes: the same words later are a new entry.
+    expect(sqlOfCall(0)).toContain("note_audit.created_at > now() - interval '15 minutes'");
   });
 
   test("another gym's submission id matches no row, so nothing is reported as changed", async () => {

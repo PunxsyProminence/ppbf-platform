@@ -373,6 +373,29 @@ describe('a note on a report is added, never put in place of the one before (rea
     }
   });
 
+  test('the same words from the same person an hour later are a new entry; within 15 minutes they are not', async () => {
+    const client = await freshDatabase('fn_window');
+    activeClient = client;
+    try {
+      const id = await insertReport(client);
+      await triage(NAMED_ADMIN, { submission_id: id, triage_status: 'triaged', triage_note: 'Called, no answer.' });
+      // Within the 15 minutes: a repeat, nothing added.
+      await triage(NAMED_ADMIN, { submission_id: id, triage_status: 'triaged', triage_note: 'Called, no answer.' });
+      expect(((await storedNote(client, id)).note ?? '').match(/Called, no answer\./g)).toHaveLength(1);
+
+      // The note-writing audit rows are now an hour old: the same words are a second call.
+      await client.query(
+        "update pilot.audit_events set created_at = now() - interval '1 hour' where entity_type = 'feedback_submission' and entity_id = $1",
+        [id],
+      );
+      const later = await triage(NAMED_ADMIN, { submission_id: id, triage_status: 'triaged', triage_note: 'Called, no answer.' });
+      expect(later).toMatchObject({ status: 200, body: { ok: true, updated: true } });
+      expect(((await storedNote(client, id)).note ?? '').match(/by Dana Reyes:\nCalled, no answer\./g)).toHaveLength(2);
+    } finally {
+      await client.end();
+    }
+  });
+
   test('a retry after someone else saved only a status adds nothing', async () => {
     const client = await freshDatabase('fn_retry_after_status');
     activeClient = client;

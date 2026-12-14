@@ -203,7 +203,7 @@ function RaiseUnsafeBehaviorForm({ onRaised, onCancel, openFlags, reload }: Rais
         <div className="field">
           <label className="t-label" htmlFor="raise-athlete">Athlete</label>
           <select id="raise-athlete" className="select" value={draft.athleteId} disabled={roster === null}
-            onChange={(e) => setDraft((d) => ({ ...d, athleteId: e.target.value }))}>
+            onChange={(e) => !sending.current && setDraft((d) => ({ ...d, athleteId: e.target.value }))}>
             <option value="">{roster !== null ? 'Choose an athlete' : error ? 'Athlete list unavailable' : 'Getting athletes…'}</option>
             {(roster ?? []).map((athlete) => (
               <option key={athlete.athlete_id} value={athlete.athlete_id}>{athlete.full_name || athlete.athlete_id}</option>
@@ -213,7 +213,7 @@ function RaiseUnsafeBehaviorForm({ onRaised, onCancel, openFlags, reload }: Rais
         <div className="field">
           <label className="t-label" htmlFor="raise-type">What was unsafe</label>
           <select id="raise-type" className="select" value={draft.code}
-            onChange={(e) => setDraft((d) => ({ ...d, code: e.target.value }))}>
+            onChange={(e) => !sending.current && setDraft((d) => ({ ...d, code: e.target.value }))}>
             <option value="">Choose a type</option>
             {UNSAFE_BEHAVIOR_TYPES.map((type) => (
               <option key={type.code} value={type.code}>{type.label}</option>
@@ -223,7 +223,7 @@ function RaiseUnsafeBehaviorForm({ onRaised, onCancel, openFlags, reload }: Rais
         <div className="field">
           <label className="t-label" htmlFor="raise-severity">Severity</label>
           <select id="raise-severity" className="select" value={draft.severity}
-            onChange={(e) => setDraft((d) => ({ ...d, severity: e.target.value }))}>
+            onChange={(e) => !sending.current && setDraft((d) => ({ ...d, severity: e.target.value }))}>
             {RAISE_SEVERITIES.map((severity) => (
               <option key={severity.value} value={severity.value}>{severity.label}</option>
             ))}
@@ -231,8 +231,9 @@ function RaiseUnsafeBehaviorForm({ onRaised, onCancel, openFlags, reload }: Rais
         </div>
         <div className="field">
           <label className="t-label" htmlFor="raise-detail">What happened (optional)</label>
-          <textarea id="raise-detail" className="input" rows={2} value={draft.detail}
-            onChange={(e) => setDraft((d) => ({ ...d, detail: e.target.value }))} />
+          {/* Read-only while it is sent: words added then would not go with this flag. */}
+          <textarea id="raise-detail" className="input" rows={2} value={draft.detail} readOnly={busy}
+            onChange={(e) => !sending.current && setDraft((d) => ({ ...d, detail: e.target.value }))} />
         </div>
         <div className="flex gap-[var(--s2)]">
           {/* aria-disabled while it is sent, not disabled: a disabled button drops focus to the top of the page. */}

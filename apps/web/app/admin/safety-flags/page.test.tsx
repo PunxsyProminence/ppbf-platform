@@ -606,6 +606,35 @@ describe('SAFEQUEUE-1 b: raising a flag when the answer is not known', () => {
     expect(calls.filter((c) => c.method === 'GET' && c.url.endsWith('/api/pilot/safety-flags'))).toHaveLength(1);
   });
 
+  test('what was typed cannot change while it is sent, so no words are lost when it lands', async () => {
+    const calls: Call[] = [];
+    let release: () => void = () => {};
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, method: init?.method ?? 'GET' });
+      if (url.endsWith('/api/pilot/athletes/list')) {
+        return { ok: true, status: 200, json: async () => ({ items: [{ athlete_id: 'ath-7', full_name: 'Test Athlete' }] }) } as Response;
+      }
+      if (init?.method === 'POST') {
+        await new Promise<void>((resolve) => { release = resolve; });
+        return { ok: true, status: 201, json: async () => ({ flag: {} }) } as Response;
+      }
+      return { ok: true, status: 200, json: async () => ({ flags: [] }) } as Response;
+    }) as unknown as typeof fetch;
+    await raise('Pushed off the beam.');
+    const detail = screen.getByLabelText('What happened (optional)') as HTMLTextAreaElement;
+    expect(detail.readOnly).toBe(true);
+    await act(async () => {
+      fireEvent.change(detail, { target: { value: 'Pushed off the beam. Landed on a wrist.' } });
+      fireEvent.change(screen.getByLabelText('Severity'), { target: { value: 'blocking_display' } });
+    });
+    expect(detail.value).toBe('Pushed off the beam.');
+    expect((screen.getByLabelText('Severity') as HTMLSelectElement).value).toBe('advisory');
+    await act(async () => {
+      release();
+    });
+  });
+
   test('when the list was never read before the press, no flag is called new', async () => {
     const calls: Call[] = [];
     const already = flag({ flag_id: 'f-already', athlete_id: 'ath-7', flag_code: 'unsafe_behavior.contact_above_level' });

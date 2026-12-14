@@ -698,6 +698,24 @@ describe('SAFEQUEUE-1 b: notes are added, and the status box follows the report'
     expect((within(one).getByLabelText(/^status for submission one$/i) as HTMLSelectElement).value).toBe('done');
   });
 
+  it('a choice is kept when someone else moves the report into the closed list, and the card says so', async () => {
+    let reads = 0;
+    await renderPage(jest.fn(async (url: string) => {
+      if (String(url).includes('/triage')) return jsonResponse({ ok: true, updated: true });
+      reads += 1;
+      return jsonResponse(reads === 1
+        ? orgQueue([item('one', 'triaged', 'REPORT ONE'), item('two', 'new', 'REPORT TWO')])
+        : orgQueue([item('two', 'new', 'REPORT TWO')], [item('one', 'declined', 'REPORT ONE')]));
+    }));
+    let one = await card('REPORT ONE');
+    fireEvent.change(within(one).getByLabelText(/^status for submission one$/i), { target: { value: 'done' } });
+    fireEvent.change(within(one).getByLabelText(/^add a note for submission one$/i), { target: { value: 'Handled.' } });
+    await saveTwoSoTheListIsReadAgain();
+    one = await card('REPORT ONE');
+    expect(await within(one).findByText('This report was marked declined while you were here. You chose done.')).toBeTruthy();
+    expect((within(one).getByLabelText(/^status for submission one$/i) as HTMLSelectElement).value).toBe('done');
+  });
+
   it('"Use planned" puts the box back on the report and it follows again', async () => {
     const sent: Array<Record<string, unknown>> = [];
     await renderPage(anotherAdminMovesOne(sent));

@@ -100,12 +100,17 @@ interface SubmissionCardProps {
   readonly setNote: (update: (current: string) => string) => void;
   readonly answerLine: string;
   readonly isSaving: boolean;
+  /** This person's status choice, kept by the page by report, so a card that moves between lists keeps it. */
+  readonly choice: { readonly chosen: StatusChoice | null; readonly setChosen: (update: StatusChoice | null | ((current: StatusChoice | null) => StatusChoice | null)) => void };
 }
+
+/** A status this person chose, with the status the report had when they chose it. */
+interface StatusChoice { readonly status: TriageStatus; readonly from: TriageStatus }
 
 /* The server writes a typed line that could read as a signature as "Typed: ..."
    (feedback.ts readsLikeSignature); the same test here, so the words compare. */
 function readsLikeSignature(line: string): boolean {
-  return /\bby\b.*:$/iu.test(line.normalize('NFKC').replace(/\p{Cf}/gu, '').trim());
+  return /\bby\b[\s\S]*:$/iu.test(line.normalize('NFKC').replace(/[\p{Cf}\p{Zl}\p{Zp}\r]/gu, '').trim());
 }
 
 /** How many added entries in these notes carry exactly these words. */
@@ -120,11 +125,11 @@ function noteEntries(note: string): string[] {
   return note.split(/\n\n(?=Added [^\n]* by [^\n]*:\n)/);
 }
 
-function SubmissionCard({ item, scope, onSave, note, setNote, answerLine, isSaving }: SubmissionCardProps) {
+function SubmissionCard({ item, scope, onSave, note, setNote, answerLine, isSaving, choice }: SubmissionCardProps) {
   const isSafeguarding = item.route === 'safeguarding';
   // The box follows the report until this person changes it. Once they have,
   // their choice is kept with the status the report had when they made it.
-  const [chosen, setChosen] = useState<{ status: TriageStatus; from: TriageStatus } | null>(null);
+  const { chosen, setChosen } = choice;
   const following = chosen === null || chosen.status === item.triage_status;
   const status = following ? item.triage_status : chosen.status;
   // Another admin moved the report after this person chose: said on the card before anything is sent.
@@ -294,6 +299,16 @@ export default function FeedbackTriagePage() {
   const newestRead = useRef(0);
   // Saves that landed, by report, with the number of the newest read when they did.
   const landedSaves = useRef(new Map<string, { read: number; fields: Partial<FeedbackItem> }>());
+  // Status choices by report, kept here for the same reason as the notes below.
+  const [choices, setChoices] = useState<Record<string, StatusChoice | null>>({});
+  const choiceFor = (submissionId: string) => ({
+    chosen: choices[submissionId] ?? null,
+    setChosen: (update: StatusChoice | null | ((current: StatusChoice | null) => StatusChoice | null)) =>
+      setChoices((current) => ({
+        ...current,
+        [submissionId]: typeof update === 'function' ? update(current[submissionId] ?? null) : update,
+      })),
+  });
   // Typed triage notes, answers and saves by report, so a card that moves or leaves on a re-read keeps them.
   const [notes, setNotes] = useState<Record<string, string>>({});
   const notesRef = useRef<Record<string, string>>({});
@@ -579,6 +594,7 @@ export default function FeedbackTriagePage() {
                     setNote={noteSetter(item.submission_id)}
                     answerLine={answerLines[item.submission_id] ?? ''}
                     isSaving={saving.has(item.submission_id)}
+                    choice={choiceFor(item.submission_id)}
                   />
                 ))}
               </div>
@@ -601,6 +617,7 @@ export default function FeedbackTriagePage() {
                     setNote={noteSetter(item.submission_id)}
                     answerLine={answerLines[item.submission_id] ?? ''}
                     isSaving={saving.has(item.submission_id)}
+                    choice={choiceFor(item.submission_id)}
                   />
                 ))}
               </div>
@@ -639,6 +656,7 @@ export default function FeedbackTriagePage() {
                       setNote={noteSetter(item.submission_id)}
                       answerLine={answerLines[item.submission_id] ?? ''}
                       isSaving={saving.has(item.submission_id)}
+                    choice={choiceFor(item.submission_id)}
                     />
                   ))}
                 </div>

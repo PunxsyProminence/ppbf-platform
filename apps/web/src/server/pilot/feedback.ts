@@ -357,8 +357,9 @@ export interface FeedbackTriageResult {
  * on a safeguarding record does.
  */
 export function readsLikeSignature(line: string): boolean {
-  const plain = line.normalize('NFKC').replace(/\p{Cf}/gu, '').trim();
-  return /\bby\b.*:$/iu.test(plain);
+  // Line and paragraph separators and carriage returns go too: the page splits on \n alone.
+  const plain = line.normalize('NFKC').replace(/[\p{Cf}\p{Zl}\p{Zp}\r]/gu, '').trim();
+  return /\bby\b[\s\S]*:$/iu.test(plain);
 }
 
 /** The typed words, with any line that could read as a signature marked as typed. Nothing is cut. */
@@ -387,8 +388,10 @@ export const FEEDBACK_NOTE_AUTHOR_FLOOR = 'A gym admin';
  * The same entry is not added twice. After a lost answer the page offers Save
  * again with the same words; if the record already ends with this writer's
  * entry with these words, and the newest audit row for this report that
- * wrote a note names this same account, nothing is added and the save still
- * answers. A name alone is not a person: two admins can read the same, so
+ * wrote a note names this same account and is less than 15 minutes old,
+ * nothing is added and the save still answers. Older than 15 minutes, the
+ * same words are a new entry: "Called, no answer." one Monday and again the
+ * next are two calls. A name alone is not a person: two admins can read the same, so
  * the account is checked. The audit row, not the row's last triager, because
  * a status-only save by someone else in between wrote no note. With no such
  * audit row the entry is added: a doubled note is recoverable, a lost one is not.
@@ -430,6 +433,7 @@ export async function setFeedbackTriage(params: {
                     and note_audit.entity_type = 'feedback_submission'
                     and note_audit.entity_id = $2::text
                     and note_audit.details->>'note_written' = 'true'
+                    and note_audit.created_at > now() - interval '15 minutes'
                   order by note_audit.audit_id desc
                   limit 1) = $5 then triage_note
            else concat_ws(E'\n\n', nullif(triage_note, ''),
