@@ -6,7 +6,7 @@ import { StrictMode, type ReactElement } from 'react';
 import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
-import SessionScriptLiveDelivery, { EARLIER_SESSION_NOTES_WORDS, NOTES_KEPT_OFF_PAGE, OLDER_NOTES_WORDS, RUN_GONE } from './SessionScriptLiveDelivery';
+import SessionScriptLiveDelivery, { EARLIER_SESSION_NOTES_WORDS, NOTES_KEPT_OFF_PAGE, OLDER_NOTES_HELD_WORDS, OLDER_NOTES_WORDS, RUN_GONE } from './SessionScriptLiveDelivery';
 import SaveQueueNotice, { FAILED_WORDS, UNKNOWN_WORDS, WAITING_WORDS } from './SaveQueueNotice';
 import { unknownOffPage } from './SessionRunClass';
 import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
@@ -4563,12 +4563,19 @@ describe('a run taken over in place (CLASSRUN-1)', () => {
   });
   const TYPED = { deviation: 'Swapped the bag rounds', worked: 'Partner slips', didNot: 'Warm-up ran long' };
   let account = 'acct-a';
-  const session = () => jsonResponse({ authenticated: true, account_id: account });
+  // CLASSLINE-1: a session check can be held, so the page stays checking who is signed in.
+  let holdSession = false;
+  const heldSessions: Array<() => void> = [];
+  const session = () => (holdSession
+    ? new Promise<Response>((resolve) => { heldSessions.push(() => resolve(jsonResponse({ authenticated: true, account_id: account }))); })
+    : jsonResponse({ authenticated: true, account_id: account }));
 
   beforeEach(() => {
     window.localStorage.clear();
     window.sessionStorage.clear();
     account = 'acct-a';
+    holdSession = false;
+    heldSessions.length = 0;
     createPersistentRoleSession('coach');
     resetSaveQueueForTests();
     resetFinishNotesForTests();
@@ -4777,6 +4784,68 @@ describe('a run taken over in place (CLASSRUN-1)', () => {
     for (const text of Object.values(TYPED)) expect(document.body.textContent).not.toContain(text);
     // Confirmed as the new account: still nothing comes back.
     await wait(0);
+    expect(screen.queryByTestId('older-finish-notes')).toBeNull();
+    for (const text of Object.values(TYPED)) expect(document.body.textContent).not.toContain(text);
+    await click('Record as completed');
+    await wait(0);
+    for (const text of Object.values(TYPED)) expect(JSON.stringify(finishBodies(fetchMock))).not.toContain(text);
+  });
+
+  // CLASSLINE-1 (33B-F1): while the page checks again who is signed in, the moved notes are hidden, but
+  // the coach is told at once that they are kept, with none of their words and no earlier class.
+  async function recheckHeld() {
+    holdSession = true;
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await jest.advanceTimersByTimeAsync(0);
+    });
+  }
+
+  async function answerRecheck() {
+    holdSession = false;
+    await act(async () => {
+      for (const answer of heldSessions.splice(0)) answer();
+      await jest.advanceTimersByTimeAsync(0);
+    });
+  }
+
+  async function typedThenTakenOver() {
+    const plain = liveRun({ script_id: null, current_block_id: null });
+    const other = liveRun({ run_id: 'ssrun_2', script_id: null, current_block_id: null });
+    const mounted = await mountWithTakeover(plain, other);
+    await click('End session...');
+    type('Deviation from the plan', TYPED.deviation);
+    type('What worked', TYPED.worked);
+    await mounted.takeOver();
+    expect(screen.getByTestId('older-finish-notes')).toHaveTextContent(TYPED.deviation);
+    expect(screen.queryByTestId('older-finish-notes-held')).toBeNull();
+    return mounted;
+  }
+
+  it('CLASSLINE-1 (33B-F1): during the account check, moved notes are said to be kept without their words; the same account gets them back', async () => {
+    await typedThenTakenOver();
+    await recheckHeld();
+    expect(screen.queryByTestId('older-finish-notes')).toBeNull();
+    expect(screen.getByTestId('older-finish-notes-held').textContent).toBe(OLDER_NOTES_HELD_WORDS);
+    expect(OLDER_NOTES_HELD_WORDS).toBe('Earlier notes are kept. They show again once the page has checked it is still you.');
+    expect(document.body.textContent).not.toContain(EARLIER_SESSION_NOTES_WORDS);
+    for (const text of Object.values(TYPED)) expect(document.body.textContent).not.toContain(text);
+    await answerRecheck();
+    expect(screen.queryByTestId('older-finish-notes-held')).toBeNull();
+    const older = screen.getByTestId('older-finish-notes');
+    expect(older).toHaveTextContent(EARLIER_SESSION_NOTES_WORDS);
+    expect(older).toHaveTextContent(TYPED.deviation);
+    expect(older).toHaveTextContent(TYPED.worked);
+  });
+
+  it('CLASSLINE-1 (33B-F1): a different account confirmed after the check gets neither the notes nor the kept line, and its End session sends none', async () => {
+    const { fetchMock } = await typedThenTakenOver();
+    await recheckHeld();
+    expect(screen.getByTestId('older-finish-notes-held').textContent).toBe(OLDER_NOTES_HELD_WORDS);
+    account = 'acct-b';
+    await answerRecheck();
+    await wait(0);
+    expect(screen.queryByTestId('older-finish-notes-held')).toBeNull();
     expect(screen.queryByTestId('older-finish-notes')).toBeNull();
     for (const text of Object.values(TYPED)) expect(document.body.textContent).not.toContain(text);
     await click('Record as completed');

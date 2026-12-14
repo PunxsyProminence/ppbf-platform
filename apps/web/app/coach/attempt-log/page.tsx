@@ -490,6 +490,9 @@ export default function AttemptLogPage() {
       if (items.length === 0) {
         setNoSessionsFor(athleteId);
         setForm((f) => (f.context_type === 'session' ? { ...f, context_type: 'open_floor' } : f));
+      } else {
+        // CLASSLINE-1 (33A-F2): a list with a session makes the line untrue.
+        setNoSessionsFor('');
       }
     } catch {
       if (signal.aborted) return;
@@ -794,6 +797,9 @@ export default function AttemptLogPage() {
                     // Leaving "Session" drops the list read, so choosing it again
                     // reads afresh and an old empty list never flips the form back.
                     if (value !== 'session') setSessionRead(null);
+                    // CLASSLINE-1 (33A-F2): the coach chose the context, so the line about an
+                    // empty list no longer explains it.
+                    setNoSessionsFor('');
                   }}>
                   {CONTEXTS.map((context) => (
                     <option key={context.value} value={context.value}>{context.label}</option>
