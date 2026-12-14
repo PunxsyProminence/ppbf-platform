@@ -33,7 +33,7 @@ describe('the clock says each moment in words', () => {
     [{ kind: 'after', ranSeconds: 2832, plannedSeconds: 2700 }, ['Class ran', '47:12', 'planned 45:00']],
     [{ kind: 'after', ranSeconds: 2832, plannedSeconds: null }, ['Class ran', '47:12', 'plan length not set']],
     [{ kind: 'none' }, ['No class', 'today']],
-    [{ kind: 'notRead' }, ['Not read', 'Try again']],
+    [{ kind: 'notRead' }, ['Not read']],
   ];
   it.each(cases)('%j', (face, words) => {
     const { container } = render(<Stopwatch face={face} />);
@@ -71,29 +71,55 @@ describe('a failed read, or a step with no countdown, never shows a number or a 
     expect(container.querySelector('.cb-watch__ring')).toBeNull();
   });
 
-  it('the round timer that could not be loaded says so in the class screen\'s own words', () => {
-    render(<Stopwatch face={{ kind: 'notRead' }} />);
+  it.each(['dial', 'bar'] as const)('%s: the round timer that could not be loaded says so on screen, in the class screen\'s own words', (variant) => {
+    render(<Stopwatch face={{ kind: 'notRead' }} variant={variant} />);
     expect(screen.getByText('The round timer could not be loaded.')).toBeInTheDocument();
     expect(screen.getByRole('button')).toHaveAccessibleName(expect.stringContaining('The round timer could not be loaded.'));
+    expect(screen.queryByText('Try again')).toBeNull(); // the part wires no retry
   });
 
-  it('an old reading stays, labelled Last reading, with the class screen\'s words', () => {
-    render(<Stopwatch face={{ kind: 'round', n: 2, of: 3, leftSeconds: 64, ofSeconds: 120, rest: false }} stale />);
-    expect(screen.getByRole('button')).toHaveAccessibleName(expect.stringMatching(/^The clock\. Tap to change it\. Last reading 1:04 .*Last reading -- the server could not be reached just now\.$/));
+  it.each(['dial', 'bar'] as const)('%s: an old reading stays with the time it was read and the class screen\'s words', (variant) => {
+    render(<Stopwatch face={{ kind: 'round', n: 2, of: 3, leftSeconds: 64, ofSeconds: 120, rest: false }} stale={{ at: '2026-12-14T22:42:00Z' }} variant={variant} />);
+    expect(screen.getByRole('button')).toHaveAccessibleName(expect.stringMatching(/^The clock\. Tap to change it\. Read 5:42 PM 1:04 .*Last reading -- the server could not be reached just now\.$/));
+    expect(screen.getByText('Read 5:42 PM')).toBeInTheDocument();
     expect(screen.getByText('Last reading -- the server could not be reached just now.')).toBeInTheDocument();
   });
 
+  it('paused and stale together still say both on the phone bar', () => {
+    render(<Stopwatch face={{ kind: 'plan', leftSeconds: 60, ofSeconds: 120 }} paused stale={{ at: '2026-12-14T22:42:00Z' }} variant="bar" />);
+    expect(screen.getByRole('button')).toHaveTextContent(/CLASS PAUSED.*Last reading -- the server could not be reached just now\./);
+  });
+
   it('the running step keeps the last good step after a failed read, with the time and Try again', () => {
-    render(<StepNow index={2} total={7} name="Guard" contact="none" lastRead={{ at: '2026-12-14T22:42:00Z' }} next={null} />);
+    render(<StepNow index={2} total={7} name="Guard" contact="none" lastRead={{ at: '2026-12-14T22:42:00Z', onRetry: () => undefined }} next={null} />);
     expect(screen.getByText(/Last read/)).toHaveTextContent('Last read 5:42 PM');
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Guard' })).toBeInTheDocument();
   });
 
-  it('a time it does not have is blank, never 0:00', () => {
+  it.each<ClockFace>([
+    { kind: 'before', minutes: Number.NaN },
+    { kind: 'before', minutes: -3 },
+    { kind: 'plan', leftSeconds: -5, ofSeconds: 60 },
+    { kind: 'plan', leftSeconds: Number.NaN, ofSeconds: 60 },
+    { kind: 'plan', leftSeconds: 300, ofSeconds: 0 },
+    { kind: 'over', overSeconds: Number.NaN },
+    { kind: 'round', n: 1, of: 2, leftSeconds: 90, ofSeconds: 60, rest: false },
+    { kind: 'after', ranSeconds: -1, plannedSeconds: 2700 },
+  ])('a value it cannot show truthfully reads as Not read, with no claim around it: %j', (face) => {
+    expect(clockShows(face)).toEqual(clockShows({ kind: 'notRead' }));
+    for (const variant of ['dial', 'bar'] as const) {
+      const { container, unmount } = render(<Stopwatch face={face} variant={variant} />);
+      const btn = container.querySelector('button')!;
+      expect(btn.textContent + (btn.getAttribute('aria-label') ?? '')).not.toMatch(/\d|NaN|Last 10|Plan time left|Over plan/);
+      expect(container.querySelector('.cb-watch--warn, .cb-watch__hand, .cb-watch__ring')).toBeNull();
+      unmount();
+    }
+  });
+
+  it('helpers never invent a number', () => {
     expect(mmss(-1)).toBeNull();
     expect(mmss(Number.NaN)).toBeNull();
-    expect(clockShows({ kind: 'plan', leftSeconds: Number.NaN, ofSeconds: 60 }).t).toBe('');
     expect(dialAngle(null, 12)).toBeNull();
     expect(dialAngle(3, 0)).toBeNull();
     expect(dialAngle(20, 12)).toBe(90);
@@ -115,6 +141,10 @@ describe('a failed read, or a step with no countdown, never shows a number or a 
     expect(container.textContent).not.toMatch(/undefined|null|No contact/);
     const { container: line } = render(<ol><StepLine minutes={5} name="Warm-up" open /></ol>);
     expect(line.querySelector('.cb-step__det')).toBeNull();
+    // and no control that does nothing: Full drill only when something opens it
+    expect(container.querySelector('.cb-chalk-btn')).toBeNull();
+    const { container: stale } = render(<StepNow index={0} total={1} name="Guard" lastRead={{ at: '2026-12-14T22:42:00Z' }} next={null} />);
+    expect(stale.querySelector('button')).toBeNull();
   });
 
   it('a contact level it does not know is shown as it is, never as No contact', () => {
@@ -177,9 +207,16 @@ describe('the floors (ruling 5)', () => {
     for (const cls of ['cb-tray__slot', 'cb-plate', 'cb-tab', 'cb-chalk-btn', 'cb-step__line', 'cb-watchbar']) {
       const heights = rules.filter((r) => r.sel.split(',').some((s) => s.trim() === `.${cls}`)).map((r) => r.body.match(/min-height: ([^;]+);/)?.[1]).filter(Boolean) as string[];
       expect(heights.length).toBeGreaterThan(0);
-      for (const h of heights) expect(h === 'var(--cb-tap)' || Number.parseFloat(h) >= 55).toBe(true);
+      for (const h of heights) expect(h === 'var(--cb-tap, 55px)' || Number.parseFloat(h) >= 55).toBe(true);
     }
-    for (const m of SHEET.matchAll(/min-width: (\d+)px/g)) expect(Number(m[1])).toBeGreaterThanOrEqual(45);
+    // tray slots never shrink under the floor: they wrap to a second row instead
+    const slot = rules.find((r) => r.sel === '.cb-tray__slot')!.body;
+    expect(slot).toMatch(/min-width: var\(--cb-tap, 55px\);/);
+    expect(rules.find((r) => r.sel === '.cb-tray')!.body).toMatch(/flex-wrap: wrap;/);
+    const slotWidths = rules.filter((r) => r.sel === '.cb-tray__slot').map((r) => r.body.match(/min-width: ([^;]+);/)?.[1]);
+    expect(slotWidths).toEqual(['var(--cb-tap, 55px)', '45px']); // base, then the phone's one exception
+    // outside a .cb wrapper the floors still hold: every use carries its fallback
+    expect(noComments(SHEET)).not.toMatch(/var\(--cb-(tap|text)\)/);
   });
 
   it('keyboard focus is visible', () => {

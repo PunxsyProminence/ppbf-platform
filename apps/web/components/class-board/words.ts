@@ -53,6 +53,7 @@ export const W = {
   timerNotLoaded: 'The round timer could not be loaded.',
   timerStale: 'Last reading -- the server could not be reached just now.',
   lastReading: 'Last reading',
+  readAt: (at: string) => `Read ${at}`,
   lastRead: (at: string) => `Last read ${at}`,
   lastReadUnknownTime: 'Last read earlier',
   tryAgain: 'Try again',

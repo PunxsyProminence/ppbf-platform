@@ -35,9 +35,11 @@ export function StepLine({
       {open && (note || onFullDrill) ? (
         <div className="cb-step__det">
           {note ? <p>{note}</p> : null}
-          <button type="button" className="cb-chalk-btn" onClick={onFullDrill}>
-            {W.fullDrill}
-          </button>
+          {onFullDrill ? (
+            <button type="button" className="cb-chalk-btn" onClick={onFullDrill}>
+              {W.fullDrill}
+            </button>
+          ) : null}
         </div>
       ) : null}
     </li>

@@ -29,6 +29,7 @@ const LAST_GOOD = '2026-12-14T22:42:00Z';
 const SPAR_CUE = 'You pick who spars. You set the rounds and you stop them.';
 const LOOK = 'Lead hand at cheek/eyebrow height, elbow in front of the ribs, not flared';
 
+const NOOP = () => undefined;
 const tray = (now: number): TrayStep[] => STEPS.map((s, i) => ({ name: s.name, state: i < now ? 'reached' : i === now ? 'now' : 'ahead' }));
 const next = (i: number) => (STEPS[i + 1] ? { name: STEPS[i + 1].name, minutes: STEPS[i + 1].min } : null);
 
@@ -38,11 +39,11 @@ function Room({ id, caption, live, board, face, paused, stale, go }: { id: strin
       <div className="cb-room__main">
         {board}
         <div className="cb-side">
-          <Stopwatch face={face} paused={paused} stale={stale} />
+          <Stopwatch face={face} paused={paused} stale={stale ? { at: LAST_GOOD } : undefined} />
         </div>
       </div>
       <footer className="cb-shelf">
-        <Stopwatch face={face} paused={paused} stale={stale} variant="bar" />
+        <Stopwatch face={face} paused={paused} stale={stale ? { at: LAST_GOOD } : undefined} variant="bar" />
         {go}
       </footer>
     </section>
@@ -68,10 +69,11 @@ function Running({ id, caption, i, face, pace, paused, stale, bare }: { id: stri
             name={s.name}
             contact={bare ? undefined : s.contact}
             pace={pace}
-            lastRead={stale ? { at: LAST_GOOD } : undefined}
+            lastRead={stale ? { at: LAST_GOOD, onRetry: NOOP } : undefined}
             cue={bare ? undefined : i === 3 ? CUE : i === 5 ? SPAR_CUE : undefined}
             lookFor={bare ? undefined : i === 3 ? LOOK : undefined}
             next={next(i)}
+            onFullDrill={NOOP}
           />
         </ClassBoard>
       }
@@ -112,10 +114,14 @@ function Page() {
         <div className="spec-grid">
           {FACES.map(([label, face, opt]) => (
             <figure key={label}>
-              <Stopwatch face={face} paused={opt?.paused} stale={opt?.stale} />
+              <Stopwatch face={face} paused={opt?.paused} stale={opt?.stale ? { at: LAST_GOOD } : undefined} />
               <figcaption>{label}</figcaption>
             </figure>
           ))}
+        </div>
+        <h2>Chalk tray, a sixteen-step plan (slots keep 55px and wrap)</h2>
+        <div className="spec-tray">
+          <ChalkTray steps={Array.from({ length: 16 }, (_, i) => ({ name: `Step ${i + 1}`, state: i < 9 ? 'reached' : i === 9 ? 'now' : 'ahead' }))} />
         </div>
         <h2>Brass plate and wooden tabs</h2>
         <div className="spec-row">
@@ -136,7 +142,7 @@ function Page() {
           <ClassBoard title="Week 1 Monday" sub="5:30 PM, 45 minutes, 7 steps.">
             <ol className="cb-steps">
               {STEPS.map((s, i) => (
-                <StepLine key={i} minutes={s.min} name={s.name} open={i === 3} note={i === 3 ? CUE : undefined} />
+                <StepLine key={i} minutes={s.min} name={s.name} open={i === 3} note={i === 3 ? CUE : undefined} onFullDrill={NOOP} />
               ))}
             </ol>
           </ClassBoard>
@@ -182,6 +188,7 @@ const STYLE = `
   .spec-grid figure { margin: 0; text-align: center; }
   .spec-grid figcaption { font-size: 19.2px; margin-top: 6px; }
   .spec-row { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); align-items: center; }
+  .spec-tray { max-width: 650px; }
   .spec-full { height: 100vh; }
 `;
 

@@ -52,9 +52,11 @@ export function StepNow({
         {lastRead ? (
           <p className="cb-now__stale">
             {at ? W.lastRead(at) : W.lastReadUnknownTime}
-            <button type="button" className="cb-chalk-btn" onClick={lastRead.onRetry}>
-              {W.tryAgain}
-            </button>
+            {lastRead.onRetry ? (
+              <button type="button" className="cb-chalk-btn" onClick={lastRead.onRetry}>
+                {W.tryAgain}
+              </button>
+            ) : null}
           </p>
         ) : null}
         <h2 className={`cb-now__name${name.length > 44 ? ' cb-now__name--long' : ''}`}>{name}</h2>
@@ -79,9 +81,11 @@ export function StepNow({
             W.lastStep
           )}
         </p>
-        <button type="button" className="cb-chalk-btn" onClick={onFullDrill}>
-          {W.fullDrill}
-        </button>
+        {onFullDrill ? (
+          <button type="button" className="cb-chalk-btn" onClick={onFullDrill}>
+            {W.fullDrill}
+          </button>
+        ) : null}
       </div>
     </div>
   );

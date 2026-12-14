@@ -1,3 +1,4 @@
+import { formatGymTimeOfDay } from '@/lib/gymTime';
 import { LAST_SECONDS, mmss } from './clock';
 import { W } from './words';
 
@@ -13,8 +14,10 @@ import { W } from './words';
  *   noSetTime  a sparring step, or any step with no set minutes: "You set the
  *              time", never a countdown (ruling 11).
  *   notRead    the round timer could not be loaded: no number, no hand, no ring.
- * `stale` keeps the last good reading on the face and says so in the class
- * screen's own words (PACKAGE.md, failed-read table; RoundTimerControls.tsx).
+ * `stale` keeps the last good reading on the face, with the time it was read,
+ * and says so in the class screen's own words (PACKAGE.md, failed-read table;
+ * RoundTimerControls.tsx). Bad values (NaN, negative, a length of 0) read as
+ * notRead.
  */
 export type ClockFace =
   | { kind: 'before'; minutes: number }
@@ -26,9 +29,29 @@ export type ClockFace =
   | { kind: 'noSetTime'; sparring?: boolean }
   | { kind: 'notRead' };
 
-type Shown = { a: string; t: string; b: string; word?: boolean; angle: number | null; warn?: boolean; rest?: boolean };
+type Shown = { a: string; t: string; b: string; notRead?: boolean; word?: boolean; angle: number | null; warn?: boolean; rest?: boolean };
 
+const ok = (n: number) => Number.isFinite(n) && n >= 0;
+/** A value the face cannot show truthfully: NaN, negative, or a length of 0. */
+function unreadable(face: ClockFace): boolean {
+  switch (face.kind) {
+    case 'before':
+      return !ok(face.minutes);
+    case 'after':
+      return !ok(face.ranSeconds) || (face.plannedSeconds != null && !ok(face.plannedSeconds));
+    case 'plan':
+    case 'round':
+      return !ok(face.leftSeconds) || !ok(face.ofSeconds) || face.ofSeconds === 0 || face.leftSeconds > face.ofSeconds;
+    case 'over':
+      return !ok(face.overSeconds);
+    default:
+      return false;
+  }
+}
+
+/** What the face says. A value it cannot show truthfully reads as "Not read": never a blank number under a claim. */
 export function clockShows(face: ClockFace): Shown {
+  if (unreadable(face)) return clockShows({ kind: 'notRead' });
   switch (face.kind) {
     case 'before':
       return { a: W.startsIn, t: String(face.minutes), b: W.minutesWord, angle: -face.minutes * 6 };
@@ -67,7 +90,7 @@ export function clockShows(face: ClockFace): Shown {
     case 'noSetTime':
       return { a: face.sparring ? W.sparring : '', t: W.youSetTime, b: W.tapToSet, word: true, angle: null };
     case 'notRead':
-      return { a: '', t: W.clockNotRead, b: W.tryAgain, word: true, angle: null };
+      return { a: '', t: W.clockNotRead, b: '', notRead: true, word: true, angle: null };
   }
 }
 
@@ -80,19 +103,21 @@ export function clockShows(face: ClockFace): Shown {
 export function Stopwatch({
   face,
   paused = false,
-  stale = false,
+  stale,
   variant = 'dial',
   onPress,
 }: {
   face: ClockFace;
   paused?: boolean;
-  stale?: boolean;
+  stale?: { at: Date | string };
   variant?: 'dial' | 'bar';
   onPress?: () => void;
 }) {
   const s = clockShows(face);
-  const top = stale && face.kind !== 'notRead' ? W.lastReading : s.a;
-  const note = face.kind === 'notRead' ? W.timerNotLoaded : stale ? W.timerStale : null;
+  const notRead = !!s.notRead;
+  const at = stale ? formatGymTimeOfDay(stale.at) : null;
+  const top = stale && !notRead ? (at ? W.readAt(at) : W.lastReading) : s.a;
+  const note = notRead ? W.timerNotLoaded : stale ? W.timerStale : null;
   const state = `${s.warn ? ' cb-watch--warn' : ''}${s.rest ? ' cb-watch--rest' : ''}${s.word ? ' cb-watch--word' : ''}${stale ? ' cb-watch--stale' : ''}${!s.word && s.t.length > 4 ? ' cb-watch--long' : ''}`;
   const label = `${W.clockLabel} ${paused ? W.paused : ''} ${top} ${s.t} ${paused ? '' : s.b} ${note ?? ''}`.replace(/\s+/g, ' ').trim();
   if (variant === 'bar') {
@@ -100,6 +125,7 @@ export function Stopwatch({
       <button type="button" className={`cb-watchbar${state}`} aria-label={label} onClick={onPress}>
         <span>{paused ? W.paused : top}</span>
         <b>{s.t}</b>
+        {note ? <small>{note}</small> : null}
       </button>
     );
   }
