@@ -17,8 +17,10 @@ import {
   authoringStateWords,
   blockCoachingLines,
   blockNeedsDrillText,
+  holdsUnsetMinutes,
   renderingFormatWords,
   renderingOriginWords,
+  stepMinutesWords,
 } from '@/src/lib/sessionScriptWords';
 import { useLinkedDrillText } from '@/components/drills/useLinkedDrillText';
 import SessionScriptEditor, { type SessionScriptEditBecause, type SessionScriptEditOutcome } from './SessionScriptEditor';
@@ -99,10 +101,6 @@ const REVIEW_REFUSALS_BY_STATUS: Readonly<Record<number, string>> = {
 // An ordinary message, so not the medical-stop colour (--locked means a
 // medical stop and nothing else: AGENT_KERNEL.md, OD-2026-09-29-001).
 const PLAIN_ALERT = 'rounded-[var(--r-md)] border-2 border-[color:var(--brass-300)] bg-[rgba(0,0,0,.28)] px-[var(--s3)] py-[var(--s3)] text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]';
-
-function blockWindow(block: Block): string {
-  return `${block.start_offset_min}-${block.end_offset_min} min`;
-}
 
 function CoachSessionScripts() {
   const [scripts, setScripts] = useState<Script[]>([]);
@@ -897,7 +895,7 @@ function CoachSessionScripts() {
                       className="rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s4)]"
                     >
                       <div className="flex flex-wrap items-baseline gap-[var(--s3)]">
-                        <span className="plaque">{blockWindow(block)}</span>
+                        <span className="plaque">{stepMinutesWords(block, holdsUnsetMinutes(detail.blocks))}</span>
                         <h4 className="t-command text-[length:var(--t-md)]">{block.block_label}</h4>
                         {NOTABLE_KINDS[block.block_kind] && (
                           <span className="t-label">{NOTABLE_KINDS[block.block_kind]}</span>

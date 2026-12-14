@@ -7,10 +7,12 @@ import {
   countProductsByVendor,
   credentialFieldError,
   gearVendorValidationError,
+  createGearVendor,
   listVendorsForOrganization,
-  upsertGearVendor,
+  updateGearVendor,
   type GearVendorInput,
 } from '@/src/server/pilot/gearVendors';
+import { parseSaveMode } from '@/src/server/pilot/gearCatalog';
 
 export const runtime = 'nodejs';
 
@@ -94,6 +96,10 @@ export async function POST(request: NextRequest) {
       throw new Error(credential);
     }
 
+    // Then whether this adds or changes: a request that does not say is a page
+    // left open across an update.
+    const saveMode = parseSaveMode(body);
+
     const input: GearVendorInput = {
       vendor_id: String(body.vendor_id ?? '').trim(),
       vendor_name: String(body.vendor_name ?? '').trim(),
@@ -116,7 +122,13 @@ export async function POST(request: NextRequest) {
       throw new Error(invalid);
     }
 
-    await upsertGearVendor(principal.organizationId, input);
+    // Refuses a taken id (create) or a row changed since it was opened
+    // (update); the audit below follows only a save that changed a row.
+    if (saveMode.mode === 'create') {
+      await createGearVendor(principal.organizationId, input);
+    } else {
+      await updateGearVendor(principal.organizationId, input, saveMode.expectedVersion);
+    }
 
     // The account number, the discount tier, the terms and the rep's contact
     // details are NOT written into the audit detail. Audit events are read on
@@ -133,6 +145,7 @@ export async function POST(request: NextRequest) {
       entity_id: input.vendor_id,
       details: {
         action: 'gear_vendor_saved',
+        mode: saveMode.mode,
         active: input.active,
         has_account_number: input.account_number !== '',
         has_portal_link: input.portal_url !== '',

@@ -5,9 +5,11 @@ import { requirePrincipal } from '@/src/server/pilot/http';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import {
   countProductsByVendor,
+  createGearVendor,
   listVendorsForOrganization,
-  upsertGearVendor,
+  updateGearVendor,
 } from '@/src/server/pilot/gearVendors';
+import { ConflictError, NotFoundError } from '@/src/server/pilot/errors';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 
 jest.mock('@/src/server/pilot/http', () => {
@@ -24,7 +26,8 @@ jest.mock('@/src/server/pilot/gearVendors', () => {
     ...actual,
     listVendorsForOrganization: jest.fn(),
     countProductsByVendor: jest.fn(),
-    upsertGearVendor: jest.fn(),
+    createGearVendor: jest.fn(),
+    updateGearVendor: jest.fn(),
   };
 });
 
@@ -33,7 +36,8 @@ jest.mock('@/src/server/pilot/audit', () => ({ writePilotAuditEvent: jest.fn() }
 const mockRequirePrincipal = requirePrincipal as jest.Mock;
 const mockList = listVendorsForOrganization as jest.Mock;
 const mockCounts = countProductsByVendor as jest.Mock;
-const mockUpsert = upsertGearVendor as jest.Mock;
+const mockUpsert = createGearVendor as jest.Mock;
+const mockUpdate = updateGearVendor as jest.Mock;
 const mockAudit = writePilotAuditEvent as jest.Mock;
 
 function principal(over: Partial<PilotPrincipal> = {}): PilotPrincipal {
@@ -70,7 +74,9 @@ function post(body: Record<string, unknown>) {
   return POST(new NextRequest('http://localhost/api/pilot/admin/gear-vendors', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
+    // A save says whether it adds or changes; tests that are about something
+    // else add.
+    body: JSON.stringify({ mode: 'create', ...body }),
   }));
 }
 
@@ -80,6 +86,7 @@ beforeEach(() => {
   mockList.mockResolvedValue([{ ...VENDOR, created_at: 'then', updated_at: 'now' }]);
   mockCounts.mockResolvedValue([{ vendor_id: 'everlast', product_count: 3 }]);
   mockUpsert.mockResolvedValue(undefined);
+  mockUpdate.mockResolvedValue(undefined);
   mockAudit.mockResolvedValue(undefined);
 });
 
@@ -272,3 +279,67 @@ describe('the anonymous surface does not grow', () => {
     expect((route as Record<string, unknown>).PUT).toBeUndefined();
   });
 });
+
+const VERSION = '2026-12-14 02:35:11.123456+00';
+
+describe('ADMINFORMS-1c: add versus change', () => {
+  it('refuses a new supplier on an id that exists: 409, no audit row', async () => {
+    mockUpsert.mockRejectedValue(new ConflictError('That id is already in use. Open that item to change it.'));
+    const response = await post(VENDOR);
+    expect(response.status).toBe(409);
+    expect(mockUpdate).not.toHaveBeenCalled();
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  it('saves a change made to the version that was opened, and audits the mode', async () => {
+    const response = await post({ ...VENDOR, mode: 'update', expected_version: VERSION });
+    expect(response.status).toBe(200);
+    expect(mockUpdate).toHaveBeenCalledWith('org-1', expect.objectContaining({ vendor_id: 'everlast' }), VERSION);
+    expect(mockUpsert).not.toHaveBeenCalled();
+    expect(mockAudit.mock.calls[0][0].details).toMatchObject({ action: 'gear_vendor_saved', mode: 'update' });
+    expect(JSON.stringify(mockAudit.mock.calls[0][0])).not.toContain('EVL-99887766');
+  });
+
+  it('refuses a change to a supplier that moved on since it was opened: 409, no audit row', async () => {
+    mockUpdate.mockRejectedValue(new ConflictError('This item changed after you opened it, possibly by your own last save. Open it again to see what is stored.'));
+    const response = await post({ ...VENDOR, mode: 'update', expected_version: VERSION });
+    expect(response.status).toBe(409);
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  it('answers 404 for a change to a supplier that was removed', async () => {
+    mockUpdate.mockRejectedValue(new NotFoundError('That item no longer exists.'));
+    expect((await post({ ...VENDOR, mode: 'update', expected_version: VERSION })).status).toBe(404);
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no mode', { mode: undefined }],
+    ['an unknown mode', { mode: 'upsert' }],
+    ['update without a version', { mode: 'update' }],
+    ['update with a malformed version', { mode: 'update', expected_version: "x'; drop table" }],
+  ])('answers 400 "out of date" and writes nothing for %s', async (_label, overrides) => {
+    const response = await post({ ...VENDOR, ...overrides });
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toBe('This page is out of date. Reload it and try again.');
+    expect(mockUpsert).not.toHaveBeenCalled();
+    expect(mockUpdate).not.toHaveBeenCalled();
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+});
+
+describe('ADMINFORMS-1c: order of refusals', () => {
+  it('a coach sending no mode is refused 403, not told the page is out of date', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal({ role: 'coach' }));
+    const response = await post({ ...VENDOR, mode: undefined });
+    expect(response.status).toBe(403);
+  });
+
+  it('a password with no mode is still refused as a password', async () => {
+    const response = await post({ ...VENDOR, mode: undefined, password: 'hunter2' });
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).not.toMatch(/out of date/i);
+    expect(mockUpsert).not.toHaveBeenCalled();
+  });
+});
+

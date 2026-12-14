@@ -21,11 +21,13 @@ export interface CopiedBlock {
   block_label: string;
   block_kind: string;
   contact_level: string;
+  /** The source's mark: false for a step with no set minutes, which the copy keeps (LIVEMIN-1). */
+  minutes_set: boolean;
   plan_name: string;
 }
 
 type Plan = Pick<SessionScriptRow, 'script_id' | 'name'>;
-type SourceBlock = Pick<SessionScriptBlockRow, 'block_id' | 'block_label' | 'block_kind' | 'contact_level'>;
+type SourceBlock = Pick<SessionScriptBlockRow, 'block_id' | 'block_label' | 'block_kind' | 'contact_level' | 'minutes_set'>;
 type Load<T> = { state: 'loading' } | { state: 'failed' } | { state: 'ready'; value: T[] };
 
 /** Reads `url`; `pick` takes the list out of the body, or null when it is not there. Returns the effect's cleanup. */
@@ -162,7 +164,7 @@ export default function CopyBlockPicker({
                   disabled={disabled}
                   onClick={() => {
                     const { block_id, block_label, block_kind, contact_level } = block;
-                    onPick({ block_id, block_label, block_kind, contact_level, plan_name: opened.name });
+                    onPick({ block_id, block_label, block_kind, contact_level, minutes_set: block.minutes_set !== false, plan_name: opened.name });
                   }}
                 >
                   {block.block_label.trim() || 'No title'} ({blockKindWord(block.block_kind) ?? block.block_kind}, {humanizeContactLevel(block.contact_level)})

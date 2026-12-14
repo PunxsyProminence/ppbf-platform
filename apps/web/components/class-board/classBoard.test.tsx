@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 import '@testing-library/jest-dom';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { render, screen } from '@testing-library/react';
 
@@ -14,9 +14,10 @@ import { specimenHtml } from './specimen';
 const REPO = join(__dirname, '..', '..', '..', '..');
 const SHEET = readFileSync(join(REPO, 'design-system', 'current', 'ppbf-class-board.css'), 'utf8');
 const RESOLVED = readDesignSystemCss(DESIGN_SYSTEM_ENTRY);
-const PARTS = ['BrassButton', 'ChalkTray', 'ClassBoard', 'StepLine', 'StepNow', 'Stopwatch', 'specimen'].map((f) =>
-  readFileSync(join(__dirname, `${f}.tsx`), 'utf8'),
-);
+/* Every part in the folder (a1's and a2's), the specimen and the saying helper; not the tests. */
+const PARTS = readdirSync(__dirname)
+  .filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f))
+  .map((f) => readFileSync(join(__dirname, f), 'utf8'));
 const noComments = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, '');
 
 const PRESS = () => undefined;
@@ -137,10 +138,10 @@ describe('a failed read, or a step with no countdown, never shows a number or a 
 
   it.each(['dial', 'bar'] as const)('%s: an old reading keeps its top word, with the time it was read and the class screen\'s words', (variant) => {
     const { container } = render(<Stopwatch face={{ kind: 'round', n: 2, of: 3, leftSeconds: 64, ofSeconds: 120, rest: false }} stale={{ at: READ }} variant={variant} onPress={PRESS} />);
-    expect(screen.getByRole('button')).toHaveAccessibleName('The clock. Tap to change it. Round 2 of 3 1:04 Read 5:42 PM. Last reading -- the server could not be reached just now.');
+    expect(screen.getByRole('button')).toHaveAccessibleName('The clock. Tap to change it. Round 2 of 3 1:04 Read 5:42 PM. Last reading. It could not be read again.');
     expect(container.textContent).toMatch(/^Round 2 of 3/);
     expect(container.textContent).toContain('Read 5:42 PM');
-    expect(container.textContent).toContain('Last reading -- the server could not be reached just now.');
+    expect(container.textContent).toContain('Last reading. It could not be read again.');
   });
 
   it('an old reading in the last ten keeps REST, drops Get ready, and has no red ring', () => {
@@ -162,7 +163,7 @@ describe('a failed read, or a step with no countdown, never shows a number or a 
     ] as [ClockFace, string][]) {
       const { container, unmount } = render(<Stopwatch face={face} stale={{ at: READ }} />);
       expect(container.querySelector('.cb-watch__b')!.textContent).toBe(bottom);
-      expect(container.querySelector('.cb-watch__note')!.textContent).toBe('Read 5:42 PM. Last reading -- the server could not be reached just now.');
+      expect(container.querySelector('.cb-watch__note')!.textContent).toBe('Read 5:42 PM. Last reading. It could not be read again.');
       unmount();
     }
   });
@@ -198,7 +199,7 @@ describe('a failed read, or a step with no countdown, never shows a number or a 
 
   it('paused and stale together still say both on the phone bar', () => {
     render(<Stopwatch face={{ kind: 'plan', leftSeconds: 60, ofSeconds: 120 }} paused stale={{ at: READ }} variant="bar" />);
-    expect(screen.getByRole('timer')).toHaveTextContent(/CLASS PAUSED.*Read 5:42 PM\. Last reading -- the server could not be reached just now\./);
+    expect(screen.getByRole('timer')).toHaveTextContent(/CLASS PAUSED.*Read 5:42 PM\. Last reading\. It could not be read again\./);
   });
 
   it('the running step keeps the last good step after a failed read, with the time and Try again', () => {
@@ -236,7 +237,12 @@ describe('a failed read, or a step with no countdown, never shows a number or a 
     expect(mmss(-1)).toBeNull();
     expect(mmss(Number.NaN)).toBeNull();
     expect(dialAngle(null, 12)).toBeNull();
-    expect(dialAngle(3, 0)).toBeNull();
+    expect(dialAngle(0, 0)).toBe(-90); // nobody due, nobody here: read, at rest
+    expect(dialAngle(3, 0)).toBe(90); // walk-ins with nobody due: full
+    for (const bad of [-2, 2.5, Number.NaN, Infinity]) {
+      expect(dialAngle(bad, 12)).toBeNull();
+      expect(dialAngle(3, bad)).toBeNull();
+    }
     expect(dialAngle(20, 12)).toBe(90);
   });
 
@@ -404,5 +410,24 @@ describe('the parts are joined to the design system', () => {
     render(<><BrassButton label="Start class" /><BrassButton variant="tab" label="Tap again to end" armed /></>);
     expect(screen.getByRole('button', { name: 'Start class' })).toHaveClass('cb-plate');
     expect(screen.getByRole('button', { name: 'Tap again to end' })).toHaveClass('cb-tab', 'cb-tab--armed');
+  });
+});
+
+describe('step line and clock for the coach home (PR b)', () => {
+  it('a step line takes its own small line and opens on what it is given', () => {
+    render(<ol><StepLine minutes={5} name="Guard" sub="0-5 min, No contact" open detail={<p>Hands up.</p>} onToggle={() => undefined} /></ol>);
+    expect(screen.getByText('0-5 min, No contact')).toBeInTheDocument();
+    expect(screen.getByText('Hands up.')).toBeInTheDocument();
+  });
+  it('a step line with no minutes says its own words, never "You set the time" over them', () => {
+    render(<ol><StepLine minutes={null} name="Pads" sub="No set time" open={false} /></ol>);
+    expect(screen.getByText('No set time')).toBeInTheDocument();
+    expect(screen.queryByText('You set the time')).toBeNull();
+  });
+  it('a reading taken on purpose keeps its time and says nothing about the server', () => {
+    const { rerender } = render(<Stopwatch face={{ kind: 'plan', leftSeconds: 560, ofSeconds: 960 }} stale={{ at: '2026-12-14T22:42:00Z', failed: false }} />);
+    expect(screen.getByRole('timer').getAttribute('aria-label')).toBe('The clock. Plan time left 9:20 Read 5:42 PM');
+    rerender(<Stopwatch face={{ kind: 'plan', leftSeconds: 560, ofSeconds: 960 }} stale={{ at: '2026-12-14T22:42:00Z' }} />);
+    expect(screen.getByRole('timer').getAttribute('aria-label')).toMatch(/could not be read again/);
   });
 });

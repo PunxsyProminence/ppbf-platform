@@ -8,7 +8,7 @@
  */
 
 import '@testing-library/jest-dom';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
 import { BOARD_WORDS, buildClassBoard, nextBoardMoment, type BoardClassInput } from '@/src/lib/coachBoardClasses';
 import CoachWorkspace from './CoachWorkspace';
@@ -113,9 +113,13 @@ function jsonResponse(body: unknown, ok = true): Response {
 describe('the board in the coach workspace', () => {
   let schedule: Array<() => Promise<Response>>;
   let scheduleCalls: number;
+  let accountFails: boolean;
+  let accountPending: Promise<Response> | null;
   beforeEach(() => {
     jest.useFakeTimers({ now: NOW });
     scheduleCalls = 0;
+    accountFails = false;
+    accountPending = null;
     schedule = [];
     global.fetch = jest.fn(async (input: unknown) => {
       const url = String(input);
@@ -124,7 +128,10 @@ describe('the board in the coach workspace', () => {
         scheduleCalls += 1;
         return next();
       }
-      if (url.includes('/api/pilot/auth/session')) return jsonResponse({ authenticated: true, account_id: ME });
+      if (url.includes('/api/pilot/auth/session')) {
+        if (accountPending) return accountPending;
+        return accountFails ? jsonResponse({}, false) : jsonResponse({ authenticated: true, account_id: ME });
+      }
       if (url.includes('/api/pilot/athletes/list')) return jsonResponse({ items: [] });
       if (url.includes('/api/pilot/session-scripts/runs')) return jsonResponse({ run: null });
       if (url.includes('/coach/attendance-today')) return jsonResponse({ ok: true, day: '2026-12-14', covered: [], marks: [] });
@@ -148,13 +155,14 @@ describe('the board in the coach workspace', () => {
     });
     await act(async () => {});
   };
-  const board_ = () => screen.getByLabelText("Today's classes");
+  // The floor: the class shown on the board (CHALKBOARD-1 PR b), and the rest of today's list under it.
+  const board_ = () => screen.getByRole('region', { name: 'The floor' });
 
   it('draws today\'s class from the one read, and drops it when its end passes (redrawn by the timeout, not by a read)', async () => {
     schedule = [async () => jsonResponse({ classes: [cls('a', '15:00', '16:00', { plan_name: 'Plan A' })] })];
     await mount();
     expect(board_()).toHaveTextContent('Class a');
-    expect(board_()).toHaveTextContent('Workout: Plan A');
+    // The workout is said once, by the steps group (its own read), not again under the title.
     expect(scheduleCalls).toBe(1);
     await act(async () => {
       await jest.advanceTimersByTimeAsync(61 * 60 * 1000);
@@ -199,7 +207,7 @@ describe('the board in the coach workspace', () => {
     expect(board_().querySelector('a[href="/coach/class?class=a"]')).not.toBeNull();
     await act(async () => { await jest.advanceTimersByTimeAsync(10 * 60_000 + 100); });
     expect(board_()).toHaveTextContent(BOARD_WORDS.cancelled);
-    expect(board_().querySelector('a')).toBeNull();
+    expect(board_().querySelector('a[href^="/coach/class?class="]')).toBeNull();
   });
 
   it('after a failed read past midnight the list below does not show yesterday\'s class as today\'s, and says it may be old', async () => {
@@ -233,6 +241,25 @@ describe('the board in the coach workspace', () => {
     await act(async () => { release(jsonResponse({ classes: [cls('a', '15:00', '16:00')] })); });
     expect(board_()).toHaveTextContent('Class a');
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
+  it('a failed account read is named in the strip, and its Try again reads the account again (CHALKBOARD-1 PR b)', async () => {
+    accountFails = true;
+    schedule = [async () => jsonResponse({ classes: [cls('a', '15:00', '16:00')] })];
+    await mount();
+    const strip = () => document.querySelector('.cb-strip') as HTMLElement;
+    expect(strip()).toHaveTextContent('Which classes are yours could not be read.');
+    expect(screen.queryByRole('heading', { level: 2, name: 'Class a' })).toBeNull();
+    // While the read is out the strip stays, its button saying so (Overwatch at a0f67e5, point 2).
+    let release: (response: Response) => void = () => {};
+    accountPending = new Promise<Response>((resolve) => { release = resolve; });
+    await act(async () => { fireEvent.click(within(strip()).getByRole('button', { name: 'Try again' })); });
+    expect(strip()).toHaveTextContent('Which classes are yours could not be read.');
+    expect(within(strip()).getByRole('button', { name: 'Trying again...' })).toBeDisabled();
+    await act(async () => { release(jsonResponse({ authenticated: true, account_id: ME })); });
+    await act(async () => {});
+    expect(screen.getByRole('heading', { level: 2, name: 'Class a' })).toBeInTheDocument();
+    expect(document.querySelector('.cb-strip')).toBeNull();
   });
 
   it('Try again also sits beside "may be out of date" and the list stays', async () => {
