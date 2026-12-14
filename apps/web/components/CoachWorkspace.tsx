@@ -7,7 +7,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import AnnouncementBanner from './AnnouncementBanner';
 import ArmedButton from './ArmedButton';
 import { buildStepsBoard, type StepsTarget } from '@/src/lib/coachBoardSteps';
-import { BOARD_WORDS, buildClassBoard, classesToday, nextBoardMoment, type ClassBoardView } from '@/src/lib/coachBoardClasses';
+import { BOARD_WORDS, boardDayView, buildBoardDay, buildClassBoard, classesToday, nextBoardMoment, type ClassBoardView } from '@/src/lib/coachBoardClasses';
+import { boardSaying } from './class-board/saying';
+import type { LibraryQuote } from './gymSayings';
 import CoachFloorFocus, { type FocusFeed, type FocusItem, type RegisterRead, type ShownClass } from './CoachFloorFocus';
 import CoachNeedsYouStrip, { type NeedsYouCount } from './CoachNeedsYouStrip';
 import OnTheFloorStaffLine from './OnTheFloorStaffLine';
@@ -52,6 +54,7 @@ import {
   formatGymDateTimeShort,
   formatGymDay,
   formatGymTimeOfDay,
+  gymDayIso,
 } from '@/src/lib/gymTime';
 import { formatCalendarDay } from '@/lib/calendarDay';
 import {
@@ -2026,6 +2029,47 @@ export default function CoachWorkspace() {
     };
   })();
 
+  /* AFTER CLASS AND NO CLASS (CHALKBOARD-1 PR b2): the day from the same schedule read, nothing new.
+     On a day with no class for this coach the board shows a saying (ruling 8): the quotes library is
+     read once, only when the board first needs it, as components/Chalkboard.tsx reads it; a failed
+     read leaves the gym's own sayings. The line is picked once it has settled, with the gym's day in
+     the seed, so it changes by the day and not between two looks. */
+  const boardDay = buildBoardDay({
+    classes: scheduleClasses,
+    accountId: coachAccountId,
+    nowMs: boardNowMs,
+    titleOf: (item) => scheduledClassTitle(item as CoachScheduledClass),
+  });
+  const boardView = boardDayView({
+    sessionLoaded: liveRunState === 'loaded',
+    sessionLive: liveRunState === 'loaded' && liveRun !== null,
+    scheduleLoaded: classBoard.state === 'loaded',
+    accountLoaded: accountRead === 'loaded',
+    day: boardDay,
+  });
+  const [quotesRead, setQuotesRead] = useState<{ settled: boolean; quotes: LibraryQuote[] | null }>({ settled: false, quotes: null });
+  const quotesAsked = useRef(false);
+  useEffect(() => {
+    if (boardView !== 'none' || quotesAsked.current) return;
+    quotesAsked.current = true;
+    void (async () => {
+      let quotes: LibraryQuote[] | null = null;
+      try {
+        const response = await fetch(`${apiBase()}/api/pilot/quotes?live=1`, { method: 'GET', credentials: 'include' });
+        const payload = (await response.json()) as { ok?: boolean; quotes?: LibraryQuote[] };
+        if (response.ok && payload.ok === true && Array.isArray(payload.quotes)) quotes = payload.quotes;
+      } catch {
+        // Unreadable library: the gym's own sayings stand in, which is what they are for.
+      }
+      setQuotesRead({ settled: true, quotes });
+    })();
+  }, [boardView]);
+  const sayingDay = gymDayIso(new Date(boardNowMs)) ?? '';
+  const homeSaying = useMemo(
+    () => (quotesRead.settled ? boardSaying(quotesRead.quotes, `coach-home-${sayingDay}`) : null),
+    [quotesRead, sayingDay],
+  );
+
   /* This coach's own credential record. The route is self-scoped -- it takes
      no account id and answers for the caller -- so nothing here can widen to
      another person's documents, and no document bytes cross this boundary
@@ -3589,6 +3633,8 @@ export default function CoachWorkspace() {
                 : { state: 'failed', ids: new Set() }
               : liveRun ? { state: 'loading', ids: new Set() } : null}
             shownClass={shownClass}
+            day={boardDay}
+            saying={homeSaying}
             liveRead={liveRun ? {
               currentBlockId: liveRun.current_block_id ?? null,
               elapsedSeconds: liveRun.elapsed_seconds,

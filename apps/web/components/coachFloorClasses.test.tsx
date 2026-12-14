@@ -8,9 +8,10 @@
  */
 
 import '@testing-library/jest-dom';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
 import { BOARD_WORDS, buildClassBoard, nextBoardMoment, type BoardClassInput } from '@/src/lib/coachBoardClasses';
+import { boardSaying } from './class-board/saying';
 import CoachWorkspace from './CoachWorkspace';
 
 // 2026-12-14 10:00 at the gym (EST, UTC-5).
@@ -81,11 +82,16 @@ describe('which classes the board lists', () => {
     expect(view.lines.map((line) => line.id)).toEqual(['other']);
   });
 
-  it('lists a cancelled class whose time has not passed, as Cancelled with no link, and says nothing is over', () => {
+  it('lists a cancelled class whose time has not passed, as Cancelled with no link; with the coach\'s held class over, the day is over', () => {
     const view = board([cls('c', '16:00', '17:00', { status: 'cancelled' }), cls('e', '13:00', '14:00')]);
     expect(view.lines).toHaveLength(1);
     expect(view.lines[0]).toMatchObject({ cancelled: true, href: null });
-    expect(view.message).toBe('');
+    // CHALKBOARD-1 PR b2, Overwatch change 2: a cancelled class is not one left to run.
+    expect(view.message).toBe(BOARD_WORDS.over);
+  });
+
+  it('says nothing is over while only a cancelled class is listed and none has ended', () => {
+    expect(board([cls('c', '16:00', '17:00', { status: 'cancelled' })]).message).toBe('');
   });
 
   it('does not show yesterday\'s class as today\'s', () => {
@@ -115,11 +121,17 @@ describe('the board in the coach workspace', () => {
   let scheduleCalls: number;
   let accountFails: boolean;
   let accountPending: Promise<Response> | null;
+  let runsReply: (() => Promise<Response>) | null;
+  let quotesReply: () => Promise<Response>;
+  let quotesCalls: number;
   beforeEach(() => {
     jest.useFakeTimers({ now: NOW });
     scheduleCalls = 0;
     accountFails = false;
     accountPending = null;
+    runsReply = null;
+    quotesCalls = 0;
+    quotesReply = async () => jsonResponse({ ok: true, quotes: [{ quote_text: 'Hard work beats talent.', speaker: 'A boxer', shown: ['anywhere'] }] });
     schedule = [];
     global.fetch = jest.fn(async (input: unknown) => {
       const url = String(input);
@@ -133,7 +145,11 @@ describe('the board in the coach workspace', () => {
         return accountFails ? jsonResponse({}, false) : jsonResponse({ authenticated: true, account_id: ME });
       }
       if (url.includes('/api/pilot/athletes/list')) return jsonResponse({ items: [] });
-      if (url.includes('/api/pilot/session-scripts/runs')) return jsonResponse({ run: null });
+      if (url.includes('/api/pilot/session-scripts/runs')) return runsReply ? runsReply() : jsonResponse({ run: null });
+      if (url.includes('/api/pilot/quotes')) {
+        quotesCalls += 1;
+        return quotesReply();
+      }
       if (url.includes('/coach/attendance-today')) return jsonResponse({ ok: true, day: '2026-12-14', covered: [], marks: [] });
       if (url.includes('/coach/pain-reports')) return jsonResponse({ ok: true, painReports: [], windowDays: 14, truncated: false });
       if (url.includes('/coach/shared-session-notes')) return jsonResponse({ ok: true, sharedNotes: [], truncated: false });
@@ -158,7 +174,7 @@ describe('the board in the coach workspace', () => {
   // The floor: the class shown on the board (CHALKBOARD-1 PR b), and the rest of today's list under it.
   const board_ = () => screen.getByRole('region', { name: 'The floor' });
 
-  it('draws today\'s class from the one read, and drops it when its end passes (redrawn by the timeout, not by a read)', async () => {
+  it('draws today\'s class from the one read, and after its end shows it as over (redrawn by the timeout, not by a read)', async () => {
     schedule = [async () => jsonResponse({ classes: [cls('a', '15:00', '16:00', { plan_name: 'Plan A' })] })];
     await mount();
     expect(board_()).toHaveTextContent('Class a');
@@ -168,7 +184,58 @@ describe('the board in the coach workspace', () => {
       await jest.advanceTimersByTimeAsync(61 * 60 * 1000);
     });
     expect(board_()).toHaveTextContent(BOARD_WORDS.over);
-    expect(board_()).not.toHaveTextContent('Class a');
+    // CHALKBOARD-1 PR b2: the class whose time is over stays named, with no way into it.
+    expect(screen.getByRole('heading', { level: 2, name: 'Class a' })).toBeInTheDocument();
+    expect(board_()).toHaveTextContent(BOARD_WORDS.timeOver);
+    expect(screen.queryByRole('link', { name: /Open class screen: Class a/ })).not.toBeInTheDocument();
+  });
+
+  /* CHALKBOARD-1 PR b2: after class and no class, as the workspace draws them from its own reads. */
+  it('with the session read still out, or failed with no earlier answer, and a class to come: neither view, and no quotes read', async () => {
+    schedule = [async () => jsonResponse({ classes: [cls('e', '13:00', '14:00'), cls('a', '16:00', '17:00')] })];
+    runsReply = () => new Promise<Response>(() => {});
+    await mount();
+    expect(board_()).not.toHaveTextContent(BOARD_WORDS.timeOver);
+    expect(board_()).not.toHaveTextContent('No class today');
+    cleanup();
+    runsReply = async () => jsonResponse({}, false);
+    await mount();
+    expect(board_()).not.toHaveTextContent(BOARD_WORDS.timeOver);
+    expect(board_()).not.toHaveTextContent('No class today');
+    expect(quotesCalls).toBe(0);
+  });
+
+  it('after the last class: "Its time is over." and no quotes read; the saying is only for a day with no class', async () => {
+    schedule = [async () => jsonResponse({ classes: [cls('e', '13:00', '14:00', { plan_name: 'Plan E' })] })];
+    await mount();
+    expect(board_()).toHaveTextContent(BOARD_WORDS.timeOver);
+    expect(board_()).toHaveTextContent('Workout: Plan E');
+    expect(quotesCalls).toBe(0);
+  });
+
+  it('a day with no class: the quotes library is read once, and the saying holds still on a re-draw', async () => {
+    schedule = [async () => jsonResponse({ classes: [] })];
+    await mount();
+    expect(quotesCalls).toBe(1);
+    expect(board_()).toHaveTextContent('Hard work beats talent.');
+    expect(board_()).toHaveTextContent('— A boxer');
+    expect(screen.getByRole('heading', { level: 3, name: 'No class today' })).toBeInTheDocument();
+    // A re-draw (the two-minute re-read and its clock) keeps the same line and reads the library no more.
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(3 * 60 * 1000);
+    });
+    expect(board_()).toHaveTextContent('Hard work beats talent.');
+    expect(quotesCalls).toBe(1);
+  });
+
+  it('a day with no class and a failed quotes read: one of the gym\'s own sayings, never a made-up one', async () => {
+    quotesReply = async () => jsonResponse({}, false);
+    schedule = [async () => jsonResponse({ classes: [] })];
+    await mount();
+    const own = boardSaying(null, 'coach-home-2026-12-14');
+    expect(own).not.toBeNull();
+    expect(board_()).toHaveTextContent(own!.line);
+    expect(board_()).not.toHaveTextContent('—');
   });
 
   it('after midnight at the gym, yesterday\'s class is gone and the schedule is read again', async () => {

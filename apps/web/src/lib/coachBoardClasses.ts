@@ -1,4 +1,4 @@
-import { addGymDays, formatGymDateNumeric, formatGymTimeOfDay, gymDayIso, parseInstantAsGymTime } from '@/src/lib/gymTime';
+import { addGymDays, formatGymDateNumeric, formatGymMonthDay, formatGymTimeOfDay, formatGymWeekday, gymDayIso, parseInstantAsGymTime } from '@/src/lib/gymTime';
 import { instantMs } from '@/src/shared/sessionClassChoice';
 
 /**
@@ -68,7 +68,14 @@ export const BOARD_WORDS = {
   cancelled: 'Cancelled',
   noWorkout: 'No workout picked',
   mayBeOld: 'This may be out of date: the schedule could not be read again.',
+  /** After the coach's last class: the schedule says its time has passed, not that it ran (CHALKBOARD-1 PR b2). */
+  timeOver: 'Its time is over.',
 } as const;
+
+/** "Next class: Open gym, 6:45 PM", or on a later day "Next class: Week 1 Wednesday, Wednesday Dec 16, 5:30 PM". */
+export function nextClassWords(next: NextClassLine): string {
+  return `Next class: ${next.title}, ${next.day ? `${next.day}, ` : ''}${next.startTime}`;
+}
 
 const SAFETY_MS = 1000;
 
@@ -91,6 +98,22 @@ export function classesToday<T extends BoardClassInput>(classes: readonly T[], n
     .sort((left, right) => instantMs(left.start_at) - instantMs(right.start_at));
 }
 
+function boardLine(item: BoardClassInput, otherCoach: boolean, titleOf: (item: BoardClassInput) => string): BoardClassLine {
+  const cancelled = item.status === 'cancelled';
+  const start = formatGymTimeOfDay(item.start_at) ?? item.start_at;
+  const end = formatGymTimeOfDay(item.end_at) ?? item.end_at;
+  return {
+    id: item.class_id,
+    title: titleOf(item),
+    time: `${start} - ${end}`,
+    workout: item.plan_name ? `Workout: ${item.plan_name}` : BOARD_WORDS.noWorkout,
+    cancelled,
+    scriptId: item.plan_script_id ?? null,
+    otherCoach,
+    href: cancelled || otherCoach ? null : `/coach/class?class=${encodeURIComponent(item.class_id)}`,
+  };
+}
+
 export function buildClassBoard(args: {
   readonly state: BoardReadState;
   readonly classes: readonly BoardClassInput[];
@@ -109,29 +132,21 @@ export function buildClassBoard(args: {
   const all = classesToday(classes, nowMs);
   const mine = known ? all.filter((item) => runsClass(accountId, item)) : all;
   const others = known ? all.filter((item) => !runsClass(accountId, item)) : [];
-  const line = (item: BoardClassInput, otherCoach: boolean): BoardClassLine => {
-    const cancelled = item.status === 'cancelled';
-    const start = formatGymTimeOfDay(item.start_at) ?? item.start_at;
-    const end = formatGymTimeOfDay(item.end_at) ?? item.end_at;
-    return {
-      id: item.class_id,
-      title: titleOf(item),
-      time: `${start} - ${end}`,
-      workout: item.plan_name ? `Workout: ${item.plan_name}` : BOARD_WORDS.noWorkout,
-      cancelled,
-      scriptId: item.plan_script_id ?? null,
-      otherCoach,
-      href: cancelled || otherCoach ? null : `/coach/class?class=${encodeURIComponent(item.class_id)}`,
-    };
-  };
+  const line = (item: BoardClassInput, otherCoach: boolean) => boardLine(item, otherCoach, titleOf);
   const lines = [
     ...mine.filter((item) => !hasEnded(item, nowMs)).map((item) => line(item, false)),
     ...others.filter((item) => !hasEnded(item, nowMs)).map((item) => line(item, true)),
   ];
   let message = '';
+  // A cancelled class is not one left to run: with a 5 PM class over and a cancelled 7 PM still
+  // listed, the day's sentence is still "No more classes today" (CHALKBOARD-1 PR b2, change 2).
+  const held = mine.filter((item) => item.status !== 'cancelled');
+  const othersLeft = others.some((item) => !hasEnded(item, nowMs));
   if (all.length === 0) message = BOARD_WORDS.none;
   else if (mine.length === 0) message = known && lines.length === 0 ? BOARD_WORDS.noneForYou : '';
-  else if (mine.every((item) => hasEnded(item, nowMs))) message = lines.length > 0 ? BOARD_WORDS.overYours : BOARD_WORDS.over;
+  else if (mine.every((item) => hasEnded(item, nowMs)) || (held.length > 0 && held.every((item) => hasEnded(item, nowMs)))) {
+    message = othersLeft ? BOARD_WORDS.overYours : BOARD_WORDS.over;
+  }
   return { state, lines, message, oldNote: args.mayBeOld ? BOARD_WORDS.mayBeOld : '' };
 }
 
@@ -149,4 +164,75 @@ export function nextBoardMoment(classes: readonly BoardClassInput[], nowMs: numb
     if (Number.isFinite(end) && end > nowMs && end < at) at = end;
   }
   return { at: at + SAFETY_MS, midnight: at === midnightAt };
+}
+
+/* THE DAY AFTER THE COACH'S LAST CLASS, AND A DAY WITH NONE (CHALKBOARD-1 PR b2). Worked out from the
+   classes themselves, from the same schedule read: nothing new is read. */
+
+export interface NextClassLine extends BoardClassLine {
+  /** "6:45 PM". */
+  readonly startTime: string;
+  /** '' for today, else "Wednesday Dec 16". */
+  readonly day: string;
+}
+
+export interface BoardDay {
+  /** The coach's class today, not cancelled, that ended last; null when none has ended. */
+  readonly ended: BoardClassLine | null;
+  /** The coach's next class, not cancelled, today or a later day; null when the schedule holds none. */
+  readonly next: NextClassLine | null;
+  /** A class of the coach's today, not cancelled, has not ended. */
+  readonly left: boolean;
+}
+
+/** The day as it stands for this coach, from every class the schedule read returned; null until the account id is known. */
+export function buildBoardDay(args: {
+  readonly classes: readonly BoardClassInput[];
+  readonly accountId: string;
+  readonly nowMs: number;
+  readonly titleOf: (item: BoardClassInput) => string;
+}): BoardDay | null {
+  const { classes, accountId, nowMs, titleOf } = args;
+  if (accountId.trim() === '') return null;
+  const held = (item: BoardClassInput) => item && runsClass(accountId, item) && item.status !== 'cancelled';
+  const today = classesToday(classes, nowMs).filter(held);
+  const ended = today
+    .filter((item) => hasEnded(item, nowMs))
+    .sort((left, right) => instantMs(right.end_at) - instantMs(left.end_at))[0];
+  const upcoming = classes
+    .filter((item) => held(item) && typeof item.start_at === 'string' && instantMs(item.start_at) > nowMs)
+    .sort((left, right) => instantMs(left.start_at) - instantMs(right.start_at))[0];
+  let next: NextClassLine | null = null;
+  if (upcoming) {
+    const sameDay = gymDayIso(upcoming.start_at) === gymDayIso(new Date(nowMs));
+    next = {
+      ...boardLine(upcoming, false, titleOf),
+      startTime: formatGymTimeOfDay(upcoming.start_at) ?? upcoming.start_at,
+      day: sameDay ? '' : [formatGymWeekday(upcoming.start_at), formatGymMonthDay(upcoming.start_at)].filter(Boolean).join(' '),
+    };
+  }
+  return {
+    ended: ended ? boardLine(ended, false, titleOf) : null,
+    next,
+    left: today.some((item) => !hasEnded(item, nowMs)),
+  };
+}
+
+export type BoardDayView = 'after' | 'none';
+
+/**
+ * Which of the two views the board draws, or null for neither. Both need the session read answered
+ * with none running, the schedule and the coach's account read, and no class of the coach's left
+ * today. A read still out or failed is never taken for "no class".
+ */
+export function boardDayView(args: {
+  readonly sessionLoaded: boolean;
+  readonly sessionLive: boolean;
+  readonly scheduleLoaded: boolean;
+  readonly accountLoaded: boolean;
+  readonly day: BoardDay | null;
+}): BoardDayView | null {
+  const { day } = args;
+  if (!args.sessionLoaded || args.sessionLive || !args.scheduleLoaded || !args.accountLoaded || !day || day.left) return null;
+  return day.ended ? 'after' : 'none';
 }
