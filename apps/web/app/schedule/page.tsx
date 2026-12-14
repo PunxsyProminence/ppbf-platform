@@ -225,19 +225,33 @@ function classEditFormFor(classId: string, isPrivateSession: boolean, values: Cl
   };
 }
 
-function classEditSent(form: ClassEditForm): ClassEditValues {
+/** What an edit sends. An empty places box is sent as empty (37-F1), not as 0, so the server's
+    words name the box ("Places must be a whole number from 1 to 200."). */
+type ClassEditSentValues = Omit<ClassEditValues, 'capacity'> & { capacity: number | null };
+
+function classEditSent(form: ClassEditForm): ClassEditSentValues {
   return {
     title: form.title,
     start_at: form.start === form.startLocal ? form.opened.start_at : form.start,
     end_at: form.end === form.endLocal ? form.opened.end_at : form.end,
     location: form.location,
-    capacity: Number(form.capacity),
+    capacity: form.capacity.trim() === '' ? null : Number(form.capacity),
     coach_account_id: form.coachId,
   };
 }
 
+/** Whether anything was typed in an open edit form: any field away from what it opened on (37-F2). */
+function classEditTyped(form: ClassEditForm): boolean {
+  return form.title !== form.opened.title
+    || form.start !== form.startLocal
+    || form.end !== form.endLocal
+    || form.location !== form.opened.location
+    || form.capacity !== String(form.opened.capacity)
+    || form.coachId !== form.opened.coach_account_id;
+}
+
 /** Whether a class as read shows every value an edit sent (times as instants). */
-function classShowsEdit(item: SchedulerClass, sent: ClassEditValues): boolean {
+function classShowsEdit(item: SchedulerClass, sent: ClassEditSentValues): boolean {
   const sameInstant = (stored: string, asSent: string) => {
     const a = parseInstantAsGymTime(stored)?.getTime();
     const b = parseInstantAsGymTime(asSent)?.getTime();
@@ -593,7 +607,8 @@ export default function SchedulerPage() {
   const [newClassStartAt, setNewClassStartAt] = useState('');
   const [newClassEndAt, setNewClassEndAt] = useState('');
   const [newClassLocation, setNewClassLocation] = useState('');
-  const [newClassCapacity, setNewClassCapacity] = useState<number>(16);
+  // As typed (37-F1): an empty box stays empty and is sent as empty, for the server's words.
+  const [newClassCapacity, setNewClassCapacity] = useState<string>('16');
   // The coach who runs a class an admin schedules (lane L31 P6). A coach's own
   // class is theirs; an admin is not a coach, so the admin names one.
   const [newClassCoachId, setNewClassCoachId] = useState('');
@@ -716,6 +731,9 @@ export default function SchedulerPage() {
   const [scheduleReadFailed, setScheduleReadFailed] = useState(false);
   // The class being edited (CLASSEDIT-1 PR b), or null.
   const [classEdit, setClassEdit] = useState<ClassEditForm | null>(null);
+  /* An edit whose reply was lost and which the class read after it did not show (PR d item 6):
+     the server may still be saving, so the form offers a button that reads the schedule again. */
+  const [classEditUnsure, setClassEditUnsure] = useState<{ classId: string; sent: ClassEditSentValues } | null>(null);
   const loadSchedulerState = useCallback(async (options?: { quiet?: boolean; background?: boolean }) => {
     loadsRunning.current += 1;
     // One reading of the clock per load, for the page's clock and its "today" alike.
@@ -981,9 +999,43 @@ export default function SchedulerPage() {
        error string but says nothing of whether the transaction committed): whether it saved is not
        known. The schedule is read again and the line says what the class shows, never "saved" or
        "not saved". */
+  /* After a lost reply: read the schedule and say what the class shows (PR d item 6). Never
+     "not saved": the server may still be saving, so a class without the change says "yet". */
+  async function readBackClassEdit(classId: string, sent: ClassEditSentValues) {
+    lastReadClasses.current = null;
+    await loadSchedulerState(LOST_ANSWER_REREAD);
+    // Set by the read above, or still null when it failed (TypeScript cannot see across the await).
+    const read = lastReadClasses.current as SchedulerClass[] | null;
+    const now = read?.find((item) => item.class_id === classId);
+    if (!read) {
+      setActionMessage('Not known whether the change was saved: the schedule could not be read again. Check the class before trying again.');
+      setClassEditUnsure({ classId, sent });
+    } else if (now && classShowsEdit(now, sent)) {
+      setActionMessage('The schedule was read again: the class shows your change.');
+      setClassEditUnsure(null);
+      setClassEdit((current) => (current?.classId === classId ? null : current));
+    } else {
+      setActionMessage('The class does not show your change yet. It may still be saving. Read the schedule again before you save again.');
+      setClassEditUnsure({ classId, sent });
+    }
+  }
+
+  async function checkClassEditAgain() {
+    if (actionInFlight || !classEditUnsure) return;
+    setActionInFlight(true);
+    showError('');
+    setActionMessage('Reading the schedule again.');
+    try {
+      await readBackClassEdit(classEditUnsure.classId, classEditUnsure.sent);
+    } finally {
+      setActionInFlight(false);
+    }
+  }
+
   async function saveClassEdit(form: ClassEditForm) {
     if (actionInFlight) return;
     setActionInFlight(true);
+    setClassEditUnsure(null);
     setConfirmCancelClassId('');
     setConfirmRestoreClassId('');
     setConfirmWithdrawRequestId('');
@@ -1008,19 +1060,7 @@ export default function SchedulerPage() {
       const answered = response !== null && response.status < 500 && (result.ok === true || typeof result.error === 'string');
       if (!answered) {
         setActionMessage('Not known whether the change was saved. Reading the schedule again.');
-        lastReadClasses.current = null;
-        await loadSchedulerState(LOST_ANSWER_REREAD);
-        // Set by the read above, or still null when it failed (TypeScript cannot see across the await).
-        const read = lastReadClasses.current as SchedulerClass[] | null;
-        const now = read?.find((item) => item.class_id === form.classId);
-        if (!read) {
-          setActionMessage('Not known whether the change was saved: the schedule could not be read again. Check the class before trying again.');
-        } else if (now && classShowsEdit(now, sent)) {
-          setActionMessage('The schedule was read again: the class shows your change.');
-          setClassEdit(null);
-        } else {
-          setActionMessage('The schedule was read again: the class does not show your change.');
-        }
+        await readBackClassEdit(form.classId, sent);
         return;
       }
       if (response?.status === 409 && result.code === 'CLASS_CHANGED' && result.current) {
@@ -1515,13 +1555,16 @@ export default function SchedulerPage() {
       : [{ account_id: form.opened.coach_account_id, label: staffName(form.opened.coach_account_id) }, ...coachOptions];
     return (
       <form
-        className="w-full space-y-[var(--s3)]"
+        className="w-full"
         aria-label="Edit class"
         onSubmit={(event) => {
           event.preventDefault();
           void saveClassEdit(form);
         }}
       >
+        {/* PR d item 2: the fields lock with the buttons while a save or read is out, so nothing
+            typed then is lost; after a refusal or a lost reply they open with what was typed. */}
+        <fieldset disabled={actionInFlight} className="space-y-[var(--s3)]">
         {form.isPrivateSession ? null : (
           <div>
             <label htmlFor={id('title')} className="t-label">Class title</label>
@@ -1573,10 +1616,24 @@ export default function SchedulerPage() {
           <button type="submit" disabled={actionInFlight} className="btn disabled:opacity-60 disabled:grayscale">
             Save changes
           </button>
-          <button type="button" onClick={() => setClassEdit(null)} disabled={actionInFlight} className="btn btn--ghost disabled:opacity-60">
+          <button
+            type="button"
+            onClick={() => {
+              setClassEdit(null);
+              setClassEditUnsure(null);
+            }}
+            disabled={actionInFlight}
+            className="btn btn--ghost disabled:opacity-60"
+          >
             Close without saving
           </button>
+          {classEditUnsure?.classId === form.classId ? (
+            <button type="button" onClick={() => void checkClassEditAgain()} disabled={actionInFlight} className="btn btn--ghost disabled:opacity-60">
+              Read the schedule again
+            </button>
+          ) : null}
         </div>
+        </fieldset>
       </form>
     );
   };
@@ -1664,8 +1721,15 @@ export default function SchedulerPage() {
           <button
             type="button"
             onClick={() => {
+              // 37-F2: a half-typed edit of another class is kept, not dropped without a word.
+              if (classEdit && classEditTyped(classEdit)) {
+                setActionMessage('');
+                showError('Save or close the class you are editing first.');
+                return;
+              }
               showError('');
               setActionMessage('');
+              setClassEditUnsure(null);
               setClassEdit(classEditFormFor(item.class_id, Boolean(item.coaching_request_id), {
                 title: item.title,
                 start_at: item.start_at,
@@ -1971,7 +2035,7 @@ export default function SchedulerPage() {
                           max={200}
                           placeholder="Places"
                           value={newClassCapacity}
-                          onChange={(e) => setNewClassCapacity(Number.parseInt(e.target.value, 10) || 16)}
+                          onChange={(e) => setNewClassCapacity(e.target.value)}
                           className="input"
                         />
                       </div>
@@ -2064,7 +2128,7 @@ export default function SchedulerPage() {
                             start_at: newClassStartAt,
                             end_at: newClassEndAt,
                             location: newClassLocation,
-                            capacity: newClassCapacity,
+                            capacity: newClassCapacity.trim() === '' ? null : Number(newClassCapacity),
                             ...(roleCanResolveCoachingRequests(role) ? { coach_account_id: newClassCoachId } : {}),
                             request_key: createClassKey,
                             // Sent once; the route puts it on every class of a repeat
@@ -2082,7 +2146,7 @@ export default function SchedulerPage() {
                             setNewClassStartAt('');
                             setNewClassEndAt('');
                             setNewClassLocation('');
-                            setNewClassCapacity(16);
+                            setNewClassCapacity('16');
                             setNewClassRepeat(false);
                             setNewClassRepeatMode('weeks');
                             setNewClassRepeatWeeks(String(REPEAT_WEEKS_DEFAULT));

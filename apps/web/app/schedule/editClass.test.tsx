@@ -281,7 +281,7 @@ describe('Edit class (CLASSEDIT-1 PR b)', () => {
     fireEvent.change(within(form).getByLabelText('Class title'), { target: { value: 'Boxing Basics II' } });
     await save(form);
 
-    expect(await screen.findByText('The schedule was read again: the class does not show your change.')).toBeInTheDocument();
+    expect(await screen.findByText('The class does not show your change yet. It may still be saving. Read the schedule again before you save again.')).toBeInTheDocument();
     expect(within(screen.getByRole('form', { name: 'Edit class' })).getByLabelText('Class title')).toHaveValue('Boxing Basics II');
   });
 
@@ -295,7 +295,7 @@ describe('Edit class (CLASSEDIT-1 PR b)', () => {
     fireEvent.change(within(form).getByLabelText('Class title'), { target: { value: 'Boxing Basics II' } });
     await save(form);
 
-    expect(await screen.findByText('The schedule was read again: the class does not show your change.')).toBeInTheDocument();
+    expect(await screen.findByText('The class does not show your change yet. It may still be saving. Read the schedule again before you save again.')).toBeInTheDocument();
     expect(screen.queryByText('Internal server error')).not.toBeInTheDocument();
   });
 
@@ -314,7 +314,7 @@ describe('Edit class (CLASSEDIT-1 PR b)', () => {
     await save(openEdit('Boxing Basics'));
 
     expect(await screen.findByText('Not known whether the change was saved: the schedule could not be read again. Check the class before trying again.')).toBeInTheDocument();
-    expect(screen.queryByText(/the class shows your change|the class does not show your change/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/shows your change|does not show your change/)).not.toBeInTheDocument();
   });
 
   test('a booking line follows the class: after a moved start, it shows the new time', async () => {
@@ -457,5 +457,127 @@ describe('Edit class (CLASSEDIT-1 PR b)', () => {
     await renderPage();
     expect(screen.queryByRole('button', { name: /Edit class/ })).not.toBeInTheDocument();
     expect(await screen.findByText(`Class time: ${formatGymStamp(START)} - ${formatGymTimeOfDay(END)}`)).toBeInTheDocument();
+  });
+});
+
+/* CLASSEDIT-1 PR d: the class edit and create follow-ups (App Overwatch on #2756). */
+describe('Edit class follow-ups (PR d)', () => {
+  test('item 2: the fields lock while a save is out, and after a refusal they open with what was typed', async () => {
+    const base = installFetchMock({
+      role: 'coach',
+      classes: () => [classRow('c1', 'Boxing Basics')],
+      post: () => ({ status: 400, body: { error: 'That time has already passed. Pick a later one.' } }),
+    });
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/api/pilot/scheduler') && init?.method === 'POST') await held;
+      return base(input, init);
+    }) as unknown as typeof fetch;
+    await renderPage();
+    const form = openEdit('Boxing Basics');
+    fireEvent.change(within(form).getByLabelText('Class title'), { target: { value: 'Boxing Basics II' } });
+    act(() => {
+      fireEvent.click(within(form).getByRole('button', { name: 'Save changes' }));
+    });
+
+    for (const label of ['Class title', 'Class starts', 'Class ends', 'Location', 'Places in the class']) {
+      expect(within(form).getByLabelText(label)).toBeDisabled();
+    }
+    await act(async () => {
+      release();
+    });
+    expect(await screen.findByText('That time has already passed. Pick a later one.')).toBeInTheDocument();
+    const after = screen.getByRole('form', { name: 'Edit class' });
+    expect(within(after).getByLabelText('Class title')).toBeEnabled();
+    expect(within(after).getByLabelText('Class title')).toHaveValue('Boxing Basics II');
+  });
+
+  test('item 4: an empty places box is sent as empty, not 0, and the server words show', async () => {
+    const fetchMock = installFetchMock({
+      role: 'coach',
+      classes: () => [classRow('c1', 'Boxing Basics')],
+      post: () => ({ status: 400, body: { error: 'Places must be a whole number from 1 to 200.' } }),
+    });
+    await renderPage();
+    const form = openEdit('Boxing Basics');
+    fireEvent.change(within(form).getByLabelText('Places in the class'), { target: { value: '' } });
+    await save(form);
+    expect(posts(fetchMock)[0].capacity).toBeNull();
+    expect(await screen.findByText('Places must be a whole number from 1 to 200.')).toBeInTheDocument();
+  });
+
+  test('item 4: on Create class an emptied places box stays empty and is sent as empty, not as 16', async () => {
+    const fetchMock = installFetchMock({
+      role: 'coach',
+      classes: () => [],
+      post: () => ({ status: 400, body: { error: 'Places must be a whole number from 1 to 200.' } }),
+    });
+    await renderPage();
+    const places = document.getElementById('new-class-places') as HTMLInputElement;
+    fireEvent.change(places, { target: { value: '' } });
+    expect(places.value).toBe('');
+    fireEvent.change(screen.getByLabelText('Class title'), { target: { value: 'Evening boxing' } });
+    fireEvent.change(screen.getByLabelText('Class starts'), { target: { value: '2030-01-05T18:00' } });
+    fireEvent.change(screen.getByLabelText('Class ends'), { target: { value: '2030-01-05T19:00' } });
+    fireEvent.change(screen.getByLabelText('Location'), { target: { value: 'Main Floor' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Schedule Class' }));
+    });
+    const created = posts(fetchMock).filter((body) => body.action === 'create_class');
+    expect(created).toHaveLength(1);
+    expect(created[0].capacity).toBeNull();
+    expect(await screen.findByText('Places must be a whole number from 1 to 200.')).toBeInTheDocument();
+  });
+
+  test('item 5: with an edit half typed, Edit class on another class keeps the first and says so', async () => {
+    installFetchMock({ role: 'coach', classes: () => [classRow('c1', 'Boxing Basics'), classRow('c2', 'Footwork')] });
+    await renderPage();
+    const form = openEdit('Boxing Basics');
+    fireEvent.change(within(form).getByLabelText('Location'), { target: { value: 'Ring Two' } });
+
+    fireEvent.click(within(rowFor('Footwork')).getByRole('button', { name: /^Edit class/ }));
+    expect(screen.getByText('Save or close the class you are editing first.')).toBeInTheDocument();
+    const forms = screen.getAllByRole('form', { name: 'Edit class' });
+    expect(forms).toHaveLength(1);
+    expect(within(rowFor('Boxing Basics')).getByRole('form', { name: 'Edit class' })).toBe(forms[0]);
+    expect(within(forms[0]).getByLabelText('Location')).toHaveValue('Ring Two');
+  });
+
+  test('item 5: with nothing typed, Edit class on another class opens it as before', async () => {
+    installFetchMock({ role: 'coach', classes: () => [classRow('c1', 'Boxing Basics'), classRow('c2', 'Footwork', { location: 'Back Room' })] });
+    await renderPage();
+    openEdit('Boxing Basics');
+    const second = openEdit('Footwork');
+    expect(screen.getAllByRole('form', { name: 'Edit class' })).toHaveLength(1);
+    expect(within(second).getByLabelText('Location')).toHaveValue('Back Room');
+    expect(screen.queryByText('Save or close the class you are editing first.')).not.toBeInTheDocument();
+  });
+
+  test('item 6: after a lost reply the class may still be saving; a button reads the schedule again and says what it shows', async () => {
+    let title = 'Boxing Basics';
+    let saved = '';
+    installFetchMock({
+      role: 'coach',
+      classes: () => [classRow('c1', title)],
+      post: (body) => {
+        saved = String(body.title); // still being saved when the screen reads
+        return 'lost';
+      },
+    });
+    await renderPage();
+    const form = openEdit('Boxing Basics');
+    fireEvent.change(within(form).getByLabelText('Class title'), { target: { value: 'Boxing Basics II' } });
+    await save(form);
+
+    expect(await screen.findByText('The class does not show your change yet. It may still be saving. Read the schedule again before you save again.')).toBeInTheDocument();
+    const again = within(screen.getByRole('form', { name: 'Edit class' })).getByRole('button', { name: 'Read the schedule again' });
+
+    title = saved; // the save has now landed
+    await act(async () => {
+      fireEvent.click(again);
+    });
+    expect(await screen.findByText('The schedule was read again: the class shows your change.')).toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: 'Edit class' })).not.toBeInTheDocument();
   });
 });
