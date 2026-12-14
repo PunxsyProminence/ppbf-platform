@@ -959,3 +959,59 @@ describe('FILMCAP-1 PR b: one recording is stored once, however often it is sent
     (console.error as jest.Mock).mockRestore();
   });
 });
+
+/*
+ * FILMCAP-1 PR b, GO 14. Every refusal that exists today still comes back for a
+ * first send that carries an id, with the same status and words, and nothing is
+ * stored. The repeat lookup runs only after all of them; for a closed take it
+ * runs, finds no row, and the take's refusal stands.
+ */
+describe('FILMCAP-1 PR b: a first send with an id meets every refusal it met before', () => {
+  const ID = '3c6a2f6e-4c1d-4a8e-9f2b-3c4d5e6f7a8b';
+  const lookups = () => mockQueryOne.mock.calls.filter(([text]) => String(text).includes('from pilot.video_sessions'));
+  beforeEach(() => {
+    mockQuery.mockReset();
+    mockQueryOne.mockReset();
+    (uploadPilotVideoFile as jest.Mock).mockClear();
+  });
+
+  const textFile = () => new File(['plain text'], 'notes.txt', { type: 'text/plain' });
+  const fakeMp4 = () => new File([new Uint8Array(16)], 'clip.mp4', { type: 'video/mp4' });
+  const cases: Array<[string, number, RegExp, Record<string, string | Blob>, () => void]> = [
+    ['no file', 400, /^Missing video file$/, {}, () => undefined],
+    ['a type that is not video', 415, /^Only bounded MP4/, { file: textFile() }, () => undefined],
+    ['bytes that are not the declared type', 415, /^The video content does not match/, { file: fakeMp4() }, () => undefined],
+    ['a title over 200 characters', 400, /^Video title or notes exceed/, { file: videoFile(), title: 'x'.repeat(201) }, () => undefined],
+    ['an unknown capture_source', 400, /^Unsupported capture_source/, { file: videoFile(), capture_source: 'camera_roll' }, () => undefined],
+    ['a take from another gym', 404, /^Not found: no such capture take$/, { file: videoFile(), capture_take_id: 'take-x' }, () => mockQuery.mockResolvedValueOnce([])],
+    ['a take that names an athlete', 400, /^Teach Shadow footage is anonymous/, { file: videoFile(), capture_take_id: 'take-1', athlete_id: 'ath-1' }, () => {
+      mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' });
+      mockQuery.mockResolvedValueOnce([{ recording_session_id: 'rs-1', state: 'open' }]);
+    }],
+    ['a recording with no athlete and no take', 400, /^A recording must say which athlete/, { file: videoFile(), capture_source: 'in_app_recording' }, () => undefined],
+    ['a recorded_at that is not a real day', 400, /^Unsupported recorded_at/, { file: videoFile(), athlete_id: 'ath-1', recorded_at: '2026-02-30T10:00:00Z' }, () => {
+      mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' });
+    }],
+  ];
+
+  test.each(cases)('FILMCAP-1 %s: the same refusal, no lookup, nothing stored', async (_name, status, words, fields, arrange) => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    arrange();
+    const res = await POST(uploadRequest({ ...fields, video_session_id: ID }));
+    expect(res.status).toBe(status);
+    expect((await res.json()).error).toMatch(words);
+    expect(lookups()).toHaveLength(0);
+    expect(uploadPilotVideoFile).not.toHaveBeenCalled();
+  });
+
+  test('FILMCAP-1 a closed take, never sent before: looked up, no row, the same 409, nothing stored', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQuery.mockResolvedValueOnce([{ recording_session_id: 'rs-1', state: 'closed' }]);
+    mockQueryOne.mockResolvedValueOnce(null);
+    const res = await POST(uploadRequest({ file: videoFile(), capture_take_id: 'take-1', video_session_id: ID }));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: 'That attempt is already closed. Start the next take and record again.' });
+    expect(lookups()).toHaveLength(1);
+    expect(uploadPilotVideoFile).not.toHaveBeenCalled();
+  });
+});
