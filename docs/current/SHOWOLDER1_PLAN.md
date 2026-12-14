@@ -48,3 +48,11 @@ ONELINE-1 opens after this PR is built (no plan).
 
 ## Questions
 None.
+
+## After the GO (build notes)
+Built as "OVERWATCH: GO, with these changes" asked (comment on this PR). Differences from the plan above:
+- Finding 3 is not real anywhere. In `development-blocks` the read's start sets the state to "loading", which already takes the failure line away; the other pages and panels clear theirs at the start too. No change was made for it. The plan's line above that said development-blocks keeps its line was wrong.
+- The guard is a ref that holds what the read is for (the athlete, the date filter) and which read it is. A read for another athlete or filter starts at once; a read ends only its own mark. `AthleteAttemptLog` and the attempt-log page also hold the Loading words and the failure line to the athlete the read was for.
+- `CapacityNotesPanel` got a ref for "anything is out" (save, withdraw, older page). The three entry panels already guarded by `inFlight`; they only changed the attribute and the focus.
+- The two `<select>` lists (older sessions, publish picker) put focus on the select.
+- `ParentHub`: the new key on `AthleteAchievements` collided with the same key already on its two neighbours (`IndependentSkills`, `AthleteGoalsReadOnly`), so React warned and kept the old panel. The three keys now have their own prefix. Nothing else in that file changed.
