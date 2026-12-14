@@ -1209,6 +1209,8 @@ export default function CoachWorkspace() {
   const [coachAccountId, setCoachAccountId] = useState('');
   // Whose classes are whose waits on this read: the board says "No class" only once it answered.
   const [accountRead, setAccountRead] = useState<'loading' | 'loaded' | 'failed'>('loading');
+  // Try again on a failed account read: the strip stays, its button saying so, until the read answers.
+  const [accountRetrying, setAccountRetrying] = useState(false);
   const [reviewSessionId, setReviewSessionId] = useState('');
   // The review picker: which athlete's sessions are listed, and the list
   // itself. 'idle' (no athlete chosen), 'loading', 'loaded' (possibly empty),
@@ -2180,6 +2182,8 @@ export default function CoachWorkspace() {
     } catch {
       // coachAccountId stays unset; submitCoachReview reports the failure.
       setAccountRead('failed');
+    } finally {
+      setAccountRetrying(false);
     }
   }, []);
   useEffect(() => {
@@ -3598,12 +3602,12 @@ export default function CoachWorkspace() {
               reloadLiveRun();
               reloadReadiness();
               reloadClasses();
-              if (accountRead === 'failed') {
-                setAccountRead('loading');
+              if (accountRead === 'failed' && !accountRetrying) {
+                setAccountRetrying(true);
                 void loadAccount();
               }
             }}
-            readsRetrying={liveReading || scheduleReading || accountRead === 'loading'}
+            readsRetrying={liveReading || scheduleReading || accountRetrying}
           />
         )}
 

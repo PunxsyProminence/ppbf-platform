@@ -63,7 +63,7 @@ export const W = {
   clockNotRead: 'Not read',
   /* The class screen's own words for the round timer (components/RoundTimerControls.tsx). */
   timerNotLoaded: 'The round timer could not be loaded.',
-  timerStale: 'Last reading -- the server could not be reached just now.',
+  timerStale: 'Last reading. It could not be read again.',
   timeNotRead: 'The time could not be read.',
   lastReading: 'Last reading',
   readAt: (at: string) => `Read ${at}`,

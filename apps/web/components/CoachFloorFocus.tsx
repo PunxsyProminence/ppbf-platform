@@ -583,13 +583,17 @@ export default function CoachFloorFocus({
   ) : null;
   // A running step is drawn (StepNow below): the steps' notice then stands above it, not in the group.
   const runningShown = sessionLive && !!liveRead?.currentBlockId && blocks.some((block) => block.block_id === liveRead.currentBlockId);
-  // The class's own line in today's list: its workout when the steps do not name it, and Cancelled or another coach's.
+  // The class's own line in today's list: Cancelled or another coach's, and its workout when the steps cannot name it.
   const shownLine = shownClass ? classBoard?.lines.find((line) => line.id === shownClass.id) ?? null : null;
+  /* The plan picked for the class, said only before it and only while its steps are loading or could not
+     be read: a running session may run another plan or none, and "No workout picked" says itself. */
+  const stepsUnread = !!stepsBoard && ([STEP_WORDS.loading, STEP_WORDS.failed, STEP_WORDS.notFound] as string[]).includes(stepsBoard.message);
+  const sayLineWorkout = !sessionLive && stepsUnread && !!shownLine;
   const stepsState = stepsBoard ? (
     <div role="group" aria-label="The workout's steps" className="cb-home__steps">
       {stepsBoard.heading
         ? <p className="cb-home__line">{stepsBoard.heading}</p>
-        : shownLine && <p className="cb-home__line">{shownLine.workout}</p>}
+        : sayLineWorkout && <p className="cb-home__line">{shownLine?.workout}</p>}
       {/* While a session runs the notice stands above the running step instead. */}
       {stepsBoard.notice && !runningShown && <p className="cb-home__line">{stepsBoard.notice}</p>}
       {stepsMessage && <p className="cb-home__line">{stepsMessage}</p>}

@@ -238,7 +238,7 @@ describe('while a session runs', () => {
     expect(screen.queryByRole('button', { name: 'Start or pick a session' })).toBeNull();
     const clock = screen.getAllByRole('timer')[0];
     expect(clock.getAttribute('aria-label')).toMatch(/Plan time left 9:20 Read /);
-    expect(clock.getAttribute('aria-label')).not.toMatch(/could not be reached/);
+    expect(clock.getAttribute('aria-label')).not.toMatch(/could not be read again/);
   });
 
   it('7. after a failed re-read: the last step stays, it says so, Start stays hidden, and Return to live delivery still works', () => {
@@ -247,7 +247,7 @@ describe('while a session runs', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Whether a session is running could not be read.');
     expect(screen.queryByRole('button', { name: 'Start or pick a session' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Return to live delivery' })).toHaveAttribute('href', '/coach/class');
-    expect(screen.getAllByRole('timer')[0].getAttribute('aria-label')).toMatch(/could not be reached/);
+    expect(screen.getAllByRole('timer')[0].getAttribute('aria-label')).toMatch(/could not be read again/);
   });
 });
 
@@ -507,5 +507,35 @@ describe('what the floor panel said, still said', () => {
     render(<CoachFloorFocus {...props({ classBoard: boardOf([cancelled]), stepsBoard: buildStepsBoard({ kind: 'class', scriptId: 's1', classTitle: SHOWN.title }, { state: 'failed' }) })} />);
     expect(screen.getByRole('group', { name: "The workout's steps" })).toHaveTextContent('Workout: Week 1 Monday');
     expect(screen.getByText(BOARD_WORDS.cancelled)).toBeInTheDocument();
+  });
+});
+
+/* Overwatch on #2765 at a0f67e5: the class's workout line must not contradict the line under it. */
+describe('the class\'s own workout line: only before it, only while its steps cannot name it', () => {
+  const withPlan = (plan: string | null) => boardOf([{ ...klass('c1', 12, 57), plan_name: plan }]);
+  const group = () => screen.getByRole('group', { name: "The workout's steps" });
+
+  it('a class whose steps failed still names its workout', () => {
+    render(<CoachFloorFocus {...props({ classBoard: withPlan('Week 1 Monday'), stepsBoard: buildStepsBoard({ kind: 'class', scriptId: 's1', classTitle: SHOWN.title }, { state: 'failed' }) })} />);
+    expect(group()).toHaveTextContent('Workout: Week 1 Monday');
+  });
+
+  it('its workout taken out of use, the session started without it: no "Workout: …" above "This session has no workout."', () => {
+    render(<CoachFloorFocus {...live({ classBoard: withPlan('Week 1 Monday'), stepsPlan: null,
+      liveRead: { currentBlockId: null, elapsedSeconds: 400, readAt: '2026-12-14T22:42:00Z', mayBeOld: false, openGym: false, planned: false },
+      stepsBoard: buildStepsBoard({ kind: 'live', scriptId: null, classTitle: SHOWN.title }, null) })} />);
+    expect(group()).toHaveTextContent(STEP_WORDS.noWorkoutSession);
+    expect(group()).not.toHaveTextContent('Workout: Week 1 Monday');
+  });
+
+  it('a session on the class running another plan, its steps failed: the class\'s plan is not named', () => {
+    render(<CoachFloorFocus {...live({ classBoard: withPlan('Week 1 Monday'), stepsPlan: null,
+      stepsBoard: buildStepsBoard({ kind: 'live', scriptId: 's9', classTitle: SHOWN.title }, { state: 'failed' }) })} />);
+    expect(group()).not.toHaveTextContent('Workout: Week 1 Monday');
+  });
+
+  it('a class with no workout says so once', () => {
+    render(<CoachFloorFocus {...props({ classBoard: withPlan(null), stepsPlan: null, stepsBoard: buildStepsBoard({ kind: 'class', scriptId: null, classTitle: SHOWN.title }, null) })} />);
+    expect(group().textContent?.match(/No workout picked/g)).toHaveLength(1);
   });
 });

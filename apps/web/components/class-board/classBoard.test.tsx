@@ -138,10 +138,10 @@ describe('a failed read, or a step with no countdown, never shows a number or a 
 
   it.each(['dial', 'bar'] as const)('%s: an old reading keeps its top word, with the time it was read and the class screen\'s words', (variant) => {
     const { container } = render(<Stopwatch face={{ kind: 'round', n: 2, of: 3, leftSeconds: 64, ofSeconds: 120, rest: false }} stale={{ at: READ }} variant={variant} onPress={PRESS} />);
-    expect(screen.getByRole('button')).toHaveAccessibleName('The clock. Tap to change it. Round 2 of 3 1:04 Read 5:42 PM. Last reading -- the server could not be reached just now.');
+    expect(screen.getByRole('button')).toHaveAccessibleName('The clock. Tap to change it. Round 2 of 3 1:04 Read 5:42 PM. Last reading. It could not be read again.');
     expect(container.textContent).toMatch(/^Round 2 of 3/);
     expect(container.textContent).toContain('Read 5:42 PM');
-    expect(container.textContent).toContain('Last reading -- the server could not be reached just now.');
+    expect(container.textContent).toContain('Last reading. It could not be read again.');
   });
 
   it('an old reading in the last ten keeps REST, drops Get ready, and has no red ring', () => {
@@ -163,7 +163,7 @@ describe('a failed read, or a step with no countdown, never shows a number or a 
     ] as [ClockFace, string][]) {
       const { container, unmount } = render(<Stopwatch face={face} stale={{ at: READ }} />);
       expect(container.querySelector('.cb-watch__b')!.textContent).toBe(bottom);
-      expect(container.querySelector('.cb-watch__note')!.textContent).toBe('Read 5:42 PM. Last reading -- the server could not be reached just now.');
+      expect(container.querySelector('.cb-watch__note')!.textContent).toBe('Read 5:42 PM. Last reading. It could not be read again.');
       unmount();
     }
   });
@@ -199,7 +199,7 @@ describe('a failed read, or a step with no countdown, never shows a number or a 
 
   it('paused and stale together still say both on the phone bar', () => {
     render(<Stopwatch face={{ kind: 'plan', leftSeconds: 60, ofSeconds: 120 }} paused stale={{ at: READ }} variant="bar" />);
-    expect(screen.getByRole('timer')).toHaveTextContent(/CLASS PAUSED.*Read 5:42 PM\. Last reading -- the server could not be reached just now\./);
+    expect(screen.getByRole('timer')).toHaveTextContent(/CLASS PAUSED.*Read 5:42 PM\. Last reading\. It could not be read again\./);
   });
 
   it('the running step keeps the last good step after a failed read, with the time and Try again', () => {
@@ -428,6 +428,6 @@ describe('step line and clock for the coach home (PR b)', () => {
     const { rerender } = render(<Stopwatch face={{ kind: 'plan', leftSeconds: 560, ofSeconds: 960 }} stale={{ at: '2026-12-14T22:42:00Z', failed: false }} />);
     expect(screen.getByRole('timer').getAttribute('aria-label')).toBe('The clock. Plan time left 9:20 Read 5:42 PM');
     rerender(<Stopwatch face={{ kind: 'plan', leftSeconds: 560, ofSeconds: 960 }} stale={{ at: '2026-12-14T22:42:00Z' }} />);
-    expect(screen.getByRole('timer').getAttribute('aria-label')).toMatch(/could not be reached/);
+    expect(screen.getByRole('timer').getAttribute('aria-label')).toMatch(/could not be read again/);
   });
 });

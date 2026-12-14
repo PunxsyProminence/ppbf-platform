@@ -114,10 +114,12 @@ describe('the board in the coach workspace', () => {
   let schedule: Array<() => Promise<Response>>;
   let scheduleCalls: number;
   let accountFails: boolean;
+  let accountPending: Promise<Response> | null;
   beforeEach(() => {
     jest.useFakeTimers({ now: NOW });
     scheduleCalls = 0;
     accountFails = false;
+    accountPending = null;
     schedule = [];
     global.fetch = jest.fn(async (input: unknown) => {
       const url = String(input);
@@ -126,7 +128,10 @@ describe('the board in the coach workspace', () => {
         scheduleCalls += 1;
         return next();
       }
-      if (url.includes('/api/pilot/auth/session')) return accountFails ? jsonResponse({}, false) : jsonResponse({ authenticated: true, account_id: ME });
+      if (url.includes('/api/pilot/auth/session')) {
+        if (accountPending) return accountPending;
+        return accountFails ? jsonResponse({}, false) : jsonResponse({ authenticated: true, account_id: ME });
+      }
       if (url.includes('/api/pilot/athletes/list')) return jsonResponse({ items: [] });
       if (url.includes('/api/pilot/session-scripts/runs')) return jsonResponse({ run: null });
       if (url.includes('/coach/attendance-today')) return jsonResponse({ ok: true, day: '2026-12-14', covered: [], marks: [] });
@@ -245,8 +250,13 @@ describe('the board in the coach workspace', () => {
     const strip = () => document.querySelector('.cb-strip') as HTMLElement;
     expect(strip()).toHaveTextContent('Which classes are yours could not be read.');
     expect(screen.queryByRole('heading', { level: 2, name: 'Class a' })).toBeNull();
-    accountFails = false;
+    // While the read is out the strip stays, its button saying so (Overwatch at a0f67e5, point 2).
+    let release: (response: Response) => void = () => {};
+    accountPending = new Promise<Response>((resolve) => { release = resolve; });
     await act(async () => { fireEvent.click(within(strip()).getByRole('button', { name: 'Try again' })); });
+    expect(strip()).toHaveTextContent('Which classes are yours could not be read.');
+    expect(within(strip()).getByRole('button', { name: 'Trying again...' })).toBeDisabled();
+    await act(async () => { release(jsonResponse({ authenticated: true, account_id: ME })); });
     await act(async () => {});
     expect(screen.getByRole('heading', { level: 2, name: 'Class a' })).toBeInTheDocument();
     expect(document.querySelector('.cb-strip')).toBeNull();
