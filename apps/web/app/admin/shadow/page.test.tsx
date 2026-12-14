@@ -366,7 +366,7 @@ function runCommand(command: string) {
 
 const INTAKE_UNAVAILABLE =
   'The intake queue could not be loaded. The list is unavailable, not empty. Reload to retry.';
-const INTAKE_EMPTY = 'No pending intake items. Use Upload File or Quick Add to create staging entries.';
+const INTAKE_EMPTY = 'No pending intake items. Use Upload File to create staging entries.';
 
 describe('the intake queue', () => {
   it.each(FAILED_READS)('says unavailable, never zero or empty, when the read %s', async (_label, read) => {
@@ -794,7 +794,241 @@ it('does not call a lost connection on Promote a refusal', async () => {
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: 'IMPORT' }));
   });
-  await waitFor(() => expect(document.body.textContent).toContain('Promotion could not be confirmed'));
+  // ADMINFORMS-1b: the row says it is not known and what the record shows.
+  // Approved after a Promote means it was not imported yet.
+  await waitFor(() => expect(screen.getByTestId('row-notice').textContent).toContain('It is not known whether this went through. The record shows Approved, which means it was not imported yet.'));
   expect(screen.queryByTestId('promote-refusal')).toBeNull();
   expect(document.body.textContent).not.toContain('Failed to fetch');
+});
+
+// ---------------------------------------------------------------------------
+// ADMINFORMS-1b
+// ---------------------------------------------------------------------------
+
+const entryB = { ...queueEntry, intake_case_id: 'case-2', summary: 'Waiver scan', document_count: 3 };
+
+function reviewBodies(fetchMock: jest.Mock) {
+  return callsTo(fetchMock, '/intake/review-action').map(([, init]) => JSON.parse(String((init as RequestInit).body)));
+}
+
+async function openConsole(entries: unknown[], extra: ReadOverrides = {}) {
+  const fetchMock = renderConsoleWith({
+    '/shadow/review-projection': async () => jsonResponse({ ok: true, queue: entries }),
+    ...extra,
+  });
+  await screen.findByText(/Board packet intake/);
+  return fetchMock;
+}
+
+const viewFirst = () => fireEvent.click(screen.getAllByRole('button', { name: 'VIEW' })[0]);
+const notesBox = () => screen.getByLabelText('Notes') as HTMLTextAreaElement;
+
+describe('ADMINFORMS-1b: the panel shows the record, not made-up boxes', () => {
+  it('has none of the five boxes, no Quick Add, no made-up confidence, and no page-made type or destination on the row', async () => {
+    await openConsole([queueEntry]);
+    viewFirst();
+    await screen.findByTestId('record-status');
+
+    for (const label of ['Detected Type', 'Suggested Destination', 'Confidence', 'Requires Jason Review', 'Destination Route']) {
+      expect(screen.queryByLabelText(label)).toBeNull();
+      expect(pageText()).not.toContain(label);
+    }
+    expect(pageText()).not.toContain('Quick Add');
+    expect(pageText()).not.toContain('Medium');
+    expect(pageText()).not.toContain('Data Type:');
+  });
+
+  it('the badge reads the record: pending review stays pending, and approved reads Approved', async () => {
+    await openConsole([queueEntry]);
+    viewFirst();
+    expect((await screen.findByTestId('record-status')).textContent).toContain('Pending review');
+    expect(pageText()).not.toContain('APPROVED FOR IMPORT');
+    expect(pageText()).not.toContain('PENDING JASON REVIEW');
+  });
+
+  it('an approved record reads Approved', async () => {
+    await openConsole([{ ...queueEntry, status: 'approved' }]);
+    viewFirst();
+    expect((await screen.findByTestId('record-status')).textContent).toContain('Approved');
+  });
+
+  it('shows the case facts from the server as plain text, outside the notes box', async () => {
+    await openConsole([{ ...queueEntry, primary_athlete_id: 'a-9', shadow_event_name: 'Spring card' }]);
+    viewFirst();
+    expect((await screen.findByTestId('case-facts')).textContent).toBe('Documents in case: 1 | Athlete: a-9 | Event: Spring card');
+    expect(notesBox().value).toBe('');
+  });
+
+  it('keeps the upload answer after the re-read rebuilds the queue', async () => {
+    let reads = 0;
+    await openConsole([queueEntry], {
+      '/shadow/review-projection': async () => {
+        reads += 1;
+        return jsonResponse({ ok: true, queue: reads > 1 ? [entryB, queueEntry] : [queueEntry] });
+      },
+      '/shadow/upload': async () =>
+        jsonResponse({ ok: true, intake_case_id: 'case-2', classification: 'waiver', routed_queue: 'admin', document_type: 'general_intake' }),
+    });
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(fileInput, { target: { files: [new File(['%PDF'], 'waiver.pdf', { type: 'application/pdf' })] } });
+    await waitFor(() => expect(reads).toBe(2));
+    const answer = await screen.findByTestId('upload-answer');
+    expect(answer.textContent).toContain('Classification: waiver');
+    expect(answer.textContent).toContain('Queue: admin');
+    expect(answer.textContent).toContain('Document type: general_intake');
+  });
+
+  it('after a failed queue read the panel says so and shows no status badge', async () => {
+    let reads = 0;
+    await openConsole([queueEntry], {
+      '/shadow/review-projection': async () => {
+        reads += 1;
+        return reads > 1 ? notOk() : jsonResponse({ ok: true, queue: [queueEntry] });
+      },
+      '/intake/review-action': async () => jsonResponse({ ok: true }),
+    });
+    viewFirst();
+    await screen.findByTestId('record-status');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'APPROVE' }));
+    });
+    expect((await screen.findByTestId('panel-not-read')).textContent).toContain('could not be read');
+    expect(screen.queryByTestId('record-status')).toBeNull();
+  });
+});
+
+describe('ADMINFORMS-1b: typed notes belong to their case', () => {
+  it('survives an Approve and its re-read, never shows under another case, and Import sends it', async () => {
+    let approved = false;
+    const fetchMock = await openConsole([queueEntry, entryB], {
+      '/shadow/review-projection': async () =>
+        jsonResponse({ ok: true, queue: [{ ...queueEntry, status: approved ? 'approved' : 'pending_review' }, entryB] }),
+      '/intake/review-action': async () => {
+        approved = true;
+        return jsonResponse({ ok: true });
+      },
+    });
+    const views = screen.getAllByRole('button', { name: 'VIEW' });
+    fireEvent.click(views[0]);
+    fireEvent.change(await screen.findByLabelText('Notes'), { target: { value: '{"athlete_id":"a-1"}' } });
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: 'APPROVE' })[0]);
+    });
+    await waitFor(() => expect(screen.getByTestId('record-status').textContent).toContain('Approved'));
+    expect(notesBox().value).toBe('{"athlete_id":"a-1"}');
+    expect(reviewBodies(fetchMock)[0]).toMatchObject({ action: 'approve', notes: '{"athlete_id":"a-1"}' });
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'VIEW' })[1]);
+    await waitFor(() => expect(screen.getByText(/Selected: Waiver scan/)).toBeTruthy());
+    expect(notesBox().value).toBe('');
+    fireEvent.click(screen.getAllByRole('button', { name: 'VIEW' })[0]);
+    await waitFor(() => expect(notesBox().value).toBe('{"athlete_id":"a-1"}'));
+
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: 'IMPORT' })[0]);
+    });
+    expect(reviewBodies(fetchMock)[1]).toMatchObject({ action: 'promote', promotion: { athlete_id: 'a-1' } });
+    await waitFor(() => expect(notesBox().value).toBe(''));
+  });
+
+  it('sends only what was typed with a Reject: nothing when nothing was typed', async () => {
+    const fetchMock = await openConsole([queueEntry], { '/intake/review-action': async () => jsonResponse({ ok: true }) });
+    viewFirst();
+    await screen.findByTestId('record-status');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'REJECT' }));
+    });
+    expect(reviewBodies(fetchMock)[0]).toEqual({ intake_case_id: 'case-1', action: 'reject', notes: '' });
+  });
+
+  it('keeps notes the admin added while a Reject was running', async () => {
+    let release: (value: Response) => void = () => {};
+    await openConsole([queueEntry], {
+      '/intake/review-action': () => new Promise<Response>((resolve) => { release = resolve; }),
+    });
+    viewFirst();
+    fireEvent.change(await screen.findByLabelText('Notes'), { target: { value: 'first' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'REJECT' }));
+    });
+    fireEvent.change(notesBox(), { target: { value: 'first and more' } });
+    await act(async () => {
+      release(jsonResponse({ ok: true }));
+    });
+    await waitFor(() => expect(pageText()).toContain('Backend rejection recorded'));
+    expect(notesBox().value).toBe('first and more');
+  });
+
+  it('clears notes after a Reject that went through when nothing was added', async () => {
+    await openConsole([queueEntry], { '/intake/review-action': async () => jsonResponse({ ok: true }) });
+    viewFirst();
+    fireEvent.change(await screen.findByLabelText('Notes'), { target: { value: 'done with this' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'REJECT' }));
+    });
+    await waitFor(() => expect(notesBox().value).toBe(''));
+  });
+});
+
+describe('ADMINFORMS-1b: a refused or unknown Approve or Reject is shown on the row', () => {
+  it('shows the server words for a 4xx, and keeps the typed notes', async () => {
+    await openConsole([queueEntry], {
+      '/intake/review-action': async () => jsonResponse({ error: 'This case is already closed.' }, false, 409),
+    });
+    viewFirst();
+    fireEvent.change(await screen.findByLabelText('Notes'), { target: { value: 'keep me' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'APPROVE' }));
+    });
+    expect((await screen.findByTestId('row-notice')).textContent).toBe('Approve refused: This case is already closed.');
+    expect(notesBox().value).toBe('keep me');
+  });
+
+  it('says not known after a 5xx, reads again, and then says what the record shows', async () => {
+    const fetchMock = await openConsole([queueEntry], {
+      '/intake/review-action': async () => jsonResponse({ error: 'boom' }, false, 502),
+    });
+    viewFirst();
+    await screen.findByTestId('record-status');
+    const before = callsTo(fetchMock, '/shadow/review-projection').length;
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'REJECT' }));
+    });
+    const notice = (await screen.findByTestId('row-notice')).textContent ?? '';
+    expect(notice).toBe('It is not known whether this went through. The record shows Pending review.');
+    expect(callsTo(fetchMock, '/shadow/review-projection').length).toBe(before + 1);
+    expect(notice).not.toMatch(/refused|saved|recorded/i);
+  });
+
+  it('says not known after a dropped connection, and says so when the re-read fails too', async () => {
+    let reads = 0;
+    await openConsole([queueEntry], {
+      '/shadow/review-projection': async () => {
+        reads += 1;
+        return reads > 1 ? notOk() : jsonResponse({ ok: true, queue: [queueEntry] });
+      },
+      '/intake/review-action': rejects,
+    });
+    viewFirst();
+    await screen.findByTestId('record-status');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'APPROVE' }));
+    });
+    expect((await screen.findByTestId('row-notice')).textContent).toBe(
+      'It is not known whether this went through, and the queue could not be read again to check.',
+    );
+  });
+
+  it('a 5xx on Promote is not called a refusal', async () => {
+    await openConsole([{ ...queueEntry, status: 'approved' }], {
+      '/intake/review-action': async () => jsonResponse({ error: 'boom' }, false, 500),
+    });
+    viewFirst();
+    fireEvent.change(await screen.findByLabelText('Notes'), { target: { value: '{"athlete_id":"a-1"}' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'IMPORT' }));
+    });
+    expect(screen.queryByTestId('promote-refusal')).toBeNull();
+    expect((await screen.findByTestId('row-notice')).textContent).toContain('not imported yet');
+  });
 });
