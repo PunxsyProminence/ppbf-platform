@@ -654,3 +654,66 @@ describe('WRONGREC-1 PR c: a closed take gets no file and, from the capture scre
     }
   });
 });
+
+/*
+ * FILMCAP-1 PR a (11E-F5). Next take sends the take the screen showed; under the
+ * session lock a press for a take that is no longer open changes nothing and
+ * answers with the open one. On the real database, through the route.
+ */
+describe('FILMCAP-1: two presses of Next take move on once', () => {
+  const takes = (client: Client) =>
+    client.query<{ capture_take_id: string; take_number: number; state: string }>(
+      `select capture_take_id, take_number, state from pilot.capture_takes where recording_session_id = 'rs-marks' order by take_number`,
+    );
+
+  test('FILMCAP-1 two phones pressing Next take on the same take at once make one new take', async () => {
+    const client = await freshDatabase(FULL);
+    try {
+      const [first, second] = await Promise.all([
+        cap({ action: 'advance_take', recording_session_id: 'rs-marks', capture_take_id: 'take-marks' }),
+        cap({ action: 'advance_take', recording_session_id: 'rs-marks', capture_take_id: 'take-marks' }),
+      ]);
+      expect([first.status, second.status]).toEqual([200, 200]);
+      const { rows } = await takes(client);
+      expect(rows.map((row) => [row.take_number, row.state])).toEqual([[1, 'closed'], [2, 'open']]);
+      // Both screens show the one open take; exactly one is told the session had moved on.
+      expect(first.body.session.current_take.capture_take_id).toBe(rows[1]!.capture_take_id);
+      expect(second.body.session.current_take.capture_take_id).toBe(rows[1]!.capture_take_id);
+      expect([first.body.moved_on_elsewhere, second.body.moved_on_elsewhere].filter(Boolean)).toEqual([true]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('FILMCAP-1 a first press whose answer was lost, pressed again, makes one new take, not two', async () => {
+    const client = await freshDatabase(FULL);
+    try {
+      // The first press lands; its answer never reaches the phone, which still shows take 1.
+      expect((await cap({ action: 'advance_take', recording_session_id: 'rs-marks', capture_take_id: 'take-marks' })).status).toBe(200);
+      const again = await cap({ action: 'advance_take', recording_session_id: 'rs-marks', capture_take_id: 'take-marks' });
+      expect(again.status).toBe(200);
+      expect(again.body.moved_on_elsewhere).toBe(true);
+      const { rows } = await takes(client);
+      expect(rows.map((row) => [row.take_number, row.state])).toEqual([[1, 'closed'], [2, 'open']]);
+      expect(again.body.session.current_take.capture_take_id).toBe(rows[1]!.capture_take_id);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('FILMCAP-1 a take id from another session changes nothing; a press without one moves on as before', async () => {
+    const client = await freshDatabase(FULL);
+    try {
+      const stray = await cap({ action: 'advance_take', recording_session_id: 'rs-marks', capture_take_id: 'take-of-another-session' });
+      expect(stray.status).toBe(200);
+      expect(stray.body.moved_on_elsewhere).toBe(true);
+      expect((await takes(client)).rows).toHaveLength(1);
+      const plain = await cap({ action: 'advance_take', recording_session_id: 'rs-marks' });
+      expect(plain.status).toBe(200);
+      expect(plain.body.moved_on_elsewhere).toBeUndefined();
+      expect((await takes(client)).rows.map((row) => row.state)).toEqual(['closed', 'open']);
+    } finally {
+      await client.end();
+    }
+  });
+});

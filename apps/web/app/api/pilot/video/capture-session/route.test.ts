@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server';
 
 import { GET, POST } from './route';
 import {
-  advanceTake,
+  advanceShownTake,
   closeRecordingSession,
   createRecordingSession,
   findMyOpenSession,
@@ -26,7 +26,7 @@ jest.mock('@/src/server/pilot/captureSessions', () => {
     findOpenSessionByJoinCode: jest.fn(),
     getSessionById: jest.fn(),
     getOpenTake: jest.fn(),
-    advanceTake: jest.fn(),
+    advanceShownTake: jest.fn(),
     closeRecordingSession: jest.fn(),
     listTakeFiles: jest.fn(),
     recordSessionJoin: jest.fn(),
@@ -62,7 +62,7 @@ const mockFindByCode = jest.mocked(findOpenSessionByJoinCode);
 const mockFindMine = jest.mocked(findMyOpenSession);
 const mockGetSession = jest.mocked(getSessionById);
 const mockGetOpenTake = jest.mocked(getOpenTake);
-const mockAdvance = jest.mocked(advanceTake);
+const mockAdvance = jest.mocked(advanceShownTake);
 const mockClose = jest.mocked(closeRecordingSession);
 const mockListFiles = jest.mocked(listTakeFiles);
 const mockRecordJoin = jest.mocked(recordSessionJoin);
@@ -112,7 +112,7 @@ beforeEach(() => {
   mockFindByCode.mockResolvedValue(SESSION);
   mockGetSession.mockResolvedValue(SESSION);
   mockGetOpenTake.mockResolvedValue(TAKE);
-  mockAdvance.mockResolvedValue({ ...TAKE, captureTakeId: 'take-2', takeNumber: 2 });
+  mockAdvance.mockResolvedValue({ take: { ...TAKE, captureTakeId: 'take-2', takeNumber: 2 }, movedOnElsewhere: false });
   mockClose.mockResolvedValue(undefined);
   mockListFiles.mockResolvedValue([]);
   mockReadMarks.mockResolvedValue('not_applied');
@@ -316,7 +316,7 @@ describe('takes advance without rejoining', () => {
     const response = await POST(jsonRequest({ action: 'advance_take', recording_session_id: 'rs-1' }));
 
     expect(response.status).toBe(200);
-    expect(mockAdvance).toHaveBeenCalledWith({ organizationId: 'org-a', recordingSessionId: 'rs-1' });
+    expect(mockAdvance).toHaveBeenCalledWith({ organizationId: 'org-a', recordingSessionId: 'rs-1', shownTakeId: undefined });
     await expect(response.json()).resolves.toEqual(
       expect.objectContaining({
         session: expect.objectContaining({
@@ -324,6 +324,28 @@ describe('takes advance without rejoining', () => {
         }),
       }),
     );
+  });
+
+  test('FILMCAP-1 11E-F5: the take the screen showed is passed on', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach'));
+
+    const response = await POST(jsonRequest({ action: 'advance_take', recording_session_id: 'rs-1', capture_take_id: ' take-1 ' }));
+
+    expect(response.status).toBe(200);
+    expect(mockAdvance).toHaveBeenCalledWith({ organizationId: 'org-a', recordingSessionId: 'rs-1', shownTakeId: 'take-1' });
+    expect((await response.json()).moved_on_elsewhere).toBeUndefined();
+  });
+
+  test('FILMCAP-1 11E-F5: a session that already moved on answers with the open take and says so', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach'));
+    mockAdvance.mockResolvedValueOnce({ take: { ...TAKE, captureTakeId: 'take-2', takeNumber: 2 }, movedOnElsewhere: true });
+
+    const response = await POST(jsonRequest({ action: 'advance_take', recording_session_id: 'rs-1', capture_take_id: 'take-1' }));
+
+    expect(response.status).toBe(200);
+    const payload = await response.json();
+    expect(payload.moved_on_elsewhere).toBe(true);
+    expect(payload.session.current_take).toEqual(expect.objectContaining({ take_number: 2 }));
   });
 
   test('a session belonging to another organization is not found, not forbidden', async () => {

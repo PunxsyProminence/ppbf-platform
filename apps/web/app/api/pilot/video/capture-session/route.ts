@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { requireRole } from '@/src/server/pilot/access';
 import {
-  advanceTake,
+  advanceShownTake,
   closeRecordingSession,
   createRecordingSession,
   findMyOpenSession,
@@ -353,11 +353,21 @@ export async function POST(request: NextRequest) {
     }
 
     if (action === 'advance_take') {
-      const take = await advanceTake({
+      // The take the screen showed (FILMCAP-1, 11E-F5). Absent from a page
+      // loaded before this, which then moves on as before.
+      const shownTakeId = typeof body?.capture_take_id === 'string' && body.capture_take_id.trim()
+        ? body.capture_take_id.trim()
+        : undefined;
+      const { take, movedOnElsewhere } = await advanceShownTake({
         organizationId: principal.organizationId,
         recordingSessionId,
+        shownTakeId,
       });
-      return NextResponse.json({ ok: true, session: await sessionPayload(session, take) });
+      return NextResponse.json({
+        ok: true,
+        session: await sessionPayload(session, take),
+        ...(movedOnElsewhere ? { moved_on_elsewhere: true } : {}),
+      });
     }
 
     /*

@@ -7,6 +7,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import type { ReactNode } from 'react';
 
 import TeachShadowCapturePage from './page';
+import { CAPTURE_MAX_BLOB_BYTES } from '@/lib/capturePolicy';
 import { readVideoFrameSize } from '@/src/lib/videoFrameSize';
 
 // jsdom decodes no video; the read itself runs in Chromium (e2e/coach-capture-frame-size.spec.ts).
@@ -498,6 +499,13 @@ test('a refused session start puts its alert on a material, not the wall', async
   expect(textOnTheWall(container)).toEqual([]);
 });
 
+/* jsdom has no object URLs or downloads; Save to this phone needs both. */
+function stubSaveToPhone() {
+  (URL as unknown as { createObjectURL: unknown }).createObjectURL = jest.fn(() => 'blob:saved');
+  (URL as unknown as { revokeObjectURL: unknown }).revokeObjectURL = jest.fn();
+  jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+}
+
 async function recordOnce() {
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Record Example for Shadow' }));
@@ -548,7 +556,10 @@ describe('a failed or refused upload keeps the footage (TEACH-02)', () => {
     expect(screen.queryByTestId('held-take-closed')).toBeNull();
 
     try {
-      // Another phone presses Next take: this one's view moves to take 2.
+      // Saved to the phone first: until then Next take waits for it (FILMCAP-1).
+      stubSaveToPhone();
+      fireEvent.click(screen.getByRole('button', { name: 'Save to this phone' }));
+      // Next take: this one's view moves to take 2.
       SESSION.current_take = { capture_take_id: 'take-2', take_number: 2, state: 'open', files: [] };
       await act(async () => {
         fireEvent.click(screen.getByRole('button', { name: 'Next take' }));
@@ -571,6 +582,9 @@ describe('a failed or refused upload keeps the footage (TEACH-02)', () => {
     await openSession();
     await recordOnce();
     await screen.findByTestId('held-recording');
+    // Saved to the phone first: until then Finish waits for it (FILMCAP-1).
+    stubSaveToPhone();
+    fireEvent.click(screen.getByRole('button', { name: 'Save to this phone' }));
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Finish session' }));
@@ -1574,5 +1588,132 @@ describe('leave on this phone (VIDLIST-1 PR b)', () => {
     expect(screen.getByTestId('leave-wait')).toHaveTextContent(
       'A recording on this page has not uploaded. Try again, save it to this phone, or discard it before you leave.',
     );
+  });
+});
+
+/*
+ * FILMCAP-1 PR a (11E-F6, 11E-F5). Next take and Finish wait for a held file of
+ * the open take until it is sent, saved to the phone or discarded; a file for a
+ * closed take locks nothing; Next take sends the take it showed and says so when
+ * the session had already moved on.
+ */
+describe('FILMCAP-1: a held file and the take it belongs to', () => {
+  const lockWords = 'A recording for this take has not uploaded. Send it again, save it to this phone, or discard it first.';
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    jest.useRealTimers();
+    SESSION.current_take = { capture_take_id: 'take-1', take_number: 1, state: 'open', files: [] };
+  });
+
+  async function holdOne() {
+    uploadAnswers = [{ ok: false, status: 503, error: 'down' }];
+    await openSession();
+    await recordOnce();
+    await screen.findByTestId('held-recording');
+  }
+
+  test.each(['Next take', 'Finish session'])('FILMCAP-1 %s waits: aria-disabled, described by one sentence, and a press sends nothing and shows the held panel', async (name) => {
+    await holdOne();
+    const button = screen.getByRole('button', { name });
+    // Never `disabled`: a browser drops focus from a disabled button.
+    expect(button).toBeEnabled();
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    const describedBy = button.getAttribute('aria-describedby');
+    expect(describedBy).toBeTruthy();
+    expect(document.getElementById(describedBy!)).toHaveTextContent(lockWords);
+
+    const postsBefore = sessionPosts.length;
+    await act(async () => {
+      fireEvent.click(button);
+    });
+
+    expect(sessionPosts.length).toBe(postsBefore);
+    expect(screen.getByTestId('held-panel')).toHaveFocus();
+    expect(screen.getByTestId('held-recording')).toBeInTheDocument();
+  });
+
+  test('FILMCAP-1 once saved to the phone, Next take works and the file is still held', async () => {
+    await holdOne();
+    stubSaveToPhone();
+    fireEvent.click(screen.getByRole('button', { name: 'Save to this phone' }));
+
+    const next = screen.getByRole('button', { name: 'Next take' });
+    expect(next).not.toHaveAttribute('aria-disabled');
+    expect(screen.queryByText(lockWords)).toBeNull();
+    SESSION.current_take = { capture_take_id: 'take-2', take_number: 2, state: 'open', files: [] };
+    await act(async () => {
+      fireEvent.click(next);
+    });
+
+    expect(sessionPosts.at(-1)).toEqual(expect.objectContaining({ action: 'advance_take', capture_take_id: 'take-1' }));
+    expect(await screen.findByText(/Take 2 ·/)).toBeInTheDocument();
+    expect(screen.getByTestId('held-recording')).toBeInTheDocument();
+    // Record still waits for the held file.
+    expect(screen.getByRole('button', { name: 'Record Example for Shadow' })).toBeDisabled();
+  });
+
+  test('FILMCAP-1 after a save the discard question asks to check the copy', async () => {
+    await holdOne();
+    const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard recording' }));
+    expect(confirm).toHaveBeenLastCalledWith('Discard this recording? It is not saved anywhere else.');
+    stubSaveToPhone();
+    fireEvent.click(screen.getByRole('button', { name: 'Save to this phone' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard recording' }));
+    expect(confirm).toHaveBeenLastCalledWith('Discard this recording? Check first that the copy is on this phone.');
+  });
+
+  test('FILMCAP-1 a held file for a take another phone already closed locks nothing', async () => {
+    jest.useFakeTimers();
+    await holdOne();
+    SESSION.current_take = { capture_take_id: 'take-2', take_number: 2, state: 'open', files: [] };
+    await act(async () => {
+      jest.advanceTimersByTime(5000);
+    });
+    expect(screen.getByText(/Take 2 ·/)).toBeInTheDocument();
+    expect(screen.getByTestId('held-take-closed')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next take' })).not.toHaveAttribute('aria-disabled');
+    expect(screen.getByRole('button', { name: 'Finish session' })).not.toHaveAttribute('aria-disabled');
+    expect(screen.queryByText(lockWords)).toBeNull();
+  });
+
+  test('FILMCAP-1 the limit line is not shown over a held file', async () => {
+    uploadAnswers = [{ ok: false, status: 503, error: 'down' }];
+    await openSession();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record Example for Shadow' }));
+    });
+    // A chunk at the ceiling stops the recorder itself.
+    await act(async () => {
+      // Only its size is read to stop the recorder; a real Blob that large is not needed.
+      recorderInstances[0]!.ondataavailable?.({ data: { size: CAPTURE_MAX_BLOB_BYTES } as unknown as Blob });
+    });
+    await screen.findByTestId('held-recording');
+    expect(screen.queryByText(/is being kept\. Start the next take to carry on/)).toBeNull();
+  });
+
+  test('FILMCAP-1 Next take sends the take on screen, and an answer that the session had moved on says so', async () => {
+    await openSession();
+    SESSION.current_take = { capture_take_id: 'take-3', take_number: 3, state: 'open', files: [] };
+    const realFetch = global.fetch;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await (realFetch as jest.Mock)(input, init);
+      if (init?.method === 'POST' && String(init.body).includes('advance_take')) {
+        const payload = await response.json();
+        return { ok: true, status: 200, json: async () => ({ ...payload, moved_on_elsewhere: true }) } as Response;
+      }
+      return response;
+    }) as unknown as typeof fetch;
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Next take' }));
+    });
+
+    expect(sessionPosts.at(-1)).toEqual({ action: 'advance_take', recording_session_id: 'rs-1', capture_take_id: 'take-1' });
+    expect(await screen.findByTestId('moved-on-elsewhere')).toHaveTextContent(
+      'This session had already moved on. This is the take that is open now.',
+    );
+    expect(screen.getByText(/Take 3 ·/)).toBeInTheDocument();
   });
 });

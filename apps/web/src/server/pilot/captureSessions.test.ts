@@ -8,6 +8,7 @@ import { query, queryOne, withTransaction } from './db';
 import {
   CAPTURE_TRAINING_CONTEXTS,
   TRAINING_CONTEXTS,
+  advanceShownTake,
   advanceTake,
   closeRecordingSession,
   createRecordingSession,
@@ -308,6 +309,40 @@ describe('advancing to the next take', () => {
     expect(statements[0]).toContain('for update');
     expect(statements[1]).toContain("set state = 'closed'");
     expect(statements[2]).toContain('insert into pilot.capture_takes');
+  });
+
+  test('FILMCAP-1 11E-F5: the take the screen showed is still open, so it moves on', async () => {
+    mockClient.query
+      .mockResolvedValueOnce({ rows: [{ state: 'open' }] })
+      .mockResolvedValueOnce({ rows: [takeRow({ capture_take_id: 'take-1', take_number: 1 })] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [takeRow({ capture_take_id: 'take-2', take_number: 2 })] });
+
+    const result = await advanceShownTake({ organizationId: 'org-a', recordingSessionId: 'rs-1', shownTakeId: 'take-1' });
+
+    expect(result).toEqual({ take: expect.objectContaining({ captureTakeId: 'take-2' }), movedOnElsewhere: false });
+    const statements = mockClient.query.mock.calls.map(([sql]) => String(sql));
+    // The open take is read under the session lock, after it.
+    expect(statements[0]).toContain('for update');
+    expect(statements[1]).toContain("state = 'open'");
+    expect(statements[3]).toContain('insert into pilot.capture_takes');
+  });
+
+  test.each([
+    ['the session had already moved on', 'take-1'],
+    ['an id from another session', 'take-of-another-session'],
+  ])('FILMCAP-1 11E-F5: %s changes nothing and answers with the open take', async (_case, shown) => {
+    mockClient.query
+      .mockResolvedValueOnce({ rows: [{ state: 'open' }] })
+      .mockResolvedValueOnce({ rows: [takeRow({ capture_take_id: 'take-2', take_number: 2 })] });
+
+    const result = await advanceShownTake({ organizationId: 'org-a', recordingSessionId: 'rs-1', shownTakeId: shown });
+
+    expect(result).toEqual({ take: expect.objectContaining({ captureTakeId: 'take-2', takeNumber: 2 }), movedOnElsewhere: true });
+    expect(mockClient.query).toHaveBeenCalledTimes(2);
+    const statements = mockClient.query.mock.calls.map(([sql]) => String(sql));
+    expect(statements.some((sql) => sql.includes('update pilot.capture_takes'))).toBe(false);
+    expect(statements.some((sql) => sql.includes('insert into pilot.capture_takes'))).toBe(false);
   });
 
   test('a session that does not exist in this organization is not found', async () => {

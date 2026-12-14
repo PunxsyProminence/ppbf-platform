@@ -46,12 +46,13 @@ beforeEach(() => {
 
 interface Ctx { take: string }
 
-function setup(options: { keep: boolean; onRecorded: jest.Mock }) {
+function setup(options: { keep: boolean; onRecorded: jest.Mock; savedFileName?: string }) {
   return renderHook(() =>
     useCameraRecorder<Ctx>({
       unsupportedFormatMessage: 'unsupported',
       keepFailedRecording: options.keep,
       onRecorded: options.onRecorded,
+      savedFileName: options.savedFileName,
     }),
   );
 }
@@ -209,4 +210,38 @@ test('a successful upload holds nothing', async () => {
 
   expect(onRecorded).toHaveBeenCalledTimes(1);
   expect(hook.result.current.held).toBeNull();
+});
+
+describe('FILMCAP-1: the page names the saved file, and the hook says a save was asked for', () => {
+  function stubDownload() {
+    (URL as unknown as { createObjectURL: unknown }).createObjectURL = jest.fn(() => 'blob:saved');
+    (URL as unknown as { revokeObjectURL: unknown }).revokeObjectURL = jest.fn();
+    const clicked: HTMLAnchorElement[] = [];
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      clicked.push(this);
+    });
+    return { clicked, restore: () => click.mockRestore() };
+  }
+
+  test('FILMCAP-1 the saved file takes the name the page gives', async () => {
+    const hook = setup({ keep: true, onRecorded: jest.fn().mockRejectedValue(new Error('down')), savedFileName: 'film-study' });
+    await film(hook);
+    const download = stubDownload();
+    act(() => { hook.result.current.saveHeld(); });
+    expect(download.clicked[0]!.download).toMatch(/^film-study-.*\.webm$/);
+    download.restore();
+  });
+
+  test('FILMCAP-1 heldSavedToPhone turns on with a save and off when the file is let go', async () => {
+    const hook = setup({ keep: true, onRecorded: jest.fn().mockRejectedValue(new Error('down')) });
+    await film(hook);
+    expect(hook.result.current.heldSavedToPhone).toBe(false);
+    const download = stubDownload();
+    act(() => { hook.result.current.saveHeld(); });
+    expect(hook.result.current.heldSavedToPhone).toBe(true);
+    expect(hook.result.current.held).not.toBeNull();
+    act(() => { hook.result.current.discardHeld(); });
+    expect(hook.result.current.heldSavedToPhone).toBe(false);
+    download.restore();
+  });
 });

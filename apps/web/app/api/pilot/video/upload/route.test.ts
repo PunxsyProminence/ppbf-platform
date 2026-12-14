@@ -6,6 +6,8 @@ import { requirePrincipal } from '@/src/server/pilot/http';
 import { deletePilotVideoFile, uploadPilotVideoFile } from '@/src/server/pilot/blob';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import { ConflictError } from '@/src/server/pilot/errors';
+import { emitShadowEvent } from '@/src/server/pilot/shadowEvents';
+import { writeShadowTelemetryEvent } from '@/src/server/pilot/shadowTelemetry';
 
 jest.mock('@/src/server/pilot/http', () => {
   const actual = jest.requireActual('@/src/server/pilot/http');
@@ -740,5 +742,37 @@ describe('WRONGREC-1 PR c: a take closed while the bytes were stored gets no row
     const response = await POST(uploadRequest({ file: videoFile(), title: 'Team drill' }));
     expect(response.status).toBe(202);
     expect(withTransaction).not.toHaveBeenCalled();
+  });
+});
+
+describe('FILMCAP-1 (11E-F2): a saved upload answers as saved', () => {
+  test.each([
+    ['the event write throws', true, false],
+    ['the telemetry write throws', false, true],
+    ['both throw', true, true],
+  ])('FILMCAP-1 %s: 202, one row, nothing deleted, each failure logged by its code only', async (_case, eventFails, telemetryFails) => {
+    const logged = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    if (eventFails) (emitShadowEvent as jest.Mock).mockRejectedValueOnce(Object.assign(new Error('event down'), { code: '57P01' }));
+    if (telemetryFails) (writeShadowTelemetryEvent as jest.Mock).mockRejectedValueOnce(Object.assign(new Error('telemetry down'), { code: '53300' }));
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' });
+    mockQuery.mockResolvedValueOnce([]);
+
+    const res = await POST(uploadRequest({ file: videoFile(), athlete_id: 'ath-1' }));
+
+    expect(res.status).toBe(202);
+    expect(await res.json()).toEqual(expect.objectContaining({ status: 'quarantined', video_session_id: expect.any(String) }));
+    const inserts = mockQuery.mock.calls.filter(([text]) => String(text).includes('insert into pilot.video_sessions'));
+    expect(inserts).toHaveLength(1);
+    expect(uploadPilotVideoFile).toHaveBeenCalledTimes(1);
+    expect(deletePilotVideoFile).not.toHaveBeenCalled();
+    expect(emitShadowEvent).toHaveBeenCalledTimes(1);
+    expect(writeShadowTelemetryEvent).toHaveBeenCalledTimes(1);
+    const lines = logged.mock.calls.filter(([message]) => String(message).startsWith('video upload saved'));
+    expect(lines.map(([, detail]) => detail)).toEqual([
+      ...(eventFails ? [{ step: 'shadow_event', code: '57P01' }] : []),
+      ...(telemetryFails ? [{ step: 'telemetry', code: '53300' }] : []),
+    ]);
+    logged.mockRestore();
   });
 });

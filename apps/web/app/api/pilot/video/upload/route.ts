@@ -514,6 +514,19 @@ export async function POST(request: NextRequest) {
       throw insertError;
     }
 
+    /*
+     * THE ROW IS IN, SO THE FOOTAGE IS SAVED (FILMCAP-1, 11E-F2). Neither of the
+     * two writes below may turn that into a failure: the phone would send the
+     * same footage again. Each failure is logged by its step and error code
+     * only, and the answer stays 202.
+     */
+    const logNotWritten = (step: string, error: unknown) => {
+      const code = error && typeof error === 'object' && typeof (error as { code?: unknown }).code === 'string'
+        ? (error as { code: string }).code
+        : null;
+      console.error('video upload saved; a record of it was not written', { step, code });
+    };
+
     await emitShadowEvent({
       organizationId: principal.organizationId,
       eventName: 'video.uploaded',
@@ -531,7 +544,7 @@ export async function POST(request: NextRequest) {
         file_size_bytes: file.size,
         status: 'quarantined',
       },
-    });
+    }).catch((error: unknown) => logNotWritten('shadow_event', error));
 
     await writeShadowTelemetryEvent({
       organizationId: principal.organizationId,
@@ -543,7 +556,7 @@ export async function POST(request: NextRequest) {
         video_session_id: videoSessionId,
         status: 'quarantined',
       },
-    });
+    }).catch((error: unknown) => logNotWritten('telemetry', error));
 
     // Say whether anything will actually review it. Until #49 the answer was
     // "no" in every environment -- nothing in the platform could move a video
