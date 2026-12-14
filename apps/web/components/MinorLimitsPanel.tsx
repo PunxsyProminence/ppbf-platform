@@ -131,6 +131,8 @@ const EMPTY: Record<LimitType, string> = {
   supervision: '',
 };
 
+type Sent = { value: number | string | null; note: string };
+
 export default function MinorLimitsPanel({ athleteId, athleteName, openAtStart = false, capVersion = 0 }: {
   athleteId: string; athleteName: string; openAtStart?: boolean;
   /** Moves when this athlete's cap is saved elsewhere on the page; an open panel reads the cap again. */
@@ -144,7 +146,9 @@ export default function MinorLimitsPanel({ athleteId, athleteName, openAtStart =
   const [refusal, setRefusal] = useState<{ type: LimitType; message: string } | null>(null);
   const [saved, setSaved] = useState<LimitType | null>(null);
   // What a read after a save with no clear answer found (HOLDFORM-1 PR c, 5B-F5).
-  const [checked, setChecked] = useState<{ type: LimitType; text: string; alert: boolean } | null>(null);
+  // `retry` is kept only when that read failed: that limit on screen is then
+  // as last read, before the save, and Check again runs the same read.
+  const [checked, setChecked] = useState<{ type: LimitType; text: string; alert: boolean; retry?: Sent } | null>(null);
   // Each read gets a number; only the newest read of an OPEN panel may land,
   // so a reply that arrives after the coach closed the panel, or after a
   // newer read started, is dropped and a panel never reopens itself.
@@ -198,8 +202,9 @@ export default function MinorLimitsPanel({ athleteId, athleteName, openAtStart =
   // With `sent`, this is the read after a save of `only` with no clear
   // answer: it opens nothing, and says what the record shows. That type is
   // refilled only when the limit in force is what was sent; a failed read
-  // leaves the screen as it was. Never "saved" or "not saved" on a guess.
-  const read = useCallback(async (only?: LimitType, sent?: { value: number | string | null; note: string }) => {
+  // leaves the screen as it was. `again` is Check again after a failed read:
+  // it keeps what was typed. Never "saved" or "not saved" on a guess.
+  const read = useCallback(async (only?: LimitType, sent?: Sent, again = false) => {
     const ticket = latestRead.current + 1;
     latestRead.current = ticket;
     if (!sent) isOpen.current = true;
@@ -228,13 +233,14 @@ export default function MinorLimitsPanel({ athleteId, athleteName, openAtStart =
         throw new Error('unreadable');
       }
       if (!landed()) return;
+      if (!sent) setChecked((was) => (was?.retry ? null : was));
       const inForce = limits as Record<LimitType, LimitRow | null>;
       setReading({ state: 'loaded', isMinor: payload.athlete_is_minor, limits: inForce, history: payload.history as LimitRow[] });
       const row = only ? inForce[only] : null;
       const same = !sent || (row
         ? sent.value !== null && (typeof sent.value === 'string' ? row.value_text : row.value_number) === sent.value && row.note === sent.note
         : sent.value === null);
-      if (same) fillForm(inForce, only);
+      if (same && !again) fillForm(inForce, only);
       if (sent && only) {
         setChecked(same
           ? { type: only, alert: false, text: 'The save got no clear answer, so the screen read the limit again: the limit in force is the one you sent.' }
@@ -246,7 +252,7 @@ export default function MinorLimitsPanel({ athleteId, athleteName, openAtStart =
       // Unknown is never shown as "no limit set".
       if (!sent || !only) setReading({ state: 'unavailable' });
       else {
-        setChecked({ type: only, alert: true, text: 'The save got no clear answer, so it is not known whether the limit saved, and the screen could not read it again. '
+        setChecked({ type: only, alert: true, retry: sent, text: 'The save got no clear answer, so it is not known whether the limit saved, and the screen could not read it again. '
           + 'Check the limit before you save it again.' });
       }
     }
@@ -408,10 +414,13 @@ export default function MinorLimitsPanel({ athleteId, athleteName, openAtStart =
                     <h3 id={`${fieldId}-heading`} className="t-label">{LIMIT_LABELS[type]}</h3>
                     {row ? (
                       <>
+                        {checked?.type === type && checked.retry ? <p className="t-body">As last read, before your save:</p> : null}
                         <p className="t-body font-semibold">{describeLimit(row)}</p>
                         {row.note ? <p className="t-body mt-[var(--s1)]">Reason: {row.note}</p> : null}
                         <p className="t-data mt-[var(--s1)]">Set by {row.set_by_name} on {formatGymDateNumeric(row.set_at)}</p>
                       </>
+                    ) : checked?.type === type && checked.retry ? (
+                      <p className="t-body">When last read, before your save, no limit was set.</p>
                     ) : (
                       <p className="t-body">No limit set. The app never picks one — if this athlete needs a limit, a coach sets it here.</p>
                     )}
@@ -457,9 +466,16 @@ export default function MinorLimitsPanel({ athleteId, athleteName, openAtStart =
                       <p className="t-body mt-[var(--s2)] font-semibold" role="status"><span aria-hidden="true">✓ </span>Saved</p>
                     ) : null}
                     {checked?.type === type ? (
-                      <p className="t-body mt-[var(--s2)] font-semibold" role={checked.alert ? 'alert' : 'status'}>
-                        {checked.alert ? <span aria-hidden="true">▲ </span> : null}{checked.text}
-                      </p>
+                      <div className="mt-[var(--s2)]" role={checked.alert ? 'alert' : 'status'}>
+                        <p className="t-body font-semibold">
+                          {checked.alert ? <span aria-hidden="true">▲ </span> : null}{checked.text}
+                        </p>
+                        {checked.retry ? (
+                          <button type="button" className="btn btn--ghost mt-[var(--s2)]" disabled={busy !== null} onClick={() => void read(type, checked.retry, true)}>
+                            Check again
+                          </button>
+                        ) : null}
+                      </div>
                     ) : null}
                     {refusal?.type === type ? (
                       <div className="mt-[var(--s2)]" role="alert">

@@ -622,6 +622,44 @@ describe('athlete_injuries migration and athleteInjuries.ts against the real sch
       ).rejects.toThrow('Injury record not found.');
       expect(await plansFor(athlete)).toEqual([]);
     });
+
+    test('a deleted athlete is refused with the same words, and writes no plan', async () => {
+      const athlete = 'ath-rtt-deleted';
+      await addAthlete(ORG_A, athlete);
+      const row = await record(ORG_A, athlete);
+      await db.query(`update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2`, [ORG_A, athlete]);
+      await expect(
+        injuries.createPlanLinkedToInjury({ organizationId: ORG_A, injuryId: row.injury_id, plan: planInput(athlete, 'deleted'), actorRole: 'coach' }),
+      ).rejects.toThrow('Injury record not found.');
+      expect(await plansFor(athlete)).toEqual([]);
+    });
+
+    test('a start that meets a delete of the athlete locks the athlete first, so the two never deadlock', async () => {
+      const athlete = 'ath-rtt-lock-order';
+      await addAthlete(ORG_A, athlete);
+      const row = await record(ORG_A, athlete);
+      // A delete of the athlete holds the athlete, then reaches for the injury row (the cascade).
+      const deleter = new Client({ connectionString: connectionStringFor(TEST_DB_NAME) });
+      await deleter.connect();
+      try {
+        await deleter.query('begin');
+        await deleter.query('select 1 from pilot.athletes where organization_id = $1 and athlete_id = $2 for update', [ORG_A, athlete]);
+        const start = injuries.createPlanLinkedToInjury({ organizationId: ORG_A, injuryId: row.injury_id, plan: planInput(athlete, 'meets a delete'), actorRole: 'coach' });
+        const settled = start.then(() => 'linked', (error: Error) => error.message);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        // Locking the athlete first, the start holds nothing the delete needs: the injury row is free.
+        const cascade = await deleter.query(
+          'select 1 from pilot.athlete_injuries where organization_id = $1 and injury_id = $2::uuid for update',
+          [ORG_A, row.injury_id],
+        ).then(() => 'locked', (error: Error) => error.message);
+        await deleter.query('rollback');
+        expect(cascade).toBe('locked');
+        expect(await settled).toBe('linked');
+      } finally {
+        await deleter.end();
+      }
+      expect(await plansFor(athlete)).toHaveLength(1);
+    });
   });
 
   test('a row entered in error leaves the list, cannot be edited, and a second mark changes nothing', async () => {

@@ -398,8 +398,8 @@ describe('a start refused because another plan was linked first keeps what was t
   });
 });
 
-test('a refused start after the route had already made the plan names that plan: it is linked to nothing', async () => {
-  // The route creates, then links; a link refused because another coach linked first leaves the new plan loose.
+test('a refused start still names a return plan of this athlete that is linked to nothing', async () => {
+  // The route now makes and links a plan in one transaction, so a refused start leaves none; a loose plan can still be there from before that, and the refusal must still name it.
   planPostReply = {
     status: 409, body: { error: 'This injury already has a return-to-training plan.', code: 'RTT_PLAN_ALREADY_LINKED' },
     injuries: [PLAN_INJURY, WRIST_LINKED_ELSEWHERE],
@@ -2368,6 +2368,8 @@ describe('HOLDFORM-1 b: injury form after a lost reply', () => {
         await waitFor(() => expect(screen.getByRole('form', { name: 'Record an injury' })).toBeTruthy());
         await waitFor(() => expect((screen.getByLabelText('Body area') as HTMLSelectElement).disabled).toBe(false));
         expect(screen.queryByRole('form', { name: 'Edit injury' })).toBeNull();
+        // The first injury is intact: the save answered, or the re-read found it as sent.
+        expect(screen.getByText(how === 'answers' ? 'Injury recorded.' : 'The connection dropped, and the screen checked again: the injury record saved.')).toBeTruthy();
         // Pressed again: never an update of the first record.
         fireEvent.change(screen.getByLabelText('Date of injury'), { target: { value: '2026-10-02' } });
         fireEvent.change(screen.getByLabelText('Body area'), { target: { value: 'knee' } });
@@ -2375,6 +2377,7 @@ describe('HOLDFORM-1 b: injury form after a lost reply', () => {
         await waitFor(() => expect(posts.length).toBeGreaterThanOrEqual(2));
         expect(posts.filter((p) => p.action === 'update')).toEqual([]);
         expect(posts[0]).toMatchObject({ action: 'record', body_area: 'other', injury_date: '2026-10-01' });
+        expect(posts[1]).toMatchObject({ action: 'record', body_area: 'knee', injury_date: '2026-10-02' });
       } finally {
         Object.defineProperty(globalThis.crypto, 'randomUUID', { value: realUuid, configurable: true });
       }

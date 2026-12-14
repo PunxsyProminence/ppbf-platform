@@ -364,17 +364,58 @@ describe('a save with no clear answer reads the cap again', () => {
     expect(noteField().value).toBe('  After the layoff ');
   });
 
-  test('the read again fails too: it is not known, and nothing on screen is replaced', async () => {
+  const UNKNOWN = 'The save got no clear answer, so it is not known whether the cap saved, and the screen could not read it again. Check the cap before you save it again.';
+
+  test('the read again fails too: it is not known, the cap on screen is called old, and other places read it again', async () => {
     const onSaved = await saveWithNoAnswer(() => Promise.reject(new Error('offline')), () => Promise.reject(new Error('offline')));
-    expect(await screen.findByText(
-      'The save got no clear answer, so it is not known whether the cap saved, and the screen could not read it again. Check the cap before you save it again.',
-    )).toBeTruthy();
+    expect(await screen.findByText(UNKNOWN)).toBeTruthy();
     expectNoGuess();
-    expect(screen.getByText(/No cap set/)).toBeTruthy();
+    expect(screen.getByText('When last read, before your save, no cap was set.')).toBeTruthy();
+    expect(screen.queryByText(/No cap set/)).toBeNull();
     expect(stageField().value).toBe('none');
     expect(sessionsField().value).toBe('2');
     expect(posts).toHaveLength(1);
-    expect(onSaved).not.toHaveBeenCalled();
+    expect(onSaved).toHaveBeenCalledTimes(1);
+  });
+
+  test('the read again fails too, over a cap that was set: it is shown as last read, before the save', async () => {
+    let saveSent = false;
+    serve(
+      () => (saveSent ? Promise.reject(new Error('offline')) : respond({ ok: true, cap: CAP, history: [CAP] })),
+      () => { saveSent = true; return respond({ error: 'boom' }, 502); },
+    );
+    render(<ContactCapPanel athleteId="ath-1" athleteName="Sam" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Sparring cap' }));
+    await screen.findByText('Highest stage: Controlled sparring');
+    fireEvent.change(stageField(), { target: { value: 'none' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save cap' }));
+    expect(await screen.findByText(UNKNOWN)).toBeTruthy();
+    expect(screen.getByText('As last read, before your save:')).toBeTruthy();
+    expect(screen.getByText('Highest stage: Controlled sparring')).toBeTruthy();
+  });
+
+  test('Check again runs the same check, keeps what was typed, and a good read clears the old-value words', async () => {
+    let readWorks = false;
+    const onSaved = await saveWithNoAnswer(
+      () => Promise.reject(new Error('offline')),
+      () => (readWorks ? respond({ ok: true, cap: SENT, history: [SENT] }) : Promise.reject(new Error('offline'))),
+    );
+    await screen.findByText(UNKNOWN);
+    // A second failure keeps the button and the old-value words.
+    fireEvent.change(sessionsField(), { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    await waitFor(() => expect(gets).toHaveLength(3));
+    expect(await screen.findByText(UNKNOWN)).toBeTruthy();
+    expect(screen.getByText('When last read, before your save, no cap was set.')).toBeTruthy();
+    readWorks = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    expect(await screen.findByText('The save got no clear answer, so the screen read the cap again: the cap in force is the one you sent.')).toBeTruthy();
+    expect(screen.queryByText(/before your save/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
+    expect(screen.getByText('Highest stage: No contact')).toBeTruthy();
+    expect(sessionsField().value).toBe('3');
+    expect(posts).toHaveLength(1);
+    expect(onSaved).toHaveBeenCalledTimes(3);
   });
 
   test('a clear with no clear answer, and no cap in force after it, is the cap sent', async () => {

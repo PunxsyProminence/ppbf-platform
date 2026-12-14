@@ -75,6 +75,8 @@ function isCapRow(value: unknown): value is CapRow {
 }
 
 /** A cap in force must actually limit something; "set" with both empty is malformed. */
+type Sent = { stage: string | null; count: number | null; note: string };
+
 function isSetCap(value: unknown): value is CapRow {
   return isCapRow(value)
     && (value.highest_allowed_stage !== null || value.max_hard_open_sessions_per_7_days !== null);
@@ -95,7 +97,9 @@ export default function ContactCapPanel({ athleteId, athleteName, openAtStart = 
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   // What a read after a save with no clear answer found (HOLDFORM-1 PR c, 5B-F5).
-  const [checked, setChecked] = useState<{ text: string; alert: boolean } | null>(null);
+  // `retry` is kept only when that read failed: the cap on screen is then
+  // as last read, before the save, and Check again runs the same read.
+  const [checked, setChecked] = useState<{ text: string; alert: boolean; retry?: Sent } | null>(null);
   // Each read gets a number; only the newest read of an OPEN panel may land.
   // A reply that arrives after the coach closed the panel, or after a newer
   // read started, is dropped -- so a panel never reopens itself.
@@ -113,8 +117,9 @@ export default function ContactCapPanel({ athleteId, athleteName, openAtStart = 
   // With `sent`, this is the read after a save with no clear answer: it opens
   // nothing, and says what the record shows. The form is refilled only when
   // the cap in force is what was sent; a failed read leaves the screen as it
-  // was. Never "saved" or "not saved" on a guess.
-  const read = useCallback(async (sent?: { stage: string | null; count: number | null; note: string }) => {
+  // was. `again` is Check again after a failed read: it keeps what was typed.
+  // Never "saved" or "not saved" on a guess.
+  const read = useCallback(async (sent?: Sent, again = false) => {
     const ticket = latestRead.current + 1;
     latestRead.current = ticket;
     if (!sent) {
@@ -141,12 +146,13 @@ export default function ContactCapPanel({ athleteId, athleteName, openAtStart = 
       }
       if (sent) onSaved?.();
       if (!landed()) return;
+      if (!sent) setChecked((was) => (was?.retry ? null : was));
       const cap = payload.cap as CapRow | null;
       setReading({ state: 'loaded', cap, history: payload.history as CapRow[] });
       const same = !sent || (cap
         ? cap.highest_allowed_stage === sent.stage && cap.max_hard_open_sessions_per_7_days === sent.count && cap.note === sent.note
         : sent.stage === null && sent.count === null);
-      if (same) fillForm(cap);
+      if (same && !again) fillForm(cap);
       if (sent) {
         setChecked(same
           ? { alert: false, text: 'The save got no clear answer, so the screen read the cap again: the cap in force is the one you sent.' }
@@ -154,11 +160,14 @@ export default function ContactCapPanel({ athleteId, athleteName, openAtStart = 
             + 'It is shown above, and what you typed is still in the form.' });
       }
     } catch {
+      // Other places on the page read the cap for themselves rather than keep
+      // showing the one from before the save.
+      if (sent) onSaved?.();
       if (!landed()) return;
       // Unknown is never shown as "no cap set".
       if (!sent) setReading({ state: 'unavailable' });
       else {
-        setChecked({ alert: true, text: 'The save got no clear answer, so it is not known whether the cap saved, and the screen could not read it again. '
+        setChecked({ alert: true, retry: sent, text: 'The save got no clear answer, so it is not known whether the cap saved, and the screen could not read it again. '
           + 'Check the cap before you save it again.' });
       }
     }
@@ -280,6 +289,7 @@ export default function ContactCapPanel({ athleteId, athleteName, openAtStart = 
               <div className="mt-[var(--s2)]" data-cap-state={reading.cap ? 'set' : 'none'}>
                 {reading.cap ? (
                   <>
+                    {checked?.retry ? <p className="t-body">As last read, before your save:</p> : null}
                     {describeCap(reading.cap).map((line) => (
                       <p key={line} className="t-body font-semibold">{line}</p>
                     ))}
@@ -290,6 +300,8 @@ export default function ContactCapPanel({ athleteId, athleteName, openAtStart = 
                       Set by {reading.cap.set_by_name} on {formatGymDateNumeric(reading.cap.set_at)}
                     </p>
                   </>
+                ) : checked?.retry ? (
+                  <p className="t-body">When last read, before your save, no cap was set.</p>
                 ) : (
                   <p className="t-body">
                     No cap set. The app never picks one — if this athlete needs a limit, a coach sets it here.
@@ -379,9 +391,16 @@ export default function ContactCapPanel({ athleteId, athleteName, openAtStart = 
               ) : null}
 
               {checked ? (
-                <p className="t-body mt-[var(--s3)] font-semibold" role={checked.alert ? 'alert' : 'status'}>
-                  {checked.alert ? <span aria-hidden="true">▲ </span> : null}{checked.text}
-                </p>
+                <div className="mt-[var(--s3)]" role={checked.alert ? 'alert' : 'status'}>
+                  <p className="t-body font-semibold">
+                    {checked.alert ? <span aria-hidden="true">▲ </span> : null}{checked.text}
+                  </p>
+                  {checked.retry ? (
+                    <button type="button" className="btn btn--ghost mt-[var(--s2)]" disabled={busy} onClick={() => void read(checked.retry, true)}>
+                      Check again
+                    </button>
+                  ) : null}
+                </div>
               ) : null}
 
               {reading.history.length > 0 ? (

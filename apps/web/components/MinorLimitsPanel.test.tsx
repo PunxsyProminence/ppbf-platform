@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
 import MinorLimitsPanel, { LIMIT_TYPES, describeLimit } from './MinorLimitsPanel';
@@ -307,15 +307,55 @@ describe('a save with no clear answer reads the limits again', () => {
     expect(bodies).toHaveLength(1);
   });
 
-  test('the read again fails too: it is not known, and nothing on screen is replaced', async () => {
+  const UNKNOWN = 'The save got no clear answer, so it is not known whether the limit saved, and the screen could not read it again. Check the limit before you save it again.';
+  const heatSection = () => heatValue().closest('section') as HTMLElement;
+
+  test('the read again fails too: it is not known, and only the limit sent is called old', async () => {
     await saveWithNoAnswer(() => { throw new Error('offline'); }, () => { throw new Error('offline'); });
-    expect(await screen.findByText(
-      'The save got no clear answer, so it is not known whether the limit saved, and the screen could not read it again. Check the limit before you save it again.',
-    )).toBeTruthy();
+    expect(await screen.findByText(UNKNOWN)).toBeTruthy();
     expectNoGuess();
+    expect(within(heatSection()).getByText('When last read, before your save, no limit was set.')).toBeTruthy();
+    expect(within(heatSection()).queryByText(/No limit set/)).toBeNull();
+    // The other limits were not sent: they keep their own words.
+    expect(screen.getAllByText(/No limit set/)).toHaveLength(LIMIT_TYPES.length - 1);
     expect(heatValue().value).toBe('10');
     expect(heatNote().value).toBe(' Hot week  ');
     expect(screen.queryByText(/could not be read just now/)).toBeNull();
+  });
+
+  test('the read again fails too, over a limit that was set: it is shown as last read, before the save', async () => {
+    let saveSent = false;
+    serve({ post: () => { saveSent = true; return respond(null, 503); }, limits: () => { if (saveSent) throw new Error('offline'); return minor({ heat_exposure_minutes_per_session: HEAT }, [HEAT]); } });
+    openPanel();
+    await screen.findByText('Heat exposure: at most 20 minutes per session');
+    fireEvent.change(heatValue(), { target: { value: '10' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save limit' })[0]);
+    expect(await screen.findByText(UNKNOWN)).toBeTruthy();
+    expect(within(heatSection()).getByText('As last read, before your save:')).toBeTruthy();
+    expect(within(heatSection()).getByText('Heat exposure: at most 20 minutes per session')).toBeTruthy();
+    expect(screen.getAllByText(/before your save/)).toHaveLength(1);
+  });
+
+  test('Check again runs the same check, keeps what was typed, and a good read clears the old-value words', async () => {
+    let readWorks = false;
+    await saveWithNoAnswer(
+      () => { throw new Error('offline'); },
+      () => { if (!readWorks) throw new Error('offline'); return minor({ heat_exposure_minutes_per_session: SENT }, [SENT]); },
+    );
+    await screen.findByText(UNKNOWN);
+    fireEvent.change(heatNote(), { target: { value: 'Typed after' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    await waitFor(() => expect(calls.filter((c) => c.init?.method !== 'POST' && c.url.includes(LIMITS_URL))).toHaveLength(3));
+    expect(await screen.findByText(UNKNOWN)).toBeTruthy();
+    expect(screen.getByText('When last read, before your save, no limit was set.')).toBeTruthy();
+    readWorks = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    expect(await screen.findByText('The save got no clear answer, so the screen read the limit again: the limit in force is the one you sent.')).toBeTruthy();
+    expect(screen.queryByText(/before your save/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
+    expect(screen.getByText('Heat exposure: at most 10 minutes per session')).toBeTruthy();
+    expect(heatNote().value).toBe('Typed after');
+    expect(bodies).toHaveLength(1);
   });
 
   test('supervision is compared as stored: trimmed text and note', async () => {
