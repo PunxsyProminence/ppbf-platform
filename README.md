@@ -54,3 +54,9 @@ strip's Try again shows. Added at 1180x820 and 390x844:
 - `withdrawn`: a running board whose workout was taken out of use and whose step's drill was withdrawn;
 - `reread`: a failed re-read of the running session, with the strip's one Try again;
 - `oldsched`: a failed schedule re-read: the strip names today's classes, "Not here yet" is last known.
+
+### b, Overwatch's round at a0f67e5 (now 44e0e85)
+
+Added at 1180x820:
+- `stepsfail`: the board before a class whose steps could not be loaded. The class still names its
+  workout ("Workout: Week 1 Monday") above "The steps could not be loaded." and its Try again.
