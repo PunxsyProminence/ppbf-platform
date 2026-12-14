@@ -1036,6 +1036,16 @@ async function repeatOfIssuedRequest(
   };
 }
 
+export interface WorkoutTemplateIssueParams {
+  organizationId: string;
+  templateId: string;
+  athleteId: string;
+  actorAccountId: string;
+  actorRole: PilotRole;
+  /** The request's key, when it sent one. See workoutIssues.ts. */
+  requestKey?: string | null;
+}
+
 /**
  * Issues one saved workout template to one athlete: every step an assignment,
  * every unadopted-but-ready reference drill adopted, in one transaction.
@@ -1047,16 +1057,6 @@ async function repeatOfIssuedRequest(
  * template that is withdrawn or has no steps, for a write that lost a race,
  * and for a request key already used for a different workout.
  */
-export interface WorkoutTemplateIssueParams {
-  organizationId: string;
-  templateId: string;
-  athleteId: string;
-  actorAccountId: string;
-  actorRole: PilotRole;
-  /** The request's key, when it sent one. See workoutIssues.ts. */
-  requestKey?: string | null;
-}
-
 export async function issueWorkoutTemplate(params: WorkoutTemplateIssueParams): Promise<TemplateIssueResult> {
   return issueReadingSteps(params, {});
 }
