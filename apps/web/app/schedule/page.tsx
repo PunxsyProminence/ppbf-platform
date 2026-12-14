@@ -610,6 +610,7 @@ export default function SchedulerPage() {
   // The read "Show older classes" started, for a limited read that lands after it to wait on.
   const olderLoad = useRef<Promise<void> | null>(null);
   const [olderRead, setOlderRead] = useState<'idle' | 'reading' | 'failed'>('idle');
+  const olderReading = useRef(false);
   // Where focus goes once the older classes are up, as the button pressed goes away with them.
   const olderFocus = useRef<'classes' | 'records' | null>(null);
   const classHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -982,21 +983,31 @@ export default function SchedulerPage() {
   /* Show older classes (SCHEDWIN-1): the whole history, for every role whose page holds a limited
      list. A read that does not land keeps the list on screen and says the older ones did not load. */
   const showOlderClasses = useCallback(async (from: 'classes' | 'records') => {
+    // One read at a time: the button stays pressable (aria-disabled) so it keeps focus.
+    if (olderReading.current) return;
+    olderReading.current = true;
     olderFocus.current = from;
     wantOlder.current = true;
     setOlderRead('reading');
     const load = loadSchedulerState({ ...LOST_ANSWER_REREAD, olderOnly: true });
     olderLoad.current = load;
     await load;
+    olderReading.current = false;
     const failed = readFromDayRef.current !== null;
     // A read that failed keeps its button, and focus with it.
     if (failed) olderFocus.current = null;
     setOlderRead(failed ? 'failed' : 'idle');
   }, [loadSchedulerState]);
   // Focus to "Past and cancelled", or to the records heading when that button was pressed; to the
-  // class heading when the one asked for is not on the page.
+  // class heading when the one asked for is not on the page. Only when nothing else holds focus,
+  // as when the pressed button has just gone: someone typing in a form keeps their place.
   useEffect(() => {
     if (readFromDay !== null || olderRead !== 'idle' || !olderFocus.current) return;
+    const holder = document.activeElement;
+    if (holder && holder !== document.body) {
+      olderFocus.current = null;
+      return;
+    }
     const asked = olderFocus.current === 'records' ? recordsHeadingRef.current : pastHeadingRef.current;
     olderFocus.current = null;
     (asked ?? pastHeadingRef.current ?? classHeadingRef.current)?.focus();
@@ -1672,7 +1683,7 @@ export default function SchedulerPage() {
       <button
         type="button"
         onClick={() => void showOlderClasses(from)}
-        disabled={olderRead === 'reading'}
+        aria-disabled={olderRead === 'reading'}
         className="btn btn--ghost"
       >
         {olderRead === 'reading' ? 'Loading older classes…' : 'Show older classes'}

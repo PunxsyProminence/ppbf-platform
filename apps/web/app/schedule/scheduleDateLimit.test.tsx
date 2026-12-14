@@ -289,13 +289,78 @@ test('focus goes to "Past and cancelled" when the older classes land, or to the 
   installFetch('coach', { classes: [RECENT_CLASS] }, { classes: [OLD_CLASS, RECENT_CLASS] });
   const { unmount } = render(<SchedulerPage />);
   await screen.findByText(`Showing classes from ${LIMIT_WORDS} on.`);
-  fireEvent.click(screen.getAllByRole('button', { name: 'Show older classes' })[0]);
+  const classesButton = screen.getAllByRole('button', { name: 'Show older classes' })[0];
+  classesButton.focus();
+  fireEvent.click(classesButton);
   await waitFor(() => expect(screen.getByRole('heading', { name: 'Past and cancelled' })).toHaveFocus());
   unmount();
 
   installFetch('coach', { classes: [RECENT_CLASS] }, { classes: [OLD_CLASS, RECENT_CLASS] });
   render(<SchedulerPage />);
   await screen.findByText(`Showing records from ${LIMIT_WORDS} on.`);
-  fireEvent.click(screen.getAllByRole('button', { name: 'Show older classes' })[1]);
+  const recordsButton = screen.getAllByRole('button', { name: 'Show older classes' })[1];
+  recordsButton.focus();
+  fireEvent.click(recordsButton);
   await waitFor(() => expect(screen.getByRole('heading', { name: 'Registrations and attendance' })).toHaveFocus());
+});
+
+/** Install a fetch whose whole-history read is held until released. */
+function installHeldOlderRead() {
+  let releaseOlder: (response: Response) => void = () => {};
+  const json = (payload: unknown) => ({ ok: true, json: () => Promise.resolve(payload) } as Response);
+  const answer = (classes: unknown[]) => json({ ok: true, role: 'coach', registrations: [], attendance: [], coaching_requests: [], classes });
+  const fetchMock = jest.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith('/api/pilot/auth/session')) return Promise.resolve(json({ authenticated: true, role: 'coach', athlete_id: null }));
+    if (url.endsWith('/api/pilot/athletes/list')) return Promise.resolve(json({ items: [] }));
+    if (url.endsWith('/api/pilot/admin/staff')) return Promise.resolve(json({ ok: true, members: [] }));
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) {
+      if (url.includes('?from=')) return Promise.resolve(answer([RECENT_CLASS]));
+      return new Promise<Response>((resolve) => { releaseOlder = resolve; });
+    }
+    return Promise.resolve(json({}));
+  });
+  global.fetch = fetchMock as unknown as typeof fetch;
+  return { fetchMock, release: () => releaseOlder(answer([OLD_CLASS, RECENT_CLASS])) };
+}
+
+test('while the older classes are read both buttons stay focusable (aria-disabled, not disabled), and a second press sends nothing', async () => {
+  const { fetchMock } = installHeldOlderRead();
+  render(<SchedulerPage />);
+  await screen.findByText(`Showing classes from ${LIMIT_WORDS} on.`);
+
+  const pressed = screen.getAllByRole('button', { name: 'Show older classes' })[0];
+  pressed.focus();
+  fireEvent.click(pressed);
+
+  const buttons = await screen.findAllByRole('button', { name: 'Loading older classes…' });
+  expect(buttons).toHaveLength(2);
+  for (const button of buttons) {
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button).not.toBeDisabled();
+  }
+  expect(buttons[0]).toHaveFocus();
+
+  fireEvent.click(buttons[0]);
+  fireEvent.click(buttons[1]);
+  await act(async () => {});
+  expect(scheduleReads(fetchMock)).toEqual([`from=${LIMIT_DAY}`, '']);
+});
+
+test('the older classes landing do not take focus from someone typing in the class form', async () => {
+  const { release } = installHeldOlderRead();
+  render(<SchedulerPage />);
+  await screen.findByText(`Showing classes from ${LIMIT_WORDS} on.`);
+
+  fireEvent.click(screen.getAllByRole('button', { name: 'Show older classes' })[0]);
+  await screen.findAllByRole('button', { name: 'Loading older classes…' });
+  const title = screen.getByPlaceholderText('Class title');
+  title.focus();
+
+  await act(async () => {
+    release();
+  });
+  expect((await screen.findAllByText(/Old Youth Boxing/)).length).toBeGreaterThan(0);
+  expect(screen.getByRole('heading', { name: 'Past and cancelled' })).toBeInTheDocument();
+  expect(title).toHaveFocus();
 });
