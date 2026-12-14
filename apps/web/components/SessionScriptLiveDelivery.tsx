@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type SyntheticEvent } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
@@ -22,6 +22,7 @@ import { BlockKindIcon, blockKindWord } from '@/components/blockKindIcons';
 import SessionRunPresence from '@/components/SessionRunPresence';
 import SessionRunClass, { goneWords, unknownOffPage, unknownOutcomeWords } from '@/components/SessionRunClass';
 import SessionNoShows from '@/components/SessionNoShows';
+import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 import SessionContactLevels, {
   NO_CHOICES,
   PRESENT_NOT_SHOWN,
@@ -99,6 +100,20 @@ export const OLDER_NOTES_HELD_WORDS = 'Earlier notes are kept. They show again o
 // levels list had not shown, and the notes were kept (LIVESESS-1 PR a).
 export const NOTES_KEPT_OFF_PAGE =
   'This tap did not end the session: someone marked here was not on its contact level list. Nothing was recorded; your notes are back in the End session form on the class screen. Open it to set their level and end the session again.';
+
+// Said when the tablet wakes and the server no longer has this session live, while something typed
+// or kept here would be lost if the console went (LIVECLASS-1; words from OVERWATCH on #2783, comment
+// 7700062790). The server takes nothing more for an ended session, so nothing here is sent.
+export const RUN_NOT_LIVE = 'This session is no longer live on the server.';
+export const RUN_NOT_LIVE_TYPED =
+  'This session is no longer live on the server, so what you typed cannot be saved here. Copy what you need, then close this screen.';
+export const RUN_NOT_LIVE_TAPS = 'This session is no longer live on the server. Taps kept on this tablet are still being sent.';
+export const RUN_NOT_LIVE_CLOSE_UNREAD = 'The server could not be reached, so this screen stays. Try again in a moment.';
+// Said while a finish is in hand: the finish fields do not take typing (words from OVERWATCH GO on #2783).
+export const FINISH_FIELDS_LOCKED = 'The fields above are locked until this is answered.';
+// Said when this run's list of logged interventions could not be read (LIVECLASS-1, PROPOSED words).
+export const RUN_LOGS_UNREAD =
+  'The list of interventions logged in this class could not be read. Something may already be logged.';
 
 /** Older text joined to what a field already holds as older text, once. */
 function withOlder(existing: string | undefined, text: string): string {
@@ -383,10 +398,32 @@ export default function SessionScriptLiveDelivery({
   // The run on screen decides: a run taken over in place brings its own plan, or none (CLASSRUN-1, A-F1).
   const isPlain = run.script_id === null;
   // The displayed clock. Seeded from the server's elapsed_seconds and RESET to
-  // the server's value on every response; between responses an interval ticks
-  // it forward for smoothness. Presentation only -- it is never sent anywhere,
-  // never persisted, and any drift lasts only until the next server response.
+  // the server's value on every response. Between responses it is worked out from
+  // that value and the moment it arrived, by the device's clock (LIVECLASS-1): timers
+  // stop while a tablet sleeps, so counting ticks fell behind, and performance.now()
+  // stops during sleep on some systems. Presentation only -- it is never sent
+  // anywhere, never persisted. It never shows less than the server's value.
   const [displaySeconds, setDisplaySeconds] = useState(initialRun.elapsed_seconds);
+  // `at` is null until the console has mounted (no clock read during render).
+  const clockBase = useRef<{ seconds: number; at: number | null }>({ seconds: initialRun.elapsed_seconds, at: null });
+  const clockNow = useCallback(() => {
+    const base = clockBase.current;
+    if (base.at === null) base.at = Date.now();
+    return base.seconds + Math.max(0, Math.floor((Date.now() - base.at) / 1000));
+  }, []);
+  // LIVECLASS-1 (OVERWATCH GO on #2783, answer 2): a wake read found this run no longer live while
+  // something here would be lost. The console stays and the clock stops at the last server reading.
+  const [notLiveFor, setNotLiveForState] = useState<string | null>(null);
+  const notLiveNow = useRef<string | null>(null);
+  // "Close this screen": its read, or a read that failed. Each time the line comes or goes it starts over.
+  const [closeState, setCloseState] = useState<'idle' | 'reading' | 'unread'>('idle');
+  const setNotLiveFor = useCallback((runId: string | null) => {
+    notLiveNow.current = runId;
+    setNotLiveForState(runId);
+    setCloseState('idle');
+  }, []);
+  // Whether the finish form holds typing (set each render, below): the not-live state keeps it on screen.
+  const holdsTypingNow = useRef(false);
 
   // The run this console is on now, set with it (a run taken over in place changes it): a kept
   // finish's answer for the run it had before is not this run settling (SP-14).
@@ -397,9 +434,11 @@ export default function SessionScriptLiveDelivery({
   const applyServerRun = useCallback((next: LiveSessionScriptRun) => {
     serverAnswers.current += 1;
     runIdNow.current = next.run_id;
+    clockBase.current = { seconds: next.elapsed_seconds, at: Date.now() };
     setRun(next);
     setDisplaySeconds(next.elapsed_seconds);
-  }, []);
+    setNotLiveFor(null);
+  }, [setNotLiveFor]);
 
   useEffect(() => {
     onRunChange?.(run);
@@ -433,13 +472,23 @@ export default function SessionScriptLiveDelivery({
   const tvStatus = tvStatusLine(tvRead, run.run_id);
   const tvReadAt = tvRead.state === 'loaded' ? formatGymTimeOfDay(new Date(tvRead.readAt)) : null;
 
-  // Tick once a second while running. While paused the interval is off and the
-  // display holds the server's frozen reading.
+  // Draw the clock again once a second while running; each draw works it out afresh, so a missed
+  // tick costs nothing. While paused, or stopped because the run is no longer live, the interval is
+  // off and the display holds the server's reading.
+  const clockStopped = run.is_paused || notLiveFor === run.run_id;
   useEffect(() => {
-    if (run.is_paused) return;
-    const id = setInterval(() => setDisplaySeconds((seconds) => seconds + 1), 1000);
+    if (clockStopped) {
+      setDisplaySeconds(clockBase.current.seconds);
+      return;
+    }
+    setDisplaySeconds(clockNow());
+    const id = setInterval(() => setDisplaySeconds(clockNow()), 1000);
     return () => clearInterval(id);
-  }, [run.is_paused, run.run_id]);
+  }, [clockStopped, clockNow, run.run_id]);
+  const clockStoppedNow = useRef(clockStopped);
+  useEffect(() => {
+    clockStoppedNow.current = clockStopped;
+  }, [clockStopped]);
 
   // The plan being delivered, read from the existing browse route. The run can
   // be paused or finished without it, but blocks cannot be named or navigated
@@ -612,6 +661,10 @@ export default function SessionScriptLiveDelivery({
   const finishInHand = finishKept || (actionBusy?.startsWith('finish-') ?? false);
   const finishAskedNow = useRef(false);
   const finishLineId = useId();
+  // LIVECLASS-1: while a finish is in hand the finish fields take no typing, since what they hold
+  // then is never sent. readOnly and aria-disabled, never disabled, so nothing loses focus. Nothing
+  // is cleared: a refusal or a takeover opens them again with what they held.
+  const fieldLock = finishInHand ? { readOnly: true, 'aria-describedby': finishLineId } : {};
   // Asked and not yet saved, in words beside the controls: the buttons follow what was asked, while
   // the badge, the block and the switch's state as saved are the server's.
   const askedNotSaved = [
@@ -730,7 +783,68 @@ export default function SessionScriptLiveDelivery({
   const [logsWaiting, setLogsWaiting] = useState<readonly { save: object; key: unknown }[]>([]);
   const logsWaitingCount = new Set(logsWaiting.map((entry) => entry.key)).size;
   const [loggedInterventions, setLoggedInterventions] = useState<LoggedIntervention[]>([]);
-  const loggedHere = loggedInterventions.filter((item) => item.run_id === run.run_id);
+  // LIVECLASS-1: what the server holds as logged in this run, by anyone, read when the console opens,
+  // when the run changes, and when the page is shown again (useRereadOnReturn: a newer read aborts the
+  // one before). Only rows for athletes this account may reach come back (the route's gate). A failed
+  // read keeps the rows already read for this run and says so; it never stops a log.
+  const [runLogs, setRunLogs] = useState<{
+    readonly runId: string;
+    readonly failed: boolean;
+    readonly items: readonly (LoggedIntervention & { lineage_id: string })[];
+  }>({ runId: initialRun.run_id, failed: false, items: [] });
+  const readRunLogs = useCallback(async (signal: AbortSignal) => {
+    const runId = run.run_id;
+    const deadline = new AbortController();
+    const stop = () => deadline.abort();
+    signal.addEventListener('abort', stop);
+    // A deadline on the whole read, its body included: a read that hangs is a failed one.
+    const timer = setTimeout(stop, 10_000);
+    let items: (LoggedIntervention & { lineage_id: string })[] | null = null;
+    try {
+      const response = await fetch(
+        `${apiBase()}/api/pilot/coach/intervention-executions?session_run_id=${encodeURIComponent(runId)}`,
+        { method: 'GET', credentials: 'include', cache: 'no-store', signal: deadline.signal },
+      );
+      const payload = response.ok ? ((await response.json()) as { items?: unknown }) : null;
+      if (payload && Array.isArray(payload.items)) {
+        items = (payload.items as (RunExecution & {
+          session_run_id: string | null;
+          lineage_id: string;
+          athlete_name: string | null;
+          protocol_title: string | null;
+        })[])
+          .filter((item) => item.session_run_id === runId)
+          .map((item) => ({
+            execution_id: item.execution_id,
+            lineage_id: item.lineage_id,
+            run_id: runId,
+            athlete_name: item.athlete_name ?? 'Name not available',
+            protocol_title: item.protocol_title ?? 'Intervention',
+            created_at: item.created_at,
+          }));
+      }
+    } catch {
+      items = null;
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
+    }
+    if (signal.aborted) return;
+    const read = items;
+    setRunLogs((current) => read
+      ? { runId, failed: false, items: read }
+      : { runId, failed: true, items: current.runId === runId ? current.items : [] });
+  }, [run.run_id]);
+  useRereadOnReturn(readRunLogs);
+  // Shown: this tablet's own logs of this run that the read has not returned yet, then the server's.
+  // One record once: matched by its id, and by its lineage (a corrected log keeps the first id there).
+  const serverLogs = runLogs.runId === run.run_id ? runLogs.items : [];
+  const serverLogIds = new Set(serverLogs.flatMap((item) => [item.execution_id, item.lineage_id]));
+  const loggedHere: readonly LoggedIntervention[] = [
+    ...loggedInterventions.filter((item) => item.run_id === run.run_id && !serverLogIds.has(item.execution_id)),
+    ...serverLogs,
+  ];
+  const runLogsUnread = runLogs.runId === run.run_id && runLogs.failed;
   // A drop (a sign-out, another account, a 401) tells this screen nothing: once nothing kept is
   // waiting on the page, nothing is asked, no finish waits and no log waits here either. (Each is
   // added only once its save is kept, so the queue's own notices while it takes a save clear nothing
@@ -922,6 +1036,7 @@ export default function SessionScriptLiveDelivery({
     // A finish in hand (see finishInHand): a log made now would be sent after it and land on an ended
     // session. The button is locked too; this covers a tap in flight.
     if (logBusy || finishKeptNow.current || finishAskedNow.current) return;
+    if (notLiveNow.current === runIdNow.current) return;
     if (!logAthleteId || !logProtocolId) {
       setLogError('Pick an athlete and a protocol first.');
       return;
@@ -1054,7 +1169,11 @@ export default function SessionScriptLiveDelivery({
 
   // Another run is live, or none is: show that one, or hand control back.
   const showOtherLiveRun = useCallback(
-    (live: LiveSessionScriptRun | null) => {
+    (live: LiveSessionScriptRun | null, closePressed = false) => {
+      // While "no longer live" shows over typed words, only "Close this screen" closes the console: a
+      // kept tap answered meanwhile (resyncAfterNotLive) does not take the words away (OVERWATCH on #2783).
+      // Another run live counts the same: taking it over here would move the words off the form.
+      if ((!live || live.run_id !== runIdNow.current) && !closePressed && notLiveNow.current === runIdNow.current && holdsTypingNow.current) return;
       if (live) {
         applyServerRun(live);
         setActionError(RUN_OUT_OF_DATE);
@@ -1285,6 +1404,8 @@ export default function SessionScriptLiveDelivery({
       // (Pause/resume are additionally idempotent server-side.) The lock holds
       // through any recovery read below, and while the queue takes the save.
       if (actionBusy) return;
+      // The server no longer has this run live: nothing is sent for it (LIVECLASS-1).
+      if (notLiveNow.current === runIdNow.current) return;
       setActionBusy(busyKey);
       setActionError('');
       if (body.action === 'finish') {
@@ -1620,6 +1741,90 @@ export default function SessionScriptLiveDelivery({
     [run.run_id],
   );
 
+  // LIVECLASS-1: WHEN THE TABLET WAKES (OVERWATCH GO on #2783, answer 2). The clock is drawn again at
+  // once, without waiting for a read, and the run is read again through the house hook (the read on
+  // mount is skipped: the console opened with the run it was handed). A read older than an answer
+  // applied since it started is dropped. This run: its answer is taken. Another run or none: the
+  // screen's own path, unless something here would be lost (a typed finish field, or anything kept
+  // still waiting); then the console stays, the clock stops, and one line says so. A finish in hand,
+  // or a run settled here: the read changes nothing, and the finish's own answer says how it ended.
+  const formHoldsTyping = deviationNote.trim() !== '' || whatWorked.trim() !== '' || whatDidNot.trim() !== ''
+    || blocksCompleted.trim() !== ''
+    // A count stated at Start is the run's own, not typed here (reviewer A).
+    || (athletesPresentTyped && athletesPresent.trim() !== '' && athletesPresent.trim() !== String(run.athletes_present ?? ''))
+    || resetProtocolUsed || ticksTouched || olderHeld.length > 0
+    || levelChoices.session !== null || Object.values(levelChoices.own).some((level) => level !== null);
+  const wakeState = useRef({ formHoldsTyping, finishInHand, showOtherLiveRun });
+  useEffect(() => {
+    wakeState.current = { formHoldsTyping, finishInHand, showOtherLiveRun };
+    holdsTypingNow.current = formHoldsTyping;
+  });
+  const wakeReads = useRef(0);
+  const readRunOnReturn = useCallback(async (signal: AbortSignal) => {
+    if (!clockStoppedNow.current) setDisplaySeconds(clockNow());
+    wakeReads.current += 1;
+    if (wakeReads.current === 1) return;
+    const inHand = () => settledHere.current || finishAskedNow.current || wakeState.current.finishInHand;
+    if (inHand()) return;
+    const answersBefore = serverAnswers.current;
+    // A deadline on the whole read: a read that hangs is an unreadable one.
+    const deadline = new AbortController();
+    const stop = () => deadline.abort();
+    signal.addEventListener('abort', stop);
+    const timer = setTimeout(stop, 10_000);
+    const live = await readLiveRun(deadline.signal);
+    clearTimeout(timer);
+    signal.removeEventListener('abort', stop);
+    if (signal.aborted || live === 'unreadable' || inHand()) return;
+    if (serverAnswers.current !== answersBefore) return;
+    if (live && live.run_id === runIdNow.current) {
+      applyServerRun(live);
+      return;
+    }
+    if (wakeState.current.formHoldsTyping || !queueIdle()) {
+      // Words kept behind a closed End session form are shown: the line says to copy them, and
+      // "End session..." sits in the locked group (OVERWATCH comment 7701250290 on #2783).
+      if (wakeState.current.formHoldsTyping) setSettleOpen(true);
+      setNotLiveFor(runIdNow.current);
+      return;
+    }
+    wakeState.current.showOtherLiveRun(live);
+  }, [applyServerRun, clockNow, readLiveRun, setNotLiveFor]);
+  useRereadOnReturn(readRunOnReturn);
+
+  // While not live: every control below the header that would send something for this run does
+  // nothing (one group, aria-disabled, described by the line). Taps and changes are stopped before
+  // they reach a control; text can still be selected and copied. "Close this screen" sits outside it.
+  const notLiveHere = notLiveFor === run.run_id;
+  const notLiveLineId = useId();
+  const [queueWaiting, setQueueWaiting] = useState(() => !queueIdle());
+  useEffect(() => subscribeSaveQueue(() => setQueueWaiting(!queueIdle())), []);
+  const notLiveWords = formHoldsTyping ? RUN_NOT_LIVE_TYPED : queueWaiting ? RUN_NOT_LIVE_TAPS : RUN_NOT_LIVE;
+  const stopWhenNotLive = (event: SyntheticEvent) => {
+    if (notLiveNow.current !== runIdNow.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  const closing = useRef(false);
+  const closeScreen = async () => {
+    if (closing.current) return;
+    closing.current = true;
+    setCloseState('reading');
+    // A deadline on the whole read, its body included: a read that hangs is an unreadable one.
+    const deadline = new AbortController();
+    const timer = setTimeout(() => deadline.abort(), 10_000);
+    const live = await readLiveRun(deadline.signal);
+    clearTimeout(timer);
+    closing.current = false;
+    if (live === 'unreadable') {
+      setCloseState('unread');
+      return;
+    }
+    setCloseState('idle');
+    if (live && live.run_id === runIdNow.current) applyServerRun(live);
+    else showOtherLiveRun(live, true);
+  };
+
   function finishBody(runState: 'completed' | 'abandoned'): Record<string, unknown> | null {
     const body: Record<string, unknown> = { action: 'finish', run_state: runState };
     // Optional numbers: empty means "not stated" and is simply not sent --
@@ -1698,7 +1903,18 @@ export default function SessionScriptLiveDelivery({
           <p aria-label="Elapsed delivery time" className="font-mono text-[length:var(--t-2xl)] font-black text-[color:var(--bone-100)]">
             {formatElapsed(displaySeconds)}
           </p>
-          {run.is_paused ? (
+          {notLiveHere ? (
+            // Not RUNNING: the server says it is not live. Only "Close this screen" acts.
+            <div data-testid="run-not-live-here" className="space-y-[var(--s2)]">
+              <p id={notLiveLineId} role="status" className="t-body text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">
+                {notLiveWords}
+              </p>
+              <button type="button" className="btn" aria-disabled={closeState === 'reading' || undefined} onClick={() => void closeScreen()}>
+                Close this screen
+              </button>
+              {closeState === 'unread' && <p role="alert" className="t-body text-[length:var(--t-md)]">{RUN_NOT_LIVE_CLOSE_UNREAD}</p>}
+            </div>
+          ) : run.is_paused ? (
             <span className="badge badge--restricted"><i>▲</i>PAUSED</span>
           ) : (
             <span className="badge badge--cleared"><i>✓</i>RUNNING</span>
@@ -1706,6 +1922,13 @@ export default function SessionScriptLiveDelivery({
         </div>
       </div>
 
+      <div
+        role={notLiveHere ? 'group' : undefined}
+        aria-disabled={notLiveHere || undefined}
+        aria-describedby={notLiveHere ? notLiveLineId : undefined}
+        onClickCapture={stopWhenNotLive}
+        onChangeCapture={stopWhenNotLive}
+      >
       {/* The top row: attendance, need attention, athlete pain reports and the SHADOW queue, counts only. */}
       <CoachLiveTiles painFeed={painFeed} />
 
@@ -2049,6 +2272,9 @@ export default function SessionScriptLiveDelivery({
                 ))}
               </ul>
             )}
+            {runLogsUnread && (
+              <p role="status" data-testid="run-logs-unread" className="t-body text-[length:var(--t-md)]">{RUN_LOGS_UNREAD}</p>
+            )}
 
             {/* The log is locked while a finish is in hand, as the run actions are: a log made now would be
                 sent after the finish, onto a session that has ended (Codex P2 on #2178). Once the finish is
@@ -2126,7 +2352,9 @@ export default function SessionScriptLiveDelivery({
                           type="checkbox"
                           className="h-[var(--s5)] w-[var(--s5)]"
                           checked={ticked.includes(block.block_id)}
-                          onChange={() => toggleBlockDone(block.block_id)}
+                          onChange={() => { if (!finishInHand) toggleBlockDone(block.block_id); }}
+                          aria-disabled={finishInHand || undefined}
+                          aria-describedby={finishInHand ? finishLineId : undefined}
                         />
                         <span className="t-body">{`${stepMinutesWords(block, unsetPlan)} · ${block.block_label}`}</span>
                       </label>
@@ -2146,6 +2374,7 @@ export default function SessionScriptLiveDelivery({
                     onChange={(event) => setBlocksCompleted(event.target.value)}
                     inputMode="numeric"
                     className="input"
+                    {...fieldLock}
                   />
                 </label>
               )}
@@ -2157,7 +2386,11 @@ export default function SessionScriptLiveDelivery({
                     onChange={(event) => { setAthletesPresentTyped(true); setAthletesPresent(event.target.value); }}
                     inputMode="numeric"
                     className="input"
-                    aria-describedby={!athletesPresentTyped && marksKnown && athletesPresent !== '' ? 'athletes-present-from-marks' : undefined}
+                    readOnly={finishInHand}
+                    aria-describedby={[
+                      !athletesPresentTyped && marksKnown && athletesPresent !== '' ? 'athletes-present-from-marks' : null,
+                      finishInHand ? finishLineId : null,
+                    ].filter(Boolean).join(' ') || undefined}
                   />
                 </label>
                 {!athletesPresentTyped && marksKnown && athletesPresent !== '' && (
@@ -2172,12 +2405,19 @@ export default function SessionScriptLiveDelivery({
                 {notShownWords(notShown, markedHere)}
               </p>
             )}
-            <SessionContactLevels marked={markedHere} choices={levelChoices} onChoices={setLevelChoices} />
+            <SessionContactLevels
+              marked={markedHere}
+              choices={levelChoices}
+              onChoices={setLevelChoices}
+              lockedBy={finishInHand ? finishLineId : undefined}
+            />
             <label className="inline-flex min-h-[var(--tap)] items-center gap-[var(--s2)]">
               <input
                 type="checkbox"
                 checked={resetProtocolUsed}
-                onChange={(event) => setResetProtocolUsed(event.target.checked)}
+                onChange={(event) => { if (!finishInHand) setResetProtocolUsed(event.target.checked); }}
+                aria-disabled={finishInHand || undefined}
+                aria-describedby={finishInHand ? finishLineId : undefined}
               />
               <span className="t-label">Reset protocol was used</span>
             </label>
@@ -2187,6 +2427,7 @@ export default function SessionScriptLiveDelivery({
                 value={deviationNote}
                 onChange={(event) => setDeviationNote(event.target.value)}
                 className="textarea min-h-[56px]"
+                {...fieldLock}
               />
             </label>
             <label className="field">
@@ -2195,6 +2436,7 @@ export default function SessionScriptLiveDelivery({
                 value={whatWorked}
                 onChange={(event) => setWhatWorked(event.target.value)}
                 className="textarea min-h-[56px]"
+                {...fieldLock}
               />
             </label>
             <label className="field">
@@ -2203,6 +2445,7 @@ export default function SessionScriptLiveDelivery({
                 value={whatDidNot}
                 onChange={(event) => setWhatDidNot(event.target.value)}
                 className="textarea min-h-[56px]"
+                {...fieldLock}
               />
             </label>
             {olderShown.length > 0 && (
@@ -2228,8 +2471,9 @@ export default function SessionScriptLiveDelivery({
             {settleFieldError && (
               <p role="alert" className="text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">{settleFieldError}</p>
             )}
-            <p id={finishLineId} role="status" className={finishKept ? 't-body text-[length:var(--t-md)]' : 'sr-only'}>
-              {finishKept ? 'Ending this session is not saved yet. This page keeps sending it, and it cannot be taken back.' : ''}
+            <p id={finishLineId} role="status" className={finishInHand ? 't-body text-[length:var(--t-md)]' : 'sr-only'}>
+              {finishKept ? 'Ending this session is not saved yet. This page keeps sending it, and it cannot be taken back. ' : ''}
+              {finishInHand && <span data-testid="finish-fields-locked">{FINISH_FIELDS_LOCKED}</span>}
             </p>
             <div className="flex flex-wrap gap-[var(--s3)]">
               <button
@@ -2264,6 +2508,7 @@ export default function SessionScriptLiveDelivery({
             </div>
           </div>
         )}
+      </div>
       </div>
     </section>
     </div>

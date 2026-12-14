@@ -425,3 +425,48 @@ describe('POST made_by_account_id (W4 item 7)', () => {
     expect(mockStart).not.toHaveBeenCalled();
   });
 });
+
+// LIVECLASS-1: the class screen reads what was logged in one session run. Same roles, same athlete gate.
+describe('GET ?session_run_id= (LIVECLASS-1)', () => {
+  const runRequest = (query: string) =>
+    new NextRequest(`http://localhost/api/pilot/coach/intervention-executions?${query}`);
+
+  test('reads one run and keeps only executions whose athlete the caller may reach', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    mockList.mockResolvedValueOnce([
+      { execution_id: 'ex-mine', athlete_id: 'ath-mine', session_run_id: 'ssrun_1_ab12cd34' },
+      { execution_id: 'ex-theirs', athlete_id: 'ath-theirs', session_run_id: 'ssrun_1_ab12cd34' },
+    ]);
+    mockAccessible.mockResolvedValueOnce(new Set(['ath-mine']));
+
+    const response = await GET(runRequest('session_run_id=ssrun_1_ab12cd34'));
+
+    expect(response.status).toBe(200);
+    expect(mockList).toHaveBeenCalledWith('org-1', undefined, 'ssrun_1_ab12cd34');
+    const payload = (await response.json()) as { items: Array<{ execution_id: string }> };
+    expect(payload.items.map((item) => item.execution_id)).toEqual(['ex-mine']);
+  });
+
+  test('with athlete_id as well, the athlete gate runs first and refuses before any read', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    mockAccess.mockRejectedValue(new Error('Forbidden: coach not assigned to athlete'));
+    const response = await GET(runRequest('session_run_id=ssrun_1_ab12cd34&athlete_id=ath-not-mine'));
+    expect(response.status).toBe(403);
+    expect(mockList).not.toHaveBeenCalled();
+  });
+
+  test('athletes and parents are refused, run id or not', async () => {
+    for (const role of ['athlete', 'parent', 'platform_owner'] as const) {
+      mockRequirePrincipal.mockResolvedValue(principal({ role }));
+      expect((await GET(runRequest('session_run_id=ssrun_1_ab12cd34'))).status).toBeGreaterThanOrEqual(400);
+    }
+    expect(mockList).not.toHaveBeenCalled();
+  });
+
+  test('a run id that is not one is refused with a 400 and nothing is read', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    const response = await GET(runRequest(`session_run_id=${encodeURIComponent("x' or 1=1 --")}`));
+    expect(response.status).toBe(400);
+    expect(mockList).not.toHaveBeenCalled();
+  });
+});

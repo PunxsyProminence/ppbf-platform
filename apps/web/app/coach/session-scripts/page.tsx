@@ -594,7 +594,7 @@ function CoachSessionScripts() {
         <section data-surface="kiosk" className="mt-[var(--s6)]">
           {liveRunCheck === 'checked' && (
             <div className="mb-[var(--s4)]">
-              <SessionClassPicker value={classChoice} onChange={onClassChoice} />
+              <SessionClassPicker value={classChoice} onChange={onClassChoice} holding={startBusyScriptId !== null} />
             </div>
           )}
           <button

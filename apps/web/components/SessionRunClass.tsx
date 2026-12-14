@@ -311,7 +311,7 @@ export default function SessionRunClass({
         </div>
       ) : (
         <div className="space-y-[var(--s3)]">
-          <SessionClassPicker value={choice} onChange={onPick} name={`tie-${runId}`} mode="tie" />
+          <SessionClassPicker value={choice} onChange={onPick} name={`tie-${runId}`} mode="tie" holding={busy} />
           <div className="flex flex-wrap gap-[var(--s3)]">
             <button type="button" onClick={() => choice && void tie(choice)} disabled={busy || !choice} className="btn disabled:opacity-60">
               {busy ? 'Saving…' : 'Tie to this class'}
