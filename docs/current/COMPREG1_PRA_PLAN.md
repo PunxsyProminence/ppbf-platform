@@ -1,4 +1,4 @@
-STATUS: WAITING-FOR-OVERWATCH
+STATUS: BUILDING
 
 # COMPREG-1 PR a plan: the compliance register (App build lane, 2026-12-14)
 
