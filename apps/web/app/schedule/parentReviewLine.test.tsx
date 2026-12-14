@@ -35,7 +35,7 @@ function install(role: 'athlete' | 'parent', extra: Record<string, unknown>, reg
     const url = String(input);
     const json = (payload: unknown) => Promise.resolve({ ok: true, json: () => Promise.resolve(payload) } as Response);
     if (url.endsWith('/api/pilot/auth/session')) return json({ authenticated: true, role, athlete_id: role === 'athlete' ? OWN_ID : null });
-    if (url.endsWith('/api/pilot/scheduler')) {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) {
       return json({ ok: true, role, classes: [CLASS], registrations, coaching_requests: [], attendance: [], ...extra });
     }
     return json({ ok: true, items: [] });

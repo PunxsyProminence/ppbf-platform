@@ -207,3 +207,52 @@ describe('REREAD-4 PR b: the athlete\'s Locker on return', () => {
     expect(screen.getByText(/could not be read right now/)).toBeTruthy();
   });
 });
+
+describe('CAPS-2 (23F-F8): a refused "Show older" on the card is a refused read of the page', () => {
+  const POS = { created_at: '2026-11-22 18:00:00.000123+00', recognition_id: 'r-2' };
+  const WITH_OLDER = {
+    ...EARNED,
+    recognitions: [0, 1, 2].map((i) => ({
+      recognition_id: `r-${i}`, coach_display_name: 'Coach J.', kind: 'good_partner', note: `Note ${i}`, created_at: '2026-11-22T18:00:00.000Z',
+    })),
+    recognitions_capped: true,
+    recognitions_next: POS,
+  };
+
+  function stubOlder(olderStatus: number) {
+    fetchMock = jest.fn(async (url: string) => {
+      if (url.endsWith('/api/pilot/auth/session')) return json(200, { authenticated: true, athlete_id: 'ath-own' });
+      if (url.includes('/api/pilot/earned/athlete')) return json(200, WITH_OLDER);
+      if (url.includes('/api/pilot/achievements/recognition')) return json(olderStatus, olderStatus === 200 ? { ok: true, items: [], next: null } : {});
+      throw new Error(`unexpected ${url}`);
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+  }
+
+  test.each([401, 403, 404])('%s drops the card and says the page could not be read', async (status) => {
+    stubOlder(status);
+    await renderPage();
+    expect(screen.getByText('Note 0', { exact: false })).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Show older' }));
+    });
+
+    expect(screen.queryByText('Note 0', { exact: false })).toBeNull();
+    expect(screen.queryByText('5 sessions logged')).toBeNull();
+    expect(screen.getByText(/could not be read right now/)).toBeTruthy();
+  });
+
+  test.each([400, 500, 503])('%s keeps the card and offers the older ones again', async (status) => {
+    stubOlder(status);
+    await renderPage();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Show older' }));
+    });
+
+    expect(screen.getByText('Note 0', { exact: false })).toBeTruthy();
+    expect(screen.getByText('Older ones could not be read just now.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+  });
+});

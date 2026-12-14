@@ -7,11 +7,38 @@ import {
   listPersonActivities,
   recordActivityAdjustment,
 } from '@/src/server/pilot/floorHours';
+import { ValidationError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal, requireRole } from '@/src/server/pilot/http';
 
 export const runtime = 'nodejs';
 
 const ADMIN_ROLES = ['organization_admin', 'admin'] as const;
+
+/** A real calendar day, not only the right shape: 2026-02-31 is refused here, not by the database. */
+function isRealDay(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+/**
+ * "Show older" for a person's sessions: both values of the last row already
+ * read, or neither. A cursor is a position in the list's order, not an offset.
+ */
+function readCursor(searchParams: URLSearchParams): { occurred_on: string; activity_id: string } | null {
+  const occurredOn = searchParams.get('before_occurred_on');
+  const activityId = searchParams.get('before_activity_id');
+  if (occurredOn === null && activityId === null) return null;
+  if (!occurredOn || !activityId || !activityId.trim()) {
+    throw new ValidationError('before_occurred_on and before_activity_id go together');
+  }
+  if (!isRealDay(occurredOn)) {
+    throw new ValidationError('before_occurred_on must be a real date, YYYY-MM-DD');
+  }
+  return { occurred_on: occurredOn, activity_id: activityId };
+}
 
 // Per-person detail plus the adjustment trail -- admin-only, unlike the
 // sibling public route. GET reads pilot.v_floor_hours_admin; POST appends
@@ -25,6 +52,10 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const personAccountId = searchParams.get('person_account_id') ?? undefined;
     const activityDomain = searchParams.get('activity_domain') ?? undefined;
+    const after = readCursor(searchParams);
+    if (after && !personAccountId) {
+      throw new ValidationError('before_occurred_on needs person_account_id');
+    }
 
     const rows = await getFloorHoursAdmin(principal.organizationId, {
       personAccountId,
@@ -46,7 +77,7 @@ export async function GET(request: NextRequest) {
        would show an empty ledger for a whole gym and look like a finished
        page. */
     const activities = personAccountId
-      ? await listPersonActivities(principal.organizationId, personAccountId, { activityDomain })
+      ? await listPersonActivities(principal.organizationId, personAccountId, { activityDomain }, after)
       : null;
 
     /* The corrections already filed against one activity. Asked for by

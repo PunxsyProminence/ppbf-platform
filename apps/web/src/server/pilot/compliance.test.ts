@@ -497,6 +497,39 @@ describe('getOrganizationViolations', () => {
     expect(sql).toContain('status = $3');
     expect(params).toEqual(['org-1', ['ath-own'], 'dismissed', 50]);
   });
+
+  // COMPREG-1: rows filed at one instant had no fixed order, so a page edge
+  // between them could skip or repeat a row. violation_id is the second key.
+  test('the order is created_at, then violation_id, both newest first', async () => {
+    await getOrganizationViolations('org-1', {});
+    const [sql] = mockQuery.mock.calls[0] as [string, unknown[]];
+    expect(sql.replace(/\s+/g, ' ')).toContain('order by created_at desc, violation_id desc limit $2');
+  });
+
+  // Every other caller (Safety Review, the deletion suites) passes none of the
+  // new options, so it gets no new column and no new parameter.
+  test('without register the select list carries no position and no filing source', async () => {
+    await getOrganizationViolations('org-1', { limit: 201 });
+    const [sql, params] = mockQuery.mock.calls[0] as [string, unknown[]];
+    expect(sql).not.toContain('position_at');
+    expect(sql).not.toContain('filed_from_film_study');
+    expect(sql).not.toContain('details');
+    expect(params).toEqual(['org-1', 201]);
+  });
+
+  test('a position reads the rows after it, as bound values, after every filter', async () => {
+    await getOrganizationViolations('org-1', {
+      register: true,
+      status: 'new',
+      severity: 'critical',
+      before: { createdAt: '2026-08-10T00:00:00.000123Z', violationId: 'v9' },
+    });
+    const [sql, params] = mockQuery.mock.calls[0] as [string, unknown[]];
+    const flat = sql.replace(/\s+/g, ' ');
+    expect(flat).toContain(`to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as position_at`);
+    expect(flat).toContain('and (created_at, violation_id) < ($5::timestamptz, $6)');
+    expect(params).toEqual(['org-1', 'film_study_proposal', 'new', 'critical', '2026-08-10T00:00:00.000123Z', 'v9', 50]);
+  });
 });
 
 // VIDSTATE-1 (14E-F5): the filings already made from Film Study proposals,

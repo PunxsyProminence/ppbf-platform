@@ -75,7 +75,7 @@ function installFetchMock(
     if (url.endsWith('/api/pilot/athletes/list')) {
       return jsonResponse({ items: athletes });
     }
-    if (url.endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
       const body = JSON.parse(String(init.body)) as { action?: string; athlete_id?: string };
       if (body.action === 'attendance_checkin') {
         return jsonResponse({
@@ -88,7 +88,7 @@ function installFetchMock(
       }
       throw new Error(`Unexpected POST action: ${body.action}`);
     }
-    if (url.endsWith('/api/pilot/scheduler')) {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) {
       return jsonResponse({
         ok: true,
         role: 'coach',

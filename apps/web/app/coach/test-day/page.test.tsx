@@ -39,7 +39,7 @@ let fetchMock: jest.Mock;
 // What GET /api/pilot/scheduler answers ("Whose numbers", lane 6C7): a schedule with no class
 // unless a test sets one.
 const NO_CLASSES = { ok: true, classes: [], registrations: [], coaching_requests: [], attendance: [] };
-let schedulerAnswer: () => Response | Promise<Response>;
+let schedulerAnswer: (url: string) => Response | Promise<Response>;
 
 beforeEach(() => {
   window.sessionStorage.clear();
@@ -50,7 +50,7 @@ beforeEach(() => {
     if (url.includes('/api/pilot/athletes/list')) return respond(200, { items: ROSTER });
     if (url.includes('/api/pilot/scheduler')) {
       if (init?.method && init.method !== 'GET') throw new Error('Test Day never writes to the scheduler');
-      return schedulerAnswer();
+      return schedulerAnswer(url);
     }
     if (url.includes('/api/pilot/coach/test-day')) {
       const body = JSON.parse(String(init?.body ?? '{}'));
@@ -461,6 +461,65 @@ describe('Whose numbers: one class, or everyone', () => {
 
     fireEvent.change(screen.getByLabelText('Test date'), { target: { value: OTHER_DAY } });
     expect(screen.queryByLabelText('Whose numbers')).toBeNull();
+    expect(listed()).toEqual(['Ana Boxer', 'Ben Boxer']);
+  });
+
+  /* SCHEDWIN-1: the class read asks from the test date on, again for each whole, real date, and
+     the newest date's answer is the only one that lands. */
+  const schedulerQueries = () => fetchMock.mock.calls
+    .filter(([url]) => String(url).includes('/api/pilot/scheduler'))
+    .map(([url]) => String(url).split('?')[1] ?? '');
+
+  test('the class read asks from the test date on, and again when the date changes', async () => {
+    await renderPage();
+    expect(schedulerQueries()).toEqual([`from=${TODAY}`]);
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Test date'), { target: { value: OTHER_DAY } });
+    });
+    expect(schedulerQueries()).toEqual([`from=${TODAY}`, `from=${OTHER_DAY}`]);
+  });
+
+  test('a half-typed or impossible date asks for nothing, and offers no class from the date before', async () => {
+    schedulerAnswer = schedule({ classes: [klass('c-1', 'Evening Fundamentals')], registrations: [registered('c-1', 'ath-1')] });
+    await renderPage();
+    expect(screen.getByLabelText('Whose numbers')).toBeTruthy();
+    for (const value of ['0002-01-05', '2026-02-30', '202-01-05', '']) {
+      await act(async () => {
+        fireEvent.change(screen.getByLabelText('Test date'), { target: { value } });
+      });
+      expect(screen.queryByLabelText('Whose numbers')).toBeNull();
+    }
+    expect(schedulerQueries()).toEqual([`from=${TODAY}`]);
+  });
+
+  test('the newest date wins: a slow answer for an earlier date never lands', async () => {
+    let releaseFirst: (response: Response) => void = () => {};
+    schedulerAnswer = (url) => (url.includes(`from=${TODAY}`)
+      ? new Promise<Response>((resolve) => { releaseFirst = resolve; })
+      : respond(200, { ...NO_CLASSES, classes: [klass('c-old', 'Old Day Class', OTHER_DAY)], registrations: [registered('c-old', 'ath-2')] }));
+    await renderPage();
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Test date'), { target: { value: OTHER_DAY } });
+    });
+    expect(optionNames()).toEqual(['Everyone you can record for', expect.stringMatching(/^Old Day Class, /)]);
+    await act(async () => {
+      releaseFirst(respond(200, { ...NO_CLASSES, classes: [klass('c-1', 'Evening Fundamentals')], registrations: [registered('c-1', 'ath-1')] }));
+    });
+    expect(optionNames()).toEqual(['Everyone you can record for', expect.stringMatching(/^Old Day Class, /)]);
+  });
+
+  test("a failed read for the new date never leaves the last date's class choice standing", async () => {
+    schedulerAnswer = (url) => (url.includes(`from=${TODAY}`)
+      ? respond(200, { ...NO_CLASSES, classes: [klass('c-1', 'Evening Fundamentals'), klass('c-old', 'Old Day Class', OTHER_DAY)], registrations: [registered('c-1', 'ath-1'), registered('c-old', 'ath-1')] })
+      : respond(500, { error: 'down' }));
+    await renderPage();
+    choose('c-1');
+    expect(listed()).toEqual(['Ana Boxer']);
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Test date'), { target: { value: OTHER_DAY } });
+    });
+    expect(screen.queryByLabelText('Whose numbers')).toBeNull();
+    expect(screen.getByText('The classes could not be loaded, so everyone you can record for is listed.')).toBeTruthy();
     expect(listed()).toEqual(['Ana Boxer', 'Ben Boxer']);
   });
 

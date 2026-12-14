@@ -70,7 +70,7 @@ function installFetchMock(classes: unknown[]) {
     if (url.endsWith('/api/pilot/admin/staff')) {
       return jsonResponse({ members: [] });
     }
-    if (url.endsWith('/api/pilot/scheduler')) {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) {
       return jsonResponse({ ok: true, role: 'coach', classes, registrations: [], coaching_requests: [], attendance: [] });
     }
     throw new Error(`Unexpected fetch: ${url}`);

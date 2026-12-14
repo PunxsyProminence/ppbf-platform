@@ -64,14 +64,19 @@ async function renderWithViolations(
   items: Array<Record<string, unknown>>,
   patchResponse?: () => Response,
   readLimit = 50,
+  nextBefore: string | null = null,
 ) {
-  const fetchMock = jest.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+  const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method === 'PATCH') {
       return patchResponse
         ? patchResponse()
         : ({ ok: true, json: async () => ({ ok: true }) } as Response);
     }
-    return { ok: true, json: async () => ({ items, limit: readLimit }) } as Response;
+    const one = new URL(String(input), 'http://localhost').searchParams.get('violation_id');
+    if (one) {
+      return { ok: true, json: async () => ({ items: items.filter((item) => item.violation_id === one), limit: readLimit, next_before: null }) } as Response;
+    }
+    return { ok: true, json: async () => ({ items, limit: readLimit, next_before: nextBefore }) } as Response;
   });
   global.fetch = fetchMock as unknown as typeof fetch;
 
@@ -249,6 +254,7 @@ test("the server's refusal is shown, not swallowed into a fake success", async (
     [violation({ status: 'acknowledged' })],
     () => ({
       ok: false,
+      status: 409,
       json: async () => ({ error: 'This violation cannot be resolved from its current state.', status: 'dismissed' }),
     }) as Response,
   );
@@ -299,14 +305,15 @@ test('the metric tiles never call a capped slice the whole register', async () =
 test('the page states the read window its figures were computed over', async () => {
   await renderWithViolations([violation()]);
 
-  expect(await screen.findByText(/50 most recently filed/i)).toBeTruthy();
+  expect(await screen.findByText(/These figures cover the 1 violation shown/i)).toBeTruthy();
+  expect(screen.getByText(/There are no older ones in this view\./)).toBeTruthy();
 });
 
-test('the stated window follows the limit the server actually applied', async () => {
-  await renderWithViolations([violation()], undefined, 100);
+test('the stated window follows the page size the server actually applied', async () => {
+  await renderWithViolations([violation()], undefined, 100, '2026-08-09T00:00:00.000000Z|v0');
 
-  expect(await screen.findByText(/100 most recently filed/i)).toBeTruthy();
-  expect(screen.queryByText(/50 most recently filed/i)).toBeNull();
+  expect(await screen.findByText(/Show older reads the next 100\./)).toBeTruthy();
+  expect(screen.queryByText(/There are no older ones/)).toBeNull();
 });
 
 // READ HONESTY (shape 6). The header already refuses to draw the metrics as
@@ -386,6 +393,11 @@ function serveByStatus(byStatus: Record<string, Array<Record<string, unknown>>>,
     if (init?.method === 'PATCH') {
       return { ok: true, json: async () => ({ ok: true }) } as Response;
     }
+    const one = new URL(String(input), 'http://localhost').searchParams.get('violation_id');
+    if (one) {
+      const row = Object.values(byStatus).flat().find((item) => item.violation_id === one);
+      return { ok: true, json: async () => ({ items: row ? [row] : [], limit: 50 }) } as Response;
+    }
     const status = statusOf(input);
     if (failing.includes(status)) {
       return { ok: false, json: async () => ({}) } as Response;
@@ -427,7 +439,7 @@ test('the Dismissed tab retrieves dismissed records from the server, beyond the 
   for (const name of ['Acknowledge', 'Escalate', 'Resolve', 'Dismiss']) {
     expect(screen.queryByRole('button', { name })).toBeNull();
   }
-  expect(screen.getByText(/50 most recently filed dismissed violations/i)).toBeTruthy();
+  expect(screen.getByText(/1 violation shown, status dismissed/i)).toBeTruthy();
 });
 
 test('"all" still asks for the whole register and still shows a dismissed record, labelled', async () => {
@@ -486,7 +498,9 @@ test('an empty Dismissed tab is a loaded, empty answer', async () => {
   expect(screen.queryByText(/could not be loaded/i)).toBeNull();
 });
 
-test('after a transition the page re-reads the tab that is showing, not the whole register', async () => {
+// COMPREG-1 item 3: an action no longer re-reads the tab, which put the
+// list back to its first page. It reads the one row again.
+test('after a transition the page reads that one row again, not the tab', async () => {
   const fetchMock = serveByStatus({ all: [], new: [violation()] });
 
   await act(async () => {
@@ -494,12 +508,14 @@ test('after a transition the page re-reads the tab that is showing, not the whol
   });
   await openTab('new');
   await screen.findByRole('button', { name: 'Acknowledge' });
+  const tabReadsBefore = readsOf(fetchMock).filter((url) => !url.includes('violation_id=')).length;
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Acknowledge' }));
   });
 
   const reads = readsOf(fetchMock);
-  expect(reads[reads.length - 1].endsWith('?status=new')).toBe(true);
+  expect(reads[reads.length - 1].endsWith('?violation_id=v1')).toBe(true);
+  expect(reads.filter((url) => !url.includes('violation_id=')).length).toBe(tabReadsBefore);
 });
 
 /** A response the test releases by hand, to put two reads in a chosen order. */
@@ -512,24 +528,21 @@ function deferred() {
 }
 
 const rowsResponse = (items: Array<Record<string, unknown>>) =>
-  ({ ok: true, json: async () => ({ items, limit: 50 }) }) as Response;
+  ({ ok: true, json: async () => ({ items, limit: 50, next_before: null }) }) as Response;
 
-// REVIEW FINDING (PR #1456): a re-read sent from one tab and answered after
-// the admin moved to another put the old tab's rows under the new tab. The
-// status filter then hid every one of them and the list read "No violations
-// match" over a loaded register -- the false empty this page exists to avoid.
-test('a re-read that answers after the tab changed does not replace the new tab’s rows', async () => {
-  const lateReload = deferred();
-  let newTabReads = 0;
+const isRowRead = (input: RequestInfo | URL) => String(input).includes('violation_id=');
+
+// REVIEW FINDING (PR #1456), kept for the row re-read that replaced the tab
+// re-read: an answer sent from one tab and landing after the admin moved to
+// another must not put the old tab's row under the new tab. A row that is not
+// in the list is never added.
+test('a row re-read that answers after the tab changed does not add the row to the new tab', async () => {
+  const lateRow = deferred();
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method === 'PATCH') return { ok: true, json: async () => ({ ok: true }) } as Response;
+    if (isRowRead(input)) return lateRow.promise;
     const status = statusOf(input);
-    if (status === 'new') {
-      newTabReads += 1;
-      // The first read of the tab answers at once; the re-read after the
-      // transition is the one held back.
-      return newTabReads === 1 ? rowsResponse([violation({ athlete_name: 'New Kid' })]) : lateReload.promise;
-    }
+    if (status === 'new') return rowsResponse([violation({ athlete_name: 'New Kid' })]);
     if (status === 'dismissed') {
       return rowsResponse([violation({ violation_id: 'v-dis', status: 'dismissed', athlete_name: 'Dismissed Kid' })]);
     }
@@ -548,21 +561,20 @@ test('a re-read that answers after the tab changed does not replace the new tab�
   expect(await screen.findByText('Athlete: Dismissed Kid')).toBeTruthy();
 
   await act(async () => {
-    lateReload.release(rowsResponse([violation({ status: 'acknowledged', athlete_name: 'New Kid' })]));
+    lateRow.release(rowsResponse([violation({ status: 'dismissed', athlete_name: 'New Kid' })]));
   });
 
   expect(screen.getByText('Athlete: Dismissed Kid')).toBeTruthy();
-  expect(screen.queryByText(/No violations match the current filters/i)).toBeNull();
+  expect(screen.queryByText('Athlete: New Kid')).toBeNull();
 });
 
-test('the tiles count the rows on screen after a transition’s re-read', async () => {
-  let newTabReads = 0;
+test('the tiles count the rows on screen after a row leaves its tab', async () => {
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method === 'PATCH') return { ok: true, json: async () => ({ ok: true }) } as Response;
+    // Acknowledged, so it has left the "new" tab when it is read again.
+    if (isRowRead(input)) return rowsResponse([violation({ severity: 'critical', status: 'acknowledged' })]);
     if (statusOf(input) !== 'new') return rowsResponse([]);
-    newTabReads += 1;
-    // Acknowledged, so it has left the "new" tab by the re-read.
-    return rowsResponse(newTabReads === 1 ? [violation({ severity: 'critical' })] : []);
+    return rowsResponse([violation({ severity: 'critical' })]);
   }) as unknown as typeof fetch;
 
   await act(async () => {
@@ -577,7 +589,7 @@ test('the tiles count the rows on screen after a transition’s re-read', async 
   });
 
   await waitFor(() => expect(within(tile()).getByText('0')).toBeTruthy());
-  expect(screen.getByText(/Violations \(0 of 0 loaded\)/)).toBeTruthy();
+  expect(screen.getByText(/Violations \(0 shown\)/)).toBeTruthy();
 });
 
 test('while a tab’s read is in flight no count is stated over the previous tab’s rows', async () => {
@@ -588,37 +600,32 @@ test('while a tab’s read is in flight no count is stated over the previous tab
   await act(async () => {
     render(<ComplianceCenterPage />);
   });
-  expect(screen.getByText(/Violations \(2 of 2 loaded\)/)).toBeTruthy();
+  expect(screen.getByText(/Violations \(2 shown\)/)).toBeTruthy();
 
   await openTab('dismissed');
 
-  expect(screen.getByText(/Violations \(\.\.\. of \.\.\. loaded\)/)).toBeTruthy();
-  expect(screen.queryByText(/most recently filed/i)).toBeNull();
+  expect(screen.getByText(/Violations \(\.\.\. shown\)/)).toBeTruthy();
+  expect(screen.queryByText(/These figures cover/i)).toBeNull();
   expect(screen.queryByText(/No violations match the current filters/i)).toBeNull();
 
   await act(async () => {
     slowTab.release(rowsResponse([]));
   });
-  expect(await screen.findByText(/Violations \(0 of 0 loaded\)/)).toBeTruthy();
+  expect(await screen.findByText(/Violations \(0 shown\)/)).toBeTruthy();
 });
 
-// CODEX REVIEW (PR #1456, P2): dropping a re-read by comparing the tab NAME
+// CODEX REVIEW (PR #1456, P2): dropping an answer by comparing the tab NAME
 // was not enough. Tab A, then B, then back to A makes an old answer for A
-// acceptable again, and it can land after the newer read of A. Every read
-// now takes a number when it is sent, and only the latest one sent may put
-// rows on the screen.
-test('A, then B, then back to A: a late answer to the old re-read of A does not replace the newer rows', async () => {
-  const lateReload = deferred();
+// acceptable again, and it can land after the newer read of A. Every list
+// read takes a number when it is sent, and only the latest one may put rows
+// on the screen.
+test('A, then B, then back to A: a late answer to the first read of A does not replace the newer rows', async () => {
+  const lateRead = deferred();
   let newTabReads = 0;
-  global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (init?.method === 'PATCH') return { ok: true, json: async () => ({ ok: true }) } as Response;
-    const status = statusOf(input);
-    if (status !== 'new') return rowsResponse([]);
+  global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+    if (statusOf(input) !== 'new') return rowsResponse([]);
     newTabReads += 1;
-    // 1: the tab's first read. 2: the re-read after the transition, held back.
-    // 3: the read when the admin comes back to the tab.
-    if (newTabReads === 1) return rowsResponse([violation({ athlete_name: 'First Kid' })]);
-    if (newTabReads === 2) return lateReload.promise;
+    if (newTabReads === 1) return lateRead.promise;
     return rowsResponse([
       violation({ violation_id: 'v-a', athlete_name: 'Newer Kid' }),
       violation({ violation_id: 'v-b', athlete_name: 'Second Newer Kid' }),
@@ -629,85 +636,72 @@ test('A, then B, then back to A: a late answer to the old re-read of A does not 
     render(<ComplianceCenterPage />);
   });
   await openTab('new');
-  await screen.findByText('Athlete: First Kid');
-  await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Acknowledge' }));
-  });
   await openTab('dismissed');
   await openTab('new');
   expect(await screen.findByText('Athlete: Newer Kid')).toBeTruthy();
 
   await act(async () => {
-    lateReload.release(rowsResponse([violation({ violation_id: 'v-old', athlete_name: 'Stale Kid' })]));
+    lateRead.release(rowsResponse([violation({ violation_id: 'v-old', athlete_name: 'Stale Kid' })]));
   });
 
   expect(screen.getByText('Athlete: Newer Kid')).toBeTruthy();
   expect(screen.queryByText('Athlete: Stale Kid')).toBeNull();
-  // The counts are the newer read's too.
-  expect(screen.getByText(/Violations \(2 of 2 loaded\)/)).toBeTruthy();
+  expect(screen.getByText(/Violations \(2 shown\)/)).toBeTruthy();
   const total = screen.getByText(/^Total/).closest('article') as HTMLElement;
   expect(within(total).getByText('2')).toBeTruthy();
 });
 
-// The other side of "only the latest read counts": a re-read that overtakes a
-// tab's own load makes that load's answer unusable, so the re-read has to
-// finish the load's job. Otherwise the tab would sit on "Loading" for ever.
-test('a re-read that overtakes a tab’s load fills the tab, and the overtaken load is dropped', async () => {
+// OVERWATCH GO item 8: a list read sent BEFORE an action's answer and landing
+// after it carries the row as it was. The tab re-read used to cover that; now
+// the row is read again once that list read has landed.
+test('pressed on tab A, then tab B; B\u2019s older answer lands last and the row is read again after it', async () => {
   const heldPatch = deferred();
-  const overtakenLoad = deferred();
-  let dismissedReads = 0;
+  const heldAllRead = deferred();
+  let acknowledged = false;
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method === 'PATCH') return heldPatch.promise;
-    const status = statusOf(input);
-    if (status === 'new') return rowsResponse([violation({ athlete_name: 'New Kid' })]);
-    if (status === 'dismissed') {
-      dismissedReads += 1;
-      // 1: the tab's own load, held back. 2: the re-read sent when the PATCH answers.
-      return dismissedReads === 1
-        ? overtakenLoad.promise
-        : rowsResponse([violation({ violation_id: 'v-dis', status: 'dismissed', athlete_name: 'Dismissed Kid' })]);
+    if (isRowRead(input)) {
+      return rowsResponse([violation({ status: acknowledged ? 'acknowledged' : 'new', athlete_name: 'Jordan T.' })]);
     }
-    return rowsResponse([]);
+    if (statusOf(input) === 'new') return rowsResponse([violation({ athlete_name: 'Jordan T.' })]);
+    return heldAllRead.promise;
   }) as unknown as typeof fetch;
 
+  // The first read is "all" too; it stays out and is dropped as an old view.
   await act(async () => {
     render(<ComplianceCenterPage />);
   });
   await openTab('new');
-  await screen.findByText('Athlete: New Kid');
+  await screen.findByRole('button', { name: 'Acknowledge' });
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Acknowledge' }));
   });
-  await openTab('dismissed');
-  expect(screen.getByText('Loading…')).toBeTruthy();
+  await openTab('all');
 
-  // The transition answers: its re-read is for the tab showing NOW.
+  // The action is recorded and answers while B's read, sent before, is out.
+  acknowledged = true;
   await act(async () => {
     heldPatch.release({ ok: true, json: async () => ({ ok: true }) } as Response);
   });
-
-  expect(await screen.findByText('Athlete: Dismissed Kid')).toBeTruthy();
-  expect(screen.queryByText('Loading…')).toBeNull();
-  expect(screen.queryByText('Athlete: New Kid')).toBeNull();
-
+  // B's read, served before the action committed, lands last with the old row.
   await act(async () => {
-    overtakenLoad.release(rowsResponse([]));
+    heldAllRead.release(rowsResponse([violation({ status: 'new', athlete_name: 'Jordan T.' })]));
   });
 
-  expect(screen.getByText('Athlete: Dismissed Kid')).toBeTruthy();
-  expect(screen.queryByText(/No violations match the current filters/i)).toBeNull();
+  await waitFor(() => expect(badgeFor('acknowledged')).toBeTruthy());
+  expect(screen.queryByRole('button', { name: 'Acknowledge' })).toBeNull();
 });
 
-test('a re-read that fails leaves the rows on screen and the action’s own message standing', async () => {
+test('a refusal whose row re-read fails leaves the rows on screen, the refusal standing, and says the row could not be read', async () => {
   let reads = 0;
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method === 'PATCH') {
-      return { ok: false, json: async () => ({ error: 'This violation cannot be acknowledged from its current state.' }) } as Response;
+      return { ok: false, status: 409, json: async () => ({ error: 'This violation cannot be acknowledged from its current state.' }) } as Response;
     }
     // The deletion-request queue on the same page reads its own route.
     if (!String(input).includes('/api/pilot/compliance/violations')) return rowsResponse([]);
     reads += 1;
-    return reads === 1 ? rowsResponse([violation({ athlete_name: 'Jordan T.' })]) : ({ ok: false, json: async () => ({}) } as Response);
+    return reads === 1 ? rowsResponse([violation({ athlete_name: 'Jordan T.' })]) : ({ ok: false, status: 500, json: async () => ({}) } as Response);
   }) as unknown as typeof fetch;
 
   await act(async () => {
@@ -719,8 +713,9 @@ test('a re-read that fails leaves the rows on screen and the action’s own mess
 
   expect(await screen.findByText('This violation cannot be acknowledged from its current state.')).toBeTruthy();
   expect(screen.getByText('Athlete: Jordan T.')).toBeTruthy();
+  expect(screen.getByText('Its current state could not be read. Reload to see it.')).toBeTruthy();
+  expect(screen.getByText(/these figures may be out of date/i)).toBeTruthy();
   expect(screen.queryByText(/could not be loaded/i)).toBeNull();
-  expect(screen.queryByText(/Unable to load compliance violations/i)).toBeNull();
 });
 
 // Lane AS-10, AS10-5 (app scrub OFF-20, a named move): the SHADOW deletion

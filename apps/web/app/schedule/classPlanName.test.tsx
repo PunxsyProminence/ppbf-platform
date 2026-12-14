@@ -48,7 +48,7 @@ function install(role: string, classes: unknown[]) {
     if (url.endsWith('/api/pilot/athletes/list')) return respond({ items: [] });
     if (url.endsWith('/api/pilot/athletes/get')) return respond({ found: false });
     if (url.endsWith('/api/pilot/admin/staff')) return respond({ members: [] });
-    if (url.endsWith('/api/pilot/scheduler')) return respond({ ok: true, role, classes, registrations: [], coaching_requests: [], attendance: [] });
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) return respond({ ok: true, role, classes, registrations: [], coaching_requests: [], attendance: [] });
     return respond({});
   }) as unknown as typeof fetch;
 }

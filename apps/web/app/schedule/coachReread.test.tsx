@@ -44,7 +44,7 @@ function serve(role: string) {
     const url = String(input);
     const ok = (payload: unknown) => ({ ok: true, json: async () => payload }) as Response;
     if (url.endsWith('/api/pilot/auth/session')) return ok({ authenticated: true, role, athlete_id: role === 'athlete' ? 'ath-1' : null });
-    if (url.endsWith('/api/pilot/scheduler')) {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) {
       schedulerReads += 1;
       return ok({ ok: true, role, classes: [klass(registeredCount)], registrations, coaching_requests: [], attendance: [] });
     }
@@ -136,7 +136,7 @@ test('the role arriving while the page\'s own load is still running starts no se
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (String(input).endsWith('/api/pilot/scheduler')) await gate;
+    if (String(input).split('?')[0].endsWith('/api/pilot/scheduler')) await gate;
     return fast(input, init);
   }) as unknown as typeof fetch;
   await act(async () => {

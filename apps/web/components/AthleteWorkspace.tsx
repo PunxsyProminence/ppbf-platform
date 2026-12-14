@@ -60,7 +60,7 @@ import {
 import type { SessionRpeMethod } from '@/src/server/pilot/contracts';
 import type { AthleteDrillDetail } from '@/src/server/pilot/drillLibraryV3';
 import { NO_ATHLETE_NOTE_PLACEHOLDER, isSystemCheckInNote } from '@/src/shared/sessionNoteSemantics';
-import AthleteImHere, { useTodaySchedulerRead, type TodaySchedulerRead } from './AthleteImHere';
+import AthleteImHere, { todaysLimit, useTodaySchedulerRead, type TodaySchedulerRead } from './AthleteImHere';
 import { ASK_SHADOW_HELP_LINE, ASK_SHADOW_SAFESPORT_LINE, ASK_SHADOW_SENT_LINE } from './askShadowWords';
 import { PAIN_REPORT_DID_NOT_SAVE_LINE, PAIN_REPORT_MAY_NOT_HAVE_SAVED_LINE, SaveRefusal, connectionDroppedLine, isConnectionDrop } from './saveFailureWords';
 import { useTabParam } from './useTabParam';
@@ -694,7 +694,8 @@ export function AthleteScheduleView() {
     let live = true;
     (async () => {
       try {
-        const response = await fetch(`${apiBase()}/api/pilot/scheduler`, { method: 'GET', credentials: 'include' });
+        // Upcoming classes, and booked ones until they end (SCHEDWIN-1): from the gym day of this read.
+        const response = await fetch(`${apiBase()}/api/pilot/scheduler${todaysLimit()}`, { method: 'GET', credentials: 'include' });
         const payload = (await response.json().catch(() => null)) as ScheduleReadPayload;
         if (!response.ok || !payload?.ok || !Array.isArray(payload.classes) || !Array.isArray(payload.registrations)) {
           throw new Error('unreadable');

@@ -96,11 +96,11 @@ function installFetchMock(options: {
     }
     if (url.endsWith('/api/pilot/athletes/get')) return json({ found: true, athlete: { full_name: 'Rosa Delgado' } });
     if (url.endsWith('/api/pilot/admin/staff')) return json({ members: [] });
-    if (url.endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
       const body = JSON.parse(String(init.body)) as { athlete_id?: string };
       return json({ ok: true, class_id: 'class-today', athlete_id: body.athlete_id, method: role === 'athlete' ? 'self' : 'parent', recorded: true });
     }
-    if (url.endsWith('/api/pilot/scheduler')) {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) {
       return json({
         ok: true,
         role,
@@ -121,7 +121,7 @@ function installFetchMock(options: {
 
 function posts(fetchMock: jest.Mock): Record<string, unknown>[] {
   return fetchMock.mock.calls
-    .filter(([url, init]) => String(url).endsWith('/api/pilot/scheduler') && (init as RequestInit | undefined)?.method === 'POST')
+    .filter(([url, init]) => String(url).split('?')[0].endsWith('/api/pilot/scheduler') && (init as RequestInit | undefined)?.method === 'POST')
     .map(([, init]) => JSON.parse(String((init as RequestInit).body)) as Record<string, unknown>);
 }
 

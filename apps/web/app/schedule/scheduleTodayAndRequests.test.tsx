@@ -114,7 +114,7 @@ function install() {
       Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body) } as Response);
     if (url.endsWith('/api/pilot/auth/session')) return json({ authenticated: true, role: 'athlete', athlete_id: 'athlete-1' });
     if (url.endsWith('/api/pilot/athletes/get')) return json({ found: true, athlete: { full_name: 'Sam Lee' } });
-    if (url.endsWith('/api/pilot/scheduler')) {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) {
       if (init?.method === 'POST') {
         posts.push(JSON.parse(String(init.body)));
         if (requestsAfterPost) requests = requestsAfterPost;

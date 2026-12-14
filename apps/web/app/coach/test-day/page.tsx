@@ -161,6 +161,16 @@ function displayNames(roster: readonly RosterAthlete[]): Map<string, string> {
   }));
 }
 
+/** A whole, real calendar day written YYYY-MM-DD, from 1900 on: the only test date the class read asks for. */
+function isCompleteDay(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  if (year < 1900) return false;
+  const at = new Date(Date.UTC(year, month - 1, day));
+  return at.getUTCFullYear() === year && at.getUTCMonth() === month - 1 && at.getUTCDate() === day;
+}
+
 function TestDayForm() {
   const [roster, setRoster] = useState<RosterAthlete[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -174,10 +184,14 @@ function TestDayForm() {
     pending.current = value;
     writePending(value);
   };
-  // Whose numbers: the classes read (null while loading, 'failed' when it could not be read), and
-  // the class chosen ('' is everyone).
-  const [classData, setClassData] = useState<ClassRead | 'failed' | null>(null);
+  // Whose numbers: the classes read for one test date ('failed' when it could not be read), and
+  // the class chosen ('' is everyone). An answer read for another date is not this date's: until
+  // this date's lands, it is loading (null).
+  const [classAnswer, setClassAnswer] = useState<{ day: string; read: ClassRead | 'failed' } | null>(null);
+  const classData: ClassRead | 'failed' | null = classAnswer && classAnswer.day === date ? classAnswer.read : null;
   const [classId, setClassId] = useState('');
+  // Numbers the class reads: only the newest date's answer lands.
+  const classReadSeq = useRef(0);
 
   useEffect(() => {
     void (async () => {
@@ -207,18 +221,24 @@ function TestDayForm() {
   }, []);
 
   // The classes for "Whose numbers", read beside the roster (not after it): the roster is the page; this narrows it.
+  // Read from the test date on (SCHEDWIN-1), again when the date changes, and only for a whole,
+  // real date: a half-typed year is not a day to ask for.
   useEffect(() => {
+    if (!isCompleteDay(date)) return;
+    const seq = ++classReadSeq.current;
     void (async () => {
+      let read: ClassRead | null = null;
       try {
-        const res = await fetch(`${apiBase()}/api/pilot/scheduler`, { method: 'GET', credentials: 'include' });
-        const read = res.ok ? classRead(await res.json().catch(() => null)) : null;
-        setClassData(read ?? 'failed');
+        const res = await fetch(`${apiBase()}/api/pilot/scheduler?from=${date}`, { method: 'GET', credentials: 'include' });
+        read = res.ok ? classRead(await res.json().catch(() => null)) : null;
       } catch {
         // The class choice is a convenience: without it, everyone is listed, and the page says why.
-        setClassData('failed');
+        read = null;
       }
+      if (seq !== classReadSeq.current) return;
+      setClassAnswer({ day: date, read: read ?? 'failed' });
     })();
-  }, []);
+  }, [date]);
 
   const names = displayNames(roster ?? []);
   const nameOf = (id: string) => names.get(id) ?? id;

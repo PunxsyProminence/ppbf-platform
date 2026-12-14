@@ -5,6 +5,7 @@
 // stays the booking authority; this view only reads GET /api/pilot/scheduler
 // and draws the athlete's booked sessions apart from the classes still open.
 
+import { gymDayIso } from '@/src/lib/gymTime';
 import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
@@ -120,7 +121,8 @@ describe('AthleteScheduleView', () => {
     await screen.findByText('You have no booked sessions.');
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0];
-    expect(String(url)).toMatch(/\/api\/pilot\/scheduler$/);
+    // From today's gym day on (SCHEDWIN-1): upcoming and still-running booked classes are all it draws.
+    expect(String(url)).toMatch(new RegExp(`/api/pilot/scheduler\\?from=${gymDayIso()}$`));
     expect(init).toMatchObject({ method: 'GET', credentials: 'include' });
   });
 

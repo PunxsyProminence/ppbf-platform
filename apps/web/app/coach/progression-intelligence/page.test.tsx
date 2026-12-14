@@ -3911,3 +3911,365 @@ describe('TRAIN-3 PR c: a gap move that fails after the coach picked another ath
     expect(await screen.findByText(/Nothing changed.*\(this was for athlete-001\)/)).toBeTruthy();
   });
 });
+
+// DRILLOPEN-1: the coach's step panel opens at the level the step names (26E-F7), and the roster
+// and the drill list fail on their own (6F-F11).
+describe('DRILLOPEN-1: the coach progression page', () => {
+  const json = (body: unknown, status = 200) =>
+    ({ ok: status >= 200 && status < 300, status, json: async () => body }) as Response;
+
+  const asg = (id: string, name: string) => ({
+    assignment_id: id,
+    athlete_id: 'athlete-001',
+    gap_id: null,
+    drill_id: `drill-${id}`,
+    drill_name: name,
+    drill_description: `${name} description.`,
+    drill_display_name: name,
+    drill_display_description: `${name} description.`,
+    drill_difficulty: 'intermediate',
+    drill_category: 'striking',
+    completion_percentage: 0,
+    status: 'assigned',
+    created_at: '2026-10-11T10:00:00.000Z',
+    updated_at: '2026-10-11T10:00:00.000Z',
+  });
+  const step = (ordinal: number, id: string, scale: string | null) => ({
+    ordinal,
+    block: 'main_work',
+    scale_level: scale,
+    contact_level: 'none',
+    coach_note: null,
+    assignment_id: id,
+  });
+  const WORKOUT = {
+    issue_id: 'issue-1',
+    athlete_id: 'athlete-001',
+    template_name: 'Technical Tuesday',
+    template_version: 1,
+    issued_at: '2026-10-11T15:00:00.000Z',
+    issued_by_name: 'Coach J Rivera',
+    steps: [step(1, 'a1', 'A'), step(2, 'a2', 'C'), step(3, 'a3', null)],
+  };
+  const ITEMS = [asg('a1', 'Jab Ladder'), asg('a2', 'Body Sparring'), asg('a3', 'Skip Rope'), asg('a4', 'Heavy Bag')];
+  const level = (scale: string, start: boolean) => ({
+    scale_level: scale,
+    is_starting_point: start,
+    demand_description: `Demand ${scale}.`,
+    constraint_applied: '',
+    contact_level: 'none',
+    coach_watch_point: '',
+    authoring_state: 'authored',
+  });
+  const instructionFor = (assignmentId: string) => ({
+    assignment_id: assignmentId,
+    assigned_by: 'Coach Danielle',
+    state: 'available',
+    audience: 'coach',
+    operational_lifecycle: 'current',
+    athlete_access: 'all_work',
+    gym_cues: null,
+    drill: {
+      drill_id: 'reference-1',
+      name: 'Opened drill',
+      purpose: 'Purpose.',
+      standard_setup: 'Setup.',
+      execution: 'Do it.',
+      contact_level: 'none',
+      requires_coach_authorization: false,
+      scale_levels: [level('A', false), level('B', true), level('C', false)],
+      stop_rules: [],
+      universal_stop_rules: [],
+      cues: [],
+      secondary_skills: [],
+    },
+  });
+
+  interface Calls {
+    roster: number;
+    drills: number;
+  }
+  interface World {
+    roster: () => Promise<Response>;
+    drills: () => Promise<Response>;
+    calls: Calls;
+  }
+  const newWorld = (): World => ({
+    roster: async () => json({ items: [] }),
+    drills: async () => json({ items: [] }),
+    calls: { roster: 0, drills: 0 },
+  });
+
+  function start(w: World) {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url.includes('/api/pilot/athletes/list')) {
+        w.calls.roster += 1;
+        return w.roster();
+      }
+      if (url.endsWith('/api/pilot/drills')) {
+        w.calls.drills += 1;
+        return w.drills();
+      }
+      if (url.includes('/progression/drill-instruction')) {
+        return json(instructionFor(new URL(url, 'http://x').searchParams.get('assignment_id') ?? ''));
+      }
+      if (url.includes('/progression/assignments') && method === 'GET') return json({ items: ITEMS, workouts: [WORKOUT] });
+      if (url.includes('/progression/gaps')) return json({ items: [GAP] });
+      if (url.includes('/api/pilot/training-holds')) return json({ ok: true, holds: [] });
+      return json({ items: [] });
+    }) as unknown as typeof fetch;
+  }
+
+  const ROSTER = [
+    { athlete_id: 'athlete-001', full_name: 'Rosa Delgado' },
+    { athlete_id: 'ath-7b21', full_name: 'Sam Reyes' },
+  ];
+
+  const chosen = () =>
+    Array.from(document.querySelectorAll('summary'))
+      .filter((s) => /chosen for this block/.test(s.textContent ?? ''))
+      .map((s) => s.textContent as string);
+  const openLevels = () =>
+    Array.from(document.querySelectorAll('details'))
+      .filter((d) => d.open)
+      .map((d) => d.querySelector(':scope > summary')?.textContent ?? '')
+      .filter((t) => /\((A|B|C)\)|where to start/.test(t));
+
+  async function openInstructions(name: string) {
+    const button = await screen.findByRole('button', { name: `View instructions: ${name}` });
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    await screen.findByRole('article', { name: 'Opened drill' });
+  }
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    takeArrivalAthlete(PROGRESSION_INTELLIGENCE_PAGE);
+  });
+
+  describe('item 1: the level the coach picked', () => {
+    async function board() {
+      start(newWorld());
+      await act(async () => {
+        render(<CoachProgressionIntelligencePage />);
+      });
+      await act(async () => {
+        fireEvent.change(screen.getByPlaceholderText(/Type the athlete/), { target: { value: 'athlete-001' } });
+      });
+      await screen.findByRole('heading', { name: 'Assigned Drills (4)' });
+    }
+
+    test('two steps of one workout open at their own levels', async () => {
+      await board();
+      await openInstructions('Jab Ladder');
+      expect(chosen()).toHaveLength(1);
+      expect(chosen()[0]).toMatch(/\(A\)/);
+      expect(openLevels()).toHaveLength(1);
+      expect(openLevels()[0]).toMatch(/\(A\)/);
+
+      await openInstructions('Body Sparring');
+      expect(chosen()).toHaveLength(1);
+      expect(chosen()[0]).toMatch(/\(C\)/);
+      expect(openLevels()).toHaveLength(1);
+      expect(openLevels()[0]).toMatch(/\(C\)/);
+    });
+
+    test('a step with no level opens at the starting level and chooses nothing', async () => {
+      await board();
+      await openInstructions('Skip Rope');
+      expect(chosen()).toEqual([]);
+      expect(openLevels()).toHaveLength(1);
+      expect(openLevels()[0]).toMatch(/where to start/);
+    });
+
+    test('a drill that is not a step of a workout opens at the starting level', async () => {
+      await board();
+      await openInstructions('Heavy Bag');
+      expect(chosen()).toEqual([]);
+      expect(openLevels()[0]).toMatch(/where to start/);
+    });
+  });
+
+  describe('item 3: a failed roster read', () => {
+    const UNREAD = 'Your roster could not be loaded.';
+
+    test('while the first read runs it says it is loading, and a gym with no athletes never says it failed', async () => {
+      const w = newWorld();
+      let answer: (r: Response) => void = () => {};
+      w.roster = () => new Promise<Response>((resolve) => { answer = resolve; });
+      start(w);
+      await act(async () => {
+        render(<CoachProgressionIntelligencePage />);
+      });
+      expect(screen.getByText('Loading your roster…')).toBeTruthy();
+      expect(screen.queryByText(UNREAD)).toBeNull();
+
+      await act(async () => {
+        answer(json({ items: [] }));
+      });
+      expect(screen.queryByText('Loading your roster…')).toBeNull();
+      expect(screen.queryByText(UNREAD)).toBeNull();
+      expect(screen.getByPlaceholderText(/Type the athlete/)).toBeTruthy();
+    });
+
+    test.each([
+      ['a 500', () => json({}, 500)],
+      ['a 403', () => json({}, 403)],
+      ['a body that will not read', () => ({ ok: true, status: 200, json: async () => { throw new Error('bad json'); } }) as unknown as Response],
+    ])('%s says it could not load and keeps the typed-ID box', async (_name, answer) => {
+      const w = newWorld();
+      w.roster = async () => answer();
+      start(w);
+      await act(async () => {
+        render(<CoachProgressionIntelligencePage />);
+      });
+      expect(await screen.findByText(UNREAD)).toBeTruthy();
+      expect(screen.getByPlaceholderText(/Type the athlete/)).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    });
+
+    test('a dropped connection says the same', async () => {
+      const w = newWorld();
+      w.roster = async () => { throw new TypeError('Failed to fetch'); };
+      start(w);
+      await act(async () => {
+        render(<CoachProgressionIntelligencePage />);
+      });
+      expect(await screen.findByText(UNREAD)).toBeTruthy();
+    });
+
+    test('the roster and the drill list fail separately, and Try again reads only the one that failed', async () => {
+      const w = newWorld();
+      w.roster = async () => json({}, 500);
+      start(w);
+      await act(async () => {
+        render(<CoachProgressionIntelligencePage />);
+      });
+      await screen.findByText(UNREAD);
+      // The drill list answered: the assign form says nothing about it failing.
+      w.roster = async () => json({ items: ROSTER });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      });
+      await screen.findByRole('option', { name: 'Rosa Delgado' });
+      expect(w.calls.drills).toBe(1);
+      expect(w.calls.roster).toBe(2);
+    });
+
+    test('a drill list that fails does not mark the roster, and its Try again reads only the drills', async () => {
+      const w = newWorld();
+      w.roster = async () => json({ items: ROSTER });
+      w.drills = async () => json({}, 500);
+      start(w);
+      await act(async () => {
+        render(<CoachProgressionIntelligencePage />);
+      });
+      await screen.findByRole('option', { name: 'Rosa Delgado' });
+      expect(screen.queryByText(UNREAD)).toBeNull();
+      await act(async () => {
+        fireEvent.change(screen.getByLabelText('Select Athlete'), { target: { value: 'athlete-001' } });
+      });
+      await act(async () => {
+        fireEvent.click(await screen.findByRole('button', { name: 'Assign drill' }));
+      });
+      expect(await screen.findByText(/drill library did not load/)).toBeTruthy();
+      w.drills = async () => json({ items: [] });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      });
+      await waitFor(() => expect(screen.queryByText(/drill library did not load/)).toBeNull());
+      expect(w.calls.roster).toBe(1);
+      expect(w.calls.drills).toBe(2);
+    });
+
+    test('Try again that answers with athletes shows the roster, and the line goes', async () => {
+      const w = newWorld();
+      w.roster = async () => json({}, 500);
+      start(w);
+      await act(async () => {
+        render(<CoachProgressionIntelligencePage />);
+      });
+      await screen.findByText(UNREAD);
+      w.roster = async () => json({ items: ROSTER });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      });
+      expect(await screen.findByRole('option', { name: 'Rosa Delgado' })).toBeTruthy();
+      expect(screen.queryByText(UNREAD)).toBeNull();
+    });
+
+    test('a coach who typed an athlete keeps that choice, and the roster picker shows it, when the retry answers', async () => {
+      const w = newWorld();
+      w.roster = async () => json({}, 500);
+      start(w);
+      await act(async () => {
+        render(<CoachProgressionIntelligencePage />);
+      });
+      await screen.findByText(UNREAD);
+      await act(async () => {
+        fireEvent.change(screen.getByPlaceholderText(/Type the athlete/), { target: { value: 'typed-id-9' } });
+      });
+      w.roster = async () => json({ items: ROSTER });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      });
+      await screen.findByRole('option', { name: 'Rosa Delgado' });
+      expect((screen.getByLabelText('Select Athlete') as HTMLSelectElement).value).toBe('typed-id-9');
+    });
+
+    test('an athlete handed over by a link still opens when the retry answers', async () => {
+      const w = newWorld();
+      w.roster = async () => json({}, 500);
+      start(w);
+      handOffArrivalAthlete('ath-7b21', PROGRESSION_INTELLIGENCE_PAGE);
+      await act(async () => {
+        render(<CoachProgressionIntelligencePage />);
+      });
+      await screen.findByText(UNREAD);
+      expect(screen.getByPlaceholderText(/Type the athlete/)).toBeTruthy();
+      w.roster = async () => json({ items: ROSTER });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      });
+      await waitFor(() => expect((screen.getByLabelText('Select Athlete') as HTMLSelectElement).value).toBe('ath-7b21'));
+    });
+
+    test('focus moves to the selector only when Try again had it as the answer came', async () => {
+      const w = newWorld();
+      w.roster = async () => json({}, 500);
+      start(w);
+      await act(async () => {
+        render(<CoachProgressionIntelligencePage />);
+      });
+      await screen.findByText(UNREAD);
+      const button = screen.getByRole('button', { name: 'Try again' });
+      button.focus();
+      w.roster = async () => json({ items: ROSTER });
+      await act(async () => {
+        fireEvent.click(button);
+      });
+      await screen.findByRole('option', { name: 'Rosa Delgado' });
+      expect(document.activeElement).toBe(screen.getByLabelText('Select Athlete'));
+    });
+
+    test('focus stays where the coach put it when Try again did not have it', async () => {
+      const w = newWorld();
+      w.roster = async () => json({}, 500);
+      start(w);
+      await act(async () => {
+        render(<CoachProgressionIntelligencePage />);
+      });
+      await screen.findByText(UNREAD);
+      w.roster = async () => json({ items: ROSTER });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      });
+      await screen.findByRole('option', { name: 'Rosa Delgado' });
+      expect(document.activeElement).not.toBe(screen.getByLabelText('Select Athlete'));
+    });
+  });
+});

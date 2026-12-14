@@ -151,11 +151,12 @@ describe('make a session plan', () => {
     expect(onBusyChange.mock.calls).toEqual([[true], [false]]);
   });
 
-  it('says what a block with no minutes is given, as a length and not a start', () => {
+  it('says a block with no minutes has no set time, not that it is given 5 (LIVEMIN-1, Overwatch on #2779)', () => {
     mockFetch(() => answer(201, MADE));
     render(<MakeSessionScript templateId="wt-1" />);
 
-    expect(screen.getByText(/A block with no minutes\s+is given 5\./)).toBeInTheDocument();
+    expect(screen.queryByText(/given 5/)).toBeNull();
+    expect(screen.getByText(/A block with no minutes\s+has no set time\. You set the minutes and block titles afterwards under Session Plans\./)).toBeInTheDocument();
   });
 
   it('never wears the medical-stop colour: a refusal and an unknown answer are ordinary messages', async () => {

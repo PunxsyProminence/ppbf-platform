@@ -45,8 +45,12 @@ type TemplateItem = WorkoutTemplateItemWithDrillHead;
 interface TemplateDetail {
   template: Template;
   items: TemplateItem[];
-  /** Names of the drills no coach of this gym has floor-tested (the detail read's untested_drills). */
-  untestedDrills: string[];
+  /**
+   * Names of the drills no coach of this gym has floor-tested (the detail
+   * read's untested_drills). null: sent, but not checked (the issue's plan
+   * could not run), never "none untested" (lane TPLSPEED-1, Overwatch point 1).
+   */
+  untestedDrills: string[] | null;
   /**
    * The steps an issue would refuse, from the issue's own plan (the detail
    * read's refused_drills; lane U1, U1-ISSUE). undefined: not sent to this
@@ -203,6 +207,16 @@ function untestedSentence(names: readonly string[]): string {
     : `These drills have not been floor-tested by a coach of this gym: ${names.join(', ')}.`;
 }
 
+/**
+ * Said before issuing when the issue's plan could not run, so neither list was
+ * read (lane TPLSPEED-1, Overwatch point 1): silence in the confirm step must
+ * not read as "every drill floor-tested". One sentence, in untestedSentence's
+ * words, as OD-2026-10-11-005 has the coach told before issuing.
+ */
+const NOT_CHECKED_BEFORE_ISSUE =
+  'Whether every step can be issued, and which drills have not been floor-tested by a coach of this gym, '
+  + 'could not be checked. Issuing will check again and name them.';
+
 /** How many cards the answer says it made, or null when it does not say. */
 function cardCountFrom(payload: Record<string, unknown>): number | null {
   if (Array.isArray(payload.steps)) return payload.steps.length;
@@ -302,16 +316,29 @@ function IssueToAthlete({
   template,
   untestedDrills,
   refusedDrills,
+  athletes,
+  athletesFailed,
+  onReloadAthletes,
   onRecheck,
   recheckBlocked,
   onBusyChange,
   requestKeys,
 }: {
   readonly template: Template;
-  /** Named in the confirm step before issuing; the result names the server's own list after. */
-  readonly untestedDrills: readonly string[];
+  /** Named in the confirm step before issuing; the result names the server's own list after. null: not checked. */
+  readonly untestedDrills: readonly string[] | null;
   /** Steps the issue would refuse, read with the template; see TemplateDetail. */
   readonly refusedDrills?: readonly RefusedDrill[] | null;
+  /**
+   * The athletes this coach may act on, read by the page beside the template
+   * (lane TPLSPEED-1): null until that read answers, so "still loading" is
+   * never drawn as "nobody".
+   */
+  readonly athletes: readonly ReachableAthlete[] | null;
+  /** The read failed: an empty list here is a failure, not "no athletes". */
+  readonly athletesFailed: boolean;
+  /** Reads the athletes again (the failed state's Try again). */
+  readonly onReloadAthletes: () => void;
   /** Reads the template again, so a step fixed elsewhere is seen (the open button is off while it is open). */
   readonly onRecheck: () => void;
   /** True while a session plan is being made below: a re-read would unmount it and lose the answer. */
@@ -321,9 +348,6 @@ function IssueToAthlete({
   /** The page's keys of unsettled issues: they outlive this control. */
   readonly requestKeys: { readonly current: RequestKeys };
 }) {
-  // null until the read answers, so "still loading" is never drawn as "nobody".
-  const [athletes, setAthletes] = useState<ReachableAthlete[] | null>(null);
-  const [athletesFailed, setAthletesFailed] = useState(false);
   const [athleteId, setAthleteId] = useState('');
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -341,37 +365,6 @@ function IssueToAthlete({
     if (focusOn === 'result') resultRef.current?.focus();
     if (focusOn === 'issue') issueButtonRef.current?.focus();
   }, [focusOn]);
-
-  // No state is set before the first await (see `load` in the page below).
-  const loadAthletes = useCallback(async () => {
-    try {
-      // The athletes this coach may act ON, not everyone in the gym: the
-      // picker never offers an athlete the issue would then refuse.
-      const response = await fetch(`${apiBase()}/api/pilot/coach/athletes`, {
-        method: 'GET',
-        credentials: 'include',
-      });
-      if (!response.ok) throw new Error('athletes read failed');
-      const payload = (await response.json()) as { items?: unknown } | null;
-      // A wrong-shaped answer is a failed read, not a gym with no athletes --
-      // and so is a list with an entry this screen cannot read: dropping it
-      // would quietly take an athlete out of the picker.
-      if (!Array.isArray(payload?.items)) throw new Error('athletes read had no list');
-      const readable = payload.items.filter(isReachableAthlete);
-      if (readable.length !== payload.items.length) throw new Error('athletes read had an unreadable entry');
-      setAthletes(readable.sort((a, b) => a.full_name.localeCompare(b.full_name)));
-      setAthletesFailed(false);
-    } catch {
-      setAthletes([]);
-      setAthletesFailed(true);
-    }
-  }, []);
-
-  useEffect(() => {
-    void (async () => {
-      await loadAthletes();
-    })();
-  }, [loadAthletes]);
 
   const chosen = (athletes ?? []).find((athlete) => athlete.athlete_id === athleteId) ?? null;
 
@@ -513,10 +506,7 @@ function IssueToAthlete({
           <button
             type="button"
             className="btn btn--ghost btn--kiosk"
-            onClick={() => {
-              setAthletes(null);
-              void loadAthletes();
-            }}
+            onClick={onReloadAthletes}
           >
             Try again
           </button>
@@ -570,10 +560,8 @@ function IssueToAthlete({
               </button>
             </div>
           )}
-          {refusedDrills === null && (
-            <p className="t-body">
-              Whether every step can be issued could not be checked. Issuing will check again.
-            </p>
+          {(refusedDrills === null || untestedDrills === null) && (
+            <p className="t-body">{NOT_CHECKED_BEFORE_ISSUE}</p>
           )}
 
           {/* Stays in its place, disabled, while the confirm step is open: a
@@ -597,7 +585,7 @@ function IssueToAthlete({
               <p ref={confirmRef} tabIndex={-1} className="t-body font-semibold">
                 Issue {template.name} to {chosen.full_name} as one workout?
               </p>
-              {untestedDrills.length > 0 && <p className="t-body">{untestedSentence(untestedDrills)}</p>}
+              {untestedDrills && untestedDrills.length > 0 && <p className="t-body">{untestedSentence(untestedDrills)}</p>}
               <button
                 type="button"
                 className="btn btn--kiosk"
@@ -898,6 +886,46 @@ function CoachWorkoutTemplates() {
   // issue control: the confirm sentence would name one template and send
   // another, or a result would sit under a template it was not issued from.
   const detailRead = useRef(0);
+  // The athletes the issue control offers, read BESIDE the template rather
+  // than after it arrives (lane TPLSPEED-1). null while a read runs, so an old
+  // list never stands in for a read that is running or has failed (Overwatch
+  // point 3). Counted like detailRead: only the latest read may set them.
+  const [athletes, setAthletes] = useState<ReachableAthlete[] | null>(null);
+  const [athletesFailed, setAthletesFailed] = useState(false);
+  const athletesRead = useRef(0);
+
+  const loadAthletes = useCallback(async () => {
+    athletesRead.current += 1;
+    const thisRead = athletesRead.current;
+    const latest = () => athletesRead.current === thisRead;
+    setAthletes(null);
+    setAthletesFailed(false);
+    try {
+      // The athletes this coach may act ON, not everyone in the gym: the
+      // picker never offers an athlete the issue would then refuse.
+      const response = await fetch(`${apiBase()}/api/pilot/coach/athletes`, {
+        method: 'GET',
+        credentials: 'include',
+      });
+      if (!response.ok) throw new Error('athletes read failed');
+      const payload = (await response.json()) as { items?: unknown } | null;
+      // A wrong-shaped answer is a failed read, not a gym with no athletes --
+      // and so is a list with an entry this screen cannot read: dropping it
+      // would quietly take an athlete out of the picker.
+      if (!Array.isArray(payload?.items)) throw new Error('athletes read had no list');
+      const readable = payload.items.filter(isReachableAthlete);
+      if (readable.length !== payload.items.length) throw new Error('athletes read had an unreadable entry');
+      if (latest()) {
+        setAthletes(readable.sort((a, b) => a.full_name.localeCompare(b.full_name)));
+        setAthletesFailed(false);
+      }
+    } catch {
+      if (latest()) {
+        setAthletes([]);
+        setAthletesFailed(true);
+      }
+    }
+  }, []);
 
   // No state is set before the first await, matching the session-scripts
   // page: a synchronous setState inside an effect cascades a render before
@@ -941,6 +969,9 @@ function CoachWorkoutTemplates() {
     setDetailError('');
     setDetailLoading(true);
     setFocusDetail((count) => count + 1);
+    // Started now, with the template's read, not after it (lane TPLSPEED-1);
+    // every open starts it afresh, "Check again" included.
+    void loadAthletes();
     try {
       const response = await fetch(
         `${apiBase()}/api/pilot/workout-templates?template_id=${encodeURIComponent(templateId)}`,
@@ -957,7 +988,11 @@ function CoachWorkoutTemplates() {
         setDetail({
           template: payload.template,
           items: payload.items ?? [],
-          untestedDrills: namedDrills(payload.untested_drills),
+          // Not sent: none to name, as before. Sent but not a list (null, or a
+          // shape this screen cannot read): "not checked", never "none untested".
+          untestedDrills: payload.untested_drills === undefined || Array.isArray(payload.untested_drills)
+            ? namedDrills(payload.untested_drills)
+            : null,
           // Not sent: undefined. Sent but not a list (null, or a shape this
           // screen cannot read): "could not be checked", never "none refused".
           refusedDrills: payload.refused_drills === undefined
@@ -976,7 +1011,7 @@ function CoachWorkoutTemplates() {
     } finally {
       if (latest()) setDetailLoading(false);
     }
-  }, []);
+  }, [loadAthletes]);
 
   // The current version of a template: the listed row of its lineage ("Reload it and edit the current version", the
   // route's 409). After a 409 or an unknown outcome the list was just read again, and a replaced version is not in it.
@@ -1286,13 +1321,19 @@ function CoachWorkoutTemplates() {
                     the new one loads (openTemplate clears `detail`), so the
                     control always starts clean: no athlete, no confirm step,
                     no result left over from the template open before. The
-                    request keys are the one thing that must NOT start clean,
-                    so they are this component's and are handed down. */}
+                    athletes are read by this component beside the template
+                    and set back to loading by every open, so they start clean
+                    too. The request keys are the one thing that must NOT
+                    start clean, so they are this component's and are handed
+                    down. */}
                 {detail.items.length > 0 && (
                   <IssueToAthlete
                     template={detail.template}
                     untestedDrills={detail.untestedDrills}
                     refusedDrills={detail.refusedDrills}
+                    athletes={athletes}
+                    athletesFailed={athletesFailed}
+                    onReloadAthletes={() => void loadAthletes()}
                     onRecheck={() => void openTemplate(detail.template.template_id)}
                     // Not while a session plan is being made: re-reading the
                     // template unmounts it and its answer (review B), the

@@ -71,7 +71,7 @@ import { readCsv } from './contentImport/csv';
 import { ConflictError } from './errors';
 import { assertNewAssignmentMeetsCueRule } from './progression';
 import { findWorkoutIssueByRequestKey, recordWorkoutIssue, WorkoutIssueRequestKeyTakenError } from './workoutIssues';
-import { issueOrder, issueWorkoutTemplate, listUntestedTemplateDrills, planTemplateIssue } from './workoutTemplates';
+import { issueOrder, issueWorkoutTemplate, issueWorkoutTemplateWithLevels, listUntestedTemplateDrills, planTemplateIssue } from './workoutTemplates';
 
 const mockQuery = query as jest.Mock;
 const mockQueryOne = queryOne as jest.Mock;
@@ -2031,5 +2031,61 @@ describe('a step an owner placed inside another is issued straight after it (TL-
     const [, recorded] = mockRecordIssue.mock.calls[0];
     expect(recorded.steps.map((step: { ordinal: number; template_item_id: string }) => [step.ordinal, step.template_item_id]))
       .toEqual([[1, 'wti_1'], [3, 'wti_3'], [5, 'wti_5']]);
+  });
+});
+
+// Lane TPLSPEED-1 PR b: the issue hands the route the stored contact level of
+// each step it wrote, from the items it read, so the notes check after the save
+// does not read the template again. The result itself is the same object shape.
+describe('the levels an issue hands over (issueWorkoutTemplateWithLevels)', () => {
+  test('an issue written now: each step\'s stored level by its item, a step resolved to its lineage head included, and the same result', async () => {
+    given({
+      items: [
+        item(1, { contact_level: 'controlled_sparring', duration_minutes: null }),
+        item(2, { drill_id: 'ref-old', head_drill_id: 'ref-2', uses_older_drill_version: true, contact_level: 'light_technical' }),
+      ],
+      library: {
+        'ref-1': { state: 'operational', operational: 'op-1' },
+        'ref-2': { state: 'operational', operational: 'op-2' },
+      },
+    });
+
+    const { result, stepLevels } = await issueWorkoutTemplateWithLevels(PARAMS);
+
+    expect(result.outcome).toBe('issued');
+    expect(Object.keys(result).sort()).toEqual(['adopted', 'issue_id', 'outcome', 'steps', 'template', 'untested', 'updated']);
+    expect(stepLevels).toEqual(new Map([['wti_1', 'controlled_sparring'], ['wti_2', 'light_technical']]));
+    // Every issued step has its level.
+    expect(result.outcome === 'issued' && result.steps.every((step) => stepLevels?.has(step.item_id))).toBe(true);
+  });
+
+  test('a refusal hands over no levels', async () => {
+    given({ items: [item(1, { drill_id: null, free_text_drill: 'Shadow boxing' })] });
+
+    const { result, stepLevels } = await issueWorkoutTemplateWithLevels(PARAMS);
+
+    expect(result.outcome).toBe('refused');
+    expect(stepLevels).toBeNull();
+  });
+
+  test('a repeat of a request already issued hands over no levels: nothing was written now', async () => {
+    mockFindByKey.mockResolvedValue({
+      issue_id: 'issue-first', athlete_id: ATHLETE, template_id: TEMPLATE_ID,
+      template_name: 'Technical Tuesday', template_version: 2, step_count: 1,
+    });
+
+    const { result, stepLevels } = await issueWorkoutTemplateWithLevels({ ...PARAMS, requestKey: 'key-1' });
+
+    expect(result.outcome).toBe('already_issued');
+    expect(stepLevels).toBeNull();
+  });
+
+  test('not found hands over no levels', async () => {
+    given({ template: null });
+
+    const { result, stepLevels } = await issueWorkoutTemplateWithLevels(PARAMS);
+
+    expect(result).toEqual({ outcome: 'not_found' });
+    expect(stepLevels).toBeNull();
   });
 });

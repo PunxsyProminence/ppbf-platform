@@ -233,10 +233,8 @@ async function sweep(
  * id -> its typed steps (ordinals).
  */
 const COACH_RUN: Record<string, number[]> = {
-  wtp_000d2b85b29bbb: [1], // Phase 1 — Foundation / Novice — Scenario B Saturday
   wtp_0053dde5c924db: [1, 2, 3, 4, 5, 6, 7], // The Cool-Down — Standard Protocol
   wtp_010bb6fbf7c731: [1, 2, 3, 4, 5, 6], // The First 90 Days — A Concrete Start — Weeks 1–4 Thursday
-  wtp_040289603033b6: [1, 2, 3, 4, 5], // Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Sta
   wtp_060d401d23d474: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Tuesday
   wtp_06679961df65bb: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Friday
   wtp_080c41583b3757: [1, 2, 3, 4, 5, 6, 7], // Phase 2 — Competitive Amateur — Boxing skill session, 90 min (Phase 2–
@@ -255,35 +253,27 @@ const COACH_RUN: Record<string, number[]> = {
   wtp_25a003f73a472c: [1, 2, 3, 4], // Phase 3 — Advanced — Competition-simulation sparring session, 100 min
   wtp_2759a2e4865091: [1, 2, 3], // Phase 3 — Advanced — Peak-specific week Monday
   wtp_305c9d8653ae3c: [1], // Phase 1 — Foundation / Novice — Scenario A Friday
-  wtp_363e43d4f3f870: [1, 2, 3, 4, 5, 6], // Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3
   wtp_3ba3110f2428d2: [1, 2, 3, 4, 5, 6], // Template D - Feint and Read Mitts
-  wtp_43010f10a6b0b3: [1, 2], // Phase 1 — Foundation / Novice — Scenario C Thursday
   wtp_4346e280d811e3: [1, 2, 3, 4, 5, 6, 7], // Strength session B — upper explosive + power, 70 min
-  wtp_485b1e28f6cf9a: [1], // Phase 1 — Foundation / Novice — Scenario C Sunday
   wtp_4b192f174699bc: [1, 2, 3, 4, 5], // VERTICAL LINE & HOOK PLANE AWARENESS SESSION
   wtp_4d509fa48087ab: [1], // Block Templates — Copy and Adapt — Anatomical adaptation block Saturda
   wtp_4d5eb0ed94d617: [1, 2], // Phase 1 — Foundation / Novice — Scenario C Friday
   wtp_52f7e4342df818: [1, 2], // Block Templates — Copy and Adapt — Buffering block Thursday
-  wtp_5303f3ce867b0c: [1, 2], // Phase 1 — Foundation / Novice — Scenario B Thursday
   wtp_53b2fb2632b55b: [1], // Block Templates — Copy and Adapt — Anatomical adaptation block Monday
   wtp_588adc80b308df: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Monday
   wtp_58f38298573058: [1], // Phase 1 — Foundation / Novice — Scenario A Thursday
   wtp_5df3589b9085d2: [1], // The First 90 Days — A Concrete Start — Weeks 1–4 Sunday
   wtp_650f015252583e: [1], // Phase 1 — Foundation / Novice — Scenario A Monday
-  wtp_6664906527b540: [1, 2], // Phase 1 — Foundation / Novice — Scenario C Tuesday
   wtp_66bc4949709320: [1], // Phase 1 — Foundation / Novice — Scenario A Tuesday
   wtp_66e85b0fc287ea: [1], // Block Templates — Copy and Adapt — Anatomical adaptation block Tuesday
   wtp_6bd117a9ae1263: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Thursday
   wtp_6bdab8e5169726: [1], // Phase 1 — Foundation / Novice — Scenario B Monday
-  wtp_6de6cb7607bb2b: [1, 2, 3, 4], // Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT
   wtp_7069f515b9b84e: [1, 2, 3, 4, 5, 6], // Phase 2 — Competitive Amateur — Strength session — lower-body emphasis
   wtp_70dc2415bd2c93: [1, 2], // Phase 3 — Advanced — Peak-specific week Saturday
-  wtp_73621edf20014a: [1], // Phase 1 — Foundation / Novice — Scenario B Sunday
   wtp_7db7ce1a5c11d8: [1], // Block Templates — Copy and Adapt — Anatomical adaptation block Sunday
   wtp_7e4b1fcacf2a9b: [1, 2, 3], // Phase 3 — Advanced — Peak-specific week Tuesday
   wtp_840621865a088d: [1, 2, 3, 4, 5, 6, 7, 8], // FULL ACTIVE RECOVERY BOXING SESSION
   wtp_84cb2cf887a94a: [1], // Phase 1 — Foundation / Novice — Scenario A Sunday
-  wtp_996aa8be552ed0: [1], // Phase 1 — Foundation / Novice — Scenario B Wednesday
   wtp_9cd67911f6c526: [1, 2], // Block Templates — Copy and Adapt — Buffering block Sunday
   wtp_9e9710b7ff5736: [1, 2, 3, 4, 5, 6, 7], // The Warm-Up — Standard Protocol
   wtp_a2d9f97418ec52: [1, 2, 3, 4, 5, 6], // Tactical session, 90 min (archetype focus)
@@ -298,12 +288,10 @@ const COACH_RUN: Record<string, number[]> = {
   wtp_bdb23cdf150b86: [1, 2], // Block Templates — Copy and Adapt — Buffering block Monday
   wtp_c0c9286e8bc870: [1, 2, 3, 4, 5, 6, 7, 8, 9], // Eight-week camp — Competition-day warm-up, 35–40 min
   wtp_c49ef523671d1d: [1, 2, 3, 4, 5, 6], // Template B - Defense-to-Counter Mitts
-  wtp_c4ce7036fc104d: [1, 2], // Phase 1 — Foundation / Novice — Scenario C Wednesday
   wtp_c90799996823b7: [1], // The First 90 Days — A Concrete Start — Weeks 1–4 Friday
   wtp_ca384cb3b5581a: [1], // Block Templates — Copy and Adapt — Anatomical adaptation block Wednesd
   wtp_cfa42f86002f98: [1, 2, 3], // Phase 3 — Advanced — Peak-specific week Thursday
   wtp_d2f730ec22b7fb: [1, 2, 3, 4, 5, 6], // Template A - Mechanics Mitts
-  wtp_d359ba85193b3b: [1, 2], // Phase 1 — Foundation / Novice — Scenario C Saturday
   wtp_d6eb362e8eca13: [1, 2], // Block Templates — Copy and Adapt — Buffering block Wednesday
   wtp_da83ce464ffa96: [1, 2, 3], // Phase 2 — Competitive Amateur — Buffering conditioning session, 50 min
   wtp_e2302f73a5d19a: [1, 2, 3, 4, 5, 6], // Template E - Fight-Plan Mitts
@@ -313,7 +301,6 @@ const COACH_RUN: Record<string, number[]> = {
   wtp_f3d74ccca9cc85: [1, 2, 3], // 8-Week Non-Contact Boxing Pilot Program — Friday Protocol
   wtp_f448464103ec0a: [1, 2, 3], // Phase 3 — Advanced — Peak-specific week Friday
   wtp_f581f36db0076e: [1, 2], // Block Templates — Copy and Adapt — Buffering block Friday
-  wtp_f76a229c0ca26a: [1], // Phase 1 — Foundation / Novice — Scenario B Friday
   wtp_fe550473f8a412: [1], // Block Templates — Copy and Adapt — Anatomical adaptation block Thursda
 };
 
@@ -344,6 +331,16 @@ const DRILL_REFUSALS: Record<string, string[]> = {
   // Technique Hold Under Volume: needs coach text (OD-2026-10-11-009 item 3:
   // its cue is drafted for a coach to approve, not put in the app).
   wtp_e3c1f50475379b: ["drl_b755caac79e37e"], // Intermediate Combinations — Random Practice (step 6)
+  // P1CONTENT-1 PR d: three rewritten Phase 1 pages link Pad Round With Called Sequences and Bag Work With
+  // Stated Purpose, neither of which has a committed cue; before, all three were typed text and coach-run.
+  wtp_6664906527b540: ["drl_111f0a8ae15fc3", "drl_3c2aad1eb8baa9"], // Scenario C Tuesday (steps 3, 4)
+  wtp_996aa8be552ed0: ["drl_111f0a8ae15fc3", "drl_3c2aad1eb8baa9"], // Scenario B Wednesday (steps 3, 4)
+  wtp_c4ce7036fc104d: ["drl_3c2aad1eb8baa9"], // Scenario C Wednesday (step 7)
+  // Bag Work With Stated Purpose: no committed cue. Linked by the first five rewritten Phase 1 workouts
+  // (lane P1CONTENT-1, 2026-12-14), which took these two, and the Strength and Conditioning workouts, off
+  // COACH_RUN: their steps are all library drills now. Raised to App Overwatch on the lane's PR a.
+  wtp_040289603033b6: ["drl_3c2aad1eb8baa9"], // Phase 1 — Sparring session, 75 min (step 6)
+  wtp_f76a229c0ca26a: ["drl_3c2aad1eb8baa9"], // Phase 1 — Scenario B Friday (step 7)
 };
 
 function bySignature(refusals: readonly Refusal[]) {
