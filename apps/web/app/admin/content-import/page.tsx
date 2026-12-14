@@ -315,11 +315,11 @@ function ContentImportScreen() {
         const { text, badLines } = readUtf8(await readBytes(file));
         return { name: file.name, text, bytes: file.size, notUtf8: badLines.length > 0 ? notUtf8Message(file.name, badLines) : null };
       }));
-      const refused = read.find((file) => file.notUtf8 !== null);
-      if (refused) {
+      const refused = read.filter((file) => file.notUtf8 !== null);
+      if (refused.length > 0) {
         // Before anything is checked or written: the whole choice goes, so a half-loaded package cannot be sent.
         setFiles([]);
-        setResult({ kind: 'refused', during: 'check', httpStatus: 400, message: refused.notUtf8 ?? '' });
+        setResult({ kind: 'refused', during: 'check', httpStatus: 400, message: refused.map((file) => file.notUtf8).join(' ') });
         return;
       }
       setFiles(read.map(({ name, text, bytes }) => ({ name, text, bytes })));
