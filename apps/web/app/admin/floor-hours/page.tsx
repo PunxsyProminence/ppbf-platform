@@ -107,6 +107,10 @@ export default function AdminFloorHoursPage() {
   const readGen = useRef(0);
   // The list as it stands, for reads that finish after a render.
   const activitiesRef = useRef<Activities | null>(null);
+  // Numbers the reads of one session. An answer counts only while it is the
+  // latest, success or failure: a first read that answers after a correction
+  // and its re-read must not put the old trail or minutes back.
+  const sessionReadSeq = useRef(0);
   // WRONGREC-1 (9A-F1): the person (and session) open now, read when an
   // answer lands. A read for anyone else is dropped, success or failure, so
   // one person's sessions never show, or get corrected, under another's name.
@@ -285,16 +289,21 @@ export default function AdminFloorHoursPage() {
    * One session read again, in place: from the row just above it (no cursor for
    * the first row), so the answer starts at this session and carries its trail.
    * Fresh rows go over the same activity ids already shown; none is added or
-   * dropped, and "Show older" keeps its own cursor. Returns whether it read.
+   * dropped, and "Show older" keeps its own cursor. Returns whether it read,
+   * or null when a later read of this session (or a close) made its answer
+   * not count.
    */
-  async function readSession(row: ActivityLedgerRow): Promise<boolean> {
+  async function readSession(row: ActivityLedgerRow): Promise<boolean | null> {
     const person = openRef.current.person;
     const list = activitiesRef.current;
     if (!person || !list) return false;
     const gen = readGen.current;
+    const seq = sessionReadSeq.current + 1;
+    sessionReadSeq.current = seq;
     const isOpen = () => openRef.current.person === person
       && readGen.current === gen
-      && openRef.current.activity === row.activity_id;
+      && openRef.current.activity === row.activity_id
+      && sessionReadSeq.current === seq;
     const index = list.rows.findIndex((entry) => entry.activity_id === row.activity_id);
     const above = index > 0 ? list.rows[index - 1] : null;
     setTrailState('loading');
@@ -308,11 +317,11 @@ export default function AdminFloorHoursPage() {
         method: 'GET',
         credentials: 'include',
       });
-      if (!isOpen()) return false;
+      if (!isOpen()) return null;
       const payload = response.ok
         ? ((await response.json()) as { activities?: Activities | null; adjustments?: AdjustmentRow[] | null })
         : null;
-      if (!isOpen()) return false;
+      if (!isOpen()) return null;
       if (!payload?.activities || !payload.adjustments) {
         setTrailState('unavailable');
         return false;
@@ -332,7 +341,7 @@ export default function AdminFloorHoursPage() {
       return true;
     } catch {
       if (isOpen()) setTrailState('unavailable');
-      return false;
+      return isOpen() ? false : null;
     }
   }
 
@@ -439,7 +448,7 @@ export default function AdminFloorHoursPage() {
          definition of the figure the public clock publishes. This session
          only, in place: every row already shown stays shown. */
       const read = await readSession(row);
-      if (!read) setRecordedUnread(true);
+      if (read === false) setRecordedUnread(true);
       await loadTotals();
     } catch {
       // A dropped reply: the request may have landed.

@@ -390,3 +390,109 @@ describe('a filing whose result is not known', () => {
     expect(screen.queryByText(/It is not known whether/)).toBeNull();
   });
 });
+
+describe('an earlier read of the same session never puts an old trail over a newer one', () => {
+  const SAVED = {
+    adjustment_id: 'adj-saved', activity_id: 'act-a', delta_minutes: -10, reason: 'Filed before the first read came back',
+    adjusted_by_account_id: 'admin-1', adjusted_by_role: 'organization_admin', adjusted_at: '2026-08-28T23:00:00.000Z',
+  };
+
+  /** Read 1 of act-a is held; every later read answers with the saved correction (50 minutes counted). */
+  async function withFirstReadHeld(post: () => Response) {
+    let release: (value: Response) => void = () => undefined;
+    const held = new Promise<Response>((resolve) => { release = resolve; });
+    let sessionReads = 0;
+    await renderPage((url, init) => {
+      if (init?.method === 'POST') return post();
+      if (url.searchParams.get('activity_id') === 'act-a') {
+        sessionReads += 1;
+        if (sessionReads === 1) return held;
+        return json(200, {
+          floor_hours: [], adjustments: [SAVED],
+          activities: { rows: [session('act-a', '2026-08-04', 50)], total: 4, limit: 2, next: FIRST_NEXT },
+        });
+      }
+      return undefined;
+    });
+    await openSessions();
+    await screen.findByText(/Showing 2 of 4 sessions/);
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: /Correct the session on/ })[0] );
+    });
+    fireEvent.change(screen.getByLabelText('Minutes to add or subtract'), { target: { value: '-10' } });
+    fireEvent.change(screen.getByLabelText('Why this correction is being made'), { target: { value: 'Timer was left running' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'File the correction' }));
+    });
+    return {
+      releaseFirst: async () => {
+        await act(async () => {
+          release(json(200, {
+            floor_hours: [], adjustments: [],
+            activities: { rows: [session('act-a', '2026-08-04', 60)], total: 4, limit: 2, next: FIRST_NEXT },
+          }));
+        });
+      },
+    };
+  }
+
+  test('after a 503, the saved correction stays on screen when the first read answers last with an empty trail', async () => {
+    const { releaseFirst } = await withFirstReadHeld(() => json(503, {}));
+    expect(await screen.findByText(/Filed before the first read came back/)).not.toBeNull();
+
+    await releaseFirst();
+
+    expect(screen.getByText(/Filed before the first read came back/)).not.toBeNull();
+    expect(screen.queryByText(/No corrections filed against this session yet/)).toBeNull();
+    expect(screen.getByText(/50 min counted/)).not.toBeNull();
+  });
+
+  test('after a 201, the new minutes and trail stay when the first read answers last', async () => {
+    const { releaseFirst } = await withFirstReadHeld(() => json(201, { adjustment: SAVED }));
+    expect(await screen.findByText(/Correction recorded/)).not.toBeNull();
+    expect(await screen.findByText(/50 min counted/)).not.toBeNull();
+
+    await releaseFirst();
+
+    expect(screen.getByText(/50 min counted/)).not.toBeNull();
+    expect(screen.getByText(/Filed before the first read came back/)).not.toBeNull();
+    expect(screen.queryByText(/could not be read again/)).toBeNull();
+  });
+
+  test('a first read that fails after a newer one landed does not replace the newer answer with an error', async () => {
+    let release: (value: Response) => void = () => undefined;
+    const held = new Promise<Response>((resolve) => { release = resolve; });
+    let reads = 0;
+    await renderPage((url) => {
+      if (url.searchParams.get('activity_id') === 'act-a') {
+        reads += 1;
+        if (reads === 1) return held;
+        return json(200, {
+          floor_hours: [], adjustments: [SAVED],
+          activities: { rows: [session('act-a', '2026-08-04', 50)], total: 4, limit: 2, next: FIRST_NEXT },
+        });
+      }
+      return undefined;
+    });
+    await openSessions();
+    await screen.findByText(/Showing 2 of 4 sessions/);
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: /Correct the session on/ })[0]);
+    });
+    // Close and open the same session again: a new number, the first read is out of date.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: /Correct the session on/ })[0]);
+    });
+    expect(await screen.findByText(/Filed before the first read came back/)).not.toBeNull();
+
+    await act(async () => {
+      release(json(500, {}));
+    });
+
+    expect(screen.getByText(/Filed before the first read came back/)).not.toBeNull();
+    expect(screen.queryByText('The corrections already filed could not be read.')).toBeNull();
+  });
+});
