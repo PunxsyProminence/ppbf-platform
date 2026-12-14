@@ -1,4 +1,4 @@
-STATUS: BUILDING
+STATUS: READY-FOR-MERGE-CHECK
 
 # COMPREG-1 PR a plan: the compliance register (App build lane, 2026-12-14)
 
@@ -97,7 +97,7 @@ What a second action costs the server: one indexed single-row read (`violation_i
 ## Files (PR a)
 
 Source: `src/server/pilot/compliance.ts` (the read only), `app/api/pilot/compliance/violations/route.ts` (GET only), `app/admin/compliance-center/page.tsx`, `docs/current/COMPREG1_PRA_PLAN.md` (this plan), `package.json` (one line wiring the new pg suite into `test:migrations`; a registration file).
-Tests: `src/server/pilot/complianceRegisterPaging.pg.test.ts` (new), `src/server/pilot/compliance.test.ts`, `app/api/pilot/compliance/violations/route.test.ts`, `app/admin/compliance-center/page.test.tsx`.
+Tests: `src/server/pilot/complianceRegisterPaging.pg.test.ts` (new; it also applies `infra/azure/pilot_slice_postgres_data_retention_deletion_migration.sql` to its own throwaway database, for `athletes.deleted_at`), `src/server/pilot/compliance.test.ts`, `app/api/pilot/compliance/violations/route.test.ts`, `app/admin/compliance-center/page.test.tsx`, `app/admin/compliance-center/registerPaging.test.tsx` (new: the dialogs, Show older, severity, the card, focus and the order of answers).
 
 Collision check (all open PRs, file lists read with `gh api` on 2026-12-14): only #2773 touches any of these (`compliance.ts`), as the brief says. None touches the route, the page or their tests. `ShadowDataDeletionQueue.tsx` is PR b's and is not touched here.
 
@@ -115,6 +115,8 @@ Where it runs: this container has no Postgres (AGENT_KERNEL.md, "Running the tes
 ## Size
 
 About 45 lines in `compliance.ts`, 60 in the route, 210 in the page: about 315 changed lines outside tests. Tests about 400.
+
+As built (Overwatch answered "A, keep it as one PR"): 845 changed lines outside tests, measured with `git diff --numstat origin/main`: `page.tsx` +524/-190, `route.ts` +74/-7, `compliance.ts` +47/-2, `package.json` +1. Most of it is one page file: the GO's dialog and ordering rules (items 3-12) and the review fixes all live there, and the row re-read is shared by the dialogs and the list.
 
 ## Questions
 
