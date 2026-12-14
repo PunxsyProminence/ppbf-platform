@@ -1,0 +1,331 @@
+/**
+ * @jest-environment jsdom
+ */
+
+// Edit a class on /schedule (CLASSEDIT-1 PR b, 12B-F11). Edit class shows where
+// edit_class would take it (the Cancel Class rule, Q1; a private session is the
+// office's alone, Q2 = A). The form opens on the class as read, sends what it
+// opened on, reopens on the server's values when someone else changed the class
+// first, keeps the form on a refusal, and after a lost answer reads the schedule
+// again and says what the class shows, never "saved" or "not saved". A family's
+// booking line shows the class's time as read now.
+//
+// Pinned on the rendered DOM (jsdom). How it looks on a phone has not been
+// checked; that needs a signed-in view on staging.
+
+import '@testing-library/jest-dom';
+
+import type { ReactNode } from 'react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+
+import { formatGymStamp, formatGymTimeOfDay } from '@/src/lib/gymTime';
+
+jest.mock('next/link', () => ({
+  __esModule: true,
+  default: ({ href, children }: { readonly href: string; readonly children: ReactNode }) => <a href={href}>{children}</a>,
+}));
+
+jest.mock('@/components/RoleSessionGate', () => ({
+  __esModule: true,
+  default: ({ children }: { readonly children: ReactNode }) => <>{children}</>,
+}));
+
+import SchedulerPage from './page';
+
+const HOUR = 3600 * 1000;
+const START = new Date(Date.now() + 48 * HOUR).toISOString();
+const END = new Date(Date.now() + 49 * HOUR).toISOString();
+
+type Row = Record<string, unknown> & { class_id: string; title: string };
+
+function classRow(id: string, title: string, extra: Record<string, unknown> = {}): Row {
+  return {
+    class_id: id,
+    title,
+    start_at: START,
+    end_at: END,
+    location: 'Main Floor',
+    capacity: 16,
+    coach_account_id: 'account-coach',
+    status: 'open',
+    registered_count: 0,
+    can_cancel: true,
+    ...extra,
+  };
+}
+
+type PostAnswer = { status: number; body: unknown } | 'lost';
+
+function installFetchMock(options: {
+  role: 'coach' | 'athlete' | 'organization_admin' | 'admin';
+  classes: () => Row[];
+  registrations?: unknown[];
+  post?: (body: Record<string, unknown>) => PostAnswer;
+}): jest.Mock {
+  const fetchMock = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const json = (payload: unknown, status = 200) =>
+      Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(payload) } as Response);
+
+    if (url.endsWith('/api/pilot/auth/session')) {
+      return json({ authenticated: true, role: options.role, athlete_id: options.role === 'athlete' ? 'athlete-1' : null });
+    }
+    if (url.endsWith('/api/pilot/athletes/list')) {
+      return json({ items: [{ athlete_id: 'athlete-1', full_name: 'My Athlete' }] });
+    }
+    if (url.endsWith('/api/pilot/admin/staff')) {
+      return json({
+        ok: true,
+        members: [
+          { account_id: 'account-coach', staff_display_name: 'Coach One', role: 'coach' },
+          { account_id: 'account-coach-2', staff_display_name: 'Coach Two', role: 'coach' },
+        ],
+      });
+    }
+    if (url.endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
+      const answer = options.post?.(JSON.parse(String(init.body)) as Record<string, unknown>) ?? { status: 200, body: { ok: true, changed: true, moved_up: 0 } };
+      if (answer === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
+      return json(answer.body, answer.status);
+    }
+    if (url.endsWith('/api/pilot/scheduler')) {
+      return json({ ok: true, role: options.role, classes: options.classes(), registrations: options.registrations ?? [], coaching_requests: [], attendance: [] });
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  });
+  global.fetch = fetchMock as unknown as typeof fetch;
+  return fetchMock;
+}
+
+function posts(fetchMock: jest.Mock): Record<string, unknown>[] {
+  return fetchMock.mock.calls
+    .filter(([url, init]) => String(url).endsWith('/api/pilot/scheduler') && (init as RequestInit | undefined)?.method === 'POST')
+    .map(([, init]) => JSON.parse(String((init as RequestInit).body)) as Record<string, unknown>);
+}
+
+function rowFor(title: string): HTMLElement {
+  // A private session's title carries the athlete and time for staff ("Private Session: ..., 8:00 PM").
+  const rows = screen
+    .getAllByText((content) => content === title || content.startsWith(`${title}:`))
+    .map((element) => element.closest('div.mat-leather--raised'))
+    .filter((row): row is HTMLElement => row instanceof HTMLElement);
+  if (rows.length !== 1) throw new Error(`${rows.length} rows for ${title}`);
+  return rows[0];
+}
+
+async function renderPage() {
+  render(<SchedulerPage />);
+  await screen.findByText('Class Schedule');
+}
+
+function openEdit(title: string): HTMLElement {
+  fireEvent.click(within(rowFor(title)).getByRole('button', { name: /^Edit class/ }));
+  return screen.getByRole('form', { name: 'Edit class' });
+}
+
+async function save(form: HTMLElement) {
+  await act(async () => {
+    fireEvent.click(within(form).getByRole('button', { name: 'Save changes' }));
+  });
+}
+
+const OPENED = {
+  title: 'Boxing Basics',
+  start_at: START,
+  end_at: END,
+  location: 'Main Floor',
+  capacity: 16,
+  coach_account_id: 'account-coach',
+};
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+describe('Edit class (CLASSEDIT-1 PR b)', () => {
+  test('opens on the class as read and sends the changed values with what it opened on; untouched times go as stored', async () => {
+    const fetchMock = installFetchMock({ role: 'coach', classes: () => [classRow('c1', 'Boxing Basics')] });
+    await renderPage();
+
+    const form = openEdit('Boxing Basics');
+    expect(within(form).getByLabelText('Class title')).toHaveValue('Boxing Basics');
+    expect(within(form).getByLabelText('Location')).toHaveValue('Main Floor');
+    expect(within(form).getByLabelText('Places in the class')).toHaveValue(16);
+    expect((within(form).getByLabelText('Class starts') as HTMLInputElement).value).not.toBe('');
+    // A coach does not pick the coach (create's rule: only the office does).
+    expect(within(form).queryByLabelText('Class coach')).not.toBeInTheDocument();
+    expect(within(form).getByText('Registrations and attendance stay with the class. Nobody is sent a message about the change.')).toBeInTheDocument();
+
+    fireEvent.change(within(form).getByLabelText('Class title'), { target: { value: 'Boxing Basics II' } });
+    fireEvent.change(within(form).getByLabelText('Places in the class'), { target: { value: '20' } });
+    await save(form);
+
+    expect(posts(fetchMock)).toEqual([{
+      action: 'edit_class',
+      class_id: 'c1',
+      title: 'Boxing Basics II',
+      start_at: START,
+      end_at: END,
+      location: 'Main Floor',
+      capacity: 20,
+      coach_account_id: 'account-coach',
+      opened: OPENED,
+    }]);
+    expect(await screen.findByText('Class changed.')).toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: 'Edit class' })).not.toBeInTheDocument();
+  });
+
+  test('a typed time is sent as typed, on the gym clock', async () => {
+    const fetchMock = installFetchMock({ role: 'coach', classes: () => [classRow('c1', 'Boxing Basics')] });
+    await renderPage();
+    const form = openEdit('Boxing Basics');
+    fireEvent.change(within(form).getByLabelText('Class starts'), { target: { value: '2030-01-05T18:00' } });
+    await save(form);
+    expect(posts(fetchMock)[0]).toMatchObject({ start_at: '2030-01-05T18:00', end_at: END });
+  });
+
+  test.each([
+    [1, 'Class changed. 1 athlete moved up from the waitlist.'],
+    [3, 'Class changed. 3 athletes moved up from the waitlist.'],
+  ])('says how many moved up from the waitlist (%i)', async (movedUp, words) => {
+    installFetchMock({
+      role: 'coach',
+      classes: () => [classRow('c1', 'Boxing Basics')],
+      post: () => ({ status: 200, body: { ok: true, class_id: 'c1', changed: true, moved_up: movedUp } }),
+    });
+    await renderPage();
+    await save(openEdit('Boxing Basics'));
+    expect(await screen.findByText(words)).toBeInTheDocument();
+  });
+
+  test('nothing changed reads so', async () => {
+    installFetchMock({
+      role: 'coach',
+      classes: () => [classRow('c1', 'Boxing Basics')],
+      post: () => ({ status: 200, body: { ok: true, class_id: 'c1', changed: false, moved_up: 0 } }),
+    });
+    await renderPage();
+    await save(openEdit('Boxing Basics'));
+    expect(await screen.findByText('Nothing was changed.')).toBeInTheDocument();
+  });
+
+  test('changed by someone else: the server sentence shows and the form reopens on the class as it is now', async () => {
+    const now = { ...OPENED, title: 'Renamed Elsewhere', location: 'Back Room', capacity: 12 };
+    const fetchMock = installFetchMock({
+      role: 'coach',
+      classes: () => [classRow('c1', 'Boxing Basics')],
+      post: () => ({ status: 409, body: { error: 'This class was changed by someone else. Here it is now.', code: 'CLASS_CHANGED', class_id: 'c1', current: now } }),
+    });
+    await renderPage();
+    const form = openEdit('Boxing Basics');
+    fireEvent.change(within(form).getByLabelText('Class title'), { target: { value: 'My Title' } });
+    await save(form);
+
+    expect(await screen.findByText('This class was changed by someone else. Here it is now.')).toBeInTheDocument();
+    const reopened = screen.getByRole('form', { name: 'Edit class' });
+    expect(within(reopened).getByLabelText('Class title')).toHaveValue('Renamed Elsewhere');
+    expect(within(reopened).getByLabelText('Location')).toHaveValue('Back Room');
+    expect(within(reopened).getByLabelText('Places in the class')).toHaveValue(12);
+
+    // The next press is made on the class as it is now.
+    await save(reopened);
+    expect(posts(fetchMock)[1]).toMatchObject({ title: 'Renamed Elsewhere', opened: now });
+  });
+
+  test('a refusal shows the server reason and keeps the form as typed', async () => {
+    installFetchMock({
+      role: 'coach',
+      classes: () => [classRow('c1', 'Boxing Basics')],
+      post: () => ({ status: 409, body: { error: 'Places cannot go below the 9 athletes already in.', code: 'CLASS_CAPACITY_BELOW_REGISTERED' } }),
+    });
+    await renderPage();
+    const form = openEdit('Boxing Basics');
+    fireEvent.change(within(form).getByLabelText('Places in the class'), { target: { value: '4' } });
+    await save(form);
+
+    expect(await screen.findByText('Places cannot go below the 9 athletes already in.')).toBeInTheDocument();
+    expect(within(screen.getByRole('form', { name: 'Edit class' })).getByLabelText('Places in the class')).toHaveValue(4);
+    expect(screen.queryByText(/Class changed/)).not.toBeInTheDocument();
+  });
+
+  test('a lost answer is not called saved or not saved; the schedule is read again and the line says the class shows the change', async () => {
+    let title = 'Boxing Basics';
+    installFetchMock({
+      role: 'coach',
+      classes: () => [classRow('c1', title)],
+      post: (body) => {
+        title = String(body.title); // the server saved it, but the answer never came back
+        return 'lost';
+      },
+    });
+    await renderPage();
+    const form = openEdit('Boxing Basics');
+    fireEvent.change(within(form).getByLabelText('Class title'), { target: { value: 'Boxing Basics II' } });
+    await save(form);
+
+    expect(await screen.findByText('The schedule was read again: the class shows your change.')).toBeInTheDocument();
+    expect(screen.queryByText(/^Class changed/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: 'Edit class' })).not.toBeInTheDocument();
+  });
+
+  test('a lost answer where the read shows the class unchanged says so and keeps the form', async () => {
+    installFetchMock({ role: 'coach', classes: () => [classRow('c1', 'Boxing Basics')], post: () => 'lost' });
+    await renderPage();
+    const form = openEdit('Boxing Basics');
+    fireEvent.change(within(form).getByLabelText('Class title'), { target: { value: 'Boxing Basics II' } });
+    await save(form);
+
+    expect(await screen.findByText('The schedule was read again: the class does not show your change.')).toBeInTheDocument();
+    expect(within(screen.getByRole('form', { name: 'Edit class' })).getByLabelText('Class title')).toHaveValue('Boxing Basics II');
+  });
+
+  test('the office picks the coach; a private session shows only start, end and place', async () => {
+    const fetchMock = installFetchMock({
+      role: 'organization_admin',
+      classes: () => [
+        classRow('c1', 'Boxing Basics'),
+        classRow('p1', 'Private Session', { coaching_request_id: 'req-1', capacity: 1 }),
+      ],
+    });
+    await renderPage();
+
+    const form = openEdit('Boxing Basics');
+    await within(form).findByRole('option', { name: 'Coach Two' });
+    fireEvent.change(within(form).getByLabelText('Class coach'), { target: { value: 'account-coach-2' } });
+    await save(form);
+    expect(posts(fetchMock)[0]).toMatchObject({ coach_account_id: 'account-coach-2', opened: { coach_account_id: 'account-coach' } });
+
+    const privateForm = openEdit('Private Session');
+    expect(within(privateForm).queryByLabelText('Class title')).not.toBeInTheDocument();
+    expect(within(privateForm).queryByLabelText('Places in the class')).not.toBeInTheDocument();
+    expect(within(privateForm).queryByLabelText('Class coach')).not.toBeInTheDocument();
+    expect(within(privateForm).getByLabelText('Class starts')).toBeInTheDocument();
+    expect(within(privateForm).getByLabelText('Location')).toBeInTheDocument();
+  });
+
+  test('Edit class is not offered where edit_class would refuse: not allowed, cancelled, ended, a coach on a private session, a family', async () => {
+    installFetchMock({
+      role: 'coach',
+      classes: () => [
+        classRow('c1', 'Theirs', { can_cancel: false }),
+        classRow('c2', 'Called Off', { status: 'cancelled', can_cancel: false }),
+        classRow('c3', 'Last Week', { start_at: new Date(Date.now() - 7 * 24 * HOUR).toISOString(), end_at: new Date(Date.now() - 7 * 24 * HOUR + HOUR).toISOString() }),
+        classRow('p1', 'Private Session', { coaching_request_id: 'req-1', capacity: 1 }),
+      ],
+    });
+    await renderPage();
+    for (const title of ['Theirs', 'Called Off', 'Last Week', 'Private Session']) {
+      expect(within(rowFor(title)).queryByRole('button', { name: /Edit class/ })).not.toBeInTheDocument();
+    }
+  });
+
+  test('a family sees no Edit class, and its booking line shows the class time as read now', async () => {
+    installFetchMock({
+      role: 'athlete',
+      classes: () => [classRow('c1', 'Boxing Basics', { can_cancel: false })],
+      registrations: [{ registration_id: 'r1', class_id: 'c1', athlete_id: 'athlete-1', requested_by_role: 'athlete', parent_reviewed: true, status: 'registered', created_at: '2026-10-01T00:00:00.000Z' }],
+    });
+    await renderPage();
+    expect(screen.queryByRole('button', { name: /Edit class/ })).not.toBeInTheDocument();
+    expect(await screen.findByText(`Class time: ${formatGymStamp(START)} - ${formatGymTimeOfDay(END)}`)).toBeInTheDocument();
+  });
+});
