@@ -55,7 +55,7 @@ jest.mock('./db', () => ({
 
 import type { PilotSession } from './contracts';
 import { getSessionById, upsertSession } from './entities';
-import { validateSessionPayload } from './validation';
+import { type PilotSessionWrite, validateSessionPayload } from './validation';
 
 jest.setTimeout(180_000);
 
@@ -478,7 +478,7 @@ describe('upsertSession stamps the close record on the completed transition', ()
     }
   });
 
-  test("the athlete's session-type tag is stored at check-out, kept by a write that omits it, and cleared by null", async () => {
+  test("the athlete's session-type tag is stored at check-out, kept by a write that omits it, and kept by a blank End training on the closed session", async () => {
     const client = await freshDatabase('close_upsert_session_type');
     try {
       await applyMigrationTransaction(client, migrationSql);
@@ -500,14 +500,17 @@ describe('upsertSession stamps the close record on the completed transition', ()
       await upsertSession(ORG_ID, asRouteSends({}), { mode: 'update', expectedAthleteId: ATHLETE_ID, noteWriter: false }, { closedBy: 'staff' });
       expect(await typeOf()).toBe('sparring');
 
+      // The athlete ending the already-closed session again with nothing
+      // picked keeps the answer (ATHEND-1, 35A-F1). Only the athlete may send
+      // this key (validation.ts assertDurationWrittenByAthlete).
       await upsertSession(ORG_ID, asRouteSends({ session_type: null }), { mode: 'update', expectedAthleteId: ATHLETE_ID, noteWriter: true }, { closedBy: 'athlete' });
-      expect(await typeOf()).toBeNull();
+      expect(await typeOf()).toBe('sparring');
     } finally {
       await client.end();
     }
   });
 
-  test("the athlete's enjoyment answer is stored at check-out, kept by a write that omits it, and cleared by null", async () => {
+  test("the athlete's enjoyment answer is stored at check-out, kept by a write that omits it, and kept by a blank End training on the closed session", async () => {
     const client = await freshDatabase('close_upsert_enjoyment');
     try {
       await applyMigrationTransaction(client, migrationSql);
@@ -529,8 +532,11 @@ describe('upsertSession stamps the close record on the completed transition', ()
       await upsertSession(ORG_ID, asRouteSends({}), { mode: 'update', expectedAthleteId: ATHLETE_ID, noteWriter: false }, { closedBy: 'staff' });
       expect(await enjoymentOf()).toBe(4);
 
+      // The athlete ending the already-closed session again with nothing
+      // picked keeps the answer (ATHEND-1, 35A-F1). Only the athlete may send
+      // this key (validation.ts assertDurationWrittenByAthlete).
       await upsertSession(ORG_ID, asRouteSends({ enjoyment: null }), { mode: 'update', expectedAthleteId: ATHLETE_ID, noteWriter: true }, { closedBy: 'athlete' });
-      expect(await enjoymentOf()).toBeNull();
+      expect(await enjoymentOf()).toBe(4);
 
       // A session created already answered (an athlete's POST with a new id) stores it too.
       await upsertSession(ORG_ID, asRouteSends({ session_id: 'sess-enjoy-new', enjoyment: 3 }), { mode: 'create' }, { closedBy: 'athlete' });
@@ -724,6 +730,147 @@ describe('a write that does not close a session never reopens it (SESSNOTE-1, 28
       row = await readClose(client, 'open-1');
       expect(row.completed_flag).toBe(true);
       expect(row.close_method).toBe('athlete_check_out');
+    } finally {
+      await client.end();
+    }
+  });
+});
+
+describe('End training on a session that is already closed (ATHEND-1, 35A-F1)', () => {
+  const ANSWER_COLUMNS = 'rpe, rpe_method, duration_minutes, session_type, enjoyment';
+  type Answers = { rpe: string | null; rpe_method: string; duration_minutes: number | null; session_type: string | null; enjoyment: number | null };
+  const STORED: Answers = { rpe: '7', rpe_method: SELF_REPORT, duration_minutes: 45, session_type: 'sparring', enjoyment: 4 };
+
+  async function answersOf(client: Client, sessionId: string): Promise<Answers> {
+    return (await client.query<Answers>(`select ${ANSWER_COLUMNS} from pilot.sessions where session_id = $1`, [sessionId])).rows[0];
+  }
+
+  /** What AthleteWorkspace's End training sends, through the validator as the update route runs it. */
+  function endTraining(sessionId: string, answers: Partial<{ rpe: number | null; duration_minutes: number | null; session_type: string | null; enjoyment: number | null }>): PilotSessionWrite {
+    const rpe = answers.rpe ?? null;
+    return validateSessionPayload(JSON.parse(JSON.stringify({
+      session_id: sessionId, athlete_id: ATHLETE_ID, date: '2026-10-06',
+      rpe, rpe_method: rpe === null ? 'UNKNOWN' : SELF_REPORT,
+      duration_minutes: answers.duration_minutes ?? null,
+      session_type: answers.session_type ?? null,
+      enjoyment: answers.enjoyment ?? null,
+      completed_flag: true, created_at: '2026-10-06T18:00:00Z', updated_at: new Date().toISOString(),
+    })), { notesOptional: true });
+  }
+
+  const ATHLETE_UPDATE = { mode: 'update', expectedAthleteId: ATHLETE_ID, noteWriter: true } as const;
+  const STAFF_UPDATE = { mode: 'update', expectedAthleteId: ATHLETE_ID, noteWriter: false } as const;
+
+  async function storeAnswers(client: Client, sessionId: string, answers: Answers = STORED) {
+    await client.query(
+      `update pilot.sessions set rpe = $2, rpe_method = $3, duration_minutes = $4, session_type = $5, enjoyment = $6 where session_id = $1`,
+      [sessionId, answers.rpe, answers.rpe_method, answers.duration_minutes, answers.session_type, answers.enjoyment],
+    );
+  }
+
+  test('closed by the app, answered on one device: a blank End training on a second device keeps every answer and the close record', async () => {
+    const client = await freshDatabase('athend_auto_blank');
+    try {
+      await applyMigrationTransaction(client, migrationSql);
+      activeClient = client;
+      await insertAutoClosed(client, 'auto', {
+        checked_out_at: '2026-10-06T19:20:00Z', close_method: 'auto_inactivity',
+        last_activity_at: '2026-10-06T19:00:00Z', inactivity_minutes: 20,
+      });
+      // The first device's End training on the closed row.
+      await upsertSession(ORG_ID, endTraining('auto', { rpe: 7, duration_minutes: 45, session_type: 'sparring', enjoyment: 4 }), ATHLETE_UPDATE, { closedBy: 'athlete' });
+      expect(await answersOf(client, 'auto')).toEqual(STORED);
+      const before = await readClose(client, 'auto');
+
+      // The second device, nothing picked.
+      await upsertSession(ORG_ID, endTraining('auto', {}), ATHLETE_UPDATE, { closedBy: 'athlete' });
+      expect(await answersOf(client, 'auto')).toEqual(STORED);
+      const row = await readClose(client, 'auto');
+      expect(row.completed_flag).toBe(true);
+      expect(row.checked_out_at!.getTime()).toBe(before.checked_out_at!.getTime());
+      expect(row.close_method).toBe('auto_inactivity');
+      expect(row.last_activity_at!.getTime()).toBe(before.last_activity_at!.getTime());
+      expect(row.inactivity_minutes).toBe(20);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('ended by the athlete on one device: a second End training keeps the blanks out and takes a new answer', async () => {
+    const client = await freshDatabase('athend_checked_out');
+    try {
+      await applyMigrationTransaction(client, migrationSql);
+      activeClient = client;
+      await upsertSession(ORG_ID, session({ session_id: 'out', date: '2026-10-06' }), { mode: 'create' });
+      await upsertSession(ORG_ID, endTraining('out', { rpe: 7, duration_minutes: 45, session_type: 'sparring', enjoyment: 4 }), ATHLETE_UPDATE, { closedBy: 'athlete' });
+      expect(await answersOf(client, 'out')).toEqual(STORED);
+      const before = await readClose(client, 'out');
+      expect(before.close_method).toBe('athlete_check_out');
+
+      await upsertSession(ORG_ID, endTraining('out', {}), ATHLETE_UPDATE, { closedBy: 'athlete' });
+      expect(await answersOf(client, 'out')).toEqual(STORED);
+
+      // A new answer replaces only what it answers.
+      await upsertSession(ORG_ID, endTraining('out', { rpe: 9, enjoyment: 2 }), ATHLETE_UPDATE, { closedBy: 'athlete' });
+      expect(await answersOf(client, 'out')).toEqual({ ...STORED, rpe: '9', enjoyment: 2 });
+      await upsertSession(ORG_ID, endTraining('out', { duration_minutes: 30, session_type: 'technique' }), ATHLETE_UPDATE, { closedBy: 'athlete' });
+      expect(await answersOf(client, 'out')).toEqual({ ...STORED, rpe: '9', enjoyment: 2, duration_minutes: 30, session_type: 'technique' });
+
+      const row = await readClose(client, 'out');
+      expect(row.checked_out_at!.getTime()).toBe(before.checked_out_at!.getTime());
+      expect(row.close_method).toBe('athlete_check_out');
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a stored effort with an older method keeps its own method; a new effort comes with its own', async () => {
+    const client = await freshDatabase('athend_effort_method');
+    try {
+      await applyMigrationTransaction(client, migrationSql);
+      activeClient = client;
+      await insertAutoClosed(client, 'legacy', {
+        checked_out_at: '2026-10-06T19:20:00Z', close_method: 'auto_inactivity',
+        last_activity_at: '2026-10-06T19:00:00Z', inactivity_minutes: 20,
+      });
+      // A number whose method is not recorded (rows before the RPE-semantics
+      // migration): never paired with the self-report method.
+      await storeAnswers(client, 'legacy', { ...STORED, rpe: '5', rpe_method: 'UNKNOWN' });
+
+      await upsertSession(ORG_ID, endTraining('legacy', {}), ATHLETE_UPDATE, { closedBy: 'athlete' });
+      expect(await answersOf(client, 'legacy')).toEqual({ ...STORED, rpe: '5', rpe_method: 'UNKNOWN' });
+
+      await upsertSession(ORG_ID, endTraining('legacy', { rpe: 8 }), ATHLETE_UPDATE, { closedBy: 'athlete' });
+      expect(await answersOf(client, 'legacy')).toEqual({ ...STORED, rpe: '8', rpe_method: SELF_REPORT });
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a staff correction that clears a value on a closed session still clears it', async () => {
+    const client = await freshDatabase('athend_staff_clear');
+    try {
+      await applyMigrationTransaction(client, migrationSql);
+      activeClient = client;
+      await insertAutoClosed(client, 'staff', {
+        checked_out_at: '2026-10-06T19:20:00Z', close_method: 'auto_inactivity',
+        last_activity_at: '2026-10-06T19:00:00Z', inactivity_minutes: 20,
+      });
+      await storeAnswers(client, 'staff');
+      const notesBefore = (await client.query(`select notes from pilot.sessions where session_id = 'staff'`)).rows[0].notes;
+
+      // What the update route lets staff send: the effort, no athlete-only
+      // keys (validation.ts assertDurationWrittenByAthlete), no note.
+      const staffClear = endTraining('staff', {});
+      delete staffClear.duration_minutes;
+      delete staffClear.session_type;
+      delete staffClear.enjoyment;
+      await upsertSession(ORG_ID, staffClear, STAFF_UPDATE, { closedBy: 'staff' });
+      expect(await answersOf(client, 'staff')).toEqual({ ...STORED, rpe: null, rpe_method: 'UNKNOWN' });
+      const row = await readClose(client, 'staff');
+      expect(row.close_method).toBe('auto_inactivity');
+      expect(row.checked_out_at!.toISOString()).toBe('2026-10-06T19:20:00.000Z');
+      expect((await client.query(`select notes from pilot.sessions where session_id = 'staff'`)).rows[0].notes).toBe(notesBefore);
     } finally {
       await client.end();
     }
