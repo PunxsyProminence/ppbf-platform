@@ -70,7 +70,8 @@ const TIMED_STEPS: Record<string, number[]> = {
 
 /**
  * Steps of the approved 8-Week Non-Contact Boxing Pilot rewrite (Weeks 1-8, Monday to Thursday; AI-approved 2026-12-11,
- * PR 2651) that reuse a lane W4-8 warm-up drill as the step-1 warm-up. They name no typed line, so the "linked only
+ * PR 2651) that reuse a lane W4-8 warm-up drill as the step-1 warm-up, and steps of the first five rewritten Phase 1
+ * workouts (lane P1CONTENT-1) that reuse a lane W4-8 drill. They name no typed line, so the "linked only
  * from the steps they name" and "typed lines it held before" checks leave them out; this list is the whole exception
  * and is asserted below (the drill, the step, and the contact level equal to the drill's).
  */
@@ -87,8 +88,55 @@ const PILOT_REWRITE_REUSE: Record<string, string> = {
   'wtp_0e197b7b863cbc 1': 'drl_6a9ba21ab70739', // Week 7 Wednesday
   'wtp_7f959c8afe1f72 1': 'drl_6a9ba21ab70739', // Week 7 Thursday
   'wtp_2baa98806e5a72 1': 'drl_40f93d01bd4b69', // Week 8 Tuesday
+  // The first five rewritten Phase 1 workouts (lane P1CONTENT-1, wave 5 brief of 2026-12-14; OD-2026-12-11-004,
+  // OD-2026-12-14-001) reuse these lane W4-8 drills on steps that name no typed line. Boxing skill
+  // (wtp_c2c4bec001a56b) is not listed: its linked steps are still the ones its lane drills name.
+  'wtp_040289603033b6 1': 'drl_6d21ac893974ec', // Sparring: Phase 1 warm-up
+  'wtp_040289603033b6 4': 'drl_13242d8acf3944', // Sparring: the live step (controlled_sparring, no minutes)
+  'wtp_040289603033b6 7': 'drl_a5f52ff0aa9d2e', // Sparring: Phase 1 cool-down
+  'wtp_040289603033b6 8': 'drl_4845ed05215e9b', // Sparring: evaluate and reset
+  'wtp_6de6cb7607bb2b 1': 'drl_db082783ba4f15', // Conditioning (HIIT): SIT warm-up
+  'wtp_6de6cb7607bb2b 2': 'drl_b7720d791b970b', // Conditioning (HIIT): fresh technical check
+  'wtp_6de6cb7607bb2b 4': 'drl_e7279a0244efa5', // Conditioning (HIIT): technical check after the set
+  'wtp_6de6cb7607bb2b 5': 'drl_4f85f40352957b', // Conditioning (HIIT): SIT cool-down
+  'wtp_f76a229c0ca26a 1': 'drl_6d21ac893974ec', // Scenario B Friday: Phase 1 warm-up
+  'wtp_f76a229c0ca26a 8': 'drl_a5f52ff0aa9d2e', // Scenario B Friday: Phase 1 cool-down
+  'wtp_f76a229c0ca26a 9': 'drl_4845ed05215e9b', // Scenario B Friday: evaluate and reset
 };
-const isPilotReuse = (item: Row) => PILOT_REWRITE_REUSE[`${item.template_id} ${item.ordinal}`] === item.drill_id;
+/**
+ * The 24 Phase 1 pages of P1CONTENT-1 PR d and its follow-up (batches 2 to 5; AI drafts, App Overwatch GO 2026-12-14). Their steps reuse
+ * lane W4-8 warm-up and cool-down drills as whole steps, naming no typed line, so the same checks leave them out. The
+ * exception is pinned below: 66 steps, each at the drill's own contact level.
+ */
+const PHASE1_PAGES_D = new Set([
+  'wtp_000d2b85b29bbb',
+  'wtp_0ee1b32c5dfe03',
+  'wtp_13859f719dd656',
+  'wtp_2a46bb0b7f2b98',
+  'wtp_2b55206c7f8e1d',
+  'wtp_3fddf4d7eaf797',
+  'wtp_42fb02a15e1899',
+  'wtp_43010f10a6b0b3',
+  'wtp_485b1e28f6cf9a',
+  'wtp_4d757fca541c2b',
+  'wtp_5303f3ce867b0c',
+  'wtp_5d852e1b01bd44',
+  'wtp_6664906527b540',
+  'wtp_73621edf20014a',
+  'wtp_9271c7076030f2',
+  'wtp_98ea97d14080c3',
+  'wtp_996aa8be552ed0',
+  'wtp_b07ddcabcb0af1',
+  'wtp_c4ce7036fc104d',
+  'wtp_c4ec35325a9042',
+  'wtp_d359ba85193b3b',
+  'wtp_df6a83de907263',
+  'wtp_ebc31b98ac5c5f',
+  'wtp_f56ec03e8566f4',
+]);
+const PHASE1_PAGES_D_REUSE_COUNT = 66;
+const isPilotReuse = (item: Row) => PILOT_REWRITE_REUSE[`${item.template_id} ${item.ordinal}`] === item.drill_id
+  || PHASE1_PAGES_D.has(item.template_id);
 
 type Row = Record<string, string>;
 
@@ -315,7 +363,14 @@ describe('lane W4-8 drills for the typed steps of the mixed templates (committed
   });
 
   it('are reused by the approved pilot rewrite on exactly the listed steps, at their own contact level', () => {
-    const reused = items.filter((item) => laneById().has(item.drill_id) && !namedBy(item));
+    const all = items.filter((item) => laneById().has(item.drill_id) && !namedBy(item));
+    const pagesD = all.filter((item) => PHASE1_PAGES_D.has(item.template_id));
+    expect(pagesD).toHaveLength(PHASE1_PAGES_D_REUSE_COUNT);
+    for (const item of pagesD) {
+      expect({ step: `${item.template_id} ${item.ordinal}`, contact: item.contact_level })
+        .toEqual({ step: `${item.template_id} ${item.ordinal}`, contact: laneById().get(item.drill_id)?.contact_level });
+    }
+    const reused = all.filter((item) => !PHASE1_PAGES_D.has(item.template_id));
     expect(reused.map((item) => `${item.template_id} ${item.ordinal}`).sort()).toEqual(Object.keys(PILOT_REWRITE_REUSE).sort());
     for (const item of reused) {
       expect({ step: `${item.template_id} ${item.ordinal}`, drill: item.drill_id, contact: item.contact_level || 'none' })

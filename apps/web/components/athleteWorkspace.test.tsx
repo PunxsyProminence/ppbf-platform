@@ -7147,24 +7147,35 @@ describe('End training on a session the app already closed says so', () => {
   });
 
   test('two sessions ended today: the line speaks for the latest one', async () => {
-    const early = new Date(Date.parse(OPEN_SESSION_CREATED_AT) + 20 * 60 * 1000).toISOString();
-    const late = new Date(Date.parse(OPEN_SESSION_CREATED_AT) + 50 * 60 * 1000).toISOString();
-    const second = { session_id: 'session_1754000000001', created_at: new Date(Date.parse(OPEN_SESSION_CREATED_AT) + 30 * 60 * 1000).toISOString() };
-    storedSessions = [
-      openSessionRow({ completed_flag: true, close_method: 'auto_inactivity', checked_out_at: early }),
-      openSessionRow({ ...second, completed_flag: true, close_method: 'athlete_check_out', checked_out_at: late }),
-    ];
-    await renderWorkspace();
-    expect(await screen.findByText(`Training ended ${formatGymStamp(late)}`)).toBeTruthy();
-    expect(screen.queryByText(/closed by the app/)).toBeNull();
-    cleanup();
+    /* The clock is frozen at 17:00 at the gym (EST). The suite's real-clock
+       OPEN_SESSION_CREATED_AT plus 50 minutes lands on the next gym day when it
+       runs after 23:10 there, and the line then names tomorrow's stamp. Every
+       instant here is hours from gym midnight, whatever the real clock says. */
+    const FROZEN = '2026-12-14T22:00:00.000Z';
+    const startedAt = FROZEN;
+    jest.useFakeTimers({ now: new Date(FROZEN), advanceTimers: true });
+    try {
+      const early = new Date(Date.parse(startedAt) + 20 * 60 * 1000).toISOString();
+      const late = new Date(Date.parse(startedAt) + 50 * 60 * 1000).toISOString();
+      const second = { session_id: 'session_1754000000001', created_at: new Date(Date.parse(startedAt) + 30 * 60 * 1000).toISOString() };
+      storedSessions = [
+        openSessionRow({ created_at: startedAt, updated_at: startedAt, completed_flag: true, close_method: 'auto_inactivity', checked_out_at: early }),
+        openSessionRow({ ...second, completed_flag: true, close_method: 'athlete_check_out', checked_out_at: late }),
+      ];
+      await renderWorkspace();
+      expect(await screen.findByText(`Training ended ${formatGymStamp(late)}`)).toBeTruthy();
+      expect(screen.queryByText(/closed by the app/)).toBeNull();
+      cleanup();
 
-    storedSessions = [
-      openSessionRow({ completed_flag: true, close_method: 'athlete_check_out', checked_out_at: early }),
-      openSessionRow({ ...second, completed_flag: true, close_method: 'auto_inactivity', checked_out_at: late }),
-    ];
-    await renderWorkspace();
-    expect(await screen.findByText(`Training ended ${formatGymStamp(late)}, closed by the app`)).toBeTruthy();
+      storedSessions = [
+        openSessionRow({ created_at: startedAt, updated_at: startedAt, completed_flag: true, close_method: 'athlete_check_out', checked_out_at: early }),
+        openSessionRow({ ...second, completed_flag: true, close_method: 'auto_inactivity', checked_out_at: late }),
+      ];
+      await renderWorkspace();
+      expect(await screen.findByText(`Training ended ${formatGymStamp(late)}, closed by the app`)).toBeTruthy();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test('a session the athlete ended reads without it', async () => {

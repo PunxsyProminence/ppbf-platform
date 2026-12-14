@@ -19,6 +19,7 @@ import {
 } from '@/src/server/pilot/sessionRunAthletes';
 import {
   type FinishExtra,
+  SessionRunMovedError,
   SessionScriptRunError,
   finishSessionScriptRun,
   finishSessionScriptRunWith,
@@ -218,17 +219,27 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
         if (typeof record.to_block_id !== 'string' || record.to_block_id.trim() === '') {
           return badRequest('to_block_id');
         }
-        const extras = Object.keys(record).filter((k) => !['action', 'to_block_id', KEY_FIELD].includes(k));
+        const extras = Object.keys(record).filter((k) => !['action', 'to_block_id', 'from_block_id', KEY_FIELD].includes(k));
         if (extras.length > 0) {
           return badRequest(`UNEXPECTED_FIELD:${extras.sort().join(',')}`);
         }
-        if (requestKey !== null) return await keyed({ action: 'advance', toBlockId: record.to_block_id.trim() });
-        const run = await moveSessionScriptRunCursor(
-          organizationId,
-          accountId,
-          runId,
-          record.to_block_id.trim(),
-        );
+        // The step the screen was on at the tap (WEEKONE-1 PR c). Missing is not null: missing (a page
+        // opened before the release) moves as today; null means "no step yet".
+        let fromBlockId: string | null | undefined;
+        if ('from_block_id' in record) {
+          const from = record.from_block_id;
+          if (from !== null && (typeof from !== 'string' || from.trim() === '')) return badRequest('from_block_id');
+          fromBlockId = from === null ? null : from.trim();
+        }
+        const toBlockId = record.to_block_id.trim();
+        if (requestKey !== null) {
+          return await keyed(fromBlockId === undefined
+            ? { action: 'advance', toBlockId }
+            : { action: 'advance', toBlockId, fromBlockId });
+        }
+        const run = fromBlockId === undefined
+          ? await moveSessionScriptRunCursor(organizationId, accountId, runId, toBlockId)
+          : await moveSessionScriptRunCursor(organizationId, accountId, runId, toBlockId, fromBlockId);
         return NextResponse.json({ run });
       }
 
@@ -414,6 +425,10 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     // from its own list once it has read the marks again. Nothing was written.
     if (error instanceof PresentNotShownError) {
       return NextResponse.json({ error: error.message, athlete_ids: error.athleteIds }, { status: error.status });
+    }
+    // The class is on another step than the one the move was tapped from: the answer names it.
+    if (error instanceof SessionRunMovedError) {
+      return NextResponse.json({ error: error.message, current_block_id: error.currentBlockId }, { status: error.status });
     }
     if (error instanceof SessionScriptRunError || error instanceof SessionRunClassError) {
       const message = SESSION_CLASS_MESSAGES.get(error.message);

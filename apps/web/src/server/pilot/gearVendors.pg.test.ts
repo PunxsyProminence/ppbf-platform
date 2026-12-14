@@ -446,6 +446,39 @@ describe('the database refuses what the form would have refused', () => {
   });
 });
 
+// ADMINFORMS-1c. Real SQL for the two checks the unit tests only mock.
+describe('adding versus changing a supplier', () => {
+  it('refuses a new supplier on a taken id and leaves the stored one alone', async () => {
+    await vendors.upsertGearVendor('org-1', EVERLAST);
+    await expect(vendors.createGearVendor('org-1', { ...EVERLAST, vendor_name: 'Overwritten' }))
+      .rejects.toMatchObject({ status: 409 });
+    const row = (await vendors.listVendorsForOrganization('org-1')).find((r) => r.vendor_id === EVERLAST.vendor_id);
+    expect(row?.vendor_name).toBe(EVERLAST.vendor_name);
+  });
+
+  it('saves a change made to the version that was opened, then refuses the same version again', async () => {
+    await vendors.upsertGearVendor('org-1', EVERLAST);
+    const opened = (await vendors.listVendorsForOrganization('org-1')).find((r) => r.vendor_id === EVERLAST.vendor_id)!;
+    await vendors.updateGearVendor('org-1', { ...EVERLAST, notes: 'first' }, opened.version);
+    await expect(vendors.updateGearVendor('org-1', { ...EVERLAST, notes: 'second' }, opened.version))
+      .rejects.toMatchObject({ status: 409 });
+    await expect(vendors.updateGearVendor('org-1', { ...EVERLAST, vendor_id: 'gone' }, opened.version))
+      .rejects.toMatchObject({ status: 404 });
+  });
+
+  it('does not let another gym change a supplier: a different gym looks like a missing id', async () => {
+    // An id that only org-1 has. (org-2 already holds its own "everlast" from an
+    // earlier case, which would answer "changed", not "missing".)
+    const mine = { ...EVERLAST, vendor_id: 'org-one-only', vendor_name: 'Only for gym one' };
+    await vendors.upsertGearVendor('org-1', mine);
+    const opened = (await vendors.listVendorsForOrganization('org-1')).find((r) => r.vendor_id === mine.vendor_id)!;
+    await expect(vendors.updateGearVendor('org-2', { ...mine, notes: 'not yours' }, opened.version))
+      .rejects.toMatchObject({ status: 404 });
+    const row = (await vendors.listVendorsForOrganization('org-1')).find((r) => r.vendor_id === mine.vendor_id);
+    expect(row?.notes).toBe(mine.notes);
+  });
+});
+
 describe('what the gym has bought from whom', () => {
   it('counts products by supplier, within the gym', async () => {
     await vendors.upsertGearVendor('org-1', EVERLAST);

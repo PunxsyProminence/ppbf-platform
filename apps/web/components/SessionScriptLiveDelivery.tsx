@@ -4,7 +4,14 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
-import { AI_DRAFT_MARK, DRAFT_NOT_CHECKED, blockCoachingLines, blockNeedsDrillText } from '@/src/lib/sessionScriptWords';
+import {
+  AI_DRAFT_MARK,
+  DRAFT_NOT_CHECKED,
+  blockCoachingLines,
+  blockNeedsDrillText,
+  holdsUnsetMinutes,
+  stepMinutesWords,
+} from '@/src/lib/sessionScriptWords';
 import CoachLiveTiles, { type PainTileRead } from '@/components/CoachLiveTiles';
 import RoundTimerControls from '@/components/RoundTimerControls';
 import CoachInstructionPanel from '@/components/drills/CoachInstructionPanel';
@@ -36,6 +43,7 @@ import {
   subscribeSaveQueue,
   type KeptSave,
 } from '@/src/lib/saveQueue';
+import { advanceBody, RUN_MOVED_ELSEWHERE } from '@/src/lib/sessionRunMove';
 import {
   FINISH_NOTE_FIELDS,
   finishNotesFor,
@@ -238,7 +246,7 @@ function savedRunWords(body: Record<string, unknown>, live: LiveSessionScriptRun
 // 7170099938, Codex P2 4698738015 on #2178).
 // End session refused for a member the levels list did not show (FLOOR-1) is refused inside the
 // transaction that would record the key, so it never landed either.
-const RUN_REFUSED_AFTER_KEY = new Set(['SESSION_RUN_NOT_LIVE', 'SESSION_RUN_HAS_NO_SCRIPT', 'SESSION_RUN_BLOCK_NOT_IN_SCRIPT', PRESENT_NOT_SHOWN]);
+const RUN_REFUSED_AFTER_KEY = new Set(['SESSION_RUN_NOT_LIVE', 'SESSION_RUN_HAS_NO_SCRIPT', 'SESSION_RUN_BLOCK_NOT_IN_SCRIPT', PRESENT_NOT_SHOWN, RUN_MOVED_ELSEWHERE]);
 
 /** Nothing kept is waiting on this page (saved, refused, or dropped at a sign-out). */
 function queueIdle(): boolean {
@@ -383,7 +391,11 @@ export default function SessionScriptLiveDelivery({
   // The run this console is on now, set with it (a run taken over in place changes it): a kept
   // finish's answer for the run it had before is not this run settling (SP-14).
   const runIdNow = useRef(initialRun.run_id);
+  // How many server answers this console has applied. A read that started before a later answer
+  // landed is older than what the screen shows, and is dropped (WEEKONE-1 PR c).
+  const serverAnswers = useRef(0);
   const applyServerRun = useCallback((next: LiveSessionScriptRun) => {
+    serverAnswers.current += 1;
     runIdNow.current = next.run_id;
     setRun(next);
     setDisplaySeconds(next.elapsed_seconds);
@@ -472,6 +484,9 @@ export default function SessionScriptLiveDelivery({
   }, [loadDetail]);
 
   const blocks: Block[] = detail?.blocks ?? [];
+  // LIVEMIN-1: a step with no set minutes reads "You set the time" / "No set time", never its
+  // placeholder; in a plan that holds one, every other step reads its own length (stepMinutesWords).
+  const unsetPlan = holdsUnsetMinutes(blocks);
   const currentIndex = blocks.findIndex((block) => block.block_id === run.current_block_id);
   /** Moves this screen made that were saved ("run:block"), until End session's ticks below have used
    *  them: the run they bring adds no block of its own beyond the one moved to. */
@@ -1062,6 +1077,38 @@ export default function SessionScriptLiveDelivery({
     showOtherLiveRun(live);
   }, [readLiveRun, showOtherLiveRun]);
 
+  // A step move refused because the class has moved on another device (WEEKONE-1 PR c), whether it
+  // was sent at once or kept: one line, said once however many taps were refused. It names the step
+  // the refusal's answer gives, the step the other screen moved the class to, then reads the run:
+  // read, the console shows it, so the buttons work from that step; not read, the refusal's step
+  // stays named, never a blank name and never the old step as if it were current. The read names
+  // the step only when the refusal gave none of this plan's steps: by the time it is served, a
+  // later kept tap of this tablet's own may have landed, and that is not where the other screen
+  // moved the class. The queue does not wait for the read, so a read that is older than an answer
+  // applied since it started is dropped: it would put the screen back.
+  const classMovedElsewhere = useCallback(async (step: unknown) => {
+    const nameOf = (id: unknown) =>
+      typeof id === 'string' ? detail?.blocks.find((block) => block.block_id === id)?.block_label : undefined;
+    const say = (name: string | undefined) => {
+      // Said as what happened, so it stays true after later moves land.
+      setActionError(name
+        ? `This move was not made: the class had already moved to ${name} on another screen.`
+        : 'This move was not made: the class had already moved on another screen.');
+    };
+    const refusedName = nameOf(step);
+    say(refusedName);
+    const answersBefore = serverAnswers.current;
+    const live = await readLiveRun();
+    if (live === 'unreadable' || settledHere.current) return;
+    if (serverAnswers.current !== answersBefore) return;
+    if (live && live.run_id === run.run_id) {
+      applyServerRun(live);
+      if (!refusedName) say(nameOf(live.current_block_id));
+      return;
+    }
+    showOtherLiveRun(live);
+  }, [applyServerRun, detail, readLiveRun, run.run_id, showOtherLiveRun]);
+
   // This run among the gym's finished sessions: its settled row, null when it is not there settled,
   // or 'unreadable'.
   const readSettledRun = useCallback(async (signal?: AbortSignal): Promise<SettledRunSummary | null | 'unreadable'> => {
@@ -1123,7 +1170,7 @@ export default function SessionScriptLiveDelivery({
   const keptRunAction = useCallback(
     (body: Record<string, unknown>, resolved: { done: boolean }): KeptSave => {
       const blocks = detail?.blocks ?? [];
-      let refusal: { error?: string; athlete_ids?: unknown } = {};
+      let refusal: { error?: string; athlete_ids?: unknown; current_block_id?: unknown } = {};
       const label = runActionLabel(body, blocks);
       // What this save asked goes with its own answer, saved or refused.
       const releaseAsked = () => {
@@ -1189,6 +1236,11 @@ export default function SessionScriptLiveDelivery({
         onRefused: (response, landed) => {
           releaseAsked();
           if (settledHere.current) return undefined;
+          // Never sent again: the queue has let it go. The kept taps behind it are each judged by their own from-step.
+          if (refusal.error === RUN_MOVED_ELSEWHERE) {
+            void classMovedElsewhere(refusal.current_block_id);
+            return undefined;
+          }
           if (refusal.error === 'SESSION_RUN_NOT_LIVE' || refusal.error === 'SESSION_RUN_NOT_FOUND') {
             // No End session form comes back for a run no longer live: nothing is kept for it.
             forgetFinishNotes(run.run_id);
@@ -1224,7 +1276,7 @@ export default function SessionScriptLiveDelivery({
         },
       };
     },
-    [applyServerRun, detail, keepRefusedNotes, movedHere, refusedNotShown, resyncAfterNotLive, run.run_id, settledByThisConsole, settledFromAnswer],
+    [applyServerRun, classMovedElsewhere, detail, keepRefusedNotes, movedHere, refusedNotShown, resyncAfterNotLive, run.run_id, settledByThisConsole, settledFromAnswer],
   );
 
   const mutateRun = useCallback(
@@ -1277,6 +1329,11 @@ export default function SessionScriptLiveDelivery({
         };
 
         if (isRefusal(response.status)) {
+          // Sent at once and refused: this screen was behind another device. Read the run now.
+          if (payload.error === RUN_MOVED_ELSEWHERE) {
+            await classMovedElsewhere(payload.current_block_id);
+            return;
+          }
           if (payload.error === 'SESSION_RUN_NOT_LIVE' || payload.error === 'SESSION_RUN_NOT_FOUND') {
             forgetFinishNotes(run.run_id);
             await resyncAfterNotLive();
@@ -1312,7 +1369,7 @@ export default function SessionScriptLiveDelivery({
         setActionBusy(null);
       }
     },
-    [actionBusy, applyServerRun, keepRefusedNotes, keptRunAction, recoverRunAction, refusedNotShown, resyncAfterNotLive, movedHere, run.run_id, setNotShown, settledByThisConsole, settledFromAnswer],
+    [actionBusy, applyServerRun, classMovedElsewhere, keepRefusedNotes, keptRunAction, recoverRunAction, refusedNotShown, resyncAfterNotLive, movedHere, run.run_id, setNotShown, settledByThisConsole, settledFromAnswer],
   );
 
   // ---- Finish / abandon -------------------------------------------------
@@ -1667,7 +1724,7 @@ export default function SessionScriptLiveDelivery({
         <>
         <button
           type="button"
-          onClick={() => previousBlock && void mutateRun({ action: 'advance', to_block_id: previousBlock.block_id }, 'advance')}
+          onClick={() => previousBlock && void mutateRun(advanceBody(previousBlock.block_id, asked.current_block_id ?? null), 'advance')}
           disabled={controlsLocked || !previousBlock}
           aria-describedby={asked.current_block_id !== run.current_block_id ? askedLineId : undefined}
           className="btn btn--ghost px-[var(--s5)] py-[var(--s4)] text-[length:var(--t-md)] disabled:cursor-not-allowed disabled:opacity-60"
@@ -1676,7 +1733,7 @@ export default function SessionScriptLiveDelivery({
         </button>
         <button
           type="button"
-          onClick={() => nextBlock && void mutateRun({ action: 'advance', to_block_id: nextBlock.block_id }, 'advance')}
+          onClick={() => nextBlock && void mutateRun(advanceBody(nextBlock.block_id, asked.current_block_id ?? null), 'advance')}
           disabled={controlsLocked || !nextBlock}
           aria-describedby={asked.current_block_id !== run.current_block_id ? askedLineId : undefined}
           className="btn btn--ghost px-[var(--s5)] py-[var(--s4)] text-[length:var(--t-md)] disabled:cursor-not-allowed disabled:opacity-60"
@@ -1787,7 +1844,7 @@ export default function SessionScriptLiveDelivery({
             <div className="mt-[var(--s4)] rounded-[var(--r-lg)] border-2 border-[color:var(--brass-700)] bg-[rgba(0,0,0,.28)] p-[var(--s4)]">
               <p className="t-label">Current block</p>
               <div className="mt-[var(--s2)] flex flex-wrap items-baseline gap-[var(--s3)]">
-                <span className="plaque">{currentBlock.start_offset_min}-{currentBlock.end_offset_min} min</span>
+                <span className="plaque">{stepMinutesWords(currentBlock, unsetPlan)}</span>
                 <h3 className="t-command text-[length:var(--t-lg)]">{currentBlock.block_label}</h3>
                 {NOTABLE_KINDS[currentBlock.block_kind] && (
                   <span className="t-label">{NOTABLE_KINDS[currentBlock.block_kind]}</span>
@@ -1861,7 +1918,7 @@ export default function SessionScriptLiveDelivery({
                   }`}
                 >
                   <div className="flex flex-wrap items-baseline gap-[var(--s3)]">
-                    <span className="plaque">{block.start_offset_min}-{block.end_offset_min} min</span>
+                    <span className="plaque">{stepMinutesWords(block, unsetPlan)}</span>
                     {blockKindWord(block.block_kind) && (
                       <span className="coach-live-kind">
                         <span className="ge-pictogram">
@@ -1881,7 +1938,7 @@ export default function SessionScriptLiveDelivery({
                   {!isCurrent && (
                     <button
                       type="button"
-                      onClick={() => void mutateRun({ action: 'advance', to_block_id: block.block_id }, 'advance')}
+                      onClick={() => void mutateRun(advanceBody(block.block_id, asked.current_block_id ?? null), 'advance')}
                       disabled={controlsLocked}
                       className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-60"
                     >
@@ -2071,7 +2128,7 @@ export default function SessionScriptLiveDelivery({
                           checked={ticked.includes(block.block_id)}
                           onChange={() => toggleBlockDone(block.block_id)}
                         />
-                        <span className="t-body">{`${block.start_offset_min}-${block.end_offset_min} min · ${block.block_label}`}</span>
+                        <span className="t-body">{`${stepMinutesWords(block, unsetPlan)} · ${block.block_label}`}</span>
                       </label>
                     </li>
                   ))}

@@ -9,6 +9,7 @@ import TextBlockForm, { INVISIBLE, type WrittenBlock } from './TextBlockForm';
 import { blockKindWord } from '@/components/blockKindIcons';
 import { apiBase } from '@/lib/apiBase';
 import { humanizeContactLevel, NOT_WRITTEN_YET } from '@/src/lib/drillPresentation';
+import { isLiveContact, NO_SET_TIME, YOU_SET_THE_TIME } from '@/src/lib/sessionScriptWords';
 import type { SessionScriptWithDetail } from '@/src/server/pilot/sessionScripts';
 
 // Changing a plan: its name, each block's title and minutes (lane L1), and
@@ -44,6 +45,23 @@ import type { SessionScriptWithDetail } from '@/src/server/pilot/sessionScripts'
 //   - anything else -- no answer, a fault, or another 4xx such as a rate limit
 //     from something in between, whatever its body says: not known, and said so.
 //
+// A STEP WITH NO SET MINUTES (LIVEMIN-1 PR b; App Overwatch on #2751): its start
+// is shown and read-only, and its end field is EMPTY with the words the plan shows
+// elsewhere ("You set the time" / "No set time"), never its placeholder minutes.
+// There is one plan, the one on screen. While the coach types its end, only that
+// box changes; when the coach leaves the box (or presses Enter, or taps Save, a
+// Move, a Remove or an Add, which finish the box first) it is read once (finish):
+//   - a whole number after its start is its end, and Save sends `set_minutes: true`;
+//   - empty puts it back at its placeholder length, not set;
+//   - anything else is HALF TYPED: the text stays exactly as typed until the coach
+//     types in that box again, the step counts at its placeholder length, and Save
+//     refuses while one is, naming the step.
+// Then each later step keeps its distance from the latest end before it among the
+// steps that ended at or before its start (retime), so a step inside another does
+// not move and two side by side move the next step once. A step with set minutes
+// whose start or end the coach typed stays where the coach put it. Moving or
+// retitling a step not set does not set it. A step with set minutes behaves as before.
+//
 // NOT THE MEDICAL-STOP COLOUR: --locked means a medical stop and nothing else
 // (AGENT_KERNEL.md, OD-2026-09-29-001). The alert is brass and bone, and its
 // words carry the meaning.
@@ -58,6 +76,21 @@ interface BlockDraft {
   label: string;
   start: string;
   end: string;
+  /** The server's mark: false for a step with no set minutes (its offsets are a placeholder). */
+  minutesSet: boolean;
+  /** A step not set: its placeholder length, which it keeps until its end is typed. */
+  placeholder: number | null;
+  /** A step not set whose end the coach typed (a whole number after its start): Save sets it. */
+  typed: boolean;
+  /** A step not set whose end box was left half typed: the text, exactly as typed. */
+  half?: string;
+  /** A step with set minutes whose start or end the coach typed: no re-timing moves it. */
+  owned: boolean;
+  /** Added here when the end above it could not be read, so it came with no start: its start can be typed,
+   *  even when it is not set, or it could never get one (reviewer J). */
+  startOpen?: boolean;
+  /** Its contact level, for the words beside a step not set. */
+  contact: string;
   /** Present only on a block added here and not saved yet. */
   added?:
     | { kind: 'drill'; drill_id: string; drill_name: string }
@@ -175,6 +208,75 @@ export function runOn<T extends { start: string; end: string }>(blocks: readonly
   return out;
 }
 
+/**
+ * After the end of step `index` changed (`next`; `before` is the plan before), each later step keeps
+ * its distance from the latest end before it: among the steps above it that ended at or before its
+ * start in `before`, the latest end then and the latest end now. Its length is kept. A step with no
+ * such step above it, a step whose minutes are not whole, and a step in `owned` (set minutes the
+ * coach typed) stay where they are; their ends still count for the steps below them.
+ */
+export function retime<T extends { start: string; end: string; owned?: boolean }>(before: readonly T[], next: readonly T[], index: number): T[] {
+  const out = next.slice();
+  for (let at = index + 1; at < out.length; at += 1) {
+    if (out[at].owned) continue;
+    const start = wholeMinutes(before[at].start);
+    const end = wholeMinutes(before[at].end);
+    if (start === null || end === null || end <= start) continue;
+    let then: number | null = null;
+    let now: number | null = null;
+    for (let above = 0; above < at; above += 1) {
+      const endThen = wholeMinutes(before[above].end);
+      if (endThen === null || endThen > start) continue;
+      const endNow = wholeMinutes(out[above].end) ?? endThen;
+      then = then === null ? endThen : Math.max(then, endThen);
+      now = now === null ? endNow : Math.max(now, endNow);
+    }
+    if (then === null || now === null || now === then) continue;
+    const moved = now + (start - then);
+    out[at] = { ...out[at], start: String(moved), end: String(moved + (end - start)) };
+  }
+  return out;
+}
+
+/** The end of a step not set read against its start as it is now: the rule of the note at the top.
+ *  With no whole start there is no unseen end either, so nothing old is left behind. */
+function readEnd<T extends BlockDraft>(block: T, value: string): T {
+  const start = wholeMinutes(block.start);
+  const end = wholeMinutes(value);
+  const placeholderEnd = start === null || block.placeholder === null ? '' : String(start + block.placeholder);
+  return value.trim() === ''
+    ? { ...block, end: placeholderEnd, typed: false, half: undefined }
+    : start !== null && end !== null && end > start
+      ? { ...block, end: String(end), typed: true, half: undefined }
+      : { ...block, end: placeholderEnd, typed: false, half: value };
+}
+
+/** The end box of a step not set, read once when the coach leaves it (see the note at the top). */
+function finishEnd<T extends BlockDraft>(plan: readonly T[], blockId: string, value: string): T[] {
+  const index = plan.findIndex((block) => block.block_id === blockId);
+  if (index < 0) return plan.slice();
+  const next = plan.slice();
+  next[index] = readEnd(plan[index], value);
+  return retime(plan, next, index);
+}
+
+/**
+ * The start typed for a step not set that came with none (startOpen). Whatever hangs on the start
+ * follows it (Overwatch on #2751, 08:57Z): an end the coach typed is kept as typed; a half-typed end
+ * is read again against the new start; otherwise the unseen end is the start plus the placeholder
+ * length, and the step stays not set. Nothing below it moves, as when the start of a step with set
+ * minutes is typed: it is read at every key, so a key on the way ("2" of "20") must not re-time the
+ * plan (Overwatch on #2774, 09:32Z). Typing its end re-times the steps below, through finishEnd.
+ */
+function typeOpenStart<T extends BlockDraft>(plan: readonly T[], blockId: string, value: string): T[] {
+  const index = plan.findIndex((block) => block.block_id === blockId);
+  if (index < 0) return plan.slice();
+  const block = { ...plan[index], start: value };
+  const next = plan.slice();
+  next[index] = block.typed ? block : readEnd(block, block.half ?? '');
+  return next;
+}
+
 export default function SessionScriptEditor({
   script,
   onSaved,
@@ -199,8 +301,25 @@ export default function SessionScriptEditor({
       label: block.block_label,
       start: String(block.start_offset_min),
       end: String(block.end_offset_min),
+      minutesSet: block.minutes_set !== false,
+      placeholder: block.minutes_set === false ? block.end_offset_min - block.start_offset_min : null,
+      typed: false,
+      owned: false,
+      contact: block.contact_level,
     })),
   );
+  // The end box of a step not set that the coach is typing in, as typed: only that box changes
+  // until it is finished (finishEnd).
+  const [open, setOpen] = useState<{ blockId: string; value: string } | null>(null);
+  // The plan with the open box finished. Every action that reads the plan reads this, so a tap that
+  // does not take the focus away (a tablet) still acts on the plan after that box (App Overwatch).
+  const settled = (): BlockDraft[] => {
+    if (!open) return blocks;
+    const plan = finishEnd(blocks, open.blockId, open.value);
+    setOpen(null);
+    setBlocks(plan);
+    return plan;
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   // Which way of adding a block is open, if any; each closes back to the button that opened it.
@@ -213,7 +332,26 @@ export default function SessionScriptEditor({
   // editor closes: the fields are read-only then, and a change is not taken (Codex on #2199).
   const change = (blockId: string, field: 'label' | 'start' | 'end', value: string) => {
     if (inFlight.current) return;
-    setBlocks((current) => current.map((block) => (block.block_id === blockId ? { ...block, [field]: value } : block)));
+    const block = blocks.find((one) => one.block_id === blockId);
+    if (!block) return;
+    if (field === 'end' && !block.minutesSet) {
+      // Only this box changes while it is typed in; another open box is finished first.
+      if (open && open.blockId !== blockId) setBlocks(finishEnd(blocks, open.blockId, open.value));
+      setOpen({ blockId, value });
+      return;
+    }
+    // The start of a step not set is never typed (the coach types one number, its end), unless it came with none.
+    if (field === 'start' && !block.minutesSet) {
+      if (block.startOpen) setBlocks(typeOpenStart(settled(), blockId, value));
+      return;
+    }
+    const plan = settled();
+    setBlocks(plan.map((one) => (one.block_id === blockId
+      ? { ...one, [field]: value, ...(field !== 'label' && one.minutesSet ? { owned: true } : {}) }
+      : one)));
+  };
+  const leave = (blockId: string) => {
+    if (open?.blockId === blockId) settled();
   };
 
   // Keyboard focus: a button that was pressed can become disabled or leave the
@@ -237,23 +375,31 @@ export default function SessionScriptEditor({
 
   // Where the first block starts now, so a move or a remove at the top keeps it;
   // null when it is not a whole number, and then those minutes are left as typed.
-  const firstStart = () => (blocks.length > 0 ? wholeMinutes(blocks[0].start) : 0);
+  // Where the first block starts now. (A half-typed step is in the plan at its placeholder length,
+  // so the runOn below takes it at that length.)
+  const firstStart = (plan: readonly BlockDraft[]) => (plan.length > 0 ? wholeMinutes(plan[0].start) : 0);
 
   const remove = (index: number) => {
-    const rest = blocks.filter((_, at) => at !== index);
+    const plan = settled();
+    const rest = plan.filter((_, at) => at !== index);
     const neighbour = rest[index] ?? rest[index - 1];
     wantFocus.current = neighbour ? `${neighbour.block_id}:remove` : 'add';
-    setBlocks(runOn(rest, index, firstStart()));
+    setBlocks(runOn(rest, index, firstStart(plan)));
   };
 
   const move = (index: number, by: -1 | 1) => {
-    const next = blocks.slice();
+    const plan = settled();
+    const next = plan.slice();
     [next[index], next[index + by]] = [next[index + by], next[index]];
     // The same button, unless the block is now at the end that button points to.
     const now = index + by;
     const sameDisabled = by === -1 ? now === 0 : now === next.length - 1;
-    wantFocus.current = `${blocks[index].block_id}:${(by === -1) !== sameDisabled ? 'up' : 'down'}`;
-    setBlocks(runOn(next, Math.min(index, now), firstStart()));
+    wantFocus.current = `${plan[index].block_id}:${(by === -1) !== sameDisabled ? 'up' : 'down'}`;
+    setBlocks(runOn(next, Math.min(index, now), firstStart(plan)));
+  };
+  const openPanel = (which: 'add' | 'text' | 'copy') => {
+    settled();
+    setPanel(which);
   };
 
   // A new block goes last, starting where the last block ends.
@@ -264,15 +410,24 @@ export default function SessionScriptEditor({
       refCount.current += 1;
       ref = `new-block-${refCount.current}`;
     } while (taken.has(ref));
-    const last = blocks[blocks.length - 1];
+    const plan = settled();
+    const last = plan[plan.length - 1];
     const start = last ? wholeMinutes(last.end) : 0;
+    // A drill or a text block is set; a copy keeps its source's mark (the server's rule, PR a).
+    const minutesSet = added.kind === 'copy' ? added.minutes_set : true;
     setBlocks([
-      ...blocks,
+      ...plan,
       {
         block_id: ref,
         label,
         start: start === null ? '' : String(start),
         end: start === null ? '' : String(start + NEW_BLOCK_MINUTES),
+        minutesSet,
+        placeholder: minutesSet ? null : NEW_BLOCK_MINUTES,
+        typed: false,
+        owned: false,
+        ...(start === null ? { startOpen: true } : {}),
+        contact: added.kind === 'drill' ? '' : added.contact_level,
         added,
       },
     ]);
@@ -312,13 +467,21 @@ export default function SessionScriptEditor({
       setError('The plan needs a name.');
       return;
     }
+    const plan = settled();
     const edits = [];
     const additions = [];
     const storedById = new Map(script.blocks.map((stored) => [stored.block_id, stored]));
-    for (const [index, block] of blocks.entries()) {
+    for (const [index, block] of plan.entries()) {
       const stored = storedById.get(block.block_id);
+      if (block.half !== undefined) {
+        setError(`Block ${index + 1}: finish typing the minute it ends, or clear it, before you save.`);
+        return;
+      }
+      // Typing the end of a step not set sets it, even to its placeholder's own minutes.
+      const setMinutes = !block.minutesSet && block.typed;
       if (
         stored
+        && !setMinutes
         && block.label === stored.block_label
         && block.start === String(stored.start_offset_min)
         && block.end === String(stored.end_offset_min)
@@ -340,7 +503,7 @@ export default function SessionScriptEditor({
         return;
       }
       const { added } = block;
-      const place = { start_offset_min: start, end_offset_min: end };
+      const place = { start_offset_min: start, end_offset_min: end, ...(setMinutes ? { set_minutes: true } : {}) };
       if (added?.kind === 'drill') {
         additions.push({
           ref: block.block_id,
@@ -357,17 +520,17 @@ export default function SessionScriptEditor({
         // Always the title shown, so the source's title at save time cannot replace it (reviewer G).
         additions.push({ ref: block.block_id, kind: 'copy', block_id: added.block_id, block_label: block.label, ...place });
       } else {
-        edits.push({ block_id: block.block_id, block_label: block.label, start_offset_min: start, end_offset_min: end });
+        edits.push({ block_id: block.block_id, block_label: block.label, ...place });
       }
     }
-    const keptIds = new Set(blocks.map((block) => block.block_id));
+    const keptIds = new Set(plan.map((block) => block.block_id));
     const removed = script.blocks.filter((stored) => !keptIds.has(stored.block_id)).map((stored) => stored.block_id);
     // Without `order` the server keeps the kept blocks' order and puts new ones last.
     const defaultOrder = [
       ...script.blocks.filter((stored) => keptIds.has(stored.block_id)).map((stored) => stored.block_id),
-      ...blocks.filter((block) => block.added).map((block) => block.block_id),
+      ...plan.filter((block) => block.added).map((block) => block.block_id),
     ];
-    const order = blocks.map((block) => block.block_id);
+    const order = plan.map((block) => block.block_id);
     const orderChanged = order.some((id, at) => id !== defaultOrder[at]);
 
     inFlight.current = true;
@@ -421,6 +584,14 @@ export default function SessionScriptEditor({
     }
   };
 
+  // The end box as shown: the box being typed in as typed, a half-typed end as typed, a typed end,
+  // and empty for a step not set whose end is not typed (never its placeholder minutes).
+  const endShown = (block: BlockDraft): string => {
+    if (open?.blockId === block.block_id) return open.value;
+    if (block.minutesSet || block.typed) return block.end;
+    return block.half ?? '';
+  };
+
   const rowButton = 'btn btn--ghost min-h-[var(--tap)] text-[length:var(--t-md)] disabled:cursor-not-allowed disabled:opacity-60';
 
   return (
@@ -472,7 +643,7 @@ export default function SessionScriptEditor({
                   className="input"
                   inputMode="numeric"
                   value={block.start}
-                  readOnly={busy}
+                  readOnly={busy || (!block.minutesSet && !block.startOpen)}
                   onChange={(event) => change(block.block_id, 'start', event.target.value)}
                 />
               </label>
@@ -482,11 +653,31 @@ export default function SessionScriptEditor({
                   type="text"
                   className="input"
                   inputMode="numeric"
-                  value={block.end}
+                  value={endShown(block)}
                   readOnly={busy}
+                  aria-describedby={!block.minutesSet && !block.typed ? `${block.block_id}:unset` : undefined}
                   onChange={(event) => change(block.block_id, 'end', event.target.value)}
+                  onBlur={() => leave(block.block_id)}
+                  onKeyDown={(event) => {
+                    // Enter finishes this box (and does not save), so the plan is re-timed before Save.
+                    if (event.key === 'Enter' && !event.nativeEvent.isComposing && open?.blockId === block.block_id) {
+                      event.preventDefault();
+                      leave(block.block_id);
+                    }
+                  }}
                 />
               </label>
+              {/* Kept in place, unseen, once the end is typed: leaving the box happens on mousedown, so the
+                  buttons below must not move before the click lands (reviewer K). */}
+              {!block.minutesSet && (
+                <p
+                  id={`${block.block_id}:unset`}
+                  aria-hidden={block.typed || undefined}
+                  className={`w-full text-[length:var(--t-md)]${block.typed ? ' invisible' : ''}`}
+                >
+                  {isLiveContact(block.contact) ? YOU_SET_THE_TIME : NO_SET_TIME}. Type the minute it ends to set its time.
+                </p>
+              )}
               <div className="flex w-full flex-wrap gap-[var(--s3)]">
                 <button type="button" ref={hold(`${block.block_id}:up`)} disabled={busy || index === 0} aria-label={`Move up, block ${index + 1}`} onClick={() => move(index, -1)} className={rowButton}>
                   Move up
@@ -511,13 +702,13 @@ export default function SessionScriptEditor({
       {panel === 'copy' && <CopyBlockPicker currentScriptId={script.script_id} onPick={addCopy} onClose={closePanel} disabled={busy} />}
       {panel === null && (
         <div className="flex flex-wrap gap-[var(--s3)]">
-          <button type="button" ref={hold('add')} disabled={busy} onClick={() => setPanel('add')} className={rowButton}>
+          <button type="button" ref={hold('add')} disabled={busy} onClick={() => openPanel('add')} className={rowButton}>
             Add a drill from the library
           </button>
-          <button type="button" ref={hold('text')} disabled={busy} onClick={() => setPanel('text')} className={rowButton}>
+          <button type="button" ref={hold('text')} disabled={busy} onClick={() => openPanel('text')} className={rowButton}>
             Write a text block
           </button>
-          <button type="button" ref={hold('copy')} disabled={busy} onClick={() => setPanel('copy')} className={rowButton}>
+          <button type="button" ref={hold('copy')} disabled={busy} onClick={() => openPanel('copy')} className={rowButton}>
             Copy a block from a plan
           </button>
         </div>

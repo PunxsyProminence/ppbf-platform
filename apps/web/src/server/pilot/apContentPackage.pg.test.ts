@@ -4,7 +4,8 @@
 // lane YR's youth and recreational rows.
 //
 // What this pins, each a way adding the 66 templates, 14 tracks, 16 blocks and
-// 498 block sessions could have gone wrong:
+// 498 block sessions could have gone wrong (lane P1CONTENT-1 has since made them
+// 81 templates and 745 block sessions; the counts are pinned below):
 //   - lane AP's rows are the only new ones (counted from the files); every
 //     template, track, script and drill from before stays unchanged;
 //   - a Backbone JSON cell is stored as written, the block weeks the Backbone
@@ -266,10 +267,11 @@ describe('the amateur and pro content added to a gym that has everything before 
   });
 
   it('plans only lane AP as new, and every template, track, script and drill from before unchanged', async () => {
-    expect([apTemplateIds.size, apTrackIds.size]).toEqual([66, 14]);
+    // 81 since P1CONTENT-1 PR d and its follow-up added 15 Phase 1 pages to this track's templates (backbone-export-amateur-pro.test.ts).
+    expect([apTemplateIds.size, apTrackIds.size]).toEqual([81, 14]);
     const result = await plan(ORG, admin, committed);
     expect(result.blocking).toEqual([]);
-    expect(result.counts['workout-templates']).toEqual({ new: 66, new_version: 0, unchanged: otherTemplates.length, absent: 0, reject: 0 });
+    expect(result.counts['workout-templates']).toEqual({ new: 81, new_version: 0, unchanged: otherTemplates.length, absent: 0, reject: 0 });
     expect(result.counts['training-tracks']).toEqual({ new: 14, new_version: 0, unchanged: otherTracks.length, absent: 0, reject: 0 });
     expect(result.counts['session-scripts']).toEqual(expect.objectContaining({ new: 0, new_version: 0, absent: 0, reject: 0 }));
     expect(result.counts['session-scripts']?.unchanged).toBe(rowsOf(committed[SCRIPTS_CSV]).length);
@@ -277,7 +279,7 @@ describe('the amateur and pro content added to a gym that has everything before 
     expect(result.counts['drill-library']?.unchanged).toBe(rowsOf(committed['drill-library/seed_drill_library.csv']).length);
   });
 
-  it('loads it: 14 tracks, 16 blocks, 498 block sessions, 66 templates, 162 items, every Backbone field kept, and plans nothing more', async () => {
+  it('loads it: 14 tracks, 16 blocks, 745 block sessions, 81 templates, 320 items, every Backbone field kept, and plans nothing more', async () => {
     await applyCommitted(ORG, admin, committed);
     const counts = await observer.query<{ tracks: string; blocks: string; sessions: string; templates: string; items: string }>(
       `select (select count(*) from pilot.training_tracks where organization_id = $1 and track_id = any($2::text[])) as tracks,
@@ -287,7 +289,9 @@ describe('the amateur and pro content added to a gym that has everything before 
               (select count(*) from pilot.workout_template_items where organization_id = $1 and template_id = any($3::text[])) as items`,
       [ORG, [...apTrackIds], [...apTemplateIds]],
     );
-    expect(counts.rows[0]).toEqual({ tracks: '14', blocks: '16', sessions: '498', templates: '66', items: '162' });
+    // 170 items after P1CONTENT-1 PR a (the Scenario B Friday, 1 -> 9 steps); 81 templates and 320 items with PR d's pages.
+    // 745 block sessions after PR b rebuilt blocks 2 and 3 of trk_eaa2ecb5091bff from the day map (455 rows -> 702).
+    expect(counts.rows[0]).toEqual({ tracks: '14', blocks: '16', sessions: '745', templates: '81', items: '320' });
 
     const files = new Map(rowsOf(committed[TRACKS_CSV]).filter(ofApTrack).map((row) => [row.track_id, JSON.parse(row.details || '{}')]));
     const stored = await observer.query<{ track_id: string; details: unknown }>(
@@ -312,7 +316,7 @@ describe('the amateur and pro content added to a gym that has everything before 
     expect(again.changes).toBe(0);
   });
 
-  it('stores the four template fields as the files fill them, and the 68 drafted fields\' labels with the draft marker', async () => {
+  it('stores the four template fields as the files fill them, and the 64 drafted fields\' labels with the draft marker', async () => {
     const { rows } = await observer.query<{ template_id: string; session_type: string; difficulty: string; duration_minutes: number; intent: string }>(
       `select template_id, session_type, difficulty, duration_minutes, intent from pilot.workout_templates
         where organization_id = $1 and template_id = any($2::text[]) and superseded_at is null`,
@@ -331,7 +335,8 @@ describe('the amateur and pro content added to a gym that has everything before 
           and field.name in ('session_type', 'difficulty', 'duration_minutes', 'intent') and field.label->>'draft' = $4`,
       [ORG, labelTargetKind('workout-templates'), [...apTemplateIds], MARK],
     );
-    expect(labels.rows[0].n).toBe('68');
+    // 64 since P1CONTENT-1 PR d (three) and its follow-up (one) rewrote four of these drafted intents under its own mark.
+    expect(labels.rows[0].n).toBe('64');
   });
 
   it('keeps the three sparring minutes in item details with the column blank, and links a pro track to PR1-PR5', async () => {

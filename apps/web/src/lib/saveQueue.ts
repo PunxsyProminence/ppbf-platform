@@ -45,8 +45,12 @@ import { readGymTabletSignedOutAt } from '@/src/lib/gymTabletMark';
  * Known limit, accepted by App Overwatch (#2165, comments 7151658028 and 7152137181): order holds
  * within one page, not across two devices of the same coach. A late save from one device can undo
  * a newer change made on the other: a run action, or a here tap or take-back, which on a session
- * tied to a class also writes or removes that class's register mark. What still holds: a register
- * change made after a tap wins (condition 1), and each screen reads back what the server holds.
+ * tied to a class also writes or removes that class's register mark. Step moves no longer (App
+ * Overwatch, 2026-12-14, WEEKONE-1 PR c on #2763): a move carries the step it was tapped from
+ * (src/lib/sessionRunMove.ts), and the server refuses it if the class has left that step, so a late
+ * Next never moves a class back. Pause, resume, the TV switch and here taps keep the limit. What
+ * still holds: a register change made after a tap wins (condition 1), and each screen reads back
+ * what the server holds.
  * One exception, in the direction of "here wins": an Absent the run's own no-shows tap wrote,
  * untouched since, is flipped by a here tap of that run that lands after it, even one tapped before
  * it on the coach's other device (schedulerDb.ts writeSessionRegisterPresent; #2178 round 13).

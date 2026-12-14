@@ -86,17 +86,20 @@ beforeEach(() => {
       awarded_by_account_id: 'acct-should-never-ride-along',
     },
   ]);
-  mockRecognitions.mockResolvedValue([
-    {
-      recognition_id: 'rec-1',
-      athlete_id: ATHLETE,
-      coach_display_name: 'Coach J.',
-      kind: 'helped_someone',
-      note: 'Held pads for the new kid',
-      created_at: '2026-11-22T18:00:00.000Z',
-      coach_account_id: 'acct-should-never-ride-along',
-    },
-  ]);
+  mockRecognitions.mockResolvedValue({
+    items: [
+      {
+        recognition_id: 'rec-1',
+        athlete_id: ATHLETE,
+        coach_display_name: 'Coach J.',
+        kind: 'helped_someone',
+        note: 'Held pads for the new kid',
+        created_at: '2026-11-22T18:00:00.000Z',
+        coach_account_id: 'acct-should-never-ride-along',
+      },
+    ],
+    next: null,
+  });
   mockGoals.mockResolvedValue([
     goal({ goal_id: 'goal-working', reached_at: null }),
     goal({ goal_id: 'goal-older', reached_at: '2026-10-05T12:00:00.000Z' }),
@@ -212,6 +215,7 @@ describe('readEarnedItems: only what is earned, from named fields', () => {
       'one_percent_club',
       'recognitions',
       'recognitions_capped',
+      'recognitions_next',
       'session_seals',
     ]);
     expect(JSON.stringify(earned)).not.toMatch(/"(total|score|rank|points|count)[a-z_]*"\s*:/i);
@@ -259,22 +263,35 @@ describe('readEarnedItems: only what is earned, from named fields', () => {
     ]);
   });
 
-  test('a full page of recognitions says older ones may exist; a short one does not', async () => {
-    expect((await readEarnedItems({ organizationId: ORG, athleteId: ATHLETE, readerRole: 'athlete' })).recognitions_capped)
-      .toBe(false);
+  test('older ones are said to exist only when the read found one past the page, with where to start', async () => {
+    const first = await readEarnedItems({ organizationId: ORG, athleteId: ATHLETE, readerRole: 'athlete' });
+    expect(first.recognitions_capped).toBe(false);
+    expect(first.recognitions_next).toBeNull();
 
-    mockRecognitions.mockResolvedValue(
-      Array.from({ length: RECOGNITION_PAGE_MAX }, (_, i) => ({
-        recognition_id: `rec-${i}`,
-        athlete_id: ATHLETE,
-        coach_display_name: 'Coach J.',
-        kind: 'good_partner',
-        note: '',
-        created_at: '2026-11-22T18:00:00.000Z',
-      })),
-    );
-    expect((await readEarnedItems({ organizationId: ORG, athleteId: ATHLETE, readerRole: 'athlete' })).recognitions_capped)
-      .toBe(true);
+    // Exactly a full page and nothing older: not capped (the old length check said it was).
+    const row = (i: number) => ({
+      recognition_id: `rec-${i}`,
+      athlete_id: ATHLETE,
+      coach_display_name: 'Coach J.',
+      kind: 'good_partner',
+      note: '',
+      created_at: '2026-11-22T18:00:00.000Z',
+    });
+    mockRecognitions.mockResolvedValue({
+      items: Array.from({ length: RECOGNITION_PAGE_MAX }, (_, i) => row(i)),
+      next: null,
+    });
+    const full = await readEarnedItems({ organizationId: ORG, athleteId: ATHLETE, readerRole: 'athlete' });
+    expect(full.recognitions_capped).toBe(false);
+
+    const position = { created_at: '2026-11-22 18:00:00.000123+00', recognition_id: `rec-${RECOGNITION_PAGE_MAX - 1}` };
+    mockRecognitions.mockResolvedValue({
+      items: Array.from({ length: RECOGNITION_PAGE_MAX }, (_, i) => row(i)),
+      next: position,
+    });
+    const cut = await readEarnedItems({ organizationId: ORG, athleteId: ATHLETE, readerRole: 'athlete' });
+    expect(cut.recognitions_capped).toBe(true);
+    expect(cut.recognitions_next).toEqual(position);
   });
 
   test('a failed read fails the whole page rather than showing part of it as complete', async () => {

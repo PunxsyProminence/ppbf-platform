@@ -347,6 +347,11 @@ describe('createSchedulerClasses names the plan the classes run (lane W4-5, SP-3
       'a-0': 'Evening plan, revised',
       'b-0': null,
     });
+    // BOARDCLASS-1 PR b: the id of that same newest version, null for no plan.
+    expect(Object.fromEntries(classes.map((item) => [item.class_id, item.plan_script_id]))).toEqual({
+      'a-0': 'plan-create-classes-1-v2',
+      'b-0': null,
+    });
   });
 
   test('a plan of the gym is stored on every class of a weekly repeat', async () => {

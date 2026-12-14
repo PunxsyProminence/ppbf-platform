@@ -201,9 +201,11 @@ test('a truncated violations feed says so instead of claiming nothing is open', 
 
   render(<SafetyReviewPage />);
 
-  // The window is named, with its number.
-  const notice = await screen.findByText(/200 most recently filed/i);
-  expect(notice).toBeTruthy();
+  // The window is named, with its number, and it speaks of OPEN violations
+  // (CAPS-2): the register shows fewer than this page, so it is not pointed to.
+  const notice = await screen.findByText(/more than 200 open compliance violations/i);
+  expect(notice.textContent).toMatch(/older open ones show here as these are closed/i);
+  expect(notice.textContent).not.toMatch(/compliance register/i);
 
   // And the all-clear does not get to speak for compliance violations while
   // the feed that backs it was cut short.
@@ -218,7 +220,7 @@ test('an untruncated all-clear still reads as an all-clear', async () => {
   render(<SafetyReviewPage />);
 
   await screen.findByText('Nothing open right now');
-  expect(screen.queryByText(/200 most recently filed/i)).toBeNull();
+  expect(screen.queryByText(/more than 200 open/i)).toBeNull();
 });
 
 test('a pain-report escalation badge reads "Pain report", keeps its colour, and a non-pain one keeps its word (#1528)', async () => {

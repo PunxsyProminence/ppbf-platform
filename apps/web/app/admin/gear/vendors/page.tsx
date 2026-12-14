@@ -43,12 +43,28 @@ interface Vendor {
   notes: string;
   active: boolean;
   product_count: number;
+  /** What the supplier was when this list was read. Sent back so a save can be refused if it changed since. */
+  version: string;
 }
 
 const FIELD_CLASS =
   'mt-1 w-full border-2 border-[var(--black)] bg-[var(--canvas-tan)] px-2 text-sm normal-case tracking-normal';
 const LABEL_CLASS =
   'block text-[11px] font-mono uppercase tracking-[0.14em] text-[var(--gray-dark)]';
+
+/** The server stores trimmed text, so a sent body is compared with the stored row as sent. */
+function sameAsStored(vendor: Vendor, sent: Record<string, unknown>): boolean {
+  return vendor.vendor_name === sent.vendor_name
+    && vendor.account_number === sent.account_number
+    && vendor.discount_tier === sent.discount_tier
+    && vendor.net_terms_days === sent.net_terms_days
+    && vendor.portal_url === sent.portal_url
+    && vendor.rep_name === sent.rep_name
+    && vendor.rep_email === sent.rep_email
+    && vendor.rep_phone === sent.rep_phone
+    && vendor.notes === sent.notes
+    && vendor.active === sent.active;
+}
 
 function VendorConsole() {
   const [vendors, setVendors] = useState<Vendor[]>([]);
@@ -70,8 +86,13 @@ function VendorConsole() {
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [saved, setSaved] = useState('');
+  // The version of the supplier being edited, or null when adding a new one.
+  const [editingVersion, setEditingVersion] = useState<string | null>(null);
+  // A supplier the last refusal points at: opening it shows what is stored.
+  const [conflictId, setConflictId] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  // Returns the list it read, or null when the read failed.
+  const load = useCallback(async (): Promise<Vendor[] | null> => {
     try {
       const response = await fetch(`${apiBase()}/api/pilot/admin/gear-vendors`, {
         method: 'GET',
@@ -83,9 +104,11 @@ function VendorConsole() {
       }
       setVendors(payload.vendors ?? []);
       setLoadError('');
+      return payload.vendors ?? [];
     } catch (error) {
       setVendors([]);
       setLoadError(error instanceof Error ? error.message : 'The supplier list could not be loaded.');
+      return null;
     } finally {
       setIsLoaded(true);
     }
@@ -108,44 +131,119 @@ function VendorConsole() {
     setRepPhone(vendor.rep_phone);
     setNotes(vendor.notes);
     setActive(vendor.active);
+    setEditingVersion(vendor.version);
+    setConflictId(null);
     setSaved('');
     setSaveError('');
   }
 
+  function resetForm() {
+    setVendorId('');
+    setVendorName('');
+    setAccountNumber('');
+    setDiscountTier('');
+    setNetTerms('');
+    setPortalUrl('');
+    setRepName('');
+    setRepEmail('');
+    setRepPhone('');
+    setNotes('');
+    setActive(true);
+    setEditingVersion(null);
+    setConflictId(null);
+  }
+
+  // Reads the list again and opens what is stored for this id.
+  async function openStored(id: string) {
+    const fresh = await load();
+    const vendor = fresh?.find((entry) => entry.vendor_id === id);
+    if (vendor) {
+      edit(vendor);
+    } else {
+      setConflictId(null);
+      setSaveError(fresh ? 'That supplier is not in the list.' : 'The supplier list could not be read, so what is stored is not known.');
+    }
+  }
+
   async function save() {
-    setIsSaving(true);
     setSaveError('');
     setSaved('');
+    setConflictId(null);
+    const id = vendorId.trim();
+    // The server refuses this as well; this only saves the trip and offers the supplier.
+    if (editingVersion === null && vendors.some((vendor) => vendor.vendor_id === id)) {
+      setSaveError('That id is already in use.');
+      setConflictId(id);
+      return;
+    }
+    // Whole days only. parseInt would turn "1e2" into 1 and text into null, and
+    // save terms the admin did not type.
+    if (netTerms.trim() !== '' && !/^\d+$/.test(netTerms.trim())) {
+      setSaveError('Net terms must be a whole number of days.');
+      return;
+    }
+    setIsSaving(true);
+    const sent = {
+      vendor_id: id,
+      vendor_name: vendorName.trim(),
+      account_number: accountNumber.trim(),
+      discount_tier: discountTier.trim(),
+      // Empty stays null: "we have not recorded the terms" and "due on
+      // receipt" are different facts, and sending 0 for both would tell the
+      // gym admin the second when the first is true.
+      net_terms_days: netTerms.trim() === '' ? null : Number.parseInt(netTerms, 10),
+      portal_url: portalUrl.trim(),
+      rep_name: repName.trim(),
+      rep_email: repEmail.trim(),
+      rep_phone: repPhone.trim(),
+      notes: notes.trim(),
+      active,
+    };
     try {
-      const response = await fetch(`${apiBase()}/api/pilot/admin/gear-vendors`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          vendor_id: vendorId.trim(),
-          vendor_name: vendorName.trim(),
-          account_number: accountNumber.trim(),
-          discount_tier: discountTier.trim(),
-          // Empty stays null: "we have not recorded the terms" and "due on
-          // receipt" are different facts, and sending 0 for both would tell the
-          // gym admin the second when the first is true.
-          net_terms_days: netTerms.trim() === '' ? null : Number.parseInt(netTerms, 10),
-          portal_url: portalUrl.trim(),
-          rep_name: repName.trim(),
-          rep_email: repEmail.trim(),
-          rep_phone: repPhone.trim(),
-          notes: notes.trim(),
-          active,
-        }),
-      });
-      const payload = (await response.json().catch(() => ({}))) as { error?: string };
-      if (!response.ok) {
-        throw new Error(payload.error || 'That could not be saved.');
+      let response: Response | null = null;
+      let payload: { error?: string } = {};
+      try {
+        response = await fetch(`${apiBase()}/api/pilot/admin/gear-vendors`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(
+            editingVersion === null
+              ? { ...sent, mode: 'create' }
+              : { ...sent, mode: 'update', expected_version: editingVersion },
+          ),
+        });
+        payload = (await response.json().catch(() => ({}))) as { error?: string };
+      } catch {
+        response = null;
       }
-      setSaved('Saved.');
-      await load();
-    } catch (error) {
-      setSaveError(error instanceof Error ? error.message : 'That could not be saved.');
+
+      if (response && response.ok) {
+        setSaved('Saved.');
+        resetForm();
+        await load();
+        return;
+      }
+      if (response && response.status < 500) {
+        // Only a 4xx is a refusal: the server read the request and said no.
+        setSaveError(payload.error || 'That could not be saved.');
+        if (response.status === 409) setConflictId(id);
+        return;
+      }
+      // A 5xx or a dropped connection: the result is not known. Read again and
+      // say what the record shows.
+      const fresh = await load();
+      const stored = fresh?.find((vendor) => vendor.vendor_id === id);
+      if (!fresh) {
+        setSaveError('It is not known whether this saved, and the supplier list could not be read again to check.');
+      } else if (!stored) {
+        setSaveError('It is not known whether this saved. The list does not show this supplier.');
+      } else if (sameAsStored(stored, sent)) {
+        setSaveError('It is not known whether this saved. The list now shows this supplier with the values you sent.');
+      } else {
+        setSaveError('It is not known whether this saved. The list shows this supplier with other values than you sent.');
+      }
+      setConflictId(stored ? id : null);
     } finally {
       setIsSaving(false);
     }
@@ -177,13 +275,28 @@ function VendorConsole() {
         </div>
 
         <section className="mt-6 border-2 border-[var(--black)] bg-[var(--canvas-tan-light)] p-4">
-          <h2 className="font-display text-xl font-black tracking-tight">Add or update a supplier</h2>
+          <h2 className="font-display text-xl font-black tracking-tight">
+            {editingVersion === null ? 'Add a supplier' : 'Edit supplier'}
+          </h2>
+          {editingVersion !== null ? (
+            <button
+              type="button" onClick={resetForm} disabled={isSaving}
+              className="mt-2 inline-flex min-h-[44px] items-center border-2 border-[var(--black)] bg-[var(--canvas-tan)] px-3 text-xs font-bold uppercase tracking-[0.12em]"
+            >
+              Start a new supplier
+            </button>
+          ) : null}
 
+          {/* Closed while a save runs, so nothing typed after pressing Save is
+              lost when the form clears. Border and padding off: the look is
+              unchanged. */}
+          <fieldset disabled={isSaving} className="m-0 min-w-0 border-0 p-0">
           <div className="mt-3 grid gap-4 sm:grid-cols-2">
             <label className={LABEL_CLASS}>
               Supplier id
               <input
                 type="text" aria-label="Supplier id" value={vendorId}
+                readOnly={editingVersion !== null}
                 onChange={(e) => setVendorId(e.target.value)}
                 placeholder="everlast"
                 className={FIELD_CLASS}
@@ -294,6 +407,8 @@ function VendorConsole() {
             keeps its passwords, and sign in at the portal link above.
           </p>
 
+          </fieldset>
+
           <button
             type="button" disabled={!canSave}
             onClick={() => { void save(); }}
@@ -304,6 +419,14 @@ function VendorConsole() {
 
           {saveError ? (
             <p className="mt-3 border-l-4 border-[color:var(--rust-500)] bg-[var(--canvas-tan)] px-3 py-2 text-sm">{saveError}</p>
+          ) : null}
+          {conflictId ? (
+            <button
+              type="button" onClick={() => { void openStored(conflictId); }}
+              className="mt-2 inline-flex min-h-[44px] items-center border-2 border-[var(--black)] bg-[var(--canvas-tan)] px-3 text-xs font-bold uppercase tracking-[0.12em]"
+            >
+              {editingVersion === null ? 'Open that supplier' : 'Open it again'}
+            </button>
           ) : null}
           {saved ? (
             <p className="mt-3 border-l-4 border-[var(--black)] bg-[var(--canvas-tan)] px-3 py-2 text-sm">{saved}</p>
@@ -369,6 +492,8 @@ function VendorConsole() {
                   <button
                     type="button"
                     onClick={() => edit(vendor)}
+                    disabled={isSaving}
+                    aria-label={`Edit ${vendor.vendor_name}`}
                     className="inline-flex min-h-[44px] items-center border-2 border-[var(--black)] bg-[var(--canvas-tan)] px-3 text-xs font-bold uppercase tracking-[0.12em]"
                   >
                     Edit

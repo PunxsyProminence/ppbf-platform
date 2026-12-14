@@ -925,7 +925,7 @@ export default function CoachCardsPage() {
                                   {stepOpen ? 'Hide instructions' : 'View instructions'}
                                 </button>
                                 {stepOpen && (
-                                  <CoachInstructionPanel loading={instruction.loading} failed={instruction.failed} opened={instruction.opened} />
+                                  <CoachInstructionPanel loading={instruction.loading} failed={instruction.failed} opened={instruction.opened} chosenScale={step.scale_level} />
                                 )}
                               </div>
                             )}

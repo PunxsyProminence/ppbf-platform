@@ -6,6 +6,7 @@ import {
   listPersonalGoals,
   listRecognitionsForAthlete,
   type PersonalGoal,
+  type RecognitionCursor,
 } from './achievements';
 import type { PilotRole } from './contracts';
 import { query } from './db';
@@ -105,11 +106,13 @@ export interface EarnedItems {
   milestones: EarnedMilestone[];
   recognitions: EarnedRecognition[];
   /**
-   * True when the newest RECOGNITION_PAGE_MAX recognitions came back, so older
-   * ones may exist that are not in the list. The page says so rather than
-   * presenting a cut list as complete.
+   * True when the read found an older recognition than the newest
+   * RECOGNITION_PAGE_MAX it returned (a row past the page, not a guess from the
+   * length). The page says so rather than presenting a cut list as complete.
    */
   recognitions_capped: boolean;
+  /** Where "Show older" starts (the recognition route's `before_` pair); null when nothing is older. */
+  recognitions_next: RecognitionCursor | null;
   goals_reached: EarnedGoal[];
   one_percent_club: ConfirmedMembership[];
 }
@@ -218,14 +221,15 @@ export async function readEarnedItems(params: {
       note: award.note,
       awarded_at: award.awarded_at,
     })),
-    recognitions: recognitions.map((recognition) => ({
+    recognitions: recognitions.items.map((recognition) => ({
       recognition_id: recognition.recognition_id,
       coach_display_name: recognition.coach_display_name,
       kind: recognition.kind,
       note: recognition.note,
       created_at: recognition.created_at,
     })),
-    recognitions_capped: recognitions.length >= RECOGNITION_PAGE_MAX,
+    recognitions_capped: recognitions.next !== null,
+    recognitions_next: recognitions.next,
     goals_reached: goals
       .filter(isReached)
       .sort((a, b) => newestFirst(a.reached_at, b.reached_at))

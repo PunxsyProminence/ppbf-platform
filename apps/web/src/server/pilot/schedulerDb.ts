@@ -10,6 +10,7 @@ import { findRegistrationBlockingHold } from './trainingHolds';
 import { coachDisplayNameFor } from '@/src/shared/coachDisplayName';
 
 import { classCancelRefusal, coverTakenAtMs, type CancelActor, type CancelRefusal } from './schedulerCancelRule';
+import { type SchedulerReadScope } from './schedulerReadScope';
 import { SESSION_MAX_MINUTES } from './sessionLength';
 
 export type SchedulerRole = 'athlete' | 'parent' | 'coach' | 'organization_admin' | 'admin';
@@ -29,13 +30,19 @@ export interface SchedulerClass {
   updated_at: string;
   // The session plan this class runs (lane W4-5 SP-3); null = none. Only
   // createSchedulerClasses writes it; neither listSchedulerStore nor
-  // getSchedulerClassById selects it.
+  // getSchedulerClassById selects it (listSchedulerStore selects the id of the
+  // plan's NEWEST version instead, as plan_script_id below).
   script_id?: string | null;
   // The NAME of that plan (newest version of its lineage, as the coach's class
   // screen reads it), or null for none. Read only by listSchedulerStore, which
   // feeds one route; a family reader never gets it (familyClass is an
   // allowlist) -- LISTWORDS-1 D12, an AI decision under Jason's 2026-12-11 words.
   plan_name?: string | null;
+  // The id of that same newest version (BOARDCLASS-1 PR b), from the same row as
+  // plan_name, so the coach board can read the plan's steps for the next class.
+  // Read only by listSchedulerStore; staff only, like plan_name (familyClass is
+  // an allowlist, so no family reader gets it).
+  plan_script_id?: string | null;
   // The coaching request whose approval booked this class as a private session
   // (SCHED-1 22B-F1, Overwatch Q3 = A on #2597), or null for an ordinary class.
   // Only approveCoachingRequestWithSession writes it. A marked class takes no
@@ -96,23 +103,48 @@ export interface SchedulerStore {
   attendance: SchedulerAttendance[];
 }
 
-export async function listSchedulerStore(organizationId: string): Promise<SchedulerStore> {
+export async function listSchedulerStore(
+  organizationId: string,
+  scope: SchedulerReadScope = { kind: 'all' },
+): Promise<SchedulerStore> {
+  /* The narrowing is SQL, so rows outside the scope are never read. $2 is the
+     scope's one value; a whole read passes no $2 and runs the same SQL as
+     before. Registrations and marks follow the classes read, in the same
+     organization. */
+  const params: unknown[] = scope.kind === 'all' ? [organizationId] : [organizationId, scope.kind === 'from' ? scope.fromInstant : scope.classId];
+  const classScope = scope.kind === 'from'
+    ? 'and c.end_at > $2::timestamptz'
+    : scope.kind === 'class' ? 'and c.class_id = $2' : '';
+  const classIdsInScope = scope.kind === 'from'
+    ? 'select k.class_id from pilot.scheduler_classes k where k.organization_id = $1 and k.end_at > $2::timestamptz'
+    : 'select k.class_id from pilot.scheduler_classes k where k.organization_id = $1 and k.class_id = $2';
+  const rowScope = scope.kind === 'all' ? '' : `and class_id in (${classIdsInScope})`;
+  const requestScope = scope.kind === 'class'
+    ? `and request_id in (
+         select k.coaching_request_id from pilot.scheduler_classes k
+          where k.organization_id = $1 and k.class_id = $2 and k.coaching_request_id is not null
+       )`
+    : '';
   const [classes, registrations, coachingRequests, attendance] = await Promise.all([
     query<SchedulerClass>(
       `select c.class_id, c.title, c.start_at::text, c.end_at::text, c.location, c.capacity,
               c.scheduled_by_account_id, c.coach_account_id, c.covering_coach_account_id,
               c.status, c.created_at::text, c.updated_at::text, c.coaching_request_id,
-              (select s.name
-                 from pilot.session_scripts linked
-                 join pilot.session_scripts s
-                   on s.organization_id = linked.organization_id and s.lineage_id = linked.lineage_id
-                where linked.organization_id = c.organization_id and linked.script_id = c.script_id
-                order by s.version desc
-                limit 1) as plan_name
+              head.name as plan_name, head.script_id as plan_script_id
        from pilot.scheduler_classes c
+       left join lateral (
+         select s.name, s.script_id
+           from pilot.session_scripts linked
+           join pilot.session_scripts s
+             on s.organization_id = linked.organization_id and s.lineage_id = linked.lineage_id
+          where linked.organization_id = c.organization_id and linked.script_id = c.script_id
+          order by s.version desc
+          limit 1
+       ) head on true
        where c.organization_id = $1
+         ${classScope}
        order by c.start_at asc, c.created_at desc`,
-      [organizationId],
+      params,
     ),
     // Scope B: a deleted athlete's registrations, coaching requests and
     // attendance are marked deleted with them, for every role this store
@@ -125,8 +157,9 @@ export async function listSchedulerStore(organizationId: string): Promise<Schedu
        from pilot.scheduler_registrations
        where organization_id = $1
          and ${athleteNotDeletedSql('pilot.scheduler_registrations')}
+         ${rowScope}
        order by created_at desc`,
-      [organizationId],
+      params,
     ),
     query<SchedulerCoachingRequest>(
       `select request_id, athlete_id, requested_by_role, requested_by_account_id,
@@ -135,8 +168,9 @@ export async function listSchedulerStore(organizationId: string): Promise<Schedu
        from pilot.scheduler_coaching_requests
        where organization_id = $1
          and ${athleteNotDeletedSql('pilot.scheduler_coaching_requests')}
+         ${requestScope}
        order by created_at desc`,
-      [organizationId],
+      scope.kind === 'class' ? params : [organizationId],
     ),
     query<SchedulerAttendance>(
       `select attendance_id, class_id, athlete_id, status, method,
@@ -145,8 +179,9 @@ export async function listSchedulerStore(organizationId: string): Promise<Schedu
        from pilot.scheduler_attendance
        where organization_id = $1
          and ${athleteNotDeletedSql('pilot.scheduler_attendance')}
+         ${rowScope}
        order by checked_in_at desc`,
-      [organizationId],
+      params,
     ),
   ]);
 

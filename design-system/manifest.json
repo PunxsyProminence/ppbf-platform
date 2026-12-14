@@ -54,6 +54,12 @@
       "tokensDeclared": 12
     },
     {
+      "path": "current/ppbf-class-board.css",
+      "role": "current",
+      "note": "Golden Era V1, the current look (../docs/GOLDEN-ERA-V1-CONTRACT.md).",
+      "tokensDeclared": 0
+    },
+    {
       "path": "current/ppbf-theme.css",
       "role": "seam",
       "note": "The theme seam: the one import that decides the look.",
@@ -307,7 +313,7 @@
       "group": "Foundations",
       "name": "Palette",
       "subtitle": "Hide, brass and bone ramps + the four-rung status ladder",
-      "bytes": 9932
+      "bytes": 10087
     },
     {
       "path": "foundations/patterns.html",
@@ -336,6 +342,13 @@
       "name": "Training Card",
       "subtitle": "One stamp per logged session, milestone seals on the Fibonacci series — a record, not a score, and deliberately not a streak",
       "bytes": 17875
+    },
+    {
+      "path": "components/class-board.html",
+      "group": "Components",
+      "name": "Class board",
+      "subtitle": "The coach's live chalkboard: board, step lines, chalk tray, running step, stopwatch, brass plate, in every state. Generated from apps/web/components/class-board; do not hand-edit.",
+      "bytes": 151715
     },
     {
       "path": "components/forms.html",
@@ -409,9 +422,9 @@
     }
   ],
   "counts": {
-    "previews": 19,
+    "previews": 20,
     "foundations": 9,
-    "components": 3,
+    "components": 4,
     "screens": 7
   }
 }
