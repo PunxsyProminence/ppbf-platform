@@ -245,7 +245,11 @@ function withoutLaneHw(files: Record<string, string>): Record<string, string> {
     out[name] = rewrite(files[name], (row) => !hwDrillIds.has(row.drill_id) && !(row.source_ref ?? '').startsWith(HW_SOURCE));
   }
   out[TEMPLATES_CSV] = rewrite(files[TEMPLATES_CSV], (row) => !hwTemplateIds.has(row.template_id));
-  out[ITEMS_CSV] = rewrite(files[ITEMS_CSV], (row) => !hwTemplateIds.has(row.template_id));
+  // A P1CONTENT-1 page (2026-12-14, after lane HW) that links a lane HW drill does so by its own choice, labelled by
+  // its items draft mark; the drill goes with lane HW, so that step goes too. None of PR d's pages links one (PR a's
+  // Strength page links the Glute bridge as its step 2).
+  out[ITEMS_CSV] = rewrite(files[ITEMS_CSV], (row) => !hwTemplateIds.has(row.template_id)
+    && !(P1CONTENT_PAGES.includes(row.template_id) && hwDrillIds.has(row.drill_id)));
   return out;
 }
 /**
@@ -291,6 +295,19 @@ function withoutLaneRs(files: Record<string, string>): Record<string, string> {
  * with the rest of lane W4-8, so the stripped files drop each such step (the pre-lane files had no such link).
  */
 const CONTENT1_DRAFT = 'AI draft, lane CONTENT-1';
+const P1CONTENT_DRAFT = 'AI draft, lane P1CONTENT-1';
+/**
+ * The P1CONTENT-1 pages whose lane W4-8 (and lane HW) links are the lane's own choice, new pages and rewrites alike:
+ * exactly PR d's 11 (docs/content-review/phase1/PHASE1_PAGES_D_IDS.md). With PR a (#2748) the list is the two joined.
+ * A new page did not exist before lane W4-8 at all: it has stage_keys, so beforeFiles() leaves it out and the first case
+ * counts it among the new templates (backboneTemplateIds, read from the files); only its steps on lane W4-8 drills are
+ * dropped here, so the rest of the page plans as written. A rewritten page is a T1 Backbone template, counted the same way.
+ */
+const P1CONTENT_PAGES = [
+  'wtp_13859f719dd656', 'wtp_2a46bb0b7f2b98', 'wtp_42fb02a15e1899', 'wtp_5d852e1b01bd44', 'wtp_98ea97d14080c3', // new
+  'wtp_df6a83de907263', 'wtp_f56ec03e8566f4', // new
+  'wtp_43010f10a6b0b3', 'wtp_5303f3ce867b0c', 'wtp_6664906527b540', 'wtp_d359ba85193b3b', // rewritten
+].sort();
 const LANE_W48_CONTACT: Record<string, Record<number, string>> = { wtp_c2c4bec001a56b: { 1: 'none' } };
 const LANE_W48_LINE = /typed line of (?:wtp_[0-9a-f]{14} step \d+)(?:, wtp_[0-9a-f]{14} step \d+)*: '([^]*)'$/;
 function withoutLaneW48(files: Record<string, string>): Record<string, string> {
@@ -325,9 +342,20 @@ function withoutLaneW48(files: Record<string, string>): Record<string, string> {
     const contact = LANE_W48_CONTACT[row.template_id]?.[Number(row.ordinal)] ?? row.contact_level;
     return { ...row, drill_id: '', free_text_drill: heldInTitle ? '' : line, duration_minutes: timed ? '' : row.duration_minutes, contact_level: contact };
   };
+  // The Phase 1 pages (lane P1CONTENT-1) whose lane W4-8 links that lane chose, not lane W4-8: they carry the lane's
+  // items label and no lane drill_id label. Boxing skill keeps its lane label (its linked steps are still the ones the
+  // lane drills name), so it is stripped the lane's way, below.
+  const isRewrite = (labels: { items?: { draft?: unknown; drill_id?: unknown } }) => {
+    const draft = String(labels.items?.draft ?? '');
+    return draft.startsWith(CONTENT1_DRAFT) || (draft.startsWith(P1CONTENT_DRAFT) && labels.items?.drill_id === undefined);
+  };
   const content1Templates = new Set(rowsOf(files[TEMPLATES_CSV])
-    .filter((row) => String(JSON.parse(row.field_labels || '{}').items?.draft ?? '').startsWith(CONTENT1_DRAFT))
+    .filter((row) => isRewrite(JSON.parse(row.field_labels || '{}')))
     .map((row) => row.template_id));
+  const p1Matched = [...content1Templates].filter((id) => String(JSON.parse(rowsOf(files[TEMPLATES_CSV]).find((row) => row.template_id === id)!.field_labels).items?.draft ?? '').startsWith(P1CONTENT_DRAFT)).sort();
+  if (JSON.stringify(p1Matched) !== JSON.stringify(P1CONTENT_PAGES)) {
+    throw new Error(`P1CONTENT-1 pages stripped the lane's way: ${p1Matched.join(', ')}; expected ${P1CONTENT_PAGES.join(', ')}`);
+  }
   const linkedTemplates = new Set(rowsOf(files[ITEMS_CSV]).filter((row) => laneDrills.has(row.drill_id)).map((row) => row.template_id));
   const unlabelled = (row: Row): Row => {
     if (!linkedTemplates.has(row.template_id)) return row;
