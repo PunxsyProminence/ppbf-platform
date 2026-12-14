@@ -283,6 +283,8 @@ describe('edit_class: how each outcome is answered', () => {
     ['cover_too_recent', 403, 'A cover taken in the last hour cannot change this class. Its coach or the office can.'],
     ['private_session_office', 403, 'Only the office can change a private session.'],
     ['coach_office_only', 403, 'Only the office can change who coaches a class.'],
+    // 36-F4, App Overwatch's words on #2738.
+    ['time_passed', 400, 'That time has already passed. Pick a later one.'],
   ])('%s answers %i with its reason', async (refusal, status, message) => {
     mockEdit.mockResolvedValue({ outcome: 'refused', refusal });
     const res = await edit({ location: 'Ring two' });
