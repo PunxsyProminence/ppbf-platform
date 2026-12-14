@@ -24,7 +24,7 @@ People, reports and times in it are made up. Confirm every code line it cites at
 7. **The parts are for the whole app, not only this board.** The look goes to every page later, area by area (OD-2026-10-08-011, ruling 3), and the gym TV may use them. So contact level, coach notes, holds and anything about health are optional in every part. Without them the part still looks finished and leaves no gap.
 8. **A day with nothing to show** has a gym saying or boxing quote on the board, with the status line under it (OD-2026-10-03-010, OD-2026-10-03-015). Take it the way `components/Chalkboard.tsx` does: the quotes library, and the gym's own sayings when that is empty or not read. The design does not show this.
 9. **The failed-read and reduced-motion table in `PACKAGE.md` is the standard**, with one change. It turns Start, Next and End off until a read works again. The class screen today keeps those taps and sends them when the wifi is back (`src/lib/saveQueue.ts`), and a coach with bad wifi must still be able to run and end the class. So keep exactly what each button does today with no connection, and say "kept, not saved yet". Where a press would move a class that has already moved on another screen, the server refuses it and the board says so, as now.
-10. **Rounds come only from the round timer the coach sets.** Plan steps hold no rounds, so the design's "Round 1 of 2" is wrong for the app. With no round timer, show the plan time left.
+10. **Rounds come only from the round timer the coach sets.** Plan steps hold no rounds, so the design's "Round 1 of 2" is wrong for the app. With no round timer, show the plan time left. In the part, the round line is a value it may or may not be given.
 11. **A step with no set minutes** says "You set the time" on coach screens and never counts down. LIVEMIN-1 (#2747, #2751) is making that true in the data and on the class screen. Use its `minutes_set`; never add a second fix.
 
 ## PR a: the parts (start now, no plan needed)
@@ -46,6 +46,8 @@ New files only, so it collides with nobody.
 Starts from a main that holds PR a and both BOARDCLASS-1 PRs (today's class, then its steps, in today's look). Files: `components/CoachFloorFocus.tsx`, `components/CoachWorkspace.tsx`.
 - The board takes the place of the floor panel at the top. Its before, after and no-class views, with the reads the page already makes.
 - List every control and every line the floor panel has today, and where each one is on the new board. Nothing is lost.
+- It must look like one screen with the running board (PR c): same frame, same places, same header on both pages. Start and End change what is written on the board, not the room around it. End lands on this board's "after" view.
+- Opened while a class runs, it shows the running step and one button back to the class. It never shows Start for a class already under way. It keeps its own 2-minute reads and shows the time of the last one, so nobody takes them for live.
 - The needles: Here, Seats, Readings. Name the read behind each one. Where the page has no such read yet, leave the dial out and say so.
 
 ## PR c: the class runs on the board, with the live reads (plan first)
@@ -62,6 +64,12 @@ Starts from a main that holds PR b, LIVEMIN-1 PR b and WEEKONE-1 PR b, which edi
 - It writes nothing, and no audit row per read. At main `9c28f4c1` the reads it joins (`training-holds`, `coach/medical-restrictions`, `coach/pain-reports`, `escalations`) write none. Check that again; if one does by then, stop and ask.
 - The same role checks and the same athletes as the lists it replaces. It carries names and kinds only. Pain-report notes are not in its answer (OD-2026-11-23-006), not just left off the screen.
 - A new route, so it goes on the API list that the tests check.
+
+**Done when (PR c).**
+- What needs the coach is on the running board: new alerts, family reports and escalations included, the red bag's count, "Check before contact", and the yellow strip. A coach who stays on this page for an hour misses nothing that the coach home would have shown. Opening an alert does not clear it; Handled does.
+- The coach home, opened during the class, shows the running step and the way back, and offers no Start for it.
+- A second device shows the same step.
+- Nothing the class screen can do today is lost, with or without a connection.
 
 ## Later, each with its own plan
 
