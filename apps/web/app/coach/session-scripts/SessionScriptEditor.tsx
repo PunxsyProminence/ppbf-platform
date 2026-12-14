@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import type { KeyboardEvent } from 'react';
 
 import BlockDrillPicker, { type PickableDrill } from './BlockDrillPicker';
 import CopyBlockPicker, { type CopiedBlock } from './CopyBlockPicker';
@@ -265,7 +264,9 @@ function finishEnd<T extends BlockDraft>(plan: readonly T[], blockId: string, va
  * The start typed for a step not set that came with none (startOpen). Whatever hangs on the start
  * follows it (Overwatch on #2751, 08:57Z): an end the coach typed is kept as typed; a half-typed end
  * is read again against the new start; otherwise the unseen end is the start plus the placeholder
- * length, and the step stays not set. The steps below are re-timed from its end, as after finishEnd.
+ * length, and the step stays not set. Nothing below it moves, as when the start of a step with set
+ * minutes is typed: it is read at every key, so a key on the way ("2" of "20") must not re-time the
+ * plan (Overwatch on #2774, 09:32Z). Typing its end re-times the steps below, through finishEnd.
  */
 function typeOpenStart<T extends BlockDraft>(plan: readonly T[], blockId: string, value: string): T[] {
   const index = plan.findIndex((block) => block.block_id === blockId);
@@ -273,7 +274,7 @@ function typeOpenStart<T extends BlockDraft>(plan: readonly T[], blockId: string
   const block = { ...plan[index], start: value };
   const next = plan.slice();
   next[index] = block.typed ? block : readEnd(block, block.half ?? '');
-  return retime(plan, next, index);
+  return next;
 }
 
 export default function SessionScriptEditor({
@@ -307,19 +308,14 @@ export default function SessionScriptEditor({
       contact: block.contact_level,
     })),
   );
-  // The box of a step not set that the coach is typing in, as typed: its end, or the start of one that
-  // came with none. Only that box changes until it is finished (finishEnd, typeOpenStart), so a number
-  // on the way to the one meant never re-times the plan (the follow-up's reviewer).
-  type OpenBox = { blockId: string; field: 'start' | 'end'; value: string };
-  const [open, setOpen] = useState<OpenBox | null>(null);
-  const finished = (plan: BlockDraft[], box: OpenBox) => (box.field === 'end'
-    ? finishEnd(plan, box.blockId, box.value)
-    : typeOpenStart(plan, box.blockId, box.value));
+  // The end box of a step not set that the coach is typing in, as typed: only that box changes
+  // until it is finished (finishEnd).
+  const [open, setOpen] = useState<{ blockId: string; value: string } | null>(null);
   // The plan with the open box finished. Every action that reads the plan reads this, so a tap that
   // does not take the focus away (a tablet) still acts on the plan after that box (App Overwatch).
   const settled = (): BlockDraft[] => {
     if (!open) return blocks;
-    const plan = finished(blocks, open);
+    const plan = finishEnd(blocks, open.blockId, open.value);
     setOpen(null);
     setBlocks(plan);
     return plan;
@@ -338,12 +334,15 @@ export default function SessionScriptEditor({
     if (inFlight.current) return;
     const block = blocks.find((one) => one.block_id === blockId);
     if (!block) return;
-    // The start of a step not set is never typed (the coach types one number, its end), unless it came with none.
-    if (field === 'start' && !block.minutesSet && !block.startOpen) return;
-    if (field !== 'label' && !block.minutesSet) {
+    if (field === 'end' && !block.minutesSet) {
       // Only this box changes while it is typed in; another open box is finished first.
-      if (open && (open.blockId !== blockId || open.field !== field)) setBlocks(finished(blocks, open));
-      setOpen({ blockId, field, value });
+      if (open && open.blockId !== blockId) setBlocks(finishEnd(blocks, open.blockId, open.value));
+      setOpen({ blockId, value });
+      return;
+    }
+    // The start of a step not set is never typed (the coach types one number, its end), unless it came with none.
+    if (field === 'start' && !block.minutesSet) {
+      if (block.startOpen) setBlocks(typeOpenStart(settled(), blockId, value));
       return;
     }
     const plan = settled();
@@ -351,15 +350,8 @@ export default function SessionScriptEditor({
       ? { ...one, [field]: value, ...(field !== 'label' && one.minutesSet ? { owned: true } : {}) }
       : one)));
   };
-  const leave = (blockId: string, field: 'start' | 'end') => {
-    if (open?.blockId === blockId && open.field === field) settled();
-  };
-  // Enter finishes the box (and does not save), so the plan is re-timed before Save.
-  const enterLeaves = (blockId: string, field: 'start' | 'end') => (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Enter' && !event.nativeEvent.isComposing && open?.blockId === blockId && open.field === field) {
-      event.preventDefault();
-      leave(blockId, field);
-    }
+  const leave = (blockId: string) => {
+    if (open?.blockId === blockId) settled();
   };
 
   // Keyboard focus: a button that was pressed can become disabled or leave the
@@ -595,7 +587,7 @@ export default function SessionScriptEditor({
   // The end box as shown: the box being typed in as typed, a half-typed end as typed, a typed end,
   // and empty for a step not set whose end is not typed (never its placeholder minutes).
   const endShown = (block: BlockDraft): string => {
-    if (open?.blockId === block.block_id && open.field === 'end') return open.value;
+    if (open?.blockId === block.block_id) return open.value;
     if (block.minutesSet || block.typed) return block.end;
     return block.half ?? '';
   };
@@ -650,11 +642,9 @@ export default function SessionScriptEditor({
                   type="text"
                   className="input"
                   inputMode="numeric"
-                  value={open?.blockId === block.block_id && open.field === 'start' ? open.value : block.start}
+                  value={block.start}
                   readOnly={busy || (!block.minutesSet && !block.startOpen)}
                   onChange={(event) => change(block.block_id, 'start', event.target.value)}
-                  onBlur={() => leave(block.block_id, 'start')}
-                  onKeyDown={enterLeaves(block.block_id, 'start')}
                 />
               </label>
               <label className="field w-[8rem]">
@@ -667,8 +657,14 @@ export default function SessionScriptEditor({
                   readOnly={busy}
                   aria-describedby={!block.minutesSet && !block.typed ? `${block.block_id}:unset` : undefined}
                   onChange={(event) => change(block.block_id, 'end', event.target.value)}
-                  onBlur={() => leave(block.block_id, 'end')}
-                  onKeyDown={enterLeaves(block.block_id, 'end')}
+                  onBlur={() => leave(block.block_id)}
+                  onKeyDown={(event) => {
+                    // Enter finishes this box (and does not save), so the plan is re-timed before Save.
+                    if (event.key === 'Enter' && !event.nativeEvent.isComposing && open?.blockId === block.block_id) {
+                      event.preventDefault();
+                      leave(block.block_id);
+                    }
+                  }}
                 />
               </label>
               {/* Kept in place, unseen, once the end is typed: leaving the box happens on mousedown, so the
