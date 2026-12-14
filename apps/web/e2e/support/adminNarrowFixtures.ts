@@ -220,6 +220,7 @@ function escalationRows() {
 /* -------------------------------------------------------------- feedback */
 
 const TRIAGE_STATUSES = ['new', 'triaged', 'planned', 'declined', 'done'] as const;
+const CLOSED_STATUSES: ReadonlySet<string> = new Set(['done', 'declined']);
 const FEEDBACK_KINDS = ['bug', 'frustration', 'idea', 'other'] as const;
 const SUBMITTER_ROLES = ['athlete', 'parent', 'coach', 'staff', 'volunteer', 'athlete', 'parent', 'coach'] as const;
 
@@ -587,12 +588,15 @@ export const ADMIN_NARROW_PAGES: ReadonlyArray<AdminNarrowPage> = [
     path: '/admin/feedback',
     routes: {
       ...HEADER_ROUTES,
-      // POST on mount (a read with a body), answered the same way.
+      // POST on mount (a read with a body), answered the same way. The page
+      // asks for the gym's queue: open reports in items, closed ones apart.
       '/api/pilot/feedback/list': {
         ok: true,
         scope: 'organization',
         organization_id: id('org', 1),
-        items: feedbackItems(),
+        items: feedbackItems().filter((item) => !CLOSED_STATUSES.has(item.triage_status)),
+        closed: feedbackItems().filter((item) => CLOSED_STATUSES.has(item.triage_status)),
+        closed_more: false,
       },
     },
     expectText: NAMES[0],

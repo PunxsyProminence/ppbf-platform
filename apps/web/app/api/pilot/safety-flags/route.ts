@@ -6,15 +6,18 @@ import { NotFoundError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal, requireRole } from '@/src/server/pilot/http';
 import {
   getSafetyFlagById,
-  listOpenSafetyFlags,
+  listOpenSafetyFlagsWithSubjects,
   raiseSafetyFlag,
   resolveSafetyFlag,
   type SafetyFlagClass,
   type SafetyFlagResolution,
   type SafetyFlagRow,
   type SafetyFlagSeverity,
+  type SafetyFlagSubjectFacts,
   type SafetyFlagTriggeredBy,
 } from '@/src/server/pilot/safetyFlags';
+import { getStaffDisplayName } from '@/src/server/pilot/achievements';
+import { canCarryStaffDisplayName } from '@/src/shared/staffDisplayName';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 
 export const runtime = 'nodejs';
@@ -67,10 +70,10 @@ function isQueueCoach(principal: PilotPrincipal): boolean {
  * have accounts too -- so admitting person-subject rows on role alone would
  * reopen the same disclosure through the other column.
  */
-async function coachVisibleFlags(
+async function coachVisibleFlags<T extends SafetyFlagRow>(
   principal: PilotPrincipal,
-  flags: SafetyFlagRow[],
-): Promise<SafetyFlagRow[]> {
+  flags: T[],
+): Promise<T[]> {
   const athleteIds = flags
     .map((flag) => flag.athlete_id)
     .filter((athleteId): athleteId is string => athleteId !== null);
@@ -83,6 +86,45 @@ async function coachVisibleFlags(
       ? accessible.has(flag.athlete_id)
       : flag.person_account_id === principal.accountId
   ));
+}
+
+/** The facts the GET reads to word a subject; none of them is sent. */
+const SUBJECT_FACT_KEYS: ReadonlyArray<keyof SafetyFlagSubjectFacts> = [
+  'subject_athlete_found',
+  'subject_athlete_name',
+  'subject_athlete_deleted',
+  'subject_person_role',
+  'subject_person_is_athlete_login',
+];
+
+/**
+ * The words that say who a flag is about (SAFEQUEUE-1). Never an account id
+ * and never anything made from a sign-in address for someone who is not staff
+ * (OD-2026-10-06-025, "Show coach name, hide ID"). Staff are named through the
+ * house lookup; its null means "no name", read here as such rather than as its
+ * list floor, which would read as if the flag were about the office. Called
+ * only for rows the caller already may see.
+ */
+async function subjectLabel(
+  organizationId: string,
+  flag: SafetyFlagRow & SafetyFlagSubjectFacts,
+  staffNames: Map<string, string | null>,
+): Promise<string> {
+  const isAthleteSubject = flag.athlete_id !== null || flag.subject_person_is_athlete_login || flag.subject_athlete_found;
+  if (isAthleteSubject) {
+    if (flag.subject_athlete_deleted) return 'About an athlete whose record was deleted';
+    return flag.subject_athlete_name ? `About ${flag.subject_athlete_name}` : 'About an athlete with no name on record';
+  }
+  const role = flag.subject_person_role;
+  if (flag.person_account_id && role && canCarryStaffDisplayName(role)) {
+    if (!staffNames.has(flag.person_account_id)) {
+      staffNames.set(flag.person_account_id, await getStaffDisplayName(organizationId, flag.person_account_id));
+    }
+    const name = staffNames.get(flag.person_account_id);
+    return name ? `About ${name}` : 'About a person with no name on record';
+  }
+  if (role === 'parent') return 'About a parent with no name on record';
+  return 'About a person with no name on record';
 }
 
 export async function GET(request: NextRequest) {
@@ -101,15 +143,25 @@ export async function GET(request: NextRequest) {
       await assertCoachReachesAthlete(principal.organizationId, athleteId);
     }
 
-    const flags = await listOpenSafetyFlags(principal.organizationId, {
+    const flags = await listOpenSafetyFlagsWithSubjects(principal.organizationId, {
       flagClass: (searchParams.get('flag_class') as SafetyFlagClass | null) ?? undefined,
       severity: (searchParams.get('severity') as SafetyFlagSeverity | null) ?? undefined,
       athleteId,
     });
 
-    return NextResponse.json({
-      flags: isQueueCoach(principal) ? await coachVisibleFlags(principal, flags) : flags,
-    });
+    // Who sees which row is decided first, on exactly the rows and fields it
+    // always saw; names are made only for the rows that survive it, and the
+    // facts behind them never leave the server.
+    const visible = isQueueCoach(principal) ? await coachVisibleFlags(principal, flags) : flags;
+    const staffNames = new Map<string, string | null>();
+    const named: Array<SafetyFlagRow & { subject_label: string }> = [];
+    for (const flag of visible) {
+      const row: SafetyFlagRow & Partial<SafetyFlagSubjectFacts> = { ...flag };
+      for (const key of SUBJECT_FACT_KEYS) delete row[key];
+      named.push({ ...row, subject_label: await subjectLabel(principal.organizationId, flag, staffNames) });
+    }
+
+    return NextResponse.json({ flags: named });
   } catch (error) {
     return jsonError(error);
   }

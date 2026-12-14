@@ -123,7 +123,7 @@ export interface FeedbackQueueFilter {
 // when it removes the athlete, so a purged child's rows carry no athlete name
 // and a new child given the same athlete_id is never put on them. The owner's
 // de-identified statement below is unchanged.
-const ORGANIZATION_FEEDBACK_SQL = `
+const ORGANIZATION_FEEDBACK_SELECT = `
   select s.submission_id,
          s.organization_id,
          s.submitted_by_account_id,
@@ -143,7 +143,9 @@ const ORGANIZATION_FEEDBACK_SQL = `
   left join pilot.athletes athlete
     on athlete.athlete_id = account.athlete_id
    and athlete.organization_id = s.organization_id
-  where s.organization_id = $1
+`;
+
+const ORGANIZATION_FEEDBACK_SQL = `${ORGANIZATION_FEEDBACK_SELECT}  where s.organization_id = $1
     and ($2::text is null or s.route = $2)
     and ($3::text is null or s.triage_status = $3)
     and (s.triage_status not in ('done', 'declined')
@@ -276,6 +278,56 @@ export async function listOrganizationFeedback(
     filter.triageStatus ?? null,
     clampLimit(filter.limit),
   ]);
+}
+
+/* THE GYM'S OWN QUEUE, AS ITS PAGE SHOWS IT (SAFEQUEUE-1). Open reports come
+   whole, so an older open safeguarding report can never be pushed off by closed
+   ones; closed reports come after, newest first, cut at a number the caller
+   gives, with one row more read so the page can say there are more. The
+   deleted-writer rule applies to closed rows exactly as in
+   ORGANIZATION_FEEDBACK_SQL (OD-2026-09-30-004). Same columns, same joins. */
+export const FEEDBACK_CLOSED_LIST_LIMIT = 100;
+
+// One statement, so the open and the closed part are one snapshot: a report
+// closed or re-opened while the page reads is in exactly one of them.
+const ORGANIZATION_FEEDBACK_QUEUE_SQL = `
+  select * from (
+    select q.*, 0 as queue_part,
+           row_number() over (
+             order by case when q.route = 'safeguarding' then 0 else 1 end, q.created_at desc, q.submission_id
+           ) as queue_position
+    from (${ORGANIZATION_FEEDBACK_SELECT}  where s.organization_id = $1
+        and s.triage_status in ('new', 'triaged', 'planned')) q
+    union all
+    select q.*, 1 as queue_part,
+           row_number() over (order by q.created_at desc, q.submission_id) as queue_position
+    from (${ORGANIZATION_FEEDBACK_SELECT}  where s.organization_id = $1
+        and s.triage_status in ('done', 'declined')
+        and ${submissionWriterNotDeletedSql('s', 'submitted_by_account_id', 'submitted_by_role')}) q
+  ) queue
+  where queue_part = 0 or queue_position <= $2
+  order by queue_part, queue_position`;
+
+export async function listOrganizationFeedbackQueue(
+  organizationId: string,
+): Promise<{ open: OrganizationFeedbackItem[]; closed: OrganizationFeedbackItem[]; closedMore: boolean }> {
+  const rows = await query<OrganizationFeedbackItem & { queue_part: number; queue_position: string | number }>(
+    ORGANIZATION_FEEDBACK_QUEUE_SQL,
+    [organizationId, FEEDBACK_CLOSED_LIST_LIMIT + 1],
+  );
+  const strip = (row: (typeof rows)[number]): OrganizationFeedbackItem => {
+    const item: Partial<(typeof rows)[number]> = { ...row };
+    delete item.queue_part;
+    delete item.queue_position;
+    return item as OrganizationFeedbackItem;
+  };
+  const open = rows.filter((row) => row.queue_part === 0).map(strip);
+  const closed = rows.filter((row) => row.queue_part === 1).map(strip);
+  return {
+    open,
+    closed: closed.slice(0, FEEDBACK_CLOSED_LIST_LIMIT),
+    closedMore: closed.length > FEEDBACK_CLOSED_LIST_LIMIT,
+  };
 }
 
 // Every gym's queue, de-identified. Reserved for the platform owner.

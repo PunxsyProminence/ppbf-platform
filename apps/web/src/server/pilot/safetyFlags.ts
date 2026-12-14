@@ -202,6 +202,69 @@ export async function listOpenSafetyFlags(
   );
 }
 
+/** What the open-flag board needs to name a flag's subject (SAFEQUEUE-1). */
+export interface SafetyFlagSubjectFacts {
+  /** The athlete the flag is about: its own athlete_id, else the athlete the subject login belongs to. */
+  subject_athlete_found: boolean;
+  /** Null when there is no athlete row, or it is marked deleted: a deleted athlete lends no name. */
+  subject_athlete_name: string | null;
+  subject_athlete_deleted: boolean;
+  /** The subject login's role in this gym (active membership, else its home role here); null if neither. */
+  subject_person_role: string | null;
+  /** True when the subject login belongs to an athlete of this gym (link may since be cleared). */
+  subject_person_is_athlete_login: boolean;
+}
+
+/**
+ * listOpenSafetyFlags with the facts that name each row's subject, read in the
+ * same statement. Same rows, same order (flag_id added as a tie-break), so the
+ * caller's per-row visibility filter sees exactly what it saw before; the
+ * caller names only the rows that filter keeps. listOpenSafetyFlags stays as it
+ * is for its other reader (safetyReview.ts).
+ */
+export async function listOpenSafetyFlagsWithSubjects(
+  organizationId: string,
+  filter: { flagClass?: SafetyFlagClass; severity?: SafetyFlagSeverity; athleteId?: string } = {},
+): Promise<Array<SafetyFlagRow & SafetyFlagSubjectFacts>> {
+  const fields = FLAG_FIELDS.split(',').map((field) => `f.${field.trim()}`).join(', ');
+  return query<SafetyFlagRow & SafetyFlagSubjectFacts>(
+    `select ${fields},
+            subject_athlete.athlete_id is not null as subject_athlete_found,
+            case when subject_athlete.deleted_at is null then nullif(btrim(subject_athlete.full_name), '') end
+              as subject_athlete_name,
+            coalesce(subject_athlete.deleted_at is not null, false) as subject_athlete_deleted,
+            coalesce(
+              subject_membership.role,
+              case when subject_account.organization_id = f.organization_id then subject_account.role end
+            ) as subject_person_role,
+            coalesce(subject_account.organization_id = f.organization_id
+                     and (subject_account.role = 'athlete' or subject_account.athlete_id is not null), false)
+              as subject_person_is_athlete_login
+     from pilot.safety_flags f
+     left join pilot.accounts subject_account
+       on subject_account.account_id = f.person_account_id
+     left join pilot.organization_memberships subject_membership
+       on subject_membership.account_id = f.person_account_id
+      and subject_membership.organization_id = f.organization_id
+      and subject_membership.active_flag = true
+     left join pilot.athletes subject_athlete
+       on subject_athlete.organization_id = f.organization_id
+      and subject_athlete.athlete_id = coalesce(
+            f.athlete_id,
+            case when subject_account.organization_id = f.organization_id then subject_account.athlete_id end)
+     where f.organization_id = $1
+       and f.status = 'open'
+       and ($2::text is null or f.flag_class = $2)
+       and ($3::text is null or f.severity = $3)
+       and ($4::text is null or f.athlete_id = $4)
+     order by
+       case f.severity when 'blocking_display' then 0 when 'attention' then 1 else 2 end,
+       f.created_at desc,
+       f.flag_id`,
+    [organizationId, filter.flagClass ?? null, filter.severity ?? null, filter.athleteId ?? null],
+  );
+}
+
 /**
  * One flag by id, organization-scoped.
  *

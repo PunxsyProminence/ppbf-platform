@@ -491,3 +491,207 @@ describe('unsafe-behaviour flags (lane SAFE-1)', () => {
     expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
   });
 });
+
+describe('SAFEQUEUE-1: who a flag is about, and one draft per flag', () => {
+  type Reply = { ok: boolean; status: number; body?: unknown } | 'drop';
+  function scripted(gets: Reply[], patches: Reply[], sent: unknown[] = []) {
+    return jest.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const queue = init?.method === 'PATCH' ? patches : gets;
+      if (init?.method === 'PATCH') sent.push(JSON.parse(String(init.body)));
+      const reply = queue.length > 1 ? queue.shift()! : queue[0];
+      if (reply === 'drop') throw new TypeError('Failed to fetch');
+      return { ok: reply.ok, status: reply.status, json: async () => reply.body } as Response;
+    }) as unknown as typeof fetch;
+  }
+  const list = (...rows: unknown[]): Reply => ({ ok: true, status: 200, body: { flags: rows } });
+  const flagA = flag({ flag_id: 'flag-a', flag_code: 'code_a', subject_label: 'About Rosa Delgado' });
+  const flagB = flag({ flag_id: 'flag-b', flag_code: 'code_b', subject_label: 'About Marcus Webb' });
+
+  async function openAndType(code: string, note: string) {
+    const card = screen.getByText(code).closest('li') as HTMLElement;
+    await act(async () => {
+      fireEvent.click(within(card).getByRole('button', { name: 'Resolve…' }));
+    });
+    const fresh = screen.getByText(code).closest('li') as HTMLElement;
+    await act(async () => {
+      fireEvent.change(within(fresh).getByLabelText('Note (required)'), { target: { value: note } });
+    });
+    return fresh;
+  }
+
+  test('the card names the subject in words and never prints an id', async () => {
+    global.fetch = scripted([list(flagA, flag({ flag_id: 'flag-p', athlete_id: null, flag_code: 'code_p', subject_label: 'About a parent with no name on record' }))], []);
+    await act(async () => {
+      render(<SafetyFlagsBoardPage />);
+    });
+    expect(screen.getByText('About Rosa Delgado')).toBeTruthy();
+    expect(screen.getByText('About a parent with no name on record')).toBeTruthy();
+    expect(screen.queryByText(/Athlete ID/)).toBeNull();
+    expect(screen.queryByText(/ath-1/)).toBeNull();
+  });
+
+  test("A's refused save leaves B's draft alone and shows the refusal on A", async () => {
+    global.fetch = scripted([list(flagA, flagB)], [{ ok: false, status: 400, body: { error: 'Refused for A' } }]);
+    await act(async () => {
+      render(<SafetyFlagsBoardPage />);
+    });
+    const cardA = await openAndType('code_a', 'Note for A, long enough.');
+    await openAndType('code_b', 'Note for B, long enough.');
+    await act(async () => {
+      fireEvent.click(within(cardA).getByRole('button', { name: 'Resolve flag' }));
+    });
+    const a = screen.getByText('code_a').closest('li') as HTMLElement;
+    const b = screen.getByText('code_b').closest('li') as HTMLElement;
+    expect(within(a).getByText('Refused for A')).toBeTruthy();
+    expect(within(b).queryByText('Refused for A')).toBeNull();
+    expect((within(a).getByLabelText('Note (required)') as HTMLTextAreaElement).value).toBe('Note for A, long enough.');
+    expect((within(b).getByLabelText('Note (required)') as HTMLTextAreaElement).value).toBe('Note for B, long enough.');
+  });
+
+  test("A's save that lands removes only A, even when B's draft is open", async () => {
+    global.fetch = scripted([list(flagA, flagB), list(flagB)], [{ ok: true, status: 200, body: { flag: {} } }]);
+    await act(async () => {
+      render(<SafetyFlagsBoardPage />);
+    });
+    const cardA = await openAndType('code_a', 'Note for A, long enough.');
+    await openAndType('code_b', 'Note for B, long enough.');
+    await act(async () => {
+      fireEvent.click(within(cardA).getByRole('button', { name: 'Resolve flag' }));
+    });
+    expect(screen.queryByText('code_a')).toBeNull();
+    const b = screen.getByText('code_b').closest('li') as HTMLElement;
+    expect((within(b).getByLabelText('Note (required)') as HTMLTextAreaElement).value).toBe('Note for B, long enough.');
+    expect(screen.getByText(/About Rosa Delgado\) was resolved/)).toBeTruthy();
+  });
+
+  test('after a resolve that landed, a failed re-read does not put the flag back', async () => {
+    global.fetch = scripted([list(flagA), { ok: false, status: 500, body: {} }], [{ ok: true, status: 200, body: { flag: {} } }]);
+    await act(async () => {
+      render(<SafetyFlagsBoardPage />);
+    });
+    const cardA = await openAndType('code_a', 'Note for A, long enough.');
+    await act(async () => {
+      fireEvent.click(within(cardA).getByRole('button', { name: 'Resolve flag' }));
+    });
+    expect(screen.queryByText('code_a')).toBeNull();
+    expect(screen.getByText(/The flag was resolved, but the open-flag list could not be loaded again/)).toBeTruthy();
+  });
+
+  test('a 409 because someone else resolved it keeps the typed note on screen until put away', async () => {
+    global.fetch = scripted(
+      [list(flagA), list()],
+      [{ ok: false, status: 409, body: { error: 'not open', code: 'SAFETY_FLAG_NOT_FOUND_OR_NOT_OPEN' } }],
+    );
+    await act(async () => {
+      render(<SafetyFlagsBoardPage />);
+    });
+    const cardA = await openAndType('code_a', 'Words the coach typed.');
+    await act(async () => {
+      fireEvent.click(within(cardA).getByRole('button', { name: 'Resolve flag' }));
+    });
+    expect(screen.queryByText('code_a', { selector: 'span' })).toBeNull();
+    expect(screen.getByText(/About Rosa Delgado\) is no longer open/)).toBeTruthy();
+    expect(screen.getByText(/Your note was not sent/)).toBeTruthy();
+    expect(screen.getByText('Words the coach typed.')).toBeTruthy();
+    // The pressed button has gone with its card: focus goes to the line that says why, not to the top.
+    expect(document.activeElement?.textContent).toBe('A flag you were resolving is no longer open. Your note is kept below.');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Put away' }));
+    });
+    expect(screen.queryByText('Words the coach typed.')).toBeNull();
+  });
+
+  test('a lost answer is not known: the list is read again and the note is kept', async () => {
+    global.fetch = scripted([list(flagA), list(flagA)], ['drop']);
+    await act(async () => {
+      render(<SafetyFlagsBoardPage />);
+    });
+    const cardA = await openAndType('code_a', 'Note for A, long enough.');
+    await act(async () => {
+      fireEvent.click(within(cardA).getByRole('button', { name: 'Resolve flag' }));
+    });
+    const a = screen.getByText('code_a').closest('li') as HTMLElement;
+    expect(within(a).getByText(/Not known whether this was saved\. The list read since still shows this flag open/)).toBeTruthy();
+    expect((within(a).getByLabelText('Note (required)') as HTMLTextAreaElement).value).toBe('Note for A, long enough.');
+  });
+
+  test('the Resolve button is never disabled, so focus stays on it while it saves, and a second press sends nothing', async () => {
+    const sent: unknown[] = [];
+    global.fetch = jest.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        sent.push(init.body);
+        return new Promise<Response>(() => {});
+      }
+      return { ok: true, status: 200, json: async () => ({ flags: [flagA] }) } as Response;
+    }) as unknown as typeof fetch;
+    await act(async () => {
+      render(<SafetyFlagsBoardPage />);
+    });
+    const cardA = await openAndType('code_a', 'Note for A, long enough.');
+    const button = within(cardA).getByRole('button', { name: 'Resolve flag' }) as HTMLButtonElement;
+    button.focus();
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    const saving = within(screen.getByText('code_a').closest('li') as HTMLElement).getByRole('button', { name: 'Saving…' }) as HTMLButtonElement;
+    expect(saving.disabled).toBe(false);
+    expect(saving.getAttribute('aria-disabled')).toBe('true');
+    expect(document.activeElement).toBe(saving);
+    await act(async () => {
+      fireEvent.click(saving);
+    });
+    expect(sent).toHaveLength(1);
+  });
+
+  test('a refusal on a flag that is still listed shows the server words, not "no longer open"', async () => {
+    const own = flag({ flag_id: 'flag-own', athlete_id: null, flag_code: 'code_own', subject_label: 'About Jordan Lee' });
+    global.fetch = scripted(
+      [list(own), list(own)],
+      [{ ok: false, status: 404, body: { error: 'That safety flag does not exist.', code: 'SAFETY_FLAG_NOT_FOUND' } }],
+    );
+    await act(async () => {
+      render(<SafetyFlagsBoardPage />);
+    });
+    const card = await openAndType('code_own', 'A note long enough.');
+    await act(async () => {
+      fireEvent.click(within(card).getByRole('button', { name: 'Resolve flag' }));
+    });
+    const after = screen.getByText('code_own').closest('li') as HTMLElement;
+    expect(within(after).getByText('That safety flag does not exist.')).toBeTruthy();
+    expect(screen.queryByText(/no longer open/)).toBeNull();
+    expect((within(after).getByLabelText('Note (required)') as HTMLTextAreaElement).value).toBe('A note long enough.');
+  });
+
+  test('words typed while a resolve is on its way are kept, saying the note as sent was saved', async () => {
+    let land: (value: Response) => void = () => {};
+    global.fetch = jest.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'PATCH') return new Promise<Response>((resolve) => { land = resolve; });
+      return { ok: true, status: 200, json: async () => ({ flags: [flagA] }) } as Response;
+    }) as unknown as typeof fetch;
+    await act(async () => {
+      render(<SafetyFlagsBoardPage />);
+    });
+    const cardA = await openAndType('code_a', 'Note as sent.');
+    await act(async () => {
+      fireEvent.click(within(cardA).getByRole('button', { name: 'Resolve flag' }));
+    });
+    const saving = screen.getByText('code_a').closest('li') as HTMLElement;
+    await act(async () => {
+      fireEvent.change(within(saving).getByLabelText('Note (required)'), { target: { value: 'Note as sent. And more words.' } });
+    });
+    await act(async () => {
+      land({ ok: true, status: 200, json: async () => ({ flag: {} }) } as Response);
+    });
+    expect(screen.getByText(/was resolved with the note as you sent it\. These words were not sent:/)).toBeTruthy();
+    expect(screen.getByText('Note as sent. And more words.')).toBeTruthy();
+  });
+
+  test('a 2xx read without its list is a failed read, not an empty one', async () => {
+    global.fetch = scripted([{ ok: true, status: 200, body: {} }], []);
+    await act(async () => {
+      render(<SafetyFlagsBoardPage />);
+    });
+    expect(screen.queryByText('No open safety flags')).toBeNull();
+    expect(screen.getByText(/Flags may exist that are not shown here/)).toBeTruthy();
+  });
+});

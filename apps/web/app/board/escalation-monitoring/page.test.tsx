@@ -73,7 +73,10 @@ test('an empty ladder says which zero it is instead of printing a bare 0', async
   await renderPage(summaryFixture());
 
   expect(screen.getByText('Read this zero correctly')).toBeTruthy();
-  expect(screen.getAllByText('None open')).toHaveLength(4);
+  // SAFEQUEUE-1: the count is every escalation not resolved yet, seen or not.
+  expect(screen.getAllByText('None')).toHaveLength(4);
+  expect(screen.getAllByText('No escalation at this level is waiting to be resolved.')).toHaveLength(4);
+  expect(screen.queryByText('None open')).toBeNull();
   expect(screen.queryByText('0')).toBeNull();
 });
 
@@ -109,7 +112,7 @@ test('a live critical count wears the severity band with its count', async () =>
 
   const critical = tile('Critical');
   expect(critical.textContent).toContain('7');
-  expect(critical.textContent).toContain('Open escalations staff have raised');
+  expect(critical.textContent).toContain('Escalations not resolved yet, whether or not someone has seen them.');
   // OW25-48 A: the restricted band, ▲ and the word Critical; never --locked.
   expect(critical.textContent).toContain('▲');
   expect(critical.textContent).not.toContain('✕');
