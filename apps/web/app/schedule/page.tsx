@@ -250,8 +250,33 @@ function classEditTyped(form: ClassEditForm): boolean {
     || form.coachId !== form.opened.coach_account_id;
 }
 
+/** The six edit fields of a class as read. */
+function classEditValuesOf(item: SchedulerClass): ClassEditValues {
+  return {
+    title: item.title,
+    start_at: item.start_at,
+    end_at: item.end_at,
+    location: item.location,
+    capacity: item.capacity,
+    coach_account_id: item.coach_account_id ?? '',
+  };
+}
+
+/* The form re-based on the class as it now is, after the coach's own earlier save landed
+   (OVERWATCH on #2761, 04:24Z): only what the form counts as opened is reset, so the next Save
+   is not refused as "changed by someone else". Every typed field stays as typed, and a time
+   the earlier save changed is then sent as stored. */
+function classEditReopenedOn(form: ClassEditForm, values: ClassEditValues): ClassEditForm {
+  return {
+    ...form,
+    opened: values,
+    startLocal: gymDateTimeLocalValue(values.start_at),
+    endLocal: gymDateTimeLocalValue(values.end_at),
+  };
+}
+
 /** Whether a class as read shows every value an edit sent (times as instants). */
-function classShowsEdit(item: SchedulerClass, sent: ClassEditSentValues): boolean {
+function classShowsEdit(item: Omit<ClassEditValues, 'coach_account_id'> & { coach_account_id?: string | null }, sent: ClassEditSentValues): boolean {
   const sameInstant = (stored: string, asSent: string) => {
     const a = parseInstantAsGymTime(stored)?.getTime();
     const b = parseInstantAsGymTime(asSent)?.getTime();
@@ -1018,6 +1043,7 @@ export default function SchedulerPage() {
         && JSON.stringify(classEditSent(formNow)) !== JSON.stringify(sent);
       if (typedSince) {
         setActionMessage('The schedule was read again: the class shows your earlier change. What you typed since is still in the form.');
+        setClassEdit((current) => (current?.classId === classId ? classEditReopenedOn(current, classEditValuesOf(now)) : current));
       } else {
         setActionMessage('The schedule was read again: the class shows your change.');
         setClassEdit((current) => (current?.classId === classId ? null : current));
@@ -1043,6 +1069,9 @@ export default function SchedulerPage() {
   async function saveClassEdit(form: ClassEditForm) {
     if (actionInFlight) return;
     setActionInFlight(true);
+    // The earlier lost save of this form, if one is still unsure: a CLASS_CHANGED that shows
+    // exactly it is the coach's own change, not someone else's.
+    const earlierSent = classEditUnsure?.classId === form.classId ? classEditUnsure.sent : null;
     setClassEditUnsure(null);
     setConfirmCancelClassId('');
     setConfirmRestoreClassId('');
@@ -1072,6 +1101,13 @@ export default function SchedulerPage() {
         return;
       }
       if (response?.status === 409 && result.code === 'CLASS_CHANGED' && result.current) {
+        if (earlierSent && classShowsEdit(result.current, earlierSent)) {
+          const current = result.current;
+          setActionMessage('The class shows your earlier change. What you typed since is still in the form. Save again.');
+          setClassEdit((open) => (open?.classId === form.classId ? classEditReopenedOn(open, current) : open));
+          await loadSchedulerState(LOST_ANSWER_REREAD);
+          return;
+        }
         showError(result.error || 'This class was changed by someone else. Here it is now.');
         setClassEdit(classEditFormFor(form.classId, form.isPrivateSession, result.current));
         // In the background: a failed read must not replace the server's sentence.

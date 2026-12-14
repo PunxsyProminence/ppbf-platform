@@ -620,3 +620,133 @@ describe('Edit class follow-ups (PR d)', () => {
     expect(within(reopened).queryByRole('button', { name: 'Read the schedule again' })).not.toBeInTheDocument();
   });
 });
+
+/* OVERWATCH on #2761 (04:24Z): after a lost reply that landed, the next Save is made on the class
+   as it now is. The form is re-based (opened, and the opened times) and keeps what was typed. */
+describe('the next Save after a lost reply that landed (OVERWATCH on #2761)', () => {
+  type Stored = { title: string; start_at: string; end_at: string; location: string; capacity: number; coach_account_id: string };
+
+  /* A server that stores what is saved and refuses a stale `opened` as edit_class does. The first
+     press is saved but its answer lost; whether the read after it sees the save is up to the test. */
+  function storingServer(options: { landBeforeRead: boolean; meddle?: (stored: Stored) => Stored }) {
+    let stored: Stored = { ...OPENED };
+    let pending: Stored | null = null;
+    let presses = 0;
+    const land = () => {
+      if (pending) stored = pending;
+      pending = null;
+    };
+    const asRow = (value: string) => {
+      const at = parseInstantAsGymTime(value);
+      return at ? pgText(at.getTime()) : value;
+    };
+    const fetchMock = installFetchMock({
+      role: 'coach',
+      classes: () => [classRow('c1', stored.title, { ...stored })],
+      post: (body) => {
+        presses += 1;
+        const sent: Stored = {
+          title: String(body.title),
+          start_at: asRow(String(body.start_at)),
+          end_at: asRow(String(body.end_at)),
+          location: String(body.location),
+          capacity: Number(body.capacity),
+          coach_account_id: String(body.coach_account_id),
+        };
+        if (presses === 1) {
+          pending = sent;
+          if (options.landBeforeRead) land();
+          return 'lost';
+        }
+        land();
+        if (options.meddle) stored = options.meddle(stored);
+        const opened = body.opened as Stored;
+        const same = (a: string, b: string) => parseInstantAsGymTime(a)?.getTime() === parseInstantAsGymTime(b)?.getTime();
+        const stale = opened.title !== stored.title || opened.location !== stored.location || opened.capacity !== stored.capacity
+          || !same(opened.start_at, stored.start_at) || !same(opened.end_at, stored.end_at);
+        if (stale) {
+          return { status: 409, body: { error: 'This class was changed by someone else. Here it is now.', code: 'CLASS_CHANGED', class_id: 'c1', current: stored } };
+        }
+        stored = sent;
+        return { status: 200, body: { ok: true, class_id: 'c1', changed: true, moved_up: 0 } };
+      },
+    });
+    return { fetchMock, land: () => land(), stored: () => stored };
+  }
+
+  const YET = 'The class does not show your change yet. It may still be saving. Read the schedule again before you save again.';
+
+  async function firstSaveLost(changes: Record<string, string>) {
+    await renderPage();
+    const form = openEdit('Boxing Basics');
+    for (const [label, value] of Object.entries(changes)) fireEvent.change(within(form).getByLabelText(label), { target: { value } });
+    await save(form);
+    await screen.findByText(YET);
+    const open = screen.getByRole('form', { name: 'Edit class' });
+    fireEvent.change(within(open).getByLabelText('Places in the class'), { target: { value: '20' } });
+    return open;
+  }
+
+  test('after "Read the schedule again" shows the earlier change, the next Save sends the new title as opened and the 20 is saved', async () => {
+    const server = storingServer({ landBeforeRead: false });
+    const open = await firstSaveLost({ 'Class title': 'Boxing Basics II' });
+    server.land();
+    await act(async () => {
+      fireEvent.click(within(open).getByRole('button', { name: 'Read the schedule again' }));
+    });
+    await screen.findByText('The schedule was read again: the class shows your earlier change. What you typed since is still in the form.');
+
+    await save(screen.getByRole('form', { name: 'Edit class' }));
+    const second = posts(server.fetchMock)[1];
+    expect(second).toMatchObject({ title: 'Boxing Basics II', capacity: 20, opened: expect.objectContaining({ title: 'Boxing Basics II', capacity: 16 }) });
+    expect(await screen.findByText('Class changed.')).toBeInTheDocument();
+    expect(server.stored()).toMatchObject({ title: 'Boxing Basics II', capacity: 20 });
+    expect(screen.queryByText('This class was changed by someone else. Here it is now.')).not.toBeInTheDocument();
+  });
+
+  test('without the read: Save after the "yet" line answers CLASS_CHANGED with the first change; the form keeps the 20 and the next Save sends the new opened', async () => {
+    const server = storingServer({ landBeforeRead: false });
+    const open = await firstSaveLost({ 'Class title': 'Boxing Basics II' });
+    await save(open); // the first save lands now; this press sent the old opened
+
+    expect(await screen.findByText('The class shows your earlier change. What you typed since is still in the form. Save again.')).toBeInTheDocument();
+    expect(screen.queryByText('This class was changed by someone else. Here it is now.')).not.toBeInTheDocument();
+    const kept = screen.getByRole('form', { name: 'Edit class' });
+    expect(within(kept).getByLabelText('Places in the class')).toHaveValue(20);
+    expect(within(kept).getByLabelText('Class title')).toHaveValue('Boxing Basics II');
+
+    await save(kept);
+    expect(posts(server.fetchMock)[2]).toMatchObject({ capacity: 20, opened: expect.objectContaining({ title: 'Boxing Basics II' }) });
+    expect(await screen.findByText('Class changed.')).toBeInTheDocument();
+    expect(server.stored()).toMatchObject({ title: 'Boxing Basics II', capacity: 20 });
+  });
+
+  test('control: CLASS_CHANGED with a value never sent is someone else\'s; the form is swapped for the class as it is now', async () => {
+    storingServer({ landBeforeRead: false, meddle: (stored) => ({ ...stored, location: 'Back Room' }) });
+    const open = await firstSaveLost({ 'Class title': 'Boxing Basics II' });
+    await save(open);
+
+    expect(await screen.findByText('This class was changed by someone else. Here it is now.')).toBeInTheDocument();
+    expect(screen.queryByText(/What you typed since is still in the form/)).not.toBeInTheDocument();
+    const swapped = screen.getByRole('form', { name: 'Edit class' });
+    expect(within(swapped).getByLabelText('Location')).toHaveValue('Back Room');
+    expect(within(swapped).getByLabelText('Places in the class')).toHaveValue(16);
+  });
+
+  test('a start the first save changed is sent as stored on the next one, not as a new change', async () => {
+    const server = storingServer({ landBeforeRead: false });
+    const open = await firstSaveLost({ 'Class starts': '2030-01-05T18:00', 'Class ends': '2030-01-05T19:00' });
+    await save(open);
+    await screen.findByText('The class shows your earlier change. What you typed since is still in the form. Save again.');
+
+    await save(screen.getByRole('form', { name: 'Edit class' }));
+    const next = posts(server.fetchMock)[2];
+    const moved = parseInstantAsGymTime('2030-01-05T18:00')?.getTime();
+    // Sent as the stored value (what the form now counts as opened), not as the typed text.
+    expect(next.start_at).toBe((next.opened as Record<string, unknown>).start_at);
+    expect(next.start_at).not.toBe('2030-01-05T18:00');
+    expect(parseInstantAsGymTime(String(next.start_at))?.getTime()).toBe(moved);
+    expect(next.capacity).toBe(20);
+    expect(await screen.findByText('Class changed.')).toBeInTheDocument();
+  });
+});
