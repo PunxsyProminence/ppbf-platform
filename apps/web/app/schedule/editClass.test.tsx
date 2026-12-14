@@ -281,7 +281,7 @@ describe('Edit class (CLASSEDIT-1 PR b)', () => {
     fireEvent.change(within(form).getByLabelText('Class title'), { target: { value: 'Boxing Basics II' } });
     await save(form);
 
-    expect(await screen.findByText('The schedule was read again: the class does not show your change.')).toBeInTheDocument();
+    expect(await screen.findByText('The class does not show your change yet. It may still be saving. Read the schedule again before you save again.')).toBeInTheDocument();
     expect(within(screen.getByRole('form', { name: 'Edit class' })).getByLabelText('Class title')).toHaveValue('Boxing Basics II');
   });
 
@@ -295,7 +295,7 @@ describe('Edit class (CLASSEDIT-1 PR b)', () => {
     fireEvent.change(within(form).getByLabelText('Class title'), { target: { value: 'Boxing Basics II' } });
     await save(form);
 
-    expect(await screen.findByText('The schedule was read again: the class does not show your change.')).toBeInTheDocument();
+    expect(await screen.findByText('The class does not show your change yet. It may still be saving. Read the schedule again before you save again.')).toBeInTheDocument();
     expect(screen.queryByText('Internal server error')).not.toBeInTheDocument();
   });
 
@@ -314,7 +314,7 @@ describe('Edit class (CLASSEDIT-1 PR b)', () => {
     await save(openEdit('Boxing Basics'));
 
     expect(await screen.findByText('Not known whether the change was saved: the schedule could not be read again. Check the class before trying again.')).toBeInTheDocument();
-    expect(screen.queryByText(/the class shows your change|the class does not show your change/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/shows your change|does not show your change/)).not.toBeInTheDocument();
   });
 
   test('a booking line follows the class: after a moved start, it shows the new time', async () => {
@@ -459,3 +459,376 @@ describe('Edit class (CLASSEDIT-1 PR b)', () => {
     expect(await screen.findByText(`Class time: ${formatGymStamp(START)} - ${formatGymTimeOfDay(END)}`)).toBeInTheDocument();
   });
 });
+
+/* CLASSEDIT-1 PR d: the class edit and create follow-ups (App Overwatch on #2756). */
+describe('Edit class follow-ups (PR d)', () => {
+  test('item 2: the fields lock while a save is out, and after a refusal they open with what was typed', async () => {
+    const base = installFetchMock({
+      role: 'coach',
+      classes: () => [classRow('c1', 'Boxing Basics')],
+      post: () => ({ status: 400, body: { error: 'That time has already passed. Pick a later one.' } }),
+    });
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/api/pilot/scheduler') && init?.method === 'POST') await held;
+      return base(input, init);
+    }) as unknown as typeof fetch;
+    await renderPage();
+    const form = openEdit('Boxing Basics');
+    fireEvent.change(within(form).getByLabelText('Class title'), { target: { value: 'Boxing Basics II' } });
+    act(() => {
+      fireEvent.click(within(form).getByRole('button', { name: 'Save changes' }));
+    });
+
+    for (const label of ['Class title', 'Class starts', 'Class ends', 'Location', 'Places in the class']) {
+      expect(within(form).getByLabelText(label)).toBeDisabled();
+    }
+    await act(async () => {
+      release();
+    });
+    expect(await screen.findByText('That time has already passed. Pick a later one.')).toBeInTheDocument();
+    const after = screen.getByRole('form', { name: 'Edit class' });
+    expect(within(after).getByLabelText('Class title')).toBeEnabled();
+    expect(within(after).getByLabelText('Class title')).toHaveValue('Boxing Basics II');
+  });
+
+  test('item 4: an empty places box is sent as empty, not 0, and the server words show', async () => {
+    const fetchMock = installFetchMock({
+      role: 'coach',
+      classes: () => [classRow('c1', 'Boxing Basics')],
+      post: () => ({ status: 400, body: { error: 'Places must be a whole number from 1 to 200.' } }),
+    });
+    await renderPage();
+    const form = openEdit('Boxing Basics');
+    fireEvent.change(within(form).getByLabelText('Places in the class'), { target: { value: '' } });
+    await save(form);
+    expect(posts(fetchMock)[0].capacity).toBeNull();
+    expect(await screen.findByText('Places must be a whole number from 1 to 200.')).toBeInTheDocument();
+  });
+
+  test('item 4: on Create class an emptied places box stays empty and is sent as empty, not as 16', async () => {
+    const fetchMock = installFetchMock({
+      role: 'coach',
+      classes: () => [],
+      post: () => ({ status: 400, body: { error: 'Places must be a whole number from 1 to 200.' } }),
+    });
+    await renderPage();
+    const places = document.getElementById('new-class-places') as HTMLInputElement;
+    fireEvent.change(places, { target: { value: '' } });
+    expect(places.value).toBe('');
+    fireEvent.change(screen.getByLabelText('Class title'), { target: { value: 'Evening boxing' } });
+    fireEvent.change(screen.getByLabelText('Class starts'), { target: { value: '2030-01-05T18:00' } });
+    fireEvent.change(screen.getByLabelText('Class ends'), { target: { value: '2030-01-05T19:00' } });
+    fireEvent.change(screen.getByLabelText('Location'), { target: { value: 'Main Floor' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Schedule Class' }));
+    });
+    const created = posts(fetchMock).filter((body) => body.action === 'create_class');
+    expect(created).toHaveLength(1);
+    expect(created[0].capacity).toBeNull();
+    expect(await screen.findByText('Places must be a whole number from 1 to 200.')).toBeInTheDocument();
+  });
+
+  test('item 5: with an edit half typed, Edit class on another class keeps the first and says so', async () => {
+    installFetchMock({ role: 'coach', classes: () => [classRow('c1', 'Boxing Basics'), classRow('c2', 'Footwork')] });
+    await renderPage();
+    const form = openEdit('Boxing Basics');
+    fireEvent.change(within(form).getByLabelText('Location'), { target: { value: 'Ring Two' } });
+
+    fireEvent.click(within(rowFor('Footwork')).getByRole('button', { name: /^Edit class/ }));
+    expect(screen.getByText('Save or close the class you are editing first.')).toBeInTheDocument();
+    const forms = screen.getAllByRole('form', { name: 'Edit class' });
+    expect(forms).toHaveLength(1);
+    expect(within(rowFor('Boxing Basics')).getByRole('form', { name: 'Edit class' })).toBe(forms[0]);
+    expect(within(forms[0]).getByLabelText('Location')).toHaveValue('Ring Two');
+  });
+
+  test('item 5: with nothing typed, Edit class on another class opens it as before', async () => {
+    installFetchMock({ role: 'coach', classes: () => [classRow('c1', 'Boxing Basics'), classRow('c2', 'Footwork', { location: 'Back Room' })] });
+    await renderPage();
+    openEdit('Boxing Basics');
+    const second = openEdit('Footwork');
+    expect(screen.getAllByRole('form', { name: 'Edit class' })).toHaveLength(1);
+    expect(within(second).getByLabelText('Location')).toHaveValue('Back Room');
+    expect(screen.queryByText('Save or close the class you are editing first.')).not.toBeInTheDocument();
+  });
+
+  test('item 6: after a lost reply the class may still be saving; a button reads the schedule again and says what it shows', async () => {
+    let title = 'Boxing Basics';
+    let saved = '';
+    installFetchMock({
+      role: 'coach',
+      classes: () => [classRow('c1', title)],
+      post: (body) => {
+        saved = String(body.title); // still being saved when the screen reads
+        return 'lost';
+      },
+    });
+    await renderPage();
+    const form = openEdit('Boxing Basics');
+    fireEvent.change(within(form).getByLabelText('Class title'), { target: { value: 'Boxing Basics II' } });
+    await save(form);
+
+    expect(await screen.findByText('The class does not show your change yet. It may still be saving. Read the schedule again before you save again.')).toBeInTheDocument();
+    const again = within(screen.getByRole('form', { name: 'Edit class' })).getByRole('button', { name: 'Read the schedule again' });
+
+    title = saved; // the save has now landed
+    await act(async () => {
+      fireEvent.click(again);
+    });
+    expect(await screen.findByText('The schedule was read again: the class shows your change.')).toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: 'Edit class' })).not.toBeInTheDocument();
+  });
+
+  test('item 6 (reviewer A): typing after the lost reply is kept when the read shows the earlier change', async () => {
+    let title = 'Boxing Basics';
+    let saved = '';
+    installFetchMock({
+      role: 'coach',
+      classes: () => [classRow('c1', title)],
+      post: (body) => {
+        saved = String(body.title);
+        return 'lost';
+      },
+    });
+    await renderPage();
+    const form = openEdit('Boxing Basics');
+    fireEvent.change(within(form).getByLabelText('Class title'), { target: { value: 'Boxing Basics II' } });
+    await save(form);
+    await screen.findByText('The class does not show your change yet. It may still be saving. Read the schedule again before you save again.');
+
+    const open = screen.getByRole('form', { name: 'Edit class' });
+    fireEvent.change(within(open).getByLabelText('Places in the class'), { target: { value: '20' } });
+    title = saved;
+    await act(async () => {
+      fireEvent.click(within(open).getByRole('button', { name: 'Read the schedule again' }));
+    });
+    expect(await screen.findByText('The schedule was read again: the class shows your earlier change. What you typed since is still in the form.')).toBeInTheDocument();
+    expect(within(screen.getByRole('form', { name: 'Edit class' })).getByLabelText('Places in the class')).toHaveValue(20);
+  });
+
+  test('item 6: the read-again button goes when the form is closed', async () => {
+    installFetchMock({ role: 'coach', classes: () => [classRow('c1', 'Boxing Basics')], post: () => 'lost' });
+    await renderPage();
+    const form = openEdit('Boxing Basics');
+    fireEvent.change(within(form).getByLabelText('Class title'), { target: { value: 'Boxing Basics II' } });
+    await save(form);
+    await screen.findByRole('button', { name: 'Read the schedule again' });
+    fireEvent.click(screen.getByRole('button', { name: 'Close without saving' }));
+    const reopened = openEdit('Boxing Basics');
+    expect(within(reopened).queryByRole('button', { name: 'Read the schedule again' })).not.toBeInTheDocument();
+  });
+});
+
+/* OVERWATCH on #2761 (04:24Z): after a lost reply that landed, the next Save is made on the class
+   as it now is. The form is re-based (opened, and the opened times) and keeps what was typed. */
+describe('the next Save after a lost reply that landed (OVERWATCH on #2761)', () => {
+  type Stored = { title: string; start_at: string; end_at: string; location: string; capacity: number; coach_account_id: string };
+
+  /* A server that stores what is saved and refuses a stale `opened` as edit_class does. The first
+     press is saved but its answer lost; whether the read after it sees the save is up to the test. */
+  function storingServer(options: { landBeforeRead: boolean; meddle?: (stored: Stored) => Stored }) {
+    let stored: Stored = { ...OPENED };
+    let pending: Stored | null = null;
+    let presses = 0;
+    const land = () => {
+      if (pending) stored = pending;
+      pending = null;
+    };
+    const asRow = (value: string) => {
+      const at = parseInstantAsGymTime(value);
+      return at ? pgText(at.getTime()) : value;
+    };
+    const fetchMock = installFetchMock({
+      role: 'coach',
+      classes: () => [classRow('c1', stored.title, { ...stored })],
+      post: (body) => {
+        presses += 1;
+        const sent: Stored = {
+          title: String(body.title),
+          start_at: asRow(String(body.start_at)),
+          end_at: asRow(String(body.end_at)),
+          location: String(body.location),
+          capacity: Number(body.capacity),
+          coach_account_id: String(body.coach_account_id),
+        };
+        if (presses === 1) {
+          pending = sent;
+          if (options.landBeforeRead) land();
+          return 'lost';
+        }
+        land();
+        if (options.meddle) stored = options.meddle(stored);
+        const opened = body.opened as Stored;
+        const same = (a: string, b: string) => parseInstantAsGymTime(a)?.getTime() === parseInstantAsGymTime(b)?.getTime();
+        const stale = opened.title !== stored.title || opened.location !== stored.location || opened.capacity !== stored.capacity
+          || !same(opened.start_at, stored.start_at) || !same(opened.end_at, stored.end_at);
+        if (stale) {
+          return { status: 409, body: { error: 'This class was changed by someone else. Here it is now.', code: 'CLASS_CHANGED', class_id: 'c1', current: stored } };
+        }
+        stored = sent;
+        return { status: 200, body: { ok: true, class_id: 'c1', changed: true, moved_up: 0 } };
+      },
+    });
+    return { fetchMock, land: () => land(), stored: () => stored };
+  }
+
+  const YET = 'The class does not show your change yet. It may still be saving. Read the schedule again before you save again.';
+
+  async function firstSaveLost(changes: Record<string, string>) {
+    await renderPage();
+    const form = openEdit('Boxing Basics');
+    for (const [label, value] of Object.entries(changes)) fireEvent.change(within(form).getByLabelText(label), { target: { value } });
+    await save(form);
+    await screen.findByText(YET);
+    const open = screen.getByRole('form', { name: 'Edit class' });
+    fireEvent.change(within(open).getByLabelText('Places in the class'), { target: { value: '20' } });
+    return open;
+  }
+
+  test('after "Read the schedule again" shows the earlier change, the next Save sends the new title as opened and the 20 is saved', async () => {
+    const server = storingServer({ landBeforeRead: false });
+    const open = await firstSaveLost({ 'Class title': 'Boxing Basics II' });
+    server.land();
+    await act(async () => {
+      fireEvent.click(within(open).getByRole('button', { name: 'Read the schedule again' }));
+    });
+    await screen.findByText('The schedule was read again: the class shows your earlier change. What you typed since is still in the form.');
+
+    await save(screen.getByRole('form', { name: 'Edit class' }));
+    const second = posts(server.fetchMock)[1];
+    expect(second).toMatchObject({ title: 'Boxing Basics II', capacity: 20, opened: expect.objectContaining({ title: 'Boxing Basics II', capacity: 16 }) });
+    expect(await screen.findByText('Class changed.')).toBeInTheDocument();
+    expect(server.stored()).toMatchObject({ title: 'Boxing Basics II', capacity: 20 });
+    expect(screen.queryByText('This class was changed by someone else. Here it is now.')).not.toBeInTheDocument();
+  });
+
+  test('without the read: Save after the "yet" line answers CLASS_CHANGED with the first change; the form keeps the 20 and the next Save sends the new opened', async () => {
+    const server = storingServer({ landBeforeRead: false });
+    const open = await firstSaveLost({ 'Class title': 'Boxing Basics II' });
+    await save(open); // the first save lands now; this press sent the old opened
+
+    expect(await screen.findByText('The class shows your earlier change. What you typed since is still in the form. Save again.')).toBeInTheDocument();
+    expect(screen.queryByText('This class was changed by someone else. Here it is now.')).not.toBeInTheDocument();
+    const kept = screen.getByRole('form', { name: 'Edit class' });
+    expect(within(kept).getByLabelText('Places in the class')).toHaveValue(20);
+    expect(within(kept).getByLabelText('Class title')).toHaveValue('Boxing Basics II');
+
+    await save(kept);
+    expect(posts(server.fetchMock)[2]).toMatchObject({ capacity: 20, opened: expect.objectContaining({ title: 'Boxing Basics II' }) });
+    expect(await screen.findByText('Class changed.')).toBeInTheDocument();
+    expect(server.stored()).toMatchObject({ title: 'Boxing Basics II', capacity: 20 });
+  });
+
+  test('control: CLASS_CHANGED with a value never sent is someone else\'s; the form is swapped for the class as it is now', async () => {
+    storingServer({ landBeforeRead: false, meddle: (stored) => ({ ...stored, location: 'Back Room' }) });
+    const open = await firstSaveLost({ 'Class title': 'Boxing Basics II' });
+    await save(open);
+
+    expect(await screen.findByText('This class was changed by someone else. Here it is now.')).toBeInTheDocument();
+    expect(screen.queryByText(/What you typed since is still in the form/)).not.toBeInTheDocument();
+    const swapped = screen.getByRole('form', { name: 'Edit class' });
+    expect(within(swapped).getByLabelText('Location')).toHaveValue('Back Room');
+    expect(within(swapped).getByLabelText('Places in the class')).toHaveValue(16);
+  });
+
+  test('a start the first save changed is sent as stored on the next one, not as a new change', async () => {
+    const server = storingServer({ landBeforeRead: false });
+    const open = await firstSaveLost({ 'Class starts': '2030-01-05T18:00', 'Class ends': '2030-01-05T19:00' });
+    await save(open);
+    await screen.findByText('The class shows your earlier change. What you typed since is still in the form. Save again.');
+
+    await save(screen.getByRole('form', { name: 'Edit class' }));
+    const next = posts(server.fetchMock)[2];
+    const moved = parseInstantAsGymTime('2030-01-05T18:00')?.getTime();
+    // Sent as the stored value (what the form now counts as opened), not as the typed text.
+    expect(next.start_at).toBe((next.opened as Record<string, unknown>).start_at);
+    expect(next.start_at).not.toBe('2030-01-05T18:00');
+    expect(parseInstantAsGymTime(String(next.start_at))?.getTime()).toBe(moved);
+    expect(next.capacity).toBe(20);
+    expect(await screen.findByText('Class changed.')).toBeInTheDocument();
+  });
+});
+
+/* OVERWATCH on #2761 (04:31Z): two lost replies in a row, as a Wi-Fi drop gives. Every send whose
+   outcome is not known is kept, so the first, landed, is still known as the coach's own. */
+describe('two lost replies in a row (OVERWATCH on #2761)', () => {
+  type Stored = { title: string; start_at: string; end_at: string; location: string; capacity: number; coach_account_id: string };
+
+  function droppingServer() {
+    let stored: Stored = { ...OPENED };
+    let down = false;
+    let presses = 0;
+    const fetchMock = installFetchMock({
+      role: 'coach',
+      classes: () => [classRow('c1', stored.title, { ...stored })],
+      readFails: () => down,
+      post: (body) => {
+        presses += 1;
+        if (presses === 1) {
+          // Saved; then the connection drops before the reply.
+          stored = { ...stored, title: String(body.title), capacity: Number(body.capacity) };
+          down = true;
+          return 'lost';
+        }
+        if (down) return 'lost'; // nothing arrives
+        const opened = body.opened as Stored;
+        if (opened.title !== stored.title || opened.capacity !== stored.capacity || opened.location !== stored.location) {
+          return { status: 409, body: { error: 'This class was changed by someone else. Here it is now.', code: 'CLASS_CHANGED', class_id: 'c1', current: stored } };
+        }
+        stored = { ...stored, title: String(body.title), capacity: Number(body.capacity), location: String(body.location) };
+        return { status: 200, body: { ok: true, class_id: 'c1', changed: true, moved_up: 0 } };
+      },
+    });
+    return { fetchMock, stored: () => stored, back: () => { down = false; } };
+  }
+
+  const READ_FAILED = 'Not known whether the change was saved: the schedule could not be read again. Check the class before trying again.';
+
+  async function twoLostSaves() {
+    await renderPage();
+    const form = openEdit('Boxing Basics');
+    fireEvent.change(within(form).getByLabelText('Class title'), { target: { value: 'Boxing Basics II' } });
+    await save(form); // 1: saved, reply lost, read fails
+    await screen.findByText(READ_FAILED);
+    const open = screen.getByRole('form', { name: 'Edit class' });
+    fireEvent.change(within(open).getByLabelText('Places in the class'), { target: { value: '20' } });
+    await save(screen.getByRole('form', { name: 'Edit class' })); // 2: nothing arrives, read fails
+    await screen.findByText(READ_FAILED);
+  }
+
+  test('steps 1-3: Save once the connection is back answers CLASS_CHANGED with the first change; the form keeps the 20, and the next Save stores title and 20', async () => {
+    const server = droppingServer();
+    await twoLostSaves();
+    server.back();
+    await save(screen.getByRole('form', { name: 'Edit class' })); // 3
+
+    expect(await screen.findByText('The class shows your earlier change. What you typed since is still in the form. Save again.')).toBeInTheDocument();
+    expect(screen.queryByText('This class was changed by someone else. Here it is now.')).not.toBeInTheDocument();
+    const kept = screen.getByRole('form', { name: 'Edit class' });
+    expect(within(kept).getByLabelText('Places in the class')).toHaveValue(20);
+
+    await save(kept);
+    expect(await screen.findByText('Class changed.')).toBeInTheDocument();
+    expect(server.stored()).toMatchObject({ title: 'Boxing Basics II', capacity: 20 });
+  });
+
+  test('the same with "Read the schedule again" between 2 and 3: the read shows the first change, the form is kept, and Save stores title and 20', async () => {
+    const server = droppingServer();
+    await twoLostSaves();
+    server.back();
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('form', { name: 'Edit class' })).getByRole('button', { name: 'Read the schedule again' }));
+    });
+    expect(await screen.findByText('The schedule was read again: the class shows your earlier change. What you typed since is still in the form.')).toBeInTheDocument();
+    const kept = screen.getByRole('form', { name: 'Edit class' });
+    expect(within(kept).getByLabelText('Places in the class')).toHaveValue(20);
+
+    await save(kept); // 3
+    expect(await screen.findByText('Class changed.')).toBeInTheDocument();
+    expect(screen.queryByText('This class was changed by someone else. Here it is now.')).not.toBeInTheDocument();
+    expect(server.stored()).toMatchObject({ title: 'Boxing Basics II', capacity: 20 });
+  });
+});
+
