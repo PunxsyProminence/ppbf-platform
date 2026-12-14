@@ -41,6 +41,8 @@ interface GearProduct {
   checkout_url: string;
   margin_cents: number;
   margin_percent: number | null;
+  /** What the item was when this list was read. Sent back so a save can be refused if it changed since. */
+  version: string;
 }
 
 /**
@@ -64,6 +66,24 @@ function formatMoney(cents: number): string {
   const sign = cents < 0 ? '-' : '';
   const abs = Math.abs(cents);
   return `${sign}$${Math.trunc(abs / 100)}.${(abs % 100).toString().padStart(2, '0')}`;
+}
+
+function centsToDollars(cents: number): string {
+  return (cents / 100).toFixed(2);
+}
+
+/** What the server will store for a sent body: text trimmed, empty category 'general', empty supplier none. */
+function sameAsStored(item: GearProduct, sent: Record<string, unknown>): boolean {
+  return item.name === sent.name
+    && item.brand === sent.brand
+    && item.description === sent.description
+    && item.category === (String(sent.category).trim() || 'general')
+    && (item.vendor_id ?? '') === (String(sent.vendor_id).trim())
+    && item.wholesale_cost_cents === sent.wholesale_cost_cents
+    && item.retail_price_cents === sent.retail_price_cents
+    && item.listed_publicly === sent.listed_publicly
+    && item.availability === sent.availability
+    && item.checkout_url === sent.checkout_url;
 }
 
 /** Dollars typed by a person to whole cents. Rounded, never truncated. */
@@ -93,8 +113,15 @@ function GearCatalogueConsole() {
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [saved, setSaved] = useState('');
+  // The version of the item being edited, or null when adding a new one.
+  const [editingVersion, setEditingVersion] = useState<string | null>(null);
+  // An item the last refusal points at: opening it shows what is stored.
+  const [conflictId, setConflictId] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  // Returns the list it read, or null when the read failed, so a caller that
+  // needs to know what the record shows does not depend on state that has not
+  // updated yet.
+  const load = useCallback(async (): Promise<GearProduct[] | null> => {
     try {
       const response = await fetch(`${apiBase()}/api/pilot/admin/gear`, {
         method: 'GET',
@@ -106,9 +133,11 @@ function GearCatalogueConsole() {
       }
       setItems(payload.items ?? []);
       setLoadError('');
+      return payload.items ?? [];
     } catch (error) {
       setItems([]);
       setLoadError(error instanceof Error ? error.message : 'The catalogue could not be loaded.');
+      return null;
     } finally {
       setIsLoaded(true);
     }
@@ -138,50 +167,133 @@ function GearCatalogueConsole() {
     })();
   }, [load, loadVendors]);
 
+  function resetForm() {
+    setProductId('');
+    setName('');
+    setBrand('');
+    setDescription('');
+    setCategory('general');
+    setVendorId('');
+    setCost('');
+    setPrice('');
+    setCheckoutUrl('');
+    setListed(false);
+    setAvailability('in_stock');
+    setEditingVersion(null);
+    setConflictId(null);
+  }
+
+  /** Fills the form with everything stored for one item, and remembers which version it was. */
+  function openItem(item: GearProduct) {
+    setProductId(item.product_id);
+    setName(item.name);
+    setBrand(item.brand);
+    setDescription(item.description);
+    setCategory(item.category);
+    setVendorId(item.vendor_id ?? '');
+    setCost(centsToDollars(item.wholesale_cost_cents));
+    setPrice(centsToDollars(item.retail_price_cents));
+    setListed(item.listed_publicly);
+    setAvailability(item.availability);
+    setCheckoutUrl(item.checkout_url);
+    setEditingVersion(item.version);
+    setConflictId(null);
+    setSaved('');
+    setSaveError('');
+  }
+
+  // Reads the catalogue again and opens what is stored for this id.
+  async function openStored(id: string) {
+    const fresh = await load();
+    const item = fresh?.find((entry) => entry.product_id === id);
+    if (item) {
+      openItem(item);
+    } else {
+      setSaveError(fresh ? 'That item is not in the catalogue.' : 'The catalogue could not be read, so what is stored is not known.');
+    }
+  }
+
   async function save() {
-    setIsSaving(true);
     setSaveError('');
     setSaved('');
+    setConflictId(null);
+    const id = productId.trim();
+    // The server refuses this as well; this only saves the trip and offers the item.
+    if (editingVersion === null && items.some((item) => item.product_id === id)) {
+      setSaveError('That id is already in use.');
+      setConflictId(id);
+      return;
+    }
+    setIsSaving(true);
+    const sent = {
+      product_id: id,
+      name: name.trim(),
+      brand: brand.trim(),
+      description: description.trim(),
+      category: category.trim(),
+      vendor_id: vendorId,
+      wholesale_cost_cents: dollarsToCents(cost || '0'),
+      retail_price_cents: dollarsToCents(price || '0'),
+      listed_publicly: listed,
+      availability,
+      checkout_url: checkoutUrl.trim(),
+    };
     try {
-      const response = await fetch(`${apiBase()}/api/pilot/admin/gear`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          product_id: productId.trim(),
-          name: name.trim(),
-          brand: brand.trim(),
-          description: description.trim(),
-          category: category.trim(),
-          vendor_id: vendorId,
-          wholesale_cost_cents: dollarsToCents(cost || '0'),
-          retail_price_cents: dollarsToCents(price || '0'),
-          listed_publicly: listed,
-          availability,
-          checkout_url: checkoutUrl.trim(),
-        }),
-      });
-      const payload = (await response.json().catch(() => ({}))) as { error?: string };
-      if (!response.ok) {
-        throw new Error(payload.error || 'That could not be saved.');
+      let response: Response | null = null;
+      let payload: { error?: string } = {};
+      try {
+        response = await fetch(`${apiBase()}/api/pilot/admin/gear`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(
+            editingVersion === null
+              ? { ...sent, mode: 'create' }
+              : { ...sent, mode: 'update', expected_version: editingVersion },
+          ),
+        });
+        payload = (await response.json().catch(() => ({}))) as { error?: string };
+      } catch {
+        response = null;
       }
-      setSaved('Saved.');
-      setProductId('');
-      setName('');
-      setBrand('');
-      setDescription('');
-      setVendorId('');
-      setCost('');
-      setPrice('');
-      setCheckoutUrl('');
-      setListed(false);
-      await load();
-    } catch (error) {
-      setSaveError(error instanceof Error ? error.message : 'That could not be saved.');
+
+      if (response && response.ok) {
+        setSaved('Saved.');
+        resetForm();
+        await load();
+        return;
+      }
+      if (response && response.status < 500) {
+        // Only a 4xx is a refusal: the server read the request and said no.
+        setSaveError(payload.error || 'That could not be saved.');
+        if (response.status === 409) setConflictId(id);
+        return;
+      }
+      // A 5xx or a dropped connection: the result is not known. Read again and
+      // say what the record shows, compared with what the server would store.
+      const fresh = await load();
+      const stored = fresh?.find((item) => item.product_id === id);
+      if (!fresh) {
+        setSaveError('It is not known whether this saved, and the catalogue could not be read again to check.');
+      } else if (!stored) {
+        setSaveError('It is not known whether this saved. The catalogue does not show this item.');
+      } else if (sameAsStored(stored, sent)) {
+        setSaveError('It is not known whether this saved. The catalogue now shows this item with the values you sent.');
+      } else {
+        setSaveError('It is not known whether this saved. The catalogue shows this item with other values than you sent.');
+      }
+      setConflictId(stored ? id : null);
     } finally {
       setIsSaving(false);
     }
   }
+
+  // While an item is being edited, the supplier picker must hold the item's own
+  // supplier even when the supplier list did not load: otherwise the form would
+  // show "Not recorded" and a save would wipe the supplier.
+  const vendorOptions = vendors.some((vendor) => vendor.vendor_id === vendorId) || vendorId === ''
+    ? vendors
+    : [...vendors, { vendor_id: vendorId, vendor_name: vendorId, active: true }];
 
   const canSave = productId.trim() !== '' && name.trim() !== '' && !isSaving;
   const listedCount = items.filter((item) => item.listed_publicly).length;
@@ -214,12 +326,23 @@ function GearCatalogueConsole() {
         </div>
 
         <section className="mt-6 border-2 border-[var(--black)] bg-[var(--canvas-tan-light)] p-4">
-          <h2 className="font-display text-xl font-black tracking-tight">Add or update an item</h2>
+          <h2 className="font-display text-xl font-black tracking-tight">
+            {editingVersion === null ? 'Add an item' : 'Edit item'}
+          </h2>
+          {editingVersion !== null ? (
+            <button
+              type="button" onClick={resetForm}
+              className="mt-2 inline-flex min-h-[44px] items-center border-2 border-[var(--black)] bg-[var(--canvas-tan)] px-3 text-xs font-bold uppercase tracking-[0.12em]"
+            >
+              Start a new item
+            </button>
+          ) : null}
           <div className="mt-3 grid gap-4 sm:grid-cols-2">
             <label className="block text-[11px] font-mono uppercase tracking-[0.14em] text-[var(--gray-dark)]">
               Product id
               <input
                 type="text" aria-label="Product id" value={productId}
+                readOnly={editingVersion !== null}
                 onChange={(e) => setProductId(e.target.value)}
                 placeholder="gloves-12oz"
                 className="mt-1 w-full border-2 border-[var(--black)] bg-[var(--canvas-tan)] px-2 text-sm normal-case tracking-normal"
@@ -250,7 +373,7 @@ function GearCatalogueConsole() {
                 className="mt-1 w-full border-2 border-[var(--black)] bg-[var(--canvas-tan)] px-2 text-sm normal-case tracking-normal"
               >
                 <option value="">Not recorded</option>
-                {vendors.map((vendor) => (
+                {vendorOptions.map((vendor) => (
                   <option key={vendor.vendor_id} value={vendor.vendor_id}>
                     {vendor.vendor_name}{vendor.active ? '' : ' (past supplier)'}
                   </option>
@@ -350,6 +473,14 @@ function GearCatalogueConsole() {
           {saveError ? (
             <p className="mt-3 border-l-4 border-[color:var(--rust-500)] bg-[var(--canvas-tan)] px-3 py-2 text-sm">{saveError}</p>
           ) : null}
+          {conflictId ? (
+            <button
+              type="button" onClick={() => { void openStored(conflictId); }}
+              className="mt-2 inline-flex min-h-[44px] items-center border-2 border-[var(--black)] bg-[var(--canvas-tan)] px-3 text-xs font-bold uppercase tracking-[0.12em]"
+            >
+              {editingVersion === null ? 'Open that item' : 'Open it again'}
+            </button>
+          ) : null}
           {saved ? (
             <p className="mt-3 border-l-4 border-[var(--black)] bg-[var(--canvas-tan)] px-3 py-2 text-sm">{saved}</p>
           ) : null}
@@ -397,6 +528,18 @@ function GearCatalogueConsole() {
                     {item.margin_percent !== null ? ` (${item.margin_percent}%)` : ''}
                   </strong>
                 </p>
+                <p className="mt-1 text-[11px] font-mono uppercase tracking-[0.12em] text-[var(--gray-dark)]">
+                  {AVAILABILITY.find((option) => option.value === item.availability)?.label ?? item.availability}
+                  {item.checkout_url ? <> &middot; Checkout link: {item.checkout_url}</> : null}
+                </p>
+                {item.description ? <p className="mt-1 leading-6">{item.description}</p> : null}
+                <button
+                  type="button" aria-label={`Edit ${item.name}`}
+                  onClick={() => openItem(item)}
+                  className="mt-2 inline-flex min-h-[44px] items-center border-2 border-[var(--black)] bg-[var(--canvas-tan)] px-3 text-xs font-bold uppercase tracking-[0.12em]"
+                >
+                  Edit
+                </button>
               </li>
             ))}
           </ul>
