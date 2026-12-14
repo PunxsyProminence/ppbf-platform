@@ -1,14 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-/** The real package.json, read the way the module under test reads it. */
-function packageScripts(): Record<string, string> {
-  return JSON.parse(
-    fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8'),
-  ).scripts;
-}
+const packageJsonPath = path.resolve(__dirname, '../package.json');
 
 // The module under test is real ESM consumed by a workflow step, and the
 // default jest runner has no ESM loader (`npm test` does not pass
@@ -19,8 +13,13 @@ const moduleUrl = pathToFileURL(
 ).href;
 
 function evaluate(expression: string) {
+  // `fs` and `packageJsonPath` are in scope so a test can have the child read
+  // the real package.json itself. Putting all of its scripts into this
+  // argument passes the 128 KB single-argument limit on Linux (E2BIG).
   const script = `
     import * as m from ${JSON.stringify(moduleUrl)};
+    import fs from 'node:fs';
+    const packageJsonPath = ${JSON.stringify(packageJsonPath)};
     const value = await (${expression});
     process.stdout.write(JSON.stringify(value ?? null));
   `;
@@ -189,8 +188,9 @@ describe('the teeth: a declaration that does not match its diff', () => {
 
 describe('the check reads this repository, not a fixture of it', () => {
   it('finds the real pilot:apply- registrations in package.json', () => {
-    const scripts = packageScripts();
-    const targets = evaluate(`[...m.applyTargetsFrom(${JSON.stringify(scripts)})].sort()`);
+    const targets = evaluate(
+      `[...m.applyTargetsFrom(JSON.parse(fs.readFileSync(packageJsonPath, 'utf8')).scripts)].sort()`,
+    );
 
     // A derivation that returned nothing would make every slug look invalid,
     // and a derivation that returned everything would make every slug look
@@ -207,8 +207,9 @@ describe('the check reads this repository, not a fixture of it', () => {
     // derived the slug from the filename would reject a correct declaration
     // for either. This pins that the repository really is like that, so the
     // comment explaining the design cannot quietly go stale.
-    const scripts = packageScripts();
-    const targets = evaluate(`[...m.applyTargetsFrom(${JSON.stringify(scripts)})]`);
+    const targets = evaluate(
+      `[...m.applyTargetsFrom(JSON.parse(fs.readFileSync(packageJsonPath, 'utf8')).scripts)]`,
+    );
 
     expect(targets).toContain('scheduler-race');
     expect(targets).not.toContain('scheduler-registration-race');
