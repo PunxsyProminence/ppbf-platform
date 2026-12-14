@@ -83,6 +83,19 @@ export class SessionScriptRunError extends Error {
   }
 }
 
+/**
+ * A step move refused because the class is no longer on the step the move was tapped from
+ * (WEEKONE-1 PR c): another device moved it. Carries the step it is on, so the screen can name it.
+ */
+export class SessionRunMovedError extends SessionScriptRunError {
+  readonly currentBlockId: string | null;
+
+  constructor(currentBlockId: string | null) {
+    super('SESSION_RUN_MOVED_ELSEWHERE', 409);
+    this.currentBlockId = currentBlockId;
+  }
+}
+
 const RUN_COLUMNS = `
   organization_id, run_id, script_id, script_version, activity_id,
   delivered_by_account_id, delivered_on, athletes_present, blocks_completed,
@@ -658,6 +671,43 @@ const ADVANCE_SQL = `update pilot.session_script_runs
   where organization_id = $1 and run_id = $2 and run_state = 'in_progress'
   returning ${RUN_COLUMNS}`;
 
+// A STEP MOVE WITH THE STEP IT WAS TAPPED FROM (WEEKONE-1 PR c; App Overwatch, replacing the #2165
+// limit for step moves only). This one statement decides it: the class moves only if it is still on
+// the from-step ($4; null means "no step yet"), and only if it is not on the target already, so a
+// late tap kept on a tablet never moves a class back after another device moved it on.
+const ADVANCE_FROM_SQL = `update pilot.session_script_runs
+    set current_block_id = $3
+  where organization_id = $1 and run_id = $2 and run_state = 'in_progress'
+    and current_block_id is not distinct from $4::text
+    and current_block_id is distinct from $3
+  returning ${RUN_COLUMNS}`;
+
+/**
+ * A step move inside the caller's transaction, after its checks (the run locked, the caller's own,
+ * live, scripted, the block in its plan). fromBlockId undefined: the field was not sent (a page
+ * opened before the release), and the move is today's. Given: ADVANCE_FROM_SQL decides; when it
+ * matches no row, the run is read in this transaction only to say why: no longer live, already on
+ * the target (a yes, with nothing written: wrote false), or on another step (SessionRunMovedError).
+ */
+async function advanceLocked(
+  client: PoolClient,
+  organizationId: string,
+  runId: string,
+  toBlockId: string,
+  fromBlockId: string | null | undefined,
+): Promise<{ run: LiveSessionScriptRun; wrote: boolean }> {
+  const moved = fromBlockId === undefined
+    ? await client.query<SessionScriptRunRow>(ADVANCE_SQL, [organizationId, runId, toBlockId])
+    : await client.query<SessionScriptRunRow>(ADVANCE_FROM_SQL, [organizationId, runId, toBlockId, fromBlockId]);
+  if (moved.rows[0]) return { run: toLiveRun(moved.rows[0]), wrote: true };
+  const now = await lockRunRow(client, organizationId, runId);
+  if (!now || now.run_state !== 'in_progress' || fromBlockId === undefined) {
+    throw new SessionScriptRunError('SESSION_RUN_NOT_LIVE', 409);
+  }
+  if (now.current_block_id === toBlockId) return { run: toLiveRun(now), wrote: false };
+  throw new SessionRunMovedError(now.current_block_id);
+}
+
 // See pauseSessionScriptRun for why this is one statement with no condition on paused_at.
 const PAUSE_SQL = `update pilot.session_script_runs
     set paused_at = coalesce(paused_at, now())
@@ -777,24 +827,35 @@ async function recordBlocksDone(
 // Moving the cursor. Deliberately takes a target block rather than "next": a coach who skips a
 // block or goes back to re-teach one is doing something normal, and an increment-only API would
 // force the client to model an order it does not own.
+//
+// fromBlockId (WEEKONE-1 PR c): the step the coach's screen was on at the tap; see ADVANCE_FROM_SQL.
+// In one transaction with the run locked, READ COMMITTED as the keyed call below, so a move that
+// waited on the lock sees the other device's commit. The answers are today's, in today's order:
+// another coach's run reads as missing, an ended run is refused, a plain session has no blocks.
 export async function moveSessionScriptRunCursor(
   organizationId: string,
   accountId: string,
   runId: string,
   toBlockId: string,
+  fromBlockId?: string | null,
 ): Promise<LiveSessionScriptRun> {
-  const run = await requireOwnLiveRun(organizationId, accountId, runId);
-  // A plain session has no blocks to move between.
-  if (!run.script_id) {
-    throw new SessionScriptRunError('SESSION_RUN_HAS_NO_SCRIPT', 409);
-  }
-  await assertBlockBelongsToScript(organizationId, run.script_id, toBlockId);
-
-  const rows = await query<SessionScriptRunRow>(ADVANCE_SQL, [organizationId, runId, toBlockId]);
-  if (rows.length === 0) {
-    throw new SessionScriptRunError('SESSION_RUN_NOT_LIVE', 409);
-  }
-  return toLiveRun(rows[0]);
+  return withTransaction(async (client) => {
+    await client.query('set transaction isolation level read committed');
+    const run = await lockRunRow(client, organizationId, runId);
+    // Invariant 2: another coach's run reads as missing, as in requireOwnLiveRun.
+    if (!run || run.delivered_by_account_id !== accountId) {
+      throw new SessionScriptRunError('SESSION_RUN_NOT_FOUND', 404);
+    }
+    if (run.run_state !== 'in_progress') {
+      throw new SessionScriptRunError('SESSION_RUN_NOT_LIVE', 409);
+    }
+    // A plain session has no blocks to move between.
+    if (!run.script_id) {
+      throw new SessionScriptRunError('SESSION_RUN_HAS_NO_SCRIPT', 409);
+    }
+    await assertBlockBelongsToScript(organizationId, run.script_id, toBlockId, client);
+    return (await advanceLocked(client, organizationId, runId, toBlockId, fromBlockId)).run;
+  });
 }
 
 export async function pauseSessionScriptRun(
@@ -957,7 +1018,8 @@ async function lockRunRow(client: PoolClient, organizationId: string, runId: str
 
 /** A run action as the coach's screen asked it: what a request key is recorded with. */
 export type RunActionAsked =
-  | { action: 'advance'; toBlockId: string }
+  /** fromBlockId: the step the screen was on at the tap (WEEKONE-1 PR c); absent on an older page. Not recorded with the key. */
+  | { action: 'advance'; toBlockId: string; fromBlockId?: string | null }
   | { action: 'pause' }
   | { action: 'resume' }
   | { action: 'show_on_wall'; show: boolean }
@@ -1059,14 +1121,16 @@ export async function keyedSessionScriptRunAction(
     if (asked.action === 'finish') {
       if (more) saved = await more.save(client, row);
       run = await settleRun(client, organizationId, runId, asked.input);
+    } else if (asked.action === 'advance') {
+      if (!row.script_id) throw new SessionScriptRunError('SESSION_RUN_HAS_NO_SCRIPT', 409);
+      await assertBlockBelongsToScript(organizationId, row.script_id, asked.toBlockId, client);
+      const moved = await advanceLocked(client, organizationId, runId, asked.toBlockId, asked.fromBlockId);
+      // Already on the target: a yes that writes nothing, so no audit row and the key stays unrecorded.
+      if (!moved.wrote) return { run: moved.run, replayed: false };
+      run = moved.run;
     } else {
       let statement: { text: string; values: unknown[] };
       switch (asked.action) {
-        case 'advance':
-          if (!row.script_id) throw new SessionScriptRunError('SESSION_RUN_HAS_NO_SCRIPT', 409);
-          await assertBlockBelongsToScript(organizationId, row.script_id, asked.toBlockId, client);
-          statement = { text: ADVANCE_SQL, values: [organizationId, runId, asked.toBlockId] };
-          break;
         case 'pause':
           statement = { text: PAUSE_SQL, values: [organizationId, runId] };
           break;
