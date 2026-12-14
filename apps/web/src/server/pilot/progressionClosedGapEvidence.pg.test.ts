@@ -271,8 +271,7 @@ async function closedGap(athleteId: string, type: string, daysAgo: number): Prom
    directly. `now() - make_interval(days => N)` is N x 24 hours, which is N gym days only while the
    gym's UTC offset is unchanged: between the 04:00Z and 05:00Z hour each night it lands on the
    wrong gym day for any N that reaches back past the November clock change (about 60 days from
-   mid-December until 1 January), and in the hour after midnight UTC on other nights. Noon is hours
-   from both gym midnight and the offset change, so the day is the same on every date and in
+   mid-December until 1 January). Noon is hours from gym midnight and from the offset change, so the day is the same on every date and in
    either season. The database's own clock is not read for the placement. */
 function gymNoonSql(dayParam: string): string {
   return `((${dayParam}::date + time '12:00') at time zone '${GYM_TIME_ZONE}')`;

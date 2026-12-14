@@ -32,7 +32,7 @@ import SchedulerPage from './page';
 
 const MINUTE = 60_000;
 
-// 17:00 at the gym in winter (EST) and 18:00 in summer: hours from gym midnight either way.
+// 17:00 at the gym (EST on this December date): hours from gym midnight.
 const FROZEN_NOW = new Date('2026-12-14T22:00:00Z');
 
 beforeEach(() => {
