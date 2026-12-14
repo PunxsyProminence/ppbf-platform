@@ -1921,6 +1921,9 @@ export async function POST(request: NextRequest) {
       // is the coach's field (privacyTiers.ts), so one sent anyway is dropped.
       const note = !isFamily && typeof body.note === 'string' ? body.note.trim() : '';
       assertNoNoteBeyondReach(beyondReach, athleteId, note);
+      // 18A-F5 (CLASSEDIT-1 PR c): a staff mark that sends no note keeps the stored one; the screen
+      // sends a note only when the coach changed it, and note: '' erases on purpose. A new row gets ''.
+      const noteSent = !isFamily && typeof body.note === 'string';
 
       const now = new Date().toISOString();
 
@@ -1945,7 +1948,7 @@ export async function POST(request: NextRequest) {
         recorded = await upsertFamilySchedulerAttendance(actor.organizationId, attendanceRecord);
       } else {
         await upsertSchedulerAttendance(actor.organizationId, attendanceRecord, {
-          keepExistingNote: beyondReach.has(athleteId),
+          keepExistingNote: beyondReach.has(athleteId) || !noteSent,
         });
       }
 
@@ -2012,6 +2015,8 @@ export async function POST(request: NextRequest) {
       const now = new Date().toISOString();
       const seenAthleteIds = new Set<string>();
       const records: SchedulerAttendance[] = [];
+      // 18A-F5 (CLASSEDIT-1 PR c): an entry that sends no note keeps the stored one; note: '' erases.
+      const noNoteSent = new Set<string>();
 
       for (const entry of entries) {
         const entryAthleteId = requiredString(entry?.athlete_id, 'entries[].athlete_id');
@@ -2020,6 +2025,7 @@ export async function POST(request: NextRequest) {
           throw new Error(`Unsupported entries: duplicate athlete_id ${entryAthleteId}`);
         }
         seenAthleteIds.add(entryAthleteId);
+        if (typeof entry?.note !== 'string') noNoteSent.add(entryAthleteId);
 
         // Every athlete in the batch passes the same register check a single
         // mark would (resolveRegisterMark): registered to this class, or a
@@ -2045,7 +2051,9 @@ export async function POST(request: NextRequest) {
       for (const record of records) assertNoNoteBeyondReach(beyondReach, record.athlete_id, record.note);
 
       await bulkUpsertSchedulerAttendance(actor.organizationId, records, {
-        keepExistingNoteFor: records.filter((record) => beyondReach.has(record.athlete_id)).map((record) => record.athlete_id),
+        keepExistingNoteFor: records
+          .filter((record) => beyondReach.has(record.athlete_id) || noNoteSent.has(record.athlete_id))
+          .map((record) => record.athlete_id),
       });
 
       // Same ruling as the single check-in above: warn, never block. Staff

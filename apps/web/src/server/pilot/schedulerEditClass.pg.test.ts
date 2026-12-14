@@ -715,6 +715,42 @@ describe('through the route', () => {
     expect(await auditRows(client)).toHaveLength(0);
   });
 
+  // 18A-F5 (CLASSEDIT-1 PR c), in this lane's suite: the register's stored note through the route.
+  test('18A-F5: a staff mark with no note keeps the stored note, an empty note erases it, a typed one replaces it', async () => {
+    const client = await freshDatabase('attendance_note_route');
+    (requirePrincipal as jest.Mock).mockResolvedValue({
+      accountId: ADMIN_ID, role: 'organization_admin', organizationId: ORG_ID, athleteId: null,
+      sessionToken: 'token', authProvider: 'microsoft',
+    });
+    await register(client, 'ATH-E1', 'registered', '2026-12-01T10:00:00Z');
+    const stored = async () => (await client.query(
+      'select status, note from pilot.scheduler_attendance where organization_id = $1 and class_id = $2 and athlete_id = $3',
+      [ORG_ID, CLASS_ID, 'ATH-E1'],
+    )).rows[0];
+    const mark = async (extra: Record<string, unknown>) => {
+      const res = await post({ action: 'attendance_checkin', class_id: CLASS_ID, athlete_id: 'ATH-E1', ...extra });
+      expect(res.status).toBe(200);
+    };
+
+    await mark({ status: 'absent', note: '  Away at a tournament  ' });
+    expect(await stored()).toEqual({ status: 'absent', note: 'Away at a tournament' });
+
+    await mark({ status: 'excused' });
+    expect(await stored()).toEqual({ status: 'excused', note: 'Away at a tournament' });
+
+    await mark({ status: 'excused', note: 'Back Friday' });
+    expect(await stored()).toEqual({ status: 'excused', note: 'Back Friday' });
+
+    await mark({ status: 'present', note: '' });
+    expect(await stored()).toEqual({ status: 'present', note: '' });
+
+    // The bulk action: an entry with no note keeps it too.
+    await mark({ status: 'present', note: 'Kept by bulk' });
+    const bulk = await post({ action: 'bulk_attendance_checkin', class_id: CLASS_ID, entries: [{ athlete_id: 'ATH-E1', status: 'absent' }] });
+    expect(bulk.status).toBe(200);
+    expect(await stored()).toEqual({ status: 'absent', note: 'Kept by bulk' });
+  });
+
   test("another gym's office cannot reach the class", async () => {
     const client = await freshDatabase('edit_class_route_other_gym');
     (requirePrincipal as jest.Mock).mockResolvedValue({
