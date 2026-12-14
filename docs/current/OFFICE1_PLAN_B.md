@@ -137,3 +137,15 @@ One fresh-context reviewer, on the fixes against these findings. It also reads t
 None. Two choices to check in the GO:
 - Item 7's file gets a new "Active" column rather than a mark in the name cell. A spreadsheet can then filter on it.
 - Item 9 zero-fills on the server, not in the page, so the week boundaries come from one clock, the database's, as today.
+
+## 9. Changes from the GO
+
+Overwatch's GO changed the plan as follows; the build follows these.
+
+- Item 7: an athlete who left is kept only when a period is asked for (`since`, `from` or `to`). Without one, the answer is as before, so the page does not change for this item and shows no "(no longer active)". The file's column is last, named "Active now".
+- Item 8: the line under the page title changes too.
+- Item 9: weeks are the gym's (Monday to Sunday in `GYM_TIME_ZONE`), for the eight weeks and the classes in them. The dashed look stays for an empty week.
+- Item 10: the programs read is numbered, and an answer without a list leaves the programs on screen.
+- Item 11: uses `isSavedRow`, and says "Not saved as typed".
+- Leftover 2: the busy mark is cleared only while it is still this case's. The queue read has its own 15 seconds, says whether it was read, and does not wait for the notes. Only a queue read that started after the loss ends the hold; an older one neither ends it nor repaints the case.
+- Leftover 3: uses the rows `refreshBackendQueue()` returns.
