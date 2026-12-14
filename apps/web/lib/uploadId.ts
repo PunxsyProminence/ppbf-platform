@@ -61,6 +61,24 @@ export function isUploadNotKnown(error: unknown): boolean {
   return Boolean(error && typeof error === 'object' && (error as { notKnown?: unknown }).notKnown === true);
 }
 
+/* A refusal: the server answered 4xx. `status` says which. */
+export class UploadRefusedError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+/*
+ * Whether this answer settles a recording that was "not known". Only a 409
+ * does: it comes after the lookup by id (the take is closed and no row has the
+ * id, or the row with the id is not this send's). Any other refusal (signed
+ * out, too many sends, too large at a proxy) comes before it and says nothing
+ * about whether an earlier try arrived.
+ */
+export function settlesNotKnown(error: unknown): boolean {
+  return error instanceof UploadRefusedError && error.status === 409;
+}
+
 // On the whole request, the body included. Long, because a large file on gym wifi is slow.
 export const UPLOAD_DEADLINE_MS = 10 * 60_000;
 
@@ -82,6 +100,6 @@ export async function postUpload<T extends { error?: string }>(url: string, form
     throw new UploadNotKnownError();
   }
   if (response.ok) return payload;
-  if (response.status >= 400 && response.status < 500) throw new Error(payload.error || refused);
+  if (response.status >= 400 && response.status < 500) throw new UploadRefusedError(payload.error || refused, response.status);
   throw new UploadNotKnownError();
 }

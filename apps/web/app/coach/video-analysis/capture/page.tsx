@@ -250,7 +250,9 @@ export default function FilmStudyCapturePage() {
             >
               <p role="status" className="t-body" data-testid="held-recording">
                 {/* A lost answer is not "did not upload": it may have arrived (GO 13). */}
-                {held.notKnown ? 'It is not known whether this recording arrived. Try again: it is never stored twice. ' : null}
+                {held.notKnown ? (held.uploadId
+                    ? 'It is not known whether this recording arrived. Try again: it is never stored twice. '
+                    : 'It is not known whether this recording arrived. This phone could not mark it, so trying again may store it twice. ') : null}
                 A recording of {heldAthleteName ?? 'the athlete it was recorded for'}
                 {held.context.title.trim() ? <>, &ldquo;{held.context.title.trim()}&rdquo;,</> : null}{' '}
                 {held.notKnown ? 'is' : 'did not upload. It is'} being kept on this page
@@ -280,7 +282,9 @@ export default function FilmStudyCapturePage() {
                     if (phase !== 'idle') return;
                     if (window.confirm(heldSavedToPhone
                       ? 'Discard this recording? Check first that the copy is on this phone.'
-                      : 'Discard this recording? It is not saved anywhere else.')) discardHeld();
+                      : held.notKnown
+                        ? 'Discard this recording? It may not have arrived, and it is not saved anywhere else.'
+                        : 'Discard this recording? It is not saved anywhere else.')) discardHeld();
                   }}
                 >
                   Discard recording

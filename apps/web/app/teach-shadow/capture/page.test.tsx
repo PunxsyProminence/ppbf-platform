@@ -1874,4 +1874,31 @@ describe('FILMCAP-1 PR b: one id per recording, and a lost answer is not known',
     expect(uploads[0]!.get('video_session_id')).toBeTruthy();
     expect(uploads[1]!.get('video_session_id')).toBe(uploads[0]!.get('video_session_id'));
   });
+
+  test('FILMCAP-1 a phone that could not make an id is not told it is never stored twice', async () => {
+    const realCrypto = globalThis.crypto;
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, value: undefined });
+    try {
+      uploadAnswers = [{ ok: false, status: 0 }];
+      await openSession();
+      await recordOnce();
+      const held = await screen.findByTestId('held-recording');
+      expect(uploads[0]!.get('video_session_id')).toBeNull();
+      expect(held).toHaveTextContent('It is not known whether this recording arrived. This phone could not mark it, so trying again may store it twice.');
+      expect(held).not.toHaveTextContent(/never stored twice/);
+    } finally {
+      Object.defineProperty(globalThis, 'crypto', { configurable: true, value: realCrypto });
+    }
+  });
+
+  test('FILMCAP-1 discarding a recording that is not known asks with words that say it may not have arrived', async () => {
+    uploadAnswers = [{ ok: false, status: 0 }];
+    await openSession();
+    await recordOnce();
+    await screen.findByTestId('held-recording');
+    const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard recording' }));
+    expect(confirm).toHaveBeenLastCalledWith('Discard this recording? It may not have arrived, and it is not saved anywhere else.');
+    expect(screen.getByTestId('held-recording')).toBeInTheDocument();
+  });
 });

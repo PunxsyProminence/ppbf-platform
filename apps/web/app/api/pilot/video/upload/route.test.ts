@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 
 import { POST } from './route';
+import { rowIdFor } from '@/src/server/pilot/uploadRowId';
 import { query, queryOne, withTransaction } from '@/src/server/pilot/db';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { deletePilotVideoFile, uploadPilotVideoFile } from '@/src/server/pilot/blob';
@@ -204,7 +205,8 @@ describe('POST /api/pilot/video/upload', () => {
   test('a failed row insert deletes the footage it just stored, and still fails', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal({}));
     mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' });
-    mockQuery.mockRejectedValueOnce(new Error('insert failed'));
+    // The database answered with a SQLSTATE: the statement failed for sure.
+    mockQuery.mockRejectedValueOnce(Object.assign(new Error('insert failed'), { code: '23505' }));
     mockQueryOne.mockResolvedValueOnce(null); // the database confirms: no row
     const res = await POST(uploadRequest({ file: videoFile(), athlete_id: 'ath-1' }));
     expect(res.status).toBe(500);
@@ -212,6 +214,16 @@ describe('POST /api/pilot/video/upload', () => {
     expect(uploadedPath).toMatch(/^org-1\//);
     expect(deletePilotVideoFile).toHaveBeenCalledTimes(1);
     expect(deletePilotVideoFile).toHaveBeenCalledWith(uploadedPath);
+  });
+
+  test('FILMCAP-1 PR b: a failed insert with no SQLSTATE (a dropped connection) keeps the footage, since the row may still be committing', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' });
+    mockQuery.mockRejectedValueOnce(Object.assign(new Error('Connection terminated unexpectedly'), { code: 'ECONNRESET' }));
+    mockQueryOne.mockResolvedValueOnce(null); // not visible yet
+    const res = await POST(uploadRequest({ file: videoFile(), athlete_id: 'ath-1' }));
+    expect(res.status).toBe(500);
+    expect(deletePilotVideoFile).not.toHaveBeenCalled();
   });
 
   test('a successful upload deletes nothing', async () => {
@@ -845,10 +857,15 @@ describe('FILMCAP-1 PR b: one recording is stored once, however often it is sent
     mockQuery.mockResolvedValueOnce([]);
     const res = await POST(uploadRequest({ file: videoFile(), athlete_id: 'ath-1', capture_source: 'in_app_recording', video_session_id: ID.toUpperCase() }));
     expect(res.status).toBe(202);
-    expect((await res.json()).video_session_id).toBe(ID);
+    // The row's key is the gym's hash of the page's id, never the page's id itself.
+    const rowId = rowIdFor('org-1', ID);
+    expect(rowId).not.toBe(ID);
+    expect(rowIdFor('org-2', ID)).not.toBe(rowId);
+    expect((await res.json()).video_session_id).toBe(rowId);
     const [path] = (uploadPilotVideoFile as jest.Mock).mock.calls[0]!;
-    expect(path).toMatch(new RegExp(`^org-1/${ID}/[0-9a-f-]{36}/source\\.mp4$`));
-    expect(inserts()[0]![1]![0]).toBe(ID);
+    expect(path).toMatch(new RegExp(`^org-1/${rowId}/[0-9a-f-]{36}/source\\.mp4$`));
+    expect(inserts()[0]![1]![0]).toBe(rowId);
+    expect(mockQueryOne.mock.calls.find(([text]) => String(text).includes('from pilot.video_sessions'))![1]).toEqual([rowId]);
   });
 
   test('FILMCAP-1 a matching repeat is "already saved", from the row, and stores, deletes and inserts nothing', async () => {
@@ -858,7 +875,7 @@ describe('FILMCAP-1 PR b: one recording is stored once, however often it is sent
     const res = await POST(uploadRequest({ file: videoFile(), athlete_id: 'ath-1', capture_source: 'in_app_recording', video_session_id: ID }));
     expect(res.status).toBe(202);
     const body = await res.json();
-    expect(body).toEqual(expect.objectContaining({ video_session_id: ID, already_saved: true, status: 'ready', title: 'Southpaw counters' }));
+    expect(body).toEqual(expect.objectContaining({ video_session_id: rowIdFor('org-1', ID), already_saved: true, status: 'ready', title: 'Southpaw counters' }));
     expect(body.message).not.toMatch(/watch|play/i);
     expect(uploadPilotVideoFile).not.toHaveBeenCalled();
     expect(deletePilotVideoFile).not.toHaveBeenCalled();
@@ -955,6 +972,7 @@ describe('FILMCAP-1 PR b: one recording is stored once, however often it is sent
     const res = await POST(uploadRequest({ file: videoFile(), athlete_id: 'ath-1', capture_source: 'in_app_recording', video_session_id: ID }));
     expect(res.status).toBe(500);
     const [ownPath] = (uploadPilotVideoFile as jest.Mock).mock.calls[0]!;
+    expect(deletePilotVideoFile).toHaveBeenCalledTimes(1);
     expect(deletePilotVideoFile).toHaveBeenCalledWith(ownPath);
     (console.error as jest.Mock).mockRestore();
   });

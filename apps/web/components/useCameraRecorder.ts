@@ -7,7 +7,7 @@ import {
   CAPTURE_MIME_CANDIDATES,
   captureFileDescriptor,
 } from '@/lib/capturePolicy';
-import { isUploadNotKnown, makeUploadId } from '@/lib/uploadId';
+import { isUploadNotKnown, makeUploadId, settlesNotKnown } from '@/lib/uploadId';
 
 /*
  * THE CAMERA MACHINERY, OWNED IN ONE PLACE BECAUSE TWO PAGES NOW RECORD.
@@ -283,7 +283,9 @@ export function useCameraRecorder<TContext>({
       sayAboutHeld(error instanceof Error ? error.message : 'The recording could not be uploaded.');
       // The same file, still held, its Save to this phone kept: only what the last answer was changes.
       if (heldRef.current === recording) {
-        const updated = { ...recording, notKnown: isUploadNotKnown(error) };
+        // Once not known, it stays so until an answer that comes after the lookup.
+        const notKnown = isUploadNotKnown(error) || (recording.notKnown && !settlesNotKnown(error));
+        const updated = { ...recording, notKnown };
         heldRef.current = updated;
         setHeld(updated);
       }

@@ -18,6 +18,7 @@ import { writeShadowTelemetryEvent } from '@/src/server/pilot/shadowTelemetry';
 import { isCameraAngle, isCameraHeight, isFrameSide } from '@/src/server/pilot/teachShadow/cameraFacts';
 import { isVideoScanConfigured, resolveVideoScanConfig } from '@/src/server/pilot/videoScanPolicy';
 import { UPLOAD_ID_PATTERN } from '@/lib/uploadId';
+import { rowIdFor } from '@/src/server/pilot/uploadRowId';
 import {
   describeVideoUpload,
   validateVideoUploadSignature,
@@ -482,18 +483,19 @@ export async function POST(request: NextRequest) {
       captureTakeId: captureTakeIdForRow,
       size: file.size,
     };
-    if (sentId) {
-      const earlier = await readStoredVideo(sentId);
-      if (earlier) return answerStored(earlier, sentId, thisSend, facts);
+    const rowId = sentId ? rowIdFor(principal.organizationId, sentId) : null;
+    if (rowId) {
+      const earlier = await readStoredVideo(rowId);
+      if (earlier) return answerStored(earlier, rowId, thisSend, facts);
     }
     if (captureTakeIdForRow && !takeIsOpen) {
       return NextResponse.json({ error: TAKE_CLOSED_WORDS }, { status: 409 });
     }
 
-    const videoSessionId = sentId || randomUUID();
+    const videoSessionId = rowId ?? randomUUID();
     // With an id, each try stores under its own folder: two sends at once
     // can never write over each other, and each removes only its own file.
-    const blobPath = sentId
+    const blobPath = rowId
       ? `${principal.organizationId}/${videoSessionId}/${randomUUID()}/${uploadDescriptor.generatedFileName}`
       : `${principal.organizationId}/${videoSessionId}/${uploadDescriptor.generatedFileName}`;
 
@@ -626,8 +628,10 @@ export async function POST(request: NextRequest) {
        * means the insert landed and its answer was lost: saved, the same
        * answer as a repeat. A row with another file is a send of the same id
        * that won: this request removes only its own file and answers as a
-       * repeat. No row: this file is removed and the first error stands. A
-       * lookup that fails keeps the file, since a row may still name it.
+       * repeat. No row: the first error stands, and this file is removed
+       * only when the database said the statement failed (a SQLSTATE, or the
+       * take found closed under the lock). A dropped connection may still be
+       * committing, so then the file is kept, as when the lookup fails.
        */
       let stored: { row: StoredVideo; factColumns: boolean } | null | undefined;
       try {
@@ -637,7 +641,9 @@ export async function POST(request: NextRequest) {
       }
       if (stored === undefined) throw insertError;
       if (stored === null) {
-        await deletePilotVideoFile(blobPath).catch(() => undefined);
+        const code = insertError && typeof insertError === 'object' ? (insertError as { code?: unknown }).code : undefined;
+        const failedForSure = insertError instanceof ConflictError || (typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code));
+        if (failedForSure) await deletePilotVideoFile(blobPath).catch(() => undefined);
         throw insertError;
       }
       if (stored.row.blob_path !== blobPath) await deletePilotVideoFile(blobPath).catch(() => undefined);

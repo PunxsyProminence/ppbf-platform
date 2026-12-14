@@ -715,7 +715,9 @@ export default function TeachShadowCapturePage() {
               <p role="status" className="t-body" data-testid="held-recording">
                 {/* A lost answer is not "did not upload": it may have arrived (GO 13). */}
                 {held.notKnown
-                  ? 'It is not known whether this recording arrived. Try again: it is never stored twice. '
+                  ? (held.uploadId
+                    ? 'It is not known whether this recording arrived. Try again: it is never stored twice. '
+                    : 'It is not known whether this recording arrived. This phone could not mark it, so trying again may store it twice. ')
                   : 'A recording did not upload. '}
                 It is being kept on this page ({(held.file.size / (1024 * 1024)).toFixed(1)} MB
                 {held.context.marksOn
@@ -749,7 +751,9 @@ export default function TeachShadowCapturePage() {
                   onClick={() => {
                     if (window.confirm(heldSavedToPhone
                       ? 'Discard this recording? Check first that the copy is on this phone.'
-                      : 'Discard this recording? It is not saved anywhere else.')) discardHeld();
+                      : held.notKnown
+                        ? 'Discard this recording? It may not have arrived, and it is not saved anywhere else.'
+                        : 'Discard this recording? It is not saved anywhere else.')) discardHeld();
                   }}
                 >
                   Discard recording

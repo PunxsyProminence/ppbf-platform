@@ -4,7 +4,7 @@
 
 import { act, renderHook } from '@testing-library/react';
 
-import { UploadNotKnownError } from '@/lib/uploadId';
+import { UploadNotKnownError, UploadRefusedError } from '@/lib/uploadId';
 import { useCameraRecorder } from './useCameraRecorder';
 
 /*
@@ -288,8 +288,21 @@ describe('FILMCAP-1 PR b: the id and what the last answer was', () => {
     expect(onRecorded.mock.calls[1]![1].uploadId).toBe(firstId);
   });
 
-  test('FILMCAP-1 a refusal after a lost answer is no longer "not known", and the save is kept', async () => {
-    const onRecorded = jest.fn().mockRejectedValueOnce(new UploadNotKnownError()).mockRejectedValueOnce(new Error('refused'));
+  test('FILMCAP-1 a refusal that comes before the lookup (signed out, too many) leaves a lost answer "not known"', async () => {
+    const onRecorded = jest.fn()
+      .mockRejectedValueOnce(new UploadNotKnownError())
+      .mockRejectedValueOnce(new UploadRefusedError('Sign in again.', 401))
+      .mockRejectedValueOnce(new UploadRefusedError('Too many uploads.', 429));
+    const hook = setup({ keep: true, onRecorded });
+    await film(hook);
+    await act(async () => { await hook.result.current.retryHeld(); });
+    expect(hook.result.current.held).toEqual(expect.objectContaining({ notKnown: true }));
+    await act(async () => { await hook.result.current.retryHeld(); });
+    expect(hook.result.current.held).toEqual(expect.objectContaining({ notKnown: true }));
+  });
+
+  test('FILMCAP-1 a 409 after a lost answer settles it: no longer "not known", and the save is kept', async () => {
+    const onRecorded = jest.fn().mockRejectedValueOnce(new UploadNotKnownError()).mockRejectedValueOnce(new UploadRefusedError('That attempt is already closed.', 409));
     const hook = setup({ keep: true, onRecorded });
     await film(hook);
     (URL as unknown as { createObjectURL: unknown }).createObjectURL = jest.fn(() => 'blob:saved');

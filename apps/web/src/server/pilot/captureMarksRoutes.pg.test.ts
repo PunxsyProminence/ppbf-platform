@@ -28,6 +28,7 @@ import { Client } from 'pg';
 import type { PilotPrincipal } from './auth';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { deletePilotVideoFile, uploadPilotVideoFile } from '@/src/server/pilot/blob';
+import { rowIdFor } from '@/src/server/pilot/uploadRowId';
 import { POST as uploadPOST } from '@/app/api/pilot/video/upload/route';
 import { GET as capGET, POST as capPOST } from '@/app/api/pilot/video/capture-session/route';
 
@@ -752,7 +753,7 @@ describe('FILMCAP-1 PR b: one recording is stored once, however often it is sent
       expect([first.body.already_saved, second.body.already_saved].filter(Boolean)).toHaveLength(1);
       const { rows } = await rowsFor(client);
       expect(rows).toHaveLength(1);
-      expect(rows[0]!.video_session_id).toBe(ID);
+      expect(rows[0]!.video_session_id).toBe(rowIdFor(ORG_A, ID));
       const written = storedPaths();
       expect(written).toHaveLength(2);
       expect(new Set(written).size).toBe(2);
@@ -763,7 +764,7 @@ describe('FILMCAP-1 PR b: one recording is stored once, however often it is sent
     }
   });
 
-  test('FILMCAP-1 a send whose answer was lost, sent again after Next take, is told it is saved and stays one row', async () => {
+  test('FILMCAP-1 a send that landed (its answer lost on the way), sent again after Next take, is told it is saved and stays one row', async () => {
     const client = await freshDatabase(FULL);
     try {
       expect((await upload({ video_session_id: ID, camera_angle: 'front_45' })).status).toBe(202);
@@ -771,7 +772,7 @@ describe('FILMCAP-1 PR b: one recording is stored once, however often it is sent
       const again = await upload({ video_session_id: ID, camera_angle: 'front_45' });
       expect(again.status).toBe(202);
       expect(again.body).toEqual(
-        expect.objectContaining({ video_session_id: ID, already_saved: true, status: 'quarantined', file_marks: expect.objectContaining({ camera_angle: 'saved' }) }),
+        expect.objectContaining({ video_session_id: rowIdFor(ORG_A, ID), already_saved: true, status: 'quarantined', file_marks: expect.objectContaining({ camera_angle: 'saved' }) }),
       );
       expect((await rowsFor(client)).rows).toHaveLength(1);
       expect(storedPaths()).toHaveLength(1);
@@ -779,6 +780,29 @@ describe('FILMCAP-1 PR b: one recording is stored once, however often it is sent
       const fresh = await upload({ video_session_id: '1f6e2b9c-3d1a-4c5e-8f7a-9b0c1d2e3f40' });
       expect(fresh.status).toBe(409);
       expect((await rowsFor(client)).rows).toHaveLength(1);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('FILMCAP-1 the same page id from another gym is its own row: no 409, nothing that says the id is in use', async () => {
+    const client = await freshDatabase(FULL);
+    try {
+      await client.query(`insert into pilot.organizations (organization_id, organization_name, status) values ('org-marks-b', 'org-marks-b', 'active')`);
+      await client.query(`insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ('coach-marks-b', 'coach', 'org-marks-b', 'microsoft')`);
+      expect((await chosenFile({ video_session_id: ID })).status).toBe(202);
+      mockRequirePrincipal.mockResolvedValueOnce({ ...COACH_A, accountId: 'coach-marks-b', organizationId: 'org-marks-b' });
+      const response = await uploadPOST(uploadRequest({ file: videoFile(), capture_source: 'file_upload', video_session_id: ID }));
+      const body = (await response.json()) as Answer;
+      expect(response.status).toBe(202);
+      expect(body.already_saved).toBeUndefined();
+      const { rows } = await client.query<{ video_session_id: string; organization_id: string }>(
+        `select video_session_id, organization_id from pilot.video_sessions order by organization_id`,
+      );
+      expect(rows).toEqual([
+        { video_session_id: rowIdFor(ORG_A, ID), organization_id: ORG_A },
+        { video_session_id: rowIdFor('org-marks-b', ID), organization_id: 'org-marks-b' },
+      ]);
     } finally {
       await client.end();
     }
