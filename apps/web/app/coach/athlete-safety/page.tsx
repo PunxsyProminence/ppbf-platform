@@ -29,7 +29,7 @@ import { TRAINING_HOLD_GLYPH, TRAINING_HOLD_LABEL } from '@/components/RefusalSt
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateNumeric } from '@/src/lib/gymTime';
 import { isMinor } from '@/src/lib/minorAge';
-import ReturnPlanBlock, { type Outcome } from '@/components/ReturnPlanBlock';
+import ReturnPlanBlock, { type Outcome, type PlanDraft } from '@/components/ReturnPlanBlock';
 import WorkAxis from '@/components/WorkAxis';
 import { type RecheckOutcome, recheckLine } from '@/components/saveFailureWords';
 import { painScoreLabel } from '@/src/shared/painScoreLabel';
@@ -123,14 +123,6 @@ function listedAs(i: Injury, s: SentInjury): boolean {
 function listedIsForm(i: Injury, s: SentInjury): boolean {
   return FORM_FIELDS.every((k) => String(i[k] ?? '') === s[k]);
 }
-
-/* A save that succeeded while the form was changed after the press (HOLDFORM-1,
-   4D-F8): what was sent is saved, and what was typed after it stays in the form,
-   unsaved, as an edit of the saved injury. */
-const UPDATED_LATER_KEPT = 'Injury updated as it was when you pressed Save changes. What you typed after that is still in the form below and is not saved yet: press Save changes to save it.';
-const RECORDED_LATER_KEPT = 'Injury recorded as it was when you pressed Record injury. What you typed after that is still in the form below, as an edit of that injury, and is not saved yet: press Save changes to save it.';
-const LATER_KEPT = 'What you typed after you pressed it is still in the form below, as an edit of that injury, and is not saved yet: press Save changes to save it.';
-const RECORDED_LATER_LOST = 'Injury recorded as it was when you pressed Record injury. The change made after that was not saved.';
 
 /** An earlier press of this entry is what saved, and the form was changed after it (OVERWATCH 7399446355; #2457 GO). */
 const SAVED_NOT_CHANGE = 'The connection dropped, and the screen checked again: the injury record saved as an earlier Record injury press sent it. The change made after that was not saved.';
@@ -415,6 +407,11 @@ export default function AthleteSafetyPage() {
   // The athlete on screen now. A reply that arrives for an athlete no longer
   // selected is dropped, so one child's injuries never show under another's name.
   const current = useRef('');
+  // A refused return-plan start's typing, by injury, for the athlete on
+  // screen: the block remounts when another coach's plan is linked first, and
+  // this is what keeps the typing until the coach clears it or leaves the
+  // athlete (HOLDFORM-1 PR c, 20G-F6).
+  const [keptStarts, setKeptStarts] = useState<Record<string, PlanDraft>>({});
   /* ONE ENTRY, ONE INJURY (P3, OD-2026-11-19-009 "Failed saves"). The key of the
      Record injury entry on screen: made on its first press, sent on every press of
      it, so a press after a save whose answer was lost is answered with the injury
@@ -512,6 +509,7 @@ export default function AthleteSafetyPage() {
   const choose = useCallback((id: string) => {
     current.current = id;
     recordKey.current = null;
+    setKeptStarts({});
     setAthleteId(id);
     setForm(EMPTY_FORM);
     setEditing(null);
@@ -578,7 +576,8 @@ export default function AthleteSafetyPage() {
         // and the line says so: the list read now shows the injury as recorded.
         if (body.action === 'record' && refused?.code === 'ATHLETE_INJURY_REQUEST_KEY_REUSED') {
           recordKey.current = null;
-          // Judged against the form as it stands now: its fields stay open while a press is out.
+          // Judged against the form as it stands now: it can change between two
+          // presses of one entry (after a lost answer), never while one is out.
           setMessage({ text: savedLine(kept?.sent ?? [], sentOf(formNow.current), null), error: false });
           setForm(EMPTY_FORM);
           setEditing(null);
@@ -588,7 +587,6 @@ export default function AthleteSafetyPage() {
         fail(typeof refused?.error === 'string' && refused.error ? refused.error : 'That was not saved.');
         return;
       }
-      const answer = (await res.json().catch(() => null)) as { injury?: { injury_id?: unknown; athlete_id?: unknown } } | null;
       if (body.action === 'mark_entered_in_error') {
         // Only the injury marked leaves the list. A half-written new injury, an
         // open Edit of another injury and the Record entry's key stay (4D-F2);
@@ -608,26 +606,12 @@ export default function AthleteSafetyPage() {
         await load(current.current, true);
         return;
       }
-      // Clear only what was sent (4D-F8): a form changed after the press keeps
-      // what was typed, as an edit of the injury that saved, never as a second
-      // new injury from the same entry.
-      const now = sentOf(formNow.current);
-      const savedId = typeof answer?.injury?.injury_id === 'string' && answer.injury.injury_id
-        && answer.injury.athlete_id === sentFor ? answer.injury.injury_id : null;
-      if (!pressed || sameSent(pressed, now)) {
-        setMessage({ text: done, error: false });
-        setForm(EMPTY_FORM);
-        setEditing(null);
-      } else if (body.action === 'update') {
-        setMessage({ text: UPDATED_LATER_KEPT, error: false });
-      } else if (savedId) {
-        setEditing(savedId);
-        setMessage({ text: RECORDED_LATER_KEPT, error: false });
-      } else {
-        setMessage({ text: RECORDED_LATER_LOST, error: false });
-        setForm(EMPTY_FORM);
-        setEditing(null);
-      }
+      // The form's fields are locked while a save is out (36-F6, OVERWATCH on
+      // #2737), so the form is what was sent: it ends, and a new entry never
+      // becomes an edit of a saved record unless the coach presses Edit.
+      setMessage({ text: done, error: false });
+      setForm(EMPTY_FORM);
+      setEditing(null);
       await load(current.current, true);
     } catch {
       /* No usable answer: whether it saved is not known. Read the list again
@@ -691,23 +675,16 @@ export default function AthleteSafetyPage() {
       }
       if (outcome === 'saved') {
         recordKey.current = null;
-        // Without a key (an update, or a record with no key), clear only what
-        // was sent (4D-F8): a form changed after the press stays open as an edit
-        // of the injury that saved, said so. A keyed record keeps the ruled ending
-        // (OVERWATCH 7399446355): the form closes and the line says what saved.
-        const savedId = body.action === 'update' ? String(body.injury_id) : landed?.injury_id ?? null;
-        if (!kept?.key && pressed && savedId && current.current === sentFor && !sameSent(pressed, sentOf(formNow.current))) {
-          setEditing(savedId);
-          setMessage({ text: `${recheckLine('the injury record', 'saved')} ${LATER_KEPT}`, error: false });
-        } else {
-          // With a key: judged against the form as it stands now. Without one, the press that saved is this one.
-          setMessage({
-            text: kept?.key ? savedLine(kept.sent, sentOf(formNow.current), landed) : recheckLine('the injury record', 'saved'),
-            error: false,
-          });
-          setForm(EMPTY_FORM);
-          setEditing(null);
-        }
+        // The form closes and the line says what saved (OVERWATCH 7399446355).
+        // With a key, it is judged against the form as it stands now: an earlier
+        // press of this entry may be the one that saved, and the form may have
+        // changed between presses. Without one, the press that saved is this one.
+        setMessage({
+          text: kept?.key ? savedLine(kept.sent, sentOf(formNow.current), landed) : recheckLine('the injury record', 'saved'),
+          error: false,
+        });
+        setForm(EMPTY_FORM);
+        setEditing(null);
       } else {
         fail(recheckLine('the injury record', outcome));
       }
@@ -738,10 +715,13 @@ export default function AthleteSafetyPage() {
     );
   };
 
+  // Locked while a save of the form is out (36-F6): nothing is typed during a
+  // save, so nothing typed is lost and the answer always finds what was sent.
   const field = (key: keyof Form) => ({
     id: `injury-${key}`,
     value: form[key],
-    onChange: (e: { target: { value: string } }) => setForm((f) => ({ ...f, [key]: e.target.value })),
+    disabled: busy,
+    onChange: (e: { target: { value: string } }) => { if (!busy) setForm((f) => ({ ...f, [key]: e.target.value })); },
   });
 
   // Once, after the athlete's injuries are read, so the sections above are in place.
@@ -861,7 +841,14 @@ export default function AthleteSafetyPage() {
                       <ReturnPlanBlock key={i.linked_rtt_plan_id ?? 'none'} athleteId={athleteId} planId={i.linked_rtt_plan_id}
                         injuryId={i.injury_id} injuryDate={i.injury_date} expectedBack={i.expected_return_date}
                         editing={editing === i.injury_id} pageBusy={locked} loosePlans={loosePlans} onSending={setBlockBusy}
-                        onChanged={(tried) => void load(current.current, true, { injuryId: i.injury_id, ...tried })} />
+                        onChanged={(tried) => void load(current.current, true, { injuryId: i.injury_id, ...tried })}
+                        keptStart={keptStarts[i.injury_id] ?? null}
+                        onKeepStart={(draft) => setKeptStarts((kept) => {
+                          const next = { ...kept };
+                          if (draft) next[i.injury_id] = draft;
+                          else delete next[i.injury_id];
+                          return next;
+                        })} />
                       <div className="mt-[var(--s2)] flex gap-[var(--s2)]">
                         <button type="button" className="btn btn--ghost" disabled={locked}
                           onClick={() => { recordKey.current = null; setEditing(i.injury_id); setForm(formFrom(i)); setMessage(null); }}>
@@ -904,7 +891,7 @@ export default function AthleteSafetyPage() {
                   {Object.entries(REPORTED_BY).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                 </select></div>
               <div className="field"><label className="t-label" htmlFor="injury-expected_return_date">Expected back</label>
-                <input type="date" className="input" disabled={planLinked} {...field('expected_return_date')} />
+                <input type="date" className="input" {...field('expected_return_date')} disabled={planLinked || busy} />
                 {planLinked && <p className="t-muted">The linked return-to-training plan holds this date.</p>}</div>
               <div className="field"><label className="t-label" htmlFor="injury-returned_on">Returned on</label>
                 <input type="date" className="input" {...field('returned_on')} /></div>
@@ -914,7 +901,7 @@ export default function AthleteSafetyPage() {
             <div className="mt-[var(--s3)] grid gap-[var(--s3)] sm:grid-cols-2">
               <div className="field"><label className="t-label" htmlFor="injury-linked_rtt_plan_id">Return-to-training plan</label>
                 <select className="select" {...field('linked_rtt_plan_id')}
-                  onChange={(e) => setForm((f) => ({ ...f, linked_rtt_plan_id: e.target.value, expected_return_date: e.target.value ? '' : f.expected_return_date }))}>
+                  onChange={(e) => { if (!busy) setForm((f) => ({ ...f, linked_rtt_plan_id: e.target.value, expected_return_date: e.target.value ? '' : f.expected_return_date })); }}>
                   <option value="">None</option>
                   {keepCurrent(form.linked_rtt_plan_id, candidates.plans.map((p) => p.plan_id))}
                   {candidates.plans.map((p) => <option key={p.plan_id} value={p.plan_id}>{words(p.triggering_event)} {day(p.event_date)} ({p.status})</option>)}

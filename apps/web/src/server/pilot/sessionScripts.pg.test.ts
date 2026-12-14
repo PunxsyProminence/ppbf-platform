@@ -432,4 +432,26 @@ describe('listSessionScripts against real Postgres', () => {
     expect(await listSessionScripts(ORG_A, { authoringState: 'retired' })).toEqual([]);
     expect(await listSessionScripts(ORG_A, { authoringState: 'retired', includeRetired: true })).toHaveLength(1);
   });
+
+  // WEEKONE-1 PR b: the blocks' own contact levels ride along, in running order, for the words
+  // "Light technical contact in 1 of 7 blocks". Read only: nothing stored changes.
+  test('carries each plan\'s block contact levels in running order, and an empty list for a plan with none', async () => {
+    await insertScript({ organizationId: ORG_A, scriptId: 'scr-levels', createdBy: COACH_A, name: 'A levels' });
+    await insertScript({ organizationId: ORG_A, scriptId: 'scr-empty', createdBy: COACH_A, name: 'B empty' });
+    // Inserted out of running order: the read orders by block_order, not by insertion.
+    await insertBlock({ organizationId: ORG_A, scriptId: 'scr-levels', blockId: 'lv-3', order: 3, start: 20, end: 30, label: 'three' });
+    await insertBlock({ organizationId: ORG_A, scriptId: 'scr-levels', blockId: 'lv-1', order: 1, start: 0, end: 10, label: 'one' });
+    await insertBlock({ organizationId: ORG_A, scriptId: 'scr-levels', blockId: 'lv-2', order: 2, start: 10, end: 20, label: 'two' });
+    await client.query(
+      `update pilot.session_script_blocks set contact_level = 'light_technical'
+        where organization_id = $1 and block_id = 'lv-2'`,
+      [ORG_A],
+    );
+
+    const rows = await listSessionScripts(ORG_A);
+    expect(rows.map((row) => [row.script_id, row.block_contact_levels])).toEqual([
+      ['scr-levels', ['none', 'light_technical', 'none']],
+      ['scr-empty', []],
+    ]);
+  });
 });

@@ -501,6 +501,177 @@ describe('athlete_injuries migration and athleteInjuries.ts against the real sch
     expect((await injuries.getInjuryById(ORG_A, fresh.injury_id))?.linked_rtt_plan_id).toBeNull();
   });
 
+  // HOLDFORM-1 PR c (20G-F6): starting a return plan writes the plan, its
+  // audit row and the link together or not at all, so two coaches starting
+  // one at once leave one linked plan and no unlinked extra.
+  describe('createPlanLinkedToInjury', () => {
+    const planInput = (athleteId: string, note: string) => ({
+      organizationId: ORG_A,
+      athleteId,
+      triggeringEvent: 'injury' as const,
+      eventDate: '2026-09-01',
+      authoritySource: 'physician',
+      restPeriodDays: 14,
+      earliestReturnDate: '2026-09-20',
+      medicalClearanceOnFile: false,
+      enteredByAccountId: COACH,
+      enteredByRole: 'coach' as const,
+      note,
+    });
+
+    async function plansFor(athleteId: string): Promise<string[]> {
+      const result = await db.query<{ plan_id: string }>(
+        `select plan_id::text from pilot.return_to_training_plans where organization_id = $1 and athlete_id = $2`,
+        [ORG_A, athleteId],
+      );
+      return result.rows.map((r) => r.plan_id);
+    }
+
+    async function planAuditRows(planIds: string[]): Promise<number> {
+      if (planIds.length === 0) return 0;
+      const result = await db.query<{ n: string }>(
+        `select count(*)::text as n from pilot.audit_events
+          where organization_id = $1 and entity_type = 'return_to_training_plan' and event_type = 'create'
+            and entity_id = any($2::text[])`,
+        [ORG_A, planIds],
+      );
+      return Number(result.rows[0].n);
+    }
+
+    test('two starts at once on one injury leave exactly one plan, linked, with one audit row', async () => {
+      const athlete = 'ath-rtt-race';
+      await addAthlete(ORG_A, athlete);
+      const row = await record(ORG_A, athlete);
+
+      const results = await Promise.allSettled([
+        injuries.createPlanLinkedToInjury({ organizationId: ORG_A, injuryId: row.injury_id, plan: planInput(athlete, 'first coach'), actorRole: 'coach' }),
+        injuries.createPlanLinkedToInjury({ organizationId: ORG_A, injuryId: row.injury_id, plan: planInput(athlete, 'second coach'), actorRole: 'coach' }),
+      ]);
+
+      const won = results.filter((r) => r.status === 'fulfilled');
+      const lost = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+      expect(won).toHaveLength(1);
+      expect(lost).toHaveLength(1);
+      expect(lost[0].reason).toMatchObject({ status: 409, code: 'RTT_PLAN_ALREADY_LINKED' });
+
+      const plans = await plansFor(athlete);
+      expect(plans).toHaveLength(1);
+      expect((await injuries.getInjuryById(ORG_A, row.injury_id))?.linked_rtt_plan_id).toBe(plans[0]);
+      expect(await planAuditRows(plans)).toBe(1);
+    });
+
+    test('a start on an injury that already has a plan writes no plan and no audit row', async () => {
+      const athlete = 'ath-rtt-taken';
+      await addAthlete(ORG_A, athlete);
+      const row = await record(ORG_A, athlete);
+      const first = await injuries.createPlanLinkedToInjury({ organizationId: ORG_A, injuryId: row.injury_id, plan: planInput(athlete, 'first'), actorRole: 'coach' });
+      expect(first.injury.linked_rtt_plan_id).toBe(first.plan.plan_id);
+      expect(first.injury.expected_return_date).toBeNull();
+      // The audit row create_plan has always written: ids and enums only, no
+      // free text (authority_source can name a physician).
+      const audit = await db.query(
+        `select event_type, actor_account_id, actor_role, entity_type, entity_id, details from pilot.audit_events
+          where organization_id = $1 and entity_id = $2`,
+        [ORG_A, first.plan.plan_id],
+      );
+      expect(audit.rows).toEqual([{
+        event_type: 'create',
+        actor_account_id: COACH,
+        actor_role: 'coach',
+        entity_type: 'return_to_training_plan',
+        entity_id: first.plan.plan_id,
+        details: { injury_id: row.injury_id, triggering_event: 'injury', medical_clearance_on_file: false },
+      }]);
+
+      await expect(
+        injuries.createPlanLinkedToInjury({ organizationId: ORG_A, injuryId: row.injury_id, plan: planInput(athlete, 'second'), actorRole: 'coach' }),
+      ).rejects.toMatchObject({ status: 409, code: 'RTT_PLAN_ALREADY_LINKED' });
+      expect(await plansFor(athlete)).toEqual([first.plan.plan_id]);
+      expect(await planAuditRows([first.plan.plan_id])).toBe(1);
+    });
+
+    test('a check that fails after the plan is inserted leaves no plan and no audit row', async () => {
+      const athlete = 'ath-rtt-late-check';
+      await addAthlete(ORG_A, athlete);
+      const row = await record(ORG_A, athlete);
+      // The plan's earliest return is before the injury: refused by the link check, after the insert.
+      await expect(
+        injuries.createPlanLinkedToInjury({
+          organizationId: ORG_A, injuryId: row.injury_id, plan: { ...planInput(athlete, 'too early'), earliestReturnDate: '2026-08-15' }, actorRole: 'coach',
+        }),
+      ).rejects.toThrow("earliest return date is before this injury's date");
+      expect(await plansFor(athlete)).toEqual([]);
+      const audit = await db.query(
+        `select 1 from pilot.audit_events where organization_id = $1 and entity_type = 'return_to_training_plan' and details->>'injury_id' = $2`,
+        [ORG_A, row.injury_id],
+      );
+      expect(audit.rows).toEqual([]);
+      expect((await injuries.getInjuryById(ORG_A, row.injury_id))?.linked_rtt_plan_id).toBeNull();
+    });
+
+    test('another gym, or an injury entered in error, writes no plan', async () => {
+      const athlete = 'ath-rtt-refused';
+      await addAthlete(ORG_A, athlete);
+      const row = await record(ORG_A, athlete);
+      await expect(
+        injuries.createPlanLinkedToInjury({ organizationId: ORG_B, injuryId: row.injury_id, plan: { ...planInput(athlete, 'other gym'), organizationId: ORG_B }, actorRole: 'coach' }),
+      ).rejects.toThrow('Injury record not found.');
+      await injuries.markInjuryEnteredInError({ organizationId: ORG_A, injuryId: row.injury_id, updatedByAccountId: COACH });
+      await expect(
+        injuries.createPlanLinkedToInjury({ organizationId: ORG_A, injuryId: row.injury_id, plan: planInput(athlete, 'voided'), actorRole: 'coach' }),
+      ).rejects.toThrow('Injury record not found.');
+      expect(await plansFor(athlete)).toEqual([]);
+    });
+
+    test('a deleted athlete is refused with the same words, and writes no plan', async () => {
+      const athlete = 'ath-rtt-deleted';
+      await addAthlete(ORG_A, athlete);
+      const row = await record(ORG_A, athlete);
+      await db.query(`update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2`, [ORG_A, athlete]);
+      await expect(
+        injuries.createPlanLinkedToInjury({ organizationId: ORG_A, injuryId: row.injury_id, plan: planInput(athlete, 'deleted'), actorRole: 'coach' }),
+      ).rejects.toThrow('Injury record not found.');
+      expect(await plansFor(athlete)).toEqual([]);
+    });
+
+    test('a start that meets a delete of the athlete locks the athlete first, so the two never deadlock', async () => {
+      const athlete = 'ath-rtt-lock-order';
+      await addAthlete(ORG_A, athlete);
+      const row = await record(ORG_A, athlete);
+      // A delete of the athlete holds the athlete, then reaches for the injury row (the cascade).
+      const deleter = new Client({ connectionString: connectionStringFor(TEST_DB_NAME) });
+      await deleter.connect();
+      try {
+        await deleter.query('begin');
+        await deleter.query('select 1 from pilot.athletes where organization_id = $1 and athlete_id = $2 for update', [ORG_A, athlete]);
+        const start = injuries.createPlanLinkedToInjury({ organizationId: ORG_A, injuryId: row.injury_id, plan: planInput(athlete, 'meets a delete'), actorRole: 'coach' });
+        const settled = start.then(() => 'linked', (error: Error) => error.message);
+        // Wait until the start is blocked on a lock (the athlete now; on the old order, the plan's key on the athlete).
+        const deleterPid = (await deleter.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0].pid;
+        for (let tries = 0; ; tries += 1) {
+          const waiting = await db.query(
+            `select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and pid <> $1`,
+            [deleterPid],
+          );
+          if (waiting.rows.length > 0) break;
+          if (tries > 200) throw new Error('the start never waited on the athlete');
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        // Locking the athlete first, the start holds nothing the delete needs: the injury row is free.
+        const cascade = await deleter.query(
+          'select 1 from pilot.athlete_injuries where organization_id = $1 and injury_id = $2::uuid for update',
+          [ORG_A, row.injury_id],
+        ).then(() => 'locked', (error: Error) => error.message);
+        await deleter.query('rollback');
+        expect(cascade).toBe('locked');
+        expect(await settled).toBe('linked');
+      } finally {
+        await deleter.end();
+      }
+      expect(await plansFor(athlete)).toHaveLength(1);
+    });
+  });
+
   test('a row entered in error leaves the list, cannot be edited, and a second mark changes nothing', async () => {
     const row = await record(ORG_A, ATHLETE);
     await injuries.markInjuryEnteredInError({ organizationId: ORG_A, injuryId: row.injury_id, updatedByAccountId: COACH });

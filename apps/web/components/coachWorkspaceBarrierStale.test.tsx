@@ -149,7 +149,39 @@ describe('32B-F5: a failed read keeps the family barrier reports', () => {
     expect(panel().getByText('Riley')).toBeTruthy();
     expect(screen.getByTestId('barrier-reports-stale').textContent).toMatch(/could not be read again.*as last read on /);
     expect(panel().queryByText(/Reports may exist that are not shown here/)).toBeNull();
-    expect(countValue('barrier')).toBe('1');
+    // 36-F1: the kept open report still counts, but the strip no longer calls the read "checked".
+    expect(countValue('barrier')).toBe('1+');
+  });
+
+  test('36-F1, 36-F3: a good read with nothing open, then a failed one, is never "Nothing needs you right now"; a good read clears it', async () => {
+    let fail = false;
+    await renderWorkspace({
+      barrierReports: () => (fail
+        ? jsonResponse({ error: 'down' }, { ok: false, status: 500 })
+        : jsonResponse({ ok: true, truncated: false, barrierReports: [] })),
+    });
+    expect(needs().getByText('Nothing needs you right now')).toBeTruthy();
+
+    fail = true;
+    await refresh();
+    expect(needs().queryByText('Nothing needs you right now')).toBeNull();
+    expect(needs().queryByText('No report needs you right now')).toBeNull();
+    expect(needs().getByText(/Family barrier reports could not be read again\. Last read at /)).toBeTruthy();
+    expect(countValue('barrier')).toBe('?');
+
+    // 36-F3: the panel does not say no family has reported either; it says what the last read found.
+    expect(panel().queryByText(/No guardian on your roster has reported a barrier/)).toBeNull();
+    expect(panel().getByText('There were no reports when the list was last read.')).toBeTruthy();
+    expect(screen.getByTestId('barrier-reports-stale')).toBeTruthy();
+
+    fail = false;
+    await refresh();
+    // After a good read the sentence is as it was.
+    expect(panel().getByText(/No guardian on your roster has reported a barrier to training\./)).toBeTruthy();
+    expect(panel().queryByText('There were no reports when the list was last read.')).toBeNull();
+    expect(needs().getByText('Nothing needs you right now')).toBeTruthy();
+    expect(needs().queryByText(/could not be read again/)).toBeNull();
+    expect(countValue('barrier')).toBe('0');
   });
 
   test('a read that works again drops the line', async () => {

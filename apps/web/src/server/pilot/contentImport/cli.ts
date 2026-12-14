@@ -6,6 +6,7 @@ import { applyImport, type ApplyResult } from './apply';
 import { emitContentImportAuditMirror } from './auditRow';
 import { LOADABLE_DATASETS } from './datasets';
 import { describeContract } from './describe';
+import { notUtf8Message, readUtf8 } from './encoding';
 import { type ImportPlan, planImport } from './plan';
 import { preparePackage, type PrepareResult } from './prepare';
 import { loadOfflineReferenceSets, readCommittedBaseline, skillCodesFromSkillFamilies } from './referenceSets';
@@ -24,6 +25,26 @@ export interface Io {
 
 const SKIP_DIRS = new Set(['node_modules', '.git']);
 
+/** A file read as UTF-8, or a refusal naming the lines that are not (34A-F1). Never a text with U+FFFD in it. */
+function readUtf8File(abs: string, label: string): string {
+  const { text, badLines } = readUtf8(fs.readFileSync(abs));
+  if (badLines.length > 0) throw new ContentImportRefusal('NOT_UTF8', notUtf8Message(label, badLines));
+  return text;
+}
+
+/** Runs a command that reads files; a refusal prints and exits 1, before anything is checked or written. */
+function refusing(io: Io, run: () => number): number {
+  try {
+    return run();
+  } catch (error) {
+    if (error instanceof ContentImportRefusal) {
+      io.log(`RESULT: REFUSED -- ${error.message}`);
+      return 1;
+    }
+    throw error;
+  }
+}
+
 /**
  * Every file under a hand-off folder, '/'-separated and relative to it. Media
  * and archives are listed by name only -- never read -- because the only thing
@@ -31,6 +52,7 @@ const SKIP_DIRS = new Set(['node_modules', '.git']);
  */
 export function readPackageDir(dir: string): PackageFileInput[] {
   const out: PackageFileInput[] = [];
+  const notUtf8: string[] = [];
   const walk = (current: string, relative: string) => {
     for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
       if (entry.name.startsWith('.')) continue;
@@ -43,10 +65,18 @@ export function readPackageDir(dir: string): PackageFileInput[] {
       const ext = path.extname(entry.name).toLowerCase();
       const isBinary = (MEDIA_EXTENSIONS as readonly string[]).includes(ext) || (ARCHIVE_EXTENSIONS as readonly string[]).includes(ext);
       const known = !isBinary && fileSpecByName(entry.name) !== undefined;
-      out.push({ path: rel, text: known ? fs.readFileSync(abs, 'utf8') : '' });
+      if (!known) {
+        out.push({ path: rel, text: '' });
+        continue;
+      }
+      // 34A-F1: bytes, not a utf8 string, so a file that is not UTF-8 is refused, not loaded with U+FFFD.
+      const { text, badLines } = readUtf8(fs.readFileSync(abs));
+      if (badLines.length > 0) notUtf8.push(notUtf8Message(rel, badLines));
+      out.push({ path: rel, text });
     }
   };
   walk(dir, '');
+  if (notUtf8.length > 0) throw new ContentImportRefusal('NOT_UTF8', notUtf8.join(' '));
   return out;
 }
 
@@ -87,6 +117,10 @@ function validateDir(paths: Paths) {
 }
 
 export function runValidate(paths: Paths, io: Io): number {
+  return refusing(io, () => validatePackageDir(paths, io));
+}
+
+function validatePackageDir(paths: Paths, io: Io): number {
   io.log(`content-import validate: ${paths.packageDir}`);
   const { result } = validateDir(paths);
   printFindings(result, io);
@@ -157,6 +191,10 @@ function printPrepare(result: PrepareResult, io: Io): void {
 }
 
 export function runPrepare(paths: Paths & { write: boolean }, io: Io): number {
+  return refusing(io, () => preparePackageDir(paths, io));
+}
+
+function preparePackageDir(paths: Paths & { write: boolean }, io: Io): number {
   io.log(`content-import prepare: ${paths.packageDir}${paths.write ? '' : ' (dry run: nothing is written)'}`);
   const { baseline, references, result } = validateDir(paths);
   printFindings(result, io);
@@ -172,7 +210,7 @@ export function runPrepare(paths: Paths & { write: boolean }, io: Io): number {
   const baselineText = new Map<string, string>();
   for (const spec of FILE_SPECS) {
     const abs = path.join(paths.seedDataDir, committedPath(spec));
-    if (fs.existsSync(abs)) baselineText.set(committedPath(spec), fs.readFileSync(abs, 'utf8'));
+    if (fs.existsSync(abs)) baselineText.set(committedPath(spec), readUtf8File(abs, committedPath(spec)));
   }
   const prepared = preparePackage({
     validation: result,
@@ -269,7 +307,7 @@ export function readDatasetFiles(seedDataDir: string, datasets: readonly Dataset
     for (const spec of datasetSpec(name).files) {
       const relative = committedPath(spec);
       const absolute = path.join(seedDataDir, relative);
-      if (fs.existsSync(absolute)) files[relative] = fs.readFileSync(absolute, 'utf8');
+      if (fs.existsSync(absolute)) files[relative] = readUtf8File(absolute, relative);
     }
   }
   return files;
@@ -358,7 +396,16 @@ function startLine(command: DatabaseCommand, verb: string): string {
 
 export async function runPlan(command: DatabaseCommand, io: Io): Promise<number> {
   io.log(startLine(command, 'plan'));
-  const files = readDatasetFiles(command.seedDataDir, command.datasets);
+  let files: Record<string, string>;
+  try {
+    files = readDatasetFiles(command.seedDataDir, command.datasets);
+  } catch (error) {
+    if (error instanceof ContentImportRefusal) {
+      io.log(`RESULT: REFUSED -- ${error.message}`);
+      return 1;
+    }
+    throw error;
+  }
   if (Object.keys(files).length === 0) {
     io.log('RESULT: NOTHING TO PLAN -- none of those datasets has a committed file.');
     return 1;
@@ -404,7 +451,16 @@ function printApplied(result: ApplyResult, io: Io): void {
  */
 export async function runApply(command: DatabaseCommand & { dryRun: boolean }, io: Io): Promise<number> {
   io.log(startLine(command, command.dryRun ? 'apply --dry-run' : 'apply'));
-  const files = readDatasetFiles(command.seedDataDir, command.datasets);
+  let files: Record<string, string>;
+  try {
+    files = readDatasetFiles(command.seedDataDir, command.datasets);
+  } catch (error) {
+    if (error instanceof ContentImportRefusal) {
+      io.log(`RESULT: REFUSED -- ${error.message}`);
+      return 1;
+    }
+    throw error;
+  }
   if (Object.keys(files).length === 0) {
     io.log('RESULT: NOTHING TO APPLY -- none of those datasets has a committed file.');
     return 1;
@@ -445,7 +501,11 @@ export async function runApply(command: DatabaseCommand & { dryRun: boolean }, i
 
   printApplied(result, io);
   if (!result.importId) {
-    io.log('RESULT: NOTHING TO APPLY -- every item is unchanged or absent; nothing was written.');
+    // 34A-F2: the same count the page gives; held items are why nothing applied, not "unchanged or absent".
+    const held = result.plan.units.filter((unit) => unit.outcome === 'held').length;
+    io.log(held > 0
+      ? `RESULT: NOTHING TO APPLY -- ${held} item${held === 1 ? ' is' : 's are'} held (listed above), and every other item is unchanged or absent; nothing was written.`
+      : 'RESULT: NOTHING TO APPLY -- every item is unchanged or absent; nothing was written.');
     return 0;
   }
   if (command.dryRun) {
