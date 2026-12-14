@@ -704,6 +704,12 @@ export default function SchedulerPage() {
   const lastReadClasses = useRef<SchedulerClass[] | null>(null);
   // The register the last good schedule read returned, for the read after a mark's lost answer.
   const lastReadAttendance = useRef<SchedulerAttendance[] | null>(null);
+  // Reads are numbered for the register (OVERWATCH on #2756, item 1). An answer sets the register
+  // only when no newer read has, and a read begun before a staff mark was answered or lost is
+  // dropped, so an older read cannot put the old mark back on the form (which the next press sends).
+  const readSeq = useRef(0);
+  const registerAppliedSeq = useRef(0);
+  const registerBarrierSeq = useRef(0);
   // A read failed while the lists of an earlier one stay on screen (wave 5, "Every lane, added"):
   // the register form and the attendance list say they may be out of date. Cleared by a good read.
   const hadGoodRead = useRef(false);
@@ -722,6 +728,8 @@ export default function SchedulerPage() {
       setRefreshing(true);
     }
     let schedulerRead = false;
+    readSeq.current += 1;
+    const seq = readSeq.current;
 
     try {
       const authRes = await fetch(`${apiBase()}/api/pilot/auth/session`, { method: 'POST', credentials: 'include' });
@@ -747,11 +755,15 @@ export default function SchedulerPage() {
       setViewerIsAdult(scheduler.viewer_is_adult === true);
       setCoachingRequests(scheduler.coaching_requests || []);
       lastReadRequests.current = scheduler.coaching_requests || [];
-      setAttendance(scheduler.attendance || []);
-      lastReadAttendance.current = scheduler.attendance || [];
+      if (seq > registerAppliedSeq.current && seq > registerBarrierSeq.current) {
+        registerAppliedSeq.current = seq;
+        setAttendance(scheduler.attendance || []);
+        lastReadAttendance.current = scheduler.attendance || [];
+        // Only a read that replaced the register says it is current again.
+        setScheduleReadFailed(false);
+      }
       schedulerRead = true;
       hadGoodRead.current = true;
-      setScheduleReadFailed(false);
       setSchedulerFailed(false);
 
       if (scheduler.classes.length > 0) {
@@ -1261,11 +1273,13 @@ export default function SchedulerPage() {
      while it ran. The form keeps showing the mark just stored (WRONGREC-1), and a later press does
      not send an old note again over one another coach wrote since. */
   const attendanceMarkSaved = (sent: AttendanceMarkSent) => {
+    // Every read begun before this answer is older than the mark (item 1).
+    registerBarrierSeq.current = readSeq.current;
     setAttendance((rows) => {
       const at = rows.findIndex((row) => row.class_id === sent.classId && row.athlete_id === sent.athleteId);
       if (at === -1) {
         return [...rows, {
-          attendance_id: `saved-${sent.classId}-${sent.athleteId}`, class_id: sent.classId, athlete_id: sent.athleteId, status: sent.status,
+          attendance_id: `unread-${sent.classId}-${sent.athleteId}`, class_id: sent.classId, athlete_id: sent.athleteId, status: sent.status,
           method: 'coach_override', note: sent.note?.trim() ?? '', checked_in_at: new Date().toISOString(),
         }];
       }
@@ -1288,6 +1302,8 @@ export default function SchedulerPage() {
      press sends the same. The register is read again and the line says what it shows. PROPOSED copy. */
   const attendanceMarkLost = async (sent: AttendanceMarkSent, movedOn: boolean) => {
     if (!movedOn) setActionMessage('Not known whether the mark was saved. Reading the register again.');
+    // Every read begun before this lost answer is older than the mark (item 1).
+    registerBarrierSeq.current = readSeq.current;
     lastReadAttendance.current = null;
     await loadSchedulerState(LOST_ANSWER_REREAD);
     if (movedOn) {
@@ -1303,7 +1319,8 @@ export default function SchedulerPage() {
     } else if (registerShowsMark(read, sent)) {
       setActionMessage('The register was read again: it shows this mark.');
     } else {
-      setActionMessage('The register was read again: it does not show this mark.');
+      // The press may still land (item 3).
+      setActionMessage('The register was read again: it does not show this mark yet. Check it before saving again.');
     }
   };
 

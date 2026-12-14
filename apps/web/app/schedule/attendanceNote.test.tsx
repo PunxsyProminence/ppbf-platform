@@ -64,6 +64,8 @@ function installServer(options: {
   answer?: (body: Record<string, unknown>) => Answer | Promise<Answer>;
   readFails?: () => boolean;
   storeOnPost?: boolean;
+  /** Called on each schedule read; a promise holds that read's answer, taken when it began. */
+  holdRead?: () => Promise<void> | null;
 }) {
   const role = options.role ?? 'organization_admin';
   clock = GYM_NOON;
@@ -101,11 +103,14 @@ function installServer(options: {
     }
     if (url.endsWith('/api/pilot/scheduler')) {
       if (options.readFails?.()) throw new TypeError('Failed to fetch');
+      const snapshot = register.map((mark) => ({ ...mark }));
+      const hold = options.holdRead?.();
+      if (hold) await hold;
       return json({
         ok: true, role, classes: [CLASS],
         registrations: [{ registration_id: 'r1', class_id: 'class-now', athlete_id: 'athlete-1', requested_by_role: 'coach', parent_reviewed: true, status: 'registered', created_at: '2026-10-01T00:00:00.000Z' }],
         coaching_requests: [],
-        attendance: register.map((mark) => row(role === 'athlete' ? { athlete_id: mark.athlete_id, status: mark.status } : mark)),
+        attendance: snapshot.map((mark) => row(role === 'athlete' ? { athlete_id: mark.athlete_id, status: mark.status } : mark)),
       });
     }
     throw new Error(`Unexpected fetch: ${url}`);
@@ -274,11 +279,75 @@ describe('GO conditions on #2756', () => {
     fireEvent.change(statusBox(), { target: { value: 'absent' } });
     fireEvent.change(noteBox(), { target: { value: 'Away' } });
     await save();
-    expect(await screen.findByText('The register was read again: it does not show this mark.')).toBeInTheDocument();
+    expect(await screen.findByText('The register was read again: it does not show this mark yet. Check it before saving again.')).toBeInTheDocument();
     expect(noteBox().value).toBe('Away');
     lose = false;
     await save();
     expect(posts[1]).toMatchObject({ status: 'absent', note: 'Away' });
+  });
+});
+
+describe('an older read never puts the old mark back (OVERWATCH on #2756, item 1)', () => {
+  test('a read begun before the save that answers after it is dropped: the form keeps the saved mark', async () => {
+    const held: Array<() => void> = [];
+    let holding = false;
+    installServer({
+      register: [{ athlete_id: 'athlete-1', status: 'present', note: '' }],
+      holdRead: () => (holding ? new Promise<void>((resolve) => { held.push(resolve); }) : null),
+    });
+    await openStaff();
+    // A return to the page starts a read; it holds the register as it was (Present).
+    holding = true;
+    await reread();
+    await waitFor(() => expect(held).toHaveLength(1));
+    // The coach marks Absent; the save answers, and the read after it is held too.
+    fireEvent.change(statusBox(), { target: { value: 'absent' } });
+    await act(async () => {
+      fireEvent.click(saveButton());
+    });
+    await waitFor(() => expect(held.length).toBeGreaterThanOrEqual(2));
+    holding = false;
+    expect(statusBox().value).toBe('absent');
+    // The older read answers first, then the newer one.
+    await act(async () => {
+      held[0]();
+    });
+    expect(statusBox().value).toBe('absent');
+    await act(async () => {
+      for (const resolve of held.slice(1)) resolve();
+    });
+    await waitFor(() => expect(saveButton().disabled).toBe(false));
+    expect(statusBox().value).toBe('absent');
+    await save();
+    expect(posts[1]).toMatchObject({ status: 'absent' });
+  });
+
+  test('an older read answering last, after the read after a lost answer failed, is dropped: the form still says it may be out of date', async () => {
+    let release!: () => void;
+    let holding = false;
+    let posted = false;
+    installServer({
+      register: [{ athlete_id: 'athlete-1', status: 'present', note: 'Old' }],
+      holdRead: () => (holding ? new Promise<void>((resolve) => { release = resolve; holding = false; }) : null),
+      readFails: () => posted,
+      answer: () => {
+        posted = true;
+        return 'lost';
+      },
+    });
+    await openStaff();
+    holding = true;
+    await reread();
+    await waitFor(() => expect(holding).toBe(false));
+    fireEvent.change(noteBox(), { target: { value: 'Hurt wrist' } });
+    await save();
+    expect(await screen.findByText('Not known whether the mark was saved: the register could not be read again. Check it before saving again.')).toBeInTheDocument();
+    // The read begun before the press now answers with the register as it was.
+    await act(async () => {
+      release();
+    });
+    expect(screen.getByText('The schedule could not be read again, so this mark and note may be out of date.')).toBeInTheDocument();
+    expect(noteBox().value).toBe('Hurt wrist');
   });
 });
 
