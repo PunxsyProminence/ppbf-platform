@@ -126,6 +126,9 @@ export const NOT_CONNECTED_LINE: Partial<Record<GymTvListItem['status'], string>
   disconnected: 'Not connected: it was disconnected. Make a new code to pair it again.',
 };
 
+/** A quiet re-read failed: the rows stay, and every row says so beside its buttons (WEEKONE-1 PR b). */
+export const STALE_ROWS_LINE = 'Could not re-read the TV list. These rows may be out of date.';
+
 async function readJson(response: Response): Promise<Record<string, unknown>> {
   const body = (await response.json().catch(() => ({}))) as unknown;
   return body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
@@ -163,25 +166,72 @@ export default function GymTvPanel({
     listStateRef.current = listState;
   }, [listState]);
 
-  const loadTvs = useCallback(async (): Promise<void> => {
-    // The first read shows "Reading..."; later reads keep the rows on screen.
-    if (listStateRef.current === 'loaded') setRefreshing(true);
-    else setListState('loading');
+  // WEEKONE-1 PR b. Every read is numbered: an answer is applied only if no later read has been
+  // applied. A quiet read (the re-read while a pairing code is open) is also dropped if a per-TV
+  // action started or answered while it was out, so it never replaces a row an action has just
+  // changed. A failed quiet read keeps the rows and says they may be out of date (staleRows).
+  const readSeq = useRef(0);
+  const appliedSeq = useRef(0);
+  const actionEpoch = useRef(0);
+  const quietInFlight = useRef(false);
+  const [staleRows, setStaleRows] = useState(false);
+  /** A quiet read was refused as signed out or not allowed (401/403): no more quiet reads. */
+  const [quietStopped, setQuietStopped] = useState(false);
+  const [pairedNotice, setPairedNotice] = useState('');
+  // The code on screen, for the list answer below to compare with (a ref: loadTvs stays stable).
+  const mintedRef = useRef<MintedPairCode | null>(null);
+  useEffect(() => {
+    mintedRef.current = minted;
+  }, [minted]);
+
+  const loadTvs = useCallback(async (options: { quiet?: boolean } = {}): Promise<void> => {
+    const quiet = options.quiet === true;
+    readSeq.current += 1;
+    const seq = readSeq.current;
+    const epoch = actionEpoch.current;
+    const stillCurrent = () => seq > appliedSeq.current && (!quiet || epoch === actionEpoch.current);
+    if (!quiet) {
+      // The first read shows "Reading..."; later reads keep the rows on screen.
+      if (listStateRef.current === 'loaded') setRefreshing(true);
+      else setListState('loading');
+    }
+    const failed = (status: number | null) => {
+      if (quiet) {
+        // Quiet: the rows stay, and say they may be out of date. Signed out or not allowed stops the reads.
+        if (status === 401 || status === 403) setQuietStopped(true);
+        if (stillCurrent()) setStaleRows(true);
+        return;
+      }
+      if (seq < appliedSeq.current) return;
+      appliedSeq.current = seq;
+      setTvs([]);
+      setStaleRows(false);
+      setListState('unavailable');
+    };
     try {
       const response = await fetch(`${apiBase()}/api/pilot/gym-tvs`, { credentials: 'include' });
       const payload = await readJson(response);
       if (!response.ok || !Array.isArray(payload.tvs)) {
-        setTvs([]);
-        setListState('unavailable');
+        failed(response.status);
         return;
       }
-      setTvs(payload.tvs as GymTvListItem[]);
+      if (!stillCurrent()) return;
+      appliedSeq.current = seq;
+      const rows = payload.tvs as GymTvListItem[];
+      setTvs(rows);
+      setStaleRows(false);
       setListState('loaded');
+      // The TV the code was made for shows as paired: the code comes off the screen, and the panel says so.
+      const shown = mintedRef.current;
+      if (shown && rows.some((tv) => tv.tv_id === shown.tv_id && tv.status === 'paired')) {
+        mintedRef.current = null;
+        setPairedNotice(`${shown.tv_name} is paired.`);
+        setMinted(null);
+      }
     } catch {
-      setTvs([]);
-      setListState('unavailable');
+      failed(null);
     } finally {
-      setRefreshing(false);
+      if (!quiet) setRefreshing(false);
     }
   }, []);
 
@@ -226,6 +276,8 @@ export default function GymTvPanel({
         return;
       }
       setMinted(tv);
+      setPairedNotice('');
+      setQuietStopped(false);
       setTvName('');
       await loadTvs();
     } finally {
@@ -233,6 +285,42 @@ export default function GymTvPanel({
       setMintBusy(false);
     }
   }, [tvName, loadTvs]);
+
+  // WEEKONE-1 PR b: while a code is on screen and the page is visible, re-read the list every 5
+  // seconds, quietly. Stops when that TV shows as paired (the effect below takes the code off), when
+  // the code has run out, when the coach hides the code, when a read is refused 401/403, or when the
+  // panel unmounts. A read is made as soon as the page shows again.
+  const panelOpen = listState !== 'closed';
+  useEffect(() => {
+    if (!minted || !panelOpen || quietStopped) return undefined;
+    const expiresAt = Date.parse(minted.expires_at);
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const stop = () => {
+      if (timer) clearInterval(timer);
+      timer = null;
+    };
+    const tick = () => {
+      if (Number.isFinite(expiresAt) && Date.now() >= expiresAt) {
+        stop();
+        return;
+      }
+      if (document.visibilityState === 'hidden' || quietInFlight.current) return;
+      quietInFlight.current = true;
+      void loadTvs({ quiet: true }).finally(() => {
+        quietInFlight.current = false;
+      });
+    };
+    timer = setInterval(tick, 5000);
+    const onVisibility = () => {
+      if (timer && document.visibilityState === 'visible') tick();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [minted, panelOpen, quietStopped, loadTvs]);
+
 
   /**
    * One shape for the three per-TV actions. The server's answer (the TV's
@@ -243,6 +331,8 @@ export default function GymTvPanel({
     async (tv: GymTvListItem, path: string, init: RequestInit): Promise<void> => {
       if (actionLock.current) return;
       actionLock.current = true;
+      // A quiet read out now must not replace what this action does to the row.
+      actionEpoch.current += 1;
       setBusyTvId(tv.tv_id);
       setActionError(null);
       try {
@@ -276,6 +366,7 @@ export default function GymTvPanel({
           await loadTvs();
         }
       } finally {
+        actionEpoch.current += 1;
         actionLock.current = false;
         setBusyTvId(null);
         setConfirmDisconnectId((current) => (current === tv.tv_id ? null : current));
@@ -396,6 +487,11 @@ export default function GymTvPanel({
                 </button>
               </div>
             )}
+            {!minted && pairedNotice && (
+              <p role="status" className="font-semibold">
+                <span aria-hidden="true">✓ </span>{pairedNotice}
+              </p>
+            )}
           </div>
 
           {listState === 'loading' && <p className="t-muted">Reading the gym&apos;s TVs...</p>}
@@ -418,7 +514,12 @@ export default function GymTvPanel({
 
           {/* PROPOSED copy (was "No TV has been paired yet."): the list also leaves out a TV disconnected
               more than 7 days ago, so an empty list no longer means none was ever paired. */}
-          {listState === 'loaded' && tvs.length === 0 && <p className="t-muted">No TV is paired right now.</p>}
+          {listState === 'loaded' && tvs.length === 0 && !staleRows && <p className="t-muted">No TV is paired right now.</p>}
+          {listState === 'loaded' && tvs.length === 0 && staleRows && (
+            <p className="font-semibold text-[var(--restricted-ink)]">
+              <span aria-hidden="true">▲ </span>{STALE_ROWS_LINE}
+            </p>
+          )}
 
           {listState === 'loaded' && tvs.length > 0 && (
             <ul className="space-y-[var(--s3)]" aria-label="Paired TVs">
@@ -450,6 +551,12 @@ export default function GymTvPanel({
                       </p>
                     )}
 
+                    {/* Beside the buttons, so nothing is sent to a row the panel cannot vouch for unseen. */}
+                    {staleRows && (
+                      <p className="font-semibold text-[var(--restricted-ink)]">
+                        <span aria-hidden="true">▲ </span>{STALE_ROWS_LINE}
+                      </p>
+                    )}
                     {tv.status !== 'disconnected' && (
                       <div className="flex flex-wrap items-center gap-[var(--s3)]">
                         {sendsSessions && usable && liveRun && !session.mine && (

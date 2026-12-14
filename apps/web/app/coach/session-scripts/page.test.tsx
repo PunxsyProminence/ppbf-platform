@@ -222,6 +222,20 @@ describe('coach session plans page', () => {
     expect(screen.getByText('Tuesday technical')).toBeInTheDocument();
   });
 
+  // WEEKONE-1 PR b: a plan's contact in words from its blocks' own levels. Week 1 Monday, one light
+  // technical block of seven, is stored as 'contact'; an imported plan with no levels keeps its words.
+  it('says the highest contact level and how many blocks hold it, or the stored words where no block says', async () => {
+    mockFetch(() => jsonResponse({ scripts: [
+      { ...FRIDAY, contact_structure: 'contact', block_contact_levels: ['none', 'none', 'none', 'light_technical', 'none', 'none', 'none'] },
+      { ...TUESDAY, contact_structure: 'contact', block_contact_levels: [] },
+    ] }));
+
+    render(<CoachSessionScriptsPage />);
+
+    expect(await screen.findByText('Light technical contact in 1 of 7 blocks')).toBeInTheDocument();
+    expect(screen.getByText('contact')).toBeInTheDocument();
+  });
+
   it('reads the list from `scripts`, the key the route actually sends', async () => {
     // The drill library shipped broken for exactly this reason: the page read a
     // key the route never sent, so it rendered empty while every test passed.

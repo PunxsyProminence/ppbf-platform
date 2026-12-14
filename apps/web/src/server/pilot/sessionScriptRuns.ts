@@ -1160,6 +1160,8 @@ export interface SettledSessionRun extends SessionScriptRunRow {
   // split_non_contact_then_contact, observation_only), or null for a plain session. Shown only as
   // "Planned contact", never as the session's level.
   contact_structure: string | null;
+  /** The delivered version's blocks' contact levels in running order, or null for a plain session. */
+  block_contact_levels: string[] | null;
 }
 
 // The gym's finished sessions, newest first: plain and scripted alike (audit finding F-067).
@@ -1181,7 +1183,12 @@ export async function listSettledRunsForOrganization(
   await sweepIdleRuns(organizationId);
   return query<SettledSessionRun>(
     `select ${RUN_COLUMNS_QUALIFIED}, s.name as script_name, c.title as class_title,
-            r.contact_level_reached as contact_level_reached, s.contact_structure as contact_structure
+            r.contact_level_reached as contact_level_reached, s.contact_structure as contact_structure,
+            -- WEEKONE-1 PR b: the delivered version's blocks' levels, for the planned-contact words.
+            case when s.script_id is null then null else
+              array(select b.contact_level from pilot.session_script_blocks b
+                     where b.organization_id = s.organization_id and b.script_id = s.script_id
+                     order by b.block_order) end as block_contact_levels
        from pilot.session_script_runs r
        left join pilot.session_scripts s
          on s.organization_id = r.organization_id and s.script_id = r.script_id
