@@ -130,6 +130,8 @@ export function useCameraRecorder<TContext>({
     heldRef.current = recording;
     setHeld(recording);
     setHeldSavedToPhone(false);
+    // A file let go (sent or discarded) is no longer "being kept": the limit line must not say so.
+    if (recording === null) setStoppedAtLimit(false);
   }, []);
 
   /*
@@ -247,9 +249,12 @@ export function useCameraRecorder<TContext>({
     }
   }, [stopStream, keepFailedRecording, holdRecording]);
 
+  // One send of the held file at a time, whatever the last render said.
+  const retryingRef = useRef(false);
   const retryHeld = useCallback(async () => {
     const recording = heldRef.current;
-    if (!recording) return;
+    if (!recording || retryingRef.current) return;
+    retryingRef.current = true;
     setErrorMessage('');
     setPhase('uploading');
     try {
@@ -261,6 +266,7 @@ export function useCameraRecorder<TContext>({
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'The recording could not be uploaded.');
     } finally {
+      retryingRef.current = false;
       setPhase('idle');
     }
   }, [holdRecording]);

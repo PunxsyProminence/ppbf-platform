@@ -425,5 +425,10 @@ describe('FILMCAP-1: a failed upload keeps the recording', () => {
     });
     await screen.findByTestId('held-recording');
     expect(screen.queryByText(/is being kept\. Record again to carry on/)).toBeNull();
+    // Nor after it is discarded: it is not being kept any more.
+    jest.spyOn(window, 'confirm').mockReturnValue(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard recording' }));
+    await waitFor(() => expect(screen.queryByTestId('held-recording')).toBeNull());
+    expect(screen.queryByText(/is being kept\. Record again to carry on/)).toBeNull();
   });
 });

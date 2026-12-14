@@ -775,4 +775,35 @@ describe('FILMCAP-1 (11E-F2): a saved upload answers as saved', () => {
     ]);
     logged.mockRestore();
   });
+
+  test('FILMCAP-1 a write that hangs does not hold the 202: after its deadline the answer goes and the timeout is logged', async () => {
+    jest.useFakeTimers();
+    try {
+      const logged = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      (emitShadowEvent as jest.Mock).mockReturnValueOnce(new Promise(() => undefined));
+      mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+      mockQuery.mockResolvedValueOnce([]);
+      const pending = POST(uploadRequest({ file: videoFile() }));
+      await jest.advanceTimersByTimeAsync(5_000);
+      const res = await pending;
+      expect(res.status).toBe(202);
+      expect(logged.mock.calls.filter(([m]) => String(m).startsWith('video upload saved')).map(([, d]) => d))
+        .toEqual([{ step: 'shadow_event', code: 'timeout' }]);
+      logged.mockRestore();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('FILMCAP-1 a code that is not a SQLSTATE is not logged', async () => {
+    const logged = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    (emitShadowEvent as jest.Mock).mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'host db.internal refused' }));
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQuery.mockResolvedValueOnce([]);
+    const res = await POST(uploadRequest({ file: videoFile() }));
+    expect(res.status).toBe(202);
+    expect(logged.mock.calls.filter(([m]) => String(m).startsWith('video upload saved')).map(([, d]) => d))
+      .toEqual([{ step: 'shadow_event', code: null }]);
+    logged.mockRestore();
+  });
 });

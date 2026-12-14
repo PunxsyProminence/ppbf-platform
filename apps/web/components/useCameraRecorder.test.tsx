@@ -244,4 +244,33 @@ describe('FILMCAP-1: the page names the saved file, and the hook says a save was
     expect(hook.result.current.heldSavedToPhone).toBe(false);
     download.restore();
   });
+
+  test('FILMCAP-1 a successful Try again after a save lets the file go, and the flag with it', async () => {
+    const onRecorded = jest.fn().mockRejectedValueOnce(new Error('down')).mockResolvedValueOnce(undefined);
+    const hook = setup({ keep: true, onRecorded });
+    await film(hook);
+    const download = stubDownload();
+    act(() => { hook.result.current.saveHeld(); });
+    expect(hook.result.current.heldSavedToPhone).toBe(true);
+    await act(async () => { await hook.result.current.retryHeld(); });
+    expect(hook.result.current.held).toBeNull();
+    expect(hook.result.current.heldSavedToPhone).toBe(false);
+    download.restore();
+  });
+
+  test('FILMCAP-1 two presses of Try again send the held file once', async () => {
+    let release!: () => void;
+    const onRecorded = jest.fn()
+      .mockRejectedValueOnce(new Error('down'))
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));
+    const hook = setup({ keep: true, onRecorded });
+    await film(hook);
+    await act(async () => {
+      void hook.result.current.retryHeld();
+      void hook.result.current.retryHeld();
+    });
+    expect(onRecorded).toHaveBeenCalledTimes(2);
+    await act(async () => { release(); });
+    expect(hook.result.current.held).toBeNull();
+  });
 });

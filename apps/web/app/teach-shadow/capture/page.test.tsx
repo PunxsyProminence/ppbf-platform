@@ -1691,6 +1691,10 @@ describe('FILMCAP-1: a held file and the take it belongs to', () => {
     });
     await screen.findByTestId('held-recording');
     expect(screen.queryByText(/is being kept\. Start the next take to carry on/)).toBeNull();
+    jest.spyOn(window, 'confirm').mockReturnValue(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard recording' }));
+    await waitFor(() => expect(screen.queryByTestId('held-recording')).toBeNull());
+    expect(screen.queryByText(/is being kept\. Start the next take to carry on/)).toBeNull();
   });
 
   test('FILMCAP-1 Next take sends the take on screen, and an answer that the session had moved on says so', async () => {
@@ -1715,5 +1719,31 @@ describe('FILMCAP-1: a held file and the take it belongs to', () => {
       'The next take was already open. This is the take that is open now.',
     );
     expect(screen.getByText(/Take 3 ·/)).toBeInTheDocument();
+  });
+
+  test('FILMCAP-1 the "already open" notice goes when a refresh shows another take', async () => {
+    jest.useFakeTimers();
+    await openSession();
+    SESSION.current_take = { capture_take_id: 'take-3', take_number: 3, state: 'open', files: [] };
+    const realFetch = global.fetch;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await (realFetch as jest.Mock)(input, init);
+      if (init?.method === 'POST' && String(init.body).includes('advance_take')) {
+        const payload = await response.json();
+        return { ok: true, status: 200, json: async () => ({ ...payload, moved_on_elsewhere: true }) } as Response;
+      }
+      return response;
+    }) as unknown as typeof fetch;
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Next take' }));
+    });
+    expect(screen.getByTestId('moved-on-elsewhere')).toBeInTheDocument();
+
+    SESSION.current_take = { capture_take_id: 'take-4', take_number: 4, state: 'open', files: [] };
+    await act(async () => {
+      jest.advanceTimersByTime(5000);
+    });
+    expect(screen.getByText(/Take 4 ·/)).toBeInTheDocument();
+    expect(screen.queryByTestId('moved-on-elsewhere')).toBeNull();
   });
 });

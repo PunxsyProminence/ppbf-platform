@@ -48,6 +48,13 @@ export default function FilmStudyCapturePage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   /* Focused when Record waits on it, so its three ways out are in view (FILMCAP-1). */
   const heldPanelRef = useRef<HTMLDivElement | null>(null);
+  // Focus without the browser's jump, then bring the panel into view (OVERWATCH GO item 4).
+  const showHeldPanel = () => {
+    const panel = heldPanelRef.current;
+    if (!panel) return;
+    panel.focus({ preventScroll: true });
+    panel.scrollIntoView?.({ block: 'nearest' });
+  };
 
   // WRONGREC-1 (10D-F11): the athlete AND the title are fixed when Record (or
   // "Choose a file instead") is pressed, and the upload uses those, never
@@ -136,7 +143,7 @@ export default function FilmStudyCapturePage() {
     // Record waits while a file is held (the hook refuses too, and says why).
     if (held) {
       void recorder.start({ athleteId, title });
-      heldPanelRef.current?.focus();
+      showHeldPanel();
       return;
     }
     if (!athleteId) {
@@ -377,7 +384,7 @@ export default function FilmStudyCapturePage() {
                     // Waits while a file is held, as Record does, so nothing
                     // said about another file shows beside it (FILMCAP-1).
                     if (held) {
-                      heldPanelRef.current?.focus();
+                      showHeldPanel();
                       return;
                     }
                     fileSubject.current = { athleteId, title };

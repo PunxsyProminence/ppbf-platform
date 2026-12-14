@@ -255,8 +255,16 @@ export default function TeachShadowCapturePage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   /* The held panel, focused when a button waits on it so its three ways out are in view (FILMCAP-1). */
   const heldPanelRef = useRef<HTMLDivElement | null>(null);
+  // Focus without the browser's jump, then bring the panel into view (OVERWATCH GO item 4).
+  const showHeldPanel = () => {
+    const panel = heldPanelRef.current;
+    if (!panel) return;
+    panel.focus({ preventScroll: true });
+    panel.scrollIntoView?.({ block: 'nearest' });
+  };
   /* "Next take" answered with a take another press had already opened (FILMCAP-1, 11E-F5). */
-  const [movedOnNotice, setMovedOnNotice] = useState(false);
+  // Keyed to the take it was about: a later take on screen (a refresh, another press) is not what it said.
+  const [movedOnNotice, setMovedOnNotice] = useState<string | null>(null);
   /* The take "Add an angle from a file" was pressed on. The file goes to it,
      never to whichever take is current when the picker returns (WRONGREC-1
      PR c, 11E-F9): a take that closed meanwhile is refused by the server. */
@@ -279,7 +287,7 @@ export default function TeachShadowCapturePage() {
     setResumedFrom(null);
     setResumedJoined(false);
     setAnglesUnreadable(false);
-    setMovedOnNotice(false);
+    setMovedOnNotice(null);
   }, []);
 
   /* Never throws. A re-read that fails after an upload used to surface as
@@ -989,7 +997,7 @@ export default function TeachShadowCapturePage() {
                     aria-describedby={heldLocksTake ? 'held-locks-take' : undefined}
                     onClick={() => {
                       if (heldLocksTake) {
-                        heldPanelRef.current?.focus();
+                        showHeldPanel();
                         return;
                       }
                       void guarded(async () => {
@@ -999,8 +1007,9 @@ export default function TeachShadowCapturePage() {
                           recording_session_id: session.recording_session_id,
                           ...(take ? { capture_take_id: take.capture_take_id } : {}),
                         });
-                        showSession(payload.session as SessionState);
-                        if (payload.moved_on_elsewhere === true) setMovedOnNotice(true);
+                        const shown = payload.session as SessionState;
+                        showSession(shown);
+                        if (payload.moved_on_elsewhere === true) setMovedOnNotice(shown?.current_take?.capture_take_id ?? null);
                         recorder.dismissLimitNotice();
                       });
                     }}
@@ -1015,7 +1024,7 @@ export default function TeachShadowCapturePage() {
                     aria-describedby={heldLocksTake ? 'held-locks-take' : undefined}
                     onClick={() => {
                       if (heldLocksTake) {
-                        heldPanelRef.current?.focus();
+                        showHeldPanel();
                         return;
                       }
                       void guarded(async () => {
@@ -1042,7 +1051,7 @@ export default function TeachShadowCapturePage() {
                     A recording for this take has not uploaded. Send it again, save it to this phone, or discard it first.
                   </p>
                 ) : null}
-                {movedOnNotice ? (
+                {movedOnNotice !== null && movedOnNotice === take?.capture_take_id ? (
                   <p role="status" className="t-body mt-[var(--s2)]" data-testid="moved-on-elsewhere">
                     The next take was already open. This is the take that is open now.
                   </p>
