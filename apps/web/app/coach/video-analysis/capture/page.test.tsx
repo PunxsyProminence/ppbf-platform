@@ -391,6 +391,7 @@ describe('FILMCAP-1: a failed upload keeps the recording', () => {
 
   test('FILMCAP-1 after Save to this phone the panel no longer says it is not saved yet', async () => {
     await holdOne();
+    expect(screen.getByTestId('held-recording')).toHaveTextContent(/not saved to your phone yet/);
     stubSaveToPhone();
     fireEvent.click(screen.getByRole('button', { name: 'Save to this phone' }));
     const held = screen.getByTestId('held-recording');

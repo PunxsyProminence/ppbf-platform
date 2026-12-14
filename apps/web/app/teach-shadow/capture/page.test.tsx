@@ -1672,6 +1672,27 @@ describe('FILMCAP-1: a held file and the take it belongs to', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  test('FILMCAP-1 discard leaves an error that is about something else, such as a chosen angle that failed', async () => {
+    uploadAnswers = [
+      { ok: false, status: 503, error: 'down' },
+      { ok: false, status: 413, error: 'That chosen file is too large.' },
+    ];
+    await openSession();
+    await recordOnce();
+    await screen.findByTestId('held-recording');
+    fireEvent.click(screen.getByRole('button', { name: 'Add an angle from a file' }));
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [new File(['x'], 'angle.mp4', { type: 'video/mp4' })] } });
+    });
+    await waitFor(() => expect(uploads).toHaveLength(2));
+    expect(await screen.findByRole('alert')).toHaveTextContent('That chosen file is too large.');
+    jest.spyOn(window, 'confirm').mockReturnValue(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard recording' }));
+    await waitFor(() => expect(screen.queryByTestId('held-recording')).toBeNull());
+    expect(screen.getByRole('alert')).toHaveTextContent('That chosen file is too large.');
+  });
+
   test('FILMCAP-1 after a save the discard question asks to check the copy', async () => {
     await holdOne();
     const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);
