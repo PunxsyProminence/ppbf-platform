@@ -724,6 +724,44 @@ describe('6. the module (OUTCOME-1b)', () => {
     }
   });
 
+  // WEEKONE-1 PR a: an outcome on a 9:42 PM class from Dec 12, stored by the old writer on the UTC
+  // day (Dec 13), reads and sorts as Dec 12.
+  test('an outcome is dated by the night of its session, not the UTC day', async () => {
+    const client = await seededDatabase('soo_mod_night');
+    activeClient = client;
+    try {
+      await client.query(
+        `insert into pilot.session_script_runs
+           (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on, run_state, started_at, ended_at, created_at)
+         values ($1, 'run-old-evening', 'scr-1', 1, $2, '2026-12-13', 'completed', '2026-12-13T02:42:00Z', '2026-12-13T03:40:00Z', '2026-12-13T03:40:00Z'),
+                ($1, 'run-morning-12', 'scr-1', 1, $2, '2026-12-12', 'completed', '2026-12-12T15:00:00Z', '2026-12-12T16:00:00Z', '2026-12-12T16:00:00Z'),
+                ($1, 'run-morning-13', 'scr-1', 1, $2, '2026-12-13', 'completed', '2026-12-13T15:00:00Z', '2026-12-13T16:00:00Z', '2026-12-13T16:00:00Z')`,
+        [ORG, COACH],
+      );
+      for (const runId of ['run-old-evening', 'run-morning-12', 'run-morning-13']) {
+        await client.query(
+          `insert into pilot.session_run_development_block_links (organization_id, run_id, block_id, linked_by_account_id) values ($1, $2, 'blk-b', $3)`,
+          [ORG, runId, COACH],
+        );
+        await client.query(
+          `insert into pilot.session_run_block_objective_links (organization_id, run_id, objective_id, block_id, linked_by_account_id)
+           values ($1, $2, 'obj-b', 'blk-b', $3)`,
+          [ORG, runId, COACH],
+        );
+        expect(await record({ runId, objectiveId: 'obj-b', blockId: 'blk-b' })).not.toBeNull();
+      }
+      const rows = (await listOutcomesForBlock(ORG, 'blk-b')).filter((row) => row.run_id !== 'run-1');
+      expect(rows.map((row) => [row.run_id, row.delivered_on])).toEqual([
+        ['run-morning-13', '2026-12-13'],
+        ['run-old-evening', '2026-12-12'],
+        ['run-morning-12', '2026-12-12'],
+      ]);
+    } finally {
+      activeClient = null;
+      await client.end();
+    }
+  });
+
   test('the block read: this block only, only while the link stands, newest first, the session named, nothing counted', async () => {
     const client = await seededDatabase('soo_mod_read');
     activeClient = client;

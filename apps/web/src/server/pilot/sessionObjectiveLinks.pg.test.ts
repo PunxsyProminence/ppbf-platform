@@ -705,6 +705,37 @@ describe('the module (real database)', () => {
     }
   });
 
+  // WEEKONE-1 PR a: a 9:42 PM class on Dec 12, stored by the old writer on the UTC day (Dec 13),
+  // reads as Dec 12 and sorts as Dec 12; the stored row is not changed.
+  test('a session read for an objective is dated by its night, not the UTC day', async () => {
+    const client = await seededDatabase('sol_mod_night');
+    try {
+      await client.query(
+        `insert into pilot.session_script_runs
+           (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on,
+            run_state, started_at, ended_at, paused_seconds, created_at)
+         values ($1, 'run-old-evening', 'scr-1', 1, $2, '2026-12-13', 'completed', '2026-12-13T02:42:00Z', '2026-12-13T03:40:00Z', 0, '2026-12-13T03:40:00Z'),
+                ($1, 'run-morning-12', 'scr-1', 1, $2, '2026-12-12', 'completed', '2026-12-12T15:00:00Z', '2026-12-12T16:00:00Z', 0, '2026-12-12T16:00:00Z'),
+                ($1, 'run-morning-13', 'scr-1', 1, $2, '2026-12-13', 'completed', '2026-12-13T15:00:00Z', '2026-12-13T16:00:00Z', 0, '2026-12-13T16:00:00Z')`,
+        [ORG_ID, COACH_ID],
+      );
+      for (const runId of ['run-old-evening', 'run-morning-12', 'run-morning-13']) {
+        await linkBlock(client, runId, 'blk-a');
+        await linkSessionToObjective({
+          organizationId: ORG_ID, runId, objectiveId: 'obj-a', blockId: 'blk-a', linkedByAccountId: COACH_ID,
+        });
+      }
+      const sessions = await listSessionsForObjective(ORG_ID, 'obj-a');
+      expect(sessions.map((row) => [row.run_id, row.delivered_on])).toEqual([
+        ['run-morning-13', '2026-12-13'],
+        ['run-old-evening', '2026-12-12'],
+        ['run-morning-12', '2026-12-12'],
+      ]);
+    } finally {
+      await client.end();
+    }
+  });
+
   test('one block\'s objectives do not leak into another block\'s read', async () => {
     const client = await seededDatabase('sol_mod_scope');
     try {
