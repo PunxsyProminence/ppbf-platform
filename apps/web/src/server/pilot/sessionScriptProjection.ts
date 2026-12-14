@@ -75,6 +75,8 @@ export type ReaderVisibleSessionScriptBlock = Pick<
   | 'drill_id'
   | 'scale_level'
   | 'contact_level'
+  // Only whether the offsets beside it are known (lane LIVEMIN-1): no words, label or minutes added.
+  | 'minutes_set'
 >;
 
 export type ReaderVisibleSessionScriptRendering =
@@ -129,6 +131,7 @@ function projectBlock(block: SessionScriptBlockRow): ReaderVisibleSessionScriptB
     drill_id: block.drill_id,
     scale_level: block.scale_level,
     contact_level: block.contact_level,
+    minutes_set: block.minutes_set,
   };
 }
 

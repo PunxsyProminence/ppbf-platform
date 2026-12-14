@@ -382,7 +382,7 @@ describe('the session on a paired TV', () => {
     );
     for (const picked_block of picked?.blocks ?? []) {
       expect(Object.keys(picked_block).sort()).toEqual(
-        ['block_id', 'block_kind', 'block_label', 'block_order', 'drill_name', 'end_offset_min', 'start_offset_min'],
+        ['block_id', 'block_kind', 'block_label', 'block_order', 'drill_name', 'end_offset_min', 'minutes_set', 'start_offset_min'],
       );
     }
   });
@@ -427,6 +427,43 @@ describe('the session on a paired TV', () => {
   });
 });
 
+describe('a step whose minutes are not set (lane LIVEMIN-1)', () => {
+  // The fourth block, the coach's current one, came from a workout step with no minutes: its window
+  // 15-20 is a placeholder. The read gives no plan time for it (gymTvs.ts).
+  const unset = BLOCKS.map((b, i) => (i === 3 ? { ...b, minutes_set: false } : { ...b, minutes_set: true }));
+  const unsetSession = () => session({ blocks: unset, current_block: { ...unset[3], seconds_to_scheduled_end: null }, next_block: unset[4] });
+
+  it('shows "No set time" on it, each other tile its own length, and no range anywhere', async () => {
+    global.fetch = paired({ session: unsetSession(), board: board(), quotes: [] }) as unknown as typeof fetch;
+    const { container } = render(<WallDisplay />);
+    await settle();
+    const tiles = strip(container);
+    expect(tiles.map((tile) => tile.querySelector('.wall-strip-min')?.textContent)).toEqual([
+      '5 min', '5 min', 'No set time', '5 min', '5 min', '5 min', '5 min',
+    ]);
+    for (const tile of tiles) expect(tile.textContent).not.toMatch(/\d+–\d+/);
+  });
+
+  it('runs no "scheduled" countdown on it, and none appears as the seconds pass', async () => {
+    global.fetch = paired({ session: unsetSession(), board: board(), quotes: [] }) as unknown as typeof fetch;
+    const { container } = render(<WallDisplay />);
+    await settle();
+    const now = screen.getByRole('region', { name: 'Now' });
+    expect(now.textContent).toContain('Jab on the bag');
+    expect(now.textContent).not.toContain('scheduled');
+    expect(container.querySelector('.wall-now-time')).toBeNull();
+    await act(async () => {
+      jest.advanceTimersByTime(5_000);
+    });
+    expect(screen.getByRole('region', { name: 'Now' }).textContent).not.toContain('scheduled');
+  });
+
+  it('reads the mark only as an explicit false: a block without it reads set', () => {
+    const picked = pickLiveSession(session({ blocks: [{ ...BLOCKS[0] }, { ...BLOCKS[1], minutes_set: false }] }));
+    expect(picked?.blocks.map((b) => b.minutes_set)).toEqual([true, false]);
+  });
+});
+
 describe('which blocks the strip shows', () => {
   const plan: WallSessionBlock[] = Array.from({ length: 62 }, (_, i) => ({
     block_id: `b${i}`,
@@ -436,6 +473,7 @@ describe('which blocks the strip shows', () => {
     drill_name: null,
     start_offset_min: i,
     end_offset_min: i + 1,
+    minutes_set: true,
   }));
   const orders = (blocks: WallSessionBlock[]) => blocks.map((b) => b.block_order);
 
