@@ -182,3 +182,97 @@ describe('W6-FIX #2272:82', () => {
     expect(JSON.parse(String(startCalls()[1][1]?.body)).block_weeks).toEqual({ trb_9: 3 });
   });
 });
+
+// CLASSRUN-1 (R2 B-F2): the picker stays open during a slow start. An answer paints only under the
+// athlete it was asked for, and another athlete's start never sends a tick asked for the first.
+describe('an answer belongs to the athlete it was asked for', () => {
+  function heldStart() {
+    const release: Array<{ resolve: (response: Response) => void; reject: (reason: unknown) => void }> = [];
+    let held = true;
+    global.fetch = jest.fn((url: string) => {
+      if (url.endsWith('/coach/athletes')) return Promise.resolve(json(ROSTER));
+      if (held) {
+        held = false;
+        return new Promise<Response>((resolve, reject) => { release.push({ resolve, reject }); });
+      }
+      return Promise.resolve(json(STARTED));
+    }) as unknown as typeof fetch;
+    return (response: Response | Error) => (response instanceof Error ? release[0].reject(response) : release[0].resolve(response));
+  }
+
+  it('A\'s "needs load confirmation" answering after the coach chose B shows no tick under B; B\'s start sends none; back on A it shows', async () => {
+    const answer = heldStart();
+    render(<StartOnPlan trackId="trk_9" />);
+    await openAndChoose('ath-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Start on this plan' }));
+    fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-2' } });
+    answer(json({ error: 'This plan carries load or taper percentages. Tick the box to confirm.', code: 'TRACK_NEEDS_LOAD_TICK' }, false));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start on this plan' })).toBeEnabled());
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start on this plan' }));
+    expect(await screen.findByText('Test Athlete Two is started: 2 draft blocks written.')).toBeInTheDocument();
+    const sent = startCalls().map(([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>);
+    expect(sent.map((body) => [body.athlete_id, body.load_tick])).toEqual([['ath-1', false], ['ath-2', false]]);
+
+    fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-1' } });
+    expect(screen.getByRole('checkbox')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Tick the box to confirm.');
+    expect(screen.queryByText(/Test Athlete Two is started/)).toBeNull();
+  });
+
+  it('A\'s result answering after the coach chose B is not shown under B, and is named under A', async () => {
+    const answer = heldStart();
+    render(<StartOnPlan trackId="trk_9" />);
+    await openAndChoose('ath-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Start on this plan' }));
+    fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-2' } });
+    answer(json(STARTED));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start on this plan' })).toBeEnabled());
+    expect(screen.queryByText(/is started/)).toBeNull();
+    fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-1' } });
+    expect(screen.getByText('Test Athlete One is started: 2 draft blocks written.')).toBeInTheDocument();
+  });
+
+  it('a lost reply for A is said under A only, as not confirmed', async () => {
+    const answer = heldStart();
+    render(<StartOnPlan trackId="trk_9" />);
+    await openAndChoose('ath-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Start on this plan' }));
+    fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-2' } });
+    answer(new TypeError('Failed to fetch'));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start on this plan' })).toBeEnabled());
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-1' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('Nothing was confirmed; check the Development blocks page');
+  });
+
+  it('a reply whose body cannot be read is said as not confirmed, never "already started" or "Nothing was written"', async () => {
+    for (const ok of [true, false]) {
+      global.fetch = jest.fn(async (url: string) => (url.endsWith('/coach/athletes')
+        ? json(ROSTER)
+        : ({ ok, json: async () => { throw new SyntaxError('Unexpected token <'); } } as unknown as Response))) as unknown as typeof fetch;
+      const view = render(<StartOnPlan trackId="trk_9" />);
+      await openAndChoose('ath-1');
+      fireEvent.click(screen.getByRole('button', { name: 'Start on this plan' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Nothing was confirmed; check the Development blocks page');
+      expect(screen.queryByText(/already started|Nothing was written|is started/)).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it('a result is shown beside the day it was sent with only: the day changed during the start does not carry it', async () => {
+    const answer = heldStart();
+    render(<StartOnPlan trackId="trk_9" />);
+    await openAndChoose('ath-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Start on this plan' }));
+    fireEvent.change(screen.getByLabelText('First day of the first block'), { target: { value: '2026-12-15' } });
+    answer(json({ ...STARTED, created: false }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start on this plan' })).toBeEnabled());
+    expect(screen.queryByText(/already started on this plan from this day/)).toBeNull();
+    fireEvent.change(screen.getByLabelText('First day of the first block'), { target: { value: '2026-12-01' } });
+    expect(screen.getByText('Test Athlete One was already started on this plan from this day. Nothing new was written.')).toBeInTheDocument();
+    expect(JSON.parse(String(startCalls()[0][1]?.body)).starts_on).toBe('2026-12-01');
+  });
+});
