@@ -665,7 +665,7 @@ describe('closing an escalation that fails or whose reply is lost (ADMINRECS-1, 
     });
     await pressResolve();
     const dialog = await screen.findByRole('dialog');
-    await waitFor(() => expect(within(dialog).getByText('The record shows it is not resolved. Your reason is still here.')).toBeTruthy());
+    await waitFor(() => expect(within(dialog).getByText('The record does not show it resolved yet. Your reason is still here.')).toBeTruthy());
     expect((within(dialog).getByRole('textbox') as HTMLTextAreaElement).value).toBe(REASON);
   });
 
@@ -909,7 +909,6 @@ describe('closing an escalation: the row follows the record, and the box stops w
       // The server may still be working on it: an open record is not its answer.
       await waitFor(() => expect(within(dialog).getByText('The record does not show it resolved yet. Your reason is still here.')).toBeTruthy());
       expect((within(dialog).getByRole('textbox') as HTMLTextAreaElement).value).toBe(REASON);
-      expect(screen.queryByText('The record shows it is not resolved. Your reason is still here.')).toBeNull();
       fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
       expect(screen.queryByRole('dialog')).toBeNull();
     });
@@ -934,6 +933,55 @@ describe('closing an escalation: the row follows the record, and the box stops w
     });
   });
 
+  describe('the dialog says the newest read, so it never contradicts the row', () => {
+    test('the record read shows it open, then the re-read shows it resolved (All): the dialog says resolved and closes', async () => {
+      scripted({
+        post: failed,
+        gets: [
+          async () => jsonResponse({ ok: true, escalations: [ESCALATION] }), // the Open tab
+          async () => jsonResponse({ ok: true, escalations: [ESCALATION] }), // the All tab
+          async () => jsonResponse({ ok: true, escalations: [ESCALATION] }), // the record: still open
+          async () => jsonResponse({ ok: true, escalations: [RESOLVED] }), // the All tab again: the close landed
+        ],
+      });
+      await pressResolve('All');
+      await waitFor(() => expect(screen.getByText('The record shows this escalation resolved.')).toBeTruthy());
+      expect(screen.queryByRole('dialog')).toBeNull();
+      const row = screen.getByText(ESCALATION.reason).closest('tr') as HTMLElement;
+      expect(within(row).getByText(REASON)).toBeTruthy();
+    });
+
+    test('the record read shows it open, then the Open tab no longer lists it: not known, not "not resolved yet"', async () => {
+      scripted({
+        post: failed,
+        gets: [
+          async () => jsonResponse({ ok: true, escalations: [ESCALATION] }), // the Open tab
+          async () => jsonResponse({ ok: true, escalations: [ESCALATION] }), // the record: still open
+          async () => jsonResponse({ ok: true, escalations: [] }), // the Open tab again: it moved
+        ],
+      });
+      const dialog = await pressResolve();
+      await waitFor(() => expect(within(dialog).getByText(/^Still not known whether it was resolved: the list no longer shows this escalation\./)).toBeTruthy());
+      expect(within(dialog).queryByText(/resolved yet/)).toBeNull();
+      expect((within(dialog).getByRole('textbox') as HTMLTextAreaElement).value).toBe(REASON);
+    });
+
+    test('the record could not be read, and the re-read shows it resolved (All): the dialog says resolved', async () => {
+      scripted({
+        post: failed,
+        gets: [
+          async () => jsonResponse({ ok: true, escalations: [ESCALATION] }), // the Open tab
+          async () => jsonResponse({ ok: true, escalations: [ESCALATION] }), // the All tab
+          failed, // the record
+          async () => jsonResponse({ ok: true, escalations: [RESOLVED] }), // the All tab again
+        ],
+      });
+      await pressResolve('All');
+      await waitFor(() => expect(screen.getByText('The record shows this escalation resolved.')).toBeTruthy());
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+  });
+
   test('a server error (5xx) on Resolve is not known, not a refusal', async () => {
     scripted({
       post: async () => jsonResponse({ error: 'Internal error' }, false, 500),
@@ -944,7 +992,7 @@ describe('closing an escalation: the row follows the record, and the box stops w
       ],
     });
     const dialog = await pressResolve();
-    await waitFor(() => expect(within(dialog).getByText('The record shows it is not resolved. Your reason is still here.')).toBeTruthy());
+    await waitFor(() => expect(within(dialog).getByText('The record does not show it resolved yet. Your reason is still here.')).toBeTruthy());
     expect(screen.queryByText(/^Not resolved:/)).toBeNull();
     expect((within(dialog).getByRole('textbox') as HTMLTextAreaElement).value).toBe(REASON);
   });

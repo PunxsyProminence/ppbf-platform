@@ -6,6 +6,21 @@ All three findings were confirmed again at origin/main `8b62a91c3990bb528232b770
 
 One PR. No code is written before "OVERWATCH: GO".
 
+## As built (after "OVERWATCH: GO", 2026-12-14)
+
+The answers: QUESTION 1 **A** (ask the gate per row), QUESTION 2 **A** (a 5xx is not known). The GO's four conditions on the escalations page and its condition on the consent route are built and tested, as follows:
+1. `load` returns filled, failed or overtaken. Only the newest read failing patches the row or sets the stale line.
+2. When no list is on screen (a tab loading), a failed kept re-read says the list could not be loaded.
+3. A lost reply whose record shows the escalation open says "The record does not show it resolved yet. Your reason is still here."
+4. The stale line and "Unavailable" clear when a read fills the list or the tab changes.
+- On the route: the test that nothing of a former guardian leaves the server is kept. A current guardian's photos-only case pins the row's exact keys.
+
+Changed in review (two fresh-context reviewers):
+- **The dialog says the newest read.** The record read comes before the tab re-read, so the re-read can be newer. `rereadShownTab` now returns the newest word on the escalation. A row in the re-read wins over an older record read. A row that left a tab the record put it on reads "no longer shows this escalation", so it is not known. A record read showing it resolved stands.
+- **"Not resolved yet" for every lost reply, not only a timeout.** After a 5xx or a dropped connection the server may still finish the close, so "The record shows it is not resolved" read close to "not saved". The ADMINRECS-1 test for a lost reply with an open record now expects the "yet" wording.
+
+Size: 278 changed lines outside tests (`route.ts` 63, consent `page.tsx` 9, escalations `page.tsx` 206). The plan below is kept as written.
+
 ## 36-F15 (first): a current guardian's photos-only choice still reads "Consent on file"
 
 **What is wrong (OBSERVED).**

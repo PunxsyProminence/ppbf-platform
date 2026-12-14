@@ -127,7 +127,7 @@ async function fetchJsonWithin(url: string, init: RequestInit, waitMs: number): 
   }
 }
 
-type LoadOutcome = 'filled' | 'failed' | 'overtaken';
+type LoadOutcome = { outcome: 'filled'; escalations: SafetyEscalation[] } | { outcome: 'failed' } | { outcome: 'overtaken' };
 
 type EscalationRecordRead = { kind: 'found'; item: SafetyEscalation } | { kind: 'absent' } | { kind: 'unreadable' };
 
@@ -255,7 +255,7 @@ export default function EscalationsPage() {
         response = answer.response;
         payload = (answer.payload ?? {}) as typeof payload;
       }
-      if (stale()) return 'overtaken';
+      if (stale()) return { outcome: 'overtaken' };
       // A 2xx whose body would not parse, or carries no list, is a read that
       // did not come back -- not an empty queue.
       if (!response.ok || !Array.isArray(payload.escalations)) {
@@ -264,12 +264,12 @@ export default function EscalationsPage() {
       setItems(payload.escalations);
       setErrorMessage('');
       setListStale(false);
-      return 'filled';
+      return { outcome: 'filled', escalations: payload.escalations };
     } catch (error) {
-      if (stale()) return 'overtaken';
+      if (stale()) return { outcome: 'overtaken' };
       if (options.keepOnFailure && itemsRef.current !== null) {
         setListStale(true);
-        return 'failed';
+        return { outcome: 'failed' };
       }
       setItems([]);
       // Never empty: the tiles and the list read this string to tell a failed
@@ -277,7 +277,7 @@ export default function EscalationsPage() {
       setErrorMessage(
         (error instanceof Error && !(error instanceof NoAnswerInTime) && error.message) || 'Unable to load escalations.',
       );
-      return 'failed';
+      return { outcome: 'failed' };
     }
   }, []);
 
@@ -363,7 +363,6 @@ export default function EscalationsPage() {
     try {
       let response: Response | null = null;
       let payload: { ok?: boolean; error?: string } | null = null;
-      let timedOut = false;
       try {
         const answer = await fetchJsonWithin(`${apiBase()}/api/pilot/escalations`, {
           method: 'POST',
@@ -373,10 +372,9 @@ export default function EscalationsPage() {
         }, RESOLVE_WAIT_MS);
         response = answer.response;
         payload = answer.payload as { ok?: boolean; error?: string } | null;
-      } catch (error) {
+      } catch {
         // No answer reached this page, or none in time: handled below as a
         // lost reply.
-        timedOut = error instanceof NoAnswerInTime;
       }
       if (response && payload !== null && response.ok && payload.ok) {
         closeResolve();
@@ -392,8 +390,7 @@ export default function EscalationsPage() {
         // is ALREADY resolved (by an earlier press whose reply was lost, or by
         // another admin). Then the record is what is said. Otherwise the
         // dialog stays open with the reason and the server's own words.
-        const refusedRead = await readEscalationStatus(escalationId);
-        await rereadShownTab(refusedRead);
+        const refusedRead = await rereadShownTab(escalationId, await readEscalationStatus(escalationId));
         if (refusedRead.kind === 'found' && refusedRead.item.status === 'resolved') {
           closeResolve();
           setActionMessage('The record shows this escalation resolved.');
@@ -407,8 +404,7 @@ export default function EscalationsPage() {
       // record again and say what it shows, not that this press did it:
       // another admin may have.
       setNoteRefusal('Not known whether it was resolved. Reading it again…');
-      const shown = await readEscalationStatus(escalationId);
-      await rereadShownTab(shown);
+      const shown = await rereadShownTab(escalationId, await readEscalationStatus(escalationId));
       if (shown.kind === 'found' && shown.item.status === 'resolved') {
         closeResolve();
         setActionMessage('The record shows this escalation resolved.');
@@ -418,13 +414,12 @@ export default function EscalationsPage() {
         // The read worked but no longer lists it (a resolved escalation about
         // a deleted athlete leaves the list): that says nothing either way.
         setNoteRefusal('Still not known whether it was resolved: the list no longer shows this escalation. Your reason is still here.');
-      } else if (timedOut) {
-        // The server may still be working on a close that ran out of time, so
-        // an open record now is not its answer. Pressing Resolve again is safe:
-        // a refusal because it is already resolved reads the record.
-        setNoteRefusal('The record does not show it resolved yet. Your reason is still here.');
       } else {
-        setNoteRefusal('The record shows it is not resolved. Your reason is still here.');
+        // The server may still be working on a close whose reply was lost (no
+        // answer in time, a server error, a dropped connection), so an open
+        // record now is not its answer. Pressing Resolve again is safe: a
+        // refusal because it is already resolved reads the record.
+        setNoteRefusal('The record does not show it resolved yet. Your reason is still here.');
       }
     } finally {
       resolveBusyRef.current = false;
@@ -440,16 +435,29 @@ export default function EscalationsPage() {
    * the tab leaves the list, and the counts, taken from the list, follow. Only
    * the newest read failing does this; a read overtaken by a newer one (a tab
    * switch) touches nothing.
+   *
+   * Returns the newest word on the escalation, which the dialog then says, so
+   * it never contradicts the row: a record read that shows it resolved stands;
+   * otherwise a re-read that filled the list and holds the row is newer than
+   * the record read, and one that no longer holds a row the record put on
+   * this tab means it moved since -- not known which way. A record read that
+   * failed is answered by a re-read that holds the row.
    */
-  async function rereadShownTab(record: EscalationRecordRead): Promise<void> {
+  async function rereadShownTab(escalationId: string, record: EscalationRecordRead): Promise<EscalationRecordRead> {
     const tab = shownFilter.current;
-    const outcome = await load(tab, { keepOnFailure: true, waitMs: RESOLVE_WAIT_MS });
-    if (outcome !== 'failed' || record.kind !== 'found' || shownFilter.current !== tab) return;
-    const fresh = record.item;
-    setItems((current) => current?.flatMap((row) => {
-      if (row.escalation_id !== fresh.escalation_id) return [row];
-      return fitsTab(fresh.status, tab) ? [fresh] : [];
-    }) ?? current);
+    const reread = await load(tab, { keepOnFailure: true, waitMs: RESOLVE_WAIT_MS });
+    if (reread.outcome === 'failed' && record.kind === 'found' && shownFilter.current === tab) {
+      const fresh = record.item;
+      setItems((current) => current?.flatMap((row) => {
+        if (row.escalation_id !== fresh.escalation_id) return [row];
+        return fitsTab(fresh.status, tab) ? [fresh] : [];
+      }) ?? current);
+    }
+    if (reread.outcome !== 'filled' || (record.kind === 'found' && record.item.status === 'resolved')) return record;
+    const listed = reread.escalations.find((row) => row.escalation_id === escalationId);
+    if (listed) return { kind: 'found', item: listed };
+    if (record.kind === 'found' && fitsTab(record.item.status, tab)) return { kind: 'absent' };
+    return record;
   }
 
   /** The escalation as the record shows it now: found, absent from a list that was read, or unreadable (no answer in time included). */
