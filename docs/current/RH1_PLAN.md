@@ -1,0 +1,134 @@
+# RH-1 plan: the workout's steps start closed and open in place
+
+Plan only. Nothing is built before a comment starting "OVERWATCH: GO".
+
+Brief: section "RH-1" of `docs/lane-briefs/WAVE7_2026-12-14.md` (branch `overwatch/lane-briefs`), read with "Every lane" (WAVE3), "Every lane, added" (WAVE5) and the house rules at the top of WAVE6. Source rule for the levels: the owner's words of 2026-12-14 quoted in that brief, which replace the three-level limit of OD-2026-09-19-001 with five fixed levels; the rest of that ruling holds.
+
+Facts were read at origin/main `470ea38718d28b2b749c557be6fb8d8690f761d3`. Paths are under `apps/web`. Labels: OBSERVED (read in code or data, with file:line), INFERRED, UNVERIFIED.
+
+## 1. The brief's facts, checked at origin/main
+
+| Brief says | Found | Label |
+|---|---|---|
+| Athlete Floor: `FloorWorkCard` from `:309`, every step spread out: notes, dose, "Show details", "Open drill" (leaves for Progress), "Log completion" | `components/AthleteWorkspace.tsx:309-416`. Notes `:334` (`IssuedWorkoutStepNotes`: scale, contact, note), dose `:335-360`, "Show details" `:362-394` (only the row's description and cues), "Open drill" `:396-404` and "Log completion" `:405-412` are both links to `/athlete/progression-intelligence` (`progressionLink`, `:298-300`). The status word is on the card face too (`:332`). | OBSERVED |
+| Coach: the `ol` under "The blocks", no way to open a drill | `app/coach/workout-templates/page.tsx:1236-1314`. Each item shows step number, block plaque, name, prescription, scale, "Sheet says N min", contact, the older-version notice (`:1282-1286`), typed text, "Note for coaches", and "From the sheet" (`:1298-1311`). No drill opener. | OBSERVED |
+| One drill in full: `DrillDetail.tsx`, one `DrillDetailView` (`drillDetailView.ts`) | `components/drills/DrillDetail.tsx` and `components/drills/drillDetailView.ts` (both under `components/drills/`, not `src/server`). The stop rules are split by `origin` and `kind` at `DrillDetail.tsx:100-102` (R3), the safety section is always open at `:174-201`. | OBSERVED |
+| Readers: `readAssignmentInstruction` (athlete), `readReferenceInstruction` (coach) | `components/drills/drillInstructionRead.ts:52-129`. | OBSERVED |
+| `chosenScale` as DRILLOPEN-1 built it | `DrillDetail.tsx:76, :87`, passed by the athlete Progress page and the coach pages. | OBSERVED |
+| The gym's rule "Stop the drill for any injury." | The only row of `seed-data/drill-library/seed_universal_stop_rules.csv`, no contact-level narrowing. Read with every drill by `readUniversalStopRules` (`src/server/pilot/drillLibraryV3.ts:267-280`). | OBSERVED (seed data; production rows not read) |
+| The re-warm line "Before contact or maximal effort" | That is DrillDetail's heading (`:195`) for rules of kind `warmup_decay`. The re-warm text itself is a **drill's own** rule (origin `drill`, legacy scope `universal`) stored on 63 drills in `seed_drill_stop_rules.csv`; a second `warmup_decay` text ("Stop the set when the work stops sharpening position ...") is on 5 drills, scope `drill_specific`. | OBSERVED (seed data) |
+| 88 Phase 1 drills; 13 with common errors, 29 with corrections; 0 to 5 own rules, most 1 or 2 | Counted from the seed CSVs: the 40 current templates whose name starts "Phase 1" use 88 distinct drills (205 drill steps, 14 typed steps). Of those 88: common errors 13, corrections 29, what to avoid 29, "Move on when" 88, "If it breaks" 88. Own rules: 0 → 15 drills, 1 → 28, 2 → 29, 3 → 14, 4 → 1, 5 → 1. None needs coach authorization. | OBSERVED (seed CSVs, a Python count; production rows not read) |
+| A real 12-step Phase 1 workout | Two exist in the seed: `wtp_363e43d4f3f870` and `wtp_13859f719dd656` (both strength sessions, 12 items). | OBSERVED (seed data) |
+| Athlete reads `GET /api/pilot/progression/assignments`; coach reads `GET /api/pilot/workout-templates?template_id=` | `AthleteWorkspace.tsx:2061-2064`; `workout-templates/page.tsx:977`. | OBSERVED |
+| The instruction rules: exact version, open work on a retired drill, withdrawn reference | `src/server/pilot/assignmentDrillInstruction.ts:149-217` (assignment → operational drill by id → its `reference_drill_id` → the athlete read; open work uses the open-work read; the athlete gets `unavailable` for every reason). Stop-rule text passes `toAthleteStopRule` / `toAthleteUniversalStopRule`, which strip claim tags (`drillLibraryV3.ts:1182-1199`). | OBSERVED |
+| A guardian reads the same route | `app/api/pilot/progression/assignments/route.ts:76-89`: athlete and parent share the family branch (`toFamilyAssignments`, `toFamilyIssuedWorkouts`); `components/ParentAssignmentList.tsx` draws it. | OBSERVED |
+| A free-text step: its text is its name, "Contact level: not set" | `IssuedWorkoutStepNotes.tsx` already does it (`free_text_step`, OD-2026-12-02-005 item 6). | OBSERVED |
+| The full drill page keeps "Not written yet" | `listItemsOrNotWritten` in `DrillDetail.tsx:106-111`; this plan does not change those words. | OBSERVED |
+
+Nothing in the brief was found already built. Open PRs checked for these files on 2026-12-14 (every open PR's file list through `gh api`): none touches them.
+
+## 2. What is built
+
+### The shared card: `components/drills/DrillLevels.tsx` (new, PR a)
+
+- Props: the closed-card lines (below), the audience, the chosen scale level, a list of level definitions, and a `read` function for levels 2 and 3. The list of levels is data, so levels 4 and 5 are two more entries later. Nothing about 4 and 5 is drawn now.
+- Its sections are DrillDetail's own parts, exported from `DrillDetail.tsx` and called, never copied: the stop-rule list, the heading, the scale-level expander and the list sections. DrillDetail's own output does not change by one word (its tests stay as they are).
+- **Closed (level 1).** Step number, drill name, time or reps, contact level, "Coach authorization required" when it is, and the drill's own stop rules whole (origin `drill`, not `warmup_decay`), under DrillDetail's heading "Stop rules". A drill with none says DrillDetail's own "No stop rules are recorded for this drill." If the stop rules could not be read: "The stop rules for this drill could not be read." (new words; asked below as Q3).
+- **Level 2**, opened from the name row (one button, `aria-expanded`, its label "Open <step N, name>" / "Close ..."): what it is for (one line), set-up and equipment, how it runs, how much (the coach's dose: reps, duration, frequency, due), coaching cues, what good looks like, "If it breaks", "Move on when", the scale level the coach chose, or where to start when none was chosen, and the step's note. Athlete: "Log completion" at the end of level 2, always in view while the card is open.
+- **Level 3**, opened inside level 2 and also from the closed card: common errors, corrections, what to avoid, every other scale level. Then the link to the full drill page. With no level-3 content there is no level-3 button, and the link closes level 2 instead.
+- **No empty heading on the card.** A section with nothing written is left out of the card. The full drill page keeps "Not written yet".
+- Reading: levels 2 and 3 are read on the card's first opening, with the existing reader, and kept for the life of the page. While it loads the card says "Loading the drill…" inside the card (the Progress page's words). On a failure it says the Progress page's "The drill did not load. Nothing about your assignment changed — try again in a minute." with a "Try again" button; the closed lines stay. A failed read never shows as a drill with nothing written.
+- Look: existing classes only (`btn btn--kiosk btn--ghost`, `t-label`, `t-body`, `mat-leather--raised`); 55 px targets and 19.1 px text on the Floor; focus stays on the pressed control; `aria-disabled` and a ref guard, never `disabled`, on a control that was just pressed; no animation, so nothing to turn off under reduced motion.
+
+### The top of the workout (PR a and PR b)
+
+- Shown once, in view, above the cards: the gym's rules for every drill (origin `universal`) under DrillDetail's heading "Stop rules for every drill", and the readiness lines (`warmup_decay`) under "Before contact or maximal effort". Each text once.
+- A drill's own readiness rule is never put under "Stop rules for every drill" (R3). Which readiness lines go to the top is asked as Q1.
+- A gym rule narrowed to some contact levels is shown at the top only when it applies to every drill step shown; otherwise on each card it applies to. (Today the seed's one gym rule has no narrowing.)
+- Athlete Floor: one block above the whole Floor list, covering workouts and loose drills alike.
+
+### Athlete Floor, PR a
+
+- `FloorWorkCard` renders `DrillLevels`, for workout steps and for loose drills alike.
+- Open state and the level-2/3 reads are held by the Floor (keyed by `assignment_id`), not by the card, so a card stays open and does not read again across a re-read, after a log, and when the athlete comes back to the page. Several can be open.
+- Named UI changes (kernel list item 3): the status word, the scale line and the step note move from the card face into level 2. "Show details" / "Hide details" becomes the name-row control. "Open drill" stays as the link at the end of level 3 (or 2). "Log completion" moves into level 2. Nothing that can be read or done today goes away.
+- A drill the athlete has no instruction for (`unavailable`): level 2 shows what "Show details" shows today (the row's own description and cues), the dose and "Log completion". The closed card's wording is asked as Q2.
+- A free-text step: its text is its name, with time and "Contact level: not set"; no button unless it has a dose or a note to show.
+
+### Coach's workout page, PR b
+
+- The `ol` under "The blocks" renders `DrillLevels` per item, keyed by `item_id`. The block name moves from a plaque on each item to a heading where the block changes, as the Floor does (named UI change).
+- Closed: the older-version notice stays in view. Level 2: prescription, scale, note for coaches, and DrillDetail's coach view of the item's own drill version (`readReferenceInstruction(item.drill_id)`, the read `/coach/drills` makes). Level 3: "From the sheet" and "Sheet says N min" join errors, corrections, what to avoid and other scale levels.
+- AI-draft marks beside each field stay (OD-2026-11-19-012): DrillDetail's coach audience draws them; no "Looks right" press is passed. The template's own marks and presses (`TemplateFacts`, "The blocks") are unchanged.
+- Editing, issuing and making a session plan: not touched. The list is hidden, not unmounted, while editing, as today.
+
+## 3. Where the closed-card text comes from
+
+One SQL statement per answer, never one per step. A shared server read, `src/server/pilot/drillClosedCard.ts` (new), returns for each drill: contact level, the sign-off flag, its own stop rules and the gym's rules that apply, as two JSON lists built with `json_agg` subqueries on `pilot.drill_stop_rules` (indexed by its unique `(organization_id, drill_id, ordinal)`) and `pilot.universal_stop_rules`.
+
+- **Athlete (PR a).** `route.ts` athlete branch only (`principal.role === 'athlete'`) adds `closed_cards`, keyed by `assignment_id`, for the **open** items in the answer. The statement walks the same chain as `assignmentDrillInstruction.ts`: assignment's `drill_id` → `pilot.drills` by id (no active filter) → its `reference_drill_id` → `pilot.drill_library` with `active`, which is the open-work read's predicate (OD-2026-09-19-002). Every text passes `toAthleteStopRule` / `toAthleteUniversalStopRule`. A drill with nothing to open has no entry; the reason is never sent. Cost: one round trip; one row per open assignment; two indexed subqueries per row. Staff and guardians: no added query.
+- **Guardian, unchanged by one field.** The parent branch is not touched and the new read is not called for it; a route test pins the parent answer to origin/main's keys and values.
+- **Coach (PR b).** The coach branch of `GET /api/pilot/workout-templates?template_id=` (the one that already sends `field_drafts`, `readsFullWorkoutTemplates`) adds `closed_cards`, keyed by drill id, in the `Promise.all` already there: one statement over the template's drill ids, no active filter (as the coach detail read). Other readers get the projection as today.
+- **A failed closed-card read never fails the page.** It is caught, as `field_drafts` is; the answer carries `closed_cards: null`, and each card says its stop rules could not be read.
+
+## 4. Questions
+
+QUESTION FOR App Overwatch: which readiness lines go to the top of the workout?
+- **A (recommended):** a readiness line whose exact text is on two or more steps shown goes to the top once, under "Before contact or maximal effort"; a readiness line on one step only stays on that step's closed card, under the same heading. This keeps the drill-specific "Stop the set when the work stops sharpening position ..." with its drill.
+- B: every readiness line goes to the top, each text once.
+Checked, not answered in: OWNER_DECISIONS (R3, OD-2026-09-19-001), docs/research, the WAVE7 brief, this PR's comments.
+
+QUESTION FOR App Overwatch: what does an athlete's closed card say for a drill with no library instruction to open?
+- **A (recommended):** the words the Progress page already uses: "There are no library instructions to open for this drill. What your coach wrote for this work is above — ask your coach how to run it." No stop-rule line is invented; the gym's rules stay at the top. It gives no reason.
+- B: nothing on the card about stop rules (the brief's "never nothing" reads against this).
+Checked, not answered in: OWNER_DECISIONS, docs/research, the WAVE7 brief, `assignmentDrillInstruction.ts` header, this PR's comments.
+
+QUESTION FOR App Overwatch: words when the stop rules could not be read?
+- **A (recommended):** "The stop rules for this drill could not be read." on each card, and the top block says "The stop rules for every drill could not be read." Not a warning style, no new alert.
+- B: other words you give.
+Checked, not answered in: OWNER_DECISIONS, the WAVE7 brief ("If the stop rules could not be read, the closed card says that"), this PR's comments.
+
+## 5. Every lane, added (WAVE5)
+
+| Read | Takes off the screen while it runs or fails | Server work |
+|---|---|---|
+| Closed-card lines, inside the existing Floor / template read | Nothing new: it is part of the answer. On its own failure each card says its stop rules could not be read. | One statement per answer, as above. |
+| Level 2/3, per card, first opening | Nothing: the closed lines stay; the card body says loading, then the drill or "did not load" with "Try again". | One existing GET per opened card, once per page life. |
+
+Counts and badges: the Floor's "N steps to do" line and the empty-Floor line use the assignment list, whose failure path is unchanged (it shows the error and no cards, `AthleteWorkspace.tsx:2085-2092`). The closed-card read has no count or badge.
+
+## 6. Split, files and size
+
+**PR a: the shared card and the athlete Floor.** About 380 lines outside tests.
+- `components/drills/DrillLevels.tsx` (new, about 170)
+- `components/drills/DrillDetail.tsx` (export its parts, no output change, about 15)
+- `components/AthleteWorkspace.tsx` (`FloorWorkCard`, the top block, the open-state and read cache, about 120)
+- `app/api/pilot/progression/assignments/route.ts` (athlete branch, about 15)
+- `src/server/pilot/drillClosedCard.ts` (new, about 60). Only open work is read, so the only predicate is the open-work read's `active`; `drillLibraryV3.ts` is not changed (its two stop-rule projections are imported).
+- `scripts/ci-classify-paths.mjs` (register the new file under PG_SUITE_DEPENDENCIES)
+- tests: `components/drills/DrillLevels.test.tsx`, an AthleteWorkspace Floor test, the route test, `src/server/pilot/drillClosedCard.pg.test.ts`
+
+**PR b: the coach's workout page.** About 200 lines outside tests, after PR a merges, from a fresh origin/main, its own draft and plan.
+- `app/coach/workout-templates/page.tsx` (about 150)
+- `app/api/pilot/workout-templates/route.ts` (GET coach branch, about 15)
+- `src/server/pilot/drillClosedCard.ts` (the coach variant, about 35)
+- tests: the page test, the route test, the pg suite
+
+No migration, no new table, no new route.
+
+## 7. Tests (each seen failing against origin/main's source first)
+
+Pass/fail test for PR a: `components/drills/DrillLevels.test.tsx`, with:
+- closed by default, with the drill's own stop rules, contact and sign-off in view, and no level-2 text in the document;
+- opening reads once; a second opening and a parent re-render read nothing;
+- a failed read says so with "Try again", and the closed lines stay;
+- an empty heading is gone and a full one is there; no level-3 button when level 3 is empty;
+- the top block shows the gym's rule once for a 12-step workout, never under a drill's heading;
+- in the Floor test: a card stays open across the list's re-read and after a log; "Log completion" is in level 2.
+Plus: the parent's answer from the route is the same keys and values as origin/main's (negative control: the field added to the family branch turns it red); `drillClosedCard.pg.test.ts` against a real database: the exact version an assignment names, a retired drill with open work, a withdrawn reference gives no entry, another gym's drill never, claim tags stripped, and parity with `resolveAssignmentDrillInstruction` per assignment.
+
+CAN'T here: this container has the `psql` client and no Postgres (AGENT_KERNEL, "Running the tests"), so the pg suite runs only in CI. To see it fail first, the plan is one commit on this branch that pushes the suite before the read exists (red in CI), then the read. Say if you want that done another way.
+
+Pictures (closed, level 2, level 3 at 390 px and 820 x 1180, dark leather on the Floor, parchment where the coach page uses it) are taken with Playwright against the running page with the two reads answered from the seed rows of `wtp_363e43d4f3f870` (12 steps). A real-database render is not possible in this container: say so in each PR.
+
+Reviewers: PR a two fresh-context reviewers (the screen and its failures; who can now read what). PR b one.
