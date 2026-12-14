@@ -104,7 +104,7 @@ Declined, with the reason:
 - Blocking contact for a training hold: the owner ruled that holds warn.
 - Removing the needles: the owner picked the look, and each one shows a real share.
 
-Still to handle in the build: a late Next. Today the server takes any Next while the class is live, so one kept on a tablet with no wifi can move the class back after the same coach moved it on another device (`ADVANCE_SQL`, `src/server/pilot/sessionScriptRuns.ts:656`; a known limit, written in `src/lib/saveQueue.ts:45`). In build 3, send the step the coach was on with each Next, have the server refuse it if the class has moved, and say so on the board.
+A late Next (one kept on a tablet with no wifi, sent after the same coach moved the class on another device) is fixed in its own small PR by WEEKONE-1, after #2754. The board sends its moves the same way and shows the same words. See ruling 9 in the brief.
 
 ## Tested on the design
 Five screen sizes by sixteen moments, every control pressed, no page errors. Nothing hidden behind anything else. Two lists scroll inside their own box: names when 16 athletes are on the list, and the plan on a 1024x768 tablet when the yellow strip is showing.

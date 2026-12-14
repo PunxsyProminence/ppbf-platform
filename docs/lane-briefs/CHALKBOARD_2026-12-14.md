@@ -26,7 +26,7 @@ People, reports and times in it are made up. Confirm every code line it cites at
 9. **The failed-read and reduced-motion table in `PACKAGE.md` is the standard. No button is switched off because a read failed:** a coach with bad wifi must still be able to run and end the class. Each button does what it does today, and says what is true of it (checked at main `9c28f4c1`):
    - **Next, Back, Pause, Resume and End are kept** and sent when the wifi is back (`keepSave` in `SessionScriptLiveDelivery.tsx`, `src/lib/saveQueue.ts`). Only these say "kept, not saved yet".
    - **Start is not kept.** It is one send (`src/client/startClassSession.ts`). With no answer the screen reads the coach's live session and, if it finds none, says the start may not have gone through. Keep those words; never say "kept" on Start.
-   - **A late Next is not refused today.** The server sets whatever step it is sent while the class is live (`ADVANCE_SQL`). So a Next kept on one device can move the class back after the same coach moved it on another. App Overwatch accepted that limit on #2165. Whether PR c closes it is asked of App Overwatch; the answer will be written here. Until then, do not write that the server refuses it.
+   - **A late Next is refused, once its fix is in main.** Today the server sets whatever step it is sent while the class is live (`ADVANCE_SQL`), so a Next kept on one device can move the class back. App Overwatch ruled on 2026-12-14 that it must not. WEEKONE-1 builds it as its own small PR after #2754: each move carries the step the coach was on, the server refuses it if the class has moved, and the screen says so and names the step the class is on. The board uses that same sender and those same words; it adds no second fix. Here taps and the other actions keep the limit written in `src/lib/saveQueue.ts`. Until that PR is in main, do not write that the server refuses a late Next.
 10. **Rounds come only from the round timer the coach sets.** Plan steps hold no rounds, so the design's "Round 1 of 2" is wrong for the app. With no round timer, show the plan time left. In the part, the round line is a value it may or may not be given.
 11. **A step with no set minutes** says "You set the time" on coach screens and never counts down. LIVEMIN-1 (#2747, #2751) is making that true in the data and on the class screen. Use its `minutes_set`; never add a second fix.
 
@@ -55,7 +55,7 @@ Starts from a main that holds PR a and both BOARDCLASS-1 PRs (today's class, the
 
 ## PR c: the class runs on the board, with the live reads (plan first)
 
-Starts from a main that holds PR b, LIVEMIN-1 PR b and WEEKONE-1 PR b, which edit the class screen. The reads for holds, restrictions and reports come in with it: the board must not run a class on two-minute reads. In the plan, count what they make the server do for one gym evening.
+Starts from a main that holds PR b, LIVEMIN-1 PR b, WEEKONE-1 PR b and WEEKONE-1 PR c (the late Next), which edit the class screen. The reads for holds, restrictions and reports come in with it: the board must not run a class on two-minute reads. In the plan, count what they make the server do for one gym evening.
 
 **High risk** (App Overwatch): it shows restrictions and holds live. Opus, and two reviewers.
 
