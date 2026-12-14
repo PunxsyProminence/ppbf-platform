@@ -298,7 +298,8 @@ const CONTENT1_DRAFT = 'AI draft, lane CONTENT-1';
 const P1CONTENT_DRAFT = 'AI draft, lane P1CONTENT-1';
 /**
  * The P1CONTENT-1 pages whose lane W4-8 (and lane HW) links are the lane's own choice, new pages and rewrites alike:
- * exactly PR d's 11 (docs/content-review/phase1/PHASE1_PAGES_D_IDS.md). With PR a (#2748) the list is the two joined.
+ * exactly PR d's 11 (the new ones mapped in docs/content-review/phase1/PHASE1_PAGES_D_IDS.md; NEW_PAGES and REWRITTEN in
+ * phase1PagesD.test.ts). With PR a (#2748) the list is the two joined.
  * A new page did not exist before lane W4-8 at all: it has stage_keys, so beforeFiles() leaves it out and the first case
  * counts it among the new templates (backboneTemplateIds, read from the files); only its steps on lane W4-8 drills are
  * dropped here, so the rest of the page plans as written. A rewritten page is a T1 Backbone template, counted the same way.
@@ -343,8 +344,8 @@ function withoutLaneW48(files: Record<string, string>): Record<string, string> {
     return { ...row, drill_id: '', free_text_drill: heldInTitle ? '' : line, duration_minutes: timed ? '' : row.duration_minutes, contact_level: contact };
   };
   // The Phase 1 pages (lane P1CONTENT-1) whose lane W4-8 links that lane chose, not lane W4-8: they carry the lane's
-  // items label and no lane drill_id label. Boxing skill keeps its lane label (its linked steps are still the ones the
-  // lane drills name), so it is stripped the lane's way, below.
+  // items label and no lane drill_id label. A page that also keeps the lane's drill_id label (Boxing skill, once #2748
+  // is in: its linked steps are still the ones the lane drills name) is stripped the lane's way, below.
   const isRewrite = (labels: { items?: { draft?: unknown; drill_id?: unknown } }) => {
     const draft = String(labels.items?.draft ?? '');
     return draft.startsWith(CONTENT1_DRAFT) || (draft.startsWith(P1CONTENT_DRAFT) && labels.items?.drill_id === undefined);
