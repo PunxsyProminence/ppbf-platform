@@ -660,10 +660,9 @@ export default function CardCatalog() {
     <div
       className="ppbf fixed inset-0 z-[200] flex items-start justify-center px-4 pt-[8vh]"
       role="presentation"
-      onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}
     >
       {/* The room goes dark around the open drawer. */}
-      <div className="absolute inset-0 bg-[rgba(8,6,4,.72)] backdrop-blur-[2px]" />
+      <div className="absolute inset-0 bg-[rgba(8,6,4,.72)] backdrop-blur-[2px]" onMouseDown={close} />
 
       <div
         role="dialog"

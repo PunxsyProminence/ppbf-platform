@@ -515,6 +515,7 @@ export default function CutStudyClipPage() {
             {streamUrl ? (
               <video
                 ref={videoRef}
+                controls
                 data-testid="cutter-player"
                 className="mt-[var(--s3)] w-full max-h-[440px] rounded-[var(--r-sm)] bg-[var(--hide-950)]"
                 src={streamUrl}

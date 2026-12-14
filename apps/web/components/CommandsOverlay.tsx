@@ -59,9 +59,8 @@ export default function CommandsOverlay() {
     <div
       className="ppbf fixed inset-0 z-[210] flex items-center justify-center px-4"
       role="presentation"
-      onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}
     >
-      <div className="absolute inset-0 bg-[rgba(8,6,4,.72)]" />
+      <div className="absolute inset-0 bg-[rgba(8,6,4,.72)]" onMouseDown={close} />
       <div
         ref={panelRef}
         role="dialog"
