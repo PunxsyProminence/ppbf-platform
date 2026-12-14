@@ -338,13 +338,12 @@ const TYPED_IN_MIXED: Record<string, number[]> = {};
  * refusing drills' lineage keys. An entry leaves this list when its drill can
  * be adopted. Lane RS (#2008) gave sourced cues to Wrap Under Supervision,
  * Seated Combination Work and Technique-Only Fitness Session, which took four
- * templates off this list.
+ * templates off this list. Lane DRILLCUES-5 gave Technique Hold Under Volume
+ * the two cues the owner picked (OD-2026-12-03-019 ruling 3; in the app before
+ * a coach approves them under OD-2026-12-11-005, OD-2026-12-14-007 item 1),
+ * which took Intermediate Combinations — Random Practice (step 6) off it.
  */
-const DRILL_REFUSALS: Record<string, string[]> = {
-  // Technique Hold Under Volume: needs coach text (OD-2026-10-11-009 item 3:
-  // its cue is drafted for a coach to approve, not put in the app).
-  wtp_e3c1f50475379b: ["drl_b755caac79e37e"], // Intermediate Combinations — Random Practice (step 6)
-};
+const DRILL_REFUSALS: Record<string, string[]> = {};
 
 function bySignature(refusals: readonly Refusal[]) {
   const out: Record<string, { typed: number[]; drills: string[] }> = {};
