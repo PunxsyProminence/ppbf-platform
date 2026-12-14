@@ -127,6 +127,9 @@ function listedIsForm(i: Injury, s: SentInjury): boolean {
 /** An earlier press of this entry is what saved, and the form was changed after it (OVERWATCH 7399446355; #2457 GO). */
 const SAVED_NOT_CHANGE = 'The connection dropped, and the screen checked again: the injury record saved as an earlier Record injury press sent it. The change made after that was not saved.';
 
+/** A lost edit whose re-read was read and shows the old values (36-F11). A failed read keeps recheckLine's "could not check". */
+const CHANGE_NOT_SHOWN = 'The connection dropped, and the screen checked again: the list does not show your change. Look at it before you save again.';
+
 /** The line for an entry confirmed saved: plain saved, unless the form was changed after an earlier press and what saved is not what the form holds. */
 function savedLine(sent: readonly SentInjury[], now: SentInjury, listed: Injury | null): string {
   const changed = sent.some((s) => !sameSent(s, now));
@@ -195,6 +198,24 @@ const SECTIONS = ['medical-restrictions', POST_TO_FAMILY_SECTION];
 
 /** How long a read may go unanswered before it is said as unread: the Decision Loop's roster wait. */
 const READ_WAIT_MS = 15_000;
+
+/**
+ * Runs one request, and its body read, for at most READ_WAIT_MS (INJWORDS-1).
+ * Past that the request is aborted and this rejects, which every caller here
+ * already treats as no answer: a lost reply, never a refusal.
+ */
+async function withinLimit<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => { controller.abort(); reject(new Error('no answer')); }, READ_WAIT_MS);
+  });
+  try {
+    return await Promise.race([run(controller.signal), limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * The chosen athlete's clearance and active Training Hold, read only (AS-5
@@ -456,14 +477,19 @@ export default function AthleteSafetyPage() {
         : { text, error: true });
     };
     try {
-      const res = await fetch(`${apiBase()}/api/pilot/coach/injuries?athlete_id=${encodeURIComponent(id)}`, {
-        method: 'GET', credentials: 'include',
+      const read = await withinLimit(async (signal) => {
+        const res = await fetch(`${apiBase()}/api/pilot/coach/injuries?athlete_id=${encodeURIComponent(id)}`, {
+          method: 'GET', credentials: 'include', signal,
+        });
+        return res.ok
+          ? { failed: null, payload: (await res.json()) as { injuries?: unknown; candidates?: Candidates } }
+          : { failed: await errorOf(res, 'Injuries could not be loaded.'), payload: null };
       });
-      if (!res.ok) {
-        lost(await errorOf(res, 'Injuries could not be loaded.'));
+      if (read.failed !== null || !read.payload) {
+        lost(read.failed ?? 'Injuries could not be loaded.');
         return;
       }
-      const payload = (await res.json()) as { injuries?: unknown; candidates?: Candidates };
+      const payload = read.payload;
       if (current.current !== id) return;
       if (!Array.isArray(payload.injuries)) throw new Error('shape');
       const list = payload.injuries as Injury[];
@@ -561,12 +587,18 @@ export default function AthleteSafetyPage() {
     setBusy(true);
     setMessage(null);
     try {
-      const res = await fetch(`${apiBase()}/api/pilot/coach/injuries`, {
-        method: 'POST', credentials: 'include',
-        headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+      // 15 seconds, then a lost reply (INJWORDS-1). A server or gateway error
+      // (500 and up) is a lost reply too: it may have saved. Only a 4xx is a refusal.
+      const { res, refused } = await withinLimit(async (signal) => {
+        const answer = await fetch(`${apiBase()}/api/pilot/coach/injuries`, {
+          method: 'POST', credentials: 'include', signal,
+          headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+        });
+        if (answer.ok || answer.status >= 500) return { res: answer, refused: null };
+        return { res: answer, refused: (await answer.json().catch(() => null)) as { error?: unknown; code?: unknown } | null };
       });
+      if (res.status >= 500) throw new Error('server error');
       if (!res.ok) {
-        const refused = (await res.json().catch(() => null)) as { error?: unknown; code?: unknown } | null;
         // This entry's own key has already recorded an injury: the key is this entry's
         // alone, so an earlier press of it landed though its answer was lost, and was
         // changed since (here or elsewhere). That is a confirmed save, as
@@ -623,10 +655,12 @@ export default function AthleteSafetyPage() {
       const before = kept?.before ?? (injuries ? new Set(injuries.map((i) => i.injury_id)) : null);
       let list: Injury[] | null = null;
       try {
-        const res = await fetch(`${apiBase()}/api/pilot/coach/injuries?athlete_id=${encodeURIComponent(id)}`, {
-          method: 'GET', credentials: 'include',
+        const payload = await withinLimit(async (signal) => {
+          const res = await fetch(`${apiBase()}/api/pilot/coach/injuries?athlete_id=${encodeURIComponent(id)}`, {
+            method: 'GET', credentials: 'include', signal,
+          });
+          return res.ok ? ((await res.json()) as { injuries?: unknown; candidates?: Candidates } | null) : null;
         });
-        const payload = res.ok ? ((await res.json()) as { injuries?: unknown; candidates?: Candidates } | null) : null;
         if (payload && Array.isArray(payload.injuries) && current.current === id) {
           list = payload.injuries as Injury[];
           setInjuries(list);
@@ -654,6 +688,7 @@ export default function AthleteSafetyPage() {
       }
       let outcome: RecheckOutcome = 'unknown';
       let landed: Injury | null = null;
+      let shownOld = false;
       if (list) {
         const sent = body as Record<string, unknown>;
         const matches = (i: Injury) => LISTED_FIELDS.every((k) => String(i[k] ?? '') === String(sent[k] ?? ''));
@@ -661,7 +696,10 @@ export default function AthleteSafetyPage() {
           // Every field the update sent, not six of them (4D-F1): an edit of only
           // Expected back, Returned on or a link reads saved only when it shows.
           const now = list.find((i) => i.injury_id === sent.injury_id);
-          outcome = now && pressed && listedIsForm(now, pressed) ? 'saved' : 'unknown';
+          // A list that was read and does not show the change is said as that,
+          // not as a read that failed (36-F11).
+          if (now && pressed && listedIsForm(now, pressed)) outcome = 'saved';
+          else shownOld = true;
         } else if (before) {
           // "Did not save" only when nothing new is on the list at all: a new
           // row that differs in a trimmed word is not proof it did not save.
@@ -685,6 +723,8 @@ export default function AthleteSafetyPage() {
         });
         setForm(EMPTY_FORM);
         setEditing(null);
+      } else if (shownOld) {
+        fail(CHANGE_NOT_SHOWN);
       } else {
         fail(recheckLine('the injury record', outcome));
       }

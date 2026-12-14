@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { findKeyedSave, keyedAssessmentId, type ExpectedKeyedRow } from './assessmentRequestKey';
+import { dateIsBlank, findKeyedSave, keyedAssessmentId, type ExpectedKeyedRow } from './assessmentRequestKey';
 import { query, queryOne } from './db';
 import { readStoredNumber } from './assessmentResults';
 import { ValidationError } from './errors';
@@ -152,7 +152,7 @@ export async function recordImportedTestResult(writer: ImportedWriter, input: Re
     }]
     : null;
   const readKeyed = async (): Promise<ImportedResult | null> => {
-    const ids = keyed ? await findKeyedSave(writer.organizationId, input.athleteId, administeredOn, note, keyed) : null;
+    const ids = keyed ? await findKeyedSave(writer.organizationId, input.athleteId, dateIsBlank(input.administeredOn) ? null : administeredOn, note, keyed) : null;
     if (!ids) return null;
     const stored = await query<Parameters<typeof toResult>[0]>(
       `select a.assessment_id, a.protocol_id, a.protocol_version, a.result, a.administered_on::text as administered_on,

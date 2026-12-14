@@ -104,7 +104,7 @@ describe('mobility panel', () => {
     expect(new Set(keys).size).toBe(3);
   });
 
-  test('a blank date is pinned at the first press: a retry after gym midnight asks for the same day', async () => {
+  test('a blank date stays blank (TESTPANELS-2, 36-F9): a retry after gym midnight sends the same key and still no date, so the server finds its own row', async () => {
     jest.useFakeTimers({ now: new Date('2026-12-13T20:00:00-05:00'), doNotFake: ['setTimeout', 'setInterval', 'setImmediate', 'clearTimeout', 'clearInterval', 'queueMicrotask', 'nextTick'] });
     try {
       await fill();
@@ -114,8 +114,10 @@ describe('mobility panel', () => {
       postHandler = async () => respond(201, { ok: true });
       await click('Save mobility reading');
       const [a, b] = posts();
-      expect(a.administered_on).toBe('2026-12-13');
-      expect(b.administered_on).toBe('2026-12-13');
+      // The tablet's clock is never sent; the server's day is stored by the first try and the
+      // retry finds it by the key (assessmentRequestKey.pg.test.ts).
+      expect('administered_on' in a).toBe(false);
+      expect('administered_on' in b).toBe(false);
       expect(b.request_key).toBe(a.request_key);
     } finally {
       jest.useRealTimers();

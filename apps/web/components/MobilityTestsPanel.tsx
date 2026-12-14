@@ -1,10 +1,10 @@
 'use client';
 
-import { useCallback, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { useRereadOnReturn } from './useRereadOnReturn';
-import { formatGymDay, gymDayIso } from '@/src/lib/gymTime';
+import { formatGymDay } from '@/src/lib/gymTime';
 import { leftRightDifferences, type LeftRightLine } from '@/src/lib/mobilityDifference';
 
 /*
@@ -113,13 +113,24 @@ export default function MobilityTestsPanel({ athleteId, athleteName, onSaved }: 
   const [newEquipment, setNewEquipment] = useState('');
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
+  // What is chosen now, read when a save finishes.
+  const live = useRef({ testId, unit });
+  useEffect(() => { live.current = { testId, unit }; }, [testId, unit]);
 
   // A reload after a save: a failed reload keeps what is on screen (and the save's message)
   // rather than replacing the panel with "unavailable" after a reading was written.
   // Every read is numbered; only the newest may set state, so an older answer (a slow return
   // read, a reload begun before another) never replaces a newer one (REREAD-4).
   const newest = useRef(0);
+  // TESTPANELS-2 (36-F7): set inside the effect, so a second mount also leaves it true. A save
+  // that finishes after the coach chose another athlete reads nothing and tells nobody.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const reload = useCallback(async (): Promise<MobilityPayload | null> => {
+    if (!mounted.current) return null;
     const mine = ++newest.current;
     const payload = await fetchMobility(athleteId);
     if (!payload) return null;
@@ -133,7 +144,7 @@ export default function MobilityTestsPanel({ athleteId, athleteName, onSaved }: 
   // TESTPANELS-1: one request key per press of save of a reading. It is sent again on a retry while
   // what is being sent is unchanged, so a lost reply cannot record the reading twice. A refusal
   // (4xx) wrote nothing and drops the key.
-  const pending = useRef<{ key: string; body: string; on: string | undefined } | null>(null);
+  const pending = useRef<{ key: string; body: string; seen: Set<string> } | null>(null);
   const unknownSave = useRef(false);
 
   // Reads on mount and when the screen comes back into view. A re-read that fails keeps what is
@@ -155,19 +166,22 @@ export default function MobilityTestsPanel({ athleteId, athleteName, onSaved }: 
   async function post(
     body: Record<string, unknown>,
     done: string,
-    shows?: (fresh: MobilityPayload, on: string | undefined) => boolean,
+    shows?: (fresh: MobilityPayload, on: string | undefined, seen: ReadonlySet<string>) => boolean,
   ): Promise<boolean> {
     const bodyText = JSON.stringify(body);
     let key: string | undefined;
-    // A blank date means today: pin which day at the first press, so a retry after gym midnight
-    // asks for the same day and finds its own rows.
-    let on: string | undefined = body.administered_on as string | undefined;
+    // TESTPANELS-2 (36-F9): a blank date is sent blank and the server uses its own gym day; a retry
+    // finds its own rows by the key. Only a typed date is known here.
+    const on = (body.administered_on as string | undefined) || undefined;
+    // The results on screen at the first press with this key: after a lost reply, only a row that
+    // was not among them can show that this save was recorded.
+    let seen: ReadonlySet<string> = new Set();
     if (shows) {
       const reuse = pending.current?.body === bodyText ? pending.current : null;
       key = reuse ? reuse.key : newKey();
-      on = reuse ? reuse.on : on || gymDayIso() || undefined;
+      seen = reuse ? reuse.seen : new Set((data?.mobility_readings ?? []).map((r) => r.assessment_id));
       if (!reuse) unknownSave.current = false;
-      pending.current = { key, body: bodyText, on };
+      pending.current = { key, body: bodyText, seen: new Set(seen) };
     }
     // A lost reply is not "not saved". Say it is not known, read again, then say what the list shows.
     const lostReply = async () => {
@@ -177,8 +191,8 @@ export default function MobilityTestsPanel({ athleteId, athleteName, onSaved }: 
       setMessage({
         tone: 'error',
         text: !fresh
-          ? 'Not known whether this saved, and the list could not be read. Press Save again: your numbers are kept, and it is recorded only if the first try did not.'
-          : `Not known whether this saved. The list was read again and ${shows!(fresh, on) ? 'shows a reading like this one' : 'does not show this reading yet'}. Pressing Save again records it only if the first try did not.`,
+          ? 'Not known whether this saved, and the list could not be read. Press Save again: your numbers are kept, and it is recorded only if the first try did not. If you change anything, it is saved as a new result.'
+          : `Not known whether this saved. The list was read again and ${shows!(fresh, on, seen) ? 'shows a reading like this one' : 'does not show this reading yet'}. Pressing Save again records it only if the first try did not. If you change anything, it is saved as a new result.`,
       });
     };
     setSaving(true);
@@ -188,7 +202,7 @@ export default function MobilityTestsPanel({ athleteId, athleteName, onSaved }: 
         method: 'POST',
         credentials: 'include',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...body, athlete_id: athleteId, ...(key ? { request_key: key, administered_on: on } : {}) }),
+        body: JSON.stringify({ ...body, athlete_id: athleteId, ...(key ? { request_key: key } : {}) }),
       });
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
       if (!response.ok) {
@@ -209,7 +223,7 @@ export default function MobilityTestsPanel({ athleteId, athleteName, onSaved }: 
         unknownSave.current = false;
       }
       // The caller clears what was sent, before the list reloads.
-      onSaved?.();
+      if (mounted.current) onSaved?.();
       const text = afterLostReply ? `${done} It is recorded once.` : done;
       const reloaded = await reload();
       setMessage({ tone: 'ok', text: reloaded ? text : `${text} The list could not be reloaded; refresh to see it.` });
@@ -253,17 +267,21 @@ export default function MobilityTestsPanel({ athleteId, athleteName, onSaved }: 
       return;
     }
     const sent = { left, right, single, note };
+    const sentTest = { testId: activeTestId, unit };
     const ok = await post(
       { kind: 'mobility_readings', protocol_id: activeTestId, administered_on: date || undefined, method, unit, readings, note },
       'Mobility reading saved.',
-      (fresh, on) => readings.every((r) => fresh.mobility_readings.some((m) => m.protocol_id === activeTestId
-        && m.administered_on === on && m.side === r.side && m.unit === unit && m.value === Math.round(r.value * 10) / 10)),
+      (fresh, on, seen) => readings.every((r) => fresh.mobility_readings.some((m) => !seen.has(m.assessment_id)
+        && m.protocol_id === activeTestId && (on === undefined || m.administered_on === on) && m.side === r.side && m.unit === unit && m.value === Math.round(r.value * 10) / 10)),
     );
     if (ok) {
-      // Clear only what was sent: anything typed while the save ran stays.
-      setLeft((v) => (v === sent.left ? '' : v));
-      setRight((v) => (v === sent.right ? '' : v));
-      setSingle((v) => (v === sent.single ? '' : v));
+      // Clear only what was sent: anything typed while the save ran stays. TESTPANELS-2 (36-F12): and
+      // numbers go only while the test and unit chosen are still the ones sent.
+      if (live.current.testId === sentTest.testId && live.current.unit === sentTest.unit) {
+        setLeft((v) => (v === sent.left ? '' : v));
+        setRight((v) => (v === sent.right ? '' : v));
+        setSingle((v) => (v === sent.single ? '' : v));
+      }
       setNote((v) => (v === sent.note ? '' : v));
     }
   }

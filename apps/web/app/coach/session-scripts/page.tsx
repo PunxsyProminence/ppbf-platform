@@ -1032,8 +1032,8 @@ function CoachSessionScripts() {
                         "not stated", never rendered as zero. */}
                     {(run.blocks_completed !== null || run.athletes_present !== null || run.reset_protocol_used) && (
                       <p className="t-data mt-[var(--s2)] text-[color:var(--bone-300)]">
-                        {run.blocks_completed !== null && `${run.blocks_completed} blocks completed. `}
-                        {run.athletes_present !== null && `${run.athletes_present} athletes present. `}
+                        {run.blocks_completed !== null && `${run.blocks_completed} ${run.blocks_completed === 1 ? 'block' : 'blocks'} completed. `}
+                        {run.athletes_present !== null && `${run.athletes_present} ${run.athletes_present === 1 ? 'athlete' : 'athletes'} present. `}
                         {run.reset_protocol_used && 'Reset protocol used.'}
                       </p>
                     )}

@@ -1105,6 +1105,51 @@ describe('the class register does not reach past the register', () => {
     });
   });
 
+  // 18A-F5 (CLASSEDIT-1 PR c): a staff mark with no note keeps the stored one; note: '' erases.
+  test('18A-F5: a staff mark that sends no note keeps the stored note; a new row still gets an empty one', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-coach-1' }));
+    mockQueryOne.mockResolvedValueOnce(null);
+
+    await POST(jsonRequest({ action: 'attendance_checkin', class_id: 'class-1', athlete_id: 'ATH-1', status: 'absent' }));
+
+    expect(mockUpsertAttendance).toHaveBeenCalledWith('org-1', expect.objectContaining({ athlete_id: 'ATH-1', status: 'absent', note: '' }), {
+      keepExistingNote: true,
+    });
+  });
+
+  test('18A-F5: a staff mark that sends an empty note erases on purpose', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-coach-1' }));
+    mockQueryOne.mockResolvedValueOnce(null);
+
+    await POST(jsonRequest({ action: 'attendance_checkin', class_id: 'class-1', athlete_id: 'ATH-1', status: 'present', note: '' }));
+
+    expect(mockUpsertAttendance).toHaveBeenCalledWith('org-1', expect.objectContaining({ athlete_id: 'ATH-1', note: '' }), {
+      keepExistingNote: false,
+    });
+  });
+
+  test('18A-F5: a bulk entry with no note keeps the stored note; one with a note writes it', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-coach-1' }));
+    mockListRegistered.mockResolvedValueOnce(['ATH-1', 'ATH-2']);
+    mockReach.mockResolvedValueOnce(['ATH-1', 'ATH-2']);
+    mockQuery.mockResolvedValue([]);
+
+    await POST(
+      jsonRequest({
+        action: 'bulk_attendance_checkin',
+        class_id: 'class-1',
+        entries: [
+          { athlete_id: 'ATH-1', status: 'present' },
+          { athlete_id: 'ATH-2', status: 'absent', note: 'Away' },
+        ],
+      }),
+    );
+
+    expect(mockBulkUpsertAttendance).toHaveBeenCalledWith('org-1', expect.any(Array), {
+      keepExistingNoteFor: ['ATH-1'],
+    });
+  });
+
   test('bulk keeps the stored note for every athlete beyond reach, and only those', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-coach-1' }));
     mockListRegistered.mockResolvedValueOnce(['ATH-1', 'ATH-NOT-MINE']);
@@ -1116,8 +1161,9 @@ describe('the class register does not reach past the register', () => {
         action: 'bulk_attendance_checkin',
         class_id: 'class-1',
         entries: [
-          { athlete_id: 'ATH-1', status: 'present' },
-          { athlete_id: 'ATH-NOT-MINE', status: 'absent' },
+          // A note sent (empty, on purpose) for the athlete the coach reaches: written (18A-F5).
+          { athlete_id: 'ATH-1', status: 'present', note: '' },
+          { athlete_id: 'ATH-NOT-MINE', status: 'absent', note: '' },
         ],
       }),
     );
@@ -1156,15 +1202,18 @@ describe('the class register does not reach past the register', () => {
   });
 });
 
-describe('POST /api/pilot/scheduler answers bad input with 400 and the field name', () => {
+describe('POST /api/pilot/scheduler answers bad class fields with 400 and plain words (37-F1)', () => {
   const mockCreateClass = createSchedulerClasses as jest.Mock;
 
   const cases: Array<[string, Record<string, unknown>, string]> = [
-    ['an unparseable start_at', { start_at: 'next tuesday' }, 'start_at must be a valid date string'],
-    ['a missing end_at', { end_at: undefined }, 'end_at must be a non-empty string'],
-    ['a blank title', { title: '   ' }, 'title must be a non-empty string'],
-    ['a fractional capacity', { capacity: 12.5 }, 'capacity must be an integer'],
-    ['a capacity over 200', { capacity: 500 }, 'capacity must be between 1 and 200'],
+    ['an unparseable start_at', { start_at: 'next tuesday' }, 'Pick a start time.'],
+    ['an empty start_at', { start_at: '' }, 'Pick a start time.'],
+    ['a missing end_at', { end_at: undefined }, 'Pick an end time.'],
+    ['a blank title', { title: '   ' }, 'Give the class a title.'],
+    ['a blank location', { location: '' }, 'Say where the class is.'],
+    ['an empty places box', { capacity: null }, 'Places must be a whole number from 1 to 200.'],
+    ['a fractional capacity', { capacity: 12.5 }, 'Places must be a whole number from 1 to 200.'],
+    ['a capacity over 200', { capacity: 500 }, 'Places must be a whole number from 1 to 200.'],
   ];
 
   test.each(cases)('%s', async (_label, patch, message) => {
@@ -2757,7 +2806,7 @@ describe('create_class names the coach who runs it', () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal('organization_admin', { accountId: 'acct-admin' }));
     const response = await POST(jsonRequest(CLASS));
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toEqual({ error: 'coach_account_id must name the coach who runs this class' });
+    await expect(response.json()).resolves.toEqual({ error: 'Pick a coach.' });
     expect(mockCreateClass).not.toHaveBeenCalled();
   });
 

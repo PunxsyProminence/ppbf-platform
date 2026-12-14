@@ -225,19 +225,58 @@ function classEditFormFor(classId: string, isPrivateSession: boolean, values: Cl
   };
 }
 
-function classEditSent(form: ClassEditForm): ClassEditValues {
+/** What an edit sends. An empty places box is sent as empty (37-F1), not as 0, so the server's
+    words name the box ("Places must be a whole number from 1 to 200."). */
+type ClassEditSentValues = Omit<ClassEditValues, 'capacity'> & { capacity: number | null };
+
+function classEditSent(form: ClassEditForm): ClassEditSentValues {
   return {
     title: form.title,
     start_at: form.start === form.startLocal ? form.opened.start_at : form.start,
     end_at: form.end === form.endLocal ? form.opened.end_at : form.end,
     location: form.location,
-    capacity: Number(form.capacity),
+    capacity: form.capacity.trim() === '' ? null : Number(form.capacity),
     coach_account_id: form.coachId,
   };
 }
 
+/** Whether anything was typed in an open edit form: any field away from what it opened on (37-F2). */
+function classEditTyped(form: ClassEditForm): boolean {
+  return form.title !== form.opened.title
+    || form.start !== form.startLocal
+    || form.end !== form.endLocal
+    || form.location !== form.opened.location
+    || form.capacity !== String(form.opened.capacity)
+    || form.coachId !== form.opened.coach_account_id;
+}
+
+/** The six edit fields of a class as read. */
+function classEditValuesOf(item: SchedulerClass): ClassEditValues {
+  return {
+    title: item.title,
+    start_at: item.start_at,
+    end_at: item.end_at,
+    location: item.location,
+    capacity: item.capacity,
+    coach_account_id: item.coach_account_id ?? '',
+  };
+}
+
+/* The form re-based on the class as it now is, after the coach's own earlier save landed
+   (OVERWATCH on #2761, 04:24Z): only what the form counts as opened is reset, so the next Save
+   is not refused as "changed by someone else". Every typed field stays as typed, and a time
+   the earlier save changed is then sent as stored. */
+function classEditReopenedOn(form: ClassEditForm, values: ClassEditValues): ClassEditForm {
+  return {
+    ...form,
+    opened: values,
+    startLocal: gymDateTimeLocalValue(values.start_at),
+    endLocal: gymDateTimeLocalValue(values.end_at),
+  };
+}
+
 /** Whether a class as read shows every value an edit sent (times as instants). */
-function classShowsEdit(item: SchedulerClass, sent: ClassEditValues): boolean {
+function classShowsEdit(item: Omit<ClassEditValues, 'coach_account_id'> & { coach_account_id?: string | null }, sent: ClassEditSentValues): boolean {
   const sameInstant = (stored: string, asSent: string) => {
     const a = parseInstantAsGymTime(stored)?.getTime();
     const b = parseInstantAsGymTime(asSent)?.getTime();
@@ -273,6 +312,24 @@ type MembershipFlag = {
   program_name: string;
   status: string;
 };
+
+/** A staff register mark as typed (18A-F5): null for a field not touched. */
+type AttendanceDraft = {
+  classId: string;
+  athleteId: string;
+  status: 'present' | 'absent' | 'excused' | null;
+  note: string | null;
+};
+
+/** What a staff register press sent: the note only when the coach changed it (18A-F5). */
+type AttendanceMarkSent = { classId: string; athleteId: string; status: 'present' | 'absent' | 'excused'; note: string | null };
+
+/** Whether a register row shows a mark as sent. The server trims the note (route.ts). */
+function registerShowsMark(rows: readonly SchedulerAttendance[], sent: AttendanceMarkSent): boolean {
+  const row = rows.find((item) => item.class_id === sent.classId && item.athlete_id === sent.athleteId);
+  if (!row || row.status !== sent.status) return false;
+  return sent.note === null || (row.note ?? '') === sent.note.trim();
+}
 
 type SchedulerAttendance = {
   attendance_id: string;
@@ -575,7 +632,8 @@ export default function SchedulerPage() {
   const [newClassStartAt, setNewClassStartAt] = useState('');
   const [newClassEndAt, setNewClassEndAt] = useState('');
   const [newClassLocation, setNewClassLocation] = useState('');
-  const [newClassCapacity, setNewClassCapacity] = useState<number>(16);
+  // As typed (37-F1): an empty box stays empty and is sent as empty, for the server's words.
+  const [newClassCapacity, setNewClassCapacity] = useState<string>('16');
   // The coach who runs a class an admin schedules (lane L31 P6). A coach's own
   // class is theirs; an admin is not a coach, so the admin names one.
   const [newClassCoachId, setNewClassCoachId] = useState('');
@@ -617,12 +675,11 @@ export default function SchedulerPage() {
   const [confirmCancelRegistrationId, setConfirmCancelRegistrationId] = useState('');
   // WRONGREC-1 (12B-F2, 12B-F5): a staff mark's status and note belong to one
   // athlete in one class; shown and sent only while both are still chosen.
-  const [attendanceDraft, setAttendanceDraft] = useState<{
-    classId: string;
-    athleteId: string;
-    status: 'present' | 'absent' | 'excused';
-    note: string;
-  }>({ classId: '', athleteId: '', status: 'present', note: '' });
+  // 18A-F5 (CLASSEDIT-1 PR c, GO condition 2): the draft holds only what was touched. null is
+  // untouched, and the form then shows the stored mark, following it on every read.
+  const [attendanceDraft, setAttendanceDraft] = useState<AttendanceDraft>(
+    { classId: '', athleteId: '', status: null, note: null },
+  );
   // The page's clock: what "today", "has this class started" and "has it
   // ended" are measured from. It moves, so a page left open across a class's
   // start (#1595) or past midnight (SCHED-1 20A-F3) does not keep the old
@@ -685,8 +742,26 @@ export default function SchedulerPage() {
   const lastReadRequests = useRef<SchedulerCoachingRequest[] | null>(null);
   // The classes the last good schedule read returned, for the read after an edit's lost answer.
   const lastReadClasses = useRef<SchedulerClass[] | null>(null);
+  // The register the last good schedule read returned, for the read after a mark's lost answer.
+  const lastReadAttendance = useRef<SchedulerAttendance[] | null>(null);
+  // Reads are numbered for the register (OVERWATCH on #2756, item 1). An answer sets the register
+  // only when no newer read has, and a read begun before a staff mark was answered or lost is
+  // dropped, so an older read cannot put the old mark back on the form (which the next press sends).
+  const readSeq = useRef(0);
+  const registerAppliedSeq = useRef(0);
+  const registerBarrierSeq = useRef(0);
+  // A read failed while the lists of an earlier one stay on screen (wave 5, "Every lane, added"):
+  // the register form and the attendance list say they may be out of date. Cleared by a good read.
+  const hadGoodRead = useRef(false);
+  const [scheduleReadFailed, setScheduleReadFailed] = useState(false);
   // The class being edited (CLASSEDIT-1 PR b), or null.
   const [classEdit, setClassEdit] = useState<ClassEditForm | null>(null);
+  /* An edit whose reply was lost and which the class read after it did not show (PR d item 6):
+     the server may still be saving, so the form offers a button that reads the schedule again. */
+  // Every send of the open form whose outcome is not known, oldest first (OVERWATCH on #2761,
+  // 04:31Z: two lost replies in a row). Kept until the form is re-based, saved, closed or opened
+  // again; a refusal does not clear it, as an earlier send may still land.
+  const [classEditUnsure, setClassEditUnsure] = useState<{ classId: string; sents: ClassEditSentValues[] } | null>(null);
   const loadSchedulerState = useCallback(async (options?: { quiet?: boolean; background?: boolean }) => {
     loadsRunning.current += 1;
     // One reading of the clock per load, for the page's clock and its "today" alike.
@@ -699,6 +774,8 @@ export default function SchedulerPage() {
       setRefreshing(true);
     }
     let schedulerRead = false;
+    readSeq.current += 1;
+    const seq = readSeq.current;
 
     try {
       const authRes = await fetch(`${apiBase()}/api/pilot/auth/session`, { method: 'POST', credentials: 'include' });
@@ -724,8 +801,15 @@ export default function SchedulerPage() {
       setViewerIsAdult(scheduler.viewer_is_adult === true);
       setCoachingRequests(scheduler.coaching_requests || []);
       lastReadRequests.current = scheduler.coaching_requests || [];
-      setAttendance(scheduler.attendance || []);
+      if (seq > registerAppliedSeq.current && seq > registerBarrierSeq.current) {
+        registerAppliedSeq.current = seq;
+        setAttendance(scheduler.attendance || []);
+        lastReadAttendance.current = scheduler.attendance || [];
+        // Only a read that replaced the register says it is current again.
+        setScheduleReadFailed(false);
+      }
       schedulerRead = true;
+      hadGoodRead.current = true;
       setSchedulerFailed(false);
 
       if (scheduler.classes.length > 0) {
@@ -819,6 +903,7 @@ export default function SchedulerPage() {
     } catch (error) {
       // A read on return that fails leaves the page as it is: a loaded schedule is not replaced by
       // an error the coach did not ask for (REREAD-2).
+      if (!schedulerRead && hadGoodRead.current) setScheduleReadFailed(true);
       if (options?.background) return;
       if (!schedulerRead) setSchedulerFailed(true);
       // A TypeError is the browser's own network failure text ("Failed to fetch").
@@ -942,9 +1027,61 @@ export default function SchedulerPage() {
        error string but says nothing of whether the transaction committed): whether it saved is not
        known. The schedule is read again and the line says what the class shows, never "saved" or
        "not saved". */
+  /* After a lost reply: read the schedule and say what the class shows (PR d item 6). Never
+     "not saved": the server may still be saving, so a class without the change says "yet". */
+  async function readBackClassEdit(classId: string, sents: ClassEditSentValues[], formNow: ClassEditForm | null) {
+    const sent = sents[sents.length - 1];
+    lastReadClasses.current = null;
+    await loadSchedulerState(LOST_ANSWER_REREAD);
+    // Set by the read above, or still null when it failed (TypeScript cannot see across the await).
+    const read = lastReadClasses.current as SchedulerClass[] | null;
+    const now = read?.find((item) => item.class_id === classId);
+    if (!read) {
+      setActionMessage('Not known whether the change was saved: the schedule could not be read again. Check the class before trying again.');
+      setClassEditUnsure({ classId, sents });
+    } else if (now && classShowsEdit(now, sent)) {
+      setClassEditUnsure(null);
+      // Reviewer A on PR d: what was typed after the lost reply is not thrown away. The form
+      // closes only when it holds nothing beyond what was sent.
+      const typedSince = formNow !== null && formNow.classId === classId
+        && JSON.stringify(classEditSent(formNow)) !== JSON.stringify(sent);
+      if (typedSince) {
+        setActionMessage('The schedule was read again: the class shows your earlier change. What you typed since is still in the form.');
+        setClassEdit((current) => (current?.classId === classId ? classEditReopenedOn(current, classEditValuesOf(now)) : current));
+      } else {
+        setActionMessage('The schedule was read again: the class shows your change.');
+        setClassEdit((current) => (current?.classId === classId ? null : current));
+      }
+    } else if (now && sents.slice(0, -1).some((earlier) => classShowsEdit(now, earlier))) {
+      // An earlier send landed, not the last: the last was typed since, so the form is kept.
+      setClassEditUnsure(null);
+      setActionMessage('The schedule was read again: the class shows your earlier change. What you typed since is still in the form.');
+      setClassEdit((current) => (current?.classId === classId ? classEditReopenedOn(current, classEditValuesOf(now)) : current));
+    } else {
+      setActionMessage('The class does not show your change yet. It may still be saving. Read the schedule again before you save again.');
+      setClassEditUnsure({ classId, sents });
+    }
+  }
+
+  async function checkClassEditAgain() {
+    if (actionInFlight || !classEditUnsure) return;
+    setActionInFlight(true);
+    showError('');
+    setActionMessage('Reading the schedule again.');
+    try {
+      await readBackClassEdit(classEditUnsure.classId, classEditUnsure.sents, classEdit);
+    } finally {
+      setActionInFlight(false);
+    }
+  }
+
   async function saveClassEdit(form: ClassEditForm) {
     if (actionInFlight) return;
     setActionInFlight(true);
+    // The earlier sends of this form whose outcome is not known: a CLASS_CHANGED that shows
+    // exactly one of them is the coach's own change, not someone else's. Not cleared here: a
+    // refusal keeps them, as an earlier send may still land.
+    const earlierSents = classEditUnsure?.classId === form.classId ? classEditUnsure.sents : [];
     setConfirmCancelClassId('');
     setConfirmRestoreClassId('');
     setConfirmWithdrawRequestId('');
@@ -969,22 +1106,19 @@ export default function SchedulerPage() {
       const answered = response !== null && response.status < 500 && (result.ok === true || typeof result.error === 'string');
       if (!answered) {
         setActionMessage('Not known whether the change was saved. Reading the schedule again.');
-        lastReadClasses.current = null;
-        await loadSchedulerState(LOST_ANSWER_REREAD);
-        // Set by the read above, or still null when it failed (TypeScript cannot see across the await).
-        const read = lastReadClasses.current as SchedulerClass[] | null;
-        const now = read?.find((item) => item.class_id === form.classId);
-        if (!read) {
-          setActionMessage('Not known whether the change was saved: the schedule could not be read again. Check the class before trying again.');
-        } else if (now && classShowsEdit(now, sent)) {
-          setActionMessage('The schedule was read again: the class shows your change.');
-          setClassEdit(null);
-        } else {
-          setActionMessage('The schedule was read again: the class does not show your change.');
-        }
+        await readBackClassEdit(form.classId, [...earlierSents, sent], form);
         return;
       }
       if (response?.status === 409 && result.code === 'CLASS_CHANGED' && result.current) {
+        const current = result.current;
+        // Re-based or opened again on the class as it is now: either way the list ends.
+        setClassEditUnsure(null);
+        if (earlierSents.some((earlier) => classShowsEdit(current, earlier))) {
+          setActionMessage('The class shows your earlier change. What you typed since is still in the form. Save again.');
+          setClassEdit((open) => (open?.classId === form.classId ? classEditReopenedOn(open, current) : open));
+          await loadSchedulerState(LOST_ANSWER_REREAD);
+          return;
+        }
         showError(result.error || 'This class was changed by someone else. Here it is now.');
         setClassEdit(classEditFormFor(form.classId, form.isPrivateSession, result.current));
         // In the background: a failed read must not replace the server's sentence.
@@ -999,6 +1133,7 @@ export default function SchedulerPage() {
         return;
       }
       setActionMessage(classEditSavedWords(result.changed !== false, Number(result.moved_up ?? 0)));
+      setClassEditUnsure(null);
       setClassEdit(null);
       await loadSchedulerState({ quiet: true });
     } finally {
@@ -1012,6 +1147,10 @@ export default function SchedulerPage() {
     successMessage: string,
     onDone?: () => void,
     onAnswered?: () => void,
+    // A press with its own words for an answer whose outcome is not known (wave 5: a 5xx, a
+    // gateway page or no answer; only a 4xx is a refusal). Used by the staff register mark only
+    // (OVERWATCH: GO on #2756, Q1 = A); every other action keeps the handling below.
+    onLost?: (movedOn: boolean) => Promise<void>,
   ) {
     // Guards every scheduler action (register, cover, create, request,
     // check-in, review) against double-submit -- a second click before the
@@ -1074,6 +1213,10 @@ export default function SchedulerPage() {
       };
       // The app's own answer, not a gateway page: a timeout there may have landed.
       const answered = result.ok === true || typeof result.error === 'string';
+      if (onLost && (!answered || response.status >= 500)) {
+        await onLost(movedOn());
+        return;
+      }
       if (answered) onAnswered?.();
       if (!response.ok || !result.ok) {
         // A refusal carries its code beside its words (jsonError, src/server/pilot/http.ts:186-191).
@@ -1153,6 +1296,10 @@ export default function SchedulerPage() {
       onDone?.();
       await loadSchedulerState({ quiet: true });
     } catch (error) {
+      if (onLost) {
+        await onLost(movedOn());
+        return;
+      }
       if (movedOn()) {
         previousFailed();
       } else {
@@ -1197,12 +1344,81 @@ export default function SchedulerPage() {
   const setCoachingGoals = (goals: string) =>
     setCoachingDraft({ athleteId: targetAthlete, preferredAt: coachingPreferredAt, goals });
   const attendanceDraftIsCurrent = attendanceDraft.classId === selectedClassId && attendanceDraft.athleteId === targetAthlete;
-  const attendanceStatus = attendanceDraftIsCurrent ? attendanceDraft.status : 'present';
-  const attendanceNote = attendanceDraftIsCurrent ? attendanceDraft.note : '';
-  const setAttendanceStatus = (status: 'present' | 'absent' | 'excused') =>
-    setAttendanceDraft({ classId: selectedClassId, athleteId: targetAthlete, status, note: attendanceNote });
-  const setAttendanceNote = (note: string) =>
-    setAttendanceDraft({ classId: selectedClassId, athleteId: targetAthlete, status: attendanceStatus, note });
+  // 18A-F5: an untouched field shows the stored mark for this class and athlete. A family's rows
+  // carry no note and a coach beyond reach is sent '' (route.ts), so neither is shown one.
+  const storedMark = attendance.find((row) => row.class_id === selectedClassId && row.athlete_id === targetAthlete);
+  const attendanceStatus = attendanceDraftIsCurrent && attendanceDraft.status !== null
+    ? attendanceDraft.status
+    : storedMark?.status ?? 'present';
+  const attendanceNoteChanged = attendanceDraftIsCurrent && attendanceDraft.note !== null;
+  const attendanceNote = attendanceNoteChanged ? attendanceDraft.note ?? '' : storedMark?.note ?? '';
+  // Touching one field leaves the other untouched (GO condition 2).
+  const touchAttendanceDraft = (changes: Partial<Pick<AttendanceDraft, 'status' | 'note'>>) => {
+    const classId = selectedClassId;
+    const athlete = targetAthlete;
+    setAttendanceDraft((draft) => {
+      const kept = draft.classId === classId && draft.athleteId === athlete ? draft : { status: null, note: null };
+      return { classId, athleteId: athlete, status: kept.status, note: kept.note, ...changes };
+    });
+  };
+  const setAttendanceStatus = (status: 'present' | 'absent' | 'excused') => touchAttendanceDraft({ status });
+  const setAttendanceNote = (note: string) => touchAttendanceDraft({ note });
+
+  /* After a staff mark is saved (18A-F5, GO condition 1): the server holds it, so the register on
+     screen shows it at once, and the draft's fields go back to untouched, unless more was typed
+     while it ran. The form keeps showing the mark just stored (WRONGREC-1), and a later press does
+     not send an old note again over one another coach wrote since. */
+  const attendanceMarkSaved = (sent: AttendanceMarkSent) => {
+    // Every read begun before this answer is older than the mark (item 1).
+    registerBarrierSeq.current = readSeq.current;
+    setAttendance((rows) => {
+      const at = rows.findIndex((row) => row.class_id === sent.classId && row.athlete_id === sent.athleteId);
+      if (at === -1) {
+        return [...rows, {
+          attendance_id: `unread-${sent.classId}-${sent.athleteId}`, class_id: sent.classId, athlete_id: sent.athleteId, status: sent.status,
+          method: 'coach_override', note: sent.note?.trim() ?? '', checked_in_at: new Date().toISOString(),
+        }];
+      }
+      const next = [...rows];
+      next[at] = { ...rows[at], status: sent.status, ...(sent.note === null ? {} : { note: sent.note.trim() }) };
+      return next;
+    });
+    setAttendanceDraft((draft) => {
+      if (draft.classId !== sent.classId || draft.athleteId !== sent.athleteId) return draft;
+      return {
+        ...draft,
+        status: draft.status === sent.status ? null : draft.status,
+        note: draft.note === sent.note ? null : draft.note,
+      };
+    });
+  };
+
+  /* A staff mark whose answer did not come back, or a 5xx (wave 5; OVERWATCH: GO on #2756, Q1 = A):
+     not known. The draft stays as it is, its changed note included (GO condition 3), so the next
+     press sends the same. The register is read again and the line says what it shows. PROPOSED copy. */
+  const attendanceMarkLost = async (sent: AttendanceMarkSent, movedOn: boolean) => {
+    if (!movedOn) setActionMessage('Not known whether the mark was saved. Reading the register again.');
+    // Every read begun before this lost answer is older than the mark (item 1).
+    registerBarrierSeq.current = readSeq.current;
+    lastReadAttendance.current = null;
+    await loadSchedulerState(LOST_ANSWER_REREAD);
+    if (movedOn) {
+      // Staff only (the family press passes no onLost). PROPOSED copy, in place of
+      // PREVIOUS_ATHLETE_SEND_FAILED, which says it did not go through.
+      showError('Not known whether the mark for the athlete you were on before was saved. Go back to them and check.');
+      return;
+    }
+    // Set by the read above, or still null when it failed (TypeScript cannot see across the await).
+    const read = lastReadAttendance.current as SchedulerAttendance[] | null;
+    if (!read) {
+      setActionMessage('Not known whether the mark was saved: the register could not be read again. Check it before saving again.');
+    } else if (registerShowsMark(read, sent)) {
+      setActionMessage('The register was read again: it shows this mark.');
+    } else {
+      // The press may still land (item 3).
+      setActionMessage('The register was read again: it does not show this mark yet. Check it before saving again.');
+    }
+  };
 
   /* FAMILY CHECK-IN (Jason 2026-10-12, issue #1524: "Self check-in, same day
      only"). An athlete or parent sees one control, "I'm here", and only on the
@@ -1395,13 +1611,16 @@ export default function SchedulerPage() {
       : [{ account_id: form.opened.coach_account_id, label: staffName(form.opened.coach_account_id) }, ...coachOptions];
     return (
       <form
-        className="w-full space-y-[var(--s3)]"
+        className="w-full"
         aria-label="Edit class"
         onSubmit={(event) => {
           event.preventDefault();
           void saveClassEdit(form);
         }}
       >
+        {/* PR d item 2: the fields lock with the buttons while a save or read is out, so nothing
+            typed then is lost; after a refusal or a lost reply they open with what was typed. */}
+        <fieldset disabled={actionInFlight} className="space-y-[var(--s3)]">
         {form.isPrivateSession ? null : (
           <div>
             <label htmlFor={id('title')} className="t-label">Class title</label>
@@ -1453,10 +1672,24 @@ export default function SchedulerPage() {
           <button type="submit" disabled={actionInFlight} className="btn disabled:opacity-60 disabled:grayscale">
             Save changes
           </button>
-          <button type="button" onClick={() => setClassEdit(null)} disabled={actionInFlight} className="btn btn--ghost disabled:opacity-60">
+          <button
+            type="button"
+            onClick={() => {
+              setClassEdit(null);
+              setClassEditUnsure(null);
+            }}
+            disabled={actionInFlight}
+            className="btn btn--ghost disabled:opacity-60"
+          >
             Close without saving
           </button>
+          {classEditUnsure?.classId === form.classId ? (
+            <button type="button" onClick={() => void checkClassEditAgain()} disabled={actionInFlight} className="btn btn--ghost disabled:opacity-60">
+              Read the schedule again
+            </button>
+          ) : null}
         </div>
+        </fieldset>
       </form>
     );
   };
@@ -1544,8 +1777,15 @@ export default function SchedulerPage() {
           <button
             type="button"
             onClick={() => {
+              // 37-F2: a half-typed edit of another class is kept, not dropped without a word.
+              if (classEdit && classEditTyped(classEdit)) {
+                setActionMessage('');
+                showError('Save or close the class you are editing first.');
+                return;
+              }
               showError('');
               setActionMessage('');
+              setClassEditUnsure(null);
               setClassEdit(classEditFormFor(item.class_id, Boolean(item.coaching_request_id), {
                 title: item.title,
                 start_at: item.start_at,
@@ -1851,7 +2091,7 @@ export default function SchedulerPage() {
                           max={200}
                           placeholder="Places"
                           value={newClassCapacity}
-                          onChange={(e) => setNewClassCapacity(Number.parseInt(e.target.value, 10) || 16)}
+                          onChange={(e) => setNewClassCapacity(e.target.value)}
                           className="input"
                         />
                       </div>
@@ -1944,7 +2184,7 @@ export default function SchedulerPage() {
                             start_at: newClassStartAt,
                             end_at: newClassEndAt,
                             location: newClassLocation,
-                            capacity: newClassCapacity,
+                            capacity: newClassCapacity.trim() === '' ? null : Number(newClassCapacity),
                             ...(roleCanResolveCoachingRequests(role) ? { coach_account_id: newClassCoachId } : {}),
                             request_key: createClassKey,
                             // Sent once; the route puts it on every class of a repeat
@@ -1962,7 +2202,7 @@ export default function SchedulerPage() {
                             setNewClassStartAt('');
                             setNewClassEndAt('');
                             setNewClassLocation('');
-                            setNewClassCapacity(16);
+                            setNewClassCapacity('16');
                             setNewClassRepeat(false);
                             setNewClassRepeatMode('weeks');
                             setNewClassRepeatWeeks(String(REPEAT_WEEKS_DEFAULT));
@@ -2157,6 +2397,9 @@ export default function SchedulerPage() {
                       className="textarea min-h-[var(--tap)] h-[89px]"
                     />
                   ) : null}
+                  {!isFamily && markClassId && scheduleReadFailed ? (
+                    <p className="t-muted" role="status">The schedule could not be read again, so this mark and note may be out of date.</p>
+                  ) : null}
 
                   {/* Why there is no button for a parent's child on today's class
                       (AS9-4 review; PROPOSED words): the child chosen at the
@@ -2174,6 +2417,14 @@ export default function SchedulerPage() {
                           return;
                         }
 
+                        // The note goes only when the coach changed it: a press that leaves it alone
+                        // keeps the stored one, and a box cleared on purpose erases it (18A-F5).
+                        const sentMark: AttendanceMarkSent = {
+                          classId: selectedClassId,
+                          athleteId: targetAthlete,
+                          status: attendanceStatus,
+                          note: attendanceNoteChanged ? attendanceNote : null,
+                        };
                         void runAction(
                           isFamily
                             ? { action: 'attendance_checkin', class_id: selectedClassId, athlete_id: targetAthlete, status: 'present' }
@@ -2181,8 +2432,8 @@ export default function SchedulerPage() {
                               action: 'attendance_checkin',
                               class_id: selectedClassId,
                               athlete_id: targetAthlete,
-                              status: attendanceStatus,
-                              note: attendanceNote,
+                              status: sentMark.status,
+                              ...(sentMark.note === null ? {} : { note: sentMark.note }),
                             },
                           // "override" is the stored method name for every staff mark,
                           // not something the coach did; a first normal mark read as one
@@ -2198,6 +2449,9 @@ export default function SchedulerPage() {
                           // form keeps showing the mark just stored, so a second
                           // press does not turn an Absent into Present. A switch of
                           // athlete or class still empties it (12B-F2, 12B-F5).
+                          isFamily ? undefined : () => attendanceMarkSaved(sentMark),
+                          undefined,
+                          isFamily ? undefined : (movedOn) => attendanceMarkLost(sentMark, movedOn),
                         );
                       }}
                       disabled={actionInFlight}
@@ -2260,7 +2514,7 @@ export default function SchedulerPage() {
                   ) : null}
                 </article>
 
-                {viewerIsAdult && !schedulerFailed && registrations.length === 0 && attendance.length === 0 ? null : (
+                {viewerIsAdult && !schedulerFailed && !scheduleReadFailed && registrations.length === 0 && attendance.length === 0 ? null : (
                 <article className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
                   {/* Titled by what it lists for staff (CF-26; Overwatch Q2 = A on #2043):
                       a coach has nothing to review here. The family title is unchanged. */}
@@ -2268,9 +2522,14 @@ export default function SchedulerPage() {
                     {isFamily && !viewerIsAdult ? 'Parent Review and Records' : 'Registrations and attendance'}
                   </h3>
                   <div className="mt-3 space-y-2 max-h-[340px] overflow-y-auto">
+                    {/* A failed read that kept these lists says so, and "none visible" is not claimed
+                        from them (wave 5; OVERWATCH: GO on #2756, Q2 = A). PROPOSED copy. */}
+                    {scheduleReadFailed && !schedulerFailed ? (
+                      <p className="t-muted" role="status">The schedule could not be read again, so these records may be out of date.</p>
+                    ) : null}
                     {schedulerFailed ? (
                       <p className="t-muted">Records could not be loaded just now.</p>
-                    ) : registrations.length === 0 && attendance.length === 0 ? (
+                    ) : scheduleReadFailed ? null : registrations.length === 0 && attendance.length === 0 ? (
                       <p className="t-muted">No registration or attendance records visible for your role.</p>
                     ) : null}
 

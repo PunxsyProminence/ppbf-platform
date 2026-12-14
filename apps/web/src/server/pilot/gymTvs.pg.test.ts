@@ -127,6 +127,8 @@ const PREREQUISITES = [
 const MIGRATION_FILE = 'pilot_slice_postgres_gym_tvs_migration.sql';
 // After the TV table: the TV read joins a run's round timer (WO-N1-03).
 const ROUND_TIMERS_FILE = 'pilot_slice_postgres_round_timers_migration.sql';
+// After it: the TV read selects a block's minutes_set (lane LIVEMIN-1).
+const MINUTES_SET_FILE = 'pilot_slice_postgres_session_script_block_minutes_set_migration.sql';
 const RUNNER_PATH = path.resolve(__dirname, '../../../scripts/pilot-apply-gym-tvs-migration.mjs');
 
 const ORG_A = 'org-tv-a';
@@ -222,6 +224,7 @@ beforeAll(async () => {
   // Idempotent: a second application passes its own gate.
   await applyMigration(client, migrationSql);
   await client.query(await fs.readFile(path.join(INFRA_DIR, ROUND_TIMERS_FILE), 'utf8'));
+  await client.query(await fs.readFile(path.join(INFRA_DIR, MINUTES_SET_FILE), 'utf8'));
 
   for (const [org, coach] of [[ORG_A, COACH_A], [ORG_B, COACH_B]]) {
     await client.query(
@@ -884,9 +887,10 @@ describe('the TV read (S2b, TV side)', () => {
       'blocks', 'current_block', 'elapsed_seconds', 'is_paused', 'next_block', 'run_id',
       'script_name', 'server_time', 'started_at', 'timer', 'total_minutes',
     ];
+    // minutes_set (lane LIVEMIN-1): the one field that lane adds; no contact level.
     const BLOCK_FIELDS = [
       'block_id', 'block_kind', 'block_label', 'block_order', 'drill_name', 'end_offset_min',
-      'scale_level', 'start_offset_min',
+      'minutes_set', 'scale_level', 'start_offset_min',
     ];
     expect([...GYM_TV_SESSION_FIELDS].sort()).toEqual(SESSION_FIELDS);
     expect([...GYM_TV_BLOCK_FIELDS].sort()).toEqual(BLOCK_FIELDS);
@@ -925,6 +929,25 @@ describe('the TV read (S2b, TV side)', () => {
     ]) {
       expect(serialized).not.toContain(forbidden);
     }
+  });
+
+  it('no scheduled countdown on a step whose minutes are not set, or on any step after it (lane LIVEMIN-1)', async () => {
+    const { minted, redeemed } = await pairedTv();
+    await seedLiveRun(ORG_A, COACH_A, 'run-1', { showOnWall: true, blocks: 3 });
+    await client.query(`update pilot.session_script_blocks set minutes_set = false where block_id = 'blk-run-1-2'`);
+    await client.query(`update pilot.session_script_runs set started_at = now() - interval '2 minutes' where run_id = 'run-1'`);
+    await sendRunToGymTv(ORG_A, COACH_A, minted.tv_id, 'run-1');
+
+    const left: Array<number | null> = [];
+    for (const blockId of ['blk-run-1', 'blk-run-1-2', 'blk-run-1-3']) {
+      await client.query(`update pilot.session_script_runs set current_block_id = $1 where run_id = 'run-1'`, [blockId]);
+      const session = (await readGymTvSession(redeemed.device_key))!.session!;
+      expect(session.blocks.map((block) => block.minutes_set)).toEqual([true, false, true]);
+      left.push(session.current_block!.seconds_to_scheduled_end);
+    }
+    // The first block, set, counts down on the plan's clock; the one not set and the one after do not.
+    expect(left[0]).toBeGreaterThan(7 * 60);
+    expect(left.slice(1)).toEqual([null, null]);
   });
 
   it('the clock is frozen while paused', async () => {
