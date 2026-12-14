@@ -82,6 +82,10 @@ const UNNAMED_STAFF = 'acct-sq-staff-unnamed';
 const PARENT = 'acct-sq-parent';
 const ATHLETE_LOGIN = 'acct-sq-athlete-login';
 const OTHER_GYM_COACH = 'acct-sq-coach-other-gym';
+/** Homed in the other gym, a coach here by an active membership. */
+const VISITING_COACH = 'acct-sq-coach-visiting';
+/** An athlete login of the other gym, with no claim on this one. */
+const OTHER_GYM_ATHLETE_LOGIN = 'acct-sq-athlete-login-other';
 
 const GYM_ATHLETE = 'ATH-SQ-1';
 const GYM_ATHLETE_2 = 'ATH-SQ-2';
@@ -172,6 +176,12 @@ async function freshDatabase(name: string): Promise<Client> {
 
   await insertAccount(client, PARENT, 'parent', ORG_ID, 'casey.parentname@example.test');
   await insertAccount(client, ATHLETE_LOGIN, 'athlete', ORG_ID, 'rosa.d@example.test', GYM_ATHLETE_2);
+  await insertAccount(client, VISITING_COACH, 'coach', OTHER_ORG_ID, 'riley.visit@example.test');
+  await client.query(
+    `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true)`,
+    [VISITING_COACH, ORG_ID],
+  );
+  await insertAccount(client, OTHER_GYM_ATHLETE_LOGIN, 'athlete', OTHER_ORG_ID, 'kai.other@example.test', OTHER_GYM_ATHLETE);
   return client;
 }
 
@@ -266,18 +276,29 @@ async function seedFlags(client: Client): Promise<void> {
   await insertFlag(client, 'flag-parent', { personAccountId: PARENT });
   await insertFlag(client, 'flag-athlete-login', { personAccountId: ATHLETE_LOGIN });
   await insertFlag(client, 'flag-other-gym', { athleteId: OTHER_GYM_ATHLETE }, OTHER_ORG_ID);
+  await insertFlag(client, 'flag-visiting-coach', { personAccountId: VISITING_COACH });
+  await insertFlag(client, 'flag-other-gym-login', { personAccountId: OTHER_GYM_ATHLETE_LOGIN });
 }
 
-async function flagsAs(who: PilotPrincipal): Promise<{ status: number; flags: Array<Record<string, unknown>> }> {
+function expectNoSubjectFacts(flags: Array<Record<string, unknown>>): void {
+  for (const flag of flags) {
+    expect(Object.keys(flag).filter((key) => key.startsWith('subject_') && key !== 'subject_label')).toEqual([]);
+  }
+}
+
+async function flagsAs(who: PilotPrincipal, query = ''): Promise<{ status: number; flags: Array<Record<string, unknown>> }> {
   mockRequirePrincipal.mockResolvedValue(who);
-  const response = await getSafetyFlags(new NextRequest('http://localhost/api/pilot/safety-flags'));
+  const response = await getSafetyFlags(new NextRequest(`http://localhost/api/pilot/safety-flags${query}`));
   const body = (await response.json()) as { flags?: Array<Record<string, unknown>> };
   return { status: response.status, flags: body.flags ?? [] };
 }
 
-/** The coach's rows exactly as origin/main's GET chose them: the old read, then coachVisibleFlags' rule. */
-async function coachRowsBefore(who: PilotPrincipal): Promise<string[]> {
-  const rows = await listOpenSafetyFlags(ORG_ID);
+/** The coach's rows as origin/main's GET chose them: the old read, then coachVisibleFlags' rule as written there. */
+async function coachRowsBefore(
+  who: PilotPrincipal,
+  filter: Parameters<typeof listOpenSafetyFlags>[1] = {},
+): Promise<string[]> {
+  const rows = await listOpenSafetyFlags(ORG_ID, filter);
   const reach = await accessibleAthleteIds(who, rows.flatMap((row) => (row.athlete_id ? [row.athlete_id] : [])));
   return rows
     .filter((row) => (row.athlete_id !== null ? reach.has(row.athlete_id) : row.person_account_id === who.accountId))
@@ -302,9 +323,17 @@ describe('safety flags name who they are about (real database)', () => {
       expect(labels['flag-athlete-2']).toBe('About Marcus Webb');
       expect(labels['flag-coach-self']).toBe('About Jordan Lee');
       // The facts behind the words never leave the server.
-      for (const flag of flags) {
-        expect(Object.keys(flag).filter((key) => key.startsWith('subject_') && key !== 'subject_label')).toEqual([]);
-      }
+      expectNoSubjectFacts(flags);
+
+      // The same with the filters, and for a coach of this gym homed in another one.
+      const attention = await flagsAs(coach, '?severity=attention');
+      expect(attention.flags.map((flag) => flag.flag_id).sort()).toEqual(await coachRowsBefore(coach, { severity: 'attention' }));
+      const one = await flagsAs(coach, `?athlete_id=${GYM_ATHLETE}`);
+      expect(one.flags.map((flag) => flag.flag_id)).toEqual(await coachRowsBefore(coach, { athleteId: GYM_ATHLETE }));
+      const visiting = principal(VISITING_COACH, 'coach');
+      const visitingRows = await flagsAs(visiting);
+      expect(visitingRows.flags.map((flag) => flag.flag_id).sort()).toEqual(await coachRowsBefore(visiting));
+      expect(visitingRows.flags.find((flag) => flag.flag_id === 'flag-visiting-coach')?.subject_label).toBe('About Riley Visit');
     } finally {
       await client.end();
     }
@@ -327,9 +356,14 @@ describe('safety flags name who they are about (real database)', () => {
         'flag-unnamed-staff': 'About a person with no name on record',
         'flag-parent': 'About a parent with no name on record',
         'flag-athlete-login': 'About Marcus Webb',
+        // Homed elsewhere, a coach here by membership: named as staff of this gym.
+        'flag-visiting-coach': 'About Riley Visit',
+        // Another gym's athlete login has no claim here: not even that it is an athlete.
+        'flag-other-gym-login': 'About a person with no name on record',
       });
+      expectNoSubjectFacts(flags);
       const words = JSON.stringify(Object.values(labels));
-      expect(words).not.toMatch(/casey|parentname|acct-|ATH-|@/i);
+      expect(words).not.toMatch(/casey|parentname|kai|acct-|ATH-|@/i);
       expect(words).not.toContain('Gone Athlete');
     } finally {
       await client.end();

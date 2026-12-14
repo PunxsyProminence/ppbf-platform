@@ -237,7 +237,8 @@ export async function listOpenSafetyFlagsWithSubjects(
               subject_membership.role,
               case when subject_account.organization_id = f.organization_id then subject_account.role end
             ) as subject_person_role,
-            coalesce(subject_account.role = 'athlete' or subject_account.athlete_id is not null, false)
+            coalesce(subject_account.organization_id = f.organization_id
+                     and (subject_account.role = 'athlete' or subject_account.athlete_id is not null), false)
               as subject_person_is_athlete_login
      from pilot.safety_flags f
      left join pilot.accounts subject_account
