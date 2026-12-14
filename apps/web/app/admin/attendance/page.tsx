@@ -57,47 +57,6 @@ interface ClassReportTotals {
 
 const TREND_WEEKS = 8;
 
-interface FilledTrendWeek extends WeeklyAttendanceTrendRow {
-  omitted?: boolean;
-}
-
-/**
- * getWeeklyAttendanceTrend OMITS a week with zero marks rather than
- * zero-filling it (see its own doc comment) -- attendance_rate: null would
- * be indistinguishable from a real 0% week. That's the right call server
- * side, but it pushes the promised "fills gaps on render" onto this page.
- * Round 9 review caught that nothing here actually did that: trend.map(...)
- * rendered whatever weeks came back as adjacent bars with no gap marker, so
- * a closed-gym week read as identical to "there were only N weeks of data."
- * This reindexes the response onto every Monday between its first and last
- * returned week, inserting an explicit omitted placeholder for any week the
- * server dropped.
- */
-function fillWeeklyTrendGaps(trend: WeeklyAttendanceTrendRow[]): FilledTrendWeek[] {
-  if (trend.length === 0) return [];
-  const byWeekStart = new Map(trend.map((week) => [week.week_start, week]));
-  const filled: FilledTrendWeek[] = [];
-  const cursor = new Date(`${trend[0].week_start}T00:00:00Z`);
-  const end = new Date(`${trend[trend.length - 1].week_start}T00:00:00Z`);
-  while (cursor.getTime() <= end.getTime()) {
-    const key = cursor.toISOString().slice(0, 10);
-    const existing = byWeekStart.get(key);
-    filled.push(
-      existing ?? {
-        week_start: key,
-        present_count: 0,
-        absent_count: 0,
-        excused_count: 0,
-        total_marked: 0,
-        attendance_rate: null,
-        omitted: true,
-      },
-    );
-    cursor.setUTCDate(cursor.getUTCDate() + 7);
-  }
-  return filled;
-}
-
 function formatWeekLabel(weekStart: string): string {
   return formatGymDayShort(weekStart) ?? weekStart;
 }
@@ -429,9 +388,11 @@ export default function AttendanceDashboardPage() {
         signal,
       });
       if (!response.ok) return;
-      const payload = (await response.json().catch(() => ({}))) as { trend?: WeeklyAttendanceTrendRow[] };
+      const payload = (await response.json().catch(() => null)) as { trend?: unknown } | null;
       if (signal.aborted) return;
-      setTrend(payload.trend ?? []);
+      // An answer without a list is not a read: the strip on screen stays.
+      if (!Array.isArray(payload?.trend)) return;
+      setTrend(payload.trend as WeeklyAttendanceTrendRow[]);
     } catch {
       // No trend strip is a smaller loss than a broken dashboard.
     }
@@ -494,7 +455,7 @@ export default function AttendanceDashboardPage() {
             <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Attendance</h1>
             <p className="t-body mt-[var(--s3)] max-w-4xl">
               Every mark comes from a real check-in recorded on the <Link href="/schedule" className="underline">Schedule</Link> page.
-              An athlete with no rows here has never been checked in for a class, not a 0% attendance rate --
+              An athlete never marked for a class (present, absent or excused) has no rate, not a 0% attendance rate --
               those two facts are shown separately below.
             </p>
             {errorMessage ? (
@@ -513,7 +474,7 @@ export default function AttendanceDashboardPage() {
               </p>
             </article>
             <article className="border border-[color:var(--hide-700)] bg-[var(--hide-900)] px-[var(--s4)] py-[var(--s4)]">
-              <p className="t-eyebrow">Never checked in</p>
+              <p className="t-eyebrow">Never marked</p>
               <p className="mt-[var(--s3)] text-[length:var(--t-xl)] font-black text-[color:var(--bone-100)]">
                 {kpisUnknown ? '—' : kpis.neverMarked}
               </p>
@@ -526,14 +487,16 @@ export default function AttendanceDashboardPage() {
             </article>
           </section>
 
-          {trend && trend.length > 0 ? (
+          {/* The server sends every week of the window, empty ones included. */}
+          {trend && trend.some((week) => week.total_marked > 0) ? (
             <section className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]">
               <p className="t-eyebrow">Weekly trend (last {TREND_WEEKS} weeks)</p>
               <div className="mt-[var(--s3)] flex items-end gap-[var(--s2)]" style={{ height: '72px' }}>
-                {fillWeeklyTrendGaps(trend).map((week) => {
+                {trend.map((week) => {
+                  const empty = week.total_marked === 0;
                   const heightPercent = week.attendance_rate === null ? 4 : Math.max(4, Math.round(week.attendance_rate * 100));
-                  const label = week.omitted
-                    ? `Week of ${formatWeekLabel(week.week_start)}: no attendance data`
+                  const label = empty
+                    ? `Week of ${formatWeekLabel(week.week_start)}: 0 marked`
                     : `Week of ${formatWeekLabel(week.week_start)}: ${formatRate(week.attendance_rate)}`;
                   return (
                     <div key={week.week_start} className="flex flex-1 flex-col items-center justify-end gap-[var(--s1)]" style={{ height: '100%' }}>
@@ -542,7 +505,7 @@ export default function AttendanceDashboardPage() {
                         aria-label={label}
                         title={label}
                         className={
-                          week.omitted
+                          empty
                             ? 'w-full rounded-t-[var(--r-sm)] border border-dashed border-[color:var(--bone-500)] bg-transparent opacity-40'
                             : 'w-full rounded-t-[var(--r-sm)] bg-[var(--brass-500)]'
                         }
