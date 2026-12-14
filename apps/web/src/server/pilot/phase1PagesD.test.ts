@@ -51,6 +51,18 @@ const REWRITTEN = [
   'wtp_d359ba85193b3b',
 ];
 const PAGES = new Set([...NEW_PAGES, ...REWRITTEN]);
+/**
+ * Step in step, by each step's Clock line: the end-of-session reset is inside the cool-down before it
+ * ("inside the last minute of step 7"), and on the sprints page step 4 is inside step 3.
+ */
+const WITHIN_LINKS = [
+  'wtp_2a46bb0b7f2b98 8 in 7',
+  'wtp_43010f10a6b0b3 8 in 7',
+  'wtp_6664906527b540 7 in 6',
+  'wtp_98ea97d14080c3 8 in 7',
+  'wtp_d359ba85193b3b 9 in 8',
+  'wtp_df6a83de907263 4 in 3',
+];
 
 const stepsOf = (all: readonly Row[], templateId: string) => all
   .filter((item) => item.template_id === templateId)
@@ -83,7 +95,7 @@ function unplaced(all: readonly Row[]): string[] {
   return out;
 }
 
-describe('the Phase 1 pages of batches 2 to 5 (P1CONTENT-1 PR d)', () => {
+describe('the Phase 1 pages of batches 2 and 3 (P1CONTENT-1 PR d)', () => {
   it('are all committed, the new ones under the id minted from their name, with no draft placeholder anywhere', () => {
     const byId = new Map(templates.map((row) => [row.template_id, row]));
     for (const id of PAGES) expect({ id, present: byId.has(id) }).toEqual({ id, present: true });
@@ -98,7 +110,13 @@ describe('the Phase 1 pages of batches 2 to 5 (P1CONTENT-1 PR d)', () => {
   it('place every step with no minutes: live, or inside a step with minutes on its own page', () => {
     expect(unplaced(items)).toEqual([]);
     const pageSteps = items.filter((item) => PAGES.has(item.template_id));
-    expect(pageSteps.filter((item) => within(item) !== undefined)).toHaveLength(6);
+    // Each link is to the step its Clock line names, and that step sits inside nothing.
+    const links = pageSteps.filter((item) => within(item) !== undefined).map((item) => {
+      const parent = items.find((candidate) => candidate.item_id === within(item))!;
+      expect({ step: `${item.template_id} ${item.ordinal}`, nested: within(parent) }).toEqual({ step: `${item.template_id} ${item.ordinal}`, nested: undefined });
+      return `${item.template_id} ${item.ordinal} in ${parent.ordinal}`;
+    }).sort();
+    expect(links).toEqual(WITHIN_LINKS);
     // A live step sits inside nothing.
     expect(pageSteps.filter((item) => item.contact_level === 'controlled_sparring' && within(item) !== undefined)).toEqual([]);
   });
