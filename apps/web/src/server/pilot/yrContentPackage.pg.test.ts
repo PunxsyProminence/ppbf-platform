@@ -324,7 +324,8 @@ describe('the youth and recreational content added to a gym that has everything 
               (select count(*) from pilot.workout_template_items where organization_id = $1 and template_id = any($3::text[])) as items`,
       [ORG, [...yrTrackIds], [...yrTemplateIds]],
     );
-    expect(counts.rows[0]).toEqual({ tracks: '53', blocks: '3', sessions: '48', templates: '27', items: '240' });
+    // 250 items since P1CONTENT-1 PR a rewrote four of these templates step by step (backbone-export-youth-recreational.test.ts).
+    expect(counts.rows[0]).toEqual({ tracks: '53', blocks: '3', sessions: '48', templates: '27', items: '250' });
 
     // Every Backbone field: a JSON cell is stored as the file has it.
     const files = new Map(rowsOf(committed[TRACKS_CSV]).filter(ofYrTrack).map((row) => [row.track_id, JSON.parse(row.details || '{}')]));
