@@ -2243,7 +2243,8 @@ describe('HOLDFORM-1 b: injury form after a lost reply', () => {
     await editWristChanging(label, value);
     dropAction('update', [PLAN_INJURY, WRIST]);
     await press('Save changes');
-    expect(await screen.findByText(/It is not known whether the injury record saved/)).toBeTruthy();
+    // 36-F11: the list was read and shows the old value: say that, not "could not check".
+    expect(await screen.findByText('The connection dropped, and the screen checked again: the list does not show your change. Look at it before you save again.')).toBeTruthy();
     expect(screen.queryByText(/the injury record saved\./)).toBeNull();
     expect((screen.getByLabelText(label) as HTMLInputElement).value).toBe(value);
   });
@@ -2423,5 +2424,126 @@ describe('HOLDFORM-1 b: injury form after a lost reply', () => {
     expect((screen.getByLabelText('Date of injury') as HTMLInputElement).value).toBe('');
     expect((screen.getByLabelText(/Staff note/) as HTMLTextAreaElement).value).toBe('');
     expect(screen.getByRole('form', { name: 'Record an injury' })).toBeTruthy();
+  });
+});
+
+// INJWORDS-1: a 5xx is a lost reply, a re-read that shows the old values says
+// so, and a save that stalls is given up on after 15 seconds.
+describe('INJWORDS-1: lost replies on the injury form', () => {
+  const NOT_SHOWN = 'The connection dropped, and the screen checked again: the list does not show your change. Look at it before you save again.';
+
+  async function fillRecord() {
+    await openAthlete();
+    fireEvent.change(screen.getByLabelText('Date of injury'), { target: { value: '2026-10-01' } });
+    fireEvent.change(screen.getByLabelText('Body area'), { target: { value: 'knee' } });
+  }
+  const pressRecord = () => act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Record injury' })); });
+
+  test.each([500, 502, 503])('36-F10: a %i on Record injury is a lost reply: read again, say what it shows, keep the form and the key', async (status) => {
+    postReply = { status, body: { error: 'Bad gateway' } };
+    await fillRecord();
+    await pressRecord();
+    expect(screen.queryByText('That was not saved.')).toBeNull();
+    expect(await screen.findByText(/the screen checked again: the injury record did not save\. Try again\./)).toBeTruthy();
+    expect((screen.getByLabelText('Date of injury') as HTMLInputElement).value).toBe('2026-10-01');
+    await pressRecord();
+    expect(posts).toHaveLength(2);
+    expect(posts[1].request_key).toBe(posts[0].request_key);
+  });
+
+  test('36-F10: a 500 whose re-read lists the record says it saved', async () => {
+    postReply = { status: 500, body: {} };
+    await fillRecord();
+    injuriesReply = [...injuriesReply, { ...WRIST, injury_id: 'inj-new', injury_date: '2026-10-01', body_area: 'knee', injury_type: 'other', context: 'training', reported_by: 'athlete', staff_note: '' }];
+    await pressRecord();
+    expect(await screen.findByText(/the injury record saved\./)).toBeTruthy();
+  });
+
+  test('36-F10: a 4xx is still a refusal in the server\'s words', async () => {
+    postReply = { status: 422, body: { error: 'Nope.' } };
+    await fillRecord();
+    await pressRecord();
+    expect(await screen.findByText('Nope.')).toBeTruthy();
+  });
+
+  async function editWrist(status: number) {
+    postReply = { status, body: {} };
+    const list = await openAthlete();
+    fireEvent.click(within(list).getAllByRole('button', { name: 'Edit' })[1]);
+    fireEvent.change(screen.getByLabelText('Returned on'), { target: { value: '2026-08-12' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save changes' })); });
+  }
+
+  test('36-F11: a lost edit whose re-read shows the old values says what it found, not "could not check"', async () => {
+    await editWrist(503);
+    expect(await screen.findByText(NOT_SHOWN)).toBeTruthy();
+    expect(screen.queryByText(/could not check/)).toBeNull();
+    expect((screen.getByLabelText('Returned on') as HTMLInputElement).value).toBe('2026-08-12');
+  });
+
+  test('36-F11: a lost edit whose re-read cannot be read keeps "could not check"', async () => {
+    const base = global.fetch as jest.Mock;
+    const list = await openAthlete();
+    global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      if (init?.method === 'POST' && JSON.parse(String(init.body)).action === 'update') throw new TypeError('Failed to fetch');
+      if (u.includes('/api/pilot/coach/injuries?athlete_id=ath-1') && posts.length === 0 && (global as { __dropped?: boolean }).__dropped) throw new TypeError('x');
+      return base(url, init);
+    }) as unknown as typeof fetch;
+    (global as { __dropped?: boolean }).__dropped = true;
+    fireEvent.click(within(list).getAllByRole('button', { name: 'Edit' })[1]);
+    fireEvent.change(screen.getByLabelText('Returned on'), { target: { value: '2026-08-12' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save changes' })); });
+    expect(await screen.findByText(/the screen could not check\./)).toBeTruthy();
+    delete (global as { __dropped?: boolean }).__dropped;
+  });
+
+  describe('the time limit', () => {
+    afterEach(() => jest.useRealTimers());
+
+    test('a save that never answers is given up on after 15 seconds, as a lost reply; fields unlock, the typing and the key stay', async () => {
+      const base = global.fetch as jest.Mock;
+      await fillRecord();
+      let hang = true;
+      global.fetch = jest.fn((url: string, init?: RequestInit) => {
+        if (hang && init?.method === 'POST') {
+          return new Promise<Response>((_, reject) => { init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))); });
+        }
+        return base(url, init);
+      }) as unknown as typeof fetch;
+      jest.useFakeTimers();
+      await pressRecord();
+      expect((screen.getByLabelText('Date of injury') as HTMLInputElement).disabled).toBe(true);
+      await act(async () => { jest.advanceTimersByTime(14_000); });
+      expect((screen.getByLabelText('Date of injury') as HTMLInputElement).disabled).toBe(true);
+      await act(async () => { jest.advanceTimersByTime(1_000); });
+      await act(async () => { await Promise.resolve(); });
+      expect(screen.getByText(/the screen checked again: the injury record did not save\. Try again\./)).toBeTruthy();
+      const date = screen.getByLabelText('Date of injury') as HTMLInputElement;
+      expect(date.disabled).toBe(false);
+      expect(date.value).toBe('2026-10-01');
+      hang = false;
+      await pressRecord();
+      expect(posts).toHaveLength(1);
+    });
+
+    test('the read after a stalled save gets the same limit: said could not check', async () => {
+      const base = global.fetch as jest.Mock;
+      await fillRecord();
+      const stall = (init?: RequestInit) => new Promise<Response>((_, reject) => { init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))); });
+      global.fetch = jest.fn((url: string, init?: RequestInit) => {
+        if (init?.method === 'POST' || String(url).includes('/api/pilot/coach/injuries?athlete_id=ath-1')) return stall(init);
+        return base(url, init);
+      }) as unknown as typeof fetch;
+      jest.useFakeTimers();
+      await pressRecord();
+      await act(async () => { jest.advanceTimersByTime(15_000); });
+      expect((screen.getByLabelText('Date of injury') as HTMLInputElement).disabled).toBe(true);
+      await act(async () => { jest.advanceTimersByTime(15_000); });
+      await act(async () => { await Promise.resolve(); });
+      expect(screen.getByText(/the screen could not check\./)).toBeTruthy();
+      expect((screen.getByLabelText('Date of injury') as HTMLInputElement).disabled).toBe(false);
+      expect((screen.getByLabelText('Date of injury') as HTMLInputElement).value).toBe('2026-10-01');
+    });
   });
 });

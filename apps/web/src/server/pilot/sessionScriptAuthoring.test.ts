@@ -235,6 +235,45 @@ describe('a step an owner placed inside another (TL-ORD-2)', () => {
   });
 });
 
+describe('a step with no minutes is saved not set (lane LIVEMIN-1, #2747)', () => {
+  const marks = (blocks: ReturnType<typeof blocksFromTemplateSteps>) =>
+    blocks.map((block) => [block.block_label, block.contact_level, block.minutes_set]);
+
+  it('marks a top-level step with no minutes not set, sparring above all, and every step with minutes set', () => {
+    const blocks = blocksFromTemplateSteps('T', [
+      step({ drill_name: 'Warm-up', duration_minutes: 10 }),
+      step({ drill_name: 'Sparring', duration_minutes: null, contact_level: 'controlled_sparring' as never }),
+      step({ drill_name: 'Bag work', duration_minutes: null }),
+      step({ drill_name: 'Cool-down', duration_minutes: 5 }),
+    ]);
+    expect(marks(blocks)).toEqual([
+      ['Warm-up', 'none', true],
+      ['Sparring', 'controlled_sparring', false],
+      ['Bag work', 'none', false],
+      ['Cool-down', 'none', true],
+    ]);
+  });
+
+  it('a step with no minutes inside a set step is set; inside a step not set, it is not set either (Q1 = A)', () => {
+    const blocks = blocksFromTemplateSteps('T', [
+      step({ item_id: 'set', ordinal: 1, drill_name: 'Set parent', duration_minutes: 12 }),
+      step({ item_id: 'spar', ordinal: 2, drill_name: 'Sparring', duration_minutes: null, contact_level: 'open_sparring' as never }),
+      step({ item_id: 'in-set', ordinal: 3, drill_name: 'In set', duration_minutes: null, details: { within_item_id: 'set' } }),
+      step({ item_id: 'in-spar', ordinal: 4, drill_name: 'In sparring', duration_minutes: null, details: { within_item_id: 'spar' } }),
+      step({ item_id: 'deeper', ordinal: 5, drill_name: 'Deeper', duration_minutes: null, details: { within_item_id: 'in-spar' } }),
+      step({ item_id: 'own', ordinal: 6, drill_name: 'Own in sparring', duration_minutes: 3, details: { within_item_id: 'spar' } }),
+    ]);
+    expect(blocks.map((block) => [block.block_label, block.minutes_set])).toEqual([
+      ['Set parent', true],
+      ['In set', true],
+      ['Sparring', false],
+      ['In sparring', false],
+      ['Deeper', false],
+      ['Own in sparring', true],
+    ]);
+  });
+});
+
 const SEED_ITEMS = path.resolve(__dirname, '../../../seed-data/workout-templates/seed_workout_template_items.csv');
 const CONDITIONING_A = 'wtp_01de3f48606d4c'; // Conditioning session A — SIT, 45 min
 
@@ -344,6 +383,24 @@ describe('renderingFromBlocks', () => {
         '  Fix: Not written yet',
       ].join('\n'),
     );
+  });
+
+  it('a plan with a step not set: "You set the time" on a live one, "No set time" on another, own lengths, never a range (lane LIVEMIN-1)', () => {
+    const text = renderingFromBlocks('Sparring night', [
+      block({ start_offset_min: 0, end_offset_min: 12, block_label: 'Warm-up', minutes_set: true, contact_level: 'none' }),
+      block({ start_offset_min: 12, end_offset_min: 17, block_label: 'Sparring', minutes_set: false, contact_level: 'controlled_sparring' }),
+      block({ start_offset_min: 17, end_offset_min: 22, block_label: 'Shadow', minutes_set: false, contact_level: 'light_technical' }),
+      block({ start_offset_min: 22, end_offset_min: 30, block_label: 'Bag work', minutes_set: true, contact_level: 'none' }),
+    ]);
+    const heads = text.split('\n').filter((line) => !line.startsWith('  ') && line !== '');
+    expect(heads).toEqual(['Sparring night', '12 min  Warm-up', 'You set the time  Sparring', 'No set time  Shadow', '8 min  Bag work']);
+    expect(text).not.toMatch(/\d+-\d+ min/);
+  });
+
+  it('a plan whose steps are all set, or that never had the mark, reads as it always did', () => {
+    const marked = renderingFromBlocks('P', [block({ minutes_set: true, contact_level: 'open_sparring' })]);
+    expect(marked).toBe(renderingFromBlocks('P', [block()]));
+    expect(marked.split('\n')[2]).toBe('0-6 min  Jab Drill');
   });
 
   it('says "Not written yet" for every line a block left empty, never dropping one', () => {

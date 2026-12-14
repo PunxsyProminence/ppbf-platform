@@ -1012,3 +1012,67 @@ describe('imported test (TESTREC-1 PR b)', () => {
   });
 });
 
+
+// TESTPANELS-2 (36-F7): a read for an athlete who is no longer chosen is not sent, and its answer
+// never lands. The two saves below are for athlete A and finish after the coach picked B.
+describe('a save for an athlete who has been left (TESTPANELS-2, 36-F7)', () => {
+  const IMPORTED_TESTS = [{ protocol_id: 'PP-T22', name: 'Drop jump RSI', summary: 'Step off a box.', unit: 'm/s', max: 10, loaded: true }];
+  const A_REQUESTS = [
+    { request_id: 'a1', athlete_id: 'ath-1', request_kind: 'physical_test', protocol_id: 'ppbf-jump-cmj-height', prompt_text: 'Ana only request', capture_hint: '', due_on: null, priority: 'normal' },
+  ];
+  const queueReadsFor = (id: string) => fetchMock.mock.calls
+    .filter(([url, init]) => String(url).includes(`/api/pilot/data-collection-requests?athlete_id=${id}`) && init?.method !== 'PATCH').length;
+  const historyReadsFor = (id: string) => fetchMock.mock.calls
+    .filter(([url, init]) => String(url).includes(`/api/pilot/coach/assessments?athlete_id=${id}`) && init?.method !== 'POST').length;
+
+  beforeEach(() => {
+    queueResponse = { status: 200, body: { requests: A_REQUESTS } };
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/api/pilot/coach/assessments?athlete_id=ath-1') && init?.method !== 'POST') {
+        return ({ ok: true, status: 200, json: async () => ({ ...PAYLOAD, imported_tests: IMPORTED_TESTS, imported_results: [] }) }) as Response;
+      }
+      return base(input, init);
+    });
+  });
+
+  test('an imported test saved for A, finishing after B was picked, sends no read for A and shows none of A\'s requests under B', async () => {
+    let release!: () => void;
+    holdPost = new Promise<void>((resolve) => { release = resolve; });
+    await chooseAthlete();
+    fireEvent.change(screen.getByLabelText('Test', { selector: '#importedTest' }), { target: { value: 'PP-T22' } });
+    fireEvent.change(screen.getByLabelText('Result (m/s)'), { target: { value: '1.9' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save result' })); });
+    await act(async () => { fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-2' } }); });
+    const queueBefore = queueReadsFor('ath-1');
+    const historyBefore = historyReadsFor('ath-1');
+    await act(async () => { release(); });
+    expect(queueReadsFor('ath-1')).toBe(queueBefore);
+    expect(historyReadsFor('ath-1')).toBe(historyBefore);
+    expect(document.body.textContent).not.toContain('Ana only request');
+    expect(document.body.textContent).toContain('Open test and rating requests for Ben Boxer');
+  });
+
+  test('a request close that fails for A, finishing after B was picked, sends no read for A and shows none of A\'s requests under B', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await chooseAthlete();
+    const li = () => Array.from(queueSection('Ana Boxer').querySelectorAll('li')).find((x) => x.textContent?.includes('Ana only request'))!;
+    await act(async () => { fireEvent.click(within(li() as HTMLElement).getByRole('button', { name: 'Close request' })); });
+    await act(async () => { fireEvent.click(within(li() as HTMLElement).getByRole('radio')); });
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        await held;
+        return ({ ok: false, status: 500, json: async () => ({}) }) as Response;
+      }
+      return base(input, init);
+    });
+    await act(async () => { fireEvent.click(within(li() as HTMLElement).getByRole('button', { name: 'Close request' })); });
+    await act(async () => { fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-2' } }); });
+    const queueBefore = queueReadsFor('ath-1');
+    await act(async () => { release(); });
+    expect(queueReadsFor('ath-1')).toBe(queueBefore);
+    expect(document.body.textContent).not.toContain('Ana only request');
+  });
+});

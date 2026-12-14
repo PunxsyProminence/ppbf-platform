@@ -473,6 +473,32 @@ export default function SessionScriptLiveDelivery({
 
   const blocks: Block[] = detail?.blocks ?? [];
   const currentIndex = blocks.findIndex((block) => block.block_id === run.current_block_id);
+  /** Moves this screen made that were saved ("run:block"), until End session's ticks below have used
+   *  them: the run they bring adds no block of its own beyond the one moved to. */
+  const landedHere = useRef(new Set<string>());
+  /** The blocks this session reached, as this screen knows them (End session's ticks; see below).
+   *  The ref is the record, so a kept finish's send reads it without waiting for a render; the
+   *  state shows it. */
+  type Reached = { runId: string; ids: readonly string[] };
+  const reachedNow = useRef<Reached>({ runId: initialRun.run_id, ids: [] });
+  const [reachedFor, setReachedFor] = useState<Reached>({ runId: initialRun.run_id, ids: [] });
+  const addReached = useCallback((runId: string, adds: readonly string[], order?: readonly string[]) => {
+    const current = reachedNow.current;
+    const known = current.runId === runId ? current.ids : [];
+    if (current.runId === runId && adds.every((id) => known.includes(id))) return;
+    const union = [...known, ...adds.filter((id) => !known.includes(id))];
+    reachedNow.current = { runId, ids: order ? order.filter((id) => union.includes(id)) : union };
+    setReachedFor(reachedNow.current);
+  }, []);
+  /** A move this screen made was saved: the block moved to counts as reached from now, before the run
+   *  the answer brings is applied, so its tick never drops in between. */
+  const movedHere = useCallback((runId: string, blockId: string) => {
+    if (reachedNow.current.runId !== runId) return;
+    landedHere.current.add(`${runId}:${blockId}`);
+    addReached(runId, [blockId]);
+  }, [addReached]);
+  /** A kept finish's ticked blocks that only a kept move ahead of it reached (see keptRunAction). */
+  const keptOnlyBlocks = useRef(new WeakMap<object, readonly string[]>());
   const currentBlock = currentIndex >= 0 ? blocks[currentIndex] : null;
   // Run actions kept and not yet saved (W4 item 7): what each asks, in the order tapped, so the next
   // tap works from what the coach asked, not from the run as last read. Each entry is added once its
@@ -1105,6 +1131,19 @@ export default function SessionScriptLiveDelivery({
         if (body.action === 'finish') finishKeptNow.current = false;
         setAskedRuns((entries) => entries.filter((entry) => entry.save !== resolved));
       };
+      // A finish's blocks ticked only by a kept move ahead of it: the queue sends in order, so by this
+      // save's first send each such move is saved (its block reached) or refused (its tick goes, unless
+      // the block was reached another way). Settled at the first send; every resend sends the same.
+      let sent: Record<string, unknown> | null = null;
+      const toSend = () => {
+        if (sent) return sent;
+        const keptOnly = keptOnlyBlocks.current.get(body);
+        const reachedIds = reachedNow.current.runId === run.run_id ? reachedNow.current.ids : [];
+        sent = keptOnly && Array.isArray(body.blocks_done)
+          ? { ...body, blocks_done: (body.blocks_done as string[]).filter((id) => !keptOnly.includes(id) || reachedIds.includes(id)) }
+          : body;
+        return sent;
+      };
       return {
         label,
         send: ({ signal, requestKey }) =>
@@ -1112,7 +1151,7 @@ export default function SessionScriptLiveDelivery({
             method: 'PATCH',
             credentials: 'include',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...body, request_key: requestKey }),
+            body: JSON.stringify({ ...toSend(), request_key: requestKey }),
             signal,
           }),
         answerOf: async (response) => {
@@ -1129,6 +1168,7 @@ export default function SessionScriptLiveDelivery({
         // Decided by this save's own key: no read of the run, whose state another tab or device could match.
         checkLanded: async () => (refusal.error !== undefined && RUN_REFUSED_AFTER_KEY.has(refusal.error) ? false : null),
         onSaved: (response) => {
+          if (body.action === 'advance' && typeof body.to_block_id === 'string') movedHere(run.run_id, body.to_block_id);
           releaseAsked();
           void (async () => {
             // A finish of this run accepted: its notes are recorded, nothing is kept (LIVESESS-1 PR a).
@@ -1184,7 +1224,7 @@ export default function SessionScriptLiveDelivery({
         },
       };
     },
-    [applyServerRun, detail, keepRefusedNotes, refusedNotShown, resyncAfterNotLive, run.run_id, settledByThisConsole, settledFromAnswer],
+    [applyServerRun, detail, keepRefusedNotes, movedHere, refusedNotShown, resyncAfterNotLive, run.run_id, settledByThisConsole, settledFromAnswer],
   );
 
   const mutateRun = useCallback(
@@ -1260,13 +1300,19 @@ export default function SessionScriptLiveDelivery({
           settledByThisConsole(settledFromAnswer(payload, payload.run, body));
           return;
         }
-        applyServerRun(payload.run as LiveSessionScriptRun);
+        const answered = payload.run as LiveSessionScriptRun;
+        // A move made here, answered at the block asked: End session's ticks add only that block.
+        if (body.action === 'advance' && typeof body.to_block_id === 'string' && answered.run_id === run.run_id
+          && answered.current_block_id === body.to_block_id) {
+          movedHere(run.run_id, body.to_block_id);
+        }
+        applyServerRun(answered);
       } finally {
         if (body.action === 'finish') finishAskedNow.current = false;
         setActionBusy(null);
       }
     },
-    [actionBusy, applyServerRun, keepRefusedNotes, keptRunAction, recoverRunAction, refusedNotShown, resyncAfterNotLive, run.run_id, setNotShown, settledByThisConsole, settledFromAnswer],
+    [actionBusy, applyServerRun, keepRefusedNotes, keptRunAction, recoverRunAction, refusedNotShown, resyncAfterNotLive, movedHere, run.run_id, setNotShown, settledByThisConsole, settledFromAnswer],
   );
 
   // ---- Finish / abandon -------------------------------------------------
@@ -1276,28 +1322,60 @@ export default function SessionScriptLiveDelivery({
   const [settleOpen, setSettleOpen] = useState(false);
   const [blocksCompleted, setBlocksCompleted] = useState('');
   // WHICH BLOCKS WERE DONE (RUNS-1, 26C-F2). With this run's own plan on screen the coach ticks the
-  // blocks done instead of typing a count: every block starts ticked, and the blocks unticked are
-  // kept per run (a run swapped in by a resync starts all ticked). Without the plan (a plain session,
-  // or a plan that could not be read here) the typed box stays, so nothing is made up.
+  // blocks done instead of typing a count. Without the plan (a plain session, or a plan that could
+  // not be read here) the typed box stays, so nothing is made up.
+  // THE TICKS START AS THE BLOCKS THIS SESSION REACHED (WEEKONE-1 PR b; Overwatch on #2754, replacing
+  // its #2661 choice of "every block"). Nothing stores which blocks a run passed through, so this
+  // screen keeps them (reachedFor): what it did not see itself (the first read, a reload, a takeover,
+  // a move made on another screen, a move made here whose answer was lost) counts as every block up
+  // to the current one; a move this screen made adds only the block moved to, so a jump leaves the
+  // blocks jumped over unticked: from the tap while it is kept to send (askedRuns; a refusal takes
+  // that tick away unless the block was reached another way), and from its save (movedHere), with no
+  // gap before the run it brings; and nothing is ever taken away, so stepping back keeps the blocks
+  // already taught.
+  // The coach's own changes (tickedFor.added / removed) sit on top: blocks reached later are still
+  // ticked, and a block the coach unticked stays unticked, whether or not the form was closed between.
   // touched: the coach changed a tick on this run. An ABANDONED finish records the ticks only then
-  // (Overwatch on #2661, option A): a session ended early is not claimed as the whole plan taught
-  // unless the coach said so. A completed finish keeps "every block ticked" as its default.
-  const [untickedFor, setUntickedFor] = useState<{ runId: string; ids: readonly string[]; touched: boolean }>(
-    { runId: initialRun.run_id, ids: [], touched: false },
+  // (Overwatch on #2661, option A). A completed finish records the ticks shown.
+  const blockIdsKey = blocks.map((block) => block.block_id).join('|');
+  useEffect(() => {
+    const ids = blockIdsKey === '' ? [] : blockIdsKey.split('|');
+    const at = ids.indexOf(run.current_block_id ?? '');
+    if (at < 0) return;
+    const key = `${run.run_id}:${ids[at]}`;
+    const madeHere = landedHere.current.delete(key);
+    const known = reachedNow.current.runId === run.run_id ? reachedNow.current.ids : [];
+    addReached(run.run_id, known.length > 0 && madeHere ? [ids[at]] : ids.slice(0, at + 1), ids);
+  }, [run.run_id, run.current_block_id, blockIdsKey, addReached]);
+  const reached = reachedFor.runId === run.run_id ? reachedFor.ids : [];
+  // Moves of this run tapped here and kept, not yet answered, in the order tapped.
+  const movesKept = askedRuns
+    .filter((entry) => entry.runId === run.run_id)
+    .flatMap((entry) => (entry.asked.current_block_id ? [entry.asked.current_block_id] : []));
+  type TickChanges = { runId: string; added: readonly string[]; removed: readonly string[]; touched: boolean };
+  const [tickedFor, setTickedFor] = useState<TickChanges>(
+    { runId: initialRun.run_id, added: [], removed: [], touched: false },
   );
-  const unticked = untickedFor.runId === run.run_id ? untickedFor.ids : [];
-  const ticksTouched = untickedFor.runId === run.run_id && untickedFor.touched;
-  // A count typed while the plan was still loading is kept as typed (the ticks would replace it
-  // with "all"), and a plan longer than the route takes in one finish keeps the typed box too.
+  const changes: Omit<TickChanges, 'runId'> = tickedFor.runId === run.run_id ? tickedFor : { added: [], removed: [], touched: false };
+  const ticked = [...reached, ...movesKept, ...changes.added].filter((id) => !changes.removed.includes(id));
+  const ticksTouched = changes.touched;
+  // A count typed while the plan was still loading is kept as typed, and a plan longer than the
+  // route takes in one finish keeps the typed box too, as does a current block not in the plan on
+  // screen (the ticks would have nothing to start from).
   const tickBlocks = !isPlain && detailState === 'loaded' && detail !== null
     && detail.script_id === run.script_id && blocks.length > 0 && blocks.length <= BLOCKS_DONE_MAX
-    && blocksCompleted.trim() === '';
-  const blocksDone = blocks.filter((block) => !unticked.includes(block.block_id)).map((block) => block.block_id);
-  const toggleBlockDone = (blockId: string) => setUntickedFor({
-    runId: run.run_id,
-    ids: unticked.includes(blockId) ? unticked.filter((id) => id !== blockId) : [...unticked, blockId],
-    touched: true,
-  });
+    && currentIndex >= 0 && blocksCompleted.trim() === '';
+  const blocksDone = blocks.filter((block) => ticked.includes(block.block_id)).map((block) => block.block_id);
+  const toggleBlockDone = (blockId: string) => {
+    const untick = ticked.includes(blockId);
+    setTickedFor({
+      runId: run.run_id,
+      added: untick ? changes.added.filter((id) => id !== blockId) : [...changes.added, blockId],
+      removed: untick ? [...changes.removed, blockId] : changes.removed.filter((id) => id !== blockId),
+      touched: true,
+    });
+  };
+  const tickEveryBlock = () => setTickedFor({ runId: run.run_id, added: blocks.map((block) => block.block_id), removed: [], touched: true });
   // A count the coach stated when starting is theirs: it is kept, and the marks do not replace it.
   // (A run taken over in place sets its own; see the CLASSRUN-1 effect below.)
   const startCount = typeof initialRun.athletes_present === 'number' ? String(initialRun.athletes_present) : '';
@@ -1491,7 +1569,11 @@ export default function SessionScriptLiveDelivery({
     // never coerced to 0, which would record an empty room nobody counted.
     // Ticked blocks when the plan is on screen; the count is then theirs, so no typed count is sent.
     // Abandoned with the ticks untouched sends neither: the blocks stay unstated, as before ticks.
-    if (tickBlocks && (runState === 'completed' || ticksTouched)) body.blocks_done = blocksDone;
+    if (tickBlocks && (runState === 'completed' || ticksTouched)) {
+      body.blocks_done = blocksDone;
+      const keptOnly = blocksDone.filter((id) => movesKept.includes(id) && !reached.includes(id) && !changes.added.includes(id));
+      if (keptOnly.length > 0) keptOnlyBlocks.current.set(body, keptOnly);
+    }
     for (const [field, raw] of [
       ['blocks_completed', tickBlocks ? '' : blocksCompleted],
       ['athletes_present', athletesPresent],
@@ -1967,8 +2049,18 @@ export default function SessionScriptLiveDelivery({
               <fieldset className="space-y-[var(--s2)]">
                 <legend className="t-label">Blocks done</legend>
                 <p className="t-body text-[color:var(--bone-300)]">
-                  Untick any block that was not done. {blocksDone.length} of {blocks.length} ticked.
+                  Ticked: the blocks this session reached. Change any that are wrong. {blocksDone.length} of {blocks.length} ticked.
                 </p>
+                {blocksDone.length < blocks.length && (
+                  <button
+                    type="button"
+                    onClick={tickEveryBlock}
+                    disabled={controlsLocked}
+                    className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    Tick every block
+                  </button>
+                )}
                 <ul className="space-y-[var(--s2)]">
                   {blocks.map((block) => (
                     <li key={block.block_id}>
@@ -1976,7 +2068,7 @@ export default function SessionScriptLiveDelivery({
                         <input
                           type="checkbox"
                           className="h-[var(--s5)] w-[var(--s5)]"
-                          checked={!unticked.includes(block.block_id)}
+                          checked={ticked.includes(block.block_id)}
                           onChange={() => toggleBlockDone(block.block_id)}
                         />
                         <span className="t-body">{`${block.start_offset_min}-${block.end_offset_min} min · ${block.block_label}`}</span>

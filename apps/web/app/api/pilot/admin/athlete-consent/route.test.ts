@@ -15,6 +15,7 @@ import { assertAthleteBelongsToOrganization } from '@/src/server/pilot/access';
 import { recordMediaConsentAndSuppress } from '@/src/server/pilot/publication';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { requirePrincipal } from '@/src/server/pilot/http';
+import { assertConsentCoversVideo } from '@/src/server/pilot/videoPlaybackConsent';
 
 // GuardianConsentMissingError is preserved (not replaced) because http.ts's
 // own jsonError does `error instanceof GuardianConsentMissingError` against
@@ -51,6 +52,13 @@ jest.mock('@/src/server/pilot/http', () => {
 jest.mock('@/src/server/pilot/access', () => ({ assertAthleteBelongsToOrganization: jest.fn() }));
 jest.mock('@/src/server/pilot/audit', () => ({ writePilotAuditEvent: jest.fn() }));
 jest.mock('@/src/server/pilot/publication', () => ({ recordMediaConsentAndSuppress: jest.fn() }));
+/* The video gate the GET asks for a minor on file (ADMINRECS-2, 36-F15). By
+   default it lets video play, so the tests written before see the rows they
+   always did; the photos-only tests below run the real gate. */
+jest.mock('@/src/server/pilot/videoPlaybackConsent', () => {
+  const actual = jest.requireActual('@/src/server/pilot/videoPlaybackConsent');
+  return { ...actual, assertConsentCoversVideo: jest.fn().mockResolvedValue(undefined) };
+});
 
 const mockRequirePrincipal = jest.mocked(requirePrincipal);
 const mockList = jest.mocked(listOrganizationConsentStatus);
@@ -62,6 +70,10 @@ const mockAccess = jest.mocked(assertAthleteBelongsToOrganization);
 const mockRecord = jest.mocked(recordMediaConsentAndSuppress);
 const mockQuery = jest.mocked(query);
 const mockOwn = jest.mocked(readOwnMediaConsent);
+const mockGate = jest.mocked(assertConsentCoversVideo);
+const realGate = (jest.requireActual('@/src/server/pilot/videoPlaybackConsent') as {
+  assertConsentCoversVideo: typeof assertConsentCoversVideo;
+}).assertConsentCoversVideo;
 
 /* recordMediaConsentAndSuppress stands in for the one transaction: the consent
    writer runs with TX, then the takedown (mockSweep, the step that can fail).
@@ -881,14 +893,18 @@ describe('GUARDREC-1 GET -- a retained refusal is said, not left as a bare Missi
   });
 });
 
-/* ADMINRECS-1, 32B-F1: consent on file, but a purged former guardian's retained
-   choice was photos only, so the video gate still refuses. The row says so by a
-   flag only, never by anything about that former guardian. */
-describe('ADMINRECS-1 GET -- a retained photos-only choice is said on a row that is on file', () => {
+/* ADMINRECS-1 32B-F1 and ADMINRECS-2 36-F15: consent on file, but a signed
+   photos-only choice -- a purged former guardian's retained one, or a current
+   guardian's -- means the video gate still refuses. The row says so by a flag
+   only, never by anything about that guardian. The flag is the gate's own
+   answer: these tests run the real assertConsentCoversVideo over the same
+   consent answer the list read gave. */
+describe('ADMINRECS-1/2 GET -- a photos-only choice the video gate refuses on is said on a row that is on file', () => {
   const MINOR_DOB = `${new Date().getFullYear() - 10}-01-01`;
   const ADULT_DOB = '1990-01-01';
   const signed = { parentId: 'p1', status: 'signed', coversVideo: true, publicUseAllowed: false, signedAt: '2026-08-01T00:00:00Z' };
   const photoOnly = { parentId: 'former-key-hash', status: ' Signed ', coversVideo: false, publicUseAllowed: false, signedAt: '2026-07-01T00:00:00Z' };
+  const currentPhotoOnly = { parentId: 'current-guardian-key', status: 'signed', coversVideo: false, publicUseAllowed: true, signedAt: '2026-06-02T00:00:00Z' };
   type ConsentRow = Awaited<ReturnType<typeof listOrganizationConsentStatus>>[number];
 
   async function onlyItem(consent: ConsentRow['consent'], dob: string = MINOR_DOB): Promise<{ item: Record<string, unknown>; raw: string }> {
@@ -899,6 +915,9 @@ describe('ADMINRECS-1 GET -- a retained photos-only choice is said on a row that
       guardians: consent.guardianIds.map((parentId) => ({ parentId, fullName: 'Sample Guardian', hasLogin: true })),
     }]);
     mockQuery.mockResolvedValueOnce([{ athlete_id: 'ath-r', dob }]);
+    // The real gate, reading the same consent answer the list read gave.
+    mockCheckConsent.mockResolvedValue(consent);
+    mockGate.mockImplementation(realGate);
     const response = await GET(request());
     expect(response.status).toBe(200);
     const raw = await response.text();
@@ -909,30 +928,72 @@ describe('ADMINRECS-1 GET -- a retained photos-only choice is said on a row that
     mockRequirePrincipal.mockResolvedValue(principal('organization_admin'));
   });
 
-  test('ok with a retained signed photo-only row: consent_ok true and retained_photo_only true, nothing of the former guardian', async () => {
+  afterEach(() => {
+    mockGate.mockReset();
+    mockGate.mockResolvedValue(undefined);
+    mockCheckConsent.mockReset();
+  });
+
+  test('ok with a retained signed photo-only row: consent_ok true and photo_only true, nothing of the former guardian', async () => {
     const { item, raw } = await onlyItem({ ok: true, guardianIds: ['p1'], missingParentIds: [], perGuardian: [signed], retained: [photoOnly] });
-    expect(item).toMatchObject({ consent_ok: true, retained_photo_only: true });
+    expect(item).toMatchObject({ consent_ok: true, photo_only: true });
     expect(item).not.toHaveProperty('retained_refusal');
     expect(raw).not.toContain('former-key-hash');
     expect(raw).not.toContain('2026-07-01');
   });
 
-  test('ok with no retained row, or one that covers video: no flag', async () => {
+  test("ok with a current guardian's signed photos-only choice: consent_ok true and photo_only true (36-F15)", async () => {
+    const { item, raw } = await onlyItem({
+      ok: true,
+      guardianIds: ['p1', 'current-guardian-key'],
+      missingParentIds: [],
+      perGuardian: [signed, currentPhotoOnly],
+      retained: [],
+    });
+    expect(item).toMatchObject({ consent_ok: true, photo_only: true });
+    expect(item).not.toHaveProperty('retained_refusal');
+    // Only the flag is new: the guardian's own line is what it always was, and
+    // nothing else about their choice goes out with the flag.
+    const keys = Object.keys(item).sort();
+    expect(keys).toEqual([
+      'athlete_id', 'athlete_name', 'consent_ok', 'guardian_count', 'missing_guardian_count', 'per_guardian', 'photo_only',
+    ]);
+    expect(raw.match(/current-guardian-key/g)).toHaveLength(1); // its own per_guardian line only
+    expect(raw.match(/2026-06-02/g)).toHaveLength(1);
+  });
+
+  test('ok with no photos-only row, or a retained one that covers video: no flag', async () => {
     const plain = await onlyItem({ ok: true, guardianIds: ['p1'], missingParentIds: [], perGuardian: [signed], retained: [] });
-    expect(plain.item).not.toHaveProperty('retained_photo_only');
+    expect(plain.item).not.toHaveProperty('photo_only');
     const video = await onlyItem({ ok: true, guardianIds: ['p1'], missingParentIds: [], perGuardian: [signed], retained: [{ ...photoOnly, coversVideo: true }] });
-    expect(video.item).not.toHaveProperty('retained_photo_only');
+    expect(video.item).not.toHaveProperty('photo_only');
   });
 
-  test('not on a row that is not ok', async () => {
+  test('not on a row that is not ok, and the gate is not asked for it', async () => {
     const { item } = await onlyItem({ ok: false, guardianIds: ['p1'], missingParentIds: ['p1'], perGuardian: [signed], retained: [photoOnly] });
-    expect(item).not.toHaveProperty('retained_photo_only');
+    expect(item).not.toHaveProperty('photo_only');
+    expect(mockGate).not.toHaveBeenCalled();
   });
 
-  test("never on an adult's row", async () => {
+  test("never on an adult's row, and the gate is not asked for it", async () => {
     mockOwn.mockResolvedValueOnce(null);
-    const { item } = await onlyItem({ ok: true, guardianIds: ['p1'], missingParentIds: [], perGuardian: [signed], retained: [photoOnly] }, ADULT_DOB);
+    const { item } = await onlyItem({ ok: true, guardianIds: ['p1'], missingParentIds: [], perGuardian: [currentPhotoOnly], retained: [photoOnly] }, ADULT_DOB);
     expect(item).toMatchObject({ consent_basis: 'own' });
-    expect(item).not.toHaveProperty('retained_photo_only');
+    expect(item).not.toHaveProperty('photo_only');
+    expect(mockGate).not.toHaveBeenCalled();
+  });
+
+  test('a fault in the gate read fails the GET; it is never a row without the flag', async () => {
+    mockList.mockResolvedValueOnce([{
+      athleteId: 'ath-r',
+      athleteName: 'Sample Athlete',
+      consent: { ok: true, guardianIds: ['p1'], missingParentIds: [], perGuardian: [currentPhotoOnly], retained: [] },
+      guardians: [{ parentId: 'p1', fullName: 'Sample Guardian', hasLogin: true }],
+    }]);
+    mockQuery.mockResolvedValueOnce([{ athlete_id: 'ath-r', dob: MINOR_DOB }]);
+    mockGate.mockRejectedValueOnce(new Error('connection reset'));
+    const response = await GET(request());
+    expect(response.status).toBeGreaterThanOrEqual(500);
+    expect(await response.text()).not.toContain('Sample Athlete');
   });
 });

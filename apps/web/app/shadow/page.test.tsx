@@ -19,11 +19,14 @@
  * REQUESTS are made, not about what is on the screen.
  */
 
+import '@testing-library/jest-dom';
 import type { ReactNode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import ShadowChatPage from './page';
 import { listOwnedShadowSessions, ShadowSessionsRequestError } from '@/client/shadowSessions';
+import { clearRoleSession } from '@/components/roleSession';
+import { leaveForLogin, SIGN_OUT_WORDS } from '@/src/lib/signOut';
 
 const replace = jest.fn();
 /* ONE router object and ONE search-params object for the life of the file. The
@@ -49,6 +52,13 @@ jest.mock('next/link', () => ({
 jest.mock('@/components/roleSession', () => ({
   readRoleSession: () => ({ role: 'board', expiresAt: 8.64e15 }),
   clearRoleSession: jest.fn(),
+}));
+
+/* The shared sign-out runs for real (src/lib/signOut.ts); only the full
+   document load at the end is replaced, which jsdom cannot perform. */
+jest.mock('@/src/lib/signOut', () => ({
+  ...jest.requireActual('@/src/lib/signOut'),
+  leaveForLogin: jest.fn(),
 }));
 
 jest.mock('@/client/shadowSessions', () => {
@@ -135,6 +145,86 @@ describe('a role SHADOW chat refuses', () => {
 /* The other half. Guarding the deny path must not have taken the surface away
    from the roles it belongs to: without these, deleting both fetches entirely
    would pass every test above. */
+/* 10F-F10 (REVIEW-3P; SHADOWFIX-1 PR a). The refusal screen's Logout left for
+   /login and cleared the role cache in a `finally`, whatever the server said,
+   so on a shared tablet a sign-out that did not end the session looked done
+   and /login sent the next person straight back in. It now waits for the
+   shared sign-out's answer (src/lib/signOut.ts), as the session bar does. */
+describe('Logout on the refusal screen', () => {
+  type LogoutAnswer = { status: number } | 'dropped';
+
+  function serverAnswering(...answers: LogoutAnswer[]) {
+    const fetchMock = mockServerSaying('board');
+    const roleAnswers = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (String(url).includes('/api/pilot/auth/logout')) {
+        const answer = answers.shift() ?? { status: 200 };
+        if (answer === 'dropped') throw new TypeError('Failed to fetch');
+        return { ok: answer.status >= 200 && answer.status < 300, status: answer.status, json: async () => ({}) };
+      }
+      return roleAnswers(url);
+    });
+    return fetchMock;
+  }
+
+  const logoutCalls = (fetchMock: jest.Mock) => requestedUrls(fetchMock).filter((url) => url.includes('/auth/logout')).length;
+
+  async function pressLogout() {
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Logout' })); });
+  }
+
+  function expectStillHere() {
+    expect(leaveForLogin).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalledWith('/login');
+    expect(clearRoleSession).not.toHaveBeenCalled();
+  }
+
+  test('a refused sign-out (500) stays, keeps the session cache and says it did not sign out', async () => {
+    const fetchMock = serverAnswering({ status: 500 });
+    await act(async () => { render(<ShadowChatPage />); });
+    await pressLogout();
+
+    expect(logoutCalls(fetchMock)).toBe(1);
+    expectStillHere();
+    expect(screen.getByRole('alert')).toHaveTextContent(SIGN_OUT_WORDS.refused);
+  });
+
+  test.each<[string, LogoutAnswer]>([
+    ['a dropped connection', 'dropped'],
+    ['a gateway 502', { status: 502 }],
+  ])('%s stays and says the sign-out could not be confirmed', async (_kind, answer) => {
+    serverAnswering(answer);
+    await act(async () => { render(<ShadowChatPage />); });
+    await pressLogout();
+
+    expectStillHere();
+    expect(screen.getByRole('alert')).toHaveTextContent(SIGN_OUT_WORDS.unanswered);
+  });
+
+  test('Logout can be pressed again, and an ended session clears the cache and leaves by a full load', async () => {
+    const fetchMock = serverAnswering({ status: 500 }, { status: 200 });
+    await act(async () => { render(<ShadowChatPage />); });
+    await pressLogout();
+    expectStillHere();
+
+    await pressLogout();
+    expect(logoutCalls(fetchMock)).toBe(2);
+    expect(clearRoleSession).toHaveBeenCalledTimes(1);
+    expect(leaveForLogin).toHaveBeenCalledTimes(1);
+    expect(replace).not.toHaveBeenCalledWith('/login');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  test('a 401 counts as signed out: no session was left to end', async () => {
+    serverAnswering({ status: 401 });
+    await act(async () => { render(<ShadowChatPage />); });
+    await pressLogout();
+
+    expect(clearRoleSession).toHaveBeenCalledTimes(1);
+    expect(leaveForLogin).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('a role SHADOW chat admits', () => {
   test('still asks what it is allowed to do', async () => {
     const fetchMock = mockServerSaying('coach');

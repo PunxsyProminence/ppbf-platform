@@ -91,12 +91,61 @@ function formatDate(value: string): string {
   return formatGymDateTimeShort(value) ?? value;
 }
 
+/*
+ * THE RESOLVE BOX STOPS WAITING AFTER 15 SECONDS (ADMINRECS-2, 36-F13). A
+ * network that stalls without failing used to keep the box busy -- Cancel and
+ * Escape are off while a close is sent -- until a reload. The close, and the
+ * reads that follow it, now give up after this long. A close that runs out of
+ * time is a lost reply: whether it was resolved is not known, and the server
+ * may still be working on it.
+ */
+const RESOLVE_WAIT_MS = 15_000;
+
+class NoAnswerInTime extends Error {}
+
+/** One request and its JSON body (null if it would not parse), given up after `waitMs`. */
+async function fetchJsonWithin(url: string, init: RequestInit, waitMs: number): Promise<{ response: Response; payload: unknown }> {
+  const controller = new AbortController();
+  const work = (async () => {
+    const response = await fetch(url, { ...init, signal: controller.signal });
+    const payload: unknown = await response.json().catch(() => null);
+    return { response, payload };
+  })();
+  // The losing side of the race below must not surface as an unhandled rejection.
+  work.catch(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new NoAnswerInTime());
+    }, waitMs);
+  });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+type LoadOutcome = { outcome: 'filled'; escalations: SafetyEscalation[] } | { outcome: 'failed' } | { outcome: 'overtaken' };
+
+type EscalationRecordRead = { kind: 'found'; item: SafetyEscalation } | { kind: 'absent' } | { kind: 'unreadable' };
+
+const fitsTab = (status: EscalationStatus, tab: EscalationStatus | 'all') => tab === 'all' || status === tab;
+
 export default function EscalationsPage() {
   const [role, setRole] = useState<string | null>(null);
   const [roleFetchFailed, setRoleFetchFailed] = useState(false);
   const [items, setItems] = useState<SafetyEscalation[] | null>(null);
   const [statusFilter, setStatusFilter] = useState<EscalationStatus | 'all'>('open');
   const [errorMessage, setErrorMessage] = useState('');
+  // A re-read after a close failed and the list read before is still on screen
+  // (ADMINRECS-2, 36-F14). Every figure counted from that list says so.
+  const [listStale, setListStale] = useState(false);
+  const itemsRef = useRef<SafetyEscalation[] | null>(null);
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
   // Athlete names for the Athlete column, from the roster this page's readers
   // already have (UXB-12): an escalation names a child, never an id.
   const [athleteNames, setAthleteNames] = useState<ReadonlyMap<string, string>>(new Map());
@@ -180,16 +229,33 @@ export default function EscalationsPage() {
   const shownFilter = useRef<EscalationStatus | 'all'>(statusFilter);
 
   // keepOnFailure: a re-read after a refused or lost close. A failed re-read
-  // then leaves the list already on screen as it was, rather than clearing it.
-  const load = useCallback(async (status: EscalationStatus | 'all', keepOnFailure = false) => {
+  // then leaves the list already on screen as it was, rather than clearing it,
+  // and marks it stale. With no list on screen (a tab still loading), it fails
+  // as a first load does. waitMs: give up after that long (the reads that
+  // follow a close). Says whether it filled the list, failed, or was overtaken
+  // by a newer read -- an overtaken read touches nothing.
+  const load = useCallback(async (
+    status: EscalationStatus | 'all',
+    options: { keepOnFailure?: boolean; waitMs?: number } = {},
+  ): Promise<LoadOutcome> => {
     loadSeq.current += 1;
     const seq = loadSeq.current;
     const stale = () => seq !== loadSeq.current;
     try {
       const qs = status === 'all' ? '' : `?status=${status}`;
-      const response = await fetch(`${apiBase()}/api/pilot/escalations${qs}`, { credentials: 'include' });
-      const payload = (await response.json().catch(() => ({}))) as { escalations?: SafetyEscalation[]; error?: string };
-      if (stale()) return;
+      const url = `${apiBase()}/api/pilot/escalations${qs}`;
+      const init: RequestInit = { credentials: 'include' };
+      let response: Response;
+      let payload: { escalations?: SafetyEscalation[]; error?: string };
+      if (options.waitMs === undefined) {
+        response = await fetch(url, init);
+        payload = (await response.json().catch(() => ({}))) as typeof payload;
+      } else {
+        const answer = await fetchJsonWithin(url, init, options.waitMs);
+        response = answer.response;
+        payload = (answer.payload ?? {}) as typeof payload;
+      }
+      if (stale()) return { outcome: 'overtaken' };
       // A 2xx whose body would not parse, or carries no list, is a read that
       // did not come back -- not an empty queue.
       if (!response.ok || !Array.isArray(payload.escalations)) {
@@ -197,12 +263,21 @@ export default function EscalationsPage() {
       }
       setItems(payload.escalations);
       setErrorMessage('');
+      setListStale(false);
+      return { outcome: 'filled', escalations: payload.escalations };
     } catch (error) {
-      if (stale() || keepOnFailure) return;
+      if (stale()) return { outcome: 'overtaken' };
+      if (options.keepOnFailure && itemsRef.current !== null) {
+        setListStale(true);
+        return { outcome: 'failed' };
+      }
       setItems([]);
       // Never empty: the tiles and the list read this string to tell a failed
       // read from an empty one.
-      setErrorMessage((error instanceof Error && error.message) || 'Unable to load escalations.');
+      setErrorMessage(
+        (error instanceof Error && !(error instanceof NoAnswerInTime) && error.message) || 'Unable to load escalations.',
+      );
+      return { outcome: 'failed' };
     }
   }, []);
 
@@ -289,31 +364,34 @@ export default function EscalationsPage() {
       let response: Response | null = null;
       let payload: { ok?: boolean; error?: string } | null = null;
       try {
-        response = await fetch(`${apiBase()}/api/pilot/escalations`, {
+        const answer = await fetchJsonWithin(`${apiBase()}/api/pilot/escalations`, {
           method: 'POST',
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'resolve', escalation_id: escalationId, resolution_note: note }),
-        });
-        payload = (await response.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+        }, RESOLVE_WAIT_MS);
+        response = answer.response;
+        payload = answer.payload as { ok?: boolean; error?: string } | null;
       } catch {
-        // No answer reached this page: handled below as a lost reply.
+        // No answer reached this page, or none in time: handled below as a
+        // lost reply.
       }
       if (response && payload !== null && response.ok && payload.ok) {
         closeResolve();
         setActionMessage('Escalation resolved.');
-        await load(shownFilter.current);
+        await load(shownFilter.current, { waitMs: RESOLVE_WAIT_MS });
         return;
       }
-      if (response && payload !== null && !response.ok) {
+      // Only a 4xx is a refusal. A 5xx falls through to the lost reply below:
+      // after a server error, whether it was resolved is not known.
+      if (response && payload !== null && !response.ok && response.status < 500) {
         // An answered refusal: the list is read again, and the record checked
         // first, since the server also refuses a close because the escalation
         // is ALREADY resolved (by an earlier press whose reply was lost, or by
         // another admin). Then the record is what is said. Otherwise the
         // dialog stays open with the reason and the server's own words.
-        const refusedRead = await readEscalationStatus(escalationId);
-        await load(shownFilter.current, true);
-        if (refusedRead.kind === 'found' && refusedRead.status === 'resolved') {
+        const refusedRead = await rereadShownTab(escalationId, await readEscalationStatus(escalationId));
+        if (refusedRead.kind === 'found' && refusedRead.item.status === 'resolved') {
           closeResolve();
           setActionMessage('The record shows this escalation resolved.');
         } else {
@@ -321,13 +399,13 @@ export default function EscalationsPage() {
         }
         return;
       }
-      // A LOST REPLY (no answer, or one that could not be read): whether it
-      // was resolved is not known. Read the record again and say what it shows,
-      // not that this press did it: another admin may have.
+      // A LOST REPLY (no answer, none in time, a server error, or one that
+      // could not be read): whether it was resolved is not known. Read the
+      // record again and say what it shows, not that this press did it:
+      // another admin may have.
       setNoteRefusal('Not known whether it was resolved. Reading it again…');
-      const shown = await readEscalationStatus(escalationId);
-      await load(shownFilter.current, true);
-      if (shown.kind === 'found' && shown.status === 'resolved') {
+      const shown = await rereadShownTab(escalationId, await readEscalationStatus(escalationId));
+      if (shown.kind === 'found' && shown.item.status === 'resolved') {
         closeResolve();
         setActionMessage('The record shows this escalation resolved.');
       } else if (shown.kind === 'unreadable') {
@@ -337,7 +415,11 @@ export default function EscalationsPage() {
         // a deleted athlete leaves the list): that says nothing either way.
         setNoteRefusal('Still not known whether it was resolved: the list no longer shows this escalation. Your reason is still here.');
       } else {
-        setNoteRefusal('The record shows it is not resolved. Your reason is still here.');
+        // The server may still be working on a close whose reply was lost (no
+        // answer in time, a server error, a dropped connection), so an open
+        // record now is not its answer. Pressing Resolve again is safe: a
+        // refusal because it is already resolved reads the record.
+        setNoteRefusal('The record does not show it resolved yet. Your reason is still here.');
       }
     } finally {
       resolveBusyRef.current = false;
@@ -345,16 +427,51 @@ export default function EscalationsPage() {
     }
   }
 
-  /** The escalation as the record shows it now: its status, absent from a list that was read, or unreadable. */
-  async function readEscalationStatus(
-    escalationId: string,
-  ): Promise<{ kind: 'found'; status: EscalationStatus } | { kind: 'absent' } | { kind: 'unreadable' }> {
+  /*
+   * THE TAB ON SCREEN, READ AGAIN AFTER A CLOSE (ADMINRECS-2, 36-F14). If that
+   * read fails, the list read before stays, and the row of the escalation
+   * whose record was just read is set from that record: the page never says
+   * "resolved" beside a row that still reads open. A row that no longer fits
+   * the tab leaves the list, and the counts, taken from the list, follow. Only
+   * the newest read failing does this; a read overtaken by a newer one (a tab
+   * switch) touches nothing.
+   *
+   * Returns the newest word on the escalation, which the dialog then says, so
+   * it never contradicts the row: a record read that shows it resolved stands;
+   * otherwise a re-read that filled the list and holds the row is newer than
+   * the record read, and one that no longer holds a row the record put on
+   * this tab means it moved since -- not known which way. A record read that
+   * failed is answered by a re-read that holds the row.
+   */
+  async function rereadShownTab(escalationId: string, record: EscalationRecordRead): Promise<EscalationRecordRead> {
+    const tab = shownFilter.current;
+    const reread = await load(tab, { keepOnFailure: true, waitMs: RESOLVE_WAIT_MS });
+    if (reread.outcome === 'failed' && record.kind === 'found' && shownFilter.current === tab) {
+      const fresh = record.item;
+      setItems((current) => current?.flatMap((row) => {
+        if (row.escalation_id !== fresh.escalation_id) return [row];
+        return fitsTab(fresh.status, tab) ? [fresh] : [];
+      }) ?? current);
+    }
+    if (reread.outcome !== 'filled' || (record.kind === 'found' && record.item.status === 'resolved')) return record;
+    const listed = reread.escalations.find((row) => row.escalation_id === escalationId);
+    if (listed) return { kind: 'found', item: listed };
+    if (record.kind === 'found' && fitsTab(record.item.status, tab)) return { kind: 'absent' };
+    return record;
+  }
+
+  /** The escalation as the record shows it now: found, absent from a list that was read, or unreadable (no answer in time included). */
+  async function readEscalationStatus(escalationId: string): Promise<EscalationRecordRead> {
     try {
-      const response = await fetch(`${apiBase()}/api/pilot/escalations`, { credentials: 'include' });
-      const payload = (await response.json().catch(() => ({}))) as { escalations?: SafetyEscalation[] };
-      if (!response.ok || !Array.isArray(payload.escalations)) return { kind: 'unreadable' };
-      const found = payload.escalations.find((item) => item.escalation_id === escalationId);
-      return found ? { kind: 'found', status: found.status } : { kind: 'absent' };
+      const { response, payload } = await fetchJsonWithin(
+        `${apiBase()}/api/pilot/escalations`,
+        { credentials: 'include' },
+        RESOLVE_WAIT_MS,
+      );
+      const escalations = (payload as { escalations?: SafetyEscalation[] } | null)?.escalations;
+      if (!response.ok || !Array.isArray(escalations)) return { kind: 'unreadable' };
+      const found = escalations.find((item) => item.escalation_id === escalationId);
+      return found ? { kind: 'found', item: found } : { kind: 'absent' };
     } catch {
       return { kind: 'unreadable' };
     }
@@ -388,8 +505,9 @@ export default function EscalationsPage() {
 
   const isLoading = items === null;
   // The failed load empties `items`, so every figure counted from it would
-  // read 0. The tiles take the same test the list below already takes.
-  const listUnavailable = errorMessage !== '';
+  // read 0. The tiles take the same test the list below already takes. A list
+  // kept after a failed re-read is not current either, so they say that too.
+  const listUnavailable = errorMessage !== '' || listStale;
 
   return (
     <RoleSessionGate allowedRoles={['admin', 'coach']}>
@@ -430,6 +548,17 @@ export default function EscalationsPage() {
                 <div className="alert-body">
                   <p className="alert-title">Attention</p>
                   <p className="alert-msg">{errorMessage}</p>
+                </div>
+              </div>
+            ) : null}
+            {listStale && !errorMessage ? (
+              <div role="alert" className="alert alert--warning mt-[var(--s3)]">
+                <span className="alert-icon" aria-hidden="true">▲</span>
+                <div className="alert-body">
+                  <p className="alert-title">Attention</p>
+                  <p className="alert-msg">
+                    The list could not be read again. It shows what was read before, and may be out of date. Reload to retry.
+                  </p>
                 </div>
               </div>
             ) : null}
@@ -475,6 +604,8 @@ export default function EscalationsPage() {
                   if (tab.value === statusFilter) return;
                   // 9B-F2: the last tab's rows do not stand in for this one while it loads.
                   setItems(null);
+                  // A changed tab is a new read: the line about the last one goes.
+                  setListStale(false);
                   setStatusFilter(tab.value);
                 }}
                 className={`btn ${statusFilter === tab.value ? '' : 'btn--ghost'}`}
@@ -502,6 +633,13 @@ export default function EscalationsPage() {
               <div className="empty-glyph" aria-hidden="true">✕</div>
               <div className="empty-title">Escalations could not be loaded</div>
               <div className="empty-msg">The list above is unavailable, not empty. Reload to retry.</div>
+            </div>
+          ) : items.length === 0 && listStale ? (
+            // Not "nothing in this view": the read that would say so failed.
+            <div className="empty mt-[var(--s5)]">
+              <div className="empty-glyph" aria-hidden="true">✕</div>
+              <div className="empty-title">Escalations could not be read again</div>
+              <div className="empty-msg">This view is not known to be empty. Reload to retry.</div>
             </div>
           ) : items.length === 0 ? (
             <div className="empty mt-[var(--s5)]">
