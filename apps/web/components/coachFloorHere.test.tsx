@@ -355,6 +355,17 @@ describe('the workspace holds one floor read for the board and the line', () => 
     expect(tag('Fay Family')).toHaveAccessibleName('Fay Family, Marked present today');
   });
 
+  it('an answer that cannot be taken apart is a failed read, and Try again is not left stuck', async () => {
+    jest.useFakeTimers({ now: NOON });
+    const broken = { ok: true, get athletes(): never { throw new Error('unreadable'); } };
+    workspaceFetch({ floor: () => json(broken) });
+    await act(async () => { render(<CoachWorkspace />); });
+    await settle();
+    expect(strip()).toHaveTextContent('Who is on the floor could not be read.');
+    expect(within(strip()!).getByRole('button', { name: 'Try again' })).toBeEnabled();
+    expect(rack()).toHaveAccessibleName("Who's here: Not read");
+  });
+
   it('an older answer landing late is dropped', async () => {
     jest.useFakeTimers({ now: NOON });
     let release: (r: Response) => void = () => {};
