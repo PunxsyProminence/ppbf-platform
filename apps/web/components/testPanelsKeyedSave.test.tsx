@@ -13,6 +13,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import AthleticismTestsPanel from './AthleticismTestsPanel';
 import ImportedTestsPanel, { type ImportedTestInfo } from './ImportedTestsPanel';
 import MobilityTestsPanel from './MobilityTestsPanel';
+import { gymDayIso } from '@/src/lib/gymTime';
 
 const respond = (status: number, body: unknown) => ({ ok: status < 400, status, json: async () => body }) as Response;
 
@@ -84,7 +85,7 @@ describe('mobility panel', () => {
     await fill();
     postHandler = async () => {
       readBody = { ...MOBILITY, mobility_readings: [{ assessment_id: 'a1', protocol_id: 'ppbf-mobility-knee-to-wall', test_name: 'Knee-to-wall', test_active: true,
-        administered_on: new Date().toISOString().slice(0, 10), side: 'left', value: 9.5, unit: 'cm', method: 'tape_measure', assessor_role: 'coach', note: '', recorded_at: '2026-12-13T00:00:00.000Z' }] };
+        administered_on: gymDayIso() as string, side: 'left', value: 9.5, unit: 'cm', method: 'tape_measure', assessor_role: 'coach', note: '', recorded_at: '2026-12-13T00:00:00.000Z' }] };
       return respond(500, {});
     };
     await click('Save mobility reading');
