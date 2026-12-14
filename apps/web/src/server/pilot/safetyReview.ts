@@ -1,4 +1,8 @@
-import { getOrganizationViolations, type ComplianceViolation } from './compliance';
+import {
+  COMPLIANCE_VIOLATION_OPEN_STATUSES,
+  getOrganizationViolations,
+  type ComplianceViolation,
+} from './compliance';
 import { query } from './db';
 import { listEscalations, type SafetyEscalationRow } from './escalationLadder';
 import { listOpenSafetyFlags, type SafetyFlagRow } from './safetyFlags';
@@ -22,10 +26,10 @@ import { listTrainingHolds, type TrainingHoldRow } from './trainingHolds';
  * without clicking between four pages.
  *
  * It is NOT "everything open", and the phrase is avoided deliberately: the
- * compliance-violations feed is capped (VIOLATION_ROLLUP_READ_LIMIT) and
- * filtered to open statuses after that cap. `violationsTruncated` carries
- * that fact to the caller so the screen states its window instead of
- * implying it has none.
+ * compliance-violations feed is filtered to the open statuses first and then
+ * capped to the newest VIOLATION_ROLLUP_READ_LIMIT of them.
+ * `violationsTruncated` carries "more open than that" to the caller so the
+ * screen states its window instead of implying it has none.
  *
  * Each item is enriched with athlete_name (none of the four source tables
  * carry it) via one extra roster read, not by widening any of the four
@@ -73,20 +77,16 @@ export interface SafetyReviewFlagItem
 }
 
 /**
- * How many compliance violations the rollup reads before filtering to the
- * open ones.
+ * How many OPEN compliance violations the rollup reads.
  *
  * This is the one capped feed of the four. Holds, escalations and the
- * gate-failure query all read the organization entire; getOrganizationViolations
- * is `order by created_at desc limit N`, and the filter to open statuses
- * happens HERE, after the cap. Cap first, filter second: an open violation
- * older than the newest N never reaches the status filter at all.
- *
- * Widening the read is a separate product decision (it needs a pager or a
- * status-filtered query, neither of which belongs in a rollup). What this
- * module owes its callers meanwhile is the truth that the feed was cut --
- * hence the +1 probe below and `violationsTruncated`, so no screen can call
- * this list "everything open".
+ * gate-failure query all read the organization entire. The violations are
+ * asked for by status first (the open ones, COMPLIANCE_VIOLATION_OPEN_STATUSES)
+ * and cut to the newest N after that, so a newer closed violation never hides
+ * an open one (9B-F1). A gym with more than N open violations is still cut, and
+ * says so: the +1 probe below and `violationsTruncated` carry "more open than
+ * this rollup read" to the screen. The older open ones show here as the newer
+ * ones are closed.
  */
 export const VIOLATION_ROLLUP_READ_LIMIT = 200;
 
@@ -97,9 +97,9 @@ export interface OrganizationSafetyReview {
   openViolations: SafetyReviewViolationItem[];
   /** Open safety flags, worst first (listOpenSafetyFlags' own order). Uncapped. */
   openFlags: SafetyReviewFlagItem[];
-  /** The cap applied to the compliance-violations feed before status filtering. */
+  /** The cap applied to the open compliance violations. */
   violationsReadLimit: number;
-  /** True when the gym holds more violations than the rollup read. */
+  /** True when the gym holds more OPEN violations than the rollup read. */
   violationsTruncated: boolean;
 }
 
@@ -157,17 +157,18 @@ async function getOrganizationFailingGateEvaluations(organizationId: string): Pr
   );
 }
 
-const OPEN_VIOLATION_STATUSES = new Set<ComplianceViolation['status']>(['new', 'acknowledged', 'escalated']);
-
 export async function getOrganizationSafetyReview(organizationId: string): Promise<OrganizationSafetyReview> {
   const [holds, gateFailures, escalations, violations, athleteNames, flags] = await Promise.all([
     listTrainingHolds(organizationId, { status: 'active' }),
     getOrganizationFailingGateEvaluations(organizationId),
     listEscalations(organizationId, {}),
-    // One row past the cap, so the count itself tells us whether the gym holds
-    // more than this rollup read. Same probe intake.ts and painReportAlert.ts
-    // already use for their own capped reads.
-    getOrganizationViolations(organizationId, { limit: VIOLATION_ROLLUP_READ_LIMIT + 1 }),
+    // The open ones only, then the cut. One row past the cap, so the count
+    // itself tells us whether the gym holds more open violations than this
+    // rollup read. Same probe intake.ts and painReportAlert.ts already use.
+    getOrganizationViolations(organizationId, {
+      statuses: COMPLIANCE_VIOLATION_OPEN_STATUSES,
+      limit: VIOLATION_ROLLUP_READ_LIMIT + 1,
+    }),
     query<{ athlete_id: string; full_name: string }>(
       `select athlete_id, full_name from pilot.athletes where organization_id = $1`,
       [organizationId],
@@ -197,7 +198,6 @@ export async function getOrganizationSafetyReview(organizationId: string): Promi
       .filter((escalation) => escalation.status !== 'resolved')
       .map((escalation) => ({ ...escalation, athlete_name: nameFor(escalation.athlete_id) })),
     openViolations: violationsInWindow
-      .filter((violation) => OPEN_VIOLATION_STATUSES.has(violation.status))
       .map((violation) => ({ ...violation, athlete_name: nameFor(violation.athlete_id) })),
     openFlags: flags.map((flag) => ({
       flag_id: flag.flag_id,
