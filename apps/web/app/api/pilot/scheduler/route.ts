@@ -36,6 +36,7 @@ import {
   listRegisteredAthleteIdsForClass,
   listSchedulerStore,
   markSchedulerRegistrationReviewed,
+  parseSchedulerReadScope,
   registerForClassTransactionally,
   resolveSchedulerCoachingRequest,
   restoreSchedulerClass,
@@ -954,7 +955,13 @@ export async function GET(request: NextRequest) {
        (board, normalizeRole) still answer first. */
     requireRole(principal, ['athlete', 'parent', 'coach', 'organization_admin', 'admin']);
 
-    const store = await listSchedulerStore(actor.organizationId);
+    /* What this read covers (SCHEDWIN-1): the whole history unless the screen
+       asks for less; a bad ask is a 400 here, before anything is read. The
+       store is narrowed in SQL; every role filter and projection below runs on
+       it unchanged, so a narrowed answer is a subset of the whole one. The seat
+       count stays whole too: a class read comes with all of its registrations. */
+    const scope = parseSchedulerReadScope(request.nextUrl.searchParams);
+    const store = await listSchedulerStore(actor.organizationId, scope);
     const [parentAthleteIds, coachAthleteIds] = await Promise.all([
       getParentAthleteIds(actor),
       getCoachAthleteIds(actor),
