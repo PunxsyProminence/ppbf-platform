@@ -33,8 +33,8 @@ One PR. No role, gate, reader, request body or stored record changes. MIGRATIONS
   coach sees neither the notes nor any line saying they are kept.
 - Fix: while the account is not confirmed and older notes are held for this run, show one line, with no
   words of the notes and no earlier class:
-  `Earlier notes on this screen are kept. They show again once the page has checked who is signed in.`
-  (wording PROPOSED). Once the account is confirmed the block shows as now. A drop to a different
+  `Earlier notes are kept. They show again once the page has checked it is still you.`
+  (Overwatch's wording in its GO on #2735). Once the account is confirmed the block shows as now. A drop to a different
   account still clears them through the existing generation handler (`:1351-1365`), so the line goes too.
 
 ## 33A-F2: a stale "no sessions you can read" line on the attempt log: CONFIRMED

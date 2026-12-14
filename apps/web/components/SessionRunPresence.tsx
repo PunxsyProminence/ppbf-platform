@@ -211,6 +211,9 @@ function holdAlertKey(athleteId: string): string {
   return `hold${KEY_JOIN}${athleteId}`;
 }
 
+/** Said under a waiting tap that marks an athlete here (CLASSLINE-1, 33A-F1). */
+export const HOLDS_CHECKED_ON_SAVE = 'Holds and restrictions are checked when it saves.';
+
 /** One kept here tap not yet answered: whom it marks, and how. */
 type AskedTap = { save: object; athleteId: string; present: boolean };
 
@@ -950,7 +953,10 @@ export default function SessionRunPresence({
                         </div>
                         {waiting ? (
                           <p id={`${headingId}-waiting-${athlete.athlete_id}`} className="t-body mt-[var(--s1)] text-[color:var(--brass-300)]">
-                            {`${here ? 'Marked here' : 'Unmarked here'}: not saved yet. This page keeps sending it while it stays open.`}
+                            {/* CLASSLINE-1 (33A-F1): the hold and the restriction are read only when a tap marking
+                                an athlete here lands, so a waiting one says so. It warns and blocks nothing
+                                (OD-2026-10-06-024 Q1); once it saves, the real answer shows as before. */}
+                            {`${here ? 'Marked here' : 'Unmarked here'}: not saved yet. This page keeps sending it while it stays open.${here ? ` ${HOLDS_CHECKED_ON_SAVE}` : ''}`}
                           </p>
                         ) : null}
                         {fromRegister ? (
