@@ -17,7 +17,7 @@ Labels: OBSERVED (read in code or data, with file:line, or computed from the nam
    - `week` is the map's week.
    - Ordinals run 1..n per block in week, weekday, morning-then-evening order, so every reader that orders by ordinal shows morning first.
    - `block_session_id` stays blank (the importer mints it per track version, `contentImport/datasets/trainingTracks.ts:45`).
-   - Block 1 and every other track are untouched.
+   - Block 1 (which has no session rows, on main or here) and every other track are untouched: checked by script, every other line of the sessions file and the tracks and blocks files are the same bytes as main.
    - `topic`, `lighter_week` and `page_name` have no column in the table (`infra/azure/pilot_slice_postgres_training_tracks_migration.sql:143-162`) and are not carried.
 2. **`day` text (03:11Z item 2):**
    - On a day with two rows: `Monday morning` (slot AM) and `Monday evening` (slot PM).
@@ -76,23 +76,23 @@ Distinct pages opened: 29. Unresolved `NEW-` names: none.
    - the four pages above are opened by no day;
    - the weakest-topic weeks open `wtp_c2c4bec001a56b`.
 
-   **Shown failing on main first:** main has one row a day, and Scenario C has live Wednesday then live Thursday (`wtp_c4ce7036fc104d` step 2, `wtp_43010f10a6b0b3` step 2, both controlled_sparring typed lines).
-2. **New pg case** in `athletePlanProgress.pg.test.ts`:
-   - load the committed package through `runApply`;
-   - start an athlete on the plan and mark two sessions;
-   - load a package whose block 3 sessions differ (a new track version);
-   - assert the athlete's progress read shows the same days and marks as before, while a new start gets the new version.
+   **Shown failing on main first:** with main's rows, 4 of its 9 cases fail (both seven-day cases, Scenario C's live days, and the unopened pages / weakest weeks); Scenario B's live-day case passes on main, as Friday is already its only live day. Main has one row a day, and Scenario C has live Wednesday then live Thursday (`wtp_c4ce7036fc104d` step 2, `wtp_43010f10a6b0b3` step 2, both controlled_sparring typed lines).
+2. **New pg case** in `athletePlanProgress.pg.test.ts` (as built):
+   - load a small fixture package (one track, one block, two sessions, with its stage and templates) through the importer's own `planImport` and `applyImport`;
+   - put an athlete on that version's block and mark one session (rows written as the suite's other cases write them, not through the start and mark routes);
+   - load the same package with the day map's shape (a morning and an evening row on one day): a new track version;
+   - assert the athlete's progress read is exactly what it was before the load, and that a block taken from the new version reads the new rows.
 
-   Negative control: deleting the old version's sessions in the test (a mutation) fails it. This case passes on main too: it proves existing behaviour the brief asks to see.
+   Negative control: deleting the old version's sessions (a mutation) fails it. It does not call the real start path (`athleteTrackStart.ts` picks the current active version; `startableTracks.ts` admits only listed lineages, so a fixture track cannot be started there). This case passes on main too: it proves existing behaviour the brief asks to see.
 3. **Suites that pin these rows, updated:**
    - `backbone-export-amateur-pro.test.ts` and `apContentPackage.pg.test.ts` pin 498 block sessions for lane AP's tracks; that becomes 745 (498 - 455 + 702, INFERRED until run).
    - `classPlans.pg.test.ts` counts sessions from the file.
    - `class-plans/page.test.tsx`: one assertion added that the list reads "sessions".
    - Also: `content:validate` for training-tracks and workout-templates, and the importer plan on a real Postgres (main's files loaded, then this branch's): training-tracks 1 new version, 0 rejected.
-4. **Note:** `scripts/backbone-export-amateur-pro.mjs` regenerates this track from the Backbone (`BLOCKS_BY_TRACK`, line 86); a re-run would overwrite these rows, as PR a noted for the templates.
+4. **Note:** `scripts/backbone-export-amateur-pro.mjs` regenerates this track from the Backbone (`BLOCKS_BY_TRACK`). A re-run refuses over these rows and names them; `--allow-overwrite` would put the Backbone's rows back. One comment line says so in the script. Its frozen-Backbone case (`backbone-export-amateur-pro.test.ts`, skipped where the owner's frozen folder is absent, as in CI) expects an exact refusal naming only lane W4-8's rows and a byte-for-byte regeneration, so it will not hold over this lane's rows as written.
 
 ## 7. Order, size and collisions
 
-- Built after PR a, PR c (#2753), PR d and PR d part 2 merge, from a fresh origin/main: every row names a template lineage, which "at plan ... must have a current, active version in the organization" (`contentImport/specs/trainingTracks.ts:323`), so the 15 new pages must be in the seed first.
+- Built on a branch that holds #2748, #2753, #2758 and #2762 (App Overwatch's GO on #2749, 04:17Z); a later head of any of them is merged in before READY. It merges last, after the production load: every row names a template lineage, which "at plan ... must have a current, active version in the organization" (`contentImport/specs/trainingTracks.ts:323`), so the 15 new pages must be loaded first.
 - About 700 changed CSV lines (blocks 2 and 3 rewritten), one line of app text, and about 200 lines of tests. That is over the 400-line guide, but it is seed rows, and 03:31Z asks for both scenarios in one PR.
 - No open PR touches `seed_track_block_sessions.csv` or `class-plans/page.tsx` (checked against all 29 open PRs, 2026-12-14; re-checked before the first push).

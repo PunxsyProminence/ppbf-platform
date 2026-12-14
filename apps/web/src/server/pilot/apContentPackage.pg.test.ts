@@ -4,7 +4,8 @@
 // lane YR's youth and recreational rows.
 //
 // What this pins, each a way adding the 66 templates, 14 tracks, 16 blocks and
-// 498 block sessions could have gone wrong:
+// 498 block sessions could have gone wrong (lane P1CONTENT-1 has since made them
+// 81 templates and 745 block sessions; the counts are pinned below):
 //   - lane AP's rows are the only new ones (counted from the files); every
 //     template, track, script and drill from before stays unchanged;
 //   - a Backbone JSON cell is stored as written, the block weeks the Backbone
