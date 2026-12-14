@@ -217,4 +217,22 @@ describe('ADMINFORMS-1a: refusals and lost replies', () => {
     expect(await screen.findByText(/could not be read again to check/)).toBeTruthy();
     expect(screen.queryByText('Saved.')).toBeNull();
   });
+
+  it('after a lost reply the form still holds the old version, so a second press is refused and worded for both cases', async () => {
+    let posts = 0;
+    mockServer({
+      post: () => {
+        posts += 1;
+        return posts === 1
+          ? reply(500, {})
+          : reply(409, { error: 'This item changed after you opened it, possibly by your own last save. Open it again to see what is stored.' });
+      },
+    });
+    await openPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Training gloves' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save item' }));
+    await screen.findByText(/not known whether this saved/);
+    fireEvent.click(screen.getByRole('button', { name: 'Save item' }));
+    expect(await screen.findByText(/possibly by your own last save/)).toBeTruthy();
+  });
 });

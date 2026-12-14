@@ -287,4 +287,16 @@ describe('ADMINFORMS-1a: add versus change', () => {
     expect(mockUpdate).not.toHaveBeenCalled();
     expect(mockAudit).not.toHaveBeenCalled();
   });
+
+  it('answers 400 "out of date", not a masked 500, for a body that is not an object', async () => {
+    const response = await POST(
+      new NextRequest('http://localhost/api/pilot/admin/gear', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: 'null',
+      }),
+    );
+    expect(response.status).toBe(400);
+    expect(mockUpsert).not.toHaveBeenCalled();
+  });
 });

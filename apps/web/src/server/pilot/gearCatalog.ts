@@ -254,6 +254,9 @@ export const ITEM_GONE = 'That item no longer exists.';
 const VERSION_SHAPE = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}(:?\d{2})?)$/;
 
 export function parseSaveMode(body: Record<string, unknown>): SaveMode {
+  if (!body || typeof body !== 'object') {
+    throw new ValidationError(OUT_OF_DATE_PAGE);
+  }
   if (body.mode === 'create') {
     return { mode: 'create' };
   }

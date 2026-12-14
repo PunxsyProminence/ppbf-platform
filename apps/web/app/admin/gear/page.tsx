@@ -209,6 +209,7 @@ function GearCatalogueConsole() {
     if (item) {
       openItem(item);
     } else {
+      setConflictId(null);
       setSaveError(fresh ? 'That item is not in the catalogue.' : 'The catalogue could not be read, so what is stored is not known.');
     }
   }
@@ -331,7 +332,7 @@ function GearCatalogueConsole() {
           </h2>
           {editingVersion !== null ? (
             <button
-              type="button" onClick={resetForm}
+              type="button" onClick={resetForm} disabled={isSaving}
               className="mt-2 inline-flex min-h-[44px] items-center border-2 border-[var(--black)] bg-[var(--canvas-tan)] px-3 text-xs font-bold uppercase tracking-[0.12em]"
             >
               Start a new item
@@ -535,6 +536,7 @@ function GearCatalogueConsole() {
                 {item.description ? <p className="mt-1 leading-6">{item.description}</p> : null}
                 <button
                   type="button" aria-label={`Edit ${item.name}`}
+                  disabled={isSaving}
                   onClick={() => openItem(item)}
                   className="mt-2 inline-flex min-h-[44px] items-center border-2 border-[var(--black)] bg-[var(--canvas-tan)] px-3 text-xs font-bold uppercase tracking-[0.12em]"
                 >
