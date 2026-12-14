@@ -1653,6 +1653,25 @@ describe('FILMCAP-1: a held file and the take it belongs to', () => {
     expect(screen.getByRole('button', { name: 'Record Example for Shadow' })).toBeDisabled();
   });
 
+  test('FILMCAP-1 after Save to this phone the panel no longer says it is not saved yet', async () => {
+    await holdOne();
+    expect(screen.getByTestId('held-recording')).toHaveTextContent(/not saved to your phone yet/);
+    stubSaveToPhone();
+    fireEvent.click(screen.getByRole('button', { name: 'Save to this phone' }));
+    const held = screen.getByTestId('held-recording');
+    expect(held).toHaveTextContent('Save to this phone was pressed. Check that the copy is on your phone before you discard it here or close this page.');
+    expect(held).not.toHaveTextContent(/not saved to your phone yet/);
+  });
+
+  test('FILMCAP-1 hold, then discard: no alert is left about the file that is gone', async () => {
+    await holdOne();
+    expect(screen.getByRole('alert')).toHaveTextContent('down');
+    jest.spyOn(window, 'confirm').mockReturnValue(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard recording' }));
+    await waitFor(() => expect(screen.queryByTestId('held-recording')).toBeNull());
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   test('FILMCAP-1 after a save the discard question asks to check the copy', async () => {
     await holdOne();
     const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);

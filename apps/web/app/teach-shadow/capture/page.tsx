@@ -715,8 +715,10 @@ export default function TeachShadowCapturePage() {
                 A recording did not upload. It is being kept on this page ({(held.file.size / (1024 * 1024)).toFixed(1)} MB
                 {held.context.marksOn
                   ? held.context.cameraAngle ? `, ${ANGLE_WORDS[held.context.cameraAngle]}` : ''
-                  : held.context.cameraView ? `, ${held.context.cameraView}` : ''}) and nothing has been thrown away. It is
-                not saved to your phone yet: use Save to this phone, and do not close or reload this page until you have.
+                  : held.context.cameraView ? `, ${held.context.cameraView}` : ''}) and nothing has been thrown away.{' '}
+                {heldSavedToPhone
+                  ? 'Save to this phone was pressed. Check that the copy is on your phone before you discard it here or close this page.'
+                  : 'It is not saved to your phone yet: use Save to this phone, and do not close or reload this page until you have.'}
               </p>
               {!take || take.capture_take_id !== held.context.captureTakeId ? (
                 <p role="status" className="t-body mt-[var(--s2)]" data-testid="held-take-closed">

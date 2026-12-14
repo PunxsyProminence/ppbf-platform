@@ -389,6 +389,27 @@ describe('FILMCAP-1: a failed upload keeps the recording', () => {
     expect((screen.getByLabelText(/what this is/i) as HTMLInputElement).value).toBe('Southpaw counters');
   });
 
+  test('FILMCAP-1 after Save to this phone the panel no longer says it is not saved yet', async () => {
+    await holdOne();
+    stubSaveToPhone();
+    fireEvent.click(screen.getByRole('button', { name: 'Save to this phone' }));
+    const held = screen.getByTestId('held-recording');
+    expect(held).toHaveTextContent('Save to this phone was pressed. Check that the copy is on your phone before you discard it here or close this page.');
+    expect(held).not.toHaveTextContent(/not saved to your phone yet/);
+  });
+
+  test('FILMCAP-1 hold, press Record, discard: no alert is left about the file that is gone', async () => {
+    await holdOne();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record for Film Study' }));
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(/still being kept/);
+    jest.spyOn(window, 'confirm').mockReturnValue(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard recording' }));
+    await waitFor(() => expect(screen.queryByTestId('held-recording')).toBeNull());
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   test('FILMCAP-1 the saved file is named for Film Study, never shadow-capture', async () => {
     await holdOne();
     const clicked = stubSaveToPhone();

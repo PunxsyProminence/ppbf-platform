@@ -250,8 +250,10 @@ export default function FilmStudyCapturePage() {
                 A recording of {heldAthleteName ?? 'the athlete it was recorded for'}
                 {held.context.title.trim() ? <>, &ldquo;{held.context.title.trim()}&rdquo;,</> : null} did not upload. It is
                 being kept on this page ({(held.file.size / (1024 * 1024)).toFixed(1)} MB) and nothing has been thrown
-                away. It is not saved to your phone yet: use Save to this phone, and do not close or reload this page
-                until you have.
+                away.{' '}
+                {heldSavedToPhone
+                  ? 'Save to this phone was pressed. Check that the copy is on your phone before you discard it here or close this page.'
+                  : 'It is not saved to your phone yet: use Save to this phone, and do not close or reload this page until you have.'}
               </p>
               <div className="mt-[var(--s3)] flex flex-wrap gap-[var(--s3)]">
                 <button

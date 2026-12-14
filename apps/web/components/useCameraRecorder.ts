@@ -288,7 +288,11 @@ export function useCameraRecorder<TContext>({
     setHeldSavedToPhone(true);
   }, [savedFileName]);
 
-  const discardHeld = useCallback(() => holdRecording(null), [holdRecording]);
+  // Whatever was said about the file (its failed upload, Record waiting on it) goes with it.
+  const discardHeld = useCallback(() => {
+    holdRecording(null);
+    setErrorMessage('');
+  }, [holdRecording]);
 
   const start = useCallback(async (context: TContext) => {
     /*
