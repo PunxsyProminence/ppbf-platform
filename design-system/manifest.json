@@ -348,7 +348,7 @@
       "group": "Components",
       "name": "Class board",
       "subtitle": "The coach's live chalkboard: board, step lines, chalk tray, running step, stopwatch, brass plate, in every state. Generated from apps/web/components/class-board; do not hand-edit.",
-      "bytes": 144116
+      "bytes": 145060
     },
     {
       "path": "components/forms.html",

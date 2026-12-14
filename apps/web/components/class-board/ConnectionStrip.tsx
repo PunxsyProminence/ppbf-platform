@@ -9,7 +9,8 @@ import { W } from './words';
  */
 export type StripState =
   | { kind: 'offline'; since: Date | string | null; kept: number }
-  | { kind: 'readFailed'; what: string }
+  /** `aboutPeople`: the read was about athletes, so the board shows nobody as clear meanwhile. */
+  | { kind: 'readFailed'; what: string; aboutPeople?: boolean }
   | { kind: 'back'; saved: number; refused: number };
 
 export function ConnectionStrip({ state, onRetry }: { state: StripState; onRetry?: () => void }) {
@@ -18,7 +19,7 @@ export function ConnectionStrip({ state, onRetry }: { state: StripState; onRetry
     const since = state.since ? formatGymTimeOfDay(state.since) : null;
     text = [since ? W.noWifi(since) : W.noWifiNoTime, state.kept > 0 ? W.keptTaps(state.kept) : ''].filter(Boolean).join(' ');
   } else if (state.kind === 'readFailed') {
-    text = W.readFailed(state.what);
+    text = state.aboutPeople ? `${W.readFailed(state.what)} ${W.nobodyMarkedFine}` : W.readFailed(state.what);
   } else {
     text = [W.backOnline, state.saved > 0 ? W.tapsSaved(state.saved) : '', state.refused > 0 ? W.tapsRefused(state.refused) : ''].filter(Boolean).join(' ');
   }

@@ -7,7 +7,9 @@ import { GLYPH, W } from './words';
  * channel. `count: null` is a failed read: "Not checked", never 0
  * (PACKAGE.md, failed-read table).
  */
-export function Bag({ count, urgent = false, onPress }: { count: number | null; urgent?: boolean; onPress?: () => void }) {
+export function Bag({ count: given, urgent = false, onPress }: { count: number | null; urgent?: boolean; onPress?: () => void }) {
+  /* A count that is not a whole number of things is not a reading. */
+  const count = given != null && Number.isInteger(given) && given >= 0 ? given : null;
   const tone = count == null || count === 0 ? 'plain' : urgent ? 'red' : 'yellow';
   const name = count == null ? W.needsYouNotChecked : `${W.needsYouSr(count)}${tone === 'red' ? ` ${W.needsYouUrgent}` : ''}`;
   const inner = (

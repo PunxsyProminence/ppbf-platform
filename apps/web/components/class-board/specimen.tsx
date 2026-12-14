@@ -18,6 +18,7 @@ import {
   StepNow,
   Stopwatch,
   type CheckState,
+  type Pending,
   type ClockFace,
   type DialReading,
   type LastKnown,
@@ -86,11 +87,11 @@ function Safety({ people, reads }: { people: Person[]; reads: Reads }) {
     </>
   );
 }
-function RackOf({ people, reads, kept }: { people: Person[]; reads: Reads; kept?: string }) {
+function RackOf({ people, reads, pending = {} }: { people: Person[]; reads: Reads; pending?: Record<string, Pending> }) {
   return (
     <Rack here={reads === 'failed' ? null : people.filter((p) => p.here).length} of={reads === 'failed' ? null : people.length}>
       {people.map((p) => (
-        <NameTag key={p.n} name={p.n} presence={p.n === kept ? 'kept' : p.here ? 'here' : 'away'} flag={p.flag ?? null} flagsRead={reads === 'ok'} onPress={NOOP} />
+        <NameTag key={p.n} name={p.n} saved={p.here} pending={pending[p.n]} flag={p.flag ?? null} flagsRead={reads === 'ok'} onPress={NOOP} />
       ))}
     </Rack>
   );
@@ -101,7 +102,7 @@ function Dials({ reads, people }: { reads: Reads; people: Person[] }) {
     <div className="cb-dials">
       <Dial label="Here" reading={r(people.filter((p) => p.here).length, people.length)} onPress={NOOP} />
       <Dial label="Seats" reading={r(people.length, 16)} onPress={NOOP} />
-      <Dial label="Readings" reading={r(8, 12)} onPress={NOOP} />
+      <Dial label="Readings" reading={r(8, people.length)} onPress={NOOP} />
     </div>
   );
 }
@@ -144,7 +145,7 @@ function Running({ id, caption, i, face, pace, paused, stale, bare, alert, strip
         <ClassBoard
           title="Week 1 Monday"
           safety={bare ? undefined : <Safety people={PEOPLE} reads={reads} />}
-          alert={alert || reads === 'failed' ? <AlertRow alert={{ kind: 'Pain report', who: 'Cruz' }} failed={reads === 'failed' ? { at: LAST_GOOD } : undefined} onOpen={NOOP} /> : undefined}
+          alert={alert || reads === 'failed' ? <AlertRow alert={{ kind: 'pain', who: 'Cruz' }} failed={reads === 'failed' ? { at: LAST_GOOD } : undefined} onOpen={NOOP} /> : undefined}
           strip={strip ? <ConnectionStrip state={strip} onRetry={NOOP} /> : undefined}
           tray={<ChalkTray steps={tray(i)} />}
         >
@@ -232,7 +233,7 @@ function Page() {
           <BrassButton variant="tab" label="Tap again to end" armed />
         </div>
       </div>
-      <Before id="before" caption="Before class" people={PEOPLE} reads="ok" />
+      <Before id="before" caption="Before class: Ivy kept for wifi, Lou refused and back on its saved side" people={PEOPLE} reads="ok" pending={{ Ivy: 'kept', Lou: 'refused' }} />
       <Before id="many" caption="Before class: sixteen names, eight flagged, every one reachable" people={MANY} reads="ok" />
       <Before id="before-fail" caption="Before class, nothing could be read: no number, no clear" people={PEOPLE} reads="failed" />
       <Running id="run" caption="Running, the coach's round timer set" i={3} face={{ kind: 'round', n: 1, of: 2, leftSeconds: 145, ofSeconds: 180, rest: false }} pace="2 min behind" />
@@ -245,7 +246,7 @@ function Page() {
       <Running id="bare" caption="Running, with no contact level and no coach notes (ruling 7)" i={4} face={{ kind: 'plan', leftSeconds: 385, ofSeconds: 480 }} pace="On time" bare />
       <Running id="alert" caption="Running, a new alert in its own row" i={3} face={{ kind: 'round', n: 1, of: 2, leftSeconds: 145, ofSeconds: 180, rest: false }} pace="2 min behind" alert />
       <Running id="wifi" caption="Running, no wifi: taps kept, not saved yet" i={2} face={{ kind: 'plan', leftSeconds: 200, ofSeconds: 420 }} pace="On time" strip={{ kind: 'offline', since: LAST_GOOD, kept: 2 }} />
-      <Running id="fail" caption="Running, the reads failed: last known names with their time" i={3} face={{ kind: 'round', n: 2, of: 2, leftSeconds: 64, ofSeconds: 180, rest: false }} stale strip={{ kind: 'readFailed', what: 'Readings' }} reads="failed" />
+      <Running id="fail" caption="Running, the reads failed: last known names with their time" i={3} face={{ kind: 'round', n: 2, of: 2, leftSeconds: 64, ofSeconds: 180, rest: false }} stale strip={{ kind: 'readFailed', what: 'Readings', aboutPeople: true }} reads="failed" />
       <Message id="after" caption="After class">
         <BoardMessage
           heading="Week 1 Monday is done"
@@ -264,7 +265,7 @@ function Page() {
   );
 }
 
-function Before({ id, caption, people, reads }: { id: string; caption: string; people: Person[]; reads: Reads }) {
+function Before({ id, caption, people, reads, pending }: { id: string; caption: string; people: Person[]; reads: Reads; pending?: Record<string, Pending> }) {
   return (
     <Room
       id={id}
@@ -285,7 +286,7 @@ function Before({ id, caption, people, reads }: { id: string; caption: string; p
           </div>
         </ClassBoard>
       }
-      rack={<RackOf people={people} reads={reads} />}
+      rack={<RackOf people={people} reads={reads} pending={pending} />}
       shelf={
         <>
           <Dials reads={reads} people={people} />

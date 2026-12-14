@@ -11,7 +11,8 @@ import { GLYPH, W } from './words';
  * row stays with the time it was read, and the row says it could not check
  * (PACKAGE.md, failed-read table). With no alert and no failure it draws nothing.
  */
-export type Alert = { kind: string; who: string; count?: number };
+/* A known kind only, never free text, so report words cannot reach the board (OD-2026-11-23-006). */
+export type Alert = { kind: keyof typeof W.alertKind; who: string; count?: number };
 
 export function AlertRow({ alert, failed, onOpen }: { alert?: Alert | null; failed?: { at?: Date | string }; onOpen?: () => void }) {
   if (!alert && !failed) return null;
@@ -22,8 +23,8 @@ export function AlertRow({ alert, failed, onOpen }: { alert?: Alert | null; fail
       <p>
         {alert ? (
           <>
-            <small>{at ? `${W.lastKnown(at)}:` : `${GLYPH.stop} ${W.newAlert(count)}`}</small>
-            {`${alert.kind}: ${alert.who}${count > 1 ? W.andMore(count - 1) : ''}`}
+            <small>{failed ? `${at ? W.lastKnown(at) : W.lastKnownShort}:` : `${GLYPH.stop} ${W.newAlert(count)}`}</small>
+            {`${W.alertKind[alert.kind]}: ${alert.who}${count > 1 ? W.andMore(count - 1) : ''}`}
           </>
         ) : null}
         {failed ? <span className="cb-alert__failed">{`${GLYPH.unknown} ${W.alertsNotChecked}`}</span> : null}

@@ -21,8 +21,12 @@ export type LastKnown = { at: Date | string; stopped: string[]; held: string[] }
 
 const lastKnownText = (k: LastKnown) => {
   const at = formatGymTimeOfDay(k.at);
-  const names = [...k.stopped.map((n) => `${GLYPH.stop} ${n}`), ...k.held.map((n) => `${GLYPH.hold} ${n}`)].join(', ');
-  return `${at ? W.lastKnown(at) : W.lastKnownShort}: ${names}`;
+  /* The words go with the glyphs (ruling 4): "▲ No sparring: Dee; ‖ Contact hold, your call: Jax". */
+  const parts = [
+    k.stopped.length ? `${GLYPH.stop} ${W.noSparring}: ${k.stopped.join(', ')}` : '',
+    k.held.length ? `${GLYPH.hold} ${W.holdYourCall}: ${k.held.join(', ')}` : '',
+  ].filter(Boolean);
+  return `${at ? W.lastKnown(at) : W.lastKnownShort}: ${parts.length ? parts.join('; ') : W.nobodyFlagged}`;
 };
 
 function Shell({ className, label, onPress, children }: { className: string; label: string; onPress?: () => void; children: ReactNode }) {
@@ -45,7 +49,7 @@ export function SafetyTag(props: SafetyTagProps) {
   if (props.kind === 'notRead') {
     const text = props.lastKnown ? lastKnownText(props.lastKnown) : W.holdsNeverRead;
     return (
-      <Shell className="cb-stag cb-stag--stop" label={`${W.holdsNotRead}. ${text}`} onPress={props.onPress}>
+      <Shell className="cb-stag cb-stag--stop" label={props.lastKnown ? `${W.holdsNotRead}. ${text}` : W.holdsNeverRead} onPress={props.onPress}>
         <b>{`${GLYPH.unknown} ${W.holdsNotRead}`}</b>
         <span>{props.lastKnown ? text : W.checkFirst}</span>
       </Shell>

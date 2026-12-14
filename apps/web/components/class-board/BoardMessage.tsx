@@ -37,8 +37,8 @@ export function BoardMessage({
       <H className="cb-msg__h">{heading}</H>
       {numbers.length ? (
         <ul className="cb-msg__big">
-          {numbers.map((n) => (
-            <li key={n.label}>
+          {numbers.map((n, i) => (
+            <li key={i}>
               <b className={n.value == null ? 'cb-msg__nr' : undefined}>{n.value ?? W.dialNotRead}</b>
               {n.label}
             </li>

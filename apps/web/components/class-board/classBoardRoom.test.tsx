@@ -4,7 +4,7 @@
 import '@testing-library/jest-dom';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 
 import { GYM_SAYINGS } from '../gymSayings';
 import { AlertRow, Bag, BoardMessage, CheckBeforeContact, ConnectionStrip, Dial, NameTag, PinnedNotice, Rack, SafetyTag, boardSaying } from './index';
@@ -35,6 +35,11 @@ describe('dials: a failed read is grey, has no needle and says Not read', () => 
     expect(container.textContent).toContain('Read 5:42 PM');
     expect(screen.getByRole('img')).toHaveAccessibleName('Here: 8 of 12, Read 5:42 PM.');
   });
+  it('an old reading whose time cannot be read still looks old', () => {
+    const { container } = render(<Dial label="Here" reading={{ state: 'read', value: 8, of: 12, at: 'not a time' }} />);
+    expect(container.querySelector('.cb-dial--old')).not.toBeNull();
+    expect(container.textContent).toContain('Last reading');
+  });
 });
 
 describe('the bag: Not checked, never 0', () => {
@@ -42,6 +47,10 @@ describe('the bag: Not checked, never 0', () => {
     const { container } = render(<Bag count={null} onPress={PRESS} />);
     expect(container.textContent).toBe('?Not checked');
     expect(screen.getByRole('button')).toHaveAccessibleName('Needs you: not checked.');
+  });
+  it.each([Number.NaN, -2, 1.5])('a count of %s is not a reading', (count) => {
+    const { container } = render(<Bag count={count} />);
+    expect(container.textContent).toBe('?Not checked');
   });
   it('red carries the ▲ glyph and says so in words: colour is never the only channel', () => {
     const { container } = render(<Bag count={4} urgent />);
@@ -53,17 +62,21 @@ describe('the bag: Not checked, never 0', () => {
 
 describe('alerts: kind and name only; a failed check keeps the last known row', () => {
   it('a new alert is its own row, with Open only when it opens something', () => {
-    const { unmount } = render(<AlertRow alert={{ kind: 'Pain report', who: 'Cruz', count: 2 }} onOpen={PRESS} />);
+    const { unmount } = render(<AlertRow alert={{ kind: 'pain', who: 'Cruz', count: 2 }} onOpen={PRESS} />);
     expect(screen.getByRole('alert')).toHaveTextContent('▲ 2 NEWPain report: Cruz, and 1 more');
     expect(screen.getByRole('button', { name: 'Open' })).toBeInTheDocument();
     unmount();
-    render(<AlertRow alert={{ kind: 'Pain report', who: 'Cruz' }} />);
+    render(<AlertRow alert={{ kind: 'pain', who: 'Cruz' }} />);
     expect(screen.queryByRole('button')).toBeNull();
   });
   it('a failed check keeps the last known row with its time, and says it could not check', () => {
-    render(<AlertRow alert={{ kind: 'Pain report', who: 'Cruz' }} failed={{ at: READ }} />);
+    render(<AlertRow alert={{ kind: 'pain', who: 'Cruz' }} failed={{ at: READ }} />);
     expect(screen.getByRole('status')).toHaveTextContent('Last known 5:42 PM:Pain report: Cruz? Could not check for new alerts');
     expect(screen.queryByText(/NEW/)).toBeNull();
+  });
+  it('a failed check with no time still never calls the old row NEW', () => {
+    render(<AlertRow alert={{ kind: 'escalation', who: 'Bo' }} failed={{}} />);
+    expect(screen.getByRole('status')).toHaveTextContent('Last known:Escalation: Bo? Could not check for new alerts');
   });
   it('with nothing to show it draws nothing; a failed check alone still says so', () => {
     expect(render(<AlertRow />).container.textContent).toBe('');
@@ -78,6 +91,13 @@ describe('the strip says what is true of kept taps', () => {
     unmount();
     render(<ConnectionStrip state={{ kind: 'offline', since: null, kept: 0 }} />);
     expect(screen.getByRole('status')).toHaveTextContent(/^No wifi\.$/);
+  });
+  it('a failed read says Nobody is marked fine only when it was about people', () => {
+    const { unmount } = render(<ConnectionStrip state={{ kind: 'readFailed', what: 'Readings', aboutPeople: true }} />);
+    expect(screen.getByRole('status')).toHaveTextContent(/^Readings could not be read\. Nobody is marked fine\.$/);
+    unmount();
+    render(<ConnectionStrip state={{ kind: 'readFailed', what: 'Notices' }} />);
+    expect(screen.getByRole('status')).toHaveTextContent(/^Notices could not be read\.$/);
   });
   it('back online says saved and refused from the answers, with no retry', () => {
     render(<ConnectionStrip state={{ kind: 'back', saved: 1, refused: 1 }} onRetry={PRESS} />);
@@ -104,10 +124,14 @@ describe('safety tags: names only, never shown as clear', () => {
   });
   it('holds not read: the last known names with their time, or Holds not read. Check before contact.', () => {
     const { unmount } = render(<SafetyTag kind="notRead" lastKnown={KNOWN} />);
-    expect(screen.getByRole('group')).toHaveTextContent('? Holds not readLast known 5:42 PM: ▲ Dee, ‖ Jax');
+    expect(screen.getByRole('group')).toHaveTextContent('? Holds not readLast known 5:42 PM: ▲ No sparring: Dee; ‖ Contact hold, your call: Jax');
     unmount();
     render(<SafetyTag kind="notRead" lastKnown={null} />);
-    expect(screen.getByRole('group')).toHaveAccessibleName('Holds not read. Holds not read. Check before contact.');
+    expect(screen.getByRole('group')).toHaveAccessibleName('Holds not read. Check before contact.');
+  });
+  it('last known with nobody flagged says so in words', () => {
+    render(<SafetyTag kind="notRead" lastKnown={{ at: READ, stopped: [], held: [] }} />);
+    expect(screen.getByRole('group')).toHaveTextContent('Last known 5:42 PM: nobody flagged');
   });
 });
 
@@ -118,7 +142,7 @@ describe('Check before contact', () => {
   });
   it('a failed read keeps the last known names, says it could not check, and offers Try again only when it retries', () => {
     const { unmount } = render(<CheckBeforeContact state={{ kind: 'failed', lastKnown: KNOWN }} onRetry={PRESS} />);
-    expect(screen.getByRole('status')).toHaveTextContent('Could not check holdsLast known 5:42 PM: ▲ Dee, ‖ JaxTry again');
+    expect(screen.getByRole('status')).toHaveTextContent('Could not check holdsLast known 5:42 PM: ▲ No sparring: Dee; ‖ Contact hold, your call: JaxTry again');
     unmount();
     render(<CheckBeforeContact state={{ kind: 'failed', lastKnown: null }} />);
     expect(screen.getByRole('status')).toHaveTextContent(/^Holds not read\. Check before contact\.$/);
@@ -128,7 +152,7 @@ describe('Check before contact', () => {
   });
 });
 
-describe('name tags: Here only when the server saved it (ruling 3)', () => {
+describe('name tags: the side shown is the side the server saved (ruling 3)', () => {
   const face = (c: HTMLElement) => ({
     front: c.querySelector('.cb-tag__front')!,
     back: c.querySelector('.cb-tag__back')!,
@@ -137,45 +161,83 @@ describe('name tags: Here only when the server saved it (ruling 3)', () => {
     ['saving', 'Saving'],
     ['kept', 'Kept, not saved yet'],
     ['refused', 'Refused: look again'],
-    ['away', 'Not here yet'],
-  ] as const)('%s shows the back of the tag: %s', (presence, words) => {
-    const { container } = render(<NameTag name="Ace" presence={presence} onPress={PRESS} />);
-    expect(screen.getByRole('button')).toHaveAttribute('aria-pressed', 'false');
+  ] as const)('a %s check-in stays on Not here yet and says %s', (pending, words) => {
+    const { container } = render(<NameTag name="Ace" saved={false} pending={pending} onPress={PRESS} />);
+    const tag = screen.getByRole('button');
+    expect(tag).toHaveAttribute('aria-pressed', 'false');
+    expect(tag).not.toHaveClass('cb-tag--here');
     expect(face(container).back).toHaveTextContent(`Ace${words}`);
-    expect(face(container).front).toHaveAttribute('aria-hidden', 'true');
+    expect(tag).toHaveAccessibleName(`Ace, Not here yet, ${words}`);
   });
-  it('here shows Here; a flag is optional and shows only when given (ruling 7)', () => {
-    const { container } = render(<NameTag name="Ace" presence="here" onPress={PRESS} />);
+  it.each([
+    ['saving', 'Saving'],
+    ['kept', 'Kept, not saved yet'],
+    ['refused', 'Refused: look again'],
+  ] as const)('a %s un-check stays on Here and says %s', (pending, words) => {
+    const { container } = render(<NameTag name="Ace" saved pending={pending} onPress={PRESS} />);
+    const tag = screen.getByRole('button');
+    expect(tag).toHaveAttribute('aria-pressed', 'true');
+    expect(tag).toHaveClass('cb-tag--here');
+    expect(face(container).front).toHaveTextContent(`Ace${words}`);
+    expect(tag).toHaveAccessibleName(`Ace, Here, ${words}`);
+  });
+  it('saved Here shows Here; a flag is optional and shows only when given (ruling 7)', () => {
+    const { container } = render(<NameTag name="Ace" saved onPress={PRESS} />);
     expect(screen.getByRole('button')).toHaveAttribute('aria-pressed', 'true');
     expect(face(container).front).toHaveTextContent('Ace✓ Here');
     expect(container.textContent).not.toMatch(/hold|sparring/i);
+    expect(container.querySelector('.cb-tag__card')).toHaveAttribute('aria-hidden', 'true');
   });
-  it('holds not read: never a clear Here', () => {
-    const { container, unmount } = render(<NameTag name="Ace" presence="here" flagsRead={false} />);
+  it('the name says the flag in words, glyphs aside', () => {
+    render(<NameTag name="Dee" saved flag="restriction" onPress={PRESS} />);
+    expect(screen.getByRole('button')).toHaveAccessibleName('Dee, Here, No sparring');
+  });
+  it('holds not read: never a clear Here, and the name says so', () => {
+    const { container, unmount } = render(<NameTag name="Ace" saved flagsRead={false} />);
     expect(face(container).front).toHaveTextContent('Ace✓ Here, ? hold');
+    expect(screen.getByRole('group')).toHaveAccessibleName('Ace, Here, Holds not read');
     unmount();
-    const { container: dee } = render(<NameTag name="Dee" presence="here" flag="restriction" flagsRead={false} />);
+    const { container: dee } = render(<NameTag name="Dee" saved flag="restriction" flagsRead={false} />);
     expect(face(dee).front).toHaveTextContent('Dee▲ Last known');
+    expect(screen.getByRole('group')).toHaveAccessibleName('Dee, Here, No sparring, last known');
+  });
+  it('holds not read: the away side never looks clearer than a read one', () => {
+    const { container, unmount } = render(<NameTag name="Jax" saved={false} flag="hold" flagsRead={false} />);
+    expect(face(container).back).toHaveTextContent('Jax‖ Not here yet');
+    unmount();
+    const { container: ivy } = render(<NameTag name="Ivy" saved={false} flagsRead={false} />);
+    expect(face(ivy).back).toHaveTextContent('IvyNot here yet, ? hold');
   });
   it('with no press it is not a button', () => {
-    render(<NameTag name="Ace" presence="here" />);
+    render(<NameTag name="Ace" saved />);
     expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.getByRole('group')).toHaveAccessibleName('Ace, Here');
   });
 });
 
 describe('rack, notices and the board message', () => {
   it('a rack count that was not read says Not read, never 0; with nobody due it says so', () => {
-    const { unmount } = render(<Rack here={null} of={null}><NameTag name="Ace" presence="away" /></Rack>);
+    const { unmount } = render(<Rack here={null} of={null}><NameTag name="Ace" saved={false} /></Rack>);
     expect(screen.getByRole('region')).toHaveAccessibleName("Who's here: Not read");
-    expect(within(screen.getByRole('list')).getAllByRole('listitem')).toHaveLength(1);
+    expect(screen.getByRole('group')).toHaveAccessibleName('Ace, Not here yet');
     unmount();
-    render(<Rack here={0} of={0} />);
+    const { unmount: u2 } = render(<Rack here={0} of={0} />);
     expect(screen.getByText('Nobody is due today. Anyone who walks in shows up here.')).toBeInTheDocument();
+    u2();
+    const { container } = render(<Rack here={null} of={null} />);
+    expect(container).not.toHaveTextContent(/Nobody/);
+  });
+  it.each([[Number.NaN, 4], [-1, 4], [2.5, 4], [3, Number.NaN]])('a rack count of %s of %s is not a reading', (here, of) => {
+    render(<Rack here={here} of={of} />);
+    expect(screen.getByRole('region')).toHaveAccessibleName("Who's here: Not read");
   });
   it('notices that never loaded say so, and are not a button', () => {
     render(<PinnedNotice text={null} index={0} onPress={PRESS} />);
     expect(screen.getByText('Notices could not be read')).toBeInTheDocument();
     expect(screen.queryByRole('button')).toBeNull();
+  });
+  it('a blank notice draws nothing, not an empty paper', () => {
+    expect(render(<PinnedNotice text="" index={0} onPress={PRESS} />).container.innerHTML).toBe('');
   });
   it('a number that was not read says Not read, never 0', () => {
     const { container } = render(<BoardMessage heading="Week 1 Monday is done" numbers={[{ value: '8 of 12', label: 'were here' }, { value: null, label: 'still need you' }]} />);
@@ -223,6 +285,20 @@ describe('the room keeps the floors (ruling 5)', () => {
       const sized = rules.some((r) => r.sel.split(',').some((x) => x.trim() === sel) && /font-size: /.test(r.body));
       expect(`${sel}: ${sized}`).toBe(`${sel}: true`);
     }
+  });
+  const bodyOf = (sel: string) => rules.filter((r) => r.sel.split(',').some((x) => x.trim() === sel)).map((r) => r.body).join(';');
+  it('on the yellow strip and the paper row the focus ring is dark, not the white that would vanish', () => {
+    for (const sel of ['.cb .cb-strip__retry:focus-visible', '.cb .cb-alert__open:focus-visible']) expect(`${sel} ${bodyOf(sel)}`).toMatch(/outline-color: #17110a/);
+  });
+  it('a focused tag keeps its whole ring inside the rack: padding at least the ring', () => {
+    const pad = Number(/padding: (\d+)px/.exec(bodyOf('.cb-rack__tags'))?.[1] ?? 0);
+    const off = Number(/outline-offset: (\d+)px/.exec(bodyOf('.cb .cb-tag:focus-visible'))?.[1] ?? 99);
+    expect(pad).toBeGreaterThanOrEqual(3 + off);
+  });
+  it('a tag grows to fit long words instead of cutting them', () => {
+    expect(bodyOf('.cb-tag__front')).not.toMatch(/nowrap|position: absolute/);
+    expect(bodyOf('.cb-tag')).not.toMatch(/(^|;)\s*height:/);
+    expect(bodyOf('.cb-rack__tags')).toMatch(/grid-auto-rows: max-content/);
   });
   it('the room\'s controls are at least 55px tall', () => {
     for (const sel of ['.cb-stag', '.cb-alert__open', '.cb-strip__retry', '.cb-dial', '.cb-bag', '.cb-tag', '.cb-notice']) {

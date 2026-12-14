@@ -1,61 +1,72 @@
 import { GLYPH, W } from './words';
 
 /**
- * A name tag on the rack. It shows Here only when the server has saved the
- * check-in (ruling 3): `saving` while the request is out, `kept` while it
- * waits for wifi ("Kept, not saved yet"), `refused` when the server said no
- * (the tag stays as last saved and says so), `here` after the answer.
+ * A name tag on the rack. The side it shows is the side the server saved
+ * (ruling 3): `saved` true is Here, false is Not here yet. A tap in flight
+ * never flips it; `pending` only changes the words on the saved side:
+ * "Saving" while the request is out, "Kept, not saved yet" while it waits for
+ * wifi, "Refused: look again" when the server said no (PACKAGE.md: a refused
+ * tap goes back and says so).
  *
  * `flag` is a restriction or a training hold, and optional (ruling 7).
- * `flagsRead: false` means holds could not be read, so the tag says "Last
- * known" or "? hold" instead of looking clear. `fresh` outlines a tag that
- * has just flipped. With no press it is not a button.
+ * `flagsRead: false` means holds could not be read: a flagged name keeps its
+ * glyph as "Last known", an unflagged one says "? hold"; it never looks
+ * clear. The accessible name says it all in words, glyphs aside. `fresh`
+ * outlines a tag that has just flipped. With no press it is not a button.
  */
-export type Presence = 'here' | 'away' | 'saving' | 'kept' | 'refused';
+export type Pending = 'saving' | 'kept' | 'refused';
 
 export function NameTag({
   name,
-  presence,
+  saved,
+  pending,
   flag = null,
   flagsRead = true,
   fresh = false,
   onPress,
 }: {
   name: string;
-  presence: Presence;
+  saved: boolean;
+  pending?: Pending;
   flag?: 'restriction' | 'hold' | null;
   flagsRead?: boolean;
   fresh?: boolean;
   onPress?: () => void;
 }) {
   const glyph = flag === 'restriction' ? GLYPH.stop : flag === 'hold' ? GLYPH.hold : GLYPH.here;
-  const here = presence === 'here';
-  const front = !flagsRead
-    ? flag
-      ? `${glyph} ${W.lastKnownShort}`
-      : `${GLYPH.here} ${W.hereHoldUnknown}`
-    : `${glyph} ${flag === 'restriction' ? W.noSparring : flag === 'hold' ? W.holdShort : W.here}`;
-  const waiting = presence === 'saving' || presence === 'kept';
-  const back = presence === 'saving' ? W.saving : presence === 'kept' ? W.kept : presence === 'refused' ? W.refused : `${flag && flagsRead ? `${glyph} ` : ''}${W.notHereYet}`;
-  const cls = `cb-tag${flag ? ` cb-tag--${flag}` : ''}${here ? ' cb-tag--here' : ''}${waiting || presence === 'refused' ? ' cb-tag--wait' : ''}${fresh ? ' cb-tag--fresh' : ''}`;
+  const flagWord = flag === 'restriction' ? W.noSparring : flag === 'hold' ? W.holdYourCall : null;
+  const pendingWord = pending === 'saving' ? W.saving : pending === 'kept' ? W.kept : pending === 'refused' ? W.refused : null;
+  const front =
+    pendingWord ??
+    (!flagsRead ? (flag ? `${glyph} ${W.lastKnownShort}` : `${GLYPH.here} ${W.hereHoldUnknown}`) : `${glyph} ${flag === 'restriction' ? W.noSparring : flag === 'hold' ? W.holdShort : W.here}`);
+  const back = pendingWord ?? (flag ? `${glyph} ${W.notHereYet}` : flagsRead ? W.notHereYet : W.notHereHoldUnknown);
+  const label = [
+    name,
+    saved ? W.here : W.notHereYet,
+    flagWord ? (flagsRead ? flagWord : `${flagWord}, ${W.lastKnownShort.toLowerCase()}`) : flagsRead ? null : W.holdsNotRead,
+    pendingWord,
+  ]
+    .filter(Boolean)
+    .join(', ');
+  const cls = `cb-tag${flag ? ` cb-tag--${flag}` : ''}${saved ? ' cb-tag--here' : ''}${pending ? ' cb-tag--wait' : ''}${fresh ? ' cb-tag--fresh' : ''}`;
   const card = (
-    <span className="cb-tag__card">
-      <span className="cb-tag__front" aria-hidden={!here}>
+    <span className="cb-tag__card" aria-hidden="true">
+      <span className="cb-tag__front">
         <b>{name}</b>
         <span>{front}</span>
       </span>
-      <span className="cb-tag__back" aria-hidden={here}>
+      <span className="cb-tag__back">
         <b>{name}</b>
         <span>{back}</span>
       </span>
     </span>
   );
   return onPress ? (
-    <button type="button" className={cls} aria-pressed={here} aria-busy={presence === 'saving' || undefined} onClick={onPress}>
+    <button type="button" className={cls} aria-label={label} aria-pressed={saved} aria-busy={pending === 'saving' || undefined} onClick={onPress}>
       {card}
     </button>
   ) : (
-    <div className={cls} role="listitem">
+    <div className={cls} role="group" aria-label={label}>
       {card}
     </div>
   );

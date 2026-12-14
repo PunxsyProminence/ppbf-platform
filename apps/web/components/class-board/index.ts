@@ -6,7 +6,7 @@ export { ChalkTray, type TrayStep } from './ChalkTray';
 export { ClassBoard } from './ClassBoard';
 export { ConnectionStrip, type StripState } from './ConnectionStrip';
 export { Dial, type DialReading } from './Dial';
-export { NameTag, type Presence } from './NameTag';
+export { NameTag, type Pending } from './NameTag';
 export { PinnedNotice } from './PinnedNotice';
 export { Rack } from './Rack';
 export { CheckBeforeContact, SafetyTag, type CheckState, type LastKnown, type SafetyTagProps } from './SafetyTag';

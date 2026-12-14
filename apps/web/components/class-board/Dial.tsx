@@ -19,10 +19,14 @@ const MARKS = Array.from({ length: 9 }, (_, i) => i);
 export function Dial({ label, reading, onPress }: { label: string; reading: DialReading; onPress?: () => void }) {
   const angle = reading.state === 'read' ? dialAngle(reading.value, reading.of) : null;
   const shown = reading.state === 'read' && angle != null;
-  const at = reading.state === 'read' && reading.at ? formatGymTimeOfDay(reading.at) : null;
+  /* An old reading stays old even when its time cannot be read: it never looks live. */
+  const readAt = reading.state === 'read' ? reading.at : undefined;
+  const old = readAt != null;
+  const time = old ? formatGymTimeOfDay(readAt) : null;
+  const at = old ? (time ? W.readAt(time) : W.lastReading) : null;
   const text = shown ? W.dialOf(reading.value, reading.of) : reading.state === 'none' ? W.dialNone : W.dialNotRead;
-  const name = shown || reading.state === 'none' ? W.dialSr(label, at ? `${text}, ${W.readAt(at)}` : text) : W.dialSrNotRead(label);
-  const cls = `cb-dial${shown ? '' : ' cb-dial--nr'}${at ? ' cb-dial--old' : ''}`;
+  const name = shown || reading.state === 'none' ? W.dialSr(label, at ? `${text}, ${at}` : text) : W.dialSrNotRead(label);
+  const cls = `cb-dial${shown ? '' : ' cb-dial--nr'}${old ? ' cb-dial--old' : ''}`;
   const face = (
     <svg viewBox="0 0 400 370" aria-hidden="true">
       <path d="M45 199A154 154 0 0 1 353 199Z" className="cb-dial__well" />
@@ -44,7 +48,7 @@ export function Dial({ label, reading, onPress }: { label: string; reading: Dial
   );
   const under = at ? (
     <small className="cb-dial__at" aria-hidden="true">
-      {W.readAt(at)}
+      {at}
     </small>
   ) : null;
   return onPress ? (

@@ -217,7 +217,6 @@
    board's message when no step runs. Values from the design
    (docs/lane-briefs/chalkboard/chalkboard-live.html).
    =========================================================================== */
-.cb-rack-side { min-height: 0; display: flex; flex-direction: column; gap: 8px; }
 
 /* ---- safety tags in the header: paper on a nail ---- */
 .cb-stag {
@@ -247,6 +246,8 @@
 .cb-strip { display: flex; align-items: center; gap: 14px; background: var(--cb-warn-bg); color: var(--cb-strip-ink); padding: 7px 18px; font-size: 21px; font-weight: 600; line-height: 1.25; }
 .cb-strip.cb-strip--ok { background: var(--cb-ok-bg); }
 .cb-strip__retry { margin-left: auto; min-height: var(--cb-tap, 55px); flex: none; padding: 0 18px; font-size: inherit; border: 2.5px solid var(--cb-strip-ink); border-radius: 8px; font-weight: 700; }
+/* On the yellow strip and the paper row a white ring would vanish: these rings are dark. */
+.cb .cb-strip__retry:focus-visible, .cb .cb-alert__open:focus-visible { outline-color: #17110a; }
 
 /* ---- brass dials: Here, Seats, Readings ---- */
 .cb-dial { position: relative; display: block; flex: none; width: 122px; min-height: var(--cb-tap, 55px); }
@@ -274,15 +275,26 @@
 .cb-bag small { display: block; text-align: center; font-size: 20px; font-weight: 600; line-height: 1; margin-top: 1px; text-shadow: 0 2px 3px #000; }
 
 /* ---- the rack of name tags ---- */
-.cb-rack { flex: 1; min-height: 0; display: flex; flex-direction: column; color: var(--cb-bone); background: linear-gradient(#54361a, #402711); border-radius: 10px; box-shadow: inset 0 0 0 2px rgba(0, 0, 0, .45), inset 0 2px 0 rgba(255, 220, 170, .2), 0 6px 10px rgba(0, 0, 0, .55); padding: 6px 8px 8px; }
-.cb-rack__h { display: flex; justify-content: space-between; align-items: baseline; font-size: 21px; line-height: 1.1; font-weight: 600; padding: 0 4px 3px; }
+.cb-rack { flex: 1; min-height: 0; display: flex; flex-direction: column; color: var(--cb-bone); background: linear-gradient(#54361a, #402711); border-radius: 10px; box-shadow: inset 0 0 0 2px rgba(0, 0, 0, .45), inset 0 2px 0 rgba(255, 220, 170, .2), 0 6px 10px rgba(0, 0, 0, .55); padding: 6px 3px 3px; }
+.cb-rack__h { display: flex; justify-content: space-between; align-items: baseline; font-size: 21px; line-height: 1.1; font-weight: 600; padding: 0 9px 3px; }
 .cb-rack__h b { font-size: 25px; }
-.cb-rack__tags { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-content: start; scrollbar-width: none; }
+/* The padding keeps a focus ring inside the scroll box, so it is never clipped. */
+.cb-rack__tags { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-content: start; grid-auto-rows: max-content; scrollbar-width: none; padding: 5px;
+  /* When more names are past an edge a dark shadow shows there; the covers scroll with the names and hide it at the ends. */
+  background:
+    linear-gradient(#4b3016 40%, rgba(75, 48, 22, 0)) center top / 100% 36px no-repeat local,
+    linear-gradient(rgba(64, 39, 17, 0), #412812 60%) center bottom / 100% 36px no-repeat local,
+    radial-gradient(farthest-side at 50% 0, rgba(0, 0, 0, .85), rgba(0, 0, 0, 0)) center top / 100% 18px no-repeat scroll,
+    radial-gradient(farthest-side at 50% 100%, rgba(0, 0, 0, .85), rgba(0, 0, 0, 0)) center bottom / 100% 18px no-repeat scroll; }
+.cb .cb-tag:focus-visible { outline-offset: 1px; }
 .cb-rack__empty { font-size: var(--cb-text, 19.2px); line-height: 1.25; padding: 4px; }
-.cb-tag { display: block; width: 100%; min-height: 57px; height: 57px; perspective: 500px; text-align: left; }
-.cb-tag__card { position: relative; display: block; width: 100%; height: 100%; transform-style: preserve-3d; transition: transform .45s cubic-bezier(.3, 1.3, .5, 1); transform: rotateX(180deg); }
+/* A tag grows to fit long words ("Kept, not saved yet") instead of cutting them. */
+.cb-tag { display: block; width: 100%; min-height: 57px; perspective: 500px; text-align: left; }
+.cb-tag__card { position: relative; display: grid; width: 100%; min-height: 57px; transform-style: preserve-3d; transition: transform .45s cubic-bezier(.3, 1.3, .5, 1); transform: rotateX(180deg); }
 .cb-tag--here .cb-tag__card { transform: none; }
-.cb-tag__front, .cb-tag__back { position: absolute; inset: 0; backface-visibility: hidden; border-radius: 7px; padding: 5px 8px 4px 12px; display: flex; flex-direction: column; justify-content: center; line-height: 1.1; font-size: var(--cb-text, 19.2px); white-space: nowrap; overflow: hidden; }
+/* Only the face that shows sets the height; the hidden one lies over it. */
+.cb-tag:not(.cb-tag--here) .cb-tag__front, .cb-tag--here .cb-tag__back { position: absolute; inset: 0; }
+.cb-tag__front, .cb-tag__back { grid-area: 1 / 1; backface-visibility: hidden; border-radius: 7px; padding: 5px 8px 4px 12px; display: flex; flex-direction: column; justify-content: center; line-height: 1.1; font-size: var(--cb-text, 19.2px); overflow-wrap: anywhere; min-width: 0; }
 .cb-tag__front b, .cb-tag__back b { font-size: 22px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
 .cb-tag__front { background: #e9dcb8 var(--cb-pic-paper) center / 100% 100%; color: var(--cb-ink); }
 .cb-tag--restriction .cb-tag__front { box-shadow: inset 5px 0 0 var(--cb-rust); }
@@ -391,14 +403,14 @@
   .cb-bag { width: 84px; }
   .cb-bag__n { font-size: 26px; }
   .cb-stag { width: 100%; min-width: 0; padding: 8px 4px 8px 34px; }
-  .cb-stag b { font-size: var(--cb-text, 19.2px); }
+  .cb-stag b { font-size: var(--cb-text, 19.2px); white-space: normal; }
   .cb-strip { font-size: var(--cb-text, 19.2px); padding: 7px 10px; }
   .cb-alert p { font-size: 22px; padding-left: 10px; }
   .cb-alert p small { display: block; }
   .cb-alert__open { min-width: 84px; }
   .cb-rack { flex: none; }
-  .cb-rack__tags { overflow: visible; grid-template-columns: repeat(3, 1fr); gap: 4px; }
-  .cb-tag { height: 55px; min-height: 55px; }
+  .cb-rack__tags { overflow: visible; grid-template-columns: repeat(2, 1fr); gap: 4px; }
+  .cb-tag, .cb-tag__card { min-height: 55px; }
   .cb-before { flex-direction: column; }
   .cb-notices { width: 100%; flex-direction: row; flex-wrap: wrap; }
   .cb-notice { width: 46%; max-width: 170px; }
@@ -408,7 +420,7 @@
   .cb-msg__big li, .cb-msg__line { font-size: 21px; }
   .cb-msg__quote p { font-size: 34px; }
 }
-@media (min-width: 1001px) and (max-height: 870px) { .cb-tag { height: 55px; min-height: 55px; } .cb-rack__tags { gap: 5px; } }
+@media (min-width: 1001px) and (max-height: 870px) { .cb-tag, .cb-tag__card { min-height: 55px; } .cb-rack__tags { gap: 5px; } }
 
 /* ---- no movement when the device asks for none ---- */
 @media (prefers-reduced-motion: reduce) {
