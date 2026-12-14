@@ -16,7 +16,8 @@ export type ContentImportRefusalCode =
   | 'ACTOR_NOT_PLATFORM_OWNER'
   | 'NOT_IN_TRANSACTION'
   | 'PLAN_BLOCKED'
-  | 'STALE_PLAN';
+  | 'STALE_PLAN'
+  | 'NOT_UTF8';
 
 export class ContentImportRefusal extends Error {
   readonly code: ContentImportRefusalCode;

@@ -263,7 +263,7 @@ describe('COACHNEED-1 PR c: handled barrier reports', () => {
     let handled = false;
     await renderWorkspace({
       barrierReports: () => jsonResponse({ ok: true, truncated: false, barrierReports: [barrier(OPEN_ID, 'Riley', handled ? JORDAN : null)] }),
-      barrierPost: () => jsonResponse({ error: 'boom' }, { ok: false, status: 500 }),
+      barrierPost: () => jsonResponse({ error: 'boom' }, { ok: false, status: 409 }),
     });
     pressArmed(panel().getByRole('button', { name: 'Mark handled' }));
     await act(async () => {});
@@ -349,9 +349,8 @@ describe('COACHHOME-1 PR a (31B-F6, 31B-F8): a lost reply is not "not done", and
     await act(async () => {});
     await act(async () => {});
     expect(barrierReads(fetchMock)).toBe(before + 1);
-    const line = panel().getByRole('alert').textContent ?? '';
-    expect(line).toMatch(/^Not known whether it was marked handled\. Check the list before trying again\.$/);
-    expect(line).not.toMatch(/was not marked handled/i);
+    // 34C-F2: the list was read and shows the answer, so the "not known" line is gone (it stood here before).
+    expect(panel().queryByRole('alert')).toBeNull();
     expect(countValue('barrier')).toBe('0');
     expect(document.querySelector(`[data-barrier-handled="${OPEN_ID}"]`)?.textContent).toMatch(/^Handled by Jordan/);
   });
@@ -367,13 +366,45 @@ describe('COACHHOME-1 PR a (31B-F6, 31B-F8): a lost reply is not "not done", and
     });
     await act(async () => {});
     expect(barrierReads(fetchMock)).toBe(before + 1);
-    expect(panel().getByRole('alert').textContent).toMatch(/^Not known whether the mark was taken back\. Check the list before trying again\.$/);
+    expect(panel().queryByRole('alert')).toBeNull();
   });
 
   test('31B-F6: a 2xx whose body cannot be read is also "not known"; a readable refusal keeps its words', async () => {
     await renderWorkspace({
       barrierReports: () => jsonResponse({ ok: true, truncated: false, barrierReports: [barrier(OPEN_ID, 'Riley')] }),
       barrierPost: () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError('bad'); } } as unknown as Response),
+    });
+    pressArmed(panel().getByRole('button', { name: 'Mark handled' }));
+    await act(async () => {});
+    await act(async () => {});
+    expect(panel().queryByRole('alert')).toBeNull();
+  });
+
+  test('34C-F1: a server error after Mark handled is not "not marked": it says not known and reads the list again', async () => {
+    let handled = false;
+    const fetchMock = await renderWorkspace({
+      barrierReports: () => jsonResponse({ ok: true, truncated: false, barrierReports: [barrier(OPEN_ID, 'Riley', handled ? JORDAN : null)] }),
+      barrierPost: () => {
+        handled = true; // stored, then the server failed before it answered
+        return jsonResponse({ ok: false, error: 'Internal error' }, { ok: false, status: 500 });
+      },
+    });
+    const before = barrierReads(fetchMock);
+    pressArmed(panel().getByRole('button', { name: 'Mark handled' }));
+    await act(async () => {});
+    await act(async () => {});
+    expect(barrierReads(fetchMock)).toBe(before + 1);
+    expect(document.body.textContent).not.toMatch(/was not marked handled/i);
+    expect(document.querySelector(`[data-barrier-handled="${OPEN_ID}"]`)?.textContent).toMatch(/^Handled by Jordan/);
+  });
+
+  test('34C-F1: a server error shows "not known" when the read that follows also fails; a refusal keeps its own words', async () => {
+    let failReads = false;
+    await renderWorkspace({
+      barrierReports: () => (failReads
+        ? jsonResponse({ error: 'down' }, { ok: false, status: 503 })
+        : jsonResponse({ ok: true, truncated: false, barrierReports: [barrier(OPEN_ID, 'Riley')] })),
+      barrierPost: () => { failReads = true; return jsonResponse({ ok: false, error: 'Internal error' }, { ok: false, status: 502 }); },
     });
     pressArmed(panel().getByRole('button', { name: 'Mark handled' }));
     await act(async () => {});
@@ -416,7 +447,7 @@ describe('COACHHOME-1 PR a (31B-F6, 31B-F8): a lost reply is not "not done", and
       expect(document.querySelector(`[data-barrier-handled="${OPEN_ID}"]`)?.textContent).toMatch(/^Handled by Jordan/);
     });
 
-    test('condition 1: the timed read does not clear a "not known" line or a refusal before the coach has read it', async () => {
+    test('condition 1: the timed read does not clear a refusal before the coach has read it (a "not known" line goes once the list is read, 34C-F2)', async () => {
       const fetchMock = await renderWorkspace({
         barrierReports: () => jsonResponse({ ok: true, truncated: false, barrierReports: [barrier(OPEN_ID, 'Riley'), barrier(DONE_ID, 'Casey', JORDAN)] }),
         barrierPost: (body) => (body.note_id === OPEN_ID
@@ -430,15 +461,16 @@ describe('COACHHOME-1 PR a (31B-F6, 31B-F8): a lost reply is not "not done", and
         fireEvent.click(panel().getByRole('button', { name: /^Take back/ }));
       });
       await act(async () => {});
-      expect(panel().getAllByRole('alert')).toHaveLength(2);
+      // The lost reply's own re-read already answered its "not known" line; the refusal stays.
+      expect(panel().getAllByRole('alert')).toHaveLength(1);
 
       const before = barrierReads(fetchMock);
       await act(async () => { jest.advanceTimersByTime(COACH_TILES_REFRESH_MS + 50); });
       await act(async () => {});
       expect(barrierReads(fetchMock)).toBeGreaterThan(before);
       const lines = panel().getAllByRole('alert').map((node) => node.textContent ?? '');
-      expect(lines).toHaveLength(2);
-      expect(lines.some((line) => /^Not known whether the mark was taken back\. Check the list before trying again\.$/.test(line))).toBe(true);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(/not found/i);
     });
   });
 });

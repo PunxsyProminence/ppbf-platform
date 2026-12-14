@@ -78,6 +78,8 @@ type Reading =
 
 const EMPTY_STEP = { week: '', intensity: '', contact: '', scale: '', plannedNote: '' };
 const EMPTY_PLAN = { event: '', clearance: '', authority: '', restDays: '', earliest: '', note: '' };
+/** What a coach typed to start a plan. */
+export type PlanDraft = typeof EMPTY_PLAN;
 
 function words(value: string): string {
   const text = value.replace(/_/g, ' ');
@@ -151,16 +153,24 @@ interface ReturnPlanBlockProps {
   loosePlans: string[];
   /** Called after every attempt to start a plan, with what came of it; the page reads the injuries again. */
   onChanged: (tried: Outcome) => void;
+  /**
+   * What this coach typed for a start the route refused, held by the page so
+   * it outlives this block: a refusal because another coach's plan was linked
+   * first remounts the block on that plan (HOLDFORM-1 PR c, 20G-F6).
+   */
+  keptStart?: PlanDraft | null;
+  /** Told the typing to keep after a refusal, and null once it is saved or cleared. */
+  onKeepStart?: (draft: PlanDraft | null) => void;
 }
 
-export interface Outcome { kind: 'saved' | 'refused' | 'unknown'; text: string }
+export interface Outcome { kind: 'saved' | 'refused' | 'unknown'; text: string; code?: string }
 
 const UNKNOWN = 'No readable answer came back, so it is not known whether that was saved. Check the steps here before trying again.';
 const START_UNKNOWN = 'No readable answer came back, so it is not known whether the plan was saved. '
-  + 'A saved plan shows on this injury, or among the plans not linked to an injury, once the page has read again. Check before starting another.';
+  + 'A saved plan shows on this injury once the page has read again. Check before starting another.';
 
 export default function ReturnPlanBlock(props: ReturnPlanBlockProps) {
-  const { athleteId, planId, injuryId, injuryDate, expectedBack, editing, pageBusy, loosePlans, onSending, onChanged } = props;
+  const { athleteId, planId, injuryId, injuryDate, expectedBack, editing, pageBusy, loosePlans, onSending, onChanged, keptStart = null, onKeepStart } = props;
   // What was read, with the athlete and plan it was read for: a reading for any
   // other athlete or plan is never shown, it reads as loading.
   const key = `${athleteId}|${planId ?? ''}`;
@@ -171,13 +181,13 @@ export default function ReturnPlanBlock(props: ReturnPlanBlockProps) {
   // step's box is empty: a note is never carried onto a different decision.
   const [note, setNote] = useState({ stepId: '', text: '' });
   const [adding, setAdding] = useState(false);
-  const [starting, setStarting] = useState(false);
+  const [starting, setStarting] = useState(keptStart !== null);
   // The "Finish this plan?" confirm is open for the plan as it stood when the
   // coach asked (its steps and their advanced marks). If the steps change
   // under it (a week added, then advanced), the confirm closes and Finish
   // must be asked again: an answer is never carried to a different plan.
   const [finishing, setFinishing] = useState<string | null>(null);
-  const [draft, setDraft] = useState(EMPTY_PLAN);
+  const [draft, setDraft] = useState<PlanDraft>(keptStart ?? EMPTY_PLAN);
   // True once the route said the plan was saved; while the page reads it in,
   // the block does not also say there is no plan.
   const [started, setStarted] = useState(false);
@@ -249,7 +259,8 @@ export default function ReturnPlanBlock(props: ReturnPlanBlockProps) {
       // back after the write landed (the audit row is a separate write), so it
       // is unknown, like no answer at all.
       const refusal = !response.ok && response.status < 500 ? errorText(payload) : null;
-      if (refusal) outcome = { kind: 'refused', text: refusal };
+      const code = (payload as { code?: unknown } | null)?.code;
+      if (refusal) outcome = { kind: 'refused', text: refusal, ...(typeof code === 'string' ? { code } : {}) };
       else if (response.ok && payload?.ok === true) outcome = { kind: 'saved', text: done };
     } catch {
       // The connection failed: unknown stands.
@@ -341,11 +352,16 @@ export default function ReturnPlanBlock(props: ReturnPlanBlockProps) {
       setStarting(false);
       setStarted(true);
     }
+    // Refused because another plan was linked first: nothing was written, and
+    // what the coach typed is kept until they leave it, under the plan the page
+    // then shows. Any other answer drops a kept copy: after an unknown answer
+    // the plan on this injury may be this coach's own, and kept typing would
+    // then read as "not saved".
+    onKeepStart?.(outcome.kind === 'refused' && outcome.code === 'RTT_PLAN_ALREADY_LINKED' ? draft : null);
     // Saved, refused or unknown: the page reads the injuries again. The route
-    // writes the plan, its audit row and the link separately, so after an
-    // unknown answer (or a link refused after the plan was made) the plan may
-    // exist linked, exist unlinked (the page then lists it under "not linked
-    // to an injury"), or not exist.
+    // writes the plan, its audit row and the link in one transaction, so after
+    // an unknown answer the plan either exists, linked to this injury, or does
+    // not exist.
     onChanged(outcome);
   };
 
@@ -377,8 +393,48 @@ export default function ReturnPlanBlock(props: ReturnPlanBlockProps) {
     id: `${id}-plan-${name}`,
     value: draft[name],
     disabled: off,
-    onChange: (e: { target: { value: string } }) => setDraft((d) => ({ ...d, [name]: e.target.value })),
+    onChange: (e: { target: { value: string } }) => {
+      const next = { ...draft, [name]: e.target.value };
+      setDraft(next);
+      // Once kept, the page's copy follows the typing, so a later remount shows it as it is now.
+      if (keptStart !== null) onKeepStart?.(next);
+    },
   });
+
+  const clearKept = () => {
+    setDraft(EMPTY_PLAN);
+    onKeepStart?.(null);
+  };
+
+  // The start form's fields, also used to show a refused start's typing under the plan that won.
+  const planFields = () => (
+    <>
+      <div className="mt-[var(--s3)] grid gap-[var(--s3)] sm:grid-cols-2">
+        <div className="field"><label className="t-label" htmlFor={`${id}-plan-event`}>Triggering event</label>
+          <select className="select input--kiosk" required {...planField('event')}>
+            <option value="">Choose</option>
+            {RTT_EVENTS.map((e) => <option key={e} value={e}>{words(e)}</option>)}
+          </select></div>
+        <div className="field"><label className="t-label" htmlFor={`${id}-plan-clearance`}>Medical clearance on file</label>
+          <select className="select input--kiosk" required {...planField('clearance')}>
+            <option value="">Choose</option>
+            <option value="yes">Yes</option>
+            <option value="no">No</option>
+          </select></div>
+        <div className="field"><label className="t-label" htmlFor={`${id}-plan-authority`}>Who set the rest period (rulebook, physician)</label>
+          <input type="text" className="input input--kiosk" maxLength={2000} required {...planField('authority')} /></div>
+        <div className="field"><label className="t-label" htmlFor={`${id}-plan-restDays`}>Rest period, days (optional)</label>
+          <input type="number" className="input input--kiosk" min={1} max={3650} step={1} {...planField('restDays')} /></div>
+        <div className="field"><label className="t-label" htmlFor={`${id}-plan-earliest`}>Earliest return date (optional)</label>
+          <input type="date" className="input input--kiosk" {...planField('earliest')} />
+          {expectedBack && !planId && (
+            <p className="t-muted">The plan&apos;s earliest return date replaces this injury&apos;s Expected back date ({day(expectedBack)}). Left blank, that date is used.</p>
+          )}</div>
+      </div>
+      <div className="field mt-[var(--s3)]"><label className="t-label" htmlFor={`${id}-plan-note`}>Plan note (optional)</label>
+        <textarea className="textarea input--kiosk" rows={2} maxLength={2000} {...planField('note')} /></div>
+    </>
+  );
 
   const plan = reading.state === 'loaded' ? reading.plan : null;
   const active = plan?.status === 'active';
@@ -427,30 +483,7 @@ export default function ReturnPlanBlock(props: ReturnPlanBlockProps) {
             {starting && (
               <form id={`${id}-start`} aria-label="Start a return plan" className="mt-[var(--s3)]" onSubmit={(e) => void startPlan(e)}>
                 <p className="t-body">Event date: the injury&apos;s date, {day(injuryDate)}.</p>
-                <div className="mt-[var(--s3)] grid gap-[var(--s3)] sm:grid-cols-2">
-                  <div className="field"><label className="t-label" htmlFor={`${id}-plan-event`}>Triggering event</label>
-                    <select className="select input--kiosk" required {...planField('event')}>
-                      <option value="">Choose</option>
-                      {RTT_EVENTS.map((e) => <option key={e} value={e}>{words(e)}</option>)}
-                    </select></div>
-                  <div className="field"><label className="t-label" htmlFor={`${id}-plan-clearance`}>Medical clearance on file</label>
-                    <select className="select input--kiosk" required {...planField('clearance')}>
-                      <option value="">Choose</option>
-                      <option value="yes">Yes</option>
-                      <option value="no">No</option>
-                    </select></div>
-                  <div className="field"><label className="t-label" htmlFor={`${id}-plan-authority`}>Who set the rest period (rulebook, physician)</label>
-                    <input type="text" className="input input--kiosk" maxLength={2000} required {...planField('authority')} /></div>
-                  <div className="field"><label className="t-label" htmlFor={`${id}-plan-restDays`}>Rest period, days (optional)</label>
-                    <input type="number" className="input input--kiosk" min={1} max={3650} step={1} {...planField('restDays')} /></div>
-                  <div className="field"><label className="t-label" htmlFor={`${id}-plan-earliest`}>Earliest return date (optional)</label>
-                    <input type="date" className="input input--kiosk" {...planField('earliest')} />
-                    {expectedBack && (
-                      <p className="t-muted">The plan&apos;s earliest return date replaces this injury&apos;s Expected back date ({day(expectedBack)}). Left blank, that date is used.</p>
-                    )}</div>
-                </div>
-                <div className="field mt-[var(--s3)]"><label className="t-label" htmlFor={`${id}-plan-note`}>Plan note (optional)</label>
-                  <textarea className="textarea input--kiosk" rows={2} maxLength={2000} {...planField('note')} /></div>
+                {planFields()}
                 <button type="submit" className="btn mt-[var(--s3)]" disabled={off}>Save plan</button>
               </form>
             )}
@@ -584,6 +617,18 @@ export default function ReturnPlanBlock(props: ReturnPlanBlockProps) {
             </div>
           )}
         </>
+      )}
+
+      {planId && keptStart !== null && (
+        <form aria-label="What you typed for a return plan" className="mt-[var(--s3)] border-t border-[var(--hide-700)] pt-[var(--s2)]"
+          onSubmit={(e) => e.preventDefault()}>
+          <p className="t-body font-semibold">
+            What you typed to start a return plan is kept here. It was not saved: this injury already has the plan above.
+            It stays until you clear it or leave this athlete.
+          </p>
+          {planFields()}
+          <button type="button" className="btn btn--ghost mt-[var(--s3)]" disabled={off} onClick={clearKept}>Clear what I typed</button>
+        </form>
       )}
     </section>
   );

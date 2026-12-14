@@ -16,7 +16,12 @@
 import type { ReactNode } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
+import { TextDecoder as NodeTextDecoder } from 'node:util';
+
 import ContentImportPage from './page';
+
+// The jsdom test DOM has no TextDecoder; every browser the gym has does.
+if (typeof globalThis.TextDecoder === 'undefined') Object.assign(globalThis, { TextDecoder: NodeTextDecoder });
 
 const mockGate: { allowedRoles: string[] | null } = { allowedRoles: null };
 
@@ -764,4 +769,39 @@ describe('the workout prompt', () => {
 
     expect(screen.getByText(/already loaded is changed by its id, not by its name/).textContent).toContain('the finding names the id (it starts wtp_)');
   });
+});
+
+test('34A-F1: a file not saved as UTF-8 is refused before anything is sent, naming the line and "CSV UTF-8"', async () => {
+  render(<ContentImportPage />);
+  // Windows-1252 smart quotes (0x93, 0x94) on line 2: not valid UTF-8.
+  const bytes = new Uint8Array([...Buffer.from('id,name\n'), 0x93, ...Buffer.from('Jab'), 0x94, ...Buffer.from('\n')]);
+  const input = screen.getByLabelText('Content files (CSV)');
+  await act(async () => {
+    fireEvent.change(input, { target: { files: [new File([bytes], 'seed_drill_library.csv', { type: 'text/csv' })] } });
+  });
+
+  const refusal = (await screen.findByText(/CSV UTF-8/)).textContent ?? '';
+  expect(refusal).toContain('seed_drill_library.csv');
+  expect(refusal).toContain('line 2');
+  expect((screen.getByRole('button', { name: 'Check these files' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+test('34A-F1: a file that already holds the replacement character is refused the same way', async () => {
+  render(<ContentImportPage />);
+  const input = screen.getByLabelText('Content files (CSV)');
+  await act(async () => {
+    fireEvent.change(input, { target: { files: [new File(['id,name\n1,Jab � Cross\n'], 'seed_drill_library.csv', { type: 'text/csv' })] } });
+  });
+
+  expect((await screen.findByText(/CSV UTF-8/)).textContent).toContain('line 2');
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+test('34A-F1: valid UTF-8 with accents and a leading byte order mark is accepted', async () => {
+  render(<ContentImportPage />);
+  await chooseFiles([new File(['﻿id,name\n1,Café – “Jab”\n'], 'seed_drill_library.csv', { type: 'text/csv' })]);
+  await checkFiles();
+
+  expect((sent() as { files: { text: string }[] }).files[0].text).toContain('Café – “Jab”');
 });

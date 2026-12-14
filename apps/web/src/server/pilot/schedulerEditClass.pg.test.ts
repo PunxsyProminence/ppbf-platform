@@ -607,6 +607,64 @@ describe('two at once: the class row lock (GO on #2724)', () => {
   });
 });
 
+describe('36-F4 and 36-F5 (App Overwatch on #2738)', () => {
+  async function dbNowMs(client: Client): Promise<number> {
+    const { rows } = await client.query('select (extract(epoch from now()) * 1000)::float8 as ms');
+    return Number(rows[0].ms);
+  }
+
+  test('36-F4: moving a class so it ends at or before now is refused and writes nothing; a later time is taken', async () => {
+    const client = await freshDatabase('edit_class_time_passed');
+    const before = (await client.query('select * from pilot.scheduler_classes order by class_id')).rows;
+    const opened = await stored(client);
+    const now = await dbNowMs(client);
+    const intoPast = {
+      ...opened,
+      start_at: new Date(now - 2 * 3600_000).toISOString(),
+      end_at: new Date(now - 3600_000).toISOString(),
+    };
+    expect(await edit(opened, intoPast)).toEqual({ outcome: 'refused', refusal: 'time_passed' });
+    // A start and end both moved, the end a minute before now.
+    expect(await edit(opened, { ...opened, start_at: new Date(now - 3 * 3600_000).toISOString(), end_at: new Date(now - 60_000).toISOString() }))
+      .toEqual({ outcome: 'refused', refusal: 'time_passed' });
+    expect((await client.query('select * from pilot.scheduler_classes order by class_id')).rows).toEqual(before);
+    expect(await auditRows(client)).toHaveLength(0);
+
+    // The class can still be moved to a time to come, and so is never stuck.
+    const later = { ...opened, start_at: new Date(now + 26 * 3600_000).toISOString(), end_at: new Date(now + 27 * 3600_000).toISOString() };
+    expect(await edit(opened, later)).toEqual(expect.objectContaining({ outcome: 'edited' }));
+    expect(await stored(client)).toEqual(later);
+  });
+
+  test('36-F4: a running class whose times are left alone still changes its place', async () => {
+    const client = await freshDatabase('edit_class_running_place');
+    await client.query(
+      `update pilot.scheduler_classes set start_at = now() - interval '10 minutes', end_at = now() + interval '50 minutes' where class_id = $1`,
+      [CLASS_ID],
+    );
+    const opened = await stored(client);
+    expect(await edit(opened, { ...opened, location: 'Ring Two' })).toEqual(expect.objectContaining({ outcome: 'edited' }));
+    expect((await stored(client)).location).toBe('Ring Two');
+  });
+
+  test('36-F5: a second press after a lost reply is unchanged, not "changed by someone else", and writes nothing', async () => {
+    const client = await freshDatabase('edit_class_second_press');
+    const opened = await stored(client);
+    const next = { ...opened, title: 'Youth Boxing (moved)', location: 'Ring Two' };
+    // The first press is saved; its answer never reaches the screen.
+    expect(await edit(opened, next)).toEqual(expect.objectContaining({ outcome: 'edited' }));
+    const afterFirst = (await client.query('select * from pilot.scheduler_classes order by class_id')).rows;
+
+    // The second press carries the same form: opened on the old values, sending the new.
+    expect(await edit(opened, next)).toEqual({ outcome: 'unchanged', status: 'open' });
+    expect((await client.query('select * from pilot.scheduler_classes order by class_id')).rows).toEqual(afterFirst);
+    expect(await auditRows(client)).toHaveLength(1);
+
+    // Any other value from that stale form is still refused as changed.
+    expect(await edit(opened, { ...next, capacity: 9 })).toEqual({ outcome: 'refused', refusal: 'changed', current: next });
+  });
+});
+
 describe('through the route', () => {
   function post(body: Record<string, unknown>) {
     return schedulerPOST(new NextRequest('http://localhost/api/pilot/scheduler', {
@@ -637,6 +695,24 @@ describe('through the route', () => {
       after: { location: 'Ring Two', coach_account_id: OTHER_COACH_ID },
       moved_up: [],
     });
+  });
+
+  test('36-F4 through the route: a time already passed is refused with the ruling\'s words, nothing written', async () => {
+    const client = await freshDatabase('edit_class_route_time_passed');
+    (requirePrincipal as jest.Mock).mockResolvedValue({
+      accountId: ADMIN_ID, role: 'organization_admin', organizationId: ORG_ID, athleteId: null,
+      sessionToken: 'token', authProvider: 'microsoft',
+    });
+    const opened = await stored(client);
+    const past = Date.now() - 24 * 3600_000;
+    const res = await post({
+      action: 'edit_class', class_id: CLASS_ID, ...opened,
+      start_at: new Date(past).toISOString(), end_at: new Date(past + 3600_000).toISOString(), opened,
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual(expect.objectContaining({ error: 'That time has already passed. Pick a later one.' }));
+    expect(await stored(client)).toEqual(opened);
+    expect(await auditRows(client)).toHaveLength(0);
   });
 
   test("another gym's office cannot reach the class", async () => {
