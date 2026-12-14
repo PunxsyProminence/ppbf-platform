@@ -264,7 +264,7 @@ export default function SentRecognitions({
               ) : null}
               <button
                 type="button"
-                className="btn btn--ghost mt-[var(--s2)] disabled:cursor-not-allowed disabled:opacity-60"
+                className="btn btn--ghost mt-[var(--s2)] min-h-[var(--tap)] disabled:cursor-not-allowed disabled:opacity-60"
                 disabled={firstReadOut || reading.older === 'loading'}
                 onClick={() => void showOlder()}
               >

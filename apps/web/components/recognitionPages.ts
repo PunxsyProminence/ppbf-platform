@@ -23,6 +23,11 @@ export interface RecognitionPage<T> {
   next: RecognitionCursor | null;
 }
 
+/** A joined list; `restarted` is true when it started again from the fresh page (no row in common). */
+export interface JoinedRecognitions<T> extends RecognitionPage<T> {
+  restarted: boolean;
+}
+
 /**
  * A read that did not give a page. `refused` is the one answer that means the
  * list is no longer this reader's (signed out, not allowed, gone): 401, 403 and
@@ -108,10 +113,10 @@ export function joinFreshPage<T extends { recognition_id: string }>(
   shownNext: RecognitionCursor | null,
   fresh: readonly T[],
   freshNext: RecognitionCursor | null,
-): RecognitionPage<T> {
+): JoinedRecognitions<T> {
   const have = new Set(shown.map((row) => row.recognition_id));
   const overlaps = fresh.some((row) => have.has(row.recognition_id));
-  if (!overlaps) return { items: [...fresh], next: freshNext };
+  if (!overlaps) return { items: [...fresh], next: freshNext, restarted: true };
   const added = fresh.filter((row) => !have.has(row.recognition_id));
-  return { items: [...added, ...shown], next: shownNext };
+  return { items: [...added, ...shown], next: shownNext, restarted: false };
 }

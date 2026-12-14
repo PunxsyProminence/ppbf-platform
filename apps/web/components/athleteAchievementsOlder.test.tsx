@@ -234,3 +234,39 @@ describe('Show older', () => {
     expect(wallItems(container)).toHaveLength(50);
   });
 });
+
+describe('"Older ones are shown." and the button', () => {
+  it('the line goes when a re-read shares no row and the wall starts again', async () => {
+    let first = 0;
+    recognitionReply = (url) => {
+      if (url.searchParams.has('before_recognition_id')) return respond({ ok: true, items: notes(50, 54), next: null });
+      first += 1;
+      return first === 1
+        ? respond({ ok: true, items: notes(0, 49), next: POS(49) })
+        : respond({ ok: true, items: notes(700, 749), next: POS(749) });
+    };
+    const { container } = await renderWall();
+    await showOlder();
+    await waitFor(() => expect(wallItems(container)).toHaveLength(55));
+    expect(screen.getByRole('status').textContent).toBe('Older ones are shown.');
+
+    await comeBack();
+
+    await waitFor(() => expect(ids(container)[0]).toBe('r-700'));
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('keeps the tap floor', async () => {
+    recognitionReply = () => respond({ ok: true, items: notes(0, 49), next: POS(49) });
+    await renderWall();
+    expect(screen.getByRole('button', { name: 'Show older' }).className).toContain('min-h-[var(--tap)]');
+  });
+
+  it('a position in the wrong shape is an unreadable answer, as on the coach\'s list', async () => {
+    recognitionReply = () => respond({ ok: true, items: notes(0, 49), next: { created_at: 5 } });
+    const { container } = await renderWall();
+    expect(wallItems(container)).toHaveLength(0);
+    expect(screen.getByText('The coaches’ notes could not be loaded just now.')).toBeTruthy();
+  });
+});
+

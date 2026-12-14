@@ -222,25 +222,33 @@ export default function AthleteAchievements({
         if (signal?.aborted || newest.current !== mine) return;
         const fresh = body.items ?? [];
         let freshNext: RecognitionCursor | null = null;
+        let unreadable = false;
         try {
           freshNext = readNext(body.next);
         } catch {
-          freshNext = null;
+          // An answer in the wrong shape is an unreadable answer, as on the coach's list.
+          unreadable = true;
         }
         // The same athlete's wall a moment later: new rows in front, every row shown stays, and
         // "Show older" keeps the position of the last row shown. A page that shares no row with it,
         // or another athlete, starts again from the fresh page and its own position.
-        const joined = readFor.current === athleteId
-          ? joinFreshPage(wall.current.items, wall.current.next, fresh, freshNext)
-          : { items: fresh, next: freshNext };
-        if (readFor.current !== athleteId) {
-          setOlderState('idle');
-          setOlderShown(false);
+        if (unreadable) {
+          setRecognitionFailed(true);
+        } else {
+          const joined = readFor.current === athleteId
+            ? joinFreshPage(wall.current.items, wall.current.next, fresh, freshNext)
+            : { items: fresh, next: freshNext, restarted: true };
+          // A list that started again from the fresh page no longer has the older rows
+          // "Older ones are shown." was about.
+          if (joined.restarted) {
+            setOlderState('idle');
+            setOlderShown(false);
+          }
+          wall.current = { items: joined.items, next: joined.next };
+          setRecognitions(joined.items);
+          setRecognitionNext(joined.next);
+          setRecognitionFailed(false);
         }
-        wall.current = joined;
-        setRecognitions(joined.items);
-        setRecognitionNext(joined.next);
-        setRecognitionFailed(false);
       } else {
         setRecognitionFailed(true);
       }
@@ -596,7 +604,7 @@ export default function AthleteAchievements({
             ) : null}
             <button
               type="button"
-              className="btn btn--ghost mt-[var(--s2)] disabled:cursor-not-allowed disabled:opacity-60"
+              className="btn btn--ghost mt-[var(--s2)] min-h-[var(--tap)] disabled:cursor-not-allowed disabled:opacity-60"
               disabled={loadOut || olderState === 'loading'}
               onClick={() => void showOlder()}
             >

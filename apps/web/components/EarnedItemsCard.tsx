@@ -145,9 +145,16 @@ function markedBy(role: string, coachName: string | null, audience: EarnedAudien
 export default function EarnedItemsCard({
   earned,
   audience,
+  onRefused,
 }: {
   readonly earned: EarnedItemsPayload;
   readonly audience: EarnedAudience;
+  /**
+   * Called when "Show older" is refused (401, 403, 404: signed out, no longer allowed, gone). The
+   * page around the card decides what a refusal does to the card (a guardian whose link was
+   * removed meanwhile must not keep the child's card), as it does for its own refused read.
+   */
+  readonly onRefused?: () => void;
 }) {
   const isFamily = audience === 'family';
   const milestones = listedMilestones(earned.milestones);
@@ -176,9 +183,12 @@ export default function EarnedItemsCard({
   }, [extended]);
 
   const firstNext = earned.recognitions_next ?? null;
-  const view = extended && extended.athleteId === earned.athlete_id
+  const joinedWall = extended && extended.athleteId === earned.athlete_id
     ? joinFreshPage(extended.items, extended.next, earned.recognitions, firstNext)
-    : { items: [...earned.recognitions], next: firstNext };
+    : null;
+  const view = joinedWall ?? { items: [...earned.recognitions], next: firstNext };
+  // A fresh page that shares no row started the list again: the older rows are gone from it.
+  const restarted = joinedWall?.restarted ?? false;
   // Without the athlete (the route always sends it) there is nothing to read older rows for.
   const wallNext = earned.athlete_id ? view.next : null;
 
@@ -205,12 +215,13 @@ export default function EarnedItemsCard({
       setOlderState('idle');
       setOlderShown(true);
     } catch (error) {
-      // A refusal (signed out, not allowed, gone) leaves nothing to add to, as the page's own
-      // read does; anything else (a 400 is our own position, a 5xx or a dropped line is not
-      // known) keeps the rows and offers the read again.
+      // A refusal (signed out, not allowed, gone) is told to the page, which drops the card as for
+      // its own refused read; anything else (a 400 is our own position, a 5xx or a dropped line is
+      // not known) keeps the rows and offers the read again.
       if (error instanceof RecognitionReadError && error.refused) {
         setExtended(null);
         setOlderState('failed');
+        onRefused?.();
         return;
       }
       setOlderState('failed');
@@ -264,7 +275,7 @@ export default function EarnedItemsCard({
               {olderState === 'failed' && <p className={DETAIL}>Older ones could not be read just now.</p>}
               <button
                 type="button"
-                className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-60"
+                className="btn btn--ghost min-h-[var(--tap)] text-[length:var(--t-md)] disabled:cursor-not-allowed disabled:opacity-60"
                 disabled={olderState === 'loading'}
                 onClick={() => void showOlder()}
               >
@@ -272,7 +283,7 @@ export default function EarnedItemsCard({
               </button>
             </>
           )}
-          {olderShown ? <p role="status" className={DETAIL}>Older ones are shown.</p> : null}
+          {olderShown && !restarted ? <p role="status" className={DETAIL}>Older ones are shown.</p> : null}
         </section>
       )}
 

@@ -84,17 +84,19 @@ test('Show older reads 100 from the position it was handed, adds them once, focu
   expect(document.activeElement?.getAttribute('data-recognition-id')).toBe('r-100');
 });
 
-test('a failed older read (5xx, 400, a refusal, a dropped line) keeps the rows and says so; Try again reads it', async () => {
-  for (const failure of [() => respond({}, 503), () => respond({}, 400), () => respond({}, 401), () => { throw new Error('offline'); }]) {
+test('a failed older read (5xx, 400, a dropped line) keeps the rows and says so; Try again reads it', async () => {
+  for (const failure of [() => respond({}, 503), () => respond({}, 400), () => { throw new Error('offline'); }]) {
     let fail = true;
     serve(() => {
       if (fail) return failure();
       return respond({ ok: true, items: recs(100, 101), next: null });
     });
-    const { container, unmount } = render(<EarnedItemsCard earned={payload(recs(0, 99), POS(99))} audience="athlete" />);
+    const onRefused = jest.fn();
+    const { container, unmount } = render(<EarnedItemsCard earned={payload(recs(0, 99), POS(99))} audience="athlete" onRefused={onRefused} />);
 
     await showOlder();
 
+    expect(onRefused).not.toHaveBeenCalled();
     expect(await screen.findByText('Older ones could not be read just now.')).toBeTruthy();
     expect(rowIds(container)).toHaveLength(100);
     fail = false;
@@ -139,4 +141,47 @@ test('without the athlete the route did not send, nothing older is offered', () 
   serve(() => respond({}));
   render(<EarnedItemsCard earned={{ ...payload(recs(0, 99), POS(99)), athlete_id: undefined }} audience="athlete" />);
   expect(screen.queryByRole('button', { name: 'Show older' })).toBeNull();
+});
+
+test.each([401, 403, 404])('a refusal (%s) is told to the page, which decides what happens to the card', async (status) => {
+  serve(() => respond({}, status));
+  const onRefused = jest.fn();
+  render(<EarnedItemsCard earned={payload(recs(0, 99), POS(99))} audience="family" onRefused={onRefused} />);
+
+  await showOlder();
+
+  expect(onRefused).toHaveBeenCalledTimes(1);
+});
+
+test('a refusal with no page to tell does not throw', async () => {
+  serve(() => respond({}, 403));
+  render(<EarnedItemsCard earned={payload(recs(0, 99), POS(99))} audience="family" />);
+
+  await showOlder();
+
+  expect(screen.getByText('Older ones could not be read just now.')).toBeTruthy();
+});
+
+test('"Older ones are shown." goes when a fresh page shares no row and the list starts again', async () => {
+  serve(() => respond({ ok: true, items: recs(100, 104), next: null }));
+  const { container, rerender } = render(<EarnedItemsCard earned={payload(recs(0, 99), POS(99))} audience="athlete" />);
+  await showOlder();
+  await waitFor(() => expect(rowIds(container)).toHaveLength(105));
+  expect(screen.getByRole('status').textContent).toBe('Older ones are shown.');
+
+  // Meets the rows shown: the line stays.
+  rerender(<EarnedItemsCard earned={payload([rec(900), ...recs(0, 98)], POS(98))} audience="athlete" />);
+  expect(screen.getByRole('status').textContent).toBe('Older ones are shown.');
+
+  // Shares no row: the list started again, so the line goes.
+  rerender(<EarnedItemsCard earned={payload(recs(700, 799), POS(799))} audience="athlete" />);
+  expect(screen.queryByRole('status')).toBeNull();
+});
+
+test('the "Show older" button keeps the tap floor and the card\'s text size', () => {
+  serve(() => respond({}));
+  render(<EarnedItemsCard earned={payload(recs(0, 99), POS(99))} audience="athlete" />);
+  const className = screen.getByRole('button', { name: 'Show older' }).className;
+  expect(className).toContain('min-h-[var(--tap)]');
+  expect(className).toContain('text-[length:var(--t-md)]');
 });

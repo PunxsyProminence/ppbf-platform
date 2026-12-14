@@ -284,3 +284,11 @@ test('a late older answer for the athlete before is dropped', async () => {
   expect(listItems()).toHaveLength(1);
   expect(listItems()[0].getAttribute('data-recognition-id')).toBe('rec-500');
 });
+
+test('the button keeps the tap floor', async () => {
+  serve(() => respond({ ok: true, items: rows(0, 19), next: POS(19) }));
+  render(<SentRecognitions roster={ROSTER} />);
+  await pick();
+  await screen.findByText('The newest are shown here. Older ones are kept.');
+  expect(screen.getByRole('button', { name: 'Show older' }).className).toContain('min-h-[var(--tap)]');
+});
