@@ -501,6 +501,15 @@ describe('the real intervention-execution lifecycle against real rows', () => {
     try {
       await client.query(migrationSql);
       await client.query(evidenceSql);
+      // Runs on the schema this suite loads (the session_scripts migration's own columns): each run
+      // needs a script of its organization.
+      for (const [org, coach] of [[ORG_ID, COACH_ID], [OTHER_ORG_ID, OTHER_ADMIN_ID]]) {
+        await client.query(
+          `insert into pilot.session_scripts (organization_id, script_id, lineage_id, version, name, created_by_account_id)
+           values ($1, 'scr-run-test', 'scr-run-test', 1, 'Run test plan', $2)`,
+          [org, coach],
+        );
+      }
       for (const [org, runId, coach] of [
         [ORG_ID, 'ssrun_a', COACH_ID],
         [ORG_ID, 'ssrun_b', COACH_ID],
@@ -508,9 +517,8 @@ describe('the real intervention-execution lifecycle against real rows', () => {
       ]) {
         await client.query(
           `insert into pilot.session_script_runs
-             (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on,
-              run_state, started_at, ended_at)
-           values ($1, $2, null, null, $3, current_date, 'in_progress', now(), null)`,
+             (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on)
+           values ($1, $2, 'scr-run-test', 1, $3, current_date)`,
           [org, runId, coach],
         );
       }
