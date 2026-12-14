@@ -994,17 +994,35 @@ describe('End session ticks the blocks this session reached (WEEKONE-1 PR b)', (
   });
 
   it('a move this screen did not make counts as every block up to the current one', async () => {
-    // The run was moved on another screen; this one learns it from a re-read after a refused pause.
+    // The run was moved from block 1 to block 3 on another screen; this one learns it from a re-read
+    // after a refused pause. Block 2 was passed on that screen, so it is ticked too.
     await renderLive(liveRun({ current_block_id: 'blk-1' }), {
       patch: () => jsonResponse({ error: 'SESSION_RUN_NOT_LIVE' }, false, 409),
-      runsGet: () => jsonResponse({ run: liveRun({ current_block_id: 'blk-2' }) }),
+      runsGet: () => jsonResponse({ run: liveRun({ current_block_id: 'blk-3' }) }),
     });
     await moveTo('Pause session');
     openEnd();
-    expect(ticks()).toEqual([true, true, false]);
+    expect(ticks()).toEqual([true, true, true]);
   });
 
-  it('with the form open the starting ticks follow the session, until the coach changes one', async () => {
+  it('a move asked here that was refused does not count as made here when the run later shows that block', async () => {
+    // Go to block 3 is refused; another screen then walks the run through block 2 to block 3.
+    let call = 0;
+    await renderLive(liveRun({ current_block_id: 'blk-1' }), {
+      patch: () => (++call === 1
+        ? jsonResponse({ error: 'SESSION_RUN_BLOCK_NOT_IN_SCRIPT' }, false, 422)
+        : jsonResponse({ error: 'SESSION_RUN_NOT_LIVE' }, false, 409)),
+      runsGet: () => jsonResponse({ run: liveRun({ current_block_id: 'blk-3' }) }),
+    });
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: 'Go to this block' })[1]);
+    });
+    await moveTo('Pause session');
+    openEnd();
+    expect(ticks()).toEqual([true, true, true]);
+  });
+
+  it('with the form open the ticks follow the session, and keep the coach\'s own change', async () => {
     let next = 'blk-3';
     await renderLive(liveRun({ current_block_id: 'blk-1' }), {
       patch: () => jsonResponse({ run: liveRun({ current_block_id: next }) }),
@@ -1014,12 +1032,23 @@ describe('End session ticks the blocks this session reached (WEEKONE-1 PR b)', (
     next = 'blk-2';
     await moveTo('Next block');
     expect(ticks()).toEqual([true, true, false]);
-    // The coach changes one: from here the ticks are theirs and stay put.
+    // The coach unticks one: it stays unticked, and a block reached later is still ticked.
     fireEvent.click(screen.getByRole('checkbox', { name: /Arrival and wraps/ }));
     expect(ticks()).toEqual([false, true, false]);
     next = 'blk-3';
     await moveTo('Next block');
-    expect(ticks()).toEqual([false, true, false]);
+    expect(ticks()).toEqual([false, true, true]);
+  });
+
+  it('a change made before the form was closed stays, and blocks reached after it are still ticked', async () => {
+    await renderLive(liveRun(), { patch: () => jsonResponse({ run: liveRun({ current_block_id: 'blk-3' }) }) });
+    openEnd();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Arrival and wraps/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Keep delivering' }));
+    expect(screen.queryByRole('checkbox', { name: /min · / })).toBeNull();
+    await moveTo('Next block');
+    openEnd();
+    expect(ticks()).toEqual([false, true, true]);
   });
 
   it('a current block that is not in the plan on screen keeps the typed box', async () => {
