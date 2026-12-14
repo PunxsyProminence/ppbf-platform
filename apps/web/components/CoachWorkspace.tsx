@@ -3122,6 +3122,12 @@ export default function CoachWorkspace() {
     return queue;
   })();
 
+  // 36-F1: a failed re-read keeps the old list on the panel, but the strip must not call it "loaded":
+  // a family's report may not have been read. Open reports already on the kept list still count.
+  const barrierStaleWords = barrierReportsStale && !barrierReportsError
+    ? `Family barrier reports could not be read again. Last read at ${formatGymDateTime(barrierReportsReadAt ?? '') ?? 'an earlier read'}.`
+    : '';
+
   const floorFocusFeeds: FocusFeed[] = [
     {
       name: 'Safety escalations',
@@ -3143,8 +3149,8 @@ export default function CoachWorkspace() {
     },
     {
       name: 'Family barrier reports',
-      state: barrierReportsLoading ? 'loading' : barrierReportsError ? 'error' : 'loaded',
-      error: barrierReportsError,
+      state: barrierReportsLoading ? 'loading' : barrierReportsError || barrierStaleWords ? 'error' : 'loaded',
+      error: barrierReportsError || barrierStaleWords,
       failureMeaning: 'Reports may exist that are not shown here. Do not read this as "no family asked for help".',
       onRetry: () => void loadBarrierReports(),
       truncatedNote: barrierReportsTruncated ? 'More family barrier reports exist than are listed; open reports are shown first, newest first.' : undefined,
@@ -3187,7 +3193,8 @@ export default function CoachWorkspace() {
     {
       key: 'barrier',
       label: 'Family barrier reports',
-      state: barrierReportsLoading ? 'loading' : barrierReportsError ? 'error' : 'loaded',
+      state: barrierReportsLoading ? 'loading' : barrierReportsError || barrierStaleWords ? 'error' : 'loaded',
+      kept: barrierStaleWords !== '',
       // Open reports only (COACHNEED-1 PR c). The server lists open reports first, so a cut-off
       // list holds every open one unless the whole page is open: only then is the count a floor.
       count: barrierReports.filter(barrierReportOpen).length,
