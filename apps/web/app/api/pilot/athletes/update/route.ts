@@ -54,6 +54,9 @@ export async function POST(request: NextRequest) {
         throw new Error('Missing athlete record');
       }
 
+      // A change this person may not make is refused as that, stale form or not.
+      assertAthleteUpdateAllowed(principal, current, payload);
+
       const movedFields = ATHLETE_OPENED_FIELDS.filter((field) => (
         field === 'active_flag'
           ? Boolean(current.active_flag) !== opened.active_flag
@@ -68,7 +71,6 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      assertAthleteUpdateAllowed(principal, current, payload);
       await upsertAthlete(principal.organizationId, payload, client);
 
       // Field names only, never their values: audit details are mirrored into

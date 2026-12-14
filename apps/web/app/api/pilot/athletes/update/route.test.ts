@@ -283,6 +283,20 @@ describe('POST /api/pilot/athletes/update: a save from a screen that no longer s
     expect(mockWriteAudit).not.toHaveBeenCalled();
   });
 
+  test('a change the person may not make is refused 403 as that, even from a stale form', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ accountId: 'ath-account-1', role: 'athlete', athleteId: 'ath-001', authProvider: 'ppbf_local' }));
+    stored(athletePayload({ dob: '2012-04-17', emergency_contact: 'New contact 2' }));
+
+    const response = await POST(makeRequest({
+      ...athletePayload({ dob: '2000-04-17', emergency_contact: 'Old contact 1' }),
+      opened: openedOf(athletePayload({ dob: '2012-04-17', emergency_contact: 'Old contact 1' })),
+    }));
+
+    expect(response.status).toBe(403);
+    expect(mockUpsertAthlete).not.toHaveBeenCalled();
+    expect(mockWriteAudit).not.toHaveBeenCalled();
+  });
+
   test('"left the gym" from a tab that still shows them active is refused the same way', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal());
     stored(athletePayload({ active_flag: false }));
