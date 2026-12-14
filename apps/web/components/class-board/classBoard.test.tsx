@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 import '@testing-library/jest-dom';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { render, screen } from '@testing-library/react';
 
@@ -14,9 +14,10 @@ import { specimenHtml } from './specimen';
 const REPO = join(__dirname, '..', '..', '..', '..');
 const SHEET = readFileSync(join(REPO, 'design-system', 'current', 'ppbf-class-board.css'), 'utf8');
 const RESOLVED = readDesignSystemCss(DESIGN_SYSTEM_ENTRY);
-const PARTS = ['BrassButton', 'ChalkTray', 'ClassBoard', 'StepLine', 'StepNow', 'Stopwatch', 'specimen'].map((f) =>
-  readFileSync(join(__dirname, `${f}.tsx`), 'utf8'),
-);
+/* Every part in the folder (a1's and a2's), the specimen and the saying helper; not the tests. */
+const PARTS = readdirSync(__dirname)
+  .filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f))
+  .map((f) => readFileSync(join(__dirname, f), 'utf8'));
 const noComments = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, '');
 
 const PRESS = () => undefined;
@@ -236,7 +237,12 @@ describe('a failed read, or a step with no countdown, never shows a number or a 
     expect(mmss(-1)).toBeNull();
     expect(mmss(Number.NaN)).toBeNull();
     expect(dialAngle(null, 12)).toBeNull();
-    expect(dialAngle(3, 0)).toBeNull();
+    expect(dialAngle(0, 0)).toBe(-90); // nobody due, nobody here: read, at rest
+    expect(dialAngle(3, 0)).toBe(90); // walk-ins with nobody due: full
+    for (const bad of [-2, 2.5, Number.NaN, Infinity]) {
+      expect(dialAngle(bad, 12)).toBeNull();
+      expect(dialAngle(3, bad)).toBeNull();
+    }
     expect(dialAngle(20, 12)).toBe(90);
   });
 
