@@ -92,7 +92,7 @@ const fs = require('fs');
 const a = process.argv.slice(2).join(' ');
 const f = JSON.parse(fs.readFileSync(process.env.AZ_FIXTURE, 'utf8'));
 const out = (v) => { if (v && v.exit) { process.stderr.write('az: failed\\n'); process.exit(v.exit); } process.stdout.write(v === undefined || v === null ? '' : String(v) + '\\n'); };
-if (a.startsWith('containerapp revision list')) out(f.list === undefined ? { exit: 3 } : f.list);
+if (a.startsWith('containerapp revision list')) out(f.list === undefined || f.list === null ? { exit: 3 } : f.list);
 else if (a.startsWith('containerapp show') && a.includes('latestRevisionName')) out(f.latest);
 else if (a.startsWith('containerapp show') && a.includes('containers[0].image')) out(f.appImage);
 else if (a.startsWith('containerapp show') && a.includes('PPBF_RELEASE_SHA')) out(f.appSha);
@@ -155,7 +155,8 @@ const guards = [
 ];
 
 function guard(which: typeof guards[number], versions: Version[], latest: string, incoming: string, inDigest: string,
-  opts: { allow?: string; fixed?: string; list?: unknown } = {}): Run {
+  /** `list: null` makes the az call itself fail; a string is its answer. */
+  opts: { allow?: string; fixed?: string; list?: string | null } = {}): Run {
   return run(runOf(which.file, which.job, GUARD), {
     INCOMING_SHA: incoming,
     INCOMING_DIGEST: inDigest,
@@ -231,10 +232,18 @@ describe('the rollback guard reads the version that serves', () => {
   });
 
   test.each(guards)('$workflow: a list that cannot be read is a refusal, never an empty answer', (g) => {
-    for (const list of [undefined, 'not json', '[]', '{}', JSON.stringify([{ name: 'r1' }])]) {
+    const cases: Array<[string | null, RegExp]> = [
+      [null, /Could not read the version list of app-ppbf-production/],
+      ['not json', /could not be read as JSON/],
+      ['', /could not be read as JSON/],
+      ['[]', /came back empty or was not a list/],
+      ['{}', /came back empty or was not a list/],
+      [JSON.stringify([{ name: 'r1' }]), /has no name or no creation time/],
+    ];
+    for (const [list, reason] of cases) {
       const r = guard(g, [], 'r1', C.c5, D.c5, { list });
       expect({ list, status: r.status }).toEqual({ list, status: 1 });
-      expect(r.out).toMatch(/::error::/);
+      expect(r.out).toMatch(reason);
     }
   });
 
