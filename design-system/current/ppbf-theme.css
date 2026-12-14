@@ -22,3 +22,5 @@
    =========================================================================== */
 
 @import "./ppbf-golden-era.css";
+/* The coach's class board (CHALKBOARD-1): every rule scoped under .cb. */
+@import "./ppbf-class-board.css";
