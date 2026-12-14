@@ -70,7 +70,7 @@ async function requestWithDeadline(url: string, init: RequestInit): Promise<Answ
 }
 
 /** What became of one triage save: the card shows the line, and clears its note only when it landed. */
-interface TriageResult { landed: boolean; line: string }
+interface TriageResult { landed: boolean; line: string; /** What a re-read after a lost answer shows, if it could. */ reportReads?: TriageStatus | null }
 
 function formatWhen(value: string): string {
   const parsed = Date.parse(value);
@@ -94,17 +94,47 @@ interface SubmissionCardProps {
   readonly item: FeedbackItem;
   readonly scope: Scope;
   /** Sends this report's status and its typed note; the page keeps the note, the answer and the saving mark. */
-  readonly onSave: (status: TriageStatus) => void;
+  readonly onSave: (status: TriageStatus) => Promise<boolean>;
   /** Kept by the page by report, so a re-read that moves the card never loses them. */
   readonly note: string;
   readonly setNote: (update: (current: string) => string) => void;
   readonly answerLine: string;
   readonly isSaving: boolean;
+  /** This person's status choice, kept by the page by report, so a card that moves between lists keeps it. */
+  readonly choice: { readonly chosen: StatusChoice | null; readonly setChosen: (update: StatusChoice | null | ((current: StatusChoice | null) => StatusChoice | null)) => void };
 }
 
-function SubmissionCard({ item, scope, onSave, note, setNote, answerLine, isSaving }: SubmissionCardProps) {
+/** A status this person chose, with the status the report had when they chose it. */
+interface StatusChoice { readonly status: TriageStatus; readonly from: TriageStatus }
+
+/* The server writes a typed line that could read as a signature as "Typed: ..."
+   (feedback.ts readsLikeSignature); the same test here, so the words compare. */
+function readsLikeSignature(line: string): boolean {
+  return /\bby\b[\s\S]*:$/iu.test(line.normalize('NFKC').replace(/[\p{Cf}\p{Zl}\p{Zp}\r]/gu, '').trim());
+}
+
+/** How many added entries in these notes carry exactly these words. */
+function noteEndings(notes: string, words: string): number {
+  const typed = words.trim().split('\n').map((line) => (readsLikeSignature(line) ? `Typed: ${line}` : line)).join('\n');
+  if (!typed) return 0;
+  return noteEntries(notes).filter((entry) => entry.startsWith('Added ') && entry.slice(entry.indexOf(':\n') + 2) === typed).length;
+}
+
+/** The notes on a report, one entry each: the server starts every added entry "Added <when> by <name>:". */
+function noteEntries(note: string): string[] {
+  return note.split(/\n\n(?=Added [^\n]* by [^\n]*:\n)/);
+}
+
+function SubmissionCard({ item, scope, onSave, note, setNote, answerLine, isSaving, choice }: SubmissionCardProps) {
   const isSafeguarding = item.route === 'safeguarding';
-  const [status, setStatus] = useState<TriageStatus>(item.triage_status);
+  // The box follows the report until this person changes it. Once they have,
+  // their choice is kept with the status the report had when they made it.
+  const { chosen, setChosen } = choice;
+  const following = chosen === null || chosen.status === item.triage_status;
+  const status = following ? item.triage_status : chosen.status;
+  // Another admin moved the report after this person chose: said on the card before anything is sent.
+  const movedSince = !following && chosen.from !== item.triage_status;
+  const [askedToChoose, setAskedToChoose] = useState(false);
 
   const statusBadge = triageBadge(item.triage_status);
 
@@ -161,9 +191,14 @@ function SubmissionCard({ item, scope, onSave, note, setNote, answerLine, isSavi
       )}
 
       {item.triage_note ? (
-        <p className="mt-[var(--s3)] border-l-2 border-[color:var(--brass-700)] bg-[var(--hide-900)] px-[var(--s3)] py-[var(--s2)] text-[length:var(--t-sm)] leading-6 text-[color:var(--bone-300)]">
-          {item.triage_note}
-        </p>
+        // Oldest first, newest last.
+        <div className="mt-[var(--s3)] space-y-[var(--s2)]">
+          {noteEntries(item.triage_note).map((entry, index) => (
+            <p key={index} className="whitespace-pre-wrap border-l-2 border-[color:var(--brass-700)] bg-[var(--hide-900)] px-[var(--s3)] py-[var(--s2)] text-[length:var(--t-sm)] leading-6 text-[color:var(--bone-300)] [overflow-wrap:anywhere]">
+              {entry}
+            </p>
+          ))}
+        </div>
       ) : null}
 
       {scope === 'organization' ? (
@@ -173,7 +208,10 @@ function SubmissionCard({ item, scope, onSave, note, setNote, answerLine, isSavi
             <select
               aria-label={`Status for submission ${item.submission_id}`}
               value={status}
-              onChange={(event) => setStatus(event.target.value as TriageStatus)}
+              onChange={(event) => {
+                setChosen({ status: event.target.value as TriageStatus, from: item.triage_status });
+                setAskedToChoose(false);
+              }}
               className="select mt-[var(--s2)] normal-case tracking-normal"
             >
               {TRIAGE_STATUSES.map((value) => (
@@ -183,8 +221,24 @@ function SubmissionCard({ item, scope, onSave, note, setNote, answerLine, isSavi
               ))}
             </select>
           </label>
+          {movedSince ? (
+            <div id={`moved-${item.submission_id}`} tabIndex={-1} role={askedToChoose ? 'alert' : undefined} className="space-y-[var(--s2)] text-[length:var(--t-sm)] text-[color:var(--bone-100)]">
+              <p>This report was marked {item.triage_status} while you were here. You chose {status}.</p>
+              <div className="flex flex-wrap gap-[var(--s2)]">
+                <button type="button" className="btn btn--ghost" onClick={() => { setChosen({ status, from: item.triage_status }); setAskedToChoose(false); }}>
+                  Keep {status}
+                </button>
+                <button type="button" className="btn btn--ghost" onClick={() => { setChosen(null); setAskedToChoose(false); }}>
+                  Use {item.triage_status}
+                </button>
+              </div>
+            </div>
+          ) : null}
+          <label className="t-label block" htmlFor={`note-${item.submission_id}`}>Add a note</label>
           <textarea
-            aria-label={`Note for submission ${item.submission_id}`}
+            id={`note-${item.submission_id}`}
+            aria-label={`Add a note for submission ${item.submission_id}`}
+            aria-describedby={`note-kept-${item.submission_id}`}
             value={note}
             onChange={(event) => {
               const value = event.target.value;
@@ -193,12 +247,29 @@ function SubmissionCard({ item, scope, onSave, note, setNote, answerLine, isSavi
             placeholder="What was done about it"
             className="textarea h-20"
           />
+          <p id={`note-kept-${item.submission_id}`} className="text-[length:var(--t-sm)] text-[color:var(--bone-400)]">
+            Earlier notes are kept. This one is added under them, with the time and your name.
+          </p>
           {/* aria-disabled, not disabled: a disabled button drops focus to the top of the page. */}
           <button
             type="button"
             aria-disabled={isSaving}
             aria-busy={isSaving}
-            onClick={() => onSave(status)}
+            onClick={() => {
+              // A report moved by someone else is never saved over without this person choosing first.
+              if (movedSince) {
+                setAskedToChoose(true);
+                document.getElementById(`moved-${item.submission_id}`)?.focus({ preventScroll: true });
+                return;
+              }
+              const sentStatus = status;
+              void onSave(sentStatus).then((settled) => {
+                // The box follows the report again from here, unless the person chose again while it was on its way.
+                if (settled) {
+                  setChosen((current) => (current !== null && current.status !== sentStatus ? current : null));
+                }
+              });
+            }}
             className="btn w-full"
           >
             {isSaving ? 'Saving…' : 'Save Triage'}
@@ -226,6 +297,18 @@ export default function FeedbackTriagePage() {
   const [isLoaded, setIsLoaded] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const newestRead = useRef(0);
+  // Saves that landed, by report, with the number of the newest read when they did.
+  const landedSaves = useRef(new Map<string, { read: number; fields: Partial<FeedbackItem> }>());
+  // Status choices by report, kept here for the same reason as the notes below.
+  const [choices, setChoices] = useState<Record<string, StatusChoice | null>>({});
+  const choiceFor = (submissionId: string) => ({
+    chosen: choices[submissionId] ?? null,
+    setChosen: (update: StatusChoice | null | ((current: StatusChoice | null) => StatusChoice | null)) =>
+      setChoices((current) => ({
+        ...current,
+        [submissionId]: typeof update === 'function' ? update(current[submissionId] ?? null) : update,
+      })),
+  });
   // Typed triage notes, answers and saves by report, so a card that moves or leaves on a re-read keeps them.
   const [notes, setNotes] = useState<Record<string, string>>({});
   const notesRef = useRef<Record<string, string>>({});
@@ -274,7 +357,13 @@ export default function FeedbackTriagePage() {
       return 'failed';
     }
     setScope(nextScope);
-    setLists(payload?.items as FeedbackItem[], nextScope === 'platform' ? [] : payload?.closed as FeedbackItem[]);
+    // A save that landed after this read set out wins over what the read found for that report.
+    const kept = (rows: FeedbackItem[]) => rows.map((item) => {
+      const landed = landedSaves.current.get(item.submission_id);
+      return landed && mine <= landed.read ? { ...item, ...landed.fields } : item;
+    });
+    for (const [id, landed] of landedSaves.current) if (mine > landed.read) landedSaves.current.delete(id);
+    setLists(kept(payload?.items as FeedbackItem[]), nextScope === 'platform' ? [] : kept(payload?.closed as FeedbackItem[]));
     setClosedMore(nextScope === 'organization' && payload?.closed_more === true);
     setErrorMessage('');
     setIsLoaded(true);
@@ -322,8 +411,9 @@ export default function FeedbackTriagePage() {
     document.getElementById(`answer-${settledSave.id}`)?.focus({ preventScroll: true });
   }, [settledSave]);
 
-  async function saveTriage(submissionId: string, status: TriageStatus) {
-    if (savingRef.current.has(submissionId)) return;
+  /** True when the save landed, or a re-read after a lost answer shows the status that was sent. */
+  async function saveTriage(submissionId: string, status: TriageStatus): Promise<boolean> {
+    if (savingRef.current.has(submissionId)) return false;
     savingRef.current.add(submissionId);
     setSaving(new Set(savingRef.current));
     setAnswerLines((current) => ({ ...current, [submissionId]: '' }));
@@ -331,8 +421,16 @@ export default function FeedbackTriagePage() {
     try {
       const result = await handleTriage(submissionId, status, sent);
       setAnswerLines((current) => ({ ...current, [submissionId]: result.line }));
-      // Only a save that landed clears the note, and only if the box still holds what was sent.
-      if (result.landed) noteSetter(submissionId)((current) => (current === sent ? '' : current));
+      // Only a save that landed takes the note out of the box. Words typed while it was on its way
+      // stay; the words that went are taken out, so a second save does not add them again.
+      if (result.landed) {
+        noteSetter(submissionId)((current) => {
+          if (current === sent) return '';
+          return sent && current.startsWith(sent) ? current.slice(sent.length).replace(/^\s+/, '') : current;
+        });
+      }
+      // The box may follow the report again when the save landed, or when a re-read shows the status sent.
+      return result.landed || result.reportReads === status;
     } finally {
       savingRef.current.delete(submissionId);
       setSaving(new Set(savingRef.current));
@@ -340,7 +438,12 @@ export default function FeedbackTriagePage() {
     }
   }
 
+  const noteNow = (submissionId: string) =>
+    [...itemsRef.current, ...closedRef.current].find((item) => item.submission_id === submissionId)?.triage_note ?? '';
+
   async function handleTriage(submissionId: string, status: TriageStatus, note: string): Promise<TriageResult> {
+    // Taken at the press: a read that lands while this is on its way may already hold this note.
+    const before = noteEndings(noteNow(submissionId), note);
     const answer = await requestWithDeadline(`${apiBase()}/api/pilot/feedback/triage`, {
       method: 'POST',
       credentials: 'include',
@@ -351,11 +454,20 @@ export default function FeedbackTriagePage() {
     if (answer.kind === 'lost' || answer.status >= 500) {
       // Not known: read again, then say what the record shows.
       const read = await load();
+      if (read === 'stale') {
+        // A newer read is on its way; the lists on the page may be from before this save.
+        return { landed: false, line: 'Not known whether this was saved. The list is being read again: look at this report before saving again. Your note is kept.' };
+      }
       const now = read === 'failed' ? null : statusNow(submissionId);
+      // An entry with these words that was not there before the send: it may be this one.
+      const seen = now !== null && note.trim() !== '' && noteEndings(noteNow(submissionId), note) > before;
       return {
         landed: false,
+        reportReads: now,
         line: now
-          ? `Not known whether this was saved. The list was read again: this report reads ${now}. Your note is kept.`
+          ? `Not known whether this was saved. The list was read again: this report reads ${now}. ${seen
+            ? 'Its notes now hold a new entry with your words, so it may have been saved: look before saving again. Your note is kept.'
+            : 'Your note is kept.'}`
           : 'Not known whether this was saved, and the list could not show this report. Your note is kept.',
       };
     }
@@ -378,17 +490,20 @@ export default function FeedbackTriagePage() {
     }
 
     const submission = payload?.submission;
+    // What this landed save makes the report: the answer's row, or, with none, the status sent.
+    const landedAs = submission
+      ? { triage_status: submission.triage_status, triage_note: submission.triage_note }
+      : { triage_status: status };
+    // A read that set out before now cannot put the report back to what it was before this save.
+    landedSaves.current.set(submissionId, { read: newestRead.current, fields: landedAs });
+    const update = (rows: FeedbackItem[]) => rows.map((item) => (item.submission_id === submissionId ? { ...item, ...landedAs } : item));
+    // The report stays where it is, with its answer, until the list is next read.
+    setLists(update(itemsRef.current), update(closedRef.current));
     if (!submission) {
       // A 2xx is a save that landed, whatever its body; the list is read again for what it now holds.
       void load();
       return { landed: true, line: `Marked ${status}.` };
     }
-
-    // The report stays where it is, with its answer, until the list is next read.
-    const update = (rows: FeedbackItem[]) => rows.map((item) => (item.submission_id === submissionId
-      ? { ...item, triage_status: submission.triage_status, triage_note: submission.triage_note }
-      : item));
-    setLists(update(itemsRef.current), update(closedRef.current));
     return { landed: true, line: `Marked ${submission.triage_status}.` };
   }
 
@@ -474,11 +589,12 @@ export default function FeedbackTriagePage() {
                     key={item.submission_id}
                     item={item}
                     scope={scope}
-                    onSave={(status) => void saveTriage(item.submission_id, status)}
+                    onSave={(status) => saveTriage(item.submission_id, status)}
                     note={notes[item.submission_id] ?? ''}
                     setNote={noteSetter(item.submission_id)}
                     answerLine={answerLines[item.submission_id] ?? ''}
                     isSaving={saving.has(item.submission_id)}
+                    choice={choiceFor(item.submission_id)}
                   />
                 ))}
               </div>
@@ -496,11 +612,12 @@ export default function FeedbackTriagePage() {
                     key={item.submission_id}
                     item={item}
                     scope={scope}
-                    onSave={(status) => void saveTriage(item.submission_id, status)}
+                    onSave={(status) => saveTriage(item.submission_id, status)}
                     note={notes[item.submission_id] ?? ''}
                     setNote={noteSetter(item.submission_id)}
                     answerLine={answerLines[item.submission_id] ?? ''}
                     isSaving={saving.has(item.submission_id)}
+                    choice={choiceFor(item.submission_id)}
                   />
                 ))}
               </div>
@@ -534,11 +651,12 @@ export default function FeedbackTriagePage() {
                       key={item.submission_id}
                       item={item}
                       scope={scope}
-                      onSave={(status) => void saveTriage(item.submission_id, status)}
+                      onSave={(status) => saveTriage(item.submission_id, status)}
                       note={notes[item.submission_id] ?? ''}
                       setNote={noteSetter(item.submission_id)}
                       answerLine={answerLines[item.submission_id] ?? ''}
                       isSaving={saving.has(item.submission_id)}
+                    choice={choiceFor(item.submission_id)}
                     />
                   ))}
                 </div>

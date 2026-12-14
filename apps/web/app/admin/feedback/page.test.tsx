@@ -207,7 +207,7 @@ it('sends the chosen status and note, and shows the stored result', async () => 
   fireEvent.change(within(card).getByLabelText(/^status for submission sub-safeguarding$/i), {
     target: { value: 'triaged' },
   });
-  fireEvent.change(within(card).getByLabelText(/^note for submission sub-safeguarding$/i), {
+  fireEvent.change(within(card).getByLabelText(/^add a note for submission sub-safeguarding$/i), {
     target: { value: 'Spoke with her and her guardian the same afternoon.' },
   });
   fireEvent.click(within(card).getByRole('button', { name: /save triage/i }));
@@ -317,7 +317,7 @@ describe('SAFEQUEUE-1: open reports first, closed behind a control, the note and
   async function typeAndSave(note: string, status = 'triaged') {
     const card = (await screen.findByText('OPEN ONE')).closest('article') as HTMLElement;
     fireEvent.change(within(card).getByLabelText(/^status for submission o1$/i), { target: { value: status } });
-    fireEvent.change(within(card).getByLabelText(/^note for submission o1$/i), { target: { value: note } });
+    fireEvent.change(within(card).getByLabelText(/^add a note for submission o1$/i), { target: { value: note } });
     fireEvent.click(within(card).getByRole('button', { name: /save triage/i }));
     return card;
   }
@@ -326,14 +326,14 @@ describe('SAFEQUEUE-1: open reports first, closed behind a control, the note and
     await renderPage(withTriage(async () => jsonResponse({ error: 'Refused here' }, false)));
     const card = await typeAndSave('What was done.');
     expect(await within(card).findByText('Refused here')).toBeTruthy();
-    expect((within(card).getByLabelText(/^note for submission o1$/i) as HTMLTextAreaElement).value).toBe('What was done.');
+    expect((within(card).getByLabelText(/^add a note for submission o1$/i) as HTMLTextAreaElement).value).toBe('What was done.');
   });
 
   it('a lost answer keeps the note, reads the list again and says what it shows', async () => {
     await renderPage(withTriage(async () => { throw new TypeError('Failed to fetch'); }));
     const card = await typeAndSave('What was done.');
     expect(await within(card).findByText(/Not known whether this was saved\. The list was read again: this report reads new/)).toBeTruthy();
-    expect((within(card).getByLabelText(/^note for submission o1$/i) as HTMLTextAreaElement).value).toBe('What was done.');
+    expect((within(card).getByLabelText(/^add a note for submission o1$/i) as HTMLTextAreaElement).value).toBe('What was done.');
   });
 
   it('a report just closed stays where it is, with its answer, and the banner drops at once', async () => {
@@ -347,7 +347,7 @@ describe('SAFEQUEUE-1: open reports first, closed behind a control, the note and
     expect(await within(card).findByText('Marked done.')).toBeTruthy();
     expect(card.isConnected).toBe(true);
     expect(screen.queryByText(/need(s)? a person today/)).toBeNull();
-    expect((within(card).getByLabelText(/^note for submission o1$/i) as HTMLTextAreaElement).value).toBe('');
+    expect((within(card).getByLabelText(/^add a note for submission o1$/i) as HTMLTextAreaElement).value).toBe('');
   });
 
   it('a typed note survives a re-read that moves its report into the hidden closed list, or out of the list', async () => {
@@ -361,14 +361,14 @@ describe('SAFEQUEUE-1: open reports first, closed behind a control, the note and
     });
     await renderPage(fetchMock);
     const cardY = (await screen.findByText('REPORT Y')).closest('article') as HTMLElement;
-    fireEvent.change(within(cardY).getByLabelText(/^note for submission y$/i), { target: { value: 'Words on Y.' } });
+    fireEvent.change(within(cardY).getByLabelText(/^add a note for submission y$/i), { target: { value: 'Words on Y.' } });
     const cardZ = screen.getByText('REPORT Z').closest('article') as HTMLElement;
-    fireEvent.change(within(cardZ).getByLabelText(/^note for submission z$/i), { target: { value: 'Words on Z.' } });
+    fireEvent.change(within(cardZ).getByLabelText(/^add a note for submission z$/i), { target: { value: 'Words on Z.' } });
     await typeAndSave('What was done.');
     await screen.findByText(/Not known whether this was saved/);
     // Y is closed now, behind "Show closed", but shown with its note.
     const movedY = screen.getByText('REPORT Y').closest('article') as HTMLElement;
-    expect((within(movedY).getByLabelText(/^note for submission y$/i) as HTMLTextAreaElement).value).toBe('Words on Y.');
+    expect((within(movedY).getByLabelText(/^add a note for submission y$/i) as HTMLTextAreaElement).value).toBe('Words on Y.');
     // Z is gone from the list: its words stay, with a line.
     expect(screen.getByText(/no longer in this list\. Your note was not sent/)).toBeTruthy();
     expect(screen.getByText('Words on Z.')).toBeTruthy();
@@ -442,5 +442,291 @@ describe('SAFEQUEUE-1: open reports first, closed behind a control, the note and
     expect(saving.getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(saving);
     expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/triage'))).toHaveLength(1);
+  });
+});
+
+describe('SAFEQUEUE-1 b: notes are added, and the status box follows the report', () => {
+  const item = (id: string, status: string, body: string, note: string | null = null) => ({
+    submission_id: id,
+    organization_id: 'org-1',
+    submitted_by_role: 'athlete',
+    submitter_name: 'An athlete',
+    kind: 'other',
+    body,
+    route: 'product',
+    triage_status: status,
+    triage_note: note,
+    created_at: '2026-08-01T12:00:00.000Z',
+  });
+
+  /* Two reports. Saving TWO lands with no row in the answer, so the list is
+     read again: by then another admin has marked ONE planned. */
+  function anotherAdminMovesOne(sent: Array<Record<string, unknown>>) {
+    let reads = 0;
+    return jest.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/triage')) {
+        sent.push(JSON.parse(String(init?.body)));
+        return jsonResponse({ ok: true, updated: true });
+      }
+      reads += 1;
+      return jsonResponse(orgQueue([
+        item('one', reads === 1 ? 'new' : 'planned', 'REPORT ONE'),
+        item('two', 'new', 'REPORT TWO'),
+      ]));
+    });
+  }
+
+  const card = async (text: string) => (await screen.findByText(text)).closest('article') as HTMLElement;
+
+  async function saveTwoSoTheListIsReadAgain() {
+    const two = await card('REPORT TWO');
+    fireEvent.click(within(two).getByRole('button', { name: /save triage/i }));
+    await screen.findByText('Marked new.');
+  }
+
+  it('shows each note entry on its own, oldest first, and a box labelled "Add a note" that says earlier notes are kept', async () => {
+    const note = 'Called the family.\n\nAdded Aug 2, 2026, 9:05 AM by Dana:\nMet them at pickup.\n\nAdded Aug 3, 2026, 4:10 PM by A gym admin:\nClosed the loop.';
+    await renderPage(listOnly(orgQueue([item('one', 'triaged', 'REPORT ONE', note)])));
+    const one = await card('REPORT ONE');
+    const entries = within(one).getAllByText(/Called the family\.|^Added /);
+    expect(entries.map((entry) => entry.textContent)).toEqual([
+      'Called the family.',
+      'Added Aug 2, 2026, 9:05 AM by Dana:\nMet them at pickup.',
+      'Added Aug 3, 2026, 4:10 PM by A gym admin:\nClosed the loop.',
+    ]);
+    expect(within(one).getByText('Add a note')).toBeTruthy();
+    const box = within(one).getByLabelText(/^add a note for submission one$/i);
+    expect(document.getElementById(box.getAttribute('aria-describedby') ?? '')?.textContent).toMatch(/^Earlier notes are kept\./);
+  });
+
+  it('a box nobody changed follows the report: a note added after another admin moved it keeps their status', async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    await renderPage(anotherAdminMovesOne(sent));
+    await saveTwoSoTheListIsReadAgain();
+    const one = await card('REPORT ONE');
+    await waitFor(() => expect((within(one).getByLabelText(/^status for submission one$/i) as HTMLSelectElement).value).toBe('planned'));
+    fireEvent.change(within(one).getByLabelText(/^add a note for submission one$/i), { target: { value: 'Seen.' } });
+    fireEvent.click(within(one).getByRole('button', { name: /save triage/i }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toMatchObject({ submission_id: 'one', triage_status: 'planned', triage_note: 'Seen.' });
+    expect(within(one).queryByText(/while you were here/)).toBeNull();
+  });
+
+  it('a box this person changed says the report moved, before anything is sent, and lets them choose', async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    await renderPage(anotherAdminMovesOne(sent));
+    let one = await card('REPORT ONE');
+    fireEvent.change(within(one).getByLabelText(/^status for submission one$/i), { target: { value: 'done' } });
+    await saveTwoSoTheListIsReadAgain();
+    one = await card('REPORT ONE');
+    expect(await within(one).findByText('This report was marked planned while you were here. You chose done.')).toBeTruthy();
+    expect((within(one).getByLabelText(/^status for submission one$/i) as HTMLSelectElement).value).toBe('done');
+
+    // Save first: nothing is sent; the person is taken to the choice.
+    fireEvent.click(within(one).getByRole('button', { name: /save triage/i }));
+    expect(sent).toHaveLength(1);
+    const choice = within(one).getByText(/while you were here/).parentElement as HTMLElement;
+    expect(document.activeElement).toBe(choice);
+
+    fireEvent.click(within(one).getByRole('button', { name: 'Keep done' }));
+    expect(within(one).queryByText(/while you were here/)).toBeNull();
+    fireEvent.click(within(one).getByRole('button', { name: /save triage/i }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toMatchObject({ submission_id: 'one', triage_status: 'done' });
+  });
+
+  it('after this person\'s own save lands, the box follows the report again', async () => {
+    await renderPage(jest.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/triage')) {
+        const body = JSON.parse(String(init?.body)) as { submission_id: string; triage_status: string };
+        if (body.submission_id === 'one') {
+          return jsonResponse({ ok: true, updated: true, submission: { triage_status: body.triage_status, triage_note: null } });
+        }
+        return jsonResponse({ ok: true, updated: true });
+      }
+      // Every read shows ONE as new: after this person's save to planned, another admin put it back.
+      return jsonResponse(orgQueue([item('one', 'new', 'REPORT ONE'), item('two', 'new', 'REPORT TWO')]));
+    }));
+    let one = await card('REPORT ONE');
+    fireEvent.change(within(one).getByLabelText(/^status for submission one$/i), { target: { value: 'planned' } });
+    fireEvent.click(within(one).getByRole('button', { name: /save triage/i }));
+    expect(await within(one).findByText('Marked planned.')).toBeTruthy();
+    await saveTwoSoTheListIsReadAgain();
+    one = await card('REPORT ONE');
+    await waitFor(() => expect((within(one).getByLabelText(/^status for submission one$/i) as HTMLSelectElement).value).toBe('new'));
+    expect(within(one).queryByText(/while you were here/)).toBeNull();
+  });
+
+  it('after a lost answer, a new entry with the same words on the re-read is said, and the words are kept', async () => {
+    let reads = 0;
+    await renderPage(jest.fn(async (url: string) => {
+      if (String(url).includes('/triage')) throw new TypeError('Failed to fetch');
+      reads += 1;
+      return jsonResponse(orgQueue([item('one', 'new', 'REPORT ONE', reads === 1
+        ? 'Earlier words.'
+        : 'Earlier words.\n\nAdded Aug 2, 2026, 9:05 AM by Dana:\nMet them at pickup.')]));
+    }));
+    const one = await card('REPORT ONE');
+    fireEvent.change(within(one).getByLabelText(/^add a note for submission one$/i), { target: { value: 'Met them at pickup.' } });
+    fireEvent.click(within(one).getByRole('button', { name: /save triage/i }));
+    expect(await within(one).findByText(/so it may have been saved: look before saving again/)).toBeTruthy();
+    expect((within(one).getByLabelText(/^add a note for submission one$/i) as HTMLTextAreaElement).value).toBe('Met them at pickup.');
+  });
+
+  it('words typed while a save is on its way stay; the words that went leave the box', async () => {
+    let release: (value: Response) => void = () => {};
+    await renderPage(jest.fn(async (url: string) => {
+      if (String(url).includes('/triage')) return new Promise<Response>((resolve) => { release = resolve; });
+      return jsonResponse(orgQueue([item('one', 'new', 'REPORT ONE')]));
+    }));
+    const one = await card('REPORT ONE');
+    const box = () => within(one).getByLabelText(/^add a note for submission one$/i) as HTMLTextAreaElement;
+    fireEvent.change(box(), { target: { value: 'Met them.' } });
+    fireEvent.click(within(one).getByRole('button', { name: /save triage/i }));
+    fireEvent.change(box(), { target: { value: 'Met them. Will call Friday.' } });
+    release(jsonResponse({ ok: true, updated: true, submission: { triage_status: 'new', triage_note: 'Added Aug 2, 2026, 9:05 AM by Dana:\nMet them.' } }));
+    expect(await within(one).findByText('Marked new.')).toBeTruthy();
+    expect(box().value).toBe('Will call Friday.');
+  });
+
+  it('a choice made while the save is on its way is kept when the save lands', async () => {
+    let release: (value: Response) => void = () => {};
+    await renderPage(jest.fn(async (url: string) => {
+      if (String(url).includes('/triage')) return new Promise<Response>((resolve) => { release = resolve; });
+      return jsonResponse(orgQueue([item('one', 'new', 'REPORT ONE')]));
+    }));
+    const one = await card('REPORT ONE');
+    const select = () => within(one).getByLabelText(/^status for submission one$/i) as HTMLSelectElement;
+    fireEvent.change(select(), { target: { value: 'planned' } });
+    fireEvent.click(within(one).getByRole('button', { name: /save triage/i }));
+    fireEvent.change(select(), { target: { value: 'done' } });
+    release(jsonResponse({ ok: true, updated: true, submission: { triage_status: 'planned', triage_note: null } }));
+    expect(await within(one).findByText('Marked planned.')).toBeTruthy();
+    expect(select().value).toBe('done');
+  });
+
+  it('the count of entries with these words is taken at the press, not after a read that landed meanwhile', async () => {
+    let releaseOne: () => void = () => {};
+    let reads = 0;
+    const withEntry = 'Added Aug 2, 2026, 9:05 AM by Dana:\nMet them at pickup.';
+    await renderPage(jest.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/triage')) {
+        const body = JSON.parse(String(init?.body)) as { submission_id: string };
+        if (body.submission_id === 'one') {
+          await new Promise<void>((resolve) => { releaseOne = resolve; });
+          throw new TypeError('Failed to fetch');
+        }
+        return jsonResponse({ ok: true, updated: true });
+      }
+      reads += 1;
+      // From the second read on, ONE's notes hold the entry its save wrote.
+      return jsonResponse(orgQueue([item('one', 'new', 'REPORT ONE', reads === 1 ? null : withEntry), item('two', 'new', 'REPORT TWO')]));
+    }));
+    const one = await card('REPORT ONE');
+    fireEvent.change(within(one).getByLabelText(/^add a note for submission one$/i), { target: { value: 'Met them at pickup.' } });
+    fireEvent.click(within(one).getByRole('button', { name: /save triage/i }));
+    // Another report's save lands and the list is read again while ONE's answer is still out.
+    await saveTwoSoTheListIsReadAgain();
+    releaseOne();
+    expect(await within(await card('REPORT ONE')).findByText(/so it may have been saved: look before saving again/)).toBeTruthy();
+  });
+
+  it('after a lost answer whose re-read shows the status sent, the box follows the report again', async () => {
+    let reads = 0;
+    await renderPage(jest.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/triage')) {
+        const body = JSON.parse(String(init?.body)) as { submission_id: string };
+        if (body.submission_id === 'one') throw new TypeError('Failed to fetch');
+        return jsonResponse({ ok: true, updated: true });
+      }
+      reads += 1;
+      // 1: new. 2 (after the lost answer): planned, as sent. 3: another admin marked it done.
+      const status = reads === 1 ? 'new' : reads === 2 ? 'planned' : 'done';
+      return jsonResponse(orgQueue([item('one', status, 'REPORT ONE'), item('two', 'new', 'REPORT TWO')]));
+    }));
+    let one = await card('REPORT ONE');
+    fireEvent.change(within(one).getByLabelText(/^status for submission one$/i), { target: { value: 'planned' } });
+    fireEvent.click(within(one).getByRole('button', { name: /save triage/i }));
+    expect(await within(one).findByText(/this report reads planned/)).toBeTruthy();
+    await saveTwoSoTheListIsReadAgain();
+    one = await card('REPORT ONE');
+    await waitFor(() => expect((within(one).getByLabelText(/^status for submission one$/i) as HTMLSelectElement).value).toBe('done'));
+    expect(within(one).queryByText(/while you were here/)).toBeNull();
+  });
+
+  it('a landed save with no row in its answer shows the status sent, even when the re-read fails', async () => {
+    let reads = 0;
+    await renderPage(jest.fn(async (url: string) => {
+      if (String(url).includes('/triage')) return jsonResponse({ ok: true, updated: true });
+      reads += 1;
+      if (reads > 1) return jsonResponse({ error: 'Service unavailable' }, false);
+      return jsonResponse(orgQueue([item('one', 'new', 'REPORT ONE')]));
+    }));
+    const one = await card('REPORT ONE');
+    fireEvent.change(within(one).getByLabelText(/^status for submission one$/i), { target: { value: 'planned' } });
+    fireEvent.click(within(one).getByRole('button', { name: /save triage/i }));
+    expect(await within(one).findByText('Marked planned.')).toBeTruthy();
+    await screen.findByText('Service unavailable');
+    expect((within(one).getByLabelText(/^status for submission one$/i) as HTMLSelectElement).value).toBe('planned');
+  });
+
+  it('a read that set out before a save landed cannot put the report back', async () => {
+    let releaseRead: () => void = () => {};
+    let reads = 0;
+    await renderPage(jest.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/triage')) {
+        const body = JSON.parse(String(init?.body)) as { submission_id: string; triage_status: string };
+        if (body.submission_id === 'two') return jsonResponse({ ok: true, updated: true });
+        return jsonResponse({ ok: true, updated: true, submission: { triage_status: body.triage_status, triage_note: null } });
+      }
+      reads += 1;
+      // The second read (after TWO's save) is slow, and holds ONE as it was before ONE's save.
+      if (reads === 2) await new Promise<void>((resolve) => { releaseRead = resolve; });
+      return jsonResponse(orgQueue([item('one', 'new', 'REPORT ONE'), item('two', 'new', 'REPORT TWO')]));
+    }));
+    const two = await card('REPORT TWO');
+    fireEvent.click(within(two).getByRole('button', { name: /save triage/i }));
+    await within(two).findByText('Marked new.');
+    let one = await card('REPORT ONE');
+    fireEvent.change(within(one).getByLabelText(/^status for submission one$/i), { target: { value: 'done' } });
+    fireEvent.click(within(one).getByRole('button', { name: /save triage/i }));
+    await within(one).findByText('Marked done.');
+    releaseRead();
+    await waitFor(() => expect(reads).toBe(2));
+    one = await card('REPORT ONE');
+    await waitFor(() => expect(within(one).getAllByText('done').length).toBeGreaterThan(0));
+    expect((within(one).getByLabelText(/^status for submission one$/i) as HTMLSelectElement).value).toBe('done');
+  });
+
+  it('a choice is kept when someone else moves the report into the closed list, and the card says so', async () => {
+    let reads = 0;
+    await renderPage(jest.fn(async (url: string) => {
+      if (String(url).includes('/triage')) return jsonResponse({ ok: true, updated: true });
+      reads += 1;
+      return jsonResponse(reads === 1
+        ? orgQueue([item('one', 'triaged', 'REPORT ONE'), item('two', 'new', 'REPORT TWO')])
+        : orgQueue([item('two', 'new', 'REPORT TWO')], [item('one', 'declined', 'REPORT ONE')]));
+    }));
+    let one = await card('REPORT ONE');
+    fireEvent.change(within(one).getByLabelText(/^status for submission one$/i), { target: { value: 'done' } });
+    fireEvent.change(within(one).getByLabelText(/^add a note for submission one$/i), { target: { value: 'Handled.' } });
+    await saveTwoSoTheListIsReadAgain();
+    one = await card('REPORT ONE');
+    expect(await within(one).findByText('This report was marked declined while you were here. You chose done.')).toBeTruthy();
+    expect((within(one).getByLabelText(/^status for submission one$/i) as HTMLSelectElement).value).toBe('done');
+  });
+
+  it('"Use planned" puts the box back on the report and it follows again', async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    await renderPage(anotherAdminMovesOne(sent));
+    let one = await card('REPORT ONE');
+    fireEvent.change(within(one).getByLabelText(/^status for submission one$/i), { target: { value: 'done' } });
+    await saveTwoSoTheListIsReadAgain();
+    one = await card('REPORT ONE');
+    fireEvent.click(await within(one).findByRole('button', { name: 'Use planned' }));
+    expect((within(one).getByLabelText(/^status for submission one$/i) as HTMLSelectElement).value).toBe('planned');
+    fireEvent.click(within(one).getByRole('button', { name: /save triage/i }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toMatchObject({ submission_id: 'one', triage_status: 'planned' });
   });
 });

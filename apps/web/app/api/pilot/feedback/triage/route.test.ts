@@ -2,8 +2,13 @@ import { NextRequest } from 'next/server';
 
 import { POST } from './route';
 import { resolvePrincipal, type PilotPrincipal } from '@/src/server/pilot/auth';
+import { getStaffDisplayName } from '@/src/server/pilot/achievements';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { setFeedbackTriage } from '@/src/server/pilot/feedback';
+
+jest.mock('@/src/server/pilot/achievements', () => ({
+  getStaffDisplayName: jest.fn(),
+}));
 
 jest.mock('@/src/server/pilot/auth', () => ({
   resolvePrincipal: jest.fn(),
@@ -21,6 +26,7 @@ jest.mock('@/src/server/pilot/feedback', () => ({
 const mockResolvePrincipal = resolvePrincipal as jest.MockedFunction<typeof resolvePrincipal>;
 const mockSetTriage = setFeedbackTriage as jest.MockedFunction<typeof setFeedbackTriage>;
 const mockAudit = writePilotAuditEvent as jest.MockedFunction<typeof writePilotAuditEvent>;
+const mockStaffName = getStaffDisplayName as jest.MockedFunction<typeof getStaffDisplayName>;
 
 function principal(overrides: Partial<PilotPrincipal> = {}): PilotPrincipal {
   return {
@@ -45,6 +51,7 @@ function request(body: Record<string, unknown>) {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockStaffName.mockResolvedValue('Dana');
   mockSetTriage.mockResolvedValue({
     submission_id: 'sub-1',
     triage_status: 'triaged',
@@ -113,8 +120,32 @@ describe('POST /api/pilot/feedback/triage', () => {
       submissionId: 'sub-1',
       triageStatus: 'triaged',
       note: 'Safeguarding lead spoke with her the same day.',
+      authorName: 'Dana',
       triagedByAccountId: 'acct-admin',
     });
+    expect(mockStaffName).toHaveBeenCalledWith('org-1', 'acct-admin');
+  });
+
+  test('a writer with no name the admin pages could show signs as "A gym admin", never an id', async () => {
+    mockResolvePrincipal.mockResolvedValueOnce(principal());
+    mockStaffName.mockResolvedValueOnce(null);
+
+    await POST(request({ submission_id: 'sub-1', triage_status: 'triaged', triage_note: 'Spoke to the family.' }));
+
+    expect(mockSetTriage).toHaveBeenCalledWith(expect.objectContaining({ authorName: 'A gym admin' }));
+  });
+
+  test('2,000 characters is the limit for one typed note, not for the record', async () => {
+    mockResolvePrincipal.mockResolvedValueOnce(principal());
+    // The record already holds far more than 2,000 characters of earlier notes.
+    mockSetTriage.mockResolvedValueOnce({
+      submission_id: 'sub-1', triage_status: 'triaged', triage_note: 'x'.repeat(9000), triaged_at: 'now',
+    });
+    const res = await POST(request({ submission_id: 'sub-1', triage_status: 'triaged', triage_note: 'y'.repeat(2000) }));
+    expect(res.status).toBe(200);
+
+    mockResolvePrincipal.mockResolvedValueOnce(principal());
+    expect((await POST(request({ submission_id: 'sub-1', triage_status: 'triaged', triage_note: 'y'.repeat(2001) }))).status).toBe(400);
   });
 
   test('an empty note is no note, so an existing one is not blanked', async () => {
