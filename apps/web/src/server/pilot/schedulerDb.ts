@@ -9,6 +9,8 @@ import { storedStaffNameSql } from './staffDisplayNameRead';
 import { findRegistrationBlockingHold } from './trainingHolds';
 import { coachDisplayNameFor } from '@/src/shared/coachDisplayName';
 
+import { classCancelRefusal, coverTakenAtMs, type CancelActor, type CancelRefusal } from './schedulerCancelRule';
+
 export type SchedulerRole = 'athlete' | 'parent' | 'coach' | 'organization_admin' | 'admin';
 
 export interface SchedulerClass {
@@ -712,44 +714,320 @@ export async function cancelSchedulerRegistration(
       );
       const registeredCount = Number.parseInt(countResult.rows[0]?.count ?? '0', 10);
       if (registeredCount < classRow.capacity) {
-        const waiting = await client.query<{ registration_id: string; athlete_id: string }>(
-          `select registration_id, athlete_id
-             from pilot.scheduler_registrations
-            where organization_id = $1 and class_id = $2 and status = 'waitlisted'
-              and ${athleteNotDeletedSql('pilot.scheduler_registrations')}
-            order by created_at asc, registration_id asc
-            for update`,
-          [organizationId, classId],
-        );
-        for (const candidate of waiting.rows) {
-          if (await findRegistrationBlockingHold(organizationId, candidate.athlete_id, client)) continue;
-          await client.query(
-            `update pilot.scheduler_registrations
-                set status = 'registered', updated_at = $3
-              where organization_id = $1 and registration_id = $2`,
-            [organizationId, candidate.registration_id, updatedAt],
-          );
-          promoted = { registrationId: candidate.registration_id, athleteId: candidate.athlete_id };
-          break;
-        }
+        promoted = (await promoteFromWaitlist(client, organizationId, classId, 1, updatedAt))[0] ?? null;
       }
 
-      await client.query(
-        `update pilot.scheduler_classes c
-            set status = next.status, updated_at = $3
-           from (select case
-                   when (select count(*)
-                           from pilot.scheduler_registrations r
-                          where r.organization_id = $1 and r.class_id = $2
-                            and r.status = 'registered'
-                            and ${athleteNotDeletedSql('r')}) >= $4::integer
-                   then 'full' else 'open' end as status) next
-          where c.organization_id = $1 and c.class_id = $2 and c.status <> next.status`,
-        [organizationId, classId, updatedAt, classRow.capacity],
-      );
+      await setClassOpenOrFull(client, organizationId, classId, classRow.capacity, updatedAt);
     }
 
     return { outcome: 'cancelled', classId, athleteId: row.athlete_id, previousStatus, promoted };
+  });
+}
+
+/*
+ * THE FREED-SEAT RULE (Overwatch GO on SCHED-1 PR a, Q2 = A), shared by a
+ * cancelled registration (one seat) and a class whose capacity was raised
+ * (CLASSEDIT-1 Q3 = A, as many seats as were added). The earliest waitlisted
+ * registrations of live athletes under no active all-training hold move to
+ * 'registered', up to `seats`; only status and updated_at change. The caller
+ * holds the class row lock.
+ */
+async function promoteFromWaitlist(
+  client: PoolClient,
+  organizationId: string,
+  classId: string,
+  seats: number,
+  updatedAt: string,
+): Promise<Array<{ registrationId: string; athleteId: string }>> {
+  const promoted: Array<{ registrationId: string; athleteId: string }> = [];
+  if (seats <= 0) return promoted;
+  const waiting = await client.query<{ registration_id: string; athlete_id: string }>(
+    `select registration_id, athlete_id
+       from pilot.scheduler_registrations
+      where organization_id = $1 and class_id = $2 and status = 'waitlisted'
+        and ${athleteNotDeletedSql('pilot.scheduler_registrations')}
+      order by created_at asc, registration_id asc
+      for update`,
+    [organizationId, classId],
+  );
+  for (const candidate of waiting.rows) {
+    if (promoted.length >= seats) break;
+    if (await findRegistrationBlockingHold(organizationId, candidate.athlete_id, client)) continue;
+    await client.query(
+      `update pilot.scheduler_registrations
+          set status = 'registered', updated_at = $3
+        where organization_id = $1 and registration_id = $2`,
+      [organizationId, candidate.registration_id, updatedAt],
+    );
+    promoted.push({ registrationId: candidate.registration_id, athleteId: candidate.athlete_id });
+  }
+  return promoted;
+}
+
+/** 'full' when the registered (live) count reaches capacity, else 'open'; written only if it differs. */
+async function setClassOpenOrFull(
+  client: PoolClient,
+  organizationId: string,
+  classId: string,
+  capacity: number,
+  updatedAt: string,
+): Promise<void> {
+  await client.query(
+    `update pilot.scheduler_classes c
+        set status = next.status, updated_at = $3
+       from (select case
+               when (select count(*)
+                       from pilot.scheduler_registrations r
+                      where r.organization_id = $1 and r.class_id = $2
+                        and r.status = 'registered'
+                        and ${athleteNotDeletedSql('r')}) >= $4::integer
+               then 'full' else 'open' end as status) next
+      where c.organization_id = $1 and c.class_id = $2 and c.status <> next.status`,
+    [organizationId, classId, updatedAt, capacity],
+  );
+}
+
+/*
+ * EDITING A CLASS (CLASSEDIT-1, 12B-F11; App Overwatch's rulings in the wave 3
+ * brief and its GO on #2724). Title, start, end, place, capacity and coach
+ * change on this one class; its registrations, attendance, cover, linked plan
+ * and any session tied to it stay. The other classes of a weekly set are rows
+ * of their own and are not touched.
+ *
+ * One transaction under the class row lock register, cancel and
+ * cancel_registration take (FOR UPDATE, class first). The decision reads the
+ * row, the database clock, whether attendance was taken, whether a session is
+ * tied, and the registered count after taking that lock. So a registration
+ * racing a capacity cut is counted, and of two edits at once the second
+ * compares its form with the first's committed values and is refused as
+ * changed. A session tie locks the class first (lockSchedulerClass), so it is
+ * seen too. A staff register mark does NOT take the class lock
+ * (bulkUpsertSchedulerAttendance is one statement), so a mark committing in
+ * the same instant as an edit can land beside it; the edit then stands, and the
+ * mark and the registrations are untouched, as with cancel_class.
+ */
+export interface ClassEditFields {
+  title: string;
+  /** ISO instants. */
+  start_at: string;
+  end_at: string;
+  location: string;
+  capacity: number;
+  coach_account_id: string;
+}
+
+export type ClassEditRefusal =
+  | CancelRefusal
+  | 'ended'
+  | 'private_session_office'
+  | 'coach_office_only'
+  | 'changed'
+  | 'private_session_fields'
+  | 'attendance_taken'
+  | 'session_tied'
+  | 'capacity_below';
+
+type ClassEditField = keyof ClassEditFields;
+const CLASS_EDIT_FIELDS: readonly ClassEditField[] = ['title', 'start_at', 'end_at', 'location', 'capacity', 'coach_account_id'];
+
+function sameField(field: ClassEditField, a: ClassEditFields, b: ClassEditFields): boolean {
+  if (field === 'start_at' || field === 'end_at') return Date.parse(a[field]) === Date.parse(b[field]);
+  return a[field] === b[field];
+}
+
+export function changedClassFields(from: ClassEditFields, to: ClassEditFields): ClassEditField[] {
+  return CLASS_EDIT_FIELDS.filter((field) => !sameField(field, from, to));
+}
+
+export interface ClassEditFacts {
+  /** The class as stored now, read under the lock. */
+  current: ClassEditFields;
+  status: SchedulerClass['status'];
+  scheduledByAccountId: string;
+  coveringCoachAccountId: string | null;
+  updatedAt: string;
+  isPrivateSession: boolean;
+  ended: boolean;
+  nowMs: number;
+  coverTakenMs: number;
+  attendanceTaken: boolean;
+  sessionTied: boolean;
+  registered: number;
+}
+
+/**
+ * Whether this edit is refused, and why; null when it may be written. Pure.
+ * Who may: the cancel rule, reused (App Overwatch, GO on #2724, Q1): the
+ * class's own coach or scheduler, its cover once the cover is an hour old, and
+ * the office; after the start, the office only. A coach, cover included, never
+ * changes who coaches it. A private session is the office's alone (Q2 = A:
+ * start, end and place only).
+ */
+export function classEditRefusal(
+  actor: CancelActor,
+  facts: ClassEditFacts,
+  opened: ClassEditFields,
+  next: ClassEditFields,
+): ClassEditRefusal | null {
+  if (facts.status === 'cancelled') return 'cancelled';
+  if (facts.ended) return 'ended';
+  const who = classCancelRefusal(
+    actor,
+    {
+      status: facts.status,
+      start_at: facts.current.start_at,
+      updated_at: facts.updatedAt,
+      coach_account_id: facts.current.coach_account_id,
+      scheduled_by_account_id: facts.scheduledByAccountId,
+      covering_coach_account_id: facts.coveringCoachAccountId ?? undefined,
+    },
+    facts.coverTakenMs,
+    facts.nowMs,
+  );
+  if (who) return who;
+  if (facts.isPrivateSession && !actor.isOffice) return 'private_session_office';
+  // A stale form first (reviewer 1): a coach whose class the office handed on
+  // since the form opened is shown the new values, not told they cannot re-coach it.
+  if (changedClassFields(opened, facts.current).length > 0) return 'changed';
+  if (!actor.isOffice && next.coach_account_id !== facts.current.coach_account_id) return 'coach_office_only';
+  const changed = changedClassFields(facts.current, next);
+  if (facts.isPrivateSession && changed.some((field) => field === 'title' || field === 'capacity' || field === 'coach_account_id')) {
+    return 'private_session_fields';
+  }
+  if (changed.length === 0) return null;
+  if (facts.attendanceTaken) return 'attendance_taken';
+  if (facts.sessionTied && (changed.includes('start_at') || changed.includes('end_at'))) return 'session_tied';
+  if (changed.includes('capacity') && next.capacity < facts.registered) return 'capacity_below';
+  return null;
+}
+
+export type EditClassOutcome =
+  | { outcome: 'not_found' }
+  | { outcome: 'refused'; refusal: Exclude<ClassEditRefusal, 'changed' | 'capacity_below'> }
+  | { outcome: 'refused'; refusal: 'capacity_below'; registered: number }
+  | { outcome: 'refused'; refusal: 'changed'; current: ClassEditFields }
+  | { outcome: 'unchanged'; status: SchedulerClass['status'] }
+  | {
+    outcome: 'edited';
+    status: SchedulerClass['status'];
+    before: Partial<ClassEditFields>;
+    after: Partial<ClassEditFields>;
+    movedUp: Array<{ registrationId: string; athleteId: string }>;
+  };
+
+export async function editSchedulerClass(params: {
+  organizationId: string;
+  classId: string;
+  actor: CancelActor;
+  /** The newest cover_class audit row for this class, read before the lock (coverTakenAtMs). */
+  coverAudit: { covering_coach_account_id: string | null; created_at: string } | null;
+  /** The values the form was opened on. */
+  opened: ClassEditFields;
+  next: ClassEditFields;
+  updatedAt: string;
+  /** Builds the one audit row, written in this transaction. */
+  audit: (change: {
+    before: Partial<ClassEditFields>;
+    after: Partial<ClassEditFields>;
+    movedUp: Array<{ registrationId: string; athleteId: string }>;
+  }) => PilotAuditEvent;
+}): Promise<EditClassOutcome> {
+  const { organizationId, classId } = params;
+  return withTransaction(async (client) => {
+    const locked = await client.query<{
+      title: string; start_ms: number; end_ms: number; location: string; capacity: number;
+      coach_account_id: string; scheduled_by_account_id: string; covering_coach_account_id: string | null;
+      status: SchedulerClass['status']; updated_at: string; coaching_request_id: string | null;
+      ended: boolean; now_ms: number; updated_ms: number;
+    }>(
+      `select title, (extract(epoch from start_at) * 1000)::float8 as start_ms,
+              (extract(epoch from end_at) * 1000)::float8 as end_ms, location, capacity,
+              coach_account_id, scheduled_by_account_id, covering_coach_account_id, status,
+              updated_at::text, coaching_request_id, end_at <= now() as ended,
+              (extract(epoch from now()) * 1000)::float8 as now_ms,
+              (extract(epoch from updated_at) * 1000)::float8 as updated_ms
+         from pilot.scheduler_classes
+        where organization_id = $1 and class_id = $2
+        for update`,
+      [organizationId, classId],
+    );
+    const row = locked.rows[0];
+    if (!row) return { outcome: 'not_found' };
+    const current: ClassEditFields = {
+      title: row.title,
+      start_at: new Date(Number(row.start_ms)).toISOString(),
+      end_at: new Date(Number(row.end_ms)).toISOString(),
+      location: row.location,
+      capacity: Number(row.capacity),
+      coach_account_id: row.coach_account_id,
+    };
+    const counts = await client.query<{ attendance_taken: boolean; session_tied: boolean; registered: string }>(
+      `select exists (select 1 from pilot.scheduler_attendance a
+                       where a.organization_id = $1 and a.class_id = $2) as attendance_taken,
+              exists (select 1 from pilot.session_script_runs s
+                       where s.organization_id = $1 and s.class_id = $2) as session_tied,
+              (select count(*) from pilot.scheduler_registrations r
+                where r.organization_id = $1 and r.class_id = $2 and r.status = 'registered'
+                  and ${athleteNotDeletedSql('r')})::text as registered`,
+      [organizationId, classId],
+    );
+    const facts: ClassEditFacts = {
+      current,
+      status: row.status,
+      scheduledByAccountId: row.scheduled_by_account_id,
+      coveringCoachAccountId: row.covering_coach_account_id,
+      updatedAt: row.updated_at,
+      isPrivateSession: Boolean(row.coaching_request_id),
+      ended: row.ended,
+      nowMs: Number(row.now_ms),
+      coverTakenMs: coverTakenAtMs(
+        { covering_coach_account_id: row.covering_coach_account_id ?? undefined, updated_at: row.updated_at },
+        params.coverAudit,
+      ),
+      attendanceTaken: Boolean(counts.rows[0]?.attendance_taken),
+      sessionTied: Boolean(counts.rows[0]?.session_tied),
+      registered: Number.parseInt(counts.rows[0]?.registered ?? '0', 10),
+    };
+
+    const refusal = classEditRefusal(params.actor, facts, params.opened, params.next);
+    if (refusal === 'changed') return { outcome: 'refused', refusal, current };
+    if (refusal === 'capacity_below') return { outcome: 'refused', refusal, registered: facts.registered };
+    if (refusal) return { outcome: 'refused', refusal };
+
+    const changed = changedClassFields(current, params.next);
+    if (changed.length === 0) return { outcome: 'unchanged', status: row.status };
+
+    const next = params.next;
+    // Never earlier than the row's own updated_at (reviewer 1): a cover committed
+    // while this edit waited on the lock may be later than the caller's clock, and
+    // coverTakenAtMs relies on updated_at never moving backwards.
+    const stamp = new Date(Math.max(Date.parse(params.updatedAt), Math.ceil(Number(row.updated_ms)))).toISOString();
+    await client.query(
+      `update pilot.scheduler_classes
+          set title = $3, start_at = $4::timestamptz, end_at = $5::timestamptz, location = $6,
+              capacity = $7, coach_account_id = $8, updated_at = $9::timestamptz
+        where organization_id = $1 and class_id = $2`,
+      [organizationId, classId, next.title, next.start_at, next.end_at, next.location, next.capacity,
+        next.coach_account_id, stamp],
+    );
+    // A raised capacity seats the waitlist first (Q3 = A), then the class reads open or full by the count.
+    // Only a raise seats anyone: another edit leaves the waitlist exactly as it was.
+    const movedUp = next.capacity > current.capacity
+      ? await promoteFromWaitlist(client, organizationId, classId, next.capacity - facts.registered, stamp)
+      : [];
+    await setClassOpenOrFull(client, organizationId, classId, next.capacity, stamp);
+    // The same count setClassOpenOrFull just wrote by, under the same lock.
+    const status: SchedulerClass['status'] = facts.registered + movedUp.length >= next.capacity ? 'full' : 'open';
+
+    const before: Partial<ClassEditFields> = {};
+    const after: Partial<ClassEditFields> = {};
+    for (const field of changed) {
+      (before as Record<string, unknown>)[field] = current[field];
+      (after as Record<string, unknown>)[field] = next[field];
+    }
+    // In the edit's own transaction: if the audit row cannot be written, the edit is taken back.
+    await writePilotAuditEvent(params.audit({ before, after, movedUp }), client);
+    return { outcome: 'edited', status, before, after, movedUp };
   });
 }
 
