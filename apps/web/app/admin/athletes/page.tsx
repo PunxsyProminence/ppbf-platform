@@ -645,6 +645,15 @@ function AthleteRecordsConsoleContent() {
    * deadline, a 5xx) is not known: the record is read again and the page
    * says what it shows.
    */
+  // The words for fields this person and someone else both changed, the same
+  // after a 409, a lost answer and a re-read after a save: without them the
+  // next save would replace the other person's value unseen.
+  function bothChangedWords(both: DraftField[], athlete: RosterAthlete): string {
+    if (both.length === 0) return '';
+    const holds = both.map((field) => `${FIELD_LABELS[field]} now holds ${holdsWords(field, athlete)}`);
+    return `You and they both changed some fields; saving again replaces what the record holds: ${holds.join('; ')}. `;
+  }
+
   async function submitRecord(changes: Partial<OpenedValues>, successNotice: string) {
     const record = selected;
     const sentOpened = openedRef.current;
@@ -652,6 +661,8 @@ function AthleteRecordsConsoleContent() {
     savingRef.current = true;
     const seq = ++saveSeqRef.current;
     const athleteId = record.athlete_id;
+    const athleteName = record.full_name;
+    const typedAtPress = { ...draftsRef.current };
     const sent: OpenedValues = { ...sentOpened, ...changes };
     const changedFields = (Object.keys(sent) as Array<keyof OpenedValues>).filter((field) => sent[field] !== sentOpened[field]);
     setBusy(true);
@@ -659,30 +670,49 @@ function AthleteRecordsConsoleContent() {
     setError('');
     setNotice('');
 
-    // Words land only on the record they are about, from the newest save.
-    const stillHere = () => seq === saveSeqRef.current && selectedIdRef.current === athleteId;
+    // Words land only from the newest save. When another athlete was opened
+    // while it was out, the answer is still said, with this athlete's name,
+    // and the form that is open now is left alone.
+    const newest = () => seq === saveSeqRef.current;
+    const here = () => newest() && selectedIdRef.current === athleteId;
+    const away = () => newest() && selectedIdRef.current !== athleteId;
 
     try {
       const answer = await sendAthleteUpdate({ athlete_id: athleteId, ...sent, opened: sentOpened });
 
       if (answer.kind === 'refused') {
-        if (stillHere()) setError(answer.message);
+        if (here()) setError(answer.message);
+        else if (away()) setError(`The change to ${athleteName} was not saved: ${answer.message}`);
         return false;
       }
 
       if (answer.kind === 'saved') {
+        if (away()) {
+          setNotice(successNotice);
+          void load({ keepOnFailure: true });
+          return true;
+        }
         // The record now holds what was sent, even if the read below fails:
-        // the next save must not be refused for this person's own change.
-        if (stillHere()) {
+        // the next save must not be refused for this person's own change. A
+        // box that still holds what was typed at the press takes the sent
+        // value ("Ann " was sent as "Ann"), so it is not counted as an edit.
+        if (here()) {
           setOpenedValues(sent);
+          const settled = { ...draftsRef.current };
+          for (const field of DRAFT_FIELDS) {
+            if (settled[field] === typedAtPress[field]) settled[field] = sent[field];
+          }
+          setDrafts(settled);
           setConfirmingStatusChange(false);
           setNotice(successNotice);
         }
         const rows = await load({ keepOnFailure: true });
         const fresh = rows?.find((athlete) => athlete.athlete_id === athleteId);
-        if (stillHere()) {
+        if (here()) {
           if (fresh) {
-            takeRecord(fresh);
+            const { both } = takeRecord(fresh);
+            const words = bothChangedWords(both, fresh);
+            if (words) setNotice(`${successNotice} Someone else has changed this record since. ${words}`);
           } else {
             setNotice(`${successNotice} The record could not be read again, so this screen may not show changes made since.`);
           }
@@ -692,10 +722,21 @@ function AthleteRecordsConsoleContent() {
 
       // A 409 or a lost answer: the open question about "left the gym" or
       // "back" may now ask for the opposite of what the record says. Close it.
-      if (stillHere()) setConfirmingStatusChange(false);
+      if (here()) setConfirmingStatusChange(false);
       const rows = await load({ keepOnFailure: true });
       const fresh = rows?.find((athlete) => athlete.athlete_id === athleteId);
-      if (!stillHere()) return false;
+
+      if (away()) {
+        if (answer.kind === 'conflict') {
+          setError(`The change to ${athleteName} was not saved: someone changed that record since it was opened. Open it again to check.`);
+        } else if (fresh && changedFields.every((field) => openedFrom(fresh)[field] === sent[field])) {
+          setNotice(`It is not known whether the change to ${athleteName} answered, but the record now shows it.`);
+        } else {
+          setError(`It is not known whether the change to ${athleteName} saved${fresh ? ': the record does not show it yet' : ''}. Open it again to check.`);
+        }
+        return false;
+      }
+      if (!here()) return false;
 
       if (answer.kind === 'conflict') {
         if (!fresh) {
@@ -703,11 +744,10 @@ function AthleteRecordsConsoleContent() {
           return false;
         }
         const { moved, both } = takeRecord(fresh);
-        const holds = both.map((field) => `${FIELD_LABELS[field]} now holds ${holdsWords(field, fresh)}`);
         setError(
           `Someone changed this record since you opened it${moved.length ? `: ${moved.map((field) => FIELD_LABELS[field]).join(', ')}` : ''}. Nothing was saved. `
           + 'Your changes are kept, and every field you did not change now shows the record as it is. '
-          + (holds.length ? `You and they both changed some fields; saving again replaces what the record holds: ${holds.join('; ')}. ` : '')
+          + bothChangedWords(both, fresh)
           + 'Check the form, then save again if you still want this.',
         );
         return false;
@@ -721,18 +761,14 @@ function AthleteRecordsConsoleContent() {
       const shown = openedFrom(fresh);
       const landed = changedFields.every((field) => shown[field] === sent[field]);
       const { both } = takeRecord(fresh);
+      const words = bothChangedWords(both, fresh);
       if (landed) {
-        setNotice('It is not known whether that save answered, but the record now shows your change.');
+        setNotice(`It is not known whether that save answered, but the record now shows your change. ${words}`.trim());
         return true;
       }
-      // Someone else may have changed a field this person also changed: name
-      // it, or the next save replaces their value unseen.
-      const holds = both.map((field) => `${FIELD_LABELS[field]} now holds ${holdsWords(field, fresh)}`);
       setError(
         'It is not known whether this saved. The record does not show your change yet. Your typing is kept; '
-        + (holds.length
-          ? `someone else also changed a field you changed, and saving again replaces it: ${holds.join('; ')}.`
-          : 'saving again is safe.'),
+        + (words ? `someone else also changed a field you changed. ${words}`.trim() : 'saving again is safe.'),
       );
       return false;
     } finally {

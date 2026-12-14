@@ -177,6 +177,7 @@ function consoleFetchMock({ withMetrics = false, reads = {} as ReadOverrides } =
     if (target.includes('/shadow/review-projection')) {
       const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
       if (body.limit === 1 && typeof body.status === 'string') {
+        if (reads['#status-count']) await reads['#status-count']();
         return jsonResponse({
           ok: true,
           queue: [],
@@ -1238,6 +1239,25 @@ describe('OFFICE-1 item 3: an upload that worked is never called a failure', () 
     expect(projectionBodies(fetchMock)).toContainEqual({ limit: 25 });
   });
 
+  it('after a lost answer, finds the case under the name the server stores: "waiver (1).pdf" is "waiver _1_.pdf"', async () => {
+    const named = { ...queueEntry, intake_case_id: 'case-9', summary: 'SHADOW upload: waiver _1_.pdf', created_at: '2026-12-14T15:30:00.000Z' };
+    let uploaded = false;
+    renderConsoleWith({
+      '/shadow/review-projection': async () => jsonResponse({ ok: true, queue: uploaded ? [named, queueEntry] : [queueEntry] }),
+      '/shadow/upload': async () => {
+        uploaded = true;
+        throw new TypeError('Failed to fetch');
+      },
+    });
+    await screen.findByText(/Board packet intake/);
+
+    uploadFile('waiver (1).pdf');
+
+    const notice = (await screen.findByTestId('upload-notice')).textContent ?? '';
+    expect(notice).toMatch(/The queue shows waiver _1_\.pdf, added .+, as case case-9\. If that is this upload, do not send it again\.$/);
+    expect(notice).not.toContain('does not show');
+  });
+
   it('after a lost answer with no such case, says the queue does not show it yet', async () => {
     renderConsoleWith({
       '/shadow/upload': async () => jsonResponse({ error: 'upstream' }, false, 503),
@@ -1258,7 +1278,7 @@ describe('OFFICE-1 item 4: the queue says how many there are, and reaches the ol
     status: index < 20 ? 'pending_review' as const : 'approved' as const,
   }));
 
-  it('shows 25 of 30, and Show older reads the longer span again from the top', async () => {
+  it('shows 25 of 30, and Show older reads the next ones after the rows on screen', async () => {
     const fetchMock = renderConsoleWith({ '/shadow/review-projection': async () => jsonResponse({ ok: true, queue: many }) });
     await screen.findByText('Case 1');
 
@@ -1271,45 +1291,133 @@ describe('OFFICE-1 item 4: the queue says how many there are, and reaches the ol
 
     expect(await screen.findByText('Case 30')).toBeTruthy();
     expect(screen.getByTestId('queue-shown').textContent).toContain('Showing 30 of 30 cases');
-    expect(projectionBodies(fetchMock)).toContainEqual({ limit: 50, offset: 0 });
+    expect(projectionBodies(fetchMock)).toContainEqual({ limit: 25, offset: 25 });
     expect(screen.queryByRole('button', { name: 'Show older' })).toBeNull();
   });
 
-  it('Show older pressed while the read after an Approve is out does not bring back the row as pending', async () => {
-    let approved = false;
+  // A queue whose case 1 reads Approved once the Approve is in; reads made
+  // after it are held until the test lets them answer, in the order it picks.
+  function heldQueue() {
+    const state = { approved: false, holding: false };
     const held: Array<() => void> = [];
-    renderConsoleWith({
+    const fetchMock = renderConsoleWith({
       '/shadow/review-projection': async () => {
-        // The server as it stands when the read is made; held reads answer later.
-        const queue = many.map((entry, index) => (index === 0 && approved ? { ...entry, status: 'approved' as const } : entry));
+        const queue = many.map((entry, index) => (index === 0 && state.approved ? { ...entry, status: 'approved' as const } : entry));
         const answer = jsonResponse({ ok: true, queue });
-        if (!approved) return answer;
+        if (!state.holding) return answer;
         return new Promise<Response>((resolve) => { held.push(() => resolve(answer)); });
       },
       '/intake/review-action': async () => {
-        approved = true;
+        state.approved = true;
         return jsonResponse({ ok: true });
       },
     });
-    await screen.findByText('Case 1');
+    return { state, held, fetchMock };
+  }
+  const caseOneRow = () => Array.from(document.querySelectorAll('article')).find((row) => /Item Name: Case 1Source/.test(row.textContent ?? ''));
+  const listReads = (fetchMock: jest.Mock) => projectionBodies(fetchMock).filter((body) => 'offset' in body);
 
+  async function approveCaseOne() {
     fireEvent.click(screen.getAllByRole('button', { name: 'VIEW' })[0]);
     await act(async () => {
       fireEvent.click(screen.getAllByRole('button', { name: 'APPROVE' })[0]);
     });
+  }
+
+  it('Show older does nothing while the re-read after an Approve is out', async () => {
+    const { state, held, fetchMock } = heldQueue();
+    await screen.findByText('Case 1');
+    state.holding = true;
+
+    await approveCaseOne();
     await waitFor(() => expect(held.length).toBe(1));
+    const readsBefore = listReads(fetchMock).length;
+    expect(screen.getByRole('button', { name: 'Show older' }).getAttribute('aria-disabled')).toBe('true');
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Show older' }));
     });
-    await waitFor(() => expect(held.length).toBe(2));
-    // The read after the Approve lands first, then the Show older read.
-    await act(async () => { held[0](); });
-    await act(async () => { held[1](); });
+    expect(listReads(fetchMock)).toHaveLength(readsBefore);
 
-    expect(await screen.findByText('Case 30')).toBeTruthy();
-    const caseOne = Array.from(document.querySelectorAll('article')).find((row) => /Item Name: Case 1Source/.test(row.textContent ?? ''));
-    expect(caseOne?.textContent).toMatch(/Status: \S*Approved/);
+    await act(async () => { held[0](); });
+    await waitFor(() => expect(caseOneRow()?.textContent).toMatch(/Status: \S*Approved/));
+    expect(screen.getByTestId('queue-shown').textContent).toContain('Showing 25 of 30 cases');
   });
+
+  it.each([
+    ['the re-read lands first', [0, 1]],
+    ['the older page lands first', [1, 0]],
+  ])('an Approve made while Show older is out: its page is dropped and the row is not put back as pending (%s)', async (_label, order) => {
+    const { state, held } = heldQueue();
+    await screen.findByText('Case 1');
+    state.holding = true;
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Show older' }));
+    });
+    await waitFor(() => expect(held.length).toBe(1));
+    await approveCaseOne();
+    await waitFor(() => expect(held.length).toBe(2));
+    // held[0] is the older page, held[1] the re-read after the Approve.
+    const releases = [held[1], held[0]];
+    await act(async () => { releases[order[0]](); });
+    await act(async () => { releases[order[1]](); });
+
+    await waitFor(() => expect(caseOneRow()?.textContent).toMatch(/Status: \S*Approved/));
+    expect(screen.getByTestId('queue-shown').textContent).toContain('Showing 25 of 30 cases');
+    expect(screen.queryByText('Case 30')).toBeNull();
+  });
+
+  it('a new filter says it is being read until its read lands, and Show older waits for it', async () => {
+    const { state, held, fetchMock } = heldQueue();
+    await screen.findByText('Case 1');
+    state.holding = true;
+
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Filter Status'), { target: { value: 'Approved' } });
+    });
+    await waitFor(() => expect(held.length).toBe(1));
+    expect(screen.getByTestId('queue-shown').textContent).toBe('Reading the approved cases…');
+    expect(screen.queryByText('No cases with this status.')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Show older' })).toBeNull();
+    const readsBefore = listReads(fetchMock).length;
+
+    await act(async () => { held[0](); });
+    await waitFor(() => expect(screen.getByTestId('queue-shown').textContent).toContain('Showing 10 of 10 approved cases'));
+    expect(listReads(fetchMock)).toHaveLength(readsBefore);
+  });
+
+  it('the re-read ends when a read adds no row, past 200 shown and with a case moving up between reads', async () => {
+    const count = 225;
+    const first = Array.from({ length: count }, (_, index) => ({ ...queueEntry, intake_case_id: `big-${index + 1}`, summary: `Big ${index + 1}` }));
+    // The last case moves to the top between the re-read's reads.
+    const moved = [first[count - 1], ...first.slice(0, count - 1)];
+    let reads = 0;
+    let movedFrom = Infinity;
+    const fetchMock = renderConsoleWith({
+      '/shadow/review-projection': async () => {
+        reads += 1;
+        return jsonResponse({ ok: true, queue: reads > movedFrom ? moved : first });
+      },
+      '/intake/review-action': async () => jsonResponse({ ok: true }),
+    });
+    await screen.findByText('Big 1');
+    for (let press = 0; press < 8; press += 1) {
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Show older' }));
+      });
+      await waitFor(() => expect(screen.getByTestId('queue-shown').textContent).toContain(`Showing ${Math.min(count, 25 * (press + 2))} of ${count}`));
+    }
+
+    movedFrom = reads + 1;
+    fireEvent.click(screen.getAllByRole('button', { name: 'VIEW' })[0]);
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: 'APPROVE' })[0]);
+    });
+
+    await waitFor(() => expect(screen.getByTestId('queue-shown').textContent).toContain(`Showing 224 of ${count}`));
+    const after = listReads(fetchMock).slice(-3);
+    expect(after).toEqual([{ limit: 200, offset: 0 }, { limit: 25, offset: 200 }, { limit: 1, offset: 224 }]);
+  }, 30_000);
 
   it('sends the filter to the server, so it filters before the cut', async () => {
     const fetchMock = renderConsoleWith({ '/shadow/review-projection': async () => jsonResponse({ ok: true, queue: many }) });
@@ -1322,6 +1430,21 @@ describe('OFFICE-1 item 4: the queue says how many there are, and reaches the ol
     expect(await screen.findByText('Case 21')).toBeTruthy();
     expect(projectionBodies(fetchMock)).toContainEqual({ limit: 25, offset: 0, status: 'approved' });
     expect(screen.getByTestId('queue-shown').textContent).toContain('Showing 10 of 10 approved cases');
+  });
+
+  it('the header says — for Pending and Approved until their own read has settled', async () => {
+    let releaseCounts: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => { releaseCounts = resolve; });
+    renderConsoleWith({
+      '/shadow/review-projection': async () => jsonResponse({ ok: true, queue: many }),
+      '#status-count': async () => { await gate; return jsonResponse({}); },
+    });
+    await screen.findByText('Case 1');
+
+    expect(pageText()).toContain('Pending: —');
+    expect(pageText()).not.toContain('Pending: unavailable');
+    await act(async () => { releaseCounts?.(); });
+    await waitFor(() => expect(pageText()).toContain('Pending: 20'));
   });
 
   it('counts Pending and Approved from the server, not from the rows on screen', async () => {

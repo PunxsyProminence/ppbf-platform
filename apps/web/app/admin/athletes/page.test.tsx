@@ -917,9 +917,98 @@ describe('/admin/athletes: a save from a screen that no longer shows the record'
     fireEvent.change(screen.getByLabelText(/weight class/i), { target: { value: '112' } });
     fireEvent.click(screen.getByRole('button', { name: /save correction/i }));
 
-    expect(await screen.findByText(/someone else also changed a field you changed, and saving again replaces it: weight class now holds "119"\./)).toBeDefined();
+    expect(await screen.findByText(/someone else also changed a field you changed\. You and they both changed some fields; saving again replaces what the record holds: weight class now holds "119"\./)).toBeDefined();
     expect(screen.queryByText(/saving again is safe/)).toBeNull();
     expect((screen.getByLabelText(/weight class/i) as HTMLInputElement).value).toBe('112');
+  });
+
+  test('Overwatch 1: a lost answer over a contact someone else changed says what the record holds, not that saving is safe', async () => {
+    global.fetch = withUpdate({ emergency_contact: '888' }, async () => { throw new TypeError('Failed to fetch'); }) as unknown as typeof fetch;
+    await openRecord();
+    const contact = () => screen.getByLabelText(/emergency contact/i, { selector: 'textarea, input' }) as HTMLInputElement;
+
+    fireEvent.change(contact(), { target: { value: '777' } });
+    fireEvent.click(screen.getByRole('button', { name: /save correction/i }));
+
+    expect(await screen.findByText(/saving again replaces what the record holds: emergency contact now holds "888"\./)).toBeDefined();
+    expect(screen.queryByText(/saving again is safe/)).toBeNull();
+    expect(contact().value).toBe('777');
+  });
+
+  test('Overwatch 1: after a save that landed, a field typed in since and changed by someone else is named', async () => {
+    let release: (() => void) | undefined;
+    let updateSent = false;
+    global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/api/pilot/athletes/update')) {
+        updateSent = true;
+        return new Promise<Response>((resolve) => { release = () => resolve(jsonResponse({ ok: true })); });
+      }
+      if (String(url).includes('/api/pilot/athletes/list') && updateSent) {
+        return jsonResponse({ items: [{ ...stored, weight_class: '112', emergency_contact: '888' }] });
+      }
+      return consoleFetch()(url, init);
+    }) as unknown as typeof fetch;
+    await openRecord();
+    const contact = () => screen.getByLabelText(/emergency contact/i, { selector: 'textarea, input' }) as HTMLInputElement;
+
+    fireEvent.change(screen.getByLabelText(/weight class/i), { target: { value: '112' } });
+    fireEvent.click(screen.getByRole('button', { name: /save correction/i }));
+    await waitFor(() => expect(release).toBeDefined());
+    fireEvent.change(contact(), { target: { value: '777' } });
+    await act(async () => { release?.(); });
+
+    expect(await screen.findByText(/Someone else has changed this record since\. You and they both changed some fields; saving again replaces what the record holds: emergency contact now holds "888"\./)).toBeDefined();
+    expect(contact().value).toBe('777');
+  });
+
+  test('Overwatch 3: a trailing space is trimmed in the send and in the box, so nothing is left to save', async () => {
+    let updateSent = false;
+    global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/api/pilot/athletes/update')) {
+        updateSent = true;
+        return jsonResponse({ ok: true });
+      }
+      if (String(url).includes('/api/pilot/athletes/list') && updateSent) {
+        return jsonResponse({ items: [{ ...stored, full_name: 'Ann' }] });
+      }
+      return consoleFetch()(url, init);
+    }) as unknown as typeof fetch;
+    await openRecord();
+
+    fireEvent.change(screen.getByLabelText(/full name/i), { target: { value: 'Ann ' } });
+    fireEvent.click(screen.getByRole('button', { name: /save correction/i }));
+
+    expect(await screen.findByText(/Ann is saved\./)).toBeDefined();
+    expect((screen.getByLabelText(/full name/i) as HTMLInputElement).value).toBe('Ann');
+    expect(screen.getByRole('button', { name: /nothing to save/i })).toBeDefined();
+  });
+
+  test('Overwatch 2: a refusal of one athlete\'s save, after another was opened, is said with the name and leaves the open form alone', async () => {
+    const other = { ...stored, athlete_id: 'ath-002', full_name: 'Lee Ortiz', weight_class: '120' };
+    let release: (() => void) | undefined;
+    global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/api/pilot/athletes/list')) return jsonResponse({ items: [stored, other] });
+      if (String(url).includes('/api/pilot/athletes/update')) {
+        return new Promise<Response>((resolve) => {
+          release = () => resolve(jsonResponse({ error: 'Forbidden: not allowed here' }, false, 403));
+        });
+      }
+      return consoleFetch()(url, init);
+    }) as unknown as typeof fetch;
+    render(<AthleteRecordsPage />);
+    fireEvent.click((await screen.findAllByRole('button', { name: /correct record/i }))[0]);
+
+    fireEvent.change(screen.getByLabelText(/weight class/i), { target: { value: '112' } });
+    fireEvent.click(screen.getByRole('button', { name: /save correction/i }));
+    await waitFor(() => expect(release).toBeDefined());
+    fireEvent.click(screen.getByRole('button', { name: /correct record/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /discard and open lee ortiz/i }));
+    expect((screen.getByLabelText(/full name/i) as HTMLInputElement).value).toBe('Lee Ortiz');
+    await act(async () => { release?.(); });
+
+    expect(await screen.findByText('The change to Dawn Kellerman was not saved: Forbidden: not allowed here')).toBeDefined();
+    expect((screen.getByLabelText(/full name/i) as HTMLInputElement).value).toBe('Lee Ortiz');
+    expect((screen.getByLabelText(/weight class/i) as HTMLInputElement).value).toBe('120');
   });
 
   test('a roster re-read that hangs after a save ends at its deadline and frees the form', async () => {

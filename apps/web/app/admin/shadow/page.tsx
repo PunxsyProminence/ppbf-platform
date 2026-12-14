@@ -6,6 +6,8 @@ import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { usePilotSession } from '@/components/usePilotSession';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateShort, formatGymDateTime, formatGymDateTimeShort } from '@/src/lib/gymTime';
+import { safeShadowUploadName } from '@/src/shared/shadowUploadName';
+import { beginOlderRead, endOlderRead, findAddedRow, useFocusAfterOlder, type OlderGuard } from '@/src/lib/showOlderFocus';
 import type { OrgMetrics } from '@/app/api/pilot/shadow/metrics/route';
 import {
   interpretShadowFeedbackReviewResponse,
@@ -1242,8 +1244,22 @@ export default function AdminShadowConsolePage() {
   const queueTargetRef = useRef(QUEUE_PAGE);
   const queueReadSeqRef = useRef(0);
   const [olderRead, setOlderRead] = useState<'idle' | 'loading' | 'failed'>('idle');
-  // The header's counts, each the server's total for that status.
+  // "Show older" refuses a press while its own read or any re-read is out
+  // (showOlderFocus.ts); after the last page the focus goes to the first row
+  // it added, else to the "Showing" line.
+  const olderGuard = useRef<OlderGuard['current']>(null) as OlderGuard;
+  const queueRereadsOutRef = useRef(0);
+  const [queueRereading, setQueueRereading] = useState(false);
+  const queueListRef = useRef<HTMLDivElement>(null);
+  const queueShownRef = useRef<HTMLParagraphElement>(null);
+  const focusAfterOlder = useFocusAfterOlder();
+  // The filter the rows on screen were read under. Until the read for a new
+  // filter lands, the page says it is reading, not the old rows' numbers.
+  const [queueReadFilter, setQueueReadFilter] = useState<'ALL' | IntakeStatus>('ALL');
+  // The header's counts, each the server's total for that status; "—" until
+  // their own read has settled.
   const [statusTotals, setStatusTotals] = useState<{ pending: number | null; approved: number | null }>({ pending: null, approved: null });
+  const [statusTotalsSettled, setStatusTotalsSettled] = useState(false);
   const [backendQueueReady, setBackendQueueReady] = useState(false);
   // The same fact, readable without waiting for a render. The A / R / I keys
   // reach handleItemAction through a ref that is refreshed in an effect, so
@@ -1365,6 +1381,8 @@ export default function AdminShadowConsolePage() {
     const filter = queueFilterRef.current;
     const status = filter === 'ALL' ? undefined : FILTER_TO_BACKEND[filter];
     const target = Math.max(QUEUE_PAGE, queueTargetRef.current);
+    queueRereadsOutRef.current += 1;
+    setQueueRereading(true);
     try {
       // The filter goes to the server, so the cut comes after it. The same span
       // as on screen is read again from the top, in reads of at most 200.
@@ -1373,15 +1391,19 @@ export default function AdminShadowConsolePage() {
       do {
         const page = await readQueuePage({ limit: Math.min(QUEUE_READ_CAP, target - rows.length), offset: rows.length, ...(status ? { status } : {}) });
         total = page.total;
+        const held = rows.length;
         for (const item of page.items) {
           if (!rows.some((row) => row.id === item.id)) rows.push(item);
         }
-        if (page.items.length === 0) break;
+        // A read that adds no row ends it: a case that moved up between two
+        // reads would otherwise bring back only rows already held, for ever.
+        if (rows.length === held) break;
       } while (rows.length < Math.min(target, total));
 
       if (seq === queueReadSeqRef.current) {
         setPendingQueue(rows);
         setQueueTotal(total);
+        setQueueReadFilter(filter);
         setOlderRead('idle');
         backendQueueReadyRef.current = true;
         setBackendQueueReady(true);
@@ -1404,8 +1426,12 @@ export default function AdminShadowConsolePage() {
         backendQueueReadyRef.current = false;
         setBackendQueueReady(false);
         setStatusTotals({ pending: null, approved: null });
+        setStatusTotalsSettled(true);
       }
       throw error;
+    } finally {
+      queueRereadsOutRef.current -= 1;
+      if (queueRereadsOutRef.current === 0) setQueueRereading(false);
     }
   }
 
@@ -1421,24 +1447,44 @@ export default function AdminShadowConsolePage() {
       pending: pending.status === 'fulfilled' ? pending.value.total : null,
       approved: approved.status === 'fulfilled' ? approved.value.total : null,
     });
+    setStatusTotalsSettled(true);
   }
 
-  // "Show older": 25 more under the same filter. The whole span is read again
-  // from the top as one numbered read, so rows from before an approve or a
-  // reject cannot come back over a newer read. A failure keeps the list.
+  // "Show older": the next 25 after the rows on screen, under the same filter.
+  // It does nothing while a re-read is out, and a re-read that starts while it
+  // is out takes its place: the page is then dropped, never added to rows it
+  // was not read after. When it lands it adds to the rows on screen now.
   async function loadOlderCases() {
-    if (olderRead === 'loading' || gymReads !== true) return;
-    const before = queueTargetRef.current;
-    queueTargetRef.current = pendingQueue.length + QUEUE_PAGE;
+    if (gymReads !== true || queueRereadsOutRef.current > 0) return;
+    const filter = queueFilterRef.current;
+    const read = beginOlderRead(olderGuard, filter);
+    if (!read) return;
+    const seq = queueReadSeqRef.current;
+    const status = filter === 'ALL' ? undefined : FILTER_TO_BACKEND[filter];
     setOlderRead('loading');
-    const seq = queueReadSeqRef.current + 1;
+    let landed = false;
     try {
-      await refreshBackendQueue({ keepOnFailure: true });
+      const page = await readQueuePage({ limit: QUEUE_PAGE, offset: pendingQueue.length, ...(status ? { status } : {}) });
+      if (seq !== queueReadSeqRef.current || olderGuard.current !== read) return;
+      landed = true;
+      const added = page.items.filter((item) => !pendingQueue.some((row) => row.id === item.id));
+      const shown = pendingQueue.length + added.length;
+      setPendingQueue((current) => [...current, ...page.items.filter((item) => !current.some((row) => row.id === item.id))]);
+      queueTargetRef.current = Math.max(queueTargetRef.current, shown);
+      setQueueTotal(page.total);
+      setOlderRead('idle');
+      if (shown >= page.total) {
+        focusAfterOlder(() => findAddedRow(queueListRef.current, added[0]?.id ?? null) ?? queueShownRef.current);
+      }
     } catch {
-      if (seq === queueReadSeqRef.current) {
-        queueTargetRef.current = before;
+      if (seq === queueReadSeqRef.current && olderGuard.current === read) {
+        landed = true;
         setOlderRead('failed');
       }
+    } finally {
+      endOlderRead(olderGuard, read);
+      // Dropped for a newer read: that read speaks for the list.
+      if (!landed) setOlderRead((current) => (current === 'loading' ? 'idle' : current));
     }
   }
 
@@ -2145,14 +2191,16 @@ export default function AdminShadowConsolePage() {
   async function describeLostUpload(fileName: string): Promise<string> {
     try {
       const newest = await readQueuePage({ limit: QUEUE_PAGE });
-      const match = newest.items.find((item) => item.itemName === `SHADOW upload: ${fileName}`);
+      // The server stores the cleaned name ("waiver (1).pdf" is "waiver _1_.pdf").
+      const storedName = safeShadowUploadName(fileName);
+      const match = newest.items.find((item) => item.itemName === `SHADOW upload: ${storedName}`);
       void refreshBackendQueue().catch(() => {
         // The read marks the queue unavailable itself.
       });
       if (match) {
-        return `It is not known whether ${fileName} went in. The queue shows ${fileName}, added ${formatGymDateTime(match.timestamp) ?? match.timestamp}, as case ${match.intakeCaseId}. If that is this upload, do not send it again.`;
+        return `It is not known whether ${fileName} went in. The queue shows ${storedName}, added ${formatGymDateTime(match.timestamp) ?? match.timestamp}, as case ${match.intakeCaseId}. If that is this upload, do not send it again.`;
       }
-      return `It is not known whether ${fileName} went in. The queue does not show ${fileName} yet; it may still be on its way in.`;
+      return `It is not known whether ${fileName} went in. The queue does not show ${storedName} yet; it may still be on its way in.`;
     } catch {
       return `It is not known whether ${fileName} went in, and the queue could not be read to check. Reload the queue before uploading it again.`;
     }
@@ -2251,7 +2299,9 @@ export default function AdminShadowConsolePage() {
     ];
   }, [filteredSortedQueue, pendingQueue, promoteRefusals, rowNotices]);
 
-  const countWords = (count: number | null) => (intakeQueueRead === 'loading' ? '—' : count === null ? 'unavailable' : count);
+  const countWords = (count: number | null) => (intakeQueueRead === 'loading' || !statusTotalsSettled ? '—' : count === null ? 'unavailable' : count);
+  const readingNewFilter = queueReadFilter !== queueFilterStatus;
+  const filterWords = (filter: 'ALL' | IntakeStatus) => (filter === 'ALL' ? 'cases' : `${STATUS_WORDS[filter].toLowerCase()} cases`);
 
   const commandHints = ['merge', 'status', 'list', 'clear', 'summarize', 'approve', 'reject'];
 
@@ -2423,9 +2473,11 @@ export default function AdminShadowConsolePage() {
               </>
             ) : (
               <>
-              <p data-testid="queue-shown" className="t-eyebrow mb-[var(--s3)]">
-                Showing {pendingQueue.length} of {queueTotal ?? pendingQueue.length} {queueFilterStatus === 'ALL' ? 'cases' : `${STATUS_WORDS[queueFilterStatus].toLowerCase()} cases`}
-                {queueSort !== 'newest' && queueTotal !== null && pendingQueue.length < queueTotal
+              <p ref={queueShownRef} tabIndex={-1} data-testid="queue-shown" className="t-eyebrow mb-[var(--s3)]">
+                {readingNewFilter
+                  ? `Reading the ${filterWords(queueFilterStatus)}…`
+                  : `Showing ${pendingQueue.length} of ${queueTotal ?? pendingQueue.length} ${filterWords(queueFilterStatus)}`}
+                {!readingNewFilter && queueSort !== 'newest' && queueTotal !== null && pendingQueue.length < queueTotal
                   ? `. Sorted among the ${pendingQueue.length} shown; ${queueTotal - pendingQueue.length} older are not loaded.`
                   : ''}
               </p>
@@ -2434,17 +2486,19 @@ export default function AdminShadowConsolePage() {
                   {notice.text}
                 </p>
               ))}
-              {filteredSortedQueue.length === 0 ? (
+              {readingNewFilter ? null : filteredSortedQueue.length === 0 ? (
                 <p className="t-body">
                   {queueFilterStatus === 'ALL'
                     ? 'No pending intake items. Use Upload File to create staging entries.'
                     : 'No cases with this status.'}
                 </p>
               ) : (
-              <div className="space-y-3">
+              <div ref={queueListRef} className="space-y-3">
                 {filteredSortedQueue.map((item) => (
                   <article
                     key={item.id}
+                    data-row-key={item.id}
+                    tabIndex={-1}
                     className={`rounded-[var(--r-md)] border p-[var(--s4)] ${selectedItemId === item.id ? 'border-[color:var(--brass-300)] bg-[var(--hide-800)]' : 'border-[color:var(--hide-700)] bg-[var(--hide-900)]'}`}
                   >
                     <div className="grid gap-2 text-[length:var(--t-sm)] text-[color:var(--bone-200)] md:grid-cols-2">
@@ -2492,12 +2546,12 @@ export default function AdminShadowConsolePage() {
                 ))}
               </div>
               )}
-              {queueTotal !== null && pendingQueue.length < queueTotal ? (
+              {!readingNewFilter && queueTotal !== null && pendingQueue.length < queueTotal ? (
                 <div className="mt-[var(--s4)] space-y-[var(--s2)]">
                   <button
                     type="button"
                     onClick={() => void loadOlderCases()}
-                    aria-disabled={olderRead === 'loading'}
+                    aria-disabled={olderRead === 'loading' || queueRereading}
                     className="btn btn--ghost"
                   >
                     {olderRead === 'loading' ? 'Reading older cases…' : 'Show older'}

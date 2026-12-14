@@ -84,3 +84,9 @@ describe('SHADOW upload policy', () => {
     ).ok).toBe(false);
   });
 });
+
+describe('the stored name, shared with the intake page', () => {
+  it('is what describeShadowUpload stores, for a name with brackets', () => {
+    expect(describeShadowUpload({ name: 'waiver (1).pdf', type: 'application/pdf', size: 10 })?.safeOriginalName).toBe('waiver _1_.pdf');
+  });
+});

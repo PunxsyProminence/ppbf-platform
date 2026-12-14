@@ -189,3 +189,14 @@ The answer on the PR was GO, with changes. Recorded here as built:
 - Senders, searched again across `apps/web`, `scripts` and `.github`: review action from `app/admin/shadow/page.tsx`, `components/CoachWorkspace.tsx` and `scripts/pilot-shadow-intake-gate.mjs`; athlete update from `app/admin/athletes/page.tsx` only.
 - Queue points 3 to 6, upload point 7 and athlete page points 8 to 14 are built as the GO lists them.
 - The two new database suites are `src/server/pilot/athleteUpdateStale.pg.test.ts` and `src/server/pilot/intakeReviewDecisionCheck.pg.test.ts`, each with a `test:migrations:` script.
+
+### After review
+
+- Both reviewers' fixes and Overwatch's seven points are in, in one push.
+- The lost-upload check compares the stored, cleaned name. The cleaning is now in one shared file, `src/shared/shadowUploadName.ts`, used by the server and the page.
+- "Show older" uses `src/lib/showOlderFocus.ts`:
+  - it does nothing while any re-read is out;
+  - a re-read that starts while it is out drops its page;
+  - when it lands, it adds to the rows on screen.
+- A new filter says it is being read until its own read lands.
+- An approved case with a later event now reads Approved on both screens (question 2, A).
