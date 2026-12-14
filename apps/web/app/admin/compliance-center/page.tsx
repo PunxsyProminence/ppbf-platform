@@ -53,16 +53,28 @@ const inView = (v: ComplianceViolation, view: View) =>
 // no list read stays out for ever on a dead connection.
 const REQUEST_TIMEOUT_MS = 30_000;
 
+// body is undefined when it could not be read (not JSON, or it stalled).
 async function request(url: string, init: RequestInit = {}): Promise<{ ok: boolean; status: number; body: unknown }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
     const res = await fetch(url, { ...init, credentials: 'include', signal: controller.signal });
-    const body: unknown = await res.json().catch(() => ({}));
+    const body: unknown = await res.json().catch(() => undefined);
     return { ok: res.ok, status: res.status, body };
   } finally {
     clearTimeout(timer);
   }
+}
+
+type RegisterRead = { items: ComplianceViolation[]; limit?: unknown; next_before?: unknown };
+
+// A read is good only with a 2xx and a readable list. Anything else fails:
+// an unread register is never shown as an empty one.
+async function readRegister(url: string): Promise<RegisterRead> {
+  const res = await request(url);
+  const body = res.body as { items?: unknown } | undefined;
+  if (!res.ok || !body || !Array.isArray(body.items)) throw new Error('read failed');
+  return body as RegisterRead;
 }
 
 // What a send's answer means. Only a 4xx is a refusal; a 5xx, a dropped
@@ -78,7 +90,7 @@ async function send(url: string, method: string, body: unknown): Promise<SendOut
     });
     if (res.ok) return { kind: 'done' };
     if (res.status >= 400 && res.status < 500) {
-      return { kind: 'refused', status: res.status, error: (res.body as { error?: string }).error || '' };
+      return { kind: 'refused', status: res.status, error: (res.body as { error?: string } | undefined)?.error || '' };
     }
     return { kind: 'unknown' };
   } catch {
@@ -180,8 +192,13 @@ export default function AdminComplianceCenterPage() {
   // While a send is out, Cancel and Escape do nothing: the dialog holds what
   // was typed until the server has answered or the send has timed out.
   const sendingRef = useRef(false);
+  // Each opening, closing and send of a dialog takes the next number; words
+  // from an answer are written only while its number is the current one, so
+  // one violation's answer never shows in another's dialog.
+  const dialogTurnRef = useRef(0);
   const closeEscalateDialog = useCallback(() => {
     if (sendingRef.current) return;
+    dialogTurnRef.current += 1;
     setSelectedViolation(null);
     setEscalateToRole('organization_admin');
     setEscalateMessage('');
@@ -198,6 +215,7 @@ export default function AdminComplianceCenterPage() {
   const [closeSending, setCloseSending] = useState(false);
   const closeClosingDialog = useCallback(() => {
     if (sendingRef.current) return;
+    dialogTurnRef.current += 1;
     setClosing(null);
     setClosingNote('');
     setNoteRefusal('');
@@ -260,9 +278,8 @@ export default function AdminComplianceCenterPage() {
     const generation = listGenRef.current;
     let outcome: RowRead;
     try {
-      const res = await request(violationsUrl({ violation_id: id }));
-      if (!res.ok) throw new Error('row read failed');
-      const row = ((res.body as { items?: ComplianceViolation[] }).items ?? []).find((item) => item.violation_id === id);
+      const { items } = await readRegister(violationsUrl({ violation_id: id }));
+      const row = items.find((item) => item.violation_id === id);
       outcome = row ? { kind: 'row', row } : { kind: 'gone' };
     } catch {
       outcome = { kind: 'failed' };
@@ -307,13 +324,9 @@ export default function AdminComplianceCenterPage() {
     setIsLoading(true);
     setOlderLoading(false);
     try {
-      const res = await request(violationsUrl({ status: view.status, severity: view.severity }));
-      if (!res.ok) {
-        throw new Error('Unable to load compliance violations');
-      }
-      const data = res.body as { items?: ComplianceViolation[]; limit?: number; next_before?: string | null };
+      const data = await readRegister(violationsUrl({ status: view.status, severity: view.severity }));
       if (generation === listGenRef.current) {
-        setViolations(data.items ?? []);
+        setViolations(data.items);
         setReadLimit(typeof data.limit === 'number' ? data.limit : null);
         setNextBefore(typeof data.next_before === 'string' ? data.next_before : null);
         setDataAuthoritative(true);
@@ -359,11 +372,9 @@ export default function AdminComplianceCenterPage() {
     setOlderLoading(true);
     setOlderFailed(false);
     try {
-      const res = await request(violationsUrl({ status: view.status, severity: view.severity, before: nextBefore }));
-      if (!res.ok) throw new Error('older read failed');
-      const data = res.body as { items?: ComplianceViolation[]; next_before?: string | null };
+      const data = await readRegister(violationsUrl({ status: view.status, severity: view.severity, before: nextBefore }));
       if (generation === listGenRef.current) {
-        const more = data.items ?? [];
+        const more = data.items;
         const following = typeof data.next_before === 'string' ? data.next_before : null;
         setViolations((rows) => {
           const shown = new Set(rows.map((row) => row.violation_id));
@@ -398,14 +409,14 @@ export default function AdminComplianceCenterPage() {
     settledRowRef.current = null;
     if (settled && pendingFocusRef.current === null) {
       const active = document.activeElement;
-      if (!active || active === document.body) rowRefs.current.get(settled)?.focus();
+      if (!active || active === document.body) rowRefs.current.get(settled)?.focus({ preventScroll: true });
       return;
     }
     const target = pendingFocusRef.current;
     if (target === null) return;
     pendingFocusRef.current = null;
     const element = target ? rowRefs.current.get(target) : null;
-    (element ?? listHeadingRef.current)?.focus();
+    (element ?? listHeadingRef.current)?.focus({ preventScroll: true });
   }, [violations, dialogOpen]);
 
   // What the record says, after an answer that was a refusal or not known.
@@ -440,9 +451,18 @@ export default function AdminComplianceCenterPage() {
     });
   };
 
+  const openDialog = (open: () => void) => {
+    dialogTurnRef.current += 1;
+    open();
+  };
+
   const handleEscalate = async () => {
     if (!selectedViolation || sendingRef.current) return;
     const violation = selectedViolation;
+    const turn = ++dialogTurnRef.current;
+    const sayInDialog = (words: string) => {
+      if (dialogTurnRef.current === turn) setEscalateMessage(words);
+    };
     sendingRef.current = true;
     setEscalateSending(true);
     setEscalateMessage('');
@@ -462,11 +482,11 @@ export default function AdminComplianceCenterPage() {
     sendingRef.current = false;
     setEscalateSending(false);
     // A refusal is said in plain words, never as the server's own text.
-    setEscalateMessage(outcome.kind === 'refused'
+    sayInDialog(outcome.kind === 'refused'
       ? 'It cannot be escalated now. The violation is being read again.'
       : 'It is not known whether this was escalated. The violation is being read again.');
     const read = await settleRow(violation.violation_id);
-    setEscalateMessage(outcome.kind === 'refused'
+    sayInDialog(outcome.kind === 'refused'
       ? `It cannot be escalated now. ${recordSays(read, violation.status, false)}`
       : `It is not known whether this was escalated. ${recordSays(read, violation.status, true)}`);
     markTransitioning(violation.violation_id, false);
@@ -490,6 +510,7 @@ export default function AdminComplianceCenterPage() {
         return;
       }
       if (sendingRef.current) return;
+      dialogTurnRef.current += 1;
       sendingRef.current = true;
       setCloseSending(true);
       setNoteRefusal('');
@@ -522,7 +543,10 @@ export default function AdminComplianceCenterPage() {
     const said = outcome.kind === 'refused'
       ? refusalWords(outcome)
       : 'It is not known whether this was recorded.';
-    const show = isClosure ? setNoteRefusal : (words: string) => setRowMessage(violation.violation_id, words);
+    const turn = dialogTurnRef.current;
+    const show = isClosure
+      ? (words: string) => { if (dialogTurnRef.current === turn) setNoteRefusal(words); }
+      : (words: string) => setRowMessage(violation.violation_id, words);
     show(`${said} The violation is being read again.`);
     const read = await settleRow(violation.violation_id);
     show(outcome.kind === 'refused' ? said : `${said} ${recordSays(read, violation.status, true)}`);
@@ -761,7 +785,7 @@ export default function AdminComplianceCenterPage() {
                       ) : null}
                       {v.status === 'new' || v.status === 'acknowledged' ? (
                         <button
-                          onClick={() => { if (!transitioningRef.current.has(v.violation_id)) setSelectedViolation(v); }}
+                          onClick={() => { if (!transitioningRef.current.has(v.violation_id)) openDialog(() => setSelectedViolation(v)); }}
                           aria-disabled={transitioningIds.has(v.violation_id)}
                           className="btn--lever min-h-[44px] aria-disabled:opacity-50"
                         >
@@ -770,7 +794,7 @@ export default function AdminComplianceCenterPage() {
                       ) : null}
                       {v.status === 'acknowledged' || v.status === 'escalated' ? (
                         <button
-                          onClick={() => { if (!transitioningRef.current.has(v.violation_id)) setClosing({ violation: v, action: 'resolve' }); }}
+                          onClick={() => { if (!transitioningRef.current.has(v.violation_id)) openDialog(() => setClosing({ violation: v, action: 'resolve' })); }}
                           aria-disabled={transitioningIds.has(v.violation_id)}
                           className="btn--lever min-h-[44px] aria-disabled:opacity-50"
                         >
@@ -779,7 +803,7 @@ export default function AdminComplianceCenterPage() {
                       ) : null}
                       {v.status === 'new' || v.status === 'acknowledged' ? (
                         <button
-                          onClick={() => { if (!transitioningRef.current.has(v.violation_id)) setClosing({ violation: v, action: 'dismiss' }); }}
+                          onClick={() => { if (!transitioningRef.current.has(v.violation_id)) openDialog(() => setClosing({ violation: v, action: 'dismiss' })); }}
                           aria-disabled={transitioningIds.has(v.violation_id)}
                           className="btn btn--ghost"
                         >

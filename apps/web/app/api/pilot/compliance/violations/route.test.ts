@@ -210,6 +210,23 @@ describe('GET /api/pilot/compliance/violations', () => {
       expect(mockQuery).toHaveBeenCalledWith(expect.anything(), expect.arrayContaining([3]));
     });
 
+    // OVERWATCH, F2 decided: the flag is for the admin's register only.
+    test('the Film Study flag reaches an admin, never a coach', async () => {
+      for (const role of ['organization_admin', 'admin'] as const) {
+        mockRequirePrincipal.mockResolvedValueOnce(principal({ role }));
+        mockQuery.mockResolvedValueOnce([row('v1', '2026-08-10T00:00:00.000100Z', { filed_from_film_study: true })]);
+        const body = await (await GET(getRequest())).json();
+        expect(body.items[0].filed_from_film_study).toBe(true);
+      }
+      mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach' }));
+      mockQuery.mockResolvedValueOnce([row('v1', '2026-08-10T00:00:00.000100Z', { filed_from_film_study: true })]);
+      const res = await GET(getRequest());
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.items.map((item: { violation_id: string }) => item.violation_id)).toEqual(['v1']);
+      expect(body.items[0]).not.toHaveProperty('filed_from_film_study');
+    });
+
     test('a short page has no next_before', async () => {
       asAdmin();
       mockQuery.mockResolvedValueOnce([row('v1', '2026-08-10T00:00:00.000100Z')]);

@@ -820,3 +820,215 @@ describe('what the record says, where the admin is looking', () => {
     expect(screen.getByText('Its current state could not be read. Reload to see it.')).toBeTruthy();
   });
 });
+
+// OVERWATCH review at 6537e6f6: a 2xx whose body cannot be read is a failed
+// read, never an empty register; and an answer's words go only to the dialog
+// that sent it.
+describe('a read whose answer cannot be read has failed', () => {
+  // 200, then the body stalls until the page's own deadline aborts it.
+  const stalls = (init: RequestInit) => ({
+    ok: true,
+    status: 200,
+    json: () => new Promise((_resolve, reject) => {
+      init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+    }),
+  }) as unknown as Response;
+  // 200 with a web page where the JSON should be.
+  const webPage = () => ({
+    ok: true,
+    status: 200,
+    json: async () => {
+      throw new SyntaxError('Unexpected token < in JSON');
+    },
+  }) as unknown as Response;
+
+  // Routes every fetch through serve(), handing the row read its init.
+  function serveWithInit(handlers: {
+    list: (params: URLSearchParams, init: RequestInit) => Response | Promise<Response>;
+    row?: (init: RequestInit) => Response | Promise<Response>;
+  }) {
+    const base = serve({ list: handlers.list });
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => (
+      handlers.row && paramsOf(input).get('violation_id') ? Promise.resolve(handlers.row(init ?? {})) : base(input, init)
+    )) as unknown as typeof fetch;
+  }
+
+  for (const [name, answer] of [['a body that stalls', 'stall'], ['a web page', 'page']] as const) {
+    test(`the list: ${name} is a failed read, not "no violations"`, async () => {
+      if (answer === 'stall') jest.useFakeTimers();
+      serveWithInit({ list: (_params, init) => (answer === 'stall' ? stalls(init) : webPage()) });
+      await renderPage();
+      if (answer === 'stall') {
+        await act(async () => {
+          jest.advanceTimersByTime(30_000);
+        });
+      }
+      await waitFor(() => expect(screen.getByText('Unable to load compliance violations')).toBeTruthy());
+      expect(screen.queryByText(/No violations match/)).toBeNull();
+    });
+
+    test(`Show older: ${name} is a failed read, not "no older ones"`, async () => {
+      if (answer === 'stall') jest.useFakeTimers();
+      serveWithInit({
+        list: (params, init) => {
+          if (!params.get('before')) return page([violation()], '2026-08-10T00:00:00.000123Z|v1');
+          return answer === 'stall' ? stalls(init) : webPage();
+        },
+      });
+      await renderPage();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Show older' }));
+      });
+      if (answer === 'stall') {
+        await act(async () => {
+          jest.advanceTimersByTime(30_000);
+        });
+      }
+      await waitFor(() => expect(screen.getByText('Older violations could not be read. Try again.')).toBeTruthy());
+      expect(screen.queryByText(/There are no older ones/)).toBeNull();
+      expect(screen.getByRole('button', { name: 'Show older' })).toBeTruthy();
+    });
+
+    test(`the row re-read: ${name} keeps the row and says it could not be read`, async () => {
+      if (answer === 'stall') jest.useFakeTimers();
+      serveWithInit({
+        list: () => page([violation({ status: 'new', athlete_name: 'Jordan T.' })]),
+        row: (init) => (answer === 'stall' ? stalls(init) : webPage()),
+      });
+      await renderPage();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Acknowledge' }));
+      });
+      if (answer === 'stall') {
+        await act(async () => {
+          jest.advanceTimersByTime(30_000);
+        });
+      }
+      await waitFor(() => expect(screen.getByText('Its current state could not be read. Reload to see it.')).toBeTruthy());
+      expect(screen.getByText('Athlete: Jordan T.')).toBeTruthy();
+    });
+  }
+
+  test('a 2xx without an items list is a failed read', async () => {
+    serve({ list: () => json({ ok: true }) });
+    await renderPage();
+    await waitFor(() => expect(screen.getByText('Unable to load compliance violations')).toBeTruthy());
+    expect(screen.queryByText(/No violations match/)).toBeNull();
+  });
+});
+
+describe('an answer’s words go only to the dialog that sent it', () => {
+  const two = () => page([
+    violation({ violation_id: 'v-a', athlete_name: 'First Kid' }),
+    violation({ violation_id: 'v-b', athlete_name: 'Second Kid' }),
+  ]);
+  const cardOf = (name: string) => screen.getByText(`Athlete: ${name}`).closest('.mat-leather--raised') as HTMLElement;
+
+  test('not known, Cancel, Dismiss on another row: the first row’s read lands and says nothing there', async () => {
+    const rowRead = deferred<Response>();
+    serve({
+      list: two,
+      write: () => json({}, 503),
+      row: (id) => (id === 'v-a' ? rowRead.promise : page([violation({ violation_id: id })])),
+    });
+    await renderPage();
+
+    await act(async () => {
+      fireEvent.click(within(cardOf('First Kid')).getByRole('button', { name: 'Resolve' }));
+    });
+    const first = await screen.findByRole('dialog');
+    fireEvent.change(within(first).getByRole('textbox'), { target: { value: WORDS } });
+    await press(first, 'Resolve');
+    await waitFor(() => expect(within(first).getByText(/being read again/)).toBeTruthy());
+    await press(first, 'Cancel');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    await act(async () => {
+      fireEvent.click(within(cardOf('Second Kid')).getByRole('button', { name: 'Dismiss' }));
+    });
+    const second = await screen.findByRole('dialog');
+    await act(async () => {
+      rowRead.release(page([violation({ violation_id: 'v-a', status: 'resolved', athlete_name: 'First Kid' })]));
+    });
+    expect(within(second).queryByText(/The record (now|still) says|not known|read again|no longer on this list/)).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  test('not known, Cancel, and the read lands with no dialog open: the next dialog opens clean', async () => {
+    const rowRead = deferred<Response>();
+    serve({ list: two, write: () => json({}, 503), row: () => rowRead.promise });
+    await renderPage();
+
+    await act(async () => {
+      fireEvent.click(within(cardOf('First Kid')).getByRole('button', { name: 'Resolve' }));
+    });
+    const first = await screen.findByRole('dialog');
+    fireEvent.change(within(first).getByRole('textbox'), { target: { value: WORDS } });
+    await press(first, 'Resolve');
+    await press(first, 'Cancel');
+    await act(async () => {
+      rowRead.release(page([violation({ violation_id: 'v-a', status: 'resolved', athlete_name: 'First Kid' })]));
+    });
+    await act(async () => {
+      fireEvent.click(within(cardOf('Second Kid')).getByRole('button', { name: 'Resolve' }));
+    });
+    const second = await screen.findByRole('dialog');
+    expect(within(second).queryByText(/The record (now|still) says|not known|read again|no longer on this list/)).toBeNull();
+  });
+
+  test('a retry sent while the first answer’s read is out is not overwritten by it', async () => {
+    const firstRead = deferred<Response>();
+    const retry = deferred<Response>();
+    let writes = 0;
+    serve({
+      list: () => page([violation()]),
+      write: () => {
+        writes += 1;
+        return writes === 1 ? json({}, 503) : retry.promise;
+      },
+      row: () => firstRead.promise,
+    });
+    await renderPage();
+
+    const dialog = await openClose('Resolve', WORDS);
+    await press(dialog, 'Resolve');
+    await waitFor(() => expect(within(dialog).getByText(/being read again/)).toBeTruthy());
+    await press(dialog, 'Resolve');
+    expect(writes).toBe(2);
+    await act(async () => {
+      firstRead.release(page([violation()]));
+    });
+    expect(within(dialog).queryByText(/The record still says/)).toBeNull();
+    await act(async () => {
+      retry.release(json({ ok: true }));
+    });
+  });
+
+  test('an escalate answer does not show in the next escalate dialog', async () => {
+    const rowRead = deferred<Response>();
+    serve({
+      list: () => page([
+        violation({ violation_id: 'v-a', status: 'new', athlete_name: 'First Kid' }),
+        violation({ violation_id: 'v-b', status: 'new', athlete_name: 'Second Kid' }),
+      ]),
+      write: () => json({}, 500),
+      row: (id) => (id === 'v-a' ? rowRead.promise : page([violation({ violation_id: id, status: 'new' })])),
+    });
+    await renderPage();
+
+    await act(async () => {
+      fireEvent.click(within(cardOf('First Kid')).getByRole('button', { name: 'Escalate' }));
+    });
+    const first = await screen.findByRole('dialog');
+    await press(first, 'Escalate');
+    await press(first, 'Cancel');
+    await act(async () => {
+      fireEvent.click(within(cardOf('Second Kid')).getByRole('button', { name: 'Escalate' }));
+    });
+    const second = await screen.findByRole('dialog');
+    await act(async () => {
+      rowRead.release(page([violation({ violation_id: 'v-a', status: 'escalated', athlete_name: 'First Kid' })]));
+    });
+    expect(within(second).queryByText(/escalated|not known/)).toBeNull();
+  });
+});

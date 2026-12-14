@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { assertActorCanAccessAthlete } from '@/src/server/pilot/access';
 import { organizationActionableRoster } from '@/src/server/pilot/coachAthleteRoster';
+import { roleEquals } from '@/src/server/pilot/roleAlias';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import {
   ComplianceViolationAlreadyFiledError,
@@ -132,10 +133,14 @@ export async function GET(request: NextRequest) {
     const nextBefore = read.length > limit && last?.position_at
       ? `${last.position_at}|${last.violation_id}`
       : null;
-    // The position leaves only as next_before.
+    // The position leaves only as next_before. The Film Study flag is for the
+    // admin's register only: a coach's roster is wider than the athletes whose
+    // Film Study proposals they may read.
+    const filmStudyShown = roleEquals(principal.role, 'organization_admin');
     const items = page.map((row) => {
       const copy = { ...row };
       delete copy.position_at;
+      if (!filmStudyShown) delete copy.filed_from_film_study;
       return copy;
     });
     return NextResponse.json({ items, limit, next_before: nextBefore });
