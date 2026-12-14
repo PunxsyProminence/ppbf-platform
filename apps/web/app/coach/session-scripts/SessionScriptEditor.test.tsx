@@ -1269,9 +1269,19 @@ describe('a step with no set minutes (LIVEMIN-1)', () => {
     expect(minutes(3)).toEqual(['35', '43']);
     type(block(2).getByLabelText('Ends at minute'), '40');
     expect(minutes(3)).toEqual(['40', '48']);
+    // Once typed, B is a set step: A's change moves it whole, and it keeps its 10 minutes (Overwatch).
     type(block(1).getByLabelText('Ends at minute'), '28');
-    expect(minutes(2)).toEqual(['28', '40']);
-    expect(minutes(3)).toEqual(['40', '48']);
+    expect(minutes(2)).toEqual(['28', '38']);
+    expect(minutes(3)).toEqual(['38', '46']);
+    type(block(1).getByLabelText('Ends at minute'), '45');
+    expect(minutes(2)).toEqual(['45', '55']);
+    expect(minutes(3)).toEqual(['55', '63']);
+    type(block(1).getByLabelText('Ends at minute'), '4');
+    expect(minutes(2)).toEqual(['25', '35']);
+    expect(minutes(3)).toEqual(['35', '43']);
+    type(block(1).getByLabelText('Ends at minute'), '45');
+    expect(minutes(2)).toEqual(['45', '55']);
+    expect(minutes(3)).toEqual(['55', '63']);
   });
 
   // Reviewer C on #2751: edits after a typed end, and clearing after a move.

@@ -207,6 +207,9 @@ function moved(text: string, by: number): string {
 export interface TypedEnd {
   value: string;
   movers: ReadonlySet<string>;
+  /** How far its step had been moved when this end was typed: once typed, a step is a set step, so a
+   *  change above it moves its start and end together and it keeps its length (Overwatch on #2751). */
+  at: number;
 }
 
 /**
@@ -253,9 +256,9 @@ export function laidOut(
     const entry = block.minutesSet ? undefined : typed.get(block.block_id);
     if (!entry) return shown;
     const restEnd = baseMinute(shown.end);
-    const typedShown = { ...shown, end: entry.value, typed: true };
+    const typedShown = { ...shown, end: moved(entry.value, by - entry.at), typed: true };
     if (restEnd === null || !endAfterStart(typedShown)) return typedShown;
-    const move = Number(entry.value.trim()) - restEnd;
+    const move = Number(typedShown.end) - restEnd;
     for (const id of entry.movers) {
       if ((at.get(id) ?? -1) > index) shifts.set(id, (shifts.get(id) ?? 0) + move);
     }
@@ -304,7 +307,7 @@ export default function SessionScriptEditor({
     const next = new Map<string, TypedEnd>();
     for (const [index, block] of base.entries()) {
       const entry = typedEnds.get(block.block_id);
-      if (entry) next.set(block.block_id, { value: entry.value, movers: moversOf(base, index, entry.movers) });
+      if (entry) next.set(block.block_id, { ...entry, movers: moversOf(base, index, entry.movers) });
     }
     return next;
   };
@@ -338,7 +341,7 @@ export default function SessionScriptEditor({
       const next = new Map(typedEnds);
       const entry = typedEnds.get(blockId);
       if (value.trim() === '') next.delete(blockId);
-      else next.set(blockId, { value, movers: entry?.movers ?? moversOf(blocks, index) });
+      else next.set(blockId, { value, movers: entry?.movers ?? moversOf(blocks, index), at: layout.shifts.get(blockId) ?? 0 });
       setTypedEnds(next);
       return;
     }
@@ -353,7 +356,7 @@ export default function SessionScriptEditor({
       setTypedEnds(new Map([...typedEnds].map(([id, entry]) => {
         const movers = new Set(entry.movers);
         movers.delete(blockId);
-        return [id, { value: entry.value, movers }];
+        return [id, { ...entry, movers }];
       })));
     }
   };
