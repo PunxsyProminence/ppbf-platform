@@ -270,6 +270,21 @@ describe('coach session plans page', () => {
     expect(screen.queryByText(/skill_work/)).not.toBeInTheDocument();
   });
 
+  it('marks a block whose drill is withdrawn where the coach opens the plan, and leaves the plan as it is (32D-F1)', async () => {
+    const [first, second] = detail().blocks as Array<Record<string, unknown>>;
+    mockFetch((url) => (url.includes('script_id')
+      ? jsonResponse({ script: detail({ blocks: [{ ...first, drill_id: 'drl-gone', drill_withdrawn: true }, second] }) })
+      : jsonResponse({ scripts: [FRIDAY] })));
+
+    render(<CoachSessionScriptsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /open plan/i }));
+
+    expect(await screen.findByText('Arrival and wraps')).toBeInTheDocument();
+    expect(screen.getAllByTestId('block-drill-withdrawn')).toHaveLength(1);
+    expect(screen.getByTestId('block-drill-withdrawn')).toHaveTextContent('withdrawn');
+    expect(screen.getByText('Add slip and visual response')).toBeInTheDocument();
+  });
+
   it('shows block windows as minutes, never as clock times', async () => {
     mockFetch((url) => (url.includes('script_id')
       ? jsonResponse({ script: detail() })

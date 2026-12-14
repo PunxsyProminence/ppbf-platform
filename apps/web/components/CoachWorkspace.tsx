@@ -45,6 +45,7 @@ import { NICKNAME_LOCK_HOURS } from '@/src/server/pilot/profileIdentity';
 import {
   formatGymDateNumeric,
   formatGymDateShort,
+  formatGymDateTime,
   formatGymDateTimeShort,
   formatGymDay,
   formatGymTimeOfDay,
@@ -1256,6 +1257,10 @@ export default function CoachWorkspace() {
   });
   const [barrierReportsLoading, setBarrierReportsLoading] = useState(true);
   const [barrierReportsError, setBarrierReportsError] = useState('');
+  /* 32B-F5: when the last good read of the family barrier reports was, kept while a later read fails
+     so the list stays and says how old it is. Null until a read has succeeded. */
+  const [barrierReportsReadAt, setBarrierReportsReadAt] = useState<string | null>(null);
+  const [barrierReportsStale, setBarrierReportsStale] = useState(false);
   /* SHARED SESSION NOTES (COACHNEED-1, 23B-F4): today's notes athletes shared
      with their coach, for the needs-you strip. Loading, failed and empty are
      distinct, as for every feed there. */
@@ -1593,6 +1598,7 @@ export default function CoachWorkspace() {
      or the other way round, must not let the older answer land last and show a report as open
      again. Only the newest read sets state. */
   const barrierReportsReadSeq = useRef(0);
+  const barrierReportsReadAtRef = useRef<string | null>(null);
   /* COACHHOME-1 (31B-F8): read again on return and every COACH_TILES_REFRESH_MS, as the lists beside
      it are, so a report another coach handled leaves this coach's needs-you count without Refresh.
      A background read (it carries a signal) does not flash "checking" and does not clear a row's
@@ -1602,6 +1608,7 @@ export default function CoachWorkspace() {
     const mine = ++barrierReportsReadSeq.current;
     const superseded = () => signal?.aborted === true || mine !== barrierReportsReadSeq.current;
     if (!signal) setBarrierReportsLoading(true);
+    let refused = false;
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/barrier-reports`, {
         method: 'GET',
@@ -1609,6 +1616,8 @@ export default function CoachWorkspace() {
         signal,
       });
       if (!response.ok) {
+        // A refused read (sign-in ended, access changed) never keeps a list on screen (32B-F5).
+        if (response.status === 401 || response.status === 403) refused = true;
         throw new Error('Unable to load family barrier reports');
       }
 
@@ -1620,15 +1629,27 @@ export default function CoachWorkspace() {
       setBarrierReports(payload.barrierReports ?? []);
       setBarrierReportsTruncated(payload.truncated === true);
       setBarrierReportsError('');
+      setBarrierReportsStale(false);
+      const readAt = new Date().toISOString();
+      barrierReportsReadAtRef.current = readAt;
+      setBarrierReportsReadAt(readAt);
       // A write's failure line belongs to the state it failed against; a fresh read replaces it.
       if (!signal) setBarrierHandledErrors({});
     } catch (error) {
       if (superseded()) return;
       // Never fall through to the "no reports" line: a coach reading that
       // after a failed read would believe no family had asked for help.
-      setBarrierReportsError(error instanceof Error ? error.message : 'Unable to load family barrier reports');
-      setBarrierReports([]);
-      setBarrierReportsTruncated(false);
+      if (barrierReportsReadAtRef.current && !refused) {
+        // A good list was read earlier: keep it and say when (32B-F5, as MedicalRestrictionsPanel does).
+        setBarrierReportsStale(true);
+      } else {
+        barrierReportsReadAtRef.current = null;
+        setBarrierReportsStale(false);
+        setBarrierReportsReadAt(null);
+        setBarrierReportsError(error instanceof Error ? error.message : 'Unable to load family barrier reports');
+        setBarrierReports([]);
+        setBarrierReportsTruncated(false);
+      }
     } finally {
       if (!superseded()) setBarrierReportsLoading(false);
     }
@@ -3483,6 +3504,12 @@ export default function CoachWorkspace() {
                 <p key={line} role="alert" className="mt-1 text-sm font-semibold text-[color:var(--brass-300)]">{line}</p>
               ))}
             </div>
+          )}
+
+          {!barrierReportsLoading && !barrierReportsError && barrierReportsStale && (
+            <p role="status" className="text-[length:var(--t-md)] text-[color:var(--bone-300)]" data-testid="barrier-reports-stale">
+              The list could not be read again. This is the list as last read on {formatGymDateTime(barrierReportsReadAt ?? '') ?? 'an earlier read'}.
+            </p>
           )}
 
           {!barrierReportsLoading && !barrierReportsError && barrierReports.length === 0 && (

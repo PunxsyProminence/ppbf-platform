@@ -3530,6 +3530,7 @@ describe('withdrawing a drill from the library', () => {
     expect(confirm).toHaveTextContent('athletes can no longer open its instructions, open work included');
     expect(confirm).toHaveTextContent('Issued and completed work keep their record.');
     expect(confirm).toHaveTextContent('Workout templates that use it can no longer be given out.');
+    expect(confirm).toHaveTextContent('Class plans that already use it keep it, marked “withdrawn”, and still run.');
     expect(confirm).toHaveTextContent('It cannot be put back from the app.');
     await waitFor(() => expect(document.getElementById('withdraw-what-reference-1')).toHaveFocus());
     expect(writes(fetchMock)).toEqual([]);

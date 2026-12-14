@@ -882,7 +882,7 @@ describe('close request (TESTREC-1)', () => {
     expect(row('Retest CMJ')).toBeTruthy();
   });
 
-  test('close request: a request for another version, or a cut history, never says to save a result', async () => {
+  test('close request: a request for another version offers this test\'s results; a cut history never says to save a result', async () => {
     queueResponse = { status: 200, body: { requests: [
       { ...REQUESTS[0], request_id: 'v2', prompt_text: 'CMJ version two', protocol_version: 2 },
       { ...REQUESTS[1], request_id: 'tr' },
@@ -895,7 +895,8 @@ describe('close request (TESTREC-1)', () => {
       return base(input, init);
     });
     await chooseAthlete();
-    expect(row('CMJ version two').textContent).toContain('This screen cannot close a request for this test yet.');
+    // 32D-F2: the gym's own jump results answer a request for any version of the same test.
+    expect(within(row('CMJ version two') as HTMLElement).getByRole('button', { name: 'Close request' })).toBeTruthy();
     expect(row('Retest broad jump').textContent).toContain('Older results are not shown here');
     expect(row('Retest broad jump').textContent).not.toContain('Save the result first');
   });
@@ -990,17 +991,18 @@ describe('imported test (TESTREC-1 PR b)', () => {
     expect(assessmentReads()).toBe(before + 1);
   });
 
-  test('imported test: Close request offers only this test\'s results of the request\'s own version, and sends the id picked', async () => {
+  test('imported test: Close request offers this test\'s results of any version, shows which, and says it after closing', async () => {
     await chooseAthlete();
     await act(async () => { fireEvent.click(within(row('Skinfolds again') as HTMLElement).getByRole('button', { name: 'Close request' })); });
     const radios = within(row('Skinfolds again') as HTMLElement).getAllByRole('radio');
-    expect(radios).toHaveLength(1);
-    expect(row('Skinfolds again').textContent).toContain('88.5 mm');
-    expect(row('Skinfolds again').textContent).not.toContain('90 mm');
-    await act(async () => { fireEvent.click(radios[0]); });
+    expect(radios).toHaveLength(2);
+    expect(row('Skinfolds again').textContent).toContain('88.5 mm (version 1)');
+    expect(row('Skinfolds again').textContent).toContain('90 mm (version 2)');
+    await act(async () => { fireEvent.click(radios[1]); });
     await act(async () => { fireEvent.click(within(row('Skinfolds again') as HTMLElement).getAllByRole('button', { name: 'Close request' })[0]); });
     const patch = fetchMock.mock.calls.find(([, init]) => init?.method === 'PATCH')!;
-    expect(JSON.parse(patch[1].body)).toEqual({ request_id: 'q1', resulting_assessment_id: 'i1' });
+    expect(JSON.parse(patch[1].body)).toEqual({ request_id: 'q1', resulting_assessment_id: 'i2' });
+    expect(screen.getByRole('status', { name: '' }).textContent).toContain('version 2');
   });
 
   test('imported test: a request for a test not loaded says this screen cannot close it; one with no result yet says to save it', async () => {

@@ -6,7 +6,7 @@ import { NextRequest } from 'next/server';
 import { GET } from './route';
 import { COACHING_CONTENT_READER_ROLES } from '@/src/server/pilot/coachingContentAccess';
 import { requirePrincipal } from '@/src/server/pilot/http';
-import { getSessionScriptWithDetail, listSessionScripts } from '@/src/server/pilot/sessionScripts';
+import { getSessionScriptWithDetail, getWithdrawnDrillIds, listSessionScripts } from '@/src/server/pilot/sessionScripts';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import type { PilotRole } from '@/src/server/pilot/contracts';
 
@@ -17,12 +17,13 @@ jest.mock('@/src/server/pilot/http', () => {
 
 jest.mock('@/src/server/pilot/sessionScripts', () => {
   const actual = jest.requireActual('@/src/server/pilot/sessionScripts');
-  return { ...actual, listSessionScripts: jest.fn(), getSessionScriptWithDetail: jest.fn() };
+  return { ...actual, listSessionScripts: jest.fn(), getSessionScriptWithDetail: jest.fn(), getWithdrawnDrillIds: jest.fn() };
 });
 
 const mockRequirePrincipal = requirePrincipal as jest.Mock;
 const mockList = listSessionScripts as jest.Mock;
 const mockDetail = getSessionScriptWithDetail as jest.Mock;
+const mockWithdrawn = getWithdrawnDrillIds as jest.Mock;
 
 function principal(overrides: Partial<PilotPrincipal> = {}): PilotPrincipal {
   return {
@@ -57,6 +58,7 @@ beforeEach(() => {
   mockRequirePrincipal.mockResolvedValue(principal());
   mockList.mockResolvedValue([]);
   mockDetail.mockResolvedValue(null);
+  mockWithdrawn.mockResolvedValue(new Set());
 });
 
 describe('GET /api/pilot/session-scripts', () => {
@@ -472,6 +474,10 @@ describe('what each reader receives', () => {
         expect(keysAtAnyDepth(body).has(field)).toBe(false);
       }
       expect(text).not.toContain(MARK);
+      // 32D-F1: the withdrawn mark is the coach and admin read only; the family and every other
+      // reduced reader neither get it nor cause the lookup.
+      expect(keysAtAnyDepth(body).has('drill_withdrawn')).toBe(false);
+      expect(mockWithdrawn).not.toHaveBeenCalled();
 
       // Every rendering is still listed, so the reader can see which exist.
       expect(body.script.renderings.map((row) => row.format)).toEqual([
@@ -505,6 +511,35 @@ describe('what each reader receives', () => {
 
       const response = await get('http://localhost/api/pilot/session-scripts?script_id=scr-1');
 
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ script: STORED_DETAIL });
+    });
+
+    // 32D-F1: the coach and admin plan read says which blocks use a withdrawn drill.
+    it('marks a block whose drill is withdrawn, and only that block', async () => {
+      mockRequirePrincipal.mockResolvedValue(principal({ role }));
+      mockDetail.mockResolvedValue({
+        ...STORED_DETAIL,
+        blocks: [
+          { ...STORED_DETAIL.blocks[0], block_id: 'b-gone', drill_id: 'drl-gone' },
+          { ...STORED_DETAIL.blocks[0], block_id: 'b-live', drill_id: 'drl-live' },
+          { ...STORED_DETAIL.blocks[0], block_id: 'b-text', drill_id: null },
+        ],
+      });
+      mockWithdrawn.mockResolvedValue(new Set(['drl-gone']));
+
+      const body = (await (await get('http://localhost/api/pilot/session-scripts?script_id=scr-1')).json()) as {
+        script: { blocks: Array<Record<string, unknown>> };
+      };
+
+      expect(mockWithdrawn).toHaveBeenCalledWith('org-1', ['drl-gone', 'drl-live']);
+      expect(body.script.blocks.map((b) => b.drill_withdrawn)).toEqual([true, undefined, undefined]);
+    });
+
+    it('still opens the plan, without marks, when the mark read fails', async () => {
+      mockRequirePrincipal.mockResolvedValue(principal({ role }));
+      mockWithdrawn.mockRejectedValue(new Error('db down'));
+      const response = await get('http://localhost/api/pilot/session-scripts?script_id=scr-1');
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual({ script: STORED_DETAIL });
     });
