@@ -20,7 +20,7 @@ jest.mock('next/link', () => ({
 }));
 
 import AthleteCheckInPanel, { CHECK_IN_YESTERDAY_LINE } from './AthleteCheckInPanel';
-import AthleteWorkspace, { AthleteScheduleView, scheduleLists } from './AthleteWorkspace';
+import AthleteWorkspace, { AthleteScheduleView, CLOSED_BY_APP_LINE, scheduleLists } from './AthleteWorkspace';
 
 jest.setTimeout(30000);
 
@@ -155,6 +155,7 @@ describe('workspace: 3B-F2 and 3B-F12', () => {
   let listHangs: boolean;
   let listCalls: number;
   let chatGate: (() => void) | null;
+  let updates: Array<Record<string, unknown>>;
 
   const openRow = () => ({
     session_id: 's1', athlete_id: 'ath_test', date: '2026-12-10', created_at: '2026-12-10T16:00:00.000Z',
@@ -169,8 +170,13 @@ describe('workspace: 3B-F2 and 3B-F12', () => {
     listHangs = false;
     listCalls = 0;
     chatGate = null;
-    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+    updates = [];
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (url.includes('/api/pilot/sessions/update')) {
+        updates.push(JSON.parse(String(init?.body ?? '{}')));
+        return jsonResponse({ ok: true });
+      }
       if (url.includes('/api/pilot/auth/session')) return jsonResponse({ authenticated: true, athlete_id: 'ath_test' });
       if (url.includes('/api/pilot/sessions/list')) {
         listCalls += 1;
@@ -219,6 +225,62 @@ describe('workspace: 3B-F2 and 3B-F12', () => {
     await act(async () => { jest.advanceTimersByTime(60_000); });
     await flush();
     expect((screen.getByPlaceholderText(/Session notes for your coach/) as HTMLTextAreaElement).value).toBe('');
+  });
+
+  // 33D-F1: the app closes a session after 20 minutes with nothing saved, and
+  // any read of the list runs that close. The End training form must stay.
+  const closedByAppRow = () => ({
+    ...openRow(), completed_flag: true, close_method: 'auto_inactivity', checked_out_at: '2026-12-10T16:20:00.000Z',
+  });
+  const EFFORT = (n: number) => `How hard was the session you just finished? ${n}`;
+  async function openEndForm() {
+    fireEvent.click(screen.getByRole('button', { name: 'End training' }));
+    await screen.findByRole('group', { name: 'How hard was the session you just finished?' });
+  }
+
+  test('33D-F1: a session the app closed keeps the End training form and the answers already picked, and the line says so', async () => {
+    await openDashboard();
+    await openEndForm();
+    fireEvent.click(screen.getByRole('button', { name: EFFORT(6) }));
+    sessions = [closedByAppRow()];
+    await act(async () => { jest.advanceTimersByTime(60_000); });
+    await flush();
+    expect(screen.getByText(CLOSED_BY_APP_LINE)).toBeInTheDocument();
+    expect(screen.queryByText(/Session active since/)).toBeNull();
+    expect(screen.getByRole('button', { name: EFFORT(6) })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('33D-F1: after the app closed it, answering and pressing End training is sent for that session', async () => {
+    await openDashboard();
+    sessions = [closedByAppRow()];
+    await act(async () => { jest.advanceTimersByTime(60_000); });
+    await flush();
+    await openEndForm();
+    fireEvent.click(screen.getByRole('button', { name: EFFORT(7) }));
+    fireEvent.click(screen.getByRole('button', { name: 'End training' }));
+    await flush();
+    expect(updates).toHaveLength(1);
+    expect(updates[0]).toEqual(expect.objectContaining({ session_id: 's1', rpe: 7, completed_flag: true }));
+    // Once answered the held session is dropped (the re-read finds it closed).
+    expect(screen.queryByText(CLOSED_BY_APP_LINE)).toBeNull();
+  });
+
+  test('33D-F1: returning to the page (not the timer) keeps the form too', async () => {
+    await openDashboard();
+    sessions = [closedByAppRow()];
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await flush();
+    expect(screen.getByText(CLOSED_BY_APP_LINE)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'End training' })).toBeInTheDocument();
+  });
+
+  test('33D-F1: a session checked out another way still goes', async () => {
+    await openDashboard();
+    sessions = [{ ...closedByAppRow(), close_method: 'athlete_check_out' }];
+    await act(async () => { jest.advanceTimersByTime(60_000); });
+    await flush();
+    expect(screen.queryByRole('button', { name: 'End training' })).toBeNull();
+    expect(screen.queryByText(CLOSED_BY_APP_LINE)).toBeNull();
   });
 
   test('3B-F12: text typed in the message box while it sends survives the send', async () => {
