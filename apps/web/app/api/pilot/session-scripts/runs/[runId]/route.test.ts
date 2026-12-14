@@ -3,6 +3,7 @@ import { NextRequest } from 'next/server';
 import { PATCH } from './route';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import {
+  SessionRunMovedError,
   SessionScriptRunError,
   finishSessionScriptRun,
   finishSessionScriptRunWith,
@@ -209,6 +210,34 @@ describe('advance', () => {
     const response = await patch({ action: 'advance', to_block_id: 'blk-3', force: true });
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({ error: 'UNEXPECTED_FIELD:force' });
+  });
+
+  // WEEKONE-1 PR c: the step the screen was on at the tap. Missing is not null.
+  it.each([
+    ['a step', { from_block_id: ' blk-2 ' }, ['blk-2']],
+    ['null ("no step yet")', { from_block_id: null }, [null]],
+    ['the field missing (an older page): as today', {}, []],
+  ])('passes from_block_id given %s', async (_label, extra, from) => {
+    const response = await patch({ action: 'advance', to_block_id: 'blk-3', ...extra });
+    expect(response.status).toBe(200);
+    expect(mockAdvance).toHaveBeenCalledWith('org-1', 'acct-coach', RUN_ID, 'blk-3', ...from);
+  });
+
+  it.each([['an empty string', ''], ['whitespace', '  '], ['a number', 3], ['an object', {}]])(
+    'refuses from_block_id given %s',
+    async (_label, value) => {
+      const response = await patch({ action: 'advance', to_block_id: 'blk-3', from_block_id: value });
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toEqual({ error: 'from_block_id' });
+      expect(mockAdvance).not.toHaveBeenCalled();
+    },
+  );
+
+  it('a move refused because the class is on another step answers 409 and names that step', async () => {
+    mockAdvance.mockRejectedValue(new SessionRunMovedError('blk-5'));
+    const response = await patch({ action: 'advance', to_block_id: 'blk-3', from_block_id: 'blk-2' });
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual({ error: 'SESSION_RUN_MOVED_ELSEWHERE', current_block_id: 'blk-5' });
   });
 
   // The invariant the FK cannot hold: a block from another script exists, so only the module can
@@ -595,6 +624,8 @@ describe('a run action with a request key', () => {
 
   it.each([
     [{ action: 'advance', to_block_id: ' blk-3 ' }, { action: 'advance', toBlockId: 'blk-3' }],
+    [{ action: 'advance', to_block_id: 'blk-3', from_block_id: ' blk-2 ' }, { action: 'advance', toBlockId: 'blk-3', fromBlockId: 'blk-2' }],
+    [{ action: 'advance', to_block_id: 'blk-3', from_block_id: null }, { action: 'advance', toBlockId: 'blk-3', fromBlockId: null }],
     [{ action: 'pause' }, { action: 'pause' }],
     [{ action: 'resume' }, { action: 'resume' }],
     [{ action: 'show_on_wall', show: false }, { action: 'show_on_wall', show: false }],

@@ -34,7 +34,12 @@ import { pathToFileURL } from 'node:url';
 
 import { Client } from 'pg';
 
-import { closeIdleSessionRuns, finishSessionScriptRun, keyedSessionScriptRunAction } from './sessionScriptRuns';
+import {
+  closeIdleSessionRuns,
+  finishSessionScriptRun,
+  keyedSessionScriptRunAction,
+  moveSessionScriptRunCursor,
+} from './sessionScriptRuns';
 
 const nativeDynamicImport = new Function('specifier', 'return import(specifier)') as (
   specifier: string,
@@ -54,15 +59,18 @@ jest.mock('./db', () => ({
     return (await activeClient.query(text, params)).rows[0] ?? null;
   }),
   // A real transaction on the embedded connection, so a refusal is seen to roll the settle back.
+  // The connection is taken once, at the start: two transactions started on two connections (two
+  // devices, WEEKONE-1 PR c) each keep their own.
   withTransaction: jest.fn(async (fn: (c: Client) => Promise<unknown>) => {
-    if (!activeClient) throw new Error('test bug: no active embedded client');
-    await activeClient.query('BEGIN');
+    const tx = activeClient;
+    if (!tx) throw new Error('test bug: no active embedded client');
+    await tx.query('BEGIN');
     try {
-      const result = await fn(activeClient);
-      await activeClient.query('COMMIT');
+      const result = await fn(tx);
+      await tx.query('COMMIT');
       return result;
     } catch (error) {
-      await activeClient.query('ROLLBACK');
+      await tx.query('ROLLBACK');
       throw error;
     }
   }),
@@ -391,6 +399,150 @@ describe('the finish records which blocks were done', () => {
     expect(replay.replayed).toBe(true);
     expect(await doneRows(client)).toEqual([BLOCKS[1]]);
     expect((await runRow(client)).blocks_completed).toBe(1);
+  });
+});
+
+// WEEKONE-1 PR c (OVERWATCH on #2754 and #2763): a step move carries the step it was tapped from.
+// One statement decides it; a move whose from-step is not the class's step is refused and writes
+// nothing; already on the target is a yes with nothing written; a resend of a move that landed is
+// still a yes. The field missing moves as today. Both senders: the plain call and the keyed one.
+describe('a step move carries the step it was tapped from (WEEKONE-1 PR c)', () => {
+  const actor = { organizationId: ORG, accountId: COACH, role: 'coach' as const };
+  const STEPS = [...BLOCKS, 'blk-rbd-4', 'blk-rbd-5', 'blk-rbd-6', 'blk-rbd-7'];
+  type Moved = { current_block_id: string | null };
+  /** The plain call with its from-step (undefined: the field not sent). */
+  const move = (to: string, from?: string | null, coach = COACH): Promise<Moved> =>
+    (moveSessionScriptRunCursor as unknown as (...args: unknown[]) => Promise<Moved>)(
+      ORG, coach, RUN, to, ...(from === undefined ? [] : [from]),
+    );
+  /** The keyed call (a kept tap) with its from-step. */
+  const keyed = (key: string, to: string, from?: string | null) =>
+    keyedSessionScriptRunAction(actor, RUN, key, {
+      action: 'advance', toBlockId: to, ...(from === undefined ? {} : { fromBlockId: from }),
+    } as Parameters<typeof keyedSessionScriptRunAction>[3]);
+  const movedElsewhere = (step: string) =>
+    expect.objectContaining({ message: 'SESSION_RUN_MOVED_ELSEWHERE', status: 409, currentBlockId: step });
+
+  async function cursor(): Promise<string | null> {
+    const { rows } = await client.query(`select current_block_id from pilot.session_script_runs where run_id = $1`, [RUN]);
+    return rows[0].current_block_id;
+  }
+  async function moveAudits(): Promise<string[]> {
+    const { rows } = await client.query<{ request_key: string }>(
+      `select details->>'request_key' as request_key from pilot.audit_events
+        where organization_id = $1 and entity_type = 'session_script_run' and entity_id = $2
+          and details->>'action' = 'run_action' order by audit_id`,
+      [ORG, RUN],
+    );
+    return rows.map((row) => row.request_key);
+  }
+
+  beforeEach(async () => {
+    client = await cloneOf(AFTER);
+    activeClient = client;
+    for (const [index, id] of STEPS.entries()) {
+      if (index < BLOCKS.length) continue;
+      await client.query(
+        `insert into pilot.session_script_blocks
+           (organization_id, block_id, script_id, block_order, start_offset_min, end_offset_min, block_label, what_to_say)
+         values ($1, $2, $3, $4, ($4 - 1) * 10, $4 * 10, 'Block ' || $4, 'Say it.')`,
+        [ORG, id, SCRIPT, index + 1],
+      );
+    }
+  });
+
+  test('a stale Next is refused, names the step the class is on, and writes nothing (both senders)', async () => {
+    await move(STEPS[2], STEPS[0]);
+    await expect(keyed('key-stale', STEPS[1], STEPS[0])).rejects.toEqual(movedElsewhere(STEPS[2]));
+    await expect(move(STEPS[1], STEPS[0])).rejects.toEqual(movedElsewhere(STEPS[2]));
+    expect(await cursor()).toBe(STEPS[2]);
+    expect(await moveAudits()).toEqual([]);
+  });
+
+  test('a resend of a move that landed is a yes after the class moved on, with one write', async () => {
+    expect((await keyed('key-landed', STEPS[1], STEPS[0])).replayed).toBe(false);
+    await move(STEPS[2], STEPS[1]);
+    const resend = await keyed('key-landed', STEPS[1], STEPS[0]);
+    expect(resend.replayed).toBe(true);
+    expect((resend.run as Moved).current_block_id).toBe(STEPS[2]);
+    expect(await cursor()).toBe(STEPS[2]);
+    expect(await moveAudits()).toEqual(['key-landed']);
+  });
+
+  test('three kept moves in a row, each from its own step, all land', async () => {
+    await keyed('key-row-1', STEPS[1], STEPS[0]);
+    await keyed('key-row-2', STEPS[2], STEPS[1]);
+    await keyed('key-row-3', STEPS[3], STEPS[2]);
+    expect(await cursor()).toBe(STEPS[3]);
+    expect(await moveAudits()).toEqual(['key-row-1', 'key-row-2', 'key-row-3']);
+  });
+
+  test('the mixed queue: on step 4 with three kept Nexts, the other device on 6: refused, already there, lands on 7', async () => {
+    await move(STEPS[3]);
+    await move(STEPS[5], STEPS[3]);
+    await expect(keyed('key-mix-1', STEPS[4], STEPS[3])).rejects.toEqual(movedElsewhere(STEPS[5]));
+    const already = await keyed('key-mix-2', STEPS[5], STEPS[4]);
+    expect(already.replayed).toBe(false);
+    expect((already.run as Moved).current_block_id).toBe(STEPS[5]);
+    await keyed('key-mix-3', STEPS[6], STEPS[5]);
+    expect(await cursor()).toBe(STEPS[6]);
+    expect(await moveAudits()).toEqual(['key-mix-3']);
+  });
+
+  test('already on the target is a yes that writes nothing: no audit row, the row unchanged', async () => {
+    const { rows: [before] } = await client.query(`select * from pilot.session_script_runs where run_id = $1`, [RUN]);
+    const answer = await keyed('key-there', STEPS[0], STEPS[2]);
+    expect((answer.run as Moved).current_block_id).toBe(STEPS[0]);
+    expect((await move(STEPS[0], STEPS[2])).current_block_id).toBe(STEPS[0]);
+    // A move to the step it was tapped on (a double tap of the current step): also nothing written.
+    expect((await keyed('key-same', STEPS[0], STEPS[0])).replayed).toBe(false);
+    expect((await move(STEPS[0], STEPS[0])).current_block_id).toBe(STEPS[0]);
+    const { rows: [after] } = await client.query(`select * from pilot.session_script_runs where run_id = $1`, [RUN]);
+    expect(after).toEqual(before);
+    expect(await moveAudits()).toEqual([]);
+  });
+
+  test('a null from-step on a scripted run (which always has a step) ends as moved elsewhere', async () => {
+    await expect(keyed('key-null', STEPS[1], null)).rejects.toEqual(movedElsewhere(STEPS[0]));
+    await expect(move(STEPS[1], null)).rejects.toEqual(movedElsewhere(STEPS[0]));
+    expect(await cursor()).toBe(STEPS[0]);
+  });
+
+  test('the field missing moves as today (a page opened before the release), back included', async () => {
+    await keyed('key-old-page', STEPS[2]);
+    expect(await cursor()).toBe(STEPS[2]);
+    await move(STEPS[0]);
+    expect(await cursor()).toBe(STEPS[0]);
+  });
+
+  test('two devices move at once from the same step: one wins, the other is told where the class is', async () => {
+    const second = new Client({ connectionString: connectionStringFor(`ppbf_test_rbd_${databaseCount}`) });
+    await second.connect();
+    try {
+      // Both start before either commits: each on its own connection.
+      const fromTablet = keyed('key-tablet', STEPS[1], STEPS[0]);
+      activeClient = second;
+      const fromPhone = move(STEPS[2], STEPS[0]);
+      activeClient = client;
+      const [tablet, phone] = await Promise.allSettled([fromTablet, fromPhone]);
+      const won = [tablet, phone].filter((outcome) => outcome.status === 'fulfilled');
+      expect(won).toHaveLength(1);
+      const winner = tablet.status === 'fulfilled' ? STEPS[1] : STEPS[2];
+      const loser = (tablet.status === 'rejected' ? tablet : phone) as PromiseRejectedResult;
+      expect(loser.reason).toEqual(movedElsewhere(winner));
+      expect(await cursor()).toBe(winner);
+    } finally {
+      activeClient = client;
+      await second.end();
+    }
+  });
+
+  test('the plain call keeps its answers: another coach\'s run reads as missing, an ended run is refused', async () => {
+    await expect(move(STEPS[1], STEPS[0], OTHER_COACH)).rejects.toMatchObject({ message: 'SESSION_RUN_NOT_FOUND', status: 404 });
+    await expect(move(STEPS[1], undefined, OTHER_COACH)).rejects.toMatchObject({ message: 'SESSION_RUN_NOT_FOUND', status: 404 });
+    await finishSessionScriptRun(ORG, COACH, RUN, { runState: 'abandoned' });
+    await expect(move(STEPS[1], STEPS[0])).rejects.toMatchObject({ message: 'SESSION_RUN_NOT_LIVE', status: 409 });
+    await expect(move(STEPS[1])).rejects.toMatchObject({ message: 'SESSION_RUN_NOT_LIVE', status: 409 });
   });
 });
 
