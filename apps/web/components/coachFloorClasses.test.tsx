@@ -14,6 +14,9 @@ import { BOARD_WORDS, buildClassBoard, nextBoardMoment, type BoardClassInput } f
 import { boardSaying } from './class-board/saying';
 import CoachWorkspace from './CoachWorkspace';
 
+// The midnight cases run hours of fake time through the whole workspace, near Jest's 5 s default.
+jest.setTimeout(20000);
+
 // 2026-12-14 10:00 at the gym (EST, UTC-5).
 const NOW = Date.parse('2026-12-14T15:00:00Z');
 const ME = 'acct_me';
