@@ -6,7 +6,7 @@ import { StrictMode, type ReactElement } from 'react';
 import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
-import SessionScriptLiveDelivery, { EARLIER_SESSION_NOTES_WORDS, FINISH_FIELDS_LOCKED, NOTES_KEPT_OFF_PAGE, OLDER_NOTES_HELD_WORDS, OLDER_NOTES_WORDS, RUN_GONE, RUN_LOGS_UNREAD, RUN_NOT_LIVE_KEPT } from './SessionScriptLiveDelivery';
+import SessionScriptLiveDelivery, { EARLIER_SESSION_NOTES_WORDS, FINISH_FIELDS_LOCKED, NOTES_KEPT_OFF_PAGE, OLDER_NOTES_HELD_WORDS, OLDER_NOTES_WORDS, RUN_GONE, RUN_LOGS_UNREAD, RUN_NOT_LIVE_CLOSE_UNREAD, RUN_NOT_LIVE_TAPS, RUN_NOT_LIVE_TYPED } from './SessionScriptLiveDelivery';
 import SaveQueueNotice, { FAILED_WORDS, UNKNOWN_WORDS, WAITING_WORDS } from './SaveQueueNotice';
 import { unknownOffPage } from './SessionRunClass';
 import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
@@ -3392,7 +3392,7 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       fireEvent.change(screen.getByLabelText('What worked'), { target: { value: 'Jab drills landed' } });
       await wake(5_000);
       expect(onRunGone).not.toHaveBeenCalled();
-      expect(screen.getByTestId('run-not-live-here')).toHaveTextContent(RUN_NOT_LIVE_KEPT);
+      expect(screen.getByTestId('run-not-live-here')).toHaveTextContent(RUN_NOT_LIVE_TYPED);
       expect(screen.queryByText('RUNNING')).toBeNull();
       expect(screen.getByLabelText('What worked')).toHaveValue('Jab drills landed');
       expect(clock()).toBe('2:05');
@@ -3433,6 +3433,104 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       expect(reads).toBe(1);
       expect(onRunGone).not.toHaveBeenCalled();
       expect(screen.queryByTestId('run-not-live-here')).toBeNull();
+    });
+
+    describe('while "no longer live" shows (OVERWATCH on #2783)', () => {
+      const ada = { athlete_id: 'ath-1', full_name: 'Ada Reyes' };
+      const ben = { athlete_id: 'ath-2', full_name: 'Ben Ortiz' };
+      const presence = () => jsonResponse({ present: [{ ...ada, marked_at: 'x' }], gym: [ada, ben] });
+      const sends = (fetchMock: jest.Mock) => fetchMock.mock.calls.filter(([, init]) => {
+        const method = (init as RequestInit | undefined)?.method ?? 'GET';
+        return method !== 'GET';
+      }).length;
+
+      it('typed notes and no live run: End session, Next block and a mark send nothing, and the words stay', async () => {
+        jest.useFakeTimers();
+        const onRunGone = jest.fn();
+        const { fetchMock } = await renderKept(liveRun(), { presence, runsGet: () => jsonResponse({ run: null }) }, { onRunGone });
+        fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
+        fireEvent.change(screen.getByLabelText('What worked'), { target: { value: 'Jab drills landed' } });
+        await wake(5_000);
+        expect(screen.getByTestId('run-not-live-here')).toHaveTextContent(RUN_NOT_LIVE_TYPED);
+        const before = sends(fetchMock);
+        await tap('Record as completed');
+        await tap('Next block');
+        await tap('Mark here Ben Ortiz');
+        await wait(RESEND_MS * 2);
+        expect(sends(fetchMock)).toBe(before);
+        expect(onRunGone).not.toHaveBeenCalled();
+        expect(screen.getByLabelText('What worked')).toHaveValue('Jab drills landed');
+        expect(screen.getByTestId('run-not-live-here')).toHaveTextContent(RUN_NOT_LIVE_TYPED);
+      });
+
+      it('"Close this screen" reads again and closes the console', async () => {
+        jest.useFakeTimers();
+        const onRunGone = jest.fn();
+        await renderKept(liveRun(), { runsGet: () => jsonResponse({ run: null }) }, { onRunGone });
+        fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
+        fireEvent.change(screen.getByLabelText('What worked'), { target: { value: 'Jab drills landed' } });
+        await wake(5_000);
+        expect(onRunGone).not.toHaveBeenCalled();
+        await tap('Close this screen');
+        expect(onRunGone).toHaveBeenCalledWith(RUN_GONE);
+      });
+
+      it('"Close this screen" whose read fails: the screen stays and says so', async () => {
+        jest.useFakeTimers();
+        const onRunGone = jest.fn();
+        let reads = 0;
+        await renderKept(liveRun(), {
+          runsGet: () => { reads += 1; return reads === 1 ? jsonResponse({ run: null }) : jsonResponse({}, false, 500); },
+        }, { onRunGone });
+        fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
+        fireEvent.change(screen.getByLabelText('What worked'), { target: { value: 'Jab drills landed' } });
+        await wake(5_000);
+        await tap('Close this screen');
+        expect(reads).toBe(2);
+        expect(onRunGone).not.toHaveBeenCalled();
+        expect(screen.getByRole('alert')).toHaveTextContent(RUN_NOT_LIVE_CLOSE_UNREAD);
+        expect(screen.getByLabelText('What worked')).toHaveValue('Jab drills landed');
+      });
+
+      it('a kept tap refused as no longer live while the line shows leaves the words', async () => {
+        jest.useFakeTimers();
+        const onRunGone = jest.fn();
+        let taps = 0;
+        await renderKept(liveRun(), {
+          presence,
+          presenceTap: () => {
+            taps += 1;
+            if (taps === 1) throw new TypeError('Failed to fetch');
+            return jsonResponse({ error: 'SESSION_RUN_NOT_LIVE' }, false, 409);
+          },
+          runsGet: () => jsonResponse({ run: null }),
+        }, { onRunGone });
+        fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
+        fireEvent.change(screen.getByLabelText('What worked'), { target: { value: 'Jab drills landed' } });
+        await tap('Mark here Ben Ortiz');
+        await wake(5_000);
+        expect(screen.getByTestId('run-not-live-here')).toHaveTextContent(RUN_NOT_LIVE_TYPED);
+        await wait(RESEND_MS);
+        await wait(0);
+        expect(taps).toBe(2);
+        expect(onRunGone).not.toHaveBeenCalled();
+        expect(screen.getByLabelText('What worked')).toHaveValue('Jab drills landed');
+        expect(screen.getByTestId('run-not-live-here')).toHaveTextContent(RUN_NOT_LIVE_TYPED);
+      });
+
+      it('nothing typed, only kept taps waiting: the console stays and says the taps are still being sent', async () => {
+        jest.useFakeTimers();
+        const onRunGone = jest.fn();
+        await renderKept(liveRun(), {
+          presence,
+          presenceTap: () => { throw new TypeError('Failed to fetch'); },
+          runsGet: () => jsonResponse({ run: null }),
+        }, { onRunGone });
+        await tap('Mark here Ben Ortiz');
+        await wake(5_000);
+        expect(onRunGone).not.toHaveBeenCalled();
+        expect(screen.getByTestId('run-not-live-here')).toHaveTextContent(RUN_NOT_LIVE_TAPS);
+      });
     });
 
     it('a reload shows the logs of this run, by anyone, and no other run\'s', async () => {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type SyntheticEvent } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
@@ -102,8 +102,13 @@ export const NOTES_KEPT_OFF_PAGE =
   'This tap did not end the session: someone marked here was not on its contact level list. Nothing was recorded; your notes are back in the End session form on the class screen. Open it to set their level and end the session again.';
 
 // Said when the tablet wakes and the server no longer has this session live, while something typed
-// or kept here would be lost if the console went (LIVECLASS-1; words from OVERWATCH GO on #2783).
-export const RUN_NOT_LIVE_KEPT = 'This session is no longer live on the server. What you typed is still here.';
+// or kept here would be lost if the console went (LIVECLASS-1; words from OVERWATCH on #2783, comment
+// 7700062790). The server takes nothing more for an ended session, so nothing here is sent.
+export const RUN_NOT_LIVE = 'This session is no longer live on the server.';
+export const RUN_NOT_LIVE_TYPED =
+  'This session is no longer live on the server, so what you typed cannot be saved here. Copy what you need, then close this screen.';
+export const RUN_NOT_LIVE_TAPS = 'This session is no longer live on the server. Taps kept on this tablet are still being sent.';
+export const RUN_NOT_LIVE_CLOSE_UNREAD = 'The server could not be reached, so this screen stays. Try again in a moment.';
 // Said while a finish is in hand: the finish fields do not take typing (words from OVERWATCH GO on #2783).
 export const FINISH_FIELDS_LOCKED = 'The fields above are locked until this is answered.';
 // Said when this run's list of logged interventions could not be read (LIVECLASS-1, PROPOSED words).
@@ -408,7 +413,14 @@ export default function SessionScriptLiveDelivery({
   }, []);
   // LIVECLASS-1 (OVERWATCH GO on #2783, answer 2): a wake read found this run no longer live while
   // something here would be lost. The console stays and the clock stops at the last server reading.
-  const [notLiveFor, setNotLiveFor] = useState<string | null>(null);
+  const [notLiveFor, setNotLiveForState] = useState<string | null>(null);
+  const notLiveNow = useRef<string | null>(null);
+  const setNotLiveFor = useCallback((runId: string | null) => {
+    notLiveNow.current = runId;
+    setNotLiveForState(runId);
+  }, []);
+  // Whether the finish form holds typing (set each render, below): the not-live state keeps it on screen.
+  const holdsTypingNow = useRef(false);
 
   // The run this console is on now, set with it (a run taken over in place changes it): a kept
   // finish's answer for the run it had before is not this run settling (SP-14).
@@ -423,7 +435,7 @@ export default function SessionScriptLiveDelivery({
     setRun(next);
     setDisplaySeconds(next.elapsed_seconds);
     setNotLiveFor(null);
-  }, []);
+  }, [setNotLiveFor]);
 
   useEffect(() => {
     onRunChange?.(run);
@@ -1021,6 +1033,7 @@ export default function SessionScriptLiveDelivery({
     // A finish in hand (see finishInHand): a log made now would be sent after it and land on an ended
     // session. The button is locked too; this covers a tap in flight.
     if (logBusy || finishKeptNow.current || finishAskedNow.current) return;
+    if (notLiveNow.current === runIdNow.current) return;
     if (!logAthleteId || !logProtocolId) {
       setLogError('Pick an athlete and a protocol first.');
       return;
@@ -1153,7 +1166,10 @@ export default function SessionScriptLiveDelivery({
 
   // Another run is live, or none is: show that one, or hand control back.
   const showOtherLiveRun = useCallback(
-    (live: LiveSessionScriptRun | null) => {
+    (live: LiveSessionScriptRun | null, closePressed = false) => {
+      // While "no longer live" shows over typed words, only "Close this screen" closes the console: a
+      // kept tap answered meanwhile (resyncAfterNotLive) does not take the words away (OVERWATCH on #2783).
+      if (!live && !closePressed && notLiveNow.current === runIdNow.current && holdsTypingNow.current) return;
       if (live) {
         applyServerRun(live);
         setActionError(RUN_OUT_OF_DATE);
@@ -1384,6 +1400,8 @@ export default function SessionScriptLiveDelivery({
       // (Pause/resume are additionally idempotent server-side.) The lock holds
       // through any recovery read below, and while the queue takes the save.
       if (actionBusy) return;
+      // The server no longer has this run live: nothing is sent for it (LIVECLASS-1).
+      if (notLiveNow.current === runIdNow.current) return;
       setActionBusy(busyKey);
       setActionError('');
       if (body.action === 'finish') {
@@ -1735,6 +1753,7 @@ export default function SessionScriptLiveDelivery({
   const wakeState = useRef({ formHoldsTyping, finishInHand, showOtherLiveRun });
   useEffect(() => {
     wakeState.current = { formHoldsTyping, finishInHand, showOtherLiveRun };
+    holdsTypingNow.current = formHoldsTyping;
   });
   const wakeReads = useRef(0);
   const readRunOnReturn = useCallback(async (signal: AbortSignal) => {
@@ -1763,8 +1782,38 @@ export default function SessionScriptLiveDelivery({
       return;
     }
     wakeState.current.showOtherLiveRun(live);
-  }, [applyServerRun, clockNow, readLiveRun]);
+  }, [applyServerRun, clockNow, readLiveRun, setNotLiveFor]);
   useRereadOnReturn(readRunOnReturn);
+
+  // While not live: every control below the header that would send something for this run does
+  // nothing (one group, aria-disabled, described by the line). Taps and changes are stopped before
+  // they reach a control; text can still be selected and copied. "Close this screen" sits outside it.
+  const notLiveHere = notLiveFor === run.run_id;
+  const notLiveLineId = useId();
+  const [queueWaiting, setQueueWaiting] = useState(false);
+  useEffect(() => subscribeSaveQueue(() => setQueueWaiting(!queueIdle())), []);
+  const notLiveWords = formHoldsTyping ? RUN_NOT_LIVE_TYPED : queueWaiting ? RUN_NOT_LIVE_TAPS : RUN_NOT_LIVE;
+  const stopWhenNotLive = (event: SyntheticEvent) => {
+    if (notLiveNow.current !== runIdNow.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  const [closeState, setCloseState] = useState<'idle' | 'reading' | 'unread'>('idle');
+  const closing = useRef(false);
+  const closeScreen = async () => {
+    if (closing.current) return;
+    closing.current = true;
+    setCloseState('reading');
+    const live = await readLiveRun();
+    closing.current = false;
+    if (live === 'unreadable') {
+      setCloseState('unread');
+      return;
+    }
+    setCloseState('idle');
+    if (live && live.run_id === runIdNow.current) applyServerRun(live);
+    else showOtherLiveRun(live, true);
+  };
 
   function finishBody(runState: 'completed' | 'abandoned'): Record<string, unknown> | null {
     const body: Record<string, unknown> = { action: 'finish', run_state: runState };
@@ -1844,11 +1893,17 @@ export default function SessionScriptLiveDelivery({
           <p aria-label="Elapsed delivery time" className="font-mono text-[length:var(--t-2xl)] font-black text-[color:var(--bone-100)]">
             {formatElapsed(displaySeconds)}
           </p>
-          {notLiveFor === run.run_id ? (
-            // Not RUNNING: the server says it is not live. The next press goes the way it does today.
-            <p role="status" data-testid="run-not-live-here" className="t-body text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">
-              {RUN_NOT_LIVE_KEPT}
-            </p>
+          {notLiveHere ? (
+            // Not RUNNING: the server says it is not live. Only "Close this screen" acts.
+            <div data-testid="run-not-live-here" className="space-y-[var(--s2)]">
+              <p id={notLiveLineId} role="status" className="t-body text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">
+                {notLiveWords}
+              </p>
+              <button type="button" className="btn" aria-disabled={closeState === 'reading' || undefined} onClick={() => void closeScreen()}>
+                Close this screen
+              </button>
+              {closeState === 'unread' && <p role="alert" className="t-body text-[length:var(--t-md)]">{RUN_NOT_LIVE_CLOSE_UNREAD}</p>}
+            </div>
           ) : run.is_paused ? (
             <span className="badge badge--restricted"><i>▲</i>PAUSED</span>
           ) : (
@@ -1857,6 +1912,13 @@ export default function SessionScriptLiveDelivery({
         </div>
       </div>
 
+      <div
+        role={notLiveHere ? 'group' : undefined}
+        aria-disabled={notLiveHere || undefined}
+        aria-describedby={notLiveHere ? notLiveLineId : undefined}
+        onClickCapture={stopWhenNotLive}
+        onChangeCapture={stopWhenNotLive}
+      >
       {/* The top row: attendance, need attention, athlete pain reports and the SHADOW queue, counts only. */}
       <CoachLiveTiles painFeed={painFeed} />
 
@@ -2436,6 +2498,7 @@ export default function SessionScriptLiveDelivery({
             </div>
           </div>
         )}
+      </div>
       </div>
     </section>
     </div>

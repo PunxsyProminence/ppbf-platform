@@ -58,7 +58,7 @@ describe('SessionClassPicker', () => {
     const onChange = jest.fn();
     render(<SessionClassPicker value={null} onChange={onChange} />);
     await waitFor(() => expect(onChange).toHaveBeenCalledWith(null, { picked: false, classes: [] }));
-    expect(screen.getByRole('status').textContent).toContain('starts without a class');
+    expect(screen.getByTestId('classes-read-line').textContent).toContain('starts without a class');
   });
 });
 
@@ -126,7 +126,9 @@ describe('SessionClassPicker reads today\'s classes again', () => {
     fireEvent.click(screen.getByRole('radio', { name: /Adult boxing/ }));
     await readAgain();
     await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(undefined, expect.objectContaining({ picked: true })));
-    expect(screen.getByText('Adult boxing is now run by another live session. Choose again.')).toBeTruthy();
+    const lost = screen.getByText('Adult boxing is now run by another live session. Choose again.');
+    // Above the list, where the choice is made again.
+    expect(lost.compareDocumentPosition(screen.getByRole('radio', { name: /Youth boxing/ })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByText('Choose the class, or No class, to start.')).toBeTruthy();
   });
 
@@ -191,6 +193,30 @@ describe('SessionClassPicker reads today\'s classes again', () => {
     await waitFor(() => expect(screen.getByText(CLASSES_REREAD_FAILED)).toBeTruthy());
     expect(screen.getByRole('radio', { name: /Youth boxing/ })).toBeTruthy();
     expect(onChange.mock.calls.length).toBe(calls);
+  });
+
+  test('reading and a failed read again are said in one live region under the list, there before either', async () => {
+    let answer: (response: Response) => void = () => {};
+    fetchSpy
+      .mockResolvedValueOnce(json({ classes: [YOUTH, ADULT] }))
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { answer = resolve; }));
+    render(<Page initial={undefined} onChange={jest.fn()} />);
+    await waitFor(() => expect(screen.getByRole('radio', { name: /Adult boxing/ })).toBeTruthy());
+    const lastRadio = screen.getByRole('radio', { name: 'No class (open gym)' });
+    const region = () => {
+      const node = screen.getByTestId('classes-read-line');
+      expect(node.getAttribute('aria-live')).toBe('polite');
+      expect(lastRadio.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      return node;
+    };
+    const before = region();
+    expect(before.textContent).toBe('');
+    await readAgain();
+    await waitFor(() => expect(region().textContent).toBe("Reading today's classes..."));
+    expect(region()).toBe(before);
+    await act(async () => { answer(json({}, 500)); });
+    await waitFor(() => expect(region().textContent).toBe(CLASSES_REREAD_FAILED));
+    expect(region()).toBe(before);
   });
 
   test('a 2xx without the list is not an empty day: first read and read again', async () => {

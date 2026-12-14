@@ -187,16 +187,7 @@ export default function SessionClassPicker({
       >
         Read today&apos;s classes again
       </button>
-      {reread === 'reading' && <p role="status" className="t-body text-[color:var(--bone-300)]">Reading today&apos;s classes...</p>}
-      {reread === 'failed' && !failed && <p role="status" className="t-body text-[color:var(--bone-300)]">{CLASSES_REREAD_FAILED}</p>}
       {lostWords && <p role="status" className="t-body text-[color:var(--brass-300)]">{lostWords}</p>}
-      {failed && (
-        <p role="status" className="t-body text-[color:var(--bone-300)]">
-          {mode === 'tie'
-            ? "Today's classes could not be loaded. Try again in a moment."
-            : "Today's classes could not be loaded, so this session starts without a class."}
-        </p>
-      )}
       {!failed && classes.length === 0 && (
         <p className="t-body text-[color:var(--bone-300)]">You have no class on the schedule today.</p>
       )}
@@ -230,6 +221,19 @@ export default function SessionClassPicker({
           <span className="t-body">No class (open gym)</span>
         </label>
       )}
+      {/* One live region, always there, under the list, so a screen reader hears each change of it (OVERWATCH
+          on #2783). aria-live rather than role="status": the pages around the picker keep their one status. */}
+      <p aria-live="polite" aria-atomic="true" data-testid="classes-read-line" className="t-body text-[color:var(--bone-300)]">
+        {reread === 'reading'
+          ? "Reading today's classes..."
+          : failed
+            ? mode === 'tie'
+              ? "Today's classes could not be loaded. Try again in a moment."
+              : "Today's classes could not be loaded, so this session starts without a class."
+            : reread === 'failed'
+              ? CLASSES_REREAD_FAILED
+              : ''}
+      </p>
       {mode === 'start' && value === undefined && (
         <p className="t-body text-[color:var(--brass-300)]">Choose the class, or No class, to start.</p>
       )}
