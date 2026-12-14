@@ -54,7 +54,7 @@ Where the design shows "Round 1 of 2", it took the count from the coach's notes.
 | Pinned notices | Last good notices stay. Never loaded: "Notices could not be read" | No drop or sway |
 
 ## Rules the screen must keep
-1. A USA Boxing restriction reads "No sparring: name". A training hold reads "Contact hold, your call: name". Holds warn and never block (OD-2026-11-29-001, OD-2026-10-06-024). The restriction is the hard stop (OD-2026-11-10-002).
+1. A USA Boxing restriction reads "No sparring: name". A training hold reads "Training hold, your call: name" (OD-2026-10-17-001 ruling 1; the design files still say "Contact hold"). Holds warn and never block (OD-2026-11-29-001, OD-2026-10-06-024). The restriction is the hard stop (OD-2026-11-10-002).
 2. A failed read of holds keeps the last known names with the time, says it could not be read, and offers Try again. It never shows as clear.
 3. A kept tap says "kept, not saved yet". "Saved" appears only after the server answers.
 4. No pain-report notes on the board while a class runs (OD-2026-11-23-006). Name and kind only, as `app/coach/class/page.tsx:64` does today with `withNotes: false`.

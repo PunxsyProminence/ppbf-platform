@@ -17,7 +17,7 @@ People, reports and times in it are made up. Confirm every code line it cites at
 1. **One board, one way to run a class.** The coach home draws the board before a class, after it, and when there is none. Start goes to `/coach/class`, which draws the same board running. The live class keeps its one set of rules in `components/SessionScriptLiveDelivery.tsx` (Start, Next, Pause, End, kept taps, takeover, the end-of-class record). The board is a new face on them, never a second copy of their calls. If you find a better seam, show it in the plan for PR c.
 2. **The parts only draw.** No part fetches, saves or runs a timer of its own. Values and presses come in as props.
 3. **Nothing moves unless something real happened.** A tag flips when the server has saved it, not on the tap.
-4. **Who sees what does not change.** The board is for coaches, where the coach home and class screen already are. Every read keeps its own permission check. A restriction shows the name and "No sparring"; a training hold shows the name and "Contact hold, your call". No reason, no date and no report text on the board while a class runs. Nothing here goes to the gym TV, an athlete or a family.
+4. **Who sees what does not change.** The board is for coaches, where the coach home and class screen already are. Every read keeps its own permission check. A restriction shows the name and "No sparring"; a training hold shows the name and "Training hold, your call" (the owner's word for it on every screen, OD-2026-10-17-001 ruling 1; the design still says "Contact hold", which is wrong). Every scope reads the same on the board; the scope shows when the athlete is opened. No reason, no date and no report text on the board while a class runs. Nothing here goes to the gym TV, an athlete or a family.
 5. **Floors that stay:** 55px targets, 19.2px text, never colour alone, text contrast as the design tests measure it, visible keyboard focus, and no movement when the device asks for reduced motion. Every dial says its number in text, so a screen reader gets it without the needle. The step tray on a phone may be 45 wide and 55 tall.
 6. **Function over the old look.** A design rule or a test that pins today's look may change when the board needs it. Say which one, what it protected, and what protects it now.
 
@@ -58,6 +58,8 @@ Starts from a main that holds PR a and both BOARDCLASS-1 PRs (today's class, the
 Starts from a main that holds PR b, LIVEMIN-1 PR b, WEEKONE-1 PR b and WEEKONE-1 PR c (the late Next), which edit the class screen. The reads for holds, restrictions and reports come in with it: the board must not run a class on two-minute reads. In the plan, count what they make the server do for one gym evening.
 
 **High risk** (App Overwatch): it shows restrictions and holds live. Opus, and two reviewers.
+
+It puts them on the before view of the coach home as well as on the running board, in place of the line PR b shows there ("Holds and restrictions are not on this board yet."). Holds and restrictions are two reads: when one fails, the board names that one.
 
 **The read, decided by App Overwatch on 2026-12-14.** One combined read every 10 seconds while a class runs and the screen is visible, and every 2 minutes otherwise. Also at once after a tap, on return to the screen, and on entering a contact step.
 - One route, with a few queries one after another and none per athlete. The database pool is 10 connections (`src/server/pilot/db.ts:111`).
