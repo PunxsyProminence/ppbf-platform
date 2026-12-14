@@ -56,6 +56,7 @@ const DATA_DIR = path.join(os.tmpdir(), `ppbf-session-scripts-module-pg-test-${D
 const SERVER_SCRIPT_PATH = path.resolve(__dirname, '../../../scripts/test-embedded-pg-server.mjs');
 const INFRA_DIR = path.resolve(__dirname, '../../../../../infra/azure');
 const MIGRATION_FILE = 'pilot_slice_postgres_session_scripts_migration.sql';
+const MINUTES_SET_RUNNER_PATH = path.resolve(__dirname, '../../../scripts/pilot-apply-session-script-block-minutes-set-migration.mjs');
 const MIGRATION_RUNNER_PATH = path.resolve(
   __dirname,
   '../../../scripts/pilot-apply-session-scripts-migration.mjs',
@@ -229,6 +230,12 @@ beforeAll(async () => {
     await client.query(sql);
   }
   await applyMigrationTransaction(client, migrationSql);
+  // The block read selects minutes_set (lane LIVEMIN-1): its migration, through its runner.
+  const minutesSet = await nativeDynamicImport(pathToFileURL(MINUTES_SET_RUNNER_PATH).href);
+  await (minutesSet.applyMigrationTransaction as (c: Client, sql: string) => Promise<void>)(
+    client,
+    await fs.readFile(path.join(INFRA_DIR, 'pilot_slice_postgres_session_script_block_minutes_set_migration.sql'), 'utf8'),
+  );
 
   for (const [org, coach] of [[ORG_A, COACH_A], [ORG_B, COACH_B]]) {
     await client.query(
