@@ -351,7 +351,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "requireRole recognition/route.ts:356; assertActorCanAccessAthlete :363; lists one athlete's coach recognitions.",
+    "notes": "requireRole recognition/route.ts:75; assertActorCanAccessAthlete :82, before the older-rows position (before_created_at, before_recognition_id) is read; lists one athlete's coach recognitions a page at a time and answers `next`.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -381,7 +381,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "requireRole :381 (coach/org admin); assertActorCanAccessAthlete :392; coach display name derived server-side; audit written without note.",
+    "notes": "requireRole :104 (coach/org admin); assertActorCanAccessAthlete :115; coach display name derived server-side; audit written without note.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
