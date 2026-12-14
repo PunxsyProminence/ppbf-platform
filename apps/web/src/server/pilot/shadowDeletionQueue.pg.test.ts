@@ -253,6 +253,33 @@ describe('an open request never drops off the queue', () => {
   });
 });
 
+describe('decided requests (review)', () => {
+  test('a decided status filter shows the 200 most recently decided and says more are on file', async () => {
+    const completed: string[] = [];
+    for (let i = 0; i < 201; i += 1) completed.push(await request(`acct-queue-c${i}`, 'completed', 5, i + 1));
+    await request('acct-queue-waiting', 'pending', 9);
+
+    const queue = await listShadowDataDeletionRequests(adminActor, 'completed');
+
+    expect(queue.items.map((item) => item.requestId)).toEqual(completed.slice(0, 200));
+    expect(queue.moreDecided).toBe(true);
+  });
+
+  test('a decided request with no decision time sorts after those that have one', async () => {
+    const recent = await request('acct-queue-recent', 'denied', 3, 5);
+    await account('acct-queue-undated');
+    const undated = (await db.query(
+      `insert into pilot.shadow_data_deletion_requests (request_id, organization_id, account_id, status, requested_at)
+       values (gen_random_uuid(), $1, 'acct-queue-undated', 'completed', now() - interval '1 day') returning request_id`,
+      [ORG],
+    )).rows[0].request_id as string;
+
+    const queue = await listShadowDataDeletionRequests(adminActor);
+
+    expect(queue.items.map((item) => item.requestId)).toEqual([recent, undated]);
+  });
+});
+
 describe('the queue is read in one statement', () => {
   test('a request decided while the queue is read appears once', async () => {
     const racing = await request('acct-queue-race', 'pending', 3);

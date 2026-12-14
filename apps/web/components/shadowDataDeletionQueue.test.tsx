@@ -592,3 +592,73 @@ describe('what the queue says after a decision whose answer is lost or odd', () 
     expect(screen.getByText('No requests are waiting on a decision.')).not.toBeNull();
   });
 });
+
+describe('focus and what is said after a decision (review)', () => {
+  it('focus the admin moved elsewhere stays there, and focus moves never scroll', async () => {
+    const focusSpy = jest.spyOn(HTMLElement.prototype, 'focus');
+    let answer!: (value: Response) => void;
+    await renderQueue({
+      list: () => jsonResponse({ ok: true, items: [row(), row({ requestId: 'req-2', accountId: 'acct-other' })] }),
+      act: () => new Promise<Response>((resolve) => { answer = resolve; }) as unknown as Response,
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Deny the deletion request from acct-child' }));
+    });
+    const elsewhere = screen.getByRole('button', { name: 'Deny the deletion request from acct-other' });
+    elsewhere.focus();
+    focusSpy.mockClear();
+    await act(async () => {
+      answer(jsonResponse({ ok: true, requestId: 'req-1', status: 'denied' }));
+    });
+    await screen.findByText(/^Request denied\./);
+    expect(document.activeElement).toBe(elsewhere);
+    expect(focusSpy).not.toHaveBeenCalled();
+
+    // And when focus is free, it moves without scrolling.
+    focusSpy.mockClear();
+    (document.activeElement as HTMLElement).blur();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Deny the deletion request from acct-other' }));
+    });
+    await act(async () => {
+      answer(jsonResponse({ ok: true, requestId: 'req-2', status: 'denied' }));
+    });
+    await waitFor(() => expect(focusSpy).toHaveBeenCalled());
+    for (const call of focusSpy.mock.calls) expect(call[0]).toEqual({ preventScroll: true });
+  });
+
+  it('a decision that was recorded, then a re-read that fails: the notice stands and the rows stay, marked out of date', async () => {
+    let reads = 0;
+    await renderQueue({
+      list: () => {
+        reads += 1;
+        return reads === 1 ? jsonResponse({ ok: true, items: [row()] }) : jsonResponse({}, { ok: false, status: 503 });
+      },
+      act: () => jsonResponse({ ok: true, requestId: 'req-1', status: 'denied' }),
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^Deny/ }));
+    });
+
+    expect(await screen.findByText(/^Request denied\./)).not.toBeNull();
+    expect(screen.getByText(/The queue could not be read again, so what is shown may be out of date/)).not.toBeNull();
+    expect(screen.getByText('acct-child')).not.toBeNull();
+  });
+
+  it('the row line that changes after the re-read is announced', async () => {
+    await renderQueue({ act: () => jsonResponse({}, { ok: false, status: 502 }) });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^Deny/ }));
+    });
+    const line = await screen.findByText(/^It is not known whether this was recorded\./);
+    expect(line.getAttribute('aria-live')).toBe('polite');
+  });
+
+  it('a refusal whose error is not a string says it plainly', async () => {
+    await renderQueue({ act: () => jsonResponse({ ok: false, error: { code: 'x' } }, { ok: false, status: 400 }) });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^Deny/ }));
+    });
+    expect(await screen.findByText('The request was not updated.')).not.toBeNull();
+  });
+});

@@ -173,7 +173,7 @@ export default function ShadowDataDeletionQueue() {
     }
     setSendingId(null);
     const payload = (res?.body ?? {}) as {
-      error?: string;
+      error?: unknown;
       conversationsCleared?: number;
       conversationsHeld?: number;
       correctionTextsCleared?: number;
@@ -206,7 +206,7 @@ export default function ShadowDataDeletionQueue() {
       // A refusal, in the server's words. The queue is read again so the row
       // shows how it was decided instead of keeping live buttons.
       planFocus(row.requestId, false);
-      sayOnRow(row.requestId, payload.error || 'The request was not updated.');
+      sayOnRow(row.requestId, typeof payload.error === 'string' && payload.error ? payload.error : 'The request was not updated.');
       await load();
     } else {
       // A 5xx, a dropped connection or no answer: not known.
@@ -370,6 +370,7 @@ export default function ShadowDataDeletionQueue() {
                       else rowMessageRefs.current.delete(row.requestId);
                     }}
                     tabIndex={-1}
+                    aria-live="polite"
                     className="mt-[var(--s2)] text-[color:var(--restricted-ink)]"
                   >
                     {rowErrors[row.requestId]}
