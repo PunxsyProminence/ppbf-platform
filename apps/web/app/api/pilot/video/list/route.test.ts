@@ -5,6 +5,7 @@ import { athleteIdsForCoach } from '@/src/server/pilot/access';
 import { organizationActionableRoster } from '@/src/server/pilot/coachAthleteRoster';
 import { query } from '@/src/server/pilot/db';
 import { requirePrincipal } from '@/src/server/pilot/http';
+import { BLOCKED_BY_PERSON_SQL, WAITING_FOR_DECISION_SQL } from '@/src/server/pilot/heldVideos';
 import { REFUSED_TEAM_CLIP_SQL } from '@/src/server/pilot/refusedTeamClips';
 import { staffNamesByAccount } from '@/src/server/pilot/staffNameLookup';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
@@ -389,6 +390,91 @@ describe('GET /api/pilot/video/list', () => {
         expect(res.status).toBe(400);
       }
       expect(mockQuery).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('filter=held | blocked_by_person (VIDREVIEW-1)', () => {
+    test('held reads the waiting set on the server, one past the page, and says if there is more', async () => {
+      mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'organization_admin' }));
+      const rows = Array.from({ length: 101 }, (_, index) => ({ video_session_id: `v${index}`, uploaded_by_account_id: 'coach-a' }));
+      mockQuery.mockResolvedValueOnce(rows);
+
+      const res = await GET(request('http://localhost/api/pilot/video/list?scope=all&filter=held&limit=100'));
+
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.has_more).toBe(true);
+      expect(body.items).toHaveLength(100);
+      expect(body.items[0]).not.toHaveProperty('human_review');
+      expect(mockQuery).toHaveBeenCalledTimes(1);
+      expect(String(mockQuery.mock.calls[0]![0])).toContain(WAITING_FOR_DECISION_SQL);
+      expect(mockQuery.mock.calls[0]![1]).toEqual(['org-1', 101]);
+    });
+
+    test('blocked_by_person names who decided and never sends their account id', async () => {
+      mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'organization_admin' }));
+      mockQuery.mockResolvedValueOnce([{
+        video_session_id: 'v-blocked',
+        uploaded_by_account_id: 'coach-a',
+        human_review_by: 'acct-admin-7',
+        human_review_at: '2026-08-02T15:30:00.000Z',
+        human_review_notes: 'Wrong gym in frame',
+      }]);
+      mockStaffNames
+        .mockResolvedValueOnce(new Map([['coach-a', 'Sam Rivera']]))
+        .mockResolvedValueOnce(new Map([['acct-admin-7', 'Riley Admin']]));
+
+      const res = await GET(request('http://localhost/api/pilot/video/list?scope=all&filter=blocked_by_person'));
+
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(String(mockQuery.mock.calls[0]![0])).toContain(BLOCKED_BY_PERSON_SQL);
+      expect(body).toEqual({
+        items: [{
+          video_session_id: 'v-blocked',
+          uploaded_by_account_id: 'coach-a',
+          uploaded_by_name: 'Sam Rivera',
+          human_review: { decided_by_name: 'Riley Admin', decided_at: '2026-08-02T15:30:00.000Z', notes: 'Wrong gym in frame' },
+        }],
+        has_more: false,
+      });
+      expect(JSON.stringify(body)).not.toContain('acct-admin-7');
+    });
+
+    test('a decider with no name reads as the floor', async () => {
+      mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'organization_admin' }));
+      mockQuery.mockResolvedValueOnce([{ video_session_id: 'v', uploaded_by_account_id: 'c', human_review_by: null }]);
+
+      const res = await GET(request('http://localhost/api/pilot/video/list?scope=all&filter=blocked_by_person'));
+
+      expect((await res.json()).items[0].human_review.decided_by_name).toBe('Gym office');
+    });
+
+    test.each(['held', 'blocked_by_person'])('%s: a coach cannot reach it, and it needs scope=all', async (filter) => {
+      mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach' }));
+      const coach = await GET(request(`http://localhost/api/pilot/video/list?scope=all&filter=${filter}`));
+      expect(coach.status).toBe(403);
+
+      mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'organization_admin' }));
+      const noScope = await GET(request(`http://localhost/api/pilot/video/list?filter=${filter}`));
+      expect(noScope.status).toBe(400);
+
+      for (const role of ['athlete', 'parent'] as const) {
+        mockRequirePrincipal.mockResolvedValueOnce(principal({ role, athleteId: 'ath-1' }));
+        const family = await GET(request(`http://localhost/api/pilot/video/list?scope=all&filter=${filter}&athlete_id=ath-1`));
+        expect(family.status).toBe(403);
+      }
+      expect(mockQuery).not.toHaveBeenCalled();
+    });
+
+    test('refused_team is unchanged: same predicate, same answer shape, no has_more', async () => {
+      mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'organization_admin' }));
+      mockQuery.mockResolvedValueOnce([{ video_session_id: 'v-refused' }]);
+
+      const res = await GET(request('http://localhost/api/pilot/video/list?scope=all&filter=refused_team&limit=101'));
+
+      expect(await res.json()).toEqual({ items: [{ video_session_id: 'v-refused', uploaded_by_name: 'Gym office' }] });
+      expect(String(mockQuery.mock.calls[0]![0])).toContain(REFUSED_TEAM_CLIP_SQL);
     });
   });
 

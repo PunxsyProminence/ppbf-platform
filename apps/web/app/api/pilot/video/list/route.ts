@@ -11,6 +11,7 @@ import { query } from '@/src/server/pilot/db';
 import { athleteNotDeletedSql } from '@/src/server/pilot/deletedAthletes';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { jsonError, parseSafeLimit, requirePrincipal } from '@/src/server/pilot/http';
+import { HELD_VIDEO_LIST_MAX, listHeldVideos } from '@/src/server/pilot/heldVideos';
 import { listRefusedTeamClips } from '@/src/server/pilot/refusedTeamClips';
 import { staffNamesByAccount } from '@/src/server/pilot/staffNameLookup';
 import { untaggedVideoSql } from '@/src/server/pilot/videoClipTags';
@@ -181,8 +182,46 @@ export async function GET(request: NextRequest) {
      * admits organization admins alone.
      */
     const filter = searchParams.get('filter');
-    if (filter !== null && filter !== 'refused_team') {
+    if (filter !== null && filter !== 'refused_team' && filter !== 'held' && filter !== 'blocked_by_person') {
       return NextResponse.json({ error: 'Invalid filter parameter' }, { status: 400 });
+    }
+    /*
+     * filter=held | blocked_by_person (VIDREVIEW-1; heldVideos.ts): the review
+     * page's two views, filtered here rather than from a capped page of every
+     * video. Only with scope=all, as refused_team. At most 100, with has_more.
+     * The decider is a name (OD-2026-10-06-025); their account id is not sent.
+     */
+    if (filter === 'held' || filter === 'blocked_by_person') {
+      if (scope !== 'all') {
+        return NextResponse.json({ error: `Invalid filter parameter: ${filter} needs scope=all` }, { status: 400 });
+      }
+      const heldLimit = parseSafeLimit(searchParams.get('limit'), HELD_VIDEO_LIST_MAX, HELD_VIDEO_LIST_MAX);
+      if (heldLimit === null) {
+        return NextResponse.json({ error: 'Invalid limit parameter' }, { status: 400 });
+      }
+      const blocked = filter === 'blocked_by_person';
+      const { rows: held, hasMore: moreHeld } = await listHeldVideos(
+        principal.organizationId,
+        blocked ? 'blocked_by_person' : 'waiting',
+        heldLimit,
+      );
+      const named = await withFilmerNames(principal.organizationId, held);
+      const deciders = blocked
+        ? await staffNamesByAccount(principal.organizationId, held.map((row) => row.human_review_by))
+        : new Map<string, string>();
+      const items = named.map(({ human_review_by, human_review_at, human_review_notes, ...row }) => (
+        blocked
+          ? {
+            ...row,
+            human_review: {
+              decided_by_name: (human_review_by && deciders.get(human_review_by)) || STAFF_LIST_NAME_FLOOR,
+              decided_at: human_review_at ?? null,
+              notes: human_review_notes ?? null,
+            },
+          }
+          : row
+      ));
+      return NextResponse.json({ items, has_more: moreHeld });
     }
     if (filter === 'refused_team') {
       if (scope !== 'all') {

@@ -1,6 +1,6 @@
 # VIDREVIEW-1 PR a plan: the video review screen (`/admin/video-review`)
 
-STATUS: WAITING-FOR-OVERWATCH (plan only; nothing is built until "OVERWATCH: GO")
+STATUS: approved with changes ("OVERWATCH: GO, with these changes", comment 7699198177). The GO's changes are listed next and win over anything below.
 
 Brief: VIDREVIEW-1, PR a, in `docs/lane-briefs/WAVE6_2026-12-14.md` (branch `overwatch/lane-briefs`), plus "Every lane" in `WAVE3_2026-12-13.md` and "Every lane, added" in `WAVE5_2026-12-14.md`. PR b (items 5-7) gets its own plan and GO after this PR merges, from a fresh origin/main under a new branch name.
 
@@ -15,6 +15,17 @@ STACKED ON: NONE
 CONTESTED: none. Checked against every open PR's files on 2026-12-14: no open PR touches app/admin/video-review/, app/api/pilot/video/list/route.ts or src/server/pilot/refusedTeamClips.ts.
 SCOPE: VIDREVIEW-1 PR a, WAVE6 brief (App build lane, 2026-12-14)
 ```
+
+## Changes from the GO (built as written)
+
+1. Held is `status = 'quarantined'` and nothing else. A coach's release sets `ready` and leaves `scan_state`, so a released clip that still says `needs_human_review` is in neither view (tested).
+2. "Not blocked by a person" is written with `is not true`, so a missing `human_review` counts as not blocked (tested with a refused clip with and without an athlete).
+3. The link's 15 minutes count from when its request was sent, by `Date.now()`.
+4. After a lost answer a decision is named only when a read shows it; otherwise "It is no longer waiting for a decision."
+5. The list is read again after every decision; the top bar's count event stays.
+6. The note stays after a refusal or an unknown answer, and goes once a decision landed.
+7. A team clip says "Team clip, no athlete" and nothing about tags.
+H2 and H3 stay in this PR.
 
 ## Each fault, checked at origin/main
 
