@@ -1693,9 +1693,8 @@ describe('a step not set that came with no start (LIVEMIN-1 follow-up)', () => {
     fireEvent.blur(box);
   };
 
-  /** A 0-5 set (or the plan given); the last step's end typed "x" after it, a copy of a step not set
-   *  added below (no start), then that end put back. */
-  async function withOpenStart(rows: readonly Row[] = [['A', 0, 5, true]]) {
+  /** A 0-5 set; its end typed "5x", a copy of a step not set added (no start), then A's end put back to 5. */
+  async function withOpenStart() {
     const fetchMock = jest.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
       if (init?.method === 'PATCH') return answer(200, { outcome: 'updated', script: SCRIPT });
       const address = String(url);
@@ -1707,14 +1706,13 @@ describe('a step not set that came with no start (LIVEMIN-1 follow-up)', () => {
       return answer(200, { scripts: [{ script_id: 'scr-9', name: 'Saturday seniors' }] });
     });
     global.fetch = fetchMock as unknown as typeof fetch;
-    render(<SessionScriptEditor script={planOf(rows)} onSaved={jest.fn()} onCancel={jest.fn()} />);
-    const last = rows.length;
-    enter(last, `${rows[last - 1][2]}x`);
+    render(<SessionScriptEditor script={planOf([['A', 0, 5, true]])} onSaved={jest.fn()} onCancel={jest.fn()} />);
+    enter(1, '5x');
     fireEvent.click(screen.getByRole('button', { name: 'Copy a block from a plan' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Saturday seniors' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Body shots (Drill, Controlled sparring)' }));
-    expect(minutes(last + 1)).toEqual(['', '']);
-    enter(last, String(rows[last - 1][2]));
+    expect(minutes(2)).toEqual(['', '']);
+    enter(1, '5');
     const sent = async () => {
       await act(async () => save());
       const call = fetchMock.mock.calls.find((one) => one[1]?.method === 'PATCH');
@@ -1794,45 +1792,48 @@ describe('a step not set that came with no start (LIVEMIN-1 follow-up)', () => {
     ]);
   });
 
-  it('typing a start moves nothing below it: A 0-5, copy, B 40-45, "2" then "20" leaves B out of Save (Overwatch on #2774)', async () => {
-    const { sent } = await withOpenStart([['A', 0, 5, true], ['B', 40, 45, true], ['D', 50, 55, true]]);
+  it('a start typed one key at a time ("1", then "10") is read once, on leaving: the set step below it stays put (follow-up reviewer)', async () => {
+    const fetchMock = jest.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'PATCH') return answer(200, { outcome: 'updated', script: SCRIPT });
+      if (String(url).includes('script_id=')) {
+        return answer(200, { script: { script_id: 'scr-9', name: 'Saturday seniors', blocks: [
+          { block_id: 'blk-90', block_label: 'Body shots', block_kind: 'drill_round', contact_level: 'controlled_sparring', minutes_set: false },
+        ] } });
+      }
+      return answer(200, { scripts: [{ script_id: 'scr-9', name: 'Saturday seniors' }] });
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    render(<SessionScriptEditor script={planOf([['A', 0, 5, true], ['B', 10, 15, true], ['C', 20, 25, true]])} onSaved={jest.fn()} onCancel={jest.fn()} />);
+    enter(3, '25x');
+    fireEvent.click(screen.getByRole('button', { name: 'Copy a block from a plan' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Saturday seniors' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Body shots (Drill, Controlled sparring)' }));
     fireEvent.click(screen.getByRole('button', { name: 'Move up, block 4' }));
     fireEvent.click(screen.getByRole('button', { name: 'Move up, block 3' }));
-    const box = block(2).getByLabelText('Starts at minute');
-    type(box, '2');
-    type(box, '20');
-    fireEvent.blur(box);
-    expect([minutes(1), minutes(2), minutes(3), minutes(4)]).toEqual([['0', '5'], ['20', ''], ['40', '45'], ['50', '55']]);
-    const body = await sent();
-    expect(body?.add_blocks).toEqual([copyAt(20, 25)]);
-    expect(Object.keys(body ?? {}).sort()).toEqual(['add_blocks', 'expected_updated_at', 'order', 'script_id']);
-    expect(body?.order).toEqual(['blk-a', expect.any(String), 'blk-b', 'blk-d']);
-  });
-
-  it('the same with A 0-5, B 10-15, C 20-25: "1" then "10" leaves B at 10-15 (follow-up reviewer)', async () => {
-    const { sent } = await withOpenStart([['A', 0, 5, true], ['B', 10, 15, true], ['C', 20, 25, true]]);
-    fireEvent.click(screen.getByRole('button', { name: 'Move up, block 4' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Move up, block 3' }));
+    enter(4, '25');
     const box = block(2).getByLabelText('Starts at minute');
     type(box, '1');
     type(box, '10');
     fireEvent.blur(box);
     expect([minutes(2), minutes(3), minutes(4)]).toEqual([['10', ''], ['10', '15'], ['20', '25']]);
-    const body = await sent();
-    expect(body?.add_blocks).toEqual([copyAt(10, 15)]);
-    expect(Object.keys(body ?? {}).sort()).toEqual(['add_blocks', 'expected_updated_at', 'order', 'script_id']);
+    await act(async () => save());
+    const body = JSON.parse(String(fetchMock.mock.calls.find((one) => one[1]?.method === 'PATCH')?.[1]?.body)) as Record<string, unknown>;
+    expect(body.add_blocks).toEqual([copyAt(10, 15)]);
+    expect(body.order).toEqual(['blk-a', expect.any(String), 'blk-b', 'blk-c']);
+    expect(Object.keys(body).sort()).toEqual(['add_blocks', 'expected_updated_at', 'order', 'script_id']);
   });
 
-  it('typing its end still re-times the steps below: A 0-5, copy, B 10-15, C 20-25; copy 5 moves nothing, then end 8 moves B to 8-13, C typed stays', async () => {
-    const { sent } = await withOpenStart([['A', 0, 5, true], ['B', 10, 15, true], ['C', 20, 25, true]]);
-    fireEvent.click(screen.getByRole('button', { name: 'Move up, block 4' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Move up, block 3' }));
-    enter(2, '5', 'Starts at minute');
-    expect([minutes(2), minutes(3), minutes(4)]).toEqual([['5', ''], ['10', '15'], ['20', '25']]);
-    enter(2, '8');
-    expect([minutes(2), minutes(3), minutes(4)]).toEqual([['5', '8'], ['8', '13'], ['20', '25']]);
-    const body = await sent();
-    expect(body?.add_blocks).toEqual([copyAt(5, 8, true)]);
-    expect(body?.blocks).toEqual([{ block_id: 'blk-b', block_label: 'B', start_offset_min: 8, end_offset_min: 13 }]);
+  it('an end typed before the start is read once against the start left, not against a key on the way ("3", then "30")', async () => {
+    const { sent } = await withOpenStart();
+    enter(2, '12');
+    const box = block(2).getByLabelText('Starts at minute');
+    type(box, '3');
+    type(box, '30');
+    fireEvent.blur(box);
+    expect(minutes(2)).toEqual(['30', '12']);
+    expect(await sent()).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent('Block 2: finish typing the minute it ends, or clear it, before you save.');
+    enter(2, '40');
+    expect((await sent())?.add_blocks).toEqual([copyAt(30, 40, true)]);
   });
 });
