@@ -18,7 +18,7 @@ How to read it:
 
 ## 1. Sparring: Phase 1 — Foundation / Novice — Sparring session, 75 min (Phase 1, Stage 5)
 
-**Plan days it serves:** set by the day map in the plan-days PR (#2749).
+**Plan days it serves:** the plan-days PR (#2749), which App Overwatch has asked to follow the day map (`phase1-plan-days-MAP-DRAFT.csv` on the same commit); not yet rewritten to it.
 
 **What it trains:** Controlled two-way rounds where both partners keep to the pace they agreed, then the first thing that broke down gets fixed while it is fresh. By the end each boxer can name one thing that worked and one that did not, and you have seen the fix on the bag.
 
@@ -43,7 +43,7 @@ Planned 45 of 75 minutes; 30 left to the coach for the live work. Lineage `wtp_0
 
 ## 2. Friday skill and live: Phase 1 — Foundation / Novice — Scenario B Friday
 
-**Plan days it serves:** set by the day map in the plan-days PR (#2749).
+**Plan days it serves:** the plan-days PR (#2749), which App Overwatch has asked to follow the day map (`phase1-plan-days-MAP-DRAFT.csv` on the same commit); not yet rewritten to it.
 
 **What it trains:** Jab on the move, find the range and get out, then test it on a partner who only defends. By the end the stop call works first time, and each boxer can jab and leave without standing there to look.
 
@@ -69,7 +69,7 @@ Planned 72 of 90 minutes; 18 left to the coach for the live work. Lineage `wtp_f
 
 ## 3. Boxing skill: Phase 1 — Foundation / Novice — Boxing skill session, 90 minutes (months 3–9)
 
-**Plan days it serves:** set by the day map in the plan-days PR (#2749).
+**Plan days it serves:** the plan-days PR (#2749), which App Overwatch has asked to follow the day map (`phase1-plan-days-MAP-DRAFT.csv` on the same commit); not yet rewritten to it.
 
 **What it trains:** Learn one new skill, keep an older one sharp against a moving pad, and take the night's one focus to the bag. By the end the athlete does the new skill on your cue, finishes in stance, and can tell you what the focus was.
 
@@ -93,7 +93,7 @@ Planned 90 of 90 minutes. Lineage `wtp_c2c4bec001a56b`.
 
 ## 4. Hard intervals: Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)
 
-**Plan days it serves:** set by the day map in the plan-days PR (#2749).
+**Plan days it serves:** the plan-days PR (#2749), which App Overwatch has asked to follow the day map (`phase1-plan-days-MAP-DRAFT.csv` on the same commit); not yet rewritten to it.
 
 **What it trains:** Build an engine that can work hard for 4 minutes at a time, and find out which boxing skill survives it. By the end you have a heart rate and a distance for every interval and one line on what broke first.
 
@@ -115,7 +115,7 @@ Planned 45 of 45 minutes. Lineage `wtp_6de6cb7607bb2b`.
 
 ## 5. Lower-body strength: Phase 1 — Foundation / Novice — Strength session, 70 minutes (months 3–9, lower emphasis)
 
-**Plan days it serves:** set by the day map in the plan-days PR (#2749).
+**Plan days it serves:** the plan-days PR (#2749), which App Overwatch has asked to follow the day map (`phase1-plan-days-MAP-DRAFT.csv` on the same commit); not yet rewritten to it.
 
 **What it trains:** Build strong legs and hips and quiet landings, then a trunk and neck that hold still under load. By the end every weight is written down, the last deadlift looks like the first, and you cannot hear the landings.
 
