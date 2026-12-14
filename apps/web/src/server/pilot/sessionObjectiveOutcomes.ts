@@ -2,6 +2,7 @@ import { hasBlockWriteMembership } from './athleteDevelopmentBlocks';
 import { query, queryOne } from './db';
 import { ForbiddenError, ValidationError } from './errors';
 import { STAFF_NOTE_MAX } from './sessionStaffNotes';
+import { sessionRunNight } from './sessionRunNight';
 
 // What a delivered session did for an objective it addressed, in the coach's
 // words (lane OUTCOME-1, CAP-D-012; plan docs/current/OUTCOME1_PLAN.md).
@@ -163,7 +164,7 @@ export async function listOutcomesForBlock(
             o.recorded_by_account_id,
             o.recorded_at,
             coalesce(s.name, 'Plain session') as script_name,
-            r.delivered_on::text as delivered_on
+            ${sessionRunNight('r')}::text as delivered_on
      from pilot.session_run_objective_outcomes o
      -- read only while the link stands (OVERWATCH on #2504, question 1: A)
      join pilot.session_run_block_objective_links l
@@ -175,7 +176,7 @@ export async function listOutcomesForBlock(
      left join pilot.session_scripts s
        on s.organization_id = r.organization_id and s.script_id = r.script_id
      where o.organization_id = $1 and o.block_id = $2
-     order by r.delivered_on desc, r.created_at desc, o.run_id, o.objective_id,
+     order by ${sessionRunNight('r')} desc, r.created_at desc, o.run_id, o.objective_id,
               o.recorded_at desc, o.outcome_id`,
     [organizationId, blockId],
   );

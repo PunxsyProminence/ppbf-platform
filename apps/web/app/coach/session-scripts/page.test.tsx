@@ -699,6 +699,29 @@ describe('coach session plans page', () => {
     expect(screen.queryByText(/0 athletes present/)).not.toBeInTheDocument();
   });
 
+  it('a past delivery with one block and one athlete says so in the singular', async () => {
+    routedFetch({
+      runsGet: () => jsonResponse({ run: null }),
+      runsHistory: () => jsonResponse({
+        runs: [
+          liveRunRow({
+            run_id: 'ssrun_one',
+            run_state: 'completed',
+            delivered_on: '2026-12-13',
+            blocks_completed: 1,
+            athletes_present: 1,
+          }),
+        ],
+      }),
+    });
+
+    render(<CoachSessionScriptsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /open plan/i }));
+
+    expect(await screen.findByText(/^1 block completed\. 1 athlete present\.\s*$/)).toBeInTheDocument();
+    expect(screen.queryByText(/1 blocks completed|1 athletes present/)).not.toBeInTheDocument();
+  });
+
   it('an undelivered plan says so, distinctly from a failed history read', async () => {
     routedFetch({
       runsGet: () => jsonResponse({ run: null }),
