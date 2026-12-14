@@ -33,7 +33,12 @@
 //   REF_NAME        the version the guard compares with
 //   REF_IMAGE       its image
 //   REF_SHA         its label, or empty
+//   NEWEST_NAME     the newest version (latestRevisionName)
+//   NEWEST_SHA      its label, or empty
+//   NEWEST_STATE    its runningState/healthState
 //   WENT_BACK_FROM  the commit the app went back from, or empty
+// A field holding a line break is a refusal: one value must not be able to
+// write another.
 // stderr: what was read, in words. Exit 1 is a refusal, and says why.
 //
 // THE RULES (App Overwatch on #2799, 2026-12-14):
@@ -114,6 +119,10 @@ function main() {
     refuse('The version list came back empty or was not a list. Refusing.');
   }
   for (const v of versions) {
+    if (v && typeof v === 'object'
+      && [v.name, v.created, v.running, v.health, v.image, labelOf(v)].some((x) => typeof x === 'string' && /[\r\n]/.test(x))) {
+      refuse('A field in the version list holds a line break. Refusing.');
+    }
     if (!v || typeof v !== 'object' || typeof v.name !== 'string' || !v.name
       || typeof v.created !== 'string' || Number.isNaN(Date.parse(v.created))) {
       refuse('A version in the list has no name or no creation time. Refusing.', versions.filter((x) => x && typeof x === 'object'));
@@ -169,7 +178,15 @@ function main() {
   }
 
   const image = typeof ref.image === 'string' ? ref.image : '';
-  process.stdout.write(`REF_SOURCE=${source}\nREF_NAME=${ref.name}\nREF_IMAGE=${image}\nREF_SHA=${refSha}\nWENT_BACK_FROM=${wentBackFrom}\n`);
+  // The newest version too: the guard still refuses a release older than it
+  // when an older version is the one serving (a stale dispatch while the
+  // newer release is still starting must not slip past).
+  const newest = versions.find((v) => v.name === latest);
+  const newestSha = newest ? labelOf(newest) : '';
+  const newestState = newest ? `${newest.running ?? '-'}/${newest.health ?? '-'}` : '-';
+  process.stdout.write(`REF_SOURCE=${source}\nREF_NAME=${ref.name}\nREF_IMAGE=${image}\nREF_SHA=${refSha}\n`
+    + `NEWEST_NAME=${newest ? newest.name : ''}\nNEWEST_SHA=${newestSha}\nNEWEST_STATE=${newestState}\n`
+    + `WENT_BACK_FROM=${wentBackFrom}\n`);
 }
 
 // Importable for tests without reading stdin.

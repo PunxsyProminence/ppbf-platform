@@ -253,6 +253,40 @@ describe('the rollback guard reads the version that serves', () => {
     expect(r.status).toBe(1);
   });
 
+  test.each(guards)('$workflow: the newest version still counts: a stale commit between the serving and the newest is refused', (g) => {
+    // c3 serves; c5 was just released and is still starting. A stale
+    // dispatch of c4 (older than c5, newer than c3) must not pass by being
+    // compared with c3 alone. That is the 2026-08-03 shape the old guard caught.
+    const list = [v('r2', 2, ...SERVING, C.c3, D.c3), v('r3', 3, 'Processing', 'None', C.c5, D.c5)];
+    const no = guard(g, list, 'r3', C.c4, D.c4);
+    expect(no.out).toMatch(/compared with  : r2 \(serving\)/);
+    expect(no.out).toMatch(/REFUSING A SILENT ROLLBACK/);
+    expect(no.out).toMatch(/newest version, r3 \(Processing\/None\), carries [0-9a-f]{40}/);
+    expect(no.status).toBe(1);
+    const yes = guard(g, list, 'r3', C.c4, D.c4, { allow: 'YES' });
+    expect(yes.out).toMatch(/is an ancestor of the newest version's [0-9a-f]{40}\. Proceeding because allow_rollback=YES/);
+    expect(yes.status).toBe(0);
+    // Releasing the newest commit again, or a commit that is not older than
+    // it, is not held back by this check.
+    for (const incoming of [C.c5, C.s1]) {
+      const r = guard(g, list, 'r3', incoming, D.x);
+      expect(r.out).not.toMatch(/newest version, r3/);
+      expect(r.status).toBe(0);
+    }
+  });
+
+  test.each(guards)('$workflow: a field holding a line break is refused, so one value cannot write another', (g) => {
+    for (const bad of [
+      v('r2\nREF_SHA=' + C.c1, 2, ...SERVING, C.c3, D.c3),
+      v('r2', 2, ...SERVING, C.c3, `${D.c3}\nWENT_BACK_FROM=`),
+      v('r2', 2, ...SERVING, `${C.c3}\r`, D.c3),
+    ]) {
+      const r = guard(g, [bad], 'r2', C.c4, D.c4);
+      expect(r.out).toMatch(/holds a line break\. Refusing/);
+      expect(r.status).toBe(1);
+    }
+  });
+
   test('the whole answer is never asked for: the list query names six fields', () => {
     for (const g of guards) {
       const text = runOf(g.file, g.job, GUARD);

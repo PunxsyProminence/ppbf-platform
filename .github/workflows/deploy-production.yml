@@ -365,12 +365,16 @@ jobs:
             exit 1
           fi
           REF_SOURCE=""; REF_NAME=""; REF_IMAGE=""; REF_SHA=""; WENT_BACK_FROM=""
+          NEWEST_NAME=""; NEWEST_SHA=""; NEWEST_STATE=""
           while IFS= read -r line; do
             case "$line" in
               REF_SOURCE=*) REF_SOURCE="${line#*=}" ;;
               REF_NAME=*) REF_NAME="${line#*=}" ;;
               REF_IMAGE=*) REF_IMAGE="${line#*=}" ;;
               REF_SHA=*) REF_SHA="${line#*=}" ;;
+              NEWEST_NAME=*) NEWEST_NAME="${line#*=}" ;;
+              NEWEST_SHA=*) NEWEST_SHA="${line#*=}" ;;
+              NEWEST_STATE=*) NEWEST_STATE="${line#*=}" ;;
               WENT_BACK_FROM=*) WENT_BACK_FROM="${line#*=}" ;;
               *) printf '%s\n' "$line" ;;
             esac
@@ -434,6 +438,35 @@ jobs:
           elif [ -n "$FIXED_AFTER_GO_BACK" ]; then
             echo "::error::fixed_after_go_back names ${FIXED_AFTER_GO_BACK}, but production has not gone back from any commit. Leave it empty."
             exit 1
+          fi
+
+          # THE NEWEST VERSION STILL COUNTS. When an older version is the one
+          # serving, the newest can be a release that is still starting. A
+          # stale dispatch older than it must not slip past by being compared
+          # with the serving version alone: that is the 2026-08-03 shape. So a
+          # release that is a strict ancestor of the newest version's commit
+          # is refused here as it was before, unless allow_rollback=YES.
+          if [ "$NEWEST_NAME" != "$REF_NAME" ] && [[ "$NEWEST_SHA" =~ ^[0-9a-f]{40}$ ]] \
+            && [ "$NEWEST_SHA" != "$INCOMING_SHA" ] && git cat-file -e "${NEWEST_SHA}^{commit}" 2>/dev/null; then
+            OLDER=0
+            git merge-base --is-ancestor "$INCOMING_SHA" "$NEWEST_SHA" || OLDER=$?
+            case "$OLDER" in
+              0)
+                if [ "$ALLOW_ROLLBACK" != "YES" ]; then
+                  echo "::error::REFUSING A SILENT ROLLBACK."
+                  echo "::error::The newest version, ${NEWEST_NAME} (${NEWEST_STATE}), carries ${NEWEST_SHA}. This run would deploy ${INCOMING_SHA}," \
+                       "which is an ANCESTOR of it. It may still be starting. If going back is what you want, dispatch again with allow_rollback=YES;" \
+                       "if not, this is probably a stale dispatch. Cancel it."
+                  exit 1
+                fi
+                echo "::warning::ROLLBACK: ${INCOMING_SHA} is an ancestor of the newest version's ${NEWEST_SHA}. Proceeding because allow_rollback=YES."
+                ;;
+              1) ;;
+              *)
+                echo "::error::git could not say whether ${INCOMING_SHA} is older than ${NEWEST_SHA}. Refusing."
+                exit 1
+                ;;
+            esac
           fi
 
           if [ "$RUNNING_DIGEST" = "$INCOMING_DIGEST" ]; then
