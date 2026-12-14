@@ -210,6 +210,9 @@ export interface TypedEnd {
   /** The start its step showed when this end was typed: once typed, a step is a set step, so a change
    *  above it, a move or a remove moves its start and end together and it keeps its length (Overwatch on #2751). */
   from: number;
+  /** Half typed (not after its start) when a move, a remove or an add re-timed the plan: it stays so,
+   *  moving nothing, until the coach types in it again, and Save asks for it to be finished (reviewer G). */
+  half?: boolean;
 }
 
 /**
@@ -261,9 +264,13 @@ export function laidOut(
     const follows = shownStart !== null && typedEnd !== null && typedEnd > entry.from;
     const typedShown = { ...shown, end: follows ? moved(entry.value, shownStart - entry.from) : entry.value, typed: true };
     if (restEnd === null || !endAfterStart(typedShown)) return typedShown;
-    const move = Number(typedShown.end) - restEnd;
+    if (entry.half) return typedShown;
+    // A later step moves as far as the furthest moved end before it: its own step's move and this end's
+    // change together (a chain adds up), the largest of these when two typed ends both reach it, as
+    // two steps side by side do (reviewer G), never their sum.
+    const reach = by + Number(typedShown.end) - restEnd;
     for (const id of entry.movers) {
-      if ((at.get(id) ?? -1) > index) shifts.set(id, (shifts.get(id) ?? 0) + move);
+      if ((at.get(id) ?? -1) > index) shifts.set(id, Math.max(shifts.get(id) ?? Number.NEGATIVE_INFINITY, reach));
     }
     return typedShown;
   });
@@ -317,7 +324,9 @@ export default function SessionScriptEditor({
       const end = baseMinute(block.end);
       return [block.block_id, start === null || end === null ? null : end - start];
     }));
-    const halfTyped = new Set(shown.filter((block) => typedEnds.has(block.block_id) && !endAfterStart(block)).map((block) => block.block_id));
+    const halfTyped = new Set(shown
+      .filter((block) => typedEnds.has(block.block_id) && (typedEnds.get(block.block_id)?.half || !endAfterStart(block)))
+      .map((block) => block.block_id));
     const plan = shown.map((block, index) => (halfTyped.has(block.block_id)
       ? { ...block, end: moved(blocks[index].end, layout.shifts.get(block.block_id) ?? 0) }
       : block));
@@ -339,10 +348,15 @@ export default function SessionScriptEditor({
         const laterStart = wholeMinutes(later.start);
         if (!owned.has(later.block_id) && laterStart !== null && laterStart >= reach) {
           movers.add(later.block_id);
-          if (typedEnd !== null) shifts.set(later.block_id, (shifts.get(later.block_id) ?? 0) + typedEnd - (start + length));
+          if (typedEnd !== null) {
+            const reach = by + typedEnd - (start + length);
+            shifts.set(later.block_id, Math.max(shifts.get(later.block_id) ?? Number.NEGATIVE_INFINITY, reach));
+          }
         }
       }
-      entries.set(block.block_id, { value: typedEnd === null ? entry.value : String(typedEnd), movers, from: start });
+      entries.set(block.block_id, typedEnd === null
+        ? { value: entry.value, movers, from: start, half: true }
+        : { value: String(typedEnd), movers, from: start });
       return { ...block, start: String(start - by), end: String(start - by + length), typed: false };
     });
     setTypedEnds(entries);
@@ -507,6 +521,10 @@ export default function SessionScriptEditor({
       const stored = storedById.get(block.block_id);
       // Typing the end of a step not set sets it, even to its placeholder's own minutes.
       const setMinutes = !block.minutesSet && block.typed;
+      if (setMinutes && typedEnds.get(block.block_id)?.half) {
+        setError(`Block ${index + 1}: finish typing the minute it ends, or clear it, before you save.`);
+        return;
+      }
       if (
         stored
         && !setMinutes

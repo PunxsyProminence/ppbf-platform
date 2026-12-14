@@ -1534,6 +1534,49 @@ describe('a step with no set minutes (LIVEMIN-1)', () => {
     expect(minutes(3)).toEqual(['35', '45']);
   });
 
+  // Reviewer G on #2751: two typed ends that both reach a later step move it once, as far as the furthest.
+  it('two steps not set side by side: the step after them follows the later of their typed ends, never both', () => {
+    const SIDE = {
+      ...SCRIPT,
+      blocks: [
+        { block_id: 'blk-a', block_order: 1, block_label: 'Sparring A', start_offset_min: 0, end_offset_min: 10, minutes_set: false, contact_level: 'controlled_sparring' },
+        { block_id: 'blk-b', block_order: 2, block_label: 'Sparring B', start_offset_min: 0, end_offset_min: 10, minutes_set: false, contact_level: 'controlled_sparring' },
+        { block_id: 'blk-s', block_order: 3, block_label: 'Bag work', start_offset_min: 10, end_offset_min: 20, minutes_set: true, contact_level: 'none' },
+      ],
+    } as unknown as SessionScriptWithDetail;
+    setup(undefined, SIDE);
+
+    type(block(1).getByLabelText('Ends at minute'), '2');
+    type(block(2).getByLabelText('Ends at minute'), '3');
+    expect(minutes(3)).toEqual(['3', '13']);
+    type(block(1).getByLabelText('Ends at minute'), '40');
+    type(block(2).getByLabelText('Ends at minute'), '40');
+    expect(minutes(3)).toEqual(['40', '50']);
+  });
+
+  it('a half-typed end stays half typed through a remove: it moves nothing and Save asks for it to be finished', async () => {
+    const XUS = {
+      ...SCRIPT,
+      blocks: [
+        { block_id: 'blk-x', block_order: 1, block_label: 'Arrival', start_offset_min: 0, end_offset_min: 5, minutes_set: true, contact_level: 'none' },
+        { block_id: 'blk-u', block_order: 2, block_label: 'Sparring', start_offset_min: 5, end_offset_min: 15, minutes_set: false, contact_level: 'controlled_sparring' },
+        { block_id: 'blk-s', block_order: 3, block_label: 'Bag work', start_offset_min: 15, end_offset_min: 25, minutes_set: true, contact_level: 'none' },
+      ],
+    } as unknown as SessionScriptWithDetail;
+    const { fetchMock } = setup(undefined, XUS);
+
+    type(block(2).getByLabelText('Ends at minute'), '3');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove, block 1' }));
+    expect(minutes(1)).toEqual(['0', '3']);
+    expect(minutes(2)).toEqual(['10', '20']);
+    await act(async () => save());
+    expect(screen.getByRole('alert')).toHaveTextContent('Block 1: finish typing the minute it ends, or clear it, before you save.');
+    expect(fetchMock.mock.calls.some((call) => call[1]?.method === 'PATCH')).toBe(false);
+
+    type(block(1).getByLabelText('Ends at minute'), '30');
+    expect(minutes(2)).toEqual(['30', '40']);
+  });
+
   it('a block added after a step not set starts at its placeholder end and moves with the rest when that end is typed', async () => {
     const LAST_UNSET = {
       ...SCRIPT,
@@ -1582,5 +1625,76 @@ describe('a step with no set minutes (LIVEMIN-1)', () => {
     expect(body.add_blocks).toEqual([
       { ref: expect.any(String), kind: 'copy', block_id: 'blk-90', block_label: 'Body shots', start_offset_min: 11, end_offset_min: 20, set_minutes: true },
     ]);
+  });
+});
+
+// Overwatch on #2751: a seeded run of random edits, checking one sentence after each move or remove:
+// it gives exactly what runOn gives on the plan shown (a step not set, its end untyped, at its
+// placeholder length); and after every edit no minute shown is below zero.
+describe('random edits keep the plan running on (LIVEMIN-1, seeded)', () => {
+  const PLAN = [
+    { id: 'blk-1', label: 'Warm-up', start: 0, end: 10, set: true, contact: 'none' },
+    { id: 'blk-2', label: 'Sparring A', start: 10, end: 15, set: false, contact: 'controlled_sparring' },
+    { id: 'blk-3', label: 'Inside work', start: 10, end: 15, set: false, contact: 'none' },
+    { id: 'blk-4', label: 'Sparring B', start: 15, end: 20, set: false, contact: 'controlled_sparring' },
+    { id: 'blk-5', label: 'Bag work', start: 20, end: 28, set: true, contact: 'none' },
+    { id: 'blk-6', label: 'Pad work', start: 28, end: 36, set: true, contact: 'none' },
+    { id: 'blk-7', label: 'Cool down', start: 36, end: 41, set: true, contact: 'none' },
+  ];
+  const script = {
+    ...SCRIPT,
+    blocks: PLAN.map((step, at) => ({
+      block_id: step.id, block_order: at + 1, block_label: step.label, start_offset_min: step.start, end_offset_min: step.end,
+      minutes_set: step.set, contact_level: step.contact,
+    })),
+  } as unknown as SessionScriptWithDetail;
+  const placeholder = new Map(PLAN.map((step) => [step.label, step.end - step.start]));
+
+  /** The plan as shown, each row's minutes as numbers; an untyped step not set at its placeholder length. */
+  const rows = () => screen.getAllByRole('group', { name: /^Block \d+$/ }).map((group) => {
+    const scope = within(group);
+    const label = (scope.getByLabelText('Title') as HTMLInputElement).value;
+    const start = (scope.getByLabelText('Starts at minute') as HTMLInputElement).value;
+    const end = (scope.getByLabelText('Ends at minute') as HTMLInputElement).value;
+    return { label, start, end: end === '' ? String(Number(start) + (placeholder.get(label) ?? 0)) : end, scope, empty: end === '' };
+  });
+
+  it.each([1, 2, 3])('seed %i: 150 random edits', (seed) => {
+    let state = seed * 7919;
+    const next = (n: number) => {
+      state = (state * 1103515245 + 12345) % 2147483648;
+      return state % n;
+    };
+    setup(undefined, script);
+    for (let step = 0; step < 150; step += 1) {
+      const shown = rows();
+      const at = next(shown.length);
+      const row = shown[at];
+      const notSet = (row.scope.getByLabelText('Starts at minute') as HTMLInputElement).readOnly;
+      const kind = next(5);
+      if (kind === 0 && notSet) {
+        type(row.scope.getByLabelText('Ends at minute'), String(Number(row.start) + 1 + next(30)));
+      } else if (kind === 1 && notSet) {
+        type(row.scope.getByLabelText('Ends at minute'), '');
+      } else if (kind === 2 && !notSet) {
+        type(row.scope.getByLabelText('Ends at minute'), String(Number(row.start) + 1 + next(20)));
+      } else if (kind === 3 || (kind === 4 && shown.length <= 4)) {
+        const by = at === 0 ? 1 : at === shown.length - 1 ? -1 : next(2) === 0 ? -1 : 1;
+        const order = shown.slice();
+        [order[at], order[at + by]] = [order[at + by], order[at]];
+        const expected = runOn(order, Math.min(at, at + by), Number(shown[0].start)).map(({ label, start, end }) => [label, start, end]);
+        fireEvent.click(screen.getByRole('button', { name: `${by === -1 ? 'Move up' : 'Move down'}, block ${at + 1}` }));
+        expect(rows().map(({ label, start, end }) => [label, start, end])).toEqual(expected);
+      } else if (kind === 4) {
+        const rest = shown.filter((_, index) => index !== at);
+        const expected = runOn(rest, at, Number(shown[0].start)).map(({ label, start, end }) => [label, start, end]);
+        fireEvent.click(screen.getByRole('button', { name: `Remove, block ${at + 1}` }));
+        expect(rows().map(({ label, start, end }) => [label, start, end])).toEqual(expected);
+      }
+      for (const { start, end } of rows()) {
+        expect(Number(start)).toBeGreaterThanOrEqual(0);
+        expect(Number(end)).toBeGreaterThanOrEqual(0);
+      }
+    }
   });
 });
