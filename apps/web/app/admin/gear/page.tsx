@@ -338,6 +338,10 @@ function GearCatalogueConsole() {
               Start a new item
             </button>
           ) : null}
+          {/* Closed while a save runs, so nothing typed after pressing Save is
+              lost when the form clears. Border and padding off: the look is
+              unchanged. */}
+          <fieldset disabled={isSaving} className="m-0 min-w-0 border-0 p-0">
           <div className="mt-3 grid gap-4 sm:grid-cols-2">
             <label className="block text-[11px] font-mono uppercase tracking-[0.14em] text-[var(--gray-dark)]">
               Product id
@@ -462,6 +466,8 @@ function GearCatalogueConsole() {
               </span>
             </span>
           </label>
+
+          </fieldset>
 
           <button
             type="button" disabled={!canSave}

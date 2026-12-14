@@ -2164,3 +2164,337 @@ describe('TRAIN-3 PR c: a deferred gap reads as the plain words (30C-F3)', () =>
     expect(screen.queryByText('deferred')).toBeNull();
   });
 });
+
+// DRILLOPEN-1: the drill opens at the level the coach picked for the step (26B-F4, 26E-F7), and a
+// failed re-read after a saved log says so (24E-F6).
+describe('DRILLOPEN-1: the opened drill and the log read back', () => {
+  const asg = (id: string, name: string) => ({
+    assignment_id: id,
+    gap_id: null,
+    drill_id: `drill-${id}`,
+    drill_name: name,
+    drill_description: `${name} description.`,
+    drill_display_name: name,
+    drill_display_description: `${name} description.`,
+    drill_difficulty: 'intermediate',
+    completion_percentage: 0,
+    status: 'assigned',
+    created_at: '2026-10-11T10:00:00.000Z',
+  });
+  const ITEMS = [asg('a1', 'Jab Ladder'), asg('a2', 'Body Sparring'), asg('a3', 'Skip Rope'), asg('a4', 'Heavy Bag')];
+  const step = (ordinal: number, id: string, scale: string | null) => ({
+    ordinal,
+    block: 'main_work',
+    scale_level: scale,
+    contact_level: 'none',
+    coach_note: null,
+    assignment_id: id,
+  });
+  // a1 -> level A, a2 -> level C, a3 -> no level; a4 is in no workout.
+  const WORKOUT = {
+    issue_id: 'issue-1',
+    athlete_id: 'athlete-001',
+    template_name: 'Technical Tuesday',
+    template_version: 1,
+    issued_at: '2026-10-11T15:00:00.000Z',
+    issued_by_name: 'Coach J Rivera',
+    steps: [step(1, 'a1', 'A'), step(2, 'a2', 'C'), step(3, 'a3', null)],
+  };
+  const level = (scale: string, start: boolean) => ({
+    scale_level: scale,
+    is_starting_point: start,
+    demand_description: `Demand ${scale}.`,
+    constraint_applied: '',
+    contact_level: 'none',
+    coach_watch_point: '',
+  });
+  const INSTRUCTION = {
+    state: 'available',
+    audience: 'athlete',
+    drill: {
+      name: 'Opened drill',
+      purpose: 'Purpose.',
+      setup: 'Setup.',
+      execution: 'Do it.',
+      contact_level: 'none',
+      requires_coach_authorization: false,
+      cues: [],
+      scale_levels: [level('A', false), level('B', true), level('C', false)],
+      stop_rules: [],
+      universal_stop_rules: [],
+    },
+  };
+
+  const json = (body: unknown, status = 200) =>
+    ({ ok: status >= 200 && status < 300, status, json: async () => body }) as Response;
+
+  interface World {
+    gaps: () => Promise<Response>;
+    /** Assignment ids whose completions read fails. */
+    historyFails: Set<string>;
+    workouts: unknown[];
+    gapReads: number;
+  }
+  const newWorld = (): World => ({ gaps: async () => json({ items: [] }), historyFails: new Set(), workouts: [WORKOUT], gapReads: 0 });
+
+  function start(w: World) {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith(SESSION_PATH)) return json({ authenticated: true, athlete_id: 'athlete-001' });
+      if (url.includes('/progression/completions') && init?.method === 'POST') return json({ ok: true }, 201);
+      if (url.includes('/progression/completions')) {
+        const id = new URL(url, 'http://x').searchParams.get('assignment_id') ?? '';
+        return w.historyFails.has(id) ? json({}, 500) : json({ items: [] });
+      }
+      if (url.includes('/progression/drill-instruction')) return json({ assignment_id: 'x', ...INSTRUCTION });
+      if (url.includes('/progression/gaps')) {
+        w.gapReads += 1;
+        return w.gaps();
+      }
+      if (url.includes('/progression/assignments')) return json({ items: ITEMS, workouts: w.workouts });
+      return json({ items: [] });
+    }) as unknown as typeof fetch;
+  }
+
+  const cardOfDrill = async (name: string) =>
+    (await screen.findByRole('heading', { name })).closest('.mat-leather') as HTMLElement;
+
+  async function openDrillOf(name: string) {
+    const card = await cardOfDrill(name);
+    await act(async () => {
+      fireEvent.click(within(card).getByRole('button', { name: `Open drill: ${name}` }));
+    });
+    await screen.findByText('Your assignment');
+    await screen.findByRole('article', { name: 'Opened drill' });
+  }
+  const goBack = async () => {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Back to your assigned work' }));
+    });
+  };
+  const chosen = () =>
+    Array.from(document.querySelectorAll('summary'))
+      .filter((s) => /chosen for this block/.test(s.textContent ?? ''))
+      .map((s) => s.textContent as string);
+  const openLevels = () =>
+    Array.from(document.querySelectorAll('details'))
+      .filter((d) => d.open && d.querySelector(':scope > summary')?.textContent?.match(/\((A|B|C)\)|^[A-C]\b/))
+      .map((d) => d.querySelector(':scope > summary')?.textContent ?? '');
+
+  afterEach(() => jest.restoreAllMocks());
+
+  describe('item 1: the level the coach picked', () => {
+    test('two steps of one workout open at their own levels', async () => {
+      start(newWorld());
+      await act(async () => { render(<AthleteProgressionIntelligencePage />); });
+
+      await openDrillOf('Jab Ladder');
+      expect(chosen()).toHaveLength(1);
+      expect(chosen()[0]).toMatch(/\(A\)/);
+      expect(openLevels()).toHaveLength(1);
+      expect(openLevels()[0]).toMatch(/\(A\)/);
+
+      await goBack();
+      await openDrillOf('Body Sparring');
+      expect(chosen()).toHaveLength(1);
+      expect(chosen()[0]).toMatch(/\(C\)/);
+      expect(openLevels()).toHaveLength(1);
+      expect(openLevels()[0]).toMatch(/\(C\)/);
+    });
+
+    test('a step with no level opens at the starting level and chooses nothing', async () => {
+      start(newWorld());
+      await act(async () => { render(<AthleteProgressionIntelligencePage />); });
+      await openDrillOf('Skip Rope');
+      expect(chosen()).toEqual([]);
+      expect(openLevels()).toHaveLength(1);
+      expect(openLevels()[0]).toMatch(/where to start/);
+    });
+
+    test('a drill opened from outside any workout opens at the starting level', async () => {
+      start(newWorld());
+      await act(async () => { render(<AthleteProgressionIntelligencePage />); });
+      await openDrillOf('Heavy Bag');
+      expect(chosen()).toEqual([]);
+      expect(openLevels()[0]).toMatch(/where to start/);
+    });
+  });
+
+  describe('item 2: a saved log the screen has not read back', () => {
+    const SAVED = 'Your log is saved. The numbers on this page have not been read again yet.';
+    const TOTALS = 'These totals have not been read again since your log.';
+
+    async function saveLogOn(name: string) {
+      const card = await cardOfDrill(name);
+      fireEvent.click(within(card).getByRole('button', { name: 'Log completion' }));
+      await act(async () => {
+        fireEvent.click(within(card).getByRole('button', { name: 'Save log' }));
+      });
+      return card;
+    }
+    const comeBack = async () => {
+      await act(async () => {
+        Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+        await new Promise((r) => setTimeout(r, 1100));
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+    };
+
+    test('a failed re-read after a saved log says the log is saved, with one Try again, and never says it did not save', async () => {
+      const w = newWorld();
+      start(w);
+      await act(async () => { render(<AthleteProgressionIntelligencePage />); });
+      await cardOfDrill('Jab Ladder');
+
+      w.gaps = async () => json({}, 500);
+      const card = await saveLogOn('Jab Ladder');
+
+      expect(await within(card).findByText(SAVED)).toBeTruthy();
+      expect(within(card).getAllByRole('button', { name: 'Try again' })).toHaveLength(1);
+      expect(screen.getByText(TOTALS)).toBeTruthy();
+      expect(screen.queryByText(/did not save/)).toBeNull();
+      expect(screen.queryByRole('alert')).toBeNull();
+      // Only the drill that was logged says it.
+      const other = await cardOfDrill('Body Sparring');
+      expect(within(other).queryByText(SAVED)).toBeNull();
+
+      w.gaps = async () => json({ items: [] });
+      await act(async () => {
+        fireEvent.click(within(card).getByRole('button', { name: 'Try again' }));
+      });
+      await waitFor(() => expect(screen.queryByText(SAVED)).toBeNull());
+      expect(screen.queryByText(TOTALS)).toBeNull();
+    });
+
+    test('a failed read from coming back to the page, with no log waiting, stays quiet', async () => {
+      const w = newWorld();
+      start(w);
+      await act(async () => { render(<AthleteProgressionIntelligencePage />); });
+      await cardOfDrill('Jab Ladder');
+      const reads = w.gapReads;
+      w.gaps = async () => json({}, 500);
+      await comeBack();
+      await waitFor(() => expect(w.gapReads).toBeGreaterThan(reads));
+      expect(screen.queryByText(SAVED)).toBeNull();
+      expect(screen.queryByText(TOTALS)).toBeNull();
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    test('two logs on two drills before a good read: each card says it', async () => {
+      const w = newWorld();
+      start(w);
+      await act(async () => { render(<AthleteProgressionIntelligencePage />); });
+      await cardOfDrill('Jab Ladder');
+      w.gaps = async () => json({}, 500);
+      const first = await saveLogOn('Jab Ladder');
+      await within(first).findByText(SAVED);
+      const second = await saveLogOn('Body Sparring');
+      await within(second).findByText(SAVED);
+      expect(within(await cardOfDrill('Jab Ladder')).getByText(SAVED)).toBeTruthy();
+      expect(screen.getAllByText(SAVED)).toHaveLength(2);
+
+      w.gaps = async () => json({ items: [] });
+      await act(async () => {
+        fireEvent.click(within(second).getByRole('button', { name: 'Try again' }));
+      });
+      await waitFor(() => expect(screen.queryAllByText(SAVED)).toHaveLength(0));
+    });
+
+    test('only the logged drill\'s history failing says so in its own words and shows no totals line; the whole read failing says the wider words; each move is made by the next read', async () => {
+      const HISTORY_ONLY = 'Your log is saved. Your history for this drill has not been read again yet.';
+      const w = newWorld();
+      start(w);
+      await act(async () => { render(<AthleteProgressionIntelligencePage />); });
+      await cardOfDrill('Jab Ladder');
+
+      // Case 1: gaps and the list read; only this drill's history did not.
+      w.historyFails.add('a1');
+      let card = await saveLogOn('Jab Ladder');
+      expect(await within(card).findByText(HISTORY_ONLY)).toBeTruthy();
+      expect(screen.queryByText(SAVED)).toBeNull();
+      expect(screen.queryByText(TOTALS)).toBeNull();
+      expect(within(card).getAllByRole('button', { name: 'Try again' })).toHaveLength(1);
+
+      // Move back: a later whole re-read fails.
+      w.gaps = async () => json({}, 500);
+      await act(async () => { fireEvent.click(within(card).getByRole('button', { name: 'Try again' })); });
+      card = await cardOfDrill('Jab Ladder');
+      expect(await within(card).findByText(SAVED)).toBeTruthy();
+      expect(screen.queryByText(HISTORY_ONLY)).toBeNull();
+      expect(screen.getByText(TOTALS)).toBeTruthy();
+
+      // Move forward: a retry reads everything except that history.
+      w.gaps = async () => json({ items: [] });
+      await act(async () => { fireEvent.click(within(card).getByRole('button', { name: 'Try again' })); });
+      card = await cardOfDrill('Jab Ladder');
+      expect(await within(card).findByText(HISTORY_ONLY)).toBeTruthy();
+      expect(screen.queryByText(SAVED)).toBeNull();
+      expect(screen.queryByText(TOTALS)).toBeNull();
+
+      // And the history reads: both go.
+      w.historyFails.clear();
+      await act(async () => { fireEvent.click(within(card).getByRole('button', { name: 'Try again' })); });
+      await waitFor(() => expect(screen.queryByText(HISTORY_ONLY)).toBeNull());
+    });
+
+    test("the logged drill's own history failing while the rest reads keeps one sentence, not two", async () => {
+      const w = newWorld();
+      start(w);
+      await act(async () => { render(<AthleteProgressionIntelligencePage />); });
+      await cardOfDrill('Jab Ladder');
+      w.historyFails.add('a1');
+      const card = await saveLogOn('Jab Ladder');
+
+      const HISTORY_LINE = 'Your log is saved. Your history for this drill has not been read again yet.';
+      expect(await within(card).findByText(HISTORY_LINE)).toBeTruthy();
+      expect(within(card).queryByTestId('history-unreadable')).toBeNull();
+      expect(within(card).getAllByRole('button', { name: 'Try again' })).toHaveLength(1);
+
+      // A drill nobody logged on still says its own history did not load.
+      w.historyFails.add('a2');
+      await comeBack();
+      await waitFor(() => expect(within(screen.getByText('Body Sparring').closest('.mat-leather') as HTMLElement).queryByTestId('history-unreadable')).toBeTruthy());
+      expect(within(await cardOfDrill('Jab Ladder')).getByText(HISTORY_LINE)).toBeTruthy();
+
+      w.historyFails.clear();
+      await act(async () => {
+        fireEvent.click(within(await cardOfDrill('Jab Ladder')).getByRole('button', { name: 'Try again' }));
+      });
+      await waitFor(() => expect(screen.queryByText(HISTORY_LINE)).toBeNull());
+      expect(screen.queryByTestId('history-unreadable')).toBeNull();
+    });
+
+    test('a return to the page that replaces the retry leaves the button usable, whether that read answers or fails', async () => {
+      const w = newWorld();
+      start(w);
+      await act(async () => { render(<AthleteProgressionIntelligencePage />); });
+      await cardOfDrill('Jab Ladder');
+      w.gaps = async () => json({}, 500);
+      const card = await saveLogOn('Jab Ladder');
+      await within(card).findByText(SAVED);
+
+      // The retry's read never answers; the return replaces it with one that fails.
+      w.gaps = () => new Promise<Response>(() => {});
+      await act(async () => {
+        fireEvent.click(within(card).getByRole('button', { name: 'Try again' }));
+      });
+      expect((within(card).getByRole('button', { name: 'Try again' }) as HTMLButtonElement).disabled).toBe(true);
+      w.gaps = async () => json({}, 500);
+      await comeBack();
+      await waitFor(() =>
+        expect((within(card).getByRole('button', { name: 'Try again' }) as HTMLButtonElement).disabled).toBe(false),
+      );
+      expect(within(card).getByText(SAVED)).toBeTruthy();
+
+      // And when the replacing read answers, the line goes.
+      w.gaps = () => new Promise<Response>(() => {});
+      await act(async () => {
+        fireEvent.click(within(card).getByRole('button', { name: 'Try again' }));
+      });
+      w.gaps = async () => json({ items: [] });
+      await comeBack();
+      await waitFor(() => expect(screen.queryByText(SAVED)).toBeNull());
+    });
+  });
+});

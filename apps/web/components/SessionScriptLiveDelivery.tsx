@@ -4,7 +4,14 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
-import { AI_DRAFT_MARK, DRAFT_NOT_CHECKED, blockCoachingLines, blockNeedsDrillText } from '@/src/lib/sessionScriptWords';
+import {
+  AI_DRAFT_MARK,
+  DRAFT_NOT_CHECKED,
+  blockCoachingLines,
+  blockNeedsDrillText,
+  holdsUnsetMinutes,
+  stepMinutesWords,
+} from '@/src/lib/sessionScriptWords';
 import CoachLiveTiles, { type PainTileRead } from '@/components/CoachLiveTiles';
 import RoundTimerControls from '@/components/RoundTimerControls';
 import CoachInstructionPanel from '@/components/drills/CoachInstructionPanel';
@@ -477,6 +484,9 @@ export default function SessionScriptLiveDelivery({
   }, [loadDetail]);
 
   const blocks: Block[] = detail?.blocks ?? [];
+  // LIVEMIN-1: a step with no set minutes reads "You set the time" / "No set time", never its
+  // placeholder; in a plan that holds one, every other step reads its own length (stepMinutesWords).
+  const unsetPlan = holdsUnsetMinutes(blocks);
   const currentIndex = blocks.findIndex((block) => block.block_id === run.current_block_id);
   /** Moves this screen made that were saved ("run:block"), until End session's ticks below have used
    *  them: the run they bring adds no block of its own beyond the one moved to. */
@@ -1834,7 +1844,7 @@ export default function SessionScriptLiveDelivery({
             <div className="mt-[var(--s4)] rounded-[var(--r-lg)] border-2 border-[color:var(--brass-700)] bg-[rgba(0,0,0,.28)] p-[var(--s4)]">
               <p className="t-label">Current block</p>
               <div className="mt-[var(--s2)] flex flex-wrap items-baseline gap-[var(--s3)]">
-                <span className="plaque">{currentBlock.start_offset_min}-{currentBlock.end_offset_min} min</span>
+                <span className="plaque">{stepMinutesWords(currentBlock, unsetPlan)}</span>
                 <h3 className="t-command text-[length:var(--t-lg)]">{currentBlock.block_label}</h3>
                 {NOTABLE_KINDS[currentBlock.block_kind] && (
                   <span className="t-label">{NOTABLE_KINDS[currentBlock.block_kind]}</span>
@@ -1908,7 +1918,7 @@ export default function SessionScriptLiveDelivery({
                   }`}
                 >
                   <div className="flex flex-wrap items-baseline gap-[var(--s3)]">
-                    <span className="plaque">{block.start_offset_min}-{block.end_offset_min} min</span>
+                    <span className="plaque">{stepMinutesWords(block, unsetPlan)}</span>
                     {blockKindWord(block.block_kind) && (
                       <span className="coach-live-kind">
                         <span className="ge-pictogram">
@@ -2118,7 +2128,7 @@ export default function SessionScriptLiveDelivery({
                           checked={ticked.includes(block.block_id)}
                           onChange={() => toggleBlockDone(block.block_id)}
                         />
-                        <span className="t-body">{`${block.start_offset_min}-${block.end_offset_min} min · ${block.block_label}`}</span>
+                        <span className="t-body">{`${stepMinutesWords(block, unsetPlan)} · ${block.block_label}`}</span>
                       </label>
                     </li>
                   ))}

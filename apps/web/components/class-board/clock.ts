@@ -7,8 +7,12 @@ export function mmss(seconds: number): string | null {
 
 /** Needle angle for a dial: -90deg is empty, +90deg is full. Null when there is no reading. */
 export function dialAngle(value: number | null, of: number | null): number | null {
-  if (value == null || of == null || !Number.isFinite(value) || !Number.isFinite(of) || of <= 0) return null;
-  return -90 + 180 * Math.min(1, Math.max(0, value / of));
+  /* A count is a whole number of 0 or more; anything else is not a reading. 0 of 0 is read (nobody due): the needle rests.
+     Walk-ins with nobody due (3 of 0) fill the dial. */
+  const whole = (n: number | null): n is number => n != null && Number.isInteger(n) && n >= 0;
+  if (!whole(value) || !whole(of)) return null;
+  if (of === 0) return value === 0 ? -90 : 90;
+  return -90 + 180 * Math.min(1, value / of);
 }
 
 /** The last ten seconds of a countdown: the red ring. */

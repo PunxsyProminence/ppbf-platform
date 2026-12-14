@@ -360,6 +360,108 @@ function namedByLineageHead<T extends { drill_id: string | null; head_drill_id?:
 type SteppedDrill = { drill_id: string | null; head_drill_id?: string | null };
 
 /**
+ * How many drills one plan reads at once (lane TPLSPEED-1, Overwatch Q2 A).
+ * One drill's read is one query and then six together (getDrillWithDetail), so
+ * two drills can ask for twelve connections of the pool's ten (db.ts), with
+ * the plan's own single reads beside them; the extra ones wait in the pool,
+ * which has no connection timeout. Only drill reads are limited and stopped
+ * after a failure; the plan's other reads are each awaited where they are made.
+ */
+export const PLAN_DRILL_READS_AT_ONCE = 2;
+
+/**
+ * The reads of ONE plan: each drill and each other-version adoption is read
+ * once, however many of the plan's steps ask for it. Made per call and dropped
+ * with it: nothing is kept between plans, requests or gyms.
+ *
+ * Every read started here has a handler at once, so a read that fails while
+ * nobody is waiting on it yet can never become an unhandled rejection. Once one
+ * drill read has failed, no further one is started: the ones still waiting
+ * fail with that error, and the plan rejects as it did when it read one drill
+ * at a time.
+ */
+interface PlanReads {
+  drill(drillId: string): Promise<DrillWithDetail | null>;
+  /** Starts the reads of these drills now, at most PLAN_DRILL_READS_AT_ONCE at a time; an answer is awaited through drill(). */
+  start(drillIds: readonly string[]): void;
+  otherVersion(referenceId: string): ReturnType<typeof getOtherVersionAdoption>;
+  /** The plan failed: start no read that has not started yet. */
+  stop(error: unknown): void;
+}
+
+/** Runs `plan` with one plan's reads; when it fails, the reads not yet started never start. */
+async function withPlanReads<T>(organizationId: string, plan: (reads: PlanReads) => Promise<T>): Promise<T> {
+  const reads = planReads(organizationId);
+  try {
+    return await plan(reads);
+  } catch (error) {
+    reads.stop(error);
+    throw error;
+  }
+}
+
+function planReads(organizationId: string): PlanReads {
+  const drills = new Map<string, Promise<DrillWithDetail | null>>();
+  const otherVersions = new Map<string, ReturnType<typeof getOtherVersionAdoption>>();
+  const waiting: Array<() => void> = [];
+  let running = 0;
+  let failure: { error: unknown } | null = null;
+
+  const turn = () => {
+    if (running < PLAN_DRILL_READS_AT_ONCE) {
+      running += 1;
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => waiting.push(resolve));
+  };
+  const done = () => {
+    const next = waiting.shift();
+    if (next) next();
+    else running -= 1;
+  };
+
+  const drill = (drillId: string) => {
+    let read = drills.get(drillId);
+    if (!read) {
+      read = (async () => {
+        await turn();
+        try {
+          if (failure) throw failure.error;
+          return await getDrillWithDetail(organizationId, drillId);
+        } catch (error) {
+          failure ??= { error };
+          throw error;
+        } finally {
+          done();
+        }
+      })();
+      read.catch(() => {});
+      drills.set(drillId, read);
+    }
+    return read;
+  };
+
+  return {
+    drill,
+    start: (drillIds) => {
+      for (const drillId of drillIds) void drill(drillId);
+    },
+    otherVersion: (referenceId) => {
+      let read = otherVersions.get(referenceId);
+      if (!read) {
+        read = getOtherVersionAdoption(organizationId, referenceId);
+        read.catch(() => {});
+        otherVersions.set(referenceId, read);
+      }
+      return read;
+    },
+    stop: (error) => {
+      failure ??= { error };
+    },
+  };
+}
+
+/**
  * The steps as judged and issued: each older version resolves to its lineage
  * head (namedByLineageHead), except that a head the gym cannot be moved onto
  * (withdrawn or not ready, and the gym neither runs nor retired that head's
@@ -368,7 +470,11 @@ type SteppedDrill = { drill_id: string | null; head_drill_id?: string | null };
  * together, so the plan, the untested list and the writer cannot disagree.
  * Reads only. The floor test is taken as met, as the plan takes it.
  */
-async function resolveStepsToHead<T extends SteppedDrill>(organizationId: string, rawItems: readonly T[]): Promise<T[]> {
+async function resolveStepsToHead<T extends SteppedDrill>(
+  organizationId: string,
+  rawItems: readonly T[],
+  reads: PlanReads,
+): Promise<T[]> {
   const resolved = rawItems.map(namedByLineageHead);
   const pinnedByHead = new Map<string, Set<string>>();
   rawItems.forEach((item, index) => {
@@ -385,10 +491,14 @@ async function resolveStepsToHead<T extends SteppedDrill>(organizationId: string
     ...[...pinnedByHead.values()].flatMap((ids) => [...ids]),
   ]);
   const fallback = new Map<string, string>();
-  for (const [headId, pinned] of pinnedByHead) {
+  const headUnsettled = (headId: string) => {
     const headState = lifecycles[headId]?.state;
-    if (headState === 'operational' || headState === 'retired') continue;
-    const head = await getDrillWithDetail(organizationId, headId);
+    return headState !== 'operational' && headState !== 'retired';
+  };
+  reads.start([...pinnedByHead.keys()].filter(headUnsettled));
+  for (const [headId, pinned] of pinnedByHead) {
+    if (!headUnsettled(headId)) continue;
+    const head = await reads.drill(headId);
     if (head && adoptionReadiness({ ...head, floor_tested_by_this_gym: true }).ready) continue;
     const running = [...pinned].find((id) => lifecycles[id]?.state === 'operational' && lifecycles[id]?.operational_drill_id);
     if (running) fallback.set(headId, running);
@@ -514,12 +624,16 @@ export async function listUntestedTemplateDrills(
   organizationId: string,
   rawItems: readonly (Pick<WorkoutTemplateItemWithDrillHead, 'drill_id' | 'ordinal'> & { head_drill_id?: string | null })[],
 ): Promise<TemplateUntestedDrill[]> {
-  return untestedAmong(organizationId, await resolveStepsToHead(organizationId, rawItems));
+  return withPlanReads(organizationId, async (reads) =>
+    untestedAmong(organizationId, await resolveStepsToHead(organizationId, rawItems, reads), reads));
 }
 
 async function untestedAmong(
   organizationId: string,
   items: readonly Pick<WorkoutTemplateItemWithDrillHead, 'drill_id' | 'ordinal'>[],
+  reads: PlanReads,
+  /** The lifecycles of exactly these items' drills, when the caller has read them already. */
+  knownLifecycles?: Awaited<ReturnType<typeof listReferenceLifecycles>>,
 ): Promise<TemplateUntestedDrill[]> {
   const stepsByReference = new Map<string, number[]>();
   for (const item of items) {
@@ -532,7 +646,8 @@ async function untestedAmong(
     return [];
   }
 
-  const lifecycles = await listReferenceLifecycles(organizationId, referenceIds);
+  const lifecycles = knownLifecycles ?? (await listReferenceLifecycles(organizationId, referenceIds));
+  reads.start(referenceIds);
 
   // The gym drills this template will update in place: gym drill id -> the
   // newer reference a step names. Asked only when some step names a drill the
@@ -546,14 +661,14 @@ async function untestedAmong(
   if (runsSome) {
     for (const referenceId of referenceIds) {
       if (lifecycles[referenceId]?.state !== 'newer_version_available') continue;
-      const other = await getOtherVersionAdoption(organizationId, referenceId);
+      const other = await reads.otherVersion(referenceId);
       if (other) updatedTo.set(other.operational_drill_id, referenceId);
     }
   }
 
   const drafts = new Map<string, TemplateUntestedDrill>();
   for (const referenceId of referenceIds) {
-    const reference = await getDrillWithDetail(organizationId, referenceId);
+    const reference = await reads.drill(referenceId);
     if (!reference) {
       // Unreadable: the issue refuses it by name; there is no draft to judge.
       continue;
@@ -565,7 +680,7 @@ async function untestedAmong(
       ? updatedTo.get(lifecycle.operational_drill_id)
       : undefined;
     if (newer !== undefined && newer !== referenceId) {
-      const newerDrill = await getDrillWithDetail(organizationId, newer);
+      const newerDrill = await reads.drill(newer);
       if (!newerDrill) {
         // Unreadable: the issue refuses it by name.
         continue;
@@ -582,7 +697,7 @@ async function untestedAmong(
       ))?.reference_drill_id ?? null;
       if (runs !== null && runs !== referenceId) {
         countedId = runs;
-        counted = (await getDrillWithDetail(organizationId, runs)) ?? reference;
+        counted = (await reads.drill(runs)) ?? reference;
       }
     }
     if (!requiresFloorValidation(counted.field_provenance)) {
@@ -648,15 +763,36 @@ export async function planTemplateIssue(
   organizationId: string,
   rawItems: WorkoutTemplateItemWithDrillHead[],
 ): Promise<TemplateIssuePlan> {
+  // Each drill is read once for the whole plan, and its lifecycle once: the
+  // untested list and the verdicts below share them (lane TPLSPEED-1).
+  return withPlanReads(organizationId, (reads) => planWithReads(organizationId, rawItems, reads));
+}
+
+async function planWithReads(
+  organizationId: string,
+  rawItems: WorkoutTemplateItemWithDrillHead[],
+  reads: PlanReads,
+): Promise<TemplateIssuePlan> {
   // Each step is judged as naming its lineage's head, or the gym's running
   // older version when the head cannot be used (see the header).
-  const items = await resolveStepsToHead(organizationId, rawItems);
+  const items = await resolveStepsToHead(organizationId, rawItems, reads);
+
+  // One verdict per reference drill, however many steps name it.
+  const stepsByReference = new Map<string, number[]>();
+  for (const item of items) {
+    if (item.drill_id !== null) {
+      stepsByReference.set(item.drill_id, [...(stepsByReference.get(item.drill_id) ?? []), item.ordinal]);
+    }
+  }
+  const referenceIds = [...stepsByReference.keys()];
+  const lifecycles = referenceIds.length === 0 ? {} : await listReferenceLifecycles(organizationId, referenceIds);
+
   const plan: TemplateIssuePlan = {
     items,
     refused: [],
     operational: new Map(),
     adoptions: [],
-    untested: await untestedAmong(organizationId, items),
+    untested: await untestedAmong(organizationId, items, reads, lifecycles),
   };
 
   for (const item of items) {
@@ -670,19 +806,10 @@ export async function planTemplateIssue(
     }
   }
 
-  // One verdict per reference drill, however many steps name it.
-  const stepsByReference = new Map<string, number[]>();
-  for (const item of items) {
-    if (item.drill_id !== null) {
-      stepsByReference.set(item.drill_id, [...(stepsByReference.get(item.drill_id) ?? []), item.ordinal]);
-    }
-  }
-  const referenceIds = [...stepsByReference.keys()];
   if (referenceIds.length === 0) {
     return plan;
   }
 
-  const lifecycles = await listReferenceLifecycles(organizationId, referenceIds);
   const refuseDrill = (referenceId: string, name: string, reason: string) => {
     plan.refused.push({
       steps: stepsByReference.get(referenceId) ?? [],
@@ -694,7 +821,7 @@ export async function planTemplateIssue(
   const candidates: AdoptableReference[] = [];
 
   for (const referenceId of referenceIds) {
-    const reference = await getDrillWithDetail(organizationId, referenceId);
+    const reference = await reads.drill(referenceId);
     const lifecycle = lifecycles[referenceId];
     const refuse = (reason: string) => refuseDrill(referenceId, reference?.name ?? referenceId, reason);
 
@@ -749,7 +876,7 @@ export async function planTemplateIssue(
     // refused and named here (no version of the gym's lineage active), so it
     // is named with the others; the write asks again under its lock.
     let update: AdoptableReference['update'] = null;
-    const otherVersion = await getOtherVersionAdoption(organizationId, referenceId);
+    const otherVersion = await reads.otherVersion(referenceId);
     if (otherVersion) {
       const gymDrill = await queryOne<{ lineage_id: string; lineage_active: boolean }>(
         `select d.lineage_id,

@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { W } from './words';
 
 /**
@@ -12,6 +13,9 @@ export function StepLine({
   name,
   open,
   note,
+  sub,
+  flag,
+  detail,
   onToggle,
   onFullDrill,
 }: {
@@ -19,20 +23,28 @@ export function StepLine({
   name: string;
   open: boolean;
   note?: string;
+  /** The small line under the name; with no minutes it defaults to "You set the time". */
+  sub?: string;
+  /** Said on the line itself, open or not ("Its drill was withdrawn."). */
+  flag?: string;
+  /** What opens under the line, in place of `note` (the plan's own labelled lines). */
+  detail?: ReactNode;
   onToggle?: () => void;
   onFullDrill?: () => void;
 }) {
+  const small = sub ?? (minutes == null ? W.youSetTime : null);
   const inner = (
     <>
       <b className="cb-step__min">{minutes == null ? <span aria-hidden="true">–</span> : minutes}</b>
       <span className="cb-step__name">
         {name}
-        {minutes == null ? <small className="cb-step__free">{W.youSetTime}</small> : null}
+        {small ? <small className="cb-step__free">{small}</small> : null}
+        {flag ? <small className="cb-step__free cb-step__flag">{flag}</small> : null}
       </span>
     </>
   );
   /* A line opens only when it has something to show; otherwise it is not a button (no press that does nothing). */
-  const opens = !!onToggle && !!(note || onFullDrill);
+  const opens = !!onToggle && !!(note || detail || onFullDrill);
   return (
     <li className="cb-step">
       {opens ? (
@@ -44,7 +56,7 @@ export function StepLine({
       )}
       {opens && open ? (
         <div className="cb-step__det">
-          {note ? <p>{note}</p> : null}
+          {detail ?? (note ? <p>{note}</p> : null)}
           {onFullDrill ? (
             <button type="button" className="cb-chalk-btn" onClick={onFullDrill}>
               {W.fullDrill}
