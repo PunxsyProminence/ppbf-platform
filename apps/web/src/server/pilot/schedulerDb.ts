@@ -825,7 +825,8 @@ export type ClassEditRefusal =
   | 'private_session_fields'
   | 'attendance_taken'
   | 'session_tied'
-  | 'capacity_below';
+  | 'capacity_below'
+  | 'time_passed';
 
 type ClassEditField = keyof ClassEditFields;
 const CLASS_EDIT_FIELDS: readonly ClassEditField[] = ['title', 'start_at', 'end_at', 'location', 'capacity', 'coach_account_id'];
@@ -886,6 +887,10 @@ export function classEditRefusal(
   );
   if (who) return who;
   if (facts.isPrivateSession && !actor.isOffice) return 'private_session_office';
+  // 36-F5 (App Overwatch on #2738): a class that already holds every value sent is unchanged,
+  // before the stale-form check, so pressing Save again after a lost reply is never told its
+  // own change was "changed by someone else". Nothing is written.
+  if (changedClassFields(facts.current, next).length === 0) return null;
   // A stale form first (reviewer 1): a coach whose class the office handed on
   // since the form opened is shown the new values, not told they cannot re-coach it.
   if (changedClassFields(opened, facts.current).length > 0) return 'changed';
@@ -894,7 +899,12 @@ export function classEditRefusal(
   if (facts.isPrivateSession && changed.some((field) => field === 'title' || field === 'capacity' || field === 'coach_account_id')) {
     return 'private_session_fields';
   }
-  if (changed.length === 0) return null;
+  // 36-F4 (App Overwatch on #2738): a class moved to a time already over could never be moved
+  // back (it would read ended). An edit that moves the start or end must end after now, by the
+  // database clock read under the lock. An edit that leaves the times alone is judged as before.
+  if ((changed.includes('start_at') || changed.includes('end_at')) && Date.parse(next.end_at) <= facts.nowMs) {
+    return 'time_passed';
+  }
   if (facts.attendanceTaken) return 'attendance_taken';
   if (facts.sessionTied && (changed.includes('start_at') || changed.includes('end_at'))) return 'session_tied';
   if (changed.includes('capacity') && next.capacity < facts.registered) return 'capacity_below';

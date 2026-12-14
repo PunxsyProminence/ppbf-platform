@@ -28,11 +28,9 @@ import type { SharePointConfig } from './sharepoint'
 // document would quietly stop going there. Intent-then-validate makes a
 // half-configured destination LOUD, which is the whole point of this file.
 //
-// SINGLE SOURCE OF TRUTH. pilotOpsReadiness.ts used to mirror the required
-// variable list with a comment admitting the hazard ("if config.ts adds a
-// required variable, add it here too"). It now calls
-// describeDocumentIngestDestinations() instead, so the readiness report and
-// the thing it reports on cannot drift apart.
+// SINGLE SOURCE OF TRUTH. The required variable list lives here and nowhere
+// else; describeDocumentIngestDestinations() reports it and getPipelineConfig()
+// enforces it, so the report and the gate cannot drift apart.
 
 export type DocumentIngestDestinationName = 'dataverse' | 'sharepoint' | 'googleDrive'
 

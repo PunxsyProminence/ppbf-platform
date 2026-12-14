@@ -161,3 +161,63 @@ describe('a private session (Q2 = A)', () => {
       .toBe('private_session_fields');
   });
 });
+
+describe('36-F4: a moved time must still be to come (App Overwatch on #2738)', () => {
+  const at = (ms: number) => new Date(ms).toISOString();
+
+  test('moving the start or end so the class ends at or before now is refused, by the clock read under the lock', () => {
+    const intoPast = { ...CLASS, start_at: at(NOW - 2 * HOUR), end_at: at(NOW - HOUR) };
+    expect(classEditRefusal(office, facts(), CLASS, intoPast)).toBe('time_passed');
+    const endsNow = { ...CLASS, start_at: at(NOW - HOUR), end_at: at(NOW) };
+    expect(classEditRefusal(office, facts(), CLASS, endsNow)).toBe('time_passed');
+    // Only the end moved, back to before now.
+    expect(classEditRefusal(office, facts({ nowMs: Date.parse(CLASS.start_at) + 1 }), CLASS, { ...CLASS, end_at: at(Date.parse(CLASS.start_at) + 1) }))
+      .toBe('time_passed');
+  });
+
+  test('a moved time that ends after now is allowed, even one that has started', () => {
+    expect(classEditRefusal(office, facts(), CLASS, { ...CLASS, start_at: at(NOW - HOUR), end_at: at(NOW + 1) })).toBeNull();
+  });
+
+  test('"now" is the database clock in the facts, not this machine\'s clock', () => {
+    // The same edit, judged by two database clocks.
+    const next = { ...CLASS, start_at: at(NOW + HOUR), end_at: at(NOW + 2 * HOUR) };
+    expect(classEditRefusal(office, facts(), CLASS, next)).toBeNull();
+    expect(classEditRefusal(office, facts({ nowMs: NOW + 2 * HOUR }), CLASS, next)).toBe('time_passed');
+  });
+
+  test('a time already passed is answered before attendance taken or a tied session (both refusals, nothing written)', () => {
+    const intoPast = { ...CLASS, start_at: at(NOW - 2 * HOUR), end_at: at(NOW - HOUR) };
+    expect(classEditRefusal(office, facts({ attendanceTaken: true }), CLASS, intoPast)).toBe('time_passed');
+    expect(classEditRefusal(office, facts({ sessionTied: true }), CLASS, intoPast)).toBe('time_passed');
+  });
+
+  test('an edit that leaves the times alone is judged as before: a running class changes its place', () => {
+    const running = facts({ nowMs: Date.parse(CLASS.start_at) + 1 });
+    expect(classEditRefusal(office, running, CLASS, { ...CLASS, location: 'Ring two' })).toBeNull();
+  });
+});
+
+describe('36-F5: a class that already holds what was sent is unchanged (App Overwatch on #2738)', () => {
+  test('a second press after a lost reply, on the form opened before the first, is unchanged, not changed', () => {
+    // The first press saved retitled; its answer was lost. The form still carries CLASS as opened.
+    const afterFirst = facts({ current: retitled });
+    expect(classEditRefusal(office, afterFirst, CLASS, retitled)).toBeNull();
+    expect(classEditRefusal(ownCoach, afterFirst, CLASS, retitled)).toBeNull();
+  });
+
+  test('a stale form that sends anything else is still answered as changed', () => {
+    const afterFirst = facts({ current: retitled });
+    expect(classEditRefusal(office, afterFirst, CLASS, { ...retitled, location: 'Ring two' })).toBe('changed');
+    expect(classEditRefusal(office, afterFirst, CLASS, CLASS)).toBe('changed');
+  });
+
+  test('the checks on who may edit still come first', () => {
+    const afterFirst = facts({ current: retitled });
+    expect(classEditRefusal(otherCoach, afterFirst, CLASS, retitled)).toBe('not_class_coach');
+    expect(classEditRefusal(ownCoach, { ...afterFirst, nowMs: Date.parse(CLASS.start_at) }, CLASS, retitled)).toBe('started');
+    expect(classEditRefusal(ownCoach, { ...afterFirst, isPrivateSession: true }, CLASS, retitled)).toBe('private_session_office');
+    expect(classEditRefusal(office, { ...afterFirst, status: 'cancelled' }, CLASS, retitled)).toBe('cancelled');
+    expect(classEditRefusal(office, { ...afterFirst, ended: true }, CLASS, retitled)).toBe('ended');
+  });
+});

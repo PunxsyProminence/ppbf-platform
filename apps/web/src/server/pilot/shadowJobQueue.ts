@@ -35,7 +35,7 @@ import type { ShadowSessionType } from './shadowRouter';
  * cannot see a job enqueued a second later; this makes the guarantee a
  * property of the payload instead of a property of timing.
  */
-export const SHADOW_CONTEXT_CONTRACT_VERSION = 53;
+export const SHADOW_CONTEXT_CONTRACT_VERSION = 54;
 // 5: #1176 -- Film Study analysis now also checks every tagged athlete's
 // consent before enqueueing (shadow/video-analysis route).
 // 6: Film Study's consent check moved to filmStudyConsent.ts: photo-only and
@@ -325,6 +325,7 @@ export const SHADOW_CONTEXT_CONTRACT_FINGERPRINTS: readonly { version: number; s
   // FIX-PRIV item 3 (Q3 A on #2458): recent topics withheld from prompts while locked.
   { version: 52, sha256: 'f8f74e11f52e21fdc1dd94b40cfb52edd308b0a4cd24c006a8b8dc20a25041c1' },
   { version: 53, sha256: '7b32844fdadec0bac2047031f294bba9968eea8b428831edb5013f67ccc56651' },
+  { version: 54, sha256: '58b56702276f3e9429eb989a04c4dc05599b3673b8ef55a297e8ebcf3f333567' },
 ];
 
 export type JobStatus = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';

@@ -179,6 +179,89 @@ const ATTENDANCE_STATUS_WORDS: Readonly<Record<SchedulerAttendance['status'], st
   excused: 'Excused',
 };
 
+/* EDIT CLASS (CLASSEDIT-1 PR b, 12B-F11). The six fields edit_class takes, as
+   sent: times as the server stored them (what the form opened on) or as typed
+   on the gym's clock (toIso reads a typed time as gym time). */
+type ClassEditValues = {
+  title: string;
+  start_at: string;
+  end_at: string;
+  location: string;
+  capacity: number;
+  coach_account_id: string;
+};
+
+type ClassEditForm = {
+  classId: string;
+  isPrivateSession: boolean;
+  /** What the form was opened on: compared by the server (a stale form is refused as changed). */
+  opened: ClassEditValues;
+  /** The opened times as the time fields first show them, so an untouched time is sent as stored. */
+  startLocal: string;
+  endLocal: string;
+  title: string;
+  start: string;
+  end: string;
+  location: string;
+  capacity: string;
+  coachId: string;
+};
+
+function classEditFormFor(classId: string, isPrivateSession: boolean, values: ClassEditValues): ClassEditForm {
+  const startLocal = gymDateTimeLocalValue(values.start_at);
+  const endLocal = gymDateTimeLocalValue(values.end_at);
+  return {
+    classId,
+    isPrivateSession,
+    opened: values,
+    startLocal,
+    endLocal,
+    title: values.title,
+    start: startLocal,
+    end: endLocal,
+    location: values.location,
+    capacity: String(values.capacity),
+    coachId: values.coach_account_id,
+  };
+}
+
+function classEditSent(form: ClassEditForm): ClassEditValues {
+  return {
+    title: form.title,
+    start_at: form.start === form.startLocal ? form.opened.start_at : form.start,
+    end_at: form.end === form.endLocal ? form.opened.end_at : form.end,
+    location: form.location,
+    capacity: Number(form.capacity),
+    coach_account_id: form.coachId,
+  };
+}
+
+/** Whether a class as read shows every value an edit sent (times as instants). */
+function classShowsEdit(item: SchedulerClass, sent: ClassEditValues): boolean {
+  const sameInstant = (stored: string, asSent: string) => {
+    const a = parseInstantAsGymTime(stored)?.getTime();
+    const b = parseInstantAsGymTime(asSent)?.getTime();
+    return a !== undefined && a === b;
+  };
+  return item.title === sent.title.trim()
+    && item.location === sent.location.trim()
+    && item.capacity === sent.capacity
+    && item.coach_account_id === sent.coach_account_id
+    && sameInstant(item.start_at, sent.start_at)
+    && sameInstant(item.end_at, sent.end_at);
+}
+
+/* After a saved edit (PROPOSED copy). moved_up: waitlisted athletes a raised
+   capacity seated (CLASSEDIT-1 Q3 = A). */
+function classEditSavedWords(changed: boolean, movedUp: number): string {
+  // Unchanged: the class already holds every value sent, a second press after a lost reply
+  // included (36-F5), so the words say what the class holds, not that nothing was saved.
+  if (!changed) return 'Nothing was changed: the class already shows these values.';
+  if (movedUp === 1) return 'Class changed. 1 athlete moved up from the waitlist.';
+  if (movedUp > 1) return `Class changed. ${movedUp} athletes moved up from the waitlist.`;
+  return 'Class changed.';
+}
+
 function registrationLine(athlete: string, classTitle: string, status: SchedulerRegistration['status']): string {
   if (status === 'waitlisted') return `${athlete} is on the waitlist for ${classTitle}`;
   if (status === 'cancelled') return `Registration cancelled: ${athlete}, ${classTitle}`;
@@ -600,6 +683,10 @@ export default function SchedulerPage() {
   // The coaching requests the last good schedule read returned (SCHED-2 31B-F5), for runAction's
   // read after a lost answer.
   const lastReadRequests = useRef<SchedulerCoachingRequest[] | null>(null);
+  // The classes the last good schedule read returned, for the read after an edit's lost answer.
+  const lastReadClasses = useRef<SchedulerClass[] | null>(null);
+  // The class being edited (CLASSEDIT-1 PR b), or null.
+  const [classEdit, setClassEdit] = useState<ClassEditForm | null>(null);
   const loadSchedulerState = useCallback(async (options?: { quiet?: boolean; background?: boolean }) => {
     loadsRunning.current += 1;
     // One reading of the clock per load, for the page's clock and its "today" alike.
@@ -632,6 +719,7 @@ export default function SchedulerPage() {
       }
 
       setClasses(scheduler.classes || []);
+      lastReadClasses.current = scheduler.classes || [];
       setRegistrations(scheduler.registrations || []);
       setViewerIsAdult(scheduler.viewer_is_adult === true);
       setCoachingRequests(scheduler.coaching_requests || []);
@@ -845,6 +933,78 @@ export default function SchedulerPage() {
     const query = params.toString();
     window.history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`);
   };
+
+  /* SAVE AN EDITED CLASS (CLASSEDIT-1 PR b, 12B-F11). Its own press, not runAction's, for two
+     answers runAction has no words for:
+     - 409 CLASS_CHANGED: someone changed the class since the form opened. The server's sentence
+       shows, and the form reopens on the class as it is now, so the next press is made on it.
+     - No answer (a dropped connection, a gateway page, or a 5xx: the app's own 500 carries an
+       error string but says nothing of whether the transaction committed): whether it saved is not
+       known. The schedule is read again and the line says what the class shows, never "saved" or
+       "not saved". */
+  async function saveClassEdit(form: ClassEditForm) {
+    if (actionInFlight) return;
+    setActionInFlight(true);
+    setConfirmCancelClassId('');
+    setConfirmRestoreClassId('');
+    setConfirmWithdrawRequestId('');
+    setConfirmCancelRegistrationId('');
+    setActionMessage('');
+    showError('');
+    const sent = classEditSent(form);
+    try {
+      let response: Response | null = null;
+      let result: { ok?: boolean; error?: string; code?: string; changed?: boolean; moved_up?: number; current?: ClassEditValues } = {};
+      try {
+        response = await fetch(`${apiBase()}/api/pilot/scheduler`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'edit_class', class_id: form.classId, ...sent, opened: form.opened }),
+        });
+        result = (await response.json().catch(() => ({}))) as typeof result;
+      } catch {
+        response = null;
+      }
+      const answered = response !== null && response.status < 500 && (result.ok === true || typeof result.error === 'string');
+      if (!answered) {
+        setActionMessage('Not known whether the change was saved. Reading the schedule again.');
+        lastReadClasses.current = null;
+        await loadSchedulerState(LOST_ANSWER_REREAD);
+        // Set by the read above, or still null when it failed (TypeScript cannot see across the await).
+        const read = lastReadClasses.current as SchedulerClass[] | null;
+        const now = read?.find((item) => item.class_id === form.classId);
+        if (!read) {
+          setActionMessage('Not known whether the change was saved: the schedule could not be read again. Check the class before trying again.');
+        } else if (now && classShowsEdit(now, sent)) {
+          setActionMessage('The schedule was read again: the class shows your change.');
+          setClassEdit(null);
+        } else {
+          setActionMessage('The schedule was read again: the class does not show your change.');
+        }
+        return;
+      }
+      if (response?.status === 409 && result.code === 'CLASS_CHANGED' && result.current) {
+        showError(result.error || 'This class was changed by someone else. Here it is now.');
+        setClassEdit(classEditFormFor(form.classId, form.isPrivateSession, result.current));
+        // In the background: a failed read must not replace the server's sentence.
+        await loadSchedulerState(LOST_ANSWER_REREAD);
+        return;
+      }
+      if (!response?.ok || !result.ok) {
+        // A refusal keeps the form as typed, with the server's reason.
+        showError(result.error || 'That did not go through. Check the schedule before trying again.');
+        // The row then shows the class as it is now (cancelled, started), the reason kept.
+        await loadSchedulerState(LOST_ANSWER_REREAD);
+        return;
+      }
+      setActionMessage(classEditSavedWords(result.changed !== false, Number(result.moved_up ?? 0)));
+      setClassEdit(null);
+      await loadSchedulerState({ quiet: true });
+    } finally {
+      setActionInFlight(false);
+    }
+  }
 
   // onAnswered: the server replied, whatever it said (never on a lost request).
   async function runAction(
@@ -1132,6 +1292,12 @@ export default function SchedulerPage() {
      class, past or to come. restore_class refuses anyone else. */
   const showRestore = (item: SchedulerClass) =>
     item.status === 'cancelled' && (role === 'admin' || role === 'organization_admin');
+  /* Edit class (CLASSEDIT-1 PR b): offered where edit_class would take it, by the same rule as
+     Cancel Class (App Overwatch on #2724, Q1), on a class still to come or running. A private
+     session is the office's alone (Q2 = A). The server decides in any case. */
+  const isOffice = role === 'admin' || role === 'organization_admin';
+  const showEdit = (item: SchedulerClass) =>
+    showCancel(item) && classIsUpcoming(item) && (isOffice || !item.coaching_request_id);
   /* OPEN CLASS SCREEN (lane 6C7, U2-6c; app scrub CF-07 and CF-09). Staff reach
      the class screen from each of today's classes that is not cancelled: it
      holds the live session's "Who is here", which marks this class's register.
@@ -1208,6 +1374,91 @@ export default function SchedulerPage() {
   const classTitleById = (classId: string): string => {
     const found = classes.find((x) => x.class_id === classId);
     return (found && classTitle(found)) || classId;
+  };
+  const classWhenById = (classId: string): string => {
+    const found = classes.find((x) => x.class_id === classId);
+    const start = found ? formatGymStamp(found.start_at) : null;
+    const end = found ? formatGymTimeOfDay(found.end_at) : null;
+    return start && end ? `Class time: ${start} - ${end}` : '';
+  };
+
+  /* The edit form under its class row (CLASSEDIT-1 PR b). Create's fields and words; a private
+     session shows only start, end and place (Q2 = A), and only the office picks a coach. Registrations,
+     attendance, the plan and the cover are not on it: an edit keeps them. No message is sent to anyone. */
+  const renderClassEditForm = (form: ClassEditForm) => {
+    const update = (changes: Partial<ClassEditForm>) => setClassEdit((current) => (
+      current && current.classId === form.classId ? { ...current, ...changes } : current
+    ));
+    const id = (field: string) => `edit-class-${field}`;
+    const coachChoices = coachOptions.some((option) => option.account_id === form.opened.coach_account_id)
+      ? coachOptions
+      : [{ account_id: form.opened.coach_account_id, label: staffName(form.opened.coach_account_id) }, ...coachOptions];
+    return (
+      <form
+        className="w-full space-y-[var(--s3)]"
+        aria-label="Edit class"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void saveClassEdit(form);
+        }}
+      >
+        {form.isPrivateSession ? null : (
+          <div>
+            <label htmlFor={id('title')} className="t-label">Class title</label>
+            <input id={id('title')} value={form.title} onChange={(e) => update({ title: e.target.value })} className="input" />
+          </div>
+        )}
+        <div className="grid gap-2 md:grid-cols-2">
+          <div>
+            <label htmlFor={id('start-at')} className="t-label">Class starts</label>
+            <input id={id('start-at')} type="datetime-local" value={form.start} onChange={(e) => update({ start: e.target.value })} className="input" />
+          </div>
+          <div>
+            <label htmlFor={id('end-at')} className="t-label">Class ends</label>
+            <input id={id('end-at')} type="datetime-local" value={form.end} onChange={(e) => update({ end: e.target.value })} className="input" />
+          </div>
+        </div>
+        <div className="grid gap-2 md:grid-cols-2">
+          <div>
+            <label htmlFor={id('location')} className="t-label">Location</label>
+            <input id={id('location')} value={form.location} onChange={(e) => update({ location: e.target.value })} className="input" />
+          </div>
+          {form.isPrivateSession ? null : (
+            <div>
+              <label htmlFor={id('places')} className="t-label">Places in the class</label>
+              <input
+                id={id('places')}
+                type="number"
+                min={1}
+                max={200}
+                value={form.capacity}
+                onChange={(e) => update({ capacity: e.target.value })}
+                className="input"
+              />
+            </div>
+          )}
+        </div>
+        {!form.isPrivateSession && roleCanResolveCoachingRequests(role) ? (
+          <div>
+            <label htmlFor={id('coach')} className="t-label">Class coach</label>
+            <select id={id('coach')} value={form.coachId} onChange={(e) => update({ coachId: e.target.value })} className="select">
+              {coachChoices.map((option) => (
+                <option key={option.account_id} value={option.account_id}>{option.label}</option>
+              ))}
+            </select>
+          </div>
+        ) : null}
+        <p className="t-muted">Registrations and attendance stay with the class. Nobody is sent a message about the change.</p>
+        <div className="flex flex-wrap gap-2">
+          <button type="submit" disabled={actionInFlight} className="btn disabled:opacity-60 disabled:grayscale">
+            Save changes
+          </button>
+          <button type="button" onClick={() => setClassEdit(null)} disabled={actionInFlight} className="btn btn--ghost disabled:opacity-60">
+            Close without saving
+          </button>
+        </div>
+      </form>
+    );
   };
 
   /* One class row, in the upcoming list or under Past and cancelled (#1536).
@@ -1289,6 +1540,28 @@ export default function SchedulerPage() {
             {confirmCancelClassId === item.class_id ? 'Press again to cancel' : 'Cancel Class'}
           </button>
         ) : null}
+        {showEdit(item) && classEdit?.classId !== item.class_id ? (
+          <button
+            type="button"
+            onClick={() => {
+              showError('');
+              setActionMessage('');
+              setClassEdit(classEditFormFor(item.class_id, Boolean(item.coaching_request_id), {
+                title: item.title,
+                start_at: item.start_at,
+                end_at: item.end_at,
+                location: item.location,
+                capacity: item.capacity,
+                coach_account_id: item.coach_account_id ?? '',
+              }));
+            }}
+            disabled={actionInFlight}
+            className="btn btn--ghost disabled:opacity-60"
+          >
+            Edit class
+            <span className="sr-only">: {classTitle(item)}</span>
+          </button>
+        ) : null}
         {showRestore(item) ? (
           <button
             type="button"
@@ -1307,6 +1580,7 @@ export default function SchedulerPage() {
           </button>
         ) : null}
       </div>
+      {classEdit?.classId === item.class_id ? renderClassEditForm(classEdit) : null}
       {showRestore(item) && confirmRestoreClassId === item.class_id ? (
         // PROPOSED copy (lane LRC), the cancel's confirm read backwards.
         <p className="t-body w-full" role="status">
@@ -2009,6 +2283,11 @@ export default function SchedulerPage() {
                             item.status,
                           )}
                         </p>
+                        {/* The class's time as read now, so a moved class shows its new time on
+                            every booking line, a family's own included (CLASSEDIT-1 PR b). */}
+                        {classWhenById(item.class_id) ? (
+                          <p className="text-[color:var(--bone-300)]">{classWhenById(item.class_id)}</p>
+                        ) : null}
                         {item.parent_review_applies === false ? null : (
                           <p className="text-[color:var(--bone-300)]">Parent reviewed: {item.parent_reviewed ? 'Yes' : 'No'}</p>
                         )}
