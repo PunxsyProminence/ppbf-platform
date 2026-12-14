@@ -235,6 +235,7 @@ export default function StartOnPlan({ trackId }: { readonly trackId: string }) {
           type="date"
           value={startsOn}
           onChange={(event) => setStartsOn(event.target.value)}
+          disabled={busy}
           className="input"
         />
       </div>

@@ -6,6 +6,7 @@ import { writePilotAuditEvent } from './audit';
 import type { PilotRole } from './contracts';
 import { query, queryOne, withTransaction } from './db';
 import { lockTieableClass, type TieableClassPlan } from './sessionRunClass';
+import { SESSION_RUN_DEFAULT_NIGHT, sessionRunNight } from './sessionRunNight';
 
 // The delivery side of a session script. sessionScripts.ts reads the plan; this module writes what
 // is happening to it right now, into pilot.session_script_runs.
@@ -83,12 +84,22 @@ export class SessionScriptRunError extends Error {
   }
 }
 
-const RUN_COLUMNS = `
-  organization_id, run_id, script_id, script_version, activity_id,
-  delivered_by_account_id, delivered_on, athletes_present, blocks_completed,
-  reset_protocol_used, deviation_note, what_worked, what_did_not, created_at,
-  run_state, started_at, ended_at, current_block_id, paused_at, paused_seconds, show_on_wall, class_id
-`;
+// delivered_on is read as the night the run was (sessionRunNight.ts), never the stored column bare:
+// a row the old writer dated by the database's UTC day reads as the gym's day it started.
+const RUN_COLUMN_NAMES = [
+  'organization_id', 'run_id', 'script_id', 'script_version', 'activity_id',
+  'delivered_by_account_id', 'delivered_on', 'athletes_present', 'blocks_completed',
+  'reset_protocol_used', 'deviation_note', 'what_worked', 'what_did_not', 'created_at',
+  'run_state', 'started_at', 'ended_at', 'current_block_id', 'paused_at', 'paused_seconds', 'show_on_wall', 'class_id',
+];
+function runColumns(alias?: string): string {
+  return RUN_COLUMN_NAMES.map((column) =>
+    column === 'delivered_on'
+      ? `${sessionRunNight(alias)} as delivered_on`
+      : alias ? `${alias}.${column}` : column,
+  ).join(', ');
+}
+const RUN_COLUMNS = runColumns();
 
 // Elapsed is derived, never stored: storing it would go stale the moment nobody was writing.
 // While paused, the clock is frozen at the moment the pause began rather than continuing to run.
@@ -456,7 +467,7 @@ async function insertLiveRun(
          run_state, started_at, current_block_id, paused_seconds, class_id
        ) values (
          $1, $2, $3, $4, $5,
-         $6, coalesce($7::date, current_date), $8,
+         $6, coalesce($7::date, ${SESSION_RUN_DEFAULT_NIGHT}), $8,
          'in_progress', now(), $9, 0, $10
        )
        returning ${RUN_COLUMNS}`,
@@ -1127,14 +1138,14 @@ export async function listSettledRunsForScript(
              and requested.script_id = $2
         )
         and (run_state is null or run_state in ('completed', 'abandoned'))
-      order by delivered_on desc, created_at desc
+      order by ${sessionRunNight()} desc, created_at desc
       limit $3`,
     [organizationId, scriptId, limit],
   );
 }
 
 // The same columns qualified to the run alias, for the read below that joins the script.
-const RUN_COLUMNS_QUALIFIED = RUN_COLUMNS.split(',').map((column) => `r.${column.trim()}`).join(', ');
+const RUN_COLUMNS_QUALIFIED = runColumns('r');
 
 /** A settled run with the name of the plan it was delivered from (null for a plain session). */
 export interface SettledSessionRun extends SessionScriptRunRow {

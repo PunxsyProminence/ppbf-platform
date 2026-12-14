@@ -1105,6 +1105,51 @@ describe('the class register does not reach past the register', () => {
     });
   });
 
+  // 18A-F5 (CLASSEDIT-1 PR c): a staff mark with no note keeps the stored one; note: '' erases.
+  test('18A-F5: a staff mark that sends no note keeps the stored note; a new row still gets an empty one', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-coach-1' }));
+    mockQueryOne.mockResolvedValueOnce(null);
+
+    await POST(jsonRequest({ action: 'attendance_checkin', class_id: 'class-1', athlete_id: 'ATH-1', status: 'absent' }));
+
+    expect(mockUpsertAttendance).toHaveBeenCalledWith('org-1', expect.objectContaining({ athlete_id: 'ATH-1', status: 'absent', note: '' }), {
+      keepExistingNote: true,
+    });
+  });
+
+  test('18A-F5: a staff mark that sends an empty note erases on purpose', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-coach-1' }));
+    mockQueryOne.mockResolvedValueOnce(null);
+
+    await POST(jsonRequest({ action: 'attendance_checkin', class_id: 'class-1', athlete_id: 'ATH-1', status: 'present', note: '' }));
+
+    expect(mockUpsertAttendance).toHaveBeenCalledWith('org-1', expect.objectContaining({ athlete_id: 'ATH-1', note: '' }), {
+      keepExistingNote: false,
+    });
+  });
+
+  test('18A-F5: a bulk entry with no note keeps the stored note; one with a note writes it', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-coach-1' }));
+    mockListRegistered.mockResolvedValueOnce(['ATH-1', 'ATH-2']);
+    mockReach.mockResolvedValueOnce(['ATH-1', 'ATH-2']);
+    mockQuery.mockResolvedValue([]);
+
+    await POST(
+      jsonRequest({
+        action: 'bulk_attendance_checkin',
+        class_id: 'class-1',
+        entries: [
+          { athlete_id: 'ATH-1', status: 'present' },
+          { athlete_id: 'ATH-2', status: 'absent', note: 'Away' },
+        ],
+      }),
+    );
+
+    expect(mockBulkUpsertAttendance).toHaveBeenCalledWith('org-1', expect.any(Array), {
+      keepExistingNoteFor: ['ATH-1'],
+    });
+  });
+
   test('bulk keeps the stored note for every athlete beyond reach, and only those', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-coach-1' }));
     mockListRegistered.mockResolvedValueOnce(['ATH-1', 'ATH-NOT-MINE']);
@@ -1116,8 +1161,9 @@ describe('the class register does not reach past the register', () => {
         action: 'bulk_attendance_checkin',
         class_id: 'class-1',
         entries: [
-          { athlete_id: 'ATH-1', status: 'present' },
-          { athlete_id: 'ATH-NOT-MINE', status: 'absent' },
+          // A note sent (empty, on purpose) for the athlete the coach reaches: written (18A-F5).
+          { athlete_id: 'ATH-1', status: 'present', note: '' },
+          { athlete_id: 'ATH-NOT-MINE', status: 'absent', note: '' },
         ],
       }),
     );
