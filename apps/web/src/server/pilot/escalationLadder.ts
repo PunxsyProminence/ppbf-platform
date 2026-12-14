@@ -679,18 +679,23 @@ interface BoardEscalationSummaryRow {
  * compliance.ts:getOrganizationViolationSummary's audience:'board' path
  * exactly. A count below BOARD_MINIMUM_COHORT_SIZE distinct athletes comes
  * back 'insufficient_data', never a small real number.
+ *
+ * "Open" here means NOT RESOLVED YET: 'open' and 'acknowledged' both count,
+ * in the totals and the distinct-athlete counts (SAFEQUEUE-1). An escalation
+ * someone has seen and nobody has resolved was counted nowhere before, so the
+ * board could read that none was open while one waited. The field names stay.
  */
 export async function getBoardEscalationSummary(organizationId: string): Promise<BoardEscalationSummary> {
   const row = await queryOne<BoardEscalationSummaryRow>(
     `select
-       count(*) filter (where severity = 'critical' and status = 'open') as open_critical,
-       count(distinct athlete_id) filter (where severity = 'critical' and status = 'open') as open_critical_athletes,
-       count(*) filter (where severity = 'high' and status = 'open') as open_high,
-       count(distinct athlete_id) filter (where severity = 'high' and status = 'open') as open_high_athletes,
-       count(*) filter (where severity = 'moderate' and status = 'open') as open_moderate,
-       count(distinct athlete_id) filter (where severity = 'moderate' and status = 'open') as open_moderate_athletes,
-       count(*) filter (where severity = 'low' and status = 'open') as open_low,
-       count(distinct athlete_id) filter (where severity = 'low' and status = 'open') as open_low_athletes
+       count(*) filter (where severity = 'critical' and status in ('open', 'acknowledged')) as open_critical,
+       count(distinct athlete_id) filter (where severity = 'critical' and status in ('open', 'acknowledged')) as open_critical_athletes,
+       count(*) filter (where severity = 'high' and status in ('open', 'acknowledged')) as open_high,
+       count(distinct athlete_id) filter (where severity = 'high' and status in ('open', 'acknowledged')) as open_high_athletes,
+       count(*) filter (where severity = 'moderate' and status in ('open', 'acknowledged')) as open_moderate,
+       count(distinct athlete_id) filter (where severity = 'moderate' and status in ('open', 'acknowledged')) as open_moderate_athletes,
+       count(*) filter (where severity = 'low' and status in ('open', 'acknowledged')) as open_low,
+       count(distinct athlete_id) filter (where severity = 'low' and status in ('open', 'acknowledged')) as open_low_athletes
      from pilot.safety_escalations
      where organization_id = $1`,
     [organizationId],

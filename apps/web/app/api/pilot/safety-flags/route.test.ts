@@ -6,7 +6,7 @@ import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import {
   getSafetyFlagById,
-  listOpenSafetyFlags,
+  listOpenSafetyFlagsWithSubjects,
   raiseSafetyFlag,
   resolveSafetyFlag,
 } from '@/src/server/pilot/safetyFlags';
@@ -60,7 +60,7 @@ jest.mock('@/src/server/pilot/http', () => ({
 jest.mock('@/src/server/pilot/safetyFlags', () => ({
   ...jest.requireActual('@/src/server/pilot/safetyFlags'),
   getSafetyFlagById: jest.fn(),
-  listOpenSafetyFlags: jest.fn(),
+  listOpenSafetyFlagsWithSubjects: jest.fn(),
   raiseSafetyFlag: jest.fn(),
   resolveSafetyFlag: jest.fn(),
 }));
@@ -71,7 +71,8 @@ const mockRequirePrincipal = jest.mocked(requirePrincipal);
 const mockCoachReaches = assertCoachReachesAthlete as jest.Mock;
 const mockAccessibleAthleteIds = accessibleAthleteIds as jest.Mock;
 const mockGetFlagById = getSafetyFlagById as jest.Mock;
-const mockListOpenFlags = listOpenSafetyFlags as jest.Mock;
+// The GET reads its rows (with the facts that name their subject) here.
+const mockListOpenFlags = listOpenSafetyFlagsWithSubjects as jest.Mock;
 const mockRaise = raiseSafetyFlag as jest.Mock;
 const mockResolve = resolveSafetyFlag as jest.Mock;
 const mockAudit = writePilotAuditEvent as jest.Mock;
@@ -158,7 +159,7 @@ describe('GET /api/pilot/safety-flags athlete scope', () => {
     expect(res.status).toBe(200);
     expect(mockCoachReaches).toHaveBeenCalledWith('org-1', 'ATH-MINE');
     expect(mockListOpenFlags).toHaveBeenCalledWith('org-1', expect.objectContaining({ athleteId: 'ATH-MINE' }));
-    expect((await res.json()).flags).toEqual([mine]);
+    expect((await res.json()).flags).toEqual([{ ...mine, subject_label: expect.any(String) }]);
   });
 
   test("a coach naming another gym's athlete is refused, and the queue is never read", async () => {
@@ -244,7 +245,8 @@ describe('GET /api/pilot/safety-flags athlete scope', () => {
       const res = await get('?severity=blocking_display');
 
       expect(res.status).toBe(200);
-      expect((await res.json()).flags).toEqual(wholeGym);
+      // The same rows, each with who it is about in words (SAFEQUEUE-1).
+      expect((await res.json()).flags).toEqual(wholeGym.map((row) => ({ ...row, subject_label: expect.any(String) })));
       // No per-athlete narrowing for an admin, on either path.
       expect(mockAccessibleAthleteIds).not.toHaveBeenCalled();
       expect(mockCoachReaches).not.toHaveBeenCalled();

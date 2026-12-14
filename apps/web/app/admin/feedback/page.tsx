@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import { FEEDBACK_ACKNOWLEDGEMENT } from '@/lib/feedbackWording';
@@ -46,6 +46,32 @@ interface FeedbackItem {
 
 type Scope = 'organization' | 'platform';
 
+/** Open means a person still has something to do; a closed report is done or declined. */
+const OPEN_STATUSES: ReadonlySet<TriageStatus> = new Set<TriageStatus>(['new', 'triaged', 'planned']);
+const CLOSED_SHOWN = 100;
+const REQUEST_DEADLINE_MS = 20_000;
+
+type Answer = { kind: 'answered'; ok: boolean; status: number; body: unknown } | { kind: 'lost' };
+
+/** One request under one deadline, the body included. A dropped connection or the deadline is 'lost': not known. */
+async function requestWithDeadline(url: string, init: RequestInit): Promise<Answer> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_DEADLINE_MS);
+  try {
+    const response = await fetch(url, { ...init, signal: controller.signal });
+    const body: unknown = await response.json().catch(() => undefined);
+    if (controller.signal.aborted) return { kind: 'lost' };
+    return { kind: 'answered', ok: response.ok, status: response.status, body };
+  } catch {
+    return { kind: 'lost' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** What became of one triage save: the card shows the line, and clears its note only when it landed. */
+interface TriageResult { landed: boolean; line: string }
+
 function formatWhen(value: string): string {
   const parsed = Date.parse(value);
   return formatGymStamp(parsed) ?? value;
@@ -67,7 +93,7 @@ function triageBadge(status: TriageStatus): { className: string; glyph: string }
 interface SubmissionCardProps {
   readonly item: FeedbackItem;
   readonly scope: Scope;
-  readonly onTriage: (submissionId: string, status: TriageStatus, note: string) => Promise<void>;
+  readonly onTriage: (submissionId: string, status: TriageStatus, note: string) => Promise<TriageResult>;
 }
 
 function SubmissionCard({ item, scope, onTriage }: SubmissionCardProps) {
@@ -75,6 +101,10 @@ function SubmissionCard({ item, scope, onTriage }: SubmissionCardProps) {
   const [status, setStatus] = useState<TriageStatus>(item.triage_status);
   const [note, setNote] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  // Set before the first await, so a second press that lands before React re-renders sends nothing.
+  const savingRef = useRef(false);
+  // The answer to this card's last save, shown on this card and nowhere else.
+  const [answerLine, setAnswerLine] = useState('');
 
   const statusBadge = triageBadge(item.triage_status);
 
@@ -160,19 +190,35 @@ function SubmissionCard({ item, scope, onTriage }: SubmissionCardProps) {
             placeholder="What was done about it"
             className="textarea h-20"
           />
+          {/* aria-disabled, not disabled: a disabled button drops focus to the top of the page. */}
           <button
             type="button"
-            disabled={isSaving}
+            aria-disabled={isSaving}
+            aria-busy={isSaving}
             onClick={() => {
+              if (savingRef.current) return;
+              savingRef.current = true;
               setIsSaving(true);
-              void onTriage(item.submission_id, status, note)
-                .then(() => setNote(''))
-                .finally(() => setIsSaving(false));
+              setAnswerLine('');
+              const sent = note;
+              void onTriage(item.submission_id, status, sent)
+                .then((result) => {
+                  setAnswerLine(result.line);
+                  // Only a save that landed clears the note, and only if the box still holds what was sent.
+                  if (result.landed) setNote((current) => (current === sent ? '' : current));
+                })
+                .finally(() => {
+                  savingRef.current = false;
+                  setIsSaving(false);
+                });
             }}
-            className="btn w-full disabled:cursor-not-allowed disabled:opacity-50"
+            className="btn w-full"
           >
             {isSaving ? 'Saving…' : 'Save Triage'}
           </button>
+          {answerLine ? (
+            <p role="status" className="text-[length:var(--t-sm)] font-semibold text-[color:var(--bone-100)]">{answerLine}</p>
+          ) : null}
         </div>
       ) : null}
     </article>
@@ -181,84 +227,132 @@ function SubmissionCard({ item, scope, onTriage }: SubmissionCardProps) {
 
 export default function FeedbackTriagePage() {
   const [scope, setScope] = useState<Scope>('organization');
-  const [items, setItems] = useState<FeedbackItem[]>([]);
+  // Open reports (the gym's view), or the owner's whole cross-gym list.
+  const [items, setItemsState] = useState<FeedbackItem[]>([]);
+  // The gym's newest closed reports, behind "Show closed"; and whether there are more than those.
+  const [closed, setClosedState] = useState<FeedbackItem[]>([]);
+  const [closedMore, setClosedMore] = useState(false);
+  const [showClosed, setShowClosed] = useState(false);
+  const itemsRef = useRef<FeedbackItem[]>([]);
+  const closedRef = useRef<FeedbackItem[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
-  const [message, setMessage] = useState('');
+  const newestRead = useRef(0);
+
+  const setLists = useCallback((nextItems: FeedbackItem[], nextClosed: FeedbackItem[]) => {
+    itemsRef.current = nextItems;
+    closedRef.current = nextClosed;
+    setItemsState(nextItems);
+    setClosedState(nextClosed);
+  }, []);
+
+  /** Reads the queue; reads are numbered and only the newest is shown. A 2xx without its lists is a failed read. */
+  const load = useCallback(async (): Promise<'shown' | 'failed' | 'stale'> => {
+    const mine = ++newestRead.current;
+    const answer = await requestWithDeadline(`${apiBase()}/api/pilot/feedback/list`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      // queue: the gym's whole open list and its newest closed ones; the owner's answer ignores it.
+      body: JSON.stringify({ queue: true, limit: 100 }),
+    });
+    if (mine !== newestRead.current) return 'stale';
+    const payload = (answer.kind === 'answered' ? answer.body : undefined) as {
+      error?: string;
+      scope?: Scope;
+      items?: unknown;
+      closed?: unknown;
+      closed_more?: unknown;
+    } | undefined;
+    const nextScope: Scope = payload?.scope === 'platform' ? 'platform' : 'organization';
+    const readable = answer.kind === 'answered' && answer.ok && Array.isArray(payload?.items)
+      && (nextScope === 'platform' || Array.isArray(payload?.closed));
+    if (!readable) {
+      setErrorMessage((answer.kind === 'answered' && !answer.ok && payload?.error) || 'Unable to load submissions.');
+      setIsLoaded(true);
+      return 'failed';
+    }
+    setScope(nextScope);
+    setLists(payload?.items as FeedbackItem[], nextScope === 'platform' ? [] : payload?.closed as FeedbackItem[]);
+    setClosedMore(nextScope === 'organization' && payload?.closed_more === true);
+    setErrorMessage('');
+    setIsLoaded(true);
+    return 'shown';
+  }, [setLists]);
 
   useEffect(() => {
     void (async () => {
-      try {
-        const response = await fetch(`${apiBase()}/api/pilot/feedback/list`, {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ limit: 100 }),
-        });
-
-        const payload = (await response.json().catch(() => ({}))) as {
-          error?: string;
-          scope?: Scope;
-          items?: FeedbackItem[];
-        };
-
-        if (!response.ok) {
-          throw new Error(payload.error || 'Unable to load submissions.');
-        }
-
-        setScope(payload.scope === 'platform' ? 'platform' : 'organization');
-        setItems(payload.items ?? []);
-        setErrorMessage('');
-      } catch (error) {
-        setItems([]);
-        setErrorMessage(error instanceof Error ? error.message : 'Unable to load submissions.');
-      } finally {
-        setIsLoaded(true);
-      }
+      await load();
     })();
-  }, []);
+  }, [load]);
 
+  // Every row on the page, wherever it sits; a closed one re-opened from "Show closed" counts as open.
+  const allRows = useMemo(() => [...items, ...closed], [items, closed]);
+  const openSafeguarding = useMemo(
+    () => allRows.filter((item) => item.route === 'safeguarding' && OPEN_STATUSES.has(item.triage_status)).length,
+    [allRows],
+  );
   const safeguarding = useMemo(() => items.filter((item) => item.route === 'safeguarding'), [items]);
   const product = useMemo(() => items.filter((item) => item.route !== 'safeguarding'), [items]);
+  // A closed report is shown when asked for; one re-opened here stays on screen whatever the control says.
+  const closedShown = useMemo(
+    () => closed.filter((item) => showClosed || OPEN_STATUSES.has(item.triage_status)),
+    [closed, showClosed],
+  );
 
-  async function handleTriage(submissionId: string, status: TriageStatus, note: string) {
-    try {
-      const response = await fetch(`${apiBase()}/api/pilot/feedback/triage`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ submission_id: submissionId, triage_status: status, triage_note: note }),
-      });
+  const statusNow = (submissionId: string): TriageStatus | null =>
+    [...itemsRef.current, ...closedRef.current].find((item) => item.submission_id === submissionId)?.triage_status ?? null;
 
-      const payload = (await response.json().catch(() => ({}))) as {
-        error?: string;
-        updated?: boolean;
-        submission?: { triage_status: TriageStatus; triage_note: string | null };
+  async function handleTriage(submissionId: string, status: TriageStatus, note: string): Promise<TriageResult> {
+    const answer = await requestWithDeadline(`${apiBase()}/api/pilot/feedback/triage`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ submission_id: submissionId, triage_status: status, triage_note: note }),
+    });
+
+    if (answer.kind === 'lost' || answer.status >= 500) {
+      // Not known: read again, then say what the record shows.
+      const read = await load();
+      const now = read === 'failed' ? null : statusNow(submissionId);
+      return {
+        landed: false,
+        line: now
+          ? `Not known whether this was saved. The list was read again: this report reads ${now}. Your note is kept.`
+          : 'Not known whether this was saved, and the list could not show this report. Your note is kept.',
       };
-
-      if (!response.ok) {
-        throw new Error(payload.error || 'Unable to update this submission.');
-      }
-
-      // The route answers 200 with updated=false when no row in this gym
-      // carries that id, so an ok response alone does not mean a disclosure
-      // was actually picked up.
-      if (payload.updated === false || !payload.submission) {
-        throw new Error('That submission is no longer in this gym’s queue, so nothing was changed.');
-      }
-
-      const submission = payload.submission;
-      setItems((current) =>
-        current.map((item) =>
-          item.submission_id === submissionId
-            ? { ...item, triage_status: submission.triage_status, triage_note: submission.triage_note }
-            : item,
-        ),
-      );
-      setMessage(`Marked ${status}.`);
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Unable to update this submission.');
     }
+
+    const payload = answer.body as {
+      error?: string;
+      updated?: boolean;
+      submission?: { triage_status: TriageStatus; triage_note: string | null };
+    } | undefined;
+
+    if (!answer.ok) {
+      return { landed: false, line: payload?.error || 'Unable to update this submission. Your note is kept.' };
+    }
+
+    // The route answers 200 with updated=false when no row in this gym
+    // carries that id, so an ok response alone does not mean a disclosure
+    // was actually picked up.
+    if (payload?.updated === false) {
+      return { landed: false, line: 'That submission is no longer in this gym’s queue, so nothing was changed.' };
+    }
+
+    const submission = payload?.submission;
+    if (!submission) {
+      // A 2xx is a save that landed, whatever its body; the list is read again for what it now holds.
+      void load();
+      return { landed: true, line: `Marked ${status}.` };
+    }
+
+    // The report stays where it is, with its answer, until the list is next read.
+    const update = (rows: FeedbackItem[]) => rows.map((item) => (item.submission_id === submissionId
+      ? { ...item, triage_status: submission.triage_status, triage_note: submission.triage_note }
+      : item));
+    setLists(update(itemsRef.current), update(closedRef.current));
+    return { landed: true, line: `Marked ${submission.triage_status}.` };
   }
 
   return (
@@ -279,7 +373,7 @@ export default function FeedbackTriagePage() {
             <p className="t-body max-w-3xl">
               {scope === 'platform'
                 ? 'Every gym, with the person who wrote each one reduced to their role and their gym. This view shows whether a frustration is one person or a pattern; the gym that received a submission is the one that works it.'
-                : 'Everything this gym has been told, newest first, with anything an athlete wrote about being hurt or frightened at the top.'}
+                : 'Every open report this gym has been told about, with anything an athlete wrote about being hurt or frightened at the top. Closed reports are below.'}
             </p>
             {/* This was the room's one true Law 3 break: --locked-ink as bare
                 text, with no glyph, no uppercase label and no .alert chassis --
@@ -300,11 +394,13 @@ export default function FeedbackTriagePage() {
 
           {safeguarding.length > 0 ? (
             <section className="mt-[var(--s5)]">
+              {/* Counted by status over every row on the page: only open safeguarding reports. None open, no banner. */}
+              {openSafeguarding > 0 ? (
               <div className="mat-leather--raised rounded-[var(--r-lg)] border border-[color:var(--restricted)] px-[var(--s4)] py-[var(--s3)]">
                 <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>
-                  {safeguarding.length === 1
+                  {openSafeguarding === 1
                     ? '1 submission needs a person today'
-                    : `${safeguarding.length} submissions need a person today`}
+                    : `${openSafeguarding} submissions need a person today`}
                 </h2>
                 <p className="t-body mt-[var(--s2)]">
                   An athlete wrote about being hurt, frightened, or not wanting to be here. All they were
@@ -312,6 +408,7 @@ export default function FeedbackTriagePage() {
                   conversation, so they do not know one is coming.
                 </p>
               </div>
+              ) : null}
               <div className="mt-[var(--s4)] grid gap-[var(--s4)]">
                 {safeguarding.map((item) => (
                   <SubmissionCard
@@ -343,11 +440,40 @@ export default function FeedbackTriagePage() {
             </section>
           ) : null}
 
-          {isLoaded && !errorMessage && items.length === 0 ? (
-            <p className="t-body mt-[var(--s6)]">Nobody has sent anything yet.</p>
+          {scope === 'organization' && (closed.length > 0 || closedMore) ? (
+            <section className="mt-[var(--s6)]">
+              <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Closed reports</h2>
+              <button
+                type="button"
+                className="btn btn--ghost mt-[var(--s3)]"
+                aria-expanded={showClosed}
+                onClick={() => setShowClosed((shown) => !shown)}
+              >
+                {showClosed ? 'Hide closed' : 'Show closed'}
+              </button>
+              {showClosed && closedMore ? (
+                <p className="t-body mt-[var(--s3)]">
+                  Showing the newest {CLOSED_SHOWN} closed reports. Older closed reports are not shown here.
+                </p>
+              ) : null}
+              {closedShown.length > 0 ? (
+                <div className="mt-[var(--s4)] grid gap-[var(--s4)]">
+                  {closedShown.map((item) => (
+                    <SubmissionCard
+                      key={item.submission_id}
+                      item={item}
+                      scope={scope}
+                      onTriage={handleTriage}
+                    />
+                  ))}
+                </div>
+              ) : null}
+            </section>
           ) : null}
 
-          {message ? <p className="mt-[var(--s5)] text-[length:var(--t-sm)] font-semibold text-[color:var(--bone-100)]">{message}</p> : null}
+          {isLoaded && !errorMessage && items.length === 0 && closed.length === 0 ? (
+            <p className="t-body mt-[var(--s6)]">Nobody has sent anything yet.</p>
+          ) : null}
 
           <div className="mt-[var(--s6)]">
             <BackHome />

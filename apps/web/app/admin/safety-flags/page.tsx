@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import BackHome from '@/components/BackHome';
 import RoleLink from '@/components/RoleLink';
@@ -29,6 +29,8 @@ interface FlagRow {
   trigger_detail: string;
   evidence_basis: string;
   created_at: string;
+  /** Who the flag is about, in words; worded on the server, never an id. */
+  subject_label?: string;
 }
 
 /*
@@ -197,73 +199,231 @@ function RaiseUnsafeBehaviorForm({ onRaised, onCancel }: { onRaised: () => Promi
   );
 }
 
+const REQUEST_DEADLINE_MS = 20_000;
+
+type Answer = { kind: 'answered'; ok: boolean; status: number; body: unknown } | { kind: 'lost' };
+
+/** One request under one deadline, the body included. A dropped connection or the deadline is 'lost': not known. */
+async function requestWithDeadline(url: string, init: RequestInit): Promise<Answer> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_DEADLINE_MS);
+  try {
+    const response = await fetch(url, { ...init, signal: controller.signal });
+    const body: unknown = await response.json().catch(() => undefined);
+    if (controller.signal.aborted) return { kind: 'lost' };
+    return { kind: 'answered', ok: response.ok, status: response.status, body };
+  } catch {
+    return { kind: 'lost' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+type ResolveDraft = { status: string; resolution: string; note: string };
+
+/** A note typed on a flag that has left the open list: kept on screen until the person puts it away. */
+interface NoteNotSent { flagId: string; about: string; note: string; sent: 'no' | 'unknown' }
+
+function describeFlag(flag: FlagRow | undefined): string {
+  if (!flag) return 'A flag';
+  const unsafeType = unsafeBehaviorLabel(flag.flag_code);
+  const name = unsafeType ? `Unsafe behaviour: ${unsafeType}` : flag.flag_code;
+  return flag.subject_label ? `The flag \u201c${name}\u201d (${flag.subject_label})` : `The flag \u201c${name}\u201d`;
+}
+
 export default function SafetyFlagsBoardPage() {
   const [flags, setFlags] = useState<FlagRow[]>([]);
+  const flagsRef = useRef<FlagRow[]>([]);
   const [loading, setLoading] = useState(true);
+  // Only a read of the list that failed: the counts and the "no open flags" line wait for a good one.
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [resolveDraft, setResolveDraft] = useState<{ flagId: string; status: string; resolution: string; note: string } | null>(null);
+  // One draft per flag (SAFEQUEUE-1): opening flag B never touches flag A's words.
+  const [drafts, setDraftsState] = useState<Record<string, ResolveDraft>>({});
+  const draftsRef = useRef<Record<string, ResolveDraft>>({});
+  // Each flag's own answer line, so A's refusal is shown on A.
+  const [cardLines, setCardLines] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState<ReadonlySet<string>>(new Set());
+  const savingRef = useRef(new Set<string>());
+  // Flags whose resolve answer was lost: if they leave the list, whether the note went is not known.
+  const answerLost = useRef(new Set<string>());
+  const [notSent, setNotSent] = useState<NoteNotSent[]>([]);
+  const [statusLine, setStatusLine] = useState<string | null>(null);
+  const statusRef = useRef<HTMLParagraphElement>(null);
+  const pressedButton = useRef<HTMLElement | null>(null);
+  const [settled, setSettled] = useState(0);
+  // Reads are numbered; only the newest one is shown.
+  const newestRead = useRef(0);
+  const mounted = useRef(true);
   const [raising, setRaising] = useState(false);
 
-  const reload = useCallback(async (signal?: AbortSignal) => {
-    const response = await fetch(`${apiBase()}/api/pilot/safety-flags`, {
-      method: 'GET',
-      credentials: 'include',
-      signal,
+  const setDrafts = useCallback((next: Record<string, ResolveDraft>) => {
+    draftsRef.current = next;
+    setDraftsState(next);
+  }, []);
+  const setCardLine = useCallback((flagId: string, line: string | null) => {
+    setCardLines((current) => {
+      const next = { ...current };
+      if (line) next[flagId] = line; else delete next[flagId];
+      return next;
     });
-    if (!response.ok) throw new Error('Unable to load open safety flags.');
-    const payload = (await response.json()) as { flags?: FlagRow[] };
-    setFlags(payload.flags ?? []);
+  }, []);
+  const setFlagList = useCallback((next: FlagRow[]) => {
+    flagsRef.current = next;
+    setFlags(next);
   }, []);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void (async () => {
-      try {
-        await reload(controller.signal);
-        setErrorMessage(null);
-        setLoading(false);
-      } catch (error) {
-        // An aborted load is the page unmounting, not a failure to report.
-        if (controller.signal.aborted) return;
-        setErrorMessage(error instanceof Error ? error.message : 'Unable to load open safety flags.');
-        setLoading(false);
+  /** Shows a newer list. A draft whose flag has left it is never dropped silently: its note stays on screen. */
+  const showList = useCallback((next: FlagRow[]) => {
+    const before = new Map(flagsRef.current.map((flag) => [flag.flag_id, flag]));
+    const open = new Set(next.map((flag) => flag.flag_id));
+    const kept = { ...draftsRef.current };
+    const left: NoteNotSent[] = [];
+    for (const [flagId, draft] of Object.entries(draftsRef.current)) {
+      // A flag whose resolve is still on its way is left to that resolve's own answer.
+      if (open.has(flagId) || savingRef.current.has(flagId)) continue;
+      delete kept[flagId];
+      if (draft.note.trim()) {
+        left.push({
+          flagId,
+          about: describeFlag(before.get(flagId)),
+          note: draft.note,
+          sent: answerLost.current.has(flagId) ? 'unknown' : 'no',
+        });
       }
+      answerLost.current.delete(flagId);
+    }
+    setFlagList(next);
+    if (left.length > 0) {
+      setDrafts(kept);
+      setNotSent((current) => [...current.filter((item) => !left.some((l) => l.flagId === item.flagId)), ...left]);
+    }
+  }, [setDrafts, setFlagList]);
+
+  /** Reads the open list. A 2xx without the list it promised is a failed read, never an empty one. */
+  const reload = useCallback(async (): Promise<'shown' | 'failed' | 'stale'> => {
+    const mine = ++newestRead.current;
+    const answer = await requestWithDeadline(`${apiBase()}/api/pilot/safety-flags`, {
+      method: 'GET',
+      credentials: 'include',
+    });
+    if (!mounted.current || mine !== newestRead.current) return 'stale';
+    const list = answer.kind === 'answered' && answer.ok
+      ? (answer.body as { flags?: unknown } | undefined)?.flags
+      : undefined;
+    if (!Array.isArray(list)) {
+      setErrorMessage('Unable to load open safety flags.');
+      return 'failed';
+    }
+    showList(list as FlagRow[]);
+    setErrorMessage(null);
+    return 'shown';
+  }, [showList]);
+
+  useEffect(() => {
+    mounted.current = true;
+    void (async () => {
+      await reload();
+      if (mounted.current) setLoading(false);
     })();
-    return () => controller.abort();
+    return () => {
+      mounted.current = false;
+    };
   }, [reload]);
 
-  const handleResolve = async () => {
-    if (!resolveDraft) return;
-    if (!resolveDraft.note.trim()) {
-      setErrorMessage('A note is required on every resolution — it is the learning signal.');
+  // After a resolve settles, if its button has gone and nothing else holds focus, focus the answer line.
+  useEffect(() => {
+    if (settled === 0 || pressedButton.current?.isConnected) return;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    statusRef.current?.focus({ preventScroll: true });
+  }, [settled]);
+
+  const openDraft = (flagId: string) => {
+    setDrafts({ ...draftsRef.current, [flagId]: { status: 'acknowledged', resolution: 'acted_on', note: '' } });
+    setCardLine(flagId, null);
+  };
+  const editDraft = (flagId: string, change: Partial<ResolveDraft>) => {
+    const draft = draftsRef.current[flagId];
+    if (draft) setDrafts({ ...draftsRef.current, [flagId]: { ...draft, ...change } });
+  };
+  const closeDraft = (flagId: string) => {
+    const rest = { ...draftsRef.current };
+    delete rest[flagId];
+    setDrafts(rest);
+    setCardLine(flagId, null);
+  };
+  const markSaving = (flagId: string, on: boolean) => {
+    if (on) savingRef.current.add(flagId); else savingRef.current.delete(flagId);
+    setSaving(new Set(savingRef.current));
+  };
+
+  const handleResolve = async (flagId: string, button: HTMLElement) => {
+    // aria-disabled, not disabled, keeps focus on the button; this guard keeps a second press from sending.
+    if (savingRef.current.has(flagId)) return;
+    const draft = draftsRef.current[flagId];
+    if (!draft) return;
+    if (!draft.note.trim()) {
+      setCardLine(flagId, 'A note is required on every resolution — it is the learning signal.');
       return;
     }
-    setBusyId(resolveDraft.flagId);
-    try {
-      const response = await fetch(`${apiBase()}/api/pilot/safety-flags`, {
-        method: 'PATCH',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          flag_id: resolveDraft.flagId,
-          status: resolveDraft.status,
-          resolution: resolveDraft.resolution,
-          coach_note: resolveDraft.note,
-        }),
-      });
-      if (!response.ok) {
-        const err = (await response.json().catch(() => ({}))) as { error?: string };
-        throw new Error(err.error || `Resolve failed (${response.status})`);
+    pressedButton.current = button;
+    const about = describeFlag(flagsRef.current.find((flag) => flag.flag_id === flagId));
+    markSaving(flagId, true);
+    setCardLine(flagId, null);
+    const answer = await requestWithDeadline(`${apiBase()}/api/pilot/safety-flags`, {
+      method: 'PATCH',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        flag_id: flagId,
+        status: draft.status,
+        resolution: draft.resolution,
+        coach_note: draft.note,
+      }),
+    });
+    markSaving(flagId, false);
+    if (!mounted.current) return;
+
+    if (answer.kind === 'answered' && answer.ok) {
+      // Landed: this flag leaves the list now, before any re-read, and only its own draft goes.
+      answerLost.current.delete(flagId);
+      newestRead.current += 1; // an older read still on its way would put the flag back
+      setFlagList(flagsRef.current.filter((flag) => flag.flag_id !== flagId));
+      const rest = { ...draftsRef.current };
+      delete rest[flagId];
+      setDrafts(rest);
+      setCardLine(flagId, null);
+      setStatusLine(`${about} was resolved.`);
+      setSettled((count) => count + 1);
+      if ((await reload()) === 'failed') {
+        setErrorMessage('The flag was resolved, but the open-flag list could not be loaded again.');
       }
-      setResolveDraft(null);
-      await reload();
-      setErrorMessage(null);
-    } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : 'Unable to resolve the flag.');
-    } finally {
-      setBusyId(null);
+      return;
     }
+
+    if (answer.kind === 'lost' || answer.status >= 500) {
+      answerLost.current.add(flagId);
+      setCardLine(flagId, 'Not known whether this was saved. Reading the list again.');
+      const result = await reload();
+      if (result === 'shown' && flagsRef.current.some((flag) => flag.flag_id === flagId)) {
+        answerLost.current.delete(flagId);
+        setCardLine(flagId, 'Not saved: this flag is still open. Your note is kept.');
+      } else if (result === 'failed') {
+        setCardLine(flagId, 'Not known whether this was saved, and the list could not be read again. Your note is kept.');
+      }
+      setSettled((count) => count + 1);
+      return;
+    }
+
+    const body = answer.body as { error?: string; code?: string } | undefined;
+    if (answer.status === 404 || (answer.status === 409 && body?.code === 'SAFETY_FLAG_NOT_FOUND_OR_NOT_OPEN')) {
+      // Someone else resolved it. The newer list moves the typed note to "not sent".
+      setCardLine(flagId, 'This flag is no longer open. Reading the list again.');
+      await reload();
+      setSettled((count) => count + 1);
+      return;
+    }
+    setCardLine(flagId, body?.error || `Resolve failed (${answer.status}).`);
   };
 
   const counts = {
@@ -319,15 +479,34 @@ export default function SafetyFlagsBoardPage() {
             </div>
           )}
 
+          <p ref={statusRef} tabIndex={-1} role="status" className="t-body mb-[var(--s3)] empty:hidden">{statusLine}</p>
+
+          {notSent.map((item) => (
+            <div key={item.flagId} className="alert alert--warning mb-[var(--s3)]" role="status">
+              <span className="alert-icon" aria-hidden="true">▲</span>
+              <div className="alert-body">
+                <p className="alert-title">No longer open</p>
+                <p className="alert-msg">
+                  {item.about} is no longer open.{' '}
+                  {item.sent === 'no'
+                    ? 'Your note was not sent.'
+                    : 'It is not known whether your note was saved with it.'}
+                </p>
+                <p className="t-body mt-[var(--s2)] [overflow-wrap:anywhere]">{item.note}</p>
+                <button type="button" className="btn btn--ghost mt-[var(--s2)]"
+                  onClick={() => setNotSent((current) => current.filter((other) => other.flagId !== item.flagId))}>
+                  Put away
+                </button>
+              </div>
+            </div>
+          ))}
+
           {raising ? (
             <RaiseUnsafeBehaviorForm
               onCancel={() => setRaising(false)}
               onRaised={async () => {
                 setRaising(false);
-                try {
-                  await reload();
-                  setErrorMessage(null);
-                } catch {
+                if ((await reload()) === 'failed') {
                   // The POST succeeded: say so, so nobody raises it twice.
                   setErrorMessage('The flag was raised, but the open-flag list could not be loaded again.');
                 }
@@ -373,7 +552,9 @@ export default function SafetyFlagsBoardPage() {
                 .map((flag) => {
                   const badge = flagBadge(flag);
                   const unsafeType = unsafeBehaviorLabel(flag.flag_code);
-                  const resolving = resolveDraft?.flagId === flag.flag_id;
+                  const resolveDraft = drafts[flag.flag_id];
+                  const isSaving = saving.has(flag.flag_id);
+                  const cardLine = cardLines[flag.flag_id];
                   return (
                     <li key={flag.flag_id} className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
                       <div className="flex flex-wrap items-center gap-[var(--s3)]">
@@ -382,8 +563,8 @@ export default function SafetyFlagsBoardPage() {
                         </span>
                         <span className={badge.className}><i aria-hidden="true">{badge.glyph}</i>{badge.label}</span>
                         <span className="t-label">{flag.flag_class === 'external_rule' ? 'external rule' : 'system guidance'}</span>
-                        {flag.athlete_id ? (
-                          <span className="t-data" style={{ fontSize: 'var(--t-xs)' }}>Athlete ID {flag.athlete_id}</span>
+                        {flag.subject_label ? (
+                          <span className="t-data" style={{ fontSize: 'var(--t-xs)' }}>{flag.subject_label}</span>
                         ) : null}
                         <span className="t-data" style={{ fontSize: 'var(--t-xs)' }}>raised {formatGymDateShort(flag.created_at) ?? flag.created_at} · {flag.triggered_by.replaceAll('_', ' ')}</span>
                       </div>
@@ -391,12 +572,13 @@ export default function SafetyFlagsBoardPage() {
                         <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>{flag.trigger_detail}</p>
                       ) : null}
 
-                      {resolving ? (
+                      {cardLine ? <p className="t-body mt-[var(--s2)]" role="status">{cardLine}</p> : null}
+                      {resolveDraft ? (
                         <div className="mt-[var(--s3)] grid gap-[var(--s2)] md:max-w-lg">
                           <div className="field">
                             <label className="t-label" htmlFor={`status-${flag.flag_id}`}>Outcome</label>
                             <select id={`status-${flag.flag_id}`} className="select" value={resolveDraft.status}
-                              onChange={(e) => setResolveDraft((d) => d && { ...d, status: e.target.value })}>
+                              onChange={(e) => editDraft(flag.flag_id, { status: e.target.value })}>
                               <option value="acknowledged">Acknowledged</option>
                               {/* The server refuses bypassing an external rule; the client does not offer it. */}
                               {flag.flag_class !== 'external_rule' && <option value="bypassed">Bypassed</option>}
@@ -407,7 +589,7 @@ export default function SafetyFlagsBoardPage() {
                           <div className="field">
                             <label className="t-label" htmlFor={`resolution-${flag.flag_id}`}>Resolution</label>
                             <select id={`resolution-${flag.flag_id}`} className="select" value={resolveDraft.resolution}
-                              onChange={(e) => setResolveDraft((d) => d && { ...d, resolution: e.target.value })}>
+                              onChange={(e) => editDraft(flag.flag_id, { resolution: e.target.value })}>
                               {RESOLUTIONS.map((resolution) => (
                                 <option key={resolution.value} value={resolution.value}>{resolution.label}</option>
                               ))}
@@ -416,19 +598,22 @@ export default function SafetyFlagsBoardPage() {
                           <div className="field">
                             <label className="t-label" htmlFor={`note-${flag.flag_id}`}>Note (required)</label>
                             <textarea id={`note-${flag.flag_id}`} className="input" rows={2} value={resolveDraft.note}
-                              onChange={(e) => setResolveDraft((d) => d && { ...d, note: e.target.value })} />
+                              onChange={(e) => editDraft(flag.flag_id, { note: e.target.value })} />
                           </div>
                           <div className="flex gap-[var(--s2)]">
-                            <button type="button" className="btn" disabled={busyId === flag.flag_id} onClick={() => void handleResolve()}>
-                              {busyId === flag.flag_id ? 'Saving…' : 'Resolve flag'}
+                            <button type="button" className="btn" aria-disabled={isSaving} aria-busy={isSaving}
+                              onClick={(e) => void handleResolve(flag.flag_id, e.currentTarget)}>
+                              {isSaving ? 'Saving…' : 'Resolve flag'}
                             </button>
-                            <button type="button" className="btn btn--ghost" onClick={() => setResolveDraft(null)}>Cancel</button>
+                            {/* Not while saving: the resolve may already be on its way. */}
+                            <button type="button" className="btn btn--ghost" aria-disabled={isSaving}
+                              onClick={() => { if (!savingRef.current.has(flag.flag_id)) closeDraft(flag.flag_id); }}>Cancel</button>
                           </div>
                         </div>
                       ) : (
                         <div className="mt-[var(--s3)]">
                           <button type="button" className="btn btn--ghost"
-                            onClick={() => setResolveDraft({ flagId: flag.flag_id, status: 'acknowledged', resolution: 'acted_on', note: '' })}>
+                            onClick={() => openDraft(flag.flag_id)}>
                             Resolve…
                           </button>
                         </div>

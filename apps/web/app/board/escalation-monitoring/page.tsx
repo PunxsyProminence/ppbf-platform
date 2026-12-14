@@ -47,12 +47,12 @@ function escalationDisplay(
 
   if (metric.status === 'unavailable' || metric.count === null) {
     return {
-      value: 'None open',
-      note: 'No escalation at this severity is currently open. Resolved ladders are not counted here.',
+      value: 'None',
+      note: 'No escalation at this level is waiting to be resolved.',
     };
   }
 
-  return { value: String(metric.count), note: 'Open escalations staff have raised on the ladder.' };
+  return { value: String(metric.count), note: 'Escalations not resolved yet, whether or not someone has seen them.' };
 }
 
 function BoardEscalationMonitoringContent() {
@@ -123,7 +123,8 @@ function BoardEscalationMonitoringContent() {
             <h1 className="font-display text-[length:var(--t-2xl)] font-black text-[color:var(--bone-100)]">Escalation Ladder</h1>
             <div className="mt-[var(--s3)]"><BackHome /></div>
             <p className="t-body max-w-[80ch]">
-              How many safety escalations are open right now, by severity, across the whole organization. The board
+              How many safety escalations are not resolved yet, by severity, across the whole organization, whether or
+              not someone has seen them. The board
               sees counts only: fewer than {minimumCohortSize} athletes in a bucket and the number is suppressed, and
               no name, case, or detail ever reaches this page. Working the ladder itself is the organization
               admin&rsquo;s job.
@@ -147,9 +148,9 @@ function BoardEscalationMonitoringContent() {
             <section className="mat-paper mt-[var(--s5)] rounded-[var(--r-md)] p-[var(--s5)]">
               <h2 className="font-display text-[length:var(--t-sm)] font-black uppercase tracking-[0.08em] text-[color:var(--brass-800)]">Read this zero correctly</h2>
               <p className="mt-[var(--s2)] max-w-[80ch] text-[length:var(--t-sm)] leading-6">
-                No escalation is currently open on the ladder. Escalations are raised by staff, so an empty ladder
-                means nothing is open right now &mdash; it is not a measurement of underlying conditions, and it says
-                nothing about escalations already resolved.
+                No escalation on the ladder is waiting to be resolved. Escalations are raised by staff, so an empty
+                ladder means none is waiting right now &mdash; it is not a measurement of underlying conditions, and it
+                says nothing about escalations already resolved.
               </p>
             </section>
           ) : null}

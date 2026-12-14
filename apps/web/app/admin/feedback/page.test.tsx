@@ -74,12 +74,17 @@ async function renderPage(fetchMock: jest.Mock) {
   await waitFor(() => expect(fetchMock).toHaveBeenCalled());
 }
 
+/** The gym's queue answer (queue: true): open reports, then the newest closed ones. */
+function orgQueue(items: unknown[], closed: unknown[] = [], closedMore = false) {
+  return { ok: true, scope: 'organization', items, closed, closed_more: closedMore };
+}
+
 function listOnly(payload: unknown) {
   return jest.fn(async () => jsonResponse(payload));
 }
 
 it('puts safeguarding above everything else and says how many need a person', async () => {
-  await renderPage(listOnly({ ok: true, scope: 'organization', items: organizationItems() }));
+  await renderPage(listOnly(orgQueue(organizationItems())));
 
   await screen.findByText(DISCLOSURE);
   expect(screen.getByText('1 submission needs a person today')).toBeTruthy();
@@ -94,7 +99,7 @@ it('puts safeguarding above everything else and says how many need a person', as
 // and after a week of seeing "0" nobody reads it at all.
 it('shows no safeguarding banner at all when nothing is in that lane', async () => {
   const items = organizationItems().filter((item) => item.route === 'product');
-  await renderPage(listOnly({ ok: true, scope: 'organization', items }));
+  await renderPage(listOnly(orgQueue(items)));
 
   await screen.findByText(BUG);
   expect(screen.queryByText(/needs a person today/i)).toBeNull();
@@ -103,7 +108,7 @@ it('shows no safeguarding banner at all when nothing is in that lane', async () 
 });
 
 it('renders no queue sections when nothing has been submitted', async () => {
-  await renderPage(listOnly({ ok: true, scope: 'organization', items: [] }));
+  await renderPage(listOnly(orgQueue([])));
 
   await screen.findByText('Nobody has sent anything yet.');
   expect(document.querySelectorAll('article')).toHaveLength(0);
@@ -111,7 +116,7 @@ it('renders no queue sections when nothing has been submitted', async () => {
 });
 
 it('names the submitter for the gym that received it', async () => {
-  await renderPage(listOnly({ ok: true, scope: 'organization', items: organizationItems() }));
+  await renderPage(listOnly(orgQueue(organizationItems())));
 
   await screen.findByText('Maya Alvarez');
   expect(screen.getByText('coach@punxsyprominence.org')).toBeTruthy();
@@ -192,7 +197,7 @@ it('sends the chosen status and note, and shows the stored result', async () => 
         },
       });
     }
-    return jsonResponse({ ok: true, scope: 'organization', items: organizationItems() });
+    return jsonResponse(orgQueue(organizationItems()));
   });
 
   await renderPage(fetchMock);
@@ -223,7 +228,7 @@ it('refuses to report a disclosure as handled when the server changed no row', a
     if (String(_url).includes('/triage')) {
       return jsonResponse({ ok: true, updated: false });
     }
-    return jsonResponse({ ok: true, scope: 'organization', items: organizationItems() });
+    return jsonResponse(orgQueue(organizationItems()));
   });
 
   await renderPage(fetchMock);
@@ -259,4 +264,106 @@ it('reports that failure with a glyph and a label, not with colour alone', async
   expect(alert.className).not.toContain('alert--critical');
   expect(within(alert).getByText('Attention')).toBeTruthy();
   expect(within(alert).getByText('Internal server error')).toBeTruthy();
+});
+
+describe('SAFEQUEUE-1: open reports first, closed behind a control, the note and the banner', () => {
+  const item = (id: string, route: 'product' | 'safeguarding', status: string, body: string) => ({
+    submission_id: id,
+    organization_id: 'org-1',
+    submitted_by_role: 'athlete',
+    submitter_name: 'An athlete',
+    kind: 'other',
+    body,
+    route,
+    triage_status: status,
+    triage_note: null,
+    created_at: '2026-08-01T12:00:00.000Z',
+  });
+
+  it('asks for the queue, and with only closed safeguarding reports shows no banner', async () => {
+    const fetchMock = jest.fn(async () => jsonResponse(orgQueue([], [item('c1', 'safeguarding', 'done', 'CLOSED ONE')])));
+    await renderPage(fetchMock);
+    await screen.findByRole('button', { name: 'Show closed' });
+    const firstInit = (fetchMock.mock.calls[0] as unknown[])[1] as RequestInit;
+    expect(JSON.parse(String(firstInit.body))).toMatchObject({ queue: true });
+    expect(screen.queryByText(/need(s)? a person today/)).toBeNull();
+    expect(screen.queryByText('CLOSED ONE')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show closed' }));
+    expect(screen.getByText('CLOSED ONE')).toBeTruthy();
+    expect(screen.queryByText(/need(s)? a person today/)).toBeNull();
+  });
+
+  it('the banner counts only open safeguarding reports', async () => {
+    await renderPage(listOnly(orgQueue(
+      [item('o1', 'safeguarding', 'new', 'OPEN ONE'), item('o2', 'safeguarding', 'triaged', 'OPEN TWO')],
+      [item('c1', 'safeguarding', 'done', 'CLOSED ONE')],
+    )));
+    expect(await screen.findByText('2 submissions need a person today')).toBeTruthy();
+  });
+
+  it('says when there are more closed reports than it shows', async () => {
+    await renderPage(listOnly(orgQueue([], [item('c1', 'product', 'done', 'CLOSED ONE')], true)));
+    fireEvent.click(await screen.findByRole('button', { name: 'Show closed' }));
+    expect(screen.getByText(/Showing the newest 100 closed reports/)).toBeTruthy();
+  });
+
+  function withTriage(reply: () => Promise<Response>) {
+    return jest.fn(async (url: string) => {
+      if (String(url).includes('/triage')) return reply();
+      return jsonResponse(orgQueue([item('o1', 'safeguarding', 'new', 'OPEN ONE')]));
+    });
+  }
+
+  async function typeAndSave(note: string, status = 'triaged') {
+    const card = (await screen.findByText('OPEN ONE')).closest('article') as HTMLElement;
+    fireEvent.change(within(card).getByLabelText(/^status for submission o1$/i), { target: { value: status } });
+    fireEvent.change(within(card).getByLabelText(/^note for submission o1$/i), { target: { value: note } });
+    fireEvent.click(within(card).getByRole('button', { name: /save triage/i }));
+    return card;
+  }
+
+  it('a refused save keeps the note, and says so on that report', async () => {
+    await renderPage(withTriage(async () => jsonResponse({ error: 'Refused here' }, false)));
+    const card = await typeAndSave('What was done.');
+    expect(await within(card).findByText('Refused here')).toBeTruthy();
+    expect((within(card).getByLabelText(/^note for submission o1$/i) as HTMLTextAreaElement).value).toBe('What was done.');
+  });
+
+  it('a lost answer keeps the note, reads the list again and says what it shows', async () => {
+    await renderPage(withTriage(async () => { throw new TypeError('Failed to fetch'); }));
+    const card = await typeAndSave('What was done.');
+    expect(await within(card).findByText(/Not known whether this was saved\. The list was read again: this report reads new/)).toBeTruthy();
+    expect((within(card).getByLabelText(/^note for submission o1$/i) as HTMLTextAreaElement).value).toBe('What was done.');
+  });
+
+  it('a report just closed stays where it is, with its answer, and the banner drops at once', async () => {
+    await renderPage(withTriage(async () => jsonResponse({
+      ok: true,
+      updated: true,
+      submission: { triage_status: 'done', triage_note: 'Handled.' },
+    })));
+    expect(await screen.findByText('1 submission needs a person today')).toBeTruthy();
+    const card = await typeAndSave('Handled.', 'done');
+    expect(await within(card).findByText('Marked done.')).toBeTruthy();
+    expect(card.isConnected).toBe(true);
+    expect(screen.queryByText(/need(s)? a person today/)).toBeNull();
+    expect((within(card).getByLabelText(/^note for submission o1$/i) as HTMLTextAreaElement).value).toBe('');
+  });
+
+  it('a 2xx without its lists is a failed read, never "nobody has sent anything"', async () => {
+    await renderPage(listOnly({ ok: true, scope: 'organization' }));
+    expect(await screen.findByText('Unable to load submissions.')).toBeTruthy();
+    expect(screen.queryByText('Nobody has sent anything yet.')).toBeNull();
+  });
+
+  it('Save Triage is never disabled while it saves, and a second press sends nothing', async () => {
+    const fetchMock = withTriage(() => new Promise<Response>(() => {}));
+    await renderPage(fetchMock);
+    const card = await typeAndSave('What was done.');
+    const saving = await within(card).findByRole('button', { name: 'Saving…' }) as HTMLButtonElement;
+    expect(saving.disabled).toBe(false);
+    expect(saving.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(saving);
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/triage'))).toHaveLength(1);
+  });
 });

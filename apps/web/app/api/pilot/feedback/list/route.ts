@@ -5,7 +5,9 @@ import {
   isFeedbackRoute,
   isFeedbackTriageStatus,
   listOrganizationFeedback,
+  listOrganizationFeedbackQueue,
   listPlatformFeedback,
+  type OrganizationFeedbackItem,
 } from '@/src/server/pilot/feedback';
 import { jsonError, requireMicrosoftAuthenticatedPrincipal } from '@/src/server/pilot/http';
 import { staffNamesByAccount } from '@/src/server/pilot/staffNameLookup';
@@ -36,6 +38,7 @@ export async function POST(request: NextRequest) {
       route?: unknown;
       triage_status?: unknown;
       limit?: unknown;
+      queue?: unknown;
     };
 
     const route = typeof payload.route === 'string' && payload.route ? payload.route : null;
@@ -61,11 +64,17 @@ export async function POST(request: NextRequest) {
       throw new Error('Forbidden: role not allowed');
     }
 
-    const listed = await listOrganizationFeedback(principal.organizationId, {
-      route,
-      triageStatus,
-      limit,
-    });
+    /* THE GYM'S PAGE ASKS WITH queue: true (SAFEQUEUE-1): every open report,
+       then the newest closed ones and whether there are more. It is a whole
+       view of its own, so it IGNORES route, triage_status and limit; the
+       answer without it is exactly what it always was (the office queues
+       count new reports through triage_status). The owner's cross-gym answer
+       above never reads it. */
+    const asQueue = payload.queue === true;
+    const queue = asQueue ? await listOrganizationFeedbackQueue(principal.organizationId) : null;
+    const listed: OrganizationFeedbackItem[] = queue
+      ? [...queue.open, ...queue.closed]
+      : await listOrganizationFeedback(principal.organizationId, { route, triageStatus, limit });
 
     /* A STAFF SUBMITTER IS NAMED, NOT ADDRESSED. The query returns the login
        for anyone who is not an athlete; for a coach, staff member, volunteer
@@ -76,7 +85,8 @@ export async function POST(request: NextRequest) {
        carries safeguarding reports, "who wrote it" must stay answerable. A
        parent keeps the login: no staff name helper applies to a family, and the
        admin needs it to reach them. A submission whose account is gone stays
-       null. */
+       null. One pass over every row returned, open and closed together, so one
+       person never carries two numbers. */
     const isStaffRow = (item: (typeof listed)[number]) =>
       item.submitter_name !== null && item.submitted_by_account_id !== null && canCarryStaffDisplayName(item.submitted_by_role);
     const staffIds = [...new Set(listed.filter(isStaffRow).map((item) => item.submitted_by_account_id as string))].sort();
@@ -85,6 +95,17 @@ export async function POST(request: NextRequest) {
     const items = listed.map((item) => (isStaffRow(item)
       ? { ...item, submitter_name: staffLabels.get(item.submitted_by_account_id as string) ?? STAFF_LIST_NAME_FLOOR }
       : item));
+
+    if (queue) {
+      return NextResponse.json({
+        ok: true,
+        scope: 'organization',
+        organization_id: principal.organizationId,
+        items: items.slice(0, queue.open.length),
+        closed: items.slice(queue.open.length),
+        closed_more: queue.closedMore,
+      });
+    }
 
     return NextResponse.json({
       ok: true,
