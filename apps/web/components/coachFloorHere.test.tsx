@@ -185,6 +185,11 @@ describe('Absent on the wrong class (point 8): the class shown keeps its own mar
     expect(tag('Rae Registered')).toHaveAccessibleName('Rae Registered, Absent');
   });
 
+  it('the day says present (another class, or another record), the class shown says Absent: "Absent"', () => {
+    render(<CoachFloorFocus {...props([['reg', 'present']], { floor: { state: 'loaded', last: [] }, shownClass: { ...SHOWN, marks: new Map([['reg', 'absent']]) } })} />);
+    expect(tag('Rae Registered')).toHaveAccessibleName('Rae Registered, Absent');
+  });
+
   it('not registered for the class shown: the day\'s mark stands', () => {
     render(<CoachFloorFocus {...props([['log', 'absent']], { floor: { state: 'loaded', last: [] }, shownClass: { ...SHOWN, marks: new Map() } })} />);
     expect(tag('Lou Logged')).toHaveAccessibleName('Lou Logged, Absent');
@@ -277,6 +282,35 @@ describe('the workspace holds one floor read for the board and the line', () => 
     // The two-minute read is of both, together: new names never stand beside old classes.
     expect(reads(fetchMock, '/api/pilot/on-the-floor')).toBe(2);
     expect(reads(fetchMock, '/api/pilot/on-the-floor/classes')).toBe(2);
+  });
+
+  it('a re-read that fails after a good one: each tag keeps its last good side, "Last known", and the count is "Not read"', async () => {
+    jest.useFakeTimers({ now: NOON });
+    let fail = false;
+    workspaceFetch({ floor: () => (fail ? json({ ok: false }, 500) : json({ ok: true, day: '2026-12-14', athletes: [{ athlete_id: 'reg', full_name: 'Rae Registered' }] })) });
+    await act(async () => { render(<CoachWorkspace />); });
+    await settle();
+    expect(tag('Rae Registered')).toHaveAccessibleName('Rae Registered, Here');
+    fail = true;
+    await act(async () => { jest.advanceTimersByTime(120_000); });
+    await settle();
+    expect(tag('Rae Registered')).toHaveAccessibleName('Rae Registered, Here, Last known');
+    expect(rack()).toHaveAccessibleName("Who's here: Not read");
+  });
+
+  it('a present mark on a cancelled class is not "class not started": "Marked present today"', async () => {
+    jest.useFakeTimers({ now: NOON });
+    workspaceFetch({
+      attendance: { ok: true, covered: ['fam', 'reg'], marks: [{ athlete_id: 'fam', status: 'present' }] },
+      scheduler: {
+        classes: [{ class_id: 'c1', title: 'Evening Boxing', start_at: START, end_at: '2026-12-14T23:30:00Z', location: 'Gym', status: 'cancelled', coach_account_id: 'me', capacity: 12, registered_count: 1 }],
+        registrations: [{ class_id: 'c1', athlete_id: 'fam', status: 'registered' }],
+        attendance: [{ class_id: 'c1', athlete_id: 'fam', status: 'present' }],
+      },
+    });
+    await act(async () => { render(<CoachWorkspace />); });
+    await settle();
+    expect(tag('Fay Family')).toHaveAccessibleName('Fay Family, Marked present today');
   });
 
   it('an older answer landing late is dropped', async () => {
