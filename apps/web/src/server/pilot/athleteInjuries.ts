@@ -4,7 +4,14 @@ import type { PoolClient } from 'pg';
 
 import { query, withTransaction } from './db';
 import { athleteNotDeletedSql } from './deletedAthletes';
+import { writePilotAuditEvent } from './audit';
+import type { PilotRole } from './contracts';
 import { ConflictError, NotFoundError, ValidationError } from './errors';
+import {
+  type CreateReturnToTrainingPlanInput,
+  createReturnToTrainingPlan,
+  type ReturnToTrainingPlanRow,
+} from './safetyFlags';
 
 // The athlete injury record (map item 11): date, body area, type, training or
 // competition, time lost. The table is owned by
@@ -454,9 +461,10 @@ export async function updateInjury(input: {
 /**
  * Links an injury to a return-to-training plan and nothing else: no field
  * replay, so an edit made since the caller read the row is kept, and the row
- * lock plus the `linked_rtt_plan_id is null` guard mean two coaches creating
- * a plan on the same injury at once cannot both link -- the second gets the
- * ConflictError and its plan stays unlinked. The plan takes over the expected
+ * lock plus the `linked_rtt_plan_id is null` guard mean two coaches linking
+ * a plan to the same injury at once cannot both link -- the second gets the
+ * ConflictError. (Starting a new plan goes through createPlanLinkedToInjury,
+ * which leaves no unlinked plan behind.) The plan takes over the expected
  * return, so the row's own is cleared (the one-return-source constraint). The
  * plan must be this athlete's and must not end before the injury, the same
  * checks every other link path makes.
@@ -495,6 +503,80 @@ export async function linkInjuryToPlan(input: {
     const row = await selectInjury(client, input.organizationId, input.injuryId);
     if (!row) throw new Error('Linked injury could not be read back.');
     return row;
+  });
+}
+
+/**
+ * Starts a return-to-training plan for an injury: the plan, its audit row and
+ * the link are written in ONE transaction, after the injury row is locked. So
+ * two coaches starting a plan on the same injury at once leave one plan,
+ * linked, and the second gets the ConflictError with nothing written: no
+ * unlinked plan is left behind (HOLDFORM-1 PR c, 20G-F6). The checks are the
+ * ones linkInjuryToPlan makes; the audit row is the one create_plan has always
+ * written, now on the same transaction, so a plan never exists without it.
+ */
+export async function createPlanLinkedToInjury(input: {
+  organizationId: string;
+  injuryId: string;
+  plan: CreateReturnToTrainingPlanInput;
+  actorRole: PilotRole;
+}): Promise<{ plan: ReturnToTrainingPlanRow; injury: AthleteInjuryRow }> {
+  if (!UUID.test(input.injuryId)) throw new NotFoundError('Injury record not found.');
+  return withTransaction(async (client) => {
+    // Athlete first, then the injury row, as updateInjury does: the plan
+    // insert below takes the athlete's key, and a delete of the athlete takes
+    // the athlete and then this row, so the reverse order can deadlock.
+    const owner = await client.query<{ athlete_id: string }>(
+      `select athlete_id from pilot.athlete_injuries where organization_id = $1 and injury_id = $2::uuid`,
+      [input.organizationId, input.injuryId],
+    );
+    if (owner.rows.length === 0) throw new NotFoundError('Injury record not found.');
+    try {
+      await assertLiveAthlete(client, input.organizationId, owner.rows[0].athlete_id);
+    } catch (error) {
+      if (error instanceof NotFoundError) throw new NotFoundError('Injury record not found.');
+      throw error;
+    }
+    const existing = await selectInjury(client, input.organizationId, input.injuryId, true);
+    if (!existing || existing.entered_in_error) {
+      throw new NotFoundError('Injury record not found.');
+    }
+    if (existing.linked_rtt_plan_id) {
+      throw new ConflictError('This injury already has a return-to-training plan.', 'RTT_PLAN_ALREADY_LINKED');
+    }
+    // The plan is this injury's athlete's, in this injury's gym, whatever the caller read earlier.
+    const plan = await createReturnToTrainingPlan(
+      { ...input.plan, organizationId: input.organizationId, athleteId: existing.athlete_id },
+      client,
+    );
+    await assertLinksBelongToAthlete(client, input.organizationId, existing.athlete_id, {
+      injuryDate: existing.injury_date,
+      linkedRttPlanId: plan.plan_id,
+    } as InjuryFields);
+    await writePilotAuditEvent({
+      event_type: 'create',
+      actor_account_id: input.plan.enteredByAccountId,
+      actor_role: input.actorRole,
+      organization_id: input.organizationId,
+      entity_type: 'return_to_training_plan',
+      entity_id: plan.plan_id,
+      // Ids and enums only: authority_source is free text and can name a
+      // physician, and details are mirrored into the shadow event stream.
+      details: { injury_id: input.injuryId, triggering_event: plan.triggering_event, medical_clearance_on_file: plan.medical_clearance_on_file },
+    }, client);
+    const updated = await client.query(
+      `update pilot.athlete_injuries
+          set linked_rtt_plan_id = $3, expected_return_date = null, updated_by_account_id = $4, updated_at = now()
+        where organization_id = $1 and injury_id = $2::uuid and entered_in_error = false
+          and linked_rtt_plan_id is null`,
+      [input.organizationId, input.injuryId, plan.plan_id, input.plan.enteredByAccountId],
+    );
+    if (updated.rowCount !== 1) {
+      throw new ConflictError('This injury already has a return-to-training plan.', 'RTT_PLAN_ALREADY_LINKED');
+    }
+    const row = await selectInjury(client, input.organizationId, input.injuryId);
+    if (!row) throw new Error('Linked injury could not be read back.');
+    return { plan, injury: row };
   });
 }
 
