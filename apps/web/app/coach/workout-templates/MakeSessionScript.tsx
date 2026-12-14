@@ -120,7 +120,7 @@ export default function MakeSessionScript({
       <h3 className="t-command text-[length:var(--t-md)]">Make a session plan</h3>
       <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
         Turns these blocks, in this order, into a timed plan you can run live. A block with no minutes
-        is given 5. You set the minutes and block titles afterwards under Session Plans.
+        has no set time. You set the minutes and block titles afterwards under Session Plans.
       </p>
 
       {outcome?.kind !== 'made' && (
