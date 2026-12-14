@@ -6,8 +6,10 @@
 // Attendance Check-In picker opened on the OLDEST class the scheduler returned (a test class from
 // two weeks earlier), so one tap marked the wrong class. It opens on the class running now. The
 // rule's cases are pinned with a fixed clock in src/shared/attendanceDefaultClass.test.ts; this
-// proves the page uses it. The classes are placed relative to the real clock so the case holds on
-// any day the suite runs.
+// proves the page uses it. The clock is frozen at mid-afternoon at the gym (America/New_York), and
+// the classes are placed relative to that instant, so the case holds at any hour of any day the
+// suite runs: a class "10 minutes ago" cannot fall on the gym's previous day just because the real
+// clock is five past gym midnight.
 //
 // Pinned on the rendered DOM (jsdom). How it looks on a gym tablet has not been checked.
 
@@ -29,6 +31,13 @@ jest.mock('@/components/RoleSessionGate', () => ({
 import SchedulerPage from './page';
 
 const MINUTE = 60_000;
+
+// 17:00 at the gym in winter (EST) and 18:00 in summer: hours from gym midnight either way.
+const FROZEN_NOW = new Date('2026-12-14T22:00:00Z');
+
+beforeEach(() => {
+  jest.useFakeTimers({ now: FROZEN_NOW, advanceTimers: true });
+});
 
 function classAt(class_id: string, title: string, startOffsetMinutes: number) {
   const start = Date.now() + startOffsetMinutes * MINUTE;
@@ -69,6 +78,7 @@ function installFetchMock(classes: unknown[]) {
 }
 
 afterEach(() => {
+  jest.useRealTimers();
   jest.restoreAllMocks();
 });
 

@@ -75,7 +75,7 @@ import {
   LOAD_SIGNAL_WINDOW_DAYS,
   type GapSuggestion,
 } from './progressionSuggestions';
-import { gymDayIso } from '../../lib/gymTime';
+import { GYM_TIME_ZONE, gymDayIso } from '../../lib/gymTime';
 import { TRANSFER_WINDOW_DAYS } from './falseProgress';
 import { PERFORMANCE_WINDOW_DAYS_DEFAULT, type AthletePerformanceRow } from './performanceAnalytics';
 
@@ -260,10 +260,22 @@ async function closedGap(athleteId: string, type: string, daysAgo: number): Prom
     organizationId: ORG_ID, gapId, athleteId, action: 'complete', actorAccountId: COACH_ID, actorRole: 'coach',
   });
   await seededClient.query(
-    `update pilot.progression_gaps set updated_at = now() - make_interval(days => $1) where gap_id = $2`,
-    [daysAgo, gapId],
+    `update pilot.progression_gaps set updated_at = ${gymNoonSql('$1')} where gap_id = $2`,
+    [dayOffset(-daysAgo), gapId],
   );
   return gapId;
+}
+
+/* The instant that is noon at the gym on the gym day `dayParam` (a 'YYYY-MM-DD' parameter). The app
+   names a back-dated row's day with gymDayIso(updated_at), so the fixture is placed on a gym day
+   directly. `now() - make_interval(days => N)` is N x 24 hours, which is N gym days only while the
+   gym's UTC offset is unchanged: between the 04:00Z and 05:00Z hour each night it lands on the
+   wrong gym day for any N that reaches back past the November clock change (about 60 days from
+   mid-December until 1 January), and in the hour after midnight UTC on other nights. Noon is hours
+   from both gym midnight and the offset change, so the day is the same on every date and in
+   either season. The database's own clock is not read for the placement. */
+function gymNoonSql(dayParam: string): string {
+  return `((${dayParam}::date + time '12:00') at time zone '${GYM_TIME_ZONE}')`;
 }
 
 function dayOffset(days: number): string {
@@ -290,9 +302,9 @@ async function lostEntry(
   if (opts.enteredDaysAgo !== undefined || opts.status) {
     await seededClient.query(
       `update pilot.external_competition_entries
-          set updated_at = now() - make_interval(days => $1), status = $2
+          set updated_at = ${gymNoonSql('$1')}, status = $2
         where organization_id = $3 and entry_id = $4`,
-      [opts.enteredDaysAgo ?? 0, opts.status ?? 'entered', ORG_ID, `entry-${key}`],
+      [dayOffset(-(opts.enteredDaysAgo ?? 0)), opts.status ?? 'entered', ORG_ID, `entry-${key}`],
     );
   }
 }
