@@ -4,9 +4,11 @@ import { calendarDayKey } from '@/lib/calendarDay';
 import { assertActorCanAccessAthlete, assertAthleteUpdateAllowed, requireRole } from '@/src/server/pilot/access';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import type { PilotAthlete } from '@/src/server/pilot/contracts';
-import { getAthleteById, upsertAthlete } from '@/src/server/pilot/entities';
+import { withTransaction } from '@/src/server/pilot/db';
+import { getAthleteForUpdate, upsertAthlete } from '@/src/server/pilot/entities';
+import { ConflictError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
-import { validateAthletePayload } from '@/src/server/pilot/validation';
+import { ATHLETE_OPENED_FIELDS, validateAthleteUpdatePayload } from '@/src/server/pilot/validation';
 
 export const runtime = 'nodejs';
 
@@ -38,39 +40,60 @@ export async function POST(request: NextRequest) {
     const principal = await requirePrincipal(request);
     requireRole(principal, ['organization_admin', 'coach', 'athlete']);
 
-    const payload = validateAthletePayload(await request.json());
+    const { athlete: payload, opened } = validateAthleteUpdatePayload(await request.json(), new Date().toISOString());
     await assertActorCanAccessAthlete(principal, payload.athlete_id);
 
-    const current = await getAthleteById(principal.organizationId, payload.athlete_id);
-    if (!current) {
-      throw new Error('Missing athlete record');
-    }
+    // The check, the write and the audit row in one transaction, under a lock
+    // on the row: a tab opened earlier cannot put back an old emergency
+    // contact, coach or weight class over a save made since. The values are
+    // compared, not updated_at, which older pages wrote from the browser's
+    // clock; it is the server's clock now.
+    await withTransaction(async (client) => {
+      const current = await getAthleteForUpdate(client, principal.organizationId, payload.athlete_id);
+      if (!current) {
+        throw new Error('Missing athlete record');
+      }
 
-    assertAthleteUpdateAllowed(principal, current, payload);
-    await upsertAthlete(principal.organizationId, payload);
+      const movedFields = ATHLETE_OPENED_FIELDS.filter((field) => (
+        field === 'active_flag'
+          ? Boolean(current.active_flag) !== opened.active_flag
+          : comparable((current as PilotAthlete)[field]) !== comparable(opened[field])
+      ));
+      if (movedFields.length > 0) {
+        // No values in the answer: the page reads the record again and names
+        // what moved itself.
+        throw new ConflictError(
+          'Someone changed this record since you opened it. Nothing was saved.',
+          'ATHLETE_RECORD_CHANGED',
+        );
+      }
 
-    // Field names only, never their values: audit details are mirrored into
-    // SHADOW's event stream, so a correction to a minor's name, date of birth
-    // or emergency contact must not copy it there. Offboarding is called out
-    // separately because "who took this child off the roster, and when" is a
-    // question the record has to be able to answer on its own.
-    const changedFields = CORRECTABLE_FIELDS.filter(
-      (field) => comparable((current as PilotAthlete)[field]) !== comparable(payload[field]),
-    );
+      assertAthleteUpdateAllowed(principal, current, payload);
+      await upsertAthlete(principal.organizationId, payload, client);
 
-    await writePilotAuditEvent({
-      event_type: 'update',
-      actor_account_id: principal.accountId,
-      actor_role: principal.role,
-      organization_id: principal.organizationId,
-      entity_type: 'athlete',
-      entity_id: payload.athlete_id,
-      details: {
-        changed_fields: changedFields,
-        ...(current.active_flag !== payload.active_flag
-          ? { active_flag_change: payload.active_flag ? 'reactivated' : 'deactivated' }
-          : {}),
-      },
+      // Field names only, never their values: audit details are mirrored into
+      // SHADOW's event stream, so a correction to a minor's name, date of birth
+      // or emergency contact must not copy it there. Offboarding is called out
+      // separately because "who took this child off the roster, and when" is a
+      // question the record has to be able to answer on its own.
+      const changedFields = CORRECTABLE_FIELDS.filter(
+        (field) => comparable((current as PilotAthlete)[field]) !== comparable(payload[field]),
+      );
+
+      await writePilotAuditEvent({
+        event_type: 'update',
+        actor_account_id: principal.accountId,
+        actor_role: principal.role,
+        organization_id: principal.organizationId,
+        entity_type: 'athlete',
+        entity_id: payload.athlete_id,
+        details: {
+          changed_fields: changedFields,
+          ...(current.active_flag !== payload.active_flag
+            ? { active_flag_change: payload.active_flag ? 'reactivated' : 'deactivated' }
+            : {}),
+        },
+      }, client);
     });
 
     return NextResponse.json({ ok: true, athlete_id: payload.athlete_id });

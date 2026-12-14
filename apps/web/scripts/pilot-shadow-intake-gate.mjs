@@ -599,6 +599,8 @@ async function run() {
         intake_case_id: intakeCaseId,
         action: 'approve',
         notes: 'Gate approval attempt before document review',
+        // The status the case had when read (OFFICE-1): a stale send is refused 409.
+        expected_status: 'pending_review',
       },
     });
   } catch (error) {
@@ -642,6 +644,8 @@ async function run() {
       intake_case_id: intakeCaseId,
       action: 'approve',
       notes: 'Gate approval after document review',
+      // The status the case had when read (OFFICE-1): a stale send is refused 409.
+      expected_status: 'pending_review',
     },
   });
 

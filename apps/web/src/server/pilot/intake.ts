@@ -532,6 +532,57 @@ export async function updateIntakeCaseStatus(params: {
   );
 }
 
+const INTAKE_CASE_STATUSES: readonly IntakeCaseStatus[] = ['pending_review', 'approved', 'rejected', 'promoted'];
+
+/** A request's expected_status: the case status the sender's screen showed. */
+export function requireExpectedIntakeStatus(value: unknown): IntakeCaseStatus {
+  if (typeof value !== 'string' || !(INTAKE_CASE_STATUSES as readonly string[]).includes(value)) {
+    throw new ValidationError('This page is out of date: it did not say what status it showed. Reload the page and try again.');
+  }
+  return value as IntakeCaseStatus;
+}
+
+/**
+ * Reject and approve, on the caller's transaction: locks the case row (held
+ * until the transaction ends) and refuses (409) unless the case still has the
+ * status the sender's screen showed, so a stale screen cannot overwrite
+ * another person's decision. Approve over a promoted case stays refused
+ * (a second promotion resets the athlete's PIN). A Reject of a promoted case,
+ * which a deliberate re-run of the promotion starts from, needs a screen that
+ * showed it imported, like every other move.
+ */
+export async function assertIntakeCaseStatusUnchanged(
+  client: PoolClient,
+  organizationId: string,
+  intakeCaseId: string,
+  expected: IntakeCaseStatus,
+  action: 'approve' | 'reject',
+): Promise<void> {
+  const row = await client.query<{ status: IntakeCaseStatus }>(
+    `select status from pilot.intake_cases
+      where organization_id = $1 and intake_case_id = $2
+      for update`,
+    [organizationId, intakeCaseId],
+  );
+  const status = row.rows[0]?.status;
+  if (!status) {
+    throw new Error('Missing intake case');
+  }
+  if (action === 'approve' && status === 'promoted') {
+    throw new ConflictError(
+      'This case is already imported. Approving it again would allow a second promotion, '
+      + 'which resets the athlete PIN and revokes their sessions. Nothing was saved.',
+      'INTAKE_CASE_PROMOTED',
+    );
+  }
+  if (status !== expected) {
+    throw new ConflictError(
+      `This case changed since your screen read it: it is now ${status.replace('_', ' ')}. Nothing was saved.`,
+      'INTAKE_CASE_CHANGED',
+    );
+  }
+}
+
 export async function bindIntakeDocumentsToOwner(params: {
   organizationId: string;
   intakeCaseId: string;

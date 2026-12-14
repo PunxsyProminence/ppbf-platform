@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 
 import AdminAthleteCoachNotes from '@/components/AdminAthleteCoachNotes';
@@ -34,6 +34,65 @@ interface CoachOption {
 }
 
 type RosterLoadState = 'loading' | 'loaded' | 'unavailable';
+
+// The six fields the form corrects, and the seven values it was opened with
+// (the six plus left the gym / back). `opened` goes with every save so the
+// server can refuse one made from a screen that no longer shows the record.
+const DRAFT_FIELDS = ['full_name', 'dob', 'weight_class', 'gym_status', 'emergency_contact', 'coach_id'] as const;
+type DraftField = (typeof DRAFT_FIELDS)[number];
+type Drafts = Record<DraftField, string>;
+type OpenedValues = Drafts & { active_flag: boolean };
+
+const FIELD_LABELS: Record<DraftField | 'active_flag', string> = {
+  full_name: 'name',
+  dob: 'date of birth',
+  weight_class: 'weight class',
+  gym_status: 'gym status',
+  emergency_contact: 'emergency contact',
+  coach_id: 'coach',
+  active_flag: 'left the gym or back',
+};
+
+// One deadline over the whole save, its answer's body included.
+const SAVE_DEADLINE_MS = 15_000;
+
+function openedFrom(athlete: RosterAthlete): OpenedValues {
+  return {
+    full_name: athlete.full_name,
+    dob: athlete.dob,
+    weight_class: athlete.weight_class,
+    gym_status: athlete.gym_status,
+    emergency_contact: athlete.emergency_contact,
+    coach_id: athlete.coach_id,
+    active_flag: athlete.active_flag,
+  };
+}
+
+type SaveAnswer = { kind: 'saved' } | { kind: 'conflict' } | { kind: 'refused'; message: string } | { kind: 'unknown' };
+
+async function sendAthleteUpdate(body: unknown): Promise<SaveAnswer> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SAVE_DEADLINE_MS);
+  try {
+    const response = await fetch(`${apiBase()}/api/pilot/athletes/update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    // A 2xx is done, whatever its body.
+    if (response.ok) return { kind: 'saved' };
+    if (response.status >= 500) return { kind: 'unknown' };
+    const payload = (await response.json().catch(() => ({}))) as { error?: string; code?: string };
+    if (response.status === 409 && payload.code === 'ATHLETE_RECORD_CHANGED') return { kind: 'conflict' };
+    return { kind: 'refused', message: payload.error || 'That correction was refused. Nothing was saved.' };
+  } catch {
+    return { kind: 'unknown' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * CT-15: a row of pilot.emergency_contacts, as POST /api/pilot/intake/domain-get
@@ -204,6 +263,17 @@ function AthleteRecordsConsoleContent() {
   const [draftGymStatus, setDraftGymStatus] = useState('');
   const [draftEmergencyContact, setDraftEmergencyContact] = useState('');
   const [draftCoachId, setDraftCoachId] = useState('');
+  // What the open record held when it was opened, or when a newer record was
+  // last taken into the form. Unsaved edits are measured against it.
+  const [opened, setOpened] = useState<OpenedValues | null>(null);
+  const [rosterStale, setRosterStale] = useState(false);
+  const rosterLoadRef = useRef<RosterLoadState>('loading');
+  // Read after an await, so they hold what is on screen now, not at the send.
+  const openedRef = useRef<OpenedValues | null>(null);
+  const draftsRef = useRef<Drafts>({ full_name: '', dob: '', weight_class: '', gym_status: '', emergency_contact: '', coach_id: '' });
+  const selectedIdRef = useRef('');
+  const saveSeqRef = useRef(0);
+  const savingRef = useRef(false);
 
   // CT-15: the structured, authoritative emergency contacts for whichever
   // athlete is open -- a SEPARATE read from the roster row above, because
@@ -214,28 +284,43 @@ function AthleteRecordsConsoleContent() {
   const [emergencyContacts, setEmergencyContacts] = useState<StructuredEmergencyContact[]>([]);
   const [emergencyContactsLoad, setEmergencyContactsLoad] = useState<EmergencyContactsLoadState>('idle');
 
-  const load = useCallback(async () => {
-    setError('');
+  // Returns the roster it read, or null when the read failed. A re-read after
+  // a save (`keepOnFailure`) that fails keeps the list already on screen and
+  // says so, so the open record and its typing stay; any other failed read
+  // clears the list as before.
+  const load = useCallback(async (options: { keepOnFailure?: boolean } = {}): Promise<RosterAthlete[] | null> => {
+    if (!options.keepOnFailure) setError('');
 
     const [rosterResult, staffResult] = await Promise.allSettled([
       fetch(`${apiBase()}/api/pilot/athletes/list`, { method: 'GET', credentials: 'include' }),
       fetch(`${apiBase()}/api/pilot/admin/staff`, { method: 'GET', credentials: 'include' }),
     ]);
 
-    if (rosterResult.status !== 'fulfilled' || !rosterResult.value.ok) {
-      setRoster([]);
-      setUnreadableRows(0);
-      setRosterLoad('unavailable');
+    // A read is good only with a 2xx and the list it promised.
+    const payload = rosterResult.status === 'fulfilled' && rosterResult.value.ok
+      ? (await rosterResult.value.json().catch(() => null)) as { items?: unknown } | null
+      : null;
+    let readable: RosterAthlete[] | null = null;
+    if (!payload || !Array.isArray(payload.items)) {
+      if (options.keepOnFailure && rosterLoadRef.current === 'loaded') {
+        setRosterStale(true);
+      } else {
+        setRoster([]);
+        setUnreadableRows(0);
+        setRosterLoad('unavailable');
+        rosterLoadRef.current = 'unavailable';
+      }
     } else {
-      const payload = (await rosterResult.value.json().catch(() => ({}))) as { items?: unknown[] };
-      const rows = payload.items ?? [];
-      const readable = rows
+      const rows: unknown[] = payload.items;
+      readable = rows
         .map(normalizeRosterAthlete)
         .filter((athlete): athlete is RosterAthlete => athlete !== null);
 
       setRoster(readable);
       setUnreadableRows(rows.length - readable.length);
       setRosterLoad('loaded');
+      rosterLoadRef.current = 'loaded';
+      setRosterStale(false);
     }
 
     // The coach directory only decides whether the assignment can be changed
@@ -243,7 +328,7 @@ function AthleteRecordsConsoleContent() {
     // date of birth, and it must never reassign the athlete by default.
     if (staffResult.status !== 'fulfilled' || !staffResult.value.ok) {
       setCoachesAvailable(false);
-      return;
+      return readable;
     }
 
     const staffPayload = (await staffResult.value.json().catch(() => ({}))) as {
@@ -253,7 +338,7 @@ function AthleteRecordsConsoleContent() {
 
     if (staffPayload.ok !== true) {
       setCoachesAvailable(false);
-      return;
+      return readable;
     }
 
     const everyCoach = (staffPayload.members ?? [])
@@ -275,6 +360,7 @@ function AthleteRecordsConsoleContent() {
       .filter((coach) => coach.selectable)
       .map(({ account_id, login_email, staff_display_name }) => ({ account_id, login_email, staff_display_name })));
     setCoachesAvailable(true);
+    return readable;
   }, []);
 
   useEffect(() => {
@@ -439,32 +525,92 @@ function AthleteRecordsConsoleContent() {
     openRecord(athlete);
   }
 
+  function setDrafts(values: Drafts) {
+    draftsRef.current = {
+      full_name: values.full_name,
+      dob: values.dob,
+      weight_class: values.weight_class,
+      gym_status: values.gym_status,
+      emergency_contact: values.emergency_contact,
+      coach_id: values.coach_id,
+    };
+    setDraftFullName(values.full_name);
+    setDraftDob(values.dob);
+    setDraftWeightClass(values.weight_class);
+    setDraftGymStatus(values.gym_status);
+    setDraftEmergencyContact(values.emergency_contact);
+    setDraftCoachId(values.coach_id);
+  }
+
+  // Typing goes through here, so a save's answer reads what is typed now.
+  function setDraft(field: DraftField, value: string) {
+    setDrafts({ ...draftsRef.current, [field]: value });
+  }
+
+  function setOpenedValues(values: OpenedValues | null) {
+    openedRef.current = values;
+    setOpened(values);
+  }
+
   function discardEdits() {
-    if (selected) openRecord(selected);
+    if (opened) setDrafts(opened);
   }
 
   function openRecord(athlete: RosterAthlete) {
     setPendingSwitch(null);
     setSelectedId(athlete.athlete_id);
+    selectedIdRef.current = athlete.athlete_id;
     setConfirmingStatusChange(false);
     setError('');
     setNotice('');
-    setDraftFullName(athlete.full_name);
-    setDraftDob(athlete.dob);
-    setDraftWeightClass(athlete.weight_class);
-    setDraftGymStatus(athlete.gym_status);
-    setDraftEmergencyContact(athlete.emergency_contact);
-    setDraftCoachId(athlete.coach_id);
+    const values = openedFrom(athlete);
+    setOpenedValues(values);
+    setDrafts(values);
   }
 
-  const hasUnsavedEdits = Boolean(selected) && (
-    draftFullName !== selected?.full_name
-    || draftDob !== selected?.dob
-    || draftWeightClass !== selected?.weight_class
-    || draftGymStatus !== selected?.gym_status
-    || draftEmergencyContact !== selected?.emergency_contact
-    || draftCoachId !== selected?.coach_id
-  );
+  /**
+   * The one way a newer record comes into the form: after a save, a 409 and a
+   * lost answer. A field the person changed (draft differs from opened) keeps
+   * what they typed; one they did not touch takes the new value. `opened`
+   * becomes the new record. Returns the fields the record moved on, and of
+   * those the ones the person had also changed to something else.
+   */
+  function takeRecord(athlete: RosterAthlete): { moved: Array<DraftField | 'active_flag'>; both: DraftField[] } {
+    const before = openedRef.current;
+    const typed = draftsRef.current;
+    const now = openedFrom(athlete);
+    const next = { ...typed };
+    const moved: Array<DraftField | 'active_flag'> = [];
+    const both: DraftField[] = [];
+    for (const field of DRAFT_FIELDS) {
+      const touched = before ? typed[field] !== before[field] : false;
+      if (!touched) next[field] = now[field];
+      if (before && now[field] !== before[field]) {
+        moved.push(field);
+        if (touched && typed[field] !== now[field]) both.push(field);
+      }
+    }
+    if (before && now.active_flag !== before.active_flag) moved.push('active_flag');
+    setOpenedValues(now);
+    setDrafts(next);
+    return { moved, both };
+  }
+
+  const drafts: Drafts = {
+    full_name: draftFullName,
+    dob: draftDob,
+    weight_class: draftWeightClass,
+    gym_status: draftGymStatus,
+    emergency_contact: draftEmergencyContact,
+    coach_id: draftCoachId,
+  };
+
+  // Left the gym or back, as the record held when last read into the form:
+  // the same value "Mark as left" / "Mark as back" sends the opposite of.
+  const openActive = opened?.active_flag ?? selected?.active_flag ?? false;
+
+  const hasUnsavedEdits = Boolean(selected) && Boolean(opened)
+    && DRAFT_FIELDS.some((field) => drafts[field] !== opened?.[field]);
 
   // Every field is `not null` server-side and a blank one comes back as a
   // generic 500, so the save stays down until they are all filled.
@@ -477,60 +623,113 @@ function AthleteRecordsConsoleContent() {
     && draftCoachId,
   );
 
+  function holdsWords(field: DraftField, athlete: RosterAthlete): string {
+    if (field === 'coach_id') return coachNameFor(athlete.coach_id);
+    if (field === 'dob') return formatCalendarDay(athlete.dob) ?? athlete.dob;
+    return athlete[field] ? `"${athlete[field]}"` : 'nothing';
+  }
+
   /**
-   * Sends the whole record. validateAthletePayload rejects a payload with a
-   * missing key as hard as one with an extra key, so all ten fields go every
-   * time, and created_at is the stored one -- this is a correction to an
-   * existing record, not a new one.
+   * Sends the record with the values it was opened with. `changes` is what
+   * this save means to change; every other field is sent as opened. The
+   * server compares `opened` with the row under a lock and answers 409 when
+   * the record has moved since. A lost answer (dropped connection, the
+   * deadline, a 5xx) is not known: the record is read again and the page
+   * says what it shows.
    */
-  async function submitRecord(record: RosterAthlete, changes: Partial<RosterAthlete>, successNotice: string) {
+  async function submitRecord(changes: Partial<OpenedValues>, successNotice: string) {
+    const record = selected;
+    const sentOpened = openedRef.current;
+    if (!record || !sentOpened || savingRef.current) return false;
+    savingRef.current = true;
+    const seq = ++saveSeqRef.current;
+    const athleteId = record.athlete_id;
+    const sent: OpenedValues = { ...sentOpened, ...changes };
+    const changedFields = (Object.keys(sent) as Array<keyof OpenedValues>).filter((field) => sent[field] !== sentOpened[field]);
     setBusy(true);
     setPendingSwitch(null);
     setError('');
     setNotice('');
 
-    try {
-      const response = await fetch(`${apiBase()}/api/pilot/athletes/update`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({
-          athlete_id: record.athlete_id,
-          full_name: changes.full_name ?? record.full_name,
-          dob: changes.dob ?? record.dob,
-          weight_class: changes.weight_class ?? record.weight_class,
-          gym_status: changes.gym_status ?? record.gym_status,
-          emergency_contact: changes.emergency_contact ?? record.emergency_contact,
-          active_flag: changes.active_flag ?? record.active_flag,
-          coach_id: changes.coach_id ?? record.coach_id,
-          created_at: record.created_at,
-          updated_at: new Date().toISOString(),
-        }),
-      });
+    // Words land only on the record they are about, from the newest save.
+    const stillHere = () => seq === saveSeqRef.current && selectedIdRef.current === athleteId;
 
-      const payload = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-      if (!response.ok || payload.ok !== true) {
-        throw new Error(payload.error || 'That correction was not saved.');
+    try {
+      const answer = await sendAthleteUpdate({ athlete_id: athleteId, ...sent, opened: sentOpened });
+
+      if (answer.kind === 'refused') {
+        if (stillHere()) setError(answer.message);
+        return false;
       }
 
-      setNotice(successNotice);
-      setConfirmingStatusChange(false);
-      await load();
-      return true;
-    } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : 'That correction was not saved.');
+      if (answer.kind === 'saved') {
+        // The record now holds what was sent, even if the read below fails:
+        // the next save must not be refused for this person's own change.
+        if (stillHere()) {
+          setOpenedValues(sent);
+          setConfirmingStatusChange(false);
+          setNotice(successNotice);
+        }
+        const rows = await load({ keepOnFailure: true });
+        const fresh = rows?.find((athlete) => athlete.athlete_id === athleteId);
+        if (stillHere()) {
+          if (fresh) {
+            takeRecord(fresh);
+          } else {
+            setNotice(`${successNotice} The record could not be read again, so this screen may not show changes made since.`);
+          }
+        }
+        return true;
+      }
+
+      // A 409 or a lost answer: the open question about "left the gym" or
+      // "back" may now ask for the opposite of what the record says. Close it.
+      if (stillHere()) setConfirmingStatusChange(false);
+      const rows = await load({ keepOnFailure: true });
+      const fresh = rows?.find((athlete) => athlete.athlete_id === athleteId);
+      if (!stillHere()) return false;
+
+      if (answer.kind === 'conflict') {
+        if (!fresh) {
+          setError('Someone changed this record since you opened it. Nothing was saved, and the record could not be read again. Reload the page before saving.');
+          return false;
+        }
+        const { moved, both } = takeRecord(fresh);
+        const holds = both.map((field) => `${FIELD_LABELS[field]} now holds ${holdsWords(field, fresh)}`);
+        setError(
+          `Someone changed this record since you opened it${moved.length ? `: ${moved.map((field) => FIELD_LABELS[field]).join(', ')}` : ''}. Nothing was saved. `
+          + 'Your changes are kept, and every field you did not change now shows the record as it is. '
+          + (holds.length ? `You and they both changed some fields; saving again replaces what the record holds: ${holds.join('; ')}. ` : '')
+          + 'Check the form, then save again if you still want this.',
+        );
+        return false;
+      }
+
+      // Not known. Only the fields this save changed decide what the record shows.
+      if (!fresh) {
+        setError('It is not known whether this saved, and the record could not be read again. Reload the page before saving again.');
+        return false;
+      }
+      const shown = openedFrom(fresh);
+      const landed = changedFields.every((field) => shown[field] === sent[field]);
+      takeRecord(fresh);
+      if (landed) {
+        setNotice('It is not known whether that save answered, but the record now shows your change.');
+        return true;
+      }
+      setError('It is not known whether this saved. The record does not show your change yet. Your typing is kept; saving again is safe.');
       return false;
     } finally {
+      savingRef.current = false;
       setBusy(false);
     }
   }
 
   async function saveCorrection(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selected) return;
+    if (!selected || busy || !hasUnsavedEdits || !draftComplete) return;
 
     await submitRecord(
-      selected,
       {
         full_name: draftFullName.trim(),
         dob: draftDob,
@@ -544,12 +743,12 @@ function AthleteRecordsConsoleContent() {
   }
 
   async function toggleActive() {
-    if (!selected) return;
+    if (!selected || !opened || busy) return;
 
-    const deactivating = selected.active_flag;
+    // The opposite of what the record held when it was last read into the form.
+    const deactivating = opened.active_flag;
     await submitRecord(
-      selected,
-      { active_flag: !selected.active_flag },
+      { active_flag: !opened.active_flag },
       deactivating
         ? `${selected.full_name} is marked as left the gym. Everything on their record is still there.`
         : `${selected.full_name} is marked as back.`,
@@ -630,6 +829,11 @@ function AthleteRecordsConsoleContent() {
             </p>
           ) : (
             <>
+              {rosterStale && (
+                <p role="status" className="rounded-[var(--r-md)] border border-[color:var(--brass-700)] bg-[var(--rust-900)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-sm)] font-semibold text-[color:var(--restricted-ink)]">
+                  ▲ The athlete list could not be read again. It shows what was read before, and may miss changes made since.
+                </p>
+              )}
               {unreadableRows > 0 && (
                 <p className="rounded-[var(--r-md)] border border-[color:var(--brass-700)] bg-[var(--rust-900)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-sm)] font-semibold text-[color:var(--restricted-ink)]">
                   ▲ {unreadableRows} record{unreadableRows === 1 ? '' : 's'} could not be read and {unreadableRows === 1 ? 'is' : 'are'} not
@@ -807,7 +1011,7 @@ function AthleteRecordsConsoleContent() {
                   type="text"
                   required
                   value={draftFullName}
-                  onChange={(event) => setDraftFullName(event.target.value)}
+                  onChange={(event) => setDraft('full_name', event.target.value)}
                   className="input"
                 />
               </div>
@@ -822,7 +1026,7 @@ function AthleteRecordsConsoleContent() {
                     type="date"
                     required
                     value={draftDob}
-                    onChange={(event) => setDraftDob(event.target.value)}
+                    onChange={(event) => setDraft('dob', event.target.value)}
                     className="input"
                   />
                   <p className="t-muted mt-[var(--s2)]">Currently stored as {formatCalendarDay(selected.dob.slice(0, 10))}.</p>
@@ -837,7 +1041,7 @@ function AthleteRecordsConsoleContent() {
                     type="text"
                     required
                     value={draftWeightClass}
-                    onChange={(event) => setDraftWeightClass(event.target.value)}
+                    onChange={(event) => setDraft('weight_class', event.target.value)}
                     className="input"
                   />
                 </div>
@@ -851,7 +1055,7 @@ function AthleteRecordsConsoleContent() {
                   id="correct-gym-status"
                   required
                   value={draftGymStatus}
-                  onChange={(event) => setDraftGymStatus(event.target.value)}
+                  onChange={(event) => setDraft('gym_status', event.target.value)}
                   className="select"
                 >
                   {/* A stored value outside the documented vocabulary is kept
@@ -881,7 +1085,7 @@ function AthleteRecordsConsoleContent() {
                   type="text"
                   required
                   value={draftEmergencyContact}
-                  onChange={(event) => setDraftEmergencyContact(event.target.value)}
+                  onChange={(event) => setDraft('emergency_contact', event.target.value)}
                   className="input"
                 />
               </div>
@@ -899,7 +1103,7 @@ function AthleteRecordsConsoleContent() {
                   id="correct-coach"
                   required
                   value={draftCoachId}
-                  onChange={(event) => setDraftCoachId(event.target.value)}
+                  onChange={(event) => setDraft('coach_id', event.target.value)}
                   disabled={!coachesAvailable}
                   className="select disabled:opacity-70"
                 >
@@ -911,15 +1115,18 @@ function AthleteRecordsConsoleContent() {
                 </select>
               </div>
 
+              {/* aria-disabled, not disabled: a pressed button that turns
+                  disabled (saving, then "Nothing To Save") drops the focus to
+                  the top of the page. saveCorrection guards all three. */}
               <button
                 type="submit"
-                disabled={busy || !hasUnsavedEdits || !draftComplete}
-                className="btn w-full disabled:cursor-not-allowed disabled:opacity-50"
+                aria-disabled={busy || !hasUnsavedEdits || !draftComplete}
+                className="btn w-full"
               >
                 {busy ? 'Saving...' : hasUnsavedEdits ? 'Save Correction' : 'Nothing To Save'}
               </button>
               {hasUnsavedEdits && (
-                <button type="button" onClick={discardEdits} disabled={busy} className="btn btn--ghost w-full disabled:opacity-50">
+                <button type="button" onClick={() => { if (!busy) discardEdits(); }} aria-disabled={busy} className="btn btn--ghost w-full">
                   Discard changes
                 </button>
               )}
@@ -937,10 +1144,10 @@ function AthleteRecordsConsoleContent() {
             <section className="mat-leather space-y-[var(--s4)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
               <div>
                 <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>
-                  {selected.active_flag ? 'This athlete has left the gym' : 'This athlete is back'}
+                  {openActive ? 'This athlete has left the gym' : 'This athlete is back'}
                 </h2>
                 <p className="t-body mt-[var(--s3)]">
-                  {selected.active_flag
+                  {openActive
                     ? 'Marking them as left keeps their whole record — every session, goal, review and pain report stays exactly where it is. It can be undone here at any time.'
                     : 'This athlete is marked as left the gym. Marking them as back puts them on the roster as they were.'}
                 </p>
@@ -960,24 +1167,24 @@ function AthleteRecordsConsoleContent() {
               ) : confirmingStatusChange ? (
                 <div className="space-y-[var(--s3)]">
                   <p className="text-[length:var(--t-sm)] font-semibold text-[color:var(--bone-100)]">
-                    {selected.active_flag
+                    {openActive
                       ? `Mark ${selected.full_name} as left the gym?`
                       : `Mark ${selected.full_name} as back?`}
                   </p>
                   <div className="flex flex-wrap gap-[var(--s3)]">
                     <button
                       type="button"
-                      disabled={busy}
+                      aria-disabled={busy}
                       onClick={() => void toggleActive()}
-                      className="btn flex-1 disabled:opacity-50"
+                      className="btn flex-1"
                     >
-                      {busy ? 'Saving...' : selected.active_flag ? 'Yes, mark as left' : 'Yes, mark as back'}
+                      {busy ? 'Saving...' : openActive ? 'Yes, mark as left' : 'Yes, mark as back'}
                     </button>
                     <button
                       type="button"
-                      disabled={busy}
-                      onClick={() => setConfirmingStatusChange(false)}
-                      className="btn btn--ghost flex-1 disabled:opacity-50"
+                      aria-disabled={busy}
+                      onClick={() => { if (!busy) setConfirmingStatusChange(false); }}
+                      className="btn btn--ghost flex-1"
                     >
                       Cancel
                     </button>
@@ -991,7 +1198,7 @@ function AthleteRecordsConsoleContent() {
                 >
                   {/* Not "Deactivate": on Gym Office that word switches a sign-in off,
                       and this does not (UXB-26). */}
-                  {selected.active_flag ? 'Mark as left the gym' : 'Mark as back'}
+                  {openActive ? 'Mark as left the gym' : 'Mark as back'}
                 </button>
               )}
             </section>

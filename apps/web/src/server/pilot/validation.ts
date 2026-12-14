@@ -13,6 +13,7 @@ import {
   type PilotSession,
   type SessionRpeMethod,
 } from './contracts';
+import { ValidationError } from './errors';
 import { isEnjoymentLevel } from '@/src/shared/enjoyment';
 import { SESSION_TYPE_KEYS, isSessionType } from '@/src/shared/sessionTypes';
 
@@ -188,6 +189,60 @@ export function validateAthleteCreatePayload(payload: unknown, now: string): Pil
   );
 
   return validateAthletePayload({ ...record, created_at: now, updated_at: now });
+}
+
+/** The correctable values the form showed when it was opened, sent beside the edit. */
+export const ATHLETE_OPENED_FIELDS = [
+  'full_name',
+  'dob',
+  'weight_class',
+  'gym_status',
+  'emergency_contact',
+  'active_flag',
+  'coach_id',
+] as const;
+
+export type AthleteOpenedValues = Pick<PilotAthlete, (typeof ATHLETE_OPENED_FIELDS)[number]>;
+
+const STALE_FORM_MESSAGE = 'This page is out of date. Reload the page and make the change again.';
+
+/**
+ * The update route's validator. Beside the record it takes `opened`: the
+ * values the form showed, so the route can refuse a save from a screen that
+ * no longer shows the record. A send without them (a tab opened before this
+ * check) is refused with "reload the page". Opened values may be empty
+ * strings: an old row can hold one, and it must stay correctable. The two
+ * timestamps are the server's clock, `now`; a sent value is dropped, as the
+ * create route does.
+ */
+export function validateAthleteUpdatePayload(
+  payload: unknown,
+  now: string,
+): { athlete: PilotAthlete; opened: AthleteOpenedValues } {
+  const record = asRecord(payload);
+  const opened = record.opened;
+  if (!opened || typeof opened !== 'object' || Array.isArray(opened)) {
+    throw new ValidationError(STALE_FORM_MESSAGE, 'ATHLETE_FORM_STALE');
+  }
+  const openedRecord = opened as Record<string, unknown>;
+  const openedKeys = Object.keys(openedRecord);
+  if (
+    openedKeys.length !== ATHLETE_OPENED_FIELDS.length
+    || ATHLETE_OPENED_FIELDS.some((field) => !(field in openedRecord))
+    || ATHLETE_OPENED_FIELDS.some((field) => (
+      field === 'active_flag' ? typeof openedRecord[field] !== 'boolean' : typeof openedRecord[field] !== 'string'
+    ))
+  ) {
+    throw new ValidationError(STALE_FORM_MESSAGE, 'ATHLETE_FORM_STALE');
+  }
+
+  const fields = Object.fromEntries(
+    Object.entries(record).filter(([key]) => key !== 'opened' && key !== 'created_at' && key !== 'updated_at'),
+  );
+  return {
+    athlete: validateAthletePayload({ ...fields, created_at: now, updated_at: now }),
+    opened: openedRecord as unknown as AthleteOpenedValues,
+  };
 }
 
 export function validateGoalPayload(payload: unknown): PilotGoal {

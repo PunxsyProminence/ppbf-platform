@@ -1524,7 +1524,7 @@ describe('the SHADOW tab lets a coach act on review-queue items, as the Tasks ta
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
 
     await waitFor(() => expect(reviewActionCalls(fetchMock)).toEqual([
-      { intake_case_id: 'case_1', action: 'approve' },
+      { intake_case_id: 'case_1', action: 'approve', expected_status: 'pending_review' },
     ]));
     await waitFor(() => expect(screen.queryByText('Status: approved')).not.toBeNull());
   });
@@ -1582,6 +1582,60 @@ describe('the SHADOW tab lets a coach act on review-queue items, as the Tasks ta
     // refused request -- it is still exactly what the server last said.
     expect(screen.queryByText('Status: waiting for review')).not.toBeNull();
     expect(reviewActionCalls(fetchMock)).toHaveLength(1);
+  });
+
+  // OFFICE-1: the card shows the case's own status, and sends it.
+  test('a case whose latest event reads pending but which is approved shows no action buttons', async () => {
+    await renderWorkspace({
+      reviewProjection: async () => jsonResponse({ queue: [queueItem({ status: 'pending_review', case_status: 'approved' })] }),
+    });
+    openTab('SHADOW Intel');
+
+    expect(screen.queryByText('Status: approved')).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+  });
+
+  test('a 409 shows the server\'s words on the card and reads the queue again', async () => {
+    let queueReads = 0;
+    await renderWorkspace({
+      reviewProjection: async () => {
+        queueReads += 1;
+        return jsonResponse({ queue: [queueItem(queueReads > 1 ? { status: 'promoted', case_status: 'promoted' } : {})] });
+      },
+      intakeReviewAction: async () => jsonResponse(
+        { error: 'This case changed since your screen read it: it is now promoted. Nothing was saved.', code: 'INTAKE_CASE_CHANGED' },
+        { ok: false, status: 409 },
+      ),
+    });
+    openTab('SHADOW Intel');
+    const readsBefore = queueReads;
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
+
+    await waitFor(() => expect(screen.queryByText(/This case changed since your screen read it/)).not.toBeNull());
+    await waitFor(() => expect(queueReads).toBeGreaterThan(readsBefore));
+    expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull();
+  });
+
+  test('a lost answer says it is not known, never "not applied", and reads the queue again', async () => {
+    let queueReads = 0;
+    await renderWorkspace({
+      reviewProjection: async () => {
+        queueReads += 1;
+        return jsonResponse({ queue: [queueItem()] });
+      },
+      intakeReviewAction: async () => {
+        throw new TypeError('Failed to fetch');
+      },
+    });
+    openTab('SHADOW Intel');
+    const readsBefore = queueReads;
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+
+    await waitFor(() => expect(screen.queryByText(/It is not known whether this went through/)).not.toBeNull());
+    expect(screen.queryByText(/not applied/)).toBeNull();
+    await waitFor(() => expect(queueReads).toBeGreaterThan(readsBefore));
   });
 
   test('a double-click sends exactly one review-action request', async () => {

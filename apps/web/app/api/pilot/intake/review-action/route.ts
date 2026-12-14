@@ -26,6 +26,7 @@ import { requireWaiverStatus, type WaiverStatus } from '@/src/server/pilot/waive
 import {
   assertActorCanAccessIntakeCase,
   assertGuardianAccountUnchanged,
+  assertIntakeCaseStatusUnchanged,
   bindIntakeDocumentsToOwner,
   createAssessment,
   createAttendance,
@@ -35,6 +36,7 @@ import {
   isIntakeDocumentReadyForReview,
   linkGuardianAthlete,
   listIntakeDocumentsByCase,
+  requireExpectedIntakeStatus,
   type IntakePromotionPayload,
   updateIntakeCaseStatus,
   upsertEmergencyContact,
@@ -73,9 +75,11 @@ function requireFiniteNumber(value: unknown, field: string): number {
   return value;
 }
 
-// Runs one write that follows a committed promotion. A failure is logged by
-// step, error class and code only -- never the message, which can carry row
-// values -- and swallowed, so the caller still reports the promotion it made.
+// Runs one write that follows a committed decision (reject, approve or
+// promote). A failure is logged by step, error class and code only -- never
+// the message, which can carry row values -- and swallowed, so the caller
+// still reports the decision it made. The log name is kept from when only
+// promote used it.
 async function afterCommit(step: string, write: () => Promise<unknown>): Promise<void> {
   try {
     await write();
@@ -119,6 +123,7 @@ export async function POST(request: NextRequest) { // NOSONAR
       intake_case_id?: string;
       action?: 'approve' | 'reject' | 'promote';
       notes?: string;
+      expected_status?: unknown;
       promotion?: IntakePromotionPayload;
       automation_mode?: unknown;
     };
@@ -207,26 +212,37 @@ export async function POST(request: NextRequest) { // NOSONAR
     if (action === 'reject') {
       const researchFields = buildReviewResearchFields({ action: 'reject', intakeCaseId });
 
-      await updateIntakeCaseStatus({
-        organizationId: principal.organizationId,
-        intakeCaseId,
-        status: 'rejected',
-        reviewedByAccountId: principal.accountId,
-        reviewNotes: body.notes,
+      const expectedStatus = requireExpectedIntakeStatus(body.expected_status);
+
+      // The status check, the decision and its audit row in one transaction,
+      // so a stale screen cannot overwrite another person's decision and a
+      // decision never stands without its record. The shadow event, research
+      // requirement and metric are its shadow record and follow the commit,
+      // as promote's do.
+      await withTransaction(async (client) => {
+        await assertIntakeCaseStatusUnchanged(client, principal.organizationId, intakeCaseId, expectedStatus, 'reject');
+
+        await updateIntakeCaseStatus({
+          organizationId: principal.organizationId,
+          intakeCaseId,
+          status: 'rejected',
+          reviewedByAccountId: principal.accountId,
+          reviewNotes: body.notes,
+        }, client);
+
+        await writePilotAuditEvent({
+          event_type: 'update',
+          actor_account_id: principal.accountId,
+          actor_role: principal.role,
+          organization_id: principal.organizationId,
+          entity_type: 'intake_case',
+          entity_id: intakeCaseId,
+          details: { action: 'reject', notes: body.notes ?? '' },
+          shadow_mirror: false,
+        }, client);
       });
 
-      await writePilotAuditEvent({
-        event_type: 'update',
-        actor_account_id: principal.accountId,
-        actor_role: principal.role,
-        organization_id: principal.organizationId,
-        entity_type: 'intake_case',
-        entity_id: intakeCaseId,
-        details: { action: 'reject', notes: body.notes ?? '' },
-        shadow_mirror: false,
-      });
-
-      await emitShadowEvent({
+      await afterCommit('shadow_event', () => emitShadowEvent({
         organizationId: principal.organizationId,
         eventName: 'SHADOW_INTAKE_CASE_REJECTED',
         entityType: 'intake_case',
@@ -241,9 +257,9 @@ export async function POST(request: NextRequest) { // NOSONAR
           source_status: researchFields.sourceStatus,
           source_verification_state: researchFields.sourceVerificationState,
         },
-      });
+      }));
 
-      await createShadowResearchRequirement({
+      await afterCommit('research_requirement', () => createShadowResearchRequirement({
         organizationId: principal.organizationId,
         sourceEventName: 'SHADOW_INTAKE_CASE_REJECTED',
         sourceEntityType: 'intake_case',
@@ -262,9 +278,9 @@ export async function POST(request: NextRequest) { // NOSONAR
           notes: body.notes ?? '',
           athlete_id: intakeCase.primary_athlete_id,
         },
-      });
+      }));
 
-      await writeShadowTelemetryEvent({
+      await afterCommit('telemetry', () => writeShadowTelemetryEvent({
         organizationId: principal.organizationId,
         metricName: 'shadow.intake.review.reject',
         actorAccountId: principal.accountId,
@@ -273,7 +289,7 @@ export async function POST(request: NextRequest) { // NOSONAR
           automation_mode: automationMode,
           athlete_id: intakeCase.primary_athlete_id,
         },
-      });
+      }));
 
       return NextResponse.json({ ok: true, intake_case_id: intakeCaseId, status: 'rejected' });
     }
@@ -310,26 +326,37 @@ export async function POST(request: NextRequest) { // NOSONAR
 
       const researchFields = buildReviewResearchFields({ action: 'approve', intakeCaseId });
 
-      await updateIntakeCaseStatus({
-        organizationId: principal.organizationId,
-        intakeCaseId,
-        status: 'approved',
-        reviewedByAccountId: principal.accountId,
-        reviewNotes: body.notes,
+      const expectedStatus = requireExpectedIntakeStatus(body.expected_status);
+
+      // The status check, the decision and its audit row in one transaction,
+      // so a stale screen cannot overwrite another person's decision and a
+      // decision never stands without its record. The shadow event, research
+      // requirement and metric are its shadow record and follow the commit,
+      // as promote's do.
+      await withTransaction(async (client) => {
+        await assertIntakeCaseStatusUnchanged(client, principal.organizationId, intakeCaseId, expectedStatus, 'approve');
+
+        await updateIntakeCaseStatus({
+          organizationId: principal.organizationId,
+          intakeCaseId,
+          status: 'approved',
+          reviewedByAccountId: principal.accountId,
+          reviewNotes: body.notes,
+        }, client);
+
+        await writePilotAuditEvent({
+          event_type: 'update',
+          actor_account_id: principal.accountId,
+          actor_role: principal.role,
+          organization_id: principal.organizationId,
+          entity_type: 'intake_case',
+          entity_id: intakeCaseId,
+          details: { action: 'approve', notes: body.notes ?? '' },
+          shadow_mirror: false,
+        }, client);
       });
 
-      await writePilotAuditEvent({
-        event_type: 'update',
-        actor_account_id: principal.accountId,
-        actor_role: principal.role,
-        organization_id: principal.organizationId,
-        entity_type: 'intake_case',
-        entity_id: intakeCaseId,
-        details: { action: 'approve', notes: body.notes ?? '' },
-        shadow_mirror: false,
-      });
-
-      await emitShadowEvent({
+      await afterCommit('shadow_event', () => emitShadowEvent({
         organizationId: principal.organizationId,
         eventName: 'SHADOW_INTAKE_CASE_APPROVED',
         entityType: 'intake_case',
@@ -344,9 +371,9 @@ export async function POST(request: NextRequest) { // NOSONAR
           source_status: researchFields.sourceStatus,
           source_verification_state: researchFields.sourceVerificationState,
         },
-      });
+      }));
 
-      await createShadowResearchRequirement({
+      await afterCommit('research_requirement', () => createShadowResearchRequirement({
         organizationId: principal.organizationId,
         sourceEventName: 'SHADOW_INTAKE_CASE_APPROVED',
         sourceEntityType: 'intake_case',
@@ -365,9 +392,9 @@ export async function POST(request: NextRequest) { // NOSONAR
           notes: body.notes ?? '',
           athlete_id: intakeCase.primary_athlete_id,
         },
-      });
+      }));
 
-      await writeShadowTelemetryEvent({
+      await afterCommit('telemetry', () => writeShadowTelemetryEvent({
         organizationId: principal.organizationId,
         metricName: 'shadow.intake.review.approve',
         actorAccountId: principal.accountId,
@@ -376,7 +403,7 @@ export async function POST(request: NextRequest) { // NOSONAR
           automation_mode: automationMode,
           athlete_id: intakeCase.primary_athlete_id,
         },
-      });
+      }));
 
       return NextResponse.json({ ok: true, intake_case_id: intakeCaseId, status: 'approved' });
     }

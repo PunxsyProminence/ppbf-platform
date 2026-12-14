@@ -82,6 +82,8 @@ export interface ShadowAuthorityCheckRow {
 export interface ShadowReviewProjectionItem {
   intake_case_id: string;
   status: 'pending_review' | 'approved' | 'rejected' | 'promoted';
+  /** The case's own status (c.status): what a review screen shows, filters on and sends back. */
+  case_status: 'pending_review' | 'approved' | 'rejected' | 'promoted';
   summary: string;
   primary_athlete_id: string | null;
   created_at: string;
@@ -1056,6 +1058,7 @@ export async function getShadowReviewProjection(
          when se.event_name is not null then 'pending_review'
          else c.status
        end as status,
+       c.status as case_status,
        c.summary,
        c.primary_athlete_id,
        c.created_at,
@@ -1102,7 +1105,7 @@ export async function getShadowReviewProjection(
        -- A deleted athlete's case leaves the queue; a case with no athlete
        -- yet stays (intakeCaseAthleteNotDeletedSql).
        and ${intakeCaseAthleteNotDeletedSql()}
-     order by coalesce(se.created_at, c.updated_at) desc
+     order by coalesce(se.created_at, c.updated_at) desc, c.intake_case_id desc
      limit $4
      offset $5`,
     [

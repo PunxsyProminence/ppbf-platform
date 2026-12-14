@@ -177,3 +177,15 @@ Checked, not answered in: the same sources.
 - Item 9, OBSERVED: `page.tsx:76-104`, `fillWeeklyTrendGaps` fills only between the first and last week returned, and the server omits zero weeks (`attendanceReporting.ts:248-299`).
 - Item 10, OBSERVED: `app/admin/memberships/page.tsx`, `reloadPrograms` runs only after a program create or edit (`:517`, `:555`), not after a membership write (`:647`, `:678`).
 - Item 11, OBSERVED: `memberships/page.tsx:577-584`, `judgeSave` matches athlete, program and active only.
+
+## 10. The GO, and what was built
+
+The answer on the PR was GO, with changes. Recorded here as built:
+
+- Question 1: B. A Reject of a case already imported goes through only when the screen sent `expected_status: 'promoted'`; from any other screen it is a 409. Approve over an imported case stays refused.
+- Question 2: A. `shadowReadModels.ts` gains `case_status` and the id tiebreak in its order.
+- The coach screen (`components/CoachWorkspace.tsx`) is the second sender of review actions. It now reads `case_status`, sends `expected_status`, shows the server's words on a 409 and reads the queue again, and says "not known" and reads again on a lost answer.
+- The gate script (`scripts/pilot-shadow-intake-gate.mjs`) sends `expected_status: 'pending_review'` on both approves. The documents check still comes before the status check.
+- Senders, searched again across `apps/web`, `scripts` and `.github`: review action from `app/admin/shadow/page.tsx`, `components/CoachWorkspace.tsx` and `scripts/pilot-shadow-intake-gate.mjs`; athlete update from `app/admin/athletes/page.tsx` only.
+- Queue points 3 to 6, upload point 7 and athlete page points 8 to 14 are built as the GO lists them.
+- The two new database suites are `src/server/pilot/athleteUpdateStale.pg.test.ts` and `src/server/pilot/intakeReviewDecisionCheck.pg.test.ts`, each with a `test:migrations:` script.

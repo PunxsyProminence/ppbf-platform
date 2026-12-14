@@ -19,6 +19,23 @@ export async function getAthleteById(organizationId: string, athleteId: string):
 }
 
 /**
+ * getAthleteById on the caller's transaction, with the row locked until it
+ * ends: the update route compares what the form opened with this row and
+ * writes under the same lock, so two saves cannot both pass the check.
+ */
+export async function getAthleteForUpdate(
+  client: PoolClient,
+  organizationId: string,
+  athleteId: string,
+): Promise<PilotAthlete | null> {
+  const result = await client.query<PilotAthlete>(
+    'select * from pilot.athletes where organization_id = $1 and athlete_id = $2 for update',
+    [organizationId, athleteId],
+  );
+  return result.rows[0] ?? null;
+}
+
+/**
  * CT-15: pilot.athletes.emergency_contact_note is the correctly-named twin of
  * emergency_contact, added by pilot_slice_postgres_emergency_contact_note_migration.sql.
  * There is exactly one free-text field on every athlete form for this, so
