@@ -65,10 +65,12 @@ export default function ResetEntries({ athleteId }: { athleteId: string }) {
   const [busy, setBusy] = useState<'save' | 'remove' | 'older' | null>(null);
   // The state above re-renders after a tap; this ref refuses a second tap landing before that.
   const inFlight = useRef(false);
-  const athleteNow = useRef(athleteId);
+  // Counts the times the athlete changed: a page read for a list that has since been left (even if the
+  // coach came back to it) never moves focus.
+  const athleteEpoch = useRef(0);
   useEffect(() => {
-    athleteNow.current = athleteId;
-  });
+    athleteEpoch.current += 1;
+  }, [athleteId]);
   const listRef = useRef<HTMLUListElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const focusAfterOlder = useFocusAfterOlder();
@@ -170,7 +172,7 @@ export default function ResetEntries({ athleteId }: { athleteId: string }) {
   });
 
   const older = (cursor: string) => hold('older', async () => {
-    const forAthlete = athleteId;
+    const epoch = athleteEpoch.current;
     const next = await page(cursor);
     if (next.state !== 'loaded') throw new Error('read');
     const shownBefore = new Set((read.state === 'loaded' ? read.entries : []).map((e) => e.entry_id));
@@ -182,7 +184,7 @@ export default function ResetEntries({ athleteId }: { athleteId: string }) {
       return { athleteId, read: { ...now.read, entries, more: next.more, cursor: next.cursor ?? now.read.cursor } };
     });
     // The last page takes the button away: focus goes to the first entry added, else the heading.
-    if (!next.more && athleteNow.current === forAthlete) focusAfterOlder(() => findAddedRow(listRef.current, firstAdded) ?? headingRef.current);
+    if (!next.more && athleteEpoch.current === epoch) focusAfterOlder(() => findAddedRow(listRef.current, firstAdded) ?? headingRef.current);
   });
 
   const shownWord = (words: Word[], word: string) => words.find((w) => w.word === word)?.shown ?? word.replace(/_/g, ' ');
