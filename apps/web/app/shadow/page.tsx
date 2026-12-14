@@ -925,10 +925,15 @@ function ShadowChatPageContent() {
 
   function handleNewChat() {
     // The words typed in the open saved chat wait for it; going back to that chat brings them back.
+    // A new chat has its own words too: from a saved chat they come back, and from a new chat the
+    // box is emptied as it always was and nothing is kept for it.
+    let newChatWords = '';
     if (conversationId) {
       if (userInput) draftsRef.current.set(conversationId, userInput);
       else draftsRef.current.delete(conversationId);
+      newChatWords = draftsRef.current.get(NEW_CHAT_DRAFT_KEY) ?? '';
     }
+    draftsRef.current.delete(NEW_CHAT_DRAFT_KEY);
     pendingWatchRef.current += 1;
     restoreRequestIdRef.current += 1;
     restoreAbortRef.current?.abort();
@@ -938,7 +943,7 @@ function ShadowChatPageContent() {
     setConversationAthleteId(undefined);
     setMessages([welcomeMessage()]);
     setHeavyBagMode(false);
-    setUserInput('');
+    setUserInput(newChatWords);
     setSessionNotice(undefined);
   }
 

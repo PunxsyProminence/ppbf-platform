@@ -133,3 +133,24 @@ test('New chat keeps the words for the chat they were typed in', async () => {
   await openChat(/Footwork talk/);
   expect(box().value).toBe('Before I started over');
 });
+
+const newChat = async () => { await act(async () => { fireEvent.click(screen.getByRole('button', { name: /new chat/i })); }); };
+
+test('words typed in a new chat are back when New chat is pressed after a saved chat was opened', async () => {
+  await act(async () => { render(<ShadowChatPage />); });
+  fireEvent.change(box(), { target: { value: 'A question in a new chat' } });
+  await openChat(/Footwork talk/);
+  expect(box().value).toBe('');
+  await newChat();
+  expect(box().value).toBe('A question in a new chat');
+});
+
+test('New chat pressed in a new chat empties the box, and it stays empty after a saved chat is opened and left', async () => {
+  await act(async () => { render(<ShadowChatPage />); });
+  fireEvent.change(box(), { target: { value: 'Throw this away' } });
+  await newChat();
+  expect(box().value).toBe('');
+  await openChat(/Footwork talk/);
+  await newChat();
+  expect(box().value).toBe('');
+});
