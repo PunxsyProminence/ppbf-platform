@@ -189,6 +189,24 @@ test('it reads once when the page opens: no timer, focus, visibility, page-show 
   expect(global.fetch).toHaveBeenCalledTimes(1);
 });
 
+/* CHALKBOARD-1 PR b3 (Overwatch's limits, 13:11Z on #2772): the coach home's line reads again every two
+   minutes; the parent's and the athlete's lines stay as ruled, one read when the page opens. */
+test.each([
+  ['a parent', parentLine],
+  ['an athlete', () => <OnTheFloorFamilyLine reader="athlete" />],
+])('the line for %s is not read again by itself, well past two minutes', async (who, line) => {
+  jest.useFakeTimers();
+  respond(200, { ok: true, on_the_floor: who === 'a parent' ? ['a-1'] : true });
+  render(line());
+  await act(async () => {
+    await Promise.resolve();
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(30 * 60 * 1000);
+  });
+  expect(global.fetch).toHaveBeenCalledTimes(1);
+});
+
 test('one neutral line per child at the floor size: no warning, hold or medical colour (FN-0 F12)', async () => {
   respond(200, { ok: true, on_the_floor: ['a-1'] });
   const { container } = render(parentLine());

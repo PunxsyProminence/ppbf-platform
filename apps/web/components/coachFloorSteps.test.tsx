@@ -173,6 +173,9 @@ describe('the steps on the board in the coach workspace', () => {
       if (url.includes('/coach/development')) return jsonResponse({ ok: true, goals: [], activities: [] });
       if (url.includes('/announcements/get')) return jsonResponse({ ok: true, announcements: [] });
       if (url.includes('/readiness-board')) return jsonResponse({ items: [] });
+      // Who is on the floor (CHALKBOARD-1 PR b3): a healthy read with nobody counted.
+      if (url.includes('/api/pilot/on-the-floor/classes')) return jsonResponse({ ok: true, read_at: '2026-12-14T15:00:00.000Z', classes: [], rounds: [] });
+      if (url.endsWith('/api/pilot/on-the-floor')) return jsonResponse({ ok: true, day: '2026-12-14', athletes: [] });
       return jsonResponse({ items: [], queue: [] });
     }) as unknown as typeof fetch;
   });

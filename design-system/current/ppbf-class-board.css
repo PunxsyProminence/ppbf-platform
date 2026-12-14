@@ -480,6 +480,18 @@
 }
 @media (min-width: 1001px) and (max-height: 870px) { .cb-tag, .cb-tag__card { min-height: 55px; } .cb-rack__tags { gap: 5px; } }
 
+/* ---- the coach home while a class runs: "Next" in view at every tablet size (CHALKBOARD-1 PR b3) ---- */
+@media (min-width: 700px) {
+  .cb-room--home .cb-head__safe { flex: 0 1 400px; }
+  .cb-room--home .cb-home__more { display: none; }   /* the Readings dial opens the same list */
+  /* A phone keeps the step's first row as drawn. */
+  .cb-room--home .cb-now > div:first-child { display: grid; grid-template-columns: 1fr auto; align-items: center; }
+  .cb-room--home .cb-now > div:first-child > .cb-now__name { grid-column: 1 / -1; }
+}
+/* A short landscape tablet (1024x768): tighter gaps between the step's parts keep "Next" on the slate for an
+   ordinary drill. With a failed read's strip above, or a long step, it is still below: that needs a change of design. */
+@media (min-width: 1001px) and (max-height: 800px) { .cb-room--home .cb-now { gap: 6px; } }
+
 /* ---- no movement when the device asks for none ---- */
 @media (prefers-reduced-motion: reduce) {
   .cb *, .cb *::before, .cb *::after { transition: none !important; animation: none !important; }

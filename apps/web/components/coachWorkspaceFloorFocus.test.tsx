@@ -77,6 +77,9 @@ function installFetch(routes: Routes = {}): jest.Mock {
       }
       return routes.escalationsGet ? routes.escalationsGet() : jsonResponse({ ok: true, escalations: [] });
     }
+    // Who is on the floor (CHALKBOARD-1 PR b3): a healthy read with nobody counted.
+    if (url.includes('/api/pilot/on-the-floor/classes')) return jsonResponse({ ok: true, read_at: '2026-12-14T15:00:00.000Z', classes: [], rounds: [] });
+    if (url.endsWith('/api/pilot/on-the-floor')) return jsonResponse({ ok: true, day: '2026-12-14', athletes: [] });
     throw new Error(`Unexpected fetch: ${url}`);
   });
   global.fetch = fetchMock as unknown as typeof fetch;

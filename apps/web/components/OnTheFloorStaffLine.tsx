@@ -1,15 +1,17 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { classesLineSentences, FloorLines, useOnTheFloorClasses } from './OnTheFloorClassesLine';
+import { classesLineSentences, FloorLines, useOnTheFloorClasses, type ClassesState } from './OnTheFloorClassesLine';
 import { apiBase } from '@/lib/apiBase';
 
 /**
  * THE "ON THE FLOOR NOW" LINE, for coaches and the gym admin (lane W4-3, FN-3;
  * W4 item 3). It reads GET /api/pilot/on-the-floor (onTheFloor.ts, FN-1) once,
- * when the page opens; a refresh of the page reads it again. Nothing polls and
- * nothing is pushed live (Jason, FN0-Q2 A: "the line refreshes when the page
- * opens or is refreshed").
+ * when the page opens; a refresh of the page reads it again. Nothing is pushed
+ * live (Jason, FN0-Q2 A: "the line refreshes when the page opens or is
+ * refreshed"). On the coach home it is handed the home's one read instead
+ * (useCoachFloorRead, CHALKBOARD-1 PR b3), which the class board shares and
+ * reads again on return, focus and every two minutes (Overwatch GO, #2772).
  *
  * THE WORDS are Jason's (FN0-Q2 A) and App Overwatch's QA A (#2192, 7164371671):
  *   - "On the floor now: [names]"
@@ -29,21 +31,30 @@ import { apiBase } from '@/lib/apiBase';
  * No warning colour: a neutral line in the page's body type, at the floor size.
  */
 
-interface CountedAthlete {
+export interface CountedAthlete {
   readonly athlete_id: string;
   readonly full_name: string;
 }
 
-type ReadState =
-  | { readonly state: 'loading' }
-  | { readonly state: 'failed' }
-  | { readonly state: 'read'; readonly athletes: readonly CountedAthlete[] };
+/** The names read: the last good answer, kept when a later read fails (the coach home's board shows it as "Last known"). */
+export interface FloorRead {
+  readonly state: 'loading' | 'loaded' | 'failed';
+  /** null until one read has answered. */
+  readonly last: readonly CountedAthlete[] | null;
+}
 
 function isCountedAthlete(value: unknown): value is CountedAthlete {
   if (!value || typeof value !== 'object') return false;
   const row = value as Record<string, unknown>;
   // A blank name would read "On the floor now: " with nobody after it, so it is a malformed answer.
   return typeof row.athlete_id === 'string' && typeof row.full_name === 'string' && row.full_name.trim() !== '';
+}
+
+/** One answer of GET /api/pilot/on-the-floor, checked; null for a failed or malformed one. */
+export function parseFloorNames(ok: boolean, payload: unknown): readonly CountedAthlete[] | null {
+  const body = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {};
+  const athletes = body.athletes;
+  return ok && body.ok === true && Array.isArray(athletes) && athletes.every(isCountedAthlete) ? athletes : null;
 }
 
 export const ON_THE_FLOOR_WORDS = {
@@ -54,8 +65,16 @@ export const ON_THE_FLOOR_WORDS = {
   count: ' on the floor now',
 } as const;
 
-export default function OnTheFloorStaffLine() {
-  const [read, setRead] = useState<ReadState>({ state: 'loading' });
+/**
+ * `read`: the coach home's one read of the names and the classes (useCoachFloorRead, CHALKBOARD-1 PR b3),
+ * shared with the board so the two never differ. Without it the line reads both once, when the page opens.
+ */
+export default function OnTheFloorStaffLine({ read }: { readonly read?: { readonly names: FloorRead; readonly classes: ClassesState } }) {
+  return read ? <StaffLines names={read.names} classes={read.classes} /> : <StaffLineOwnRead />;
+}
+
+function StaffLineOwnRead() {
+  const [names, setNames] = useState<FloorRead>({ state: 'loading', last: null });
   const classes = useOnTheFloorClasses('coach');
 
   useEffect(() => {
@@ -67,34 +86,35 @@ export default function OnTheFloorStaffLine() {
           cache: 'no-store',
           signal: controller.signal,
         });
-        const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+        const payload: unknown = await response.json().catch(() => ({}));
         if (controller.signal.aborted) return;
-        const athletes = payload.athletes;
-        if (!response.ok || payload.ok !== true || !Array.isArray(athletes) || !athletes.every(isCountedAthlete)) {
-          setRead({ state: 'failed' });
-          return;
-        }
-        setRead({ state: 'read', athletes });
+        const athletes = parseFloorNames(response.ok, payload);
+        setNames(athletes ? { state: 'loaded', last: athletes } : { state: 'failed', last: null });
       } catch (error) {
         if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) return;
-        setRead({ state: 'failed' });
+        setNames({ state: 'failed', last: null });
       }
     })();
     return () => controller.abort();
   }, []);
 
+  return <StaffLines names={names} classes={classes} />;
+}
+
+function StaffLines({ names, classes }: { readonly names: FloorRead; readonly classes: ClassesState }) {
   let lines: string[];
   // Failed before checking: one read failed while the other hangs reads as failed, not as checking forever.
-  const failed = read.state === 'failed' || classes.state === 'failed';
-  const checking = !failed && (read.state === 'loading' || classes.state === 'loading');
+  const failed = names.state === 'failed' || classes.state === 'failed';
+  const checking = !failed && (names.state === 'loading' || classes.state === 'loading');
+  const athletes = names.last ?? [];
   if (failed) lines = [ON_THE_FLOOR_WORDS.failed];
-  else if (read.state === 'loading' || classes.state === 'loading') lines = [ON_THE_FLOOR_WORDS.checking];
-  else if (read.athletes.length === 0) lines = [...classesLineSentences(classes.read), ON_THE_FLOOR_WORDS.nobody];
+  else if (checking || classes.state !== 'read') lines = [ON_THE_FLOOR_WORDS.checking];
+  else if (athletes.length === 0) lines = [...classesLineSentences(classes.read), ON_THE_FLOOR_WORDS.nobody];
   else {
     lines = [
       ...classesLineSentences(classes.read),
-      `${read.athletes.length}${ON_THE_FLOOR_WORDS.count}`,
-      `${ON_THE_FLOOR_WORDS.lead}${read.athletes.map((athlete) => athlete.full_name).join(', ')}`,
+      `${athletes.length}${ON_THE_FLOOR_WORDS.count}`,
+      `${ON_THE_FLOOR_WORDS.lead}${athletes.map((athlete) => athlete.full_name).join(', ')}`,
     ];
   }
 
