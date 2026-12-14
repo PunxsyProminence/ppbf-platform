@@ -276,6 +276,15 @@ describe('POST /api/pilot/video/upload', () => {
     expect(deletePilotVideoFile).not.toHaveBeenCalled();
   });
 
+  test('FILMCAP-1 PR b: an insert lost to a connection class keeps the footage when the lookup also fails', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' }).mockRejectedValueOnce(new Error('lookup down'));
+    mockQuery.mockRejectedValueOnce(Object.assign(new Error('terminating connection'), { code: '57P01' }));
+    const res = await POST(uploadRequest({ file: videoFile(), athlete_id: 'ath-1' }));
+    expect(res.status).toBe(500);
+    expect(deletePilotVideoFile).not.toHaveBeenCalled();
+  });
+
   test('a successful upload deletes nothing', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal({}));
     mockQuery.mockResolvedValueOnce([]);

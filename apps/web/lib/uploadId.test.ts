@@ -92,9 +92,22 @@ describe('FILMCAP-1 postUpload: what an answer means', () => {
       const pending = refusal();
       jest.advanceTimersByTime(UPLOAD_DEADLINE_MS - 1);
       await Promise.resolve();
+      const signal = ((globalThis.fetch as jest.Mock).mock.calls[0]![1] as RequestInit).signal!;
+      expect(signal.aborted).toBe(false);
       jest.advanceTimersByTime(1);
       const error = await pending;
       expect(isUploadNotKnown(error)).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('FILMCAP-1 an answer clears the deadline: no timer is left behind', async () => {
+    jest.useFakeTimers();
+    try {
+      answer(202, { ok: true });
+      await postUpload('/u', new FormData(), 'refused');
+      expect(jest.getTimerCount()).toBe(0);
     } finally {
       jest.useRealTimers();
     }
