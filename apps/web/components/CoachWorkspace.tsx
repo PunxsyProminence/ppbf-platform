@@ -48,6 +48,7 @@ import {
 // way.
 import { NICKNAME_LOCK_HOURS } from '@/src/server/pilot/profileIdentity';
 import {
+  addGymDays,
   formatGymDateNumeric,
   formatGymDateShort,
   formatGymDateTime,
@@ -55,7 +56,6 @@ import {
   formatGymDay,
   formatGymTimeOfDay,
   gymDayIso,
-  addGymDays,
 } from '@/src/lib/gymTime';
 import { formatCalendarDay } from '@/lib/calendarDay';
 import {
@@ -1893,8 +1893,8 @@ export default function CoachWorkspace() {
     [liveRun, showOnWallBusy, loadLiveRun],
   );
 
-  /* Today's classes for this coach. The scheduler route returns the whole
-     visible set; the gym-day filter below is presentation, and the gym's zone
+  /* Today's classes for this coach. The scheduler route returns the visible
+     classes that end after yesterday began (from=, SCHEDWIN-1); the gym-day filter below is presentation, and the gym's zone
      is the one the rest of this platform names dates in (see src/lib/gymTime).
      Comparing with the viewer's local day would put a 7pm class on tomorrow
      for anyone reading from further east. */
@@ -1916,8 +1916,10 @@ export default function CoachWorkspace() {
     try {
       // From the gym day before today (SCHEDWIN-1; Overwatch on #2791): a live session's class is
       // looked up in this answer (stepsTarget, shownClass), and a session tied to an evening class
-      // can still run after gym midnight, when its class ended before today began. Worked out at
-      // each read with gym days, never minus 24 hours; no limit if the day cannot be told.
+      // can still run after gym midnight, when its class ended before today began. A session kept
+      // busy past the next gym midnight too (only three idle hours close one) loses its class here:
+      // the board then names no class for it. Worked out at each read with gym days, never minus
+      // 24 hours; no limit if the day cannot be told.
       const day = gymDayIso(addGymDays(new Date(), -1));
       const response = await fetch(`${apiBase()}/api/pilot/scheduler${day ? `?from=${day}` : ''}`, {
         method: 'GET',
@@ -1961,13 +1963,13 @@ export default function CoachWorkspace() {
 
   /* The schedule is read on mount, on return and on focus, and every ten minutes while the page is
      in view (an office cancelling a class at 3 pm must reach a tablet left on); never while hidden.
-     Ten, not the two of the lists beside it: this read returns every class the gym has. The hook
+     Ten, not the two of the lists beside it: this read returns every class from yesterday on. The hook
      drops the older read; the numbering above is kept for the "Try again" button and the timer.
      `reloadClasses` is also what "Try again" calls (BOARDCLASS-1). */
   const reloadClasses = useRereadOnReturn(loadTodayClasses, { everyMs: 10 * 60_000 });
   // Today's classes for the list lower down, decided with the board's clock from the same read.
   /* Worked out once per read or clock change, not on every draw: this page redraws on each letter
-     typed in its forms, and `scheduleClasses` holds every class the gym has. The short list goes
+     typed in its forms, and `scheduleClasses` holds every class from yesterday on. The short list goes
      to the lower list, the board and the timer. */
   const todayClasses = useMemo(() => classesToday(scheduleClasses, boardNowMs), [scheduleClasses, boardNowMs]);
 

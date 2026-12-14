@@ -286,7 +286,7 @@ describe('the board in the coach workspace', () => {
     await act(async () => {
       await jest.advanceTimersByTimeAsync(61 * 60 * 1000);
     });
-    // 15:00Z is 10:00 at the gym: 14 hours on is past midnight there (05:00Z on the 15th).
+    // 15:00Z is 10:00 at the gym; the clock ends at 06:01Z on the 15th, past midnight there (05:00Z).
     await act(async () => {
       await jest.advanceTimersByTimeAsync(14 * 60 * 60 * 1000);
     });
