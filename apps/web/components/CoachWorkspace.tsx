@@ -2165,23 +2165,28 @@ export default function CoachWorkspace() {
     return () => clearTimeout(timer);
   }, [todayClasses, boardNowMs, reloadClasses]);
 
-  useEffect(() => {
-    void (async () => {
-      try {
-        const response = await fetch(`${apiBase()}/api/pilot/auth/session`, { method: 'POST', credentials: 'include' });
-        const payload = (await response.json()) as { authenticated?: boolean; account_id?: string };
-        if (response.ok && payload.authenticated && payload.account_id) {
-          setCoachAccountId(payload.account_id);
-          setAccountRead('loaded');
-        } else {
-          setAccountRead('failed');
-        }
-      } catch {
-        // coachAccountId stays unset; submitCoachReview reports the failure.
+  /* The coach's own account: read on opening, and again by the board's Try again when it failed
+     (until it answers, which of today's classes are this coach's is not known). */
+  const loadAccount = useCallback(async () => {
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/auth/session`, { method: 'POST', credentials: 'include' });
+      const payload = (await response.json()) as { authenticated?: boolean; account_id?: string };
+      if (response.ok && payload.authenticated && payload.account_id) {
+        setCoachAccountId(payload.account_id);
+        setAccountRead('loaded');
+      } else {
         setAccountRead('failed');
       }
-    })();
+    } catch {
+      // coachAccountId stays unset; submitCoachReview reports the failure.
+      setAccountRead('failed');
+    }
   }, []);
+  useEffect(() => {
+    // Its state is set only once the read answers, as the loads beside it do.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadAccount();
+  }, [loadAccount]);
 
   /* The readiness board read, one place for the first load and the re-read on return (REREAD-3).
      It only reads and decides; applyReadinessBoard puts the answer on screen. */
@@ -3569,11 +3574,9 @@ export default function CoachWorkspace() {
             everythingElseHref="#coach-dashboard-details"
             classBoard={classBoard}
             accountRead={accountRead}
-            onRetryClasses={reloadClasses}
             stepsBoard={stepsBoard}
             onRetrySteps={retryStepsBoard}
             stepsReading={stepsRead.reading || liveReading}
-            classesRetrying={scheduleReading}
             register={registerRead}
             runHere={liveRun && liveRunMarksRead && liveRunMarksRead.runId === liveRun.run_id
               ? liveRunMarksRead.state === 'loaded'
@@ -3594,7 +3597,13 @@ export default function CoachWorkspace() {
             onRetryReads={() => {
               reloadLiveRun();
               reloadReadiness();
+              reloadClasses();
+              if (accountRead === 'failed') {
+                setAccountRead('loading');
+                void loadAccount();
+              }
             }}
+            readsRetrying={liveReading || scheduleReading || accountRead === 'loading'}
           />
         )}
 

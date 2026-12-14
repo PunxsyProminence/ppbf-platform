@@ -70,6 +70,7 @@ export const W = {
   lastRead: (at: string) => `Last read ${at}`,
   lastReadUnknownTime: 'Last read earlier',
   tryAgain: 'Try again',
+  tryingAgain: 'Trying again...',
   clockLabel: 'The clock. Tap to change it.',
   clockName: 'The clock.',
 

@@ -11,8 +11,8 @@ import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import React from 'react';
 
-import { buildClassBoard } from '@/src/lib/coachBoardClasses';
-import { buildStepsBoard, type BoardPlan } from '@/src/lib/coachBoardSteps';
+import { BOARD_WORDS, buildClassBoard, type BoardClassInput } from '@/src/lib/coachBoardClasses';
+import { STEP_WORDS, buildStepsBoard, type BoardPlan } from '@/src/lib/coachBoardSteps';
 import CoachFloorFocus, { type CoachFloorFocusProps, type FocusAthlete, type RegisterMark, type ShownClass } from './CoachFloorFocus';
 import CoachWorkspace from './CoachWorkspace';
 
@@ -356,5 +356,130 @@ describe('the workspace hands the board the schedule\'s registrations and seats 
     expect(tag('Pat Plain')).toHaveAccessibleName('Pat Plain, No mark yet');
     expect(screen.getByRole('img', { name: 'Seats: 1 of 12.' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 2, name: 'Week 1 Monday' })).toBeInTheDocument();
+  });
+});
+
+/* Overwatch on #2765 at 5f0800e (08:39Z): its answer to the question, its five fixes and its three small points. */
+const at = (min: number) => new Date(Date.now() + min * 60_000).toISOString();
+const klass = (id: string, from: number, to: number, coach = 'me'): BoardClassInput => ({
+  class_id: id, title: `Class ${id}`, start_at: at(from), end_at: at(to), status: 'open', coach_account_id: coach,
+});
+const boardOf = (classes: BoardClassInput[], over: { mayBeOld?: boolean; state?: 'loaded' | 'error' } = {}) =>
+  buildClassBoard({ state: over.state ?? 'loaded', classes, accountId: 'me', nowMs: Date.now(), titleOf: (c) => c.title, mayBeOld: over.mayBeOld });
+const strip = () => document.querySelector('.cb-strip') as HTMLElement | null;
+const tries = () => screen.queryAllByRole('button', { name: /^Try(ing)? again/ });
+
+describe('the answer: an old or failed schedule is said by the strip and on "Not here yet"', () => {
+  it('a failed re-read: the strip names today\'s classes, its Try again reads again, and "Not here yet" is last known', () => {
+    const onRetryReads = jest.fn();
+    render(<CoachFloorFocus {...props({ classBoard: boardOf([klass('c1', 12, 57)], { mayBeOld: true }), onRetryReads })} />);
+    expect(strip()).toHaveTextContent("Today's classes could not be read.");
+    expect(tag('Rae Registered')).toHaveAccessibleName('Rae Registered, Not here yet, Last known');
+    // The register's own words stay as they are.
+    expect(tag('Pat Plain')).toHaveAccessibleName('Pat Plain, No mark yet');
+    expect(tag('Abe Absent')).toHaveAccessibleName('Abe Absent, Absent');
+    // One button, the strip's; the list below keeps its sentence only.
+    expect(tries()).toHaveLength(1);
+    expect(screen.getByRole('group', { name: "Today's classes" })).toHaveTextContent(BOARD_WORDS.mayBeOld);
+    fireEvent.click(within(strip()!).getByRole('button', { name: 'Try again' }));
+    expect(onRetryReads).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed first read is named too; while the reads are out the button says so and is off', () => {
+    render(<CoachFloorFocus {...props({ shownClass: null, classBoard: boardOf([], { state: 'error' }), readsRetrying: true, onRetryReads: jest.fn() })} />);
+    expect(strip()).toHaveTextContent("Today's classes could not be read.");
+    expect(within(strip()!).getByRole('button', { name: 'Trying again...' })).toBeDisabled();
+  });
+
+  it('a failed account read is named: "which classes are yours"', () => {
+    render(<CoachFloorFocus {...props({ shownClass: null, accountRead: 'failed', onRetryReads: jest.fn() })} />);
+    expect(strip()).toHaveTextContent('Which classes are yours could not be read.');
+    expect(within(strip()!).getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+});
+
+describe('fix 1: "No class today" only when the gym has none', () => {
+  const clockSays = () => screen.getAllByRole('timer')[0].getAttribute('aria-label');
+  it.each([
+    ['the gym has no class', [], /No class today/],
+    ['the coach\'s class has ended', [klass('c1', -90, -30)], /No more classes today/],
+    ['the coach\'s class has ended, another coach\'s is still to come', [klass('c1', -90, -30), klass('c2', 30, 90, 'other')], /You have no more classes today/],
+    ['only another coach\'s class, and it has ended', [klass('c2', -90, -30, 'other')], /No class is scheduled for you today/],
+    ['only another coach\'s class, still to come', [klass('c2', 30, 90, 'other')], /No class for you today/],
+  ])('%s', (_case, classes, said) => {
+    render(<CoachFloorFocus {...props({ shownClass: null, stepsBoard: null, stepsPlan: null, classBoard: boardOf(classes as BoardClassInput[]) })} />);
+    expect(clockSays()).toMatch(said);
+    if (classes.length > 0) expect(clockSays()).not.toMatch(/No class today/);
+  });
+});
+
+const WITHDRAWN: BoardPlan = { ...PLAN, blocks: PLAN.blocks.map((b) => (b.block_id === 'b1' ? { ...b, drill_withdrawn: true } : b)) };
+
+describe('fix 2: "Its drill was withdrawn." stands on the step\'s line, open or not', () => {
+  it('said on the closed line', () => {
+    render(<CoachFloorFocus {...props({ stepsPlan: WITHDRAWN, stepsBoard: buildStepsBoard({ kind: 'class', scriptId: 's1', classTitle: SHOWN.title }, { state: 'loaded', plan: WITHDRAWN, mayBeOld: false }) })} />);
+    const line = screen.getByRole('button', { name: /High guard/ });
+    expect(line).toHaveAttribute('aria-expanded', 'false');
+    expect(line).toHaveTextContent(STEP_WORDS.drillWithdrawn);
+  });
+});
+
+describe('fix 3: while a session runs, its notices stay', () => {
+  it('a workout taken out of use, and the running step\'s withdrawn drill', () => {
+    const retired = { ...WITHDRAWN, authoring_state: 'retired' as const };
+    render(<CoachFloorFocus {...live({ stepsPlan: retired, stepsBoard: buildStepsBoard({ kind: 'live', scriptId: 's1', classTitle: SHOWN.title }, { state: 'loaded', plan: retired, mayBeOld: false }) })} />);
+    expect(screen.getByRole('heading', { level: 3, name: 'High guard' })).toBeInTheDocument();
+    expect(screen.getByText(STEP_WORDS.retiredStillRuns)).toBeInTheDocument();
+    expect(screen.getByText(STEP_WORDS.drillWithdrawn)).toBeInTheDocument();
+  });
+
+  it('the plan\'s own failed re-read: its old note and its Try again', () => {
+    const onRetrySteps = jest.fn();
+    render(<CoachFloorFocus {...live({ onRetrySteps, stepsBoard: buildStepsBoard({ kind: 'live', scriptId: 's1', classTitle: SHOWN.title }, { state: 'loaded', plan: PLAN, mayBeOld: true }) })} />);
+    expect(screen.getByText(STEP_WORDS.mayBeOld)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(onRetrySteps).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('fix 4: one failure, one Try again (the strip owns the session)', () => {
+  it('after a failed re-read of the running session: one button, the strip\'s', () => {
+    render(<CoachFloorFocus {...live({ onRetryReads: jest.fn(), onRetrySteps: jest.fn(), liveRead: { currentBlockId: 'b1', elapsedSeconds: 400, readAt: '2026-12-14T22:42:00Z', mayBeOld: true, openGym: false, planned: true } })} />);
+    expect(tries()).toHaveLength(1);
+    expect(strip()).toContainElement(tries()[0]);
+  });
+
+  it('before a class, a failed session re-read: said once and one button, not again in the steps', () => {
+    const stepsBoard = buildStepsBoard({ kind: 'class', scriptId: 's1', classTitle: SHOWN.title }, { state: 'loaded', plan: PLAN, mayBeOld: false }, { sessionMayBeOld: true });
+    render(<CoachFloorFocus {...props({ sessionState: 'error', stepsBoard, onRetryReads: jest.fn(), onRetrySteps: jest.fn() })} />);
+    expect(tries()).toHaveLength(1);
+    expect(screen.queryByText(STEP_WORDS.sessionMayBeOld)).toBeNull();
+  });
+
+  it('a first failed session read: the strip says it; the steps do not say it again', () => {
+    const stepsBoard = buildStepsBoard({ kind: 'unknown' }, null);
+    render(<CoachFloorFocus {...props({ sessionState: 'error', stepsBoard, onRetryReads: jest.fn(), onRetrySteps: jest.fn() })} />);
+    expect(tries()).toHaveLength(1);
+    expect(screen.queryByText(STEP_WORDS.sessionUnknown)).toBeNull();
+    expect(strip()).toHaveTextContent('Whether a session is running could not be read.');
+  });
+});
+
+describe('the small points', () => {
+  it('the rack says it is still reading, not "Not read", until the register answers', () => {
+    render(<CoachFloorFocus {...props({ register: { state: 'loading', last: null } })} />);
+    expect(rack()).toHaveAccessibleName("Who's here: still reading.");
+  });
+
+  it('the same press closes the list again', () => {
+    render(<CoachFloorFocus {...props()} />);
+    const more = screen.getByRole('button', { name: "Today's readings" });
+    fireEvent.click(more);
+    expect(screen.getByRole('region', { name: 'Readings' })).toBeInTheDocument();
+    fireEvent.click(more);
+    expect(screen.queryByRole('region', { name: 'Readings' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^Readings: / }));
+    fireEvent.click(screen.getByRole('button', { name: /^Readings: / }));
+    expect(screen.queryByRole('region', { name: 'Readings' })).toBeNull();
   });
 });

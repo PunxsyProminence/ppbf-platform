@@ -14,6 +14,7 @@ export function StepLine({
   open,
   note,
   sub,
+  flag,
   detail,
   onToggle,
   onFullDrill,
@@ -24,6 +25,8 @@ export function StepLine({
   note?: string;
   /** The small line under the name; with no minutes it defaults to "You set the time". */
   sub?: string;
+  /** Said on the line itself, open or not ("Its drill was withdrawn."). */
+  flag?: string;
   /** What opens under the line, in place of `note` (the plan's own labelled lines). */
   detail?: ReactNode;
   onToggle?: () => void;
@@ -36,6 +39,7 @@ export function StepLine({
       <span className="cb-step__name">
         {name}
         {small ? <small className="cb-step__free">{small}</small> : null}
+        {flag ? <small className="cb-step__free cb-step__flag">{flag}</small> : null}
       </span>
     </>
   );

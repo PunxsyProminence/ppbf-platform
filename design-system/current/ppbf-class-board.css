@@ -116,6 +116,7 @@
 .cb-step__min { font-size: 32px; font-weight: 600; line-height: 1; text-align: center; border-right: 2.5px solid rgba(244, 242, 234, .45); margin-right: 14px; padding: 3px 0; }
 .cb-step__name { font: 700 30px/1.02 var(--font-hand, "Caveat", cursive); overflow-wrap: anywhere; }
 .cb-step__free { display: block; font: 600 var(--cb-text, 19.2px)/1.2 var(--font-ui, "Oswald", sans-serif); color: var(--cb-brass); }
+.cb-step__flag { color: var(--cb-warn-bg); }
 .cb-step__det { display: flex; gap: 14px; align-items: flex-end; padding: 0 4px 10px 74px; }
 .cb-step__det p { flex: 1; font-size: 22px; line-height: 1.38; color: #fff; }
 
@@ -352,7 +353,7 @@
 .cb a { color: inherit; }
 .cb a:focus-visible { outline: 3px solid #fff; outline-offset: 3px; border-radius: 6px; }
 .cb a.cb-chalk-btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
-.cb a.cb-plate { display: flex; align-items: center; justify-content: center; text-decoration: none; }
+.cb a.cb-plate { display: flex; align-items: center; justify-content: center; text-decoration: none; color: #1a1003; }
 .cb-home__safety { max-width: 430px; }
 .cb-home__safety a { text-decoration: underline; text-underline-offset: 3px; }
 .cb-home__plan { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }

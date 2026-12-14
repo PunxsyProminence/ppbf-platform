@@ -163,9 +163,6 @@ export interface CoachFloorFocusProps {
   readonly onGoToClass?: (restored: boolean) => void;
   /** Today's classes for "Run the room", already decided (src/lib/coachBoardClasses.ts). Absent: not drawn. */
   readonly classBoard?: ClassBoardView;
-  /** "Try again" beside a schedule that could not be loaded or may be old: the same read. */
-  readonly onRetryClasses?: () => void;
-  readonly classesRetrying?: boolean;
   /** The workout's steps under the classes, already decided (src/lib/coachBoardSteps.ts). Absent: not drawn. */
   readonly stepsBoard?: StepsBoardView | null;
   readonly onRetrySteps?: () => void;
@@ -182,8 +179,10 @@ export interface CoachFloorFocusProps {
   readonly accountRead?: 'loading' | 'loaded' | 'failed';
   /** The plan whose steps the board shows, as last read (the same read as `stepsBoard`). */
   readonly stepsPlan?: BoardPlan | null;
-  /** The strip's Try again: reads again whatever failed. */
+  /** The strip's Try again: reads again whatever failed (the session, the register and readiness, the schedule, the account). */
   readonly onRetryReads?: () => void;
+  /** Those reads are still out: the strip's button says "Trying again..." and is off. */
+  readonly readsRetrying?: boolean;
 }
 
 export type RegisterMark = 'present' | 'absent' | 'excused';
@@ -236,7 +235,12 @@ const HOME = {
   readingsList: "Today's readings",
   backToPlan: 'Back to the plan',
   noRoster: 'No athletes are on the roster.',
-  failed: { register: 'the register', readiness: 'readiness', session: 'whether a session is running', here: "the session's here marks" },
+  failed: {
+    register: 'the register', readiness: 'readiness', session: 'whether a session is running', here: "the session's here marks",
+    classes: "today's classes", account: 'which classes are yours',
+  },
+  /** With only another coach's class still to come (the class list has no sentence for it). */
+  noClassForYou: 'No class for you today',
 } as const;
 const SAFETY_HREF = '/coach/athlete-safety';
 
@@ -304,8 +308,6 @@ export default function CoachFloorFocus({
   onGoToSessions = () => window.location.assign(SESSIONS_HREF),
   onGoToClass = (restored) => window.location.assign(restored ? `${CLASS_HREF}?restored=1` : CLASS_HREF),
   classBoard,
-  onRetryClasses,
-  classesRetrying = false,
   stepsBoard,
   accountRead = 'loaded',
   onRetrySteps,
@@ -316,6 +318,7 @@ export default function CoachFloorFocus({
   liveRead = null,
   stepsPlan = null,
   onRetryReads,
+  readsRetrying = false,
 }: CoachFloorFocusProps) {
   /* START A SESSION, ONE TAP (Jason 2026-10-12, "allow a plain session"; issue #1523, Q2 A).
      With no live session, the tap asks which plans the gym has: none, and it starts a plain
@@ -398,9 +401,10 @@ export default function CoachFloorFocus({
     }
     wasOpen.current = readingsOpen;
   }, [readingsOpen]);
+  // The same press closes it again; focus then stays on the control that was pressed.
   const openReadings = (by: 'dial' | 'more') => {
     openedBy.current = by;
-    setReadingsOpen(true);
+    setReadingsOpen((open) => !open);
   };
 
   // "Starts in 12 minutes" is said at this minute: the board draws it again each half minute, before a class only.
@@ -448,6 +452,7 @@ export default function CoachFloorFocus({
   /* THE RACK. A tag is on Here when either saved mark says so (OD-2026-11-21-006, "C: Either one"):
      today's register, or the live session's here mark. Its other side says what the register says. */
   const registerMarks = register.last;
+  const scheduleOld = !!classBoard?.oldNote;
   const tagOf = (athlete: FocusAthlete): { here: boolean; away: Away; lastKnown: boolean } => {
     // A here mark kept from the last good read of the session's marks is last known too.
     const byRun = runHere?.ids.has(athlete.id) === true;
@@ -464,7 +469,9 @@ export default function CoachFloorFocus({
     if (mark === 'present' || byRun) return { here: true, away: 'notHereYet', lastKnown: true };
     if (mark) return { here: false, away: mark, lastKnown };
     if (!registerMarks.covered.has(athlete.id)) return { here: false, away: 'notYourAthlete', lastKnown };
-    return { here: false, away: shownClass?.registered?.has(athlete.id) ? 'notHereYet' : 'noMarkYet', lastKnown };
+    // "Not here yet" rests on who is registered, from the schedule: an old schedule makes it last known.
+    const registered = shownClass?.registered?.has(athlete.id) === true;
+    return { here: false, away: registered ? 'notHereYet' : 'noMarkYet', lastKnown: lastKnown || (registered && scheduleOld) };
   };
   const tags = athletes.map((athlete) => ({ athlete, ...tagOf(athlete) }));
   const rank = (tag: (typeof tags)[number]) => (tag.here ? 0 : shownClass?.registered?.has(tag.athlete.id) ? 1 : 2);
@@ -475,6 +482,8 @@ export default function CoachFloorFocus({
   const hereCount = rosterRead && marksKnown && register.state !== 'failed' && runHere?.state !== 'failed'
     ? tags.filter((tag) => tag.here).length
     : null;
+  // Still being read, nothing failed: the loading word, not "Not read".
+  const hereLoading = hereCount === null && athletesState !== 'error' && register.state !== 'failed' && runHere?.state !== 'failed';
 
   /* WHAT COULD NOT BE READ, said once in the strip. A failed read is never "none". */
   const failed = ([
@@ -482,12 +491,14 @@ export default function CoachFloorFocus({
     rosterRead && readinessState === 'error' ? HOME.failed.readiness : null,
     sessionState === 'error' || liveRead?.mayBeOld ? HOME.failed.session : null,
     runHere?.state === 'failed' ? HOME.failed.here : null,
+    // The title, the time, the clock, the seats and "Not here yet" come from the schedule.
+    classBoard?.state === 'error' || scheduleOld ? HOME.failed.classes : null,
+    accountRead === 'failed' ? HOME.failed.account : null,
   ] as (string | null)[]).filter((what): what is string => what !== null);
+  const aboutPeople = failed.some((what) => what === HOME.failed.register || what === HOME.failed.readiness || what === HOME.failed.here);
+  // One failure, one Try again: the strip owns it.
   const strip = failed.length > 0 ? (
-    <ConnectionStrip
-      state={{ kind: 'readFailed', what: sayList(failed), aboutPeople: failed.some((what) => what !== HOME.failed.session) }}
-      onRetry={onRetryReads}
-    />
+    <ConnectionStrip state={{ kind: 'readFailed', what: sayList(failed), aboutPeople }} onRetry={onRetryReads} retrying={readsRetrying} />
   ) : null;
 
   /* THE CLOCK. Before a class: when it starts. While a session runs: the plan time left as of the
@@ -510,8 +521,10 @@ export default function CoachFloorFocus({
     face = { kind: 'before', minutes: (Date.parse(shownClass.startAt) - nowMs) / 60_000, startsAt: shownClass.startAt };
   } else if (sessionState === 'error' || classBoard?.state === 'error' || accountRead === 'failed') {
     face = { kind: 'notRead', what: 'time' };
-  } else if (sessionState === 'loaded' && classesKnown) {
-    face = { kind: 'none' };
+  } else if (sessionState === 'loaded' && classesKnown && classBoard) {
+    // "No class today" only when the gym has none; otherwise the class list's own sentence for the day.
+    face = classBoard.message === BOARD_WORDS.none ? { kind: 'none' }
+      : { kind: 'none', say: (classBoard.message || HOME.noClassForYou).replace(/\.$/, '') };
   }
   const stale = sessionLive && liveRead ? { at: liveRead.readAt, failed: liveRead.mayBeOld } : undefined;
 
@@ -534,11 +547,11 @@ export default function CoachFloorFocus({
             minutes={length}
             name={step.name}
             sub={sub}
+            flag={step.drillWithdrawn ? STEP_WORDS.drillWithdrawn : undefined}
             open={openStep === step.id}
             onToggle={() => setOpenStep(openStep === step.id ? null : step.id)}
             detail={
               <div className="cb-home__note">
-                {step.drillWithdrawn && <p>{STEP_WORDS.drillWithdrawn}</p>}
                 {step.note.length > 0 ? (
                   <dl>
                     {step.note.map((line) => (
@@ -557,20 +570,25 @@ export default function CoachFloorFocus({
     </ol>
   ) : null;
 
+  /* Whether a session runs is said once, by the strip, with its one Try again; the steps keep
+     their own sentence and button for the steps' own read. */
+  const stepsMessage = stepsBoard && stepsBoard.message !== STEP_WORDS.sessionUnknown ? stepsBoard.message : '';
+  const stepsOldNote = stepsBoard ? stepsBoard.oldNote.replace(STEP_WORDS.sessionMayBeOld, '').trim() : '';
+  const stepsRetry = stepsBoard?.retrySteps && onRetrySteps ? (
+    <button type="button" className="cb-chalk-btn" onClick={onRetrySteps} disabled={stepsReading}>
+      {stepsReading ? W.tryingAgain : W.tryAgain}
+    </button>
+  ) : null;
   const stepsState = stepsBoard ? (
     <div role="group" aria-label="The workout's steps" className="cb-home__steps">
       {stepsBoard.heading && <p className="cb-home__line">{stepsBoard.heading}</p>}
       {stepsBoard.notice && <p className="cb-home__line">{stepsBoard.notice}</p>}
-      {stepsBoard.message && <p className="cb-home__line">{stepsBoard.message}</p>}
-      {stepsBoard.oldNote && <p role="status" className="cb-home__warn">{stepsBoard.oldNote}</p>}
+      {stepsMessage && <p className="cb-home__line">{stepsMessage}</p>}
+      {stepsOldNote && <p role="status" className="cb-home__warn">{stepsOldNote}</p>}
       {stepsBoard.link && (
         <Link href={stepsBoard.link.href} className="cb-chalk-btn">{stepsBoard.link.label}</Link>
       )}
-      {stepsBoard.canRetry && onRetrySteps && (
-        <button type="button" className="cb-chalk-btn" onClick={onRetrySteps} disabled={stepsReading}>
-          {stepsReading ? 'Trying again...' : 'Try again'}
-        </button>
-      )}
+      {stepsRetry}
       {stepLines}
     </div>
   ) : null;
@@ -586,7 +604,7 @@ export default function CoachFloorFocus({
       name={nowBlock.block_label}
       level={3}
       contact={nowBlock.contact_level}
-      lastRead={{ at: liveRead.readAt, onRetry: liveRead.mayBeOld ? onRetryReads : undefined }}
+      lastRead={{ at: liveRead.readAt }}
       cue={nowBlock.what_to_say ?? undefined}
       lookFor={nowBlock.what_to_watch ?? undefined}
       next={nextBlock ? { name: nextBlock.block_label, minutes: nextBlock.minutes_set === false ? null : nextBlock.end_offset_min - nextBlock.start_offset_min } : null}
@@ -659,9 +677,12 @@ export default function CoachFloorFocus({
           >
             {readingsOpen ? readingsList : (
               <div className="cb-home__plan">
+                {running && stepsBoard?.notice && <p className="cb-home__line">{stepsBoard.notice}</p>}
                 {running}
+                {running && nowBlock?.drill_withdrawn && <p className="cb-home__warn">{STEP_WORDS.drillWithdrawn}</p>}
                 {!running && stepsState}
-                {running && stepsBoard?.oldNote && <p role="status" className="cb-home__warn">{stepsBoard.oldNote}</p>}
+                {running && stepsOldNote && <p role="status" className="cb-home__warn">{stepsOldNote}</p>}
+                {running && stepsRetry}
                 {!sessionLive && shownClass?.href && (
                   <Link href={shownClass.href} className="cb-chalk-btn">
                     Open class screen
@@ -673,7 +694,7 @@ export default function CoachFloorFocus({
           </ClassBoard>
           <div className="cb-side">
             {face && <Stopwatch face={face} paused={sessionLive && sessionPaused} stale={stale} />}
-            <Rack here={hereCount} empty={HOME.noRoster}>
+            <Rack here={hereCount} loading={hereLoading} empty={HOME.noRoster}>
               {rosterRead && racked.map(({ athlete, here, away, lastKnown }) => (
                 <NameTag
                   key={athlete.id}
@@ -722,11 +743,6 @@ export default function CoachFloorFocus({
               </p>
             )}
             {classBoard.oldNote && <p role="status" className="coach-floor-focus__alert">{classBoard.oldNote}</p>}
-            {onRetryClasses && (classBoard.state === 'error' || classBoard.oldNote) && (
-              <button type="button" className="btn coach-floor-focus__btn btn--ghost" onClick={onRetryClasses} disabled={classesRetrying}>
-                {classesRetrying ? 'Trying again...' : 'Try again'}
-              </button>
-            )}
             {others.length > 0 && (
               <ul className="space-y-[var(--s2)]">
                 {others.map((item) => (

@@ -28,7 +28,8 @@ import { W } from './words';
  */
 export type ClockFace =
   | { kind: 'before'; minutes: number; startsAt: Date | string }
-  | { kind: 'none' }
+  /** No class: "No class today", or the board's own sentence for the day ("No more classes today"). */
+  | { kind: 'none'; say?: string }
   | { kind: 'after'; ranSeconds: number; plannedSeconds: number | null }
   | { kind: 'plan'; leftSeconds: number; ofSeconds: number }
   | { kind: 'over'; overSeconds: number }
@@ -94,7 +95,7 @@ export function clockShows(face: ClockFace): Shown {
     case 'before':
       return before(face.minutes, formatGymTimeOfDay(face.startsAt) ?? '');
     case 'none':
-      return { a: '', t: W.noClass, b: W.today, word: true, angle: null };
+      return face.say ? { a: '', t: face.say, b: '', word: true, angle: null } : { a: '', t: W.noClass, b: W.today, word: true, angle: null };
     case 'after':
       return {
         a: W.classRan,
