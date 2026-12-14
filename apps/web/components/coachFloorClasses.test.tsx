@@ -8,7 +8,7 @@
  */
 
 import '@testing-library/jest-dom';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { BOARD_WORDS, buildClassBoard, nextBoardMoment, type BoardClassInput } from '@/src/lib/coachBoardClasses';
 import CoachWorkspace from './CoachWorkspace';
@@ -178,6 +178,30 @@ describe('the board in the coach workspace', () => {
     await mount();
     expect(board_()).toHaveTextContent(BOARD_WORDS.failed);
     expect(board_()).not.toHaveTextContent(BOARD_WORDS.none);
+  });
+
+  it('Try again on a failed read reads again, is off while it runs, and shows the class when it answers', async () => {
+    let release: (response: Response) => void = () => {};
+    schedule = [
+      async () => jsonResponse({}, false),
+      () => new Promise<Response>((resolve) => { release = resolve; }),
+    ];
+    await mount();
+    const retry = screen.getByRole('button', { name: 'Try again' });
+    await act(async () => { fireEvent.click(retry); });
+    expect(screen.getByRole('button', { name: 'Trying again...' })).toBeDisabled();
+    await act(async () => { release(jsonResponse({ classes: [cls('a', '15:00', '16:00')] })); });
+    expect(board_()).toHaveTextContent('Class a');
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
+  it('Try again also sits beside "may be out of date" and the list stays', async () => {
+    schedule = [async () => jsonResponse({ classes: [cls('a', '15:00', '16:00')] }), async () => jsonResponse({}, false)];
+    await mount();
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await act(async () => {});
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
+    expect(board_()).toHaveTextContent('Class a');
   });
 
   it('coming back to the front reads again; a failed re-read keeps the list and says it may be old', async () => {

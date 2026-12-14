@@ -1322,6 +1322,7 @@ export default function CoachWorkspace() {
   // Numbers the reads: an older answer never replaces a newer one.
   const scheduleReadSeq = useRef(0);
   const scheduleLoadedOnce = useRef(false);
+  const [scheduleRetrying, setScheduleRetrying] = useState(false);
 
   /* This coach's own staff credentials, from /api/pilot/coach/credentials.
      Read-only here -- uploading is /coach/credentials' job and this hub does
@@ -1829,16 +1830,6 @@ export default function CoachWorkspace() {
     return time ? `${item.title}: ${name}, ${time}` : `${item.title}: ${name}`;
   };
 
-  // What the board lists and says (src/lib/coachBoardClasses.ts), decided at this draw's clock.
-  const classBoard: ClassBoardView = buildClassBoard({
-    state: todayClassesState === 'unavailable' ? 'error' : todayClassesState,
-    classes: scheduleClasses,
-    accountId: coachAccountId,
-    nowMs: boardNowMs,
-    titleOf: (item) => scheduledClassTitle(item as CoachScheduledClass),
-    mayBeOld: scheduleMayBeOld,
-  });
-
   const loadTodayClasses = useCallback(async () => {
     const seq = ++scheduleReadSeq.current;
     try {
@@ -1883,6 +1874,26 @@ export default function CoachWorkspace() {
       setTodayClassesState('unavailable');
     }
   }, []);
+
+  // "Try again" on the board: the same read, off while it runs, the list kept (BOARDCLASS-1).
+  const retryTodayClasses = useCallback(async () => {
+    setScheduleRetrying(true);
+    try {
+      await loadTodayClasses();
+    } finally {
+      setScheduleRetrying(false);
+    }
+  }, [loadTodayClasses]);
+
+  // What the board lists and says (src/lib/coachBoardClasses.ts), decided at this draw's clock.
+  const classBoard: ClassBoardView = buildClassBoard({
+    state: todayClassesState === 'unavailable' ? 'error' : todayClassesState,
+    classes: scheduleClasses,
+    accountId: coachAccountId,
+    nowMs: boardNowMs,
+    titleOf: (item) => scheduledClassTitle(item as CoachScheduledClass),
+    mayBeOld: scheduleMayBeOld,
+  });
 
   /* This coach's own credential record. The route is self-scoped -- it takes
      no account id and answers for the caller -- so nothing here can widen to
@@ -3430,6 +3441,8 @@ export default function CoachWorkspace() {
             sessionPaused={liveRun?.is_paused ?? false}
             everythingElseHref="#coach-dashboard-details"
             classBoard={classBoard}
+            onRetryClasses={() => void retryTodayClasses()}
+            classesRetrying={scheduleRetrying}
           />
         )}
 

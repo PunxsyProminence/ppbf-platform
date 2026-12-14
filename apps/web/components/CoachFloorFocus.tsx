@@ -146,6 +146,9 @@ export interface CoachFloorFocusProps {
   readonly onGoToClass?: (restored: boolean) => void;
   /** Today's classes for "Run the room", already decided (src/lib/coachBoardClasses.ts). Absent: not drawn. */
   readonly classBoard?: ClassBoardView;
+  /** "Try again" beside a schedule that could not be loaded or may be old: the same read. */
+  readonly onRetryClasses?: () => void;
+  readonly classesRetrying?: boolean;
 }
 
 const SESSIONS_HREF = '/coach/session-scripts';
@@ -232,6 +235,8 @@ export default function CoachFloorFocus({
   onGoToSessions = () => window.location.assign(SESSIONS_HREF),
   onGoToClass = (restored) => window.location.assign(restored ? `${CLASS_HREF}?restored=1` : CLASS_HREF),
   classBoard,
+  onRetryClasses,
+  classesRetrying = false,
 }: CoachFloorFocusProps) {
   /* START A SESSION, ONE TAP (Jason 2026-10-12, "allow a plain session"; issue #1523, Q2 A).
      With no live session, the tap asks which plans the gym has: none, and it starts a plain
@@ -397,6 +402,11 @@ export default function CoachFloorFocus({
                 </p>
               )}
               {classBoard.oldNote && <p role="status" className="coach-floor-focus__alert">{classBoard.oldNote}</p>}
+              {onRetryClasses && (classBoard.state === 'error' || classBoard.oldNote) && (
+                <button type="button" className="btn coach-floor-focus__btn btn--ghost" onClick={onRetryClasses} disabled={classesRetrying}>
+                  {classesRetrying ? 'Trying again...' : 'Try again'}
+                </button>
+              )}
               {classBoard.lines.length > 0 && (
                 <ul className="space-y-[var(--s2)]">
                   {classBoard.lines.map((item) => (
