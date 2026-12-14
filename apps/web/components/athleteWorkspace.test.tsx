@@ -23,7 +23,7 @@ import type { AnnouncementItem } from './AnnouncementBanner';
 import type { RabbitHoleLessonItem } from './RabbitHole';
 import AthleteWorkspace, { SMART_GOAL_CATEGORIES } from './AthleteWorkspace';
 import { ASK_SHADOW_HELP_LINE, ASK_SHADOW_SAFESPORT_LINE, ASK_SHADOW_SENT_LINE } from './askShadowWords';
-import { formatGymStamp } from '@/src/lib/gymTime';
+import { formatGymStamp, gymDayIso } from '@/src/lib/gymTime';
 import { IssuedWorkoutsUnreadableError } from '@/src/lib/issuedWorkouts';
 
 type FetchCall = { url: string; method: string; body: Record<string, unknown> };
@@ -359,7 +359,7 @@ beforeEach(() => {
       const { kind } = parseBody(init);
       return jsonResponse({ ok: true, announcements: liveAnnouncements.filter((item) => item.kind === kind) });
     }
-    if (/\/api\/pilot\/scheduler$/.test(url)) {
+    if (/\/api\/pilot\/scheduler(\?|$)/.test(url)) {
       if ((init?.method ?? 'GET') === 'POST') return jsonResponse({ ok: true, recorded: true });
       return jsonResponse({
         ok: true,
@@ -826,6 +826,8 @@ describe('athlete workspace honesty', () => {
     expect(screen.getByText('8 spots left')).toBeTruthy();
     // Booking stays in the unified scheduler: the tab sends no POST.
     expect(schedulerReads().every((call) => call.method === 'GET')).toBe(true);
+    // Both reads ask from today's gym day on (SCHEDWIN-1).
+    expect(schedulerReads().every((call) => call.url.endsWith(`/api/pilot/scheduler?from=${gymDayIso()}`))).toBe(true);
 
     // Back on Today the shared read is taken afresh, once.
     fireEvent.click(screen.getByRole('button', { name: 'Today' }));
@@ -846,7 +848,7 @@ describe('athlete workspace honesty', () => {
       attendance: [],
     };
     await renderWorkspace();
-    const reads = () => fetchCalls.filter((call) => /\/api\/pilot\/scheduler$/.test(call.url) && call.method === 'GET');
+    const reads = () => fetchCalls.filter((call) => /\/api\/pilot\/scheduler(\?|$)/.test(call.url) && call.method === 'GET');
     const button = await screen.findByRole('button', { name: "I'm here" });
     await waitFor(() => expect(reads()).toHaveLength(1));
 

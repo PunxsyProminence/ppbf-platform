@@ -34,12 +34,12 @@ function installFetchMock(answers: PostAnswer[]): jest.Mock {
 
     if (url.endsWith('/api/pilot/auth/session')) return json({ authenticated: true, role: 'coach', athlete_id: null });
     if (url.endsWith('/api/pilot/athletes/list')) return json({ items: [] });
-    if (url.endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
       const answer = answers.shift() ?? { ok: true, class_ids: ['c-1'] };
       if (answer === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
       return json(answer, answer.ok === true);
     }
-    if (url.endsWith('/api/pilot/scheduler')) {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) {
       return json({ ok: true, role: 'coach', classes: [], registrations: [], coaching_requests: [], attendance: [] });
     }
     throw new Error(`Unexpected fetch: ${url}`);
@@ -50,7 +50,7 @@ function installFetchMock(answers: PostAnswer[]): jest.Mock {
 
 function creates(fetchMock: jest.Mock): Record<string, unknown>[] {
   return fetchMock.mock.calls
-    .filter(([url, init]) => String(url).endsWith('/api/pilot/scheduler') && (init as RequestInit | undefined)?.method === 'POST')
+    .filter(([url, init]) => String(url).split('?')[0].endsWith('/api/pilot/scheduler') && (init as RequestInit | undefined)?.method === 'POST')
     .map(([, init]) => JSON.parse(String((init as RequestInit).body)) as Record<string, unknown>)
     .filter((body) => body.action === 'create_class');
 }

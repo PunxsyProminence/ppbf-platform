@@ -64,12 +64,12 @@ function installFetchMock(role: Role, states: SchedulerState[], answer: PostAnsw
     if (url.endsWith('/api/pilot/auth/session')) return json({ authenticated: true, role, athlete_id: null });
     if (url.endsWith('/api/pilot/athletes/list')) return json({ items: [{ athlete_id: 'athlete-1', full_name: 'My Athlete' }] });
     if (url.endsWith('/api/pilot/admin/staff')) return json({ ok: true, members: MEMBERS });
-    if (url.endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
       if (answer.kind === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
       if (answer.kind === 'gateway') return Promise.resolve({ ok: false, json: () => Promise.reject(new SyntaxError('not json')) } as unknown as Response);
       return json(answer.body, answer.ok);
     }
-    if (url.endsWith('/api/pilot/scheduler')) {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) {
       const state = states[Math.min(reads, states.length - 1)];
       reads += 1;
       if (state === 'fails') return json({ error: 'The schedule could not be loaded just now.' }, false);
@@ -83,7 +83,7 @@ function installFetchMock(role: Role, states: SchedulerState[], answer: PostAnsw
 
 function posts(fetchMock: jest.Mock): Record<string, unknown>[] {
   return fetchMock.mock.calls
-    .filter(([url, init]) => String(url).endsWith('/api/pilot/scheduler') && (init as RequestInit | undefined)?.method === 'POST')
+    .filter(([url, init]) => String(url).split('?')[0].endsWith('/api/pilot/scheduler') && (init as RequestInit | undefined)?.method === 'POST')
     .map(([, init]) => JSON.parse(String((init as RequestInit).body)) as Record<string, unknown>);
 }
 

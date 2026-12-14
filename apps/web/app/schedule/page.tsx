@@ -7,8 +7,10 @@ import RoleSessionGate from '@/components/RoleSessionGate';
 import type { ClubRole } from '@/components/roleRoutes';
 import { apiBase } from '@/lib/apiBase';
 import {
+  addGymDays,
   formatGymClock24,
   formatGymCustom,
+  formatGymDay,
   formatGymDateNumeric,
   formatGymStamp,
   formatGymTimeOfDay,
@@ -145,6 +147,12 @@ function coachingRequestStatusText(item: SchedulerCoachingRequest, nowMs: number
    if it fails too, the page keeps what it shows and the "did not go through" words stay, rather
    than being replaced by a failed read's (loadSchedulerState, REREAD-2). */
 const LOST_ANSWER_REREAD = { quiet: true, background: true } as const;
+
+/* HOW FAR BACK THE PAGE READS AT ONCE (SCHEDWIN-1; App Overwatch Q3 = A on #2770): the last 14
+   days of classes, every class still to come, and every coaching request. "Show older classes"
+   reads the whole history, and every later read of that visit asks for the whole history too, so a
+   class opened from the older days does not drop off when the page reads again after a save. */
+const SCHEDULE_RECENT_DAYS = 14;
 
 /* SCHED-1 22B-F1: the approve form's start box starts at the family's
    preferred time, written as a datetime-local value on the gym's clock -- the
@@ -592,6 +600,22 @@ export default function SchedulerPage() {
   const [registrations, setRegistrations] = useState<SchedulerRegistration[]>([]);
   const [coachingRequests, setCoachingRequests] = useState<SchedulerCoachingRequest[]>([]);
   const [attendance, setAttendance] = useState<SchedulerAttendance[]>([]);
+  /* The first gym day the lists on screen were read from (SCHEDWIN-1), or null when they hold the
+     whole history. Set with the lists, from the same answer, so no line on the page speaks for a
+     day it did not read. */
+  const [readFromDay, setReadFromDay] = useState<string | null>(null);
+  const readFromDayRef = useRef<string | null>(null);
+  // Set once "Show older classes" is pressed; from then on every read of this visit asks for all.
+  const wantOlder = useRef(false);
+  // The read "Show older classes" started, for a limited read that lands after it to wait on.
+  const olderLoad = useRef<Promise<void> | null>(null);
+  const [olderRead, setOlderRead] = useState<'idle' | 'reading' | 'failed'>('idle');
+  const olderReading = useRef(false);
+  // Where focus goes once the older classes are up, as the button pressed goes away with them.
+  const olderFocus = useRef<'classes' | 'records' | null>(null);
+  const classHeadingRef = useRef<HTMLHeadingElement>(null);
+  const pastHeadingRef = useRef<HTMLHeadingElement>(null);
+  const recordsHeadingRef = useRef<HTMLHeadingElement>(null);
 
   const [loading, setLoading] = useState(true);
   // True while a re-read after an action is in flight (F-167): the lists on
@@ -762,7 +786,7 @@ export default function SchedulerPage() {
   // 04:31Z: two lost replies in a row). Kept until the form is re-based, saved, closed or opened
   // again; a refusal does not clear it, as an earlier send may still land.
   const [classEditUnsure, setClassEditUnsure] = useState<{ classId: string; sents: ClassEditSentValues[] } | null>(null);
-  const loadSchedulerState = useCallback(async (options?: { quiet?: boolean; background?: boolean }) => {
+  const loadSchedulerState = useCallback(async (options?: { quiet?: boolean; background?: boolean; olderOnly?: boolean }) => {
     loadsRunning.current += 1;
     // One reading of the clock per load, for the page's clock and its "today" alike.
     const readAt = Date.now();
@@ -789,12 +813,27 @@ export default function SchedulerPage() {
       setRole(auth.role);
       setAthleteId(auth.athlete_id ?? '');
 
-      const schedulerRes = await fetch(`${apiBase()}/api/pilot/scheduler`, { method: 'GET', credentials: 'include' });
+      // The last 14 gym days and on, unless the older classes were asked for (SCHEDWIN-1).
+      const askedFrom = wantOlder.current ? null : gymDayIso(addGymDays(new Date(readAt), -SCHEDULE_RECENT_DAYS));
+      const schedulerRes = await fetch(
+        `${apiBase()}/api/pilot/scheduler${askedFrom ? `?from=${askedFrom}` : ''}`,
+        { method: 'GET', credentials: 'include' },
+      );
       const scheduler = (await schedulerRes.json().catch(() => null)) as (SchedulerResponse & { error?: string }) | null;
       if (!schedulerRes.ok || !scheduler?.ok) {
         throw new Error(scheduler?.error || 'The schedule could not be loaded just now.');
       }
+      // A limited answer that lands after the older classes were asked for waits for the read that
+      // asked for them. When that read put the whole history up, this answer would take it away
+      // again and is dropped. When it failed, this answer is the newest there is and goes up
+      // (OVERWATCH on #2776).
+      if (askedFrom && wantOlder.current) {
+        await olderLoad.current;
+        if (readFromDayRef.current === null) return;
+      }
 
+      setReadFromDay(askedFrom);
+      readFromDayRef.current = askedFrom;
       setClasses(scheduler.classes || []);
       lastReadClasses.current = scheduler.classes || [];
       setRegistrations(scheduler.registrations || []);
@@ -903,7 +942,9 @@ export default function SchedulerPage() {
     } catch (error) {
       // A read on return that fails leaves the page as it is: a loaded schedule is not replaced by
       // an error the coach did not ask for (REREAD-2).
-      if (!schedulerRead && hadGoodRead.current) setScheduleReadFailed(true);
+      // A failed "Show older classes" leaves the limited lists on screen, and they are as current as
+      // before: it says so on its own line, not that these lists may be out of date.
+      if (!schedulerRead && hadGoodRead.current && !options?.olderOnly) setScheduleReadFailed(true);
       if (options?.background) return;
       if (!schedulerRead) setSchedulerFailed(true);
       // A TypeError is the browser's own network failure text ("Failed to fetch").
@@ -938,6 +979,39 @@ export default function SchedulerPage() {
     await loadSchedulerState({ quiet: true, background: true });
   }, [coachRereadsOnReturn, loadSchedulerState]);
   useRereadOnReturn(rereadForCoach);
+
+  /* Show older classes (SCHEDWIN-1): the whole history, for every role whose page holds a limited
+     list. A read that does not land keeps the list on screen and says the older ones did not load. */
+  const showOlderClasses = useCallback(async (from: 'classes' | 'records') => {
+    // One read at a time: the button stays pressable (aria-disabled) so it keeps focus.
+    if (olderReading.current) return;
+    olderReading.current = true;
+    olderFocus.current = from;
+    wantOlder.current = true;
+    setOlderRead('reading');
+    const load = loadSchedulerState({ ...LOST_ANSWER_REREAD, olderOnly: true });
+    olderLoad.current = load;
+    await load;
+    olderReading.current = false;
+    const failed = readFromDayRef.current !== null;
+    // A read that failed keeps its button, and focus with it.
+    if (failed) olderFocus.current = null;
+    setOlderRead(failed ? 'failed' : 'idle');
+  }, [loadSchedulerState]);
+  // Focus to "Past and cancelled", or to the records heading when that button was pressed; to the
+  // class heading when the one asked for is not on the page. Only when nothing else holds focus,
+  // as when the pressed button has just gone: someone typing in a form keeps their place.
+  useEffect(() => {
+    if (readFromDay !== null || olderRead !== 'idle' || !olderFocus.current) return;
+    const holder = document.activeElement;
+    if (holder && holder !== document.body) {
+      olderFocus.current = null;
+      return;
+    }
+    const asked = olderFocus.current === 'records' ? recordsHeadingRef.current : pastHeadingRef.current;
+    olderFocus.current = null;
+    (asked ?? pastHeadingRef.current ?? classHeadingRef.current)?.focus();
+  }, [readFromDay, olderRead]);
 
   // The plan named by ?plan= (ClassPlan above), until it is dropped. planRead: undefined while it
   // is read, null when it could not be read, so the class is scheduled without one.
@@ -1579,18 +1653,43 @@ export default function SchedulerPage() {
   /* The session an approved request booked (SCHED-2 31B-F2): its time is the booked one, which
      the office may have moved from the preferred time. A family holds only its own (the
      server's familyClasses), staff hold every class; without it the line keeps the preferred time. */
+  // The first day the lists were read from, in the gym's words, or null for the whole history.
+  const readFromWords = readFromDay ? formatGymDay(readFromDay) : null;
   const requestTimeLine = (request: SchedulerCoachingRequest): string => {
     const booked = request.status === 'approved'
       ? classes.find((x) => x.coaching_request_id === request.request_id)
       : undefined;
-    return booked
-      ? `Booked: ${formatGymStamp(booked.start_at)}${booked.status === 'cancelled' ? ' (cancelled)' : ''}`
-      : `Preferred: ${formatGymStamp(request.preferred_at)}`;
+    if (booked) return `Booked: ${formatGymStamp(booked.start_at)}${booked.status === 'cancelled' ? ' (cancelled)' : ''}`;
+    const preferred = `Preferred: ${formatGymStamp(request.preferred_at)}`;
+    /* A limited read (SCHEDWIN-1) holds no session from before its first day, so an approved
+       request's booked time, if it has one, may be with the older classes (App Overwatch on #2770). */
+    return request.status === 'approved' && readFromWords
+      ? `${preferred}. A booked time before ${readFromWords}, if it has one, shows with the older classes.`
+      : preferred;
   };
   const classTitleById = (classId: string): string => {
     const found = classes.find((x) => x.class_id === classId);
     return (found && classTitle(found)) || classId;
   };
+  /* What a limited list says about itself, and the way to the older days (SCHEDWIN-1). Drawn under
+     the class list for every role, and under the records, whenever the page holds a limited list.
+     PROPOSED copy. */
+  const olderClassesOffer = (what: string, announce: boolean, from: 'classes' | 'records') => (readFromWords ? (
+    <div className="mt-[var(--s3)] space-y-[var(--s2)]">
+      <p className="t-muted">{`${what} from ${readFromWords} on.`}</p>
+      {olderRead === 'failed' ? (
+        <p className="t-muted" role={announce ? 'status' : undefined}>The older classes could not be loaded just now.</p>
+      ) : null}
+      <button
+        type="button"
+        onClick={() => void showOlderClasses(from)}
+        aria-disabled={olderRead === 'reading'}
+        className="btn btn--ghost"
+      >
+        {olderRead === 'reading' ? 'Loading older classes…' : 'Show older classes'}
+      </button>
+    </div>
+  ) : null);
   const classWhenById = (classId: string): string => {
     const found = classes.find((x) => x.class_id === classId);
     const start = found ? formatGymStamp(found.start_at) : null;
@@ -1967,7 +2066,7 @@ export default function SchedulerPage() {
           ) : (
             <>
               <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
-                <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Class Schedule</h2>
+                <h2 ref={classHeadingRef} tabIndex={-1} className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Class Schedule</h2>
                 {schedulerFailed ? (
                   <div className="mt-[var(--s3)] space-y-[var(--s3)]">
                     <p className="t-muted">The schedule could not be loaded just now.</p>
@@ -1978,7 +2077,7 @@ export default function SchedulerPage() {
                 ) : classes.length === 0 ? (
                   // PROPOSED copy while a re-read is in flight (F-167).
                   <p className="t-muted mt-[var(--s3)]" role={refreshing ? 'status' : undefined}>
-                    {refreshing ? 'Updating the list…' : 'No classes scheduled yet.'}
+                    {refreshing ? 'Updating the list…' : readFromWords ? `No classes from ${readFromWords} on.` : 'No classes scheduled yet.'}
                   </p>
                 ) : (
                   <>
@@ -1991,12 +2090,13 @@ export default function SchedulerPage() {
                     )}
                     {pastOrCancelledClasses.length > 0 ? (
                       <>
-                        <h3 className="t-label mt-[var(--s5)]">Past and cancelled</h3>
+                        <h3 ref={pastHeadingRef} tabIndex={-1} className="t-label mt-[var(--s5)]">Past and cancelled</h3>
                         <div className="mt-3 space-y-2">{pastOrCancelledClasses.map(renderClassRow)}</div>
                       </>
                     ) : null}
                   </>
                 )}
+                {!schedulerFailed ? olderClassesOffer('Showing classes', true, 'classes') : null}
               </section>
 
               <section className="grid gap-4 lg:grid-cols-2">
@@ -2320,7 +2420,7 @@ export default function SchedulerPage() {
                     className="input"
                   >
                     {pickerHasSelection ? null : (
-                      <option value="">{pickerClasses.length > 0 ? 'Choose a class' : 'No class to mark'}</option>
+                      <option value="">{pickerClasses.length > 0 ? 'Choose a class' : readFromWords ? `No class to mark from ${readFromWords} on` : 'No class to mark'}</option>
                     )}
                     {/* A cancelled class is not offered (#1596): nobody marks a
                         register for it, and the route refuses it. */}
@@ -2514,11 +2614,13 @@ export default function SchedulerPage() {
                   ) : null}
                 </article>
 
-                {viewerIsAdult && !schedulerFailed && !scheduleReadFailed && registrations.length === 0 && attendance.length === 0 ? null : (
+                {/* Hidden for an adult with nothing on record, but not on a limited list: their records
+                    may be with the older classes (SCHEDWIN-1, App Overwatch on #2770). */}
+                {viewerIsAdult && !schedulerFailed && !scheduleReadFailed && !readFromWords && registrations.length === 0 && attendance.length === 0 ? null : (
                 <article className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
                   {/* Titled by what it lists for staff (CF-26; Overwatch Q2 = A on #2043):
                       a coach has nothing to review here. The family title is unchanged. */}
-                  <h3 className="t-command" style={{ fontSize: 'var(--t-md)' }}>
+                  <h3 ref={recordsHeadingRef} tabIndex={-1} className="t-command" style={{ fontSize: 'var(--t-md)' }}>
                     {isFamily && !viewerIsAdult ? 'Parent Review and Records' : 'Registrations and attendance'}
                   </h3>
                   <div className="mt-3 space-y-2 max-h-[340px] overflow-y-auto">
@@ -2530,7 +2632,11 @@ export default function SchedulerPage() {
                     {schedulerFailed ? (
                       <p className="t-muted">Records could not be loaded just now.</p>
                     ) : scheduleReadFailed ? null : registrations.length === 0 && attendance.length === 0 ? (
-                      <p className="t-muted">No registration or attendance records visible for your role.</p>
+                      <p className="t-muted">
+                        {readFromWords
+                          ? `No registration or attendance records from ${readFromWords} on.`
+                          : 'No registration or attendance records visible for your role.'}
+                      </p>
                     ) : null}
 
                     {registrations.map((item) => (
@@ -2609,6 +2715,7 @@ export default function SchedulerPage() {
                       </div>
                     ))}
                   </div>
+                  {!schedulerFailed ? olderClassesOffer('Showing records', false, 'records') : null}
                 </article>
                 )}
               </section>

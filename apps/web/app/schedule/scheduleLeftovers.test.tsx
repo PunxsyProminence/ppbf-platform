@@ -61,7 +61,7 @@ function install(role: Role, classes: ReturnType<typeof classRow>[]): jest.Mock 
     if (url.endsWith('/api/pilot/athletes/list')) {
       return json({ items: [{ athlete_id: 'athlete-1', full_name: 'Jordan Price' }, { athlete_id: 'athlete-2', full_name: 'Casey Ruiz' }] });
     }
-    if (url.endsWith('/api/pilot/scheduler')) {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) {
       return json({ ok: true, role, classes, registrations: [], coaching_requests: [], attendance: [] });
     }
     throw new Error(`Unexpected fetch: ${url}`);
@@ -113,7 +113,8 @@ test('a picker whose only class is cancelled shows nothing chosen, not a class i
   await renderPage();
   const picker = screen.getByLabelText('Class') as HTMLSelectElement;
   expect(picker.value).toBe('');
-  expect(Array.from(picker.options).map((option) => option.textContent)).toEqual(['No class to mark']);
+  // A limited first read (SCHEDWIN-1) says it only for the days it read.
+  expect(Array.from(picker.options).map((option) => option.textContent)).toEqual([expect.stringMatching(/^No class to mark from .+ on$/)]);
   // Nothing is marked for a class nobody can mark: no athlete groups, no button.
   expect(screen.queryByLabelText('Athlete to mark')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
@@ -181,7 +182,7 @@ test('a family with no class today reads one sentence instead of pickers with no
 test('a family whose schedule could not be read is not told there is no class today', async () => {
   install('parent', []);
   const base = global.fetch as jest.Mock;
-  global.fetch = jest.fn((input: RequestInfo | URL) => (String(input).endsWith('/api/pilot/scheduler')
+  global.fetch = jest.fn((input: RequestInfo | URL) => (String(input).split('?')[0].endsWith('/api/pilot/scheduler')
     ? Promise.resolve({ ok: false, json: () => Promise.resolve({ ok: false, error: 'down' }) } as Response)
     : base(input))) as unknown as typeof fetch;
   await act(async () => {

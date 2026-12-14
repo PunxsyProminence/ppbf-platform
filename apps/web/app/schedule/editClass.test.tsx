@@ -85,7 +85,7 @@ function installFetchMock(options: {
         ],
       });
     }
-    if (url.endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
       const answer = options.post?.(JSON.parse(String(init.body)) as Record<string, unknown>) ?? { status: 200, body: { ok: true, changed: true, moved_up: 0 } };
       if (answer === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
       if (answer === 'gateway') {
@@ -93,7 +93,7 @@ function installFetchMock(options: {
       }
       return json(answer.body, answer.status);
     }
-    if (url.endsWith('/api/pilot/scheduler')) {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) {
       if (options.readFails?.()) return Promise.reject(new TypeError('Failed to fetch'));
       return json({ ok: true, role: options.role, classes: options.classes(), registrations: options.registrations ?? [], coaching_requests: [], attendance: [] });
     }
@@ -105,7 +105,7 @@ function installFetchMock(options: {
 
 function posts(fetchMock: jest.Mock): Record<string, unknown>[] {
   return fetchMock.mock.calls
-    .filter(([url, init]) => String(url).endsWith('/api/pilot/scheduler') && (init as RequestInit | undefined)?.method === 'POST')
+    .filter(([url, init]) => String(url).split('?')[0].endsWith('/api/pilot/scheduler') && (init as RequestInit | undefined)?.method === 'POST')
     .map(([, init]) => JSON.parse(String((init as RequestInit).body)) as Record<string, unknown>);
 }
 
@@ -471,7 +471,7 @@ describe('Edit class follow-ups (PR d)', () => {
     let release: () => void = () => {};
     const held = new Promise<void>((resolve) => { release = resolve; });
     global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input).endsWith('/api/pilot/scheduler') && init?.method === 'POST') await held;
+      if (String(input).split('?')[0].endsWith('/api/pilot/scheduler') && init?.method === 'POST') await held;
       return base(input, init);
     }) as unknown as typeof fetch;
     await renderPage();

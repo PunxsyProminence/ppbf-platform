@@ -6,6 +6,12 @@ import { apiBase } from '@/lib/apiBase';
 import { formatGymTimeOfDay, gymDayIso } from '@/src/lib/gymTime';
 import { useRereadOnReturn } from './useRereadOnReturn';
 
+/** The schedule read from today's gym day on (SCHEDWIN-1); no limit if the day cannot be told, never an empty one. */
+export function todaysLimit(): string {
+  const day = gymDayIso();
+  return day ? `?from=${day}` : '';
+}
+
 /**
  * "I'M HERE" FOR TODAY'S CLASS, ON THE ATHLETE'S TODAY TAB (lane U2, audit
  * UX-A A-4; Jason 2026-10-17, "A: Rename + I'm here on Today (Recommended)").
@@ -89,7 +95,9 @@ export function useTodaySchedulerRead(enabled: boolean): {
   const load = useCallback(async (signal?: AbortSignal) => {
     const mine = ++latest.current;
     try {
-      const response = await fetch(`${apiBase()}/api/pilot/scheduler`, { method: 'GET', credentials: 'include', signal });
+      // Today's classes only (SCHEDWIN-1): from the gym day of this read, so a read after midnight
+      // asks for the new day. Classes from before it are judged out by the clock below in any case.
+      const response = await fetch(`${apiBase()}/api/pilot/scheduler${todaysLimit()}`, { method: 'GET', credentials: 'include', signal });
       const payload = (await response.json().catch(() => ({}))) as {
         ok?: boolean;
         classes?: ClassRow[];

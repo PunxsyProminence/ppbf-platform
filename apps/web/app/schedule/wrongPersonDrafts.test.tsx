@@ -92,7 +92,7 @@ function installFetchMock() {
     if (url.endsWith('/api/pilot/admin/staff')) {
       return jsonResponse({ members: [] });
     }
-    if (url.endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
       posts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
       if (heldAnswer) {
         return heldAnswer.then((answer) => ({
@@ -102,7 +102,7 @@ function installFetchMock() {
       store(posts[posts.length - 1]);
       return jsonResponse({ ok: true });
     }
-    if (url.endsWith('/api/pilot/scheduler')) {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) {
       return jsonResponse({ ok: true, role: 'coach', classes, registrations: [], coaching_requests: [], attendance: [...register] });
     }
     throw new Error(`Unexpected fetch: ${url}`);

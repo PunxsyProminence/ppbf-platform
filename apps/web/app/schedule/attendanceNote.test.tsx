@@ -83,7 +83,7 @@ function installServer(options: {
       return json({ items: [{ athlete_id: 'athlete-1', full_name: 'First Athlete' }, { athlete_id: 'athlete-2', full_name: 'Second Athlete' }] });
     }
     if (url.endsWith('/api/pilot/admin/staff')) return json({ members: [] });
-    if (url.endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       posts.push(body);
       if (options.storeOnPost !== false) {
@@ -101,7 +101,7 @@ function installServer(options: {
       if (answer === 'lost') throw new TypeError('Failed to fetch');
       return json(answer.body, answer.status);
     }
-    if (url.endsWith('/api/pilot/scheduler')) {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) {
       if (options.readFails?.()) throw new TypeError('Failed to fetch');
       const snapshot = register.map((mark) => ({ ...mark }));
       const hold = options.holdRead?.();

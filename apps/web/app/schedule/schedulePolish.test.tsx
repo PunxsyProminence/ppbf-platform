@@ -64,12 +64,12 @@ function install({ firstClasses, answers = [], hold }: Setup): jest.Mock {
     const url = String(input);
     if (url.endsWith('/api/pilot/auth/session')) return json({ authenticated: true, role: 'coach', athlete_id: null });
     if (url.endsWith('/api/pilot/athletes/list')) return json({ items: [] });
-    if (url.endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
       const answer = answers.shift() ?? { ok: true, class_ids: ['class-new'] };
       if (answer === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
       return json(answer, answer.ok === true);
     }
-    if (url.endsWith('/api/pilot/scheduler')) {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) {
       schedulerGets += 1;
       const body = (classes: unknown[]) => ({ ok: true, role: 'coach', classes, registrations: [], coaching_requests: [], attendance: [] });
       if (schedulerGets > 1 && held) return held.then((classes) => ({ ok: true, json: () => Promise.resolve(body(classes)) }) as Response);
@@ -83,7 +83,7 @@ function install({ firstClasses, answers = [], hold }: Setup): jest.Mock {
 
 function creates(fetchMock: jest.Mock): Record<string, unknown>[] {
   return fetchMock.mock.calls
-    .filter(([url, init]) => String(url).endsWith('/api/pilot/scheduler') && (init as RequestInit | undefined)?.method === 'POST')
+    .filter(([url, init]) => String(url).split('?')[0].endsWith('/api/pilot/scheduler') && (init as RequestInit | undefined)?.method === 'POST')
     .map(([, init]) => JSON.parse(String((init as RequestInit).body)) as Record<string, unknown>)
     .filter((body) => body.action === 'create_class');
 }
@@ -139,14 +139,15 @@ describe('after Schedule Class saves (F-167)', () => {
     const hold: { release: (classes: unknown[]) => void } = { release: () => {} };
     const fetchMock = install({ firstClasses: [], hold });
     await renderPage();
-    expect(screen.getByText('No classes scheduled yet.')).toBeInTheDocument();
+    // A limited first read (SCHEDWIN-1) says "none" only for the days it read.
+    expect(screen.getByText(/^No classes from .+ on\.$/)).toBeInTheDocument();
 
     fillClass();
     await pressSchedule();
 
     expect(await screen.findByText('Class scheduled successfully.')).toBeInTheDocument();
     expect(creates(fetchMock)).toHaveLength(1);
-    expect(screen.queryByText('No classes scheduled yet.')).toBeNull();
+    expect(screen.queryByText(/^No classes from .+ on\.$/)).toBeNull();
     expect(screen.getByText('Updating the list…')).toBeInTheDocument();
 
     await act(async () => {
