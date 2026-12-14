@@ -2605,6 +2605,25 @@ describe('a step with no minutes is not set, and nothing counts it down (lane LI
     expect(now.total_minutes).toBe(40);
   });
 
+  test('the stated length stays the workout\'s while a step is not set, and is measured again once none is, though nothing moved', async () => {
+    const { gym, created, blocks } = await sparringPlan('livemin-length');
+    const [, spar, inside, bag] = blocks;
+    // Bag work now runs to minute 50, past the stated 40: still a step not set, so 40 stays.
+    await edit(gym, created.script_id, { blocks: [{ block_id: bag.block_id, block_label: bag.block_label, start_offset_min: 15, end_offset_min: 50 }] });
+    expect((await getSessionScriptWithDetail(gym.organizationId, created.script_id))!.total_minutes).toBe(40);
+    // The coach types the two steps' minutes as they stand: no block moves, every step is now set,
+    // so the length is measured again and reaches the last end, as before LIVEMIN-1.
+    await edit(gym, created.script_id, {
+      blocks: [
+        { block_id: spar.block_id, block_label: spar.block_label, start_offset_min: 10, end_offset_min: 15, set_minutes: true },
+        { block_id: inside.block_id, block_label: inside.block_label, start_offset_min: 10, end_offset_min: 15, set_minutes: true },
+      ],
+    });
+    const now = (await getSessionScriptWithDetail(gym.organizationId, created.script_id))!;
+    expect(now.blocks.every((block) => block.minutes_set)).toBe(true);
+    expect(now.total_minutes).toBe(50);
+  });
+
   test('the spec case: 40-45 to 50-55 stays not set; 40-45 to 40-60 sets it', async () => {
     const { gym, created, blocks } = await sparringPlan('livemin-spec');
     const spar = blocks[1];

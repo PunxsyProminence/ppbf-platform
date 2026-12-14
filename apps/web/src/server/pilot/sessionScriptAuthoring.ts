@@ -790,8 +790,10 @@ export async function editSessionScript(
       return { outcome: 'unchanged', script_id: script.script_id, version: script.version };
     }
     // While a step's minutes are not set, the last end is placed by a placeholder: the stated length
-    // stays as it is (lane LIVEMIN-1).
-    const totalMinutes = minutesChanged && !holdsUnsetMinutes(blocks)
+    // stays as it is (lane LIVEMIN-1). Once the edit leaves no step not set, it is measured again, even
+    // when no block moved (set_minutes at the same window, or the step removed; reviewer B on #2747).
+    const remeasure = (minutesChanged || holdsUnsetMinutes(stored.rows)) && !holdsUnsetMinutes(blocks);
+    const totalMinutes = remeasure
       ? statedLength(script.total_minutes, blocks.reduce((last, block) => Math.max(last, block.end_offset_min), 0))
       : script.total_minutes;
     const contact = structural ? contactStructureAfter(script.contact_structure, blocks) : script.contact_structure;
