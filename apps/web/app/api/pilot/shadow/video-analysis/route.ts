@@ -18,6 +18,7 @@ import { assertActorCanAccessAthlete, requireRole } from '@/src/server/pilot/acc
 import { assertFilmStudyConsent, FilmStudyTaggedAthleteDeletedError } from '@/src/server/pilot/filmStudyConsent';
 import { hiddenNotFound, isUuid, jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import { enqueueJob, getJobStatusForActor, SHADOW_CONTEXT_CONTRACT_VERSION } from '@/src/server/pilot/shadowJobQueue';
+import { findActiveJobForRequest } from '@/src/server/pilot/shadowJobLookup';
 import { isFilmStudyVisionConfigured } from '@/src/server/pilot/shadowFilmStudy';
 import { getVideoSessionById } from '@/src/server/pilot/videoSessions';
 import { assertVideoIsFilmStudyMedia } from '@/src/server/pilot/videoDestination';
@@ -120,6 +121,23 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     } catch (error) {
       if (error instanceof FilmStudyTaggedAthleteDeletedError) return hiddenNotFound();
       throw error;
+    }
+
+    // 34C-F3: the same request already waiting or running, if this caller may open it: hand that
+    // one back so the page follows it instead of starting a second. Never a job the caller could not
+    // read; then it is a new request, as before.
+    const running = await findActiveJobForRequest(principal, {
+      jobType: 'film_study',
+      videoSessionId: video.video_session_id,
+      subjectId: video.athlete_id,
+    });
+    if (running) {
+      return NextResponse.json({
+        ok: true,
+        jobId: running.jobId,
+        status: running.status === 'running' ? 'processing' : 'queued',
+        message: 'Film Study is already running for this video. Showing that one.',
+      } satisfies VideoAnalysisResponse, { status: 202 });
     }
 
     const jobId = await enqueueJob({

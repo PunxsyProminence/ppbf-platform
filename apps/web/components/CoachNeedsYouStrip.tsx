@@ -44,6 +44,8 @@ export interface NeedsYouCount {
   readonly label: string;
   readonly state: 'loading' | 'error' | 'loaded';
   readonly count: number;
+  /** A failed re-read kept the earlier list: `count` is what that list holds, a floor, and the read is still "not checked". */
+  readonly kept?: boolean;
   /** The read returned fewer than matched: the count is a floor, not a total. */
   readonly floor?: boolean;
   /** Where the full list is: an anchor on this page, or a page. */
@@ -64,13 +66,13 @@ export interface CoachNeedsYouStripProps {
 
 function countValue(count: NeedsYouCount): string {
   if (count.state === 'loading') return '…';
-  if (count.state === 'error') return '?';
+  if (count.state === 'error') return count.kept && count.count > 0 ? `${count.count}+` : '?';
   return count.floor ? `${count.count}+` : String(count.count);
 }
 
 function countWord(count: NeedsYouCount): string {
   if (count.state === 'loading') return 'checking';
-  if (count.state === 'error') return 'not checked';
+  if (count.state === 'error') return count.kept && count.count > 0 ? 'waiting, not read again' : 'not checked';
   return count.count === 0 ? 'none' : 'waiting';
 }
 
