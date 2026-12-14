@@ -75,6 +75,12 @@ describe('which classes the board lists', () => {
     expect(board([cls('y', '13:00', '14:00'), cls('z', '12:00', '13:00', { status: 'cancelled' })]).message).toBe(BOARD_WORDS.over);
   });
 
+  it('says "Your classes today are over." when another coach\'s class is still listed', () => {
+    const view = board([cls('mine', '13:00', '14:00'), cls('other', '16:00', '17:00', { coach_account_id: 'acct_x' })]);
+    expect(view.message).toBe(BOARD_WORDS.overYours);
+    expect(view.lines.map((line) => line.id)).toEqual(['other']);
+  });
+
   it('lists a cancelled class whose time has not passed, as Cancelled with no link, and says nothing is over', () => {
     const view = board([cls('c', '16:00', '17:00', { status: 'cancelled' }), cls('e', '13:00', '14:00')]);
     expect(view.lines).toHaveLength(1);

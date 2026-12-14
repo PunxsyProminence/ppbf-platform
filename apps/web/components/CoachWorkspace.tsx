@@ -1878,12 +1878,15 @@ export default function CoachWorkspace() {
      `reloadClasses` is also what "Try again" calls (BOARDCLASS-1). */
   const reloadClasses = useRereadOnReturn(loadTodayClasses, { everyMs: 10 * 60_000 });
   // Today's classes for the list lower down, decided with the board's clock from the same read.
-  const todayClasses = classesToday(scheduleClasses, boardNowMs);
+  /* Worked out once per read or clock change, not on every draw: this page redraws on each letter
+     typed in its forms, and `scheduleClasses` holds every class the gym has. The short list goes
+     to the lower list, the board and the timer. */
+  const todayClasses = useMemo(() => classesToday(scheduleClasses, boardNowMs), [scheduleClasses, boardNowMs]);
 
   // What the board lists and says (src/lib/coachBoardClasses.ts), decided at this draw's clock.
   const classBoard: ClassBoardView = buildClassBoard({
     state: todayClassesState === 'unavailable' ? 'error' : todayClassesState,
-    classes: scheduleClasses,
+    classes: todayClasses,
     accountId: coachAccountId,
     nowMs: boardNowMs,
     titleOf: (item) => scheduledClassTitle(item as CoachScheduledClass),
@@ -2017,13 +2020,13 @@ export default function CoachWorkspace() {
   /* The coach board's clock (BOARDCLASS-1). One timeout, for the next class end or midnight at the
      gym, redrawn then; after midnight the schedule is read again. Cleared on unmount. */
   useEffect(() => {
-    const next = nextBoardMoment(scheduleClasses, boardNowMs);
+    const next = nextBoardMoment(todayClasses, boardNowMs);
     const timer = setTimeout(() => {
       setBoardNowMs(Date.now());
       if (next.midnight) reloadClasses();
     }, Math.max(0, next.at - Date.now()));
     return () => clearTimeout(timer);
-  }, [scheduleClasses, boardNowMs, reloadClasses]);
+  }, [todayClasses, boardNowMs, reloadClasses]);
 
   useEffect(() => {
     void (async () => {

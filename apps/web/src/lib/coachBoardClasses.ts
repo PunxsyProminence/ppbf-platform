@@ -58,6 +58,8 @@ export const BOARD_WORDS = {
   none: 'No class is scheduled today.',
   noneForYou: 'No class is scheduled for you today.',
   over: "Today's classes are over.",
+  /** Said when another coach's class is still listed below it. */
+  overYours: 'Your classes today are over.',
   otherCoach: "Another coach's class",
   cancelled: 'Cancelled',
   noWorkout: 'No workout picked',
@@ -124,7 +126,7 @@ export function buildClassBoard(args: {
   let message = '';
   if (all.length === 0) message = BOARD_WORDS.none;
   else if (mine.length === 0) message = known && lines.length === 0 ? BOARD_WORDS.noneForYou : '';
-  else if (mine.every((item) => hasEnded(item, nowMs))) message = BOARD_WORDS.over;
+  else if (mine.every((item) => hasEnded(item, nowMs))) message = lines.length > 0 ? BOARD_WORDS.overYours : BOARD_WORDS.over;
   return { state, lines, message, oldNote: args.mayBeOld ? BOARD_WORDS.mayBeOld : '' };
 }
 
