@@ -119,3 +119,54 @@ test('imported test: a test whose protocol allows two ways to get the number say
   expect(document.body.textContent).not.toContain('ground contact time');
 });
 
+
+// ---- TESTPANELS-2 (36-F8, 36-F9, 36-F12) ----
+test('TESTPANELS-2 36-F9: a blank test date is sent blank, never filled from the tablet\'s clock', async () => {
+  renderPanel();
+  fireEvent.change(screen.getByLabelText('Test'), { target: { value: 'PP-T17' } });
+  fireEvent.change(screen.getByLabelText('Result (mm)'), { target: { value: '88.5' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save result' })); });
+  const body = JSON.parse(posts()[0][1].body);
+  expect('administered_on' in body).toBe(false);
+  // The retry after a lost reply sends the same key and still no date.
+  postResponse = { status: 500, body: {} };
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save result' })); });
+  fireEvent.change(screen.getByLabelText('Result (mm)'), { target: { value: '88.5' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save result' })); });
+  const [, ...later] = posts().map(([, init]) => JSON.parse(init.body));
+  expect(later.every((b) => !('administered_on' in b))).toBe(true);
+});
+
+test('TESTPANELS-2 36-F8: after a lost reply the panel says a changed form is saved as a new result', async () => {
+  renderPanel();
+  fireEvent.change(screen.getByLabelText('Test'), { target: { value: 'PP-T17' } });
+  fireEvent.change(screen.getByLabelText('Result (mm)'), { target: { value: '88.5' } });
+  postResponse = { status: 500, body: {} };
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save result' })); });
+  expect(screen.getByRole('alert').textContent).toContain('records it only if the first try did not. If you change anything, it is saved as a new result.');
+});
+
+test('TESTPANELS-2 36-F12: a number typed for the next test during a save is kept, even when it equals the one sent', async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  fetchMock.mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST') await held;
+    return ({ ok: true, status: 201, json: async () => ({ ok: true }) }) as Response;
+  });
+  renderPanel();
+  fireEvent.change(screen.getByLabelText('Test'), { target: { value: 'PP-T17' } });
+  fireEvent.change(screen.getByLabelText('Result (mm)'), { target: { value: '10' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save result' })); });
+  fireEvent.change(screen.getByLabelText('Test'), { target: { value: 'PP-T22' } });
+  fireEvent.change(screen.getByLabelText('Result (m/s)'), { target: { value: '10' } });
+  await act(async () => { release(); });
+  expect((screen.getByLabelText('Result (m/s)') as HTMLInputElement).value).toBe('10');
+});
+
+test('TESTPANELS-2 36-F12: with the same test still chosen, the number sent is cleared as before', async () => {
+  renderPanel();
+  fireEvent.change(screen.getByLabelText('Test'), { target: { value: 'PP-T17' } });
+  fireEvent.change(screen.getByLabelText('Result (mm)'), { target: { value: '10' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save result' })); });
+  expect((screen.getByLabelText('Result (mm)') as HTMLInputElement).value).toBe('');
+});
