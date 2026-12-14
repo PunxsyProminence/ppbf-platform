@@ -42,7 +42,7 @@ Where the design shows "Round 1 of 2", it took the count from the coach's notes.
 
 | On the screen | The read failed or is old | Reduced motion set on the device |
 |---|---|---|
-| Plan and big step | Last good step stays, "Last read 5:42 pm" and Try again. Start, Next and End stay off until a read succeeds, so nobody moves a class that has already moved. Never loaded: "Could not read today's class", Try again. Never "No class today" | The step is simply replaced |
+| Plan and big step | Last good step stays, "Last read 5:42 pm" and Try again. Next, Pause and End still work: the tap is kept, says "kept, not saved yet", and is sent when the wifi is back (`src/lib/saveQueue.ts`). Start is not kept today: it needs the server, and with no answer it says the start may not have gone through. Never loaded: "Could not read today's class", Try again. Never "No class today" | The step is simply replaced |
 | Eraser | Does not run. It only runs on a step change the server confirmed | No wipe; new words appear at once |
 | Stopwatch and rings | The app's own words: "Last reading -- the server could not be reached just now." and "The round timer could not be loaded." (`RoundTimerControls.tsx:230, 215`). With no reading: no hand and no ring | No sweeping hand. Numbers change once a second; the ring changes color with no pulse |
 | On time, behind, over plan | Keeps counting from the last good start time and says "Last read" with the time. No start time: the line is left out | Numbers only |
@@ -104,7 +104,7 @@ Declined, with the reason:
 - Blocking contact for a training hold: the owner ruled that holds warn.
 - Removing the needles: the owner picked the look, and each one shows a real share.
 
-Still to handle in the build: when wifi returns, check each kept tap is still valid before sending it, and say which ones were refused.
+Still to handle in the build: a late Next. Today the server takes any Next while the class is live, so one kept on a tablet with no wifi can move the class back after the same coach moved it on another device (`ADVANCE_SQL`, `src/server/pilot/sessionScriptRuns.ts:656`; a known limit, written in `src/lib/saveQueue.ts:45`). In build 3, send the step the coach was on with each Next, have the server refuse it if the class has moved, and say so on the board.
 
 ## Tested on the design
 Five screen sizes by sixteen moments, every control pressed, no page errors. Nothing hidden behind anything else. Two lists scroll inside their own box: names when 16 athletes are on the list, and the plan on a 1024x768 tablet when the yellow strip is showing.
