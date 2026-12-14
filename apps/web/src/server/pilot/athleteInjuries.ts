@@ -523,6 +523,20 @@ export async function createPlanLinkedToInjury(input: {
 }): Promise<{ plan: ReturnToTrainingPlanRow; injury: AthleteInjuryRow }> {
   if (!UUID.test(input.injuryId)) throw new NotFoundError('Injury record not found.');
   return withTransaction(async (client) => {
+    // Athlete first, then the injury row, as updateInjury does: the plan
+    // insert below takes the athlete's key, and a delete of the athlete takes
+    // the athlete and then this row, so the reverse order can deadlock.
+    const owner = await client.query<{ athlete_id: string }>(
+      `select athlete_id from pilot.athlete_injuries where organization_id = $1 and injury_id = $2::uuid`,
+      [input.organizationId, input.injuryId],
+    );
+    if (owner.rows.length === 0) throw new NotFoundError('Injury record not found.');
+    try {
+      await assertLiveAthlete(client, input.organizationId, owner.rows[0].athlete_id);
+    } catch (error) {
+      if (error instanceof NotFoundError) throw new NotFoundError('Injury record not found.');
+      throw error;
+    }
     const existing = await selectInjury(client, input.organizationId, input.injuryId, true);
     if (!existing || existing.entered_in_error) {
       throw new NotFoundError('Injury record not found.');

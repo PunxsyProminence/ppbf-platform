@@ -181,3 +181,22 @@ About 150 to 200 changed lines outside tests across the five source files.
 - **Kept:** the keyed `savedLine` endings. They judge an entry against the form as it stands now
   (the REUSED refusal, a lost reply read as saved, and `load()`'s landed press). The form can still
   change between two presses of one entry after a lost reply, while nothing is out.
+
+## Added by OVERWATCH (comment 7684767143): after a failed second read; lock order
+
+- **The cap or limit after a failed second read** (`ContactCapPanel.tsx`, `MinorLimitsPanel.tsx`).
+  Only when a save had no clear answer and the read after it failed too:
+  - the cap on screen is introduced as "As last read, before your save:", or "When last read,
+    before your save, no cap was set." takes the place of "No cap set."; the limits panel does the
+    same with "limit", only in the section of the limit type that was sent;
+  - a Check again button under "Check the cap (limit) before you save it again" runs the same read
+    again. It never refills the form, so what was typed stays. A good read (Check again, or any
+    later read) clears the old-value words and the button;
+  - the cap panel calls `onSaved` when that read fails too, so Sparring and Limits reads the cap
+    for itself, and so does each Check again (it is the same read, whatever it finds). The limits
+    panel has no `onSaved`, as on main.
+- **Lock order** (`createPlanLinkedToInjury`). It reads the injury's athlete unlocked, locks the
+  athlete (`assertLiveAthlete`, for share), then the injury row, as `updateInjury` does. A deleted
+  athlete gets the same "Injury record not found."
+- **`page.test.tsx`:** the refused-start test keeps its case (a plan left unlinked from before this
+  change is still named) with a comment and title that no longer describe the old route.
