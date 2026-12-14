@@ -1036,6 +1036,16 @@ async function repeatOfIssuedRequest(
   };
 }
 
+export interface WorkoutTemplateIssueParams {
+  organizationId: string;
+  templateId: string;
+  athleteId: string;
+  actorAccountId: string;
+  actorRole: PilotRole;
+  /** The request's key, when it sent one. See workoutIssues.ts. */
+  requestKey?: string | null;
+}
+
 /**
  * Issues one saved workout template to one athlete: every step an assignment,
  * every unadopted-but-ready reference drill adopted, in one transaction.
@@ -1047,15 +1057,37 @@ async function repeatOfIssuedRequest(
  * template that is withdrawn or has no steps, for a write that lost a race,
  * and for a request key already used for a different workout.
  */
-export async function issueWorkoutTemplate(params: {
-  organizationId: string;
-  templateId: string;
-  athleteId: string;
-  actorAccountId: string;
-  actorRole: PilotRole;
-  /** The request's key, when it sent one. See workoutIssues.ts. */
-  requestKey?: string | null;
-}): Promise<TemplateIssueResult> {
+export async function issueWorkoutTemplate(params: WorkoutTemplateIssueParams): Promise<TemplateIssueResult> {
+  return issueReadingSteps(params, {});
+}
+
+/**
+ * The issue, and the stored contact level of each step it wrote, by template
+ * item id (lane TPLSPEED-1 PR b): the route's notes check needs them after the
+ * save, and the issue has already read them, from the version it issued. Not
+ * in the result, so the result and the route's answer keep their shape.
+ * stepLevels is null for anything but an issue written now (a refusal, a
+ * repeat, not found), and a step missing from it is not read.
+ */
+export async function issueWorkoutTemplateWithLevels(params: WorkoutTemplateIssueParams): Promise<{
+  result: TemplateIssueResult;
+  stepLevels: ReadonlyMap<string, WorkoutTemplateItemContactLevel> | null;
+}> {
+  const read: { items?: readonly WorkoutTemplateItemWithDrillHead[] } = {};
+  const result = await issueReadingSteps(params, read);
+  return {
+    result,
+    stepLevels: result.outcome === 'issued' && read.items
+      ? new Map(read.items.map((item) => [item.item_id, item.contact_level]))
+      : null,
+  };
+}
+
+/** issueWorkoutTemplate; `read.items` is set to the steps as planned and written, once the plan has them. */
+async function issueReadingSteps(
+  params: WorkoutTemplateIssueParams,
+  read: { items?: readonly WorkoutTemplateItemWithDrillHead[] },
+): Promise<TemplateIssueResult> {
   // FIRST, before the template is read: a request whose key already names an
   // issue is a repeat, and is answered with that issue whatever has happened
   // to the template since.
@@ -1084,6 +1116,7 @@ export async function issueWorkoutTemplate(params: {
   // The steps as the plan judged them (head, or the gym's running version); the
   // writer reads the same resolved ids.
   const items = plan.items;
+  read.items = items;
   if (plan.refused.length > 0) {
     return { outcome: 'refused', message: refusalMessage(plan.refused), drills: plan.refused };
   }

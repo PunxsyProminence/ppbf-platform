@@ -323,7 +323,7 @@ test('opening a six-drill workout reads each drill once, and answers as before',
   expect(drillRowReads(open.sent)).toEqual(Object.fromEntries(DRILLS.map((id) => [id, 1])));
 });
 
-test('issuing the same workout: the answer, and its numbers', async () => {
+test('issuing the same workout reads the template once, and answers as before', async () => {
   await freshDatabase('round_trips_issue');
   mockPrincipal.mockResolvedValue(COACH);
 
@@ -346,4 +346,6 @@ test('issuing the same workout: the answer, and its numbers', async () => {
   expect(issue.result.body).not.toHaveProperty('app_notes');
   // The plan inside the issue reads each drill once too.
   expect(drillRowReads(issue.sent)).toEqual(Object.fromEntries(DRILLS.map((id) => [id, 1])));
+  // The notes check after the save uses the steps the issue read (lane TPLSPEED-1 PR b).
+  expect(templateRowReads(issue.sent)).toBe(1);
 });
