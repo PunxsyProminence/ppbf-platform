@@ -678,8 +678,9 @@ export default function CoachFloorFocus({
             {readingsOpen ? readingsList : (
               <div className="cb-home__plan">
                 {running && stepsBoard?.notice && <p className="cb-home__line">{stepsBoard.notice}</p>}
-                {running}
+                {/* Above the step, so it is in view on a tablet before the step's own notes. */}
                 {running && nowBlock?.drill_withdrawn && <p className="cb-home__warn">{STEP_WORDS.drillWithdrawn}</p>}
+                {running}
                 {!running && stepsState}
                 {running && stepsOldNote && <p role="status" className="cb-home__warn">{stepsOldNote}</p>}
                 {running && stepsRetry}
