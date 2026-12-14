@@ -297,6 +297,20 @@ describe('POST /api/pilot/athletes/update: a save from a screen that no longer s
     expect(mockWriteAudit).not.toHaveBeenCalled();
   });
 
+  test('a field someone else changed since is a 409, not a 403 for a change this person never made', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ accountId: 'ath-account-1', role: 'athlete', athleteId: 'ath-001', authProvider: 'ppbf_local' }));
+    stored(athletePayload({ gym_status: 'inactive', emergency_contact: 'Old contact 1' }));
+
+    const response = await POST(makeRequest({
+      ...athletePayload({ gym_status: 'training', emergency_contact: 'New contact 2' }),
+      opened: openedOf(athletePayload({ gym_status: 'training', emergency_contact: 'Old contact 1' })),
+    }));
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual(expect.objectContaining({ code: 'ATHLETE_RECORD_CHANGED' }));
+    expect(mockUpsertAthlete).not.toHaveBeenCalled();
+  });
+
   test('"left the gym" from a tab that still shows them active is refused the same way', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal());
     stored(athletePayload({ active_flag: false }));

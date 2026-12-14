@@ -1386,6 +1386,23 @@ describe('OFFICE-1 item 4: the queue says how many there are, and reaches the ol
     expect(listReads(fetchMock)).toHaveLength(readsBefore);
   });
 
+  it('the A and R keys are refused while a new filter is being read, so a hidden case is not acted on', async () => {
+    const { state, held, fetchMock } = heldQueue();
+    await screen.findByText('Case 1');
+    fireEvent.click(screen.getAllByRole('button', { name: 'VIEW' })[0]);
+    state.holding = true;
+
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Filter Status'), { target: { value: 'Approved' } });
+    });
+    await waitFor(() => expect(held.length).toBe(1));
+    fireEvent.keyDown(window, { key: 'a' });
+    fireEvent.keyDown(window, { key: 'r' });
+
+    await waitFor(() => expect((pageText().match(/the list for this filter is still being read\. Nothing was sent\./g) ?? []).length).toBe(2));
+    expect(callsTo(fetchMock, '/intake/review-action')).toHaveLength(0);
+  });
+
   it('the re-read ends when a read adds no row, past 200 shown and with a case moving up between reads', async () => {
     const count = 225;
     const first = Array.from({ length: count }, (_, index) => ({ ...queueEntry, intake_case_id: `big-${index + 1}`, summary: `Big ${index + 1}` }));

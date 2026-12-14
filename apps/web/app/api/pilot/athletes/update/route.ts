@@ -54,8 +54,11 @@ export async function POST(request: NextRequest) {
         throw new Error('Missing athlete record');
       }
 
-      // A change this person may not make is refused as that, stale form or not.
-      assertAthleteUpdateAllowed(principal, current, payload);
+      // A change this person may not make is refused as that, stale form or
+      // not. It is judged against what they opened, so a field someone else
+      // changed since (a new coach, a new gym status) is the 409 below, not a
+      // 403 for a change this person never made.
+      assertAthleteUpdateAllowed(principal, opened, payload);
 
       const movedFields = ATHLETE_OPENED_FIELDS.filter((field) => (
         field === 'active_flag'
@@ -71,6 +74,8 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      // The record is as opened now; the guard holds against it as before.
+      assertAthleteUpdateAllowed(principal, current, payload);
       await upsertAthlete(principal.organizationId, payload, client);
 
       // Field names only, never their values: audit details are mirrored into

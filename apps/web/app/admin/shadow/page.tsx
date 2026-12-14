@@ -1256,6 +1256,7 @@ export default function AdminShadowConsolePage() {
   // The filter the rows on screen were read under. Until the read for a new
   // filter lands, the page says it is reading, not the old rows' numbers.
   const [queueReadFilter, setQueueReadFilter] = useState<'ALL' | IntakeStatus>('ALL');
+  const queueReadFilterRef = useRef<'ALL' | IntakeStatus>('ALL');
   // The header's counts, each the server's total for that status; "—" until
   // their own read has settled.
   const [statusTotals, setStatusTotals] = useState<{ pending: number | null; approved: number | null }>({ pending: null, approved: null });
@@ -1375,7 +1376,7 @@ export default function AdminShadowConsolePage() {
 
   // The read state is set here, not in a caller's catch: this runs on mount
   // and again after every review action, promotion and upload.
-  async function refreshBackendQueue(options: { keepOnFailure?: boolean } = {}): Promise<IntakeItem[]> {
+  async function refreshBackendQueue(): Promise<IntakeItem[]> {
     if (gymReads !== true) return [];
     const seq = ++queueReadSeqRef.current;
     const filter = queueFilterRef.current;
@@ -1404,6 +1405,7 @@ export default function AdminShadowConsolePage() {
         setPendingQueue(rows);
         setQueueTotal(total);
         setQueueReadFilter(filter);
+        queueReadFilterRef.current = filter;
         setOlderRead('idle');
         backendQueueReadyRef.current = true;
         setBackendQueueReady(true);
@@ -1418,7 +1420,7 @@ export default function AdminShadowConsolePage() {
       void refreshStatusTotals(seq);
       return rows;
     } catch (error) {
-      if (seq === queueReadSeqRef.current && !options.keepOnFailure) {
+      if (seq === queueReadSeqRef.current) {
         setIntakeQueueRead('unavailable');
         // The list is no longer on screen, so the review and promotion writes
         // are refused until a read comes back: the A / R / I keys would
@@ -1929,6 +1931,19 @@ export default function AdminShadowConsolePage() {
           action === 'IMPORT'
             ? 'Promotion blocked: backend review queue is unavailable.'
             : 'Review action blocked: backend review queue is unavailable.',
+        destination: 'SHADOW Local State',
+      });
+      return;
+    }
+
+    // A new filter's read is out, so the rows are not on screen: a key press
+    // must not act on a case from the old filter that cannot be seen.
+    if (queueFilterRef.current !== queueReadFilterRef.current) {
+      appendConsoleLog({
+        source: 'SHADOW',
+        dataType: item.dataType,
+        status: 'Blocked',
+        message: 'Blocked: the list for this filter is still being read. Nothing was sent.',
         destination: 'SHADOW Local State',
       });
       return;
