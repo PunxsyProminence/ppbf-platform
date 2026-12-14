@@ -467,12 +467,15 @@ describe('adding versus changing a supplier', () => {
   });
 
   it('does not let another gym change a supplier: a different gym looks like a missing id', async () => {
-    await vendors.upsertGearVendor('org-1', EVERLAST);
-    const opened = (await vendors.listVendorsForOrganization('org-1')).find((r) => r.vendor_id === EVERLAST.vendor_id)!;
-    await expect(vendors.updateGearVendor('org-2', { ...EVERLAST, notes: 'not yours' }, opened.version))
+    // An id that only org-1 has. (org-2 already holds its own "everlast" from an
+    // earlier case, which would answer "changed", not "missing".)
+    const mine = { ...EVERLAST, vendor_id: 'org-one-only', vendor_name: 'Only for gym one' };
+    await vendors.upsertGearVendor('org-1', mine);
+    const opened = (await vendors.listVendorsForOrganization('org-1')).find((r) => r.vendor_id === mine.vendor_id)!;
+    await expect(vendors.updateGearVendor('org-2', { ...mine, notes: 'not yours' }, opened.version))
       .rejects.toMatchObject({ status: 404 });
-    const row = (await vendors.listVendorsForOrganization('org-1')).find((r) => r.vendor_id === EVERLAST.vendor_id);
-    expect(row?.notes).toBe(EVERLAST.notes);
+    const row = (await vendors.listVendorsForOrganization('org-1')).find((r) => r.vendor_id === mine.vendor_id);
+    expect(row?.notes).toBe(mine.notes);
   });
 });
 
