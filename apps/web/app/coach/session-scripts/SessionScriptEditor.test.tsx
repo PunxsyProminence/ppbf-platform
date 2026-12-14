@@ -1379,6 +1379,56 @@ describe('a step with no set minutes (LIVEMIN-1)', () => {
     expect(minutes(3)).toEqual(['20', '30']);
   });
 
+  // Reviewer E on #2751: a move, a remove or an add keeps each rule.
+  it('a step the coach retimed stays theirs after a remove, and nothing shows below zero after a move', () => {
+    setup(undefined, THREE);
+
+    type(block(1).getByLabelText('Ends at minute'), '15');
+    expect(minutes(2)).toEqual(['15', '25']);
+    type(block(2).getByLabelText('Starts at minute'), '16');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove, block 3' }));
+    expect(minutes(2)).toEqual(['16', '25']);
+  });
+
+  it('a later step re-timed above the typed end by a move is no longer moved by it, so no minute goes below zero', () => {
+    const NESTED = {
+      ...SCRIPT,
+      blocks: [
+        { block_id: 'blk-a', block_order: 1, block_label: 'Sparring', start_offset_min: 0, end_offset_min: 20, minutes_set: false, contact_level: 'controlled_sparring' },
+        { block_id: 'blk-n', block_order: 2, block_label: 'Inside work', start_offset_min: 5, end_offset_min: 10, minutes_set: true, contact_level: 'none' },
+        { block_id: 'blk-b', block_order: 3, block_label: 'Bag work', start_offset_min: 20, end_offset_min: 30, minutes_set: true, contact_level: 'none' },
+        { block_id: 'blk-c', block_order: 4, block_label: 'Cool down', start_offset_min: 30, end_offset_min: 40, minutes_set: true, contact_level: 'none' },
+      ],
+    } as unknown as SessionScriptWithDetail;
+    setup(undefined, NESTED);
+
+    type(block(1).getByLabelText('Ends at minute'), '2');
+    expect(minutes(3)).toEqual(['2', '12']);
+    fireEvent.click(screen.getByRole('button', { name: 'Move up, block 4' }));
+    expect(minutes(3)).toEqual(['10', '20']);
+    for (const number of [1, 2, 3, 4]) {
+      expect(minutes(number).every((minute) => !minute.startsWith('-'))).toBe(true);
+    }
+  });
+
+  it('a typed end moves with its own step when a remove above re-times it, so the step keeps its length', () => {
+    const FIRST = {
+      ...SCRIPT,
+      blocks: [
+        { block_id: 'blk-x', block_order: 1, block_label: 'Arrival', start_offset_min: 0, end_offset_min: 5, minutes_set: true, contact_level: 'none' },
+        { block_id: 'blk-a', block_order: 2, block_label: 'Sparring', start_offset_min: 5, end_offset_min: 15, minutes_set: false, contact_level: 'controlled_sparring' },
+        { block_id: 'blk-b', block_order: 3, block_label: 'Bag work', start_offset_min: 15, end_offset_min: 20, minutes_set: true, contact_level: 'none' },
+      ],
+    } as unknown as SessionScriptWithDetail;
+    setup(undefined, FIRST);
+
+    type(block(2).getByLabelText('Ends at minute'), '25');
+    expect(minutes(3)).toEqual(['25', '30']);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove, block 1' }));
+    expect(minutes(1)).toEqual(['0', '20']);
+    expect(minutes(2)).toEqual(['20', '25']);
+  });
+
   it('a block added after a step not set starts at its placeholder end and moves with the rest when that end is typed', async () => {
     const LAST_UNSET = {
       ...SCRIPT,

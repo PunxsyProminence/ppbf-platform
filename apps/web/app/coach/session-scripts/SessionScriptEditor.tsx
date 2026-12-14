@@ -215,16 +215,15 @@ export interface TypedEnd {
 /**
  * The later steps an end typed at `index` moves: those after it whose start is at or after its end
  * in the base plan, which holds no typed end, so a step nested in it (its start before that end)
- * is never one (App Overwatch on #2751, condition 1). `keep` are the ones it moved before a move, a
- * remove or an add, kept while they are still after it, so a step whose minutes the coach typed
- * stays one.
+ * is never one (App Overwatch on #2751, condition 1). A step in `owned`, whose minutes the coach
+ * typed, is never one: it stays where the coach put it.
  */
-export function moversOf(blocks: readonly BlockDraft[], index: number, keep: ReadonlySet<string> = new Set()): Set<string> {
+export function moversOf(blocks: readonly BlockDraft[], index: number, owned: ReadonlySet<string> = new Set()): Set<string> {
   const from = baseMinute(blocks[index].end);
   const movers = new Set<string>();
   for (const later of blocks.slice(index + 1)) {
     const start = baseMinute(later.start);
-    if (keep.has(later.block_id) || (from !== null && start !== null && start >= from)) movers.add(later.block_id);
+    if (!owned.has(later.block_id) && from !== null && start !== null && start >= from) movers.add(later.block_id);
   }
   return movers;
 }
@@ -301,18 +300,22 @@ export default function SessionScriptEditor({
   const [typedEnds, setTypedEnds] = useState<ReadonlyMap<string, TypedEnd>>(() => new Map());
   const layout = laidOut(blocks, typedEnds);
   const shown = layout.blocks;
-  // After a move, a remove or an add: each typed end keeps the steps it moved that are still after
-  // it, and takes any step now after its base end (a block added after it, condition 4).
-  const regathered = (base: readonly BlockDraft[]) => {
+  // The steps whose minutes the coach typed: theirs from then on, never moved by a typed end.
+  const [owned, setOwned] = useState<ReadonlySet<string>>(() => new Set());
+  // After a move, a remove or an add (runOn re-times the base): each typed end moves with its own
+  // step, as a set step does, and takes its later steps again from the new base (reviewer E).
+  const rebase = (base: BlockDraft[]) => {
+    const before = new Map(blocks.map((block) => [block.block_id, baseMinute(block.start)]));
     const next = new Map<string, TypedEnd>();
     for (const [index, block] of base.entries()) {
       const entry = typedEnds.get(block.block_id);
-      if (entry) next.set(block.block_id, { ...entry, movers: moversOf(base, index, entry.movers) });
+      if (!entry) continue;
+      const was = before.get(block.block_id);
+      const now = baseMinute(block.start);
+      const by = was === undefined || was === null || now === null ? 0 : now - was;
+      next.set(block.block_id, { ...entry, value: moved(entry.value, by), movers: moversOf(base, index, owned) });
     }
-    return next;
-  };
-  const rebase = (base: BlockDraft[]) => {
-    setTypedEnds(regathered(base));
+    setTypedEnds(next);
     setBlocks(base);
   };
   const [busy, setBusy] = useState(false);
@@ -341,7 +344,7 @@ export default function SessionScriptEditor({
       const next = new Map(typedEnds);
       const entry = typedEnds.get(blockId);
       if (value.trim() === '') next.delete(blockId);
-      else next.set(blockId, { value, movers: entry?.movers ?? moversOf(blocks, index), at: layout.shifts.get(blockId) ?? 0 });
+      else next.set(blockId, { value, movers: entry?.movers ?? moversOf(blocks, index, owned), at: layout.shifts.get(blockId) ?? 0 });
       setTypedEnds(next);
       return;
     }
@@ -350,9 +353,10 @@ export default function SessionScriptEditor({
     if (!block.minutesSet) return;
     // A step whose minutes the coach types is the coach's from then on: it keeps the minutes shown,
     // with the one typed, and no typed end moves it any more (reviewers C and D on #2751).
-    const owned = { ...base, start: block.start, end: block.end, [field]: value };
-    setBlocks(blocks.map((one, at) => (at === index ? owned : one)));
-    if (layout.shifts.has(blockId) || [...typedEnds.values()].some((entry) => entry.movers.has(blockId))) {
+    const mine = { ...base, start: block.start, end: block.end, [field]: value };
+    setBlocks(blocks.map((one, at) => (at === index ? mine : one)));
+    if (!owned.has(blockId)) setOwned(new Set([...owned, blockId]));
+    if ([...typedEnds.values()].some((entry) => entry.movers.has(blockId))) {
       setTypedEnds(new Map([...typedEnds].map(([id, entry]) => {
         const movers = new Set(entry.movers);
         movers.delete(blockId);
