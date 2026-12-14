@@ -45,9 +45,13 @@ const POSITION_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
 // out itself for a row whose id has another shape.
 const MAX_ID_LENGTH = 200;
 
+// Postgres text cannot hold a NUL, so a bound value carrying one fails as a
+// 500; no stored id has one.
+const validId = (value: string) => value.length > 0 && value.length <= MAX_ID_LENGTH && !value.includes('\u0000');
+
 function readId(raw: string | null, field: string): string | undefined {
   if (raw === null) return undefined;
-  if (raw.length === 0 || raw.length > MAX_ID_LENGTH) {
+  if (!validId(raw)) {
     throw new Error(`Unsupported ${field}: expected an id of 1 to ${MAX_ID_LENGTH} characters`);
   }
   return raw;
@@ -57,7 +61,8 @@ function readId(raw: string | null, field: string): string | undefined {
 // next_before: the exact instant (microseconds kept), a "|", and the id.
 // Split at the FIRST "|", so an id may contain one. The instant must come
 // back the same to the second: Node rolls 2026-02-31 over to March 3, which
-// Postgres would then refuse with a 500.
+// Postgres would then refuse with a 500. Year 0000 is valid to Node and out
+// of range to Postgres, so the year starts at 0001.
 function readPosition(raw: string | null): ComplianceViolationPosition | undefined {
   if (raw === null) return undefined;
   const bar = raw.indexOf('|');
@@ -68,8 +73,8 @@ function readPosition(raw: string | null): ComplianceViolationPosition | undefin
     !parsed
     || Number.isNaN(parsed.getTime())
     || parsed.toISOString().slice(0, 19) !== createdAt.slice(0, 19)
-    || violationId.length === 0
-    || violationId.length > MAX_ID_LENGTH
+    || createdAt.startsWith('0000')
+    || !validId(violationId)
   ) {
     throw new Error('Unsupported before: expected the next_before value this list handed out');
   }

@@ -238,6 +238,8 @@ describe('GET /api/pilot/compliance/violations', () => {
       ['a day that does not exist', '2026-02-31T00:00:00.000000Z|v1'],
       ['an hour that does not exist', '2026-08-10T25:00:00.000000Z|v1'],
       ['an id too long', `2026-08-10T00:00:00.000200Z|${'x'.repeat(201)}`],
+      ['an id holding a NUL', '2026-08-10T00:00:00.000200Z|a\u0000b'],
+      ['year 0000, which Node accepts and Postgres refuses', '0000-01-01T00:00:00.000000Z|v1'],
       ['empty', ''],
     ])('a bad before (%s) is a 400 and reads nothing', async (_label, raw) => {
       asAdmin();
@@ -281,9 +283,9 @@ describe('GET /api/pilot/compliance/violations', () => {
       expect(params[3]).toBe('v9');
     });
 
-    test.each(['', 'x'.repeat(201)])('a violation_id of %#th bad length is a 400', async (raw) => {
+    test.each(['', 'x'.repeat(201), 'a\u0000b'])('a bad violation_id (case %#) is a 400', async (raw) => {
       asAdmin();
-      const res = await GET(getRequest(`violation_id=${raw}`));
+      const res = await GET(getRequest(`violation_id=${encodeURIComponent(raw)}`));
       expect(res.status).toBe(400);
       expect(mockQuery).not.toHaveBeenCalled();
     });

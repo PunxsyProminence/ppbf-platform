@@ -346,6 +346,9 @@ describe('the compliance register reads by position, against the real schema', (
       `before=${encodeURIComponent('|v1')}`,
       `before=${encodeURIComponent('2026-08-10T00:00:00.000Z|v1')}`,
       'severity=urgent',
+      `before=${encodeURIComponent('0000-01-01T00:00:00.000000Z|v1')}`,
+      `before=${encodeURIComponent('2026-08-10T00:00:00.000200Z|a\u0000b')}`,
+      `violation_id=${encodeURIComponent('a\u0000b')}`,
     ]) {
       expect({ query, status: (await read(org, query)).status }).toEqual({ query, status: 400 });
     }
