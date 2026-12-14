@@ -250,8 +250,9 @@ describe('family check-in on /schedule (#1524)', () => {
   test('a coach still has Present, Absent, Excused and a note', async () => {
     installFetchMock({
       role: 'coach',
-      classes: [classRow('class-old', 'Last week', -7 * 24 * HOUR)],
-      registrations: [registration('class-old', 'athlete-1')],
+      // A class running now: the staff register opens only on the gym's day (SCHED-2 32C-F1).
+      classes: [classRow('class-now', 'Running now', 0)],
+      registrations: [registration('class-now', 'athlete-1')],
     });
     await renderPage();
 

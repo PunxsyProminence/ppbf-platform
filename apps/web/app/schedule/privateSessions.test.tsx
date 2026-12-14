@@ -126,6 +126,24 @@ describe('31B-F1: the staff picker does not open on a private session', () => {
   });
 });
 
+describe('32C-F1: a day with only private sessions', () => {
+  // An earlier day's group class and a later one: neither is today's.
+  const YESTERDAY_6PM = { ...YOUTH_6PM, class_id: 'class-yesterday', start_at: '2026-10-20T22:00:00.000Z', end_at: '2026-10-20T23:00:00.000Z' };
+  const TOMORROW_6PM = { ...YOUTH_6PM, class_id: 'class-tomorrow', start_at: '2026-10-22T22:00:00.000Z', end_at: '2026-10-22T23:00:00.000Z' };
+
+  test.each([['organization_admin' as const], ['coach' as const]])('as %s, nothing is chosen, the picker asks, and no Save shows', async (role) => {
+    const { fetchMock } = installFetchMock(role, [{ classes: [YESTERDAY_6PM, PRIVATE_5PM, TOMORROW_6PM], coaching_requests: [APPROVED] }]);
+    render(<SchedulerPage />);
+    const picker = (await screen.findByLabelText('Class')) as HTMLSelectElement;
+    expect(picker.value).toBe('');
+    expect(within(picker).getByRole('option', { name: 'Choose a class' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+    expect(posts(fetchMock)).toEqual([]);
+    // Every class stays offered.
+    expect(Array.from(picker.options).map((option) => option.value)).toEqual(['', 'class-yesterday', 'class-private', 'class-tomorrow']);
+  });
+});
+
 describe('31B-F2: whose private session it is, and when', () => {
   test('staff read the athlete name with the time in the class box, and the booked time on the request', async () => {
     installFetchMock('organization_admin', [{ classes: [PRIVATE_5PM, YOUTH_6PM], coaching_requests: [APPROVED] }]);
@@ -192,12 +210,20 @@ describe('31B-F5: an answer to Approve & Assign that did not come back reads the
   test.each([
     ['the request never answered', { kind: 'lost' } as PostAnswer],
     ['a gateway page answered', { kind: 'gateway' } as PostAnswer],
-  ])('%s: the page reads it again and shows the session booked', async (_label, answer) => {
+  ])('%s: the page reads it again, shows the session booked, and drops the "did not go through" line', async (_label, answer) => {
     const { fetchMock, reads, readsBefore } = await approve(answer);
     expect(posts(fetchMock)).toHaveLength(1);
     expect(await screen.findByText(/Booked: .*5:00 PM/)).toBeInTheDocument();
     expect(reads()).toBe(readsBefore + 1);
+    // Round 32, 31B-F5 what remains: the red line no longer stands beside a request that reads Booked.
+    expect(screen.queryByText('That did not go through. Check the schedule before trying again.')).not.toBeInTheDocument();
+  });
+
+  test('when the schedule read again still shows the request pending, the words stay (the control)', async () => {
+    const { reads, readsBefore } = await approve({ kind: 'lost' }, { classes: [YOUTH_6PM], coaching_requests: [PENDING] });
+    expect(reads()).toBe(readsBefore + 1);
     expect(screen.getByText('That did not go through. Check the schedule before trying again.')).toBeInTheDocument();
+    expect(screen.getByText(/Preferred: .*10:00 AM/)).toBeInTheDocument();
   });
 
   test('when that read fails too, the page keeps what it showed and the words stay', async () => {

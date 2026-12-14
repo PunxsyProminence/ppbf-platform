@@ -597,6 +597,9 @@ export default function SchedulerPage() {
   // one right after a load and one while another runs, so it never races the page's own reads).
   const lastLoadStartedAt = useRef(0);
   const loadsRunning = useRef(0);
+  // The coaching requests the last good schedule read returned (SCHED-2 31B-F5), for runAction's
+  // read after a lost answer.
+  const lastReadRequests = useRef<SchedulerCoachingRequest[] | null>(null);
   const loadSchedulerState = useCallback(async (options?: { quiet?: boolean; background?: boolean }) => {
     loadsRunning.current += 1;
     // One reading of the clock per load, for the page's clock and its "today" alike.
@@ -632,6 +635,7 @@ export default function SchedulerPage() {
       setRegistrations(scheduler.registrations || []);
       setViewerIsAdult(scheduler.viewer_is_adult === true);
       setCoachingRequests(scheduler.coaching_requests || []);
+      lastReadRequests.current = scheduler.coaching_requests || [];
       setAttendance(scheduler.attendance || []);
       schedulerRead = true;
       setSchedulerFailed(false);
@@ -647,11 +651,9 @@ export default function SchedulerPage() {
         // blocker B2; src/shared/attendanceDefaultClass.ts).
         const firstClassId = isFamilyReader
           ? familyDefaultClassId(scheduler.classes, scheduler.registrations || [], auth.athlete_id, todayIso) ?? scheduler.classes[0].class_id
-          // Never a private session (SCHED-2 31B-F1): with only those, nothing is chosen, so no
-          // register is offered until the coach picks one.
-          : defaultStaffAttendanceClassId(scheduler.classes, Date.now())
-            ?? scheduler.classes.find((item) => !item.coaching_request_id)?.class_id
-            ?? '';
+          // Today's group class, never a private session or another day's class (SCHED-2 31B-F1,
+          // 32C-F1): without one nothing is chosen, and the picker asks the coach to choose.
+          : defaultStaffAttendanceClassId(scheduler.classes, Date.now()) ?? '';
         if (isFamilyReader) {
           // Only a page with nothing chosen picks here; a new day's pick is the effect's (below).
           if (!selectedRef.current) {
@@ -874,6 +876,18 @@ export default function SchedulerPage() {
     // A failure after the switch says so in the ruled words (OD-2026-10-01-003
     // item 3, A; "child" for a parent); a success after it shows nothing.
     const previousFailed = () => showError(role === 'parent' ? PREVIOUS_CHILD_SEND_FAILED : PREVIOUS_ATHLETE_SEND_FAILED);
+    // After an answer that did not come back, the schedule is read again (31B-F5). When that read
+    // shows the request this press answered is no longer pending, the press landed: the "did not
+    // go through" line goes, rather than sitting beside a request that reads Booked.
+    const rereadAfterLostAnswer = async () => {
+      lastReadRequests.current = null;
+      await loadSchedulerState(LOST_ANSWER_REREAD);
+      // Set by the read above, or still null when it failed (TypeScript cannot see across the await).
+      const read = lastReadRequests.current as SchedulerCoachingRequest[] | null;
+      const settled = payload.action === 'review_coaching_request'
+        && read?.some((row) => row.request_id === payload.request_id && row.status !== 'pending');
+      if (settled) showError('');
+    };
 
     try {
       const response = await fetch(`${apiBase()}/api/pilot/scheduler`, {
@@ -908,7 +922,7 @@ export default function SchedulerPage() {
         if (movedOn()) {
           previousFailed();
           // An answer that did not come back may have landed (SCHED-2 31B-F5): read the schedule again.
-          if (!answered) await loadSchedulerState(LOST_ANSWER_REREAD);
+          if (!answered) await rereadAfterLostAnswer();
           return;
         }
         const words = result.code === 'CLASS_PLAN_NOT_FOUND' ? CLASS_PLAN_NOT_FOUND_WORDS : result.error;
@@ -921,7 +935,7 @@ export default function SchedulerPage() {
         } else if (!answered) {
           // An answer that did not come back (a gateway page, no words of the app's own) may have
           // landed: the words say to check the schedule, so the page reads it again (SCHED-2 31B-F5).
-          await loadSchedulerState(LOST_ANSWER_REREAD);
+          await rereadAfterLostAnswer();
         }
         return;
       }
@@ -988,7 +1002,7 @@ export default function SchedulerPage() {
       }
       // No answer came back, and the request may have landed (SCHED-2 31B-F5): a lost reply to
       // Approve & Assign, for one, may have booked the session. Read the schedule again.
-      await loadSchedulerState(LOST_ANSWER_REREAD);
+      await rereadAfterLostAnswer();
     } finally {
       setActionInFlight(false);
     }
