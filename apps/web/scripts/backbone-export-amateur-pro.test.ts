@@ -395,7 +395,7 @@ describe('the committed amateur + pro rows', () => {
   it('fill all four fields on every template, 64 of them drafted: 40 INFERRED, 24 UNVERIFIED, each with the marker, basis and the review sheet', () => {
     for (const row of templates) for (const field of DRAFTED) expect({ id: row.template_id, field, blank: row[field] === '' }).toEqual({ id: row.template_id, field, blank: false });
     const byField = (field: string) => drafted.filter((entry) => entry.field === field).length;
-    expect([drafted.length, byField('session_type'), byField('difficulty'), byField('duration_minutes'), byField('intent')]).toEqual([64, 10, 5, 46, 3]); // 68 and 7 until P1CONTENT-1 PR d rewrote four of the drafted intents
+    expect([drafted.length, byField('session_type'), byField('difficulty'), byField('duration_minutes'), byField('intent')]).toEqual([64, 10, 5, 46, 3]); // 68 and 7 until P1CONTENT-1 PR d (three) and its follow-up (one) rewrote four of the drafted intents
     for (const { row, field, label } of drafted) {
       expect({ id: row.template_id, field, draft: label.draft, basis: Boolean(label.basis), sheet: label.sources?.at(-1) })
         .toEqual({ id: row.template_id, field, draft: MARK, basis: true, sheet: SHEET });
