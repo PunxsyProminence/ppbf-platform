@@ -216,14 +216,28 @@ describe('POST /api/pilot/video/upload', () => {
     expect(deletePilotVideoFile).toHaveBeenCalledWith(uploadedPath);
   });
 
-  test('FILMCAP-1 PR b: a failed insert with no SQLSTATE (a dropped connection) keeps the footage, since the row may still be committing', async () => {
+  test.each(['ECONNRESET', 'EPIPE'])('FILMCAP-1 PR b: an insert sent and then cut off (%s) keeps the footage, since the row may still be committing', async (code) => {
     mockRequirePrincipal.mockResolvedValueOnce(principal({}));
     mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' });
-    mockQuery.mockRejectedValueOnce(Object.assign(new Error('Connection terminated unexpectedly'), { code: 'ECONNRESET' }));
+    mockQuery.mockRejectedValueOnce(Object.assign(new Error('Connection terminated unexpectedly'), { code }));
     mockQueryOne.mockResolvedValueOnce(null); // not visible yet
     const res = await POST(uploadRequest({ file: videoFile(), athlete_id: 'ath-1' }));
     expect(res.status).toBe(500);
     expect(deletePilotVideoFile).not.toHaveBeenCalled();
+  });
+
+  test('FILMCAP-1 PR b: a connection lost before the insert was sent removes the footage: no row can come of it', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQuery.mockResolvedValueOnce([{ recording_session_id: 'rs-1', state: 'open' }]); // the take check
+    // The pool cannot open the transaction: nothing reaches the database.
+    (withTransaction as jest.Mock).mockRejectedValueOnce(Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }));
+    mockQueryOne.mockResolvedValueOnce(null);
+    const res = await POST(uploadRequest({ file: videoFile(), capture_take_id: 'take-1', capture_source: 'in_app_recording' }));
+    expect(res.status).toBe(500);
+    expect(mockQuery.mock.calls.some(([text]) => String(text).includes('insert into pilot.video_sessions'))).toBe(false);
+    const uploadedPath = (uploadPilotVideoFile as jest.Mock).mock.calls[0][0];
+    expect(deletePilotVideoFile).toHaveBeenCalledTimes(1);
+    expect(deletePilotVideoFile).toHaveBeenCalledWith(uploadedPath);
   });
 
   test('a successful upload deletes nothing', async () => {
@@ -894,7 +908,7 @@ describe('FILMCAP-1 PR b: one recording is stored once, however often it is sent
     mockRequirePrincipal.mockResolvedValueOnce(principal({}));
     const res = await POST(uploadRequest({ file: videoFile(), athlete_id: 'ath-1', capture_source: 'in_app_recording', video_session_id: ID }));
     expect(res.status).toBe(409);
-    expect(await res.json()).toEqual({ error: 'That recording could not be matched. Save it to this phone or record again.' });
+    expect(await res.json()).toEqual({ error: 'That recording could not be matched. Save it to this phone or record again.', reason: 'not_matched' });
     expect(uploadPilotVideoFile).not.toHaveBeenCalled();
     expect(deletePilotVideoFile).not.toHaveBeenCalled();
     expect(mockQuery.mock.calls.some(([text]) => /insert|update|delete/i.test(String(text)))).toBe(false);
@@ -907,7 +921,7 @@ describe('FILMCAP-1 PR b: one recording is stored once, however often it is sent
     mockQuery.mockResolvedValueOnce([{ recording_session_id: 'rs-1', state: 'open' }]);
     const res = await POST(uploadRequest({ file: videoFile(), capture_take_id: 'take-1', capture_source: 'in_app_recording', video_session_id: ID }));
     expect(res.status).toBe(409);
-    expect(await res.json()).toEqual({ error: 'That recording could not be matched. Save it to this phone or record again.' });
+    expect(await res.json()).toEqual({ error: 'That recording could not be matched. Save it to this phone or record again.', reason: 'not_matched' });
     expect(uploadPilotVideoFile).not.toHaveBeenCalled();
     expect(deletePilotVideoFile).not.toHaveBeenCalled();
   });

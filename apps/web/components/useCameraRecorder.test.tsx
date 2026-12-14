@@ -301,6 +301,16 @@ describe('FILMCAP-1 PR b: the id and what the last answer was', () => {
     expect(hook.result.current.held).toEqual(expect.objectContaining({ notKnown: true }));
   });
 
+  test('FILMCAP-1 a not-matched 409 after a lost answer (the row is there, under another account) leaves it "not known"', async () => {
+    const onRecorded = jest.fn()
+      .mockRejectedValueOnce(new UploadNotKnownError())
+      .mockRejectedValueOnce(new UploadRefusedError('That recording could not be matched.', 409, 'not_matched'));
+    const hook = setup({ keep: true, onRecorded });
+    await film(hook);
+    await act(async () => { await hook.result.current.retryHeld(); });
+    expect(hook.result.current.held).toEqual(expect.objectContaining({ notKnown: true }));
+  });
+
   test('FILMCAP-1 a 409 after a lost answer settles it: no longer "not known", and the save is kept', async () => {
     const onRecorded = jest.fn().mockRejectedValueOnce(new UploadNotKnownError()).mockRejectedValueOnce(new UploadRefusedError('That attempt is already closed.', 409));
     const hook = setup({ keep: true, onRecorded });

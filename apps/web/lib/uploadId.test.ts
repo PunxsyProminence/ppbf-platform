@@ -1,4 +1,4 @@
-import { chosenFileIds, makeUploadId, UPLOAD_ID_PATTERN } from './uploadId';
+import { chosenFileIds, isUploadNotKnown, makeUploadId, postUpload, settlesNotKnown, UploadRefusedError, UPLOAD_ID_PATTERN } from './uploadId';
 
 describe('FILMCAP-1 PR b: one id per recording', () => {
   const realCrypto = globalThis.crypto;
@@ -40,5 +40,46 @@ describe('FILMCAP-1 PR b: one id per recording', () => {
     expect(idFor(new File(['x'], 'clip.mp4', { type: 'video/mp4', lastModified: 1 }), 'ath-1')).toBe(first);
     expect(idFor(file, 'ath-2')).not.toBe(first);
     expect(idFor(new File(['xy'], 'clip.mp4', { type: 'video/mp4', lastModified: 1 }), 'ath-1')).not.toBe(first);
+  });
+});
+
+describe('FILMCAP-1 postUpload: what an answer means', () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+  const answer = (status: number, body: unknown) => {
+    globalThis.fetch = jest.fn().mockResolvedValue({ ok: status >= 200 && status < 300, status, json: async () => body }) as unknown as typeof fetch;
+  };
+  const refusal = async () => postUpload('/u', new FormData(), 'refused').then(() => null, (error: unknown) => error);
+
+  test('FILMCAP-1 a 401 or 429 is a refusal with its status, and settles nothing', async () => {
+    for (const status of [401, 429]) {
+      answer(status, { error: 'no' });
+      const error = await refusal();
+      expect(error).toBeInstanceOf(UploadRefusedError);
+      expect((error as UploadRefusedError).status).toBe(status);
+      expect(settlesNotKnown(error)).toBe(false);
+    }
+  });
+
+  test('FILMCAP-1 the take-closed 409 settles a lost answer; the not-matched 409 does not', async () => {
+    answer(409, { error: 'That attempt is already closed.' });
+    expect(settlesNotKnown(await refusal())).toBe(true);
+    answer(409, { error: 'That recording could not be matched.', reason: 'not_matched' });
+    const error = await refusal();
+    expect((error as UploadRefusedError).reason).toBe('not_matched');
+    expect(settlesNotKnown(error)).toBe(false);
+  });
+
+  test('FILMCAP-1 a 5xx or a thrown fetch is not known; a 2xx with no body is done', async () => {
+    answer(503, {});
+    expect(isUploadNotKnown(await refusal())).toBe(true);
+    globalThis.fetch = jest.fn().mockRejectedValue(new TypeError('Failed to fetch')) as unknown as typeof fetch;
+    const lost = await refusal();
+    expect(isUploadNotKnown(lost)).toBe(true);
+    expect((lost as Error).message).not.toMatch(/Failed to fetch/);
+    globalThis.fetch = jest.fn().mockResolvedValue({ ok: true, status: 202, json: async () => { throw new SyntaxError('no body'); } }) as unknown as typeof fetch;
+    await expect(postUpload('/u', new FormData(), 'refused')).resolves.toEqual({});
   });
 });

@@ -63,7 +63,7 @@ export function isUploadNotKnown(error: unknown): boolean {
 
 /* A refusal: the server answered 4xx. `status` says which. */
 export class UploadRefusedError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly reason: string | null = null) {
     super(message);
   }
 }
@@ -76,7 +76,8 @@ export class UploadRefusedError extends Error {
  * about whether an earlier try arrived.
  */
 export function settlesNotKnown(error: unknown): boolean {
-  return error instanceof UploadRefusedError && error.status === 409;
+  // A 409 that says a row has the id but is not this send's settles nothing.
+  return error instanceof UploadRefusedError && error.status === 409 && error.reason !== 'not_matched';
 }
 
 // On the whole request, the body included. Long, because a large file on gym wifi is slow.
@@ -100,6 +101,9 @@ export async function postUpload<T extends { error?: string }>(url: string, form
     throw new UploadNotKnownError();
   }
   if (response.ok) return payload;
-  if (response.status >= 400 && response.status < 500) throw new UploadRefusedError(payload.error || refused, response.status);
+  if (response.status >= 400 && response.status < 500) {
+    const reason: unknown = (payload as { reason?: unknown }).reason;
+    throw new UploadRefusedError(payload.error || refused, response.status, typeof reason === 'string' ? reason : null);
+  }
   throw new UploadNotKnownError();
 }

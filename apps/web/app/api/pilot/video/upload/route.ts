@@ -88,7 +88,8 @@ function answerStored(stored: { row: StoredVideo; factColumns: boolean }, videoS
     && (send.captureTakeId !== null
       ? row.capture_take_id === send.captureTakeId
       : row.capture_take_id === null && (row.athlete_id ?? null) === send.athleteId);
-  if (!matches) return NextResponse.json({ error: NOT_MATCHED_WORDS }, { status: 409 });
+  // reason: this 409 says a row has the id, so it does not settle a lost answer on the page.
+  if (!matches) return NextResponse.json({ error: NOT_MATCHED_WORDS, reason: 'not_matched' }, { status: 409 });
   // A mark that was sent and is not on the row is not_saved.
   const onRow: Record<FactKey, unknown> = {
     camera_angle: row.camera_angle ?? null,
@@ -582,6 +583,8 @@ export async function POST(request: NextRequest) {
         }
       }
     };
+    // Set just before the insert goes out: before it, a failure stored no row.
+    let insertSent = false;
     try {
       if (captureTakeIdForRow && recordingSessionId) {
         /*
@@ -611,6 +614,7 @@ export async function POST(request: NextRequest) {
           await insertWithFacts(async (text, params) => {
             await client.query('savepoint upload_row');
             try {
+              insertSent = true;
               await client.query(text, params);
             } catch (rowError) {
               await client.query('rollback to savepoint upload_row');
@@ -620,7 +624,10 @@ export async function POST(request: NextRequest) {
           });
         });
       } else {
-        await insertWithFacts(query);
+        await insertWithFacts((text, params) => {
+          insertSent = true;
+          return query(text, params);
+        });
       }
     } catch (insertError) {
       /*
@@ -629,8 +636,9 @@ export async function POST(request: NextRequest) {
        * answer as a repeat. A row with another file is a send of the same id
        * that won: this request removes only its own file and answers as a
        * repeat. No row: the first error stands, and this file is removed
-       * only when the database said the statement failed (a SQLSTATE, or the
-       * take found closed under the lock). A dropped connection may still be
+       * when the insert was never sent, or the database said it failed (a
+       * SQLSTATE; no class starts with E, as socket codes like EPIPE do).
+       * A connection dropped once the insert was sent may still be
        * committing, so then the file is kept, as when the lookup fails.
        */
       let stored: { row: StoredVideo; factColumns: boolean } | null | undefined;
@@ -642,7 +650,9 @@ export async function POST(request: NextRequest) {
       if (stored === undefined) throw insertError;
       if (stored === null) {
         const code = insertError && typeof insertError === 'object' ? (insertError as { code?: unknown }).code : undefined;
-        const failedForSure = insertError instanceof ConflictError || (typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code));
+        const failedForSure = !insertSent
+          || insertError instanceof ConflictError
+          || (typeof code === 'string' && /^[0-9A-DF-Z][0-9A-Z]{4}$/.test(code));
         if (failedForSure) await deletePilotVideoFile(blobPath).catch(() => undefined);
         throw insertError;
       }

@@ -796,6 +796,8 @@ describe('FILMCAP-1 PR b: one recording is stored once, however often it is sent
       const body = (await response.json()) as Answer;
       expect(response.status).toBe(202);
       expect(body.already_saved).toBeUndefined();
+      expect(body.video_session_id).toBe(rowIdFor('org-marks-b', ID));
+      expect(body.video_session_id).not.toBe(rowIdFor(ORG_A, ID));
       const { rows } = await client.query<{ video_session_id: string; organization_id: string }>(
         `select video_session_id, organization_id from pilot.video_sessions order by organization_id`,
       );
