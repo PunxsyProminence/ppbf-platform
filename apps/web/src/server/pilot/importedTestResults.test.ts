@@ -56,7 +56,7 @@ describe('imported test: recording', () => {
     const [sql, params] = mockQuery.mock.calls[0];
     expect(String(sql)).toContain('insert into pilot.assessments');
     expect(String(sql)).toContain('and active');
-    expect(params).toEqual(['org-1', 'ath-1', 'acct-1', 88.5, 'mm', '2026-12-01', 'coach', '', 'PP-T17']);
+    expect(params).toEqual(['org-1', 'ath-1', 'acct-1', 88.5, 'mm', '2026-12-01', 'coach', '', 'PP-T17', expect.any(String)]);
   });
 
   test('imported test: a unit sent by the client is ignored', async () => {

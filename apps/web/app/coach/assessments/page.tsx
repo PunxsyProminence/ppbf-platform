@@ -181,6 +181,8 @@ export default function CoachAssessmentsPage() {
   const [closePick, setClosePick] = useState('');
   const [closeBusy, setCloseBusy] = useState(false);
   const [closeError, setCloseError] = useState('');
+  // Said once a request is closed: which version of the test the answering result was (32D-F2).
+  const [closeNotice, setCloseNotice] = useState('');
   const closeInFlight = useRef(false);
 
   // The athlete a link handed to this page (lane AS-11, CF-15; Passbook's
@@ -319,6 +321,7 @@ export default function CoachAssessmentsPage() {
     closeInFlight.current = true;
     setCloseBusy(true);
     setCloseError('');
+    setCloseNotice('');
     try {
       let response: Response;
       try {
@@ -348,6 +351,8 @@ export default function CoachAssessmentsPage() {
         throw new Error(payload.error);
       }
       if (currentAthlete.current !== id) return;
+      const answered = (data?.imported_results ?? []).find((i) => i.assessment_id === closePick);
+      setCloseNotice(answered ? `Request closed with the version ${answered.protocol_version} result of ${formatGymDay(answered.administered_on) ?? answered.administered_on}.` : 'Request closed.');
       setClosing(null);
       setClosePick('');
       await loadQueue(id, true);
@@ -370,6 +375,7 @@ export default function CoachAssessmentsPage() {
     setClosing(null);
     setClosePick('');
     setCloseError('');
+    setCloseNotice('');
     setJumpValue('');
     setJumpDate('');
     setJumpNote('');
@@ -490,22 +496,19 @@ export default function CoachAssessmentsPage() {
       || (data.timed_protocols ?? []).some((p) => p.protocol_id === r.protocol_id)
       || (data.imported_tests ?? []).some((t) => t.loaded && t.protocol_id === r.protocol_id)
     );
-    // The gym's own tests are all saved at PROTOCOL_VERSION 1 (assessmentResults.ts); a request for
-    // another version cannot be answered by a result saved here, and the server would refuse it.
-    const versionOk = r.protocol_version == null || r.protocol_version === 1;
     const results: { id: string; on: string; text: string }[] = [
-      ...(versionOk ? (data?.history ?? []).filter((h) => h.protocol_id === r.protocol_id) : [])
+      ...(data?.history ?? []).filter((h) => h.protocol_id === r.protocol_id)
         .map((h) => ({ id: h.assessment_id, on: h.administered_on, text: String(h.value) })),
-      // The imported tests carry their own version, so each result is matched to the request's.
+      // A result of any version of the same test answers the request (32D-F2); the version is shown.
       ...(data?.imported_results ?? [])
-        .filter((i) => i.protocol_id === r.protocol_id && (r.protocol_version == null || i.protocol_version === r.protocol_version))
-        .map((i) => ({ id: i.assessment_id, on: i.administered_on, text: `${i.value} ${i.unit}` })),
+        .filter((i) => i.protocol_id === r.protocol_id)
+        .map((i) => ({ id: i.assessment_id, on: i.administered_on, text: `${i.value} ${i.unit} (version ${i.protocol_version})` })),
     ];
     if (results.length === 0) {
       if (!data) return null;
       return (
         <span className="block t-body text-[color:var(--bone-300)]">
-          {!recordedHere || (!versionOk && !(data.imported_tests ?? []).some((t) => t.protocol_id === r.protocol_id))
+          {!recordedHere
             ? 'This screen cannot close a request for this test yet.'
             : data.history_truncated || data.imported_results_truncated
               ? 'Older results are not shown here, so this screen cannot tell whether one was saved.'
@@ -630,6 +633,7 @@ export default function CoachAssessmentsPage() {
                 ))}
               </ol>
             )}
+            {closeNotice && <p role="status" className="t-body">{closeNotice}</p>}
             {closeError && <p role="alert" className="t-body text-[color:var(--restricted-ink)]">{closeError}</p>}
           </section>
         )}

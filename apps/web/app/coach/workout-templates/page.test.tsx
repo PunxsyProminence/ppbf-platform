@@ -221,6 +221,30 @@ describe('coach workout templates page', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('lists a nested step where it will be issued and planned, straight after the step it sits inside (STEPWORDS-1, 3A-F6)', async () => {
+    mockFetch((url) => (url.includes('template_id')
+      ? jsonResponse({
+        template: BOXING_FUNDAMENTALS,
+        // The detail read sends ordinal order; step 3 sits inside step 1, as D-PK73-3's checks do.
+        items: [
+          item({ item_id: 'wti-a', ordinal: 1, free_text_drill: 'Warm-up rounds' }),
+          item({ item_id: 'wti-b', ordinal: 2, free_text_drill: 'Main set' }),
+          item({ item_id: 'wti-c', ordinal: 3, free_text_drill: 'Fresh technical check', details: { within_item_id: 'wti-a' } }),
+        ],
+      })
+      : jsonResponse({ templates: [BOXING_FUNDAMENTALS] })));
+
+    render(<CoachWorkoutTemplatesPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /open template/i }));
+    await screen.findByRole('heading', { name: 'Main set' });
+
+    const list = screen.getByRole('heading', { name: 'Warm-up rounds' }).closest('ol') as HTMLElement;
+    expect(within(list).getAllByRole('heading', { level: 4 }).map((heading) => heading.textContent))
+      .toEqual(['Warm-up rounds', 'Fresh technical check', 'Main set']);
+    // Each card keeps the template's own step number, the number a refused step and the edit form use.
+    expect(within(list).getAllByText(/^Step \d+$/).map((label) => label.textContent)).toEqual(['Step 1', 'Step 3', 'Step 2']);
+  });
+
   it('says when an item uses an older drill version, and only on that item', async () => {
     mockFetch((url) => (url.includes('template_id')
       ? jsonResponse({

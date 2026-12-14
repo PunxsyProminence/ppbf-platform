@@ -392,7 +392,8 @@ describe('COACHHOME-1 PR a (31B-F6, 31B-F8): a lost reply is not "not done", and
     pressArmed(panel().getByRole('button', { name: 'Mark handled' }));
     await act(async () => {});
     await act(async () => {});
-    expect(panel().getByText(/Unable to load family barrier reports/)).toBeTruthy();
+    // 32B-F5: the list that was read stays, with when it was read; the "not known" line is on its row.
+    expect(screen.getByTestId('barrier-reports-stale')).toBeTruthy();
     expect(panel().getByRole('alert').textContent).toMatch(/^Not known whether it was marked handled\. Check the list before trying again\.$/);
   });
 

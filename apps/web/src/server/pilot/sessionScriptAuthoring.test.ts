@@ -4,12 +4,14 @@ import path from 'node:path';
 import { readCsv } from './contentImport/csv';
 import {
   DEFAULT_STEP_MINUTES,
+  SHORT_TITLE_LENGTH,
   SessionScriptAuthoringError,
   blocksFromTemplateSteps,
   contactStructure,
   contactStructureAfter,
   renderingFromBlocks,
   runningOrderAfter,
+  shortTitle,
 } from './sessionScriptAuthoring';
 
 // The pure half of making a script from a template. The writes, and what an
@@ -57,7 +59,7 @@ describe('blocksFromTemplateSteps', () => {
 
     // In words, and said to be the template's (F-078), never a bare section code under "Explain".
     expect(named).toMatchObject({ block_label: 'Jab Drill', what_to_say: 'Chin down.', what_to_explain: 'From the template: Technical, 8 reps', block_kind: 'drill_round' });
-    expect(typed).toMatchObject({ block_label: 'Rope', what_to_say: null, what_to_explain: 'From the template: Friday plan', block_kind: 'instruction' });
+    expect(typed).toMatchObject({ block_label: 'Rope', what_to_say: null, what_to_explain: 'From the template: Rope', block_kind: 'instruction' });
     expect(bare.block_label).toBe('Step 3');
   });
 
@@ -68,6 +70,101 @@ describe('blocksFromTemplateSteps', () => {
     ]);
 
     expect(block).toMatchObject({ drill_id: 'drill-v1', block_label: 'Original drill' });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// STEPWORDS-1, 3A-F4. A step's typed text (free_text_drill) reaches the plan
+// whole, in the block's own text (what_to_explain, no length limit, coach-only),
+// and the title stays short: a drill step keeps its drill's name, a typed step's
+// title is its words shortened to SHORT_TITLE_LENGTH (App Overwatch on #2723, Q1 = A).
+// ---------------------------------------------------------------------------
+
+describe("a step's typed words in the plan (STEPWORDS-1, 3A-F4)", () => {
+  it("a drill step's typed text is carried whole into the block's own text", () => {
+    const [block] = blocksFromTemplateSteps('T', [
+      step({ drill_name: 'Sprint Interval Drill', free_text_drill: ' 4-6 x 30 s maximal, walk back ', block: 'conditioning', rep_count: 6 }),
+    ]);
+
+    expect(block).toMatchObject({
+      block_label: 'Sprint Interval Drill',
+      what_to_explain: 'From the template: Conditioning, 6 reps. 4-6 x 30 s maximal, walk back',
+      block_kind: 'drill_round',
+    });
+  });
+
+  it("a text-only step's words are carried whole and its title is short", () => {
+    const words = `${'Partner sparring observation, coach watches guard and feet; '.repeat(5)}then rest.`;
+    expect(words.length).toBeGreaterThan(300);
+    const [block] = blocksFromTemplateSteps('Friday', [step({ drill_id: null, drill_name: null, free_text_drill: words, block: 'sparring' })]);
+
+    expect(block.what_to_explain).toBe(`From the template: Sparring. ${words}`);
+    expect(block.block_label).toBe('Partner sparring observation, coach watches guard and feet;…');
+    expect(block.block_label.length).toBeLessThanOrEqual(SHORT_TITLE_LENGTH);
+    expect(block.block_kind).toBe('instruction');
+  });
+
+  it('a typed step with no section or reps still carries its words, and the template name only when there are none', () => {
+    const [typed, drill] = blocksFromTemplateSteps('Friday plan', [
+      step({ drill_id: null, drill_name: null, free_text_drill: 'Gym service', block: '' }),
+      step({ block: '', free_text_drill: null }),
+    ]);
+
+    expect(typed.what_to_explain).toBe('From the template: Gym service');
+    expect(drill.what_to_explain).toBe('From the template: Friday plan');
+  });
+});
+
+describe('shortTitle', () => {
+  it('keeps a short one-line text as it is', () => {
+    expect(shortTitle('  Gym service  ')).toBe('Gym service');
+    const sixty = 'x'.repeat(SHORT_TITLE_LENGTH);
+    expect(shortTitle(sixty)).toBe(sixty);
+  });
+
+  it('cuts at a word boundary, never mid-word, and says it was cut', () => {
+    const text = 'Self-guided workout on the heavy bag with a partner counting rounds aloud';
+    const title = shortTitle(text);
+    expect(title).toBe('Self-guided workout on the heavy bag with a partner…');
+    expect(title.length).toBeLessThanOrEqual(SHORT_TITLE_LENGTH);
+    expect(text.startsWith(title.slice(0, -1))).toBe(true);
+  });
+
+  it('keeps a word that ends exactly at the cut', () => {
+    const text = `${'a'.repeat(SHORT_TITLE_LENGTH - 1)} next`;
+    expect(shortTitle(text)).toBe(`${'a'.repeat(SHORT_TITLE_LENGTH - 1)}…`);
+  });
+
+  it('takes the first line of a longer text, and marks that more follows', () => {
+    expect(shortTitle('Sparring observation\nCoach watches the guard.')).toBe('Sparring observation…');
+  });
+
+  it('splits lines however they end, and skips a blank first line', () => {
+    expect(shortTitle('Sparring observation\r\nCoach watches.')).toBe('Sparring observation…');
+    expect(shortTitle('Hello\rworld')).toBe('Hello…');
+    expect(shortTitle('Hello\u2028world')).toBe('Hello…');
+    expect(shortTitle('\n\n  Second line words  ')).toBe('Second line words');
+  });
+
+  it('a first line of exactly 60 with more after it is cut, and still 60 at most', () => {
+    const title = shortTitle(`${'w'.repeat(SHORT_TITLE_LENGTH)}\nmore`);
+    expect(title).toBe(`${'w'.repeat(SHORT_TITLE_LENGTH - 1)}…`);
+    expect(title.length).toBe(SHORT_TITLE_LENGTH);
+  });
+
+  it('keeps most of the title when the only space is early: one long word is cut where it stands', () => {
+    const address = `See ${'u'.repeat(70)}`;
+    expect(shortTitle(address)).toBe(`${address.slice(0, SHORT_TITLE_LENGTH - 1)}…`);
+  });
+
+  it('gives nothing for a blank text (the caller titles that step "Step N")', () => {
+    expect(shortTitle('  \n ')).toBe('');
+  });
+
+  it('cuts one long word at a code-point boundary, never half an emoji', () => {
+    const title = shortTitle(`${'b'.repeat(SHORT_TITLE_LENGTH - 2)}🥊🥊🥊`);
+    expect(title).toBe(`${'b'.repeat(SHORT_TITLE_LENGTH - 2)}…`);
+    expect(title).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
   });
 });
 

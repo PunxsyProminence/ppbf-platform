@@ -211,3 +211,21 @@ describe('withdrawnConsentAthleteIds', () => {
     expect(mockCheck).not.toHaveBeenCalled();
   });
 });
+
+// ADMINRECS-1 32B-F1: the consent audit now says "photos only" for a minor
+// whose guardians all consented but a former guardian's retained choice was
+// photos only. Words only: that same consent answer (ok true) still blocks
+// the video, exactly as before.
+describe("a former guardian's retained photos-only choice, with every linked guardian consenting", () => {
+  test('consent reads ok, and the video stays blocked', async () => {
+    const consent: ConsentCheckResult = {
+      ...guardians('signed', true),
+      retained: [{ parentId: 'former-1', status: 'signed', coversVideo: false, publicUseAllowed: false, signedAt: null }],
+    };
+    expect(consent.ok).toBe(true);
+    mockCheck.mockResolvedValue(consent);
+    mockAdultOwn.mockResolvedValue(null);
+    const error = await assertConsentCoversVideo('org-a', 'ath-1').then(() => null, (thrown: ConflictError) => thrown);
+    expect(error?.code).toBe('GUARDIAN_CONSENT_EXCLUDES_VIDEO');
+  });
+});

@@ -97,7 +97,14 @@ function findSelectContaining(optionValue: string): HTMLSelectElement {
 }
 
 describe('scheduler page load', () => {
+  // The staff register opens only on a class of the gym's day (SCHED-2 32C-F1), so the clock is
+  // pinned to the fixture class's day, while it runs.
+  beforeEach(() => {
+    jest.useFakeTimers({ now: Date.parse('2026-08-03T23:30:00.000Z'), advanceTimers: true });
+  });
+
   afterEach(() => {
+    jest.useRealTimers();
     jest.restoreAllMocks();
   });
 

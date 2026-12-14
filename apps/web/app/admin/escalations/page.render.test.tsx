@@ -600,3 +600,124 @@ test('a scan that finishes after a tab switch reloads the tab on screen', async 
   expect(reads[2]).not.toContain('status=open');
   expect(screen.getByText(ALL_ONLY.reason)).toBeTruthy();
 });
+
+// ADMINRECS-1, 32B-F2: the dialog closes only once the escalation is known to
+// be resolved. A refusal keeps it open with the reason; a lost reply reads the
+// record again and says what it shows; a failed re-read never clears the list.
+describe('closing an escalation that fails or whose reply is lost (ADMINRECS-1, 32B-F2)', () => {
+  const REASON = 'Seen by the office; guardian called.';
+
+  function harness(options: { post: () => Promise<Response>; reads: Array<() => Promise<Response>> }) {
+    const gets: string[] = [];
+    let readIndex = 0;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/auth/session')) return jsonResponse({ ok: true, role: 'admin' });
+      if (url.includes('/athletes/list')) return jsonResponse({ ok: true, items: [] });
+      if (init?.method === 'POST') return options.post();
+      gets.push(url);
+      // The first read is the page's own load; later ones are the re-reads.
+      if (gets.length === 1) return jsonResponse({ ok: true, escalations: [ESCALATION] });
+      const next = options.reads[Math.min(readIndex, options.reads.length - 1)];
+      readIndex += 1;
+      return next();
+    }) as unknown as typeof fetch;
+    return { gets };
+  }
+
+  async function pressResolve() {
+    render(<EscalationsPage />);
+    const dialog = await openResolveDialog();
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: REASON } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Resolve' }));
+  }
+
+  test('a refusal keeps the dialog open with the reason and the server\'s words, and reads the list again', async () => {
+    const h = harness({
+      post: async () => jsonResponse({ error: 'Forbidden: only organization_admin/admin can resolve an escalation' }, false),
+      reads: [async () => jsonResponse({ ok: true, escalations: [ESCALATION] })],
+    });
+    await pressResolve();
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(within(dialog).getByText(/^Not resolved: Forbidden/)).toBeTruthy());
+    expect((within(dialog).getByRole('textbox') as HTMLTextAreaElement).value).toBe(REASON);
+    expect(h.gets.length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText('Escalation resolved.')).toBeNull();
+  });
+
+  test('a lost reply, and the record shows it resolved: says what the record shows, and closes', async () => {
+    harness({
+      post: async () => { throw new TypeError('Failed to fetch'); },
+      reads: [async () => jsonResponse({ ok: true, escalations: [{ ...ESCALATION, status: 'resolved' }] })],
+    });
+    await pressResolve();
+    await waitFor(() => expect(screen.getByText('The record shows this escalation resolved.')).toBeTruthy());
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText('Escalation resolved.')).toBeNull();
+  });
+
+  test('a lost reply, and the record shows it open: the dialog stays with the reason', async () => {
+    harness({
+      post: async () => ({ ok: true, json: async () => { throw new SyntaxError('cut off'); } }) as unknown as Response,
+      reads: [async () => jsonResponse({ ok: true, escalations: [ESCALATION] })],
+    });
+    await pressResolve();
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(within(dialog).getByText('The record shows it is not resolved. Your reason is still here.')).toBeTruthy());
+    expect((within(dialog).getByRole('textbox') as HTMLTextAreaElement).value).toBe(REASON);
+  });
+
+  test('a refusal because it is already resolved: says what the record shows, not "Not resolved"', async () => {
+    harness({
+      post: async () => jsonResponse({ error: "Unsupported transition: escalation is 'resolved' and cannot move to 'resolved'" }, false),
+      reads: [async () => jsonResponse({ ok: true, escalations: [{ ...ESCALATION, status: 'resolved' }] })],
+    });
+    await pressResolve();
+    await waitFor(() => expect(screen.getByText('The record shows this escalation resolved.')).toBeTruthy());
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText(/^Not resolved:/)).toBeNull();
+  });
+
+  test('a lost reply, and the re-read no longer lists it: still not known, not "could not be read"', async () => {
+    harness({
+      post: async () => { throw new TypeError('Failed to fetch'); },
+      reads: [async () => jsonResponse({ ok: true, escalations: [] })],
+    });
+    await pressResolve();
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(within(dialog).getByText(/^Still not known whether it was resolved: the list no longer shows this escalation\./)).toBeTruthy());
+    expect((within(dialog).getByRole('textbox') as HTMLTextAreaElement).value).toBe(REASON);
+  });
+
+  test('while the close is being sent, Escape and Cancel do not dismiss the dialog', async () => {
+    let answer: (value: Response) => void = () => undefined;
+    harness({
+      post: () => new Promise<Response>((resolve) => { answer = resolve; }),
+      reads: [async () => jsonResponse({ ok: true, escalations: [] })],
+    });
+    await pressResolve();
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Resolving…' })).toBeTruthy());
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect((within(dialog).getByRole('textbox') as HTMLTextAreaElement).value).toBe(REASON);
+    answer(jsonResponse({ ok: true }));
+    await waitFor(() => expect(screen.getByText('Escalation resolved.')).toBeTruthy());
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  test('a lost reply and a failed re-read: still not known, and the list on screen is kept', async () => {
+    harness({
+      post: async () => { throw new TypeError('Failed to fetch'); },
+      reads: [async () => { throw new TypeError('Failed to fetch'); }],
+    });
+    await pressResolve();
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(within(dialog).getByText(/^Still not known whether it was resolved/)).toBeTruthy());
+    expect((within(dialog).getByRole('textbox') as HTMLTextAreaElement).value).toBe(REASON);
+    expect(screen.getByText(ESCALATION.reason)).toBeTruthy();
+    expect(screen.queryByText('Unable to load escalations.')).toBeNull();
+  });
+});

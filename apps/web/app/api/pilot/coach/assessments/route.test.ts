@@ -569,6 +569,20 @@ describe('imported tests (TESTREC-1)', () => {
     expect(ensureMock).not.toHaveBeenCalled();
   });
 
+  test('imported test: the request key is passed on when sent, absent when not, and refused when empty (TESTPANELS-1)', async () => {
+    importedRecordMock.mockResolvedValue({
+      assessment_id: 'a1', protocol_id: 'PP-T17', protocol_version: 1, test_name: 'Sum of 7 skinfolds',
+      administered_on: '2026-12-01', value: 88.5, unit: 'mm', recorded_at: '2026-12-01T00:00:00.000Z',
+    });
+    expect((await POST(postRequest({ ...skin, request_key: 'press-1' }))).status).toBe(201);
+    expect(importedRecordMock).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ requestKey: 'press-1' }));
+    expect((await POST(postRequest(skin))).status).toBe(201);
+    expect(importedRecordMock).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ requestKey: null }));
+    importedRecordMock.mockClear();
+    expect((await POST(postRequest({ ...skin, request_key: '  ' }))).status).toBe(400);
+    expect(importedRecordMock).not.toHaveBeenCalled();
+  });
+
   test.each(['athlete', 'parent', 'board', 'platform_owner'] as const)('imported test: the %s role is refused before the gate and any write', async (role) => {
     principalMock.mockResolvedValue(principal(role));
     expect((await POST(postRequest(skin))).status).toBe(403);

@@ -880,3 +880,59 @@ describe('GUARDREC-1 GET -- a retained refusal is said, not left as a bare Missi
     expect(item).not.toHaveProperty('retained_refusal');
   });
 });
+
+/* ADMINRECS-1, 32B-F1: consent on file, but a purged former guardian's retained
+   choice was photos only, so the video gate still refuses. The row says so by a
+   flag only, never by anything about that former guardian. */
+describe('ADMINRECS-1 GET -- a retained photos-only choice is said on a row that is on file', () => {
+  const MINOR_DOB = `${new Date().getFullYear() - 10}-01-01`;
+  const ADULT_DOB = '1990-01-01';
+  const signed = { parentId: 'p1', status: 'signed', coversVideo: true, publicUseAllowed: false, signedAt: '2026-08-01T00:00:00Z' };
+  const photoOnly = { parentId: 'former-key-hash', status: ' Signed ', coversVideo: false, publicUseAllowed: false, signedAt: '2026-07-01T00:00:00Z' };
+  type ConsentRow = Awaited<ReturnType<typeof listOrganizationConsentStatus>>[number];
+
+  async function onlyItem(consent: ConsentRow['consent'], dob: string = MINOR_DOB): Promise<{ item: Record<string, unknown>; raw: string }> {
+    mockList.mockResolvedValueOnce([{
+      athleteId: 'ath-r',
+      athleteName: 'Sample Athlete',
+      consent,
+      guardians: consent.guardianIds.map((parentId) => ({ parentId, fullName: 'Sample Guardian', hasLogin: true })),
+    }]);
+    mockQuery.mockResolvedValueOnce([{ athlete_id: 'ath-r', dob }]);
+    const response = await GET(request());
+    expect(response.status).toBe(200);
+    const raw = await response.text();
+    return { item: (JSON.parse(raw) as { items: Array<Record<string, unknown>> }).items[0], raw };
+  }
+
+  beforeEach(() => {
+    mockRequirePrincipal.mockResolvedValue(principal('organization_admin'));
+  });
+
+  test('ok with a retained signed photo-only row: consent_ok true and retained_photo_only true, nothing of the former guardian', async () => {
+    const { item, raw } = await onlyItem({ ok: true, guardianIds: ['p1'], missingParentIds: [], perGuardian: [signed], retained: [photoOnly] });
+    expect(item).toMatchObject({ consent_ok: true, retained_photo_only: true });
+    expect(item).not.toHaveProperty('retained_refusal');
+    expect(raw).not.toContain('former-key-hash');
+    expect(raw).not.toContain('2026-07-01');
+  });
+
+  test('ok with no retained row, or one that covers video: no flag', async () => {
+    const plain = await onlyItem({ ok: true, guardianIds: ['p1'], missingParentIds: [], perGuardian: [signed], retained: [] });
+    expect(plain.item).not.toHaveProperty('retained_photo_only');
+    const video = await onlyItem({ ok: true, guardianIds: ['p1'], missingParentIds: [], perGuardian: [signed], retained: [{ ...photoOnly, coversVideo: true }] });
+    expect(video.item).not.toHaveProperty('retained_photo_only');
+  });
+
+  test('not on a row that is not ok', async () => {
+    const { item } = await onlyItem({ ok: false, guardianIds: ['p1'], missingParentIds: ['p1'], perGuardian: [signed], retained: [photoOnly] });
+    expect(item).not.toHaveProperty('retained_photo_only');
+  });
+
+  test("never on an adult's row", async () => {
+    mockOwn.mockResolvedValueOnce(null);
+    const { item } = await onlyItem({ ok: true, guardianIds: ['p1'], missingParentIds: [], perGuardian: [signed], retained: [photoOnly] }, ADULT_DOB);
+    expect(item).toMatchObject({ consent_basis: 'own' });
+    expect(item).not.toHaveProperty('retained_photo_only');
+  });
+});

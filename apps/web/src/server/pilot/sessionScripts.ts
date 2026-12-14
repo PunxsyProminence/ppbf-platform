@@ -218,6 +218,26 @@ export async function getSessionScriptWithDetail(
   return { ...script, blocks, renderings };
 }
 
+/**
+ * Which of these drills the gym has WITHDRAWN (32D-F1): the drill's lineage has no version that is
+ * both current and active, and its head is still the unsuperseded row (so a drill replaced by a newer
+ * active version is not in the answer). Read for the coach and admin plan view only, to mark a block;
+ * the plan, its blocks and its runs are not changed by it. Not a lock; a read.
+ */
+export async function getWithdrawnDrillIds(organizationId: string, drillIds: readonly string[]): Promise<Set<string>> {
+  const ids = [...new Set(drillIds)];
+  if (ids.length === 0) return new Set();
+  const found = await query<{ drill_id: string }>(
+    `select d.drill_id
+       from pilot.drill_library d
+       join pilot.drill_library h
+         on h.organization_id = d.organization_id and h.lineage_id = d.lineage_id and h.superseded_at is null
+      where d.organization_id = $1 and d.drill_id = any($2::text[]) and h.active = false`,
+    [organizationId, ids],
+  );
+  return new Set(found.map((row) => row.drill_id));
+}
+
 /** Every version of one script lineage, oldest first. Mirrors getDrillLibraryLineage. */
 export async function getSessionScriptLineage(
   organizationId: string,
