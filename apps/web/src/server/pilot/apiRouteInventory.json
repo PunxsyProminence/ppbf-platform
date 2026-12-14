@@ -1245,7 +1245,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Per-person floor-hours detail (person_account_id, athlete_id filters), activity rows and adjustment trail from floorHours.ts. Gate at route.ts:22-23; org from session.",
+    "notes": "Per-person floor-hours detail (person_account_id, athlete_id filters), activity rows and adjustment trail from floorHours.ts. Gate at route.ts:49-50; the older-sessions cursor read at route.ts:52-56; org from session.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -1273,7 +1273,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "medium",
-    "notes": "Appends a minutes correction to a person's activity (recordActivityAdjustment) keyed by activity_id, plus audit event. Gate at route.ts:72-73. Does not itself check the activity belongs to an athlete; admin-only so no coach path.",
+    "notes": "Appends a minutes correction to a person's activity (recordActivityAdjustment) keyed by activity_id, plus audit event. Gate at route.ts:103-104. Does not itself check the activity belongs to an athlete; admin-only so no coach path.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

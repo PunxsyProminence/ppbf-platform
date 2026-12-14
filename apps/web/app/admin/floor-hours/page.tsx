@@ -62,11 +62,21 @@ interface AdjustmentRow {
   adjusted_at: string;
 }
 
+interface ActivityCursor {
+  occurred_on: string;
+  activity_id: string;
+}
+
 interface Activities {
   rows: ActivityLedgerRow[];
   total: number;
   limit: number;
+  /** Where "Show older" starts; null when this is the last page. */
+  next?: ActivityCursor | null;
 }
+
+/** A read answered with a refusal (4xx) is a refusal; a 5xx or a dropped reply is not known. */
+const UNKNOWN_FILING = 'It is not known whether the correction was recorded. Look at the corrections already filed below before filing it again.';
 
 /** Matches pilot_activity_adj_reason, and floorHours.ts's own MIN_REASON_LENGTH. */
 const MIN_REASON_LENGTH = 10;
@@ -84,6 +94,19 @@ export default function AdminFloorHoursPage() {
 
   const [openActivityId, setOpenActivityId] = useState<string | null>(null);
   const [trail, setTrail] = useState<AdjustmentRow[] | null>(null);
+  // The open session's own read (its trail and fresh minutes). The list stays
+  // on screen while it runs or fails.
+  const [trailState, setTrailState] = useState<'idle' | 'loading' | 'loaded' | 'unavailable'>('idle');
+  // After a correction that is recorded, but whose session could not be read again.
+  const [recordedUnread, setRecordedUnread] = useState(false);
+  // A filing whose answer was lost or was a 5xx: the result is not known.
+  const [unknownFiling, setUnknownFiling] = useState('');
+  const [olderState, setOlderState] = useState<'idle' | 'loading' | 'failed'>('idle');
+  // Raised on every person change and list reload; a late answer for an older
+  // one is dropped, success or failure (CAPS-2).
+  const readGen = useRef(0);
+  // The list as it stands, for reads that finish after a render.
+  const activitiesRef = useRef<Activities | null>(null);
   // WRONGREC-1 (9A-F1): the person (and session) open now, read when an
   // answer lands. A read for anyone else is dropped, success or failure, so
   // one person's sessions never show, or get corrected, under another's name.
@@ -179,16 +202,21 @@ export default function AdminFloorHoursPage() {
     })();
   }, [loadTotals]);
 
-  const loadPerson = useCallback(async (personAccountId: string, activityId?: string) => {
-    const isOpen = () => openRef.current.person === personAccountId
-      && openRef.current.activity === (activityId ?? null);
+  const setActivitiesBoth = useCallback((value: Activities | null) => {
+    activitiesRef.current = value;
+    setActivities(value);
+  }, []);
+
+  /** The first page of a person's sessions. Replaces the list. */
+  const loadPerson = useCallback(async (personAccountId: string) => {
+    const gen = readGen.current;
+    const isOpen = () => openRef.current.person === personAccountId && readGen.current === gen;
     // A read for someone no longer open is not started, so it can never leave
     // the panel on "Loading sessions...".
     if (!isOpen()) return;
     setActivitiesState('loading');
     try {
       const params = new URLSearchParams({ person_account_id: personAccountId });
-      if (activityId) params.set('activity_id', activityId);
       const response = await fetch(`${apiBase()}/api/pilot/admin/floor-hours?${params.toString()}`, {
         method: 'GET',
         credentials: 'include',
@@ -198,29 +226,127 @@ export default function AdminFloorHoursPage() {
         setActivitiesState('unavailable');
         return;
       }
-      const payload = (await response.json()) as {
-        activities?: Activities | null;
-        adjustments?: AdjustmentRow[] | null;
-      };
+      const payload = (await response.json()) as { activities?: Activities | null };
       if (!isOpen()) return;
       if (!payload.activities) {
         setActivitiesState('unavailable');
         return;
       }
-      setActivities(payload.activities);
-      setTrail(payload.adjustments ?? null);
+      setActivitiesBoth(payload.activities);
       setActivitiesState('loaded');
     } catch {
       if (isOpen()) setActivitiesState('unavailable');
     }
-  }, []);
+  }, [setActivitiesBoth]);
+
+  /** "Show older": the next page by the last row's date and id, added under the rows shown. */
+  async function showOlder() {
+    const person = openRef.current.person;
+    const list = activitiesRef.current;
+    if (!person || !list?.next || olderState === 'loading') return;
+    const gen = readGen.current;
+    const isOpen = () => openRef.current.person === person && readGen.current === gen;
+    setOlderState('loading');
+    try {
+      const params = new URLSearchParams({
+        person_account_id: person,
+        before_occurred_on: list.next.occurred_on,
+        before_activity_id: list.next.activity_id,
+      });
+      const response = await fetch(`${apiBase()}/api/pilot/admin/floor-hours?${params.toString()}`, {
+        method: 'GET',
+        credentials: 'include',
+      });
+      if (!isOpen()) return;
+      const payload = response.ok
+        ? ((await response.json()) as { activities?: Activities | null })
+        : null;
+      if (!isOpen()) return;
+      if (!payload?.activities) {
+        setOlderState('failed');
+        return;
+      }
+      const current = activitiesRef.current;
+      if (!current) return;
+      const shown = new Set(current.rows.map((row) => row.activity_id));
+      setActivitiesBoth({
+        ...current,
+        rows: [...current.rows, ...payload.activities.rows.filter((row) => !shown.has(row.activity_id))],
+        total: payload.activities.total,
+        next: payload.activities.next ?? null,
+      });
+      setOlderState('idle');
+    } catch {
+      if (isOpen()) setOlderState('failed');
+    }
+  }
+
+  /**
+   * One session read again, in place: from the row just above it (no cursor for
+   * the first row), so the answer starts at this session and carries its trail.
+   * Fresh rows go over the same activity ids already shown; none is added or
+   * dropped, and "Show older" keeps its own cursor. Returns whether it read.
+   */
+  async function readSession(row: ActivityLedgerRow): Promise<boolean> {
+    const person = openRef.current.person;
+    const list = activitiesRef.current;
+    if (!person || !list) return false;
+    const gen = readGen.current;
+    const isOpen = () => openRef.current.person === person
+      && readGen.current === gen
+      && openRef.current.activity === row.activity_id;
+    const index = list.rows.findIndex((entry) => entry.activity_id === row.activity_id);
+    const above = index > 0 ? list.rows[index - 1] : null;
+    setTrailState('loading');
+    try {
+      const params = new URLSearchParams({ person_account_id: person, activity_id: row.activity_id });
+      if (above) {
+        params.set('before_occurred_on', above.occurred_on);
+        params.set('before_activity_id', above.activity_id);
+      }
+      const response = await fetch(`${apiBase()}/api/pilot/admin/floor-hours?${params.toString()}`, {
+        method: 'GET',
+        credentials: 'include',
+      });
+      if (!isOpen()) return false;
+      const payload = response.ok
+        ? ((await response.json()) as { activities?: Activities | null; adjustments?: AdjustmentRow[] | null })
+        : null;
+      if (!isOpen()) return false;
+      if (!payload?.activities || !payload.adjustments) {
+        setTrailState('unavailable');
+        return false;
+      }
+      const fresh = new Map(payload.activities.rows.map((entry) => [entry.activity_id, entry]));
+      const current = activitiesRef.current;
+      if (current) {
+        setActivitiesBoth({
+          ...current,
+          rows: current.rows.map((entry) => fresh.get(entry.activity_id) ?? entry),
+          total: payload.activities.total,
+        });
+      }
+      setTrail(payload.adjustments);
+      setTrailState('loaded');
+      setRecordedUnread(false);
+      return true;
+    } catch {
+      if (isOpen()) setTrailState('unavailable');
+      return false;
+    }
+  }
 
   function openPerson(personAccountId: string) {
+    readGen.current += 1;
     openRef.current = { person: personAccountId, activity: null };
     setSelectedPerson(personAccountId);
-    setActivities(null);
+    setActivitiesBoth(null);
+    setOlderState('idle');
     setOpenActivityId(null);
     setTrail(null);
+    setTrailState('idle');
+    setRecordedUnread(false);
+    setUnknownFiling('');
     setNotice('');
     setFormError('');
     void loadPerson(personAccountId);
@@ -235,7 +361,18 @@ export default function AdminFloorHoursPage() {
     setReason('');
     setFormError('');
     setNotice('');
-    void loadPerson(person, row.activity_id);
+    setUnknownFiling('');
+    setRecordedUnread(false);
+    setTrail(null);
+    void readSession(row);
+  }
+
+  function closeActivity() {
+    openRef.current = { person: openRef.current.person, activity: null };
+    setOpenActivityId(null);
+    setTrailState('idle');
+    setUnknownFiling('');
+    setRecordedUnread(false);
   }
 
   async function fileCorrection(row: ActivityLedgerRow) {
@@ -276,12 +413,21 @@ export default function AdminFloorHoursPage() {
         adjustment?: AdjustmentRow;
         error?: string;
       };
-      if (!response.ok || !payload.adjustment) {
+      if (response.status >= 400 && response.status < 500) {
+        // Only a 4xx is a refusal.
         setFormError(payload.error || 'The correction was not recorded.');
+        return;
+      }
+      if (!response.ok || !payload.adjustment) {
+        // A 5xx can follow a correction that was saved: the result is not
+        // known. Keep what was typed, read again, and show what the record shows.
+        setUnknownFiling(UNKNOWN_FILING);
+        await readSession(row);
         return;
       }
       setDeltaMinutes('');
       setReason('');
+      setUnknownFiling('');
       setNotice(
         `Correction recorded: ${payload.adjustment.delta_minutes > 0 ? '+' : ''}`
         + `${payload.adjustment.delta_minutes} minutes on ${formatGymDateNumeric(row.occurred_on) ?? row.occurred_on}. `
@@ -290,11 +436,15 @@ export default function AdminFloorHoursPage() {
       /* Re-read rather than adjusting the numbers here. The effective minutes
          are computed by the view from the recorded row plus every adjustment,
          and a screen that did that arithmetic itself would be a second
-         definition of the figure the public clock publishes. */
-      await loadPerson(selectedPerson ?? row.person_account_id, row.activity_id);
+         definition of the figure the public clock publishes. This session
+         only, in place: every row already shown stays shown. */
+      const read = await readSession(row);
+      if (!read) setRecordedUnread(true);
       await loadTotals();
     } catch {
-      setFormError('Network error -- nothing was recorded. Please try again.');
+      // A dropped reply: the request may have landed.
+      setUnknownFiling(UNKNOWN_FILING);
+      await readSession(row);
     } finally {
       setBusy(false);
     }
@@ -415,14 +565,13 @@ export default function AdminFloorHoursPage() {
 
             {activitiesState === 'loaded' && activities && (
               <>
-                {/* The bound, stated. Silently showing the newest 200 of
-                    somebody's 400 sessions would hide the older half, which
-                    is exactly where a stale mistake sits. */}
+                {/* The bound, stated, with a way past it. Silently showing the
+                    newest 200 of somebody's 400 sessions would hide the older
+                    half, which is exactly where a stale mistake sits. */}
                 {activities.total > activities.rows.length && (
-                  <p className="t-body mt-[var(--s3)] text-[color:var(--restricted-ink)]">
-                    Showing the most recent {activities.rows.length} of {activities.total} sessions.
-                    The remaining {activities.total - activities.rows.length} are not listed here and
-                    cannot be corrected from this screen.
+                  <p className="t-body mt-[var(--s3)]">
+                    Showing {activities.rows.length} of {activities.total} sessions, newest first.
+                    {activities.next ? ' Older sessions can be read below.' : null}
                   </p>
                 )}
 
@@ -456,7 +605,32 @@ export default function AdminFloorHoursPage() {
 
                           {open ? (
                             <div className="mt-[var(--s3)] space-y-[var(--s2)]">
-                              {trail && trail.length > 0 && (
+                              {unknownFiling && (
+                                <p role="status" className="text-[color:var(--restricted-ink)]">{unknownFiling}</p>
+                              )}
+                              {trailState === 'loading' && (
+                                <p className="t-muted">Reading the corrections already filed...</p>
+                              )}
+                              {trailState === 'unavailable' && (
+                                <div>
+                                  {recordedUnread && (
+                                    <p className="text-[color:var(--restricted-ink)]">
+                                      The correction is recorded, and this session&rsquo;s minutes could not be read again.
+                                    </p>
+                                  )}
+                                  <p className="text-[color:var(--restricted-ink)]">
+                                    The corrections already filed could not be read.
+                                  </p>
+                                  <button
+                                    type="button"
+                                    onClick={() => void readSession(row)}
+                                    className="btn btn--ghost mt-[var(--s1)]"
+                                  >
+                                    Try again
+                                  </button>
+                                </div>
+                              )}
+                              {trailState === 'loaded' && trail && trail.length > 0 && (
                                 <div>
                                   <p className="t-label">Corrections already filed</p>
                                   <ul className="mt-[var(--s2)] space-y-[var(--s1)]">
@@ -471,7 +645,7 @@ export default function AdminFloorHoursPage() {
                                   </ul>
                                 </div>
                               )}
-                              {trail && trail.length === 0 && (
+                              {trailState === 'loaded' && trail && trail.length === 0 && (
                                 <p className="t-muted">No corrections filed against this session yet.</p>
                               )}
 
@@ -509,7 +683,7 @@ export default function AdminFloorHoursPage() {
                                 <button
                                   type="button"
                                   disabled={busy}
-                                  onClick={() => setOpenActivityId(null)}
+                                  onClick={closeActivity}
                                   className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-60"
                                 >
                                   Cancel
@@ -537,6 +711,40 @@ export default function AdminFloorHoursPage() {
                       );
                     })}
                   </ul>
+                )}
+
+                {olderState === 'failed' && (
+                  <p className="t-body mt-[var(--s3)] text-[color:var(--restricted-ink)]">
+                    Older sessions could not be read. The sessions above are unchanged. Try again.
+                  </p>
+                )}
+                {activities.next && (
+                  <button
+                    type="button"
+                    onClick={() => void showOlder()}
+                    disabled={olderState === 'loading'}
+                    className="btn btn--ghost mt-[var(--s3)] disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {olderState === 'loading' ? 'Reading older sessions…' : 'Show older'}
+                  </button>
+                )}
+                {!activities.next && activities.total > activities.rows.length && (
+                  <div className="mt-[var(--s3)]">
+                    <p className="t-body">
+                      {activities.total - activities.rows.length} more{' '}
+                      {activities.total - activities.rows.length === 1 ? 'session has' : 'sessions have'} been
+                      recorded since this list was read. Read the list again to see
+                      {activities.total - activities.rows.length === 1 ? ' it' : ' them'}.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => openPerson(selectedPerson ?? '')}
+                      disabled={busy || !selectedPerson}
+                      className="btn btn--ghost mt-[var(--s2)] disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      Read the list again
+                    </button>
+                  </div>
                 )}
               </>
             )}
