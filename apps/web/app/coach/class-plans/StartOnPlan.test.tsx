@@ -275,4 +275,18 @@ describe('an answer belongs to the athlete it was asked for', () => {
     expect(screen.getByText('Test Athlete One was already started on this plan from this day. Nothing new was written.')).toBeInTheDocument();
     expect(JSON.parse(String(startCalls()[0][1]?.body)).starts_on).toBe('2026-12-01');
   });
+
+  it('locks the first-day box while a start is running, so the answer cannot be hidden by editing it (36-F2)', async () => {
+    let release: (response: Response) => void = () => {};
+    global.fetch = jest.fn((url: string) =>
+      url.endsWith('/coach/athletes')
+        ? Promise.resolve(json(ROSTER))
+        : new Promise<Response>((resolve) => { release = resolve; })) as unknown as typeof fetch;
+    render(<StartOnPlan trackId="trk_1" />);
+    await openAndChoose();
+    fireEvent.click(screen.getByRole('button', { name: 'Start on this plan' }));
+    await waitFor(() => expect(screen.getByLabelText('First day of the first block')).toBeDisabled());
+    release(json(STARTED, true));
+    await waitFor(() => expect(screen.getByLabelText('First day of the first block')).not.toBeDisabled());
+  });
 });

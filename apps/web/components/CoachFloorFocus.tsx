@@ -6,6 +6,7 @@ import React, { useRef, useState } from 'react';
 import { apiBase } from '@/lib/apiBase';
 import { startClassSession, unconfirmedStartWords } from '@/src/client/startClassSession';
 import { defaultClassChoice } from '@/src/shared/sessionClassChoice';
+import { BOARD_WORDS, type ClassBoardView } from '@/src/lib/coachBoardClasses';
 import { fetchTieableClasses } from './SessionClassPicker';
 
 /**
@@ -143,6 +144,8 @@ export interface CoachFloorFocusProps {
    * session was already running so it says it was restored, not restarted. Tests pass a spy.
    */
   readonly onGoToClass?: (restored: boolean) => void;
+  /** Today's classes for "Run the room", already decided (src/lib/coachBoardClasses.ts). Absent: not drawn. */
+  readonly classBoard?: ClassBoardView;
 }
 
 const SESSIONS_HREF = '/coach/session-scripts';
@@ -228,6 +231,7 @@ export default function CoachFloorFocus({
   // eslint-disable-next-line @next/next/no-location-assign-relative-destination
   onGoToSessions = () => window.location.assign(SESSIONS_HREF),
   onGoToClass = (restored) => window.location.assign(restored ? `${CLASS_HREF}?restored=1` : CLASS_HREF),
+  classBoard,
 }: CoachFloorFocusProps) {
   /* START A SESSION, ONE TAP (Jason 2026-10-12, "allow a plain session"; issue #1523, Q2 A).
      With no live session, the tap asks which plans the gym has: none, and it starts a plain
@@ -385,6 +389,35 @@ export default function CoachFloorFocus({
 
         <section aria-labelledby="coach-floor-actions" className="coach-floor-focus__panel">
           <h3 id="coach-floor-actions" className="coach-floor-focus__panel-title">Run the room</h3>
+          {classBoard && (
+            <div aria-label="Today's classes">
+              {classBoard.message && (
+                <p className={classBoard.state === 'error' ? 'coach-floor-focus__alert' : 't-muted'} role={classBoard.state === 'error' ? 'alert' : undefined}>
+                  {classBoard.message}
+                </p>
+              )}
+              {classBoard.oldNote && <p role="status" className="coach-floor-focus__alert">{classBoard.oldNote}</p>}
+              {classBoard.lines.length > 0 && (
+                <ul className="space-y-[var(--s2)]">
+                  {classBoard.lines.map((item) => (
+                    <li key={item.id}>
+                      <p className="t-body font-semibold">{item.title}</p>
+                      <p className="t-muted">{item.time}</p>
+                      <p className="t-muted">{item.workout}</p>
+                      {item.otherCoach && <p className="t-muted">{BOARD_WORDS.otherCoach}</p>}
+                      {item.cancelled && <p className="t-muted font-semibold">{BOARD_WORDS.cancelled}</p>}
+                      {item.href && (
+                        <Link href={item.href} className="btn btn--ghost">
+                          Open class screen
+                          <span className="sr-only">: {item.title}</span>
+                        </Link>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
           {sessionState === 'loaded' && !sessionLive ? (
             <>
               <button

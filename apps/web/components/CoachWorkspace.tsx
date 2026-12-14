@@ -6,6 +6,7 @@ import { handOffArrivalAthlete, isPlainClick } from './decisionLoopArrival';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AnnouncementBanner from './AnnouncementBanner';
 import ArmedButton from './ArmedButton';
+import { buildClassBoard, nextBoardMoment, type ClassBoardView } from '@/src/lib/coachBoardClasses';
 import CoachFloorFocus, { type FocusFeed, type FocusItem } from './CoachFloorFocus';
 import CoachNeedsYouStrip, { type NeedsYouCount } from './CoachNeedsYouStrip';
 import OnTheFloorStaffLine from './OnTheFloorStaffLine';
@@ -437,6 +438,12 @@ interface CoachScheduledClass {
   status: 'open' | 'full' | 'cancelled';
   /** Set on a private session booked by approving a coaching request (SCHED-1 22B-F1). */
   coaching_request_id?: string | null;
+  /** The newest name of the plan the class runs, or null (schedulerDb.ts listSchedulerStore). */
+  plan_name?: string | null;
+  /** Who runs it: the coach board marks a class that is not this coach's (BOARDCLASS-1). */
+  coach_account_id?: string | null;
+  covering_coach_account_id?: string | null;
+  scheduled_by_account_id?: string | null;
 }
 
 /**
@@ -1304,6 +1311,17 @@ export default function CoachWorkspace() {
   // scheduler read already returns to a coach (SCHED-2 31B-F2). Nothing new is read.
   const [privateSessionAthletes, setPrivateSessionAthletes] = useState<Map<string, string>>(new Map());
   const [todayClassesState, setTodayClassesState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
+  /* The coach board's classes (BOARDCLASS-1): every class the last good read returned, not only
+     today's, so that "today" and "ended" are decided when the board draws and a tablet left open
+     overnight does not show yesterday's class. `boardNowMs` is that draw's clock; it moves on a
+     good read, on coming back to the front, and on one timeout set for the next moment that
+     matters (a class end, or midnight at the gym). */
+  const [scheduleClasses, setScheduleClasses] = useState<CoachScheduledClass[]>([]);
+  const [scheduleMayBeOld, setScheduleMayBeOld] = useState(false);
+  const [boardNowMs, setBoardNowMs] = useState(() => Date.now());
+  // Numbers the reads: an older answer never replaces a newer one.
+  const scheduleReadSeq = useRef(0);
+  const scheduleLoadedOnce = useRef(false);
 
   /* This coach's own staff credentials, from /api/pilot/coach/credentials.
      Read-only here -- uploading is /coach/credentials' job and this hub does
@@ -1811,7 +1829,18 @@ export default function CoachWorkspace() {
     return time ? `${item.title}: ${name}, ${time}` : `${item.title}: ${name}`;
   };
 
+  // What the board lists and says (src/lib/coachBoardClasses.ts), decided at this draw's clock.
+  const classBoard: ClassBoardView = buildClassBoard({
+    state: todayClassesState === 'unavailable' ? 'error' : todayClassesState,
+    classes: scheduleClasses,
+    accountId: coachAccountId,
+    nowMs: boardNowMs,
+    titleOf: (item) => scheduledClassTitle(item as CoachScheduledClass),
+    mayBeOld: scheduleMayBeOld,
+  });
+
   const loadTodayClasses = useCallback(async () => {
+    const seq = ++scheduleReadSeq.current;
     try {
       const response = await fetch(`${apiBase()}/api/pilot/scheduler`, {
         method: 'GET',
@@ -1824,6 +1853,7 @@ export default function CoachWorkspace() {
         classes?: CoachScheduledClass[];
         coaching_requests?: Array<{ request_id: string; athlete_id: string }>;
       };
+      if (seq !== scheduleReadSeq.current) return;
       const today = formatGymDateNumeric(new Date());
       const items = (payload.classes ?? [])
         .filter((item) => item && typeof item.start_at === 'string')
@@ -1832,12 +1862,23 @@ export default function CoachWorkspace() {
            arrive with different UTC offsets, and lexical order on those is
            not chronological order. */
         .sort((left, right) => new Date(left.start_at).getTime() - new Date(right.start_at).getTime());
+      setScheduleClasses((payload.classes ?? []).filter((item) => item && typeof item.start_at === 'string'));
+      setScheduleMayBeOld(false);
+      setBoardNowMs(Date.now());
       setTodayClasses(items);
       setPrivateSessionAthletes(new Map((payload.coaching_requests ?? []).map((row) => [row.request_id, row.athlete_id])));
       setTodayClassesState('loaded');
+      scheduleLoadedOnce.current = true;
     } catch {
-      // An empty list would read as "nothing is on tonight", which is a
-      // scheduling claim this read did not earn.
+      if (seq !== scheduleReadSeq.current) return;
+      /* A read after a good one keeps the list and says it may be old (BOARDCLASS-1); the first
+         read that fails keeps nothing: an empty list would read as "nothing is on tonight", which
+         is a scheduling claim this read did not earn. */
+      if (scheduleLoadedOnce.current) {
+        setScheduleMayBeOld(true);
+        setBoardNowMs(Date.now());
+        return;
+      }
       setTodayClasses([]);
       setTodayClassesState('unavailable');
     }
@@ -1967,6 +2008,28 @@ export default function CoachWorkspace() {
     void loadCredentials();
     void loadDevelopment();
   }, [loadCardsToVerify, loadLiveRun, loadTodayClasses, loadCredentials, loadDevelopment]);
+
+  /* The coach board's clock (BOARDCLASS-1). One timeout, for the next class end or midnight at the
+     gym, redrawn then; after midnight the schedule is read again. Coming back to the front reads
+     again too, because a hidden tablet's timers may not have run. Cleared on unmount. */
+  useEffect(() => {
+    const next = nextBoardMoment(scheduleClasses, boardNowMs);
+    const timer = setTimeout(() => {
+      setBoardNowMs(Date.now());
+      if (next.midnight) void loadTodayClasses();
+    }, Math.max(0, next.at - Date.now()));
+    return () => clearTimeout(timer);
+  }, [scheduleClasses, boardNowMs, loadTodayClasses]);
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      setBoardNowMs(Date.now());
+      void loadTodayClasses();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [loadTodayClasses]);
 
   useEffect(() => {
     void (async () => {
@@ -3366,6 +3429,7 @@ export default function CoachWorkspace() {
             sessionLive={liveRunState === 'loaded' && liveRun !== null}
             sessionPaused={liveRun?.is_paused ?? false}
             everythingElseHref="#coach-dashboard-details"
+            classBoard={classBoard}
           />
         )}
 
