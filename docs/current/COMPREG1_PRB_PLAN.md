@@ -1,4 +1,4 @@
-STATUS: WAITING-FOR-OVERWATCH
+STATUS: READY-FOR-MERGE-CHECK
 
 # COMPREG-1 PR b plan: the SHADOW deletion-request queue (App build lane, 2026-12-14)
 
@@ -66,7 +66,7 @@ The "No requests are waiting" line and the decided-limit line are the two statem
 
 Source: `src/server/pilot/shadowConversations.ts` (the list, complete and deny functions only), `app/api/pilot/admin/shadow-data-requests/route.ts`, `components/ShadowDataDeletionQueue.tsx`, `docs/current/COMPREG1_PRB_PLAN.md` (this plan), `package.json` (one line for a new pg suite).
 Tests: `src/server/pilot/shadowDeletionQueue.pg.test.ts` (new), `src/server/pilot/shadowDataDeletionRequests.test.ts`, `app/api/pilot/admin/shadow-data-requests/route.test.ts`, `components/shadowDataDeletionQueue.test.tsx`.
-Read, not changed: `src/server/pilot/shadowConversationDeletion.pg.test.ts` (calls complete and list; I run it to show it still passes) and `e2e/support/adminNarrowFixtures.ts` (mocks the route).
+As built: `src/server/pilot/shadowConversationDeletion.pg.test.ts` changed by one line (`.items` for the list's new shape); it still passes. Read, not changed: `e2e/support/adminNarrowFixtures.ts` (mocks the route with the old shape, which the screen still reads).
 
 ## Named test and negative control
 
@@ -80,6 +80,8 @@ Negative control: the same cases against origin/main's three source files must f
 ## Size
 
 About 60 lines in `shadowConversations.ts`, 20 in the route, 70 in the component: about 150 changed lines outside tests.
+
+As built: 411 changed lines outside tests (`git diff --numstat origin/main`): `shadowConversations.ts` +116/-26, the route +3/-25, the component +174/-66, `package.json` +1. Over Overwatch's "about 300". Most of the growth is the GO's changes in the component (a deadline on every request, numbered reads, rows kept on a failed re-read, aria-disabled with a ref guard, focus after a decision, the not-known answers), and in the server the one-statement read and the audit row moved into the decision's transaction (its 25 lines left the route).
 
 ## Questions
 
