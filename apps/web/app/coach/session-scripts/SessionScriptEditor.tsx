@@ -238,21 +238,40 @@ export function retime<T extends { start: string; end: string; owned?: boolean }
   return out;
 }
 
-/** The end box of a step not set, read once when the coach leaves it (see the note at the top). */
-function finishEnd<T extends BlockDraft>(plan: readonly T[], blockId: string, value: string): T[] {
-  const index = plan.findIndex((block) => block.block_id === blockId);
-  if (index < 0) return plan.slice();
-  const block = plan[index];
+/** The end of a step not set read against its start as it is now: the rule of the note at the top.
+ *  With no whole start there is no unseen end either, so nothing old is left behind. */
+function readEnd<T extends BlockDraft>(block: T, value: string): T {
   const start = wholeMinutes(block.start);
   const end = wholeMinutes(value);
-  const placeholderEnd = start === null || block.placeholder === null ? block.end : String(start + block.placeholder);
-  const step: T = value.trim() === ''
+  const placeholderEnd = start === null || block.placeholder === null ? '' : String(start + block.placeholder);
+  return value.trim() === ''
     ? { ...block, end: placeholderEnd, typed: false, half: undefined }
     : start !== null && end !== null && end > start
       ? { ...block, end: String(end), typed: true, half: undefined }
       : { ...block, end: placeholderEnd, typed: false, half: value };
+}
+
+/** The end box of a step not set, read once when the coach leaves it (see the note at the top). */
+function finishEnd<T extends BlockDraft>(plan: readonly T[], blockId: string, value: string): T[] {
+  const index = plan.findIndex((block) => block.block_id === blockId);
+  if (index < 0) return plan.slice();
   const next = plan.slice();
-  next[index] = step;
+  next[index] = readEnd(plan[index], value);
+  return retime(plan, next, index);
+}
+
+/**
+ * The start typed for a step not set that came with none (startOpen). Whatever hangs on the start
+ * follows it (Overwatch on #2751, 08:57Z): an end the coach typed is kept as typed; a half-typed end
+ * is read again against the new start; otherwise the unseen end is the start plus the placeholder
+ * length, and the step stays not set. The steps below are re-timed from its end, as after finishEnd.
+ */
+function typeOpenStart<T extends BlockDraft>(plan: readonly T[], blockId: string, value: string): T[] {
+  const index = plan.findIndex((block) => block.block_id === blockId);
+  if (index < 0) return plan.slice();
+  const block = { ...plan[index], start: value };
+  const next = plan.slice();
+  next[index] = block.typed ? block : readEnd(block, block.half ?? '');
   return retime(plan, next, index);
 }
 
@@ -320,7 +339,10 @@ export default function SessionScriptEditor({
       return;
     }
     // The start of a step not set is never typed (the coach types one number, its end), unless it came with none.
-    if (field === 'start' && !block.minutesSet && !block.startOpen) return;
+    if (field === 'start' && !block.minutesSet) {
+      if (block.startOpen) setBlocks(typeOpenStart(settled(), blockId, value));
+      return;
+    }
     const plan = settled();
     setBlocks(plan.map((one) => (one.block_id === blockId
       ? { ...one, [field]: value, ...(field !== 'label' && one.minutesSet ? { owned: true } : {}) }
