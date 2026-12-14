@@ -239,6 +239,29 @@ function endAfterStart(block: BlockDraft): boolean {
 }
 
 /**
+ * How far a later step moves, by the typed ends that reach it. A typed step that an earlier typed
+ * end moved already carries that move in its own reach, so its reach replaces the earlier one's: a
+ * chain runs on from its last end, shorter or longer (reviewer H). Typed ends that do not move each
+ * other, such as two steps side by side, each keep their reach, and the farthest wins, never their
+ * sum (reviewer G). `sources` holds each later step's reaches by the typed step they come from.
+ */
+function reachOn(
+  sources: Map<string, Map<string, number>>,
+  moversBy: ReadonlyMap<string, ReadonlySet<string>>,
+  from: string,
+  later: string,
+  reach: number,
+): number {
+  const reaches = sources.get(later) ?? new Map<string, number>();
+  for (const earlier of [...reaches.keys()]) {
+    if (moversBy.get(earlier)?.has(from)) reaches.delete(earlier);
+  }
+  reaches.set(from, reach);
+  sources.set(later, reaches);
+  return Math.max(...reaches.values());
+}
+
+/**
  * The plan as shown: the base plan (`blocks`, every step not set at its placeholder) with the ends
  * typed for steps not set laid over it. Going down the plan, a typed end that is a whole number
  * after the step's start moves that end's own later steps (fixed by id, moversOf) by (typed end -
@@ -252,6 +275,8 @@ export function laidOut(
 ): { blocks: BlockDraft[]; shifts: Map<string, number> } {
   const at = new Map(blocks.map((block, index) => [block.block_id, index]));
   const shifts = new Map<string, number>();
+  const sources = new Map<string, Map<string, number>>();
+  const moversBy = new Map([...typed].map(([id, entry]) => [id, entry.movers]));
   const out = blocks.map((block, index) => {
     const by = shifts.get(block.block_id) ?? 0;
     const shown = { ...block, start: moved(block.start, by), end: moved(block.end, by), typed: false };
@@ -265,12 +290,10 @@ export function laidOut(
     const typedShown = { ...shown, end: follows ? moved(entry.value, shownStart - entry.from) : entry.value, typed: true };
     if (restEnd === null || !endAfterStart(typedShown)) return typedShown;
     if (entry.half) return typedShown;
-    // A later step moves as far as the furthest moved end before it: its own step's move and this end's
-    // change together (a chain adds up), the largest of these when two typed ends both reach it, as
-    // two steps side by side do (reviewer G), never their sum.
+    // A later step moves by its own step's move and this end's change together (reachOn).
     const reach = by + Number(typedShown.end) - restEnd;
     for (const id of entry.movers) {
-      if ((at.get(id) ?? -1) > index) shifts.set(id, Math.max(shifts.get(id) ?? Number.NEGATIVE_INFINITY, reach));
+      if ((at.get(id) ?? -1) > index) shifts.set(id, reachOn(sources, moversBy, block.block_id, id, reach));
     }
     return typedShown;
   });
@@ -332,6 +355,8 @@ export default function SessionScriptEditor({
       : block));
     const next = change(plan);
     const shifts = new Map<string, number>();
+    const sources = new Map<string, Map<string, number>>();
+    const moversBy = new Map<string, ReadonlySet<string>>();
     const entries = new Map<string, TypedEnd>();
     const base = next.map((block, index) => {
       const by = shifts.get(block.block_id) ?? 0;
@@ -342,15 +367,16 @@ export default function SessionScriptEditor({
         return { ...block, start: moved(block.start, -by), end: moved(block.end, -by), typed: false };
       }
       const typedEnd = !halfTyped.has(block.block_id) && endAfterStart(block) ? Number(block.end) : null;
-      const reach = typedEnd ?? start + length;
+      const endShown = typedEnd ?? start + length;
       const movers = new Set<string>();
+      moversBy.set(block.block_id, movers);
       for (const later of next.slice(index + 1)) {
         const laterStart = wholeMinutes(later.start);
-        if (!owned.has(later.block_id) && laterStart !== null && laterStart >= reach) {
+        if (!owned.has(later.block_id) && laterStart !== null && laterStart >= endShown) {
           movers.add(later.block_id);
           if (typedEnd !== null) {
             const reach = by + typedEnd - (start + length);
-            shifts.set(later.block_id, Math.max(shifts.get(later.block_id) ?? Number.NEGATIVE_INFINITY, reach));
+            shifts.set(later.block_id, reachOn(sources, moversBy, block.block_id, later.block_id, reach));
           }
         }
       }

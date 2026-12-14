@@ -1554,6 +1554,62 @@ describe('a step with no set minutes (LIVEMIN-1)', () => {
     expect(minutes(3)).toEqual(['40', '50']);
   });
 
+  // Reviewer H on #2751: a typed step that an earlier typed end moved, typed shorter. The step after it
+  // runs on from its end, never from the earlier end's reach.
+  const CHAIN = {
+    ...SCRIPT,
+    blocks: [
+      { block_id: 'blk-w', block_order: 1, block_label: 'Warm-up', start_offset_min: 0, end_offset_min: 20, minutes_set: true, contact_level: 'none' },
+      { block_id: 'blk-a', block_order: 2, block_label: 'Sparring A', start_offset_min: 20, end_offset_min: 25, minutes_set: false, contact_level: 'controlled_sparring' },
+      { block_id: 'blk-c', block_order: 3, block_label: 'Sparring B', start_offset_min: 25, end_offset_min: 30, minutes_set: false, contact_level: 'controlled_sparring' },
+      { block_id: 'blk-b', block_order: 4, block_label: 'Bag work', start_offset_min: 30, end_offset_min: 38, minutes_set: true, contact_level: 'none' },
+    ],
+  } as unknown as SessionScriptWithDetail;
+
+  it('a chain of typed ends: the step after them runs on from the last end, shorter or longer', () => {
+    setup(undefined, CHAIN);
+    type(block(2).getByLabelText('Ends at minute'), '35');
+    expect(minutes(3)).toEqual(['35', '']);
+    expect(minutes(4)).toEqual(['40', '48']);
+    type(block(3).getByLabelText('Ends at minute'), '38');
+    expect(minutes(3)).toEqual(['35', '38']);
+    expect(minutes(4)).toEqual(['38', '46']);
+    type(block(3).getByLabelText('Ends at minute'), '45');
+    expect(minutes(4)).toEqual(['45', '53']);
+    type(block(3).getByLabelText('Ends at minute'), '36');
+    expect(minutes(4)).toEqual(['36', '44']);
+    // A's change moves B whole (B keeps its 1 minute), and Bag work after it.
+    type(block(2).getByLabelText('Ends at minute'), '30');
+    expect(minutes(3)).toEqual(['30', '31']);
+    expect(minutes(4)).toEqual(['31', '39']);
+  });
+
+  it('a chain of typed ends, the later one shorter, keeps running on through a remove and after it', async () => {
+    const { sent } = setup(undefined, CHAIN);
+    type(block(2).getByLabelText('Ends at minute'), '35');
+    type(block(3).getByLabelText('Ends at minute'), '38');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove, block 1' }));
+    expect(minutes(1)).toEqual(['0', '15']);
+    expect(minutes(2)).toEqual(['15', '18']);
+    expect(minutes(3)).toEqual(['18', '26']);
+    type(block(1).getByLabelText('Ends at minute'), '20');
+    expect(minutes(2)).toEqual(['20', '23']);
+    expect(minutes(3)).toEqual(['23', '31']);
+    type(block(2).getByLabelText('Ends at minute'), '21');
+    expect(minutes(3)).toEqual(['21', '29']);
+    await act(async () => save());
+    expect(sent()).toEqual({
+      script_id: 'scr-1',
+      expected_updated_at: READ_AT,
+      blocks: [
+        { block_id: 'blk-a', block_label: 'Sparring A', start_offset_min: 0, end_offset_min: 20, set_minutes: true },
+        { block_id: 'blk-c', block_label: 'Sparring B', start_offset_min: 20, end_offset_min: 21, set_minutes: true },
+        { block_id: 'blk-b', block_label: 'Bag work', start_offset_min: 21, end_offset_min: 29 },
+      ],
+      remove_block_ids: ['blk-w'],
+    });
+  });
+
   it('a half-typed end stays half typed through a remove: it moves nothing and Save asks for it to be finished', async () => {
     const XUS = {
       ...SCRIPT,
