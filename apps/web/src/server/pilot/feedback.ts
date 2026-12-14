@@ -354,8 +354,12 @@ export const FEEDBACK_NOTE_ENTRY_LINE = /^Added [^\n]* by [^\n]*:$/;
 
 /** The typed words, with any line that would read as a signature marked as typed. Nothing is cut. */
 function unsignedTypedNote(note: string): string {
-  return note.split('\n').map((line) => (FEEDBACK_NOTE_ENTRY_LINE.test(line) ? `Typed: ${line}` : line)).join('\n');
+  // Tested trimmed, so a trailing space or carriage return cannot slip one past.
+  return note.split('\n').map((line) => (FEEDBACK_NOTE_ENTRY_LINE.test(line.trim()) ? `Typed: ${line}` : line)).join('\n');
 }
+
+/** The gym time an added entry starts with, as SQL: "Dec 14, 2026, 3:05 PM". */
+const NOTE_TIME_FORMAT = `'Mon FMDD, YYYY, FMHH12:MI AM'`;
 
 /** Who an added note is signed by when the writer has no name the admin pages could show. */
 export const FEEDBACK_NOTE_AUTHOR_FLOOR = 'A gym admin';
@@ -374,9 +378,12 @@ export const FEEDBACK_NOTE_AUTHOR_FLOOR = 'A gym admin';
  *
  * The same entry is not added twice. After a lost answer the page offers Save
  * again with the same words; if the record already ends with this writer's
- * entry with these words, and this same account made the last save on the
- * report, nothing is added and the save still answers. (A name alone is not a
- * person: two admins can read the same.)
+ * entry with these words, and the newest audit row for this report that
+ * wrote a note names this same account, nothing is added and the save still
+ * answers. A name alone is not a person: two admins can read the same, so
+ * the account is checked. The audit row, not the row's last triager, because
+ * a status-only save by someone else in between wrote no note. With no such
+ * audit row the entry is added: a doubled note is recoverable, a lost one is not.
  *
  * A typed line that reads like the line an entry starts with is written as
  * "Typed: Added ...", so no typed words can look signed by someone else.
@@ -405,10 +412,17 @@ export async function setFeedbackTriage(params: {
          triage_note = case
            when $4::text is null then triage_note
            when triage_note is not null
-             and triaged_by_account_id = $5
-             and right(triage_note, length($4::text)) = $4::text then triage_note
+             and right(triage_note, length($4::text)) = $4::text
+             and (select note_audit.actor_account_id
+                  from pilot.audit_events note_audit
+                  where note_audit.organization_id = $1
+                    and note_audit.entity_type = 'feedback_submission'
+                    and note_audit.entity_id = $2::text
+                    and note_audit.details->>'note_written' = 'true'
+                  order by note_audit.audit_id desc
+                  limit 1) = $5 then triage_note
            else concat_ws(E'\n\n', nullif(triage_note, ''),
-             'Added ' || to_char(now() at time zone $6::text, 'Mon FMDD, YYYY, FMHH12:MI AM') || $4::text)
+             'Added ' || to_char(now() at time zone $6::text, ${NOTE_TIME_FORMAT}) || $4::text)
          end,
          triaged_by_account_id = $5,
          triaged_at = now(),

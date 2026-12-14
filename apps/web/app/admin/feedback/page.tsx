@@ -70,7 +70,7 @@ async function requestWithDeadline(url: string, init: RequestInit): Promise<Answ
 }
 
 /** What became of one triage save: the card shows the line, and clears its note only when it landed. */
-interface TriageResult { landed: boolean; line: string }
+interface TriageResult { landed: boolean; line: string; /** What a re-read after a lost answer shows, if it could. */ reportReads?: TriageStatus | null }
 
 function formatWhen(value: string): string {
   const parsed = Date.parse(value);
@@ -102,9 +102,13 @@ interface SubmissionCardProps {
   readonly isSaving: boolean;
 }
 
+/* The server writes a typed line that reads like an entry's first line as "Typed: ..."
+   (feedback.ts unsignedTypedNote); the same marking here, so the words compare. */
+const ENTRY_LINE = /^Added [^\n]* by [^\n]*:$/;
+
 /** How many added entries in these notes carry exactly these words. */
 function noteEndings(notes: string, words: string): number {
-  const typed = words.trim();
+  const typed = words.trim().split('\n').map((line) => (ENTRY_LINE.test(line.trim()) ? `Typed: ${line}` : line)).join('\n');
   if (!typed) return 0;
   return noteEntries(notes).filter((entry) => entry.startsWith('Added ') && entry.slice(entry.indexOf(':\n') + 2) === typed).length;
 }
@@ -251,11 +255,11 @@ function SubmissionCard({ item, scope, onSave, note, setNote, answerLine, isSavi
                 document.getElementById(`moved-${item.submission_id}`)?.focus({ preventScroll: true });
                 return;
               }
-              void onSave(status).then((landed) => {
-                // A save that landed: the box follows the report again from here.
-                if (landed) {
-                  setChosen(null);
-                  setAskedToChoose(false);
+              const sentStatus = status;
+              void onSave(sentStatus).then((settled) => {
+                // The box follows the report again from here, unless the person chose again while it was on its way.
+                if (settled) {
+                  setChosen((current) => (current !== null && current.status !== sentStatus ? current : null));
                 }
               });
             }}
@@ -382,7 +386,7 @@ export default function FeedbackTriagePage() {
     document.getElementById(`answer-${settledSave.id}`)?.focus({ preventScroll: true });
   }, [settledSave]);
 
-  /** True when the save landed. */
+  /** True when the save landed, or a re-read after a lost answer shows the status that was sent. */
   async function saveTriage(submissionId: string, status: TriageStatus): Promise<boolean> {
     if (savingRef.current.has(submissionId)) return false;
     savingRef.current.add(submissionId);
@@ -400,7 +404,8 @@ export default function FeedbackTriagePage() {
           return sent && current.startsWith(sent) ? current.slice(sent.length).replace(/^\s+/, '') : current;
         });
       }
-      return result.landed;
+      // The box may follow the report again when the save landed, or when a re-read shows the status sent.
+      return result.landed || result.reportReads === status;
     } finally {
       savingRef.current.delete(submissionId);
       setSaving(new Set(savingRef.current));
@@ -412,6 +417,8 @@ export default function FeedbackTriagePage() {
     [...itemsRef.current, ...closedRef.current].find((item) => item.submission_id === submissionId)?.triage_note ?? '';
 
   async function handleTriage(submissionId: string, status: TriageStatus, note: string): Promise<TriageResult> {
+    // Taken at the press: a read that lands while this is on its way may already hold this note.
+    const before = noteEndings(noteNow(submissionId), note);
     const answer = await requestWithDeadline(`${apiBase()}/api/pilot/feedback/triage`, {
       method: 'POST',
       credentials: 'include',
@@ -421,13 +428,17 @@ export default function FeedbackTriagePage() {
 
     if (answer.kind === 'lost' || answer.status >= 500) {
       // Not known: read again, then say what the record shows.
-      const before = noteEndings(noteNow(submissionId), note);
       const read = await load();
+      if (read === 'stale') {
+        // A newer read is on its way; the lists on the page may be from before this save.
+        return { landed: false, line: 'Not known whether this was saved. The list is being read again: look at this report before saving again. Your note is kept.' };
+      }
       const now = read === 'failed' ? null : statusNow(submissionId);
       // An entry with these words that was not there before the send: it may be this one.
       const seen = now !== null && note.trim() !== '' && noteEndings(noteNow(submissionId), note) > before;
       return {
         landed: false,
+        reportReads: now,
         line: now
           ? `Not known whether this was saved. The list was read again: this report reads ${now}. ${seen
             ? 'Its notes now hold a new entry with your words, so it may have been saved: look before saving again, or it is added twice. Your note is kept.'

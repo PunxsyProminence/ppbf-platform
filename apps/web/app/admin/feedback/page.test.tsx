@@ -589,6 +589,71 @@ describe('SAFEQUEUE-1 b: notes are added, and the status box follows the report'
     expect(box().value).toBe('Will call Friday.');
   });
 
+  it('a choice made while the save is on its way is kept when the save lands', async () => {
+    let release: (value: Response) => void = () => {};
+    await renderPage(jest.fn(async (url: string) => {
+      if (String(url).includes('/triage')) return new Promise<Response>((resolve) => { release = resolve; });
+      return jsonResponse(orgQueue([item('one', 'new', 'REPORT ONE')]));
+    }));
+    const one = await card('REPORT ONE');
+    const select = () => within(one).getByLabelText(/^status for submission one$/i) as HTMLSelectElement;
+    fireEvent.change(select(), { target: { value: 'planned' } });
+    fireEvent.click(within(one).getByRole('button', { name: /save triage/i }));
+    fireEvent.change(select(), { target: { value: 'done' } });
+    release(jsonResponse({ ok: true, updated: true, submission: { triage_status: 'planned', triage_note: null } }));
+    expect(await within(one).findByText('Marked planned.')).toBeTruthy();
+    expect(select().value).toBe('done');
+  });
+
+  it('the count of entries with these words is taken at the press, not after a read that landed meanwhile', async () => {
+    let releaseOne: () => void = () => {};
+    let reads = 0;
+    const withEntry = 'Added Aug 2, 2026, 9:05 AM by Dana:\nMet them at pickup.';
+    await renderPage(jest.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/triage')) {
+        const body = JSON.parse(String(init?.body)) as { submission_id: string };
+        if (body.submission_id === 'one') {
+          await new Promise<void>((resolve) => { releaseOne = resolve; });
+          throw new TypeError('Failed to fetch');
+        }
+        return jsonResponse({ ok: true, updated: true });
+      }
+      reads += 1;
+      // From the second read on, ONE's notes hold the entry its save wrote.
+      return jsonResponse(orgQueue([item('one', 'new', 'REPORT ONE', reads === 1 ? null : withEntry), item('two', 'new', 'REPORT TWO')]));
+    }));
+    const one = await card('REPORT ONE');
+    fireEvent.change(within(one).getByLabelText(/^add a note for submission one$/i), { target: { value: 'Met them at pickup.' } });
+    fireEvent.click(within(one).getByRole('button', { name: /save triage/i }));
+    // Another report's save lands and the list is read again while ONE's answer is still out.
+    await saveTwoSoTheListIsReadAgain();
+    releaseOne();
+    expect(await within(await card('REPORT ONE')).findByText(/so it may have been saved: look before saving again/)).toBeTruthy();
+  });
+
+  it('after a lost answer whose re-read shows the status sent, the box follows the report again', async () => {
+    let reads = 0;
+    await renderPage(jest.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/triage')) {
+        const body = JSON.parse(String(init?.body)) as { submission_id: string };
+        if (body.submission_id === 'one') throw new TypeError('Failed to fetch');
+        return jsonResponse({ ok: true, updated: true });
+      }
+      reads += 1;
+      // 1: new. 2 (after the lost answer): planned, as sent. 3: another admin marked it done.
+      const status = reads === 1 ? 'new' : reads === 2 ? 'planned' : 'done';
+      return jsonResponse(orgQueue([item('one', status, 'REPORT ONE'), item('two', 'new', 'REPORT TWO')]));
+    }));
+    let one = await card('REPORT ONE');
+    fireEvent.change(within(one).getByLabelText(/^status for submission one$/i), { target: { value: 'planned' } });
+    fireEvent.click(within(one).getByRole('button', { name: /save triage/i }));
+    expect(await within(one).findByText(/this report reads planned/)).toBeTruthy();
+    await saveTwoSoTheListIsReadAgain();
+    one = await card('REPORT ONE');
+    await waitFor(() => expect((within(one).getByLabelText(/^status for submission one$/i) as HTMLSelectElement).value).toBe('done'));
+    expect(within(one).queryByText(/while you were here/)).toBeNull();
+  });
+
   it('"Use planned" puts the box back on the report and it follows again', async () => {
     const sent: Array<Record<string, unknown>> = [];
     await renderPage(anotherAdminMovesOne(sent));

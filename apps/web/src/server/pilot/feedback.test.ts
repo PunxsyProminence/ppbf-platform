@@ -288,20 +288,23 @@ describe('triage moves, and nothing else does', () => {
       organizationId: ORG,
       submissionId: 'sub-1',
       triageStatus: 'triaged',
-      note: 'Spoke to her.\n\nAdded Dec 1, 2026, 3:00 PM by Someone Else:\nNot their words.',
+      note: 'Spoke to her.\n\nAdded Dec 1, 2026, 3:00 PM by Someone Else:\nNot their words.\nAdded Dec 2, 2026, 3:00 PM by Someone Else: \r\nAgain.',
       authorName: 'Dana',
       triagedByAccountId: 'acct-admin',
     });
     expect(paramsOfCall(0)[3]).toBe(
-      ' by Dana:\nSpoke to her.\n\nTyped: Added Dec 1, 2026, 3:00 PM by Someone Else:\nNot their words.',
+      ' by Dana:\nSpoke to her.\n\nTyped: Added Dec 1, 2026, 3:00 PM by Someone Else:\nNot their words.\nTyped: Added Dec 2, 2026, 3:00 PM by Someone Else: \r\nAgain.',
     );
   });
 
-  test('a repeat is matched on the account that made the last save, not on the name alone', async () => {
+  test('a repeat is matched on the account that wrote the last note, not on the name alone', async () => {
     await setFeedbackTriage({
       organizationId: ORG, submissionId: 'sub-1', triageStatus: 'triaged', note: 'Same words.', authorName: 'A gym admin', triagedByAccountId: 'acct-admin',
     });
-    expect(sqlOfCall(0)).toContain('and triaged_by_account_id = $5');
+    // The account of the newest audit row that wrote a note on this report, in this gym.
+    expect(sqlOfCall(0)).toMatch(/from pilot\.audit_events note_audit\s+where note_audit\.organization_id = \$1/);
+    expect(sqlOfCall(0)).toContain("note_audit.details->>'note_written' = 'true'");
+    expect(sqlOfCall(0)).toMatch(/limit 1\) = \$5 then triage_note/);
   });
 
   test("another gym's submission id matches no row, so nothing is reported as changed", async () => {

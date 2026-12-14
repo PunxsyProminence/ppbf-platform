@@ -342,6 +342,40 @@ describe('a note on a report is added, never put in place of the one before (rea
     }
   });
 
+  test('a status-only save by someone else in between: the same words again are a new entry', async () => {
+    const client = await freshDatabase('fn_status_between');
+    activeClient = client;
+    try {
+      const id = await insertReport(client);
+      await triage(UNNAMED_ADMIN, { submission_id: id, triage_status: 'triaged', triage_note: 'Called parent.' });
+      // UNNAMED_ADMIN_2 saves a status only, then types the same words: theirs, and it is added.
+      await triage(UNNAMED_ADMIN_2, { submission_id: id, triage_status: 'planned' });
+      await triage(UNNAMED_ADMIN_2, { submission_id: id, triage_status: 'planned', triage_note: 'Called parent.' });
+      const note = (await storedNote(client, id)).note ?? '';
+      expect(note.match(/by A gym admin:\nCalled parent\./g)).toHaveLength(2);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a retry after someone else saved only a status adds nothing', async () => {
+    const client = await freshDatabase('fn_retry_after_status');
+    activeClient = client;
+    try {
+      const id = await insertReport(client);
+      // A's save landed, but A never heard back.
+      await triage(NAMED_ADMIN, { submission_id: id, triage_status: 'triaged', triage_note: 'Called parent.' });
+      const once = (await storedNote(client, id)).note;
+      // B moves the status only; then A presses Save again with the same words.
+      await triage(UNNAMED_ADMIN, { submission_id: id, triage_status: 'planned' });
+      const again = await triage(NAMED_ADMIN, { submission_id: id, triage_status: 'planned', triage_note: 'Called parent.' });
+      expect(again).toMatchObject({ status: 200, body: { ok: true, updated: true } });
+      expect((await storedNote(client, id)).note).toBe(once);
+    } finally {
+      await client.end();
+    }
+  });
+
   test('typed words that read like a signed entry are kept, marked as typed', async () => {
     const client = await freshDatabase('fn_forged');
     activeClient = client;
