@@ -178,6 +178,8 @@ export interface CoachFloorFocusProps {
   readonly shownClass?: ShownClass | null;
   /** The live session as last read; null with none. */
   readonly liveRead?: LiveRead | null;
+  /** The coach's own account read: until it answers, which of today's classes are this coach's is not known. */
+  readonly accountRead?: 'loading' | 'loaded' | 'failed';
   /** The plan whose steps the board shows, as last read (the same read as `stepsBoard`). */
   readonly stepsPlan?: BoardPlan | null;
   /** The strip's Try again: reads again whatever failed. */
@@ -191,8 +193,6 @@ export interface RegisterRead {
   readonly last: {
     readonly marks: ReadonlyMap<string, RegisterMark>;
     readonly covered: ReadonlySet<string>;
-    /** The gym day the register was for, as the route said it. */
-    readonly day?: string;
   } | null;
 }
 export interface RunHereRead {
@@ -307,6 +307,7 @@ export default function CoachFloorFocus({
   onRetryClasses,
   classesRetrying = false,
   stepsBoard,
+  accountRead = 'loaded',
   onRetrySteps,
   stepsReading = false,
   register = { state: 'loading', last: null },
@@ -391,7 +392,8 @@ export default function CoachFloorFocus({
     if (readingsOpen) listHeading.current?.focus();
     else if (wasOpen.current) {
       const dial = dials.current?.querySelector('button');
-      if (openedBy.current === 'dial' && dial) dial.focus();
+      // A session that started while the list was open hides the dials on the phone: then the other button.
+      if (openedBy.current === 'dial' && dial && (dial.checkVisibility?.() ?? true)) dial.focus();
       else moreButton.current?.focus();
     }
     wasOpen.current = readingsOpen;
@@ -434,11 +436,14 @@ export default function CoachFloorFocus({
   const readingsDial: DialReading = readinessRead
     ? { state: 'read', value: withReading, of: athletes.length }
     : athletesState === 'loading' || (rosterRead && readinessState === 'loading') ? { state: 'loading' } : { state: 'notRead' };
+  // "No class" needs both the schedule and whose classes are whose.
+  const classesKnown = classBoard?.state === 'loaded' && accountRead === 'loaded';
   const seatsDial: DialReading = shownClass
     ? shownClass.capacity != null && shownClass.registeredCount != null
       ? { state: 'read', value: shownClass.registeredCount, of: shownClass.capacity }
       : { state: 'notRead' }
-    : (classBoard?.state === 'loaded' && !sessionLive) || liveRead?.openGym ? { state: 'none' } : classBoard?.state === 'loading' ? { state: 'loading' } : { state: 'notRead' };
+    : (classesKnown && !sessionLive) || liveRead?.openGym ? { state: 'none' }
+    : classBoard?.state === 'loading' || accountRead === 'loading' ? { state: 'loading' } : { state: 'notRead' };
 
   /* THE RACK. A tag is on Here when either saved mark says so (OD-2026-11-21-006, "C: Either one"):
      today's register, or the live session's here mark. Its other side says what the register says. */
@@ -465,7 +470,7 @@ export default function CoachFloorFocus({
   const rank = (tag: (typeof tags)[number]) => (tag.here ? 0 : shownClass?.registered?.has(tag.athlete.id) ? 1 : 2);
   const racked = tags.map((tag, i) => ({ tag, i })).sort((a, b) => rank(a.tag) - rank(b.tag) || a.i - b.i).map(({ tag }) => tag);
   // The register is the count's base; the session's marks alone are not a count of who is here.
-  const marksKnown = registerMarks !== null;
+  const marksKnown = registerMarks !== null && (runHere == null || runHere.state !== 'loading');
   // A count resting on a read that failed is not a count: "Not read", while each tag keeps its last known side.
   const hereCount = rosterRead && marksKnown && register.state !== 'failed' && runHere?.state !== 'failed'
     ? tags.filter((tag) => tag.here).length
@@ -503,8 +508,9 @@ export default function CoachFloorFocus({
   } else if (shownClass && sessionState === 'loaded') {
     // "Starts in" only once it is known no session is running.
     face = { kind: 'before', minutes: (Date.parse(shownClass.startAt) - nowMs) / 60_000, startsAt: shownClass.startAt };
-  } else if (sessionState === 'error' || classBoard?.state === 'error') {
-    face = { kind: 'notRead', what: 'time' };  } else if (sessionState === 'loaded' && classBoard?.state === 'loaded') {
+  } else if (sessionState === 'error' || classBoard?.state === 'error' || accountRead === 'failed') {
+    face = { kind: 'notRead', what: 'time' };
+  } else if (sessionState === 'loaded' && classesKnown) {
     face = { kind: 'none' };
   }
   const stale = sessionLive && liveRead ? { at: liveRead.readAt, failed: liveRead.mayBeOld } : undefined;

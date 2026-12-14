@@ -1207,6 +1207,8 @@ export default function CoachWorkspace() {
   const [activeTab, setActiveTab] = useState<TabID>('dashboard');
   const activeTabLabel = COACH_TABS.find((tab) => tab.id === activeTab)?.label ?? 'Dashboard';
   const [coachAccountId, setCoachAccountId] = useState('');
+  // Whose classes are whose waits on this read: the board says "No class" only once it answered.
+  const [accountRead, setAccountRead] = useState<'loading' | 'loaded' | 'failed'>('loading');
   const [reviewSessionId, setReviewSessionId] = useState('');
   // The review picker: which athlete's sessions are listed, and the list
   // itself. 'idle' (no athlete chosen), 'loading', 'loaded' (possibly empty),
@@ -2079,7 +2081,6 @@ export default function CoachWorkspace() {
         covered?: string[];
         mine?: string[];
         marks?: Array<{ athlete_id: string; status: 'present' | 'absent' | 'excused' }>;
-        day?: string;
       };
       // An older answer landing after a newer read (one with no signal, from the roster load) is dropped.
       if (signal?.aborted || readNo !== attendanceReadSeq.current) return;
@@ -2087,7 +2088,7 @@ export default function CoachWorkspace() {
         (payload.marks ?? []).map((mark) => [mark.athlete_id, mark.status] as const),
       );
       const covered = new Set(payload.covered ?? []);
-      setRegisterRead({ state: 'loaded', last: { marks: byAthlete, covered, day: typeof payload.day === 'string' ? payload.day : undefined } });
+      setRegisterRead({ state: 'loaded', last: { marks: byAthlete, covered } });
       /* The coach's own athletes, sent only to a coach. Since issue #1480 a
          coach's register covers the whole gym, so "Not your athlete" comes
          from here rather than from `covered`; it only ever says false. */
@@ -2171,9 +2172,13 @@ export default function CoachWorkspace() {
         const payload = (await response.json()) as { authenticated?: boolean; account_id?: string };
         if (response.ok && payload.authenticated && payload.account_id) {
           setCoachAccountId(payload.account_id);
+          setAccountRead('loaded');
+        } else {
+          setAccountRead('failed');
         }
       } catch {
         // coachAccountId stays unset; submitCoachReview reports the failure.
+        setAccountRead('failed');
       }
     })();
   }, []);
@@ -3563,6 +3568,7 @@ export default function CoachWorkspace() {
             sessionPaused={liveRun?.is_paused ?? false}
             everythingElseHref="#coach-dashboard-details"
             classBoard={classBoard}
+            accountRead={accountRead}
             onRetryClasses={reloadClasses}
             stepsBoard={stepsBoard}
             onRetrySteps={retryStepsBoard}

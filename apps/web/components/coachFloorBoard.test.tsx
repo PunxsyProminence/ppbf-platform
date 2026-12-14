@@ -268,6 +268,16 @@ describe('the clock waits for its reads (reviewers\' points 2 and 3)', () => {
     expect(screen.getAllByRole('timer')[0].getAttribute('aria-label')).not.toMatch(/could not be/);
   });
 
+  it('"No class" waits for the coach\'s own account read: until then whose classes are whose is not known', () => {
+    const noClass = { shownClass: null, stepsBoard: null, stepsPlan: null, classBoard: buildClassBoard({ state: 'loaded', classes: [], accountId: '', nowMs: Date.now(), titleOf: (c) => c.title }) };
+    const { rerender } = render(<CoachFloorFocus {...props({ ...noClass, accountRead: 'loading' })} />);
+    expect(screen.queryAllByRole('timer')).toHaveLength(0);
+    expect(screen.queryByRole('img', { name: 'Seats: No class.' })).toBeNull();
+    rerender(<CoachFloorFocus {...props({ ...noClass, accountRead: 'failed' })} />);
+    expect(screen.getAllByRole('timer')[0].getAttribute('aria-label')).toMatch(/could not be/);
+    expect(screen.queryByRole('img', { name: 'Seats: No class.' })).toBeNull();
+  });
+
   it('a session with no plan has no set time', () => {
     render(<CoachFloorFocus {...live({ stepsPlan: null, liveRead: { currentBlockId: null, elapsedSeconds: 400, readAt: '2026-12-14T22:42:00Z', mayBeOld: false, openGym: false, planned: false },
       stepsBoard: buildStepsBoard({ kind: 'live', scriptId: null, classTitle: SHOWN.title }, null) })} />);
@@ -279,6 +289,20 @@ describe('the count and the readings list (reviewers\' points 1 and 5)', () => {
   it('no count from the session\'s marks alone while the register is still being read', () => {
     render(<CoachFloorFocus {...live({ register: { state: 'loading', last: null } })} />);
     expect(rack()).not.toHaveAccessibleName(/\d here/);
+  });
+
+  it('no count while the session\'s marks are still being read', () => {
+    render(<CoachFloorFocus {...live({ runHere: { state: 'loading', ids: new Set() } })} />);
+    expect(rack()).not.toHaveAccessibleName(/\d here/);
+  });
+
+  it('a dial hidden while the list was open (a session started): focus goes to the other button', () => {
+    render(<CoachFloorFocus {...props()} />);
+    const dial = screen.getByRole('button', { name: /^Readings: / });
+    fireEvent.click(dial);
+    (dial as HTMLElement & { checkVisibility: () => boolean }).checkVisibility = () => false;
+    fireEvent.click(within(screen.getByRole('region', { name: 'Readings' })).getByRole('button', { name: 'Back to the plan' }));
+    expect(screen.getByRole('button', { name: "Today's readings" })).toHaveFocus();
   });
 
   it('closing the list returns to the button that opened it', () => {
