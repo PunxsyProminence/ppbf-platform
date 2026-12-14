@@ -67,6 +67,12 @@ import { useTabParam } from './useTabParam';
 import { AthleteCoachReviews } from './AthleteCoachReviews';
 import { SessionDetail } from './RecordDetails';
 
+/** The schedule read from today's gym day on (SCHEDWIN-1); no limit if the day cannot be told, never an empty one. */
+function todaysLimit(): string {
+  const day = gymDayIso();
+  return day ? `?from=${day}` : '';
+}
+
 type TabID = 'my-dashboard' | 'athlete-floor' | 'smart-goals' | 'attempt-log' | 'tracks' | 'assessments' | 'bio-checkin' | 'drill-library' | 'rabbit-holes' | 'message-coach' | 'schedule-session' | 'shadow';
 type GroupID = 'today' | 'development' | 'learn' | 'schedule' | 'shadow';
 
@@ -694,7 +700,8 @@ export function AthleteScheduleView() {
     let live = true;
     (async () => {
       try {
-        const response = await fetch(`${apiBase()}/api/pilot/scheduler`, { method: 'GET', credentials: 'include' });
+        // Upcoming classes, and booked ones until they end (SCHEDWIN-1): from the gym day of this read.
+        const response = await fetch(`${apiBase()}/api/pilot/scheduler${todaysLimit()}`, { method: 'GET', credentials: 'include' });
         const payload = (await response.json().catch(() => null)) as ScheduleReadPayload;
         if (!response.ok || !payload?.ok || !Array.isArray(payload.classes) || !Array.isArray(payload.registrations)) {
           throw new Error('unreadable');

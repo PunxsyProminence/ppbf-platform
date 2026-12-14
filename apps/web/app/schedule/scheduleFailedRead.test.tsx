@@ -31,7 +31,7 @@ function installFetch(schedulerOk: boolean) {
     if (url.endsWith('/api/pilot/auth/session')) {
       return respond({ authenticated: true, role: 'coach', athlete_id: null });
     }
-    if (url.endsWith('/api/pilot/scheduler')) {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) {
       return schedulerOk
         ? respond({ ok: true, role: 'coach', classes: [], registrations: [], coaching_requests: [], attendance: [] })
         : respond({ ok: false, error: 'Failed to load scheduler state' }, false);
@@ -61,7 +61,9 @@ test('an empty scheduler read still says there is nothing yet', async () => {
   installFetch(true);
   render(<SchedulerPage />);
 
-  expect(await screen.findByText('No classes scheduled yet.')).toBeTruthy();
+  // The first read covers the last 14 days and on (SCHEDWIN-1), so "none" speaks only for those days.
+  expect(await screen.findByText(/^No classes from .+ on\.$/)).toBeTruthy();
+  expect(screen.queryByText('No classes scheduled yet.')).toBeNull();
   expect(screen.getByText('No coaching requests yet.')).toBeTruthy();
   expect(screen.queryByText(/could not be loaded/)).toBeNull();
 });

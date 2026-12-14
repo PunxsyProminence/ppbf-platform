@@ -59,7 +59,7 @@ function installFetchMock(registerResponse: unknown): jest.Mock {
       return jsonResponse({ items: athletes });
     }
 
-    if (url.endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
       const body = JSON.parse(String(init.body)) as { action?: string };
       if (body.action === 'register_class') {
         return jsonResponse(registerResponse);
@@ -67,7 +67,7 @@ function installFetchMock(registerResponse: unknown): jest.Mock {
       throw new Error(`Unexpected POST action: ${body.action}`);
     }
 
-    if (url.endsWith('/api/pilot/scheduler')) {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) {
       return jsonResponse({
         ok: true,
         role: 'coach',

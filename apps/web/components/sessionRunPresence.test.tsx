@@ -619,7 +619,7 @@ describe('a tied session also shows the class register', () => {
       if (call.url.endsWith('/api/pilot/auth/session')) {
         throw new Error('No session check in this test: the queue does not keep saves');
       }
-      if (call.url === SCHEDULER) {
+      if (call.url.split('?')[0] === SCHEDULER) {
         if (call.method !== 'GET') throw new Error('this screen never writes the register through the scheduler route');
         registerReads += 1;
         return registerAnswer();
@@ -643,6 +643,20 @@ describe('a tied session also shows the class register', () => {
   const registerText = () =>
     screen.getByText((_content, el) => el?.tagName === 'P' && /Class register read at/.test(el.textContent ?? '')).textContent ?? '';
   const rowOf = (name: string) => rows().find((row) => row.querySelector('.font-semibold')?.textContent === name)!;
+
+  test("the register read asks for the tied class alone, never the gym's whole schedule (SCHEDWIN-1)", async () => {
+    const asked: string[] = [];
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      if (String(input).split('?')[0] !== SCHEDULER) return read([]);
+      asked.push(String(input));
+      return register([onRegister('ath-1', 'self')]);
+    }) as unknown as typeof fetch;
+    await act(async () => {
+      render(<SessionRunPresence runId="ssrun 1" tied classId="class 1/a" />);
+    });
+    expect(asked.length).toBeGreaterThan(0);
+    for (const url of asked) expect(url).toBe(`${SCHEDULER}?class_id=class%201%2Fa`);
+  });
 
   test('those the register has Present and not marked here are listed after those marked, each with how it was marked', async () => {
     serveTied([BEN], () => register([
@@ -835,7 +849,7 @@ describe('a tied session also shows the class register', () => {
     let releaseSecond: (response: Response) => void = () => {};
     registerReads = 0;
     global.fetch = jest.fn(async (input: RequestInfo | URL) => {
-      if (String(input) !== SCHEDULER) return read([]);
+      if (String(input).split('?')[0] !== SCHEDULER) return read([]);
       registerReads += 1;
       if (registerReads === 1) return register([onRegister('ath-1', 'self')]);
       return new Promise<Response>((resolve) => { releaseSecond = resolve; });
@@ -866,7 +880,7 @@ describe('a tied session also shows the class register', () => {
     let releaseOld: (response: Response) => void = () => {};
     registerReads = 0;
     global.fetch = jest.fn(async (input: RequestInfo | URL) => {
-      if (String(input) !== SCHEDULER) return read([]);
+      if (String(input).split('?')[0] !== SCHEDULER) return read([]);
       registerReads += 1;
       if (registerReads === 1) return new Promise<Response>((resolve) => { releaseOld = resolve; });
       return register([onRegister('ath-2', 'self', { class_id: 'class-2' })]);

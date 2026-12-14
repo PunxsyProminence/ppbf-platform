@@ -62,7 +62,7 @@ function installFetchMock(registerReplies: RegisterReply[]): void {
       return reply(200, { authenticated: true, role: 'athlete', athlete_id: 'athlete-1' });
     }
 
-    if (url.endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
       const body = JSON.parse(String(init.body)) as { action?: string };
       const next = queue.shift();
       if (body.action !== 'register_class' || !next) {
@@ -71,7 +71,7 @@ function installFetchMock(registerReplies: RegisterReply[]): void {
       return reply(next.status, next.payload);
     }
 
-    if (url.endsWith('/api/pilot/scheduler')) {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) {
       return reply(200, {
         ok: true,
         role: 'athlete',

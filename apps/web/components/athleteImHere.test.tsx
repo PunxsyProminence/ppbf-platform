@@ -12,6 +12,8 @@ import path from 'node:path';
 import type { ReactNode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { gymDayIso } from '@/src/lib/gymTime';
+
 import AthleteImHere, { todaysClassesFor, todaysOpenClassesFor, useTodaySchedulerRead } from './AthleteImHere';
 
 jest.mock('next/link', () => ({
@@ -96,6 +98,14 @@ test("a class today the athlete is registered for offers I'm here, and pressing 
   expect(posts[0].body).toEqual({ action: 'attendance_checkin', class_id: 'cls_today', athlete_id: 'ath_1', status: 'present' });
   expect(await screen.findByText('You are marked here. Your coach can see it.')).toBeTruthy();
   expect(screen.queryByRole('button', { name: "I'm here" })).toBeNull();
+});
+
+test("the card's read asks for today's gym day on, not the gym's whole history (SCHEDWIN-1)", async () => {
+  const calls = serve(REGISTERED);
+  await mount();
+  const reads = calls.filter((call) => call.method === 'GET' && call.url.includes('/api/pilot/scheduler'));
+  expect(reads.length).toBeGreaterThan(0);
+  for (const read of reads) expect(read.url).toMatch(new RegExp(`/api/pilot/scheduler\\?from=${gymDayIso()}$`));
 });
 
 test('two presses in one tick send one check-in', async () => {

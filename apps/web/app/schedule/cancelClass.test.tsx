@@ -57,10 +57,10 @@ function installFetchMock(role: 'coach' | 'athlete' | 'organization_admin' | 'ad
       return json({ items: [{ athlete_id: 'athlete-1', full_name: 'My Athlete' }] });
     }
     if (url.endsWith('/api/pilot/admin/staff')) return json({ ok: true, members: [] });
-    if (url.endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
       return json({ ok: true, class_id: 'upcoming', status: 'cancelled' });
     }
-    if (url.endsWith('/api/pilot/scheduler')) {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) {
       return json({ ok: true, role, classes, registrations: [], coaching_requests: [], attendance: [] });
     }
     throw new Error(`Unexpected fetch: ${url}`);
@@ -71,7 +71,7 @@ function installFetchMock(role: 'coach' | 'athlete' | 'organization_admin' | 'ad
 
 function posts(fetchMock: jest.Mock): Record<string, unknown>[] {
   return fetchMock.mock.calls
-    .filter(([url, init]) => String(url).endsWith('/api/pilot/scheduler') && (init as RequestInit | undefined)?.method === 'POST')
+    .filter(([url, init]) => String(url).split('?')[0].endsWith('/api/pilot/scheduler') && (init as RequestInit | undefined)?.method === 'POST')
     .map(([, init]) => JSON.parse(String((init as RequestInit).body)) as Record<string, unknown>);
 }
 
@@ -269,7 +269,7 @@ describe('Cancel Class (#1536)', () => {
       const url = String(input);
       const json = (payload: unknown) => Promise.resolve({ ok: true, json: () => Promise.resolve(payload) } as Response);
       if (url.endsWith('/api/pilot/auth/session')) return json({ authenticated: true, role: 'athlete', athlete_id: 'athlete-1' });
-      if (url.endsWith('/api/pilot/scheduler')) {
+      if (url.split('?')[0].endsWith('/api/pilot/scheduler')) {
         return json({
           ok: true,
           role: 'athlete',

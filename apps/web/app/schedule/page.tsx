@@ -7,8 +7,10 @@ import RoleSessionGate from '@/components/RoleSessionGate';
 import type { ClubRole } from '@/components/roleRoutes';
 import { apiBase } from '@/lib/apiBase';
 import {
+  addGymDays,
   formatGymClock24,
   formatGymCustom,
+  formatGymDay,
   formatGymDateNumeric,
   formatGymStamp,
   formatGymTimeOfDay,
@@ -145,6 +147,12 @@ function coachingRequestStatusText(item: SchedulerCoachingRequest, nowMs: number
    if it fails too, the page keeps what it shows and the "did not go through" words stay, rather
    than being replaced by a failed read's (loadSchedulerState, REREAD-2). */
 const LOST_ANSWER_REREAD = { quiet: true, background: true } as const;
+
+/* HOW FAR BACK THE PAGE READS AT ONCE (SCHEDWIN-1; App Overwatch Q3 = A on #2770): the last 14
+   days of classes, every class still to come, and every coaching request. "Show older classes"
+   reads the whole history, and every later read of that visit asks for the whole history too, so a
+   class opened from the older days does not drop off when the page reads again after a save. */
+const SCHEDULE_RECENT_DAYS = 14;
 
 /* SCHED-1 22B-F1: the approve form's start box starts at the family's
    preferred time, written as a datetime-local value on the gym's clock -- the
@@ -592,6 +600,14 @@ export default function SchedulerPage() {
   const [registrations, setRegistrations] = useState<SchedulerRegistration[]>([]);
   const [coachingRequests, setCoachingRequests] = useState<SchedulerCoachingRequest[]>([]);
   const [attendance, setAttendance] = useState<SchedulerAttendance[]>([]);
+  /* The first gym day the lists on screen were read from (SCHEDWIN-1), or null when they hold the
+     whole history. Set with the lists, from the same answer, so no line on the page speaks for a
+     day it did not read. */
+  const [readFromDay, setReadFromDay] = useState<string | null>(null);
+  const readFromDayRef = useRef<string | null>(null);
+  // Set once "Show older classes" is pressed; from then on every read of this visit asks for all.
+  const wantOlder = useRef(false);
+  const [olderRead, setOlderRead] = useState<'idle' | 'reading' | 'failed'>('idle');
 
   const [loading, setLoading] = useState(true);
   // True while a re-read after an action is in flight (F-167): the lists on
@@ -789,12 +805,22 @@ export default function SchedulerPage() {
       setRole(auth.role);
       setAthleteId(auth.athlete_id ?? '');
 
-      const schedulerRes = await fetch(`${apiBase()}/api/pilot/scheduler`, { method: 'GET', credentials: 'include' });
+      // The last 14 gym days and on, unless the older classes were asked for (SCHEDWIN-1).
+      const askedFrom = wantOlder.current ? null : gymDayIso(addGymDays(new Date(readAt), -SCHEDULE_RECENT_DAYS));
+      const schedulerRes = await fetch(
+        `${apiBase()}/api/pilot/scheduler${askedFrom ? `?from=${askedFrom}` : ''}`,
+        { method: 'GET', credentials: 'include' },
+      );
       const scheduler = (await schedulerRes.json().catch(() => null)) as (SchedulerResponse & { error?: string }) | null;
       if (!schedulerRes.ok || !scheduler?.ok) {
         throw new Error(scheduler?.error || 'The schedule could not be loaded just now.');
       }
+      // A limited answer that lands after the older classes were asked for is not put on screen:
+      // it would take them away again. The read that asked for them puts its own answer there.
+      if (askedFrom && wantOlder.current) return;
 
+      setReadFromDay(askedFrom);
+      readFromDayRef.current = askedFrom;
       setClasses(scheduler.classes || []);
       lastReadClasses.current = scheduler.classes || [];
       setRegistrations(scheduler.registrations || []);
@@ -938,6 +964,15 @@ export default function SchedulerPage() {
     await loadSchedulerState({ quiet: true, background: true });
   }, [coachRereadsOnReturn, loadSchedulerState]);
   useRereadOnReturn(rereadForCoach);
+
+  /* Show older classes (SCHEDWIN-1): the whole history, for every role whose page holds a limited
+     list. A read that does not land keeps the list on screen and says the older ones did not load. */
+  const showOlderClasses = useCallback(async () => {
+    wantOlder.current = true;
+    setOlderRead('reading');
+    await loadSchedulerState(LOST_ANSWER_REREAD);
+    setOlderRead(readFromDayRef.current === null ? 'idle' : 'failed');
+  }, [loadSchedulerState]);
 
   // The plan named by ?plan= (ClassPlan above), until it is dropped. planRead: undefined while it
   // is read, null when it could not be read, so the class is scheduled without one.
@@ -1579,18 +1614,43 @@ export default function SchedulerPage() {
   /* The session an approved request booked (SCHED-2 31B-F2): its time is the booked one, which
      the office may have moved from the preferred time. A family holds only its own (the
      server's familyClasses), staff hold every class; without it the line keeps the preferred time. */
+  // The first day the lists were read from, in the gym's words, or null for the whole history.
+  const readFromWords = readFromDay ? formatGymDay(readFromDay) : null;
   const requestTimeLine = (request: SchedulerCoachingRequest): string => {
     const booked = request.status === 'approved'
       ? classes.find((x) => x.coaching_request_id === request.request_id)
       : undefined;
-    return booked
-      ? `Booked: ${formatGymStamp(booked.start_at)}${booked.status === 'cancelled' ? ' (cancelled)' : ''}`
-      : `Preferred: ${formatGymStamp(request.preferred_at)}`;
+    if (booked) return `Booked: ${formatGymStamp(booked.start_at)}${booked.status === 'cancelled' ? ' (cancelled)' : ''}`;
+    const preferred = `Preferred: ${formatGymStamp(request.preferred_at)}`;
+    /* A limited read (SCHEDWIN-1) holds no session from before its first day, so an approved
+       request's booked time, if it has one, may be with the older classes (App Overwatch on #2770). */
+    return request.status === 'approved' && readFromWords
+      ? `${preferred}. Any booked time before ${readFromWords} shows with the older classes.`
+      : preferred;
   };
   const classTitleById = (classId: string): string => {
     const found = classes.find((x) => x.class_id === classId);
     return (found && classTitle(found)) || classId;
   };
+  /* What a limited list says about itself, and the way to the older days (SCHEDWIN-1). Drawn under
+     the class list for every role, and under the records, whenever the page holds a limited list.
+     PROPOSED copy. */
+  const olderClassesOffer = (what: string) => (readFromWords ? (
+    <div className="mt-[var(--s3)] space-y-[var(--s2)]">
+      <p className="t-muted">{`${what} from ${readFromWords} on.`}</p>
+      {olderRead === 'failed' ? (
+        <p className="t-muted" role="status">The older classes could not be loaded just now.</p>
+      ) : null}
+      <button
+        type="button"
+        onClick={() => void showOlderClasses()}
+        disabled={olderRead === 'reading'}
+        className="btn btn--ghost"
+      >
+        {olderRead === 'reading' ? 'Loading older classes…' : 'Show older classes'}
+      </button>
+    </div>
+  ) : null);
   const classWhenById = (classId: string): string => {
     const found = classes.find((x) => x.class_id === classId);
     const start = found ? formatGymStamp(found.start_at) : null;
@@ -1978,7 +2038,7 @@ export default function SchedulerPage() {
                 ) : classes.length === 0 ? (
                   // PROPOSED copy while a re-read is in flight (F-167).
                   <p className="t-muted mt-[var(--s3)]" role={refreshing ? 'status' : undefined}>
-                    {refreshing ? 'Updating the list…' : 'No classes scheduled yet.'}
+                    {refreshing ? 'Updating the list…' : readFromWords ? `No classes from ${readFromWords} on.` : 'No classes scheduled yet.'}
                   </p>
                 ) : (
                   <>
@@ -1997,6 +2057,7 @@ export default function SchedulerPage() {
                     ) : null}
                   </>
                 )}
+                {!schedulerFailed ? olderClassesOffer('Showing classes') : null}
               </section>
 
               <section className="grid gap-4 lg:grid-cols-2">
@@ -2514,7 +2575,9 @@ export default function SchedulerPage() {
                   ) : null}
                 </article>
 
-                {viewerIsAdult && !schedulerFailed && !scheduleReadFailed && registrations.length === 0 && attendance.length === 0 ? null : (
+                {/* Hidden for an adult with nothing on record, but not on a limited list: their records
+                    may be with the older classes (SCHEDWIN-1, App Overwatch on #2770). */}
+                {viewerIsAdult && !schedulerFailed && !scheduleReadFailed && !readFromWords && registrations.length === 0 && attendance.length === 0 ? null : (
                 <article className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
                   {/* Titled by what it lists for staff (CF-26; Overwatch Q2 = A on #2043):
                       a coach has nothing to review here. The family title is unchanged. */}
@@ -2530,7 +2593,11 @@ export default function SchedulerPage() {
                     {schedulerFailed ? (
                       <p className="t-muted">Records could not be loaded just now.</p>
                     ) : scheduleReadFailed ? null : registrations.length === 0 && attendance.length === 0 ? (
-                      <p className="t-muted">No registration or attendance records visible for your role.</p>
+                      <p className="t-muted">
+                        {readFromWords
+                          ? `No registration or attendance records from ${readFromWords} on.`
+                          : 'No registration or attendance records visible for your role.'}
+                      </p>
                     ) : null}
 
                     {registrations.map((item) => (
@@ -2609,6 +2676,7 @@ export default function SchedulerPage() {
                       </div>
                     ))}
                   </div>
+                  {!schedulerFailed ? olderClassesOffer('Showing records') : null}
                 </article>
                 )}
               </section>

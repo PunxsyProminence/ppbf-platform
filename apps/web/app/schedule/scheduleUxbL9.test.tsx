@@ -64,11 +64,11 @@ function install({ role = 'coach', schedulerBroken, reloadHangs, post = 'ok', au
     }
     if (url.endsWith('/api/pilot/athletes/list')) return json({ items: [{ athlete_id: 'athlete-1', full_name: 'My Athlete' }] });
     if (url.endsWith('/api/pilot/admin/staff')) return json({ ok: true, members: MEMBERS });
-    if (url.endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
       if (post === 'broken') return notJson();
       return post === 'refused' ? json({ ok: false, error: 'This class was cancelled.' }, false) : json({ ok: true });
     }
-    if (url.endsWith('/api/pilot/scheduler')) {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) {
       schedulerGets += 1;
       if (reloadHangs && schedulerGets > 1) return new Promise<Response>(() => {});
       if (schedulerBroken?.()) {
@@ -85,7 +85,7 @@ function install({ role = 'coach', schedulerBroken, reloadHangs, post = 'ok', au
 
 function posts(fetchMock: jest.Mock): Record<string, unknown>[] {
   return fetchMock.mock.calls
-    .filter(([url, init]) => String(url).endsWith('/api/pilot/scheduler') && (init as RequestInit | undefined)?.method === 'POST')
+    .filter(([url, init]) => String(url).split('?')[0].endsWith('/api/pilot/scheduler') && (init as RequestInit | undefined)?.method === 'POST')
     .map(([, init]) => JSON.parse(String((init as RequestInit).body)) as Record<string, unknown>);
 }
 

@@ -77,7 +77,7 @@ function install(ownRead: OwnRead) {
     const json = (payload: unknown, ok = true) =>
       Promise.resolve({ ok, json: () => Promise.resolve(payload) } as Response);
     if (url.endsWith('/api/pilot/auth/session')) return json({ authenticated: true, role: 'athlete', athlete_id: OWN_ID });
-    if (url.endsWith('/api/pilot/scheduler')) return json(scheduler);
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) return json(scheduler);
     if (url.endsWith('/api/pilot/athletes/get')) {
       if (ownRead === 'fails') return json({ error: 'nope' }, false);
       if (ownRead === 'not-found') return json({ found: false });

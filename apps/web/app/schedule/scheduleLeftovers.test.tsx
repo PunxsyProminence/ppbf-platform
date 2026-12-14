@@ -61,7 +61,7 @@ function install(role: Role, classes: ReturnType<typeof classRow>[]): jest.Mock 
     if (url.endsWith('/api/pilot/athletes/list')) {
       return json({ items: [{ athlete_id: 'athlete-1', full_name: 'Jordan Price' }, { athlete_id: 'athlete-2', full_name: 'Casey Ruiz' }] });
     }
-    if (url.endsWith('/api/pilot/scheduler')) {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) {
       return json({ ok: true, role, classes, registrations: [], coaching_requests: [], attendance: [] });
     }
     throw new Error(`Unexpected fetch: ${url}`);
@@ -181,7 +181,7 @@ test('a family with no class today reads one sentence instead of pickers with no
 test('a family whose schedule could not be read is not told there is no class today', async () => {
   install('parent', []);
   const base = global.fetch as jest.Mock;
-  global.fetch = jest.fn((input: RequestInfo | URL) => (String(input).endsWith('/api/pilot/scheduler')
+  global.fetch = jest.fn((input: RequestInfo | URL) => (String(input).split('?')[0].endsWith('/api/pilot/scheduler')
     ? Promise.resolve({ ok: false, json: () => Promise.resolve({ ok: false, error: 'down' }) } as Response)
     : base(input))) as unknown as typeof fetch;
   await act(async () => {

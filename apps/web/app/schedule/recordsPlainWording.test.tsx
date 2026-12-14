@@ -71,7 +71,7 @@ function install(payload: Record<string, unknown>) {
     const json = (body: unknown) => Promise.resolve({ ok: true, json: () => Promise.resolve(body) } as Response);
     if (url.endsWith('/api/pilot/auth/session')) return json({ authenticated: true, role: 'parent', athlete_id: null });
     if (url.endsWith('/api/pilot/athletes/list')) return json({ items: [{ athlete_id: 'athlete-1', full_name: 'Jordan Price' }] });
-    if (url.endsWith('/api/pilot/scheduler')) {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) {
       return json({ ok: true, role: 'parent', classes: [CLASS], registrations: [], coaching_requests: [], attendance: [], ...payload });
     }
     if (url.includes('/api/pilot/')) return json({ ok: true, items: [] });

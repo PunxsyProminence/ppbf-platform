@@ -48,7 +48,7 @@ function install(role: 'parent' | 'organization_admin', coachingRequests: Return
     const json = (payload: unknown) => Promise.resolve({ ok: true, json: () => Promise.resolve(payload) } as Response);
     if (url.endsWith('/api/pilot/auth/session')) return json({ authenticated: true, role, athlete_id: null });
     if (url.endsWith('/api/pilot/athletes/list')) return json({ items: [{ athlete_id: 'athlete-1', full_name: 'Jordan Price' }] });
-    if (url.endsWith('/api/pilot/scheduler')) {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) {
       return json({ ok: true, role, classes: [], registrations: [], coaching_requests: coachingRequests, attendance: [] });
     }
     if (url.includes('/api/pilot/')) return json({ ok: true, items: [] });

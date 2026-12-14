@@ -71,7 +71,7 @@ function install(role: 'coach' | 'admin' | 'organization_admin' | 'parent' | 'at
       return json({ authenticated: true, role, athlete_id: role === 'athlete' ? 'athlete-1' : null });
     }
     if (url.endsWith('/api/pilot/athletes/list')) return json({ items: ATHLETES });
-    if (url.endsWith('/api/pilot/scheduler')) {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) {
       return json({
         ok: true,
         role,

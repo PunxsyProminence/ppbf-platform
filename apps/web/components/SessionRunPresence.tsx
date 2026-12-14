@@ -354,7 +354,12 @@ export default function SessionRunPresence({
     latestRegisterRead.current = ticket;
     if (!quiet) setRegisterBusy(true);
     try {
-      const response = await fetch(`${apiBase()}/api/pilot/scheduler`, { method: 'GET', credentials: 'include', signal });
+      // One class's register (SCHEDWIN-1, App Overwatch change 1 on #2770): only the tied class, whatever
+      // day the session started, so a session left open over a weekend still reads its register.
+      const response = await fetch(
+        `${apiBase()}/api/pilot/scheduler?class_id=${encodeURIComponent(registerClassId)}`,
+        { method: 'GET', credentials: 'include', signal },
+      );
       const payload = (await response.json().catch(() => null)) as unknown;
       const present = response.ok ? registerPresent(payload, registerClassId) : null;
       if (!present) throw new Error('unreadable');

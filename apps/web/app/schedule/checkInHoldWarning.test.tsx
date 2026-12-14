@@ -71,14 +71,14 @@ function installFetchMock(checkInAnswer: Record<string, unknown>): jest.Mock {
     if (url.endsWith('/api/pilot/athletes/list')) {
       return jsonResponse({ items: athletes });
     }
-    if (url.endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
       const body = JSON.parse(String(init.body)) as { action?: string };
       if (body.action === 'attendance_checkin') {
         return jsonResponse({ ok: true, class_id: 'class-1', athlete_id: 'athlete-1', ...checkInAnswer });
       }
       throw new Error(`Unexpected POST action: ${body.action}`);
     }
-    if (url.endsWith('/api/pilot/scheduler')) {
+    if (url.split('?')[0].endsWith('/api/pilot/scheduler')) {
       return jsonResponse({ ok: true, role: 'coach', classes, registrations: [], coaching_requests: [], attendance: [] });
     }
     throw new Error(`Unexpected fetch: ${url}`);
@@ -184,7 +184,7 @@ describe('attendance check-in on a held athlete', () => {
     });
     const original = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input).endsWith('/api/pilot/scheduler') && init?.method === 'POST') return answered;
+      if (String(input).split('?')[0].endsWith('/api/pilot/scheduler') && init?.method === 'POST') return answered;
       return original(input, init);
     });
 
@@ -217,7 +217,7 @@ describe('attendance check-in on a held athlete', () => {
       const url = String(input);
       if (url.endsWith('/api/pilot/auth/session')) return jsonResponse({ authenticated: true, role: 'coach', athlete_id: null });
       if (url.endsWith('/api/pilot/athletes/list')) return jsonResponse({ items: athletes });
-      if (url.endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
+      if (url.split('?')[0].endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
         return jsonResponse({ ok: true, class_id: 'class-1', athlete_id: 'athlete-1' });
       }
       return jsonResponse({ ok: true, role: 'coach', classes, registrations: [], coaching_requests: [], attendance: [] });
