@@ -16,22 +16,77 @@ interface ComplianceViolation {
   severity: 'critical' | 'high' | 'medium' | 'low';
   status: 'new' | 'acknowledged' | 'escalated' | 'resolved' | 'dismissed';
   created_at: string;
-  description?: string;
   // Filled by the list read; null when the athlete or rule row is not on file,
   // and then the id is what there is to show.
   athlete_name?: string | null;
   rule_name?: string | null;
+  // Where the record came from, as one fact. The stored details never reach
+  // this page.
+  filed_from_film_study?: boolean;
 }
 
-// The status tabs. 'all' is the register as loaded; every other tab asks the
-// server for that status alone, so a dismissed record older than the newest
-// rows of the whole register is still reachable from its own tab.
+// The status tabs. 'all' is the whole register; every other tab asks the
+// server for that status alone. Severity is asked of the server too, so a
+// filter never searches only the rows already loaded.
 const STATUS_TABS = ['all', 'new', 'acknowledged', 'escalated', 'resolved', 'dismissed'] as const;
+const SEVERITIES = ['critical', 'high', 'medium', 'low'] as const;
 
-function violationsUrl(status: string): string {
-  const base = `${apiBase()}/api/pilot/compliance/violations`;
-  return status === 'all' ? base : `${base}?status=${encodeURIComponent(status)}`;
+interface View {
+  status: string;
+  severity: string;
 }
+
+function violationsUrl(params: Record<string, string | undefined>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== 'all') search.set(key, value);
+  }
+  const query = search.toString();
+  return `${apiBase()}/api/pilot/compliance/violations${query ? `?${query}` : ''}`;
+}
+
+const inView = (v: ComplianceViolation, view: View) =>
+  (view.status === 'all' || v.status === view.status) && (view.severity === 'all' || v.severity === view.severity);
+
+// A send that has not answered in this long is given up as "not known", so a
+// dead connection cannot hold a dialog shut.
+const SEND_TIMEOUT_MS = 30_000;
+
+async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SEND_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...init, credentials: 'include', signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// What a send's answer means. Only a 4xx is a refusal; a 5xx, a dropped
+// connection or a timeout leaves it not known whether the change was made.
+type SendOutcome = { kind: 'done' } | { kind: 'refused'; error: string } | { kind: 'unknown' };
+
+async function send(url: string, method: string, body: unknown): Promise<SendOutcome> {
+  try {
+    const res = await fetchWithTimeout(url, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (res.ok) return { kind: 'done' };
+    if (res.status >= 400 && res.status < 500) {
+      const payload = (await res.json().catch(() => ({}))) as { error?: string };
+      return { kind: 'refused', error: payload.error || '' };
+    }
+    return { kind: 'unknown' };
+  } catch {
+    return { kind: 'unknown' };
+  }
+}
+
+// What one row's re-read found: the row as the server has it, no row (it has
+// left this register read), or no answer.
+type RowRead = { kind: 'row'; row: ComplianceViolation } | { kind: 'gone' } | { kind: 'failed' };
 
 const athleteLabel = (v: ComplianceViolation) => v.athlete_name || v.athlete_id;
 const ruleLabel = (v: ComplianceViolation) => v.rule_name || v.rule_id;
@@ -71,29 +126,63 @@ export default function AdminComplianceCenterPage() {
   const [errorMessage, setErrorMessage] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [dataAuthoritative, setDataAuthoritative] = useState(false);
-  // The cap the server applied to this read. The violations route is
-  // `order by created_at desc limit N` (default 50, max 100) and this page
-  // sends no limit, so every figure below covers that newest slice and not
-  // the register. Held in state so the window line quotes the real number
-  // rather than a copy of the default that could drift from it.
+  // The page size the server applied, and where the next older page starts
+  // (null: no older row in this view). Both come from the server; the page
+  // never builds a position from a date it received.
   const [readLimit, setReadLimit] = useState<number | null>(null);
+  const [nextBefore, setNextBefore] = useState<string | null>(null);
+  const [olderLoading, setOlderLoading] = useState(false);
+  const [olderFailed, setOlderFailed] = useState(false);
+  // Rows whose re-read after an action did not answer: each keeps its own
+  // line, and the figures say they may be out of date.
+  const [unreadRows, setUnreadRows] = useState<Set<string>>(new Set());
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [severityFilter, setSeverityFilter] = useState<string>('all');
+
+  // The view the admin is looking at now, readable from an answer to a read
+  // sent before they changed it.
+  const viewRef = useRef<View>({ status: 'all', severity: 'all' });
+  // Every fresh read of the list takes the next number; a list answer (fresh
+  // or "Show older") whose number is no longer the latest is dropped, so an
+  // old view's rows never land on a new one.
+  const listGenRef = useRef(0);
+  // List reads still out, and rows acted on while one was: such a read may
+  // carry the row as it was before the action, so the row is read again once
+  // every list read has landed.
+  const listReadsOutRef = useRef(0);
+  const rowsToRereadRef = useRef<Set<string>>(new Set());
+  // Row reads are numbered per row: an older answer never replaces a newer one.
+  const rowReadSeqRef = useRef<Map<string, number>>(new Map());
+  // Focus after the list changes shape (a row left, or "Show older" went away).
+  const pendingFocusRef = useRef<string | null>(null);
+  const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const listHeadingRef = useRef<HTMLHeadingElement | null>(null);
+
   const [selectedViolation, setSelectedViolation] = useState<ComplianceViolation | null>(null);
+  const [escalateToRole, setEscalateToRole] = useState('organization_admin');
+  const [escalateSending, setEscalateSending] = useState(false);
+  const [escalateMessage, setEscalateMessage] = useState('');
+  // While a send is out, Cancel and Escape do nothing: the dialog holds what
+  // was typed until the server has answered or the send has timed out.
+  const sendingRef = useRef(false);
+  const closeEscalateDialog = useCallback(() => {
+    if (sendingRef.current) return;
+    setSelectedViolation(null);
+    setEscalateToRole('organization_admin');
+    setEscalateMessage('');
+  }, []);
   const escalateModalRef = useDialogFocusTrap<HTMLDivElement>({
     open: selectedViolation !== null,
-    onClose: () => setSelectedViolation(null),
+    onClose: closeEscalateDialog,
   });
-  const [escalateToRole, setEscalateToRole] = useState('organization_admin');
   // Resolving or dismissing a violation on a child's record is a durable
-  // decision with a required reason. It was collected in window.prompt():
-  // browser chrome, no room, no material, no glyph, no kiosk sizing. It now
-  // uses the same dialog shape this page already had -- for Escalate, the
-  // lower-stakes flow of the three.
+  // decision with a required reason, collected in the room's own dialog.
   const [closing, setClosing] = useState<{ violation: ComplianceViolation; action: 'resolve' | 'dismiss' } | null>(null);
   const [closingNote, setClosingNote] = useState('');
   const [noteRefusal, setNoteRefusal] = useState('');
+  const [closeSending, setCloseSending] = useState(false);
   const closeClosingDialog = useCallback(() => {
+    if (sendingRef.current) return;
     setClosing(null);
     setClosingNote('');
     setNoteRefusal('');
@@ -105,9 +194,7 @@ export default function AdminComplianceCenterPage() {
   // Per-row, not a single scalar: a transition in flight on one violation
   // must never disable another row's buttons.
   const [transitioningIds, setTransitioningIds] = useState<Set<string>>(new Set());
-  // Counted from the rows on screen, never held beside them: a tile that is
-  // its own state falls behind the list the moment a re-read sets one and
-  // not the other.
+  // Counted from the rows on screen, never held beside them.
   const metrics = useMemo(
     () => ({
       total: violations.length,
@@ -118,159 +205,291 @@ export default function AdminComplianceCenterPage() {
     }),
     [violations],
   );
-  // The tab the admin is looking at right now, readable from a request that
-  // was sent before they changed it: a re-read after an escalate or a
-  // transition reads the tab showing when it is SENT, not the one that was
-  // showing when the button was pressed.
-  const showingTabRef = useRef(statusFilter);
-  // Every read of the register takes the next number when it is sent, and
-  // only the latest one sent may put rows on the screen. Comparing the tab
-  // NAME was not enough: tab A, then B, then back to A made an old answer
-  // for A acceptable again, and it could land after the newer read of A and
-  // put older rows and counts on screen.
-  const latestReadRef = useRef(0);
-  // True from the moment a tab's own load is sent until some read answers
-  // it. A re-read that overtakes that load has to finish its job (clear
-  // "Loading", or say the list is unavailable), because the load it
-  // overtook will be dropped when it answers.
-  const loadOwedRef = useRef(false);
 
-  // `reconcile` is the quiet re-read after an escalate or a transition: it
-  // shows no "Loading", and when it fails over rows already on screen it
-  // changes nothing, so the action's own outcome message stands.
-  const readTab = useCallback(async (tab: string, reconcile: boolean) => {
-    latestReadRef.current += 1;
-    const generation = latestReadRef.current;
-    if (!reconcile) {
-      loadOwedRef.current = true;
-      setIsLoading(true);
-    }
+  const markUnread = useCallback((id: string, unread: boolean) => {
+    setUnreadRows((prev) => {
+      if (prev.has(id) === unread) return prev;
+      const next = new Set(prev);
+      if (unread) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+
+  // A row leaving the list moves focus to the row after it, or to the
+  // list's heading when it was the last.
+  // Only when focus was on that row or in a dialog opened from it; focus
+  // elsewhere on the page is left where it is.
+  const removeRow = useCallback((id: string) => {
+    const active = document.activeElement;
+    const focusOnRow = Boolean(active && (rowRefs.current.get(id)?.contains(active) || active.closest('[role="dialog"]')));
+    setViolations((rows) => {
+      const index = rows.findIndex((row) => row.violation_id === id);
+      if (index === -1) return rows;
+      if (focusOnRow) pendingFocusRef.current = rows[index + 1]?.violation_id ?? '';
+      return rows.filter((row) => row.violation_id !== id);
+    });
+  }, []);
+
+  // Read one row again, through the same organization, deletion and athlete
+  // scope as the list. Applied to the list only if no newer read of the same
+  // row was sent since; a row that matches the view but is not in the list is
+  // not added. The outcome is returned either way, for the dialog to state.
+  const rereadRow = useCallback(async (id: string): Promise<RowRead> => {
+    const seq = (rowReadSeqRef.current.get(id) ?? 0) + 1;
+    rowReadSeqRef.current.set(id, seq);
+    let outcome: RowRead;
     try {
-      const res = await fetch(violationsUrl(tab), { credentials: 'include' });
+      const res = await fetchWithTimeout(violationsUrl({ violation_id: id }), {});
+      if (!res.ok) throw new Error('row read failed');
+      const data = (await res.json()) as { items?: ComplianceViolation[] };
+      const row = (data.items ?? []).find((item) => item.violation_id === id);
+      outcome = row ? { kind: 'row', row } : { kind: 'gone' };
+    } catch {
+      outcome = { kind: 'failed' };
+    }
+    if (rowReadSeqRef.current.get(id) !== seq) return outcome;
+    if (outcome.kind === 'failed') {
+      markUnread(id, true);
+      return outcome;
+    }
+    markUnread(id, false);
+    if (outcome.kind === 'row' && inView(outcome.row, viewRef.current)) {
+      const fresh = outcome.row;
+      setViolations((rows) => rows.map((row) => (row.violation_id === id ? fresh : row)));
+    } else {
+      removeRow(id);
+    }
+    return outcome;
+  }, [markUnread, removeRow]);
+
+  // After an action has answered: read the row now, and again once every
+  // list read that was out has landed, since that read may carry the row as
+  // it was before the action.
+  const settleRow = useCallback((id: string): Promise<RowRead> => {
+    if (listReadsOutRef.current > 0) rowsToRereadRef.current.add(id);
+    return rereadRow(id);
+  }, [rereadRow]);
+
+  const listReadLanded = useCallback(() => {
+    listReadsOutRef.current -= 1;
+    if (listReadsOutRef.current > 0) return;
+    const ids = [...rowsToRereadRef.current];
+    rowsToRereadRef.current.clear();
+    for (const id of ids) void rereadRow(id);
+  }, [rereadRow]);
+
+  // A fresh read of the view: on entry, and each time the status tab or the
+  // severity changes. It starts a new list.
+  const readView = useCallback(async (view: View) => {
+    listGenRef.current += 1;
+    const generation = listGenRef.current;
+    listReadsOutRef.current += 1;
+    setIsLoading(true);
+    setOlderLoading(false);
+    try {
+      const res = await fetch(violationsUrl({ status: view.status, severity: view.severity }), { credentials: 'include' });
       if (!res.ok) {
         throw new Error('Unable to load compliance violations');
       }
-
-      const data = (await res.json()) as { items?: ComplianceViolation[]; limit?: number };
-      if (generation !== latestReadRef.current) return;
-      setViolations(data.items ?? []);
-      setReadLimit(typeof data.limit === 'number' ? data.limit : null);
-      setDataAuthoritative(true);
-      if (!reconcile) setErrorMessage('');
+      const data = (await res.json()) as { items?: ComplianceViolation[]; limit?: number; next_before?: string | null };
+      if (generation === listGenRef.current) {
+        setViolations(data.items ?? []);
+        setReadLimit(typeof data.limit === 'number' ? data.limit : null);
+        setNextBefore(typeof data.next_before === 'string' ? data.next_before : null);
+        setDataAuthoritative(true);
+        setOlderFailed(false);
+        setUnreadRows(new Set());
+        setErrorMessage('');
+        setIsLoading(false);
+      }
     } catch (error) {
-      if (generation !== latestReadRef.current) return;
-      if (reconcile && !loadOwedRef.current) return;
-      const message = error instanceof Error ? error.message : 'Unable to load violations';
-      setDataAuthoritative(false);
-      setViolations([]);
-      setReadLimit(null);
-      // A re-read standing in for a load keeps the action's message if there is one.
-      setErrorMessage((current) => (reconcile && current ? current : message));
+      if (generation === listGenRef.current) {
+        setDataAuthoritative(false);
+        setViolations([]);
+        setReadLimit(null);
+        setNextBefore(null);
+        setErrorMessage(error instanceof Error ? error.message : 'Unable to load violations');
+        setIsLoading(false);
+      }
     }
-    loadOwedRef.current = false;
-    setIsLoading(false);
-  }, []);
+    listReadLanded();
+  }, [listReadLanded]);
 
-  // Load violations: on entry, and again each time the status tab changes.
   useEffect(() => {
     void (async () => {
-      await readTab(statusFilter, false);
+      await readView({ status: statusFilter, severity: severityFilter });
     })();
-  }, [statusFilter, readTab]);
+  }, [statusFilter, severityFilter, readView]);
 
-  const getFilteredViolations = () => {
-    return violations.filter((v) => {
-      const statusMatch = statusFilter === 'all' || v.status === statusFilter;
-      const severityMatch = severityFilter === 'all' || v.severity === severityFilter;
-      return statusMatch && severityMatch;
-    });
+  const changeView = (next: View) => {
+    viewRef.current = next;
+    setStatusFilter(next.status);
+    setSeverityFilter(next.severity);
   };
+
+  // "Show older": the next page after the server's own position, appended.
+  // A row already shown is not shown twice.
+  const readOlder = async () => {
+    if (!nextBefore || olderLoading) return;
+    const generation = listGenRef.current;
+    const view = viewRef.current;
+    listReadsOutRef.current += 1;
+    setOlderLoading(true);
+    try {
+      const res = await fetch(
+        violationsUrl({ status: view.status, severity: view.severity, before: nextBefore }),
+        { credentials: 'include' },
+      );
+      if (!res.ok) throw new Error('older read failed');
+      const data = (await res.json()) as { items?: ComplianceViolation[]; next_before?: string | null };
+      if (generation === listGenRef.current) {
+        const more = data.items ?? [];
+        const following = typeof data.next_before === 'string' ? data.next_before : null;
+        setViolations((rows) => {
+          const shown = new Set(rows.map((row) => row.violation_id));
+          const added = more.filter((row) => !shown.has(row.violation_id));
+          if (!following && added.length > 0) pendingFocusRef.current = added[0].violation_id;
+          return [...rows, ...added];
+        });
+        setNextBefore(following);
+        setOlderFailed(false);
+        setOlderLoading(false);
+      }
+    } catch {
+      if (generation === listGenRef.current) {
+        setOlderFailed(true);
+        setOlderLoading(false);
+      }
+    }
+    listReadLanded();
+  };
+
+  // Applied once no dialog is open: a dialog keeps focus while it is up, and
+  // when it closes this runs after the dialog has handed focus back to a
+  // button that may no longer be on the page.
+  const dialogOpen = closing !== null || selectedViolation !== null;
+  useEffect(() => {
+    const target = pendingFocusRef.current;
+    if (target === null || dialogOpen) return;
+    pendingFocusRef.current = null;
+    const element = target ? rowRefs.current.get(target) : null;
+    (element ?? listHeadingRef.current)?.focus();
+  }, [violations, dialogOpen]);
+
+  // What the record says, after an answer that was a refusal or not known.
+  // Never that the admin's own reason was saved: another admin may have
+  // closed it.
+  const recordSays = (read: RowRead, before: ComplianceViolation['status'], offerRetry: boolean): string => {
+    if (read.kind === 'failed') return 'It could not be read again. Reload to see the record.';
+    if (read.kind === 'gone') return 'It is no longer on this list.';
+    if (read.row.status !== before) return `The record now says ${read.row.status}.`;
+    return `The record still says ${read.row.status}.${offerRetry ? ' You can try again.' : ''}`;
+  };
+
+  const markTransitioning = (id: string, on: boolean) =>
+    setTransitioningIds((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
 
   const handleEscalate = async () => {
-    if (!selectedViolation) return;
-
-    try {
-      const res = await fetch(`${apiBase()}/api/pilot/compliance/escalate`, {
-        credentials: 'include',
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          violation_id: selectedViolation.violation_id,
-          escalated_to_role: escalateToRole,
-        }),
-      });
-
-      if (!res.ok) throw new Error('Failed to escalate violation');
-
-      setSelectedViolation(null);
-      setEscalateToRole('organization_admin');
-    } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : 'Failed to escalate violation');
+    if (!selectedViolation || sendingRef.current) return;
+    const violation = selectedViolation;
+    sendingRef.current = true;
+    setEscalateSending(true);
+    setEscalateMessage('');
+    markTransitioning(violation.violation_id, true);
+    const outcome = await send(`${apiBase()}/api/pilot/compliance/escalate`, 'POST', {
+      violation_id: violation.violation_id,
+      escalated_to_role: escalateToRole,
+    });
+    if (outcome.kind === 'done') {
+      sendingRef.current = false;
+      setEscalateSending(false);
+      markTransitioning(violation.violation_id, false);
+      closeEscalateDialog();
+      void settleRow(violation.violation_id);
       return;
     }
-    // Re-read the tab that is showing now.
-    await readTab(showingTabRef.current, true);
+    // A refusal is said in plain words, never as the server's own text.
+    setEscalateMessage(outcome.kind === 'refused'
+      ? 'It cannot be escalated now. The violation is being read again.'
+      : 'It is not known whether this was escalated. The violation is being read again.');
+    const read = await settleRow(violation.violation_id);
+    setEscalateMessage(outcome.kind === 'refused'
+      ? `It cannot be escalated now. ${recordSays(read, violation.status, false)}`
+      : `It is not known whether this was escalated. ${recordSays(read, violation.status, true)}`);
+    sendingRef.current = false;
+    setEscalateSending(false);
+    markTransitioning(violation.violation_id, false);
   };
 
-  // The lifecycle levers the register was missing: acknowledge is receipt;
-  // resolve and dismiss close the workflow (never the underlying concern)
-  // and require a stated reason, same as every sibling console's closing
-  // verdicts. The server's CAS is the authority -- a stale click gets the
-  // server's refusal, named, not a silent overwrite.
+  // The lifecycle levers: acknowledge is receipt; resolve and dismiss close
+  // the workflow (never the underlying concern) and require a stated reason.
+  // The server's compare-and-set is the authority. A close keeps its dialog,
+  // and what was typed, until the server has answered.
   const transitionViolation = async (
     violation: ComplianceViolation,
     action: 'acknowledge' | 'resolve' | 'dismiss',
     reason = '',
   ) => {
-    let note = '';
-    if (action !== 'acknowledge') {
-      note = reason.trim();
+    const isClosure = action !== 'acknowledge';
+    const note = reason.trim();
+    if (isClosure) {
       if (!note) {
-        // The dialog stays open with the refusal beside the field, rather than
-        // closing and leaving a message somewhere else on the page.
         setNoteRefusal(`A ${action === 'resolve' ? 'resolution' : 'dismissal'} needs a stated reason — nothing was recorded.`);
         return;
       }
-      closeClosingDialog();
+      if (sendingRef.current) return;
+      sendingRef.current = true;
+      setCloseSending(true);
+      setNoteRefusal('');
     }
 
-    setTransitioningIds((prev) => new Set(prev).add(violation.violation_id));
-    try {
-      const res = await fetch(`${apiBase()}/api/pilot/compliance/violations`, {
-        credentials: 'include',
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ violation_id: violation.violation_id, action, note: note || undefined }),
-      });
-      if (!res.ok) {
-        const payload = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(payload.error || 'Unable to update the violation.');
+    markTransitioning(violation.violation_id, true);
+    const outcome = await send(`${apiBase()}/api/pilot/compliance/violations`, 'PATCH', {
+      violation_id: violation.violation_id,
+      action,
+      note: note || undefined,
+    });
+
+    if (outcome.kind === 'done') {
+      if (isClosure) {
+        sendingRef.current = false;
+        setCloseSending(false);
+        closeClosingDialog();
       }
       setErrorMessage('');
-    } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : 'Unable to update the violation.');
-    } finally {
-      setTransitioningIds((prev) => {
-        const next = new Set(prev);
-        next.delete(violation.violation_id);
-        return next;
-      });
+      markTransitioning(violation.violation_id, false);
+      void settleRow(violation.violation_id);
+      return;
     }
-    // Reconcile with server truth on every terminal outcome: after a 409 the
-    // rendered state is stale by definition. The action's own outcome
-    // message stands; a failed re-read does not overwrite it.
-    await readTab(showingTabRef.current, true);
+
+    const said = outcome.kind === 'refused'
+      ? outcome.error || 'The violation was not updated.'
+      : 'It is not known whether this was recorded.';
+    const show = isClosure ? setNoteRefusal : setErrorMessage;
+    show(`${said} The violation is being read again.`);
+    const read = await settleRow(violation.violation_id);
+    show(outcome.kind === 'refused' ? said : `${said} ${recordSays(read, violation.status, true)}`);
+    if (isClosure) {
+      sendingRef.current = false;
+      setCloseSending(false);
+    }
+    markTransitioning(violation.violation_id, false);
   };
 
-  const filteredViolations = getFilteredViolations();
+  const severityPicked = severityFilter !== 'all';
+  const figuresMayBeStale = olderFailed || unreadRows.size > 0;
 
   const metricValue = (value: number) => {
     if (isLoading) return '...';
     if (!dataAuthoritative) return '--';
     return String(value);
   };
-  // The same rule for the two "X of Y loaded" counts: a read in flight or a
-  // read that failed has no count to state.
   const countShown = metricValue;
 
   return (
@@ -326,36 +545,46 @@ export default function AdminComplianceCenterPage() {
 
         {/* Metrics Dashboard.
 
-            Every tile here is an aggregate over the rows this page loaded,
-            and that set is capped and ordered newest-first. A bare "Total"
-            was a claim about the register; worse, a bare "Critical" reads as
-            "this gym has no critical violations" when a critical row filed
-            before the window simply was not read. The labels are scoped the
-            way /admin/escalations already scopes its own -- "(this view)" --
-            and the window itself is stated underneath. */}
+            Every tile here is an aggregate over the rows shown, which are
+            the pages read so far of this view, newest first. A bare
+            "Critical" reads as "this gym has no critical violations" when a
+            critical row simply was not read, so the labels say "(this view)"
+            and the window is stated underneath. With a severity picked, the
+            other three tiles say "Not in this view" rather than 0: a list
+            that asked for Low says nothing about Critical. */}
         <section className="grid grid-cols-2 gap-[var(--s4)] sm:grid-cols-5">
           {([
-            ['Total (this view)', metrics.total, null],
-            ['Critical (this view)', metrics.critical, '▲'],
-            ['High (this view)', metrics.high, '▲'],
-            ['Medium (this view)', metrics.medium, '◉'],
-            ['Low (this view)', metrics.low, '✓'],
-          ] as [string, number, string | null][]).map(([label, value, glyph]) => (
+            ['Total (this view)', metrics.total, null, null],
+            ['Critical (this view)', metrics.critical, '▲', 'critical'],
+            ['High (this view)', metrics.high, '▲', 'high'],
+            ['Medium (this view)', metrics.medium, '◉', 'medium'],
+            ['Low (this view)', metrics.low, '✓', 'low'],
+          ] as [string, number, string | null, string | null][]).map(([label, value, glyph, severity]) => (
             <article key={label} className="border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s4)] text-center">
               <p className="t-eyebrow">{glyph ? `${glyph} ` : ''}{label}</p>
-              <p className="mt-[var(--s2)] text-[length:var(--t-lg)] font-black text-[color:var(--bone-100)]">{metricValue(value)}</p>
+              {severity && severityPicked && severity !== severityFilter ? (
+                <p className="t-muted mt-[var(--s2)]">Not in this view</p>
+              ) : (
+                <p className="mt-[var(--s2)] text-[length:var(--t-lg)] font-black text-[color:var(--bone-100)]">{metricValue(value)}</p>
+              )}
             </article>
           ))}
         </section>
 
         {/* The window the figures above were computed over. Stated only when
-            there are rows and a server-reported cap to state -- a caveat over
-            an unread or empty register would be furniture explaining nothing. */}
-        {!isLoading && dataAuthoritative && readLimit !== null && violations.length > 0 ? (
+            there is a read to describe -- a caveat over an unread register
+            would be furniture explaining nothing. */}
+        {!isLoading && dataAuthoritative && readLimit !== null && (violations.length > 0 || nextBefore) ? (
           <p className="t-muted">
-            These figures cover the {readLimit} most recently filed{statusFilter === 'all' ? '' : ` ${statusFilter}`} violations,
-            newest first — not this gym&rsquo;s whole compliance record. A violation filed before that window is
-            not counted here.
+            These figures cover the {violations.length} violation{violations.length === 1 ? '' : 's'} shown
+            {statusFilter === 'all' ? '' : `, status ${statusFilter}`}{severityPicked ? `, severity ${severityFilter}` : ''},
+            newest first — not this gym&rsquo;s whole compliance record.{' '}
+            {nextBefore
+              ? `Older ones are on file: Show older reads the next ${readLimit}.`
+              : 'There are no older ones in this view.'}
+            {figuresMayBeStale
+              ? ' An older page or a row could not be read, so these figures may be out of date.'
+              : ''}
           </p>
         ) : null}
 
@@ -364,10 +593,7 @@ export default function AdminComplianceCenterPage() {
             {STATUS_TABS.map((status) => (
               <button
                 key={status}
-                onClick={() => {
-                  showingTabRef.current = status;
-                  setStatusFilter(status);
-                }}
+                onClick={() => changeView({ status, severity: severityFilter })}
                 aria-pressed={statusFilter === status}
                 className={`inline-flex min-h-[44px] items-center rounded-[var(--r-sm)] border px-[var(--s4)] font-mono text-[length:var(--t-xs)] font-bold uppercase tracking-[0.08em] transition ${
                   statusFilter === status
@@ -383,28 +609,31 @@ export default function AdminComplianceCenterPage() {
             <label htmlFor="severity-filter" className="t-label">Severity:</label>
             <select id="severity-filter"
               value={severityFilter}
-              onChange={(e) => setSeverityFilter(e.target.value)}
+              onChange={(e) => changeView({ status: statusFilter, severity: e.target.value })}
               className="select w-auto"
             >
               <option value="all">All</option>
-              <option value="critical">Critical</option>
-              <option value="high">High</option>
-              <option value="medium">Medium</option>
-              <option value="low">Low</option>
+              {SEVERITIES.map((severity) => (
+                <option key={severity} value={severity}>{severity[0].toUpperCase() + severity.slice(1)}</option>
+              ))}
             </select>
           </div>
-          {/* "of N" is the count of rows LOADED, which is not the count of
-              rows on file -- the read is capped. Said as "loaded" so the
-              denominator stops reading as the register's size. */}
+          {/* The rows shown, which are every page read so far of this view;
+              the window line above says whether older ones are on file. */}
           <div className="t-muted ml-auto">
-            Showing {countShown(filteredViolations.length)} of {countShown(violations.length)} loaded
+            Showing {countShown(violations.length)}
           </div>
         </section>
 
         {/* Violations List */}
         <section>
-          <h2 className="t-command mb-[var(--s4)]" style={{ fontSize: 'var(--t-lg)' }}>
-            Violations ({countShown(filteredViolations.length)} of {countShown(violations.length)} loaded)
+          <h2
+            ref={listHeadingRef}
+            tabIndex={-1}
+            className="t-command mb-[var(--s4)]"
+            style={{ fontSize: 'var(--t-lg)' }}
+          >
+            Violations ({countShown(violations.length)} shown)
           </h2>
           <div className="space-y-[var(--s4)]">
             {/* A register that failed to load is not a register the filters
@@ -423,16 +652,23 @@ export default function AdminComplianceCenterPage() {
                   may be on file that are not shown here. Reload to retry.
                 </p>
               </div>
-            ) : filteredViolations.length === 0 ? (
+            ) : violations.length === 0 ? (
               <div className="empty mat-leather rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)]">
                 <p className="empty-msg mx-auto">
-                  No violations match the current filters. Try setting Status to &quot;all&quot; and Severity to &quot;all&quot;.
+                  {nextBefore
+                    ? 'None of the rows read so far are in this view any more. Older ones are on file: Show older reads them.'
+                    : 'No violations match the current filters. Try setting Status to "all" and Severity to "all".'}
                 </p>
               </div>
             ) : (
-              filteredViolations.map((v) => (
+              violations.map((v) => (
                 <div
                   key={v.violation_id}
+                  ref={(element) => {
+                    if (element) rowRefs.current.set(v.violation_id, element);
+                    else rowRefs.current.delete(v.violation_id);
+                  }}
+                  tabIndex={-1}
                   className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]"
                 >
                   <div className="flex items-start justify-between gap-[var(--s4)]">
@@ -450,7 +686,12 @@ export default function AdminComplianceCenterPage() {
                       <p className="t-muted mt-[var(--s2)]">
                         {formatGymStamp(v.created_at)}
                       </p>
-                      {v.description && <p className="t-body mt-[var(--s3)]">{v.description}</p>}
+                      {v.filed_from_film_study ? (
+                        <p className="t-body mt-[var(--s3)]">Filed from a Film Study suggestion</p>
+                      ) : null}
+                      {unreadRows.has(v.violation_id) ? (
+                        <p className="t-muted mt-[var(--s2)]">Its current state could not be read. Reload to see it.</p>
+                      ) : null}
                     </div>
                     {/* Only the actions the server will accept from this
                         row's current state. resolved and dismissed are
@@ -499,6 +740,23 @@ export default function AdminComplianceCenterPage() {
               ))
             )}
           </div>
+          {/* Older rows, by the server's own position. The rows shown stay
+              while it reads; a failed read keeps them and says so. */}
+          {!isLoading && dataAuthoritative && nextBefore ? (
+            <div className="mt-[var(--s4)] flex flex-wrap items-center gap-[var(--s3)]">
+              <button
+                type="button"
+                onClick={() => void readOlder()}
+                disabled={olderLoading}
+                className="btn btn--ghost disabled:opacity-50"
+              >
+                {olderLoading ? 'Reading older…' : 'Show older'}
+              </button>
+              {olderFailed ? (
+                <p role="alert" className="t-muted">Older violations could not be read. Try again.</p>
+              ) : null}
+            </div>
+          ) : null}
         </section>
 
         {/* The data-subject request queue.
@@ -543,18 +801,32 @@ export default function AdminComplianceCenterPage() {
                     <option value="admin">Platform Admin</option>
                   </select>
                 </div>
+                {/* Its own answer, in the dialog, not behind it. */}
+                {escalateMessage ? (
+                  <div role="alert" className="alert alert--warning alert--tight mb-[var(--s4)]">
+                    <span className="alert-icon" aria-hidden="true">▲</span>
+                    <div className="alert-body">
+                      <p className="alert-title">Attention</p>
+                      <p className="alert-msg">{escalateMessage}</p>
+                    </div>
+                  </div>
+                ) : null}
                 <div className="flex gap-[var(--s4)]">
                   {/* Cancel first in the DOM: the way out is the first thing a
-                      keyboard user reaches and a screen reader announces. */}
+                      keyboard user reaches and a screen reader announces.
+                      Off while the send is out, so nothing is thrown away
+                      before the server answers. */}
                   <button
-                    onClick={() => setSelectedViolation(null)}
-                    className="btn btn--ghost btn--kiosk flex-1"
+                    onClick={closeEscalateDialog}
+                    disabled={escalateSending}
+                    className="btn btn--ghost btn--kiosk flex-1 disabled:opacity-50"
                   >
                     Cancel
                   </button>
                   <button
-                    onClick={handleEscalate}
-                    className="btn btn--kiosk flex-1"
+                    onClick={() => void handleEscalate()}
+                    disabled={escalateSending}
+                    className="btn btn--kiosk flex-1 disabled:opacity-50"
                   >
                     Escalate
                   </button>
@@ -615,13 +887,19 @@ export default function AdminComplianceCenterPage() {
                 </div>
               ) : null}
               <div className="mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]">
-                <button type="button" onClick={closeClosingDialog} className="btn btn--ghost btn--kiosk flex-1">
+                <button
+                  type="button"
+                  onClick={closeClosingDialog}
+                  disabled={closeSending}
+                  className="btn btn--ghost btn--kiosk flex-1 disabled:opacity-50"
+                >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={() => void transitionViolation(closing.violation, closing.action, closingNote)}
-                  className="btn btn--kiosk flex-1"
+                  disabled={closeSending}
+                  className="btn btn--kiosk flex-1 disabled:opacity-50"
                 >
                   {closing.action === 'resolve' ? 'Resolve' : 'Dismiss'}
                 </button>
