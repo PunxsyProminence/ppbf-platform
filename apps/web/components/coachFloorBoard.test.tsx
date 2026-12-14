@@ -430,7 +430,9 @@ describe('fix 3: while a session runs, its notices stay', () => {
     render(<CoachFloorFocus {...live({ stepsPlan: retired, stepsBoard: buildStepsBoard({ kind: 'live', scriptId: 's1', classTitle: SHOWN.title }, { state: 'loaded', plan: retired, mayBeOld: false }) })} />);
     expect(screen.getByRole('heading', { level: 3, name: 'High guard' })).toBeInTheDocument();
     expect(screen.getByText(STEP_WORDS.retiredStillRuns)).toBeInTheDocument();
-    expect(screen.getByText(STEP_WORDS.drillWithdrawn)).toBeInTheDocument();
+    // Above the running step, and on its line in the whole list under it.
+    expect(screen.getByText(STEP_WORDS.drillWithdrawn, { selector: 'p' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /High guard/ })).toHaveTextContent(STEP_WORDS.drillWithdrawn);
   });
 
   it('the plan\'s own failed re-read: its old note and its Try again', () => {
@@ -481,5 +483,29 @@ describe('the small points', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Readings: / }));
     fireEvent.click(screen.getByRole('button', { name: /^Readings: / }));
     expect(screen.queryByRole('region', { name: 'Readings' })).toBeNull();
+  });
+});
+
+/* The fresh reviewer on this push (Overwatch: "anything main's floor panel says today that the board no longer says"). */
+describe('what the floor panel said, still said', () => {
+  it('while a session runs, the whole workout stays under the running step: its heading and every step', () => {
+    render(<CoachFloorFocus {...live()} />);
+    expect(screen.getByRole('heading', { level: 3, name: 'High guard' })).toBeInTheDocument();
+    const group = screen.getByRole('group', { name: "The workout's steps" });
+    expect(group).toHaveTextContent('Workout: Week 1 Monday for Week 1 Monday');
+    for (const name of ['Warm-Up', 'High guard', 'Cool-Down']) expect(within(group).getByText(name, { exact: false })).toBeInTheDocument();
+  });
+
+  it('paused is said in words while the clock waits for the plan', () => {
+    render(<CoachFloorFocus {...live({ sessionPaused: true, stepsPlan: null, stepsBoard: buildStepsBoard({ kind: 'live', scriptId: 's1', classTitle: SHOWN.title }, { state: 'loading' }) })} />);
+    expect(screen.queryAllByRole('timer')).toHaveLength(0);
+    expect(screen.getByText('Class paused')).toBeInTheDocument();
+  });
+
+  it('the class shown keeps its line\'s words: its workout while the steps are not read, and Cancelled', () => {
+    const cancelled = { ...klass('c1', 12, 57), status: 'cancelled' as const, plan_name: 'Week 1 Monday' };
+    render(<CoachFloorFocus {...props({ classBoard: boardOf([cancelled]), stepsBoard: buildStepsBoard({ kind: 'class', scriptId: 's1', classTitle: SHOWN.title }, { state: 'failed' }) })} />);
+    expect(screen.getByRole('group', { name: "The workout's steps" })).toHaveTextContent('Workout: Week 1 Monday');
+    expect(screen.getByText(BOARD_WORDS.cancelled)).toBeInTheDocument();
   });
 });

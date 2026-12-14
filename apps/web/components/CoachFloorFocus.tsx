@@ -241,6 +241,8 @@ const HOME = {
   },
   /** With only another coach's class still to come (the class list has no sentence for it). */
   noClassForYou: 'No class for you today',
+  /** Said in words when the clock cannot show it (its reads still out). */
+  paused: 'Class paused',
 } as const;
 const SAFETY_HREF = '/coach/athlete-safety';
 
@@ -579,10 +581,17 @@ export default function CoachFloorFocus({
       {stepsReading ? W.tryingAgain : W.tryAgain}
     </button>
   ) : null;
+  // A running step is drawn (StepNow below): the steps' notice then stands above it, not in the group.
+  const runningShown = sessionLive && !!liveRead?.currentBlockId && blocks.some((block) => block.block_id === liveRead.currentBlockId);
+  // The class's own line in today's list: its workout when the steps do not name it, and Cancelled or another coach's.
+  const shownLine = shownClass ? classBoard?.lines.find((line) => line.id === shownClass.id) ?? null : null;
   const stepsState = stepsBoard ? (
     <div role="group" aria-label="The workout's steps" className="cb-home__steps">
-      {stepsBoard.heading && <p className="cb-home__line">{stepsBoard.heading}</p>}
-      {stepsBoard.notice && <p className="cb-home__line">{stepsBoard.notice}</p>}
+      {stepsBoard.heading
+        ? <p className="cb-home__line">{stepsBoard.heading}</p>
+        : shownLine && <p className="cb-home__line">{shownLine.workout}</p>}
+      {/* While a session runs the notice stands above the running step instead. */}
+      {stepsBoard.notice && !runningShown && <p className="cb-home__line">{stepsBoard.notice}</p>}
       {stepsMessage && <p className="cb-home__line">{stepsMessage}</p>}
       {stepsOldNote && <p role="status" className="cb-home__warn">{stepsOldNote}</p>}
       {stepsBoard.link && (
@@ -677,13 +686,15 @@ export default function CoachFloorFocus({
           >
             {readingsOpen ? readingsList : (
               <div className="cb-home__plan">
-                {running && stepsBoard?.notice && <p className="cb-home__line">{stepsBoard.notice}</p>}
+                {shownLine?.cancelled && <p className="cb-home__warn">{BOARD_WORDS.cancelled}</p>}
+                {shownLine?.otherCoach && <p className="cb-home__line">{BOARD_WORDS.otherCoach}</p>}
+                {runningShown && stepsBoard?.notice && <p className="cb-home__line">{stepsBoard.notice}</p>}
                 {/* Above the step, so it is in view on a tablet before the step's own notes. */}
                 {running && nowBlock?.drill_withdrawn && <p className="cb-home__warn">{STEP_WORDS.drillWithdrawn}</p>}
+                {sessionLive && sessionPaused && !face && <p role="status" className="cb-home__warn">{HOME.paused}</p>}
                 {running}
-                {!running && stepsState}
-                {running && stepsOldNote && <p role="status" className="cb-home__warn">{stepsOldNote}</p>}
-                {running && stepsRetry}
+                {/* The whole workout stays under the running step, as the floor panel had it. */}
+                {stepsState}
                 {!sessionLive && shownClass?.href && (
                   <Link href={shownClass.href} className="cb-chalk-btn">
                     Open class screen
