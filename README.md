@@ -32,3 +32,16 @@ People and times are made up. This branch holds pictures only and is never merge
 - `fail`, `many` and the new `fail-many` (the reads failed, with eight names last known);
 - `alert`, where "Open" is centred;
 - `before`, with the 90-letter notice cut after four lines.
+
+## b
+
+`b/` is PR b's board on the coach home (`CoachFloorFocus`) at commit 5f0800e on
+`claude/clever-goldberg-9frctk-b`. The component is bundled alone with the design system's
+stylesheet and photographed at the same four sizes. The "Today's classes" box below the room
+therefore lacks the dashboard's own styles. Views:
+- `before`: the class shown, its steps, "Starts in";
+- `live`: a session running, the step it is on, "Last read";
+- `fail`: the register, readiness, the session and its here marks could not be read again (last known);
+- `never`: the register and readiness never read;
+- `none`: no class today (the slate stays empty until after class and no class come in their own PR);
+- `list`: the readings list open from "Today's readings".
