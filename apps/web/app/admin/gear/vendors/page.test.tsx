@@ -160,3 +160,27 @@ describe('ADMINFORMS-1c: Edit, and no silent overwrite', () => {
     expect(posts).toHaveLength(0);
   });
 });
+
+describe('ADMINFORMS-1c: the fields are closed while a save runs', () => {
+  it.each([
+    ['a refusal', () => reply(400, { error: 'Unsupported net terms.' })],
+    ['a lost reply', () => reply(503, {})],
+  ])('closed while it waits; open again after %s, with what was typed still there', async (_label, answer) => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    mockServer((async () => { await gate; return answer(); }) as never, []);
+    await openPage();
+    fireEvent.change(field('Supplier id'), { target: { value: 'sting' } });
+    fireEvent.change(field('Supplier name'), { target: { value: 'Sting' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save supplier' }));
+
+    await waitFor(() => expect(field('Supplier name').matches(':disabled')).toBe(true));
+    expect(field('Supplier id').matches(':disabled')).toBe(true);
+
+    await act(async () => { release(); });
+    await waitFor(() => expect(field('Supplier name').matches(':disabled')).toBe(false));
+    expect(field('Supplier name').value).toBe('Sting');
+    expect(field('Supplier id').value).toBe('sting');
+  });
+});
+

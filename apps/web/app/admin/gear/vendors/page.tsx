@@ -287,6 +287,10 @@ function VendorConsole() {
             </button>
           ) : null}
 
+          {/* Closed while a save runs, so nothing typed after pressing Save is
+              lost when the form clears. Border and padding off: the look is
+              unchanged. */}
+          <fieldset disabled={isSaving} className="m-0 min-w-0 border-0 p-0">
           <div className="mt-3 grid gap-4 sm:grid-cols-2">
             <label className={LABEL_CLASS}>
               Supplier id
@@ -402,6 +406,8 @@ function VendorConsole() {
             in the same database as our athletes&rsquo; records. Keep it wherever the gym already
             keeps its passwords, and sign in at the portal link above.
           </p>
+
+          </fieldset>
 
           <button
             type="button" disabled={!canSave}
