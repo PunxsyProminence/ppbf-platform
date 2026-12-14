@@ -8,6 +8,7 @@ import { usePilotSession } from '@/components/usePilotSession';
 import { apiBase } from '@/lib/apiBase';
 import { fetchCoachVideoPage, readCoachVideosThrough } from '@/lib/coachVideoList';
 import ClusterNav from '@/components/ClusterNav';
+import { beginOlderRead, endOlderRead, useFocusAfterOlder, type OlderGuard } from '@/src/lib/showOlderFocus';
 
 interface VideoPublication {
   publication_id: string;
@@ -147,6 +148,9 @@ export default function CoachVideoPublicationsPage() {
   const [olderVideosLoading, setOlderVideosLoading] = useState(false);
   const [olderVideosFailed, setOlderVideosFailed] = useState(false);
   const videosRef = useRef<VideoSession[]>([]);
+  const olderGuard = useRef<OlderGuard['current']>(null) as OlderGuard;
+  const videoPickerRef = useRef<HTMLSelectElement>(null);
+  const focusAfterOlder = useFocusAfterOlder();
 
   /* Each read of the list takes a ticket, and only the newest applies. Two
      publishes in flight each re-read the list (16G-F3); without this the
@@ -247,7 +251,10 @@ export default function CoachVideoPublicationsPage() {
 
   const showOlderVideos = async () => {
     const oldest = videosRef.current[videosRef.current.length - 1];
-    if (!oldest || olderVideosLoading) return;
+    if (!oldest) return;
+    // A ref, so two quick presses send one read.
+    const readOut = beginOlderRead(olderGuard, 'videos');
+    if (!readOut) return;
     setOlderVideosLoading(true);
     setOlderVideosFailed(false);
     try {
@@ -261,9 +268,14 @@ export default function CoachVideoPublicationsPage() {
       videosRef.current = next;
       setVideos(next);
       setVideosMore(page.more);
+      // The last page takes the button away: focus goes to the picker, whose options cannot take it.
+      if (!page.more) {
+        focusAfterOlder(() => videoPickerRef.current);
+      }
     } catch {
       setOlderVideosFailed(true);
     } finally {
+      endOlderRead(olderGuard, readOut);
       setOlderVideosLoading(false);
     }
   };
@@ -408,6 +420,7 @@ export default function CoachVideoPublicationsPage() {
               <div className="field">
                 <label className="t-label">Select Video</label>
                 <select
+                  ref={videoPickerRef}
                   value={selectedVideo}
                   onChange={(e) => setSelectedVideo(e.target.value)}
                   className="select"
@@ -439,7 +452,7 @@ export default function CoachVideoPublicationsPage() {
                         : `Showing videos from the newest ${videos.length} in the library. Show older to look further back.`}
                     </p>
                     {olderVideosFailed ? <p className="alert-msg" role="alert">Could not load older videos.</p> : null}
-                    <button type="button" className="btn btn--ghost mt-[var(--s2)] min-h-[var(--tap)]" disabled={olderVideosLoading} onClick={() => { void showOlderVideos(); }}>
+                    <button type="button" className="btn btn--ghost mt-[var(--s2)] min-h-[var(--tap)]" aria-disabled={olderVideosLoading} onClick={() => { void showOlderVideos(); }}>
                       {olderVideosLoading ? 'Loading…' : olderVideosFailed ? 'Try again' : 'Show older'}
                     </button>
                   </div>

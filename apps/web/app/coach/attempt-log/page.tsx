@@ -11,6 +11,7 @@ import CoachAttemptRecovery from '@/components/CoachAttemptRecovery';
 import CoachBeyondBest from '@/components/CoachBeyondBest';
 import CoachMissToMake from '@/components/CoachMissToMake';
 import { useRereadOnReturn } from '@/components/useRereadOnReturn';
+import { beginOlderRead, endOlderRead, findAddedRow, useFocusAfterOlder, type OlderGuard } from '@/src/lib/showOlderFocus';
 
 // The attempt log (owner decision 2026-08-16): quick entry for every
 // attempt -- made OR failed -- because the failed ones are the point. "One
@@ -241,7 +242,7 @@ function AttemptCard({ attempt, contextLabel, canReview, onReviewed }: { attempt
   const unit = unitFor(attempt.metric_kind);
 
   return (
-    <li className="mat-leather rounded-[var(--r-md)] p-[var(--s3)]">
+    <li className="mat-leather rounded-[var(--r-md)] p-[var(--s3)]" data-row-key={attempt.attempt_id} tabIndex={-1}>
       {/* ATHLETE SOURCE — the athlete's own numbers, never overwritten. */}
       <div className="flex flex-wrap items-center gap-[var(--s3)]">
         {attempt.partial_held ? (
@@ -435,6 +436,11 @@ export default function AttemptLogPage() {
   // never render under another athlete's name. That includes an athlete the
   // server refuses: the picker lists the whole gym, attempts are per athlete.
   const currentAthlete = useRef('');
+  // The "Show older" read that is out, and the athlete it is for. A ref, so two quick presses send one read.
+  const olderGuard = useRef<OlderGuard['current']>(null) as OlderGuard;
+  const listRef = useRef<HTMLUListElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const focusAfterOlder = useFocusAfterOlder();
 
   // ATTEMPTS-1: the athlete's assignments, read only when the form is on "Drill
   // assignment" or a listed attempt names one. Kept with the athlete it was read
@@ -536,6 +542,8 @@ export default function AttemptLogPage() {
     attemptsRef.current = [];
     setHasMore(false);
     setOlderError(null);
+    // The button says "Loading…" only for the athlete whose older read is out.
+    setOlderLoading(olderGuard.current?.scope === id);
     setErrorMessage(null);
     setListLoading(id !== '');
     setAthleteId(id);
@@ -579,7 +587,9 @@ export default function AttemptLogPage() {
   const showOlder = async () => {
     const id = athleteId;
     const oldest = attemptsRef.current[attemptsRef.current.length - 1];
-    if (!id || !oldest || olderLoading) return;
+    if (!id || !oldest) return;
+    const read = beginOlderRead(olderGuard, id);
+    if (!read) return;
     setOlderLoading(true);
     setOlderError(null);
     try {
@@ -593,10 +603,17 @@ export default function AttemptLogPage() {
       attemptsRef.current = next;
       setAttempts(next);
       setHasMore(page.more);
+      // The last page takes the button away: focus goes to the first row added, else the heading.
+      if (!page.more) {
+        const firstAdded = page.items[0]?.attempt_id ?? null;
+        focusAfterOlder(() => findAddedRow(listRef.current, firstAdded) ?? headingRef.current);
+      }
     } catch {
-      setOlderError('Could not load older attempts.');
+      // Only the athlete the read was for hears of its failure.
+      if (currentAthlete.current === id) setOlderError('Could not load older attempts.');
     } finally {
-      setOlderLoading(false);
+      endOlderRead(olderGuard, read);
+      if (currentAthlete.current === id) setOlderLoading(false);
     }
   };
 
@@ -738,7 +755,7 @@ export default function AttemptLogPage() {
         <div className="mx-auto w-full max-w-4xl">
           <header className="mb-[var(--s5)]">
             <p className="t-eyebrow">Coach Workspace</p>
-            <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Attempt Log</h1>
+            <h1 ref={headingRef} tabIndex={-1} className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Attempt Log</h1>
             <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
               Every attempt, made or missed — the misses are the point. The edge where an athlete
               fails is their current capacity, and this is where it gets written down. One athlete
@@ -940,7 +957,7 @@ export default function AttemptLogPage() {
                 </div>
               </div>
             ) : (
-              <ul className="space-y-[var(--s2)]">
+              <ul ref={listRef} className="space-y-[var(--s2)]">
                 {attempts.map((attempt) => (
                   <AttemptCard
                     key={attempt.attempt_id}
@@ -956,7 +973,7 @@ export default function AttemptLogPage() {
           {athleteId && !listLoading && !errorMessage && hasMore && (
             <div className="mt-[var(--s3)]">
               {olderError && <p className="alert-msg" role="alert">{olderError}</p>}
-              <button type="button" className="btn btn--ghost min-h-[var(--tap)]" disabled={olderLoading} onClick={() => void showOlder()}>
+              <button type="button" className="btn btn--ghost min-h-[var(--tap)]" aria-disabled={olderLoading} onClick={() => void showOlder()}>
                 {olderLoading ? 'Loading…' : olderError ? 'Try again' : 'Show older'}
               </button>
             </div>
