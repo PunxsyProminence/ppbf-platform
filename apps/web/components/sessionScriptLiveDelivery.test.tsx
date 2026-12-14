@@ -3408,6 +3408,14 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       expect(onRunGone).toHaveBeenCalledWith(RUN_GONE);
     });
 
+    it('a count stated at Start is not typing: waking with no live run goes the screen\'s own way', async () => {
+      jest.useFakeTimers();
+      const onRunGone = jest.fn();
+      await renderKept(liveRun({ athletes_present: 12 }), { runsGet: () => jsonResponse({ run: null }) }, { onRunGone });
+      await wake(5_000);
+      expect(onRunGone).toHaveBeenCalledWith(RUN_GONE);
+    });
+
     it('waking with a finish in hand and no live run does nothing: the finish\'s own answer says how it ended', async () => {
       jest.useFakeTimers();
       const onRunGone = jest.fn();

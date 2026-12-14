@@ -193,6 +193,23 @@ describe('SessionClassPicker reads today\'s classes again', () => {
     expect(onChange.mock.calls.length).toBe(calls);
   });
 
+  test('a 2xx without the list is not an empty day: first read and read again', async () => {
+    fetchSpy
+      .mockResolvedValueOnce(json({}))
+      .mockResolvedValueOnce(json({ classes: [YOUTH] }))
+      .mockResolvedValueOnce(json({}));
+    const onChange = jest.fn();
+    render(<Page initial={undefined} onChange={onChange} />);
+    await waitFor(() => expect(screen.getByText(/starts without a class/)).toBeTruthy());
+    await readAgain();
+    await waitFor(() => expect(screen.getByRole('radio', { name: /Youth boxing/ })).toBeTruthy());
+    const calls = onChange.mock.calls.length;
+    await readAgain();
+    await waitFor(() => expect(screen.getByText(CLASSES_REREAD_FAILED)).toBeTruthy());
+    expect(screen.queryByText('You have no class on the schedule today.')).toBeNull();
+    expect(onChange.mock.calls.length).toBe(calls);
+  });
+
   test('while Start is being sent, nothing is read again and the choice under it does not change', async () => {
     fetchSpy.mockResolvedValue(json({ classes: [YOUTH] }));
     const onChange = jest.fn();

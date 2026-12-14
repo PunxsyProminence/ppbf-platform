@@ -1727,7 +1727,9 @@ export default function SessionScriptLiveDelivery({
   // still waiting); then the console stays, the clock stops, and one line says so. A finish in hand,
   // or a run settled here: the read changes nothing, and the finish's own answer says how it ended.
   const formHoldsTyping = deviationNote.trim() !== '' || whatWorked.trim() !== '' || whatDidNot.trim() !== ''
-    || blocksCompleted.trim() !== '' || (athletesPresentTyped && athletesPresent.trim() !== '')
+    || blocksCompleted.trim() !== ''
+    // A count stated at Start is the run's own, not typed here (reviewer A).
+    || (athletesPresentTyped && athletesPresent.trim() !== '' && athletesPresent.trim() !== String(run.athletes_present ?? ''))
     || resetProtocolUsed || ticksTouched || olderShown.length > 0
     || levelChoices.session !== null || Object.values(levelChoices.own).some((level) => level !== null);
   const wakeState = useRef({ formHoldsTyping, finishInHand, showOtherLiveRun });
@@ -1742,7 +1744,14 @@ export default function SessionScriptLiveDelivery({
     const inHand = () => settledHere.current || finishAskedNow.current || wakeState.current.finishInHand;
     if (inHand()) return;
     const answersBefore = serverAnswers.current;
-    const live = await readLiveRun(signal);
+    // A deadline on the whole read: a read that hangs is an unreadable one.
+    const deadline = new AbortController();
+    const stop = () => deadline.abort();
+    signal.addEventListener('abort', stop);
+    const timer = setTimeout(stop, 10_000);
+    const live = await readLiveRun(deadline.signal);
+    clearTimeout(timer);
+    signal.removeEventListener('abort', stop);
     if (signal.aborted || live === 'unreadable' || inHand()) return;
     if (serverAnswers.current !== answersBefore) return;
     if (live && live.run_id === runIdNow.current) {

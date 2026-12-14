@@ -29,6 +29,11 @@ export function classTimes(item: Pick<TieableClassView, 'start_at' | 'end_at'>):
 
 /** Today's classes the caller may tie. Gives up after 8 seconds, so a start is never held by a slow read. */
 export async function fetchTieableClasses(signal?: AbortSignal): Promise<TieableClassView[]> {
+  return (await readTieableClasses(signal)) ?? [];
+}
+
+/** The same read as it came: undefined when a 2xx carried no list at all. */
+async function readTieableClasses(signal?: AbortSignal): Promise<TieableClassView[] | undefined> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
   const stop = () => controller.abort();
@@ -40,9 +45,8 @@ export async function fetchTieableClasses(signal?: AbortSignal): Promise<Tieable
     });
     if (!response.ok) throw new Error('classes');
     const classes = ((await response.json()) as { classes?: unknown }).classes;
-    // A 2xx without the list it promised is not an empty day.
     if (classes !== undefined && !Array.isArray(classes)) throw new Error('classes');
-    return (classes as TieableClassView[] | undefined) ?? [];
+    return classes as TieableClassView[] | undefined;
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', stop);
@@ -91,11 +95,17 @@ export default function SessionClassPicker({
   const read = useCallback(async (signal: AbortSignal) => {
     const first = latest.current.classes === null;
     if (!first) {
-      if (latest.current.holding) return;
+      if (latest.current.holding) {
+        // Nothing is read while Start (or a tie) is being sent; a read this one replaced says nothing more.
+        rereading.current = false;
+        setReread('idle');
+        return;
+      }
       rereading.current = true;
       setReread('reading');
     }
-    const list = await fetchTieableClasses(signal).catch(() => null);
+    // A 2xx without the list it promised is not an empty day: the picker counts it as a failed read.
+    const list = (await readTieableClasses(signal).catch(() => null)) ?? null;
     if (signal.aborted) return;
     rereading.current = false;
     const { value: shown, onChange: report, picked: coachPicked, holding: sending, classes: before } = latest.current;
