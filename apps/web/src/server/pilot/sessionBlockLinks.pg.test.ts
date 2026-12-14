@@ -936,7 +936,11 @@ describe('the session picker reads each run as its night', () => {
                 ($1, 'run-morning-13', 'scr-1', 1, $2, '2026-12-13', 'completed', '2026-12-13T15:00:00Z', '2026-12-13T16:00:00Z', 0, '2026-12-13T16:00:00Z'),
                 ($1, 'run-new-evening', 'scr-1', 1, $2, '2026-12-13', 'completed', '2026-12-14T02:42:00Z', '2026-12-14T03:40:00Z', 0, '2026-12-14T03:40:00Z'),
                 ($1, 'run-morning-14', 'scr-1', 1, $2, '2026-12-14', 'completed', '2026-12-14T15:00:00Z', '2026-12-14T16:00:00Z', 0, '2026-12-14T16:00:00Z'),
-                ($1, 'run-given', 'scr-1', 1, $2, '2026-12-11', 'completed', '2026-12-14T17:00:00Z', '2026-12-14T18:00:00Z', 0, '2026-12-14T18:00:00Z')`,
+                ($1, 'run-given', 'scr-1', 1, $2, '2026-12-11', 'completed', '2026-12-14T17:00:00Z', '2026-12-14T18:00:00Z', 0, '2026-12-14T18:00:00Z'),
+                -- A day the coach gave (Dec 13) for a run started and created on Dec 12. Stored-day order
+                -- puts the old evening run first (same stored day, created later); night order puts this
+                -- one first (Dec 13 before Dec 12). It is what tells the two orders apart.
+                ($1, 'run-given-13', 'scr-1', 1, $2, '2026-12-13', 'completed', '2026-12-12T15:00:00Z', '2026-12-12T16:00:00Z', 0, '2026-12-12T16:00:00Z')`,
         [ORG_ID, COACH_ID],
       );
 
@@ -952,6 +956,7 @@ describe('the session picker reads each run as its night', () => {
         ['run-morning-14', '2026-12-14'],
         ['run-new-evening', '2026-12-13'],
         ['run-morning-13', '2026-12-13'],
+        ['run-given-13', '2026-12-13'],
         ['run-old-evening', '2026-12-12'],
         ['run-given', '2026-12-11'],
         ['run-2', '2026-08-17'],
@@ -964,12 +969,13 @@ describe('the session picker reads each run as its night', () => {
 
       // A block's sessions read the same night.
       await insertBlock(client, 'blk-night');
-      for (const runId of ['run-old-evening', 'run-morning-13']) {
+      for (const runId of ['run-old-evening', 'run-morning-13', 'run-given-13']) {
         await linkSessionToBlock({ organizationId: ORG_ID, runId, blockId: 'blk-night', linkedByAccountId: COACH_ID });
       }
       const sessions = await listSessionsForBlock(ORG_ID, 'blk-night');
       expect(sessions.map((row) => [row.run_id, row.delivered_on])).toEqual([
         ['run-morning-13', '2026-12-13'],
+        ['run-given-13', '2026-12-13'],
         ['run-old-evening', '2026-12-12'],
       ]);
     } finally {

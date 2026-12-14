@@ -17,12 +17,15 @@ import { GYM_TIME_ZONE } from '../../lib/gymTime';
  * gym day equal to its UTC day, which maps to itself. Known limit, as before the move: a day a
  * coach gives that equals the UTC day of an evening start reads as the gym's day of the start.
  *
+ * The UTC day of the start is taken explicitly ('UTC'), not from the connection's TimeZone setting,
+ * so the rule matches what the old writer stored even if a session's TimeZone is ever changed.
+ *
  * `alias` qualifies the columns ('r' gives r.delivered_on, r.started_at); omit it for an
  * unaliased read.
  */
 export function sessionRunNight(alias?: string): string {
   const col = (name: string) => (alias ? `${alias}.${name}` : name);
-  return `(case when ${col('delivered_on')} = ${col('started_at')}::date
+  return `(case when ${col('delivered_on')} = (${col('started_at')} at time zone 'UTC')::date
                 then (${col('started_at')} at time zone '${GYM_TIME_ZONE}')::date
                 else ${col('delivered_on')} end)`;
 }

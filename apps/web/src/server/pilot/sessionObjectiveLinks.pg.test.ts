@@ -716,10 +716,13 @@ describe('the module (real database)', () => {
             run_state, started_at, ended_at, paused_seconds, created_at)
          values ($1, 'run-old-evening', 'scr-1', 1, $2, '2026-12-13', 'completed', '2026-12-13T02:42:00Z', '2026-12-13T03:40:00Z', 0, '2026-12-13T03:40:00Z'),
                 ($1, 'run-morning-12', 'scr-1', 1, $2, '2026-12-12', 'completed', '2026-12-12T15:00:00Z', '2026-12-12T16:00:00Z', 0, '2026-12-12T16:00:00Z'),
-                ($1, 'run-morning-13', 'scr-1', 1, $2, '2026-12-13', 'completed', '2026-12-13T15:00:00Z', '2026-12-13T16:00:00Z', 0, '2026-12-13T16:00:00Z')`,
+                ($1, 'run-morning-13', 'scr-1', 1, $2, '2026-12-13', 'completed', '2026-12-13T15:00:00Z', '2026-12-13T16:00:00Z', 0, '2026-12-13T16:00:00Z'),
+                -- A day the coach gave, stored the same day as the old evening run but created earlier:
+                -- only night order puts it ahead of the old evening run.
+                ($1, 'run-given-13', 'scr-1', 1, $2, '2026-12-13', 'completed', '2026-12-12T15:00:00Z', '2026-12-12T16:00:00Z', 0, '2026-12-12T16:00:00Z')`,
         [ORG_ID, COACH_ID],
       );
-      for (const runId of ['run-old-evening', 'run-morning-12', 'run-morning-13']) {
+      for (const runId of ['run-old-evening', 'run-morning-12', 'run-morning-13', 'run-given-13']) {
         await linkBlock(client, runId, 'blk-a');
         await linkSessionToObjective({
           organizationId: ORG_ID, runId, objectiveId: 'obj-a', blockId: 'blk-a', linkedByAccountId: COACH_ID,
@@ -728,6 +731,7 @@ describe('the module (real database)', () => {
       const sessions = await listSessionsForObjective(ORG_ID, 'obj-a');
       expect(sessions.map((row) => [row.run_id, row.delivered_on])).toEqual([
         ['run-morning-13', '2026-12-13'],
+        ['run-given-13', '2026-12-13'],
         ['run-old-evening', '2026-12-12'],
         ['run-morning-12', '2026-12-12'],
       ]);

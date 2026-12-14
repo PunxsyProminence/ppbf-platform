@@ -735,10 +735,13 @@ describe('6. the module (OUTCOME-1b)', () => {
            (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on, run_state, started_at, ended_at, created_at)
          values ($1, 'run-old-evening', 'scr-1', 1, $2, '2026-12-13', 'completed', '2026-12-13T02:42:00Z', '2026-12-13T03:40:00Z', '2026-12-13T03:40:00Z'),
                 ($1, 'run-morning-12', 'scr-1', 1, $2, '2026-12-12', 'completed', '2026-12-12T15:00:00Z', '2026-12-12T16:00:00Z', '2026-12-12T16:00:00Z'),
-                ($1, 'run-morning-13', 'scr-1', 1, $2, '2026-12-13', 'completed', '2026-12-13T15:00:00Z', '2026-12-13T16:00:00Z', '2026-12-13T16:00:00Z')`,
+                ($1, 'run-morning-13', 'scr-1', 1, $2, '2026-12-13', 'completed', '2026-12-13T15:00:00Z', '2026-12-13T16:00:00Z', '2026-12-13T16:00:00Z'),
+                -- A day the coach gave, stored the same day as the old evening run but created earlier:
+                -- only night order puts it ahead of the old evening run.
+                ($1, 'run-given-13', 'scr-1', 1, $2, '2026-12-13', 'completed', '2026-12-12T15:00:00Z', '2026-12-12T16:00:00Z', '2026-12-12T16:00:00Z')`,
         [ORG, COACH],
       );
-      for (const runId of ['run-old-evening', 'run-morning-12', 'run-morning-13']) {
+      for (const runId of ['run-old-evening', 'run-morning-12', 'run-morning-13', 'run-given-13']) {
         await client.query(
           `insert into pilot.session_run_development_block_links (organization_id, run_id, block_id, linked_by_account_id) values ($1, $2, 'blk-b', $3)`,
           [ORG, runId, COACH],
@@ -753,6 +756,7 @@ describe('6. the module (OUTCOME-1b)', () => {
       const rows = (await listOutcomesForBlock(ORG, 'blk-b')).filter((row) => row.run_id !== 'run-1');
       expect(rows.map((row) => [row.run_id, row.delivered_on])).toEqual([
         ['run-morning-13', '2026-12-13'],
+        ['run-given-13', '2026-12-13'],
         ['run-old-evening', '2026-12-12'],
         ['run-morning-12', '2026-12-12'],
       ]);

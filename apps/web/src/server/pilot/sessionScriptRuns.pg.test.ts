@@ -1241,5 +1241,17 @@ describe('which night a run was (WEEKONE-1 PR a)', () => {
       ['run-old-evening', '2026-12-12'],
       [given, '2026-12-10'],
     ]);
+
+    // The rule takes the UTC day of the start explicitly: a connection set to the gym's zone reads
+    // the same nights (reviewer A on #2752: started_at::date followed the connection's TimeZone).
+    await client.query(`set timezone = 'America/New_York'`);
+    try {
+      const underEastern = await listSettledRunsForScript(ORG_A, 'scr-night');
+      expect(underEastern.map((row) => [row.run_id, day(row.delivered_on)])).toEqual(
+        settled.map((row) => [row.run_id, day(row.delivered_on)]),
+      );
+    } finally {
+      await client.query('reset timezone');
+    }
   });
 });
