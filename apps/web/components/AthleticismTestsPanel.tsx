@@ -4,7 +4,7 @@ import { useCallback, useRef, useState, type FormEvent } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { useRereadOnReturn } from './useRereadOnReturn';
-import { formatGymDay } from '@/src/lib/gymTime';
+import { formatGymDay, gymDayIso } from '@/src/lib/gymTime';
 import { timedTestChanges, type TimedChange, type TimedReading } from '@/src/lib/timedTestChange';
 
 /*
@@ -67,6 +67,12 @@ function errorText(status: number, serverText: string | undefined): string {
   return serverText;
 }
 
+function newKey(): string {
+  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `timed-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
 const SIDE_TITLE = { left: ', turning off the left foot', right: ', turning off the right foot', none: '' } as const;
 const ROLE_LABEL: Record<string, string> = { coach: 'coach', organization_admin: 'gym admin', admin: 'gym admin' };
 
@@ -91,16 +97,22 @@ export default function AthleticismTestsPanel({ athleteId, athleteName, onSaved 
   // Every read is numbered; only the newest may set state, so an older answer (a slow return
   // read, a reload begun before another) never replaces a newer one (REREAD-4).
   const newest = useRef(0);
-  const reload = useCallback(async (): Promise<boolean> => {
+  const reload = useCallback(async (): Promise<Payload | null> => {
     const mine = ++newest.current;
     const payload = await fetchTimed(athleteId);
-    if (!payload) return false;
+    if (!payload) return null;
     if (newest.current === mine) {
       setData(payload);
       setLoadState('loaded');
     }
-    return true;
+    return payload;
   }, [athleteId]);
+
+  // TESTPANELS-1: one request key per press of save. It is sent again on a retry while what is
+  // being sent is unchanged, so a lost reply cannot record the result twice. A refusal (4xx)
+  // wrote nothing and drops the key.
+  const pending = useRef<{ key: string; body: string; on: string | undefined } | null>(null);
+  const unknownSave = useRef(false);
 
   // Reads on mount and when the screen comes back into view. A re-read that fails keeps what is
   // on screen; only a panel that never read says it is unavailable.
@@ -165,6 +177,34 @@ export default function AthleticismTestsPanel({ athleteId, athleteName, onSaved 
       setMessage({ tone: 'error', text: 'Enter at least one time in seconds.' });
       return;
     }
+    const sent = { single, left, right, note };
+    const fields = {
+      kind: 'timed_test', athlete_id: athleteId, protocol_id: chosen.protocol_id, method, times,
+      administered_on: date || undefined, note,
+    };
+    const bodyText = JSON.stringify(fields);
+    const reuse = pending.current?.body === bodyText ? pending.current : null;
+    const key = reuse ? reuse.key : newKey();
+    // A blank date means today: pin which day at the first press, so a retry after gym midnight
+    // asks for the same day and finds its own rows.
+    const on = reuse ? reuse.on : date || gymDayIso() || undefined;
+    if (!reuse) unknownSave.current = false;
+    pending.current = { key, body: bodyText, on };
+    // A lost reply is not "not saved". Say it is not known, read again, then say what the list shows.
+    const pinnedOn = on;
+    const lostReply = async () => {
+      unknownSave.current = true;
+      setMessage({ tone: 'error', text: 'Not known whether this saved. Reading the list again...' });
+      const fresh = await reload();
+      const shows = !!fresh && times.every((t) => fresh.history.some((h) => h.protocol_id === chosen.protocol_id
+        && h.administered_on === pinnedOn && h.timing.side === t.side && h.value === Math.round(t.seconds * 100) / 100));
+      setMessage({
+        tone: 'error',
+        text: !fresh
+          ? 'Not known whether this saved, and the list could not be read. Press Save again: your numbers are kept, and it is recorded only if the first try did not.'
+          : `Not known whether this saved. The list was read again and ${shows ? 'shows a time like this one' : 'does not show this time yet'}. Pressing Save again records it only if the first try did not.`,
+      });
+    };
     setSaving(true);
     setMessage(null);
     try {
@@ -172,25 +212,33 @@ export default function AthleticismTestsPanel({ athleteId, athleteName, onSaved 
         method: 'POST',
         credentials: 'include',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          kind: 'timed_test', athlete_id: athleteId, protocol_id: chosen.protocol_id, method, times,
-          administered_on: date || undefined, note,
-        }),
+        body: JSON.stringify({ ...fields, administered_on: on, request_key: key }),
       });
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
       if (!response.ok) {
+        if (response.status >= 500) {
+          await lostReply();
+          return;
+        }
+        pending.current = null;
+        unknownSave.current = false;
         setMessage({ tone: 'error', text: errorText(response.status, payload.error) });
         return;
       }
-      setSingle('');
-      setLeft('');
-      setRight('');
-      setNote('');
+      pending.current = null;
+      const afterLostReply = unknownSave.current;
+      unknownSave.current = false;
+      // Clear only what was sent: anything typed while the save ran stays.
+      setSingle((v) => (v === sent.single ? '' : v));
+      setLeft((v) => (v === sent.left ? '' : v));
+      setRight((v) => (v === sent.right ? '' : v));
+      setNote((v) => (v === sent.note ? '' : v));
       onSaved?.();
       const reloaded = await reload();
-      setMessage({ tone: 'ok', text: reloaded ? 'Time saved.' : 'Time saved. The list could not be reloaded; refresh to see it.' });
+      const done = afterLostReply ? 'Time saved. It is recorded once.' : 'Time saved.';
+      setMessage({ tone: 'ok', text: reloaded ? done : `${done} The list could not be reloaded; refresh to see it.` });
     } catch {
-      setMessage({ tone: 'error', text: 'Not saved: the server could not be reached.' });
+      await lostReply();
     } finally {
       setSaving(false);
     }
@@ -216,7 +264,7 @@ export default function AthleticismTestsPanel({ athleteId, athleteName, onSaved 
         <form onSubmit={submit} className="space-y-[var(--s4)]">
           <div className="field">
             <label htmlFor="timedTest" className="t-label">Test</label>
-            <select id="timedTest" className="input input--kiosk" value={testId} onChange={(e) => setTestId(e.target.value)}>
+            <select id="timedTest" className="input input--kiosk" value={testId} onChange={(e) => { setTestId(e.target.value); setSingle(''); setLeft(''); setRight(''); }}>
               <option value="">Choose a test</option>
               {data.timed_protocols.map((p) => <option key={p.protocol_id} value={p.protocol_id}>{p.name}</option>)}
             </select>
