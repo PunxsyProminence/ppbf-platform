@@ -206,7 +206,9 @@ describe('coach workout templates page', () => {
           item({ item_id: 'wti-bare', ordinal: 3, free_text_drill: null, duration_minutes: null, details: {} }),
         ],
       })
-      : jsonResponse({ templates: [BOXING_FUNDAMENTALS] })));
+      // The athletes are read beside the template now (lane TPLSPEED-1), so they answer before this case looks.
+      : url.includes('/api/pilot/coach/athletes') ? jsonResponse({ ok: true, items: [] })
+        : jsonResponse({ templates: [BOXING_FUNDAMENTALS] })));
 
     render(<CoachWorkoutTemplatesPage />);
     fireEvent.click(await screen.findByRole('button', { name: /open template/i }));
@@ -456,6 +458,10 @@ function mockIssuePage(opts: {
   });
 }
 
+// The one sentence said when the issue's plan could not run (lane TPLSPEED-1, Overwatch point 1).
+const NOT_CHECKED = 'Whether every step can be issued, and which drills have not been floor-tested by a coach of this gym, '
+  + 'could not be checked. Issuing will check again and name them.';
+
 const issuePosts = (fetchMock: jest.Mock) => fetchMock.mock.calls.filter((call) => String(call[0]).includes(ISSUE_URL));
 
 /** Opens the first template and waits for the picker. */
@@ -594,6 +600,93 @@ describe('issue to athlete', () => {
       expect(screen.queryByRole('button', { name: 'Issue to athlete' })).not.toBeInTheDocument();
     });
 
+    it('the athletes read starts with the template read, not after the template has arrived (lane TPLSPEED-1)', async () => {
+      let answerDetail: (response: Response) => void = () => {};
+      const fetchMock = mockFetch((url) => {
+        if (url.includes(ATHLETES_URL)) return jsonResponse({ ok: true, items: ATHLETES });
+        if (url.includes('template_id')) return new Promise<Response>((resolve) => { answerDetail = resolve; }) as unknown as Response;
+        return jsonResponse({ templates: [BOXING_FUNDAMENTALS] });
+      });
+
+      render(<CoachWorkoutTemplatesPage />);
+      fireEvent.click(await screen.findByRole('button', { name: /open template/i }));
+
+      // The template has not answered, and the athletes have already been asked for.
+      await waitFor(() => expect(fetchMock.mock.calls.some((call) => String(call[0]).endsWith(ATHLETES_URL))).toBe(true));
+      expect(screen.queryByLabelText('Athlete')).not.toBeInTheDocument();
+      await act(async () => {
+        answerDetail(jsonResponse({ template: BOXING_FUNDAMENTALS, items: [item()] }));
+      });
+      expect(await screen.findByLabelText('Athlete')).toBeInTheDocument();
+    });
+
+    it('every open, Check again included, sets the athletes back to loading: an old list never stands in for a read that runs or failed', async () => {
+      let reads = 0;
+      let answerSecond: (response: Response) => void = () => {};
+      mockFetch((url) => {
+        if (url.includes(ATHLETES_URL)) {
+          reads += 1;
+          if (reads === 1) return jsonResponse({ ok: true, items: ATHLETES });
+          if (reads === 2) return new Promise<Response>((resolve) => { answerSecond = resolve; }) as unknown as Response;
+          return jsonResponse({ ok: true, items: ATHLETES });
+        }
+        if (url.includes('template_id')) {
+          return jsonResponse({ template: BOXING_FUNDAMENTALS, items: [item()], refused_drills: [{ name: 'Wrap', steps: [1], reason: 'It has no coaching cue.' }] });
+        }
+        return jsonResponse({ templates: [BOXING_FUNDAMENTALS] });
+      });
+
+      render(<CoachWorkoutTemplatesPage />);
+      fireEvent.click(await screen.findByRole('button', { name: /open template/i }));
+      expect(await screen.findByLabelText('Athlete')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+      // The template is back, its athletes are not: loading, not the list read for the open before.
+      expect(await screen.findByText('Loading athletes...')).toBeInTheDocument();
+      expect(screen.queryByLabelText('Athlete')).not.toBeInTheDocument();
+
+      await act(async () => {
+        answerSecond(jsonResponse({}, false));
+      });
+      // Failed: said as a failure, with the way to try again it always had.
+      expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
+      expect(screen.queryByLabelText('Athlete')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(await screen.findByLabelText('Athlete')).toBeInTheDocument();
+      expect(reads).toBe(3);
+    });
+
+    it('a late answer to an earlier open\'s athletes read never replaces the answer to the latest one', async () => {
+      const answers: Array<(response: Response) => void> = [];
+      mockFetch((url) => {
+        if (url.includes(ATHLETES_URL)) {
+          return new Promise<Response>((resolve) => { answers.push(resolve); }) as unknown as Response;
+        }
+        if (url.includes('template_id=wt-2')) return jsonResponse({ template: CONDITIONING_ADV, items: [item({ template_id: 'wt-2' })] });
+        if (url.includes('template_id')) return jsonResponse({ template: BOXING_FUNDAMENTALS, items: [item()] });
+        return jsonResponse({ templates: [BOXING_FUNDAMENTALS, CONDITIONING_ADV] });
+      });
+
+      render(<CoachWorkoutTemplatesPage />);
+      fireEvent.click((await screen.findAllByRole('button', { name: /open template/i }))[0]);
+      await waitFor(() => expect(answers).toHaveLength(1));
+      // The open template's own button now names it as open; the other one is the one still offered.
+      const others = await screen.findAllByRole('button', { name: /open template/i });
+      fireEvent.click(others[others.length - 1]);
+      await waitFor(() => expect(answers).toHaveLength(2));
+
+      // The latest read answers first; the earlier one answers late, with another list.
+      await act(async () => {
+        answers[1](jsonResponse({ ok: true, items: [ATHLETES[1]] }));
+      });
+      const picker = await screen.findByLabelText('Athlete');
+      await act(async () => {
+        answers[0](jsonResponse({ ok: true, items: ATHLETES }));
+      });
+
+      expect(within(picker).getAllByRole('option').map((option) => option.textContent)).toEqual(['Choose an athlete', 'Sam Okafor']);
+    });
+
     it('a template with no steps offers nothing to issue', async () => {
       mockIssuePage({ items: [] });
 
@@ -679,7 +772,7 @@ describe('issue to athlete', () => {
       const picker = await openTemplate();
       fireEvent.change(picker, { target: { value: 'ath-1' } });
 
-      expect(screen.getByText('Whether every step can be issued could not be checked. Issuing will check again.')).toBeInTheDocument();
+      expect(screen.getByText(NOT_CHECKED)).toBeInTheDocument();
     });
 
     it('with nothing refused there is no list and Issue works as before', async () => {
@@ -693,13 +786,37 @@ describe('issue to athlete', () => {
       expect(screen.getByRole('button', { name: 'Issue to athlete' })).toBeEnabled();
     });
 
+    it('untested drills not checked (the plan could not run): the one sentence says so, also in the confirm step, and names none', async () => {
+      mockIssuePage({ refused: null, untested: null });
+
+      await chooseAndAsk('ath-1');
+
+      expect(screen.getByText('Issue Boxing Fundamentals 60 to Dana Reyes as one workout?')).toBeInTheDocument();
+      expect(screen.getAllByText(NOT_CHECKED)).toHaveLength(1);
+      expect(screen.queryByText(/has not been floor-tested by a coach of this gym:|have not been floor-tested by a coach of this gym:/)).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Confirm issue' })).toBeEnabled();
+    });
+
+    it('an untested list that was read and is empty says nothing; one that was not read is never taken for empty', async () => {
+      mockIssuePage({ refused: [], untested: [] });
+      const picker = await openTemplate();
+      fireEvent.change(picker, { target: { value: 'ath-1' } });
+      expect(screen.queryByText(NOT_CHECKED)).not.toBeInTheDocument();
+      cleanup();
+
+      mockIssuePage({ refused: [], untested: { unexpected: true } });
+      const again = await openTemplate();
+      fireEvent.change(again, { target: { value: 'ath-1' } });
+      expect(screen.getByText(NOT_CHECKED)).toBeInTheDocument();
+    });
+
     it('a check that could not run says so and leaves Issue to the server', async () => {
       mockIssuePage({ refused: null });
 
       const picker = await openTemplate();
       fireEvent.change(picker, { target: { value: 'ath-1' } });
 
-      expect(screen.getByText('Whether every step can be issued could not be checked. Issuing will check again.')).toBeInTheDocument();
+      expect(screen.getByText(NOT_CHECKED)).toBeInTheDocument();
       expect(screen.queryByText(/would be refused/)).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Issue to athlete' })).toBeEnabled();
     });
