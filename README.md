@@ -71,3 +71,11 @@ they can read as early morning. Views:
   there is no Seats dial.
 - `b2none`: no class for this coach today. A gym saying with "No class today" under it, then the
   next class. No Seats dial.
+
+## b4: "Next" stays in view (CHALKBOARD-1 PR b4), at 73a23f5
+
+`b4/` is the coach home while a class runs, at commit 73a23f5 on `claude/clever-goldberg-9frctk-b4`. It was drawn the same way as `b3/`: `app/globals.css` compiled, the app's fonts and the coach home's wrappers, at 2x. Sizes are 1180x820, 820x1180 and 1024x768. The steps come from the seed files of #2748 at 6f8e9a13, built into blocks by the app's own `blocksFromTemplateSteps`. Names on the rack are made up; the times are the harness's clock.
+- `longest-step`: the class step with the most words, "SIT Warm-Up: Easy Minutes, Progressive Builds, Two Maximal Efforts" and its coach's note. It is step 1 of 5 in "Phase 1 — Foundation / Novice — Conditioning session, 45 minutes (HIIT)".
+  - `before-` and `after-`: the stage at the top, with the floor read good and failed.
+  - `after-scrolled-to-end-`: the note scrolled to its end, with its last line above "Next".
+- `longest-next-name`: the step before the longest next name in the seed (106 characters). It is step 5 of 7 in "8-Week Non-Contact Boxing Pilot Program — Week 3 Tuesday", where "Next" is cut with "..." and the minutes stay.
