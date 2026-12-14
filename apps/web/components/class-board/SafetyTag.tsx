@@ -26,8 +26,9 @@ const lastKnownText = (k: LastKnown, what: Unread) => {
   const at = formatGymTimeOfDay(k.at);
   /* The words go with the glyphs (ruling 4): "▲ No sparring: Dee; ‖ Training hold, your call: Jax". Only what was not read. */
   const parts = [
-    what !== 'holds' && k.stopped.length ? `${GLYPH.stop} ${W.noSparring}: ${k.stopped.join(', ')}` : '',
-    what !== 'restrictions' && k.held.length ? `${GLYPH.hold} ${W.holdYourCall}: ${k.held.join(', ')}` : '',
+    /* A no-break space keeps each glyph on the line with its word. */
+    what !== 'holds' && k.stopped.length ? `${GLYPH.stop}\u00a0${W.noSparring}: ${k.stopped.join(', ')}` : '',
+    what !== 'restrictions' && k.held.length ? `${GLYPH.hold}\u00a0${W.holdYourCall}: ${k.held.join(', ')}` : '',
   ].filter(Boolean);
   return `${at ? W.lastKnown(at) : W.lastKnownShort}: ${parts.length ? parts.join('; ') : W.nobodyFlagged[what]}`;
 };
