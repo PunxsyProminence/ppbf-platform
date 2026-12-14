@@ -337,9 +337,13 @@ describe('unchanged: SHA checks, digest steps and environment lines', () => {
     { label: 'deploy-staging: Upload Staging Digest Artifact', read: () => step(STAGING, 'build', 'Upload Staging Digest Artifact').text, sha: 'a7bcb48bb78c6a8771924ee6aaa2c9838bf5c8b2e866af14950ed4d5d479fdb4' },
     { label: 'deploy-production: the guard job', read: () => jobText(text[PRODUCTION], 'guard'), sha: 'ee6e8439bcbac639078f9e3256521ab6110067c20e96ec95e096f4f6b28bb670' },
     { label: 'deploy-production: Verify release digest exists in ACR and was built from this commit', read: () => step(PRODUCTION, 'build-and-deploy', 'Verify release digest exists in ACR and was built from this commit').text, sha: 'b6c988a4ca431927ed3fcbb20e9ea98596123de64f643ba9c82f37f5758ecbb1' },
-    { label: 'deploy-production: Refuse a Rollback Nobody Asked For', read: () => step(PRODUCTION, 'build-and-deploy', 'Refuse a Rollback Nobody Asked For').text, sha: '2c1972ad53271d39eaa8d04c5a2fe0e91d2c4a0a22007ad613963fefc01be71b' },
-    { label: 'deploy-production: Deploy Tested Digest to Azure Container App (Production)', read: () => step(PRODUCTION, 'build-and-deploy', 'Deploy Tested Digest to Azure Container App (Production)').text, sha: '0a85efb11b89bf63e62c2f202cb1efa795d999bee84cceed46fe77cfab1d6112' },
-    { label: 'deploy-production: Wait For Promoted Revision To Take Traffic', read: () => step(PRODUCTION, 'build-and-deploy', 'Wait For Promoted Revision To Take Traffic').text, sha: '2bff738488ac32404879f1d0642ffc4d1952bcc7af54bfd29985395d91a47e4e' },
+    // Lane GOBACK-1, PR a (OVERWATCH GO on #2799): was 2c1972ad...; reads the serving version from the
+    // version list and refuses a release after a go-back (releaseServingVersion.test.ts runs it).
+    { label: 'deploy-production: Refuse a Rollback Nobody Asked For', read: () => step(PRODUCTION, 'build-and-deploy', 'Refuse a Rollback Nobody Asked For').text, sha: '67031344a7110983e623960128e84c57f46f869ae5e1ab1f1a26446b1995989c' },
+    // Lane GOBACK-1, PR a: was 0a85efb1...; adds RELEASE_RUN and PPBF_RELEASE_RUN, nothing else.
+    { label: 'deploy-production: Deploy Tested Digest to Azure Container App (Production)', read: () => step(PRODUCTION, 'build-and-deploy', 'Deploy Tested Digest to Azure Container App (Production)').text, sha: 'd7e4d60e3018c6bdbff7891b7e188fc856017ead4441d82e8b6cea66a0c46967' },
+    // Lane GOBACK-1, PR a: was 2bff7384...; checks this run's PPBF_RELEASE_RUN first, then waits for Running 100 Healthy.
+    { label: 'deploy-production: Wait For Promoted Revision To Take Traffic', read: () => step(PRODUCTION, 'build-and-deploy', 'Wait For Promoted Revision To Take Traffic').text, sha: 'd4d08f21f76058f6ee7ff3c4fde1916d28673c50ab9b59b780f84b383c99108f' },
     { label: 'apply-migrations: Confirm The Operator Named The Intended Target', read: () => step(MIGRATIONS, 'apply', 'Confirm The Operator Named The Intended Target').text, sha: 'af4e86c332c8841da48dd08fd836d4281cf767d606dc89539ac49c504de14607' },
     { label: 'apply-migrations: Resolve Target Resource Group', read: () => step(MIGRATIONS, 'apply', 'Resolve Target Resource Group').text, sha: '203a184242c7462dcb29f5d3cc5ddc0786d961f8c75844ef759e751fd32ced7f' },
   ];
@@ -353,7 +357,8 @@ describe('unchanged: SHA checks, digest steps and environment lines', () => {
     // apply-migrations' input list grows with every migration lane, so only its
     // concurrency and permissions are pinned; the two deploys' whole preambles are.
     expect(sha256(preamble(STAGING))).toBe('d08248ae1a6b77380662e6ef2cbf9cda297f58e85bad09d701c697813fa0958e');
-    expect(sha256(preamble(PRODUCTION))).toBe('2996f9c166db0e1a004a8b544ed1fb94e191edbe0957a567936aec1640b43672');
+    // Lane GOBACK-1, PR a: was 2996f9c1...; one input added, fixed_after_go_back (optional, default empty).
+    expect(sha256(preamble(PRODUCTION))).toBe('66249fe9375ca596eb67959f774c4bd654c1ec53faa3ad57bb20316baf2d83f5');
     const migrations = text[MIGRATIONS];
     expect(sha256(migrations.slice(migrations.indexOf('\npermissions:\n') + 1, migrations.indexOf('\njobs:\n') + 1)))
       .toBe('9474c02db7ba7c04838c16311c9f809aa3088af7cd3025681eedf257bcd4784b');

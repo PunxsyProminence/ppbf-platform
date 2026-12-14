@@ -295,6 +295,12 @@ jobs:
 
       - name: Deploy to Azure Container App
         env:
+          # The release label and this run's own mark (lane GOBACK-1, PR a).
+          # Nothing in the app reads either: the label lets App Overwatch
+          # practise the production go-back test here, and the mark lets the
+          # wait below tell this run's version from an older one.
+          RELEASE_SHA: ${{ github.sha }}
+          RELEASE_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
           AZURE_AI_ENDPOINT: ${{ vars.AZURE_AI_ENDPOINT }}
           AZURE_AI_DEPLOYMENT_NAME: ${{ vars.AZURE_AI_DEPLOYMENT_NAME }}
           AZURE_AI_API_VERSION: ${{ vars.AZURE_AI_API_VERSION }}
@@ -403,6 +409,8 @@ jobs:
             --resource-group "$RESOURCE_GROUP" \
             --image "${ACR_LOGIN_SERVER}/ppbf-frontend@${{ steps.build-image.outputs.digest }}" \
             --set-env-vars \
+              PPBF_RELEASE_SHA="$RELEASE_SHA" \
+              PPBF_RELEASE_RUN="$RELEASE_RUN" \
               AZURE_POSTGRES_CONNECTION_STRING=secretref:azure-postgres-connection-string \
               AZURE_STORAGE_CONNECTION_STRING=secretref:azure-storage-connection-string \
               PPBF_MS_TENANT_ID=secretref:ppbf-ms-tenant-id \
@@ -451,22 +459,35 @@ jobs:
           fi
 
       - name: Wait For New Revision To Take Traffic
+        env:
+          RELEASE_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           LATEST="$(az containerapp show --name app-ppbf-staging \
             --resource-group "$RESOURCE_GROUP" \
             --query properties.latestRevisionName -o tsv)"
+          test -n "$LATEST"
+          # This run's own mark (PPBF_RELEASE_RUN, set by the deploy step): the
+          # same release applied a second time makes no new version, so
+          # without it this would read an older, possibly failed one.
+          REVISION_RUN="$(az containerapp revision show --name app-ppbf-staging \
+            --resource-group "$RESOURCE_GROUP" --revision "$LATEST" \
+            --query "properties.template.containers[0].env[?name=='PPBF_RELEASE_RUN'].value | [0]" -o tsv)"
+          if [ "$REVISION_RUN" != "$RELEASE_RUN" ]; then
+            echo "::error::Latest revision $LATEST was not made by this run: it carries PPBF_RELEASE_RUN '${REVISION_RUN:-<none>}', this run is '$RELEASE_RUN'. Azure made no new version, or another run made a newer one. Read back what serves before doing anything else."
+            exit 1
+          fi
           echo "Waiting on revision $LATEST"
           for i in $(seq 1 60); do
             READ="$(az containerapp revision show --name app-ppbf-staging \
               --resource-group "$RESOURCE_GROUP" --revision "$LATEST" \
-              --query "[properties.runningState, properties.trafficWeight]" -o tsv | tr '\n' ' ')"
+              --query "[properties.runningState, properties.trafficWeight, properties.healthState]" -o tsv | tr '\n' ' ')"
             echo "  $i: $READ"
             case "$READ" in
-              "Running 100"*) exit 0 ;;
+              "Running 100 Healthy"*) exit 0 ;;
             esac
             sleep 5
           done
-          echo "::error::Revision $LATEST did not reach Running/100% traffic within 5 minutes."
+          echo "::error::Revision $LATEST did not reach Running/100% traffic and Healthy within 5 minutes."
           exit 1
 
       - name: Resolve Staging API Base URL
@@ -876,48 +897,116 @@ jobs:
           INCOMING_SHA: ${{ github.sha }}
           INCOMING_DIGEST: ${{ needs.staging.outputs.digest }}
           ALLOW_ROLLBACK: ${{ inputs.allow_rollback }}
+          FIXED_AFTER_GO_BACK: ''
         run: |
           set -euo pipefail
 
-          RUNNING_IMAGE="$(az containerapp show \
+          # WHAT RUNS IS READ FROM THE VERSION LIST, NOT FROM THE APP'S OWN
+          # SETTINGS (lane GOBACK-1, PR a). The app's settings are the NEWEST
+          # version's, and the newest version can be one that never started
+          # while an older one serves every request (seen on staging,
+          # 2026-12-14). scripts/release-serving-version.mjs picks the one
+          # version that is Running and Healthy; with none, the newest, as
+          # before. Azure is asked for six fields only: the full answer holds
+          # every setting of the app, so it is never asked for, printed or
+          # saved.
+          #
+          # An az call that FAILS is a refusal, not an empty answer: the same
+          # rule as the `|| true` this guard once carried and lost.
+          if ! VERSIONS="$(az containerapp revision list \
             --name "$CONTAINER_APP_NAME" \
             --resource-group "$RESOURCE_GROUP" \
-            --query "properties.template.containers[0].image" -o tsv)"
-          RUNNING_DIGEST="${RUNNING_IMAGE##*@}"
-
-          # Recorded by this workflow on every deploy (see --set-env-vars
-          # below). Absent only on an app that has not been deployed since this
-          # guard shipped.
-          #
-          # THE `|| true` THAT USED TO BE HERE DISARMED THIS GUARD. It turned
-          # every az failure -- a throttled call, a transient 5xx, an expired
-          # token, a wrong resource group -- into an empty RUNNING_SHA, which
-          # falls into the `-z` branch below and exits 0 with a warning. So the
-          # ancestry check that exists because of the 2026-08-03 double-approval
-          # incident was contingent on one unrelated az call succeeding, and the
-          # stale-run failure mode it was written to catch is exactly the one it
-          # would have skipped.
-          #
-          # az distinguishes the two cases cleanly: a JMESPath that matches
-          # nothing exits 0 with empty output, while a call that FAILS exits
-          # non-zero. So "not recorded" stays a warning and "could not ask"
-          # becomes a refusal.
-          if ! RUNNING_SHA="$(az containerapp show \
-            --name "$CONTAINER_APP_NAME" \
-            --resource-group "$RESOURCE_GROUP" \
-            --query "properties.template.containers[0].env[?name=='PPBF_RELEASE_SHA'].value | [0]" \
-            -o tsv 2>/dev/null)"; then
-            echo "::error::Could not read PPBF_RELEASE_SHA from ${CONTAINER_APP_NAME}. The" \
+            --all \
+            --query "[].{name:name, created:properties.createdTime, running:properties.runningState, health:properties.healthState, image:properties.template.containers[0].image, label:properties.template.containers[0].env[?name=='PPBF_RELEASE_SHA'].value}" \
+            -o json 2>/dev/null)"; then
+            echo "::error::Could not read the version list of ${CONTAINER_APP_NAME}. The" \
                  "rollback guard cannot run without it, and skipping it silently is how a" \
                  "stale deploy gets promoted. Re-run; if it persists, check the Azure" \
                  "credentials and resource group before deploying."
             exit 1
           fi
+          if ! LATEST_NAME="$(az containerapp show \
+            --name "$CONTAINER_APP_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --query properties.latestRevisionName -o tsv 2>/dev/null)"; then
+            echo "::error::Could not read the newest version's name of ${CONTAINER_APP_NAME}. Refusing."
+            exit 1
+          fi
+          if ! READ="$(printf '%s' "$VERSIONS" | node "$GITHUB_WORKSPACE/scripts/release-serving-version.mjs" --latest "$LATEST_NAME")"; then
+            printf '%s\n' "$READ"
+            exit 1
+          fi
+          REF_SOURCE=""; REF_NAME=""; REF_IMAGE=""; REF_SHA=""; WENT_BACK_FROM=""
+          while IFS= read -r line; do
+            case "$line" in
+              REF_SOURCE=*) REF_SOURCE="${line#*=}" ;;
+              REF_NAME=*) REF_NAME="${line#*=}" ;;
+              REF_IMAGE=*) REF_IMAGE="${line#*=}" ;;
+              REF_SHA=*) REF_SHA="${line#*=}" ;;
+              WENT_BACK_FROM=*) WENT_BACK_FROM="${line#*=}" ;;
+              *) printf '%s\n' "$line" ;;
+            esac
+          done <<< "$READ"
+          if [ -z "$REF_NAME" ]; then
+            echo "::error::The version reader named no version. Refusing."
+            exit 1
+          fi
+          RUNNING_IMAGE="$REF_IMAGE"
+          RUNNING_DIGEST="${RUNNING_IMAGE##*@}"
+          RUNNING_SHA="$REF_SHA"
 
+          echo "compared with  : ${REF_NAME} (${REF_SOURCE})"
           echo "running digest : ${RUNNING_DIGEST:-<none>}"
           echo "incoming digest: ${INCOMING_DIGEST}"
           echo "running commit : ${RUNNING_SHA:-<not recorded>}"
           echo "incoming commit: ${INCOMING_SHA}"
+
+          # AFTER A GO-BACK, THE SAME FAULT MUST NOT GO OUT AGAIN BY ITSELF
+          # (ruled by App Overwatch, 2026-12-14). A version made before the one
+          # compared with, labelled with a commit that descends from its label,
+          # means production went back from that commit. Main's newest commit
+          # still contains it, so a normal release is refused until the
+          # operator names it as fixed or removed on main. That name is the
+          # operator's word, not a proof, and the run says so.
+          if [ -n "$FIXED_AFTER_GO_BACK" ] && ! [[ "$FIXED_AFTER_GO_BACK" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::fixed_after_go_back must be a full 40-character commit SHA in lower case, or empty."
+            exit 1
+          fi
+          if [ -n "$WENT_BACK_FROM" ]; then
+            echo "::warning::GONE BACK: production went back from ${WENT_BACK_FROM} to ${RUNNING_SHA}. A version labelled ${WENT_BACK_FROM} was made before the one serving now; this list cannot tell whether it ever served. Until its fault is fixed or taken out on main, hold all releases."
+            CONTAINS=0
+            git merge-base --is-ancestor "$WENT_BACK_FROM" "$INCOMING_SHA" || CONTAINS=$?
+            case "$CONTAINS" in
+              0)
+                if [ "$FIXED_AFTER_GO_BACK" != "$WENT_BACK_FROM" ]; then
+                  echo "::error::REFUSING: ${INCOMING_SHA} still contains ${WENT_BACK_FROM}, the commit production went back from."
+                  if [ -n "$FIXED_AFTER_GO_BACK" ]; then
+                    echo "::error::fixed_after_go_back names ${FIXED_AFTER_GO_BACK}, which is not that commit."
+                  fi
+                  if [ "${GITHUB_WORKFLOW:-}" = "deploy-production" ]; then
+                    echo "::error::If main now fixes or removes that fault, dispatch again with fixed_after_go_back=${WENT_BACK_FROM}."
+                  else
+                    echo "::error::This workflow cannot name it. Once main fixes or removes that fault, release with deploy-production and fixed_after_go_back=${WENT_BACK_FROM}."
+                  fi
+                  exit 1
+                fi
+                echo "::notice::fixed_after_go_back names ${WENT_BACK_FROM} as fixed or removed on main. That is the operator's word, not a proof. Proceeding."
+                ;;
+              1)
+                if [ -n "$FIXED_AFTER_GO_BACK" ]; then
+                  echo "::error::fixed_after_go_back is set, but ${INCOMING_SHA} does not contain ${WENT_BACK_FROM}. Leave it empty."
+                  exit 1
+                fi
+                ;;
+              *)
+                echo "::error::git could not say whether ${INCOMING_SHA} contains ${WENT_BACK_FROM}. Refusing."
+                exit 1
+                ;;
+            esac
+          elif [ -n "$FIXED_AFTER_GO_BACK" ]; then
+            echo "::error::fixed_after_go_back names ${FIXED_AFTER_GO_BACK}, but production has not gone back from any commit. Leave it empty."
+            exit 1
+          fi
 
           if [ "$RUNNING_DIGEST" = "$INCOMING_DIGEST" ]; then
             echo "Same image already running. This is a re-apply, not a change."
@@ -1104,6 +1193,7 @@ jobs:
           # command-injection path into a step holding an Azure OIDC session.
           RELEASE_DIGEST: ${{ needs.staging.outputs.digest }}
           CONFIRM_SHA: ${{ github.sha }}
+          RELEASE_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
           # Optional. The organization the public interest form files enquiries
           # under (getPublicInterestOrganizationId in env.ts). An organization id
           # is not a credential, so this is an environment VARIABLE, not a secret.
@@ -1248,6 +1338,7 @@ jobs:
             --image "${ACR_LOGIN_SERVER}/ppbf-frontend@${RELEASE_DIGEST}" \
             --set-env-vars \
               PPBF_RELEASE_SHA="$CONFIRM_SHA" \
+              PPBF_RELEASE_RUN="$RELEASE_RUN" \
               AZURE_POSTGRES_CONNECTION_STRING=secretref:azure-postgres-connection-string \
               AZURE_STORAGE_CONNECTION_STRING=secretref:azure-storage-connection-string \
               PPBF_MS_TENANT_ID=secretref:ppbf-ms-tenant-id \
@@ -1279,11 +1370,22 @@ jobs:
       - name: Wait For Promoted Revision To Take Traffic
         env:
           RELEASE_DIGEST: ${{ needs.staging.outputs.digest }}
+          RELEASE_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           LATEST="$(az containerapp show --name "$CONTAINER_APP_NAME" \
             --resource-group "$RESOURCE_GROUP" \
             --query properties.latestRevisionName -o tsv)"
           test -n "$LATEST"
+          # This run's own mark (PPBF_RELEASE_RUN, set by the deploy step): the
+          # same release applied a second time makes no new version, so
+          # without it this would read an older, possibly failed one.
+          REVISION_RUN="$(az containerapp revision show --name "$CONTAINER_APP_NAME" \
+            --resource-group "$RESOURCE_GROUP" --revision "$LATEST" \
+            --query "properties.template.containers[0].env[?name=='PPBF_RELEASE_RUN'].value | [0]" -o tsv)"
+          if [ "$REVISION_RUN" != "$RELEASE_RUN" ]; then
+            echo "::error::Latest revision $LATEST was not made by this run: it carries PPBF_RELEASE_RUN '${REVISION_RUN:-<none>}', this run is '$RELEASE_RUN'. Azure made no new version, or another run made a newer one. Read back what serves before doing anything else."
+            exit 1
+          fi
           REVISION_IMAGE="$(az containerapp revision show --name "$CONTAINER_APP_NAME" \
             --resource-group "$RESOURCE_GROUP" --revision "$LATEST" \
             --query "properties.template.containers[0].image" -o tsv)"
@@ -1298,14 +1400,14 @@ jobs:
           for i in $(seq 1 60); do
             READ="$(az containerapp revision show --name "$CONTAINER_APP_NAME" \
               --resource-group "$RESOURCE_GROUP" --revision "$LATEST" \
-              --query "[properties.runningState, properties.trafficWeight]" -o tsv | tr '\n' ' ')"
+              --query "[properties.runningState, properties.trafficWeight, properties.healthState]" -o tsv | tr '\n' ' ')"
             echo "  $i: $READ"
             case "$READ" in
-              "Running 100"*) exit 0 ;;
+              "Running 100 Healthy"*) exit 0 ;;
             esac
             sleep 5
           done
-          echo "::error::Revision $LATEST did not reach Running/100% traffic within 5 minutes."
+          echo "::error::Revision $LATEST did not reach Running/100% traffic and Healthy within 5 minutes."
           exit 1
 
       - name: Resolve Production Base URL

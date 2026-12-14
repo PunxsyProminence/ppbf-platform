@@ -1,7 +1,9 @@
 # GOBACK-1 plan: allow_rollback=YES must be able to go back (48-F1)
 
-STATUS: WAITING-FOR-OVERWATCH. Plan only. Nothing is built before a comment
-starting "OVERWATCH: GO".
+STATUS: PR a BUILT under "OVERWATCH: GO for PR a" (#2799, 2026-12-14). PR b
+waits for a second GO, after the review lane has checked its method against
+outside sources. The rulings and changes of that GO are in section 7, and they
+override anything above them that they contradict.
 
 Brief: section "GOBACK-1" of `docs/lane-briefs/WAVE9_2026-12-14.md` on branch
 `overwatch/lane-briefs`, with "Every lane" (WAVE3), "Every lane, added"
@@ -241,9 +243,10 @@ checks.
 
 **How it is read.** One `az containerapp revision list --all` (read only). A
 new script reads it, pure and tested:
-- **Serving** = the one version with runningState `Running` and healthState
-  `Healthy`. None, or more than one, is a refusal: "read again in a few
-  minutes".
+- **Serving** = the one version with a runningState that begins `Running`
+  and healthState `Healthy`. More than one is a refusal: "read again in a few
+  minutes". None is NOT a refusal (section 7, change 1): the newest version is
+  compared with, as before.
 - **Gone back** = a version made before the serving one whose label is a
   commit that strictly descends from the serving label (git, full history).
   Y = the newest such commit by creation time. Versions made after the serving
@@ -305,8 +308,10 @@ so App Overwatch can practise there, as agreed.
 PR b adds a read before the deploy, for YES only: the app's
 `template.containers[0].probes`.
 - No probes (what the workflows set today: grep finds none): go on.
-- An httpGet probe whose path has a route file in Y's tree
-  (`git cat-file -e Y:apps/web/app<path>/route.ts`): go on.
+- An httpGet probe whose path has a route file or a page in Y's tree
+  (`git cat-file -e Y:apps/web/app<path>/route.ts`, or `page.tsx`; section 7,
+  change 3), read from what this deploy will send as well as what the app has
+  now: go on.
 - An httpGet probe whose route file is not in Y's tree, or whose path the
   plan cannot map (a dynamic segment): refused. The message says the older
   version would never become ready.
@@ -405,3 +410,89 @@ QUESTION FOR App Overwatch 5: may the waits require `Healthy` on today's evidenc
 - B: hold point 9 for HEALTH-1.
 
 Checked, not answered in: `docs/current/OWNER_DECISIONS.md` (rollback, allow_rollback, PPBF_RELEASE_SHA, healthState), `docs/current/CLOUD_LANE_RULES.md`, `AGENT_KERNEL.md`, the WAVE3, WAVE5, WAVE6 and WAVE9 briefs, `docs/AI_DELIVERY_PIPELINE.md`, and the comments of this PR (none yet).
+
+## 7. Rulings and changes of "OVERWATCH: GO for PR a" (#2799, 2026-12-14)
+
+App Overwatch read the live version list (read only, 2026-12-14): 101
+versions, all labelled, each label the same as or later than the one before
+it, exactly one Running and Healthy, 100 Stopped. So the go-back test raises no
+false alarm today. A stopped version reads Healthy, so both fields are read.
+
+**Answers to the questions:**
+1. A: `actions: read`, on `guard` only (PR b).
+2. A: `guard` stays out of Azure. "Refuse if Azure differs from the summary"
+   is replaced by change 2.
+3. A.
+4. A, with one change: a missing unique constraint, primary key, exclusion
+   constraint or unique index always stops, listed file or not, because the
+   older code's `on conflict` fails without it. A missing check constraint or
+   plain index may be covered by the list (PR b).
+5. A: require Healthy. App Overwatch settled it on staging and production:
+   `probes` is empty, and both read Running and Healthy.
+
+**Changes:**
+1. **No version Healthy.** A version reads unhealthy as soon as one copy fails
+   its readiness check.
+   - YES: not a refusal. The run says which states it read and goes on (PR b).
+   - NO: compare with the newest version's label, as before, so a repair can
+     go out. The go-back test still applies. **PR a: built.**
+   - A state that begins `Running` (Azure's spelling of "running at its largest
+     size" was not seen) with Healthy counts as serving. Degraded does not.
+   - Two healthy at once, or an unreadable list: refused, showing the states
+     read. **PR a: built.**
+2. **The release before went live and then failed its smoke checks** (PR b).
+   - `guard` also reads runs whose deploy step ran but did not succeed, and
+     says "run N put Y in and then failed".
+   - X is the commit of the last such run, not the newest commit.
+   - After the approval, a difference in what was live before is a warning.
+     The refusal there is only for a target not older than what serves.
+3. **Point 8 accepts `page.tsx` too** (HEALTH-1's address is `/login`, a
+   page), and it checks what this deploy will send (PR b).
+4. **The same release again makes no new version** (App Overwatch on
+   staging). **PR a: built.**
+   - `PPBF_RELEASE_RUN=<run id>-<run attempt>` is set by all four deploy steps.
+   - The four waits first check that the newest version carries this run's
+     value, then read its state.
+   - It is in `DEPLOYMENT_ONLY` of `environmentInventory.workflow.test.ts`.
+5. Azure is asked only for name, time, state, health, image and the one label.
+   The whole answer is never printed or saved. **PR a: built** (one list query,
+   six fields; the waits read single fields).
+6. YES is refused on a re-run, and when `github.sha` is no longer main's
+   newest (PR b).
+7. The SHADOW queue step stays for YES. The refusal and the docs say what
+   comes next: wait for the worker; if the jobs are stuck, tell App Overwatch.
+   The docs name `az containerapp revision copy` as the emergency way (PR b).
+8. The summary says in one line what the run does NOT check: data loaded
+   since the older release, protections the older version lacks, and
+   recordings on tablets not sent yet (PR b).
+9. The reviewed-files text says what to look for: a new required column
+   without a default, a narrowed value list, a changed unique key, a new
+   trigger, a withdrawn right, anything dropped or renamed (PR b).
+10. The run title is read by one strict pattern: the whole line, 40 lowercase
+    hex. Anything else counts as not released (PR b).
+
+**Done-when 1 (NO unchanged) has these named exceptions in PR a:**
+- the serving version;
+- the refusal after a go-back;
+- health in the wait;
+- the run setting.
+
+### PR a as built
+
+- `scripts/release-serving-version.mjs` (new). It reads the six-field version
+  list on stdin and prints the reference version and the commit gone back
+  from. It runs git only, with argument lists.
+- **"Refuse a Rollback Nobody Asked For"**, in both workflows, byte-equal but
+  for the input:
+  - One `az containerapp revision list --all` with a six-field `--query`, plus
+    `latestRevisionName`.
+  - The reference version's image and label replace the app settings.
+  - The go-back refusal, and a new `deploy-production` input
+    `fixed_after_go_back`.
+  - In `release-one-approval`, the input is the empty string, so a detected
+    go-back always refuses there, before "Apply Production Migrations", and
+    names `deploy-production`.
+- **The four waits:** this run's `PPBF_RELEASE_RUN` first, then
+  `Running 100 Healthy`.
+- **The four deploy steps:** `PPBF_RELEASE_RUN`. Both staging deploy steps
+  also get `PPBF_RELEASE_SHA` from `github.sha`.

@@ -147,7 +147,14 @@ describe('post-deploy verification talks to the revision that was deployed', () 
     expect(wait).toMatch(/RELEASE_DIGEST: \$\{\{ inputs\.release_digest \}\}/);
     expect(wait).toMatch(/@\$RELEASE_DIGEST/);
     expect(wait).toMatch(/runningState/);
-    expect(wait).toMatch(/"Running 100"/);
+    // Lane GOBACK-1, PR a: Running with all the traffic is not enough. A
+    // version can read trafficWeight 100 and serve nobody (App Overwatch,
+    // staging, 2026-12-14), so it must read Healthy too.
+    expect(wait).toMatch(/"Running 100 Healthy"/);
+    // And the version waited on must be THIS run's: the same release applied
+    // again makes no new version.
+    expect(wait).toMatch(/RELEASE_RUN: \$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
+    expect(wait).toMatch(/was not made by this run/);
     // A wait that cannot fail is a sleep: both refusal paths must exist.
     expect(wait).toMatch(/does not carry the promoted digest/);
     expect(wait).toMatch(/did not reach Running\/100% traffic/);
