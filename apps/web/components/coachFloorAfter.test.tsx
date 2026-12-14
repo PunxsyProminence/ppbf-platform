@@ -16,6 +16,8 @@ import {
   boardDayView,
   buildBoardDay,
   buildClassBoard,
+  classesToday,
+  nextClassWords,
   type BoardClassInput,
 } from '@/src/lib/coachBoardClasses';
 import CoachFloorFocus, { type CoachFloorFocusProps } from './CoachFloorFocus';
@@ -63,7 +65,7 @@ function dayProps(classes: BoardClassInput[], over: Partial<CoachFloorFocusProps
     stepsPlan: null,
     accountRead: 'loaded',
     classBoard: buildClassBoard({ state: 'loaded', classes, accountId: ME, nowMs: NOW, titleOf }),
-    day: buildBoardDay({ classes, accountId: ME, nowMs: NOW, titleOf }),
+    day: buildBoardDay({ today: classesToday(classes, NOW), classes, accountId: ME, nowMs: NOW, titleOf }),
     saying: { line: 'Hands up, chin down.' },
     onRetryReads: jest.fn(),
     ...over,
@@ -186,7 +188,7 @@ describe('neither view while a read is out or failed', () => {
 });
 
 describe('the day, from the classes themselves', () => {
-  const day = (classes: BoardClassInput[], accountId = ME) => buildBoardDay({ classes, accountId, nowMs: NOW, titleOf });
+  const day = (classes: BoardClassInput[], accountId = ME) => buildBoardDay({ today: classesToday(classes, NOW), classes, accountId, nowMs: NOW, titleOf });
   it('knows nothing until the account id is known', () => {
     expect(day([ENDED], '')).toBeNull();
   });
@@ -201,6 +203,24 @@ describe('the day, from the classes themselves', () => {
     const others = cls('o', '2026-12-14T23:00:00Z', '2026-12-14T23:45:00Z', { coach_account_id: 'acct_other' });
     expect(day([early, ENDED, cancelled, others])!.ended?.id).toBe('ended');
   });
+  it('takes today\'s classes from `today` as given, and the next class from the whole list', () => {
+    // The ended class is only in the whole list: it is not today's unless `today` says so.
+    const fromToday = buildBoardDay({ today: [], classes: [ENDED, WEDNESDAY], accountId: ME, nowMs: NOW, titleOf })!;
+    expect(fromToday.ended).toBeNull();
+    expect(fromToday.next?.id).toBe('wed');
+    // And a class given as today's counts, the next class still found in the whole list only.
+    const given = buildBoardDay({ today: [ENDED], classes: [WEDNESDAY], accountId: ME, nowMs: NOW, titleOf })!;
+    expect(given.ended?.id).toBe('ended');
+    expect(given.next?.id).toBe('wed');
+  });
+
+  it('a private session\'s title already ends with its time: the next class line says it once', () => {
+    const privateTitle = (item: BoardClassInput) => (item.class_id === 'wed' ? 'Private session: Pat Plain, 5:30 PM' : item.title);
+    const next = buildBoardDay({ today: [], classes: [WEDNESDAY], accountId: ME, nowMs: NOW, titleOf: privateTitle })!.next!;
+    expect(nextClassWords(next)).toBe('Next class: Private session: Pat Plain, 5:30 PM, Wednesday Dec 16');
+    expect(nextClassWords({ ...next, day: '' })).toBe('Next class: Private session: Pat Plain, 5:30 PM');
+  });
+
   it('the next class on a later day names the day; today\'s does not', () => {
     expect(day([WEDNESDAY])!.next).toMatchObject({ day: 'Wednesday Dec 16', startTime: '5:30 PM' });
     const tonight = cls('t', '2026-12-15T01:00:00Z', '2026-12-15T02:00:00Z');

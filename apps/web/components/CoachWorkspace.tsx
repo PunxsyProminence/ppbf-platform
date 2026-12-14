@@ -2029,12 +2029,14 @@ export default function CoachWorkspace() {
     };
   })();
 
-  /* AFTER CLASS AND NO CLASS (CHALKBOARD-1 PR b2): the day from the same schedule read, nothing new.
+  /* AFTER CLASS AND NO CLASS (CHALKBOARD-1 PR b2): the day from the same schedule read, nothing new:
+     today's classes as worked out above, and the whole list only for the next class (no formatting).
      On a day with no class for this coach the board shows a saying (ruling 8): the quotes library is
      read once, only when the board, drawn on the dashboard tab, first needs it, as components/Chalkboard.tsx reads it; a failed
      read leaves the gym's own sayings. The line is picked once it has settled, with the gym's day in
      the seed, so it changes by the day and not between two looks. */
   const boardDay = buildBoardDay({
+    today: todayClasses,
     classes: scheduleClasses,
     accountId: coachAccountId,
     nowMs: boardNowMs,

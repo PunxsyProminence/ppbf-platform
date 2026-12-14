@@ -72,8 +72,13 @@ export const BOARD_WORDS = {
   timeOver: 'Its time is over.',
 } as const;
 
-/** "Next class: Open gym, 6:45 PM", or on a later day "Next class: Week 1 Wednesday, Wednesday Dec 16, 5:30 PM". */
+/**
+ * "Next class: Open gym, 6:45 PM", or on a later day "Next class: Week 1 Wednesday, Wednesday Dec 16, 5:30 PM".
+ * A title that already ends with the start time (a private session: "Private session: <athlete>, 5:30 PM")
+ * says it once: "Next class: Private session: <athlete>, 5:30 PM, Wednesday Dec 16".
+ */
 export function nextClassWords(next: NextClassLine): string {
+  if (next.title.endsWith(`, ${next.startTime}`)) return `Next class: ${next.title}${next.day ? `, ${next.day}` : ''}`;
   return `Next class: ${next.title}, ${next.day ? `${next.day}, ` : ''}${next.startTime}`;
 }
 
@@ -185,8 +190,14 @@ export interface BoardDay {
   readonly left: boolean;
 }
 
-/** The day as it stands for this coach, from every class the schedule read returned; null until the account id is known. */
+/**
+ * The day as it stands for this coach; null until the account id is known. `today` is today's list as
+ * the page already worked it out (`classesToday`, once per read or clock change); `classes` is every
+ * class the schedule read returned, looked through only for the next class, by instants, formatting
+ * nothing but the one found. The page calls this on every draw.
+ */
 export function buildBoardDay(args: {
+  readonly today: readonly BoardClassInput[];
   readonly classes: readonly BoardClassInput[];
   readonly accountId: string;
   readonly nowMs: number;
@@ -195,13 +206,20 @@ export function buildBoardDay(args: {
   const { classes, accountId, nowMs, titleOf } = args;
   if (accountId.trim() === '') return null;
   const held = (item: BoardClassInput) => item && runsClass(accountId, item) && item.status !== 'cancelled';
-  const today = classesToday(classes, nowMs).filter(held);
+  const today = args.today.filter(held);
   const ended = today
     .filter((item) => hasEnded(item, nowMs))
     .sort((left, right) => instantMs(right.end_at) - instantMs(left.end_at))[0];
-  const upcoming = classes
-    .filter((item) => held(item) && typeof item.start_at === 'string' && instantMs(item.start_at) > nowMs)
-    .sort((left, right) => instantMs(left.start_at) - instantMs(right.start_at))[0];
+  let upcoming: BoardClassInput | undefined;
+  let upcomingMs = Infinity;
+  for (const item of classes) {
+    if (!held(item) || typeof item.start_at !== 'string') continue;
+    const start = instantMs(item.start_at);
+    if (start > nowMs && start < upcomingMs) {
+      upcoming = item;
+      upcomingMs = start;
+    }
+  }
   let next: NextClassLine | null = null;
   if (upcoming) {
     const sameDay = gymDayIso(upcoming.start_at) === gymDayIso(new Date(nowMs));
