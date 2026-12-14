@@ -231,7 +231,7 @@ function classEditSent(form: ClassEditForm): ClassEditValues {
     start_at: form.start === form.startLocal ? form.opened.start_at : form.start,
     end_at: form.end === form.endLocal ? form.opened.end_at : form.end,
     location: form.location,
-    capacity: Number.parseInt(form.capacity, 10),
+    capacity: Number(form.capacity),
     coach_account_id: form.coachId,
   };
 }
@@ -936,8 +936,10 @@ export default function SchedulerPage() {
      answers runAction has no words for:
      - 409 CLASS_CHANGED: someone changed the class since the form opened. The server's sentence
        shows, and the form reopens on the class as it is now, so the next press is made on it.
-     - No answer (a dropped connection or a gateway page): whether it saved is not known. The
-       schedule is read again and the line says what the class shows, never "saved" or "not saved". */
+     - No answer (a dropped connection, a gateway page, or a 5xx: the app's own 500 carries an
+       error string but says nothing of whether the transaction committed): whether it saved is not
+       known. The schedule is read again and the line says what the class shows, never "saved" or
+       "not saved". */
   async function saveClassEdit(form: ClassEditForm) {
     if (actionInFlight) return;
     setActionInFlight(true);
@@ -962,7 +964,7 @@ export default function SchedulerPage() {
       } catch {
         response = null;
       }
-      const answered = response !== null && (result.ok === true || typeof result.error === 'string');
+      const answered = response !== null && response.status < 500 && (result.ok === true || typeof result.error === 'string');
       if (!answered) {
         setActionMessage('Not known whether the change was saved. Reading the schedule again.');
         lastReadClasses.current = null;
@@ -983,12 +985,15 @@ export default function SchedulerPage() {
       if (response?.status === 409 && result.code === 'CLASS_CHANGED' && result.current) {
         showError(result.error || 'This class was changed by someone else. Here it is now.');
         setClassEdit(classEditFormFor(form.classId, form.isPrivateSession, result.current));
-        await loadSchedulerState({ quiet: true });
+        // In the background: a failed read must not replace the server's sentence.
+        await loadSchedulerState(LOST_ANSWER_REREAD);
         return;
       }
       if (!response?.ok || !result.ok) {
         // A refusal keeps the form as typed, with the server's reason.
         showError(result.error || 'That did not go through. Check the schedule before trying again.');
+        // The row then shows the class as it is now (cancelled, started), the reason kept.
+        await loadSchedulerState(LOST_ANSWER_REREAD);
         return;
       }
       setActionMessage(classEditSavedWords(result.changed !== false, Number(result.moved_up ?? 0)));
@@ -1370,7 +1375,9 @@ export default function SchedulerPage() {
   };
   const classWhenById = (classId: string): string => {
     const found = classes.find((x) => x.class_id === classId);
-    return found ? `Class time: ${formatGymStamp(found.start_at)} - ${formatGymTimeOfDay(found.end_at)}` : '';
+    const start = found ? formatGymStamp(found.start_at) : null;
+    const end = found ? formatGymTimeOfDay(found.end_at) : null;
+    return start && end ? `Class time: ${start} - ${end}` : '';
   };
 
   /* The edit form under its class row (CLASSEDIT-1 PR b). Create's fields and words; a private

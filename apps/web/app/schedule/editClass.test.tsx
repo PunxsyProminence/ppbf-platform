@@ -18,7 +18,7 @@ import '@testing-library/jest-dom';
 import type { ReactNode } from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
-import { formatGymStamp, formatGymTimeOfDay } from '@/src/lib/gymTime';
+import { formatGymStamp, formatGymTimeOfDay, parseInstantAsGymTime } from '@/src/lib/gymTime';
 
 jest.mock('next/link', () => ({
   __esModule: true,
@@ -33,8 +33,10 @@ jest.mock('@/components/RoleSessionGate', () => ({
 import SchedulerPage from './page';
 
 const HOUR = 3600 * 1000;
-const START = new Date(Date.now() + 48 * HOUR).toISOString();
-const END = new Date(Date.now() + 49 * HOUR).toISOString();
+// Times as a real read gives them: Postgres text (start_at::text), not ISO.
+const pgText = (ms: number) => new Date(ms).toISOString().replace('T', ' ').replace('Z', '+00');
+const START = pgText(Date.now() + 48 * HOUR);
+const END = pgText(Date.now() + 49 * HOUR);
 
 type Row = Record<string, unknown> & { class_id: string; title: string };
 
@@ -54,13 +56,14 @@ function classRow(id: string, title: string, extra: Record<string, unknown> = {}
   };
 }
 
-type PostAnswer = { status: number; body: unknown } | 'lost';
+type PostAnswer = { status: number; body: unknown } | 'lost' | 'gateway';
 
 function installFetchMock(options: {
   role: 'coach' | 'athlete' | 'organization_admin' | 'admin';
   classes: () => Row[];
   registrations?: unknown[];
   post?: (body: Record<string, unknown>) => PostAnswer;
+  readFails?: () => boolean;
 }): jest.Mock {
   const fetchMock = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -85,9 +88,13 @@ function installFetchMock(options: {
     if (url.endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
       const answer = options.post?.(JSON.parse(String(init.body)) as Record<string, unknown>) ?? { status: 200, body: { ok: true, changed: true, moved_up: 0 } };
       if (answer === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
+      if (answer === 'gateway') {
+        return Promise.resolve({ ok: false, status: 502, json: () => Promise.reject(new SyntaxError('Unexpected token <')) } as unknown as Response);
+      }
       return json(answer.body, answer.status);
     }
     if (url.endsWith('/api/pilot/scheduler')) {
+      if (options.readFails?.()) return Promise.reject(new TypeError('Failed to fetch'));
       return json({ ok: true, role: options.role, classes: options.classes(), registrations: options.registrations ?? [], coaching_requests: [], attendance: [] });
     }
     throw new Error(`Unexpected fetch: ${url}`);
@@ -276,6 +283,76 @@ describe('Edit class (CLASSEDIT-1 PR b)', () => {
 
     expect(await screen.findByText('The schedule was read again: the class does not show your change.')).toBeInTheDocument();
     expect(within(screen.getByRole('form', { name: 'Edit class' })).getByLabelText('Class title')).toHaveValue('Boxing Basics II');
+  });
+
+  test.each([
+    ['the app\'s own 500 (an error string, but no word on the commit)', { status: 500, body: { error: 'Internal server error' } } as PostAnswer],
+    ['a gateway page that is not JSON', 'gateway' as PostAnswer],
+  ])('%s is a lost answer, not a refusal: not known, read again, say what the class shows', async (_name, answer) => {
+    installFetchMock({ role: 'coach', classes: () => [classRow('c1', 'Boxing Basics')], post: () => answer });
+    await renderPage();
+    const form = openEdit('Boxing Basics');
+    fireEvent.change(within(form).getByLabelText('Class title'), { target: { value: 'Boxing Basics II' } });
+    await save(form);
+
+    expect(await screen.findByText('The schedule was read again: the class does not show your change.')).toBeInTheDocument();
+    expect(screen.queryByText('Internal server error')).not.toBeInTheDocument();
+  });
+
+  test('a lost answer whose read fails too says it is not known and to check the class', async () => {
+    let posted = false;
+    installFetchMock({
+      role: 'coach',
+      classes: () => [classRow('c1', 'Boxing Basics')],
+      post: () => {
+        posted = true;
+        return 'lost';
+      },
+      readFails: () => posted,
+    });
+    await renderPage();
+    await save(openEdit('Boxing Basics'));
+
+    expect(await screen.findByText('Not known whether the change was saved: the schedule could not be read again. Check the class before trying again.')).toBeInTheDocument();
+    expect(screen.queryByText(/the class shows your change|the class does not show your change/)).not.toBeInTheDocument();
+  });
+
+  test('a booking line follows the class: after a moved start, it shows the new time', async () => {
+    const moved = parseInstantAsGymTime('2030-01-05T18:00');
+    if (!moved) throw new Error('gym time did not parse');
+    let start = START;
+    installFetchMock({
+      role: 'organization_admin',
+      classes: () => [classRow('c1', 'Boxing Basics', { start_at: start })],
+      registrations: [{ registration_id: 'r1', class_id: 'c1', athlete_id: 'athlete-1', requested_by_role: 'athlete', parent_reviewed: true, status: 'registered', created_at: '2026-10-01T00:00:00.000Z' }],
+      post: () => {
+        start = moved.toISOString();
+        return { status: 200, body: { ok: true, class_id: 'c1', changed: true, moved_up: 0 } };
+      },
+    });
+    await renderPage();
+    expect(await screen.findByText(`Class time: ${formatGymStamp(START)} - ${formatGymTimeOfDay(END)}`)).toBeInTheDocument();
+
+    const form = openEdit('Boxing Basics');
+    fireEvent.change(within(form).getByLabelText('Class starts'), { target: { value: '2030-01-05T18:00' } });
+    await save(form);
+
+    expect(await screen.findByText(`Class time: ${formatGymStamp(moved)} - ${formatGymTimeOfDay(END)}`)).toBeInTheDocument();
+    expect(screen.queryByText(`Class time: ${formatGymStamp(START)} - ${formatGymTimeOfDay(END)}`)).not.toBeInTheDocument();
+  });
+
+  test('the office is not offered Edit class on a class that has ended, even with can_cancel', async () => {
+    const weekAgo = Date.now() - 7 * 24 * HOUR;
+    installFetchMock({
+      role: 'organization_admin',
+      classes: () => [
+        classRow('c1', 'Still To Come'),
+        classRow('c3', 'Last Week', { start_at: pgText(weekAgo), end_at: pgText(weekAgo + HOUR), can_cancel: true }),
+      ],
+    });
+    await renderPage();
+    expect(within(rowFor('Still To Come')).getByRole('button', { name: /^Edit class/ })).toBeInTheDocument();
+    expect(within(rowFor('Last Week')).queryByRole('button', { name: /^Edit class/ })).not.toBeInTheDocument();
   });
 
   test('the office picks the coach; a private session shows only start, end and place', async () => {
