@@ -1094,11 +1094,7 @@ and should not try to.
 
 ## OD-2026-12-10-001 -- Review chat model: "A", the highest model and effort that has no limits; the review runs in the business workspace
 
-**Provenance: PRIMARY** for his words (App Overwatch transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl`, typed at lines 34035, 34076, 34105 and 34204, 2026-12-10 00:23 to 00:37 UTC); the question behind the bare "A" is REPORTED (STATUS.md 2026-12-10T00:38Z).
-
-**Jason (2026-12-10 00:23:23 UTC):** *"Ok it is the pro account if that means anything 100 dollars"*
-
-**Jason (2026-12-10 00:24:21 UTC):** *"I do have both for the account sorry this lane is the business work space"*
+**Provenance: PRIMARY** for his words (App Overwatch transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl`, typed at lines 34105 and 34204, 2026-12-10 00:25 to 00:37 UTC; two messages just before them about his own ChatGPT subscription are left out of this public file); the question behind the bare "A" is REPORTED (STATUS.md 2026-12-10T00:38Z).
 
 **Jason (2026-12-10 00:25:34 UTC):** *"And use the highest model and effort that has no limits"*
 
@@ -1106,7 +1102,7 @@ and should not try to.
 
 **Ruling, as applied (REPORTED, STATUS.md):** the review chats use the highest available model (High now, Extra High when offered), dropping one step only on a ChatGPT limit message; the review stays on the Punxsy Prominence business workspace.
 
-**Not ruled here:** which ChatGPT plan is billed beyond what he said.
+**Not ruled here:** anything about billing.
 
 **Status:** recorded 2026-12-14 by PR.
 
