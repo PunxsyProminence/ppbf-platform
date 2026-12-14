@@ -2555,9 +2555,14 @@ export default function CoachWorkspace() {
         // keeps the status that answer gave.
         const readBefore = (id: string) => (held[id] !== undefined && seq <= held[id].after)
           || (answered[id] !== undefined && seq <= answered[id].at);
-        const kept = fresh.map((item) => (
-          readBefore(item.intake_case_id) ? prev.find((shown) => shown.intake_case_id === item.intake_case_id) ?? item : item
-        ));
+        const kept = fresh.map((item) => {
+          if (!readBefore(item.intake_case_id)) return item;
+          const shown = prev.find((card) => card.intake_case_id === item.intake_case_id);
+          if (shown) return shown;
+          // Off the screen when the answer came: the status it gave still holds.
+          const note = answered[item.intake_case_id];
+          return note && seq <= note.at ? { ...item, status: note.status } : item;
+        });
         // Nor does it take such a case off the screen.
         const missing = prev.filter((shown) => (
           readBefore(shown.intake_case_id) && !kept.some((item) => item.intake_case_id === shown.intake_case_id)

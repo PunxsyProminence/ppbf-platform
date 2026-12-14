@@ -1821,6 +1821,48 @@ describe('the SHADOW tab lets a coach act on review-queue items, as the Tasks ta
     expect(screen.queryByText('No SHADOW observation items returned.')).toBeNull();
   });
 
+  test('a case off the screen when its approval answer came is not brought back as pending by an older read', async () => {
+    const readA = gate();
+    const readB = gate();
+    const send = gate();
+    let reads = 0;
+    let notes = 0;
+    await renderWorkspace({
+      reviewProjection: async () => {
+        reads += 1;
+        if (reads === 2) { await readA.shut; return jsonResponse({ queue: [pending('case_1')] }); }
+        if (reads === 3) await readB.shut;
+        return jsonResponse({ queue: [pending('case_1'), pending('case_2')] });
+      },
+      observationProjection: async () => {
+        notes += 1;
+        return notes <= 3 ? jsonResponse({}, { ok: false, status: 503 }) : jsonResponse({ items: [] });
+      },
+      intakeReviewAction: async (body) => {
+        await send.shut;
+        return jsonResponse({ ok: true, intake_case_id: body.intake_case_id, status: 'approved' });
+      },
+    });
+    openTab('SHADOW Intel');
+
+    // Two reads out, both started before the approval.
+    fireEvent.click(screen.getByRole('button', { name: 'Retry loading SHADOW queue' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry loading SHADOW queue' }));
+    await waitFor(() => expect(reads).toBe(3));
+    fireEvent.click(card('case_2').getByRole('button', { name: 'Approve' }));
+
+    // The first lands without case 2, so its card goes; then the approval answers.
+    await act(async () => { readA.open(); });
+    expect(document.getElementById('shadow-intel-case_2')).toBeNull();
+    await act(async () => { send.open(); });
+    // The second, also from before the approval, lists case 2 as pending.
+    await act(async () => { readB.open(); });
+
+    await waitFor(() => expect(document.getElementById('shadow-intel-case_2')).not.toBeNull());
+    expect(card('case_2').queryByText('Status: approved')).not.toBeNull();
+    expect(card('case_2').queryByRole('button', { name: 'Approve' })).toBeNull();
+  });
+
   test('a queue read that started after an approval wins over the answer', async () => {
     let reads = 0;
     let notes = 0;
