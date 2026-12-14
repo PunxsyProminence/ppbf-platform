@@ -2401,6 +2401,43 @@ describe('DRILLOPEN-1: the opened drill and the log read back', () => {
       await waitFor(() => expect(screen.queryAllByText(SAVED)).toHaveLength(0));
     });
 
+    test('only the logged drill\'s history failing says so in its own words and shows no totals line; the whole read failing says the wider words; each move is made by the next read', async () => {
+      const HISTORY_ONLY = 'Your log is saved. Your history for this drill has not been read again yet.';
+      const w = newWorld();
+      start(w);
+      await act(async () => { render(<AthleteProgressionIntelligencePage />); });
+      await cardOfDrill('Jab Ladder');
+
+      // Case 1: gaps and the list read; only this drill's history did not.
+      w.historyFails.add('a1');
+      let card = await saveLogOn('Jab Ladder');
+      expect(await within(card).findByText(HISTORY_ONLY)).toBeTruthy();
+      expect(screen.queryByText(SAVED)).toBeNull();
+      expect(screen.queryByText(TOTALS)).toBeNull();
+      expect(within(card).getAllByRole('button', { name: 'Try again' })).toHaveLength(1);
+
+      // Move back: a later whole re-read fails.
+      w.gaps = async () => json({}, 500);
+      await act(async () => { fireEvent.click(within(card).getByRole('button', { name: 'Try again' })); });
+      card = await cardOfDrill('Jab Ladder');
+      expect(await within(card).findByText(SAVED)).toBeTruthy();
+      expect(screen.queryByText(HISTORY_ONLY)).toBeNull();
+      expect(screen.getByText(TOTALS)).toBeTruthy();
+
+      // Move forward: a retry reads everything except that history.
+      w.gaps = async () => json({ items: [] });
+      await act(async () => { fireEvent.click(within(card).getByRole('button', { name: 'Try again' })); });
+      card = await cardOfDrill('Jab Ladder');
+      expect(await within(card).findByText(HISTORY_ONLY)).toBeTruthy();
+      expect(screen.queryByText(SAVED)).toBeNull();
+      expect(screen.queryByText(TOTALS)).toBeNull();
+
+      // And the history reads: both go.
+      w.historyFails.clear();
+      await act(async () => { fireEvent.click(within(card).getByRole('button', { name: 'Try again' })); });
+      await waitFor(() => expect(screen.queryByText(HISTORY_ONLY)).toBeNull());
+    });
+
     test("the logged drill's own history failing while the rest reads keeps one sentence, not two", async () => {
       const w = newWorld();
       start(w);
@@ -2409,7 +2446,8 @@ describe('DRILLOPEN-1: the opened drill and the log read back', () => {
       w.historyFails.add('a1');
       const card = await saveLogOn('Jab Ladder');
 
-      expect(await within(card).findByText(SAVED)).toBeTruthy();
+      const HISTORY_LINE = 'Your log is saved. Your history for this drill has not been read again yet.';
+      expect(await within(card).findByText(HISTORY_LINE)).toBeTruthy();
       expect(within(card).queryByTestId('history-unreadable')).toBeNull();
       expect(within(card).getAllByRole('button', { name: 'Try again' })).toHaveLength(1);
 
@@ -2417,13 +2455,13 @@ describe('DRILLOPEN-1: the opened drill and the log read back', () => {
       w.historyFails.add('a2');
       await comeBack();
       await waitFor(() => expect(within(screen.getByText('Body Sparring').closest('.mat-leather') as HTMLElement).queryByTestId('history-unreadable')).toBeTruthy());
-      expect(within(await cardOfDrill('Jab Ladder')).getByText(SAVED)).toBeTruthy();
+      expect(within(await cardOfDrill('Jab Ladder')).getByText(HISTORY_LINE)).toBeTruthy();
 
       w.historyFails.clear();
       await act(async () => {
         fireEvent.click(within(await cardOfDrill('Jab Ladder')).getByRole('button', { name: 'Try again' }));
       });
-      await waitFor(() => expect(screen.queryByText(SAVED)).toBeNull());
+      await waitFor(() => expect(screen.queryByText(HISTORY_LINE)).toBeNull());
       expect(screen.queryByTestId('history-unreadable')).toBeNull();
     });
 
