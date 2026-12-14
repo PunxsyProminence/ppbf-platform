@@ -481,7 +481,7 @@ export default function SessionScriptLiveDelivery({
    *  state shows it. */
   type Reached = { runId: string; ids: readonly string[] };
   const reachedNow = useRef<Reached>({ runId: initialRun.run_id, ids: [] });
-  const [reachedFor, setReachedFor] = useState<Reached>(reachedNow.current);
+  const [reachedFor, setReachedFor] = useState<Reached>({ runId: initialRun.run_id, ids: [] });
   const addReached = useCallback((runId: string, adds: readonly string[], order?: readonly string[]) => {
     const current = reachedNow.current;
     const known = current.runId === runId ? current.ids : [];
