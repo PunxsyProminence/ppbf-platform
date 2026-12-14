@@ -362,8 +362,10 @@ type SteppedDrill = { drill_id: string | null; head_drill_id?: string | null };
 /**
  * How many drills one plan reads at once (lane TPLSPEED-1, Overwatch Q2 A).
  * One drill's read is one query and then six together (getDrillWithDetail), so
- * two drills can ask for twelve connections of the pool's ten (db.ts); the
- * extra ones wait in the pool, which has no connection timeout.
+ * two drills can ask for twelve connections of the pool's ten (db.ts), with
+ * the plan's own single reads beside them; the extra ones wait in the pool,
+ * which has no connection timeout. Only drill reads are limited and stopped
+ * after a failure; the plan's other reads are each awaited where they are made.
  */
 export const PLAN_DRILL_READS_AT_ONCE = 2;
 

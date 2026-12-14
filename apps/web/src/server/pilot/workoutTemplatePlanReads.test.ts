@@ -21,15 +21,21 @@ jest.mock('./drillLibraryV3', () => ({
   listReferenceLifecycles: jest.fn(),
 }));
 
+jest.mock('./progression', () => ({
+  ...jest.requireActual('./progression'),
+  assertNewAssignmentMeetsCueRule: jest.fn(async () => undefined),
+}));
+
 jest.mock('./drillFloorValidations', () => ({
   listFloorValidations: jest.fn(async () => ({})),
 }));
 
-import { getDrillWithDetail, listReferenceLifecycles } from './drillLibraryV3';
+import { getDrillWithDetail, getOtherVersionAdoption, listReferenceLifecycles } from './drillLibraryV3';
 import { listUntestedTemplateDrills, PLAN_DRILL_READS_AT_ONCE, planTemplateIssue } from './workoutTemplates';
 
 const mockDrill = getDrillWithDetail as jest.Mock;
 const mockLifecycles = listReferenceLifecycles as jest.Mock;
+const mockOtherVersion = getOtherVersionAdoption as jest.Mock;
 
 const ORG = 'org-1';
 const DRAFT = 'LITERATURE-GROUNDED DRAFT — generated from cited registry claims; REQUIRES FLOOR VALIDATION';
@@ -97,22 +103,17 @@ function library(fail: string[] = []) {
   });
 }
 
-const unhandled: unknown[] = [];
-const onUnhandled = (reason: unknown) => unhandled.push(reason);
-
 beforeEach(() => {
   jest.clearAllMocks();
   inFlight = 0;
   mostAtOnce = 0;
-  unhandled.length = 0;
-  process.on('unhandledRejection', onUnhandled);
 });
 
-afterEach(() => {
-  process.off('unhandledRejection', onUnhandled);
-});
-
-/** Lets every timer and microtask still pending finish, so a stray rejection would surface. */
+/**
+ * Lets every timer and microtask still pending finish. A read that rejected
+ * with no handler would surface here: Jest fails the running test on an
+ * unhandled rejection (a listener on `process` inside a test never sees one).
+ */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
 
 test('a plan reads each drill once and its lifecycles once, at most two drills at a time', async () => {
@@ -152,7 +153,6 @@ test('two drills whose reads fail: the plan rejects once, no read starts after t
 
   // The first two were running together when they failed; the other four never started.
   expect(mockDrill.mock.calls.map((call) => call[1]).sort()).toEqual(['ref-1', 'ref-2']);
-  expect(unhandled).toEqual([]);
 });
 
 test('a later drill failing while an earlier one is awaited still rejects the plan, and leaves nothing unhandled', async () => {
@@ -163,5 +163,35 @@ test('a later drill failing while an earlier one is awaited still rejects the pl
 
   // ref-6 waited for ref-4's turn, and ref-4 had failed: it never started.
   expect(mockDrill.mock.calls.map((call) => call[1])).not.toContain('ref-6');
-  expect(unhandled).toEqual([]);
+});
+
+test('a step on an older version, a newer version of a drill the gym runs, an unreadable drill: each drill and each other-version adoption is still read once', async () => {
+  mockLifecycles.mockImplementation(async (_org: string, ids: string[]) => Object.fromEntries(ids.map((id) => [id, {
+    'ref-1': { state: 'available', operational_drill_id: null },
+    'old-1': { state: 'operational', operational_drill_id: 'op-old-1' },
+    'ref-2': { state: 'newer_version_available', operational_drill_id: null },
+    'ref-3': { state: 'operational', operational_drill_id: 'op-3' },
+    'ref-5': { state: 'available', operational_drill_id: null },
+  }[id] ?? { state: 'available', operational_drill_id: null }])));
+  mockDrill.mockImplementation(async (_org: string, id: string) => (id === 'ref-5' ? null : reference(id)));
+  mockOtherVersion.mockImplementation(async (_org: string, id: string) =>
+    (id === 'ref-2' ? { operational_drill_id: 'op-2', adopted_reference_drill_id: 'old-2' } : null));
+
+  const plan = await planTemplateIssue(ORG, [
+    // Pinned to an older version: judged as its head ref-1, which the gym does not run yet (read by resolveStepsToHead).
+    { ...item(1, 'old-1'), head_drill_id: 'ref-1' },
+    item(2, 'ref-1'),
+    item(3, 'ref-2'),
+    item(4, 'ref-3'),
+    item(5, 'ref-5'),
+  ] as never);
+
+  const reads = mockDrill.mock.calls.map((call) => call[1]);
+  expect(reads.sort()).toEqual(['ref-1', 'ref-2', 'ref-3', 'ref-5']);
+  // ref-2 is asked about by the untested list and by its verdict, ref-1 by its verdict: each once.
+  expect(mockOtherVersion.mock.calls.map((call) => call[1]).sort()).toEqual(['ref-1', 'ref-2']);
+  // The heads' lifecycles (resolveStepsToHead), then the steps' once for the untested list and the verdicts together.
+  expect(mockLifecycles).toHaveBeenCalledTimes(2);
+  expect(plan.items.map((step) => step.drill_id)).toEqual(['ref-1', 'ref-1', 'ref-2', 'ref-3', 'ref-5']);
+  expect(plan.refused.map((drill) => drill.drill_id)).toEqual(['ref-2', 'ref-5']);
 });

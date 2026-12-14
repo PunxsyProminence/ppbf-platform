@@ -656,6 +656,37 @@ describe('issue to athlete', () => {
       expect(reads).toBe(3);
     });
 
+    it('a late answer to an earlier open\'s athletes read never replaces the answer to the latest one', async () => {
+      const answers: Array<(response: Response) => void> = [];
+      mockFetch((url) => {
+        if (url.includes(ATHLETES_URL)) {
+          return new Promise<Response>((resolve) => { answers.push(resolve); }) as unknown as Response;
+        }
+        if (url.includes('template_id=wt-2')) return jsonResponse({ template: CONDITIONING_ADV, items: [item({ template_id: 'wt-2' })] });
+        if (url.includes('template_id')) return jsonResponse({ template: BOXING_FUNDAMENTALS, items: [item()] });
+        return jsonResponse({ templates: [BOXING_FUNDAMENTALS, CONDITIONING_ADV] });
+      });
+
+      render(<CoachWorkoutTemplatesPage />);
+      fireEvent.click((await screen.findAllByRole('button', { name: /open template/i }))[0]);
+      await waitFor(() => expect(answers).toHaveLength(1));
+      // The open template's own button now names it as open; the other one is the one still offered.
+      const others = await screen.findAllByRole('button', { name: /open template/i });
+      fireEvent.click(others[others.length - 1]);
+      await waitFor(() => expect(answers).toHaveLength(2));
+
+      // The latest read answers first; the earlier one answers late, with another list.
+      await act(async () => {
+        answers[1](jsonResponse({ ok: true, items: [ATHLETES[1]] }));
+      });
+      const picker = await screen.findByLabelText('Athlete');
+      await act(async () => {
+        answers[0](jsonResponse({ ok: true, items: ATHLETES }));
+      });
+
+      expect(within(picker).getAllByRole('option').map((option) => option.textContent)).toEqual(['Choose an athlete', 'Sam Okafor']);
+    });
+
     it('a template with no steps offers nothing to issue', async () => {
       mockIssuePage({ items: [] });
 
