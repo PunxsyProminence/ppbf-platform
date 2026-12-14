@@ -6,6 +6,8 @@ import { handOffArrivalAthlete, isPlainClick } from './decisionLoopArrival';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AnnouncementBanner from './AnnouncementBanner';
 import ArmedButton from './ArmedButton';
+import { buildStepsBoard, type StepsTarget } from '@/src/lib/coachBoardSteps';
+import { BOARD_WORDS, buildClassBoard, classesToday, nextBoardMoment, type ClassBoardView } from '@/src/lib/coachBoardClasses';
 import CoachFloorFocus, { type FocusFeed, type FocusItem } from './CoachFloorFocus';
 import CoachNeedsYouStrip, { type NeedsYouCount } from './CoachNeedsYouStrip';
 import OnTheFloorStaffLine from './OnTheFloorStaffLine';
@@ -18,6 +20,7 @@ import PainReportsPanel, {
 } from './PainReportsPanel';
 import { COACH_TILES_REFRESH_MS } from './CoachLiveTiles';
 import { PAIN_READ_FAILED, usePainReports } from './usePainReports';
+import { useCoachBoardSteps } from './useCoachBoardSteps';
 import { useRereadOnReturn } from './useRereadOnReturn';
 import AthleteGoalsReadOnly from './AthleteGoalsReadOnly';
 import GoalOverlapPanel from './GoalOverlapPanel';
@@ -410,7 +413,8 @@ const GOAL_STATUS_BADGE: Record<CoachDevelopmentGoalStatus, { readonly tone: Bad
  */
 interface CoachLiveRun {
   run_id: string;
-  script_id: string;
+  /** Null on a plain session (no workout). */
+  script_id: string | null;
   script_version: number;
   started_at: string;
   elapsed_seconds: number;
@@ -419,6 +423,8 @@ interface CoachLiveRun {
   delivered_on: string;
   /** The coach's Show on TV switch (S1 of the gym TV work). Server state; off by default. */
   show_on_wall: boolean;
+  /** The class this session runs, or null (open gym). The run read already returns it. */
+  class_id?: string | null;
 }
 
 /**
@@ -437,6 +443,14 @@ interface CoachScheduledClass {
   status: 'open' | 'full' | 'cancelled';
   /** Set on a private session booked by approving a coaching request (SCHED-1 22B-F1). */
   coaching_request_id?: string | null;
+  /** The newest name of the plan the class runs, or null (schedulerDb.ts listSchedulerStore). */
+  plan_name?: string | null;
+  /** The newest version's id of that plan (BOARDCLASS-1 PR b). */
+  plan_script_id?: string | null;
+  /** Who runs it: the coach board marks a class that is not this coach's (BOARDCLASS-1). */
+  coach_account_id?: string | null;
+  covering_coach_account_id?: string | null;
+  scheduled_by_account_id?: string | null;
 }
 
 /**
@@ -1285,6 +1299,17 @@ export default function CoachWorkspace() {
      while this read is failing. */
   const [liveRun, setLiveRun] = useState<CoachLiveRun | null>(null);
   const [liveRunState, setLiveRunState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
+  /* The running session is read on mount, on return, and every ten minutes while in view
+     (BOARDCLASS-1 PR b): `liveRunLastWasNone` = the last good read found none; `liveRunMayBeOld` =
+     a later read failed and what shows is the last good answer; `liveReading` = a read is running. */
+  const [liveRunLastWasNone, setLiveRunLastWasNone] = useState(false);
+  const [liveRunMayBeOld, setLiveRunMayBeOld] = useState(false);
+  const [liveReading, setLiveReading] = useState(false);
+  // Numbers the reads (an older answer is dropped) and, apart, the TV switch's answers: a read begun
+  // before a switch answered still applies, but keeps the switch value the screen has now.
+  const liveReadSeq = useRef(0);
+  const liveSwitchSeq = useRef(0);
+  const liveKnownRunning = useRef(false);
   const [showOnWallBusy, setShowOnWallBusy] = useState(false);
   const [showOnWallError, setShowOnWallError] = useState('');
   /* How many athletes the coach has marked here in that live session (F-067):
@@ -1299,11 +1324,22 @@ export default function CoachWorkspace() {
      classes this coach teaches, scheduled, or covers; nothing is re-scoped
      here. Same three states and the same reason: an empty schedule and an
      unreadable one are different facts about a coach's evening. */
-  const [todayClasses, setTodayClasses] = useState<CoachScheduledClass[]>([]);
   // Whose each private session is: request id -> athlete id, from the coaching requests the same
   // scheduler read already returns to a coach (SCHED-2 31B-F2). Nothing new is read.
   const [privateSessionAthletes, setPrivateSessionAthletes] = useState<Map<string, string>>(new Map());
   const [todayClassesState, setTodayClassesState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
+  /* The coach board's classes (BOARDCLASS-1): every class the last good read returned, not only
+     today's, so that "today" and "ended" are decided when the board draws and a tablet left open
+     overnight does not show yesterday's class. `boardNowMs` is that draw's clock; it moves on a
+     good read, on coming back to the front, and on one timeout set for the next moment that
+     matters (a class end, or midnight at the gym). */
+  const [scheduleClasses, setScheduleClasses] = useState<CoachScheduledClass[]>([]);
+  const [scheduleMayBeOld, setScheduleMayBeOld] = useState(false);
+  const [boardNowMs, setBoardNowMs] = useState(() => Date.now());
+  // Numbers the reads: an older answer never replaces a newer one.
+  const scheduleReadSeq = useRef(0);
+  const scheduleLoadedOnce = useRef(false);
+  const [scheduleReading, setScheduleReading] = useState(false);
 
   /* This coach's own staff credentials, from /api/pilot/coach/credentials.
      Read-only here -- uploading is /coach/credentials' job and this hub does
@@ -1700,25 +1736,51 @@ export default function CoachWorkspace() {
      /coach/session-scripts' own check -- { run: null } is a successful answer,
      not a missing resource -- so a null run here means "checked, nothing
      running" and only a thrown read means "unknown". */
-  const loadLiveRun = useCallback(async () => {
+  const loadLiveRun = useCallback(async (signal?: AbortSignal) => {
+    const seq = ++liveReadSeq.current;
+    const switchAtStart = liveSwitchSeq.current;
+    setLiveReading(true);
     try {
       const response = await fetch(`${apiBase()}/api/pilot/session-scripts/runs`, {
         method: 'GET',
         credentials: 'include',
+        signal,
       });
       if (!response.ok) {
         throw new Error('live-run');
       }
       const payload = (await response.json()) as { run?: CoachLiveRun | null };
-      setLiveRun(payload.run ?? null);
+      if (signal?.aborted || seq !== liveReadSeq.current) return;
+      const read = payload.run ?? null;
+      // The switch answered while this read was out: keep the value on screen, not the read's old one.
+      const switchedSince = liveSwitchSeq.current !== switchAtStart;
+      setLiveRun((current) => (
+        read && switchedSince && current && current.run_id === read.run_id
+          ? { ...read, show_on_wall: current.show_on_wall }
+          : read
+      ));
       setLiveRunState('loaded');
+      liveKnownRunning.current = Boolean(payload.run);
+      setLiveRunLastWasNone(!payload.run);
+      setLiveRunMayBeOld(false);
     } catch {
+      if (signal?.aborted || seq !== liveReadSeq.current) return;
+      setLiveRunMayBeOld(true);
+      // A session already known to be running stays on screen, with its buttons: a failed
+      // re-read is not a reason to take them away.
+      if (liveKnownRunning.current) return;
       // Never fall through to "no session in progress": a coach reading that
       // after a failed check could start a second delivery over a live one.
       setLiveRun(null);
       setLiveRunState('unavailable');
+    } finally {
+      if (seq === liveReadSeq.current) setLiveReading(false);
     }
   }, []);
+
+  /* On mount, on return and focus, and every ten minutes while in view, as the schedule beside it:
+     a session ended or started on another device reaches a tablet left on. */
+  const reloadLiveRun = useRereadOnReturn(loadLiveRun, { everyMs: 10 * 60_000 });
 
   const liveRunId = liveRun?.run_id ?? null;
   useEffect(() => {
@@ -1785,6 +1847,8 @@ export default function CoachWorkspace() {
           return;
         }
         if (payload.run && typeof payload.run.show_on_wall === 'boolean') {
+          // A session read begun before this answered carries the old switch: it keeps this value.
+          liveSwitchSeq.current += 1;
           setLiveRun((current) => (current ? { ...current, show_on_wall: payload.run!.show_on_wall as boolean } : current));
         }
       } finally {
@@ -1811,11 +1875,14 @@ export default function CoachWorkspace() {
     return time ? `${item.title}: ${name}, ${time}` : `${item.title}: ${name}`;
   };
 
-  const loadTodayClasses = useCallback(async () => {
+  const loadTodayClasses = useCallback(async (signal?: AbortSignal) => {
+    const seq = ++scheduleReadSeq.current;
+    setScheduleReading(true);
     try {
       const response = await fetch(`${apiBase()}/api/pilot/scheduler`, {
         method: 'GET',
         credentials: 'include',
+        signal,
       });
       if (!response.ok) {
         throw new Error('scheduler');
@@ -1824,24 +1891,79 @@ export default function CoachWorkspace() {
         classes?: CoachScheduledClass[];
         coaching_requests?: Array<{ request_id: string; athlete_id: string }>;
       };
-      const today = formatGymDateNumeric(new Date());
-      const items = (payload.classes ?? [])
-        .filter((item) => item && typeof item.start_at === 'string')
-        .filter((item) => formatGymDateNumeric(item.start_at) === today)
-        /* By instant, not by string: two classes on the same gym day can
-           arrive with different UTC offsets, and lexical order on those is
-           not chronological order. */
-        .sort((left, right) => new Date(left.start_at).getTime() - new Date(right.start_at).getTime());
-      setTodayClasses(items);
+      if (signal?.aborted || seq !== scheduleReadSeq.current) return;
+      /* Every class the read returned is kept; which are today's, and which have ended, is decided
+         when each list draws (classesToday), so a failed read past midnight cannot keep yesterday's
+         classes as today's. */
+      setScheduleClasses((payload.classes ?? []).filter((item) => item && typeof item.start_at === 'string'));
+      setScheduleMayBeOld(false);
+      setBoardNowMs(Date.now());
       setPrivateSessionAthletes(new Map((payload.coaching_requests ?? []).map((row) => [row.request_id, row.athlete_id])));
       setTodayClassesState('loaded');
+      scheduleLoadedOnce.current = true;
     } catch {
-      // An empty list would read as "nothing is on tonight", which is a
-      // scheduling claim this read did not earn.
-      setTodayClasses([]);
+      if (signal?.aborted || seq !== scheduleReadSeq.current) return;
+      /* A read after a good one keeps the list and says it may be old (BOARDCLASS-1); the first
+         read that fails keeps nothing: an empty list would read as "nothing is on tonight", which
+         is a scheduling claim this read did not earn. */
+      if (scheduleLoadedOnce.current) {
+        setScheduleMayBeOld(true);
+        setBoardNowMs(Date.now());
+        return;
+      }
       setTodayClassesState('unavailable');
+    } finally {
+      if (seq === scheduleReadSeq.current) setScheduleReading(false);
     }
   }, []);
+
+  /* The schedule is read on mount, on return and on focus, and every ten minutes while the page is
+     in view (an office cancelling a class at 3 pm must reach a tablet left on); never while hidden.
+     Ten, not the two of the lists beside it: this read returns every class the gym has. The hook
+     drops the older read; the numbering above is kept for the "Try again" button and the timer.
+     `reloadClasses` is also what "Try again" calls (BOARDCLASS-1). */
+  const reloadClasses = useRereadOnReturn(loadTodayClasses, { everyMs: 10 * 60_000 });
+  // Today's classes for the list lower down, decided with the board's clock from the same read.
+  /* Worked out once per read or clock change, not on every draw: this page redraws on each letter
+     typed in its forms, and `scheduleClasses` holds every class the gym has. The short list goes
+     to the lower list, the board and the timer. */
+  const todayClasses = useMemo(() => classesToday(scheduleClasses, boardNowMs), [scheduleClasses, boardNowMs]);
+
+  // What the board lists and says (src/lib/coachBoardClasses.ts), decided at this draw's clock.
+  const classBoard: ClassBoardView = buildClassBoard({
+    state: todayClassesState === 'unavailable' ? 'error' : todayClassesState,
+    classes: todayClasses,
+    accountId: coachAccountId,
+    nowMs: boardNowMs,
+    titleOf: (item) => scheduledClassTitle(item as CoachScheduledClass),
+    mayBeOld: scheduleMayBeOld,
+  });
+
+  /* THE STEPS ON THE BOARD (BOARDCLASS-1 PR b). While this coach has a live session the steps are
+     that session's (its plan, or none), with or without a class; otherwise the next class this coach
+     runs. Until the live-run read has answered nothing is guessed. One plan is read, for that
+     choice only (useCoachBoardSteps); the words are src/lib/coachBoardSteps.ts. */
+  const stepsTarget: StepsTarget = (() => {
+    // After a good read that found no session, a failed one leaves the next class's steps, marked as
+    // possibly old; if no read has ever answered, nothing is guessed.
+    if (liveRunState === 'unavailable' && !liveRunLastWasNone) return { kind: 'unknown' };
+    if (liveRunState === 'loading') return { kind: 'none' };
+    if (liveRun) {
+      const ran = liveRun.class_id ? scheduleClasses.find((item) => item.class_id === liveRun.class_id) : undefined;
+      return { kind: 'live', scriptId: liveRun.script_id, classTitle: ran ? scheduledClassTitle(ran) : null };
+    }
+    // Whose class it is cannot be told until the account id is known (the lines are then all
+    // unmarked): no plan is read for a class that may be another coach's.
+    if (coachAccountId.trim() === '') return { kind: 'none' };
+    const next = classBoard.lines.find((line) => !line.otherCoach && !line.cancelled);
+    return next ? { kind: 'class', scriptId: next.scriptId, classTitle: next.title } : { kind: 'none' };
+  })();
+  const stepsRead = useCoachBoardSteps(stepsTarget.kind === 'live' || stepsTarget.kind === 'class' ? stepsTarget.scriptId : null);
+  const stepsBoard = buildStepsBoard(stepsTarget, stepsRead.read, { sessionMayBeOld: liveRunMayBeOld });
+  const retryStepsBoard = () => {
+    if (stepsBoard?.retrySession) reloadLiveRun();
+    if (stepsBoard?.retrySteps) stepsRead.reload();
+  };
 
   /* This coach's own credential record. The route is self-scoped -- it takes
      no account id and answers for the caller -- so nothing here can widen to
@@ -1962,11 +2084,20 @@ export default function CoachWorkspace() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadCardsToVerify();
-    void loadLiveRun();
-    void loadTodayClasses();
     void loadCredentials();
     void loadDevelopment();
-  }, [loadCardsToVerify, loadLiveRun, loadTodayClasses, loadCredentials, loadDevelopment]);
+  }, [loadCardsToVerify, loadCredentials, loadDevelopment]);
+
+  /* The coach board's clock (BOARDCLASS-1). One timeout, for the next class end or midnight at the
+     gym, redrawn then; after midnight the schedule is read again. Cleared on unmount. */
+  useEffect(() => {
+    const next = nextBoardMoment(todayClasses, boardNowMs);
+    const timer = setTimeout(() => {
+      setBoardNowMs(Date.now());
+      if (next.midnight) reloadClasses();
+    }, Math.max(0, next.at - Date.now()));
+    return () => clearTimeout(timer);
+  }, [todayClasses, boardNowMs, reloadClasses]);
 
   useEffect(() => {
     void (async () => {
@@ -3366,6 +3497,12 @@ export default function CoachWorkspace() {
             sessionLive={liveRunState === 'loaded' && liveRun !== null}
             sessionPaused={liveRun?.is_paused ?? false}
             everythingElseHref="#coach-dashboard-details"
+            classBoard={classBoard}
+            onRetryClasses={reloadClasses}
+            stepsBoard={stepsBoard}
+            onRetrySteps={retryStepsBoard}
+            stepsReading={stepsRead.reading || liveReading}
+            classesRetrying={scheduleReading}
           />
         )}
 
@@ -3903,6 +4040,10 @@ export default function CoachWorkspace() {
                           scheduled -- open the scheduler to see what is on.
                         </p>
                       </div>
+                    )}
+
+                    {todayClassesState === 'loaded' && scheduleMayBeOld && (
+                      <p role="status" className="t-muted">{BOARD_WORDS.mayBeOld}</p>
                     )}
 
                     {todayClassesState === 'loaded' && todayClasses.length === 0 && (

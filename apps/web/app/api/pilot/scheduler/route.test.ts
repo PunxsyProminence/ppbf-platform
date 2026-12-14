@@ -3431,6 +3431,7 @@ describe('GET /api/pilot/scheduler: the plan name is staff-only', () => {
       scheduled_by_account_id: 'acct-coach',
       script_id: 'script-1',
       plan_name: 'Friday sparring',
+      plan_script_id: 'script-1-v2',
     }],
     registrations: [],
     attendance: [],
@@ -3445,9 +3446,10 @@ describe('GET /api/pilot/scheduler: the plan name is staff-only', () => {
     const body = await (await GET(new NextRequest('http://localhost/api/pilot/scheduler'))).json();
 
     expect(body.classes[0].plan_name).toBe('Friday sparring');
+    expect(body.classes[0].plan_script_id).toBe('script-1-v2');
   });
 
-  test.each(['athlete', 'parent'])('a %s gets neither plan_name nor script_id', async (role) => {
+  test.each(['athlete', 'parent'])('a %s gets none of plan_name, script_id or plan_script_id', async (role) => {
     mockRequirePrincipal.mockResolvedValue(principal(role, { athleteId: role === 'athlete' ? 'ath-1' : null }));
     mockListStore.mockResolvedValue(store());
     (guardianAthleteIds as jest.Mock).mockResolvedValue([]);
@@ -3457,6 +3459,8 @@ describe('GET /api/pilot/scheduler: the plan name is staff-only', () => {
     expect(body.classes).toHaveLength(1);
     expect(body.classes[0]).not.toHaveProperty('plan_name');
     expect(body.classes[0]).not.toHaveProperty('script_id');
+    expect(body.classes[0]).not.toHaveProperty('plan_script_id');
     expect(JSON.stringify(body)).not.toContain('Friday sparring');
+    expect(JSON.stringify(body)).not.toContain('script-1-v2');
   });
 });
