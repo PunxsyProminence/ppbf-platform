@@ -12,3 +12,16 @@ side-by-side. The design's `up` is "Time is up", which the board says as
 "Over plan" until PR e.
 
 People and times are made up. This branch holds pictures only and is never merged.
+
+## a2
+
+`a2/` is the same specimen page at commit 3accfc2 on
+`claude/clever-goldberg-9frctk-a2`, at the same four sizes. It shows every a2 room:
+- `before`: Ivy kept for wifi, Lou refused and back on its saved side;
+- `many`: sixteen names;
+- `before-fail`: nothing could be read;
+- `alert`, `wifi`, `fail`, `after`, `none` and `unread`;
+- `run`, and `over`: the 1024 watch that Overwatch asked about;
+- the parts sheet.
+
+`over-1024-before-after.png` puts the a1 watch (left) beside the a2 watch (right), "Next when ready" against the red ring.
