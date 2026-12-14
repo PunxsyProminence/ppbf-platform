@@ -412,3 +412,22 @@ describe('the parts are joined to the design system', () => {
     expect(screen.getByRole('button', { name: 'Tap again to end' })).toHaveClass('cb-tab', 'cb-tab--armed');
   });
 });
+
+describe('step line and clock for the coach home (PR b)', () => {
+  it('a step line takes its own small line and opens on what it is given', () => {
+    render(<ol><StepLine minutes={5} name="Guard" sub="0-5 min, No contact" open detail={<p>Hands up.</p>} onToggle={() => undefined} /></ol>);
+    expect(screen.getByText('0-5 min, No contact')).toBeInTheDocument();
+    expect(screen.getByText('Hands up.')).toBeInTheDocument();
+  });
+  it('a step line with no minutes says its own words, never "You set the time" over them', () => {
+    render(<ol><StepLine minutes={null} name="Pads" sub="No set time" open={false} /></ol>);
+    expect(screen.getByText('No set time')).toBeInTheDocument();
+    expect(screen.queryByText('You set the time')).toBeNull();
+  });
+  it('a reading taken on purpose keeps its time and says nothing about the server', () => {
+    const { rerender } = render(<Stopwatch face={{ kind: 'plan', leftSeconds: 560, ofSeconds: 960 }} stale={{ at: '2026-12-14T22:42:00Z', failed: false }} />);
+    expect(screen.getByRole('timer').getAttribute('aria-label')).toBe('The clock. Plan time left 9:20 Read 5:42 PM');
+    rerender(<Stopwatch face={{ kind: 'plan', leftSeconds: 560, ofSeconds: 960 }} stale={{ at: '2026-12-14T22:42:00Z' }} />);
+    expect(screen.getByRole('timer').getAttribute('aria-label')).toMatch(/could not be reached/);
+  });
+});

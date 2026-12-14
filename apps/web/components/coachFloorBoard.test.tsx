@@ -1,0 +1,290 @@
+/**
+ * @jest-environment jsdom
+ */
+
+/**
+ * CHALKBOARD-1 PR b: the class board on the coach home, pass or fail. Each case is a point of
+ * Overwatch's GO on #2765 (and its correction to point 5), or a line of the PR's plan.
+ */
+
+import '@testing-library/jest-dom';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import React from 'react';
+
+import { buildStepsBoard, type BoardPlan } from '@/src/lib/coachBoardSteps';
+import CoachFloorFocus, { type CoachFloorFocusProps, type RegisterMark, type ShownClass } from './CoachFloorFocus';
+import CoachWorkspace from './CoachWorkspace';
+
+jest.mock('next/link', () => ({
+  __esModule: true,
+  default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
+    <a href={href} {...rest}>{children}</a>
+  ),
+}));
+
+const PLAN: BoardPlan = {
+  script_id: 's1',
+  name: 'Week 1 Monday',
+  authoring_state: 'published',
+  blocks: [
+    { block_id: 'b0', block_label: 'Warm-Up', start_offset_min: 0, end_offset_min: 5, contact_level: 'none', minutes_set: true },
+    { block_id: 'b1', block_label: 'High guard', start_offset_min: 5, end_offset_min: 13, contact_level: 'light_technical', minutes_set: true, what_to_say: 'Hands up.' },
+    { block_id: 'b2', block_label: 'Cool-Down', start_offset_min: 13, end_offset_min: 16, contact_level: 'none', minutes_set: true },
+  ],
+};
+
+const SHOWN: ShownClass = {
+  id: 'c1', title: 'Week 1 Monday', time: '5:30 PM - 6:15 PM', workout: 'Workout: Week 1 Monday',
+  startAt: new Date(Date.now() + 12 * 60_000).toISOString(), href: '/coach/class?class=c1',
+  capacity: 16, registeredCount: 3, registered: new Set(['reg_none', 'reg_absent', 'reg_here']),
+};
+
+/* One athlete per row of the table in GO point 1. */
+const ATHLETES = [
+  { id: 'plain', name: 'Pat Plain' },
+  { id: 'reg_none', name: 'Rae Registered' },
+  { id: 'reg_absent', name: 'Abe Absent' },
+  { id: 'excused', name: 'Eve Excused' },
+  { id: 'uncovered', name: 'Una Uncovered' },
+  { id: 'reg_here', name: 'Hal Here' },
+  { id: 'run_here', name: 'Ria Run' },
+].map((a) => ({ ...a, readiness: 'UNKNOWN' as const }));
+const MARKS = new Map<string, RegisterMark>([['reg_here', 'present'], ['reg_absent', 'absent'], ['excused', 'excused']]);
+const COVERED = new Set(ATHLETES.map((a) => a.id).filter((id) => id !== 'uncovered'));
+
+function props(over: Partial<CoachFloorFocusProps> = {}): CoachFloorFocusProps {
+  return {
+    athletes: ATHLETES,
+    athletesState: 'loaded',
+    onSelectAthlete: jest.fn(),
+    readinessState: 'loaded',
+    sessionState: 'loaded',
+    sessionLive: false,
+    everythingElseHref: '#coach-dashboard-details',
+    register: { state: 'loaded', last: { marks: MARKS, covered: COVERED } },
+    shownClass: SHOWN,
+    stepsPlan: PLAN,
+    stepsBoard: buildStepsBoard({ kind: 'class', scriptId: 's1', classTitle: SHOWN.title }, { state: 'loaded', plan: PLAN, mayBeOld: false }),
+    ...over,
+  };
+}
+const live = (over: Partial<CoachFloorFocusProps> = {}) => props({
+  sessionLive: true,
+  liveRead: { currentBlockId: 'b1', elapsedSeconds: 400, readAt: '2026-12-14T22:42:00Z', mayBeOld: false, openGym: false },
+  runHere: { state: 'loaded', ids: new Set(['run_here']) },
+  stepsBoard: buildStepsBoard({ kind: 'live', scriptId: 's1', classTitle: SHOWN.title }, { state: 'loaded', plan: PLAN, mayBeOld: false }),
+  ...over,
+});
+const tag = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name},`) });
+const rack = () => screen.getByRole('region', { name: /^Who's here/ });
+
+describe('1. the other side of a tag says what the register says', () => {
+  it.each([
+    ['Pat Plain', 'No mark yet', 'no mark, not registered for the class shown'],
+    ['Rae Registered', 'Not here yet', 'no mark, registered for it'],
+    ['Abe Absent', 'Absent', 'Absent'],
+    ['Eve Excused', 'Excused', 'Excused'],
+    ['Una Uncovered', 'Not your athlete', 'not covered'],
+  ])('%s: "%s" (%s)', (name, word) => {
+    render(<CoachFloorFocus {...props()} />);
+    expect(tag(name)).toHaveAccessibleName(`${name}, ${word}`);
+    expect(tag(name)).not.toHaveClass('cb-tag--here');
+    expect(tag(name)).not.toHaveAttribute('aria-pressed');
+  });
+
+  it('a failed read keeps the last known side with "Last known"', () => {
+    render(<CoachFloorFocus {...props({ register: { state: 'failed', last: { marks: MARKS, covered: COVERED } } })} />);
+    expect(tag('Abe Absent')).toHaveAccessibleName('Abe Absent, Absent, Last known');
+    expect(tag('Hal Here')).toHaveAccessibleName('Hal Here, Here, Last known');
+    expect(tag('Hal Here')).toHaveClass('cb-tag--here');
+    // A count resting on a failed read is not a count.
+    expect(rack()).toHaveAccessibleName("Who's here: Not read");
+  });
+
+  it('a register never read: "Register unavailable", never "Not here yet"', () => {
+    render(<CoachFloorFocus {...props({ register: { state: 'failed', last: null } })} />);
+    for (const a of ATHLETES.filter((x) => x.id !== 'run_here')) {
+      expect(tag(a.name)).toHaveAccessibleName(`${a.name}, Register unavailable`);
+    }
+    expect(screen.queryByText('Not here yet')).toBeNull();
+  });
+
+  it('Here from either mark (OD-2026-11-21-006): the register\'s Present, or the session\'s here mark', () => {
+    render(<CoachFloorFocus {...live()} />);
+    expect(tag('Hal Here')).toHaveAccessibleName('Hal Here, Here');
+    expect(tag('Ria Run')).toHaveAccessibleName('Ria Run, Here');
+    expect(tag('Ria Run')).toHaveClass('cb-tag--here');
+  });
+
+  it('order: here first, then registered for the class shown, then the rest; the count is "N here", never of the roster', () => {
+    render(<CoachFloorFocus {...live()} />);
+    const names = within(rack()).getAllByRole('button').map((b) => b.getAttribute('aria-label')?.split(',')[0]);
+    expect(names).toEqual(['Hal Here', 'Ria Run', 'Rae Registered', 'Abe Absent', 'Pat Plain', 'Eve Excused', 'Una Uncovered']);
+    expect(rack()).toHaveAccessibleName("Who's here: 2 here");
+    expect(rack().textContent).not.toMatch(/ of /);
+  });
+
+  it('a press on a tag goes to that athlete\'s row', () => {
+    const onSelectAthlete = jest.fn();
+    render(<CoachFloorFocus {...props({ onSelectAthlete })} />);
+    fireEvent.click(tag('Abe Absent'));
+    expect(onSelectAthlete).toHaveBeenCalledWith('reg_absent');
+  });
+});
+
+describe('2. holds and restrictions', () => {
+  it('the header\'s safety place says they are not on this board yet, with the link', () => {
+    render(<CoachFloorFocus {...props()} />);
+    const safe = screen.getByRole('group', { name: 'Who must not spar or have contact' });
+    expect(safe).toHaveTextContent('Holds and restrictions are not on this board yet. See Athlete safety.');
+    expect(within(safe).getByRole('link', { name: 'See Athlete safety' })).toHaveAttribute('href', '/coach/athlete-safety');
+  });
+});
+
+describe('3. the live run is read again every two minutes, with no second loop', () => {
+  afterEach(() => jest.useRealTimers());
+  it('reads the run on mount and every two minutes while in view, not while hidden', async () => {
+    jest.useFakeTimers({ now: Date.parse('2026-12-14T15:00:00Z') });
+    let runReads = 0;
+    global.fetch = jest.fn(async (input: unknown) => {
+      const url = String(input);
+      const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as unknown as Response;
+      if (url.endsWith('/api/pilot/session-scripts/runs')) { runReads += 1; return json({ run: null }); }
+      if (url.includes('/api/pilot/auth/session')) return json({ authenticated: true, account_id: 'me' });
+      if (url.includes('/coach/attendance-today')) return json({ ok: true, covered: [], marks: [] });
+      if (url.includes('/api/pilot/scheduler')) return json({ classes: [] });
+      return json({ items: [], queue: [] });
+    }) as unknown as typeof fetch;
+    await act(async () => { render(<CoachWorkspace />); });
+    await act(async () => {});
+    expect(runReads).toBe(1);
+    await act(async () => { await jest.advanceTimersByTimeAsync(2 * 60_000 + 100); });
+    expect(runReads).toBe(2);
+    const hidden = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await act(async () => { await jest.advanceTimersByTimeAsync(10 * 60_000); });
+    expect(runReads).toBe(2);
+    hidden.mockRestore();
+  });
+});
+
+describe('4. the plate says what the press does', () => {
+  it('"Start or pick a session" until PR c', () => {
+    render(<CoachFloorFocus {...props()} />);
+    expect(screen.getByRole('button', { name: 'Start or pick a session' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start class' })).toBeNull();
+  });
+});
+
+describe('5. readings: never on the tag; the floor panel\'s list on the board', () => {
+  const six: Array<[Partial<(typeof ATHLETES)[number]> & { readiness: 'GREEN' | 'YELLOW' | 'RED' | 'UNKNOWN' }, string]> = [
+    [{ readiness: 'GREEN' }, 'Green'], [{ readiness: 'YELLOW' }, 'Yellow'], [{ readiness: 'RED' }, 'Red'],
+    [{ readiness: 'UNKNOWN' }, 'No reading'], [{ readiness: 'UNKNOWN', unvalidatedReading: true } as never, 'Not validated'],
+    [{ readiness: 'UNKNOWN', checkedInToday: true } as never, 'Checked in'],
+  ];
+  const athletes = six.map(([r], i) => ({ id: `r${i}`, name: `Reader ${i}`, ...r }));
+
+  it('no tag carries a reading, seen or spoken', () => {
+    render(<CoachFloorFocus {...props({ athletes })} />);
+    for (const button of within(rack()).getAllByRole('button')) {
+      expect(`${button.getAttribute('aria-label')} ${button.textContent}`).not.toMatch(/readiness|Green|Yellow|Red\b|No reading|Not validated|Checked in/);
+    }
+  });
+
+  it('the Readings dial opens the list: all six words, glyph and word, Inactive and Not your athlete; a name goes to its row; close returns to the dial', () => {
+    const onSelectAthlete = jest.fn();
+    render(<CoachFloorFocus {...props({ onSelectAthlete, athletes: [...athletes, { id: 'x', name: 'Ina Active', readiness: 'GREEN', isInactive: true, isMine: false }] })} />);
+    const dial = screen.getByRole('button', { name: /^Readings: / });
+    dial.focus();
+    fireEvent.click(dial);
+    const list = screen.getByRole('region', { name: 'Readings' });
+    expect(screen.getByRole('heading', { name: 'Readings' })).toHaveFocus();
+    six.forEach(([, word], i) => {
+      const row = within(list).getByRole('button', { name: `Reader ${i}: readiness ${word}` });
+      expect(row.querySelector('.coach-floor-focus__badge')?.textContent).toMatch(new RegExp(`^.${word}$`));
+    });
+    expect(within(list).getByRole('button', { name: /^Ina Active \(inactive\)/ }).textContent).toMatch(/Inactive.*Not your athlete/);
+    fireEvent.click(within(list).getByRole('button', { name: 'Reader 2: readiness Red' }));
+    expect(onSelectAthlete).toHaveBeenCalledWith('r2');
+    fireEvent.click(within(list).getByRole('button', { name: 'Back to the plan' }));
+    expect(screen.queryByRole('region', { name: 'Readings' })).toBeNull();
+    expect(screen.getByRole('button', { name: /^Readings: / })).toHaveFocus();
+    expect(screen.getByRole('group', { name: "The workout's steps" })).toBeInTheDocument();
+  });
+
+  it('a failed read: the list says so and shows none of the six words as today\'s', () => {
+    render(<CoachFloorFocus {...props({ athletes, readinessState: 'error' })} />);
+    fireEvent.click(screen.getByRole('button', { name: "Today's readings" }));
+    const list = screen.getByRole('region', { name: 'Readings' });
+    expect(list).toHaveTextContent('Readiness not read');
+    for (const [, word] of six) expect(within(list).queryByText(word)).toBeNull();
+  });
+
+  it('the list opens without the dial too (the phone hides the dials while a class runs)', () => {
+    render(<CoachFloorFocus {...live()} />);
+    fireEvent.click(screen.getByRole('button', { name: "Today's readings" }));
+    expect(screen.getByRole('region', { name: 'Readings' })).toBeInTheDocument();
+  });
+});
+
+describe('while a session runs', () => {
+  it('the step it is on, as last read, one way back, no Start, and the clock is a reading with its time', () => {
+    render(<CoachFloorFocus {...live()} />);
+    expect(screen.getByRole('heading', { level: 2, name: 'Week 1 Monday' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: 'High guard' })).toBeInTheDocument();
+    expect(screen.getByText('Step 2 of 3')).toBeInTheDocument();
+    expect(screen.getByText(/^Last read /)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Return to live delivery' })).toHaveAttribute('href', '/coach/class');
+    expect(screen.queryByRole('button', { name: 'Start or pick a session' })).toBeNull();
+    const clock = screen.getAllByRole('timer')[0];
+    expect(clock.getAttribute('aria-label')).toMatch(/Plan time left 9:20 Read /);
+    expect(clock.getAttribute('aria-label')).not.toMatch(/could not be reached/);
+  });
+
+  it('7. after a failed re-read: the last step stays, it says so, Start stays hidden, and Return to live delivery still works', () => {
+    render(<CoachFloorFocus {...live({ liveRead: { currentBlockId: 'b1', elapsedSeconds: 400, readAt: '2026-12-14T22:42:00Z', mayBeOld: true, openGym: false } })} />);
+    expect(screen.getByRole('heading', { level: 3, name: 'High guard' })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Whether a session is running could not be read.');
+    expect(screen.queryByRole('button', { name: 'Start or pick a session' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Return to live delivery' })).toHaveAttribute('href', '/coach/class');
+    expect(screen.getAllByRole('timer')[0].getAttribute('aria-label')).toMatch(/could not be reached/);
+  });
+});
+
+describe('the dials', () => {
+  it('Seats only from the read fields; no class read is never a number; no Here dial', () => {
+    const { rerender } = render(<CoachFloorFocus {...props()} />);
+    expect(screen.getByRole('img', { name: 'Seats: 3 of 16.' })).toBeInTheDocument();
+    rerender(<CoachFloorFocus {...props({ shownClass: { ...SHOWN, capacity: null } })} />);
+    expect(screen.getByRole('img', { name: 'Seats: could not be read.' })).toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Here: /)).toBeNull();
+  });
+});
+
+describe('the workspace hands the board the schedule\'s registrations and seats (GO point 1: "check the coach path")', () => {
+  afterEach(() => jest.useRealTimers());
+  it('a registered athlete with no mark is "Not here yet"; one not registered is "No mark yet"; Seats reads the class', async () => {
+    jest.useFakeTimers({ now: Date.parse('2026-12-14T15:00:00Z') });
+    global.fetch = jest.fn(async (input: unknown) => {
+      const url = String(input);
+      const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as unknown as Response;
+      if (url.includes('/api/pilot/auth/session')) return json({ authenticated: true, account_id: 'me' });
+      if (url.includes('/api/pilot/athletes/list')) return json({ items: [{ athlete_id: 'a1', full_name: 'Rae Registered' }, { athlete_id: 'a2', full_name: 'Pat Plain' }] });
+      if (url.includes('/coach/attendance-today')) return json({ ok: true, covered: ['a1', 'a2'], marks: [] });
+      if (url.endsWith('/api/pilot/session-scripts/runs')) return json({ run: null });
+      if (url.includes('/api/pilot/scheduler')) {
+        return json({
+          classes: [{ class_id: 'c1', title: 'Week 1 Monday', start_at: '2026-12-14T16:00:00Z', end_at: '2026-12-14T17:00:00Z', location: 'Gym', status: 'open', coach_account_id: 'me', capacity: 12, registered_count: 1 }],
+          registrations: [{ class_id: 'c1', athlete_id: 'a1', status: 'registered' }, { class_id: 'c1', athlete_id: 'a2', status: 'cancelled' }],
+        });
+      }
+      return json({ items: [], queue: [] });
+    }) as unknown as typeof fetch;
+    await act(async () => { render(<CoachWorkspace />); });
+    await act(async () => {});
+    await act(async () => {});
+    expect(tag('Rae Registered')).toHaveAccessibleName('Rae Registered, Not here yet');
+    expect(tag('Pat Plain')).toHaveAccessibleName('Pat Plain, No mark yet');
+    expect(screen.getByRole('img', { name: 'Seats: 1 of 12.' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Week 1 Monday' })).toBeInTheDocument();
+  });
+});
