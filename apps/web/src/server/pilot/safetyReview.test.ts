@@ -12,6 +12,7 @@ jest.mock('./escalationLadder', () => ({
 
 jest.mock('./compliance', () => ({
   getOrganizationViolations: jest.fn(),
+  COMPLIANCE_VIOLATION_OPEN_STATUSES: ['new', 'acknowledged', 'escalated'],
 }));
 
 jest.mock('./safetyFlags', () => ({
@@ -130,19 +131,24 @@ describe('getOrganizationSafetyReview', () => {
     expect(review.openEscalations.map((e) => e.escalation_id)).toEqual(['esc-open', 'esc-ack']);
   });
 
-  test('resolved and dismissed violations are excluded; new/acknowledged/escalated are not', async () => {
+  test('the violations read asks the database for the open ones, then cuts (9B-F1)', async () => {
+    // The status filter is in the query now, so a newer closed violation can
+    // never push an open one out of the window. The real SQL is proved in
+    // safetyReviewOpenViolations.pg.test.ts.
     mockGetViolations.mockResolvedValueOnce([
       violation({ violation_id: 'v-new', status: 'new' }) as never,
       violation({ violation_id: 'v-ack', status: 'acknowledged' }) as never,
       violation({ violation_id: 'v-esc', status: 'escalated' }) as never,
-      violation({ violation_id: 'v-resolved', status: 'resolved' }) as never,
-      violation({ violation_id: 'v-dismissed', status: 'dismissed' }) as never,
     ]);
     mockQuery.mockResolvedValueOnce([]).mockResolvedValueOnce(ATHLETES_ROW);
 
     const review = await getOrganizationSafetyReview('org-1');
 
-    expect(review.openViolations.map((v) => v.violation_id).sort()).toEqual(['v-ack', 'v-esc', 'v-new']);
+    expect(mockGetViolations).toHaveBeenCalledWith('org-1', {
+      statuses: ['new', 'acknowledged', 'escalated'],
+      limit: VIOLATION_ROLLUP_READ_LIMIT + 1,
+    });
+    expect(review.openViolations.map((v) => v.violation_id)).toEqual(['v-new', 'v-ack', 'v-esc']);
   });
 
   // Lane U2 (audit UX-A A-2): open safety flags were never in this rollup, so
@@ -228,7 +234,7 @@ describe('getOrganizationSafetyReview', () => {
   //
   // WATCHED TO FAIL: drop the +1 probe and pass VIOLATION_ROLLUP_READ_LIMIT
   // straight through, and the first test goes red on violationsTruncated.
-  test('a violations feed at the cap reports itself truncated', async () => {
+  test('more open violations than the cap reports itself truncated', async () => {
     const overflowing = Array.from({ length: VIOLATION_ROLLUP_READ_LIMIT + 1 }, (_unused, index) =>
       violation({ violation_id: `v-${index}`, status: 'new' }),
     );
@@ -250,7 +256,10 @@ describe('getOrganizationSafetyReview', () => {
 
     await getOrganizationSafetyReview('org-1');
 
-    expect(mockGetViolations).toHaveBeenCalledWith('org-1', { limit: VIOLATION_ROLLUP_READ_LIMIT + 1 });
+    expect(mockGetViolations).toHaveBeenCalledWith('org-1', {
+      statuses: ['new', 'acknowledged', 'escalated'],
+      limit: VIOLATION_ROLLUP_READ_LIMIT + 1,
+    });
   });
 
   test('a violations feed under the cap is not reported truncated', async () => {

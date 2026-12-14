@@ -1,7 +1,18 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+
 import { formatCalendarDay } from '@/lib/calendarDay';
 import { formatGymDateShort } from '@/src/lib/gymTime';
 import type { AdultCardPart, AdultEarnedItems } from '@/src/server/pilot/adultEarnedItems';
 import { milestoneByKey, recognitionPhrase } from '@/src/shared/achievementPaths';
+import {
+  RecognitionReadError,
+  addOlder,
+  joinFreshPage,
+  readRecognitionPage,
+  type RecognitionCursor,
+} from './recognitionPages';
 
 /**
  * ONE ATHLETE'S EARNED PAGE, AS A CARD (lane FLOORCARD, FC-1b; plan
@@ -44,6 +55,8 @@ export const ADULT_EARNED_PAGE_SLUG = 'earned';
 export type EarnedAudience = 'athlete' | 'family';
 
 export interface EarnedItemsPayload {
+  /** The athlete these were read for; the route always sends it. Without it, "Show older" is not offered. */
+  athlete_id?: string;
   session_seals: ReadonlyArray<{ sessions: number; earned_on: string }>;
   milestones: ReadonlyArray<{
     milestone_key: string;
@@ -60,6 +73,8 @@ export interface EarnedItemsPayload {
     created_at: string;
   }>;
   recognitions_capped: boolean;
+  /** Where "Show older" starts (the recognition route's `before_` pair); null when nothing is older. */
+  recognitions_next?: RecognitionCursor | null;
   goals_reached: ReadonlyArray<{ goal_id: string; title: string; reached_at: string; why_it_matters?: string }>;
   one_percent_club: ReadonlyArray<{
     nomination_id: string;
@@ -130,12 +145,88 @@ function markedBy(role: string, coachName: string | null, audience: EarnedAudien
 export default function EarnedItemsCard({
   earned,
   audience,
+  onRefused,
 }: {
   readonly earned: EarnedItemsPayload;
   readonly audience: EarnedAudience;
+  /**
+   * Called when "Show older" is refused (401, 403, 404: signed out, no longer allowed, gone). The
+   * page around the card decides what a refusal does to the card (a guardian whose link was
+   * removed meanwhile must not keep the child's card), as it does for its own refused read.
+   */
+  readonly onRefused?: () => void;
 }) {
   const isFamily = audience === 'family';
   const milestones = listedMilestones(earned.milestones);
+
+  // CAPS-2 (23F-F8): "Show older" for the coach wall. `extended` is every row shown once an older
+  // page has been read; a fresh `earned` is joined to it by id (see joinFreshPage).
+  const [extended, setExtended] = useState<{
+    athleteId: string;
+    items: EarnedItemsPayload['recognitions'][number][];
+    next: RecognitionCursor | null;
+  } | null>(null);
+  const [olderState, setOlderState] = useState<'idle' | 'loading' | 'failed'>('idle');
+  const [olderShown, setOlderShown] = useState(false);
+  const latestEarned = useRef(earned);
+  const wallRef = useRef<HTMLUListElement | null>(null);
+  const focusRow = useRef<string | null>(null);
+  useEffect(() => {
+    latestEarned.current = earned;
+  }, [earned]);
+  useEffect(() => {
+    if (!focusRow.current) return;
+    const id = focusRow.current;
+    focusRow.current = null;
+    const row = Array.from(wallRef.current?.children ?? []).find((el) => el.getAttribute('data-recognition-id') === id);
+    (row as HTMLElement | undefined)?.focus();
+  }, [extended]);
+
+  const firstNext = earned.recognitions_next ?? null;
+  const joinedWall = extended && extended.athleteId === earned.athlete_id
+    ? joinFreshPage(extended.items, extended.next, earned.recognitions, firstNext)
+    : null;
+  const view = joinedWall ?? { items: [...earned.recognitions], next: firstNext };
+  // A fresh page that shares no row started the list again: the older rows are gone from it.
+  const restarted = joinedWall?.restarted ?? false;
+  // Without the athlete (the route always sends it) there is nothing to read older rows for.
+  const wallNext = earned.athlete_id ? view.next : null;
+
+  async function showOlder() {
+    if (!wallNext || olderState === 'loading') return;
+    const readFor = earned;
+    const athleteId = readFor.athlete_id;
+    if (!athleteId) return;
+    setOlderState('loading');
+    setOlderShown(false);
+    try {
+      const page = await readRecognitionPage<EarnedItemsPayload['recognitions'][number]>(athleteId, {
+        limit: 100,
+        before: wallNext,
+      });
+      // A fresh read of the page landed meanwhile: this answer was not asked of that list.
+      if (latestEarned.current !== readFor) {
+        setOlderState('idle');
+        return;
+      }
+      const items = addOlder(view.items, page.items);
+      focusRow.current = items.length > view.items.length ? items[view.items.length].recognition_id : null;
+      setExtended({ athleteId, items, next: page.next });
+      setOlderState('idle');
+      setOlderShown(true);
+    } catch (error) {
+      // A refusal (signed out, not allowed, gone) is told to the page, which drops the card as for
+      // its own refused read; anything else (a 400 is our own position, a 5xx or a dropped line is
+      // not known) keeps the rows and offers the read again.
+      if (error instanceof RecognitionReadError && error.refused) {
+        setExtended(null);
+        setOlderState('failed');
+        onRefused?.();
+        return;
+      }
+      setOlderState('failed');
+    }
+  }
   const nothingYet =
     earned.session_seals.length === 0
     && milestones.length === 0
@@ -154,18 +245,18 @@ export default function EarnedItemsCard({
 
   return (
     <div className="space-y-[var(--s5)]">
-      {earned.recognitions.length > 0 && (
+      {view.items.length > 0 && (
         <section className={SECTION} aria-labelledby="earned-recognitions">
           {/* What a coach said comes first: the one thing here a person said to them (AthleteAchievements). */}
           {/* The panel's own heading and signature (AthleteAchievements.tsx). */}
           <h2 id="earned-recognitions" className={HEADING}>
             {isFamily ? 'What the coaches have said' : 'What your coaches have said'}
           </h2>
-          <ul className="space-y-[var(--s2)]" role="list">
-            {earned.recognitions.map((recognition) => {
+          <ul ref={wallRef} className="space-y-[var(--s2)]" role="list">
+            {view.items.map((recognition) => {
               const phrase = recognitionPhrase(recognition.kind);
               return (
-                <li key={recognition.recognition_id} className={ITEM}>
+                <li key={recognition.recognition_id} data-recognition-id={recognition.recognition_id} tabIndex={-1} className={ITEM}>
                   {isFamily ? phrase?.family ?? recognition.kind : phrase?.said ?? recognition.kind}
                   {recognition.note ? <span className={DETAIL}>“{recognition.note}”</span> : null}
                   <span className={DETAIL}>
@@ -175,12 +266,24 @@ export default function EarnedItemsCard({
               );
             })}
           </ul>
-          {earned.recognitions_capped && (
-            <p className={DETAIL}>
-              {/* PROPOSED wording. */}
-              The newest are shown here. Older ones are still kept.
-            </p>
+          {wallNext && (
+            <>
+              <p className={DETAIL}>
+                {/* PROPOSED wording. */}
+                The newest are shown here. Older ones are still kept.
+              </p>
+              {olderState === 'failed' && <p className={DETAIL}>Older ones could not be read just now.</p>}
+              <button
+                type="button"
+                className="btn btn--ghost min-h-[var(--tap)] text-[length:var(--t-md)] disabled:cursor-not-allowed disabled:opacity-60"
+                disabled={olderState === 'loading'}
+                onClick={() => void showOlder()}
+              >
+                {olderState === 'loading' ? 'Reading older ones…' : olderState === 'failed' ? 'Try again' : 'Show older'}
+              </button>
+            </>
           )}
+          {olderShown && !restarted ? <p role="status" className={DETAIL}>Older ones are shown.</p> : null}
         </section>
       )}
 

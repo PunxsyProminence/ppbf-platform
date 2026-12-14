@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useRef, useState } from 'react';
+import { findAddedRow, useFocusAfterOlder } from '@/src/lib/showOlderFocus';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateNumeric, formatGymDateTimeShort } from '@/src/lib/gymTime';
 
@@ -70,6 +71,16 @@ export default function CapacityNotesPanel({
   const [armedNoteId, setArmedNoteId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
+  // Whether anything (a save, a withdrawal, an older page) is out, as a ref: a press that comes
+  // before React renders still finds it set, and does nothing.
+  const busyRef = useRef(false);
+  const markBusy = useCallback((value: boolean) => {
+    busyRef.current = value;
+    setBusy(value);
+  }, []);
+  const notesListRef = useRef<HTMLUListElement>(null);
+  const notesHeadingRef = useRef<HTMLParagraphElement>(null);
+  const focusAfterOlder = useFocusAfterOlder();
   const [olderFailed, setOlderFailed] = useState(false);
   // The id made for the note being saved. It stays the same across retries of
   // the same draft, so the server can refuse a second copy; it is renewed once
@@ -132,13 +143,16 @@ export default function CapacityNotesPanel({
   // that fails leaves the notes already shown and says so.
   const showOlder = useCallback(async () => {
     if (reading.state !== 'loaded' || reading.notes.length === 0) return;
+    if (busyRef.current) return;
     const ticket = latestRead.current;
     const last = reading.notes[reading.notes.length - 1].note_id;
     setOlderFailed(false);
-    setBusy(true);
+    markBusy(true);
     try {
       const page = await fetchPage(last);
       if (!isOpen.current || latestRead.current !== ticket) return;
+      const shown = new Set(reading.notes.map((row) => row.note_id));
+      const firstAdded = page.notes.find((row) => !shown.has(row.note_id))?.note_id ?? null;
       setReading((current) => {
         if (current.state !== 'loaded') return current;
         const seen = new Set(current.notes.map((row) => row.note_id));
@@ -148,12 +162,14 @@ export default function CapacityNotesPanel({
           olderNotes: page.olderNotes,
         };
       });
+      // The last page takes the button away: focus goes to the first note added, else the title.
+      if (!page.olderNotes) focusAfterOlder(() => findAddedRow(notesListRef.current, firstAdded) ?? notesHeadingRef.current);
     } catch {
       if (isOpen.current && latestRead.current === ticket) setOlderFailed(true);
     } finally {
-      setBusy(false);
+      markBusy(false);
     }
-  }, [fetchPage, reading]);
+  }, [fetchPage, focusAfterOlder, markBusy, reading]);
 
   const toggle = useCallback(() => {
     setRefusal(null);
@@ -183,7 +199,7 @@ export default function CapacityNotesPanel({
     }
     const clientNoteId = pendingNoteId.current;
     const sentDraft = draft;
-    setBusy(true);
+    markBusy(true);
 
     const saved = async () => {
       // Text typed while the save was in flight is the next note: keep it.
@@ -243,14 +259,14 @@ export default function CapacityNotesPanel({
     } catch {
       await settle();
     } finally {
-      setBusy(false);
+      markBusy(false);
     }
-  }, [athleteId, draft, read, fetchPage]);
+  }, [athleteId, draft, read, fetchPage, markBusy]);
 
   const withdraw = useCallback(
     async (noteId: string) => {
       setRefusal(null);
-      setBusy(true);
+      markBusy(true);
       try {
         const response = await fetch(
           `${apiBase()}/api/pilot/coach/athlete-capacity-notes?athlete_id=${encodeURIComponent(athleteId)}&note_id=${encodeURIComponent(noteId)}`,
@@ -269,10 +285,10 @@ export default function CapacityNotesPanel({
       } catch {
         setRefusal({ heading: 'NOT WITHDRAWN', text: 'The note was not withdrawn — the connection failed. Nothing changed.' });
       } finally {
-        setBusy(false);
+        markBusy(false);
       }
     },
-    [athleteId, read],
+    [athleteId, markBusy, read],
   );
 
   const open = reading.state !== 'closed';
@@ -292,7 +308,7 @@ export default function CapacityNotesPanel({
 
       {open ? (
         <div id={panelId} className="mat-paper mt-[var(--s3)] rounded-[var(--r-md)] p-[var(--s3)]">
-          <p className="t-eyebrow">Capacity notes — {athleteName}</p>
+          <p ref={notesHeadingRef} tabIndex={-1} className="t-eyebrow">Capacity notes — {athleteName}</p>
 
           {reading.state === 'loading' ? (
             <p className="t-body mt-[var(--s2)]" role="status">Reading…</p>
@@ -358,9 +374,9 @@ export default function CapacityNotesPanel({
                 {reading.notes.length === 0 ? (
                   <p className="t-body">No capacity notes yet for this athlete.</p>
                 ) : (
-                  <ul className="space-y-[var(--s2)]" aria-label="Capacity notes, newest first">
+                  <ul ref={notesListRef} className="space-y-[var(--s2)]" aria-label="Capacity notes, newest first">
                     {reading.notes.map((row) => (
-                      <li key={row.note_id} className="t-body">
+                      <li key={row.note_id} data-row-key={row.note_id} tabIndex={-1} className="t-body">
                         <p className="t-data" style={{ fontSize: 'var(--t-xs)' }}>
                           {formatGymDateTimeShort(row.created_at) ?? formatGymDateNumeric(row.created_at)} · {row.author_name}
                         </p>
@@ -411,7 +427,7 @@ export default function CapacityNotesPanel({
                 )}
                 {reading.olderNotes ? (
                   <div className="mt-[var(--s2)]">
-                    <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => void showOlder()}>
+                    <button type="button" className="btn btn--ghost" aria-disabled={busy} onClick={() => void showOlder()}>
                       Show older
                     </button>
                     {olderFailed ? (

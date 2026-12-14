@@ -92,6 +92,13 @@ async function renderWorkspace(routes: Routes = {}): Promise<jest.Mock> {
 }
 
 const floor = () => within(screen.getByRole('region', { name: 'The floor' }));
+/* CHALKBOARD-1 PR b: the floor's list of readings is on the board, opened by "Today's readings" (or
+   the Readings dial); the names in it go to the athlete's row as before. */
+function readings() {
+  if (!screen.queryByRole('region', { name: 'Readings' })) fireEvent.click(floor().getByRole('button', { name: "Today's readings" }));
+  return within(screen.getByRole('region', { name: 'Readings' }));
+}
+const readingsDial = () => floor().getAllByLabelText(/^Readings: /)[0].getAttribute('aria-label');
 /* The "Needs you now" pager is the home's strip since lane 6C7's 7b (it was the
    board's card): the item, Open, Acknowledge and Next are found there. */
 const needs = () => within(screen.getByRole('region', { name: /^Needs you now/ }));
@@ -239,8 +246,8 @@ test('an unvalidated GREEN reading shows as "Not validated" on the floor, never 
     }),
   });
 
-  expect(floor().getByRole('button', { name: 'Jordan P.: readiness Not validated' })).toBeTruthy();
-  expect(floor().queryByRole('button', { name: 'Jordan P.: readiness Green' })).toBeNull();
+  expect(readings().getByRole('button', { name: 'Jordan P.: readiness Not validated' })).toBeTruthy();
+  expect(readings().queryByRole('button', { name: 'Jordan P.: readiness Green' })).toBeNull();
 });
 
 test('choosing an athlete on the floor reads nothing and opens nothing', async () => {
@@ -248,7 +255,7 @@ test('choosing an athlete on the floor reads nothing and opens nothing', async (
   const before = fetchMock.mock.calls.length;
   Element.prototype.scrollIntoView = jest.fn();
 
-  fireEvent.click(floor().getByRole('button', { name: 'Jordan P.: readiness No reading' }));
+  fireEvent.click(readings().getByRole('button', { name: 'Jordan P.: readiness No reading' }));
 
   expect(fetchMock.mock.calls.length).toBe(before);
   expect(document.activeElement?.getAttribute('data-roster-athlete-id')).toBe('ath_1');
@@ -377,7 +384,7 @@ test('on the Dashboard each report action is on the strip only, and the full lis
   expect(screen.queryAllByText(/Message Home/)).toHaveLength(0);
 });
 
-test('a live-run read that failed shows the session gauge as unknown, never "None"', async () => {
+test('a live-run read that failed is said on the board, never "no session", and offers no start', async () => {
   installFetch();
   const base = global.fetch as jest.Mock;
   const fetchMock = jest.fn(async (input: unknown, init?: RequestInit) => {
@@ -389,9 +396,9 @@ test('a live-run read that failed shows the session gauge as unknown, never "Non
     render(<CoachWorkspace />);
   });
 
-  const session = floor().getByText('Session').closest('.coach-floor-focus__gauge') as HTMLElement;
-  expect(session.querySelector('.coach-floor-focus__gauge-value')?.textContent).toBe('?');
-  expect(floor().queryByRole('link', { name: 'Start a session' })).toBeNull();
+  expect(floor().getByText(/Whether a session is running could not be read\./)).toBeTruthy();
+  expect(floor().queryByRole('button', { name: 'Start or pick a session' })).toBeNull();
+  expect(floor().getByRole('link', { name: 'Open Session Plans' })).toBeTruthy();
 });
 
 /* CF-05 then CF-06 (lane U1, then lane 6C7's 7a-1; Overwatch Q5 = A on #2043). The Group /
@@ -413,14 +420,12 @@ test('neither the board nor any tab offers a Group / One-on-One toggle, and ther
   expect(screen.queryByRole('button', { name: /Mode$/ })).toBeNull();
 });
 
-test('a readiness feed that failed shows the readings gauge as unknown, never 0 of N', async () => {
+test('a readiness feed that failed shows the readings dial as unread, never 0 of N', async () => {
   await renderWorkspace({
     athletesList: roster,
     readinessBoard: () => jsonResponse({ error: 'boom' }, { ok: false, status: 500 }),
   });
-  const readings = floor().getByText('Readings').closest('.coach-floor-focus__gauge') as HTMLElement;
-  expect(readings.querySelector('.coach-floor-focus__gauge-value')?.textContent).toBe('?');
-  expect(readings.textContent).not.toContain('0 of 1');
+  expect(readingsDial()).toBe('Readings: could not be read. Readiness not read.');
 });
 
 test('acknowledging two escalations in a row takes two deliberate taps on two opened items', async () => {
@@ -483,9 +488,9 @@ test('with the whole gym covered, an athlete outside the coach own set (`mine`) 
       ok: true, day: '2026-08-28', covered: ['ath_1', 'ath_2'], mine: ['ath_1'], marks: [],
     }),
   });
-  const casey = floor().getByRole('button', { name: /^Casey R\./ });
+  const casey = readings().getByRole('button', { name: /^Casey R\./ });
   expect(casey.textContent).toContain('Not your athlete');
-  const jordan = floor().getByRole('button', { name: /^Jordan P\./ });
+  const jordan = readings().getByRole('button', { name: /^Jordan P\./ });
   expect(jordan.textContent).not.toContain('Not your athlete');
 });
 
@@ -526,9 +531,8 @@ test('an athlete who checked in today reads as a fresh reading on the tile and t
     athletesList: roster,
     readinessBoard: () => jsonResponse({ items: [], checked_in_today: ['ath_1'] }),
   });
-  const readings = floor().getByText('Readings').closest('.coach-floor-focus__gauge') as HTMLElement;
-  expect(readings.textContent).toContain('1 of 1');
-  expect(floor().getByRole('button', { name: 'Jordan P.: readiness Checked in' })).toBeTruthy();
+  expect(readingsDial()).toBe('Readings: 1 of 1. fresh check-ins.');
+  expect(readings().getByRole('button', { name: 'Jordan P.: readiness Checked in' })).toBeTruthy();
 });
 
 test('without a check-in today the athlete still has no reading', async () => {
@@ -536,9 +540,8 @@ test('without a check-in today the athlete still has no reading', async () => {
     athletesList: roster,
     readinessBoard: () => jsonResponse({ items: [], checked_in_today: [] }),
   });
-  const readings = floor().getByText('Readings').closest('.coach-floor-focus__gauge') as HTMLElement;
-  expect(readings.textContent).toContain('0 of 1');
-  expect(floor().getByRole('button', { name: 'Jordan P.: readiness No reading' })).toBeTruthy();
+  expect(readingsDial()).toBe('Readings: 0 of 1. fresh check-ins.');
+  expect(readings().getByRole('button', { name: 'Jordan P.: readiness No reading' })).toBeTruthy();
 });
 
 test('a check-in today keeps the Readiness Alerts tile from saying there are no fresh check-ins (F-040)', async () => {
@@ -562,9 +565,9 @@ test('an athlete an admin marked inactive is marked on the floor roster, and is 
     }),
   });
 
-  expect(floor().getByRole('button', { name: /^Sam T\. \(inactive\)/ })).toBeTruthy();
-  expect(floor().getByRole('button', { name: /^Jordan P\.: readiness/ })).toBeTruthy();
-  expect(floor().getAllByText('Inactive')).toHaveLength(1);
+  expect(readings().getByRole('button', { name: /^Sam T\. \(inactive\)/ })).toBeTruthy();
+  expect(readings().getByRole('button', { name: /^Jordan P\.: readiness/ })).toBeTruthy();
+  expect(readings().getAllByText('Inactive')).toHaveLength(1);
 });
 
 /* LANE 6C7 7b: the home's Needs You Now strip. */

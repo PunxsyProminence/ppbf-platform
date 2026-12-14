@@ -12,11 +12,13 @@ import { W } from './words';
 export type DialReading =
   | { state: 'read'; value: number; of: number; at?: Date | string }
   | { state: 'notRead' }
+  | { state: 'loading' }
   | { state: 'none' };
 
 const MARKS = Array.from({ length: 9 }, (_, i) => i);
 
-export function Dial({ label, reading, onPress }: { label: string; reading: DialReading; onPress?: () => void }) {
+/** `note` is one short line under the dial, in its name too ("2 not validated", "Loading roster"). */
+export function Dial({ label, reading, note, onPress }: { label: string; reading: DialReading; note?: string; onPress?: () => void }) {
   const angle = reading.state === 'read' ? dialAngle(reading.value, reading.of) : null;
   const shown = reading.state === 'read' && angle != null;
   /* An old reading stays old even when its time cannot be read: it never looks live. */
@@ -24,8 +26,10 @@ export function Dial({ label, reading, onPress }: { label: string; reading: Dial
   const old = readAt != null;
   const time = old ? formatGymTimeOfDay(readAt) : null;
   const at = old ? (time ? W.readAt(time) : W.lastReading) : null;
-  const text = shown ? W.dialOf(reading.value, reading.of) : reading.state === 'none' ? W.dialNone : W.dialNotRead;
-  const name = shown || reading.state === 'none' ? W.dialSr(label, at ? `${text}, ${at}` : text) : W.dialSrNotRead(label);
+  const loading = reading.state === 'loading';
+  const text = shown ? W.dialOf(reading.value, reading.of) : reading.state === 'none' ? W.dialNone : loading ? W.dialLoading : W.dialNotRead;
+  const said = shown || reading.state === 'none' ? W.dialSr(label, at ? `${text}, ${at}` : text) : loading ? W.dialSrLoading(label) : W.dialSrNotRead(label);
+  const name = note ? `${said} ${note}.` : said;
   const cls = `cb-dial${shown ? '' : ' cb-dial--nr'}${old ? ' cb-dial--old' : ''}`;
   const face = (
     <svg viewBox="0 0 400 370" aria-hidden="true">
@@ -46,9 +50,10 @@ export function Dial({ label, reading, onPress }: { label: string; reading: Dial
       <text x="199" y="356" className="cb-dial__value">{text}</text>
     </svg>
   );
-  const under = at ? (
+  const small = [at, note].filter(Boolean).join('. ');
+  const under = small ? (
     <small className="cb-dial__at" aria-hidden="true">
-      {at}
+      {small}
     </small>
   ) : null;
   return onPress ? (

@@ -183,6 +183,9 @@ describe('the steps on the board in the coach workspace', () => {
     await act(async () => {});
   };
   const steps = () => screen.getByLabelText("The workout's steps");
+  /* CHALKBOARD-1 PR b: whether a session runs is said once, by the board's strip, with its one Try
+     again (Overwatch on #2765, point 4); the steps keep their own sentence and button for their read. */
+  const strip = () => document.querySelector('.cb-strip') as HTMLElement;
   const planFor = (id: string, blocks: BoardPlanBlock[], extra: Partial<BoardPlan> = {}) => async () =>
     jsonResponse({ script: plan(blocks, { script_id: id, name: `Plan ${id}`, ...extra }) });
 
@@ -192,7 +195,9 @@ describe('the steps on the board in the coach workspace', () => {
     await mount();
     expect(scriptCalls).toEqual(['S-a']);
     expect(steps()).toHaveTextContent('Workout: Plan S-a for Class a');
-    expect(steps()).toHaveTextContent('Step 1: 0-5 min | No contact');
+    // CHALKBOARD-1 PR b: the step's line on the slate, its minutes and its contact under its name.
+    expect(steps()).toHaveTextContent('Step 1');
+    expect(steps()).toHaveTextContent('0-5 min, No contact');
     expect(steps()).not.toHaveTextContent('Stay long.');
     fireEvent.click(screen.getByRole('button', { name: /Step 1/ }));
     expect(steps()).toHaveTextContent('Stay long.');
@@ -243,7 +248,8 @@ describe('the steps on the board in the coach workspace', () => {
     classes = [cls('a', '15:00', '16:00')];
     liveRunFails = true;
     await mount();
-    expect(steps()).toHaveTextContent(STEP_WORDS.sessionUnknown);
+    expect(strip()).toHaveTextContent('Whether a session is running could not be read.');
+    expect(steps()).not.toHaveTextContent(STEP_WORDS.sessionUnknown);
     expect(scriptCalls).toEqual([]);
   });
 
@@ -324,10 +330,11 @@ describe('the steps on the board in the coach workspace', () => {
     liveRunFails = true;
     scriptReads['S-a'] = [planFor('S-a', [block('a1')])];
     await mount();
-    expect(steps()).toHaveTextContent(STEP_WORDS.sessionUnknown);
+    expect(strip()).toHaveTextContent('Whether a session is running could not be read.');
+    expect(within(steps()).queryByRole('button', { name: 'Try again' })).toBeNull();
     expect(scriptCalls).toEqual([]);
     liveRunFails = false;
-    await act(async () => { fireEvent.click(within(steps()).getByRole('button', { name: 'Try again' })); });
+    await act(async () => { fireEvent.click(within(strip()).getByRole('button', { name: 'Try again' })); });
     await act(async () => {});
     expect(steps()).toHaveTextContent('Workout: Plan S-a for Class a');
   });
@@ -342,8 +349,12 @@ describe('the steps on the board in the coach workspace', () => {
     await comeBack();
     expect(screen.getByRole('link', { name: 'Return to live delivery' })).toBeInTheDocument();
     expect(steps()).toHaveTextContent('Plan S-live');
-    expect(steps()).toHaveTextContent(STEP_WORDS.sessionMayBeOld);
-    expect(within(steps()).getByRole('button', { name: 'Try again' })).toBeEnabled();
+    // The run's here marks were not read again with it, so the strip names them too.
+    expect(strip()).toHaveTextContent(/^Whether a session is running/);
+    expect(within(strip()).getByRole('button', { name: 'Try again' })).toBeEnabled();
+    // Said once: not again in the steps, and no second button there.
+    expect(steps()).not.toHaveTextContent(STEP_WORDS.sessionMayBeOld);
+    expect(within(steps()).queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 
   it('a later failed session read with none known shows a failed read today, and keeps the next class\'s steps, marked possibly old', async () => {
@@ -356,7 +367,7 @@ describe('the steps on the board in the coach workspace', () => {
     expect(screen.queryByRole('button', { name: 'Start or pick a session' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Open Session Plans' })).toBeInTheDocument();
     expect(steps()).toHaveTextContent('Plan S-a');
-    expect(steps()).toHaveTextContent(STEP_WORDS.sessionMayBeOld);
+    expect(strip()).toHaveTextContent('Whether a session is running could not be read.');
   });
 
   it('a session read begun before the TV switch answered does not put the old switch back', async () => {
@@ -386,8 +397,9 @@ describe('the steps on the board in the coach workspace', () => {
     await act(async () => { fireEvent.click(screen.getByRole('switch', { name: 'Allow on a TV' })); });
     await act(async () => {});
     await act(async () => { releaseSlow(jsonResponse({}, false)); });
-    expect(steps()).toHaveTextContent(STEP_WORDS.sessionMayBeOld);
-    expect(within(steps()).getByRole('button', { name: 'Try again' })).toBeEnabled();
+    // The run's here marks were not read again with it, so the strip names them too.
+    expect(strip()).toHaveTextContent(/^Whether a session is running/);
+    expect(within(strip()).getByRole('button', { name: 'Try again' })).toBeEnabled();
     expect(screen.getByRole('switch', { name: 'Allow on a TV' })).toHaveAttribute('aria-checked', 'true');
   });
 

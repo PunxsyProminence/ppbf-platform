@@ -28,6 +28,7 @@ import {
   type OutcomesState,
 } from '@/components/SessionObjectiveOutcomes';
 import { takeArrivalAthlete } from '@/components/decisionLoopArrival';
+import { beginOlderRead, endOlderRead, useFocusAfterOlder, type OlderGuard } from '@/src/lib/showOlderFocus';
 
 /*
  * A coach's multi-week plan for one athlete: writing one, reading it back,
@@ -604,6 +605,8 @@ export default function CoachDevelopmentBlocksPage() {
   /* The filter the list on screen was read under; a "show older" answer for another filter is
      dropped. Set by the effect that reads the first page, not during render. */
   const runOptionsFilterRef = useRef('');
+  const olderRunsGuard = useRef<OlderGuard['current']>(null) as OlderGuard;
+  const focusAfterOlder = useFocusAfterOlder();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -634,10 +637,14 @@ export default function CoachDevelopmentBlocksPage() {
 
   /* The next page, after the last run shown. A failed read says so and keeps the runs already
      listed; the filter it was read under is checked again so a page for an old filter is dropped. */
-  const showOlderRuns = async () => {
+  const showOlderRuns = async (select: HTMLElement | null) => {
     const last = runOptions[runOptions.length - 1];
-    if (!last || runOptionsOlder === 'loading') return;
+    if (!last) return;
     const filter = runOptionsOnOrBefore;
+    // A read for this filter that is out refuses the press (a ref: two quick presses send one). A
+    // changed filter starts its own read at once; the old one ends without touching the new list.
+    const readOut = beginOlderRead(olderRunsGuard, filter);
+    if (!readOut) return;
     setRunOptionsOlder('loading');
     try {
       const response = await fetch(runOptionsUrl(filter, last.run_id), { method: 'GET', credentials: 'include' });
@@ -651,9 +658,13 @@ export default function CoachDevelopmentBlocksPage() {
       });
       setRunOptionsHasMore(payload.has_more === true);
       setRunOptionsOlder('idle');
+      // The last page takes the button away: focus goes to the picker, whose options cannot take it.
+      if (payload.has_more !== true) focusAfterOlder(() => select);
     } catch {
       if (runOptionsFilterRef.current !== filter) return;
       setRunOptionsOlder('failed');
+    } finally {
+      endOlderRead(olderRunsGuard, readOut);
     }
   };
 
@@ -2169,8 +2180,8 @@ export default function CoachDevelopmentBlocksPage() {
                             <button
                               type="button"
                               className="btn btn--ghost mt-[var(--s2)]"
-                              disabled={runOptionsOlder === 'loading'}
-                              onClick={() => void showOlderRuns()}
+                              aria-disabled={runOptionsOlder === 'loading'}
+                              onClick={(event) => void showOlderRuns(event.currentTarget.parentElement?.querySelector('select') ?? null)}
                             >
                               {runOptionsOlder === 'loading' ? 'Loading older sessions…' : 'Show older sessions'}
                             </button>

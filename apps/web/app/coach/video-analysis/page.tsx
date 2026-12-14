@@ -11,6 +11,7 @@ import ClipTagsPanel from '@/components/ClipTagsPanel';
 import TaggedClipsList from '@/components/TaggedClipsList';
 import BackHome from '@/components/BackHome';
 import ClusterNav from '@/components/ClusterNav';
+import { beginOlderRead, endOlderRead, findAddedRow, useFocusAfterOlder, type OlderGuard } from '@/src/lib/showOlderFocus';
 
 interface VideoSession {
   video_session_id: string;
@@ -284,6 +285,10 @@ export default function CoachVideoAnalysisPage() {
   const [olderVideosLoading, setOlderVideosLoading] = useState(false);
   const [olderVideosFailed, setOlderVideosFailed] = useState(false);
   const videosRef = useRef<VideoSession[]>([]);
+  const olderGuard = useRef<OlderGuard['current']>(null) as OlderGuard;
+  const footageListRef = useRef<HTMLDivElement>(null);
+  const footageHeadingRef = useRef<HTMLHeadingElement>(null);
+  const focusAfterOlder = useFocusAfterOlder();
   const [observations, setObservations] = useState<ShadowObservationItem[]>([]);
   const [observationError, setObservationError] = useState('');
   const [athletes, setAthletes] = useState<AthleteOption[]>([]);
@@ -755,7 +760,10 @@ export default function CoachVideoAnalysisPage() {
 
   const showOlderVideos = async () => {
     const oldest = videosRef.current[videosRef.current.length - 1];
-    if (!oldest || olderVideosLoading) return;
+    if (!oldest) return;
+    // A ref, so two quick presses send one read.
+    const readOut = beginOlderRead(olderGuard, 'videos');
+    if (!readOut) return;
     setOlderVideosLoading(true);
     setOlderVideosFailed(false);
     try {
@@ -769,9 +777,15 @@ export default function CoachVideoAnalysisPage() {
       videosRef.current = next;
       setVideos(next);
       setVideosMore(page.more);
+      // The last page takes the button away: focus goes to the first clip added, else the list's heading.
+      if (!page.more) {
+        const firstAdded = page.items[0]?.video_session_id ?? null;
+        focusAfterOlder(() => findAddedRow(footageListRef.current, firstAdded) ?? footageHeadingRef.current);
+      }
     } catch {
       setOlderVideosFailed(true);
     } finally {
+      endOlderRead(olderGuard, readOut);
       setOlderVideosLoading(false);
     }
   };
@@ -1077,14 +1091,14 @@ export default function CoachVideoAnalysisPage() {
         </div>
 
         <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-          <h2 className="t-eyebrow">Session footage</h2>
+          <h2 ref={footageHeadingRef} tabIndex={-1} className="t-eyebrow">Session footage</h2>
           {videoError ? <p className="mt-[var(--s3)] text-[length:var(--t-xs)] text-[var(--restricted-ink)]">{videoError}</p> : null}
           {!videoError && videos.length === 0 ? (
             <p className="t-muted mt-[var(--s3)] text-[color:var(--bone-300)]">No videos uploaded yet.</p>
           ) : (
-            <div className="mt-[var(--s3)] space-y-[var(--s3)]">
+            <div ref={footageListRef} className="mt-[var(--s3)] space-y-[var(--s3)]">
               {videos.map((v) => (
-                <div key={v.video_session_id} className="mat-leather--raised flex flex-wrap items-center justify-between gap-[var(--s3)] rounded-[var(--r-md)] p-[var(--s3)]">
+                <div key={v.video_session_id} data-row-key={v.video_session_id} tabIndex={-1} className="mat-leather--raised flex flex-wrap items-center justify-between gap-[var(--s3)] rounded-[var(--r-md)] p-[var(--s3)]">
                   <div>
                     <div className="flex flex-wrap items-center gap-[var(--s3)]">
                       <p className="text-[length:var(--t-sm)] font-semibold text-[color:var(--bone-100)]">{v.title}</p>
@@ -1178,7 +1192,7 @@ export default function CoachVideoAnalysisPage() {
                 Showing the newest {videos.length} videos. Older videos are not listed until you show them.
               </p>
               {olderVideosFailed ? <p className="alert-msg" role="alert">Could not load older videos.</p> : null}
-              <button type="button" className="btn btn--ghost mt-[var(--s2)] min-h-[var(--tap)]" disabled={olderVideosLoading} onClick={() => { void showOlderVideos(); }}>
+              <button type="button" className="btn btn--ghost mt-[var(--s2)] min-h-[var(--tap)]" aria-disabled={olderVideosLoading} onClick={() => { void showOlderVideos(); }}>
                 {olderVideosLoading ? 'Loading…' : olderVideosFailed ? 'Try again' : 'Show older'}
               </button>
             </div>

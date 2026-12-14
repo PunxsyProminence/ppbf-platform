@@ -6,6 +6,7 @@ import { apiBase } from '@/lib/apiBase';
 import { formatGymDateTime } from '@/src/lib/gymTime';
 
 import { useRereadOnReturn } from './useRereadOnReturn';
+import { beginOlderRead, endOlderRead, findAddedRow, useFocusAfterOlder, type OlderGuard } from '@/src/lib/showOlderFocus';
 
 /*
  * BASE-05 Slice 1: the athlete's own attempt log.
@@ -166,8 +167,21 @@ export default function AthleteAttemptLog({ athleteId }: Props) {
   // The athlete the held rows belong to: a different athlete starts from nothing.
   const heldForRef = useRef(athleteId);
   const [hasMore, setHasMore] = useState(false);
-  const [olderLoading, setOlderLoading] = useState(false);
-  const [olderError, setOlderError] = useState<string | null>(null);
+  // The "Show older" read, with the athlete it is for: its words and its Loading state show only on that athlete's log.
+  const [olderState, setOlderState] = useState<{ athleteId: string | null; loading: boolean; error: string | null }>(
+    { athleteId: null, loading: false, error: null },
+  );
+  const olderHere = olderState.athleteId === athleteId ? olderState : { athleteId, loading: false, error: null };
+  const olderLoading = olderHere.loading;
+  const olderError = olderHere.error;
+  const olderGuard = useRef<OlderGuard['current']>(null) as OlderGuard;
+  const athleteNow = useRef(athleteId);
+  useEffect(() => {
+    athleteNow.current = athleteId;
+  });
+  const listRef = useRef<HTMLUListElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const focusAfterOlder = useFocusAfterOlder();
 
   const showItems = useCallback((next: AthleteAttemptRecord[], more: boolean) => {
     itemsRef.current = next;
@@ -239,22 +253,31 @@ export default function AthleteAttemptLog({ athleteId }: Props) {
 
   const showOlder = useCallback(async () => {
     const oldest = itemsRef.current[itemsRef.current.length - 1];
-    if (!oldest || olderLoading) return;
-    setOlderLoading(true);
-    setOlderError(null);
+    const forAthlete = athleteId;
+    if (!oldest || !forAthlete) return;
+    const readOut = beginOlderRead(olderGuard, forAthlete);
+    if (!readOut) return;
+    setOlderState({ athleteId: forAthlete, loading: true, error: null });
     try {
       const page = await fetchPage(undefined, oldest);
       // A re-read that landed while this was in flight has replaced the rows
       // and already holds these ones: drop the stale page, never append twice.
       const held = itemsRef.current;
-      if (held[held.length - 1]?.attempt_id !== oldest.attempt_id) return;
+      if (athleteNow.current !== forAthlete || held[held.length - 1]?.attempt_id !== oldest.attempt_id) return;
       showItems([...held, ...page.items], page.hasMore);
+      // The last page takes the button away: focus goes to the first row added, else the heading.
+      if (!page.hasMore) {
+        const firstAdded = page.items[0]?.attempt_id ?? null;
+        focusAfterOlder(() => findAddedRow(listRef.current, firstAdded) ?? headingRef.current);
+      }
     } catch {
-      setOlderError('Could not load older attempts');
+      // Only the athlete the read was for hears of its failure.
+      setOlderState((now) => (now.athleteId === forAthlete ? { ...now, error: 'Could not load older attempts' } : now));
     } finally {
-      setOlderLoading(false);
+      endOlderRead(olderGuard, readOut);
+      setOlderState((now) => (now.athleteId === forAthlete ? { ...now, loading: false } : now));
     }
-  }, [fetchPage, olderLoading, showItems]);
+  }, [athleteId, fetchPage, focusAfterOlder, showItems]);
 
   const submit = useCallback(async (event: FormEvent) => {
     event.preventDefault();
@@ -324,7 +347,7 @@ export default function AthleteAttemptLog({ athleteId }: Props) {
   return (
     <section className="space-y-[var(--s5)]" aria-labelledby="athlete-attempt-log-heading">
       <div className="space-y-[var(--s2)]">
-        <h3 id="athlete-attempt-log-heading" className="t-label">Attempt Log</h3>
+        <h3 id="athlete-attempt-log-heading" ref={headingRef} tabIndex={-1} className="t-label">Attempt Log</h3>
         <p className="t-muted text-[length:var(--t-sm)]">
           Open-floor attempts you record yourself. Every attempt, made or missed — the misses are the point. Write down what you went for and what you got.
         </p>
@@ -423,9 +446,9 @@ export default function AthleteAttemptLog({ athleteId }: Props) {
           <p className="t-muted">No attempts recorded yet</p>
         )}
         {!loading && !loadError && items.length > 0 && (
-          <ul className="space-y-[var(--s3)]">
+          <ul ref={listRef} className="space-y-[var(--s3)]">
             {items.map((item) => (
-              <li key={item.attempt_id} className="space-y-[var(--s1)]">
+              <li key={item.attempt_id} data-row-key={item.attempt_id} tabIndex={-1} className="space-y-[var(--s1)]">
                 <div className="flex flex-wrap items-baseline gap-x-[var(--s3)]">
                   <span className="t-data">
                     {item.achieved_value}{item.target_value !== null ? ` / ${item.target_value}` : ''} {metricUnit(item.metric_kind)}
@@ -453,8 +476,8 @@ export default function AthleteAttemptLog({ athleteId }: Props) {
             <button
               type="button"
               onClick={() => void showOlder()}
-              disabled={olderLoading}
-              className="btn btn--ghost min-h-[var(--tap)] disabled:opacity-50"
+              aria-disabled={olderLoading}
+              className="btn btn--ghost min-h-[var(--tap)]"
             >
               {olderLoading ? 'Loading…' : olderError ? 'Try again' : 'Show older'}
             </button>

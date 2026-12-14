@@ -153,4 +153,27 @@ describe('CommandsOverlay', () => {
     press('?');
     expect(screen.getByText(/show this list of shortcuts/i)).toBeTruthy();
   });
+
+  it('a press on the dark layer closes it; a press that starts inside the window and ends outside does not', () => {
+    render(<CommandsOverlay />);
+    press('?');
+    const dialog = screen.getByRole('dialog');
+    const darkLayer = dialog.previousElementSibling as HTMLElement;
+    act(() => { fireEvent.mouseDown(dialog); fireEvent.mouseUp(darkLayer); fireEvent.click(darkLayer); });
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    act(() => { fireEvent.mouseDown(darkLayer); });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('a press on the dark layer hands focus back and keeps the browser from taking it', () => {
+    render(<><button data-testid="origin">origin</button><CommandsOverlay /></>);
+    const origin = screen.getByTestId('origin');
+    origin.focus();
+    press('?');
+    const darkLayer = screen.getByRole('dialog').previousElementSibling as HTMLElement;
+    let notPrevented = true;
+    act(() => { notPrevented = fireEvent.mouseDown(darkLayer); });
+    expect(notPrevented).toBe(false); // default prevented: the page does not move focus after the close
+    expect(document.activeElement).toBe(origin);
+  });
 });

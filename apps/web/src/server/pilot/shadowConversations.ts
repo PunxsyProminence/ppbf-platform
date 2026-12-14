@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 
+import type { PoolClient } from 'pg';
+
 import { assertActorCanAccessAthlete, isOrganizationAdminRole, type ActorIdentity } from './access';
 import { writePilotAuditEvent } from './audit';
 import type { PilotRole } from './contracts';
@@ -998,8 +1000,24 @@ function requireOrganizationAdmin(actor: ActorIdentity): void {
   }
 }
 
+/** How many decided requests the queue shows; open ones are always read whole. */
+export const SHADOW_DELETION_DECIDED_LIMIT = 200;
+
+export interface ShadowDataDeletionQueue {
+  /** Open requests (pending, approved), oldest first, then decided ones, most recently decided first. */
+  items: ShadowDataDeletionRequest[];
+  decidedLimit: number;
+  /** More decided requests are on file than the queue shows. */
+  moreDecided: boolean;
+}
+
 /**
  * The queue, for one organization.
+ *
+ * Every open request, however many decided ones there are: an open request
+ * that falls off the list is a child's data request nobody will answer. Open
+ * and decided ones are read in one statement, so a request decided while the
+ * queue is read appears once, not once as waiting and once as decided.
  *
  * conversationsPending is counted per row rather than stored, because it is
  * the number an admin is about to act on and it changes while the request
@@ -1010,7 +1028,7 @@ function requireOrganizationAdmin(actor: ActorIdentity): void {
 export async function listShadowDataDeletionRequests(
   actor: ActorIdentity,
   status?: ShadowDataDeletionRequestStatus,
-): Promise<ShadowDataDeletionRequest[]> {
+): Promise<ShadowDataDeletionQueue> {
   requireOrganizationAdmin(actor);
   const rows = await query<{
     request_id: string;
@@ -1021,12 +1039,32 @@ export async function listShadowDataDeletionRequests(
     processed_by: string | null;
     conversations_pending: number;
     conversations_held: number;
+    part: number;
   }>(
     /* Every chat still under the account, the ones the member already
        deleted included: completing the request clears those too. A chat a
        review entry or a safety escalation points at is counted apart,
        because it is kept. */
-    `select r.request_id,
+    `with open_requests as (
+       select r.*, 0 as part
+         from pilot.shadow_data_deletion_requests r
+        where r.organization_id = $1
+          and r.status in ('pending', 'approved')
+          and ($2::text is null or r.status = $2)
+     ), decided_requests as (
+       select r.*, 1 as part
+         from pilot.shadow_data_deletion_requests r
+        where r.organization_id = $1
+          and r.status in ('completed', 'denied')
+          and ($2::text is null or r.status = $2)
+        order by r.completed_at desc nulls last, r.request_id desc
+        limit $3
+     ), chosen as (
+       select * from open_requests
+       union all
+       select * from decided_requests
+     )
+     select r.request_id,
             r.account_id,
             r.status,
             r.requested_at,
@@ -1055,15 +1093,20 @@ export async function listShadowDataDeletionRequests(
                                  where e.organization_id = s.organization_id
                                    and lower(e.metadata->>'conversation_id') = s.conversation_id::text)
                      or s.subject_deleted_at is not null)
-            ) as conversations_held
-       from pilot.shadow_data_deletion_requests r
-      where r.organization_id = $1
-        and ($2::text is null or r.status = $2)
-      order by r.requested_at desc
-      limit 200`,
-    [actor.organizationId, status ?? null],
+            ) as conversations_held,
+            r.part
+       from chosen r
+      order by r.part,
+               case when r.part = 0 then r.requested_at end asc,
+               case when r.part = 0 then r.request_id end asc,
+               case when r.part = 1 then r.completed_at end desc nulls last,
+               case when r.part = 1 then r.request_id end desc`,
+    // One more decided row than is shown: it only says there are more.
+    [actor.organizationId, status ?? null, SHADOW_DELETION_DECIDED_LIMIT + 1],
   );
-  return rows.map((row) => ({
+  const decided = rows.filter((row) => row.part === 1);
+  const shown = rows.filter((row) => row.part === 0).concat(decided.slice(0, SHADOW_DELETION_DECIDED_LIMIT));
+  const items = shown.map((row) => ({
     requestId: row.request_id,
     accountId: row.account_id,
     status: row.status,
@@ -1073,6 +1116,45 @@ export async function listShadowDataDeletionRequests(
     conversationsPending: row.conversations_pending,
     conversationsHeld: row.conversations_held,
   }));
+  return {
+    items,
+    decidedLimit: SHADOW_DELETION_DECIDED_LIMIT,
+    moreDecided: decided.length > SHADOW_DELETION_DECIDED_LIMIT,
+  };
+}
+
+/**
+ * The audit row for a decision, written on the decision's own transaction:
+ * the decision and its record are saved together or not at all.
+ *
+ * The COUNT, not the conversations. An audit row recording which
+ * conversations were cleared would carry a list of a person's chat session
+ * ids into a table read by more people than the chat ever was --
+ * republishing the shape of what they asked to have removed. How many is the
+ * fact an auditor needs; which ones is not.
+ */
+async function auditDecision(
+  client: PoolClient,
+  actor: ActorIdentity,
+  action: 'complete' | 'deny',
+  outcome: ShadowDataDeletionOutcome,
+): Promise<void> {
+  await writePilotAuditEvent({
+    event_type: 'update',
+    actor_account_id: actor.accountId,
+    actor_role: actor.role,
+    organization_id: actor.organizationId,
+    entity_type: 'shadow_data_deletion_request',
+    entity_id: outcome.requestId,
+    details: {
+      action,
+      conversations_cleared: outcome.conversationsCleared,
+      conversations_held: outcome.conversationsHeld,
+      // How many typed correction texts were cleared; never the text or the keys.
+      correction_texts_cleared: outcome.correctionTextsCleared,
+    },
+    shadow_mirror: false,
+  }, client);
 }
 
 export interface ShadowDataDeletionOutcome {
@@ -1089,7 +1171,7 @@ export interface ShadowDataDeletionOutcome {
 /**
  * Fulfil a request: clear the conversations, then record that it happened.
  *
- * In one transaction. A 'completed' request standing over conversations that
+ * In one transaction, the audit row included. A 'completed' request standing over conversations that
  * are still there, because the clearing failed after the mark, is the wrong
  * direction for a data-deletion record to be wrong in; here either both
  * happen or neither does.
@@ -1146,13 +1228,15 @@ export async function completeShadowDataDeletionRequest(
       [actor.organizationId, accountId],
     );
 
-    return {
+    const result: ShadowDataDeletionOutcome = {
       requestId,
-      status: 'completed' as const,
+      status: 'completed',
       conversationsCleared: outcome.cleared,
       conversationsHeld: outcome.held,
       correctionTextsCleared: typed.rowCount ?? 0,
     };
+    await auditDecision(client, actor, 'complete', result);
+    return result;
   });
 }
 
@@ -1169,19 +1253,25 @@ export async function denyShadowDataDeletionRequest(
   requestId: string,
 ): Promise<ShadowDataDeletionOutcome> {
   requireOrganizationAdmin(actor);
-  const rows = await query<{ request_id: string }>(
-    `update pilot.shadow_data_deletion_requests
-        set status = 'denied',
-            completed_at = now(),
-            processed_by = $3
-      where request_id = $1
-        and organization_id = $2
-        and status in ('pending', 'approved')
-    returning request_id`,
-    [requestId, actor.organizationId, actor.accountId],
-  );
-  if (!rows[0]) throw new Error('SHADOW_DELETION_REQUEST_NOT_ACTIONABLE');
-  return { requestId, status: 'denied', conversationsCleared: 0, conversationsHeld: 0, correctionTextsCleared: 0 };
+  return withTransaction(async (client) => {
+    const denied = await client.query<{ request_id: string }>(
+      `update pilot.shadow_data_deletion_requests
+          set status = 'denied',
+              completed_at = now(),
+              processed_by = $3
+        where request_id = $1
+          and organization_id = $2
+          and status in ('pending', 'approved')
+      returning request_id`,
+      [requestId, actor.organizationId, actor.accountId],
+    );
+    if (!denied.rows[0]) throw new Error('SHADOW_DELETION_REQUEST_NOT_ACTIONABLE');
+    const result: ShadowDataDeletionOutcome = {
+      requestId, status: 'denied', conversationsCleared: 0, conversationsHeld: 0, correctionTextsCleared: 0,
+    };
+    await auditDecision(client, actor, 'deny', result);
+    return result;
+  });
 }
 
 /**

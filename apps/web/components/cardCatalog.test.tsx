@@ -70,6 +70,18 @@ describe('CardCatalog', () => {
     expect(screen.getByRole('button', { name: /open search/i }).textContent).toContain('Search');
   });
 
+  it('a press on the dark layer closes it; a press that starts inside the window and ends outside does not', () => {
+    render(<CardCatalog />);
+    openCatalog();
+    const dialog = screen.getByRole('dialog');
+    const darkLayer = dialog.previousElementSibling as HTMLElement;
+    // The press begins inside the window and is let go over the dark layer: a mouseup there is not a press.
+    act(() => { fireEvent.mouseDown(dialog); fireEvent.mouseUp(darkLayer); fireEvent.click(darkLayer); });
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    act(() => { fireEvent.mouseDown(darkLayer); });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('opens on Cmd+K and closes on Escape', () => {
     render(<CardCatalog />);
     openCatalog();

@@ -393,3 +393,34 @@ describe('the room keeps the floors (ruling 5)', () => {
     }
   });
 });
+
+/* CHALKBOARD-1 PR b: what the coach home asks of the parts. */
+describe('parts for the coach home (PR b)', () => {
+  it('a tag\'s other side takes its word from the fixed list, says "Last known" when kept, and a press that opens carries no pressed state', () => {
+    const { rerender } = render(<NameTag name="Abe" saved={false} away="absent" lastKnown toggles={false} onPress={() => undefined} />);
+    const tag = screen.getByRole('button');
+    expect(tag).toHaveAccessibleName('Abe, Absent, Last known');
+    expect(tag).not.toHaveAttribute('aria-pressed');
+    expect(tag.querySelector('.cb-tag__back')?.textContent).toBe('AbeAbsentLast known');
+    rerender(<NameTag name="Abe" saved={false} away={'nonsense' as never} onPress={() => undefined} />);
+    expect(screen.getByRole('button')).toHaveAccessibleName('Abe, Not here yet');
+    expect(screen.getByRole('button')).toHaveAttribute('aria-pressed', 'false');
+  });
+  it('with no `of` the rack counts "N here"; an unread count stays "Not read"; the empty line is the caller\'s', () => {
+    const { rerender } = render(<Rack here={3} />);
+    expect(screen.getByRole('region')).toHaveAccessibleName("Who's here: 3 here");
+    rerender(<Rack here={null} />);
+    expect(screen.getByRole('region')).toHaveAccessibleName("Who's here: Not read");
+    rerender(<Rack here={0} empty="No athletes are on the roster." />);
+    expect(screen.getByText('No athletes are on the roster.')).toBeInTheDocument();
+    rerender(<Rack here={2} of={null} />);
+    expect(screen.getByRole('region')).toHaveAccessibleName("Who's here: Not read");
+  });
+  it('a dial still reading says so, never "Not read"; its note is under it and in its name', () => {
+    const { rerender } = render(<Dial label="Readings" reading={{ state: 'loading' }} note="Checking readiness" />);
+    expect(screen.getByRole('img')).toHaveAccessibleName('Readings: still reading. Checking readiness.');
+    expect(screen.getByRole('img').textContent).not.toMatch(/Not read/);
+    rerender(<Dial label="Readings" reading={{ state: 'read', value: 2, of: 3 }} note="1 not validated" />);
+    expect(screen.getByRole('img')).toHaveAccessibleName('Readings: 2 of 3. 1 not validated.');
+  });
+});

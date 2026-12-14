@@ -2305,19 +2305,20 @@ export default function ParentHub() {
                   the person who earned the thing. */}
               {activeChildId && (
                 <AthleteAchievements
+                  key={`achievements-${activeChildId}`}
                   athleteId={activeChildId}
                   athleteName={activeChild?.name}
                   audience="family"
                   allowProgramChange={false}
                 />
               )}
-              {activeChildId && <IndependentSkills key={activeChildId} athleteId={activeChildId} audience="family" />}
+              {activeChildId && <IndependentSkills key={`skills-${activeChildId}`} athleteId={activeChildId} audience="family" />}
 
               {/* The goals the child set, their reported progress and the ones
                   they marked done (lane N8-05). Read-only; the reason line
                   each goal carries is the coach's and never reaches here. */}
               {activeChildId && (
-                <AthleteGoalsReadOnly key={activeChildId} athleteId={activeChildId} audience="family" />
+                <AthleteGoalsReadOnly key={`goals-${activeChildId}`} athleteId={activeChildId} audience="family" />
               )}
 
               {activeChildId ? (
