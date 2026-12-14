@@ -5208,6 +5208,27 @@ describe('a run taken over in place (CLASSRUN-1)', () => {
     expect(screen.queryByText('logged')).toBeNull();
   });
 
+  // WEEKONE-1 PR b (reviewer): a kept move of the earlier run whose first send landed, resent after the
+  // takeover, is answered as replayed with no run (that run is no longer live). It is that run's move:
+  // it does not touch the adopted run's blocks reached (End session's ticks).
+  it('a kept move of the earlier run saved after a takeover leaves the adopted run\'s ticks alone', async () => {
+    const other = liveRun({ run_id: 'ssrun_2', script_id: 'scr-other', current_block_id: 'ob-1' });
+    let online = false;
+    const { takeOver } = await mountWithTakeover(liveRun(), other, {
+      patch: () => {
+        if (!online) throw new TypeError('Failed to fetch');
+        return jsonResponse({ run: null, replayed: true });
+      },
+    });
+    await click('Next block');
+    await takeOver();
+    online = true;
+    await wait(RESEND_MS * 2);
+    expect(patchCalls(global.fetch as unknown as jest.Mock).filter((call) => call.action === 'advance').length).toBeGreaterThan(1);
+    await click('End session...');
+    expect((screen.getAllByRole('checkbox', { name: /min · / }) as HTMLInputElement[]).map((box) => box.checked)).toEqual([true, false]);
+  });
+
   it('a pause still kept for the earlier run does not show as asked of the adopted run', async () => {
     const other = liveRun({ run_id: 'ssrun_2', script_id: 'scr-other', current_block_id: 'ob-1' });
     const { takeOver } = await mountWithTakeover(liveRun(), other, {
