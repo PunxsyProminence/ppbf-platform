@@ -36,6 +36,9 @@ export const runtime = 'nodejs';
 // may reach rather than the organization's whole ledger.
 
 const EXECUTION_ROLES = ['coach', 'organization_admin', 'admin'] as const;
+// A session run id is `ssrun_<ms>_<8 hex>` (sessionScriptRuns.ts). The check only keeps out what is no
+// id at all; any other id is a bound parameter that matches no row.
+const RUN_ID = /^[A-Za-z0-9_-]{1,100}$/;
 
 const optionalString = (value: unknown): string | undefined =>
   typeof value === 'string' ? value : undefined;
@@ -93,9 +96,13 @@ export async function GET(request: NextRequest) {
     requireRole(principal, [...EXECUTION_ROLES]);
 
     const athleteId = request.nextUrl.searchParams.get('athlete_id')?.trim() || undefined;
+    // LIVECLASS-1: the logs of one session run, for the class screen. The same roles and the same
+    // athlete gate as every read here: rows only for athletes the caller may reach.
+    const sessionRunId = request.nextUrl.searchParams.get('session_run_id')?.trim() || undefined;
+    if (sessionRunId !== undefined && !RUN_ID.test(sessionRunId)) throw new ValidationError('session_run_id is not a session run id.');
     if (athleteId) await assertActorCanAccessAthlete(principal, athleteId);
 
-    let items = await listExecutions(principal.organizationId, athleteId);
+    let items = await listExecutions(principal.organizationId, athleteId, sessionRunId);
     if (!athleteId) {
       const allowed = await accessibleAthleteIds(principal, items.map((item) => item.athlete_id));
       items = items.filter((item) => allowed.has(item.athlete_id));

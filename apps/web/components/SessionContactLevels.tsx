@@ -110,9 +110,16 @@ export function sentSparringMember(body: Record<string, unknown>): boolean {
 const SELECT = 'select input--kiosk';
 const TEXT = 't-body';
 
-function LevelSelect({ label, value, onChange }: { label: string; value: ContactLevel | null; onChange: (level: ContactLevel | null) => void }) {
+function LevelSelect({ label, value, onChange, lockedBy }: { label: string; value: ContactLevel | null; onChange: (level: ContactLevel | null) => void; lockedBy?: string }) {
   return (
-    <select aria-label={label} className={SELECT} value={value ?? ''} onChange={(event) => onChange(levelOf(event.target.value))}>
+    <select
+      aria-label={label}
+      className={SELECT}
+      value={value ?? ''}
+      onChange={(event) => { if (!lockedBy) onChange(levelOf(event.target.value)); }}
+      aria-disabled={lockedBy ? true : undefined}
+      aria-describedby={lockedBy}
+    >
       <option value="">{NOT_SET_WORDS}</option>
       {CONTACT_LEVELS.map((level) => (
         <option key={level} value={level}>{humanizeContactLevel(level)}</option>
@@ -130,10 +137,16 @@ export default function SessionContactLevels({
   marked,
   choices,
   onChoices,
+  lockedBy,
 }: {
   readonly marked: MarkedHere;
   readonly choices: ContactLevelChoices;
   readonly onChoices: (choices: ContactLevelChoices) => void;
+  /**
+   * LIVECLASS-1: while a finish is in hand the levels take no change (what they hold then is not
+   * sent): the id of the line that says why. aria-disabled, never disabled, so focus stays.
+   */
+  readonly lockedBy?: string;
 }) {
   return (
     // data-surface="kiosk" (Law 5): every control and line inside is held to the 55px tap and 19.1px text.
@@ -144,6 +157,7 @@ export default function SessionContactLevels({
           label="Contact level reached"
           value={choices.session}
           onChange={(session) => onChoices({ ...choices, session })}
+          lockedBy={lockedBy}
         />
       </label>
       {marked === 'reading' && <p className={TEXT} role="status">Reading who is marked here...</p>}
@@ -161,6 +175,7 @@ export default function SessionContactLevels({
                 label={`Contact level: ${athlete.full_name}`}
                 value={rowLevel(choices, athlete.athlete_id)}
                 onChange={(level) => onChoices({ ...choices, own: { ...choices.own, [athlete.athlete_id]: level } })}
+                lockedBy={lockedBy}
               />
             </li>
           ))}

@@ -63,6 +63,8 @@ function props(over: Partial<CoachFloorFocusProps> = {}): CoachFloorFocusProps {
     sessionLive: false,
     everythingElseHref: '#coach-dashboard-details',
     register: { state: 'loaded', last: { marks: MARKS, covered: COVERED } },
+    // Who is on the floor (PR b3): Here comes only from this read.
+    floor: { state: 'loaded', last: [{ athlete_id: 'reg_here', full_name: 'Hal Here' }] },
     shownClass: SHOWN,
     stepsPlan: PLAN,
     stepsBoard: buildStepsBoard({ kind: 'class', scriptId: 's1', classTitle: SHOWN.title }, { state: 'loaded', plan: PLAN, mayBeOld: false }),
@@ -72,7 +74,7 @@ function props(over: Partial<CoachFloorFocusProps> = {}): CoachFloorFocusProps {
 const live = (over: Partial<CoachFloorFocusProps> = {}) => props({
   sessionLive: true,
   liveRead: { currentBlockId: 'b1', elapsedSeconds: 400, readAt: '2026-12-14T22:42:00Z', mayBeOld: false, openGym: false, planned: true },
-  runHere: { state: 'loaded', ids: new Set(['run_here']) },
+  floor: { state: 'loaded', last: [{ athlete_id: 'reg_here', full_name: 'Hal Here' }, { athlete_id: 'run_here', full_name: 'Ria Run' }] },
   stepsBoard: buildStepsBoard({ kind: 'live', scriptId: 's1', classTitle: SHOWN.title }, { state: 'loaded', plan: PLAN, mayBeOld: false }),
   ...over,
 });
@@ -93,24 +95,23 @@ describe('1. the other side of a tag says what the register says', () => {
     expect(tag(name)).not.toHaveAttribute('aria-pressed');
   });
 
-  it('a failed read keeps the last known side with "Last known"', () => {
+  it('a failed read keeps the last known side with "Last known"; Here and the count are the floor read\'s (PR b3)', () => {
     render(<CoachFloorFocus {...props({ register: { state: 'failed', last: { marks: MARKS, covered: COVERED } } })} />);
     expect(tag('Abe Absent')).toHaveAccessibleName('Abe Absent, Absent, Last known');
-    expect(tag('Hal Here')).toHaveAccessibleName('Hal Here, Here, Last known');
+    expect(tag('Hal Here')).toHaveAccessibleName('Hal Here, Here');
     expect(tag('Hal Here')).toHaveClass('cb-tag--here');
-    // A count resting on a failed read is not a count.
-    expect(rack()).toHaveAccessibleName("Who's here: Not read");
+    expect(rack()).toHaveAccessibleName("Who's here: 1 here");
   });
 
   it('a register never read: "Register unavailable", never "Not here yet"', () => {
     render(<CoachFloorFocus {...props({ register: { state: 'failed', last: null } })} />);
-    for (const a of ATHLETES.filter((x) => x.id !== 'run_here')) {
+    for (const a of ATHLETES.filter((x) => x.id !== 'reg_here')) {
       expect(tag(a.name)).toHaveAccessibleName(`${a.name}, Register unavailable`);
+      expect(tag(a.name)).not.toHaveTextContent('Not here yet');
     }
-    expect(screen.queryByText('Not here yet')).toBeNull();
   });
 
-  it('Here from either mark (OD-2026-11-21-006): the register\'s Present, or the session\'s here mark', () => {
+  it('Here from the floor read (OD-2026-11-21-006 and OD-2026-11-25-002, by GET /api/pilot/on-the-floor)', () => {
     render(<CoachFloorFocus {...live()} />);
     expect(tag('Hal Here')).toHaveAccessibleName('Hal Here, Here');
     expect(tag('Ria Run')).toHaveAccessibleName('Ria Run, Here');
@@ -286,13 +287,8 @@ describe('the clock waits for its reads (reviewers\' points 2 and 3)', () => {
 });
 
 describe('the count and the readings list (reviewers\' points 1 and 5)', () => {
-  it('no count from the session\'s marks alone while the register is still being read', () => {
-    render(<CoachFloorFocus {...live({ register: { state: 'loading', last: null } })} />);
-    expect(rack()).not.toHaveAccessibleName(/\d here/);
-  });
-
-  it('no count while the session\'s marks are still being read', () => {
-    render(<CoachFloorFocus {...live({ runHere: { state: 'loading', ids: new Set() } })} />);
+  it('no count while who is on the floor is still being read', () => {
+    render(<CoachFloorFocus {...live({ floor: { state: 'loading', last: null } })} />);
     expect(rack()).not.toHaveAccessibleName(/\d here/);
   });
 
@@ -301,6 +297,7 @@ describe('the count and the readings list (reviewers\' points 1 and 5)', () => {
     const dial = screen.getByRole('button', { name: /^Readings: / });
     fireEvent.click(dial);
     (dial as HTMLElement & { checkVisibility: () => boolean }).checkVisibility = () => false;
+    (screen.getByRole('button', { name: "Today's readings" }) as HTMLElement & { checkVisibility: () => boolean }).checkVisibility = () => true;
     fireEvent.click(within(screen.getByRole('region', { name: 'Readings' })).getByRole('button', { name: 'Back to the plan' }));
     expect(screen.getByRole('button', { name: "Today's readings" })).toHaveFocus();
   });
@@ -341,6 +338,8 @@ describe('the workspace hands the board the schedule\'s registrations and seats 
       if (url.includes('/api/pilot/athletes/list')) return json({ items: [{ athlete_id: 'a1', full_name: 'Rae Registered' }, { athlete_id: 'a2', full_name: 'Pat Plain' }] });
       if (url.includes('/coach/attendance-today')) return json({ ok: true, covered: ['a1', 'a2'], marks: [] });
       if (url.endsWith('/api/pilot/session-scripts/runs')) return json({ run: null });
+      if (url.includes('/api/pilot/on-the-floor/classes')) return json({ ok: true, read_at: '2026-12-14T15:00:00.000Z', classes: [], rounds: [] });
+      if (url.endsWith('/api/pilot/on-the-floor')) return json({ ok: true, day: '2026-12-14', athletes: [] });
       if (url.includes('/api/pilot/scheduler')) {
         return json({
           classes: [{ class_id: 'c1', title: 'Week 1 Monday', start_at: '2026-12-14T16:00:00Z', end_at: '2026-12-14T17:00:00Z', location: 'Gym', status: 'open', coach_account_id: 'me', capacity: 12, registered_count: 1 }],
@@ -468,8 +467,8 @@ describe('fix 4: one failure, one Try again (the strip owns the session)', () =>
 });
 
 describe('the small points', () => {
-  it('the rack says it is still reading, not "Not read", until the register answers', () => {
-    render(<CoachFloorFocus {...props({ register: { state: 'loading', last: null } })} />);
+  it('the rack says it is still reading, not "Not read", until the floor read answers', () => {
+    render(<CoachFloorFocus {...props({ floor: { state: 'loading', last: null } })} />);
     expect(rack()).toHaveAccessibleName("Who's here: still reading.");
   });
 

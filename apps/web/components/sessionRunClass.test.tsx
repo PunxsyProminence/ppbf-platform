@@ -4,7 +4,10 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-import SessionClassPicker from './SessionClassPicker';
+import { useState } from 'react';
+
+import SessionClassPicker, { CLASSES_REREAD_FAILED } from './SessionClassPicker';
+import type { ClassChoice } from '@/src/shared/sessionClassChoice';
 import SessionRunClass, { tieSummary, unknownOffPage } from './SessionRunClass';
 import SaveQueueNotice, { UNKNOWN_WORDS } from './SaveQueueNotice';
 import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
@@ -55,10 +58,197 @@ describe('SessionClassPicker', () => {
     const onChange = jest.fn();
     render(<SessionClassPicker value={null} onChange={onChange} />);
     await waitFor(() => expect(onChange).toHaveBeenCalledWith(null, { picked: false, classes: [] }));
-    expect(screen.getByRole('status').textContent).toContain('starts without a class');
+    expect(screen.getByTestId('classes-read-line').textContent).toContain('starts without a class');
   });
 });
 
+
+// LIVECLASS-1 (OVERWATCH GO on #2783): the list is read again on return and with a button.
+describe('SessionClassPicker reads today\'s classes again', () => {
+  /** The picker as a page holds it: the page keeps what it is told, unless `ignoreDefaults` (a ?class= link). */
+  function Page({ initial, onChange, holding = false, ignoreDefaults = false }: {
+    initial: ClassChoice;
+    onChange: jest.Mock;
+    holding?: boolean;
+    ignoreDefaults?: boolean;
+  }) {
+    const [value, setValue] = useState<ClassChoice>(initial);
+    return (
+      <SessionClassPicker
+        value={value}
+        holding={holding}
+        onChange={(choice, info) => {
+          onChange(choice, info);
+          if (ignoreDefaults && !info.picked) return;
+          setValue(choice);
+        }}
+      />
+    );
+  }
+  const readAgain = async () => {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: "Read today's classes again" }));
+    });
+  };
+
+  test('a class another coach has since finished can be picked after reading again', async () => {
+    fetchSpy
+      .mockResolvedValueOnce(json({ classes: [YOUTH, HELD] }))
+      .mockResolvedValueOnce(json({ classes: [YOUTH, { ...HELD, held_by_other_session: false }] }));
+    const onChange = jest.fn();
+    render(<Page initial={undefined} onChange={onChange} />);
+    await waitFor(() => expect((screen.getByRole('radio', { name: /Sparring/ }) as HTMLInputElement).disabled).toBe(true));
+    await readAgain();
+    await waitFor(() => expect((screen.getByRole('radio', { name: /Sparring/ }) as HTMLInputElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('radio', { name: /Sparring/ }));
+    expect(onChange).toHaveBeenLastCalledWith('class-held', expect.objectContaining({ picked: true }));
+  });
+
+  test('the page is shown again: the list is read again', async () => {
+    fetchSpy.mockResolvedValue(json({ classes: [YOUTH] }));
+    render(<Page initial={undefined} onChange={jest.fn()} />);
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+    const later = Date.now() + 5_000;
+    jest.spyOn(Date, 'now').mockReturnValue(later);
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+  });
+
+  test('a class the coach picked that another session now holds is cleared, and the screen says so', async () => {
+    fetchSpy
+      .mockResolvedValueOnce(json({ classes: [YOUTH, ADULT] }))
+      .mockResolvedValueOnce(json({ classes: [YOUTH, { ...ADULT, held_by_other_session: true }] }));
+    const onChange = jest.fn();
+    render(<Page initial={undefined} onChange={onChange} />);
+    await waitFor(() => expect(screen.getByRole('radio', { name: /Adult boxing/ })).toBeTruthy());
+    fireEvent.click(screen.getByRole('radio', { name: /Adult boxing/ }));
+    await readAgain();
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(undefined, expect.objectContaining({ picked: true })));
+    const lost = screen.getByText('Adult boxing is now run by another live session. Choose again.');
+    // Above the list, where the choice is made again.
+    expect(lost.compareDocumentPosition(screen.getByRole('radio', { name: /Youth boxing/ })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText('Choose the class, or No class, to start.')).toBeTruthy();
+  });
+
+  test('a class the coach picked that is still free stays chosen, reported as picked', async () => {
+    fetchSpy.mockResolvedValue(json({ classes: [YOUTH, ADULT] }));
+    const onChange = jest.fn();
+    render(<Page initial={undefined} onChange={onChange} />);
+    await waitFor(() => expect(screen.getByRole('radio', { name: /Adult boxing/ })).toBeTruthy());
+    fireEvent.click(screen.getByRole('radio', { name: /Adult boxing/ }));
+    await readAgain();
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+    expect(onChange).toHaveBeenLastCalledWith('class-adult', expect.objectContaining({ picked: true }));
+  });
+
+  test('a class named by the link counts as chosen: taken by another session, it is cleared and reported as picked', async () => {
+    fetchSpy
+      .mockResolvedValueOnce(json({ classes: [YOUTH, ADULT] }))
+      .mockResolvedValueOnce(json({ classes: [YOUTH, { ...ADULT, held_by_other_session: true }] }));
+    const onChange = jest.fn();
+    // The page chose Adult boxing from ?class= and drops the picker's own defaults (onClassChoice, 'applied').
+    render(<Page initial="class-adult" onChange={onChange} ignoreDefaults />);
+    await waitFor(() => expect((screen.getByRole('radio', { name: /Adult boxing/ }) as HTMLInputElement).checked).toBe(true));
+    await readAgain();
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(undefined, expect.objectContaining({ picked: true })));
+    expect(screen.getByText('Adult boxing is now run by another live session. Choose again.')).toBeTruthy();
+  });
+
+  test('the first read failed and a later one lands: the line goes and the default comes from the list', async () => {
+    fetchSpy
+      .mockResolvedValueOnce(json({}, 500))
+      .mockResolvedValueOnce(json({ classes: [YOUTH, ADULT] }));
+    const onChange = jest.fn();
+    render(<Page initial={undefined} onChange={onChange} />);
+    await waitFor(() => expect(screen.getByText(/starts without a class/)).toBeTruthy());
+    await readAgain();
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith('class-youth', expect.objectContaining({ picked: false })));
+    expect(screen.queryByText(/starts without a class/)).toBeNull();
+  });
+
+  test('the first read failed and the coach chose No class: a later list keeps their choice', async () => {
+    fetchSpy
+      .mockResolvedValueOnce(json({}, 500))
+      .mockResolvedValueOnce(json({ classes: [YOUTH] }));
+    const onChange = jest.fn();
+    render(<Page initial={undefined} onChange={onChange} />);
+    await waitFor(() => expect(screen.getByText(/starts without a class/)).toBeTruthy());
+    fireEvent.click(screen.getByRole('radio', { name: 'No class (open gym)' }));
+    await readAgain();
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+    expect(onChange).toHaveBeenLastCalledWith(null, expect.objectContaining({ picked: true }));
+  });
+
+  test('a failed read again keeps the list and says it may be out of date', async () => {
+    fetchSpy
+      .mockResolvedValueOnce(json({ classes: [YOUTH] }))
+      .mockResolvedValueOnce(json({}, 500));
+    const onChange = jest.fn();
+    render(<Page initial={undefined} onChange={onChange} />);
+    await waitFor(() => expect(screen.getByRole('radio', { name: /Youth boxing/ })).toBeTruthy());
+    const calls = onChange.mock.calls.length;
+    await readAgain();
+    await waitFor(() => expect(screen.getByText(CLASSES_REREAD_FAILED)).toBeTruthy());
+    expect(screen.getByRole('radio', { name: /Youth boxing/ })).toBeTruthy();
+    expect(onChange.mock.calls.length).toBe(calls);
+  });
+
+  test('reading and a failed read again are said in one live region under the list, there before either', async () => {
+    let answer: (response: Response) => void = () => {};
+    fetchSpy
+      .mockResolvedValueOnce(json({ classes: [YOUTH, ADULT] }))
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { answer = resolve; }));
+    render(<Page initial={undefined} onChange={jest.fn()} />);
+    await waitFor(() => expect(screen.getByRole('radio', { name: /Adult boxing/ })).toBeTruthy());
+    const lastRadio = screen.getByRole('radio', { name: 'No class (open gym)' });
+    const region = () => {
+      const node = screen.getByTestId('classes-read-line');
+      expect(node.getAttribute('aria-live')).toBe('polite');
+      expect(lastRadio.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      return node;
+    };
+    const before = region();
+    expect(before.textContent).toBe('');
+    await readAgain();
+    await waitFor(() => expect(region().textContent).toBe("Reading today's classes..."));
+    expect(region()).toBe(before);
+    await act(async () => { answer(json({}, 500)); });
+    await waitFor(() => expect(region().textContent).toBe(CLASSES_REREAD_FAILED));
+    expect(region()).toBe(before);
+  });
+
+  test('a 2xx without the list is not an empty day: first read and read again', async () => {
+    fetchSpy
+      .mockResolvedValueOnce(json({}))
+      .mockResolvedValueOnce(json({ classes: [YOUTH] }))
+      .mockResolvedValueOnce(json({}));
+    const onChange = jest.fn();
+    render(<Page initial={undefined} onChange={onChange} />);
+    await waitFor(() => expect(screen.getByText(/starts without a class/)).toBeTruthy());
+    await readAgain();
+    await waitFor(() => expect(screen.getByRole('radio', { name: /Youth boxing/ })).toBeTruthy());
+    const calls = onChange.mock.calls.length;
+    await readAgain();
+    await waitFor(() => expect(screen.getByText(CLASSES_REREAD_FAILED)).toBeTruthy());
+    expect(screen.queryByText('You have no class on the schedule today.')).toBeNull();
+    expect(onChange.mock.calls.length).toBe(calls);
+  });
+
+  test('while Start is being sent, nothing is read again and the choice under it does not change', async () => {
+    fetchSpy.mockResolvedValue(json({ classes: [YOUTH] }));
+    const onChange = jest.fn();
+    render(<Page initial={undefined} onChange={onChange} holding />);
+    await waitFor(() => expect(screen.getByRole('radio', { name: /Youth boxing/ })).toBeTruthy());
+    const calls = onChange.mock.calls.length;
+    const button = screen.getByRole('button', { name: "Read today's classes again" });
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    await readAgain();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.calls.length).toBe(calls);
+  });
+});
 describe('SessionRunClass', () => {
   test('an untied session ties to the chosen class and says what the register now shows', async () => {
     fetchSpy.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
