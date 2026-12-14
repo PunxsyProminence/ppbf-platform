@@ -79,7 +79,7 @@ test('a save sends only the sides filled in, with the test\'s usual unit, and re
   await act(async () => { fireEvent.click(screen.getByText('Save mobility reading')); });
   expect(posts()).toEqual([{
     athlete_id: 'ath-1', kind: 'mobility_readings', protocol_id: 'ppbf-mobility-knee-to-wall', method: 'tape_measure',
-    unit: 'cm', readings: [{ side: 'left', value: 9.5 }], note: '', request_key: expect.any(String), administered_on: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+    unit: 'cm', readings: [{ side: 'left', value: 9.5 }], note: '', request_key: expect.any(String),
   }]);
   expect(screen.getByRole('status').textContent).toBe('Mobility reading saved.');
 });
@@ -280,5 +280,92 @@ describe('REREAD-4: the mobility panel on return', () => {
     await comeBack();
     expect(screen.getByText('38 degrees')).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+// ---- TESTPANELS-2 (36-F7, 36-F8, 36-F9, 36-F12 and the lost-reply check) ----
+describe('TESTPANELS-2', () => {
+  async function fillHip(value: string, date = '') {
+    fireEvent.change(screen.getByLabelText('Test'), { target: { value: 'ppbf-mobility-hip-ir' } });
+    fireEvent.change(screen.getByLabelText('How it was measured'), { target: { value: 'goniometer' } });
+    fireEvent.change(screen.getByLabelText(/^Left/), { target: { value } });
+    if (date) fireEvent.change(screen.getByLabelText('Test date (blank = today)'), { target: { value: date } });
+  }
+  const lost = (fresh: unknown | null) => fetchMock.mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST') return respond(500, {});
+    return fresh === null ? respond(500, {}) : respond(200, fresh);
+  });
+
+  test('36-F9: a blank date is sent blank', async () => {
+    await act(async () => { render(<MobilityTestsPanel athleteId="ath-1" athleteName="" />); });
+    await fillHip('40');
+    await act(async () => { fireEvent.click(screen.getByText('Save mobility reading')); });
+    expect('administered_on' in posts()[0]).toBe(false);
+  });
+
+  test('36-F8: after a lost reply, both messages say a changed form is saved as a new result', async () => {
+    await act(async () => { render(<MobilityTestsPanel athleteId="ath-1" athleteName="" />); });
+    await fillHip('40');
+    lost(PAYLOAD);
+    await act(async () => { fireEvent.click(screen.getByText('Save mobility reading')); });
+    expect(screen.getByRole('alert').textContent).toContain('If you change anything, it is saved as a new result.');
+    lost(null);
+    await act(async () => { fireEvent.click(screen.getByText('Save mobility reading')); });
+    expect(screen.getByRole('alert').textContent).toContain('could not be read');
+    expect(screen.getByRole('alert').textContent).toContain('If you change anything, it is saved as a new result.');
+  });
+
+  test('lost reply: an older reading with the same test, side, value, unit and day never answers for this one', async () => {
+    await act(async () => { render(<MobilityTestsPanel athleteId="ath-1" athleteName="" />); });
+    // r1 on screen: hip internal rotation, left, 38 deg, 2026-12-01.
+    await fillHip('38', '2026-12-01');
+    lost(PAYLOAD);
+    await act(async () => { fireEvent.click(screen.getByText('Save mobility reading')); });
+    expect(screen.getByRole('alert').textContent).toContain('does not show this reading yet');
+    expect(screen.getByRole('alert').textContent).not.toContain('shows a reading like this one');
+  });
+
+  test('lost reply: a row that was not on screen when Save was pressed shows it was recorded, also for a blank date', async () => {
+    await act(async () => { render(<MobilityTestsPanel athleteId="ath-1" athleteName="" />); });
+    await fillHip('38');
+    const fresh = { ...PAYLOAD, mobility_readings: [{ ...PAYLOAD.mobility_readings[0], assessment_id: 'new1', administered_on: '2026-12-14' }, ...PAYLOAD.mobility_readings] };
+    lost(fresh);
+    await act(async () => { fireEvent.click(screen.getByText('Save mobility reading')); });
+    expect(screen.getByRole('alert').textContent).toContain('shows a reading like this one');
+  });
+
+  test('36-F12: a number typed for the next test during a save is kept, even when it equals the one sent', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    fetchMock.mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') { await held; return respond(201, { ok: true }); }
+      return respond(200, PAYLOAD);
+    });
+    await act(async () => { render(<MobilityTestsPanel athleteId="ath-1" athleteName="" />); });
+    await fillHip('40');
+    await act(async () => { fireEvent.click(screen.getByText('Save mobility reading')); });
+    fireEvent.change(screen.getByLabelText('Test'), { target: { value: 'ppbf-mobility-knee-to-wall' } });
+    fireEvent.change(screen.getByLabelText(/^Left/), { target: { value: '40' } });
+    await act(async () => { release(); });
+    expect((screen.getByLabelText(/^Left/) as HTMLInputElement).value).toBe('40');
+  });
+
+  test('36-F7: a save that finishes after the panel is gone reads nothing and tells nobody', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    fetchMock.mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') { await held; return respond(201, { ok: true }); }
+      return respond(200, PAYLOAD);
+    });
+    const onSaved = jest.fn();
+    let view!: ReturnType<typeof render>;
+    await act(async () => { view = render(<MobilityTestsPanel athleteId="ath-1" athleteName="" onSaved={onSaved} />); });
+    await fillHip('40');
+    await act(async () => { fireEvent.click(screen.getByText('Save mobility reading')); });
+    const readsBefore = fetchMock.mock.calls.filter(([, init]) => init?.method !== 'POST').length;
+    view.unmount();
+    await act(async () => { release(); });
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method !== 'POST')).toHaveLength(readsBefore);
+    expect(onSaved).not.toHaveBeenCalled();
   });
 });
