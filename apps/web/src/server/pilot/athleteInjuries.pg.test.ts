@@ -646,7 +646,17 @@ describe('athlete_injuries migration and athleteInjuries.ts against the real sch
         await deleter.query('select 1 from pilot.athletes where organization_id = $1 and athlete_id = $2 for update', [ORG_A, athlete]);
         const start = injuries.createPlanLinkedToInjury({ organizationId: ORG_A, injuryId: row.injury_id, plan: planInput(athlete, 'meets a delete'), actorRole: 'coach' });
         const settled = start.then(() => 'linked', (error: Error) => error.message);
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        // Wait until the start is blocked on a lock (the athlete now; on the old order, the plan's key on the athlete).
+        const deleterPid = (await deleter.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0].pid;
+        for (let tries = 0; ; tries += 1) {
+          const waiting = await db.query(
+            `select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and pid <> $1`,
+            [deleterPid],
+          );
+          if (waiting.rows.length > 0) break;
+          if (tries > 200) throw new Error('the start never waited on the athlete');
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
         // Locking the athlete first, the start holds nothing the delete needs: the injury row is free.
         const cascade = await deleter.query(
           'select 1 from pilot.athlete_injuries where organization_id = $1 and injury_id = $2::uuid for update',

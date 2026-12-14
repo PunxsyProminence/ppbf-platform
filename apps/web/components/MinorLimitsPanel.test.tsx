@@ -358,6 +358,27 @@ describe('a save with no clear answer reads the limits again', () => {
     expect(bodies).toHaveLength(1);
   });
 
+  test('a save of another limit keeps the old-value words of the first, and a failed read of its own adds its own', async () => {
+    let saveSent = false;
+    serve({ post: () => { saveSent = true; throw new Error('offline'); }, limits: () => { if (saveSent) throw new Error('offline'); return minor({}); } });
+    openPanel();
+    await screen.findByText(/Minor — these limits/);
+    fireEvent.change(heatValue(), { target: { value: '10' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save limit' })[0]);
+    await screen.findByText(UNKNOWN);
+    const weight = document.getElementById('minor-limits-ath-1-weight_cut_max_percent_body_weight') as HTMLInputElement;
+    // Refused by the form: nothing is read, and the heat limit is still called old.
+    fireEvent.change(weight, { target: { value: 'lots' } });
+    fireEvent.click(within(weight.closest('section') as HTMLElement).getByRole('button', { name: 'Save limit' }));
+    expect(within(heatSection()).getByText('When last read, before your save, no limit was set.')).toBeTruthy();
+    // Sent with no clear answer, and its read fails too: both are called old.
+    fireEvent.change(weight, { target: { value: '3' } });
+    fireEvent.click(within(weight.closest('section') as HTMLElement).getByRole('button', { name: 'Save limit' }));
+    await waitFor(() => expect(screen.getAllByText(UNKNOWN)).toHaveLength(2));
+    expect(screen.getAllByText('When last read, before your save, no limit was set.')).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: 'Check again' })).toHaveLength(2);
+  });
+
   test('supervision is compared as stored: trimmed text and note', async () => {
     const SUP = { ...SUPERVISION, value_text: 'Coach present', note: 'Parent asked' };
     let saveSent = false;

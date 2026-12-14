@@ -74,9 +74,9 @@ function isCapRow(value: unknown): value is CapRow {
         && Number.isInteger(row.max_hard_open_sessions_per_7_days)));
 }
 
-/** A cap in force must actually limit something; "set" with both empty is malformed. */
 type Sent = { stage: string | null; count: number | null; note: string };
 
+/** A cap in force must actually limit something; "set" with both empty is malformed. */
 function isSetCap(value: unknown): value is CapRow {
   return isCapRow(value)
     && (value.highest_allowed_stage !== null || value.max_hard_open_sessions_per_7_days !== null);
@@ -98,8 +98,10 @@ export default function ContactCapPanel({ athleteId, athleteName, openAtStart = 
   const [refusal, setRefusal] = useState<string | null>(null);
   // What a read after a save with no clear answer found (HOLDFORM-1 PR c, 5B-F5).
   // `retry` is kept only when that read failed: the cap on screen is then
-  // as last read, before the save, and Check again runs the same read.
+  // as last read, before the save, and Check again runs the same read. Only a
+  // read that lands clears it.
   const [checked, setChecked] = useState<{ text: string; alert: boolean; retry?: Sent } | null>(null);
+  const [checking, setChecking] = useState(false);
   // Each read gets a number; only the newest read of an OPEN panel may land.
   // A reply that arrives after the coach closed the panel, or after a newer
   // read started, is dropped -- so a panel never reopens itself.
@@ -195,7 +197,7 @@ export default function ContactCapPanel({ athleteId, athleteName, openAtStart = 
   const save = useCallback(
     async (clear: boolean) => {
       setRefusal(null);
-      setChecked(null);
+      setChecked((was) => (was?.retry ? was : null));
       const trimmed = sessions.trim();
       let count: number | null = null;
       if (!clear && trimmed !== '') {
@@ -365,14 +367,14 @@ export default function ContactCapPanel({ athleteId, athleteName, openAtStart = 
                 <button
                   type="button"
                   className="btn"
-                  disabled={busy || (stage === '' && sessions.trim() === '')}
+                  disabled={busy || checking || (stage === '' && sessions.trim() === '')}
                   aria-busy={busy}
                   onClick={() => void save(false)}
                 >
                   {busy ? 'Saving…' : 'Save cap'}
                 </button>
                 {reading.cap ? (
-                  <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => void save(true)}>
+                  <button type="button" className="btn btn--ghost" disabled={busy || checking} onClick={() => void save(true)}>
                     Clear cap
                   </button>
                 ) : null}
@@ -391,12 +393,13 @@ export default function ContactCapPanel({ athleteId, athleteName, openAtStart = 
               ) : null}
 
               {checked ? (
-                <div className="mt-[var(--s3)]" role={checked.alert ? 'alert' : 'status'}>
-                  <p className="t-body font-semibold">
+                <div className="mt-[var(--s3)]">
+                  <p className="t-body font-semibold" role={checked.alert ? 'alert' : 'status'}>
                     {checked.alert ? <span aria-hidden="true">▲ </span> : null}{checked.text}
                   </p>
                   {checked.retry ? (
-                    <button type="button" className="btn btn--ghost mt-[var(--s2)]" disabled={busy} onClick={() => void read(checked.retry, true)}>
+                    <button type="button" className="btn btn--ghost mt-[var(--s2)]" disabled={busy || checking} aria-busy={checking}
+                      onClick={async () => { setChecking(true); try { await read(checked.retry, true); } finally { setChecking(false); } }}>
                       Check again
                     </button>
                   ) : null}

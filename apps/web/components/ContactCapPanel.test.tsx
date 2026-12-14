@@ -418,6 +418,48 @@ describe('a save with no clear answer reads the cap again', () => {
     expect(onSaved).toHaveBeenCalledTimes(3);
   });
 
+  test('only a read that lands clears the old-value words: a refused save keeps them', async () => {
+    let refuse = false;
+    let saveSent = false;
+    serve(
+      () => (saveSent ? Promise.reject(new Error('offline')) : respond({ ok: true, cap: null, history: [] })),
+      () => { if (refuse) return respond({ error: 'That stage is not allowed.' }, 400); saveSent = true; return Promise.reject(new Error('offline')); },
+    );
+    render(<ContactCapPanel athleteId="ath-1" athleteName="Sam" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Sparring cap' }));
+    await screen.findByText(/No cap set/);
+    fireEvent.change(stageField(), { target: { value: 'none' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save cap' }));
+    await screen.findByText(UNKNOWN);
+    // The form refuses it, before any request.
+    fireEvent.change(sessionsField(), { target: { value: 'abc' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save cap' }));
+    expect(screen.getByText('When last read, before your save, no cap was set.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeTruthy();
+    // The server refuses it with its own words.
+    fireEvent.change(sessionsField(), { target: { value: '2' } });
+    refuse = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Save cap' }));
+    expect(await screen.findByText('That stage is not allowed.')).toBeTruthy();
+    expect(screen.getByText('When last read, before your save, no cap was set.')).toBeTruthy();
+    expect(screen.queryByText(/No cap set/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeTruthy();
+  });
+
+  test('while Check again is out, Save and Check again are locked', async () => {
+    let answer: (r: Response) => void = () => undefined;
+    let held = false;
+    await saveWithNoAnswer(() => Promise.reject(new Error('offline')), () => (held ? new Promise<Response>((r) => { answer = r; }) : Promise.reject(new Error('offline'))));
+    await screen.findByText(UNKNOWN);
+    held = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Check again' }) as HTMLButtonElement).disabled).toBe(true));
+    expect((screen.getByRole('button', { name: 'Save cap' }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => { answer(await respond({ ok: true, cap: SENT, history: [SENT] })); });
+    expect(await screen.findByText(/the cap in force is the one you sent/)).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Save cap' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   test('a clear with no clear answer, and no cap in force after it, is the cap sent', async () => {
     let saveSent = false;
     serve(
