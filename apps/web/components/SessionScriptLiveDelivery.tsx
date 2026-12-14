@@ -486,18 +486,29 @@ export default function SessionScriptLiveDelivery({
   /** Moves this screen made that were saved ("run:block"), until End session's ticks below have used
    *  them: the run they bring adds no block of its own beyond the one moved to. */
   const landedHere = useRef(new Set<string>());
-  /** The blocks this session reached, as this screen knows them (End session's ticks; see below). */
-  const [reachedFor, setReachedFor] = useState<{ runId: string; ids: readonly string[] }>(
-    { runId: initialRun.run_id, ids: [] },
-  );
+  /** The blocks this session reached, as this screen knows them (End session's ticks; see below).
+   *  The ref is the record, so a kept finish's send reads it without waiting for a render; the
+   *  state shows it. */
+  type Reached = { runId: string; ids: readonly string[] };
+  const reachedNow = useRef<Reached>({ runId: initialRun.run_id, ids: [] });
+  const [reachedFor, setReachedFor] = useState<Reached>({ runId: initialRun.run_id, ids: [] });
+  const addReached = useCallback((runId: string, adds: readonly string[], order?: readonly string[]) => {
+    const current = reachedNow.current;
+    const known = current.runId === runId ? current.ids : [];
+    if (current.runId === runId && adds.every((id) => known.includes(id))) return;
+    const union = [...known, ...adds.filter((id) => !known.includes(id))];
+    reachedNow.current = { runId, ids: order ? order.filter((id) => union.includes(id)) : union };
+    setReachedFor(reachedNow.current);
+  }, []);
   /** A move this screen made was saved: the block moved to counts as reached from now, before the run
    *  the answer brings is applied, so its tick never drops in between. */
   const movedHere = useCallback((runId: string, blockId: string) => {
+    if (reachedNow.current.runId !== runId) return;
     landedHere.current.add(`${runId}:${blockId}`);
-    setReachedFor((current) => (current.runId !== runId || current.ids.includes(blockId)
-      ? current
-      : { runId, ids: [...current.ids, blockId] }));
-  }, []);
+    addReached(runId, [blockId]);
+  }, [addReached]);
+  /** A kept finish's ticked blocks that only a kept move ahead of it reached (see keptRunAction). */
+  const keptOnlyBlocks = useRef(new WeakMap<object, readonly string[]>());
   const currentBlock = currentIndex >= 0 ? blocks[currentIndex] : null;
   // Run actions kept and not yet saved (W4 item 7): what each asks, in the order tapped, so the next
   // tap works from what the coach asked, not from the run as last read. Each entry is added once its
@@ -1130,6 +1141,19 @@ export default function SessionScriptLiveDelivery({
         if (body.action === 'finish') finishKeptNow.current = false;
         setAskedRuns((entries) => entries.filter((entry) => entry.save !== resolved));
       };
+      // A finish's blocks ticked only by a kept move ahead of it: the queue sends in order, so by this
+      // save's first send each such move is saved (its block reached) or refused (its tick goes, unless
+      // the block was reached another way). Settled at the first send; every resend sends the same.
+      let sent: Record<string, unknown> | null = null;
+      const toSend = () => {
+        if (sent) return sent;
+        const keptOnly = keptOnlyBlocks.current.get(body);
+        const reachedIds = reachedNow.current.runId === run.run_id ? reachedNow.current.ids : [];
+        sent = keptOnly && Array.isArray(body.blocks_done)
+          ? { ...body, blocks_done: (body.blocks_done as string[]).filter((id) => !keptOnly.includes(id) || reachedIds.includes(id)) }
+          : body;
+        return sent;
+      };
       return {
         label,
         send: ({ signal, requestKey }) =>
@@ -1137,7 +1161,7 @@ export default function SessionScriptLiveDelivery({
             method: 'PATCH',
             credentials: 'include',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...body, request_key: requestKey }),
+            body: JSON.stringify({ ...toSend(), request_key: requestKey }),
             signal,
           }),
         answerOf: async (response) => {
@@ -1328,15 +1352,11 @@ export default function SessionScriptLiveDelivery({
     const ids = blockIdsKey === '' ? [] : blockIdsKey.split('|');
     const at = ids.indexOf(run.current_block_id ?? '');
     if (at < 0) return;
-    const madeHere = landedHere.current.has(`${run.run_id}:${ids[at]}`);
-    landedHere.current.clear();
-    setReachedFor((current) => {
-      const known = current.runId === run.run_id ? current.ids : [];
-      const adds = known.length > 0 && madeHere ? [ids[at]] : ids.slice(0, at + 1);
-      const next = ids.filter((id) => known.includes(id) || adds.includes(id));
-      return current.runId === run.run_id && next.length === known.length ? current : { runId: run.run_id, ids: next };
-    });
-  }, [run.run_id, run.current_block_id, blockIdsKey]);
+    const key = `${run.run_id}:${ids[at]}`;
+    const madeHere = landedHere.current.delete(key);
+    const known = reachedNow.current.runId === run.run_id ? reachedNow.current.ids : [];
+    addReached(run.run_id, known.length > 0 && madeHere ? [ids[at]] : ids.slice(0, at + 1), ids);
+  }, [run.run_id, run.current_block_id, blockIdsKey, addReached]);
   const reached = reachedFor.runId === run.run_id ? reachedFor.ids : [];
   // Moves of this run tapped here and kept, not yet answered, in the order tapped.
   const movesKept = askedRuns
@@ -1559,7 +1579,11 @@ export default function SessionScriptLiveDelivery({
     // never coerced to 0, which would record an empty room nobody counted.
     // Ticked blocks when the plan is on screen; the count is then theirs, so no typed count is sent.
     // Abandoned with the ticks untouched sends neither: the blocks stay unstated, as before ticks.
-    if (tickBlocks && (runState === 'completed' || ticksTouched)) body.blocks_done = blocksDone;
+    if (tickBlocks && (runState === 'completed' || ticksTouched)) {
+      body.blocks_done = blocksDone;
+      const keptOnly = blocksDone.filter((id) => movesKept.includes(id) && !reached.includes(id) && !changes.added.includes(id));
+      if (keptOnly.length > 0) keptOnlyBlocks.current.set(body, keptOnly);
+    }
     for (const [field, raw] of [
       ['blocks_completed', tickBlocks ? '' : blocksCompleted],
       ['athletes_present', athletesPresent],

@@ -2348,6 +2348,71 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       expect(ticks()).toEqual([true, true, false, false, false]);
     });
 
+    it('a kept finish behind a kept move that is refused does not record that move\'s block', async () => {
+      jest.useFakeTimers();
+      const net = connection();
+      net.state.refuse.add('blk-3');
+      const { fetchMock } = await renderKept(liveRun({ current_block_id: 'blk-2' }), { detail: () => jsonResponse({ script: FIVE }), patch: net.patch });
+      await tap('Next block');
+      await tap('End session...');
+      expect(ticks()).toEqual([true, true, true, false, false]);
+      await tap('Record as completed');
+      net.state.online = true;
+      await wait(RESEND_MS * 6);
+      expect(lastFinish(fetchMock)).toEqual(expect.objectContaining({ run_state: 'completed', blocks_done: ['blk-1', 'blk-2'] }));
+    });
+
+    it('a block the coach ticked stays in a kept finish even when the kept move to it is refused', async () => {
+      jest.useFakeTimers();
+      const net = connection();
+      net.state.refuse.add('blk-3');
+      const { fetchMock } = await renderKept(liveRun({ current_block_id: 'blk-2' }), { detail: () => jsonResponse({ script: FIVE }), patch: net.patch });
+      await tap('Next block');
+      await tap('End session...');
+      // The coach ticks block 4 and unticks and ticks block 3 again: both are the coach's own.
+      fireEvent.click(screen.getByRole('checkbox', { name: /Block 4/ }));
+      fireEvent.click(screen.getByRole('checkbox', { name: /Block 3/ }));
+      fireEvent.click(screen.getByRole('checkbox', { name: /Block 3/ }));
+      await tap('Record as completed');
+      net.state.online = true;
+      await wait(RESEND_MS * 6);
+      expect(lastFinish(fetchMock)).toEqual(expect.objectContaining({ blocks_done: ['blk-1', 'blk-2', 'blk-3', 'blk-4'] }));
+    });
+
+    it('no gap: a saved kept jump keeps its tick while its answer is still being read', async () => {
+      jest.useFakeTimers();
+      const net = connection();
+      let answered = false;
+      const patch = (body: Record<string, unknown>) => {
+        const answer = net.patch(body);
+        answered = true;
+        // The queue reads its copy at once; the console's own read of the run comes 50 ms later.
+        const late = {
+          ok: answer.ok,
+          status: answer.status,
+          clone: () => answer,
+          json: () => new Promise((resolve) => { setTimeout(() => resolve(answer.json()), 50); }),
+        };
+        return late as unknown as Response;
+      };
+      await renderKept(liveRun({ current_block_id: 'blk-2' }), { detail: () => jsonResponse({ script: FIVE }), patch });
+      await act(async () => {
+        const go = screen.getAllByRole('button', { name: 'Go to this block' });
+        fireEvent.click(go[go.length - 1]);
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      await tap('End session...');
+      net.state.online = true;
+      // Step until the server answers, then 10 ms on: saved, but the run its answer brings is not applied yet.
+      for (let step = 0; step < 4000 && !answered; step += 1) await wait(10);
+      await wait(10);
+      expect(ticks()).toEqual([true, true, false, false, true]);
+      await wait(100);
+      // The run at block 5 is applied: still the same ticks, and nothing waits.
+      expect(waitingLine()).toBeNull();
+      expect(ticks()).toEqual([true, true, false, false, true]);
+    });
+
     it('as the kept moves land one by one the ticks stay as they were before they landed', async () => {
       jest.useFakeTimers();
       const net = connection();
@@ -5141,6 +5206,27 @@ describe('a run taken over in place (CLASSRUN-1)', () => {
     expect(screen.getByText('logged')).toBeInTheDocument();
     await takeOver();
     expect(screen.queryByText('logged')).toBeNull();
+  });
+
+  // WEEKONE-1 PR b (reviewer): a kept move of the earlier run whose first send landed, resent after the
+  // takeover, is answered as replayed with no run (that run is no longer live). It is that run's move:
+  // it does not touch the adopted run's blocks reached (End session's ticks).
+  it('a kept move of the earlier run saved after a takeover leaves the adopted run\'s ticks alone', async () => {
+    const other = liveRun({ run_id: 'ssrun_2', script_id: 'scr-other', current_block_id: 'ob-1' });
+    let online = false;
+    const { takeOver } = await mountWithTakeover(liveRun(), other, {
+      patch: () => {
+        if (!online) throw new TypeError('Failed to fetch');
+        return jsonResponse({ run: null, replayed: true });
+      },
+    });
+    await click('Next block');
+    await takeOver();
+    online = true;
+    await wait(RESEND_MS * 2);
+    expect(patchCalls(global.fetch as unknown as jest.Mock).filter((call) => call.action === 'advance').length).toBeGreaterThan(1);
+    await click('End session...');
+    expect((screen.getAllByRole('checkbox', { name: /min · / }) as HTMLInputElement[]).map((box) => box.checked)).toEqual([true, false]);
   });
 
   it('a pause still kept for the earlier run does not show as asked of the adopted run', async () => {
