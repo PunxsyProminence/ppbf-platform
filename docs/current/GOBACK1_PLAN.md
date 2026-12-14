@@ -494,6 +494,10 @@ false alarm today. A stopped version reads Healthy, so both fields are read.
     before, unless `allow_rollback=YES`. This keeps the old guard's refusal
     of a stale dispatch while a newer release is still starting.
   - A field in the version list that holds a line break is a refusal.
+  - A newest version (`latestRevisionName`) that is not in the list is a
+    refusal, whether or not a version serves. The list and the name are two
+    reads, and a version made between them must not skip the check above
+    without a word (App Overwatch's read of `c6e62d50`).
   - In `release-one-approval`, the input is the empty string, so a detected
     go-back always refuses there, before "Apply Production Migrations", and
     names `deploy-production`.
@@ -501,6 +505,13 @@ false alarm today. A stopped version reads Healthy, so both fields are read.
   `Running 100 Healthy`.
 - **The four deploy steps:** `PPBF_RELEASE_RUN`. Both staging deploy steps
   also get `PPBF_RELEASE_SHA` from `github.sha`.
+
+**The test shell.** None of these workflows sets `shell:` or `defaults:`,
+so GitHub runs each step with `bash -e`, without pipefail. The guard sets
+pipefail itself; the waits do not, so a failed `az` inside a wait's loop is
+an empty answer and the loop goes on. The tests run every step under
+`bash -e`, and one case per wait has `az` fail once and then answer
+`Running 100 Healthy` (App Overwatch's correction on `c6e62d50`).
 
 ### Limits found in review, left as they are
 
@@ -518,7 +529,10 @@ code, each with its reason. None loosens what origin/main refuses.
   `Running 100 Healthy`.** If a "running at its largest size" state appears,
   the guard counts it as serving but the wait times out after the new image
   is live. That spelling was never seen (UNVERIFIED), and the old wait had
-  the same gap.
+  the same gap. App Overwatch read the logs of the last four production and
+  the last four staging releases: each read `Activating 100` two to four
+  times, then `Running 100`, and no other spelling. So traffic 100 says
+  nothing on its own, and the waits stay as they are.
 - **Two versions Running and Healthy at once is a refusal.** Just after a
   release, the old version may still read so at 0% traffic, so a dispatch made
   then is refused with "read again". This fails safe and follows ruling 1.

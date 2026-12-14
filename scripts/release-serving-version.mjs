@@ -54,8 +54,12 @@
 //     version (latestRevisionName), which is what the guard compared with
 //     before this change, so a repair can still go out. The go-back test
 //     still runs against it.
-//   - Two or more serving, a list that cannot be read, or a newest version
-//     not in the list: refused, showing the states read.
+//   - Two or more serving, or a list that cannot be read: refused, showing
+//     the states read.
+//   - A newest version not in the list: refused, whether or not a version
+//     serves, with the same words. The list and latestRevisionName are two
+//     separate reads, so a version made between them can do this, and the
+//     newest-version check must never be skipped without a word.
 //   - Went back: among versions created before the reference whose label is a
 //     40-hex commit in this repository that strictly descends from the
 //     reference label, the newest by creation time. Labels that are not such a
@@ -135,14 +139,19 @@ function main() {
       + 'Which one serves cannot be told. Read again in a few minutes and dispatch again.', versions);
   }
 
+  const newest = versions.find((v) => v.name === latest);
+  if (!newest) {
+    refuse(`The newest version ${latest} is not in the list. A version may have been made between the two reads. `
+      + 'Read again and dispatch again. Refusing.', versions);
+  }
+
   let ref;
   let source;
   if (serving.length === 1) {
     [ref] = serving;
     source = 'serving';
   } else {
-    ref = versions.find((v) => v.name === latest);
-    if (!ref) refuse(`No version reads Running and Healthy, and the newest version ${latest} is not in the list. Refusing.`, versions);
+    ref = newest;
     source = 'newest';
     process.stdout.write(`::warning::No version reads Running and Healthy. Comparing with the newest version, ${latest}, as this guard did before.\n`);
     process.stderr.write('States read (name, created, runningState, healthState):\n');
@@ -181,11 +190,10 @@ function main() {
   // The newest version too: the guard still refuses a release older than it
   // when an older version is the one serving (a stale dispatch while the
   // newer release is still starting must not slip past).
-  const newest = versions.find((v) => v.name === latest);
-  const newestSha = newest ? labelOf(newest) : '';
-  const newestState = newest ? `${newest.running ?? '-'}/${newest.health ?? '-'}` : '-';
+  const newestSha = labelOf(newest);
+  const newestState = `${newest.running ?? '-'}/${newest.health ?? '-'}`;
   process.stdout.write(`REF_SOURCE=${source}\nREF_NAME=${ref.name}\nREF_IMAGE=${image}\nREF_SHA=${refSha}\n`
-    + `NEWEST_NAME=${newest ? newest.name : ''}\nNEWEST_SHA=${newestSha}\nNEWEST_STATE=${newestState}\n`
+    + `NEWEST_NAME=${newest.name}\nNEWEST_SHA=${newestSha}\nNEWEST_STATE=${newestState}\n`
     + `WENT_BACK_FROM=${wentBackFrom}\n`);
 }
 

@@ -11,7 +11,9 @@ import path from 'node:path';
  * Healthy.
  *
  * METHOD. Each test runs the REAL `run:` text of the workflow step, under the
- * shell GitHub uses (`bash --noprofile --norc -eo pipefail`), with a stand-in
+ * shell GitHub uses for a step with no `shell:` (`bash -e`, WITHOUT
+ * pipefail; none of these workflows sets `shell:` or `defaults:`; App
+ * Overwatch's correction on #2799), with a stand-in
  * `az` that answers from recorded version lists, a no-op `sleep`, and a small
  * real git history built here. Nothing talks to Azure or GitHub.
  *
@@ -102,7 +104,8 @@ else if (a.startsWith('containerapp revision show') && a.includes('runningState'
   const n = Number(fs.existsSync(process.env.AZ_COUNTER) ? fs.readFileSync(process.env.AZ_COUNTER, 'utf8') : '0');
   fs.writeFileSync(process.env.AZ_COUNTER, String(n + 1));
   const seq = f.states || [];
-  out((seq[Math.min(n, seq.length - 1)] || '').split(' ').join('\\n'));
+  const s = seq[Math.min(n, seq.length - 1)] || '';
+  out(s === 'AZ-FAILS' ? { exit: 3 } : s.split(' ').join('\\n'));
 } else { process.stderr.write('az stand-in: unexpected call: ' + a + '\\n'); process.exit(97); }
 `;
 fs.writeFileSync(path.join(binDir, 'az'), AZ, { mode: 0o755 });
@@ -130,7 +133,9 @@ function run(script: string, env: Record<string, string>, fixture: unknown): Run
   n += 1;
   const fx = path.join(tmp, `fx${n}.json`);
   fs.writeFileSync(fx, JSON.stringify(fixture));
-  const r = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
+  // `bash -e`, as GitHub runs a step that sets no `shell:`. The guard sets
+  // pipefail itself; the waits do not, and that is what is tested.
+  const r = spawnSync('bash', ['-e', '-c', script], {
     cwd: gitDir,
     encoding: 'utf8',
     env: {
@@ -247,10 +252,15 @@ describe('the rollback guard reads the version that serves', () => {
     }
   });
 
-  test.each(guards)('$workflow: a newest version missing from the list, with none serving: refused', (g) => {
-    const r = guard(g, [v('r2', 2, ...STOPPED, C.c3, D.c3)], 'r9', C.c5, D.c5);
-    expect(r.out).toMatch(/newest version r9 is not in the list/);
-    expect(r.status).toBe(1);
+  test.each(guards)('$workflow: a newest version missing from the list is refused, whether or not one serves', (g) => {
+    // The list and latestRevisionName are two reads; a version made between
+    // them must not skip the newest-version check without a word.
+    for (const list of [[v('r2', 2, ...STOPPED, C.c3, D.c3)], [v('r2', 2, ...SERVING, C.c3, D.c3)]]) {
+      const r = guard(g, list, 'r9', C.c5, D.c5);
+      expect(r.out).toMatch(/The newest version r9 is not in the list\. A version may have been made between the two reads/);
+      expect(r.out).not.toMatch(/compared with/);
+      expect(r.status).toBe(1);
+    }
   });
 
   test.each(guards)('$workflow: the newest version still counts: a stale commit between the serving and the newest is refused', (g) => {
@@ -509,6 +519,15 @@ describe('the waits: this run\'s version, Running, all the traffic, and Healthy'
     const r = wait(w, ['Activating 0 None', 'Running 100 Unhealthy', 'Running 100 Healthy']);
     expect(r.status).toBe(0);
     expect(r.out).toMatch(/ 3: Running 100 Healthy/);
+  });
+
+  test.each(WAITS)('$label: az fails once inside the loop, then answers Running 100 Healthy: passes', (w) => {
+    // GitHub's `bash -e` has no pipefail, so `READ="$(az ... | tr ...)"`
+    // after a failed az is an empty answer and the loop goes on.
+    const r = wait(w, ['AZ-FAILS', 'Running 100 Healthy']);
+    expect(r.out).toMatch(/az: failed/);
+    expect(r.out).toMatch(/ 2: Running 100 Healthy/);
+    expect(r.status).toBe(0);
   });
 
   test.each(WAITS)('$label: a newest version that is not this run\'s is refused before its state is read', (w) => {
