@@ -137,7 +137,7 @@ describe('a failed read, or a step with no countdown, never shows a number or a 
 
   it.each(['dial', 'bar'] as const)('%s: an old reading keeps its top word, with the time it was read and the class screen\'s words', (variant) => {
     const { container } = render(<Stopwatch face={{ kind: 'round', n: 2, of: 3, leftSeconds: 64, ofSeconds: 120, rest: false }} stale={{ at: READ }} variant={variant} onPress={PRESS} />);
-    expect(screen.getByRole('button')).toHaveAccessibleName('The clock. Tap to change it. Round 2 of 3 1:04 Read 5:42 PM Last reading -- the server could not be reached just now.');
+    expect(screen.getByRole('button')).toHaveAccessibleName('The clock. Tap to change it. Round 2 of 3 1:04 Read 5:42 PM. Last reading -- the server could not be reached just now.');
     expect(container.textContent).toMatch(/^Round 2 of 3/);
     expect(container.textContent).toContain('Read 5:42 PM');
     expect(container.textContent).toContain('Last reading -- the server could not be reached just now.');
@@ -152,6 +152,48 @@ describe('a failed read, or a step with no countdown, never shows a number or a 
     const { container: rest } = render(<Stopwatch face={{ kind: 'round', n: 1, of: 3, leftSeconds: 6, ofSeconds: 60, rest: true }} stale={{ at: READ }} variant="bar" />);
     expect(rest.textContent).toMatch(/^REST0:06Read 5:42 PM\. /);
     expect(rest.textContent).not.toMatch(/Get ready/);
+  });
+
+  it('an old reading on a face that is not a running count keeps its bottom line, and the read time goes in the note', () => {
+    for (const [face, bottom] of [
+      [{ kind: 'roundReady', of: 3, roundSeconds: 180 }, 'Round 1 of 3'],
+      [{ kind: 'before', minutes: 12, startsAt: AT }, 'minutes'],
+      [{ kind: 'before', minutes: -3, startsAt: AT }, 'Not started yet'],
+    ] as [ClockFace, string][]) {
+      const { container, unmount } = render(<Stopwatch face={face} stale={{ at: READ }} />);
+      expect(container.querySelector('.cb-watch__b')!.textContent).toBe(bottom);
+      expect(container.querySelector('.cb-watch__note')!.textContent).toBe('Read 5:42 PM. Last reading -- the server could not be reached just now.');
+      unmount();
+    }
+  });
+
+  it('an old plan reading in its last ten drops Last 10 and the red ring', () => {
+    const { container } = render(<Stopwatch face={{ kind: 'plan', leftSeconds: 7, ofSeconds: 300 }} stale={{ at: READ }} />);
+    expect(container.querySelector('.cb-watch__b')!.textContent).toBe('Read 5:42 PM');
+    expect(container.querySelector('.cb-watch--warn')).toBeNull();
+    expect(container.textContent).not.toMatch(/Last 10/);
+  });
+
+  it.each<[ClockFace, string]>([
+    [{ kind: 'roundReady', of: 3, roundSeconds: 180 }, 'Ready3:00Round 1 of 3'],
+    [{ kind: 'round', n: 2, of: 3, leftSeconds: 8, ofSeconds: 60, rest: false }, 'Round 2 of 30:08Last 10'],
+    [{ kind: 'round', n: 2, of: 3, leftSeconds: 8, ofSeconds: 60, rest: true }, 'REST0:08Get ready'],
+    [{ kind: 'before', minutes: 12, startsAt: AT }, 'Starts in12minutes'],
+    [{ kind: 'before', minutes: -3, startsAt: AT }, 'Class time5:30 PMNot started yet'],
+    [{ kind: 'roundsDone' }, 'All rounds done'],
+  ])('the phone bar shows the same three lines as the dial: %j', (face, text) => {
+    render(<Stopwatch face={face} variant="bar" />);
+    expect(screen.getByRole('timer')).toHaveTextContent(text);
+  });
+
+  it('paused keeps the top word on the phone bar', () => {
+    render(<Stopwatch face={{ kind: 'round', n: 2, of: 3, leftSeconds: 64, ofSeconds: 120, rest: false }} paused stale={{ at: READ }} variant="bar" />);
+    expect(screen.getByRole('timer')).toHaveTextContent(/^CLASS PAUSED · Round 2 of 31:04Read 5:42 PM\. Last reading/);
+  });
+
+  it('the clock gives one instruction, not two', () => {
+    render(<Stopwatch face={{ kind: 'noSetTime' }} onPress={PRESS} />);
+    expect(screen.getByRole('button').getAttribute('aria-label')!.match(/Tap/g)).toHaveLength(1);
   });
 
   it('paused and stale together still say both on the phone bar', () => {
@@ -209,7 +251,8 @@ describe('a failed read, or a step with no countdown, never shows a number or a 
 
   it('the tray says when the steps could not be read, never No steps today', () => {
     const { container, unmount } = render(<ChalkTray steps={null} />);
-    expect(container.textContent).toBe('The steps could not be read.');
+    expect(screen.getByRole('status')).toHaveTextContent('? The steps could not be read.');
+    expect(container.textContent).not.toMatch(/No steps/);
     expect(screen.queryByRole('button')).toBeNull();
     unmount();
     expect(render(<ChalkTray steps={[]} />).container.textContent).toBe('No steps today');

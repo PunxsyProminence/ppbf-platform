@@ -13,7 +13,14 @@ export function ChalkTray({ steps, onPick }: { steps: TrayStep[] | null; onPick?
   if (steps == null || steps.length === 0) {
     return (
       <div className="cb-tray" role="group" aria-label={W.stepsInClass}>
-        <p className="cb-tray__slot cb-tray__note">{steps == null ? W.stepsNotRead : W.noStepsToday}</p>
+        {steps == null ? (
+          <p className="cb-tray__slot cb-tray__note" role="status">
+            <span aria-hidden="true">{`${GLYPH.unknown} `}</span>
+            {W.stepsNotRead}
+          </p>
+        ) : (
+          <p className="cb-tray__slot cb-tray__note">{W.noStepsToday}</p>
+        )}
       </div>
     );
   }

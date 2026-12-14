@@ -50,6 +50,8 @@ type Shown = {
   rest?: boolean;
   /** "Tap to set rounds": said only when the clock can be pressed. */
   tapToSet?: boolean;
+  /** A running count (plan, over, round): its bottom line is about the count, so an old reading puts its read time there. */
+  counting?: boolean;
 };
 
 const ok = (n: number) => Number.isFinite(n) && n >= 0;
@@ -109,10 +111,11 @@ export function clockShows(face: ClockFace): Shown {
         b: warn ? W.lastTen : W.ofPlan(mmss(face.ofSeconds) ?? ''),
         angle: (-360 * left) / face.ofSeconds,
         warn,
+        counting: true,
       };
     }
     case 'over':
-      return { a: W.overPlan, t: `+${mmss(face.overSeconds) ?? ''}`, b: W.nextWhenReady, angle: 0, warn: true };
+      return { a: W.overPlan, t: `+${mmss(face.overSeconds) ?? ''}`, b: W.nextWhenReady, angle: 0, warn: true, counting: true };
     case 'round': {
       const left = Math.min(face.leftSeconds, face.ofSeconds);
       const warn = left <= LAST_SECONDS;
@@ -123,6 +126,7 @@ export function clockShows(face: ClockFace): Shown {
         angle: (-360 * left) / face.ofSeconds,
         warn: warn && !face.rest,
         rest: face.rest,
+        counting: true,
       };
     }
     case 'roundReady':
@@ -159,20 +163,29 @@ export function Stopwatch({
   const s = clockShows(face);
   const old = stale && !s.notRead ? formatGymTimeOfDay(stale.at) : null;
   const readLine = stale && !s.notRead ? (old ? W.readAt(old) : W.lastReading) : null;
-  /* An old reading keeps its top word; the time it was read goes under the number, and it has no red ring. */
-  const b = readLine ?? (s.tapToSet && onPress ? W.tapToSet : s.b);
+  /* An old reading keeps its top word and has no red ring. On a running count the time it was read
+     takes the bottom line ("Last 10" and "Get ready" are about a count that has stopped); any other
+     face keeps its bottom line, and the read time goes in the note under it. */
+  const timeBelow = !!readLine && !!s.counting;
+  const tapToSet = !!s.tapToSet && !!onPress;
+  const b = timeBelow ? (readLine as string) : tapToSet ? W.tapToSet : s.b;
   const warn = s.warn && !readLine;
-  const note = s.notRead === 'timer' ? W.timerNotLoaded : s.notRead === 'time' ? W.timeNotRead : readLine ? W.timerStale : null;
+  const failed = s.notRead === 'timer' ? W.timerNotLoaded : s.notRead === 'time' ? W.timeNotRead : readLine ? W.timerStale : null;
+  const withTime = readLine ? `${readLine}. ${failed}` : failed;
+  /* Under the watch: the read time joins the note unless it is already on the face (paused covers the bottom line). */
+  const note = timeBelow && !paused ? failed : withTime;
+  /* The phone bar has one small line: the bottom word, then the note with its read time. */
+  const barLine = [timeBelow ? null : b, withTime].filter(Boolean).join('. ');
   const state = `${warn ? ' cb-watch--warn' : ''}${s.rest ? ' cb-watch--rest' : ''}${s.word ? ' cb-watch--word' : ''}${readLine ? ' cb-watch--stale' : ''}${!s.word && s.t.length > 4 ? ' cb-watch--long' : ''}`;
-  const label = `${onPress ? W.clockLabel : W.clockName} ${paused ? W.paused : ''} ${s.a} ${s.t} ${b} ${note ?? ''}`.replace(/\s+/g, ' ').trim();
+  const label = `${onPress && !tapToSet ? W.clockLabel : W.clockName} ${paused ? W.paused : ''} ${s.a} ${s.t} ${timeBelow ? '' : b} ${withTime ?? ''}`.replace(/\s+/g, ' ').trim();
   const Shell = onPress ? 'button' : 'div';
   const shell = onPress ? { type: 'button' as const, onClick: onPress } : { role: 'timer' };
   if (variant === 'bar') {
     return (
       <Shell {...shell} className={`cb-watchbar${state}`} aria-label={label}>
-        <span>{paused ? W.paused : s.a}</span>
+        <span>{paused ? [W.paused, s.a].filter(Boolean).join(' · ') : s.a}</span>
         <b>{s.t}</b>
-        {readLine || note ? <small>{[readLine, note].filter(Boolean).join('. ')}</small> : null}
+        {barLine ? <small>{barLine}</small> : null}
       </Shell>
     );
   }
@@ -215,7 +228,7 @@ export function Stopwatch({
       </Shell>
       {note ? (
         <p className="cb-watch__note" aria-hidden="true">
-          {paused && readLine ? `${readLine}. ${note}` : note}
+          {note}
         </p>
       ) : null}
     </div>
