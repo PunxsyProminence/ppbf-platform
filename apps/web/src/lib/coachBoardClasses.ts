@@ -46,7 +46,7 @@ export type BoardReadState = 'loading' | 'loaded' | 'error';
 export interface ClassBoardView {
   readonly state: BoardReadState;
   readonly lines: readonly BoardClassLine[];
-  /** The one sentence for the state ("Today's classes are over."), or ''. */
+  /** The one sentence for the state ("No more classes today."), or ''. */
   readonly message: string;
   /** Said when a later read failed and the list is the last good one, or ''. */
   readonly oldNote: string;
@@ -57,9 +57,9 @@ export const BOARD_WORDS = {
   failed: "Today's schedule could not be loaded.",
   none: 'No class is scheduled today.',
   noneForYou: 'No class is scheduled for you today.',
-  over: "Today's classes are over.",
+  over: 'No more classes today.',
   /** Said when another coach's class is still listed below it. */
-  overYours: 'Your classes today are over.',
+  overYours: 'You have no more classes today.',
   otherCoach: "Another coach's class",
   cancelled: 'Cancelled',
   noWorkout: 'No workout picked',
