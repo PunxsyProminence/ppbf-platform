@@ -395,7 +395,7 @@ export default function CoachFloorFocus({
         <section aria-labelledby="coach-floor-actions" className="coach-floor-focus__panel">
           <h3 id="coach-floor-actions" className="coach-floor-focus__panel-title">Run the room</h3>
           {classBoard && (
-            <div aria-label="Today's classes">
+            <div role="group" aria-label="Today's classes">
               {classBoard.message && (
                 <p className={classBoard.state === 'error' ? 'coach-floor-focus__alert' : 't-muted'} role={classBoard.state === 'error' ? 'alert' : undefined}>
                   {classBoard.message}

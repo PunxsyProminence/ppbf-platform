@@ -77,7 +77,8 @@ function hasEnded(item: BoardClassInput, nowMs: number): boolean {
   return Number.isFinite(end) && end <= nowMs;
 }
 
-function today(classes: readonly BoardClassInput[], nowMs: number): BoardClassInput[] {
+/** The classes that start on the gym's day of `nowMs`, in start order: the board and the list below it both draw from this. */
+export function classesToday<T extends BoardClassInput>(classes: readonly T[], nowMs: number): T[] {
   const day = formatGymDateNumeric(new Date(nowMs));
   return classes
     .filter((item) => item && typeof item.start_at === 'string' && formatGymDateNumeric(item.start_at) === day)
@@ -99,7 +100,7 @@ export function buildClassBoard(args: {
   if (state === 'error') return { state, lines: [], message: BOARD_WORDS.failed, oldNote: '' };
 
   const known = accountId.trim() !== '';
-  const all = today(classes, nowMs);
+  const all = classesToday(classes, nowMs);
   const mine = known ? all.filter((item) => runsClass(accountId, item)) : all;
   const others = known ? all.filter((item) => !runsClass(accountId, item)) : [];
   const line = (item: BoardClassInput, otherCoach: boolean): BoardClassLine => {
@@ -136,7 +137,7 @@ export function nextBoardMoment(classes: readonly BoardClassInput[], nowMs: numb
   const tomorrow = gymDayIso(addGymDays(new Date(nowMs), 1));
   const midnightAt = (tomorrow ? parseInstantAsGymTime(`${tomorrow}T00:00:00`)?.getTime() : undefined) ?? nowMs + 60 * 60 * 1000;
   let at = midnightAt;
-  for (const item of today(classes, nowMs)) {
+  for (const item of classesToday(classes, nowMs)) {
     const end = instantMs(item.end_at);
     if (Number.isFinite(end) && end > nowMs && end < at) at = end;
   }

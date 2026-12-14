@@ -144,7 +144,7 @@ describe('the board in the coach workspace', () => {
   };
   const board_ = () => screen.getByLabelText("Today's classes");
 
-  it('draws today\'s class from the one read, and drops it when its end passes (one timeout, no polling)', async () => {
+  it('draws today\'s class from the one read, and drops it when its end passes (redrawn by the timeout, not by a read)', async () => {
     schedule = [async () => jsonResponse({ classes: [cls('a', '15:00', '16:00', { plan_name: 'Plan A' })] })];
     await mount();
     expect(board_()).toHaveTextContent('Class a');
@@ -155,7 +155,6 @@ describe('the board in the coach workspace', () => {
     });
     expect(board_()).toHaveTextContent(BOARD_WORDS.over);
     expect(board_()).not.toHaveTextContent('Class a');
-    expect(scheduleCalls).toBe(1);
   });
 
   it('after midnight at the gym, yesterday\'s class is gone and the schedule is read again', async () => {
@@ -171,6 +170,41 @@ describe('the board in the coach workspace', () => {
     });
     expect(board_()).toHaveTextContent(BOARD_WORDS.none);
     expect(scheduleCalls).toBeGreaterThanOrEqual(2);
+  });
+
+  it('reads again every ten minutes while in view, and not while hidden', async () => {
+    schedule = [async () => jsonResponse({ classes: [cls('a', '15:00', '20:00')] })];
+    await mount();
+    expect(scheduleCalls).toBe(1);
+    await act(async () => { await jest.advanceTimersByTimeAsync(10 * 60_000 + 100); });
+    expect(scheduleCalls).toBe(2);
+    const hidden = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await act(async () => { await jest.advanceTimersByTimeAsync(30 * 60_000); });
+    expect(scheduleCalls).toBe(2);
+    hidden.mockRestore();
+  });
+
+  it('a class cancelled between two reads loses its link', async () => {
+    schedule = [
+      async () => jsonResponse({ classes: [cls('a', '15:00', '20:00')] }),
+      async () => jsonResponse({ classes: [cls('a', '15:00', '20:00', { status: 'cancelled' })] }),
+    ];
+    await mount();
+    expect(board_().querySelector('a[href="/coach/class?class=a"]')).not.toBeNull();
+    await act(async () => { await jest.advanceTimersByTimeAsync(10 * 60_000 + 100); });
+    expect(board_()).toHaveTextContent(BOARD_WORDS.cancelled);
+    expect(board_().querySelector('a')).toBeNull();
+  });
+
+  it('after a failed read past midnight the list below does not show yesterday\'s class as today\'s, and says it may be old', async () => {
+    schedule = [async () => jsonResponse({ classes: [cls('a', '15:00', '16:00', { title: 'Yesterday Class' })] }), async () => jsonResponse({}, false)];
+    await mount();
+    expect(screen.getAllByText('Yesterday Class')).toHaveLength(2); // the board and the list below
+    await act(async () => { await jest.advanceTimersByTimeAsync(61 * 60 * 1000); });
+    await act(async () => { await jest.advanceTimersByTimeAsync(14 * 60 * 60 * 1000); });
+    await act(async () => {});
+    expect(screen.queryByText('Yesterday Class')).toBeNull();
+    expect(screen.getAllByText(BOARD_WORDS.mayBeOld).length).toBeGreaterThanOrEqual(2);
   });
 
   it('a failed first read says it could not be loaded, never "no class"', async () => {
@@ -198,7 +232,7 @@ describe('the board in the coach workspace', () => {
   it('Try again also sits beside "may be out of date" and the list stays', async () => {
     schedule = [async () => jsonResponse({ classes: [cls('a', '15:00', '16:00')] }), async () => jsonResponse({}, false)];
     await mount();
-    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await act(async () => { await jest.advanceTimersByTimeAsync(1500); document.dispatchEvent(new Event('visibilitychange')); });
     await act(async () => {});
     expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
     expect(board_()).toHaveTextContent('Class a');
@@ -211,7 +245,7 @@ describe('the board in the coach workspace', () => {
     ];
     await mount();
     await act(async () => {
-      document.dispatchEvent(new Event('visibilitychange'));
+      await jest.advanceTimersByTimeAsync(1500); document.dispatchEvent(new Event('visibilitychange'));
     });
     await act(async () => {});
     expect(scheduleCalls).toBe(2);
@@ -227,8 +261,8 @@ describe('the board in the coach workspace', () => {
       async () => jsonResponse({ classes: [cls('newest', '15:00', '16:00')] }),
     ];
     await mount();
-    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await act(async () => { await jest.advanceTimersByTimeAsync(1500); document.dispatchEvent(new Event('visibilitychange')); });
+    await act(async () => { await jest.advanceTimersByTimeAsync(1500); document.dispatchEvent(new Event('visibilitychange')); });
     await act(async () => {});
     expect(board_()).toHaveTextContent('Class newest');
     await act(async () => {
