@@ -167,11 +167,12 @@ describe('neither view while a read is out or failed', () => {
   });
 
   it('the schedule read failed: neither view, the strip names it, and no saying', () => {
-    render(<CoachFloorFocus {...dayProps([ENDED], {
+    // A day with no class here: with the schedule read, this is the saying's view.
+    render(<CoachFloorFocus {...dayProps([WEDNESDAY], {
       classBoard: buildClassBoard({ state: 'error', classes: [], accountId: ME, nowMs: NOW, titleOf }),
     })} />);
-    expect(screen.queryByText(BOARD_WORDS.timeOver)).not.toBeInTheDocument();
     expect(screen.queryByText('Hands up, chin down.')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 3 })).not.toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent(/today's classes/i);
   });
 

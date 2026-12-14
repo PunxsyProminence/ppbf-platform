@@ -2031,7 +2031,7 @@ export default function CoachWorkspace() {
 
   /* AFTER CLASS AND NO CLASS (CHALKBOARD-1 PR b2): the day from the same schedule read, nothing new.
      On a day with no class for this coach the board shows a saying (ruling 8): the quotes library is
-     read once, only when the board first needs it, as components/Chalkboard.tsx reads it; a failed
+     read once, only when the board, drawn on the dashboard tab, first needs it, as components/Chalkboard.tsx reads it; a failed
      read leaves the gym's own sayings. The line is picked once it has settled, with the gym's day in
      the seed, so it changes by the day and not between two looks. */
   const boardDay = buildBoardDay({
@@ -2050,7 +2050,7 @@ export default function CoachWorkspace() {
   const [quotesRead, setQuotesRead] = useState<{ settled: boolean; quotes: LibraryQuote[] | null }>({ settled: false, quotes: null });
   const quotesAsked = useRef(false);
   useEffect(() => {
-    if (boardView !== 'none' || quotesAsked.current) return;
+    if (boardView !== 'none' || activeTab !== 'dashboard' || quotesAsked.current) return;
     quotesAsked.current = true;
     void (async () => {
       let quotes: LibraryQuote[] | null = null;
@@ -2063,7 +2063,7 @@ export default function CoachWorkspace() {
       }
       setQuotesRead({ settled: true, quotes });
     })();
-  }, [boardView]);
+  }, [boardView, activeTab]);
   const sayingDay = gymDayIso(new Date(boardNowMs)) ?? '';
   const homeSaying = useMemo(
     () => (quotesRead.settled ? boardSaying(quotesRead.quotes, `coach-home-${sayingDay}`) : null),

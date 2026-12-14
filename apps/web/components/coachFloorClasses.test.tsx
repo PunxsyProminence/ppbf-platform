@@ -112,6 +112,10 @@ describe('which classes the board lists', () => {
   });
 });
 
+// Several, so a pick that is not held still would show.
+const QUOTES = ['Hard work beats talent.', 'Keep your hands up.', 'Stay first.', 'Breathe and move.', 'Finish the round.', 'Show up again.', 'Feet first.']
+  .map((quote_text, i) => ({ quote_text, speaker: `Boxer ${i + 1}`, shown: ['anywhere'] }));
+
 function jsonResponse(body: unknown, ok = true): Response {
   return { ok, status: ok ? 200 : 500, json: async () => body } as unknown as Response;
 }
@@ -131,7 +135,7 @@ describe('the board in the coach workspace', () => {
     accountPending = null;
     runsReply = null;
     quotesCalls = 0;
-    quotesReply = async () => jsonResponse({ ok: true, quotes: [{ quote_text: 'Hard work beats talent.', speaker: 'A boxer', shown: ['anywhere'] }] });
+    quotesReply = async () => jsonResponse({ ok: true, quotes: QUOTES });
     schedule = [];
     global.fetch = jest.fn(async (input: unknown) => {
       const url = String(input);
@@ -191,8 +195,9 @@ describe('the board in the coach workspace', () => {
   });
 
   /* CHALKBOARD-1 PR b2: after class and no class, as the workspace draws them from its own reads. */
-  it('with the session read still out, or failed with no earlier answer, and a class to come: neither view, and no quotes read', async () => {
-    schedule = [async () => jsonResponse({ classes: [cls('e', '13:00', '14:00'), cls('a', '16:00', '17:00')] })];
+  it('with the session read still out, or failed with no earlier answer: neither view, and no quotes read', async () => {
+    // Only an ended class: with the session read answered, this is the after view.
+    schedule = [async () => jsonResponse({ classes: [cls('e', '13:00', '14:00')] })];
     runsReply = () => new Promise<Response>(() => {});
     await mount();
     expect(board_()).not.toHaveTextContent(BOARD_WORDS.timeOver);
@@ -217,14 +222,15 @@ describe('the board in the coach workspace', () => {
     schedule = [async () => jsonResponse({ classes: [] })];
     await mount();
     expect(quotesCalls).toBe(1);
-    expect(board_()).toHaveTextContent('Hard work beats talent.');
-    expect(board_()).toHaveTextContent('— A boxer');
+    const picked = boardSaying(QUOTES, 'coach-home-2026-12-14');
+    expect(board_()).toHaveTextContent(picked!.line);
+    expect(board_()).toHaveTextContent(`— ${picked!.by}`);
     expect(screen.getByRole('heading', { level: 3, name: 'No class today' })).toBeInTheDocument();
     // A re-draw (the two-minute re-read and its clock) keeps the same line and reads the library no more.
     await act(async () => {
       await jest.advanceTimersByTimeAsync(3 * 60 * 1000);
     });
-    expect(board_()).toHaveTextContent('Hard work beats talent.');
+    expect(board_()).toHaveTextContent(picked!.line);
     expect(quotesCalls).toBe(1);
   });
 
