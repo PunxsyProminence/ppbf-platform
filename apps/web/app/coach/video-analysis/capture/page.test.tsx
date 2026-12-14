@@ -365,6 +365,30 @@ describe('FILMCAP-1: a failed upload keeps the recording', () => {
     );
   });
 
+  test('FILMCAP-1 "Choose a file instead" waits too, and the held file\'s error stays', async () => {
+    await holdOne();
+    const choose = screen.getByRole('button', { name: 'Choose a file instead' });
+    expect(choose).toHaveAttribute('aria-disabled', 'true');
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const opened = jest.spyOn(input, 'click');
+    fireEvent.click(choose);
+    expect(opened).not.toHaveBeenCalled();
+    expect(screen.getByTestId('held-panel')).toHaveFocus();
+    expect(screen.getByRole('alert')).toHaveTextContent('Service unavailable');
+    expect(uploads).toHaveLength(1);
+  });
+
+  test('FILMCAP-1 a held file sent again after the box moved on does not clear the other athlete\'s title', async () => {
+    await holdOne();
+    fireEvent.change(screen.getByLabelText(/which athlete/i), { target: { value: 'ath-2' } });
+    fireEvent.change(screen.getByLabelText(/what this is/i), { target: { value: 'Southpaw counters' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    });
+    await waitFor(() => expect(screen.queryByTestId('held-recording')).toBeNull());
+    expect((screen.getByLabelText(/what this is/i) as HTMLInputElement).value).toBe('Southpaw counters');
+  });
+
   test('FILMCAP-1 the saved file is named for Film Study, never shadow-capture', async () => {
     await holdOne();
     const clicked = stubSaveToPhone();

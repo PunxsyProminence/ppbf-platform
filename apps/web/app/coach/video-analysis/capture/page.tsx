@@ -33,6 +33,11 @@ import { CAPTURE_MAX_BLOB_BYTES } from '@/lib/capturePolicy';
 export default function FilmStudyCapturePage() {
   const [athletes, setAthletes] = useState<Array<{ athlete_id: string; full_name: string }>>([]);
   const [athleteId, setAthleteId] = useState('');
+  // Read by a late upload answer, which must not clear another athlete's title.
+  const athleteIdRef = useRef('');
+  useEffect(() => {
+    athleteIdRef.current = athleteId;
+  }, [athleteId]);
   const [title, setTitle] = useState('');
   const [uploaded, setUploaded] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -70,8 +75,11 @@ export default function FilmStudyCapturePage() {
     if (!response.ok) throw new Error(payload.error || 'The recording could not be uploaded.');
     setUploaded((count) => count + 1);
     // The title named that footage; the next recording starts without it,
-    // unless the coach has already typed a new one.
-    setTitle((current) => (current === subject.title ? '' : current));
+    // unless the coach has already typed a new one, or the box is now about
+    // another athlete (a held file sent again after the box moved on).
+    if (athleteIdRef.current === subject.athleteId) {
+      setTitle((current) => (current === subject.title ? '' : current));
+    }
   }
 
   const recorder = useCameraRecorder<{ athleteId: string; title: string }>({
@@ -364,7 +372,14 @@ export default function FilmStudyCapturePage() {
                   type="button"
                   className="btn btn--ghost"
                   disabled={phase !== 'idle' || busy || !athleteId}
+                  aria-disabled={held ? true : undefined}
                   onClick={() => {
+                    // Waits while a file is held, as Record does, so nothing
+                    // said about another file shows beside it (FILMCAP-1).
+                    if (held) {
+                      heldPanelRef.current?.focus();
+                      return;
+                    }
                     fileSubject.current = { athleteId, title };
                     fileInputRef.current?.click();
                   }}
