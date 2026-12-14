@@ -20,6 +20,10 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-14-007 | 2026-12-14 | Overwatch's application, NOT a new ruling of Jason's: App Overwatch's calls from the evening of 2026-12-14 UTC (drill cues as AI drafts, chalkboard reads, a late Next, the approval window) | App |  |  |
+| OD-2026-12-14-006 | 2026-12-14 | Work through the night, questions wait for the morning | PRIMARY |  | yes |
+| OD-2026-12-14-005 | 2026-12-14 | The coach floor screen | PRIMARY |  | yes |
+| OD-2026-12-14-004 | 2026-12-14 | Scenario C's week: "Sparring is Fri,", then "Yes, as shown" and "Yes, use it" | PRIMARY |  | yes |
 | OD-2026-12-14-003 | 2026-12-14 | Overwatch's application, NOT a new ruling of Jason's: AI decisions D1 to D31, settled by AI under his 2026-12-11 word, for his end review | App |  |  |
 | OD-2026-12-14-002 | 2026-12-14 | The new way of working: a new App Overwatch, an App build lane, a third-party review lane, one session per large job ("Yes, switch") | PRIMARY |  | yes |
 | OD-2026-12-14-001 | 2026-12-14 | Workouts and screens plan | PRIMARY |  | yes |
@@ -231,7 +235,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 | OD-2026-11-14-001 | 2026-11-14 | Jason approves all 131 FT1 drill drafts in PR #1923; they load on staging, then production on his click | PRIMARY |  | yes |
 | OD-2026-11-12-007 | 2026-11-12 | The FT1 drill drafts cover all eight weeks in one batch, and the Class plans page is built complete, so Jason can review the whole | PRIMARY |  | yes |
 | OD-2026-11-12-006 | 2026-11-12 | The FT1d drill-drafting brief is approved and lane FT1d-1 (Week 1) starts | PRIMARY |  | yes |
-| OD-2026-11-12-005 | 2026-11-12 | FT1c is "Class plans" for coaches and gym admins, and the FT1 drills are completed from AI drafts a coach approves: "A: Class plans (Rec.)"; "A: Coaches + admins (Rec.)"; "A: AI drafts, coach approves (Rec.)" | PRIMARY |  | yes |
+| OD-2026-11-12-005 | 2026-11-12 | FT1c is "Class plans" for coaches and gym admins, and the FT1 drills are completed from AI drafts a coach approves: "A: Class plans (Rec.)"; "A: Coaches + admins (Rec.)"; "A: AI drafts, coach approves (Rec.)" | PRIMARY | partly replaced by OD-2026-12-11-005 (ruling 3: a drafted drill field no longer waits for Jason or the head coach to approve it before it loads; two AI reviewers and staging do that check) (2026-12-14) | yes |
 | OD-2026-11-12-004 | 2026-11-12 | Cost is never a barrier to training; the adult $20 a month stays a suggested donation | PRIMARY |  | yes |
 | OD-2026-11-12-003 | 2026-11-12 | The public donation refund and cancellation policy uses the recommended terms (30 days, 3 business days, 5 business days) | PRIMARY |  | yes |
 | OD-2026-11-12-002 | 2026-11-12 | The adult $20 a month is a suggested donation, not a fee, on Stripe and on the website | PRIMARY |  | yes |
@@ -775,6 +779,86 @@ written to fix in two other files.
 What this file can shorten is only the first shape: a session about to assert a
 policy can now check whether one has been ruled. It cannot prevent the second,
 and should not try to.
+
+---
+
+## OD-2026-12-14-007 -- Overwatch's application, NOT a new ruling of Jason's: App Overwatch's calls from the evening of 2026-12-14 UTC (drill cues as AI drafts, chalkboard reads, a late Next, the approval window)
+
+**Provenance: App Overwatch's own calls**, not Jason's words, made under OD-2026-12-11-005. Source: STATUS.md in the App Overwatch working folder (REPORTED; read 2026-12-14).
+
+**For Jason's end review (an AI decision):**
+1. **Cues for five drills that have none** may go in as AI drafts, labelled as AI drafts and not tested on the floor, without a coach approving them first: Outside Control, Technique Hold Under Volume, Bag Work With Stated Purpose, Pad Round With Called Sequences, Support-Assisted Footwork. Two AI readers check them. A technique drill needs a cue before a workout that uses it can be issued (OD-2026-10-06-026 ruling 2). Two drills are left for a coach to write: Single-Arm Adaptation and Sensory-Adapted Cue Drill.
+
+**Technical calls:**
+2. The coach chalkboard may read the running class every 10 seconds while a class runs and the page is visible.
+3. A late "Next" that would move a class back is refused by the server; the press says which step it was made from (PR #2763, not merged when this was written).
+4. A production run waits for Jason's approval at most 40 minutes, then is cancelled with nothing deployed, because the Azure runner it uses lives 60 minutes (`infra/gh-runner/azure-runner.conf`, REPLICA_TIMEOUT_SECONDS=3600). The same commit and image are restarted when he is at the computer. Why it waits for him at all, when OD-2026-12-11-005 lets App Overwatch approve the gate: Claude Code's own permission check refused App Overwatch's approval of run 49201385701 on 2026-12-14, and App Overwatch does not work around it. This is a tool limit, not a change to his ruling.
+
+**Ruling:** none by Jason.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-14-006 -- Work through the night, questions wait for the morning: "keep going with the next five"
+
+**Provenance: PRIMARY.** Read by script from the workouts session's transcript `~/.claude/projects/C--Dev/8c16304f-b6b4-450b-ae22-24f77653dea7.jsonl`, line 2207 (2026-12-14 02:39:46.254 UTC, typed, origin human).
+
+**Jason (2026-12-14 02:39:46 UTC):** *"keep going with the next five and work all work oust i am going to bed if you have question save for morning and keep going"*
+
+**Ruling:** the workouts session writes the next five workouts and then all of them; it does not stop for questions that night, it saves them for the morning.
+
+**Not ruled here:** whether the same holds on other nights or for other sessions. App Overwatch and the two lanes applied it to their own questions that night (their reading).
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-14-005 -- The coach floor screen: "Chalkboard screen"
+
+**Provenance: PRIMARY.** Read by script from the third-party review lane's transcript `~/.claude/projects/C--Dev/ac0a6872-bc83-4a64-b6e5-1ad5f3103227.jsonl`, line 2142 (2026-12-14 02:32:59.938 UTC, typed, origin human), answering that lane's question at 02:29:48Z.
+
+**What was put to him (quoted):** "**Your picture, working:** the full dashboard, with dials, bags, chalkboard and corkboard." and "**The chalkboard is the screen:** the workout takes up most of the tablet, with the dials and one bag along the bottom." The lane recommended the second.
+
+**Jason (2026-12-14 02:32:59 UTC):** *"Chalkboard screen"*
+
+**Ruling:** the coach floor screen is built as the chalkboard screen: the workout takes most of the tablet. He chose the recommended option.
+
+**Not ruled here:** the details he was shown after his pick (the running-class view and the phone view, 02:33:16Z) and has not answered; the order the parts are built in (the lanes' own: today's class and its workout first).
+
+**Status:** recorded 2026-12-14 by PR. Being built by the CHALKBOARD-1 and BOARDCLASS-1 lanes.
+
+---
+
+## OD-2026-12-14-004 -- Scenario C's week: "Sparring is Fri,", then "Yes, as shown" and "Yes, use it"
+
+**Provenance: PRIMARY.** Read by script from two transcripts. The third-party review lane's, `~/.claude/projects/C--Dev/ac0a6872-bc83-4a64-b6e5-1ad5f3103227.jsonl`: line 1962 (2026-12-14 02:24:20.007 UTC) and line 2086 (02:28:08.973 UTC). The workouts session's, `~/.claude/projects/C--Dev/8c16304f-b6b4-450b-ae22-24f77653dea7.jsonl`: line 1804 (02:33:05.500 UTC). All three are typed (origin human).
+
+**What was put to him first (02:18:11Z, quoted):** "Scenario C schedules controlled sparring on Wednesday and constrained live work on Thursday. That conflicts with the "never on consecutive days" default, which a coach can override." Options: A (recommended) no live rounds on Thursday; B swap the Thursday and Friday evenings; C keep both, the coach overrides it athlete by athlete.
+
+**Jason (02:24:20 UTC):** *"Sparring is Fri,"* (none of the three options)
+
+**The rebuilt week he was then shown (02:27:30Z):**
+
+| Day | Morning | Evening |
+| --- | --- | --- |
+| Monday | 4-minute intervals; from month 11 they take turns with the sprints | New boxing skill |
+| Tuesday | Heavy lower-body strength | Refine on the bag |
+| Wednesday | Mobility and neck | One-way live work |
+| Thursday | Explosive upper-body strength | Pads and footwork, nothing live |
+| Friday | Off | Sparring |
+| Saturday | Restoration | Bag intervals and distance games |
+| Sunday | Rest and film | (none) |
+
+**Put to him (quoted):** "Approve the revised Scenario C schedule, with controlled sparring on Friday evening and constrained live work on Wednesday evening?" Options: A (recommended) "yes, as shown"; B "Friday is the only live night, and Wednesday evening becomes skill work".
+
+**Jason (02:28:08 UTC, review lane):** *"Yes, as shown"*. **Jason (02:33:05 UTC, workouts session, the same question):** *"Yes, use it"*
+
+**Ruling:** Scenario C's week is the table above: sparring on Friday evening, one-way live work on Wednesday evening, nothing live on Thursday. It replaces the Scenario C placing in decision D-PK63-4 (Jason, card, 2026-10-30: Thursday morning becomes restoration work, the sprint intervals move to a morning away from sparring; placed on Saturday morning by the Q-56 sign-off; both in `docs/backbone/DECISION_REGISTER.json`). Those register rows are not edited here.
+
+**Not ruled here:** Scenario B (unchanged); the youth sessions; the date the new week starts for any athlete.
+
+**Status:** recorded 2026-12-14 by PR. The workouts and plan days that follow it are in open PRs and are not loaded.
 
 ---
 
@@ -7285,6 +7369,8 @@ Lane L2b exports `requires_coach_authorization` as the Backbone has it: false on
 **Not ruled here:** when the drafts are due; the form the review takes; the other Backbone drills outside FT1 (the drill-library lane of OD-2026-11-10-003).
 
 **Status:** recorded 2026-11-12 by PR; FT1c and the drill-drafting lane are not built.
+
+**Status, 2026-12-14:** partly replaced by OD-2026-12-11-005 (ruling 3: a drafted drill field no longer waits for Jason or the head coach to approve it before it loads; two AI reviewers and staging do that check). The newer entry's own words: "B: AI will finish everything, review check with each other ect". Ruling 3's other parts stand: the drafts are marked as drafts and load as new drill versions.
 
 ---
 
