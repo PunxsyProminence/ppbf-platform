@@ -415,6 +415,8 @@ export default function SessionScriptLiveDelivery({
   // something here would be lost. The console stays and the clock stops at the last server reading.
   const [notLiveFor, setNotLiveForState] = useState<string | null>(null);
   const notLiveNow = useRef<string | null>(null);
+  // The End session panel: open or not. Declared here because the not-live state opens it.
+  const [settleOpen, setSettleOpen] = useState(false);
   // "Close this screen": its read, or a read that failed. Each time the line comes or goes it starts over.
   const [closeState, setCloseState] = useState<'idle' | 'reading' | 'unread'>('idle');
   const setNotLiveFor = useCallback((runId: string | null) => {
@@ -1179,9 +1181,18 @@ export default function SessionScriptLiveDelivery({
         setActionError(RUN_OUT_OF_DATE);
         return;
       }
+      // No run live and words typed here: they were never saved, so the console keeps them, with the
+      // form open, until "Close this screen" (OVERWATCH comment 7701544713 on #2783).
+      if (!closePressed && holdsTypingNow.current) {
+        // A finish still kept here answers for itself (landed or refused); no line over it.
+        if (finishKeptNow.current) return;
+        setSettleOpen(true);
+        setNotLiveFor(runIdNow.current);
+        return;
+      }
       onRunGone(RUN_GONE);
     },
-    [applyServerRun, onRunGone],
+    [applyServerRun, onRunGone, setNotLiveFor],
   );
 
   const resyncAfterNotLive = useCallback(async () => {
@@ -1366,9 +1377,9 @@ export default function SessionScriptLiveDelivery({
             void resyncAfterNotLive();
             if (body.action !== 'finish') return undefined;
             // A finish the session ended without (another tab or device, the idle close) loses what was
-            // entered when ending it. The console only says the session has ended and then goes, so the
-            // page's list names this finish too: not saved, or not known (round 17, reviewers A and B).
-            // The coach's notes themselves are never repeated there.
+            // entered when ending it. The console says the session has ended (typed words stay on screen
+            // until Close, LIVECLASS-1 PR b), so the page's list names this finish too: not saved, or not
+            // known (round 17, reviewers A and B). The coach's notes themselves are never repeated there.
             return landed === null
               ? unknownOffPage('Check this session under Finished sessions.')
               : `This tap did not end the session: ${goneWords(refusal.error)}. What was entered with it was not recorded.`;
@@ -1496,8 +1507,7 @@ export default function SessionScriptLiveDelivery({
   // ---- Finish / abandon -------------------------------------------------
   // Two steps on purpose: "End session" only opens the settle panel, and the
   // panel's own buttons name the outcome they record. A stray tap on the floor
-  // must never settle a session.
-  const [settleOpen, setSettleOpen] = useState(false);
+  // must never settle a session. (The panel's open state is declared above, with the not-live state.)
   const [blocksCompleted, setBlocksCompleted] = useState('');
   // WHICH BLOCKS WERE DONE (RUNS-1, 26C-F2). With this run's own plan on screen the coach ticks the
   // blocks done instead of typing a count. Without the plan (a plain session, or a plan that could
