@@ -535,7 +535,7 @@ function GearCatalogueConsole() {
                     {item.margin_percent !== null ? ` (${item.margin_percent}%)` : ''}
                   </strong>
                 </p>
-                <p className="mt-1 text-[11px] font-mono uppercase tracking-[0.12em] text-[var(--gray-dark)]">
+                <p className="mt-1 text-[length:var(--t-xs)] font-mono uppercase tracking-[0.12em] text-[var(--gray-dark)]">
                   {AVAILABILITY.find((option) => option.value === item.availability)?.label ?? item.availability}
                   {item.checkout_url ? <> &middot; Checkout link: {item.checkout_url}</> : null}
                 </p>
