@@ -7,9 +7,10 @@ import { apiBase } from '@/lib/apiBase';
 import { startClassSession, unconfirmedStartWords } from '@/src/client/startClassSession';
 import { defaultClassChoice } from '@/src/shared/sessionClassChoice';
 import { STEP_WORDS, type BoardPlan, type StepsBoardView } from '@/src/lib/coachBoardSteps';
-import { BOARD_WORDS, type ClassBoardView } from '@/src/lib/coachBoardClasses';
+import { BOARD_WORDS, boardDayView, nextClassWords, type BoardDay, type ClassBoardView } from '@/src/lib/coachBoardClasses';
 import { holdsUnsetMinutes } from '@/src/lib/sessionScriptWords';
 import {
+  BoardMessage,
   BrassButton,
   ClassBoard,
   ConnectionStrip,
@@ -183,6 +184,10 @@ export interface CoachFloorFocusProps {
   readonly onRetryReads?: () => void;
   /** Those reads are still out: the strip's button says "Trying again..." and is off. */
   readonly readsRetrying?: boolean;
+  /** The day for this coach, from the schedule read (src/lib/coachBoardClasses.ts `buildBoardDay`); null until known. */
+  readonly day?: BoardDay | null;
+  /** The saying for a day with no class (ruling 8), picked once the quotes read has settled; null until then. */
+  readonly saying?: { line: string; by?: string } | null;
 }
 
 export type RegisterMark = 'present' | 'absent' | 'excused';
@@ -321,6 +326,8 @@ export default function CoachFloorFocus({
   stepsPlan = null,
   onRetryReads,
   readsRetrying = false,
+  day = null,
+  saying = null,
 }: CoachFloorFocusProps) {
   /* START A SESSION, ONE TAP (Jason 2026-10-12, "allow a plain session"; issue #1523, Q2 A).
      With no live session, the tap asks which plans the gym has: none, and it starts a plain
@@ -530,11 +537,29 @@ export default function CoachFloorFocus({
   }
   const stale = sessionLive && liveRead ? { at: liveRead.readAt, failed: liveRead.mayBeOld } : undefined;
 
+  /* AFTER THE COACH'S LAST CLASS, AND A DAY WITH NO CLASS (CHALKBOARD-1 PR b2). Only once the session
+     read has answered with none running, the schedule and the account are read, and no class of the
+     coach's is left today: a read still out or failed is never taken for "no class". */
+  const dayView = boardDayView({
+    sessionLoaded: sessionState === 'loaded',
+    sessionLive,
+    scheduleLoaded: classBoard?.state === 'loaded',
+    accountLoaded: accountRead === 'loaded',
+    day,
+  });
+  const endedClass = dayView === 'after' ? day?.ended ?? null : null;
+  // One sentence for the day, the clock's own.
+  const daySentence = face?.kind === 'none' ? face.say ?? W.noClassToday : W.noClassToday;
+  const nextLine = day?.next ? `${nextClassWords(day.next)}. ${day.next.workout}.` : undefined;
+
   const title = sessionLive
     ? shownClass?.title ?? (liveRead?.openGym ? HOME.openGym : HOME.classRunning)
-    : shownClass?.title ?? (classBoard?.state === 'error' ? W.classNotRead : HOME.floor);
-  // The workout is named once, by the steps' own heading (#2760's words), not again here.
-  const sub = shownClass?.time || undefined;
+    : endedClass?.title ?? shownClass?.title ?? (classBoard?.state === 'error' ? W.classNotRead : HOME.floor);
+  // The workout is named once, by the steps' own heading (#2760's words), not again here. After
+  // class it is named with the time, and only when there was one (Overwatch, change 4).
+  const sub = endedClass
+    ? endedClass.workout === BOARD_WORDS.noWorkout ? endedClass.time : `${endedClass.time}. ${endedClass.workout}`
+    : shownClass?.time || undefined;
 
   const blockById = new Map(blocks.map((block) => [block.block_id, block]));
   const stepLines = stepsBoard && stepsBoard.steps.length > 0 ? (
@@ -688,7 +713,15 @@ export default function CoachFloorFocus({
             }
             strip={strip}
           >
-            {readingsOpen ? readingsList : (
+            {readingsOpen ? readingsList : dayView ? (
+              /* After class the clock says the day's sentence; on a day with no class it stands under the saying (ruling 8). */
+              <BoardMessage
+                heading={dayView === 'after' ? BOARD_WORDS.timeOver : daySentence}
+                level={3}
+                saying={dayView === 'none' ? saying : null}
+                line={nextLine}
+              />
+            ) : (
               <div className="cb-home__plan">
                 {shownLine?.cancelled && <p className="cb-home__warn">{BOARD_WORDS.cancelled}</p>}
                 {shownLine?.otherCoach && <p className="cb-home__line">{BOARD_WORDS.otherCoach}</p>}
@@ -735,7 +768,8 @@ export default function CoachFloorFocus({
           {face && <Stopwatch face={face} paused={sessionLive && sessionPaused} stale={stale} variant="bar" />}
           <div className="cb-dials" ref={dials}>
             <Dial label={HOME.readings} reading={readingsDial} note={readingsNote} onPress={() => openReadings('dial')} />
-            <Dial label={HOME.seats} reading={seatsDial} />
+            {/* No seats to count after the last class or on a day with none; the clock says why. */}
+            {!dayView && <Dial label={HOME.seats} reading={seatsDial} />}
           </div>
           {/* The list without the dial: the phone hides the dials while a class runs. */}
           <button type="button" ref={moreButton} className="cb-chalk-btn cb-home__more" onClick={() => openReadings('more')} aria-expanded={readingsOpen}>{HOME.readingsList}</button>
