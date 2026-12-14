@@ -20,6 +20,15 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-14-016 | 2026-12-14 | A session of its own for the home page and the website | PRIMARY |  | yes |
+| OD-2026-12-14-015 | 2026-12-14 | Release of main `794bd80b` to production, his approval clicks given to App Overwatch for it, and the drill and workout loads | PRIMARY |  | yes |
+| OD-2026-12-14-014 | 2026-12-14 | Jason: release when ready; from now on research common practice, check it with ChatGPT, both bring outside sources | PRIMARY |  | yes |
+| OD-2026-12-14-013 | 2026-12-14 | Jason: releases go out in small batches | PRIMARY |  | yes |
+| OD-2026-12-14-012 | 2026-12-14 | Jason: workout cards open level by level down to the science, with Shadow on the deepest page | PRIMARY |  |  |
+| OD-2026-12-14-011 | 2026-12-14 | Jason: the slip line in The Long Road is corrected too, in the shorter jab-only wording | PRIMARY |  |  |
+| OD-2026-12-14-010 | 2026-12-14 | Jason: three Phase 1 workout questions, the recommended answer on each | PRIMARY |  |  |
+| OD-2026-12-14-009 | 2026-12-14 | Overwatch's application, NOT a new ruling of Jason's: a coach may open the Cleared Tonight list, read only, showing nothing a coach cannot already open | App |  |  |
+| OD-2026-12-14-008 | 2026-12-14 | Overwatch's application, NOT a new ruling of Jason's: Scenario C's day roles for the new week (Wednesday reinforcement, Thursday primer, Friday live or sparring anchor) | App |  | yes |
 | OD-2026-12-14-007 | 2026-12-14 | Overwatch's application, NOT a new ruling of Jason's: App Overwatch's calls overnight, 2026-12-14 02:59Z to 06:47Z (drill cues before a coach has approved them, chalkboard reads, a late Next, the approval window) | App |  |  |
 | OD-2026-12-14-006 | 2026-12-14 | Work through the night, questions wait for the morning | PRIMARY |  | yes |
 | OD-2026-12-14-005 | 2026-12-14 | The coach floor screen | PRIMARY |  | yes |
@@ -587,10 +596,10 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 | OD-2026-09-25-001 | 2026-09-25 | A session note is retractable from the coach's view | PRIMARY |  |  |
 | OD-2026-09-21-001 | 2026-09-21 | Claude builds, ChatGPT designs and enforces standards; product direction; minors' limits are coach-set data | PRIMARY | partly replaced by OD-2026-09-28-001 (the role items) (2026-11-11); partly replaced by OD-2026-09-26-001 (the third numbered item) (2026-11-11); partly replaced by OD-2026-09-28-003 (the storage and ledger duties given to ChatGPT) (2026-11-11) |  |
 | OD-2026-09-19-002 | 2026-09-19 | Open assigned work keeps its drill instruction after the gym retires the drill | PRIMARY |  |  |
-| OD-2026-09-19-001 | 2026-09-19 | Drills are progressive instructional objects (W-D4 product ruling) | PRIMARY |  |  |
+| OD-2026-09-19-001 | 2026-09-19 | Drills are progressive instructional objects (W-D4 product ruling) | PRIMARY | partly replaced by OD-2026-12-14-012 (the depth only: workout and drill cards go five levels deep, not three; the other rules stand) (2026-12-14) |  |
 | OD-2026-09-18-001 | 2026-09-18 | Every new assignment and Coach Card is built from an active operational drill | PRIMARY |  |  |
 | OD-2026-09-17-001 | 2026-09-17 | Athlete active-learning visibility for reference drills | PRIMARY |  |  |
-| OD-2026-09-16-001 | 2026-09-16 | Hybrid reference / operational drill model | PRIMARY |  |  |
+| OD-2026-09-16-001 | 2026-09-16 | Hybrid reference / operational drill model | PRIMARY | partly replaced by OD-2026-12-14-012 (clause 4, evidence only: on the fifth level athletes see paper titles and links; internal claim numbers and provenance stay hidden) (2026-12-14) |  |
 | OD-2026-09-15-001 | 2026-09-15 | `pilot.drill_cues.source_ref` is optional authoring lineage, not a wording citation | PRIMARY |  |  |
 | OD-2026-08-29-008 | 2026-08-29 | `pilot.waivers.status` is measured before it is constrained | PRIMARY |  |  |
 | OD-2026-08-29-007 | 2026-08-29 | A nomination is deleted with the athlete it names | PRIMARY |  |  |
@@ -779,6 +788,194 @@ written to fix in two other files.
 What this file can shorten is only the first shape: a session about to assert a
 policy can now check whether one has been ruled. It cannot prevent the second,
 and should not try to.
+
+---
+
+## OD-2026-12-14-016 -- A session of its own for the home page and the website
+
+**Provenance: PRIMARY.** Typed in the App Overwatch chat 2026-12-14 13:22:20 UTC (transcript `23f04082-d517-404d-9aa8-0b522f48ae38.jsonl`, line 9704).
+
+**Jason:** *"Give me a thread specifically to work on the home page and website"*
+
+**Ruling:** one session works only on the home page and the public website.
+
+**Applied by App Overwatch:** it reviews the live site, shows him choices, and builds after he picks. The App build lane reads its changes; App Overwatch merges and releases them.
+
+**Not ruled here:** any design, wording or page list.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-14-015 -- Release of main `794bd80b` to production, his approval clicks given to App Overwatch for it, and the drill and workout loads: "Yes, all four"
+
+**Provenance: PRIMARY.** Typed in the App Overwatch chat 2026-12-14 (transcript `23f04082-d517-404d-9aa8-0b522f48ae38.jsonl`).
+
+**Jason (12:44:20 UTC, line 8682):** *"I give you permission to and the click just like last over watch"*
+
+**Ruling 1:** App Overwatch presses the production approvals for this release, after checking the environment, the branch and the commit, with his words in the approval comment.
+
+**Asked next:** "does your permission cover the four approvals for today's loads too, yes to all four, or will you click those yourself?"
+
+**Jason (12:55:18 UTC, line 8983):** *"Yes, all four"*
+
+**Ruling 2:** the same for the four load approvals of that day: a practice run and a real run for drills, and for workouts. All four are used.
+
+**What was done (OBSERVED by App Overwatch the same day):**
+- Migration run 49289188565, then `deploy-production` run 49289726713, success 12:52 UTC, digest `sha256:1416bc3cc60706666b442445347b040bfa0d9abc129d6b0f5f106db97f0460b2`.
+- Drills, real run 49292544103: 131 new versions, 452 unchanged, 0 refused.
+- Workouts, real run 49301529702: 43 new versions, 101 unchanged, 0 refused.
+
+**Not ruled here:** any later release or load. Each needs his own new words.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-14-014 -- Jason: release when ready; from now on research common practice, check it with ChatGPT, both bring outside sources
+
+**Provenance: PRIMARY.** Typed in the App Overwatch chat 2026-12-14, 18:27:29 UTC (transcript `23f04082-d517-404d-9aa8-0b522f48ae38.jsonl`, line 12572).
+
+**Jason:** *"release as soon as your ready and in the future use the common practice we research with buid thing slike this, validate how you will do it with chat gpt and both look for outside sorces to prove the best way"*
+
+**Ruling 1:** main `c9b102a5` may go to production as soon as App Overwatch is ready. One release, not a standing permission. It went live the same day: `deploy-production` run 49362032992, success 18:41 UTC, digest `sha256:f3aa7ce52141e05056d5d934c3fc5d291da990b9614ff67556297cb6c5742771`, no migrations. App Overwatch pressed the approval after he had not clicked for a minute (his 60-second word of 2026-11-24).
+
+**Ruling 2:** for things like this, App Overwatch first looks up how it is commonly done, checks the approach with ChatGPT, and both bring outside sources.
+
+**Applied:** own search `reviews/RELEASE-PRACTICE-overwatch-side-2026-12-14.md`; ChatGPT's separate answer through the review lane, `reviews/third-party/RELEASE-PRACTICE-2026-12-14.md`. ChatGPT then challenged a draft, and all seven of its changes were taken in. The routine is `setup/RELEASE_ROUTINE.md` in the App Overwatch working folder: about five changes, stop at ten; Monday to Thursday before about 3 PM Eastern, never during a class; the same short check on staging and on the live site; go back first, fix after; no release without a tested way back. The numbers are App Overwatch's judgment; no outside source gives one.
+
+**Found while checking:** `deploy-production.yml` refuses every commit but main's newest, so its `allow_rollback` option cannot take an older release back. The repair is a build job (GOBACK-1).
+
+**Not ruled here:** whether App Overwatch may go back to an older release without asking first (put to him 2026-12-14, not answered when this was written); a fixed release size, schedule or watching time; whether every small technical choice needs this check (read here as: how we build, release and run things, not each line of code).
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-14-013 -- Jason: releases go out in small batches
+
+**Provenance: PRIMARY.** Typed in the App Overwatch chat 2026-12-14, 15:27:57 UTC (transcript `23f04082-d517-404d-9aa8-0b522f48ae38.jsonl`, line 11925).
+
+**Jason:** *"remeber we release in smal batches"*
+
+**Ruling:** releases go out in small batches.
+
+**Applied by App Overwatch:** the release then being prepared was closed at main `c9b102a5` (22 changes already merged; `deploy-production.yml` releases only main's newest commit, so merged changes cannot be split). From then on about five changes are merged, then merging stops until that batch is tested, staged and released. The number five is App Overwatch's working size, not his.
+
+**Not ruled here:** an exact number of changes per release.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-14-012 -- Jason: workout cards open level by level down to the science, with Shadow on the deepest page
+
+**Provenance: PRIMARY.** Typed in the App Overwatch chat 2026-12-14 13:58:19 UTC (transcript `23f04082-d517-404d-9aa8-0b522f48ae38.jsonl`, line 10433), then four questions on one card, answered 14:18:33 UTC (line 10633).
+
+**Jason:** *"in these work outs is it nested? i would like the cards for athlete and coach view to start with simple drill names, the be able open up into greater detail, multi level deep until it get real nitty gritty into the science strategy neuro and physologic response and development. The Original Rabit Hole design, with the deeps page having the research shadow there to answer questions and if it doesnt have the sourced answer generates a research requirement, ask questions"*
+
+**His answers:**
+1. Depth ("Five levels (Recommended)" or "Five, then endless links"): *"my goal is a compinatio of those two, A that ends up pointing them in the direction where they would continue research outside the app"*. Applied as: five fixed levels, the last one ending with where to keep researching outside the app.
+2. Wording ("Two versions (Recommended)" or "One version"): *"B shadow is there to simplify"*. One text for everyone; Shadow simplifies on request.
+3. Own progress ("Science first (Recommended)" or "Blend both in"): *"Blend both in"*. The science page also shows the athlete's own record.
+4. Start with: none of the options picked; *"whats an ETA on this validate my responses and ourt plan off chat gpt tod od this"*.
+
+**Changes:** OD-2026-09-19-001 set three levels and "Do NOT build unlimited recursive nesting". The three-level limit is replaced by five. Its other rules stand: safety stays visible at every level, reading does not log, complete or change progression, and the instruction stays on the reference drill. OD-2026-09-16-001 clause 4 kept evidence off athletes' screens: on level 5, athletes now see paper titles and links, because answer 1 points them to research outside the app. Internal claim numbers and other internal provenance stay hidden.
+
+**Unchanged:** validated lessons and patterns about an athlete are staff only (OD-2026-10-17-022); only the office and the asker read a child's or parent's filed question (OD-2026-10-13-018).
+
+**Third-party check (two separate ChatGPT chats and the review lane, 2026-12-14):** no answer reversed. Applied by App Overwatch, under "AI will finish everything" (OD-2026-12-11-005): the simpler version of a page is written once by Shadow, read by two reviewers and saved, and no child's age goes to the AI; the athlete's own record sits in its own block below the science, counts only, with no comparison and no claim of cause; Phase 1 first.
+
+**Parents (AI decision, the protective option):** a parent sees only what the parent pages already show. The app refuses parents the tries record, and no ruling opens it. Jason can open it.
+
+**Status:** plan checked and corrected (`RABBITHOLE-1`). Piece 1 may start. Not built.
+
+---
+
+## OD-2026-12-14-011 -- Jason: the slip line in The Long Road is corrected too, in the shorter jab-only wording
+
+**Provenance: PRIMARY.** Typed in the workouts session 2026-12-14. Asked: "Should the slip line in The Long Road be corrected too: yes, correct it, or leave the book?" Jason (12:54:39 UTC): **"Yes, correct it"**. Then asked: "Should I use the shorter jab-only wording for the book line: yes, shorter, or keep it as is?" Jason (13:28:03 UTC): **"Yes, shorter"**.
+
+**Ruling:** The Long Road, part 6, table 4.3, one row:
+- Was: "Slip outside (to your lead side) | Cross | Cross-lead hook | Long-mid"
+- Now: "Slip outside a jab (to your rear side) | Cross | Cross-lead hook | Long-mid"
+
+It is for two boxers in the same stance. It matches the two drill corrections in OD-2026-12-14-010.
+
+**Where the book stands:** the frozen original (sha256 `f24667216fcd20a83d198ec11515fb9db4c8be831d958d3cb5a9c5fbce335d97`) is not changed. The corrected copy has sha256 `b894f0c3f2219fa706fb2d80563cbf1e43a9abf5b33715c8bec601280eef85cd`; only that row differs. Work taken from the frozen book uses this corrected row, not the old one. The repo texts that quote the old row (`docs/content-review/lane2-drills/long-road-part-6.md`, `long-road-part-9b.md`) stay as they are: they are quotes of the source at that time.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-14-010 -- Jason: three Phase 1 workout questions, the recommended answer on each
+
+**Provenance: PRIMARY.** Typed in the workouts session 2026-12-14 12:01:20 UTC. Asked: "Do you accept A on all three, or do you want to answer each one?" Jason: **"Yes, all three"**.
+
+**What he accepted:**
+1. **The drill "Slip-and-counter pairs" (`drl_b97ad47142a90d`), step 3, is corrected.** New text: "off the slip to the rear-hand side (outside the jab) a cross; off the slip to the lead-hand side (inside) a lead hook to the body". This is for two boxers in the same stance. The old text had the two sides the other way round.
+2. **The short finisher stays in Scenario B weeks 1 to 8:** four or five hard efforts (20 s on, 10 s off), the full eight from week 9.
+3. **Filming of bag work and sparring uses the gym's own phones or tablets only.** Clips are watched on the spot, then deleted, or put in the app if the coach wants to keep one. Not the athlete's phone and not the coach's.
+
+**Added the same day, RULED BY JASON, his word.** Typed in the app build lane 2026-12-14 12:43:19 UTC: **"A"**. The question: should "Combination Slip out - 2 - 3 - pivot" (`drl_c9cf91e3139518`) get the same side correction? A (recommended): "Partner throws a jab; athlete slips outside to the rear-hand side." B: leave it. Both drills change in one PR (#2786).
+
+**Consequences:** the sparring page gains one sentence, "Put the clip in the app for Sunday, or delete it before you leave." (PR #2748). The drill text loads as a new version of that drill, in its own small PR. The finisher pages needed no change. The consent rulings for filming are unchanged (OD-2026-10-04-003, OD-2026-10-05-016, -021, -022).
+
+**Told to him after the answer:** the old slip side came from The Long Road, part 6, table 4.3, whose row names no punch. Whether the book line is corrected too is a separate question to him and is not ruled here.
+
+**Status:** recorded 2026-12-14 by PR. Not loaded in the app yet.
+
+---
+
+## OD-2026-12-14-009 -- Overwatch's application, NOT a new ruling of Jason's: a coach may open the Cleared Tonight list, read only, showing nothing a coach cannot already open
+
+**Provenance: App Overwatch's own call**, not Jason's words, made under OD-2026-12-11-005 on 2026-12-14, on a question from the app build lane (finding 18B-F7). The third-party review lane read it the same way and asked App Overwatch to confirm. No earlier entry was found that rules who opens this list (searched: "cleared tonight", "clearance list", "waiver").
+
+**The question:** may coaches open the Cleared Tonight list (`admin/waiver-status`)? Today its route admits the office only (`waiver-status/route.ts:22` at `794bd80b`). It shows holds, medical clearance, waivers, photo and media consent and open violations for the whole roster.
+
+**The call: yes, read only, with limits.**
+1. A coach sees only facts a coach can already open one athlete at a time. The build's plan proves each field by file and line; a field without that proof is left out by the server, not only hidden on the screen.
+2. Recording or withdrawing a waiver on this screen stays with the office (OD-2026-10-12-009): the buttons and the form are not on a coach's view. The write behind them is the shared intake path, which already admits a coach (`intake/domain-upsert/route.ts:64` at `794bd80b`); that does not change.
+3. Only a coach of that gym, live athletes only. Parents, athletes, staff and volunteers stay refused.
+4. The list still stops nobody from training (OD-2026-11-19-023).
+
+**Why:** a coach of a gym reads and acts on every athlete of that gym (OD-2026-10-11-007, OD-2026-10-12-016), and coaches and the office both set medical clearance (OD-2026-11-19-003 ruling 1).
+
+**Also decided the same way, for Jason's end review:** five small audit findings stay as they are: families do not see the coach's block review (22B-F4); no email for a recognition (23F-F4); no screen names the standard a recognition was for (25B-F10); a behavior note is not linked to a posted standard (25B-F8); changing a gym drill's cues changes what old assignments show (26A-F1).
+
+**On his list:** D32 (this list) and D33 (the five small ones) in `reviews\third-party\AI-DECISIONS-2026-12-11.md`, beside D1 to D31 of OD-2026-12-14-003.
+
+**How to undo it:** put the route's role list and the page's gate back to the office only.
+
+**Status:** recorded 2026-12-14 by PR. Not built yet.
+
+---
+
+## OD-2026-12-14-008 -- Overwatch's application, NOT a new ruling of Jason's: Scenario C's day roles for the new week (Wednesday reinforcement, Thursday primer, Friday live or sparring anchor)
+
+**Provenance: App Overwatch's own call**, not Jason's words, made under OD-2026-12-11-005, because OD-2026-12-14-004 moved Scenario C's sparring to Friday and left the day roles open. Proposed by the workouts session, checked by the third-party review lane, agreed by App Overwatch (2026-12-14). Proposal: `Documents\PPBF-overwatch\workouts-and-floor\SCENARIO-C-DAY-ROLES-2026-12-14.md`.
+
+**For Jason's end review (an AI decision):** the old roles were his own card (D-OQ54 in `docs/backbone/DECISION_REGISTER.json`, option A). Three of the seven change:
+
+| Day | Old role (D-OQ54) | Role now |
+| --- | --- | --- |
+| Monday | hard skill | hard skill |
+| Tuesday | reinforcement | reinforcement |
+| Wednesday | live or sparring anchor | **reinforcement** |
+| Thursday | reinforcement | **primer** |
+| Friday | reinforcement | **live or sparring anchor** |
+| Saturday | optional support | optional support |
+| Sunday | off day | off day |
+
+**Why (from DOC-027 as stored in `seed_training_tracks.csv`; DOC-027 itself was not opened):** the roles follow the sessions. One-way live work keeps the role it had when it sat on Thursday; sparring takes the anchor role with it to Friday; the source's own order puts a primer just before the sparring anchor. The role does not change the contact level: both live sessions stay controlled_sparring.
+
+**The weak point:** a primer should be low in volume, and Thursday is 70 + 75 minutes. The workout was not changed. The other choice was "reinforcement".
+
+**Effect in the app:** none found. `day_role` is read only by the content export script and its test (code search at `74e70cd5`). It is stored on two workout pages: Wednesday `wtp_c4ce7036fc104d` (PR #2762) and Thursday `wtp_43010f10a6b0b3` (PR #2758).
+
+**Not ruled here:** Scenario B; any change to the Thursday workout. The register row is not edited here.
+
+**Status:** recorded 2026-12-14 by PR.
 
 ---
 
@@ -20010,6 +20207,8 @@ ruling; each is open to the owner's correction. The owner approved this split
      OD-2026-09-16-001 clause 5? No reference row has ever been superseded, so
      this is latent.
 
+**Status, 2026-12-14:** partly replaced by OD-2026-12-14-012 (the depth only: workout and drill cards go five levels deep, not three; the other rules stand). The newer entry's own words: "multi level deep until it get real nitty gritty"
+
 ---
 
 ## OD-2026-09-18-001 -- Every new assignment and Coach Card is built from an active operational drill
@@ -20336,6 +20535,8 @@ source, migration, review and release gates.
 
 **MIGRATIONS: NONE.** This entry records the ratified decision only. No source,
 schema, seed, workflow, runtime or production change is authorized by this PR.
+
+**Status, 2026-12-14:** partly replaced by OD-2026-12-14-012 (clause 4, evidence only: on the fifth level athletes see paper titles and links; internal claim numbers and provenance stay hidden). The newer entry's own words: "pointing them in the direction where they would continue research outside the app"
 
 ---
 
