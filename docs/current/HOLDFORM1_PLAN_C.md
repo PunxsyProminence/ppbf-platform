@@ -148,3 +148,17 @@ This suite cannot run in this sandbox (no Postgres); CI's pg shard runs it.
 ## Size
 
 About 150 to 200 changed lines outside tests across the five source files.
+
+## After GO (OVERWATCH comment 7684255905)
+
+- Question A: option 1, screen only. No server dedupe, no request key.
+- 5B-F5: a server error (500 and up), or a success that comes back unreadable, is read again like a
+  dropped connection. A refusal the server explains (400 to 499) keeps its own words.
+- 20G-F6: the second coach's typing must stay until they leave it. On main it did not: the page keys
+  each return plan block by its plan id (`app/coach/athlete-safety/page.tsx:861`). When the re-read
+  after the refusal shows the first coach's plan, the block remounts and its draft is gone. So the
+  page now holds a refused start's typing for each injury of the athlete on screen. It is dropped when
+  the athlete changes. The block shows that typing under the plan that won, in the same fields,
+  with no Save button and a "Clear what I typed" button.
+- Added to the allowlist for that point: `apps/web/components/ReturnPlanBlock.tsx`,
+  `apps/web/app/coach/athlete-safety/page.tsx` and its `page.test.tsx`. No open PR touches them.

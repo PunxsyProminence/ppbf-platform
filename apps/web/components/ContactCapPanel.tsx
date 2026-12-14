@@ -91,6 +91,8 @@ export default function ContactCapPanel({ athleteId, athleteName, openAtStart = 
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
+  // What a read after a save with no clear answer found (HOLDFORM-1 PR c, 5B-F5).
+  const [checked, setChecked] = useState<{ text: string; alert: boolean } | null>(null);
   // Each read gets a number; only the newest read of an OPEN panel may land.
   // A reply that arrives after the coach closed the panel, or after a newer
   // read started, is dropped -- so a panel never reopens itself.
@@ -105,11 +107,17 @@ export default function ContactCapPanel({ athleteId, athleteName, openAtStart = 
     setNote(cap?.note ?? '');
   }, []);
 
-  const read = useCallback(async () => {
+  // With `sent`, this is the read after a save with no clear answer: it opens
+  // nothing, and says what the record shows. The form is refilled only when
+  // the cap in force is what was sent; a failed read leaves the screen as it
+  // was. Never "saved" or "not saved" on a guess.
+  const read = useCallback(async (sent?: { stage: string | null; count: number | null; note: string }) => {
     const ticket = latestRead.current + 1;
     latestRead.current = ticket;
-    isOpen.current = true;
-    setReading({ state: 'loading' });
+    if (!sent) {
+      isOpen.current = true;
+      setReading({ state: 'loading' });
+    }
     const landed = () => isOpen.current && latestRead.current === ticket;
     try {
       const response = await fetch(
@@ -128,15 +136,30 @@ export default function ContactCapPanel({ athleteId, athleteName, openAtStart = 
       ) {
         throw new Error('unreadable');
       }
+      if (sent) onSaved?.();
       if (!landed()) return;
       const cap = payload.cap as CapRow | null;
       setReading({ state: 'loaded', cap, history: payload.history as CapRow[] });
-      fillForm(cap);
+      const same = !sent || (cap
+        ? cap.highest_allowed_stage === sent.stage && cap.max_hard_open_sessions_per_7_days === sent.count && cap.note === sent.note
+        : sent.stage === null && sent.count === null);
+      if (same) fillForm(cap);
+      if (sent) {
+        setChecked(same
+          ? { alert: false, text: 'The save got no clear answer, so the screen read the cap again: the cap in force is the one you sent.' }
+          : { alert: true, text: 'The save got no clear answer, so the screen read the cap again: the cap in force is not the one you sent. '
+            + 'It is shown above, and what you typed is still in the form.' });
+      }
     } catch {
+      if (!landed()) return;
       // Unknown is never shown as "no cap set".
-      if (landed()) setReading({ state: 'unavailable' });
+      if (!sent) setReading({ state: 'unavailable' });
+      else {
+        setChecked({ alert: true, text: 'The save got no clear answer, so it is not known whether the cap saved, and the screen could not read it again. '
+          + 'Check the cap before you save it again.' });
+      }
     }
-  }, [athleteId, fillForm]);
+  }, [athleteId, fillForm, onSaved]);
 
   // A panel for the athlete a coach picked on Sparring and Limits opens at
   // once (lane AS-5, #2131 QR3 = A); every other panel waits for its button.
@@ -148,6 +171,7 @@ export default function ContactCapPanel({ athleteId, athleteName, openAtStart = 
 
   const toggle = useCallback(() => {
     setRefusal(null);
+    setChecked(null);
     if (isOpen.current) {
       isOpen.current = false;
       setReading({ state: 'closed' });
@@ -159,6 +183,7 @@ export default function ContactCapPanel({ athleteId, athleteName, openAtStart = 
   const save = useCallback(
     async (clear: boolean) => {
       setRefusal(null);
+      setChecked(null);
       const trimmed = sessions.trim();
       let count: number | null = null;
       if (!clear && trimmed !== '') {
@@ -172,6 +197,11 @@ export default function ContactCapPanel({ athleteId, athleteName, openAtStart = 
         }
       }
       setBusy(true);
+      // A refusal the server explains (400 to 499) keeps its own words. No
+      // clear answer -- the connection or the server failed (500 and up), or a
+      // success came back unreadable -- is read again. The note is compared as
+      // the server keeps it, trimmed.
+      const sent = { stage: clear || stage === '' ? null : stage, count, note: clear ? '' : note.trim() };
       try {
         const response = await fetch(`${apiBase()}/api/pilot/coach/athlete-contact-caps`, {
           method: 'POST',
@@ -185,6 +215,10 @@ export default function ContactCapPanel({ athleteId, athleteName, openAtStart = 
           }),
         });
         const payload = (await response.json().catch(() => null)) as { ok?: unknown; error?: unknown } | null;
+        if (response.status >= 500 || (response.ok && payload?.ok !== true)) {
+          await read(sent);
+          return;
+        }
         if (!response.ok || !payload || payload.ok !== true) {
           setRefusal(refusalWords({ error: payload?.error, status: response.status }, {}, 'The cap was not saved. Try again.'));
           return;
@@ -195,7 +229,7 @@ export default function ContactCapPanel({ athleteId, athleteName, openAtStart = 
         // the panel, and a save must never reopen what the coach closed.
         if (isOpen.current) await read();
       } catch {
-        setRefusal('The cap was not saved — the connection failed. Nothing changed.');
+        await read(sent);
       } finally {
         setBusy(false);
       }
@@ -339,6 +373,12 @@ export default function ContactCapPanel({ athleteId, athleteName, openAtStart = 
                   </p>
                   <p className="t-body mt-[var(--s1)]" style={{ fontSize: 'var(--t-md)' }}>{refusal}</p>
                 </div>
+              ) : null}
+
+              {checked ? (
+                <p className="t-body mt-[var(--s3)] font-semibold" role={checked.alert ? 'alert' : 'status'}>
+                  {checked.alert ? <span aria-hidden="true">▲ </span> : null}{checked.text}
+                </p>
               ) : null}
 
               {reading.history.length > 0 ? (

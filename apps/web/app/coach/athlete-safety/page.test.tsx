@@ -322,6 +322,61 @@ test('a refused start whose injury then shows another plan is still said on the 
   expect(within(alert).getByText('This injury already has a return-to-training plan.')).toBeTruthy();
 });
 
+// HOLDFORM-1 PR c (20G-F6): the second coach is told a plan was already
+// started and is shown it; what they typed stays until they leave it.
+describe('a start refused because another plan was linked first keeps what was typed', () => {
+  async function refusedOnWrist() {
+    planPostReply = {
+      status: 409, body: { error: 'This injury already has a return-to-training plan.', code: 'RTT_PLAN_ALREADY_LINKED' },
+      injuries: [PLAN_INJURY, WRIST_LINKED_ELSEWHERE],
+    };
+    const { list, form } = await openStartOnWrist();
+    fireEvent.change(within(form).getByLabelText('Plan note (optional)'), { target: { value: 'Ice after each session' } });
+    await act(async () => { fireEvent.click(within(form).getByRole('button', { name: 'Save plan' })); });
+    await waitFor(() => expect(within(list).queryByText('No return plan on this injury.')).toBeNull());
+    const block = within(list).getAllByRole('region', { name: 'Return plan' })[1];
+    return { list, block };
+  }
+
+  test('the plan that won is shown, and the typing is kept beside it, unsaved and without a Save button', async () => {
+    const { block } = await refusedOnWrist();
+    expect(await within(block).findByText('Who set the rest period: USA Boxing rulebook')).toBeTruthy();
+    const kept = within(block).getByRole('form', { name: 'What you typed for a return plan' });
+    expect(within(kept).getByText(/It was not saved: this injury already has the plan above\./)).toBeTruthy();
+    expect((within(kept).getByLabelText('Triggering event') as HTMLSelectElement).value).toBe('injury');
+    expect((within(kept).getByLabelText('Medical clearance on file') as HTMLSelectElement).value).toBe('no');
+    expect((within(kept).getByLabelText('Who set the rest period (rulebook, physician)') as HTMLInputElement).value).toBe('Dr. Reyes');
+    expect((within(kept).getByLabelText('Plan note (optional)') as HTMLTextAreaElement).value).toBe('Ice after each session');
+    expect(within(block).queryByRole('button', { name: 'Save plan' })).toBeNull();
+    expect(screen.getAllByRole('alert').some((a) => (a.textContent ?? '').includes('This injury already has a return-to-training plan.'))).toBe(true);
+    expect(planPosts).toHaveLength(1);
+  });
+
+  test('Clear what I typed removes it', async () => {
+    const { block } = await refusedOnWrist();
+    const kept = await within(block).findByRole('form', { name: 'What you typed for a return plan' });
+    fireEvent.click(within(kept).getByRole('button', { name: 'Clear what I typed' }));
+    expect(within(block).queryByRole('form', { name: 'What you typed for a return plan' })).toBeNull();
+  });
+
+  test('typing in the kept fields is what stays', async () => {
+    const { block } = await refusedOnWrist();
+    const kept = await within(block).findByRole('form', { name: 'What you typed for a return plan' });
+    fireEvent.change(within(kept).getByLabelText('Plan note (optional)'), { target: { value: 'Ice twice a day' } });
+    expect((within(kept).getByLabelText('Plan note (optional)') as HTMLTextAreaElement).value).toBe('Ice twice a day');
+  });
+
+  test('leaving the athlete drops it', async () => {
+    await refusedOnWrist();
+    const select = screen.getByLabelText('Athlete');
+    await act(async () => { fireEvent.change(select, { target: { value: '' } }); });
+    await act(async () => { fireEvent.change(select, { target: { value: 'ath-1' } }); });
+    const list = await screen.findByRole('region', { name: 'Injuries' });
+    await waitFor(() => expect(within(list).getAllByRole('region', { name: 'Return plan' })).toHaveLength(2));
+    expect(within(list).queryByRole('form', { name: 'What you typed for a return plan' })).toBeNull();
+  });
+});
+
 test('a refused start after the route had already made the plan names that plan: it is linked to nothing', async () => {
   // The route creates, then links; a link refused because another coach linked first leaves the new plan loose.
   planPostReply = {

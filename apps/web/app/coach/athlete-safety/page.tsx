@@ -29,7 +29,7 @@ import { TRAINING_HOLD_GLYPH, TRAINING_HOLD_LABEL } from '@/components/RefusalSt
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateNumeric } from '@/src/lib/gymTime';
 import { isMinor } from '@/src/lib/minorAge';
-import ReturnPlanBlock, { type Outcome } from '@/components/ReturnPlanBlock';
+import ReturnPlanBlock, { type Outcome, type PlanDraft } from '@/components/ReturnPlanBlock';
 import WorkAxis from '@/components/WorkAxis';
 import { type RecheckOutcome, recheckLine } from '@/components/saveFailureWords';
 import { painScoreLabel } from '@/src/shared/painScoreLabel';
@@ -415,6 +415,11 @@ export default function AthleteSafetyPage() {
   // The athlete on screen now. A reply that arrives for an athlete no longer
   // selected is dropped, so one child's injuries never show under another's name.
   const current = useRef('');
+  // A refused return-plan start's typing, by injury, for the athlete on
+  // screen: the block remounts when another coach's plan is linked first, and
+  // this is what keeps the typing until the coach clears it or leaves the
+  // athlete (HOLDFORM-1 PR c, 20G-F6).
+  const [keptStarts, setKeptStarts] = useState<Record<string, PlanDraft>>({});
   /* ONE ENTRY, ONE INJURY (P3, OD-2026-11-19-009 "Failed saves"). The key of the
      Record injury entry on screen: made on its first press, sent on every press of
      it, so a press after a save whose answer was lost is answered with the injury
@@ -512,6 +517,7 @@ export default function AthleteSafetyPage() {
   const choose = useCallback((id: string) => {
     current.current = id;
     recordKey.current = null;
+    setKeptStarts({});
     setAthleteId(id);
     setForm(EMPTY_FORM);
     setEditing(null);
@@ -861,7 +867,14 @@ export default function AthleteSafetyPage() {
                       <ReturnPlanBlock key={i.linked_rtt_plan_id ?? 'none'} athleteId={athleteId} planId={i.linked_rtt_plan_id}
                         injuryId={i.injury_id} injuryDate={i.injury_date} expectedBack={i.expected_return_date}
                         editing={editing === i.injury_id} pageBusy={locked} loosePlans={loosePlans} onSending={setBlockBusy}
-                        onChanged={(tried) => void load(current.current, true, { injuryId: i.injury_id, ...tried })} />
+                        onChanged={(tried) => void load(current.current, true, { injuryId: i.injury_id, ...tried })}
+                        keptStart={keptStarts[i.injury_id] ?? null}
+                        onKeepStart={(draft) => setKeptStarts((kept) => {
+                          const next = { ...kept };
+                          if (draft) next[i.injury_id] = draft;
+                          else delete next[i.injury_id];
+                          return next;
+                        })} />
                       <div className="mt-[var(--s2)] flex gap-[var(--s2)]">
                         <button type="button" className="btn btn--ghost" disabled={locked}
                           onClick={() => { recordKey.current = null; setEditing(i.injury_id); setForm(formFrom(i)); setMessage(null); }}>

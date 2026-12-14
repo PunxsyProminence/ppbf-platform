@@ -6,7 +6,7 @@ import {
   assertAthleteBelongsToOrganization,
   assertCoachAssignedToAthlete,
 } from '@/src/server/pilot/access';
-import { getInjuryById, linkInjuryToPlan } from '@/src/server/pilot/athleteInjuries';
+import { createPlanLinkedToInjury, getInjuryById, linkInjuryToPlan } from '@/src/server/pilot/athleteInjuries';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import {
@@ -36,6 +36,7 @@ jest.mock('@/src/server/pilot/http', () => ({
 
 jest.mock('@/src/server/pilot/athleteInjuries', () => ({
   ...jest.requireActual('@/src/server/pilot/athleteInjuries'),
+  createPlanLinkedToInjury: jest.fn(),
   getInjuryById: jest.fn(),
   linkInjuryToPlan: jest.fn(),
 }));
@@ -58,6 +59,7 @@ const mockBelongs = assertAthleteBelongsToOrganization as jest.Mock;
 const mockGate = assertActorCanAccessAthlete as jest.Mock;
 const mockGetInjury = getInjuryById as jest.Mock;
 const mockLink = linkInjuryToPlan as jest.Mock;
+const mockCreateLinked = createPlanLinkedToInjury as jest.Mock;
 const mockAudit = writePilotAuditEvent as jest.Mock;
 const mockCreatePlan = createReturnToTrainingPlan as jest.Mock;
 const mockListPlans = listReturnToTrainingPlans as jest.Mock;
@@ -110,7 +112,7 @@ const ADVANCE = { athlete_id: 'ATH-1', plan_id: 'plan-1', step_id: 'step-2', adv
 const COMPLETE = { action: 'complete_plan', athlete_id: 'ATH-1', plan_id: 'plan-1' };
 
 const writes = () =>
-  [mockCreatePlan, mockAddStep, mockAdvance, mockComplete, mockLink, mockAudit].reduce((n, m) => n + m.mock.calls.length, 0);
+  [mockCreateLinked, mockCreatePlan, mockAddStep, mockAdvance, mockComplete, mockLink, mockAudit].reduce((n, m) => n + m.mock.calls.length, 0);
 const moduleCalls = () => writes() + mockListPlans.mock.calls.length + mockListSteps.mock.calls.length + mockGetInjury.mock.calls.length;
 
 beforeEach(() => {
@@ -121,6 +123,17 @@ beforeEach(() => {
     mockBelongs(principal.organizationId, athleteId));
   mockGetInjury.mockResolvedValue(INJURY);
   mockLink.mockImplementation(async ({ planId }) => ({ ...INJURY, linked_rtt_plan_id: planId, expected_return_date: null }));
+  mockCreateLinked.mockImplementation(async ({ plan }) => ({
+    plan: {
+      ...PLAN,
+      plan_id: 'plan-new',
+      athlete_id: plan.athleteId,
+      triggering_event: plan.triggeringEvent,
+      authority_source: plan.authoritySource,
+      medical_clearance_on_file: plan.medicalClearanceOnFile,
+    },
+    injury: { ...INJURY, linked_rtt_plan_id: 'plan-new', expected_return_date: null },
+  }));
   mockCreatePlan.mockImplementation(async (input) => ({
     ...PLAN,
     plan_id: 'plan-new',
@@ -215,7 +228,7 @@ describe('a coach of the athlete\'s gym, assigned or not', () => {
     expect(await (await GET(getReq())).json()).toMatchObject({ plans: [{ current_step_id: null }] });
   });
 
-  test('creates a plan on the injury for ITS athlete, links the injury, audits; the body cannot supply org, athlete or who entered it', async () => {
+  test('creates a plan on the injury for ITS athlete, linked and audited in one call; the body cannot supply org, athlete or who entered it', async () => {
     const res = await POST(
       bodyReq('POST', {
         ...CREATE,
@@ -231,59 +244,43 @@ describe('a coach of the athlete\'s gym, assigned or not', () => {
     expect(res.status).toBe(200);
     expect(mockBelongs.mock.calls).toEqual([[ORG, 'ATH-9']]);
     expect(mockCoachAssigned).not.toHaveBeenCalled();
-    expect(mockCreatePlan).toHaveBeenCalledTimes(1);
-    expect(mockCreatePlan.mock.calls[0][0]).toEqual({
-      organizationId: ORG,
-      athleteId: 'ATH-9',
-      triggeringEvent: 'injury',
-      eventDate: '2026-09-01',
-      authoritySource: 'USA Boxing rulebook',
-      restPeriodDays: 30,
-      earliestReturnDate: '2026-10-01',
-      medicalClearanceOnFile: true,
-      enteredByAccountId: 'acct-coach-1',
-      enteredByRole: 'coach',
-      note: 'Physician letter on file.',
-    });
-    // Link only, by id: no field of the injury is replayed from the earlier read.
-    expect(mockLink).toHaveBeenCalledWith({
+    // HOLDFORM-1 PR c (20G-F6): the plan, its audit row and the link are one
+    // transaction in createPlanLinkedToInjury; the route makes no other write.
+    expect(mockCreateLinked.mock.calls).toEqual([[{
       organizationId: ORG,
       injuryId: INJURY.injury_id,
-      planId: 'plan-new',
-      updatedByAccountId: 'acct-coach-1',
-    });
-    expect(mockAudit).toHaveBeenCalledWith(
-      expect.objectContaining({
-        event_type: 'create',
-        actor_account_id: 'acct-coach-1',
-        actor_role: 'coach',
-        organization_id: ORG,
-        entity_type: 'return_to_training_plan',
-        entity_id: 'plan-new',
-        details: { injury_id: INJURY.injury_id, triggering_event: 'injury', medical_clearance_on_file: true },
-      }),
-    );
-    // The audit row is written before the link, so a failed link never leaves
-    // an unaudited plan; and it carries no free text (authority_source can
-    // name a physician).
-    expect(mockAudit.mock.invocationCallOrder[0]).toBeLessThan(mockLink.mock.invocationCallOrder[0]);
-    expect(JSON.stringify(mockAudit.mock.calls[0][0].details)).not.toContain('USA Boxing');
+      plan: {
+        organizationId: ORG,
+        athleteId: 'ATH-9',
+        triggeringEvent: 'injury',
+        eventDate: '2026-09-01',
+        authoritySource: 'USA Boxing rulebook',
+        restPeriodDays: 30,
+        earliestReturnDate: '2026-10-01',
+        medicalClearanceOnFile: true,
+        enteredByAccountId: 'acct-coach-1',
+        enteredByRole: 'coach',
+        note: 'Physician letter on file.',
+      },
+      actorRole: 'coach',
+    }]]);
+    expect(writes()).toBe(1);
     expect(await res.json()).toMatchObject({ ok: true, plan: { plan_id: 'plan-new', steps: [], current_step_id: null }, injury: { linked_rtt_plan_id: 'plan-new' } });
   });
 
   test("an injury's own expected return carries into the plan when the body gives none, instead of being dropped", async () => {
     expect((await POST(bodyReq('POST', CREATE))).status).toBe(200);
-    expect(mockCreatePlan.mock.calls[0][0]).toMatchObject({ earliestReturnDate: '2026-09-20', medicalClearanceOnFile: false });
-    expect(mockLink.mock.calls[0][0]).toMatchObject({ planId: 'plan-new' });
+    expect(mockCreateLinked.mock.calls[0][0].plan).toMatchObject({ earliestReturnDate: '2026-09-20', medicalClearanceOnFile: false });
   });
 
-  test('a link that loses to a plan linked meanwhile is a 409; the plan exists and was audited', async () => {
+  test('a start that loses to a plan linked meanwhile is the 409 with the same words and code, and the route writes nothing else', async () => {
     const { ConflictError } = jest.requireActual('@/src/server/pilot/errors');
-    mockLink.mockRejectedValue(new ConflictError('This injury already has a return-to-training plan.', 'RTT_PLAN_ALREADY_LINKED'));
+    mockCreateLinked.mockRejectedValue(new ConflictError('This injury already has a return-to-training plan.', 'RTT_PLAN_ALREADY_LINKED'));
     const res = await POST(bodyReq('POST', CREATE));
     expect(res.status).toBe(409);
-    expect(mockCreatePlan).toHaveBeenCalledTimes(1);
-    expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({ entity_type: 'return_to_training_plan', entity_id: 'plan-new' }));
+    expect(await res.json()).toEqual({ error: 'This injury already has a return-to-training plan.', code: 'RTT_PLAN_ALREADY_LINKED' });
+    expect(mockCreateLinked).toHaveBeenCalledTimes(1);
+    expect(writes()).toBe(1);
   });
 
   test('create_plan refuses an injury that already has a plan, a missing or erroneous injury, and bad fields', async () => {
@@ -516,7 +513,7 @@ describe.each(['organization_admin', 'admin'])('%s', (role) => {
   test("creates a plan through the organization check on the injury's own athlete", async () => {
     expect((await POST(bodyReq('POST', CREATE))).status).toBe(200);
     expect(mockBelongs.mock.calls).toEqual([[ORG, 'ATH-9']]);
-    expect(mockCreatePlan.mock.calls[0][0]).toMatchObject({ athleteId: 'ATH-9', enteredByRole: role });
+    expect(mockCreateLinked.mock.calls[0][0]).toMatchObject({ plan: { athleteId: 'ATH-9', enteredByRole: role }, actorRole: role });
   });
 
   test("another organization's injury is the same 404 as a missing one; another organization's athlete is refused", async () => {

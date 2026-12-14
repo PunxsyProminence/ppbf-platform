@@ -567,6 +567,21 @@ describe('athlete_injuries migration and athleteInjuries.ts against the real sch
       const first = await injuries.createPlanLinkedToInjury({ organizationId: ORG_A, injuryId: row.injury_id, plan: planInput(athlete, 'first'), actorRole: 'coach' });
       expect(first.injury.linked_rtt_plan_id).toBe(first.plan.plan_id);
       expect(first.injury.expected_return_date).toBeNull();
+      // The audit row create_plan has always written: ids and enums only, no
+      // free text (authority_source can name a physician).
+      const audit = await db.query(
+        `select event_type, actor_account_id, actor_role, entity_type, entity_id, details from pilot.audit_events
+          where organization_id = $1 and entity_id = $2`,
+        [ORG_A, first.plan.plan_id],
+      );
+      expect(audit.rows).toEqual([{
+        event_type: 'create',
+        actor_account_id: COACH,
+        actor_role: 'coach',
+        entity_type: 'return_to_training_plan',
+        entity_id: first.plan.plan_id,
+        details: { injury_id: row.injury_id, triggering_event: 'injury', medical_clearance_on_file: false },
+      }]);
 
       await expect(
         injuries.createPlanLinkedToInjury({ organizationId: ORG_A, injuryId: row.injury_id, plan: planInput(athlete, 'second'), actorRole: 'coach' }),
