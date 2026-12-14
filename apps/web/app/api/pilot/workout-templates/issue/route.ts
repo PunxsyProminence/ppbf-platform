@@ -9,7 +9,7 @@ import { ValidationError } from '@/src/server/pilot/errors';
 import { hiddenNotFound, jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import { drillIsAtSparringLevel, isGatedContactLevel, medicalRestrictionNote } from '@/src/server/pilot/medicalRestrictions';
 import { readStaffHoldWarning } from '@/src/server/pilot/trainingHolds';
-import { getWorkoutTemplateWithItems, issueWorkoutTemplate } from '@/src/server/pilot/workoutTemplates';
+import { issuedStepContactLevels, issueWorkoutTemplate } from '@/src/server/pilot/workoutTemplates';
 
 export const runtime = 'nodejs';
 
@@ -145,9 +145,10 @@ export async function POST(request: NextRequest) {
     // P22 gates a workout: a step stored at controlled or open sparring
     // (recordWorkoutIssue), or a step's drill at that level (issueCoachCard).
     // A step's stored level is its template item's (issueWorkoutTemplate copies
-    // item.contact_level), read from the version just issued; an issued step
-    // whose item cannot be read is unknown, never "below sparring". One showing
-    // per note, recorded under the issue.
+    // item.contact_level), from the version just issued: the items the issue
+    // itself read, not read again (lane TPLSPEED-1 PR b). An issued step whose
+    // level is not there is unknown, never "below sparring". One showing per
+    // note, recorded under the issue.
     const organizationId = principal.organizationId;
     const appNotes = await notesForAssignedWork({
       organizationId,
@@ -155,11 +156,11 @@ export async function POST(request: NextRequest) {
       kind: 'workout_issue',
       members: [{ athleteId, sourceId: result.issue_id }],
       isSparringLevel: async () => {
-        const detail = await getWorkoutTemplateWithItems(organizationId, result.template.template_id);
+        const levels = issuedStepContactLevels(result);
         for (const step of result.steps) {
-          const item = detail?.items.find((candidate) => candidate.item_id === step.item_id);
-          if (!item) throw new Error('APP_NOTES_ISSUED_STEP_NOT_READ');
-          if (isGatedContactLevel(item.contact_level)) return true;
+          const level = levels?.get(step.item_id);
+          if (level === undefined) throw new Error('APP_NOTES_ISSUED_STEP_NOT_READ');
+          if (isGatedContactLevel(level)) return true;
         }
         for (const step of result.steps) {
           const drillId = step.assignment.drill_id;
