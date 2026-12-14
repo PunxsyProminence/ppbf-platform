@@ -45,3 +45,12 @@ therefore lacks the dashboard's own styles. Views:
 - `never`: the register and readiness never read;
 - `none`: no class today (the slate stays empty until after class and no class come in their own PR);
 - `list`: the readings list open from "Today's readings".
+
+### b, Overwatch's round at 5f0800e (now 189d8de)
+
+`b/` is replaced with the same views at 189d8de. Every view now passes a real `onRetryReads`, so the
+strip's Try again shows. Added at 1180x820 and 390x844:
+- `after`: the coach's last class has ended ("No more classes today" on the clock);
+- `withdrawn`: a running board whose workout was taken out of use and whose step's drill was withdrawn;
+- `reread`: a failed re-read of the running session, with the strip's one Try again;
+- `oldsched`: a failed schedule re-read: the strip names today's classes, "Not here yet" is last known.
