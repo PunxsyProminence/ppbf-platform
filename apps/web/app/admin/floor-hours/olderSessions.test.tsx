@@ -187,7 +187,9 @@ describe('Show older', () => {
     });
     await openSessions();
 
-    expect(await screen.findByText(/1 more session has been recorded since this list was read/)).not.toBeNull();
+    expect(await screen.findByText(/The total is 3, and 2 are listed here: a session may have been added/)).not.toBeNull();
+    // One line, not two: the "Showing N of M" line belongs to a list that has older pages.
+    expect(screen.queryByText(/Showing \d+ of/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Read the list again' })).not.toBeNull();
   });
 });

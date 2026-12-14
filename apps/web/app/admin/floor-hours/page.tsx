@@ -568,10 +568,10 @@ export default function AdminFloorHoursPage() {
                 {/* The bound, stated, with a way past it. Silently showing the
                     newest 200 of somebody's 400 sessions would hide the older
                     half, which is exactly where a stale mistake sits. */}
-                {activities.total > activities.rows.length && (
+                {activities.next && activities.total > activities.rows.length && (
                   <p className="t-body mt-[var(--s3)]">
                     Showing {activities.rows.length} of {activities.total} sessions, newest first.
-                    {activities.next ? ' Older sessions can be read below.' : null}
+                    {' '}Older sessions can be read below.
                   </p>
                 )}
 
@@ -731,10 +731,8 @@ export default function AdminFloorHoursPage() {
                 {!activities.next && activities.total > activities.rows.length && (
                   <div className="mt-[var(--s3)]">
                     <p className="t-body">
-                      {activities.total - activities.rows.length} more{' '}
-                      {activities.total - activities.rows.length === 1 ? 'session has' : 'sessions have'} been
-                      recorded since this list was read. Read the list again to see
-                      {activities.total - activities.rows.length === 1 ? ' it' : ' them'}.
+                      The total is {activities.total}, and {activities.rows.length} are listed here: a session may
+                      have been added since this list was read. Read the list again to see it.
                     </p>
                     <button
                       type="button"
