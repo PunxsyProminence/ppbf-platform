@@ -1911,6 +1911,9 @@ export default function CoachWorkspace() {
       const ran = liveRun.class_id ? scheduleClasses.find((item) => item.class_id === liveRun.class_id) : undefined;
       return { kind: 'live', scriptId: liveRun.script_id, classTitle: ran ? scheduledClassTitle(ran) : null };
     }
+    // Whose class it is cannot be told until the account id is known (the lines are then all
+    // unmarked): no plan is read for a class that may be another coach's.
+    if (coachAccountId.trim() === '') return { kind: 'none' };
     const next = classBoard.lines.find((line) => !line.otherCoach && !line.cancelled);
     return next ? { kind: 'class', scriptId: next.scriptId, classTitle: next.title } : { kind: 'none' };
   })();

@@ -120,6 +120,7 @@ describe('the steps on the board in the coach workspace', () => {
   let classes: unknown[];
   let liveRun: unknown;
   let liveRunFails: boolean;
+  let accountKnown: boolean;
   let scriptReads: Record<string, Array<() => Promise<Response>>>;
   let scriptCalls: string[];
   beforeEach(() => {
@@ -127,6 +128,7 @@ describe('the steps on the board in the coach workspace', () => {
     classes = [];
     liveRun = null;
     liveRunFails = false;
+    accountKnown = true;
     scriptReads = {};
     scriptCalls = [];
     global.fetch = jest.fn(async (input: unknown) => {
@@ -140,7 +142,7 @@ describe('the steps on the board in the coach workspace', () => {
       }
       if (url.includes('/api/pilot/session-scripts/runs')) return liveRunFails ? jsonResponse({}, false) : jsonResponse({ run: liveRun });
       if (url.includes('/api/pilot/scheduler')) return jsonResponse({ classes });
-      if (url.includes('/api/pilot/auth/session')) return jsonResponse({ authenticated: true, account_id: ME });
+      if (url.includes('/api/pilot/auth/session')) return jsonResponse(accountKnown ? { authenticated: true, account_id: ME } : { authenticated: false });
       if (url.includes('/api/pilot/athletes/list')) return jsonResponse({ items: [] });
       if (url.includes('/coach/attendance-today')) return jsonResponse({ ok: true, day: '2026-12-14', covered: [], marks: [] });
       if (url.includes('/coach/pain-reports')) return jsonResponse({ ok: true, painReports: [], windowDays: 14, truncated: false });
@@ -175,6 +177,15 @@ describe('the steps on the board in the coach workspace', () => {
     expect(steps()).not.toHaveTextContent('Stay long.');
     fireEvent.click(screen.getByRole('button', { name: /Step 1/ }));
     expect(steps()).toHaveTextContent('Stay long.');
+  });
+
+  it('reads no plan for a class while whose it is cannot be told (account id unknown)', async () => {
+    accountKnown = false;
+    classes = [cls('x', '15:00', '16:00', { coach_account_id: 'acct_other', scheduled_by_account_id: 'acct_other' })];
+    scriptReads['S-x'] = [planFor('S-x', [block('1')])];
+    await mount();
+    expect(scriptCalls).toEqual([]);
+    expect(screen.queryByLabelText("The workout's steps")).toBeNull();
   });
 
   it('says no workout picked, with the link, and reads nothing', async () => {
