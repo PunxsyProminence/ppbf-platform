@@ -1274,6 +1274,73 @@ describe('a step with no set minutes (LIVEMIN-1)', () => {
     expect(minutes(3)).toEqual(['40', '48']);
   });
 
+  // Reviewer C on #2751: edits after a typed end, and clearing after a move.
+  const THREE = {
+    ...SCRIPT,
+    blocks: [
+      { block_id: 'blk-a', block_order: 1, block_label: 'Sparring', start_offset_min: 0, end_offset_min: 10, minutes_set: false, contact_level: 'controlled_sparring' },
+      { block_id: 'blk-b', block_order: 2, block_label: 'Bag work', start_offset_min: 10, end_offset_min: 20, minutes_set: true, contact_level: 'none' },
+      { block_id: 'blk-c', block_order: 3, block_label: 'Cool down', start_offset_min: 20, end_offset_min: 28, minutes_set: true, contact_level: 'none' },
+    ],
+  } as unknown as SessionScriptWithDetail;
+
+  it('a moved step\'s minutes typed by the coach stay as typed, never below zero', () => {
+    setup(undefined, THREE);
+
+    type(block(1).getByLabelText('Ends at minute'), '30');
+    expect(minutes(2)).toEqual(['30', '40']);
+    type(block(2).getByLabelText('Starts at minute'), '25');
+    expect(minutes(2)).toEqual(['25', '40']);
+    type(block(2).getByLabelText('Ends at minute'), '');
+    expect(minutes(2)).toEqual(['25', '']);
+    type(block(1).getByLabelText('Ends at minute'), '5');
+    expect(minutes(2)).toEqual(['25', '']);
+  });
+
+  it('typing an end, then a start, then clearing the end leaves the step not set at its own length', async () => {
+    const { sent } = setup(undefined, THREE);
+
+    type(block(1).getByLabelText('Ends at minute'), '20');
+    type(block(1).getByLabelText('Starts at minute'), '5');
+    type(block(1).getByLabelText('Ends at minute'), '');
+    expect(minutes(1)).toEqual(['5', '']);
+    expect(block(1).getByText('You set the time. Type the minute it ends to set its time.')).toBeInTheDocument();
+    expect(minutes(2)).toEqual(['15', '25']);
+    await act(async () => save());
+
+    // Its own length (10), so the server keeps it not set; no set_minutes.
+    expect((sent().blocks as unknown[])[0]).toEqual({ block_id: 'blk-a', block_label: 'Sparring', start_offset_min: 5, end_offset_min: 15 });
+  });
+
+  it('after a move, clearing a typed end still makes the step not set again', async () => {
+    const { sent } = setup(undefined, THREE);
+
+    type(block(1).getByLabelText('Ends at minute'), '30');
+    fireEvent.click(screen.getByRole('button', { name: 'Move down, block 2' }));
+    expect(minutes(2)).toEqual(['30', '38']);
+    type(block(1).getByLabelText('Ends at minute'), '');
+    expect(minutes(1)).toEqual(['0', '']);
+    expect(minutes(2)).toEqual(['10', '18']);
+    expect(minutes(3)).toEqual(['18', '28']);
+    await act(async () => save());
+
+    const sentBlocks = sent().blocks as Array<Record<string, unknown>>;
+    expect(sentBlocks.some((edit) => 'set_minutes' in edit)).toBe(false);
+    expect(sentBlocks.some((edit) => edit.block_id === 'blk-a')).toBe(false);
+  });
+
+  it('a half-typed end does not move the plan when another step is moved', () => {
+    setup(undefined, THREE);
+
+    type(block(1).getByLabelText('Ends at minute'), '0');
+    fireEvent.click(screen.getByRole('button', { name: 'Move down, block 2' }));
+    expect(minutes(1)).toEqual(['0', '0']);
+    expect(minutes(2)).toEqual(['10', '18']);
+    type(block(1).getByLabelText('Ends at minute'), '12');
+    expect(minutes(2)).toEqual(['12', '20']);
+    expect(minutes(3)).toEqual(['20', '30']);
+  });
+
   it('a block added after a step not set starts at its placeholder end and moves with the rest when that end is typed', async () => {
     const LAST_UNSET = {
       ...SCRIPT,
