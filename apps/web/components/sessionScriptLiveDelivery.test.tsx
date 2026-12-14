@@ -2877,17 +2877,26 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       await wait(RESEND_MS);
       expect(onSettled).not.toHaveBeenCalled();
       expect(settledReads).toBe(0);
-      expect(onRunGone).toHaveBeenCalledWith(RUN_GONE);
-      // Known not saved, and named in the page's list, which stays when the console goes: what was
-      // entered when ending it was lost (round 17, reviewers A and B). The notes are not repeated.
+      // The words were never saved: the console keeps them, the form open and not locked (no finish is
+      // in hand behind the line), until "Close this screen" (OVERWATCH comment 7701544713 on #2783).
+      expect(onRunGone).not.toHaveBeenCalled();
+      expect(screen.getByTestId('run-not-live-here')).toHaveTextContent(RUN_NOT_LIVE_TYPED);
+      expect(screen.getByLabelText('What worked')).toHaveValue('Slip line clicked.');
+      expect(screen.getByLabelText('What worked')).not.toHaveAttribute('readonly');
+      expect(screen.queryByTestId('finish-fields-locked')).toBeNull();
+      // Known not saved, and named in the page's list: what was entered when ending it was not
+      // recorded (round 17, reviewers A and B). The notes are not repeated there.
       expect(readSaveQueue().failed).toEqual([{
         label: 'Record as completed',
         words: 'This tap did not end the session: the session had already ended when it reached the server. What was entered with it was not recorded.',
         known: true,
       }]);
-      const list = screen.getByRole('alert');
-      expect(within(list).getByText(FAILED_WORDS)).toBeInTheDocument();
+      const list = screen.getByText(FAILED_WORDS).closest('[role="alert"]') as HTMLElement;
+      expect(list).not.toBeNull();
       expect(list.textContent).not.toContain('Slip line clicked');
+      await tap('Close this screen');
+      expect(onRunGone).toHaveBeenCalledWith(RUN_GONE);
+      expect(onSettled).not.toHaveBeenCalled();
     });
 
     it('finish: refused on its first send because the session had already ended is named in the page\'s list as not saved', async () => {
@@ -3586,6 +3595,94 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
         await tap('Close this screen');
         expect(screen.queryByTestId('run-not-live-here')).toBeNull();
         expect(onRunGone).not.toHaveBeenCalled();
+      });
+
+      // LIVECLASS-1 PR b (OVERWATCH comment 7701544713 on #2783): typed words also stay when the tablet
+      // is awake and a press or a read finds the run no longer live.
+      const refusedAwake: { name: string; typedThenPress: () => Promise<void>; bareThenPress: () => Promise<void> }[] = [
+        {
+          name: 'Next block',
+          typedThenPress: async () => { await tap('Keep delivering'); await tap('Next block'); },
+          bareThenPress: async () => { await tap('Next block'); },
+        },
+        {
+          name: 'Record as completed',
+          typedThenPress: async () => { await tap('Record as completed'); },
+          bareThenPress: async () => { fireEvent.click(screen.getByRole('button', { name: 'End session...' })); await tap('Record as completed'); },
+        },
+        {
+          name: 'the round timer\'s own read',
+          typedThenPress: async () => { await tap('Keep delivering'); await timerRefused(); },
+          bareThenPress: async () => { await timerRefused(); },
+        },
+      ];
+      async function timerRefused() {
+        const answered = global.fetch as jest.Mock;
+        let refused = false;
+        global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+          if (!refused && String(input).endsWith('/runs/ssrun_1/timer')) {
+            refused = true;
+            return Promise.resolve(jsonResponse({ error: 'SESSION_RUN_NOT_LIVE' }, false, 409));
+          }
+          return answered(input, init);
+        }) as unknown as typeof fetch;
+        await wait(10_500);
+        expect(refused).toBe(true);
+      }
+      const refusedHandlers = () => ({
+        patch: () => jsonResponse({ error: 'SESSION_RUN_NOT_LIVE' }, false, 409),
+        runsGet: () => jsonResponse({ run: null }),
+      });
+
+      for (const press of refusedAwake) {
+        it(`awake, typed words, ${press.name} finds no live run: the line shows, the form is open with the words, and only Close closes it`, async () => {
+          jest.useFakeTimers();
+          const onRunGone = jest.fn();
+          await renderKept(liveRun(), refusedHandlers(), { onRunGone });
+          fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
+          fireEvent.change(screen.getByLabelText('What worked'), { target: { value: 'Jab drills landed' } });
+          await press.typedThenPress();
+          await wait(0);
+          expect(onRunGone).not.toHaveBeenCalled();
+          expect(screen.getByTestId('run-not-live-here')).toHaveTextContent(RUN_NOT_LIVE_TYPED);
+          expect(screen.getByLabelText('What worked')).toHaveValue('Jab drills landed');
+          await tap('Close this screen');
+          expect(onRunGone).toHaveBeenCalledWith(RUN_GONE);
+        });
+
+        it(`awake, nothing typed, ${press.name} finds no live run: the screen closes as before`, async () => {
+          jest.useFakeTimers();
+          const onRunGone = jest.fn();
+          await renderKept(liveRun(), refusedHandlers(), { onRunGone });
+          await press.bareThenPress();
+          await wait(0);
+          expect(onRunGone).toHaveBeenCalledWith(RUN_GONE);
+        });
+      }
+
+      it('awake, typed words, a kept tap refused as no longer live: the line shows and the words stay', async () => {
+        jest.useFakeTimers();
+        const onRunGone = jest.fn();
+        let taps = 0;
+        await renderKept(liveRun(), {
+          presence,
+          presenceTap: () => {
+            taps += 1;
+            if (taps === 1) throw new TypeError('Failed to fetch');
+            return jsonResponse({ error: 'SESSION_RUN_NOT_LIVE' }, false, 409);
+          },
+          runsGet: () => jsonResponse({ run: null }),
+        }, { onRunGone });
+        fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
+        fireEvent.change(screen.getByLabelText('What worked'), { target: { value: 'Jab drills landed' } });
+        await tap('Mark here Ben Ortiz');
+        await tap('Keep delivering');
+        await wait(RESEND_MS);
+        await wait(0);
+        expect(taps).toBe(2);
+        expect(onRunGone).not.toHaveBeenCalled();
+        expect(screen.getByTestId('run-not-live-here')).toHaveTextContent(RUN_NOT_LIVE_TYPED);
+        expect(screen.getByLabelText('What worked')).toHaveValue('Jab drills landed');
       });
 
       it('nothing typed, only kept taps waiting: the console stays and says the taps are still being sent', async () => {
