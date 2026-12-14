@@ -2,14 +2,14 @@
 // read here from the committed CSVs through the content-import core's own
 // parser (the same parse the importer and the issue sweep use).
 //
-// 1. No committed workout step states less contact than its drill. Step 8 of
-//    wtp_bc964fe230d8f3 ("vs. pressure fighter", Corner Escape) was the one
-//    step of the committed set below its drill; it now holds the drill's
-//    level. The workout already holds controlled sparring at step 6, so the
-//    issue's contact checks read the same before and after: the medical
-//    restriction gate (workoutIssues.ts recordWorkoutIssue, isGatedContactLevel)
-//    and the session-level contact label (sessionScriptAuthoring.ts
-//    contactStructure).
+// 1. No committed workout step states less contact than its drill, except
+//    one the owner ruled on: step 8 of wtp_bc964fe230d8f3 ("vs. pressure
+//    fighter"), the LR-061 corner escape. D-OQ61 links that line to
+//    drl_d54f831b93ec55 (Corner Escape) and D-OQ63 gives the corner escape
+//    none (D-PK23, drill by drill); the drill row reads light_technical, the
+//    careful way round (App Overwatch on #2753, 2026-12-14). The exception list
+//    is exact: a second step below its drill fails, and so does an exception
+//    that is no longer needed.
 // 2. "not create more of it": every drill holding it notes in its label that
 //    the source reads "not create more it".
 // 3. drl_f9bd51a246ea63 what_good_looks_like is no longer marked as read word
@@ -23,8 +23,6 @@ import { committedPath, datasetSpec } from './contentImport/specs';
 import type { ParsedFile } from './contentImport/types';
 import { parseFile } from './contentImport/validate';
 import { VOCABULARIES } from './contentImport/vocabularies';
-import { isGatedContactLevel } from './medicalRestrictions';
-import { contactStructure } from './sessionScriptAuthoring';
 
 const SEED_DATA = path.join(__dirname, '..', '..', '..', 'seed-data');
 
@@ -46,6 +44,11 @@ const LADDER: readonly string[] = VOCABULARIES.contact_level.values;
 type Label = { basis?: string; draft?: string; sources?: string[]; status?: string };
 const labels = (raw: string): Record<string, Label> => (raw ? JSON.parse(raw) : {});
 
+/** Steps below their drill that the owner ruled on: item id -> the rulings. */
+const BELOW_DRILL_BY_RULING: Record<string, string> = {
+  wti_8c6000f09b2bae: 'D-OQ61 (the LR-061 corner escape is drl_d54f831b93ec55); D-OQ63 (the corner escape: none)',
+};
+
 function belowDrill(steps: readonly Record<string, string>[]) {
   return steps
     .filter((step) => step.drill_id)
@@ -66,48 +69,23 @@ describe('no committed step states less contact than its drill', () => {
     }
   });
 
-  it('holds no step below its drill', () => {
-    expect(belowDrill(items)).toEqual([]);
+  it('holds exactly the one owner-ruled step below its drill', () => {
+    expect(belowDrill(items)).toEqual(Object.keys(BELOW_DRILL_BY_RULING));
+    const step = items.find((candidate) => candidate.item_id === 'wti_8c6000f09b2bae')!;
+    expect({ template: step.template_id, ordinal: step.ordinal, drill: step.drill_id, level: step.contact_level })
+      .toEqual({ template: 'wtp_bc964fe230d8f3', ordinal: '8', drill: 'drl_d54f831b93ec55', level: 'none' });
+    const label = labels(templates.find((row) => row.template_id === 'wtp_bc964fe230d8f3')!.field_labels)['items.contact_level'];
+    expect(label.sources).toEqual(expect.arrayContaining(['Jason 2026-10-31 (D-OQ63)']));
   });
 
-  it('would name a step put back below its drill (negative control)', () => {
-    const lowered = items.map((step) => (step.item_id === 'wti_8c6000f09b2bae' ? { ...step, contact_level: 'none' } : step));
-    expect(belowDrill(lowered)).toEqual(['wti_8c6000f09b2bae']);
-  });
-});
-
-describe('wtp_bc964fe230d8f3 step 8 (Corner Escape) at its drill level', () => {
-  const steps = items
-    .filter((step) => step.template_id === 'wtp_bc964fe230d8f3')
-    .sort((a, b) => Number(a.ordinal) - Number(b.ordinal));
-  const asBefore = steps.map((step) => (step.item_id === 'wti_8c6000f09b2bae' ? { ...step, contact_level: 'none' } : step));
-
-  it('holds light_technical at step 8, as drl_d54f831b93ec55 does, and controlled sparring at step 6', () => {
-    const step8 = steps.find((step) => step.ordinal === '8')!;
-    expect({ item: step8.item_id, drill: step8.drill_id, level: step8.contact_level })
-      .toEqual({ item: 'wti_8c6000f09b2bae', drill: 'drl_d54f831b93ec55', level: 'light_technical' });
-    expect(drillById.get('drl_d54f831b93ec55')!.contact_level).toBe('light_technical');
-    expect(steps.find((step) => step.ordinal === '6')!.contact_level).toBe('controlled_sparring');
-  });
-
-  it('meets the medical restriction gate the same way as before', () => {
-    expect(isGatedContactLevel('light_technical')).toBe(false);
-    expect(asBefore.some((step) => isGatedContactLevel(step.contact_level))).toBe(true);
-    expect(steps.some((step) => isGatedContactLevel(step.contact_level))).toBe(true);
-  });
-
-  it('reads the same session-level contact label as before', () => {
-    const levels = (rows: readonly Record<string, string>[]) => rows.map((step) => ({ contact_level: step.contact_level }));
-    expect(contactStructure(levels(asBefore))).toBe('contact');
-    expect(contactStructure(levels(steps))).toBe('contact');
-  });
-
-  it('says in its label why step 8 is not the level D-OQ63 signed', () => {
-    const template = templates.find((row) => row.template_id === 'wtp_bc964fe230d8f3')!;
-    const label = labels(template.field_labels)['items.contact_level'];
-    expect(label.status).toBe('INFERRED');
-    expect(label.sources).toContain('Jason 2026-10-31 (D-OQ63)');
-    expect(label.basis).toMatch(/^step 8 \(Corner Escape, drl_d54f831b93ec55\) raised from none to light_technical/);
+  it('would name a second step put below its drill, and an exception no longer needed (negative controls)', () => {
+    const other = items.find((step) => step.item_id !== 'wti_8c6000f09b2bae' && step.drill_id && step.contact_level !== 'none'
+      && step.contact_level === drillById.get(step.drill_id)!.contact_level)!;
+    const lowered = items.map((step) => (step.item_id === other.item_id ? { ...step, contact_level: 'none' } : step));
+    expect(belowDrill(lowered)).not.toEqual(Object.keys(BELOW_DRILL_BY_RULING));
+    expect(belowDrill(lowered)).toContain(other.item_id);
+    const raised = items.map((step) => (step.item_id === 'wti_8c6000f09b2bae' ? { ...step, contact_level: 'light_technical' } : step));
+    expect(belowDrill(raised)).toEqual([]);
   });
 });
 
