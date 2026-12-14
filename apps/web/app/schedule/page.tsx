@@ -1265,7 +1265,7 @@ export default function SchedulerPage() {
       const at = rows.findIndex((row) => row.class_id === sent.classId && row.athlete_id === sent.athleteId);
       if (at === -1) {
         return [...rows, {
-          attendance_id: '', class_id: sent.classId, athlete_id: sent.athleteId, status: sent.status,
+          attendance_id: `saved-${sent.classId}-${sent.athleteId}`, class_id: sent.classId, athlete_id: sent.athleteId, status: sent.status,
           method: 'coach_override', note: sent.note?.trim() ?? '', checked_in_at: new Date().toISOString(),
         }];
       }
@@ -1291,9 +1291,9 @@ export default function SchedulerPage() {
     lastReadAttendance.current = null;
     await loadSchedulerState(LOST_ANSWER_REREAD);
     if (movedOn) {
-      showError(role === 'parent'
-        ? 'Not known whether the mark for the child you were on before was saved. Go back to them and check.'
-        : 'Not known whether the mark for the athlete you were on before was saved. Go back to them and check.');
+      // Staff only (the family press passes no onLost). PROPOSED copy, in place of
+      // PREVIOUS_ATHLETE_SEND_FAILED, which says it did not go through.
+      showError('Not known whether the mark for the athlete you were on before was saved. Go back to them and check.');
       return;
     }
     // Set by the read above, or still null when it failed (TypeScript cannot see across the await).
@@ -2387,7 +2387,7 @@ export default function SchedulerPage() {
                   <div className="mt-3 space-y-2 max-h-[340px] overflow-y-auto">
                     {/* A failed read that kept these lists says so, and "none visible" is not claimed
                         from them (wave 5; OVERWATCH: GO on #2756, Q2 = A). PROPOSED copy. */}
-                    {scheduleReadFailed ? (
+                    {scheduleReadFailed && !schedulerFailed ? (
                       <p className="t-muted" role="status">The schedule could not be read again, so these records may be out of date.</p>
                     ) : null}
                     {schedulerFailed ? (

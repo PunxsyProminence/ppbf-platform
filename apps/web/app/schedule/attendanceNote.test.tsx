@@ -315,6 +315,32 @@ describe('a lost answer or a 5xx is not known (wave 5; Q1 = A)', () => {
     expect(screen.queryByText('No registration or attendance records visible for your role.')).not.toBeInTheDocument();
   });
 
+  test('a lost answer after the coach moved to another athlete says it is not known for the one before', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    installServer({
+      register: [],
+      answer: async () => {
+        await held;
+        return { status: 502, body: '<html>' };
+      },
+    });
+    const { athletePicker } = await openStaff();
+    fireEvent.change(noteBox(), { target: { value: 'For the first athlete' } });
+    await act(async () => {
+      fireEvent.click(saveButton());
+    });
+    fireEvent.change(athletePicker, { target: { value: 'athlete-2' } });
+    await act(async () => {
+      release();
+      await held;
+    });
+    expect(await screen.findByText('Not known whether the mark for the athlete you were on before was saved. Go back to them and check.')).toBeInTheDocument();
+    expect(screen.queryByText(/did not go through/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/The register was read again/)).not.toBeInTheDocument();
+    expect(noteBox().value).toBe('');
+  });
+
   test('a 4xx is a refusal: the server words show, not "not known"', async () => {
     installServer({ register: [], storeOnPost: false, answer: () => ({ status: 400, body: { error: 'This class was cancelled.' } }) });
     await openStaff();
