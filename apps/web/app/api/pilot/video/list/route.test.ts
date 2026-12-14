@@ -467,6 +467,13 @@ describe('GET /api/pilot/video/list', () => {
       expect(mockQuery).not.toHaveBeenCalled();
     });
 
+    test.each(['held', 'blocked_by_person'])('%s refuses an athlete_id rather than ignoring it', async (filter) => {
+      mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'organization_admin' }));
+      const res = await GET(request(`http://localhost/api/pilot/video/list?scope=all&filter=${filter}&athlete_id=ath-1`));
+      expect(res.status).toBe(400);
+      expect(mockQuery).not.toHaveBeenCalled();
+    });
+
     test('refused_team is unchanged: same predicate, same answer shape, no has_more', async () => {
       mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'organization_admin' }));
       mockQuery.mockResolvedValueOnce([{ video_session_id: 'v-refused' }]);

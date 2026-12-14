@@ -92,7 +92,7 @@ So every held row is in exactly one of the two views. An Approve sets `status = 
 
 | Read | Taken off the screen while it runs | When it fails | Server work |
 |---|---|---|---|
-| View list (`filter=held` or `blocked_by_person`) | The list and its count show "Loading..." (as now) | "could not be loaded. The list is unavailable, not empty." The count in the heading is dropped. No "nothing waiting" line is shown. | One indexed query by organization, at most 101 rows, plus one name read per distinct filmer and (blocked view) per distinct reviewer, as `withFilmerNames` does now. Today's read was one query of 50 rows plus the same name reads. |
+| View list (`filter=held` or `blocked_by_person`) | First read: the list and its count show "Loading...". A re-read after a decision keeps the rows on screen while it runs (review of the build), so focus and place hold; the buttons are locked while the decision is out | "could not be loaded. The list is unavailable, not empty." The count in the heading is dropped. No "nothing waiting" line is shown. | One indexed query by organization, at most 101 rows, plus one name read per distinct filmer and (blocked view) per distinct reviewer, as `withFilmerNames` does now. Today's read was one query of 50 rows plus the same name reads. |
 | Re-read after a decision whose answer was lost | The same | Says the decision is not known and the list could not be read | The same single query |
 
 No count, badge or "nothing needs you" line uses an old list after a failed read: the heading count, the "More than 100" line and the empty-list line all show only when the list was read. The top bar's count is its own read and is not touched.

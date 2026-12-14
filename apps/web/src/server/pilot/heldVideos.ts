@@ -90,7 +90,7 @@ export async function listHeldVideos(
        and ${blocked ? BLOCKED_BY_PERSON_SQL : WAITING_FOR_DECISION_SQL}
        and ${athleteNotDeletedSql(ROW)}
      order by ${blocked
-       ? `${ROW}.scan_detail -> 'human_review' ->> 'reviewed_at' desc nulls last, ${ROW}.video_session_id desc`
+       ? `(${ROW}.scan_detail -> 'human_review' ->> 'reviewed_at')::timestamptz desc nulls last, ${ROW}.video_session_id desc`
        : `${ROW}.created_at asc, ${ROW}.video_session_id asc`}
      limit $2`,
     [organizationId, limit + 1],

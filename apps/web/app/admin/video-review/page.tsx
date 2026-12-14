@@ -186,6 +186,9 @@ function VideoReviewConsoleContent() {
   // Only the newest read may land: switching views while a read is slow must
   // not leave the other view's rows under this view's heading.
   const loadSeq = useRef(0);
+  // The view on screen. A decision's re-read belongs to the view it was made
+  // in, and is dropped once the admin has moved to another (review of #2784).
+  const viewRef = useRef(view);
 
   const setCardNotice = useCallback((videoSessionId: string, text: string | null) => {
     setCardNotices((prev) => {
@@ -196,13 +199,19 @@ function VideoReviewConsoleContent() {
     });
   }, []);
 
-  /** Reads this view; lands only if still the newest read. Null when superseded. */
-  const loadQuarantinedVideos = useCallback(async (): Promise<ListRead | null> => {
+  /*
+   * Reads this view; lands only if still the newest read and still the view on
+   * screen. Null when superseded. A quiet re-read (after a decision) keeps the
+   * rows on screen while it runs, so focus and the place on the page hold; its
+   * failure still replaces them with "unavailable".
+   */
+  const loadQuarantinedVideos = useCallback(async (quiet = false): Promise<ListRead | null> => {
+    if (viewRef.current !== view) return null;
     const seq = ++loadSeq.current;
     setListError('');
-    setListState('loading');
+    if (!quiet) setListState('loading');
     const result = await readList(view);
-    if (seq !== loadSeq.current) {
+    if (seq !== loadSeq.current || viewRef.current !== view) {
       return null;
     }
     if (result.ok) {
@@ -217,9 +226,10 @@ function VideoReviewConsoleContent() {
   }, [view]);
 
   useEffect(() => {
+    viewRef.current = view;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadQuarantinedVideos();
-  }, [loadQuarantinedVideos]);
+  }, [loadQuarantinedVideos, view]);
 
   function forgetLink(videoSessionId: string) {
     setActiveReviewLink((current) => (current?.videoSessionId === videoSessionId ? null : current));
@@ -275,7 +285,7 @@ function VideoReviewConsoleContent() {
   async function sayWhereItIsNow(video: QuarantinedVideoItem) {
     const unknown = 'It is not known whether this decision was recorded.';
     const name = clipName(video);
-    const reread = await loadQuarantinedVideos();
+    const reread = await loadQuarantinedVideos(true);
     if (reread === null) {
       setPageNotice({ tone: 'plain', text: `"${name}": ${unknown}` });
       return;
@@ -337,6 +347,12 @@ function VideoReviewConsoleContent() {
         'Approve this video and set it to ready? It becomes playable to everyone with access to the athlete’s footage. This is footage of a minor — confirm you have watched it.',
       );
       if (!confirmed) return;
+      // A confirm left open can outlast the link: check again before sending.
+      if (deviceNow() >= until - LINK_MARGIN_MS) {
+        forgetLink(videoSessionId);
+        setCardNotice(videoSessionId, 'The review link has run out. Open it again with Inspect / Watch Video before you approve.');
+        return;
+      }
     }
 
     decidingRef.current = true;
@@ -363,6 +379,8 @@ function VideoReviewConsoleContent() {
           forgetLink(videoSessionId);
         }
         setCardNotice(videoSessionId, words || 'This decision was refused.');
+        // The clip changed state underneath: read the list again, quietly.
+        if (answer.status === 409) await loadQuarantinedVideos(true);
         return;
       }
 
@@ -387,7 +405,7 @@ function VideoReviewConsoleContent() {
             : `"${clipName(video)}" blocked: it stays locked away.`,
         });
         // Read again after every decision, so the next one waiting comes in.
-        await loadQuarantinedVideos();
+        await loadQuarantinedVideos(true);
         moveFocusAfter(hadFocus);
         return;
       }

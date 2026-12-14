@@ -868,6 +868,103 @@ describe('VIDREVIEW-1: the review views', () => {
     expect(fetchMock.mock.calls.filter((call) => String(call[0]).includes('/api/pilot/video/list'))).toHaveLength(2);
   });
 
+  it('a decision\'s re-read never lands under another view the admin moved to meanwhile', async () => {
+    let finishDecision: ((value: Response) => void) | null = null;
+    const fetchMock = jest.fn((url: string) => {
+      const text = String(url);
+      if (text.includes('/scan-review')) {
+        return new Promise<Response>((resolve) => { finishDecision = resolve; });
+      }
+      if (text.includes('filter=blocked_by_person')) {
+        return Promise.resolve(jsonResponse({ items: [blockedClip], has_more: false }));
+      }
+      return Promise.resolve(jsonResponse({ items: [heldClip('v-wait-a'), heldClip('v-wait-b')], has_more: false }));
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const view = render(<VideoReviewManagementPage />);
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Block Video (Keep Quarantined)' }))[0]!);
+    await waitFor(() => expect(scanReviewCalls(fetchMock)).toHaveLength(1));
+
+    searchParams = new URLSearchParams('view=blocked');
+    view.rerender(<VideoReviewManagementPage />);
+    expect(await screen.findByText(/^Blocked by Riley Admin on /)).toBeTruthy();
+
+    await act(async () => { finishDecision?.(jsonResponse({ ok: true })); });
+
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Blocked by a person (1)');
+    expect(screen.queryByText('Clip v-wait-b')).toBeNull();
+    // The Waiting view was not read again under the Blocked heading.
+    const heldReads = fetchMock.mock.calls.filter((call) => String(call[0]).includes('filter=held'));
+    expect(heldReads).toHaveLength(1);
+  });
+
+  it('a confirm left open past the link\'s end sends nothing', async () => {
+    let now = 1_000_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    const fetchMock = jest.fn(async (url: string) => {
+      if (String(url).includes('/review-link')) return linkAnswer();
+      if (String(url).includes('/scan-review')) return jsonResponse({ ok: true });
+      return jsonResponse({ items: [heldClip('v1')], has_more: false });
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    jest.spyOn(window, 'confirm').mockImplementation(() => {
+      // The admin left the box open for ten minutes.
+      now += 10 * 60_000;
+      return true;
+    });
+
+    render(<VideoReviewManagementPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Inspect / Watch Video' }));
+    await screen.findByText(/Temporary inspection link, open until/);
+    now += 10 * 60_000;
+    fireEvent.click(screen.getByRole('button', { name: 'Approve Video (Set Ready)' }));
+
+    expect(await screen.findByText('The review link has run out. Open it again with Inspect / Watch Video before you approve.')).toBeTruthy();
+    expect(scanReviewCalls(fetchMock)).toHaveLength(0);
+  });
+
+  it('a 409 reads the list again quietly, and the server\'s words stay on the card', async () => {
+    let reads = 0;
+    global.fetch = jest.fn(async (url: string) => {
+      if (String(url).includes('/scan-review')) {
+        return jsonResponse({ error: 'This video changed state while you were reviewing it. Reload and check before deciding again.' }, false, 409);
+      }
+      reads += 1;
+      return jsonResponse({ items: [heldClip('v1')], has_more: false });
+    }) as unknown as typeof fetch;
+
+    render(<VideoReviewManagementPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Block Video (Keep Quarantined)' }));
+
+    await waitFor(() => expect(reads).toBe(2));
+    expect(screen.getByTestId('card-notice-v1').textContent).toContain('changed state');
+    expect(screen.queryByText('Loading...')).toBeNull();
+  });
+
+  it('after a lost answer the card stays on screen while the list is read again, and keeps focus', async () => {
+    let finishRead: ((value: Response) => void) | null = null;
+    let reads = 0;
+    global.fetch = jest.fn((url: string) => {
+      if (String(url).includes('/scan-review')) return Promise.reject(new Error('dropped'));
+      reads += 1;
+      if (reads === 2) return new Promise<Response>((resolve) => { finishRead = resolve; });
+      return Promise.resolve(jsonResponse({ items: [heldClip('v1')], has_more: false }));
+    }) as unknown as typeof fetch;
+
+    render(<VideoReviewManagementPage />);
+    const block = await screen.findByRole('button', { name: 'Block Video (Keep Quarantined)' });
+    block.focus();
+    fireEvent.click(block);
+    await waitFor(() => expect(reads).toBe(2));
+    expect(screen.getByText('Clip v1')).toBeTruthy();
+    expect(screen.queryByText('Loading...')).toBeNull();
+
+    await act(async () => { finishRead?.(jsonResponse({ items: [heldClip('v1')], has_more: false })); });
+    expect(await screen.findByText(/It is still waiting for a decision\. You can try again\./)).toBeTruthy();
+    expect(document.activeElement?.textContent).toBe('Block Video (Keep Quarantined)');
+  });
+
   it('a second press while a decision is out sends nothing, and the button keeps focus', async () => {
     let finish: ((value: Response) => void) | null = null;
     const fetchMock = jest.fn((url: string) => {

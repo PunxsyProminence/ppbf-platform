@@ -195,6 +195,11 @@ export async function GET(request: NextRequest) {
       if (scope !== 'all') {
         return NextResponse.json({ error: `Invalid filter parameter: ${filter} needs scope=all` }, { status: 400 });
       }
+      // The whole organization's held film, never one athlete's: refused
+      // rather than ignored, so no client believes it got a narrowed list.
+      if (athleteId) {
+        return NextResponse.json({ error: `Invalid filter parameter: ${filter} takes no athlete_id` }, { status: 400 });
+      }
       const heldLimit = parseSafeLimit(searchParams.get('limit'), HELD_VIDEO_LIST_MAX, HELD_VIDEO_LIST_MAX);
       if (heldLimit === null) {
         return NextResponse.json({ error: 'Invalid limit parameter' }, { status: 400 });
