@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { findAddedRow, useFocusAfterOlder } from '@/src/lib/showOlderFocus';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDay, gymDayIso } from '@/src/lib/gymTime';
@@ -68,6 +69,15 @@ export default function ConfidenceEntries({ athleteId }: { athleteId: string }) 
   const [busy, setBusy] = useState<'save' | 'remove' | 'older' | null>(null);
   // The state above re-renders after a tap; this ref refuses a second tap landing before that.
   const inFlight = useRef(false);
+  // Counts the times the athlete changed: a page read for a list that has since been left (even if the
+  // coach came back to it) never moves focus.
+  const athleteEpoch = useRef(0);
+  useEffect(() => {
+    athleteEpoch.current += 1;
+  }, [athleteId]);
+  const listRef = useRef<HTMLUListElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const focusAfterOlder = useFocusAfterOlder();
   const [removing, setRemoving] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
 
@@ -172,14 +182,19 @@ export default function ConfidenceEntries({ athleteId }: { athleteId: string }) 
   });
 
   const older = (cursor: string) => hold('older', async () => {
+    const epoch = athleteEpoch.current;
     const next = await page(cursor);
     if (next.state !== 'loaded') throw new Error('read');
+    const shownBefore = new Set((read.state === 'loaded' ? read.entries : []).map((e) => e.entry_id));
+    const firstAdded = next.entries.find((e) => !shownBefore.has(e.entry_id))?.entry_id ?? null;
     setHeld((now) => {
       if (!now || now.athleteId !== athleteId || now.read.state !== 'loaded') return now;
       const shown = new Set(now.read.entries.map((e) => e.entry_id));
       const entries = [...now.read.entries, ...next.entries.filter((e) => !shown.has(e.entry_id))];
       return { athleteId, read: { ...now.read, entries, more: next.more, cursor: next.cursor ?? now.read.cursor } };
     });
+    // The last page takes the button away: focus goes to the first entry added, else the heading.
+    if (!next.more && athleteEpoch.current === epoch) focusAfterOlder(() => findAddedRow(listRef.current, firstAdded) ?? headingRef.current);
   });
 
   const shownWord = (words: Word[], word: string) => words.find((w) => w.word === word)?.shown ?? word.replace(/_/g, ' ');
@@ -240,9 +255,9 @@ export default function ConfidenceEntries({ athleteId }: { athleteId: string }) 
 
         {/* Empty with older entries unread is never "none": the alert above says why they are not shown. */}
         {entries.length === 0 ? (more ? null : <p className="t-body">No confidence entries recorded yet.</p>) : (
-          <ul className="space-y-[var(--s3)]" aria-label="Confidence entries, newest day first">
+          <ul ref={listRef} className="space-y-[var(--s3)]" aria-label="Confidence entries, newest day first">
             {entries.map((entry) => (
-              <li key={entry.entry_id} className="space-y-[var(--s1)]">
+              <li key={entry.entry_id} data-row-key={entry.entry_id} tabIndex={-1} className="space-y-[var(--s1)]">
                 <p className="t-body">
                   <span className="font-semibold">{formatGymDay(entry.observed_on) ?? entry.observed_on}</span>
                   {' · '}{entry.author_name}{entry.own ? ' (you)' : ''}
@@ -276,7 +291,7 @@ export default function ConfidenceEntries({ athleteId }: { athleteId: string }) 
           </ul>
         )}
         {more && cursor !== null ? (
-          <button type="button" className="btn btn--ghost min-h-[var(--tap)]" disabled={busy !== null} onClick={() => void older(cursor.token)}>
+          <button type="button" className="btn btn--ghost min-h-[var(--tap)]" aria-disabled={busy !== null} onClick={() => void older(cursor.token)}>
             {busy === 'older' ? 'Loading…' : 'Show older confidence entries'}
           </button>
         ) : null}
@@ -286,7 +301,7 @@ export default function ConfidenceEntries({ athleteId }: { athleteId: string }) 
 
   return (
     <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s3)]" aria-labelledby="passbook-confidence-entries">
-      <h2 id="passbook-confidence-entries" className="t-eyebrow">Confidence entries</h2>
+      <h2 id="passbook-confidence-entries" ref={headingRef} tabIndex={-1} className="t-eyebrow">Confidence entries</h2>
       {body}
     </section>
   );

@@ -55,7 +55,7 @@ test('names are alphabetical, nothing is read until one is picked, then only tha
 
   pick('ath-1');
   await screen.findByText('Nothing has been sent to Ada Reyes yet.');
-  expect(urls).toEqual(['/api/pilot/achievements/recognition?athlete_id=ath-1&limit=21']);
+  expect(urls).toEqual(['/api/pilot/achievements/recognition?athlete_id=ath-1&limit=20']);
 });
 
 test('lists what was said, the coach’s own word, who said it and the gym day, in the order the route sends', async () => {
@@ -75,13 +75,14 @@ test('lists what was said, the coach’s own word, who said it and the gym day, 
   expect(screen.queryByText(/Only the newest/)).toBeNull();
 });
 
-test('twenty-one back: twenty are listed and it says older ones are kept', async () => {
-  const many = Array.from({ length: 21 }, (_, index) => ({ ...ONE, recognition_id: `rec-${index}` }));
-  serve(() => respond({ ok: true, items: many }));
+test('twenty back with an older one behind: twenty are listed, it says older ones are kept, and offers them', async () => {
+  const many = Array.from({ length: 20 }, (_, index) => ({ ...ONE, recognition_id: `rec-${index}` }));
+  serve(() => respond({ ok: true, items: many, next: { created_at: '2026-10-14 02:30:00.000123+00', recognition_id: 'rec-19' } }));
   render(<SentRecognitions roster={ROSTER} />);
   pick('ath-1');
-  await screen.findByText('Only the newest 20 are shown here. Older ones are kept.');
+  await screen.findByText('The newest are shown here. Older ones are kept.');
   expect(within(screen.getByRole('list')).getAllByRole('listitem')).toHaveLength(20);
+  expect(screen.getByRole('button', { name: 'Show older' })).toBeTruthy();
 });
 
 test('exactly twenty back: all listed, and it does not claim there are older ones', async () => {

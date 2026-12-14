@@ -1041,7 +1041,7 @@ describe('T3: the office completes a member\'s request', () => {
       [ORG, PARENT],
     )).rows[0].request_id as string;
 
-    const queued = (await listShadowDataDeletionRequests(adminActor, 'pending'))
+    const queued = (await listShadowDataDeletionRequests(adminActor, 'pending')).items
       .find((row) => row.requestId === requestId);
     expect(queued?.conversationsPending).toBe(2);
     expect(queued?.conversationsHeld).toBe(3);

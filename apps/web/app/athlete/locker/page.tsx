@@ -120,7 +120,10 @@ export default function AthleteEarnedPage() {
               </button>
             </div>
           )}
-          {state === 'loaded' && earned && <EarnedItemsCard earned={earned} audience="athlete" />}
+          {state === 'loaded' && earned && (
+            // A refused "Show older" (signed out, no longer allowed) drops the card, as a refused read does.
+            <EarnedItemsCard earned={earned} audience="athlete" onRefused={() => setState('failed')} />
+          )}
         </section>
       </div>
     </RoleStandaloneView>

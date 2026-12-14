@@ -172,6 +172,21 @@ test('the footage plays through teaching\'s own door, never the Film Study route
   expect(requestedUrls(fetchMock).some((url) => url.startsWith('/api/pilot/video/'))).toBe(false);
 });
 
+test('the cutter\'s video has its own play controls, and playing it moves the time line as the nudge buttons do', async () => {
+  const fetchMock = mockFetch();
+  render(<CutStudyClipPage />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Open this take' }));
+  await waitFor(() => { expect(requestedUrls(fetchMock)).toContain(STREAM_URL('vs-live')); });
+  const player = await screen.findByTestId('cutter-player');
+  expect(player).toHaveAttribute('controls');
+  // Playing (or scrubbing with the player's own bar) raises timeupdate with the new position.
+  fireEvent.timeUpdate(player, { target: { currentTime: 4.25 } });
+  expect(screen.getByText(`At ${formatMediaOffset(4250)}`)).toBeInTheDocument();
+  // The page's own nudge buttons keep working from where the player is.
+  fireEvent.click(screen.getByRole('button', { name: '+1000ms' }));
+  expect(screen.getByText(`At ${formatMediaOffset(5250)}`)).toBeInTheDocument();
+});
+
 test('the footage list is asked for with scope=gym and limit=100, the whole gym\'s footage, and never without them (17G-F10)', async () => {
   const fetchMock = mockFetch({
     released: () => jsonResponse({ ok: true, items: [{ ...FOOTAGE_LIVE, file_name: 'another-coach-take.webm' }] }),

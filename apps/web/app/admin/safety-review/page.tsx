@@ -103,10 +103,11 @@ interface SafetyReview {
   openEscalations: EscalationItem[];
   openViolations: ViolationItem[];
   openFlags: FlagItem[];
-  // The compliance-violations feed is the one capped read of the four --
-  // safetyReview.ts reads violationsReadLimit rows newest-first and filters to
-  // open statuses afterwards. Carried to the screen so this page can state its
-  // window rather than imply it has none.
+  // The open compliance violations are the one capped read of the five --
+  // safetyReview.ts asks for the open ones and keeps the newest
+  // violationsReadLimit. violationsTruncated means the gym holds more open
+  // ones than that. Carried to the screen so this page can state its window
+  // rather than imply it has none.
   violationsReadLimit: number;
   violationsTruncated: boolean;
 }
@@ -204,11 +205,11 @@ export default function SafetyReviewPage() {
               Safety Review
             </h1>
             {/* NOT "Everything open, right now", which is what this said. The
-                compliance-violations feed is capped (safetyReview.ts reads
-                violationsReadLimit rows newest-first and only then filters to
-                the open statuses), so on a gym past that window an open
-                violation can be missing from this page. Three feeds are
-                whole (four, with safety flags); one is a window, and the sentence now says which. */}
+                open compliance violations are capped (safetyReview.ts asks for
+                the open ones and keeps the newest violationsReadLimit), so a
+                gym with more open than that has older open ones missing from
+                this page until the newer ones are closed. Four feeds are
+                whole; one is a window, and the sentence says which. */}
             <p className="t-body mt-[var(--s3)] max-w-4xl">
               What is open across the five safety systems: training holds, safety-gate checks, the
               red-flag escalation ladder, compliance violations, and safety flags. Holds, gate checks,
@@ -220,9 +221,9 @@ export default function SafetyReviewPage() {
               <p role="status" className="alert alert--warning mt-[var(--s3)]">
                 <span className="alert-icon" aria-hidden="true">▲</span>
                 <span className="alert-msg">
-                  Compliance violations are read from the {review.violationsReadLimit} most recently filed only.
-                  This gym holds more than that, so an older violation that is still open would not appear here.
-                  Check the compliance register for the full picture.
+                  This gym has more than {review.violationsReadLimit} open compliance violations. The{' '}
+                  {review.violationsReadLimit} most recently filed are listed; the older open ones show here as
+                  these are closed.
                 </span>
               </p>
             ) : null}
@@ -253,14 +254,14 @@ export default function SafetyReviewPage() {
             </div>
           ) : totalOpen === 0 && review!.violationsTruncated ? (
             /* An all-clear is a claim about every row, so a cut feed may not
-               make one. The three whole feeds can still speak for themselves;
-               compliance violations cannot, and the notice above says why. */
+               make one. The whole feeds can still speak for themselves;
+               open compliance violations cannot, and the notice above says why. */
             <div className="empty mt-[var(--s5)]">
               <div className="empty-glyph" aria-hidden="true">◌</div>
               <div className="empty-title">Nothing open in what this page could read</div>
               <div className="empty-msg">
                 No active holds, failing gate checks, open escalations or open safety flags — those four are read in full.
-                Compliance violations were not, so this is not an all-clear on them.
+                Open compliance violations were not, so this is not an all-clear on them.
               </div>
             </div>
           ) : totalOpen === 0 ? (

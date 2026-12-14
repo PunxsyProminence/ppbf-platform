@@ -53,7 +53,7 @@ jest.mock('@/src/server/pilot/workoutTemplates', () => {
     listWorkoutTemplates: jest.fn(),
     getWorkoutTemplateWithItems: jest.fn(),
     listUntestedTemplateDrills: jest.fn(async () => []),
-    planTemplateIssue: jest.fn(async () => ({ refused: [] })),
+    planTemplateIssue: jest.fn(async () => ({ refused: [], untested: [] })),
     readWorkoutTemplateFieldDrafts: jest.fn(),
   };
 });
@@ -68,6 +68,7 @@ const mockDrafts = readWorkoutTemplateFieldDrafts as jest.Mock;
 const FIELD_DRAFTS = { name: false, session_type: true, difficulty: null, age_band: false, duration_minutes: true, intent: true, requires_coach_authorization: false, coach_notes: null, items: true, labelled: true };
 beforeEach(() => {
   mockDrafts.mockResolvedValue(FIELD_DRAFTS);
+  mockPlan.mockResolvedValue({ refused: [], untested: [] });
 });
 
 afterEach(() => {
@@ -180,6 +181,7 @@ describe('refused_drills on the detail read', () => {
     mockDetail.mockResolvedValue({ template: TEMPLATE, items });
     mockPlan.mockResolvedValueOnce({
       refused: [{ drill_id: 'drill-wrap', name: 'Wrap Under Supervision', steps: [6], reason: 'It has no coaching cue.' }],
+      untested: [],
     });
 
     const body = await (await GET(getRequest('template_id=tpl-1'))).json();
@@ -199,7 +201,10 @@ describe('refused_drills on the detail read', () => {
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body.refused_drills).toBeNull();
+    // One plan answers both lists (lane TPLSPEED-1): neither was read, so neither is "none".
+    expect(body.untested_drills).toBeNull();
     expect(body.template).toEqual(TEMPLATE);
+    expect(body.field_drafts).toEqual(FIELD_DRAFTS);
     // The log carries the code, never the message.
     expect(JSON.stringify(log.mock.calls)).not.toContain('10.0.0.1');
     log.mockRestore();
@@ -522,7 +527,7 @@ describe('what each reader receives', () => {
   beforeEach(() => {
     mockList.mockResolvedValue([STORED_TEMPLATE]);
     mockDetail.mockResolvedValue(STORED_DETAIL);
-    mockUntested.mockResolvedValue(UNTESTED);
+    mockPlan.mockResolvedValue({ refused: [], untested: UNTESTED });
   });
 
   test('the two groups are exactly the roles the gate admits', () => {
@@ -599,8 +604,11 @@ describe('what each reader receives', () => {
       expect(body).toEqual({ ...STORED_DETAIL, untested_drills: UNTESTED, refused_drills: [], field_drafts: FIELD_DRAFTS });
       expect(Object.keys(body)).toEqual(['template', 'items', 'coach_only_extra', 'untested_drills', 'refused_drills', 'field_drafts']);
       expect(mockDrafts).toHaveBeenCalledWith('org-1', STORED_DETAIL.template);
-      // Read for the session gym, from the items this read returned.
-      expect(mockUntested).toHaveBeenCalledWith('org-1', STORED_DETAIL.items);
+      // Read for the session gym, from the items this read returned, by the
+      // one plan that answers both lists (lane TPLSPEED-1).
+      expect(mockPlan).toHaveBeenCalledTimes(1);
+      expect(mockPlan).toHaveBeenCalledWith('org-1', STORED_DETAIL.items);
+      expect(mockUntested).not.toHaveBeenCalled();
     });
   });
 

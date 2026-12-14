@@ -337,6 +337,13 @@ export default function CoachProgressionIntelligencePage() {
   // Assignments whose completions read failed: not the same as "no completions" (16E-F5).
   const [completionsUnread, setCompletionsUnread] = useState<Record<string, true>>({});
   const [roster, setRoster] = useState<RosterAthlete[]>([]);
+  // 6F-F11: the roster read's own state. An empty answer is a gym with no athletes; only a read that
+  // did not answer is "failed". Try again raises the attempt number, which reads the roster alone.
+  const [rosterRead, setRosterRead] = useState<'loading' | 'loaded' | 'failed'>('loading');
+  const [rosterAttempt, setRosterAttempt] = useState(0);
+  const [drillsAttempt, setDrillsAttempt] = useState(0);
+  const rosterRetryRef = useRef<HTMLButtonElement | null>(null);
+  const rosterFocusRef = useRef(false);
   const [drills, setDrills] = useState<DrillLibraryItem[]>([]);
   const [selectedAthlete, setSelectedAthlete] = useState('');
   // Capability #5: best-effort and independent of the gaps/assignments load
@@ -493,35 +500,58 @@ export default function CoachProgressionIntelligencePage() {
     })();
   }, []);
 
-  // Load roster + drill library once.
+  // The roster and the drill list are two reads that fail on their own (6F-F11). Each has its own
+  // state and its own Try again, which raises only its own attempt number: one failing never marks
+  // the other, and a retry reads only the one that failed.
   useEffect(() => {
     if (arrivalAthleteRef.current === undefined) arrivalAthleteRef.current = takeArrivalAthlete(PROGRESSION_INTELLIGENCE_PAGE);
+    const controller = new AbortController();
     void (async () => {
       try {
-        const [rosterRes, drillsRes] = await Promise.all([
-          fetch(`${apiBase()}/api/pilot/athletes/list`, { credentials: 'include' }),
-          fetch(`${apiBase()}/api/pilot/drills`, { credentials: 'include' }),
-        ]);
-        if (rosterRes.ok) {
-          const data = (await rosterRes.json()) as { items?: RosterAthlete[] };
-          const items = data.items ?? [];
-          setRoster(items);
-          openArrivingAthlete(items);
-        }
-        if (drillsRes.ok) {
-          const data = (await drillsRes.json()) as { items?: DrillLibraryItem[] };
-          setDrills((data.items ?? []).filter((d) => d.active !== false));
-          setDrillsLoaded(true);
-        } else {
-          setDrillsLoadFailed(true);
-        }
+        const res = await fetch(`${apiBase()}/api/pilot/athletes/list`, { credentials: 'include', signal: controller.signal });
+        if (!res.ok) throw new Error('roster not read');
+        const data = (await res.json()) as { items?: RosterAthlete[] };
+        if (controller.signal.aborted) return;
+        const items = data.items ?? [];
+        // Focus is the coach's if Try again had it when the answer came: it moves to the selector,
+        // which the button's own block is about to leave.
+        rosterFocusRef.current = document.activeElement === rosterRetryRef.current;
+        setRoster(items);
+        setRosterRead('loaded');
+        openArrivingAthlete(items);
       } catch {
-        // Non-fatal for the roster: a free-text athlete ID still works. It IS
-        // fatal for assigning, which now requires a drill, so say so.
+        if (controller.signal.aborted) return;
+        // Not an empty gym: say it did not load. The typed-ID box stays, a chosen fallback.
+        setRosterRead('failed');
+      }
+    })();
+    return () => controller.abort();
+  }, [rosterAttempt]);
+
+  useEffect(() => {
+    if (rosterRead !== 'loaded' || !rosterFocusRef.current) return;
+    rosterFocusRef.current = false;
+    document.getElementById('athlete-select')?.focus();
+  }, [rosterRead, roster]);
+
+  // The drill library. A drill list that did not load is fatal for assigning, which requires a drill, so say so.
+  useEffect(() => {
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const res = await fetch(`${apiBase()}/api/pilot/drills`, { credentials: 'include', signal: controller.signal });
+        if (!res.ok) throw new Error('drills not read');
+        const data = (await res.json()) as { items?: DrillLibraryItem[] };
+        if (controller.signal.aborted) return;
+        setDrills((data.items ?? []).filter((d) => d.active !== false));
+        setDrillsLoaded(true);
+      } catch {
+        if (controller.signal.aborted) return;
         setDrillsLoadFailed(true);
       }
     })();
-  }, []);
+    return () => controller.abort();
+  }, [drillsAttempt]);
 
   // Load deterministic suggestions once per visit. Best-effort: a coach with
   // no suggestions endpoint sees the same page they always did.
@@ -1181,6 +1211,29 @@ export default function CoachProgressionIntelligencePage() {
         <div className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
           <div className="field">
             <label htmlFor="athlete-select" className="t-label">Select Athlete</label>
+            {rosterRead === 'loading' && rosterAttempt === 0 && (
+              <p className="t-muted" role="status" data-testid="roster-loading">Loading your roster…</p>
+            )}
+            {(rosterRead === 'failed' || (rosterRead === 'loading' && rosterAttempt > 0)) && (
+              <div role="status" data-testid="roster-unread" className="space-y-[var(--s2)]">
+                <p className="t-body text-[color:var(--bone-300)]">
+                  {rosterRead === 'failed' ? 'Your roster could not be loaded.' : 'Loading your roster…'}
+                </p>
+                <button
+                  ref={rosterRetryRef}
+                  type="button"
+                  className="btn btn--ghost"
+                  aria-disabled={rosterRead === 'loading'}
+                  onClick={() => {
+                    if (rosterRead !== 'failed') return;
+                    setRosterRead('loading');
+                    setRosterAttempt((n) => n + 1);
+                  }}
+                >
+                  Try again
+                </button>
+              </div>
+            )}
             {roster.length > 0 ? (
               <select
                 id="athlete-select"
@@ -1189,6 +1242,11 @@ export default function CoachProgressionIntelligencePage() {
                 className="select"
               >
                 <option value="">Choose from roster…</option>
+                {/* An athlete the coach typed or arrived with before the roster answered stays the
+                    choice, shown as typed, until they pick someone else. */}
+                {selectedAthlete && !roster.some((athlete) => athlete.athlete_id === selectedAthlete) && (
+                  <option value={selectedAthlete}>{selectedAthlete}</option>
+                )}
                 {roster.map((athlete) => (
                   <option key={athlete.athlete_id} value={athlete.athlete_id}>
                     {athlete.full_name || athlete.athlete_id}
@@ -1379,6 +1437,16 @@ export default function CoachProgressionIntelligencePage() {
                     The gym&apos;s drill library did not load, so a drill cannot be assigned right now. This is a
                     failure to load, not an empty library.
                   </p>
+                  <button
+                    type="button"
+                    className="btn btn--ghost mt-[var(--s3)]"
+                    onClick={() => {
+                      setDrillsLoadFailed(false);
+                      setDrillsAttempt((n) => n + 1);
+                    }}
+                  >
+                    Try again
+                  </button>
                 </div>
               )}
 
@@ -1735,7 +1803,7 @@ export default function CoachProgressionIntelligencePage() {
                                   {assignmentOpen ? 'Hide instructions' : 'View instructions'}
                                 </button>
                                 {assignmentOpen && (
-                                  <CoachInstructionPanel loading={instruction.loading} failed={instruction.failed} opened={instruction.opened} />
+                                  <CoachInstructionPanel loading={instruction.loading} failed={instruction.failed} opened={instruction.opened} chosenScale={step?.scale_level ?? null} />
                                 )}
                               </div>
                             )}
