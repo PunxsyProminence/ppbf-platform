@@ -1,9 +1,7 @@
 # The live chalkboard: package for the app
 
 Written 2026-12-14 (UTC) by the third-party review lane for the App build lane.
-Code read at main `fb412676`; paths are under `apps/web/`.
-
-**Where this file and `CHALKBOARD_2026-12-14.md` differ, that brief wins.** The blank-minutes fix named under "Watch for" is built by another lane (LIVEMIN-1), not here. The pictures folder is not on this branch: open `chalkboard-live.html` instead.
+Code read at main `fb412676`; paths are under `apps/web/`. This adds to `mockups\HANDOFF-CHALKBOARD.md` and takes its place where the two differ.
 
 ## What the owner asked
 - 2026-12-14: "Chalkboard screen" (the pick, mock-up 2).
@@ -11,7 +9,7 @@ Code read at main `fb412676`; paths are under `apps/web/`.
 
 My reading of the second one (INFERRED, not confirmed): the chalkboard look is the minimum for the app's screens, coach floor first; the screens move with what is really happening in the gym; ChatGPT checks it; it goes into the app.
 
-The owner has not yet seen this live version. The words above cover building it; the build lane decides lanes and timing. The owner looks at this version in the morning, so keep builds 2 and 3 easy to adjust until then.
+the owner has not yet seen this live version. The words above cover building it; the build lane decides lanes and timing. the owner looks at this version in the morning, so keep builds 2 and 3 easy to adjust until then.
 
 ## Files here
 - `chalkboard-live.html`: the working design. Open it in a browser. The TRY IT strip on top is not part of the screen.
@@ -36,18 +34,35 @@ People, reports and times are made up. The workout is real (week 1 Monday). Oswa
 | Yellow strip | No wifi, or a read failed | `src/lib/saveQueue.ts` for the kept taps |
 | Pinned notices | Staff post one | Announcements, placement `gym_notices` |
 
-Reduced motion set on the device: every change is immediate.
+Where the design shows "Round 1 of 2", it took the count from the coach's notes. The app's steps hold no rounds. Show rounds only from the round timer the coach sets; with no round timer set, show plan time left.
+
+### When the read fails, and when motion is turned off
+
+"Last good" always means the last value with the time it was read. Nothing ever falls back to 0, to empty, or to clear.
+
+| On the screen | The read failed or is old | Reduced motion set on the device |
+|---|---|---|
+| Plan and big step | Last good step stays, "Last read 5:42 pm" and Try again. Start, Next and End stay off until a read succeeds, so nobody moves a class that has already moved. Never loaded: "Could not read today's class", Try again. Never "No class today" | The step is simply replaced |
+| Eraser | Does not run. It only runs on a step change the server confirmed | No wipe; new words appear at once |
+| Stopwatch and rings | The app's own words: "Last reading -- the server could not be reached just now." and "The round timer could not be loaded." (`RoundTimerControls.tsx:230, 215`). With no reading: no hand and no ring | No sweeping hand. Numbers change once a second; the ring changes color with no pulse |
+| On time, behind, over plan | Keeps counting from the last good start time and says "Last read" with the time. No start time: the line is left out | Numbers only |
+| Name tag | Stays as last saved. A tap made now says "kept, not saved yet". A refused tap goes back and says so | No flip; the tag changes at once |
+| Needles | Failed: no needle, grey dial, "Not read". Old: grey needle with its time | Needle drawn at its place |
+| Alerts and the red bag | Last known rows stay, with the time, plus "Could not check for new alerts". The bag says "Not checked", never 0 | Row appears in place; the bag does not swing |
+| "Check before contact" | Last known names stay, with the time, plus "Could not check holds" and Try again. Never loaded: "Holds not read. Check before contact." | Box appears at once |
+| Yellow strip | This is the sign that a read failed. It stays until a full read succeeds | Appears and leaves at once |
+| Pinned notices | Last good notices stay. Never loaded: "Notices could not be read" | No drop or sway |
 
 ## Rules the screen must keep
 1. A USA Boxing restriction reads "No sparring: name". A training hold reads "Contact hold, your call: name". Holds warn and never block (OD-2026-11-29-001, OD-2026-10-06-024). The restriction is the hard stop (OD-2026-11-10-002).
 2. A failed read of holds keeps the last known names with the time, says it could not be read, and offers Try again. It never shows as clear.
 3. A kept tap says "kept, not saved yet". "Saved" appears only after the server answers.
 4. No pain-report notes on the board while a class runs (OD-2026-11-23-006). Name and kind only, as `app/coach/class/page.tsx:64` does today with `withNotes: false`.
-5. A sparring step never counts down and never says who is cleared. "You set the time."
+5. A sparring step, and any step with no set minutes, never counts down. Coach screens say "You set the time"; the gym TV says "No set time". A sparring step never says who is cleared.
 6. After class, only steps that were reached are marked, and they are called reached, not done.
 7. Touch targets 55px and text 19.2px or larger. The phone's step tray is the one exception today: 45 wide, 55 tall.
-
 8. On a day with nothing to show, the board shows a saying or boxing quote from the app's quotes library, with the status line ("No class today") under it (OD-2026-10-03-010). The picture of the empty day does not show the quote.
+9. A part shared with the gym TV must work, and look finished, without contact level, coach notes, holds or any health information. The TV is never sent them, so the part takes them as optional and leaves no gap. When the TV loses the server it keeps its own words, "The board is reconnecting..." (`WallDisplay.tsx:1422`).
 
 ## Build order
 Each ships alone. Aim for about 400 lines outside tests.
@@ -67,6 +82,15 @@ Plain-step clock before build 5: label it "Plan time left" or "Over plan", never
 
 ## How often it reads (settled by App Overwatch, 2026-12-14)
 One combined read every 10 seconds while a class runs and the screen is visible; the 2 minutes of today otherwise (`COACH_TILES_REFRESH_MS`); and at once after a tap, on return to the screen, and on entering a contact step. The gym TV reads every 5 seconds when live, the round clock every 10. `useRereadOnReturn` already does the timer and the return. An older answer must never replace a newer saved one.
+
+App Overwatch's conditions on the 10-second read:
+- One route for the combined read. Inside it, a few queries one after another, and none per athlete. The database pool is 10 connections (`src/server/pilot/db.ts:111`).
+- Never two reads at once from one screen, and a time limit on each.
+- It stops while the screen is hidden, and slows down after repeated failures.
+- It shows the age of the last good read. A failed read never looks like "clear".
+- It writes nothing, including no audit row for each read. If any list joined into it records who looked, tell App Overwatch before building.
+- No new data and the same role checks as the reads it replaces.
+- The step-start migration in build 5 is one added column that may be empty. Nothing else.
 
 ## Automated tests to add
 1. **Safety and failed reads.** A restriction stays a stop, a hold stays a warning, a failed or old read never shows as clear, and with 8 people flagged all 8 can be reached.
@@ -89,5 +113,5 @@ Five screen sizes by sixteen moments, every control pressed, no page errors. Not
 A real gym tablet, gloves, reading it from across the room, real data, the real app.
 
 ## Watch for
-- `#2735` merged tonight and changed `SessionScriptLiveDelivery.tsx` and `SessionRunPresence.tsx`. `#2736` was still open at 2026-12-14T03:16Z.
-- A sparring step with blank minutes becomes 5 minutes when a plan is made (`DEFAULT_STEP_MINUTES`, `src/server/pilot/sessionScriptAuthoring.ts:75, 207`). Fix it in build 1, or rule 5 fails.
+- `#2735` merged tonight and changed `SessionScriptLiveDelivery.tsx` and `SessionRunPresence.tsx`. `#2736` merged at 2026-12-14T03:18Z (`2d1b8a5`), so build 1 can start; its plan is `#2755` (BOARDCLASS-1).
+- A sparring step with blank minutes becomes 5 minutes when a plan is made (`DEFAULT_STEP_MINUTES`, `src/server/pilot/sessionScriptAuthoring.ts:75, 207`). LIVEMIN-1 is fixing it (`#2747`, plan for the screens `#2751`), both open at this writing. Build 1 must not add its own second fix.

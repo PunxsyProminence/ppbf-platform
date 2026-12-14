@@ -8,7 +8,7 @@ Opus, medium effort. One session for the whole job, one PR at a time. This file 
 
 **The design, on this branch in `docs/lane-briefs/chalkboard/`:**
 - `chalkboard-live.html`: the working design. Open it in a browser and take your own pictures. The TRY IT strip on top is not part of the screen.
-- `PACKAGE.md`: what moves and what real thing moves it, the seven rules the screen must keep, the three automated tests, and what was not tested.
+- `PACKAGE.md` (updated 03:30Z): what moves and what real thing moves it, what each part shows when its read fails or motion is off, the rules the screen must keep, the three automated tests, and what was not tested. Where this file and the package differ, this file governs.
 - `src.html` and `D.json`: the source, easier to read. `pieces/`: 12 pictures, 161 KB, no words in them.
 People, reports and times in it are made up. Confirm every code line it cites at origin/main.
 
@@ -20,6 +20,12 @@ People, reports and times in it are made up. Confirm every code line it cites at
 4. **Who sees what does not change.** The board is for coaches, where the coach home and class screen already are. Every read keeps its own permission check. A restriction shows the name and "No sparring"; a training hold shows the name and "Contact hold, your call". No reason, no date and no report text on the board while a class runs. Nothing here goes to the gym TV, an athlete or a family.
 5. **Floors that stay:** 55px targets, 19.2px text, never colour alone, text contrast as the design tests measure it, visible keyboard focus, and no movement when the device asks for reduced motion. Every dial says its number in text, so a screen reader gets it without the needle. The step tray on a phone may be 45 wide and 55 tall.
 6. **Function over the old look.** A design rule or a test that pins today's look may change when the board needs it. Say which one, what it protected, and what protects it now.
+
+7. **The parts are for the whole app, not only this board.** The look goes to every page later, area by area (OD-2026-10-08-011, ruling 3), and the gym TV may use them. So contact level, coach notes, holds and anything about health are optional in every part. Without them the part still looks finished and leaves no gap.
+8. **A day with nothing to show** has a gym saying or boxing quote on the board, with the status line under it (OD-2026-10-03-010, OD-2026-10-03-015). Take it the way `components/Chalkboard.tsx` does: the quotes library, and the gym's own sayings when that is empty or not read. The design does not show this.
+9. **The failed-read and reduced-motion table in `PACKAGE.md` is the standard**, with one change. It turns Start, Next and End off until a read works again. The class screen today keeps those taps and sends them when the wifi is back (`src/lib/saveQueue.ts`), and a coach with bad wifi must still be able to run and end the class. So keep exactly what each button does today with no connection, and say "kept, not saved yet". Where a press would move a class that has already moved on another screen, the server refuses it and the board says so, as now.
+10. **Rounds come only from the round timer the coach sets.** Plan steps hold no rounds, so the design's "Round 1 of 2" is wrong for the app. With no round timer, show the plan time left.
+11. **A step with no set minutes** says "You set the time" on coach screens and never counts down. LIVEMIN-1 (#2747, #2751) is making that true in the data and on the class screen. Use its `minutes_set`; never add a second fix.
 
 ## PR a: the parts (start now, no plan needed)
 
@@ -44,12 +50,23 @@ Starts from a main that holds PR a and both BOARDCLASS-1 PRs (today's class, the
 
 ## PR c: the class runs on the board, with the live reads (plan first)
 
-Starts from a main that holds PR b, LIVEMIN-1 PR b and WEEKONE-1 PR b, which edit the class screen. The reads for holds, restrictions and reports come in with it: the board must not run a class on two-minute reads. How often they run is App Overwatch's decision; the proposal in `PACKAGE.md` is one combined read every 10 seconds while a class runs and the screen is in front. In the plan, count what that makes the server do for one gym evening.
+Starts from a main that holds PR b, LIVEMIN-1 PR b and WEEKONE-1 PR b, which edit the class screen. The reads for holds, restrictions and reports come in with it: the board must not run a class on two-minute reads. In the plan, count what they make the server do for one gym evening.
+
+**High risk** (App Overwatch): it shows restrictions and holds live. Opus, and two reviewers.
+
+**The read, decided by App Overwatch on 2026-12-14.** One combined read every 10 seconds while a class runs and the screen is visible, and every 2 minutes otherwise. Also at once after a tap, on return to the screen, and on entering a contact step.
+- One route, with a few queries one after another and none per athlete. The database pool is 10 connections (`src/server/pilot/db.ts:111`).
+- Never two reads at once from one screen, and a time limit on each.
+- It stops while the screen is hidden, and slows down after repeated failures.
+- It shows the age of the last good read. A failed read never shows as clear. An older answer never replaces a newer one.
+- It writes nothing, and no audit row per read. At main `9c28f4c1` the reads it joins (`training-holds`, `coach/medical-restrictions`, `coach/pain-reports`, `escalations`) write none. Check that again; if one does by then, stop and ask.
+- The same role checks and the same athletes as the lists it replaces. It carries names and kinds only. Pain-report notes are not in its answer (OD-2026-11-23-006), not just left off the screen.
+- A new route, so it goes on the API list that the tests check.
 
 ## Later, each with its own plan
 
 - PR d: the gym reacts. Tags flip, alerts drop in, kept taps show, needles move, each from its real source.
-- PR e: the moment a step starts is saved (one small migration, which you never run), then a true step clock.
+- PR e: the moment a step starts is saved, then a true step clock. App Overwatch allows one migration: one added column that may be empty, nothing rewritten. You never run it.
 - PR f: the same parts on the check-in and safety screens.
 
 ## Done when
