@@ -4,7 +4,14 @@ import type { PoolClient } from 'pg';
 
 import { query, withTransaction } from './db';
 import { athleteNotDeletedSql } from './deletedAthletes';
+import { writePilotAuditEvent } from './audit';
+import type { PilotRole } from './contracts';
 import { ConflictError, NotFoundError, ValidationError } from './errors';
+import {
+  type CreateReturnToTrainingPlanInput,
+  createReturnToTrainingPlan,
+  type ReturnToTrainingPlanRow,
+} from './safetyFlags';
 
 // The athlete injury record (map item 11): date, body area, type, training or
 // competition, time lost. The table is owned by
@@ -496,6 +503,36 @@ export async function linkInjuryToPlan(input: {
     if (!row) throw new Error('Linked injury could not be read back.');
     return row;
   });
+}
+
+/**
+ * NEGATIVE-CONTROL STAND-IN (HOLDFORM-1 PR c): today's create_plan steps,
+ * written separately, so the pg suite can be seen red before the fix. The
+ * next commit replaces this body.
+ */
+export async function createPlanLinkedToInjury(input: {
+  organizationId: string;
+  injuryId: string;
+  plan: CreateReturnToTrainingPlanInput;
+  actorRole: PilotRole;
+}): Promise<{ plan: ReturnToTrainingPlanRow; injury: AthleteInjuryRow }> {
+  const plan = await createReturnToTrainingPlan(input.plan);
+  await writePilotAuditEvent({
+    event_type: 'create',
+    actor_account_id: input.plan.enteredByAccountId,
+    actor_role: input.actorRole,
+    organization_id: input.organizationId,
+    entity_type: 'return_to_training_plan',
+    entity_id: plan.plan_id,
+    details: { injury_id: input.injuryId, triggering_event: plan.triggering_event, medical_clearance_on_file: plan.medical_clearance_on_file },
+  });
+  const injury = await linkInjuryToPlan({
+    organizationId: input.organizationId,
+    injuryId: input.injuryId,
+    planId: plan.plan_id,
+    updatedByAccountId: input.plan.enteredByAccountId,
+  });
+  return { plan, injury };
 }
 
 /**
