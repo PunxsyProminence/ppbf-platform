@@ -17,7 +17,8 @@ Labels: OBSERVED (read in code or data, with file:line, or computed from the nam
    - `week` is the map's week.
    - Ordinals run 1..n per block in week, weekday, morning-then-evening order, so every reader that orders by ordinal shows morning first.
    - `block_session_id` stays blank (the importer mints it per track version, `contentImport/datasets/trainingTracks.ts:45`).
-   - Block 1 (which has no session rows, on main or here) and every other track are untouched: checked by script, every other line of the sessions file and the tracks and blocks files are the same bytes as main.
+   - Block 1 (which has no session rows, on main or here) and every other track are untouched: checked by script, every other line of the sessions file and the blocks file are the same bytes as main.
+   - The tracks file is main's except one cell (App Overwatch on #2749, 08:29Z): in `trk_eaa2ecb5091bff`'s `details`, `owner_passages[9].difference[0]` no longer describes the old Scenario C week. `reading` now starts "The source plan put sprint intervals on Thursday morning…", and `label` ends "; Scenario C's days were set again by Jason 2026-12-14, OD-2026-12-14-004". A field-by-field compare against main finds only those two strings.
    - `topic`, `lighter_week` and `page_name` have no column in the table (`infra/azure/pilot_slice_postgres_training_tracks_migration.sql:143-162`) and are not carried.
 2. **`day` text (03:11Z item 2):**
    - On a day with two rows: `Monday morning` (slot AM) and `Monday evening` (slot PM).
