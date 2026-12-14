@@ -44,7 +44,7 @@
 - Four of the older pages (general boxing, intervals, lower strength, sparring) are also used by your Recreational Boxing program, and intervals by Home Training. Their steps still work there; the first line of the notes tells those coaches to skip the week list.
 - The easy run page says 40 minutes; early weeks are shorter and the notes say by how much.
 - Two jumps in the strength notes still have no drill page: stepping off a box and holding the landing, and single-leg hops.
-- Filming on Scenario B Wednesday is on the gym's own device, watched, then deleted unless the coach puts it in the app. Sparring film for Scenario C Sunday is optional. Both wait for your answer to question 3.
+- Filming on Scenario B Wednesday is on the gym's own device, watched, then deleted unless the coach puts it in the app. Sparring film for Scenario C Sunday is optional. You said yes to the gym's own device for both on 2026-12-14.
 - The athlete's screen shows the drill's own text, not these coach notes.
 
 **Who did what.** ChatGPT drafted each batch from a frame made from your plan and drills. The workouts session wrote the final pages and used ChatGPT's objections where they held up. A script checked every clock, lighter week and drill link, and was tested by planting 16 mistakes in each of batches 3, 4 and 5; it caught them all. A fresh reader who wrote none of it read each batch against the drills and your rulings. Their five reports for batches 2 to 5 and the whole set listed about 100 points. We applied them or settled them against your plan, and the script ran clean after every change. The last round of small wording fixes was checked by script only. Nobody has run these on a floor.
