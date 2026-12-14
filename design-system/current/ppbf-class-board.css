@@ -177,6 +177,11 @@
 .cb-watch--word .cb-watch__t { font-size: 13cqw; line-height: 1.02; text-wrap: balance; }
 .cb-watch--word .cb-watch__b { max-width: 50cqw; text-wrap: balance; line-height: 1; }
 .cb-watch__b { font-size: max(var(--cb-text, 19.2px), 7.8cqw); font-weight: 600; line-height: 1.1; }
+/* On a small watch the 19.2px floor makes the lines wide for the face: the bottom line wraps and the time sits tighter, so every line clears the red ring. */
+@container (max-width: 260px) {
+  .cb-watch__b { max-width: 50cqw; text-wrap: balance; line-height: 1; }
+  .cb-watch__t { font-size: 25.5cqw; line-height: .9; margin: 0 0 2px; }
+}
 .cb-watch__stamp {
   position: absolute; left: 50%; top: 78%; transform: translate(-50%, -50%) rotate(-11deg);
   border: 6px solid var(--cb-red); color: var(--cb-red); background: rgba(250, 243, 222, .94);

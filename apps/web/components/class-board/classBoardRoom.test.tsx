@@ -295,6 +295,10 @@ describe('the room keeps the floors (ruling 5)', () => {
     const off = Number(/outline-offset: (\d+)px/.exec(bodyOf('.cb .cb-tag:focus-visible'))?.[1] ?? 99);
     expect(pad).toBeGreaterThanOrEqual(3 + off);
   });
+  it('on a small watch the bottom line wraps, so "Next when ready" clears the red ring (OVERWATCH on #2759)', () => {
+    const small = /@container \(max-width: 260px\) \{([\s\S]*?)\n\}/.exec(SHEET)?.[1] ?? '';
+    expect(small).toMatch(/\.cb-watch__b \{[^}]*max-width: 50cqw[^}]*text-wrap: balance/);
+  });
   it('a tag grows to fit long words instead of cutting them', () => {
     expect(bodyOf('.cb-tag__front')).not.toMatch(/nowrap|position: absolute/);
     expect(bodyOf('.cb-tag')).not.toMatch(/(^|;)\s*height:/);
