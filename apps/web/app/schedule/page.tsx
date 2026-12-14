@@ -1001,7 +1001,7 @@ export default function SchedulerPage() {
        "not saved". */
   /* After a lost reply: read the schedule and say what the class shows (PR d item 6). Never
      "not saved": the server may still be saving, so a class without the change says "yet". */
-  async function readBackClassEdit(classId: string, sent: ClassEditSentValues) {
+  async function readBackClassEdit(classId: string, sent: ClassEditSentValues, formNow: ClassEditForm | null) {
     lastReadClasses.current = null;
     await loadSchedulerState(LOST_ANSWER_REREAD);
     // Set by the read above, or still null when it failed (TypeScript cannot see across the await).
@@ -1011,9 +1011,17 @@ export default function SchedulerPage() {
       setActionMessage('Not known whether the change was saved: the schedule could not be read again. Check the class before trying again.');
       setClassEditUnsure({ classId, sent });
     } else if (now && classShowsEdit(now, sent)) {
-      setActionMessage('The schedule was read again: the class shows your change.');
       setClassEditUnsure(null);
-      setClassEdit((current) => (current?.classId === classId ? null : current));
+      // Reviewer A on PR d: what was typed after the lost reply is not thrown away. The form
+      // closes only when it holds nothing beyond what was sent.
+      const typedSince = formNow !== null && formNow.classId === classId
+        && JSON.stringify(classEditSent(formNow)) !== JSON.stringify(sent);
+      if (typedSince) {
+        setActionMessage('The schedule was read again: the class shows your earlier change. What you typed since is still in the form.');
+      } else {
+        setActionMessage('The schedule was read again: the class shows your change.');
+        setClassEdit((current) => (current?.classId === classId ? null : current));
+      }
     } else {
       setActionMessage('The class does not show your change yet. It may still be saving. Read the schedule again before you save again.');
       setClassEditUnsure({ classId, sent });
@@ -1026,7 +1034,7 @@ export default function SchedulerPage() {
     showError('');
     setActionMessage('Reading the schedule again.');
     try {
-      await readBackClassEdit(classEditUnsure.classId, classEditUnsure.sent);
+      await readBackClassEdit(classEditUnsure.classId, classEditUnsure.sent, classEdit);
     } finally {
       setActionInFlight(false);
     }
@@ -1060,7 +1068,7 @@ export default function SchedulerPage() {
       const answered = response !== null && response.status < 500 && (result.ok === true || typeof result.error === 'string');
       if (!answered) {
         setActionMessage('Not known whether the change was saved. Reading the schedule again.');
-        await readBackClassEdit(form.classId, sent);
+        await readBackClassEdit(form.classId, sent, form);
         return;
       }
       if (response?.status === 409 && result.code === 'CLASS_CHANGED' && result.current) {

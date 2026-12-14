@@ -580,4 +580,43 @@ describe('Edit class follow-ups (PR d)', () => {
     expect(await screen.findByText('The schedule was read again: the class shows your change.')).toBeInTheDocument();
     expect(screen.queryByRole('form', { name: 'Edit class' })).not.toBeInTheDocument();
   });
+
+  test('item 6 (reviewer A): typing after the lost reply is kept when the read shows the earlier change', async () => {
+    let title = 'Boxing Basics';
+    let saved = '';
+    installFetchMock({
+      role: 'coach',
+      classes: () => [classRow('c1', title)],
+      post: (body) => {
+        saved = String(body.title);
+        return 'lost';
+      },
+    });
+    await renderPage();
+    const form = openEdit('Boxing Basics');
+    fireEvent.change(within(form).getByLabelText('Class title'), { target: { value: 'Boxing Basics II' } });
+    await save(form);
+    await screen.findByText('The class does not show your change yet. It may still be saving. Read the schedule again before you save again.');
+
+    const open = screen.getByRole('form', { name: 'Edit class' });
+    fireEvent.change(within(open).getByLabelText('Places in the class'), { target: { value: '20' } });
+    title = saved;
+    await act(async () => {
+      fireEvent.click(within(open).getByRole('button', { name: 'Read the schedule again' }));
+    });
+    expect(await screen.findByText('The schedule was read again: the class shows your earlier change. What you typed since is still in the form.')).toBeInTheDocument();
+    expect(within(screen.getByRole('form', { name: 'Edit class' })).getByLabelText('Places in the class')).toHaveValue(20);
+  });
+
+  test('item 6: the read-again button goes when the form is closed', async () => {
+    installFetchMock({ role: 'coach', classes: () => [classRow('c1', 'Boxing Basics')], post: () => 'lost' });
+    await renderPage();
+    const form = openEdit('Boxing Basics');
+    fireEvent.change(within(form).getByLabelText('Class title'), { target: { value: 'Boxing Basics II' } });
+    await save(form);
+    await screen.findByRole('button', { name: 'Read the schedule again' });
+    fireEvent.click(screen.getByRole('button', { name: 'Close without saving' }));
+    const reopened = openEdit('Boxing Basics');
+    expect(within(reopened).queryByRole('button', { name: 'Read the schedule again' })).not.toBeInTheDocument();
+  });
 });
