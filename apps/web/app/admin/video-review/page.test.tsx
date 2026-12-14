@@ -942,6 +942,49 @@ describe('VIDREVIEW-1: the review views', () => {
     expect(screen.queryByText('Loading...')).toBeNull();
   });
 
+  it('a 409 for a clip gone from the re-read puts the server\'s words on the page, with the clip\'s name', async () => {
+    let refused = false;
+    global.fetch = jest.fn(async (url: string) => {
+      if (String(url).includes('/scan-review')) {
+        refused = true;
+        return jsonResponse({ error: "This video is 'ready', so there is nothing to review." }, false, 409);
+      }
+      return jsonResponse({ items: refused ? [heldClip('v2')] : [heldClip('v1'), heldClip('v2')], has_more: false });
+    }) as unknown as typeof fetch;
+    const changed = jest.fn();
+    window.addEventListener('ppbf:refused-team-clips-changed', changed);
+
+    render(<VideoReviewManagementPage />);
+    const block = (await screen.findAllByRole('button', { name: 'Block Video (Keep Quarantined)' }))[0]!;
+    block.focus();
+    fireEvent.click(block);
+
+    expect(await screen.findByText(`"Clip v1": This video is 'ready', so there is nothing to review.`)).toBeTruthy();
+    expect(screen.queryByText('Clip v1')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/blocked: it stays locked away/);
+    expect(changed).toHaveBeenCalledTimes(1);
+    window.removeEventListener('ppbf:refused-team-clips-changed', changed);
+    await waitFor(() => expect(document.activeElement?.getAttribute('role')).toBe('status'));
+  });
+
+  it('a 409 whose re-read fails still says the server\'s words on the page', async () => {
+    let refused = false;
+    global.fetch = jest.fn(async (url: string) => {
+      if (String(url).includes('/scan-review')) {
+        refused = true;
+        return jsonResponse({ error: 'This video changed state while you were reviewing it. Reload and check before deciding again.' }, false, 409);
+      }
+      if (refused) return jsonResponse({ error: 'Database unavailable' }, false, 500);
+      return jsonResponse({ items: [heldClip('v1')], has_more: false });
+    }) as unknown as typeof fetch;
+
+    render(<VideoReviewManagementPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Block Video (Keep Quarantined)' }));
+
+    expect(await screen.findByText(/^"Clip v1": This video changed state/)).toBeTruthy();
+    expect(screen.getByText(/The list is unavailable, not empty/)).toBeTruthy();
+  });
+
   it('after a lost answer the card stays on screen while the list is read again, and keeps focus', async () => {
     let finishRead: ((value: Response) => void) | null = null;
     let reads = 0;

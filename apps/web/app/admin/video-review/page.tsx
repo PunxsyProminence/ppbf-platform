@@ -378,9 +378,24 @@ function VideoReviewConsoleContent() {
         if (decision === 'approve' && answer.status === 403) {
           forgetLink(videoSessionId);
         }
-        setCardNotice(videoSessionId, words || 'This decision was refused.');
-        // The clip changed state underneath: read the list again, quietly.
-        if (answer.status === 409) await loadQuarantinedVideos(true);
+        const refusal = words || 'This decision was refused.';
+        setCardNotice(videoSessionId, refusal);
+        if (answer.status === 409) {
+          // The clip changed state underneath (often: another admin approved
+          // it, or its coach released it). Read again, quietly. If its card
+          // goes, its words go to the page, so a vanished card never reads as
+          // a decision that landed (Overwatch on #2784).
+          window.dispatchEvent(new Event(REFUSED_TEAM_CLIPS_CHANGED));
+          const active = document.activeElement;
+          const hadFocus = !active || active === document.body || (card !== null && card.contains(active));
+          const reread = await loadQuarantinedVideos(true);
+          const stillListed = reread !== null && reread.ok
+            && reread.items.some((item) => item.video_session_id === videoSessionId);
+          if (!stillListed) {
+            setPageNotice({ tone: 'plain', text: `"${clipName(video)}": ${refusal}` });
+            moveFocusAfter(hadFocus);
+          }
+        }
         return;
       }
 
