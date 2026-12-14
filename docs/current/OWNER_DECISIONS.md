@@ -599,7 +599,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 | OD-2026-09-19-001 | 2026-09-19 | Drills are progressive instructional objects (W-D4 product ruling) | PRIMARY | partly replaced by OD-2026-12-14-012 (the depth only: workout and drill cards go five levels deep, not three; the other rules stand) (2026-12-14) |  |
 | OD-2026-09-18-001 | 2026-09-18 | Every new assignment and Coach Card is built from an active operational drill | PRIMARY |  |  |
 | OD-2026-09-17-001 | 2026-09-17 | Athlete active-learning visibility for reference drills | PRIMARY |  |  |
-| OD-2026-09-16-001 | 2026-09-16 | Hybrid reference / operational drill model | PRIMARY | partly replaced by OD-2026-12-14-012 (clause 4, evidence only: on the fifth level athletes see paper titles and links; internal claim numbers and provenance stay hidden) (2026-12-14) |  |
+| OD-2026-09-16-001 | 2026-09-16 | Hybrid reference / operational drill model | PRIMARY | partly replaced by OD-2026-12-14-012 (clause 4, evidence only: on levels 4 and 5 athletes see which study a sentence rests on, who was studied and how strong the finding is, with links to the paper on level 5; internal claim numbers and provenance stay hidden) (2026-12-14) |  |
 | OD-2026-09-15-001 | 2026-09-15 | `pilot.drill_cues.source_ref` is optional authoring lineage, not a wording citation | PRIMARY |  |  |
 | OD-2026-08-29-008 | 2026-08-29 | `pilot.waivers.status` is measured before it is constrained | PRIMARY |  |  |
 | OD-2026-08-29-007 | 2026-08-29 | A nomination is deleted with the athlete it names | PRIMARY |  |  |
@@ -880,7 +880,7 @@ and should not try to.
 3. Own progress ("Science first (Recommended)" or "Blend both in"): *"Blend both in"*. The science page also shows the athlete's own record.
 4. Start with: none of the options picked; *"whats an ETA on this validate my responses and ourt plan off chat gpt tod od this"*.
 
-**Changes:** OD-2026-09-19-001 set three levels and "Do NOT build unlimited recursive nesting". The three-level limit is replaced by five. Its other rules stand: safety stays visible at every level, reading does not log, complete or change progression, and the instruction stays on the reference drill. OD-2026-09-16-001 clause 4 kept evidence off athletes' screens: on level 5, athletes now see paper titles and links, because answer 1 points them to research outside the app. Internal claim numbers and other internal provenance stay hidden.
+**Changes:** OD-2026-09-19-001 set three levels and "Do NOT build unlimited recursive nesting". The three-level limit is replaced by five. Its other rules stand: safety stays visible at every level, reading does not log, complete or change progression, and the instruction stays on the reference drill. OD-2026-09-16-001 clause 4 kept evidence off athletes' screens: on level 5, athletes now see paper titles and links, because answer 1 points them to research outside the app. Applied by App Overwatch, for Jason's end review: on levels 4 and 5 athletes also see which study a sentence rests on, who was studied and how strong the finding is, so a claim is never shown without its source. Internal claim numbers and other internal provenance stay hidden.
 
 **Unchanged:** validated lessons and patterns about an athlete are staff only (OD-2026-10-17-022); only the office and the asker read a child's or parent's filed question (OD-2026-10-13-018).
 
@@ -919,7 +919,7 @@ It is for two boxers in the same stance. It matches the two drill corrections in
 
 **Added the same day, RULED BY JASON, his word.** Typed in the app build lane 2026-12-14 12:43:19 UTC: **"A"**. The question: should "Combination Slip out - 2 - 3 - pivot" (`drl_c9cf91e3139518`) get the same side correction? A (recommended): "Partner throws a jab; athlete slips outside to the rear-hand side." B: leave it. Both drills change in one PR (#2786).
 
-**Consequences:** the sparring page gains one sentence, "Put the clip in the app for Sunday, or delete it before you leave." (PR #2748). The drill text loads as a new version of that drill, in its own small PR. The finisher pages needed no change. The consent rulings for filming are unchanged (OD-2026-10-04-003, OD-2026-10-05-016, -021, -022).
+**Consequences:** the sparring page gains one sentence, "Put the clip in the app for Sunday, or delete it before you leave." (merged in PR #2749). The drill text loads as a new version of that drill, in its own small PR. The finisher pages needed no change. The consent rulings for filming are unchanged (OD-2026-10-04-003, OD-2026-10-05-016, -021, -022).
 
 **Told to him after the answer:** the old slip side came from The Long Road, part 6, table 4.3, whose row names no punch. Whether the book line is corrected too is a separate question to him and is not ruled here.
 
@@ -936,7 +936,7 @@ It is for two boxers in the same stance. It matches the two drill corrections in
 **The call: yes, read only, with limits.**
 1. A coach sees only facts a coach can already open one athlete at a time. The build's plan proves each field by file and line; a field without that proof is left out by the server, not only hidden on the screen.
 2. Recording or withdrawing a waiver on this screen stays with the office (OD-2026-10-12-009): the buttons and the form are not on a coach's view. The write behind them is the shared intake path, which already admits a coach (`intake/domain-upsert/route.ts:64` at `794bd80b`); that does not change.
-3. Only a coach of that gym, live athletes only. Parents, athletes, staff and volunteers stay refused.
+3. Only a coach of that gym, live athletes only. Parents, athletes, staff, volunteers, the board and the platform owner stay refused.
 4. The list still stops nobody from training (OD-2026-11-19-023).
 
 **Why:** a coach of a gym reads and acts on every athlete of that gym (OD-2026-10-11-007, OD-2026-10-12-016), and coaches and the office both set medical clearance (OD-2026-11-19-003 ruling 1).
@@ -971,7 +971,7 @@ It is for two boxers in the same stance. It matches the two drill corrections in
 
 **The weak point:** a primer should be low in volume, and Thursday is 70 + 75 minutes. The workout was not changed. The other choice was "reinforcement".
 
-**Effect in the app:** none found. `day_role` is read only by the content export script and its test (code search at `74e70cd5`). It is stored on two workout pages: Wednesday `wtp_c4ce7036fc104d` (PR #2762) and Thursday `wtp_43010f10a6b0b3` (PR #2758).
+**Effect in the app:** none found. `day_role` is read only by the content export script and its test (code search at `74e70cd5`). The two pages whose stored role changed are Wednesday `wtp_c4ce7036fc104d` and Thursday `wtp_43010f10a6b0b3` (both merged in PR #2749). The pages the plan now uses on Monday and Friday store none, so Friday's new role stands only in this record. The old Scenario C Friday page (`wtp_4d5eb0ed94d617`) still says "reinforcement"; no plan uses it.
 
 **Not ruled here:** Scenario B; any change to the Thursday workout. The register row is not edited here.
 
@@ -20536,7 +20536,7 @@ source, migration, review and release gates.
 **MIGRATIONS: NONE.** This entry records the ratified decision only. No source,
 schema, seed, workflow, runtime or production change is authorized by this PR.
 
-**Status, 2026-12-14:** partly replaced by OD-2026-12-14-012 (clause 4, evidence only: on the fifth level athletes see paper titles and links; internal claim numbers and provenance stay hidden). The newer entry's own words: "pointing them in the direction where they would continue research outside the app"
+**Status, 2026-12-14:** partly replaced by OD-2026-12-14-012 (clause 4, evidence only: on levels 4 and 5 athletes see which study a sentence rests on, who was studied and how strong the finding is, with links to the paper on level 5; internal claim numbers and provenance stay hidden). The newer entry's own words: "pointing them in the direction where they would continue research outside the app"
 
 ---
 
