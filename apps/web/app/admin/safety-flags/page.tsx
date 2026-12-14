@@ -86,8 +86,8 @@ const EMPTY_RAISE = { athleteId: '', code: '', severity: 'advisory', detail: '' 
 interface RaiseFormProps {
   readonly onRaised: () => Promise<void>;
   readonly onCancel: () => void;
-  /** The open flags the page holds now. */
-  readonly openFlags: () => readonly FlagRow[];
+  /** The open flags the page holds now, or null when no read of the list has worked yet. */
+  readonly openFlags: () => readonly FlagRow[] | null;
   /** Reads the open list again; 'shown' when the page now holds a newer one. */
   readonly reload: () => Promise<'shown' | 'failed' | 'stale'>;
 }
@@ -133,7 +133,8 @@ function RaiseUnsafeBehaviorForm({ onRaised, onCancel, openFlags, reload }: Rais
     setBusy(true);
     const sent = draft;
     // What the page held before the press, to tell a flag this press may have raised from one already there.
-    const before = sameKindOpen(openFlags(), sent.athleteId, sent.code);
+    const held = openFlags();
+    const before = held === null ? null : sameKindOpen(held, sent.athleteId, sent.code);
     try {
       const answer = await requestWithDeadline(`${apiBase()}/api/pilot/safety-flags`, {
         method: 'POST',
@@ -163,7 +164,14 @@ function RaiseUnsafeBehaviorForm({ onRaised, onCancel, openFlags, reload }: Rais
       const read = await reload();
       const unknown = 'It is not known whether this flag was raised.';
       if (read === 'shown') {
-        const now = sameKindOpen(openFlags(), sent.athleteId, sent.code);
+        const now = sameKindOpen(openFlags() ?? [], sent.athleteId, sent.code);
+        if (before === null) {
+          // The list was not known at the press: nothing here can say a flag is new.
+          setError(now.size > 0
+            ? `${unknown} The open list now shows a flag of this kind for this athlete; it may be this one. Check it before raising again.`
+            : `${unknown} The open list was read again and shows no flag of this kind for this athlete.`);
+          return;
+        }
         const appeared = [...now].some((flagId) => !before.has(flagId));
         setError(appeared
           ? `${unknown} The open list now shows a flag of this kind for this athlete that was not there when you pressed. Check it before raising again.`
@@ -295,6 +303,8 @@ export default function SafetyFlagsBoardPage() {
   const [settled, setSettled] = useState(0);
   // Reads are numbered; only the newest one is shown.
   const newestRead = useRef(0);
+  // Whether the list on the page came from a read that worked; the raise form asks.
+  const listKnown = useRef(false);
   const mounted = useRef(true);
   const [raising, setRaising] = useState(false);
 
@@ -353,9 +363,11 @@ export default function SafetyFlagsBoardPage() {
       ? (answer.body as { flags?: unknown } | undefined)?.flags
       : undefined;
     if (!Array.isArray(list)) {
+      listKnown.current = false;
       setErrorMessage('Unable to load open safety flags.');
       return 'failed';
     }
+    listKnown.current = true;
     showList(list as FlagRow[]);
     setErrorMessage(null);
     return 'shown';
@@ -564,7 +576,7 @@ export default function SafetyFlagsBoardPage() {
 
           {raising ? (
             <RaiseUnsafeBehaviorForm
-              openFlags={() => flagsRef.current}
+              openFlags={() => (listKnown.current ? flagsRef.current : null)}
               reload={reload}
               onCancel={() => setRaising(false)}
               onRaised={async () => {

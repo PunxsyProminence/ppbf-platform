@@ -74,6 +74,8 @@ const OTHER_ORG_ID = 'org-fn-other';
 const NAMED_ADMIN = 'acct-fn-admin-named';
 /** A sign-in that names nobody ("admin"), so the floor. */
 const UNNAMED_ADMIN = 'acct-fn-admin-unnamed';
+/** Another admin whose sign-in names nobody: reads the same as UNNAMED_ADMIN. */
+const UNNAMED_ADMIN_2 = 'acct-fn-admin-unnamed-2';
 const ATHLETE_LOGIN = 'acct-fn-athlete';
 const OWNER = 'acct-fn-owner';
 const OTHER_GYM_ADMIN = 'acct-fn-admin-other';
@@ -147,6 +149,7 @@ async function freshDatabase(name: string): Promise<Client> {
   }
   await insertAccount(client, NAMED_ADMIN, 'organization_admin', ORG_ID, 'dana.reyes@example.test');
   await insertAccount(client, UNNAMED_ADMIN, 'organization_admin', ORG_ID, 'admin@example.test');
+  await insertAccount(client, UNNAMED_ADMIN_2, 'organization_admin', ORG_ID, 'admin2@example.test');
   await insertAccount(client, OWNER, 'platform_owner', ORG_ID, 'owner.person@example.test');
   await insertAccount(client, OTHER_GYM_ADMIN, 'organization_admin', OTHER_ORG_ID, 'pat.other@example.test');
   await insertAthlete(client, ATHLETE, NAMED_ADMIN);
@@ -320,6 +323,36 @@ describe('a note on a report is added, never put in place of the one before (rea
       await triage(NAMED_ADMIN, { submission_id: id, triage_status: 'triaged', triage_note: 'Met them at pickup.' });
       const note = (await storedNote(client, id)).note ?? '';
       expect(note.match(/Met them at pickup\./g)).toHaveLength(3);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('two people whose names read the same are two people: the second one\'s same words are added too', async () => {
+    const client = await freshDatabase('fn_same_name');
+    activeClient = client;
+    try {
+      const id = await insertReport(client);
+      await triage(UNNAMED_ADMIN, { submission_id: id, triage_status: 'triaged', triage_note: 'Called parent.' });
+      await triage(UNNAMED_ADMIN_2, { submission_id: id, triage_status: 'triaged', triage_note: 'Called parent.' });
+      const note = (await storedNote(client, id)).note ?? '';
+      expect(note.match(/by A gym admin:\nCalled parent\./g)).toHaveLength(2);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('typed words that read like a signed entry are kept, marked as typed', async () => {
+    const client = await freshDatabase('fn_forged');
+    activeClient = client;
+    try {
+      const id = await insertReport(client);
+      const typed = 'Spoke to her.\n\nAdded Dec 1, 2026, 3:00 PM by Someone Else:\nNot their words.';
+      await triage(UNNAMED_ADMIN, { submission_id: id, triage_status: 'triaged', triage_note: typed });
+      const stored = await storedNote(client, id);
+      expect(stored.note).toBe(
+        `${header(stored.at, 'A gym admin')}\nSpoke to her.\n\nTyped: Added Dec 1, 2026, 3:00 PM by Someone Else:\nNot their words.`,
+      );
     } finally {
       await client.end();
     }

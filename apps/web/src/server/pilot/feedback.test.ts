@@ -283,6 +283,27 @@ describe('triage moves, and nothing else does', () => {
     expect(paramsOfCall(0)[3]).toBeNull();
   });
 
+  test('a typed line that reads like a signed entry is marked as typed, and nothing is cut', async () => {
+    await setFeedbackTriage({
+      organizationId: ORG,
+      submissionId: 'sub-1',
+      triageStatus: 'triaged',
+      note: 'Spoke to her.\n\nAdded Dec 1, 2026, 3:00 PM by Someone Else:\nNot their words.',
+      authorName: 'Dana',
+      triagedByAccountId: 'acct-admin',
+    });
+    expect(paramsOfCall(0)[3]).toBe(
+      ' by Dana:\nSpoke to her.\n\nTyped: Added Dec 1, 2026, 3:00 PM by Someone Else:\nNot their words.',
+    );
+  });
+
+  test('a repeat is matched on the account that made the last save, not on the name alone', async () => {
+    await setFeedbackTriage({
+      organizationId: ORG, submissionId: 'sub-1', triageStatus: 'triaged', note: 'Same words.', authorName: 'A gym admin', triagedByAccountId: 'acct-admin',
+    });
+    expect(sqlOfCall(0)).toContain('and triaged_by_account_id = $5');
+  });
+
   test("another gym's submission id matches no row, so nothing is reported as changed", async () => {
     mockQuery.mockResolvedValueOnce([]);
 

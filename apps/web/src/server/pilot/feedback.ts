@@ -349,6 +349,14 @@ export interface FeedbackTriageResult {
   triaged_at: string | null;
 }
 
+/** A line that reads like the start of an added entry ("Added <when> by <name>:"). */
+export const FEEDBACK_NOTE_ENTRY_LINE = /^Added [^\n]* by [^\n]*:$/;
+
+/** The typed words, with any line that would read as a signature marked as typed. Nothing is cut. */
+function unsignedTypedNote(note: string): string {
+  return note.split('\n').map((line) => (FEEDBACK_NOTE_ENTRY_LINE.test(line) ? `Typed: ${line}` : line)).join('\n');
+}
+
 /** Who an added note is signed by when the writer has no name the admin pages could show. */
 export const FEEDBACK_NOTE_AUTHOR_FLOOR = 'A gym admin';
 
@@ -366,7 +374,12 @@ export const FEEDBACK_NOTE_AUTHOR_FLOOR = 'A gym admin';
  *
  * The same entry is not added twice. After a lost answer the page offers Save
  * again with the same words; if the record already ends with this writer's
- * entry with these words, nothing is added and the save still answers.
+ * entry with these words, and this same account made the last save on the
+ * report, nothing is added and the save still answers. (A name alone is not a
+ * person: two admins can read the same.)
+ *
+ * A typed line that reads like the line an entry starts with is written as
+ * "Typed: Added ...", so no typed words can look signed by someone else.
  *
  * `authorName` is the name the admin pages show for the writer, or the floor;
  * never an email or an account id. A null note leaves the notes as they are.
@@ -385,13 +398,14 @@ export async function setFeedbackTriage(params: {
   // Everything after the time: the part a repeat of the same save would match.
   const signedNote = params.note === null
     ? null
-    : ` by ${params.authorName.replace(/\s+/g, ' ').trim() || FEEDBACK_NOTE_AUTHOR_FLOOR}:\n${params.note}`;
+    : ` by ${params.authorName.replace(/\s+/g, ' ').trim() || FEEDBACK_NOTE_AUTHOR_FLOOR}:\n${unsignedTypedNote(params.note)}`;
   const rows = await query<FeedbackTriageResult>(
     `update pilot.feedback_submissions
      set triage_status = $3,
          triage_note = case
            when $4::text is null then triage_note
            when triage_note is not null
+             and triaged_by_account_id = $5
              and right(triage_note, length($4::text)) = $4::text then triage_note
            else concat_ws(E'\n\n', nullif(triage_note, ''),
              'Added ' || to_char(now() at time zone $6::text, 'Mon FMDD, YYYY, FMHH12:MI AM') || $4::text)

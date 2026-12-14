@@ -94,12 +94,19 @@ interface SubmissionCardProps {
   readonly item: FeedbackItem;
   readonly scope: Scope;
   /** Sends this report's status and its typed note; the page keeps the note, the answer and the saving mark. */
-  readonly onSave: (status: TriageStatus) => void;
+  readonly onSave: (status: TriageStatus) => Promise<boolean>;
   /** Kept by the page by report, so a re-read that moves the card never loses them. */
   readonly note: string;
   readonly setNote: (update: (current: string) => string) => void;
   readonly answerLine: string;
   readonly isSaving: boolean;
+}
+
+/** How many added entries in these notes carry exactly these words. */
+function noteEndings(notes: string, words: string): number {
+  const typed = words.trim();
+  if (!typed) return 0;
+  return noteEntries(notes).filter((entry) => entry.startsWith('Added ') && entry.slice(entry.indexOf(':\n') + 2) === typed).length;
 }
 
 /** The notes on a report, one entry each: the server starts every added entry "Added <when> by <name>:". */
@@ -244,7 +251,13 @@ function SubmissionCard({ item, scope, onSave, note, setNote, answerLine, isSavi
                 document.getElementById(`moved-${item.submission_id}`)?.focus({ preventScroll: true });
                 return;
               }
-              onSave(status);
+              void onSave(status).then((landed) => {
+                // A save that landed: the box follows the report again from here.
+                if (landed) {
+                  setChosen(null);
+                  setAskedToChoose(false);
+                }
+              });
             }}
             className="btn w-full"
           >
@@ -369,8 +382,9 @@ export default function FeedbackTriagePage() {
     document.getElementById(`answer-${settledSave.id}`)?.focus({ preventScroll: true });
   }, [settledSave]);
 
-  async function saveTriage(submissionId: string, status: TriageStatus) {
-    if (savingRef.current.has(submissionId)) return;
+  /** True when the save landed. */
+  async function saveTriage(submissionId: string, status: TriageStatus): Promise<boolean> {
+    if (savingRef.current.has(submissionId)) return false;
     savingRef.current.add(submissionId);
     setSaving(new Set(savingRef.current));
     setAnswerLines((current) => ({ ...current, [submissionId]: '' }));
@@ -378,14 +392,24 @@ export default function FeedbackTriagePage() {
     try {
       const result = await handleTriage(submissionId, status, sent);
       setAnswerLines((current) => ({ ...current, [submissionId]: result.line }));
-      // Only a save that landed clears the note, and only if the box still holds what was sent.
-      if (result.landed) noteSetter(submissionId)((current) => (current === sent ? '' : current));
+      // Only a save that landed takes the note out of the box. Words typed while it was on its way
+      // stay; the words that went are taken out, so a second save does not add them again.
+      if (result.landed) {
+        noteSetter(submissionId)((current) => {
+          if (current === sent) return '';
+          return sent && current.startsWith(sent) ? current.slice(sent.length).replace(/^\s+/, '') : current;
+        });
+      }
+      return result.landed;
     } finally {
       savingRef.current.delete(submissionId);
       setSaving(new Set(savingRef.current));
       setSettledSave((current) => ({ id: submissionId, count: (current?.count ?? 0) + 1 }));
     }
   }
+
+  const noteNow = (submissionId: string) =>
+    [...itemsRef.current, ...closedRef.current].find((item) => item.submission_id === submissionId)?.triage_note ?? '';
 
   async function handleTriage(submissionId: string, status: TriageStatus, note: string): Promise<TriageResult> {
     const answer = await requestWithDeadline(`${apiBase()}/api/pilot/feedback/triage`, {
@@ -397,12 +421,17 @@ export default function FeedbackTriagePage() {
 
     if (answer.kind === 'lost' || answer.status >= 500) {
       // Not known: read again, then say what the record shows.
+      const before = noteEndings(noteNow(submissionId), note);
       const read = await load();
       const now = read === 'failed' ? null : statusNow(submissionId);
+      // An entry with these words that was not there before the send: it may be this one.
+      const seen = now !== null && note.trim() !== '' && noteEndings(noteNow(submissionId), note) > before;
       return {
         landed: false,
         line: now
-          ? `Not known whether this was saved. The list was read again: this report reads ${now}. Your note is kept.`
+          ? `Not known whether this was saved. The list was read again: this report reads ${now}. ${seen
+            ? 'Its notes now hold a new entry with your words, so it may have been saved: look before saving again, or it is added twice. Your note is kept.'
+            : 'Your note is kept.'}`
           : 'Not known whether this was saved, and the list could not show this report. Your note is kept.',
       };
     }
@@ -521,7 +550,7 @@ export default function FeedbackTriagePage() {
                     key={item.submission_id}
                     item={item}
                     scope={scope}
-                    onSave={(status) => void saveTriage(item.submission_id, status)}
+                    onSave={(status) => saveTriage(item.submission_id, status)}
                     note={notes[item.submission_id] ?? ''}
                     setNote={noteSetter(item.submission_id)}
                     answerLine={answerLines[item.submission_id] ?? ''}
@@ -543,7 +572,7 @@ export default function FeedbackTriagePage() {
                     key={item.submission_id}
                     item={item}
                     scope={scope}
-                    onSave={(status) => void saveTriage(item.submission_id, status)}
+                    onSave={(status) => saveTriage(item.submission_id, status)}
                     note={notes[item.submission_id] ?? ''}
                     setNote={noteSetter(item.submission_id)}
                     answerLine={answerLines[item.submission_id] ?? ''}
@@ -581,7 +610,7 @@ export default function FeedbackTriagePage() {
                       key={item.submission_id}
                       item={item}
                       scope={scope}
-                      onSave={(status) => void saveTriage(item.submission_id, status)}
+                      onSave={(status) => saveTriage(item.submission_id, status)}
                       note={notes[item.submission_id] ?? ''}
                       setNote={noteSetter(item.submission_id)}
                       answerLine={answerLines[item.submission_id] ?? ''}

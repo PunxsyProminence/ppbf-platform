@@ -606,6 +606,27 @@ describe('SAFEQUEUE-1 b: raising a flag when the answer is not known', () => {
     expect(calls.filter((c) => c.method === 'GET' && c.url.endsWith('/api/pilot/safety-flags'))).toHaveLength(1);
   });
 
+  test('when the list was never read before the press, no flag is called new', async () => {
+    const calls: Call[] = [];
+    const already = flag({ flag_id: 'f-already', athlete_id: 'ath-7', flag_code: 'unsafe_behavior.contact_above_level' });
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, method: init?.method ?? 'GET' });
+      if (url.endsWith('/api/pilot/athletes/list')) {
+        return { ok: true, status: 200, json: async () => ({ items: [{ athlete_id: 'ath-7', full_name: 'Test Athlete' }] }) } as Response;
+      }
+      if (init?.method === 'POST') throw new TypeError('Failed to fetch');
+      // The first read of the list fails; the one after the press works.
+      const reads = calls.filter((c) => c.method === 'GET' && c.url.endsWith('/api/pilot/safety-flags')).length;
+      if (reads === 1) return { ok: false, status: 503, json: async () => ({}) } as Response;
+      return { ok: true, status: 200, json: async () => ({ flags: [already] }) } as Response;
+    }) as unknown as typeof fetch;
+    await raise();
+    const text = screen.getAllByRole('alert').map((node) => node.textContent).join(' ');
+    expect(text).toContain('It is not known whether this flag was raised. The open list now shows a flag of this kind for this athlete; it may be this one.');
+    expect(text).not.toContain('was not there when you pressed');
+  });
+
   test('two presses in the same moment send one flag', async () => {
     const calls: Call[] = [];
     global.fetch = fetchFor({ postFails: 'drop', calls });
