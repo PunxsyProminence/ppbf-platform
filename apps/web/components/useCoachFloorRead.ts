@@ -46,13 +46,22 @@ export function useCoachFloorRead(): CoachFloorRead {
         return null;
       }
     };
-    const [floor, line] = await Promise.all([get('/api/pilot/on-the-floor'), get('/api/pilot/on-the-floor/classes')]);
-    if (signal.aborted || readNo !== readSeq.current) return;
-    const athletes = floor ? parseFloorNames(floor.ok, floor.payload) : null;
-    setNames((prior) => (athletes ? { state: 'loaded', last: athletes } : { state: 'failed', last: prior.last }));
-    const read = line?.ok ? parseClassesRead(line.payload, 'coach') : null;
-    setClasses(read ? { state: 'read', read } : { state: 'failed' });
-    setReading(false);
+    try {
+      const [floor, line] = await Promise.all([get('/api/pilot/on-the-floor'), get('/api/pilot/on-the-floor/classes')]);
+      if (signal.aborted || readNo !== readSeq.current) return;
+      const athletes = floor ? parseFloorNames(floor.ok, floor.payload) : null;
+      setNames((prior) => (athletes ? { state: 'loaded', last: athletes } : { state: 'failed', last: prior.last }));
+      const read = line?.ok ? parseClassesRead(line.payload, 'coach') : null;
+      setClasses(read ? { state: 'read', read } : { state: 'failed' });
+    } catch {
+      // An answer that could not be taken apart is a failed read, never a value.
+      if (signal.aborted || readNo !== readSeq.current) return;
+      setNames((prior) => ({ state: 'failed', last: prior.last }));
+      setClasses({ state: 'failed' });
+    } finally {
+      // Only the newest read clears it: an older one leaving never turns off a read still out.
+      if (readNo === readSeq.current) setReading(false);
+    }
   }, []);
 
   const reload = useRereadOnReturn(load, { everyMs: COACH_TILES_REFRESH_MS });

@@ -297,6 +297,7 @@ describe('the count and the readings list (reviewers\' points 1 and 5)', () => {
     const dial = screen.getByRole('button', { name: /^Readings: / });
     fireEvent.click(dial);
     (dial as HTMLElement & { checkVisibility: () => boolean }).checkVisibility = () => false;
+    (screen.getByRole('button', { name: "Today's readings" }) as HTMLElement & { checkVisibility: () => boolean }).checkVisibility = () => true;
     fireEvent.click(within(screen.getByRole('region', { name: 'Readings' })).getByRole('button', { name: 'Back to the plan' }));
     expect(screen.getByRole('button', { name: "Today's readings" })).toHaveFocus();
   });

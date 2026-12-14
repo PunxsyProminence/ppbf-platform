@@ -12,7 +12,7 @@
  */
 
 import '@testing-library/jest-dom';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup as cleanupRender, fireEvent, render, screen, within } from '@testing-library/react';
 import React from 'react';
 
 import CoachFloorFocus, { type CoachFloorFocusProps, type RegisterMark, type ShownClass } from './CoachFloorFocus';
@@ -101,6 +101,15 @@ describe('the ruling: a family check-in counts from its class\'s start (OD-2026-
     expect(rack()).toHaveAccessibleName("Who's here: 0 here");
   });
 
+  it('a start time as the schedule sends it (Postgres text, which Safari\'s Date.parse does not read) still says "class not started"', () => {
+    jest.useFakeTimers({ now: NOON });
+    render(<CoachFloorFocus {...props([['fam', 'present']], {
+      floor: { state: 'loaded', last: [] },
+      todayPresent: [{ athleteId: 'fam', startAt: '2026-12-14 22:30:00+00' }],
+    })} />);
+    expect(tag('Fay Family')).toHaveAccessibleName('Fay Family, Checked in, class not started');
+  });
+
   it('a present mark on a class already started, not yet on the floor read: "Marked present today", never "class not started"', () => {
     jest.useFakeTimers({ now: AFTER_START });
     render(<CoachFloorFocus {...props([['fam', 'present']], {
@@ -110,7 +119,9 @@ describe('the ruling: a family check-in counts from its class\'s start (OD-2026-
     expect(tag('Fay Family')).toHaveAccessibleName('Fay Family, Marked present today');
   });
 
-  it.each(['absent', 'excused'] as const)('a session\'s here mark, then %s on the class: not Here, not counted', (later) => {
+  /* The rule itself (a later Absent or Excused takes a session's mark off) is onTheFloor.ts's; the board's part is to
+     take Here from that read alone, never from the session's own marks. */
+  it.each(['absent', 'excused'] as const)('a session\'s here mark, then %s on the class, left off the floor read: the board follows the read, not Here, not counted', (later) => {
     render(<CoachFloorFocus {...props([['reg', later]], {
       sessionLive: true,
       liveRead: { currentBlockId: null, elapsedSeconds: 60, readAt: '2026-12-14T22:40:00Z', mayBeOld: false, openGym: false, planned: false },
@@ -153,6 +164,20 @@ describe('the count is the floor read\'s', () => {
       expect(tag(a.name)).not.toHaveClass('cb-tag--here');
     }
     expect(within(rack()).queryByText(/Absent|Not here yet|Checked in|Marked present/)).toBeNull();
+  });
+
+  it('the roster not read yet, or failed, with the floor read good: the read\'s names are drawn, never a count beside "No athletes are on the roster."', () => {
+    for (const athletesState of ['loading', 'error'] as const) {
+      const { unmount } = render(<CoachFloorFocus {...props([], { athletes: [], athletesState, floor: { state: 'loaded', last: [{ athlete_id: 'new', full_name: 'Zed Newcomer' }] } })} />);
+      expect(rack()).toHaveAccessibleName("Who's here: 1 here");
+      expect(within(rack()).getByRole('group', { name: 'Zed Newcomer, Here' })).toBeInTheDocument();
+      expect(rack()).not.toHaveTextContent('No athletes are on the roster.');
+      unmount();
+      render(<CoachFloorFocus {...props([], { athletes: [], athletesState, floor: { state: 'loaded', last: [] } })} />);
+      expect(rack()).toHaveTextContent('Nobody is counted on the floor right now.');
+      expect(rack()).not.toHaveTextContent('No athletes are on the roster.');
+      cleanupRender();
+    }
   });
 
   it('still reading: the loading words, on the count and the tags', () => {
@@ -199,17 +224,34 @@ describe('Absent on the wrong class (point 8): the class shown keeps its own mar
 describe('the Readings dial and the list (part 2)', () => {
   it('the note says "1 not validated", not "fresh check-ins, 1 not validated"', () => {
     render(<CoachFloorFocus {...props([], { athletes: [{ ...ATHLETES[0], unvalidatedReading: true }, ATHLETES[1]] })} />);
-    expect(screen.getByRole('button', { name: /^Readings: / })).toHaveTextContent('1 not validated');
-    expect(screen.queryByText(/fresh check-ins, 1 not validated/)).toBeNull();
+    const dialButton = screen.getByRole('button', { name: /^Readings: / });
+    expect(dialButton).toHaveTextContent('1 not validated');
+    expect(dialButton).not.toHaveTextContent(/fresh check-ins/);
+    // The list under its heading keeps the whole sentence.
+    fireEvent.click(dialButton);
+    expect(within(screen.getByRole('region', { name: 'Readings' })).getByText('fresh check-ins, 1 not validated')).toBeInTheDocument();
+  });
+
+  it('a browser with no checkVisibility (older iPad Safari): the hidden button has no boxes, so focus lands on the dial', () => {
+    render(<CoachFloorFocus {...props([])} />);
+    const more = screen.getByRole('button', { name: "Today's readings" });
+    const dialButton = screen.getByRole('button', { name: /^Readings: / });
+    fireEvent.click(more);
+    // jsdom has no checkVisibility; the dial has a box, the hidden button none.
+    dialButton.getClientRects = () => [{}] as unknown as DOMRectList;
+    fireEvent.click(within(screen.getByRole('region', { name: 'Readings' })).getByRole('button', { name: 'Back to the plan' }));
+    expect(dialButton).toHaveFocus();
   });
 
   it('opened on a phone by the button, closed with the tablet turned (the button hidden): focus lands on the dial', () => {
     render(<CoachFloorFocus {...props([])} />);
     const more = screen.getByRole('button', { name: "Today's readings" });
     fireEvent.click(more);
+    const dialButton = screen.getByRole('button', { name: /^Readings: / });
     (more as HTMLElement & { checkVisibility: () => boolean }).checkVisibility = () => false;
+    (dialButton as HTMLElement & { checkVisibility: () => boolean }).checkVisibility = () => true;
     fireEvent.click(within(screen.getByRole('region', { name: 'Readings' })).getByRole('button', { name: 'Back to the plan' }));
-    expect(screen.getByRole('button', { name: /^Readings: / })).toHaveFocus();
+    expect(dialButton).toHaveFocus();
   });
 });
 

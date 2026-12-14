@@ -5,7 +5,7 @@ import React, { useEffect, useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { startClassSession, unconfirmedStartWords } from '@/src/client/startClassSession';
-import { defaultClassChoice } from '@/src/shared/sessionClassChoice';
+import { defaultClassChoice, instantMs } from '@/src/shared/sessionClassChoice';
 import { STEP_WORDS, type BoardPlan, type StepsBoardView } from '@/src/lib/coachBoardSteps';
 import { BOARD_WORDS, boardDayView, nextClassWords, type BoardDay, type ClassBoardView } from '@/src/lib/coachBoardClasses';
 import { holdsUnsetMinutes } from '@/src/lib/sessionScriptWords';
@@ -25,7 +25,7 @@ import {
   type ClockFace,
   type DialReading,
 } from './class-board';
-import type { FloorRead } from './OnTheFloorStaffLine';
+import { ON_THE_FLOOR_WORDS, type FloorRead } from './OnTheFloorStaffLine';
 import { fetchTieableClasses } from './SessionClassPicker';
 
 /**
@@ -409,7 +409,8 @@ export default function CoachFloorFocus({
          hides the dials on the phone, and a tablet hides the button (the dial opens the same list), also
          when the list was opened on a phone and the tablet was then turned. */
       const dial = dials.current?.querySelector('button') ?? null;
-      const shown = (el: HTMLElement | null) => !!el && (el.checkVisibility?.() ?? true);
+      // A browser without checkVisibility (Safari before 17.4): a hidden control has no boxes.
+      const shown = (el: HTMLElement | null) => !!el && (el.checkVisibility ? el.checkVisibility() : el.getClientRects().length > 0);
       const order = openedBy.current === 'dial' ? [dial, moreButton.current] : [moreButton.current, dial];
       (order.find(shown) ?? order[0])?.focus();
     }
@@ -424,7 +425,7 @@ export default function CoachFloorFocus({
   /* "Starts in 12 minutes" is said at this minute: the board draws it again each half minute, before a class,
      and while a tag says "Checked in, class not started" (it stops saying it once the class has started). */
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const counting = (!sessionLive && shownClass !== null) || todayPresent.some((mark) => Date.parse(mark.startAt) > nowMs);
+  const counting = (!sessionLive && shownClass !== null) || todayPresent.some((mark) => instantMs(mark.startAt) > nowMs);
   useEffect(() => {
     if (!counting) return undefined;
     const tick = () => setNowMs(Date.now());
@@ -451,7 +452,9 @@ export default function CoachFloorFocus({
       ? 'Readiness not read'
       : readinessState === 'loading'
         ? 'Checking readiness'
-        : notValidatedReadings === 0 ? 'fresh check-ins' : `${notValidatedReadings} not validated`;
+        : notValidatedReadings === 0 ? 'fresh check-ins' : `fresh check-ins, ${notValidatedReadings} not validated`;
+  // The dial's note is short (Overwatch, PR b3): "1 not validated"; the list keeps the whole sentence.
+  const dialNote = readinessRead && notValidatedReadings > 0 ? `${notValidatedReadings} not validated` : readingsNote;
   const readingsDial: DialReading = readinessRead
     ? { state: 'read', value: withReading, of: athletes.length }
     : athletesState === 'loading' || (rosterRead && readinessState === 'loading') ? { state: 'loading' } : { state: 'notRead' };
@@ -487,7 +490,7 @@ export default function CoachFloorFocus({
     const mark = own ?? (elsewhere ? undefined : day);
     if (mark === 'present') {
       // Marked present, not counted on the floor: "class not started" only where the schedule shows it.
-      const ahead = todayPresent.some((entry) => entry.athleteId === athlete.id && Date.parse(entry.startAt) > nowMs);
+      const ahead = todayPresent.some((entry) => entry.athleteId === athlete.id && instantMs(entry.startAt) > nowMs);
       return { away: ahead ? 'checkedInNotStarted' : 'markedPresent', lastKnown };
     }
     if (mark) return { away: mark, lastKnown };
@@ -504,7 +507,8 @@ export default function CoachFloorFocus({
   const tags = athletes.map((athlete) => ({ athlete, ...tagOf(athlete) }));
   // Someone the read counts who is not on this page's roster (added since it opened) is Here too, with no press.
   const rosterIds = new Set(athletes.map((athlete) => athlete.id));
-  const extraHere = rosterRead ? (floorNames ?? []).filter((athlete) => !rosterIds.has(athlete.athlete_id)) : [];
+  // Until the roster is read, every name the read counts is drawn this way, so the rack never shows a count with no names.
+  const extraHere = (floorNames ?? []).filter((athlete) => !rosterRead || !rosterIds.has(athlete.athlete_id));
   const rank = (tag: (typeof tags)[number]) => (tag.here ? 0 : shownClass?.registered?.has(tag.athlete.id) ? 1 : 2);
   const racked = tags.map((tag, i) => ({ tag, i })).sort((a, b) => rank(a.tag) - rank(b.tag) || a.i - b.i).map(({ tag }) => tag);
   const hereShown = racked.filter((tag) => tag.here).length;
@@ -512,13 +516,12 @@ export default function CoachFloorFocus({
     <NameTag key={athlete.id} name={athlete.name} saved={here} away={away} lastKnown={lastKnown} toggles={false} onPress={() => onSelectAthlete(athlete.id)} />
   );
   // Here first (the roster's, then the read's own names), then the rest. The read's names carry nothing else: no press.
-  const rackTags = rosterRead ? [
-    ...racked.slice(0, hereShown).map(rosterTag),
-    ...extraHere.map((athlete) => (
-      <NameTag key={`floor-${athlete.athlete_id}`} name={athlete.full_name} saved away="notHereYet" lastKnown={floorOld} toggles={false} />
-    )),
-    ...racked.slice(hereShown).map(rosterTag),
-  ] : [];
+  const extraTags = extraHere.map((athlete) => (
+    <NameTag key={`floor-${athlete.athlete_id}`} name={athlete.full_name} saved away="notHereYet" lastKnown={floorOld} toggles={false} />
+  ));
+  const rackTags = rosterRead
+    ? [...racked.slice(0, hereShown).map(rosterTag), ...extraTags, ...racked.slice(hereShown).map(rosterTag)]
+    : extraTags;
   // The count is the floor read's; a failed read is "Not read", while each tag keeps its last good side.
   const hereCount = floor.state === 'loaded' && floorNames ? floorNames.length : null;
   // Still being read, nothing failed: the loading word, not "Not read".
@@ -773,7 +776,7 @@ export default function CoachFloorFocus({
           </ClassBoard>
           <div className="cb-side">
             {face && <Stopwatch face={face} paused={sessionLive && sessionPaused} stale={stale} />}
-            <Rack here={hereCount} loading={hereLoading} empty={HOME.noRoster}>
+            <Rack here={hereCount} loading={hereLoading} empty={rosterRead ? HOME.noRoster : ON_THE_FLOOR_WORDS.nobody}>
               {rackTags}
             </Rack>
             {athletesState === 'loading' && <p className="cb-home__line">Loading the roster...</p>}
@@ -787,7 +790,7 @@ export default function CoachFloorFocus({
         <footer className="cb-shelf">
           {face && <Stopwatch face={face} paused={sessionLive && sessionPaused} stale={stale} variant="bar" />}
           <div className="cb-dials" ref={dials}>
-            <Dial label={HOME.readings} reading={readingsDial} note={readingsNote} onPress={() => openReadings('dial')} />
+            <Dial label={HOME.readings} reading={readingsDial} note={dialNote} onPress={() => openReadings('dial')} />
             {/* No seats to count after the last class or on a day with none; the clock says why. */}
             {!dayView && <Dial label={HOME.seats} reading={seatsDial} />}
           </div>
