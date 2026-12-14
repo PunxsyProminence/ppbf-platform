@@ -366,6 +366,27 @@ describe('a start refused because another plan was linked first keeps what was t
     expect((within(kept).getByLabelText('Plan note (optional)') as HTMLTextAreaElement).value).toBe('Ice twice a day');
   });
 
+  test('only that refusal keeps it: after another refusal, a start with no clear answer whose plan is then on the injury shows no "not saved" typing', async () => {
+    planPostReply = { status: 400, body: { error: "earliest_return_date is before this injury's date." } };
+    const { list, form } = await openStartOnWrist();
+    await act(async () => { fireEvent.click(within(form).getByRole('button', { name: 'Save plan' })); });
+    expect(await screen.findByText("earliest_return_date is before this injury's date.")).toBeTruthy();
+    // The press that follows lands, but its answer is lost; the re-read finds this coach's own plan on the injury.
+    planPostReply = {
+      status: 500, body: { error: 'Internal server error' },
+      injuries: [PLAN_INJURY, { ...WRIST, linked_rtt_plan_id: 'plan-2', expected_return_date: null }],
+    };
+    plansReply = [...RTT_PLANS, NEW_PLAN];
+    await act(async () => { fireEvent.click(within(form).getByRole('button', { name: 'Save plan' })); });
+    await waitFor(() => expect(within(list).queryByText('No return plan on this injury.')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('Reading the injuries again\u2026')).toBeNull());
+    expect(within(list).queryByRole('form', { name: 'What you typed for a return plan' })).toBeNull();
+    expect(screen.queryByText(/It was not saved/)).toBeNull();
+    // What the page shows is the record: the plan on the injury.
+    const block = within(list).getAllByRole('region', { name: 'Return plan' })[1];
+    expect(await within(block).findByText('Who set the rest period: USA Boxing rulebook')).toBeTruthy();
+  });
+
   test('leaving the athlete drops it', async () => {
     await refusedOnWrist();
     const select = screen.getByLabelText('Athlete');

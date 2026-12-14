@@ -82,7 +82,10 @@ function isSetCap(value: unknown): value is CapRow {
 
 export default function ContactCapPanel({ athleteId, athleteName, openAtStart = false, onSaved }: {
   athleteId: string; athleteName: string; openAtStart?: boolean;
-  /** Told after a cap is saved, so other places on the page that show it can read it again. */
+  /**
+   * Told after a cap is saved, or read back after a save with no clear answer
+   * (whatever it shows), so other places on the page that show it read it again.
+   */
   onSaved?: () => void;
 }) {
   const [reading, setReading] = useState<Reading>({ state: 'closed' });

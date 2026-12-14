@@ -163,11 +163,11 @@ interface ReturnPlanBlockProps {
   onKeepStart?: (draft: PlanDraft | null) => void;
 }
 
-export interface Outcome { kind: 'saved' | 'refused' | 'unknown'; text: string }
+export interface Outcome { kind: 'saved' | 'refused' | 'unknown'; text: string; code?: string }
 
 const UNKNOWN = 'No readable answer came back, so it is not known whether that was saved. Check the steps here before trying again.';
 const START_UNKNOWN = 'No readable answer came back, so it is not known whether the plan was saved. '
-  + 'A saved plan shows on this injury, or among the plans not linked to an injury, once the page has read again. Check before starting another.';
+  + 'A saved plan shows on this injury once the page has read again. Check before starting another.';
 
 export default function ReturnPlanBlock(props: ReturnPlanBlockProps) {
   const { athleteId, planId, injuryId, injuryDate, expectedBack, editing, pageBusy, loosePlans, onSending, onChanged, keptStart = null, onKeepStart } = props;
@@ -259,7 +259,8 @@ export default function ReturnPlanBlock(props: ReturnPlanBlockProps) {
       // back after the write landed (the audit row is a separate write), so it
       // is unknown, like no answer at all.
       const refusal = !response.ok && response.status < 500 ? errorText(payload) : null;
-      if (refusal) outcome = { kind: 'refused', text: refusal };
+      const code = (payload as { code?: unknown } | null)?.code;
+      if (refusal) outcome = { kind: 'refused', text: refusal, ...(typeof code === 'string' ? { code } : {}) };
       else if (response.ok && payload?.ok === true) outcome = { kind: 'saved', text: done };
     } catch {
       // The connection failed: unknown stands.
@@ -350,17 +351,17 @@ export default function ReturnPlanBlock(props: ReturnPlanBlockProps) {
       setDraft(EMPTY_PLAN);
       setStarting(false);
       setStarted(true);
-      onKeepStart?.(null);
     }
-    // Refused: nothing was written, and what the coach typed is theirs to
-    // keep until they leave it, even when the page then shows another
-    // coach's plan on this injury.
-    if (outcome.kind === 'refused') onKeepStart?.(draft);
+    // Refused because another plan was linked first: nothing was written, and
+    // what the coach typed is kept until they leave it, under the plan the page
+    // then shows. Any other answer drops a kept copy: after an unknown answer
+    // the plan on this injury may be this coach's own, and kept typing would
+    // then read as "not saved".
+    onKeepStart?.(outcome.kind === 'refused' && outcome.code === 'RTT_PLAN_ALREADY_LINKED' ? draft : null);
     // Saved, refused or unknown: the page reads the injuries again. The route
-    // writes the plan, its audit row and the link separately, so after an
-    // unknown answer (or a link refused after the plan was made) the plan may
-    // exist linked, exist unlinked (the page then lists it under "not linked
-    // to an injury"), or not exist.
+    // writes the plan, its audit row and the link in one transaction, so after
+    // an unknown answer the plan either exists, linked to this injury, or does
+    // not exist.
     onChanged(outcome);
   };
 

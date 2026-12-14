@@ -590,6 +590,25 @@ describe('athlete_injuries migration and athleteInjuries.ts against the real sch
       expect(await planAuditRows([first.plan.plan_id])).toBe(1);
     });
 
+    test('a check that fails after the plan is inserted leaves no plan and no audit row', async () => {
+      const athlete = 'ath-rtt-late-check';
+      await addAthlete(ORG_A, athlete);
+      const row = await record(ORG_A, athlete);
+      // The plan's earliest return is before the injury: refused by the link check, after the insert.
+      await expect(
+        injuries.createPlanLinkedToInjury({
+          organizationId: ORG_A, injuryId: row.injury_id, plan: { ...planInput(athlete, 'too early'), earliestReturnDate: '2026-08-15' }, actorRole: 'coach',
+        }),
+      ).rejects.toThrow("earliest return date is before this injury's date");
+      expect(await plansFor(athlete)).toEqual([]);
+      const audit = await db.query(
+        `select 1 from pilot.audit_events where organization_id = $1 and entity_type = 'return_to_training_plan' and details->>'injury_id' = $2`,
+        [ORG_A, row.injury_id],
+      );
+      expect(audit.rows).toEqual([]);
+      expect((await injuries.getInjuryById(ORG_A, row.injury_id))?.linked_rtt_plan_id).toBeNull();
+    });
+
     test('another gym, or an injury entered in error, writes no plan', async () => {
       const athlete = 'ath-rtt-refused';
       await addAthlete(ORG_A, athlete);
