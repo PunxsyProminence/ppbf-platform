@@ -28,7 +28,8 @@ test('an athlete files a subject-less row keyed on the normalized question', asy
   expect(ok).toBe(true);
   const input = create.mock.calls[0][0];
   expect(input.subjectId).toBeNull();
-  expect(input.sourceEntityId).toMatch(/^acct:acct-1:[0-9a-f]{64}$/);
+  // The athlete the row is tied to is in the key (11A-F1); the words are not.
+  expect(input.sourceEntityId).toMatch(/^acct:acct-1:ath:ath-9:[0-9a-f]{64}$/);
   expect(input.sourceEntityId).not.toContain('eat');
   expect(input.sourceEntityType).toBe('shadow_asker_question');
   expect(input.sourceEventName).toBe('shadow_unanswered_question');
@@ -84,6 +85,45 @@ test('two long questions sharing a 500 character prefix do not collapse', async 
   await fileUnansweredShadowQuestion({ ...base, role: 'athlete', question: `${prefix} one` });
   await fileUnansweredShadowQuestion({ ...base, role: 'athlete', question: `${prefix} two` });
   expect(create.mock.calls[0][0].sourceEntityId).not.toBe(create.mock.calls[1][0].sourceEntityId);
+});
+
+/* 11A-F1: a parent asking the same question about two children got ONE row,
+   tied to the first child, so deleting that child hid the second child's
+   question. The key now carries the athlete the row's asker_athlete_id is set
+   from; no athlete keeps the old key byte for byte; staff keys do not change. */
+describe('the asker key carries the athlete the row is tied to (11A-F1)', () => {
+  test('one parent, the same question about two children: two keys, each tied to its child', async () => {
+    await fileUnansweredShadowQuestion({ ...base, role: 'parent', athleteId: 'ath-1' });
+    await fileUnansweredShadowQuestion({ ...base, role: 'parent', athleteId: 'ath-2' });
+    const [first, second] = create.mock.calls.map((call) => call[0]);
+    expect(first.sourceEntityId).not.toBe(second.sourceEntityId);
+    expect(first.sourceEntityId).toMatch(/^acct:acct-1:ath:ath-1:[0-9a-f]{64}$/);
+    expect(second.sourceEntityId).toMatch(/^acct:acct-1:ath:ath-2:[0-9a-f]{64}$/);
+    expect(first.metadata).toMatchObject({ asker_athlete_id: 'ath-1' });
+    expect(second.metadata).toMatchObject({ asker_athlete_id: 'ath-2' });
+  });
+
+  test('the key uses the same athlete as asker_athlete_id: the asker\'s own over the one asked about', async () => {
+    await fileUnansweredShadowQuestion({ ...base, role: 'athlete', athleteId: 'ath-other', askerAthleteId: ' ath-self ' });
+    const input = create.mock.calls[0][0];
+    expect(input.metadata).toMatchObject({ asker_athlete_id: 'ath-self' });
+    expect(input.sourceEntityId).toMatch(/^acct:acct-1:ath:ath-self:[0-9a-f]{64}$/);
+  });
+
+  test('a question about no athlete keeps the old key exactly', async () => {
+    await fileUnansweredShadowQuestion({ ...base, role: 'parent' });
+    await fileUnansweredShadowQuestion({ ...base, role: 'parent', athleteId: '   ' });
+    for (const [input] of create.mock.calls) {
+      expect(input.sourceEntityId).toMatch(/^acct:acct-1:[0-9a-f]{64}$/);
+      expect(input.metadata).not.toHaveProperty('asker_athlete_id');
+    }
+    expect(create.mock.calls[0][0].sourceEntityId).toBe(create.mock.calls[1][0].sourceEntityId);
+  });
+
+  test('a staff key does not change', async () => {
+    await fileUnansweredShadowQuestion({ ...base, role: 'organization_admin', athleteId: 'ath-1' });
+    expect(create.mock.calls[0][0].sourceEntityId).toBe(unansweredQuestionKey(base.question, 'ath-1'));
+  });
 });
 
 describe('mayFileUnansweredQuestion: a flagged exchange is never copied to the research feed', () => {

@@ -15,7 +15,7 @@ import {
   type ShadowDisplayCitation,
 } from '@/components/shadowEvidenceDisplay';
 import { apiBase } from '@/lib/apiBase';
-import { revokeShadowSession } from '@/client/shadowLogout';
+import { endThisSessionWithOutcome, leaveForLogin, SIGN_OUT_WORDS, type SignOutOutcome } from '@/src/lib/signOut';
 import { fetchAllResearchRequirements } from '@/client/researchRequirementsList';
 import {
   buildShadowChatRequest,
@@ -488,6 +488,8 @@ function ShadowChatPageContent() {
   const [authChecked, setAuthChecked] = useState(false);
   const [chatRoleAllowed, setChatRoleAllowed] = useState(true);
   const [capabilitiesLoaded, setCapabilitiesLoaded] = useState(false);
+  /** The refusal screen's Logout: 'pending' while one is out, or why the last one did not end the session. */
+  const [signOutState, setSignOutState] = useState<'pending' | Exclude<SignOutOutcome, 'done'> | null>(null);
   const [mode, setMode] = useState<ShadowChatMode>('scoped');
   // These were hardcoded '' for the page's whole life, which made the
   // subject-scoped heading, welcome text, and Context caption unreachable
@@ -1235,13 +1237,25 @@ function ShadowChatPageContent() {
     }
   }
 
+  /* WAITS FOR THE ANSWER (10F-F10). This used to clear the role cache and
+     leave for /login in a `finally`, whatever the server said, so a sign-out
+     that did not end the session (the HttpOnly cookie still alive) looked
+     done, and on a shared tablet /login sent the next person straight back in.
+     It now asks the shared sign-out the session bar uses (src/lib/signOut.ts):
+     only "done" (OK or 401) clears this page's role cache and leaves, by a full
+     document load. Anything else stays, keeps the cache, says why, and Logout
+     can be pressed again. */
   async function handleLogout() {
-    try {
-      await revokeShadowSession(apiBase());
-    } finally {
-      clearRoleSession();
-      router.replace('/login');
+    if (signOutState === 'pending') return;
+    setSignOutState('pending');
+    const outcome = await endThisSessionWithOutcome();
+    if (outcome !== 'done') {
+      setSignOutState(outcome);
+      return;
     }
+    setSignOutState(null);
+    clearRoleSession();
+    leaveForLogin();
   }
 
   async function sendFeedback(messageId: string, helpful: boolean, comment?: string) {
@@ -1599,10 +1613,16 @@ function ShadowChatPageContent() {
             <Link href="/dashboard" className="btn btn--ghost">
               Dashboard
             </Link>
-            <button type="button" onClick={handleLogout} className="btn btn--ghost">
+            <button type="button" onClick={handleLogout} disabled={signOutState === 'pending'} className="btn btn--ghost">
               Logout
             </button>
           </div>
+          {signOutState === 'refused' || signOutState === 'unanswered' ? (
+            <p role="alert" className="t-muted max-w-md text-center">
+              <span aria-hidden="true">▲ </span>
+              <span>{SIGN_OUT_WORDS[signOutState]}</span>
+            </p>
+          ) : null}
         </div>
       </main>
     );
@@ -1632,8 +1652,8 @@ function ShadowChatPageContent() {
             <p className="t-muted mt-[var(--s2)]">{intro}</p>
           </div>
           {/* No local Logout. The signed-in chrome already carries one, and
-              revokeShadowSession posts the same /api/pilot/auth/logout the
-              global control does -- so this button was a second door to the
+              the refusal screen's Logout uses the same shared sign-out
+              (src/lib/signOut.ts) the global control does -- so this button was a second door to the
               same room, two tab stops apart, on the surface where a mis-click
               costs an in-progress conversation. The refusal screen below keeps
               its own Logout: the global bar suppresses itself there, so that

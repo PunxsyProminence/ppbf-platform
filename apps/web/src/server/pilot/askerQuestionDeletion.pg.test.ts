@@ -401,3 +401,76 @@ describe('an asker question and its asker deletion', () => {
     expect(await rowCount(`source_entity_type = 'shadow_asker_question'`)).toBe(0);
   });
 });
+
+/* 11A-F1 (REVIEW-3P; SHADOWFIX-1 PR a). A parent asking the same unanswered
+   question about two children got ONE row: its key was the account and the
+   question only, and the upsert hands back the first row unchanged, so the row
+   stayed tied (metadata.asker_athlete_id) to the first child. Deleting that
+   child then hid the second child's question too. Its own parent and children,
+   so nothing above is disturbed. */
+describe('one parent, the same question about two children (11A-F1)', () => {
+  const CHILD_E = 'ath-ad-e';
+  const CHILD_F = 'ath-ad-f';
+  const SAME_WORDS = 'IBIS-SIBLINGS-6604 how much sleep does a young boxer need';
+  const parent3 = () => principal({ accountId: 'acct-ad-parent-3', role: 'parent' });
+
+  beforeAll(async () => {
+    await db.query(
+      `insert into pilot.accounts (account_id, role, organization_id, athlete_id, auth_provider)
+       values ('acct-ad-parent-3', 'parent', $1, null, 'microsoft')`,
+      [ORG],
+    );
+    await db.query(
+      `insert into pilot.athletes
+         (organization_id, athlete_id, full_name, dob, weight_class, gym_status,
+          emergency_contact, active_flag, coach_id, created_at, updated_at)
+       values
+         ($1, $2, 'Eli Stone', '2012-01-05', 'youth-60', 'active', 'Guardian', true, 'acct-ad-coach', now(), now()),
+         ($1, $3, 'Fay Stone', '2014-03-07', 'youth-50', 'active', 'Guardian', true, 'acct-ad-coach', now(), now())`,
+      [ORG, CHILD_E, CHILD_F],
+    );
+    await db.query(
+      `insert into pilot.parents (organization_id, parent_id, account_id, full_name, phone, email)
+       values ($1, 'par-ad-p3', 'acct-ad-parent-3', 'Jo Stone', '555-0300', 'p3@example.test')`,
+      [ORG],
+    );
+    await db.query(
+      `insert into pilot.guardian_links (organization_id, parent_id, athlete_id, relationship_to_athlete)
+       values ($1, 'par-ad-p3', $2, 'father'), ($1, 'par-ad-p3', $3, 'father')`,
+      [ORG, CHILD_E, CHILD_F],
+    );
+    // Filed by the real function, as the chat route calls it for a parent.
+    for (const child of [CHILD_E, CHILD_F]) {
+      expect(await fileQuestion({
+        organizationId: ORG, accountId: 'acct-ad-parent-3', role: 'parent', question: SAME_WORDS, athleteId: child,
+      })).toBe(true);
+    }
+  });
+
+  test('two rows, each tied to its own child', async () => {
+    const tied = await db.query(
+      `select metadata->>'asker_athlete_id' as a from pilot.shadow_research_requirements
+        where organization_id = $1 and research_requirement like '%IBIS-SIBLINGS-6604%' order by research_requirement_id`,
+      [ORG],
+    );
+    expect(tied.rows.map((row) => row.a)).toEqual([CHILD_E, CHILD_F]);
+  });
+
+  test('deleting the first child leaves the second child\'s question with the admin and the parent', async () => {
+    await deleteAthleteRecord(ADMIN, CHILD_E, 'Left the gym');
+
+    // The admin reads whole rows: the second child's row is still there, the first child's is not.
+    mockRequirePrincipal.mockResolvedValue(AS.admin());
+    const adminRows = (await (await listGet(new NextRequest('http://localhost/api/pilot/shadow/research-requirements'))).json()) as {
+      items: Array<{ research_requirement: string; metadata: Record<string, unknown> | null }>;
+    };
+    const sibling = adminRows.items.filter((row) => row.research_requirement.includes('IBIS-SIBLINGS-6604'));
+    expect(sibling.map((row) => row.metadata?.asker_athlete_id)).toEqual([CHILD_F]);
+
+    // The parent's own family view still shows the question.
+    expect(await listText(parent3())).toContain('IBIS-SIBLINGS-6604');
+
+    // Who reads it did not change: a coach still gets the sentence, never the words.
+    expect(await listText(AS.coach())).not.toContain('IBIS-SIBLINGS-6604');
+  });
+});
