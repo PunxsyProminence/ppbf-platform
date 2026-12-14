@@ -49,7 +49,13 @@ jest.mock('./db', () => ({
 }));
 
 import { BOARD_MINIMUM_COHORT_SIZE } from './boardSummary';
-import { getFloorHoursAdmin, getFloorHoursPublic, recordActivityAdjustment } from './floorHours';
+import {
+  type ActivityCursor,
+  getFloorHoursAdmin,
+  getFloorHoursPublic,
+  listPersonActivities,
+  recordActivityAdjustment,
+} from './floorHours';
 
 jest.setTimeout(180_000);
 
@@ -499,6 +505,152 @@ describe('public and admin views agree', () => {
 
       expect(publicTotal).toBeCloseTo(2.5, 2);
       expect(adminTotal).toBeCloseTo(2.5, 2);
+    } finally {
+      activeClient = null;
+      await client.end();
+    }
+  });
+});
+
+describe('CAPS-2 9A-F2: a person\'s sessions past the newest 200 can be read, by position', () => {
+  /** 450 sessions, 15 to a day, so the first page ends in the middle of a day. */
+  async function insertFourFifty(client: Client): Promise<void> {
+    await client.query(
+      `insert into pilot.activity_log
+         (organization_id, activity_id, person_account_id, athlete_id, activity_domain, activity_type,
+          occurred_on, started_at, duration_minutes, capture_method, recorded_by_role, recorded_by_account_id)
+       select $1, 'act-' || lpad(i::text, 3, '0'), $2, $3, 'boxing_training', 'technical_session',
+              date '2026-01-01' + (i / 15), timestamptz '2026-01-01 00:00:00+00' + (i * interval '1 minute'),
+              60, 'door_terminal', 'coach', $4
+       from generate_series(0, 449) as i`,
+      [ORG_A, ATHLETE_A, ATHLETE_A, COACH_A],
+    );
+  }
+
+  async function readAll(
+    between?: (pageNumber: number) => Promise<void>,
+  ): Promise<{ pages: string[][]; totals: number[] }> {
+    const pages: string[][] = [];
+    const totals: number[] = [];
+    let after: ActivityCursor | null = null;
+    for (let pageNumber = 1; pageNumber <= 6; pageNumber += 1) {
+      const page = await listPersonActivities(ORG_A, ATHLETE_A, {}, after);
+      pages.push(page.rows.map((row) => row.activity_id));
+      totals.push(page.total);
+      if (!page.next) break;
+      after = page.next;
+      if (between) await between(pageNumber);
+    }
+    return { pages, totals };
+  }
+
+  test('450 sessions read in three pages, every row once, in the list\'s own order', async () => {
+    const client = await freshDatabase('ppbf_test_caps2_pages');
+    try {
+      await applyMigrationTransaction(client, migrationSql);
+      await insertFourFifty(client);
+
+      const { pages, totals } = await readAll();
+
+      expect(pages.map((page) => page.length)).toEqual([200, 200, 50]);
+      expect(totals).toEqual([450, 450, 450]);
+      const all = pages.flat();
+      expect(new Set(all).size).toBe(450);
+      // Date newest first, then the activity id: the list's own order, so the
+      // same as the one-page read the screen showed before.
+      const expected = (await client.query(
+        `select activity_id from pilot.v_activity_effective_minutes
+         where organization_id = $1 and person_account_id = $2
+         order by occurred_on desc, activity_id`,
+        [ORG_A, ATHLETE_A],
+      )).rows.map((row: { activity_id: string }) => row.activity_id);
+      expect(all).toEqual(expected);
+      // Not vacuous: the first page really ends inside a day (15 to a day, 200
+      // is not a multiple of 15), so two rows with one date sit either side of
+      // the boundary.
+      const boundaryDates = (await client.query(
+        `select occurred_on::text as d, activity_id from pilot.v_activity_effective_minutes
+         where activity_id = any($1::text[])`,
+        [[pages[0][199], pages[1][0]]],
+      )).rows.map((row: { d: string }) => row.d);
+      expect(boundaryDates[0]).toBe(boundaryDates[1]);
+    } finally {
+      activeClient = null;
+      await client.end();
+    }
+  });
+
+  test('a session added, and one corrected, between pages neither skips nor repeats a row', async () => {
+    const client = await freshDatabase('ppbf_test_caps2_pages_moving');
+    try {
+      await applyMigrationTransaction(client, migrationSql);
+      await insertFourFifty(client);
+
+      const { pages } = await readAll(async (pageNumber) => {
+        if (pageNumber !== 1) return;
+        // Newer than everything read: lands before the cursor.
+        await insertActivity(client, 'act-new-newest', 45, '2026-12-01');
+        // On the day the first page ends in (act-244), after the cursor's id: must show on page 2, once.
+        await client.query(
+          `insert into pilot.activity_log
+             (organization_id, activity_id, person_account_id, athlete_id, activity_domain, activity_type,
+              occurred_on, started_at, duration_minutes, capture_method, recorded_by_role, recorded_by_account_id)
+           select $1, 'act-zzz-boundary', $2, $3, 'boxing_training', 'technical_session', occurred_on,
+                  timestamptz '2027-01-01 00:00:00+00', 30, 'door_terminal', 'coach', $4
+           from pilot.activity_log where organization_id = $1 and activity_id = 'act-244'`,
+          [ORG_A, ATHLETE_A, ATHLETE_A, COACH_A],
+        );
+        // One row already read, one not yet read, each corrected.
+        for (const activityId of ['act-000', 'act-300']) {
+          await recordActivityAdjustment({
+            organizationId: ORG_A,
+            activityId,
+            deltaMinutes: -10,
+            reason: 'Corrected between two pages of the list.',
+            adjustedByAccountId: COACH_A,
+            adjustedByRole: 'coach',
+          });
+        }
+      });
+
+      const all = pages.flat();
+      const original = Array.from({ length: 450 }, (_v, i) => `act-${String(i).padStart(3, '0')}`);
+      // Every row that was there, exactly once.
+      for (const id of original) {
+        expect(all.filter((seen) => seen === id)).toHaveLength(1);
+      }
+      // The session on the boundary day shows once; the newest one was before
+      // the cursor, so a later page never repeats or invents it.
+      expect(all.filter((id) => id === 'act-zzz-boundary')).toHaveLength(1);
+      expect(all).not.toContain('act-new-newest');
+      expect(new Set(all).size).toBe(all.length);
+    } finally {
+      activeClient = null;
+      await client.end();
+    }
+  });
+
+  test('the read is one person\'s, the total is the whole count, and the next position is a position', async () => {
+    const client = await freshDatabase('ppbf_test_caps2_one_person');
+    try {
+      await applyMigrationTransaction(client, migrationSql);
+      await insertFourFifty(client);
+      await client.query(
+        `insert into pilot.activity_log
+           (organization_id, activity_id, person_account_id, athlete_id, activity_domain, activity_type,
+            occurred_on, duration_minutes, capture_method, recorded_by_role, recorded_by_account_id)
+         values ($1, 'act-other-person', $2, null, 'boxing_training', 'technical_session',
+                 '2026-01-01', 60, 'door_terminal', 'coach', $2)`,
+        [ORG_A, COACH_A],
+      );
+
+      const first = await listPersonActivities(ORG_A, ATHLETE_A);
+      expect(first.next).toEqual({ occurred_on: first.rows[199].occurred_on, activity_id: first.rows[199].activity_id });
+      expect(first.rows.map((row) => row.activity_id)).not.toContain('act-other-person');
+      const last = await listPersonActivities(ORG_A, ATHLETE_A, {}, { occurred_on: '2026-01-01', activity_id: 'act-014' });
+      expect(last.total).toBe(450);
+      expect(last.rows).toHaveLength(0);
+      expect(last.next).toBeNull();
     } finally {
       activeClient = null;
       await client.end();

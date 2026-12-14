@@ -28,7 +28,8 @@ import { W } from './words';
  */
 export type ClockFace =
   | { kind: 'before'; minutes: number; startsAt: Date | string }
-  | { kind: 'none' }
+  /** No class: "No class today", or the board's own sentence for the day ("No more classes today"). */
+  | { kind: 'none'; say?: string }
   | { kind: 'after'; ranSeconds: number; plannedSeconds: number | null }
   | { kind: 'plan'; leftSeconds: number; ofSeconds: number }
   | { kind: 'over'; overSeconds: number }
@@ -94,7 +95,7 @@ export function clockShows(face: ClockFace): Shown {
     case 'before':
       return before(face.minutes, formatGymTimeOfDay(face.startsAt) ?? '');
     case 'none':
-      return { a: '', t: W.noClass, b: W.today, word: true, angle: null };
+      return face.say ? { a: '', t: face.say, b: '', word: true, angle: null } : { a: '', t: W.noClass, b: W.today, word: true, angle: null };
     case 'after':
       return {
         a: W.classRan,
@@ -155,7 +156,9 @@ export function Stopwatch({
 }: {
   face: ClockFace;
   paused?: boolean;
-  stale?: { at: Date | string };
+  /** An old reading. `failed: false` is a reading taken on purpose (the coach home reads the run every
+      two minutes): it keeps its read time and says nothing about the server. */
+  stale?: { at: Date | string; failed?: boolean };
   variant?: 'dial' | 'bar';
   /** With no press the clock is not a button and offers no tap (nothing offers a press that does nothing). */
   onPress?: () => void;
@@ -170,8 +173,8 @@ export function Stopwatch({
   const tapToSet = !!s.tapToSet && !!onPress;
   const b = timeBelow ? (readLine as string) : tapToSet ? W.tapToSet : s.b;
   const warn = s.warn && !readLine;
-  const failed = s.notRead === 'timer' ? W.timerNotLoaded : s.notRead === 'time' ? W.timeNotRead : readLine ? W.timerStale : null;
-  const withTime = readLine ? `${readLine}. ${failed}` : failed;
+  const failed = s.notRead === 'timer' ? W.timerNotLoaded : s.notRead === 'time' ? W.timeNotRead : readLine && stale?.failed !== false ? W.timerStale : null;
+  const withTime = readLine ? (failed ? `${readLine}. ${failed}` : readLine) : failed;
   /* Under the watch: the read time joins the note unless it is already on the face (paused covers the bottom line). */
   const note = timeBelow && !paused ? failed : withTime;
   /* The phone bar has one small line: the bottom word, then the note with its read time. */

@@ -2372,3 +2372,121 @@ describe('PICKERS-1 a failed roster or program read says so, offers a retry, and
     takeArrivalAthlete(COACH_CARDS_PAGE);
   });
 });
+
+// DRILLOPEN-1 (26E-F7): a step's own panel opens at the level the coach picked for the step.
+describe('DRILLOPEN-1: a step opens at its own level', () => {
+  const stepCard = (id: string, name: string) => ({
+    ...CARD_GROUP.cards[0],
+    assignment_id: id,
+    athlete_id: 'ath-9',
+    athlete_name: 'Dana Reyes',
+    issuance_id: null,
+    drill_id: `drill-${id}`,
+    drill_name: name,
+    drill_description: `${name} description.`,
+    drill_display_name: name,
+    drill_display_description: `${name} description.`,
+    status: 'assigned',
+    completion_percentage: 0,
+    assigned_at: '2026-10-11T15:00:00Z',
+    completions: [],
+  });
+  const alone = (card: ReturnType<typeof stepCard>) => ({ issuance_id: null, assigned_at: card.assigned_at, cards: [card] });
+  const levelRow = (scale: string, start: boolean) => ({
+    organization_id: 'org-1',
+    scale_id: `rs-${scale}`,
+    drill_id: 'ref-rope',
+    scale_level: scale,
+    is_starting_point: start,
+    demand_description: `Demand ${scale}.`,
+    constraint_applied: '',
+    contact_level: 'none',
+    coach_watch_point: '',
+    authoring_state: 'authored',
+  });
+  const THREE_LEVELS = {
+    ...COACH_INSTRUCTION,
+    drill: { ...REFERENCE_DETAIL, scale_levels: [levelRow('A', false), levelRow('B', true), levelRow('C', false)] },
+  };
+  const step = (ordinal: number, id: string, scale: string | null) => ({
+    ordinal,
+    block: 'main_work',
+    scale_level: scale,
+    contact_level: 'none',
+    coach_note: null,
+    assignment_id: id,
+  });
+  const WORKOUT = {
+    issue_id: 'issue-1',
+    template_name: 'Technical Tuesday',
+    template_version: 1,
+    issued_at: '2026-10-11T15:00:00.000Z',
+    steps: [step(1, 'asg-1', 'A'), step(2, 'asg-2', 'C'), step(3, 'asg-3', null)],
+  };
+  const ITEMS = [
+    alone(stepCard('asg-1', 'Jab Ladder')),
+    alone(stepCard('asg-2', 'Body Sparring')),
+    alone(stepCard('asg-3', 'Skip Rope')),
+    alone(stepCard('asg-4', 'Heavy Bag')),
+  ];
+
+  const chosen = () =>
+    Array.from(document.querySelectorAll('summary'))
+      .filter((s) => /chosen for this block/.test(s.textContent ?? ''))
+      .map((s) => s.textContent as string);
+  const openLevels = () =>
+    Array.from(document.querySelectorAll('details'))
+      .filter((d) => d.open)
+      .map((d) => d.querySelector(':scope > summary')?.textContent ?? '')
+      .filter((t) => /\((A|B|C)\)|where to start/.test(t));
+
+  async function openStep(label: string) {
+    const toggle = await screen.findByRole('button', { name: label });
+    await act(async () => {
+      fireEvent.click(toggle);
+    });
+    await waitFor(() => expect(document.querySelectorAll('summary').length).toBeGreaterThan(0));
+  }
+
+  async function renderCards(workouts: unknown[] = [WORKOUT]) {
+    installFetch({ cardsList: ITEMS, cardsWorkouts: workouts, drillInstruction: THREE_LEVELS });
+    await act(async () => {
+      render(<CoachCardsPage />);
+    });
+  }
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test('two steps of one workout open at their own levels', async () => {
+    await renderCards();
+    await openStep('View instructions: Step 1, Jab Ladder');
+    expect(chosen()).toHaveLength(1);
+    expect(chosen()[0]).toMatch(/\(A\)/);
+    expect(openLevels()).toHaveLength(1);
+    expect(openLevels()[0]).toMatch(/\(A\)/);
+
+    await openStep('View instructions: Step 2, Body Sparring');
+    expect(chosen()).toHaveLength(1);
+    expect(chosen()[0]).toMatch(/\(C\)/);
+    expect(openLevels()).toHaveLength(1);
+    expect(openLevels()[0]).toMatch(/\(C\)/);
+  });
+
+  test('a step with no level opens at the starting level and chooses nothing', async () => {
+    await renderCards();
+    await openStep('View instructions: Step 3, Skip Rope');
+    expect(chosen()).toEqual([]);
+    expect(openLevels()).toHaveLength(1);
+    expect(openLevels()[0]).toMatch(/where to start/);
+  });
+
+  test('a card that is not a step of a workout opens at the starting level (its group panel)', async () => {
+    await renderCards();
+    await openStep('View instructions: Heavy Bag');
+    expect(chosen()).toEqual([]);
+    expect(openLevels()).toHaveLength(1);
+    expect(openLevels()[0]).toMatch(/where to start/);
+  });
+});

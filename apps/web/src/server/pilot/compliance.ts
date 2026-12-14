@@ -600,6 +600,8 @@ export async function getOrganizationViolations(
   filters?: {
     athleteId?: string;
     status?: string;
+    /** Any of these statuses. The Safety Review asks for the open ones here, so its cut comes after the filter. */
+    statuses?: readonly ComplianceViolation['status'][];
     severity?: string;
     limit?: number;
     athleteIds?: readonly string[];
@@ -661,6 +663,11 @@ export async function getOrganizationViolations(
   if (filters?.status) {
     sql += ` and status = $${params.length + 1}`;
     params.push(filters.status);
+  }
+
+  if (filters?.statuses) {
+    sql += ` and status = any($${params.length + 1}::text[])`;
+    params.push([...filters.statuses]);
   }
 
   if (filters?.severity) {

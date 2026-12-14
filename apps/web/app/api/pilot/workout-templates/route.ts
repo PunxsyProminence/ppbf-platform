@@ -12,7 +12,6 @@ import {
 import {
   getWorkoutTemplateWithItems,
   readWorkoutTemplateFieldDrafts,
-  listUntestedTemplateDrills,
   listWorkoutTemplates,
   planTemplateIssue,
   type WorkoutTemplateDifficulty,
@@ -21,30 +20,38 @@ import {
 export const runtime = 'nodejs';
 
 /**
- * The steps an issue of this template would refuse, said BEFORE the coach
- * presses Issue (lane U1, U1-ISSUE; dry run 2026-11-19: "Intro to Boxing --
- * Session 1" could not be issued and the coach learned why only after
- * confirming). planTemplateIssue is the issue's own read-only plan, so this
- * adds no rule: same drills, same reasons. It is drill-level and names no
- * athlete; refusals that depend on the athlete still come after Confirm.
+ * What an issue of this template would refuse, and which of its drills no
+ * coach of this gym has floor-tested, said BEFORE the coach presses Issue
+ * (lane U1, U1-ISSUE; dry run 2026-11-19: "Intro to Boxing -- Session 1" could
+ * not be issued and the coach learned why only after confirming; issue #1473
+ * for the untested list). planTemplateIssue is the issue's own read-only plan,
+ * so this adds no rule: same drills, same reasons. It is drill-level and names
+ * no athlete; refusals that depend on the athlete still come after Confirm.
  *
- * null when the check itself could not run: the template still opens, and
- * the page says the steps could not be checked rather than "none refused".
+ * One plan answers both lists (lane TPLSPEED-1). Both null when the plan could
+ * not run: the template still opens, and the page says neither list was
+ * checked rather than "none refused" or "none untested" (Overwatch Q1 A).
  */
-async function refusedBeforeIssue(
+async function checkedBeforeIssue(
   organizationId: string,
   items: Parameters<typeof planTemplateIssue>[1],
-): Promise<Array<{ name: string; steps: number[]; reason: string }> | null> {
+): Promise<{
+  refused: Array<{ name: string; steps: number[]; reason: string }> | null;
+  untested: Awaited<ReturnType<typeof planTemplateIssue>>['untested'] | null;
+}> {
   try {
     const plan = await planTemplateIssue(organizationId, items);
-    return plan.refused.map((drill) => ({ name: drill.name, steps: drill.steps, reason: drill.reason }));
+    return {
+      refused: plan.refused.map((drill) => ({ name: drill.name, steps: drill.steps, reason: drill.reason })),
+      untested: plan.untested,
+    };
   } catch (error) {
     const code = error && typeof error === 'object' && 'code' in error ? (error as { code?: unknown }).code : undefined;
     console.error({
       event: 'workout-template-refusal-check-failed',
       ...(typeof code === 'string' ? { code } : {}),
     });
-    return null;
+    return { refused: null, untested: null };
   }
 }
 
@@ -92,13 +99,19 @@ export async function GET(request: NextRequest) {
       // coach or an organization admin; nobody else is sent it (Overwatch,
       // issue #1473 Q1).
       if (readsFullWorkoutTemplates(principal.role)) {
+        // The plan and the draft marks are read together: the marks need only
+        // the template row, and turn their own failure into "not checked".
+        const [checked, fieldDrafts] = await Promise.all([
+          checkedBeforeIssue(principal.organizationId, detail.items),
+          readWorkoutTemplateFieldDrafts(principal.organizationId, detail.template),
+        ]);
         return NextResponse.json({
           ...projected,
-          untested_drills: await listUntestedTemplateDrills(principal.organizationId, detail.items),
-          refused_drills: await refusedBeforeIssue(principal.organizationId, detail.items),
+          untested_drills: checked.untested,
+          refused_drills: checked.refused,
           // Which shown fields are still AI drafts, for the staff mark (lane ED-UI PR3; OW25-57:
           // coaches and admins only). This branch alone: every other reader gets the projection.
-          field_drafts: await readWorkoutTemplateFieldDrafts(principal.organizationId, detail.template),
+          field_drafts: fieldDrafts,
         });
       }
       return NextResponse.json(projected);

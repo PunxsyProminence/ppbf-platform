@@ -68,7 +68,7 @@ describe('the ledger read is scoped to one person, always', () => {
   it('passes a domain filter as a parameter rather than into the SQL', async () => {
     await listPersonActivities('org-a', 'coach-1', { activityDomain: 'boxing' });
 
-    expect(mockQuery.mock.calls[0][1]).toEqual(['org-a', 'coach-1', 'boxing', ACTIVITY_LEDGER_LIMIT]);
+    expect(mockQuery.mock.calls[0][1]).toEqual(['org-a', 'coach-1', 'boxing', ACTIVITY_LEDGER_LIMIT + 1, null, null]);
     expect(String(mockQuery.mock.calls[0][0])).not.toContain("= 'boxing'");
   });
 });
@@ -165,5 +165,51 @@ describe('the cap is stated, not silent', () => {
 
     expect(String(mockQuery.mock.calls[0][0])).toContain('order by occurred_on desc');
     expect(String(mockQuery.mock.calls[0][0])).toContain('limit $4');
+  });
+});
+
+describe('CAPS-2 9A-F2: older sessions are read by position, not by offset', () => {
+  it('starts after the last row read, by its date and id, as bound parameters', async () => {
+    await listPersonActivities('org-a', 'coach-1', {}, { occurred_on: '2026-03-01', activity_id: 'act-9' });
+
+    expect(mockQuery.mock.calls[0][1]).toEqual(['org-a', 'coach-1', null, ACTIVITY_LEDGER_LIMIT + 1, '2026-03-01', 'act-9']);
+    const sql = String(mockQuery.mock.calls[0][0]);
+    expect(sql).toContain('order by occurred_on desc, activity_id');
+    expect(sql).toContain('occurred_on < $5::date');
+    expect(sql).toContain('occurred_on = $5::date and activity_id > $6::text');
+    expect(sql).not.toMatch(/offset/i);
+  });
+
+  it('returns the page and a next position only when a row came back past it', async () => {
+    mockQuery.mockResolvedValueOnce(
+      Array.from({ length: ACTIVITY_LEDGER_LIMIT + 1 }, (_v, i) =>
+        ledgerRow({ activity_id: `act-${String(i).padStart(3, '0')}`, occurred_on: '2026-08-01' })) as never,
+    );
+    mockQueryOne.mockResolvedValue({ total: 450 } as never);
+
+    const page = await listPersonActivities('org-a', 'coach-1');
+
+    expect(page.rows).toHaveLength(ACTIVITY_LEDGER_LIMIT);
+    expect(page.next).toEqual({ occurred_on: '2026-08-01', activity_id: `act-${String(ACTIVITY_LEDGER_LIMIT - 1).padStart(3, '0')}` });
+    expect(page.total).toBe(450);
+
+    mockQuery.mockResolvedValueOnce([ledgerRow()] as never);
+    mockQueryOne.mockResolvedValue({ total: 450 } as never);
+    const last = await listPersonActivities('org-a', 'coach-1', {}, page.next);
+    expect(last.next).toBeNull();
+    expect(last.total).toBe(450);
+  });
+
+  it('counts the whole total whatever page was read', async () => {
+    await listPersonActivities('org-a', 'coach-1', {}, { occurred_on: '2026-03-01', activity_id: 'act-9' });
+
+    expect(mockQueryOne.mock.calls[0][1]).toEqual(['org-a', 'coach-1', null]);
+    expect(String(mockQueryOne.mock.calls[0][0])).not.toContain('$5');
+  });
+
+  it('still refuses an empty person with a cursor', async () => {
+    await expect(
+      listPersonActivities('org-a', ' ', {}, { occurred_on: '2026-03-01', activity_id: 'act-9' }),
+    ).rejects.toThrow('Missing person_account_id');
   });
 });
