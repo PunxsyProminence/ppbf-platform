@@ -277,7 +277,7 @@ describe('the amateur and pro content added to a gym that has everything before 
     expect(result.counts['drill-library']?.unchanged).toBe(rowsOf(committed['drill-library/seed_drill_library.csv']).length);
   });
 
-  it('loads it: 14 tracks, 16 blocks, 498 block sessions, 66 templates, 162 items, every Backbone field kept, and plans nothing more', async () => {
+  it('loads it: 14 tracks, 16 blocks, 498 block sessions, 66 templates, 170 items, every Backbone field kept, and plans nothing more', async () => {
     await applyCommitted(ORG, admin, committed);
     const counts = await observer.query<{ tracks: string; blocks: string; sessions: string; templates: string; items: string }>(
       `select (select count(*) from pilot.training_tracks where organization_id = $1 and track_id = any($2::text[])) as tracks,
@@ -287,7 +287,8 @@ describe('the amateur and pro content added to a gym that has everything before 
               (select count(*) from pilot.workout_template_items where organization_id = $1 and template_id = any($3::text[])) as items`,
       [ORG, [...apTrackIds], [...apTemplateIds]],
     );
-    expect(counts.rows[0]).toEqual({ tracks: '14', blocks: '16', sessions: '498', templates: '66', items: '162' });
+    // 170 items since P1CONTENT-1 PR a: the Scenario B Friday page went from 1 typed step to 9 drill steps.
+    expect(counts.rows[0]).toEqual({ tracks: '14', blocks: '16', sessions: '498', templates: '66', items: '170' });
 
     const files = new Map(rowsOf(committed[TRACKS_CSV]).filter(ofApTrack).map((row) => [row.track_id, JSON.parse(row.details || '{}')]));
     const stored = await observer.query<{ track_id: string; details: unknown }>(
