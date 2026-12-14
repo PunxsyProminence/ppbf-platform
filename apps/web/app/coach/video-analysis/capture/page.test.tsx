@@ -92,6 +92,8 @@ function mockFetch() {
     if (url.includes('/api/pilot/video/upload')) {
       uploads.push(init!.body as FormData);
       const answer = uploadAnswers.shift();
+      // status 0: the connection dropped before any answer came back.
+      if (answer?.status === 0) throw new TypeError('Failed to fetch');
       if (answer) return { ok: false, status: answer.status, json: async () => ({ error: answer.error }) } as Response;
       return { ok: true, status: 202, json: async () => ({ ok: true }) } as Response;
     }
@@ -321,7 +323,7 @@ describe('FILMCAP-1: a failed upload keeps the recording', () => {
   }
 
   async function holdOne() {
-    uploadAnswers = [{ status: 503, error: 'Service unavailable' }];
+    uploadAnswers = [{ status: 400, error: 'Service unavailable' }];
     await renderPage();
     fireEvent.change(screen.getByLabelText(/what this is/i), { target: { value: 'Southpaw counters' } });
     await recordOneClip();
@@ -435,7 +437,7 @@ describe('FILMCAP-1: a failed upload keeps the recording', () => {
   });
 
   test('FILMCAP-1 the limit line is not shown over a held file', async () => {
-    uploadAnswers = [{ status: 503, error: 'down' }];
+    uploadAnswers = [{ status: 400, error: 'down' }];
     await renderPage();
     fireEvent.change(screen.getByLabelText(/which athlete/i), { target: { value: 'ath-1' } });
     await act(async () => {
@@ -452,5 +454,81 @@ describe('FILMCAP-1: a failed upload keeps the recording', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Discard recording' }));
     await waitFor(() => expect(screen.queryByTestId('held-recording')).toBeNull());
     expect(screen.queryByText(/is being kept\. Record again to carry on/)).toBeNull();
+  });
+});
+
+describe('FILMCAP-1 PR b: one id per recording, and a lost answer is not known', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test('FILMCAP-1 the recording carries one id, and Try again sends the same one', async () => {
+    uploadAnswers = [{ status: 0, error: '' }];
+    await renderPage();
+    await recordOneClip();
+    await screen.findByTestId('held-recording');
+    const id = uploads[0]!.get('video_session_id');
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    });
+    await waitFor(() => expect(uploads).toHaveLength(2));
+    expect(uploads[1]!.get('video_session_id')).toBe(id);
+  });
+
+  test('FILMCAP-1 a dropped connection is "not known", never "did not upload", and the browser\'s words are not shown', async () => {
+    uploadAnswers = [{ status: 0, error: '' }];
+    await renderPage();
+    await recordOneClip();
+    const held = await screen.findByTestId('held-recording');
+    expect(held).toHaveTextContent(/^It is not known whether this recording arrived\. Try again: it is never stored twice\. A recording of Neeko Neale is being kept/);
+    expect(held).not.toHaveTextContent(/did not upload/);
+    expect(screen.getByRole('alert')).toHaveTextContent('No answer came back, so it is not known whether this recording arrived.');
+    expect(document.body).not.toHaveTextContent(/Failed to fetch/);
+  });
+
+  test('FILMCAP-1 a 4xx is a refusal: "did not upload", with the server\'s words', async () => {
+    uploadAnswers = [{ status: 413, error: 'Too large.' }];
+    await renderPage();
+    await recordOneClip();
+    expect(await screen.findByTestId('held-recording')).toHaveTextContent(/A recording of Neeko Neale did not upload/);
+    expect(screen.getByRole('alert')).toHaveTextContent('Too large.');
+  });
+
+  test('FILMCAP-1 after Save to this phone the panel asks to delete the copy once it is in the app', async () => {
+    uploadAnswers = [{ status: 400, error: 'down' }];
+    await renderPage();
+    await recordOneClip();
+    await screen.findByTestId('held-recording');
+    expect(screen.getByTestId('held-recording')).not.toHaveTextContent(/delete the copy/);
+    (URL as unknown as { createObjectURL: unknown }).createObjectURL = jest.fn(() => 'blob:saved');
+    (URL as unknown as { revokeObjectURL: unknown }).revokeObjectURL = jest.fn();
+    jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    fireEvent.click(screen.getByRole('button', { name: 'Save to this phone' }));
+    expect(screen.getByTestId('held-recording')).toHaveTextContent('When the recording is in the app, delete the copy on this phone.');
+  });
+
+  test('FILMCAP-1 a chosen file whose answer was lost, chosen again for the same athlete, keeps its id; for another athlete it gets a new one', async () => {
+    uploadAnswers = [{ status: 0, error: '' }];
+    await renderPage();
+    const picker = screen.getByLabelText(/which athlete/i);
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const choose = async (athlete: string) => {
+      fireEvent.change(picker, { target: { value: athlete } });
+      fireEvent.click(screen.getByRole('button', { name: 'Choose a file instead' }));
+      await act(async () => {
+        fireEvent.change(input, { target: { files: [new File(['x'], 'clip.mp4', { type: 'video/mp4', lastModified: 7 })] } });
+      });
+    };
+    await choose('ath-1');
+    await waitFor(() => expect(uploads).toHaveLength(1));
+    await choose('ath-1');
+    await waitFor(() => expect(uploads).toHaveLength(2));
+    await choose('ath-2');
+    await waitFor(() => expect(uploads).toHaveLength(3));
+    const ids = uploads.map((form) => form.get('video_session_id'));
+    expect(ids[0]).toBeTruthy();
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[0]);
   });
 });

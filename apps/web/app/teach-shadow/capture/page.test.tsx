@@ -171,6 +171,8 @@ function mockFetch() {
         await new Promise<void>((release) => gate.push(release));
       }
       const answer = uploadAnswers.shift();
+      // status 0: the connection dropped before any answer came back.
+      if (answer?.status === 0) throw new TypeError('Failed to fetch');
       if (answer && !answer.ok) {
         return { ok: false, status: answer.status, json: async () => ({ error: answer.error }) } as Response;
       }
@@ -531,7 +533,9 @@ describe('a failed or refused upload keeps the footage (TEACH-02)', () => {
     // It must not claim the phone has it: the bytes are in page memory only.
     expect(held).toHaveTextContent(/not saved to your phone yet/);
     expect(held).toHaveTextContent(/nothing has been thrown away/i);
-    expect(screen.getByRole('alert')).toHaveTextContent('Service unavailable');
+    // A 5xx is not known (FILMCAP-1 PR b): the server's words are not shown as a refusal.
+    expect(screen.getByRole('alert')).toHaveTextContent('No answer came back, so it is not known whether this recording arrived.');
+    expect(held).toHaveTextContent('It is not known whether this recording arrived. Try again: it is never stored twice.');
     expect(screen.getByRole('button', { name: 'Save to this phone' })).toBeEnabled();
 
     await act(async () => {
@@ -596,7 +600,7 @@ describe('a failed or refused upload keeps the footage (TEACH-02)', () => {
   });
 
   test('another recording cannot be started over a held one', async () => {
-    uploadAnswers = [{ ok: false, status: 503, error: 'down' }];
+    uploadAnswers = [{ ok: false, status: 400, error: 'down' }];
     await openSession();
     await recordOnce();
     await screen.findByTestId('held-recording');
@@ -605,7 +609,7 @@ describe('a failed or refused upload keeps the footage (TEACH-02)', () => {
   });
 
   test('discarding asks first, and declining keeps the recording', async () => {
-    uploadAnswers = [{ ok: false, status: 503, error: 'down' }];
+    uploadAnswers = [{ ok: false, status: 400, error: 'down' }];
     await openSession();
     await recordOnce();
     await screen.findByTestId('held-recording');
@@ -622,7 +626,7 @@ describe('a failed or refused upload keeps the footage (TEACH-02)', () => {
   });
 
   test('the held panel stands on a material, not the bare wall', async () => {
-    uploadAnswers = [{ ok: false, status: 503, error: 'down' }];
+    uploadAnswers = [{ ok: false, status: 400, error: 'down' }];
     let container!: HTMLElement;
     await act(async () => {
       ({ container } = render(<TeachShadowCapturePage />));
@@ -1054,7 +1058,7 @@ describe('with take marks available', () => {
   });
 
   test('a recording held after a failed upload keeps its angle when it is sent again', async () => {
-    uploadAnswers = [{ ok: false, status: 503, error: 'Service unavailable' }];
+    uploadAnswers = [{ ok: false, status: 400, error: 'Service unavailable' }];
     await openSession();
     fireEvent.change(screen.getByLabelText(/This phone.s angle/), { target: { value: 'rear' } });
     await recordOnce();
@@ -1579,7 +1583,7 @@ describe('leave on this phone (VIDLIST-1 PR b)', () => {
   });
 
   test('a recording kept after a failed upload holds Leave until it is retried, saved or discarded', async () => {
-    uploadAnswers = [{ ok: false, status: 503, error: 'Service unavailable' }];
+    uploadAnswers = [{ ok: false, status: 400, error: 'Service unavailable' }];
     await joinSession();
     await recordOnce();
 
@@ -1607,7 +1611,7 @@ describe('FILMCAP-1: a held file and the take it belongs to', () => {
   });
 
   async function holdOne() {
-    uploadAnswers = [{ ok: false, status: 503, error: 'down' }];
+    uploadAnswers = [{ ok: false, status: 400, error: 'down' }];
     await openSession();
     await recordOnce();
     await screen.findByTestId('held-recording');
@@ -1674,7 +1678,7 @@ describe('FILMCAP-1: a held file and the take it belongs to', () => {
 
   test('FILMCAP-1 discard leaves an error that is about something else, such as a chosen angle that failed', async () => {
     uploadAnswers = [
-      { ok: false, status: 503, error: 'down' },
+      { ok: false, status: 400, error: 'down' },
       { ok: false, status: 413, error: 'That chosen file is too large.' },
     ];
     await openSession();
@@ -1719,7 +1723,7 @@ describe('FILMCAP-1: a held file and the take it belongs to', () => {
   });
 
   test('FILMCAP-1 the limit line is not shown over a held file', async () => {
-    uploadAnswers = [{ ok: false, status: 503, error: 'down' }];
+    uploadAnswers = [{ ok: false, status: 400, error: 'down' }];
     await openSession();
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Record Example for Shadow' }));
@@ -1785,5 +1789,89 @@ describe('FILMCAP-1: a held file and the take it belongs to', () => {
     });
     expect(screen.getByText(/Take 4 ·/)).toBeInTheDocument();
     expect(screen.queryByTestId('moved-on-elsewhere')).toBeNull();
+  });
+});
+
+describe('FILMCAP-1 PR b: one id per recording, and a lost answer is not known', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+    jest.useRealTimers();
+    SESSION.current_take = { capture_take_id: 'take-1', take_number: 1, state: 'open', files: [] };
+  });
+
+  async function loseOne() {
+    uploadAnswers = [{ ok: false, status: 0 }];
+    await openSession();
+    await recordOnce();
+    return screen.findByTestId('held-recording');
+  }
+
+  test('FILMCAP-1 the recording carries one id, and Try again sends the same one', async () => {
+    await loseOne();
+    const id = uploads[0]!.get('video_session_id');
+    expect(id).toMatch(/^[0-9a-f-]{36}$/);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    });
+    await waitFor(() => expect(uploads).toHaveLength(2));
+    expect(uploads[1]!.get('video_session_id')).toBe(id);
+  });
+
+  test('FILMCAP-1 a dropped connection is "not known"; Next take\'s sentence says "not confirmed yet"; the browser\'s words are not shown', async () => {
+    const held = await loseOne();
+    expect(held).toHaveTextContent(/^It is not known whether this recording arrived\. Try again: it is never stored twice\./);
+    expect(held).not.toHaveTextContent(/did not upload/);
+    expect(screen.getByTestId('held-locks-take')).toHaveTextContent(
+      'A recording for this take is not confirmed yet. Send it again, save it to this phone, or discard it first.',
+    );
+    expect(document.body).not.toHaveTextContent(/Failed to fetch/);
+  });
+
+  test('FILMCAP-1 a not-known file whose take closed can still be sent again: if it arrived, it is saved', async () => {
+    jest.useFakeTimers();
+    await loseOne();
+    SESSION.current_take = { capture_take_id: 'take-2', take_number: 2, state: 'open', files: [] };
+    await act(async () => {
+      jest.advanceTimersByTime(5000);
+    });
+    expect(screen.getByTestId('held-take-closed')).toHaveTextContent(/If it arrived before that, Try again says so/);
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
+  });
+
+  test('FILMCAP-1 a refused file whose take closed still cannot be sent again', async () => {
+    jest.useFakeTimers();
+    uploadAnswers = [{ ok: false, status: 400, error: 'down' }];
+    await openSession();
+    await recordOnce();
+    await screen.findByTestId('held-recording');
+    SESSION.current_take = { capture_take_id: 'take-2', take_number: 2, state: 'open', files: [] };
+    await act(async () => {
+      jest.advanceTimersByTime(5000);
+    });
+    expect(screen.getByTestId('held-take-closed')).toHaveTextContent(/so it will be refused/);
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeDisabled();
+  });
+
+  test('FILMCAP-1 after Save to this phone the panel asks to delete the copy once it is in the app', async () => {
+    await loseOne();
+    expect(screen.getByTestId('held-recording')).not.toHaveTextContent(/delete the copy/);
+    stubSaveToPhone();
+    fireEvent.click(screen.getByRole('button', { name: 'Save to this phone' }));
+    expect(screen.getByTestId('held-recording')).toHaveTextContent('When the recording is in the app, delete the copy on this phone.');
+  });
+
+  test('FILMCAP-1 an angle chosen again for the same take keeps its id', async () => {
+    uploadAnswers = [{ ok: false, status: 0 }];
+    await openSession();
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    for (const expected of [1, 2]) {
+      fireEvent.click(screen.getByRole('button', { name: 'Add an angle from a file' }));
+      await act(async () => {
+        fireEvent.change(input, { target: { files: [new File(['x'], 'angle.mp4', { type: 'video/mp4', lastModified: 7 })] } });
+      });
+      await waitFor(() => expect(uploads).toHaveLength(expected));
+    }
+    expect(uploads[0]!.get('video_session_id')).toBeTruthy();
+    expect(uploads[1]!.get('video_session_id')).toBe(uploads[0]!.get('video_session_id'));
   });
 });

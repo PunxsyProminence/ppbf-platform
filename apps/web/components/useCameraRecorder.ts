@@ -7,6 +7,7 @@ import {
   CAPTURE_MIME_CANDIDATES,
   captureFileDescriptor,
 } from '@/lib/capturePolicy';
+import { isUploadNotKnown, makeUploadId } from '@/lib/uploadId';
 
 /*
  * THE CAMERA MACHINERY, OWNED IN ONE PLACE BECAUSE TWO PAGES NOW RECORD.
@@ -41,7 +42,7 @@ interface Options<TContext> {
    * until this settles, so the page does not have to model that phase itself.
    * Throwing here surfaces as the recorder's error message.
    */
-  onRecorded: (file: File, meta: { recordedAt: string; context: TContext }) => Promise<void>;
+  onRecorded: (file: File, meta: { recordedAt: string; context: TContext; uploadId: string | null }) => Promise<void>;
   /*
    * Shown when no container this platform accepts can be recorded. The advice
    * differs per page -- one offers to attach an angle to the current take, the
@@ -70,6 +71,10 @@ export interface HeldRecording<TContext> {
   recordedAt: string;
   /** What it belongs to, fixed when RECORD was pressed -- a retry sends the same. */
   context: TContext;
+  /** Made once when the recording finished; every try sends it, so it is stored once (PR b). Null without crypto. */
+  uploadId: string | null;
+  /** The last answer was lost (dropped, timed out, 5xx), not a refusal: it may have arrived. */
+  notKnown: boolean;
 }
 
 export interface CameraRecorder<TContext> {
@@ -216,6 +221,8 @@ export function useCameraRecorder<TContext>({
   const finish = useCallback(async (mimeType: string, recordedAt: string, context: TContext) => {
     setPhase('uploading');
     let file: File | null = null;
+    // Never throws: without crypto there is no id, and the upload goes as before.
+    const uploadId = makeUploadId();
     try {
       const descriptor = captureFileDescriptor(mimeType);
       if (!descriptor) {
@@ -241,13 +248,15 @@ export function useCameraRecorder<TContext>({
       const blob = new Blob(chunksRef.current, { type: descriptor.contentType });
       file = new File([blob], `capture${descriptor.extension}`, { type: descriptor.contentType });
 
-      await onRecordedRef.current(file, { recordedAt, context });
+      await onRecordedRef.current(file, { recordedAt, context, uploadId });
     } catch (error) {
       sayAboutHeld(error instanceof Error ? error.message : 'The recording could not be uploaded.');
       // The bytes are the one thing that cannot be re-shot, so they outlive the
       // failure. chunksRef is still cleared below; the File holds a copy.
       // Nothing to keep when no bytes arrived (Stop before the first chunk).
-      if (keepFailedRecording && file && file.size > 0) holdRecording({ file, recordedAt, context });
+      if (keepFailedRecording && file && file.size > 0) {
+        holdRecording({ file, recordedAt, context, uploadId, notKnown: isUploadNotKnown(error) });
+      }
     } finally {
       chunksRef.current = [];
       stopStream();
@@ -267,10 +276,17 @@ export function useCameraRecorder<TContext>({
       await onRecordedRef.current(recording.file, {
         recordedAt: recording.recordedAt,
         context: recording.context,
+        uploadId: recording.uploadId,
       });
       holdRecording(null);
     } catch (error) {
       sayAboutHeld(error instanceof Error ? error.message : 'The recording could not be uploaded.');
+      // The same file, still held, its Save to this phone kept: only what the last answer was changes.
+      if (heldRef.current === recording) {
+        const updated = { ...recording, notKnown: isUploadNotKnown(error) };
+        heldRef.current = updated;
+        setHeld(updated);
+      }
     } finally {
       retryingRef.current = false;
       setPhase('idle');
