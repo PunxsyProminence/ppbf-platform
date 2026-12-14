@@ -5,7 +5,7 @@ import { GLYPH, W } from './words';
 /**
  * The tags in the board's header, and the "Check before contact" box on a
  * contact step. A USA Boxing restriction is a stop: "No sparring". A training
- * hold warns and the coach decides: "Contact hold, your call"
+ * hold warns and the coach decides: "Training hold, your call"
  * (OD-2026-11-29-001, OD-2026-10-06-024, OD-2026-11-10-002). Only names show:
  * no reason, no date, no report text (ruling 4). Both are optional (ruling 7):
  * with nobody to name they draw nothing.
@@ -21,7 +21,7 @@ export type LastKnown = { at: Date | string; stopped: string[]; held: string[] }
 
 const lastKnownText = (k: LastKnown) => {
   const at = formatGymTimeOfDay(k.at);
-  /* The words go with the glyphs (ruling 4): "▲ No sparring: Dee; ‖ Contact hold, your call: Jax". */
+  /* The words go with the glyphs (ruling 4): "▲ No sparring: Dee; ‖ Training hold, your call: Jax". */
   const parts = [
     k.stopped.length ? `${GLYPH.stop} ${W.noSparring}: ${k.stopped.join(', ')}` : '',
     k.held.length ? `${GLYPH.hold} ${W.holdYourCall}: ${k.held.join(', ')}` : '',

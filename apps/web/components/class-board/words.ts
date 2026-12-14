@@ -16,7 +16,8 @@
  * Safety words (PACKAGE.md rules 1-3; OD-2026-11-29-001, OD-2026-10-06-024,
  * OD-2026-11-10-002):
  *   - a USA Boxing restriction is "No sparring" (a stop);
- *   - a training hold is "Contact hold, your call" (a warning; the coach decides);
+ *   - a training hold is "Training hold, your call" (a warning; the coach decides;
+ *     "Training hold" is the one name on every screen, OD-2026-10-17-001 ruling 1);
  *   - a kept tap is "kept, not saved yet" until the server answers.
  */
 export const GLYPH = { stop: '▲', hold: '‖', here: '✓', unknown: '?' } as const;
@@ -86,8 +87,8 @@ export const W = {
   checkFailed: 'Could not check holds',
   holdsNeverRead: 'Holds not read. Check before contact.',
   noSparring: 'No sparring',
-  holdYourCall: 'Contact hold, your call',
-  holdShort: 'Contact hold',
+  holdYourCall: 'Training hold, your call',
+  holdShort: 'Training hold',
   holdsNotRead: 'Holds not read',
   lastKnownShort: 'Last known',
   lastKnown: (at: string) => `Last known ${at}`,

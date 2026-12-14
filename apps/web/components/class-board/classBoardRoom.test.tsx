@@ -111,10 +111,10 @@ describe('the strip says what is true of kept taps', () => {
 });
 
 describe('safety tags: names only, never shown as clear', () => {
-  it('a restriction is No sparring and a hold is Contact hold, your call', () => {
+  it('a restriction is No sparring and a hold is Training hold, your call', () => {
     render(<><SafetyTag kind="restriction" names={['Dee']} /><SafetyTag kind="hold" names={['Jax']} /></>);
     expect(screen.getByRole('group', { name: 'No sparring: Dee.' })).toHaveTextContent('▲ No sparringDee');
-    expect(screen.getByRole('group', { name: 'Contact hold, your call: Jax.' })).toHaveTextContent('‖ Contact hold, your callJax');
+    expect(screen.getByRole('group', { name: 'Training hold, your call: Jax.' })).toHaveTextContent('‖ Training hold, your callJax');
   });
   it('eight names: two show, then a count, and every name is reachable', () => {
     const names = ['Ace', 'Bo', 'Cruz', 'Dee', 'Eli', 'Finn', 'Gia', 'Huck'];
@@ -128,7 +128,7 @@ describe('safety tags: names only, never shown as clear', () => {
   });
   it('holds not read: the last known names with their time, or Holds not read. Check before contact.', () => {
     const { unmount } = render(<SafetyTag kind="notRead" lastKnown={KNOWN} />);
-    expect(screen.getByRole('group')).toHaveTextContent('? Holds not readLast known 5:42 PM: ▲ No sparring: Dee; ‖ Contact hold, your call: Jax');
+    expect(screen.getByRole('group')).toHaveTextContent('? Holds not readLast known 5:42 PM: ▲ No sparring: Dee; ‖ Training hold, your call: Jax');
     unmount();
     render(<SafetyTag kind="notRead" lastKnown={null} />);
     expect(screen.getByRole('group')).toHaveAccessibleName('Holds not read. Check before contact.');
@@ -142,11 +142,11 @@ describe('safety tags: names only, never shown as clear', () => {
 describe('Check before contact', () => {
   it('names who to check, marks who is not here yet, and drops nobody', () => {
     render(<CheckBeforeContact state={{ kind: 'read', stopped: ['Dee'], held: ['Jax'], notHere: ['Jax'] }} />);
-    expect(document.body).toHaveTextContent('Check before contact▲ No sparring: Dee‖ Contact hold, your call: Jax (not here yet)');
+    expect(document.body).toHaveTextContent('Check before contact▲ No sparring: Dee‖ Training hold, your call: Jax (not here yet)');
   });
   it('a failed read keeps the last known names, says it could not check, and offers Try again only when it retries', () => {
     const { unmount } = render(<CheckBeforeContact state={{ kind: 'failed', lastKnown: KNOWN }} onRetry={PRESS} />);
-    expect(screen.getByRole('status')).toHaveTextContent('Could not check holdsLast known 5:42 PM: ▲ No sparring: Dee; ‖ Contact hold, your call: JaxTry again');
+    expect(screen.getByRole('status')).toHaveTextContent('Could not check holdsLast known 5:42 PM: ▲ No sparring: Dee; ‖ Training hold, your call: JaxTry again');
     unmount();
     render(<CheckBeforeContact state={{ kind: 'failed', lastKnown: null }} />);
     expect(screen.getByRole('status')).toHaveTextContent(/^Holds not read\. Check before contact\.$/);
@@ -187,7 +187,7 @@ describe('name tags: the side shown is the side the server saved (ruling 3)', ()
   });
   it.each([
     [{ flag: 'restriction' as const }, '▲ No sparring'],
-    [{ flag: 'hold' as const }, '‖ Contact hold'],
+    [{ flag: 'hold' as const }, '‖ Training hold'],
     [{ flagsRead: false }, '✓ Here, ? hold'],
     [{ flag: 'restriction' as const, flagsRead: false }, '▲ Last known'],
   ])('a tap in flight keeps the flag words (%j): %s, then its own line', (props, words) => {
