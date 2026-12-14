@@ -445,12 +445,15 @@ describe('a hold-out whose reply is lost', () => {
     expect(within(screen.getByRole('list', { name: 'Held-out boxers' })).getAllByRole('listitem')).toHaveLength(2);
   });
 
-  test('the list read again does not show the boxer: says so, as a failure', async () => {
+  test('the list read again does not show the boxer: says so, not as a failure, since it may still land', async () => {
     replies[`POST ${HELD_OUT}`] = { status: 502, body: {} };
     await holdOutC();
     await press('Yes, hold out Boxer C');
 
-    expect(screen.getByRole('alert')).toHaveTextContent(`${NOT_KNOWN} The held-out list does not show Boxer C held out. Try again.`);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      `${NOT_KNOWN} The held-out list does not show Boxer C held out yet. It may still go through: reload the page to check before you try again.`,
+    );
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   test('the list cannot be read again either: says that, never held out or not', async () => {
@@ -462,6 +465,10 @@ describe('a hold-out whose reply is lost', () => {
     const said = screen.getAllByRole('alert').map((node) => node.textContent).join(' ');
     expect(said).toContain(`${NOT_KNOWN} The held-out list could not be read again. Reload the page to see it.`);
     expect(said).not.toMatch(/is held out\.|now shows|does not show/);
+    // The list still on screen is the one read before, and says it may be out of date.
+    const section = screen.getByRole('heading', { name: 'Held-out boxers' }).closest('section') as HTMLElement;
+    expect(within(section).getByRole('list', { name: 'Held-out boxers' })).toBeInTheDocument();
+    expect(within(section).getByText('The held-out list could not be read again. It may be out of date.')).toBeInTheDocument();
   });
 });
 

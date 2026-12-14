@@ -186,11 +186,14 @@ function ExportDesk() {
       const notKnown = 'It is not known whether that hold-out went through.';
       if (!list) {
         setHeld({ text: `${notKnown} The held-out list could not be read again. Reload the page to see it.`, failed: true });
+        // The list above stays as it was read before: it says so (Every lane, added).
+        setHeldError({ text: 'The held-out list could not be read again. It may be out of date.', failed: true });
       } else if (list.some((row) => row.boxer === label)) {
         setChosen('');
         setHeld({ text: `${notKnown} The held-out list now shows ${label} held out.`, failed: false });
       } else {
-        setHeld({ text: `${notKnown} The held-out list does not show ${label} held out. Try again.`, failed: true });
+        // Not a failure: the hold-out may still be waiting for an export, and lands when it ends.
+        setHeld({ text: `${notKnown} The held-out list does not show ${label} held out yet. It may still go through: reload the page to check before you try again.`, failed: false });
       }
       if (list) await load();
     } else {

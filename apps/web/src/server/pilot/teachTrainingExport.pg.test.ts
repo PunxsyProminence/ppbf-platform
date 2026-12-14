@@ -1149,6 +1149,17 @@ describe('a hold-out and an export at the same time (11F-F2)', () => {
     for (const row of await exportModule.listTrainingExports(db, OTHER_ORG)) expect(row.held_out_since_in_training).toBe(false);
   });
 
+  test('a boxer held out since as Fighter 2 marks the export too', async () => {
+    const group = await boxer();
+    const [file] = await take('heldSinceFighter2', { f1: await boxer(), f2: group });
+    await reading(await clip(file), COACH_A);
+    const result = await runExport();
+    expect(splitsByTake(await itemsOf(result.exportId)).heldSinceFighter2).toBe('train');
+    expect(await rowOf(result.exportId)).toMatchObject({ held_out_since_in_training: false });
+    await insertRow('pilot.teach_heldout_boxer_groups', { organization_id: ORG, boxer_group_id: group });
+    expect(await rowOf(result.exportId)).toMatchObject({ held_out_since_in_training: true });
+  });
+
   test('the mark counts train and validation, not test: an export whose held-out boxers are all in test reads No', async () => {
     // EARLIER_EXPORT carries two takes, both in test; hold one of their boxers out now.
     const [earlierGroup] = takeGroups.earlier;
