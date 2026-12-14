@@ -31,6 +31,8 @@ const EMPTY: EarnedItemsPayload = {
   one_percent_club: [],
 };
 
+const NEXT = { created_at: '2026-11-22 18:00:00.000123+00', recognition_id: 'rec-1' };
+
 const FULL: EarnedItemsPayload = {
   session_seals: [
     { sessions: 13, earned_on: '2026-11-20' },
@@ -223,13 +225,14 @@ describe('only what is earned', () => {
     const { unmount } = render(<EarnedItemsCard earned={FULL} audience="athlete" />);
     expect(screen.queryByText('The newest are shown here. Older ones are still kept.')).toBeNull();
     unmount();
-    render(<EarnedItemsCard earned={{ ...FULL, recognitions_capped: true }} audience="athlete" />);
+    render(<EarnedItemsCard earned={{ ...FULL, athlete_id: 'ath-1', recognitions_capped: true, recognitions_next: NEXT }} audience="athlete" />);
     expect(screen.getByText('The newest are shown here. Older ones are still kept.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Show older' })).toBeTruthy();
   });
 });
 
 test('no text on the card is set under the 19.1px floor (--t-md)', () => {
-  const { container } = render(<EarnedItemsCard earned={{ ...FULL, recognitions_capped: true }} audience="athlete" />);
+  const { container } = render(<EarnedItemsCard earned={{ ...FULL, athlete_id: 'ath-1', recognitions_capped: true, recognitions_next: NEXT }} audience="athlete" />);
   const html = container.innerHTML;
   expect(html).not.toMatch(/--t-(xs|sm)\b/);
   expect(html).not.toMatch(/\bt-label\b|\btcard-sub\b|\bt-muted\b/);

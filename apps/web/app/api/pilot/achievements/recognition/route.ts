@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { assertActorCanAccessAthlete, requireRole } from '@/src/server/pilot/access';
 import {
   InvalidAchievementInput,
+  type RecognitionCursor,
   createRecognition,
   createRecognitionOnce,
   getCoachDisplayName,
@@ -10,6 +11,7 @@ import {
 } from '@/src/server/pilot/achievements';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { withTransaction } from '@/src/server/pilot/db';
+import { ValidationError } from '@/src/server/pilot/errors';
 import { jsonError, parseSafeLimit, requirePrincipal } from '@/src/server/pilot/http';
 
 export const runtime = 'nodejs';
@@ -39,6 +41,34 @@ const RECOGNITION_READER_ROLES = ['coach', 'organization_admin', 'admin', 'athle
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/**
+ * The position "Show older" starts from: the two values of the last row read,
+ * both or neither. `before_created_at` is the exact text this route handed out
+ * as `next.created_at` (microseconds included); it is checked for shape and for
+ * being a real day here, so a bad one is a 400 and not a database error.
+ */
+const CURSOR_TIME_PATTERN = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(\.\d{1,6})?(Z|[+-](0\d|1[0-5])(:?[0-5]\d)?)$/;
+
+function readCursor(searchParams: URLSearchParams): RecognitionCursor | null {
+  const createdAt = searchParams.get('before_created_at');
+  const recognitionId = searchParams.get('before_recognition_id');
+  if (createdAt === null && recognitionId === null) return null;
+  if (!createdAt || !recognitionId || !recognitionId.trim()) {
+    throw new ValidationError('before_created_at and before_recognition_id go together');
+  }
+  const match = CURSOR_TIME_PATTERN.exec(createdAt);
+  if (!match) {
+    throw new ValidationError('before_created_at must be a timestamp as this route returned it');
+  }
+  const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  const realDay = date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+  if (!realDay || hour > 23 || minute > 59 || second > 59) {
+    throw new ValidationError('before_created_at must be a real timestamp');
+  }
+  return { created_at: createdAt, recognition_id: recognitionId };
+}
+
 export async function GET(request: NextRequest) {
   try {
     const principal = await requirePrincipal(request);
@@ -51,14 +81,18 @@ export async function GET(request: NextRequest) {
 
     await assertActorCanAccessAthlete(principal, athleteId);
 
+    // After the athlete check, like every other parameter that reaches data.
+    const after = readCursor(request.nextUrl.searchParams);
     const limit = parseSafeLimit(request.nextUrl.searchParams.get('limit'), 50, 100);
-    const items = await listRecognitionsForAthlete(
+    const { items, next } = await listRecognitionsForAthlete(
       principal.organizationId,
       athleteId,
       limit ?? 50,
+      after,
     );
 
-    return NextResponse.json({ ok: true, items });
+    // `next`: where "Show older" starts, or null. Never a count.
+    return NextResponse.json({ ok: true, items, next });
   } catch (error) {
     return jsonError(error);
   }

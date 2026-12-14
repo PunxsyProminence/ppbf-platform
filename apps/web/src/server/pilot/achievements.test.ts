@@ -103,13 +103,14 @@ describe('recognition', () => {
     const params = mockQuery.mock.calls[0][1] as unknown[];
 
     expect(lastSql()).toContain('where organization_id = $1 and athlete_id = $2');
-    expect(lastSql()).toContain('order by created_at desc');
+    expect(lastSql()).toContain('order by created_at desc, recognition_id desc');
     // Not ordered by anything comparable between athletes, and never unbounded.
     expect(lastSql()).not.toMatch(/order by count|group by/i);
-    expect(params[2]).toBe(100);
+    // One row past the page, so "is there an older one" is read from the data.
+    expect(params[2]).toBe(101);
 
     await listRecognitionsForAthlete('org-1', 'ath-1', -3);
-    expect((mockQuery.mock.calls[1][1] as unknown[])[2]).toBe(1);
+    expect((mockQuery.mock.calls[1][1] as unknown[])[2]).toBe(2);
   });
 
   /* A recognition stores its signature as text. Ones a coach@ login sent
@@ -120,9 +121,9 @@ describe('recognition', () => {
     const stored = ['Coach Coach', 'Coach Coach Dave', 'Coach Ppbf', 'Coach Jason', 'Your coach', 'Coach Mary Ellen Walsh'];
     mockQuery.mockResolvedValueOnce(stored.map((name, i) => ({ recognition_id: `r${i}`, coach_display_name: name })));
 
-    const rows = await listRecognitionsForAthlete('org-1', 'ath-1');
+    const { items } = await listRecognitionsForAthlete('org-1', 'ath-1');
 
-    expect(rows.map((row) => row.coach_display_name)).toEqual([
+    expect(items.map((row) => row.coach_display_name)).toEqual([
       'Your coach', 'Coach Dave', 'Your coach', 'Coach Jason', 'Your coach', 'Coach Mary Ellen Walsh',
     ]);
   });
@@ -404,5 +405,59 @@ describe('LOSTREPLY-1 createRecognitionOnce', () => {
   ])('the same id with a different %s is refused', async (_l, change) => {
     mockQuery.mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...row, coach_account_id: 'acc-1', ...change }]);
     await expect(createRecognitionOnce(base)).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describe('CAPS-2 23F-F8: older recognitions are read by an exact position', () => {
+  const row = (i: number) => ({
+    recognition_id: `rec-${String(i).padStart(3, '0')}`,
+    athlete_id: 'ath-1',
+    coach_display_name: 'Coach Dave',
+    kind: 'good_partner',
+    note: '',
+    created_at: '2026-11-22T18:00:00.123Z',
+    cursor_at: `2026-11-22 18:00:00.123${String(i).padStart(3, '0')}+00`,
+    coach_account_id: 'acct-must-not-ride-along',
+  });
+
+  it('starts after the exact text position it handed out, as bound parameters', async () => {
+    mockQuery.mockResolvedValue([]);
+    await listRecognitionsForAthlete('org-1', 'ath-1', 20, {
+      created_at: '2026-11-22 18:00:00.123456+00',
+      recognition_id: 'rec-9',
+    });
+
+    expect(lastSql()).toContain('(created_at, recognition_id) < ($4::timestamptz, $5::text)');
+    expect(mockQuery.mock.calls[0][1]).toEqual(['org-1', 'ath-1', 21, '2026-11-22 18:00:00.123456+00', 'rec-9']);
+    expect(lastSql()).toContain('athlete_id = $2');
+  });
+
+  it('hands out created_at as the database\'s own text, not the date the rows carry', async () => {
+    mockQuery.mockResolvedValue([row(1), row(2), row(3)] as never);
+
+    const page = await listRecognitionsForAthlete('org-1', 'ath-1', 2);
+
+    expect(lastSql()).toContain('created_at::text as cursor_at');
+    expect(page.items.map((r) => r.recognition_id)).toEqual(['rec-001', 'rec-002']);
+    expect(page.next).toEqual({ created_at: '2026-11-22 18:00:00.123002+00', recognition_id: 'rec-002' });
+  });
+
+  it('has no next when nothing is older, including at exactly a full page', async () => {
+    mockQuery.mockResolvedValue([row(1), row(2)] as never);
+
+    const page = await listRecognitionsForAthlete('org-1', 'ath-1', 2);
+
+    expect(page.items).toHaveLength(2);
+    expect(page.next).toBeNull();
+  });
+
+  it('never returns the coach account id or the position column on a row', async () => {
+    mockQuery.mockResolvedValue([row(1)] as never);
+
+    const page = await listRecognitionsForAthlete('org-1', 'ath-1', 5);
+
+    expect(Object.keys(page.items[0]).sort()).toEqual(
+      ['athlete_id', 'coach_display_name', 'created_at', 'kind', 'note', 'recognition_id'],
+    );
   });
 });

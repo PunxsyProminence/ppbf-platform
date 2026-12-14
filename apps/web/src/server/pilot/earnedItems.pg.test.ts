@@ -47,6 +47,8 @@ import {
   createPersonalGoal,
   createRecognition,
   getCoachDisplayName,
+  listRecognitionsForAthlete,
+  type RecognitionCursor,
   markPersonalGoalReached,
   undoPersonalGoalReached,
   undoSelfMilestone,
@@ -471,6 +473,7 @@ describe('readEarnedItems against the real schema (FLOORCARD FC-1a)', () => {
         milestones: [],
         recognitions: [],
         recognitions_capped: false,
+        recognitions_next: null,
         goals_reached: [],
         one_percent_club: [],
       });
@@ -486,9 +489,123 @@ describe('readEarnedItems against the real schema (FLOORCARD FC-1a)', () => {
         milestones: [],
         recognitions: [],
         recognitions_capped: false,
+        recognitions_next: null,
         goals_reached: [],
         one_percent_club: [],
       });
+    });
+  });
+});
+
+describe('CAPS-2 23F-F8: recognitions past the newest page can be read, by an exact position', () => {
+  /** `count` recognitions for one athlete, one second apart, ids rec-000.. newest has the highest number. */
+  async function seed(client: Client, organizationId: string, athleteId: string, count: number, prefix = 'rec') {
+    await client.query(
+      `insert into pilot.recognitions
+         (organization_id, recognition_id, athlete_id, coach_account_id, coach_display_name, kind, note, created_at)
+       select $1, $3 || '-' || lpad(i::text, 3, '0'), $2, $4, 'Coach Earned', 'good_partner', '',
+              timestamptz '2026-01-01 00:00:00+00' + (i * interval '1 second')
+       from generate_series(0, $5::int - 1) as i`,
+      [organizationId, athleteId, prefix, COACH, count],
+    );
+  }
+
+  async function readAll(athleteId: string, limit: number, between?: () => Promise<void>) {
+    const pages: string[][] = [];
+    let after: RecognitionCursor | null = null;
+    for (let n = 0; n < 12; n += 1) {
+      const page = await listRecognitionsForAthlete(ORG, athleteId, limit, after);
+      pages.push(page.items.map((row) => row.recognition_id));
+      if (!page.next) break;
+      after = page.next;
+      if (between && n === 0) await between();
+    }
+    return pages;
+  }
+
+  test('130 for one athlete read as 100 and 30, every one once, newest first, never another athlete\'s or gym\'s', async () => {
+    await withDatabase(async (client) => {
+      await seed(client, ORG, ATHLETE, 130);
+      await seed(client, ORG, OTHER_ATHLETE, 40, 'other');
+      await seed(client, OTHER_ORG, ATHLETE, 40, 'gym2'); // the same athlete id in another gym
+
+      const pages = await readAll(ATHLETE, 100);
+
+      expect(pages.map((page) => page.length)).toEqual([100, 30]);
+      const all = pages.flat();
+      expect(new Set(all).size).toBe(130);
+      expect(all[0]).toBe('rec-129');
+      expect(all[129]).toBe('rec-000');
+      expect(all.every((id) => id.startsWith('rec-'))).toBe(true);
+      const earned = await read('athlete');
+      expect(earned.recognitions).toHaveLength(100);
+      expect(earned.recognitions_capped).toBe(true);
+      expect(earned.recognitions_next).toEqual({
+        created_at: expect.stringContaining('2026-01-01'),
+        recognition_id: 'rec-030',
+      });
+    });
+  });
+
+  test('rows that differ only in microseconds, and rows with one instant, page without a skip or a repeat', async () => {
+    await withDatabase(async (client) => {
+      // Five rows inside one millisecond, three rows at one exact instant.
+      await client.query(
+        `insert into pilot.recognitions
+           (organization_id, recognition_id, athlete_id, coach_account_id, coach_display_name, kind, note, created_at)
+         select $1, 'micro-' || i, $2, $3, 'Coach Earned', 'good_partner', '',
+                timestamptz '2026-03-01 12:00:00.123000+00' + (i * interval '1 microsecond')
+         from generate_series(1, 5) as i
+         union all
+         select $1, 'same-' || i, $2, $3, 'Coach Earned', 'good_partner', '', timestamptz '2026-03-01 12:00:00.000000+00'
+         from generate_series(1, 3) as i`,
+        [ORG, ATHLETE, COACH],
+      );
+
+      for (const limit of [1, 2, 3]) {
+        const all = (await readAll(ATHLETE, limit)).flat();
+        expect(all).toEqual(['micro-5', 'micro-4', 'micro-3', 'micro-2', 'micro-1', 'same-3', 'same-2', 'same-1']);
+      }
+
+      // The position is the database's own text, with the microseconds in it.
+      const first = await listRecognitionsForAthlete(ORG, ATHLETE, 2);
+      expect(first.next?.created_at).toMatch(/\.123004/);
+    });
+  });
+
+  test('one recognition filed between two pages neither skips a row nor repeats one', async () => {
+    await withDatabase(async (client) => {
+      await seed(client, ORG, ATHLETE, 25);
+
+      const pages = await readAll(ATHLETE, 10, async () => {
+        // Newer than everything read: it lands before the position.
+        await client.query(
+          `insert into pilot.recognitions
+             (organization_id, recognition_id, athlete_id, coach_account_id, coach_display_name, kind, note, created_at)
+           values ($1, 'late-newest', $2, $3, 'Coach Earned', 'good_partner', '', timestamptz '2026-06-01 00:00:00+00')`,
+          [ORG, ATHLETE, COACH],
+        );
+      });
+
+      const all = pages.flat();
+      const seeded = Array.from({ length: 25 }, (_v, i) => `rec-${String(24 - i).padStart(3, '0')}`);
+      expect(all).toEqual(seeded);
+      expect(all).not.toContain('late-newest');
+    });
+  });
+
+  test('exactly a page and nothing older has no next; the rows carry no coach account id', async () => {
+    await withDatabase(async (client) => {
+      await seed(client, ORG, ATHLETE, 20);
+
+      const page = await listRecognitionsForAthlete(ORG, ATHLETE, 20);
+
+      expect(page.items).toHaveLength(20);
+      expect(page.next).toBeNull();
+      expect(Object.keys(page.items[0]).sort()).toEqual(
+        ['athlete_id', 'coach_display_name', 'created_at', 'kind', 'note', 'recognition_id'],
+      );
+      expect(JSON.stringify(page)).not.toContain(COACH);
     });
   });
 });

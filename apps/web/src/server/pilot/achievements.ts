@@ -42,7 +42,7 @@ import { storedStaffNameSql } from './staffDisplayNameRead';
  * athlete's achievements in a single call — not because a caller is trusted not
  * to ask, but because there is nothing to call. A leaderboard between kids
  * needs a comparable number per athlete and this module refuses to compute one.
- * recognitionNoRanking.test.ts reads this file and fails on the SQL shapes that
+ * achievementsNoRanking.test.ts reads this file and fails on the SQL shapes that
  * would produce one.
  *
  * IT CANNOT RECORD A NEGATIVE. Recognition takes a `kind` from a closed
@@ -532,30 +532,65 @@ async function insertRecognition(
 }
 
 /**
- * One athlete's recognitions, newest first.
+ * Where the next page of one athlete's recognitions starts: the last row of
+ * the page before. `created_at` is the database's own text for the instant
+ * (`created_at::text`, microseconds and all), never the JavaScript date the
+ * rows carry, which keeps only milliseconds: a position built from that date
+ * could skip or repeat a recognition filed in the same millisecond.
+ */
+export interface RecognitionCursor {
+  created_at: string;
+  recognition_id: string;
+}
+
+/**
+ * One athlete's recognitions, newest first, a page at a time.
  *
  * Takes exactly one athlete_id and has no variant that takes a list. That is
  * the point: this is the only read of pilot.recognitions in the codebase, so
  * there is no query anywhere that can put two athletes' recognitions side by
  * side, and therefore none that can order them.
+ *
+ * `after` is a position in the order (`created_at desc, recognition_id desc`),
+ * not an offset, so a recognition filed between two pages neither skips a row
+ * nor repeats one. One row past the page is read, so `next` is set only when
+ * there really is an older one. Never a count, and never the coach's account
+ * id.
  */
 export async function listRecognitionsForAthlete(
   organizationId: string,
   athleteId: string,
   limit = 50,
-): Promise<Recognition[]> {
+  after: RecognitionCursor | null = null,
+): Promise<{ items: Recognition[]; next: RecognitionCursor | null }> {
   const bounded = Math.min(Math.max(Math.trunc(limit) || 0, 1), RECOGNITION_PAGE_MAX);
-  const rows = await query<Recognition>(
-    `select ${RECOGNITION_FIELDS}
+  const rows = await query<Recognition & { cursor_at: string }>(
+    `select ${RECOGNITION_FIELDS}, created_at::text as cursor_at
      from pilot.recognitions
      where organization_id = $1 and athlete_id = $2
-     order by created_at desc
+       and ($4::timestamptz is null or (created_at, recognition_id) < ($4::timestamptz, $5::text))
+     order by created_at desc, recognition_id desc
      limit $3`,
-    [organizationId, athleteId, bounded],
+    [organizationId, athleteId, bounded + 1, after?.created_at ?? null, after?.recognition_id ?? null],
   );
+  const page = rows.slice(0, bounded);
+  const last = page[page.length - 1];
+  const next: RecognitionCursor | null = rows.length > bounded && last
+    ? { created_at: last.cursor_at, recognition_id: last.recognition_id }
+    : null;
   // A signature stored before the role-word rule reads as the rule writes it
   // now (readStoredCoachSignature); the stored text is left as it is.
-  return rows.map((row) => ({ ...row, coach_display_name: readStoredCoachSignature(row.coach_display_name) }));
+  return {
+    items: page.map((row) => ({
+      recognition_id: row.recognition_id,
+      athlete_id: row.athlete_id,
+      coach_display_name: readStoredCoachSignature(row.coach_display_name),
+      kind: row.kind,
+      note: row.note,
+      created_at: row.created_at,
+    })),
+    next,
+  };
 }
 
 /* ------------------------------------------------------------------------- */
