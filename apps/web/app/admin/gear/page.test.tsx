@@ -236,3 +236,28 @@ describe('ADMINFORMS-1a: refusals and lost replies', () => {
     expect(await screen.findByText(/possibly by your own last save/)).toBeTruthy();
   });
 });
+
+describe('ADMINFORMS-1c: the fields are closed while a save runs', () => {
+  it.each([
+    ['a refusal', () => reply(409, { error: 'That id is already in use. Open that item to change it.' })],
+    ['a lost reply', () => reply(500, {})],
+  ])('closed while it waits; open again after %s, with what was typed still there', async (_label, answer) => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    mockServer({ items: [], post: (async () => { await gate; return answer(); }) as never });
+    await openPage();
+    fireEvent.change(field('Product id'), { target: { value: 'new-item' } });
+    fireEvent.change(field('Name'), { target: { value: 'New item' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save item' }));
+
+    await waitFor(() => expect(field('Name').matches(':disabled')).toBe(true));
+    expect(field('Description').matches(':disabled')).toBe(true);
+    expect(field('Product id').matches(':disabled')).toBe(true);
+
+    await act(async () => { release(); });
+    await waitFor(() => expect(field('Name').matches(':disabled')).toBe(false));
+    expect(field('Name').value).toBe('New item');
+    expect(field('Product id').value).toBe('new-item');
+  });
+});
+

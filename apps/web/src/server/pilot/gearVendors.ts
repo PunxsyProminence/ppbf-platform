@@ -1,4 +1,6 @@
 import { query, queryOne } from './db';
+import { ConflictError, NotFoundError } from './errors';
+import { ID_TAKEN, ITEM_CHANGED, ITEM_GONE } from './gearCatalog';
 
 /**
  * The gym's supplier accounts: who it buys from, on what account, on what
@@ -50,7 +52,8 @@ import { query, queryOne } from './db';
  */
 const VENDOR_FIELDS =
   'vendor_id, vendor_name, account_number, discount_tier, net_terms_days, '
-  + 'portal_url, rep_name, rep_email, rep_phone, notes, active, created_at, updated_at';
+  + 'portal_url, rep_name, rep_email, rep_phone, notes, active, created_at, updated_at, '
+  + 'updated_at::text as version';
 
 export interface GearVendor {
   vendor_id: string;
@@ -66,6 +69,8 @@ export interface GearVendor {
   active: boolean;
   created_at: string;
   updated_at: string;
+  /** updated_at as text to the microsecond; sent back as `expected_version`. */
+  version: string;
 }
 
 export interface GearVendorInput {
@@ -228,6 +233,71 @@ export function gearVendorValidationError(input: GearVendorInput): string {
   return '';
 }
 
+function vendorWriteParams(organizationId: string, input: GearVendorInput): unknown[] {
+  return [
+    organizationId,
+    input.vendor_id.trim(),
+    input.vendor_name.trim(),
+    input.account_number.trim(),
+    input.discount_tier.trim(),
+    input.net_terms_days,
+    input.portal_url.trim(),
+    input.rep_name.trim(),
+    input.rep_email.trim(),
+    input.rep_phone.trim(),
+    input.notes.trim(),
+    input.active,
+  ];
+}
+
+/** Adds a supplier only if the id is free. Writes nothing and refuses if it is taken. */
+export async function createGearVendor(organizationId: string, input: GearVendorInput): Promise<void> {
+  const rows = await query<{ vendor_id: string }>(
+    `insert into pilot.gear_vendors
+       (organization_id, vendor_id, vendor_name, account_number, discount_tier,
+        net_terms_days, portal_url, rep_name, rep_email, rep_phone, notes, active,
+        updated_at)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, now())
+     on conflict (organization_id, vendor_id) do nothing
+     returning vendor_id`,
+    vendorWriteParams(organizationId, input),
+  );
+  if (rows.length === 0) {
+    throw new ConflictError(ID_TAKEN);
+  }
+}
+
+/** Changes a supplier only if it is still the row the admin opened (compared as a moment). */
+export async function updateGearVendor(
+  organizationId: string,
+  input: GearVendorInput,
+  expectedVersion: string,
+): Promise<void> {
+  const rows = await query<{ vendor_id: string }>(
+    `update pilot.gear_vendors
+        set vendor_name = $3, account_number = $4, discount_tier = $5, net_terms_days = $6,
+            portal_url = $7, rep_name = $8, rep_email = $9, rep_phone = $10, notes = $11,
+            active = $12, updated_at = now()
+      where organization_id = $1
+        and vendor_id = $2
+        and updated_at = $13::timestamptz
+      returning vendor_id`,
+    [...vendorWriteParams(organizationId, input), expectedVersion],
+  );
+  if (rows.length > 0) {
+    return;
+  }
+  const still = await query<{ vendor_id: string }>(
+    'select vendor_id from pilot.gear_vendors where organization_id = $1 and vendor_id = $2',
+    [organizationId, input.vendor_id.trim()],
+  );
+  throw still.length > 0 ? new ConflictError(ITEM_CHANGED) : new NotFoundError(ITEM_GONE);
+}
+
+/**
+ * Blind insert-or-overwrite. No route calls this any more (ADMINFORMS-1): it
+ * is kept as the fixture writer the database suites seed with.
+ */
 export async function upsertGearVendor(
   organizationId: string,
   input: GearVendorInput,
