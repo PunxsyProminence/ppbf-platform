@@ -13,7 +13,8 @@ export type StripState =
   | { kind: 'readFailed'; what: string; aboutPeople?: boolean }
   | { kind: 'back'; saved: number; refused: number };
 
-export function ConnectionStrip({ state, onRetry }: { state: StripState; onRetry?: () => void }) {
+/** `retrying`: the reads asked for again are still out; the button says so and is off. */
+export function ConnectionStrip({ state, onRetry, retrying = false }: { state: StripState; onRetry?: () => void; retrying?: boolean }) {
   let text: string;
   if (state.kind === 'offline') {
     const since = state.since ? formatGymTimeOfDay(state.since) : null;
@@ -27,8 +28,8 @@ export function ConnectionStrip({ state, onRetry }: { state: StripState; onRetry
     <div className={`cb-strip${state.kind === 'back' && state.refused === 0 ? ' cb-strip--ok' : ''}`} role="status">
       <span>{text}</span>
       {state.kind !== 'back' && onRetry ? (
-        <button type="button" className="cb-strip__retry" onClick={onRetry}>
-          {W.tryAgain}
+        <button type="button" className="cb-strip__retry" onClick={onRetry} disabled={retrying}>
+          {retrying ? W.tryingAgain : W.tryAgain}
         </button>
       ) : null}
     </div>

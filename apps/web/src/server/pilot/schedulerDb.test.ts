@@ -7,10 +7,13 @@ jest.mock('./db', () => ({
 import {
   bulkUpsertSchedulerAttendance,
   listRegisteredAthleteIdsForClass,
+  listSchedulerStore,
   upsertSchedulerAttendance,
   type SchedulerAttendance,
 } from './schedulerDb';
 import { query, withTransaction } from './db';
+import { ValidationError } from './errors';
+import { parseSchedulerReadScope } from './schedulerReadScope';
 
 const mockQuery = query as jest.Mock;
 
@@ -193,5 +196,108 @@ describe('approveCoachingRequestWithSession', () => {
     expect(audit).toBeGreaterThan(at(/^insert into pilot\.scheduler_classes/));
     expect(audit).toBeGreaterThan(at(/^insert into pilot\.scheduler_registrations/));
     expect(audit).toBeGreaterThan(at(/^update pilot\.scheduler_coaching_requests/));
+  });
+});
+
+/* SCHEDWIN-1: what one schedule read covers. A screen asks for less with
+   from= or class_id=; asking for neither is the whole read; anything else is a
+   400 that says what is wrong, never read as everything. */
+describe('parseSchedulerReadScope', () => {
+  const scope = (query: string) => parseSchedulerReadScope(new URLSearchParams(query));
+  const refusal = (query: string) => {
+    try {
+      scope(query);
+    } catch (error) {
+      expect(error).toBeInstanceOf(ValidationError);
+      return (error as Error).message;
+    }
+    throw new Error(`expected a refusal for "${query}"`);
+  };
+
+  test('no ask is the whole read', () => {
+    expect(scope('')).toEqual({ kind: 'all' });
+    expect(scope('unrelated=1')).toEqual({ kind: 'all' });
+  });
+
+  test('from is the start of that day on the gym clock, not UTC', () => {
+    // Winter: the gym is UTC-5. Summer: UTC-4.
+    expect(scope('from=2026-12-14')).toEqual({ kind: 'from', fromInstant: '2026-12-14T05:00:00.000Z' });
+    expect(scope('from=2026-07-01')).toEqual({ kind: 'from', fromInstant: '2026-07-01T04:00:00.000Z' });
+    // The day after the autumn clock change starts at UTC-5; the day of it, at UTC-4.
+    expect(scope('from=2026-11-02')).toEqual({ kind: 'from', fromInstant: '2026-11-02T05:00:00.000Z' });
+    expect(scope('from=2026-11-01')).toEqual({ kind: 'from', fromInstant: '2026-11-01T04:00:00.000Z' });
+  });
+
+  test('class_id names one class', () => {
+    expect(scope('class_id=class-1')).toEqual({ kind: 'class', classId: 'class-1' });
+    // Padding is not part of an id.
+    expect(scope('class_id=+class-1+')).toEqual({ kind: 'class', classId: 'class-1' });
+  });
+
+  test.each([
+    'from=',
+    'from=%20',
+    'from=2026-13-01',
+    'from=2026-02-30',
+    'from=2026-2-3',
+    'from=yesterday',
+    'from=2026-12-14T00:00:00',
+    'from=2026-12-14&from=2026-12-15',
+    'from=2026-12-14&from=2026-12-14',
+    'from=0100-01-01',
+    'from=1899-12-31',
+    'from=0000-01-01',
+    'from=12026-01-01',
+  ])('a bad from is refused: %s', (query) => {
+    expect(refusal(query)).toBe('from must be one gym day written YYYY-MM-DD');
+  });
+
+  test.each(['class_id=', 'class_id=%20%20', 'class_id=a&class_id=b', 'class_id=a&class_id=a'])(
+    'a bad class_id is refused: %s',
+    (query) => {
+      expect(refusal(query)).toBe('class_id must be one class id');
+    },
+  );
+
+  test.each(['from=2026-12-14&class_id=class-1', 'from=&class_id=', 'class_id=x&from=bad'])(
+    'from and class_id together are refused: %s',
+    (query) => {
+      expect(refusal(query)).toBe('Ask for from or class_id, not both');
+    },
+  );
+});
+
+describe('listSchedulerStore scope', () => {
+  test('a whole read binds only the organization, on all four reads', async () => {
+    mockQuery.mockResolvedValue([]);
+    await listSchedulerStore('org-1');
+    expect(mockQuery).toHaveBeenCalledTimes(4);
+    for (const [sql, params] of mockQuery.mock.calls) {
+      expect(params).toEqual(['org-1']);
+      expect(sql).not.toContain('$2');
+    }
+  });
+
+  test('a from read narrows classes, registrations and marks, and leaves coaching requests whole', async () => {
+    mockQuery.mockResolvedValue([]);
+    await listSchedulerStore('org-1', { kind: 'from', fromInstant: '2026-12-14T05:00:00.000Z' });
+    const [classes, registrations, requests, attendance] = mockQuery.mock.calls;
+    expect(classes[0]).toContain('and c.end_at > $2::timestamptz');
+    expect(classes[1]).toEqual(['org-1', '2026-12-14T05:00:00.000Z']);
+    for (const call of [registrations, attendance]) {
+      expect(call[0]).toContain('k.end_at > $2::timestamptz');
+      expect(call[1]).toEqual(['org-1', '2026-12-14T05:00:00.000Z']);
+    }
+    expect(requests[0]).not.toContain('$2');
+    expect(requests[1]).toEqual(['org-1']);
+  });
+
+  test('a class read narrows all four to that class', async () => {
+    mockQuery.mockResolvedValue([]);
+    await listSchedulerStore('org-1', { kind: 'class', classId: 'class-9' });
+    for (const [sql, params] of mockQuery.mock.calls) {
+      expect(sql).toMatch(/\b[ck]\.class_id = \$2/);
+      expect(params).toEqual(['org-1', 'class-9']);
+    }
   });
 });

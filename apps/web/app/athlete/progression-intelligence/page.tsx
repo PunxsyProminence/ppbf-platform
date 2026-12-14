@@ -39,6 +39,11 @@ const SCREEN_DID_NOT_LOAD =
   'This screen did not load. Nothing is lost — your gaps and your drills are still there. Try again in a minute.';
 const HISTORY_DID_NOT_LOAD =
   'Your history for this drill did not load. Nothing is lost — it is still there. Try again in a minute.';
+const LOG_SAVED_NOT_READ =
+  'Your log is saved. The numbers on this page have not been read again yet.';
+const LOG_SAVED_HISTORY_NOT_READ =
+  'Your log is saved. Your history for this drill has not been read again yet.';
+const TOTALS_NOT_READ = 'These totals have not been read again since your log.';
 const LOG_DID_NOT_SAVE =
   'That log did not save. What you typed is still in the box — try Save log again in a minute.';
 
@@ -384,6 +389,17 @@ export default function AthleteProgressionIntelligencePage() {
   });
   const [openWhy, setOpenWhy] = useState<ReadonlySet<string>>(new Set());
   const [reloadToken, setReloadToken] = useState(0);
+  // DRILLOPEN-1 (24E-F6): the drills whose saved log the screen has not read back yet. The ref is
+  // what the read consults; the state is what the cards draw. A drill leaves both only when a read
+  // succeeded AND that drill's own history was read in it.
+  const logsAwaitingReadRef = useRef<Set<string>>(new Set());
+  // Which words each card gets. `logsUnread`: the whole re-read failed. `logsHistoryUnread`: the
+  // re-read answered and only that drill's own history did not. Never both for one drill.
+  const [logsUnread, setLogsUnread] = useState<ReadonlySet<string>>(new Set());
+  const [logsHistoryUnread, setLogsHistoryUnread] = useState<ReadonlySet<string>>(new Set());
+  // Try again is off while its read runs. A read that is replaced (the athlete came back to the
+  // page) hands this to the read that replaced it, so it can never stay off.
+  const [retryingRead, setRetryingRead] = useState(false);
   const [loggingAssignmentId, setLoggingAssignmentId] = useState<string | null>(null);
   const [logReps, setLogReps] = useState('');
   const [logNotes, setLogNotes] = useState('');
@@ -432,6 +448,8 @@ export default function AthleteProgressionIntelligencePage() {
   const readPage = useCallback(async (signal: AbortSignal) => {
     if (!athleteId) return;
     void reloadToken; // a log changes this read's identity, so the hook reads again
+    // The saved logs this read can speak for: a log saved after it began is not in its answer.
+    const awaitingAtStart = new Set(logsAwaitingReadRef.current);
     try {
       if (!loadedOnceRef.current) setLoading(true);
       // Only a load error is cleared here: a log that did not save keeps its line through a re-read.
@@ -498,6 +516,15 @@ export default function AthleteProgressionIntelligencePage() {
       setWorkouts(issuedWorkouts);
       setCompletions(nextCompletions);
       setHistoryUnread(nextUnread);
+      // A saved log is read back once its drill is on the list and its own history was read.
+      for (const id of awaitingAtStart) {
+        if (!nextUnread.has(id) || !nextAssignments.some((a: DrillAssignment) => a.assignment_id === id)) {
+          logsAwaitingReadRef.current.delete(id);
+        }
+      }
+      // The read answered: what is still waiting is only a drill whose own history did not read.
+      setLogsUnread(new Set());
+      setLogsHistoryUnread(new Set(logsAwaitingReadRef.current));
       loadedOnceRef.current = true;
     } catch (err) {
       if (signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
@@ -508,13 +535,21 @@ export default function AthleteProgressionIntelligencePage() {
       if (!loadedOnceRef.current) {
         setErrorMessage(err instanceof Error && ATHLETE_LOAD_COPY.has(err.message) ? err.message : SCREEN_DID_NOT_LOAD);
         setLoadFailed(true);
+      } else if (logsAwaitingReadRef.current.size > 0) {
+        // DRILLOPEN-1: this re-read follows a saved log, so the athlete is told the log is saved
+        // and the numbers are old. A failed return to the page, with no saved log waiting, stays quiet.
+        setLogsUnread(new Set(logsAwaitingReadRef.current));
+        setLogsHistoryUnread(new Set());
       }
     } finally {
       // An aborted read hands the screen to the read that replaced it.
-      if (!signal.aborted) setLoading(false);
+      if (!signal.aborted) {
+        setLoading(false);
+        setRetryingRead(false);
+      }
     }
   }, [athleteId, reloadToken]);
-  useRereadOnReturn(readPage);
+  const rereadNow = useRereadOnReturn(readPage);
 
   // The athlete's own gap justification, through the route as it is (the athlete's session is the
   // only athlete it will answer for). A gap with no sentence has no "Why" control; nothing is made up.
@@ -580,6 +615,7 @@ export default function AthleteProgressionIntelligencePage() {
         throw new Error(LOG_DID_NOT_SAVE, { cause: { status: res.status, detail } });
       }
       logKeyRef.current = null;
+      logsAwaitingReadRef.current.add(assignmentId);
       setLoggingAssignmentId(null);
       setLogReps('');
       setLogNotes('');
@@ -829,7 +865,7 @@ export default function AthleteProgressionIntelligencePage() {
                 )}
                 {openedDrill?.view && <span className="sr-only">{`${openedDrill.view.name}: the drill is below.`}</span>}
               </div>
-              {openedDrill?.view && <DrillDetail view={openedDrill.view} audience="athlete" />}
+              {openedDrill?.view && <DrillDetail view={openedDrill.view} audience="athlete" chosenScale={openedStep?.scale_level ?? null} />}
             </div>
           )}
 
@@ -1077,11 +1113,31 @@ export default function AthleteProgressionIntelligencePage() {
                           </div>
                         )}
 
-                        {historyUnread.has(assignment.assignment_id) && (
+                        {logsUnread.has(assignment.assignment_id) || logsHistoryUnread.has(assignment.assignment_id) ? (
+                          /* A saved log the screen has not read back (24E-F6). It speaks for this
+                             drill alone, and instead of the history sentence below it, which would
+                             be the same doubt said a second way. */
+                          <div role="status" data-testid="log-not-read-back" className="mb-[var(--s4)] space-y-[var(--s3)]">
+                            <p className="t-body text-[color:var(--bone-300)]">
+                              {logsUnread.has(assignment.assignment_id) ? LOG_SAVED_NOT_READ : LOG_SAVED_HISTORY_NOT_READ}
+                            </p>
+                            <button
+                              type="button"
+                              className="btn btn--ghost"
+                              disabled={retryingRead}
+                              onClick={() => {
+                                setRetryingRead(true);
+                                rereadNow();
+                              }}
+                            >
+                              Try again
+                            </button>
+                          </div>
+                        ) : historyUnread.has(assignment.assignment_id) ? (
                           <p className="t-body text-[color:var(--bone-300)]" data-testid="history-unreadable">
                             {HISTORY_DID_NOT_LOAD}
                           </p>
-                        )}
+                        ) : null}
 
                         {assignmentCompletions.length > 0 && (
                           <div className="border-t border-[color:rgb(var(--brass-400-rgb)_/_.22)] pt-[var(--s4)]">
@@ -1127,6 +1183,9 @@ export default function AthleteProgressionIntelligencePage() {
               )}
             </section>
 
+            {assignments.length > 0 && logsUnread.size > 0 && (
+              <p className="t-body text-[color:var(--bone-300)]" role="status" data-testid="totals-not-read-back">{TOTALS_NOT_READ}</p>
+            )}
             {assignments.length > 0 && (
               <section className="grid grid-cols-1 md:grid-cols-3 gap-[var(--s4)]">
                 <div className="stat">

@@ -109,15 +109,13 @@ test.describe('Coach journey', () => {
       },
     });
 
-    // Twice on purpose, and both are checked: the floor board's Session gauge
-    // and the Today's Session panel. A coach who reads either must not be told
-    // the opposite by the other. (The KPI summary sentence that used to say it
-    // left the Dashboard in the 2026-10-03 trim; the gauge took its place.)
-    const sessionGauge = page
-      .getByRole('region', { name: 'The floor' })
-      .locator('.coach-floor-focus__gauge')
-      .filter({ has: page.locator('.coach-floor-focus__gauge-label', { hasText: /^Session$/ }) });
-    await expect(sessionGauge.locator('.coach-floor-focus__gauge-value')).toHaveText('Running');
+    // Twice on purpose, and both are checked: the floor board and the Today's
+    // Session panel. A coach who reads either must not be told the opposite by
+    // the other. The board (CHALKBOARD-1 PR b; it had a Session gauge) says a
+    // session runs by offering the way back to it and no Start.
+    const floor = page.getByRole('region', { name: 'The floor' });
+    await expect(floor.getByRole('link', { name: 'Return to live delivery' })).toHaveAttribute('href', '/coach/class');
+    await expect(floor.getByRole('button', { name: 'Start or pick a session' })).toHaveCount(0);
     // 1530 server-side seconds, rendered as the panel's own elapsed field. Not
     // a figure this page counted.
     await expect(page.getByText('25m 30s', { exact: true })).toBeVisible();
