@@ -2552,6 +2552,56 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       expect(waitingLine()).toBeNull();
     });
 
+    // OVERWATCH on #2763 (7687669631): the queue does not wait for the read that follows a refusal.
+    // Held until tap 3 has landed, the read must not put the screen back, and the line names the
+    // step the other screen moved the class to, not this tablet's own later move.
+    it.each(['blk-6', 'blk-7'])('the mixed queue with the read held until tap 3 has landed, answering %s: the screen ends on 7 and the line names Block 6', async (readAnswer) => {
+      jest.useFakeTimers();
+      const server = classServer('blk-4');
+      const held: Array<() => void> = [];
+      const runsGet = () => new Promise<Response>((resolve) => {
+        held.push(() => resolve(jsonResponse({ run: liveRun({ current_block_id: readAnswer }) })));
+      });
+      await renderKept(liveRun({ current_block_id: 'blk-4' }), { detail: () => jsonResponse({ script: SEVEN }), patch: server.patch, runsGet });
+      await tap('Next block');
+      await tap('Next block');
+      await tap('Next block');
+      server.state.current = 'blk-6';
+      server.state.online = true;
+      await wait(RESEND_MS * 6);
+      expect(server.state.answered.map((answer) => answer.outcome)).toEqual(['refused', 'already there', 'moved']);
+      expect(server.state.current).toBe('blk-7');
+      expect(current()).toBe(6);
+      expect(held.length).toBeGreaterThan(0);
+      // Tap 3 has landed; now the read is served.
+      await act(async () => {
+        for (const release of held.splice(0)) release();
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      await wait(RESEND_MS);
+      expect(current()).toBe(6);
+      expect(screen.getAllByText(MOVED)).toHaveLength(1);
+      expect(screen.getByText(MOVED).textContent).toBe('This move was not made: the class had already moved to Block 6 on another screen.');
+    });
+
+    it('a refused kept move whose read finds the class moved on again shows the read\'s step and still names the refusal\'s', async () => {
+      jest.useFakeTimers();
+      const server = classServer('blk-4');
+      await renderKept(liveRun({ current_block_id: 'blk-4' }), {
+        detail: () => jsonResponse({ script: SEVEN }),
+        patch: server.patch,
+        // The other screen has moved the class on again, from 6 to 7, by the time the read is served.
+        runsGet: () => jsonResponse({ run: liveRun({ current_block_id: 'blk-7' }) }),
+      });
+      await tap('Next block');
+      server.state.current = 'blk-6';
+      server.state.online = true;
+      await wait(RESEND_MS * 3);
+      expect(server.state.answered).toEqual([{ to: 'blk-5', from: 'blk-4', outcome: 'refused' }]);
+      expect(current()).toBe(6);
+      expect(screen.getByText(MOVED).textContent).toBe('This move was not made: the class had already moved to Block 6 on another screen.');
+    });
+
     it('a refused kept move loses its tick; one answered "already there" keeps it', async () => {
       jest.useFakeTimers();
       const server = classServer('blk-3');

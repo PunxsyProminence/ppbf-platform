@@ -384,7 +384,11 @@ export default function SessionScriptLiveDelivery({
   // The run this console is on now, set with it (a run taken over in place changes it): a kept
   // finish's answer for the run it had before is not this run settling (SP-14).
   const runIdNow = useRef(initialRun.run_id);
+  // How many server answers this console has applied. A read that started before a later answer
+  // landed is older than what the screen shows, and is dropped (WEEKONE-1 PR c).
+  const serverAnswers = useRef(0);
   const applyServerRun = useCallback((next: LiveSessionScriptRun) => {
+    serverAnswers.current += 1;
     runIdNow.current = next.run_id;
     setRun(next);
     setDisplaySeconds(next.elapsed_seconds);
@@ -1065,23 +1069,31 @@ export default function SessionScriptLiveDelivery({
 
   // A step move refused because the class has moved on another device (WEEKONE-1 PR c), whether it
   // was sent at once or kept: one line, said once however many taps were refused. It names the step
-  // the refusal's answer gives at once, then reads the run: read, the console shows it, so the
-  // buttons work from that step, and the line names it; not read, the refusal's step stays named,
-  // never a blank name and never the old step as if it were current.
+  // the refusal's answer gives, the step the other screen moved the class to, then reads the run:
+  // read, the console shows it, so the buttons work from that step; not read, the refusal's step
+  // stays named, never a blank name and never the old step as if it were current. The read names
+  // the step only when the refusal gave none of this plan's steps: by the time it is served, a
+  // later kept tap of this tablet's own may have landed, and that is not where the other screen
+  // moved the class. The queue does not wait for the read, so a read that is older than an answer
+  // applied since it started is dropped: it would put the screen back.
   const classMovedElsewhere = useCallback(async (step: unknown) => {
-    const say = (id: unknown) => {
-      const name = typeof id === 'string' ? detail?.blocks.find((block) => block.block_id === id)?.block_label : undefined;
+    const nameOf = (id: unknown) =>
+      typeof id === 'string' ? detail?.blocks.find((block) => block.block_id === id)?.block_label : undefined;
+    const say = (name: string | undefined) => {
       // Said as what happened, so it stays true after later moves land.
       setActionError(name
         ? `This move was not made: the class had already moved to ${name} on another screen.`
         : 'This move was not made: the class had already moved on another screen.');
     };
-    say(step);
+    const refusedName = nameOf(step);
+    say(refusedName);
+    const answersBefore = serverAnswers.current;
     const live = await readLiveRun();
     if (live === 'unreadable' || settledHere.current) return;
+    if (serverAnswers.current !== answersBefore) return;
     if (live && live.run_id === run.run_id) {
       applyServerRun(live);
-      say(live.current_block_id);
+      if (!refusedName) say(nameOf(live.current_block_id));
       return;
     }
     showOtherLiveRun(live);
