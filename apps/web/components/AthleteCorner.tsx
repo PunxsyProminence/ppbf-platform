@@ -67,6 +67,8 @@ export interface AthleteCornerProps {
   readonly onAskShadow: () => void;
   /** Today's session was already checked out of (no session open now). */
   readonly checkedOutToday?: boolean;
+  /** The session still held for End training was closed by the app (35A-F3). */
+  readonly closedByApp?: boolean;
   /** The last check-in attempt failed; its full explanation is further down. */
   readonly checkInFailed?: boolean;
   /** Rendered right after the pain panel, full width: the training-hold notice. */
@@ -102,6 +104,7 @@ export default function AthleteCorner({
   onReportPain,
   onAskShadow,
   checkedOutToday = false,
+  closedByApp = false,
   checkInFailed = false,
   afterPain,
   endTraining,
@@ -119,6 +122,9 @@ export default function AthleteCorner({
     checkInLine = 'Checking whether your training has started...';
   } else if (sessionState === 'unavailable') {
     checkInLine = 'Could not tell whether your training has started. Try again before you start a second time.';
+  } else if (checkedInAt && closedByApp) {
+    // The app closed the held session (35A-F3): said, in the rail's words.
+    checkInLine = `Training started ${checkedInAt}, closed by the app.`;
   } else if (checkedInAt) {
     checkInLine = `Training started ${checkedInAt}.`;
   } else if (checkedOutToday) {
