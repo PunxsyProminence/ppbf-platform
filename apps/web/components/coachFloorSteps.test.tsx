@@ -8,7 +8,7 @@
  */
 
 import '@testing-library/jest-dom';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
 import { STEP_WORDS, buildStepsBoard, type BoardPlan, type BoardPlanBlock } from '@/src/lib/coachBoardSteps';
 import { NO_SET_TIME, YOU_SET_THE_TIME } from '@/src/lib/sessionScriptWords';
@@ -81,13 +81,23 @@ describe('what the board says about the steps', () => {
       message: STEP_WORDS.retiredClass,
       steps: [],
     });
-    expect(buildStepsBoard({ kind: 'live', scriptId: 'S1', classTitle: null }, loaded(plan([block('a')], { authoring_state: 'retired' })))?.message)
-      .toBe(STEP_WORDS.retiredSession);
     expect(buildStepsBoard(classTarget, loaded(plan([])))?.message).toBe(STEP_WORDS.noSteps);
     expect(buildStepsBoard(classTarget, { state: 'failed' })).toMatchObject({ message: STEP_WORDS.failed, canRetry: true });
     expect(buildStepsBoard(classTarget, { state: 'notfound' })?.message).toBe(STEP_WORDS.notFound);
-    expect(buildStepsBoard(classTarget, null)).toMatchObject({ message: STEP_WORDS.loading, loading: true });
-    expect(buildStepsBoard({ kind: 'unknown' }, null)?.message).toBe(STEP_WORDS.sessionUnknown);
+    expect(buildStepsBoard(classTarget, null)?.message).toBe(STEP_WORDS.loading);
+    expect(buildStepsBoard({ kind: 'unknown' }, null)).toMatchObject({ message: STEP_WORDS.sessionUnknown, canRetry: true, retrySession: true });
+  });
+
+  it('keeps a running session\'s steps when its workout was taken out of use, with one line above them', () => {
+    const view = buildStepsBoard({ kind: 'live', scriptId: 'S1', classTitle: null }, loaded(plan([block('a')], { authoring_state: 'retired' })));
+    expect(view?.steps).toHaveLength(1);
+    expect(view?.notice).toBe(STEP_WORDS.retiredStillRuns);
+    expect(view?.message).toBe('');
+  });
+
+  it('says the session read may be old, and that Try again reads the session', () => {
+    const view = buildStepsBoard({ kind: 'live', scriptId: 'S1', classTitle: null }, loaded(plan([block('a')])), { sessionMayBeOld: true });
+    expect(view).toMatchObject({ oldNote: STEP_WORDS.sessionMayBeOld, retrySession: true, retrySteps: false, canRetry: true });
   });
 
   it('keeps old steps with the may-be-old line and a way to try again', () => {
@@ -120,6 +130,7 @@ describe('the steps on the board in the coach workspace', () => {
   let classes: unknown[];
   let liveRun: unknown;
   let liveRunFails: boolean;
+  let liveReads: Array<() => Promise<Response>>;
   let accountKnown: boolean;
   let scriptReads: Record<string, Array<() => Promise<Response>>>;
   let scriptCalls: string[];
@@ -128,11 +139,15 @@ describe('the steps on the board in the coach workspace', () => {
     classes = [];
     liveRun = null;
     liveRunFails = false;
+    liveReads = [];
     accountKnown = true;
     scriptReads = {};
     scriptCalls = [];
-    global.fetch = jest.fn(async (input: unknown) => {
+    global.fetch = jest.fn(async (input: unknown, init?: RequestInit) => {
       const url = String(input);
+      if (init?.method === 'PATCH' && url.includes('/api/pilot/session-scripts/runs/')) {
+        return jsonResponse({ run: { show_on_wall: true } });
+      }
       if (url.includes('/api/pilot/session-scripts?script_id=')) {
         const id = decodeURIComponent(url.split('script_id=')[1]);
         const list = scriptReads[id] ?? [async () => jsonResponse({}, false, 404)];
@@ -140,7 +155,11 @@ describe('the steps on the board in the coach workspace', () => {
         scriptCalls.push(id);
         return list[Math.min(n, list.length - 1)]();
       }
-      if (url.includes('/api/pilot/session-scripts/runs')) return liveRunFails ? jsonResponse({}, false) : jsonResponse({ run: liveRun });
+      if (url.includes('/api/pilot/session-scripts/runs')) {
+        const queued = liveReads.shift();
+        if (queued) return queued();
+        return liveRunFails ? jsonResponse({}, false) : jsonResponse({ run: liveRun });
+      }
       if (url.includes('/api/pilot/scheduler')) return jsonResponse({ classes });
       if (url.includes('/api/pilot/auth/session')) return jsonResponse(accountKnown ? { authenticated: true, account_id: ME } : { authenticated: false });
       if (url.includes('/api/pilot/athletes/list')) return jsonResponse({ items: [] });
@@ -264,5 +283,104 @@ describe('the steps on the board in the coach workspace', () => {
     await act(async () => { releaseA(jsonResponse({ script: plan([block('a-late')], { script_id: 'S-a', name: 'Plan S-a' }) })); });
     expect(steps()).toHaveTextContent('Plan S-b');
     expect(steps()).not.toHaveTextContent('a-late');
+  });
+
+  const running = (scriptId: string | null, extra: Record<string, unknown> = {}) => ({
+    run_id: 'r1', script_id: scriptId, script_version: 1, started_at: '2026-12-14T14:50:00Z', elapsed_seconds: 600,
+    is_paused: false, athletes_present: null, delivered_on: '2026-12-14', show_on_wall: false, class_id: null, ...extra,
+  });
+  const comeBack = async () => {
+    await act(async () => { await jest.advanceTimersByTimeAsync(1500); });
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await act(async () => {});
+  };
+
+  it('a session ended on another device: back on the page, the next class\'s steps come', async () => {
+    classes = [cls('a', '15:00', '20:00')];
+    liveRun = running('S-live');
+    scriptReads['S-live'] = [planFor('S-live', [block('l1')])];
+    scriptReads['S-a'] = [planFor('S-a', [block('a1')])];
+    await mount();
+    expect(steps()).toHaveTextContent('Plan S-live');
+    liveRun = null;
+    await comeBack();
+    expect(steps()).toHaveTextContent('Workout: Plan S-a for Class a');
+    expect(steps()).not.toHaveTextContent('Plan S-live');
+  });
+
+  it('a session started on another device: back on the page, its steps show instead of the class\'s', async () => {
+    classes = [cls('a', '15:00', '20:00')];
+    scriptReads['S-live'] = [planFor('S-live', [block('l1')])];
+    scriptReads['S-a'] = [planFor('S-a', [block('a1')])];
+    await mount();
+    expect(steps()).toHaveTextContent('Plan S-a');
+    liveRun = running('S-live', { class_id: 'a' });
+    await comeBack();
+    expect(steps()).toHaveTextContent('Workout: Plan S-live for Class a');
+  });
+
+  it('a first failed session read says so, shows no steps, and Try again reads the session', async () => {
+    classes = [cls('a', '15:00', '20:00')];
+    liveRunFails = true;
+    scriptReads['S-a'] = [planFor('S-a', [block('a1')])];
+    await mount();
+    expect(steps()).toHaveTextContent(STEP_WORDS.sessionUnknown);
+    expect(scriptCalls).toEqual([]);
+    liveRunFails = false;
+    await act(async () => { fireEvent.click(within(steps()).getByRole('button', { name: 'Try again' })); });
+    await act(async () => {});
+    expect(steps()).toHaveTextContent('Workout: Plan S-a for Class a');
+  });
+
+  it('a later failed session read with a session known keeps it, its button and its steps, marked possibly old', async () => {
+    classes = [cls('a', '15:00', '20:00')];
+    liveRun = running('S-live');
+    scriptReads['S-live'] = [planFor('S-live', [block('l1')])];
+    await mount();
+    expect(screen.getByRole('link', { name: 'Return to live delivery' })).toBeInTheDocument();
+    liveReads = [async () => jsonResponse({}, false)];
+    await comeBack();
+    expect(screen.getByRole('link', { name: 'Return to live delivery' })).toBeInTheDocument();
+    expect(steps()).toHaveTextContent('Plan S-live');
+    expect(steps()).toHaveTextContent(STEP_WORDS.sessionMayBeOld);
+    expect(within(steps()).getByRole('button', { name: 'Try again' })).toBeEnabled();
+  });
+
+  it('a later failed session read with none known shows a failed read today, and keeps the next class\'s steps, marked possibly old', async () => {
+    classes = [cls('a', '15:00', '20:00')];
+    scriptReads['S-a'] = [planFor('S-a', [block('a1')])];
+    await mount();
+    expect(screen.getByRole('button', { name: 'Start or pick a session' })).toBeInTheDocument();
+    liveReads = [async () => jsonResponse({}, false)];
+    await comeBack();
+    expect(screen.queryByRole('button', { name: 'Start or pick a session' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Open Session Plans' })).toBeInTheDocument();
+    expect(steps()).toHaveTextContent('Plan S-a');
+    expect(steps()).toHaveTextContent(STEP_WORDS.sessionMayBeOld);
+  });
+
+  it('a session read begun before the TV switch answered does not put the old switch back', async () => {
+    classes = [cls('a', '15:00', '20:00')];
+    liveRun = running('S-live');
+    scriptReads['S-live'] = [planFor('S-live', [block('l1')])];
+    await mount();
+    expect(screen.getByRole('switch', { name: 'Allow on a TV' })).toHaveAttribute('aria-checked', 'false');
+    let releaseSlow: (response: Response) => void = () => {};
+    liveReads = [() => new Promise<Response>((resolve) => { releaseSlow = resolve; })];
+    await comeBack();
+    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: 'Allow on a TV' })); });
+    await act(async () => {});
+    expect(screen.getByRole('switch', { name: 'Allow on a TV' })).toHaveAttribute('aria-checked', 'true');
+    await act(async () => { releaseSlow(jsonResponse({ run: running('S-live', { show_on_wall: false }) })); });
+    expect(screen.getByRole('switch', { name: 'Allow on a TV' })).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('a workout taken out of use mid-session keeps its steps, with one line above them', async () => {
+    classes = [cls('a', '15:00', '20:00')];
+    liveRun = running('S-live');
+    scriptReads['S-live'] = [planFor('S-live', [block('l1')], { authoring_state: 'retired' })];
+    await mount();
+    expect(steps()).toHaveTextContent(STEP_WORDS.retiredStillRuns);
+    expect(steps()).toHaveTextContent('Step l1');
   });
 });

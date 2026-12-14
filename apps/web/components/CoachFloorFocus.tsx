@@ -463,6 +463,7 @@ export default function CoachFloorFocus({
           {stepsBoard && (
             <div role="group" aria-label="The workout's steps">
               {stepsBoard.heading && <p className="t-body font-semibold">{stepsBoard.heading}</p>}
+              {stepsBoard.notice && <p className="t-muted font-semibold">{stepsBoard.notice}</p>}
               {stepsBoard.message && <p className="t-muted">{stepsBoard.message}</p>}
               {stepsBoard.oldNote && <p role="status" className="coach-floor-focus__alert">{stepsBoard.oldNote}</p>}
               {stepsBoard.link && (
