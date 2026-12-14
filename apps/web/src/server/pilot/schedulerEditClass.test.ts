@@ -186,6 +186,12 @@ describe('36-F4: a moved time must still be to come (App Overwatch on #2738)', (
     expect(classEditRefusal(office, facts({ nowMs: NOW + 2 * HOUR }), CLASS, next)).toBe('time_passed');
   });
 
+  test('a time already passed is answered before attendance taken or a tied session (both refusals, nothing written)', () => {
+    const intoPast = { ...CLASS, start_at: at(NOW - 2 * HOUR), end_at: at(NOW - HOUR) };
+    expect(classEditRefusal(office, facts({ attendanceTaken: true }), CLASS, intoPast)).toBe('time_passed');
+    expect(classEditRefusal(office, facts({ sessionTied: true }), CLASS, intoPast)).toBe('time_passed');
+  });
+
   test('an edit that leaves the times alone is judged as before: a running class changes its place', () => {
     const running = facts({ nowMs: Date.parse(CLASS.start_at) + 1 });
     expect(classEditRefusal(office, running, CLASS, { ...CLASS, location: 'Ring two' })).toBeNull();

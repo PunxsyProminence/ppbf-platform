@@ -624,7 +624,7 @@ describe('36-F4 and 36-F5 (App Overwatch on #2738)', () => {
       end_at: new Date(now - 3600_000).toISOString(),
     };
     expect(await edit(opened, intoPast)).toEqual({ outcome: 'refused', refusal: 'time_passed' });
-    // Only the end moved back past now.
+    // A start and end both moved, the end a minute before now.
     expect(await edit(opened, { ...opened, start_at: new Date(now - 3 * 3600_000).toISOString(), end_at: new Date(now - 60_000).toISOString() }))
       .toEqual({ outcome: 'refused', refusal: 'time_passed' });
     expect((await client.query('select * from pilot.scheduler_classes order by class_id')).rows).toEqual(before);

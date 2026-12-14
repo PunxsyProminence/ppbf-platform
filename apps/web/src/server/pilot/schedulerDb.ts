@@ -899,7 +899,6 @@ export function classEditRefusal(
   if (facts.isPrivateSession && changed.some((field) => field === 'title' || field === 'capacity' || field === 'coach_account_id')) {
     return 'private_session_fields';
   }
-  if (changed.length === 0) return null;
   // 36-F4 (App Overwatch on #2738): a class moved to a time already over could never be moved
   // back (it would read ended). An edit that moves the start or end must end after now, by the
   // database clock read under the lock. An edit that leaves the times alone is judged as before.

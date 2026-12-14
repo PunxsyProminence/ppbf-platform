@@ -212,7 +212,7 @@ describe('Edit class (CLASSEDIT-1 PR b)', () => {
     });
     await renderPage();
     await save(openEdit('Boxing Basics'));
-    expect(await screen.findByText('The class already shows these values. Nothing more was changed.')).toBeInTheDocument();
+    expect(await screen.findByText('Nothing was changed: the class already shows these values.')).toBeInTheDocument();
   });
 
   test('changed by someone else: the server sentence shows and the form reopens on the class as it is now', async () => {
@@ -389,7 +389,7 @@ describe('Edit class (CLASSEDIT-1 PR b)', () => {
     // The form is still open as typed; the person presses Save again.
     await save(screen.getByRole('form', { name: 'Edit class' }));
     expect(posts(fetchMock)[1]).toMatchObject({ title: 'Boxing Basics II', opened: OPENED });
-    expect(await screen.findByText('The class already shows these values. Nothing more was changed.')).toBeInTheDocument();
+    expect(await screen.findByText('Nothing was changed: the class already shows these values.')).toBeInTheDocument();
     expect(screen.queryByText('This class was changed by someone else. Here it is now.')).not.toBeInTheDocument();
     expect(screen.queryByRole('form', { name: 'Edit class' })).not.toBeInTheDocument();
   });
