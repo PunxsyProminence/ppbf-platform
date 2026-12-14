@@ -489,6 +489,11 @@ false alarm today. A stopped version reads Healthy, so both fields are read.
   - The reference version's image and label replace the app settings.
   - The go-back refusal, and a new `deploy-production` input
     `fixed_after_go_back`.
+  - The newest version still counts. When an older version serves, a release
+    that is a strict ancestor of the newest version's commit is refused, as
+    before, unless `allow_rollback=YES`. This keeps the old guard's refusal
+    of a stale dispatch while a newer release is still starting.
+  - A field in the version list that holds a line break is a refusal.
   - In `release-one-approval`, the input is the empty string, so a detected
     go-back always refuses there, before "Apply Production Migrations", and
     names `deploy-production`.
@@ -496,3 +501,37 @@ false alarm today. A stopped version reads Healthy, so both fields are read.
   `Running 100 Healthy`.
 - **The four deploy steps:** `PPBF_RELEASE_RUN`. Both staging deploy steps
   also get `PPBF_RELEASE_SHA` from `github.sha`.
+
+### Limits found in review, left as they are
+
+Two fresh-context reviewers read PR a. These are the findings not fixed in
+code, each with its reason. None loosens what origin/main refuses.
+
+- **A go-back made by re-activating an old version, not by a copy, is not
+  seen.** The reader looks only at versions made before the serving one. If X
+  is re-activated and Y deactivated, Y counts as made later, so no go-back is
+  read and a NO release containing Y is compared with X only. Confirmed by
+  running the reader. The old guard did not see this either. The newest
+  version check above still refuses a release older than Y, but not one that
+  contains Y. Way to go back: by copy (PR b's runbook), not by re-activation.
+- **The reader counts any state that starts with "Running"; the waits want
+  `Running 100 Healthy`.** If a "running at its largest size" state appears,
+  the guard counts it as serving but the wait times out after the new image
+  is live. That spelling was never seen (UNVERIFIED), and the old wait had
+  the same gap.
+- **Two versions Running and Healthy at once is a refusal.** Just after a
+  release, the old version may still read so at 0% traffic, so a dispatch made
+  then is refused with "read again". This fails safe and follows ruling 1.
+  Not seen live.
+- **None serving falls back to the newest version, as before.** That can
+  raise a GONE BACK when it is not one (safe), and with scale to zero
+  (`minReplicas: 0` in the template, `container-app.bicep:166`) it brings back the old blind spot. Overwatch's live read
+  saw one version Running and Healthy.
+- **A version made in the same millisecond as the serving one is skipped**
+  in the go-back search. Confirmed by running the reader. Unlikely with Azure
+  timestamps.
+- **Traffic weight is not read** in the serving test. The app is in single
+  version mode in the template (`infra/modules/container-app.bicep:35`; the
+  live setting was not read here), and Overwatch's read saw one serving
+  version. Multiple-version mode is not handled.
+
