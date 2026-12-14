@@ -415,9 +415,12 @@ export default function SessionScriptLiveDelivery({
   // something here would be lost. The console stays and the clock stops at the last server reading.
   const [notLiveFor, setNotLiveForState] = useState<string | null>(null);
   const notLiveNow = useRef<string | null>(null);
+  // "Close this screen": its read, or a read that failed. Each time the line comes or goes it starts over.
+  const [closeState, setCloseState] = useState<'idle' | 'reading' | 'unread'>('idle');
   const setNotLiveFor = useCallback((runId: string | null) => {
     notLiveNow.current = runId;
     setNotLiveForState(runId);
+    setCloseState('idle');
   }, []);
   // Whether the finish form holds typing (set each render, below): the not-live state keeps it on screen.
   const holdsTypingNow = useRef(false);
@@ -1169,7 +1172,8 @@ export default function SessionScriptLiveDelivery({
     (live: LiveSessionScriptRun | null, closePressed = false) => {
       // While "no longer live" shows over typed words, only "Close this screen" closes the console: a
       // kept tap answered meanwhile (resyncAfterNotLive) does not take the words away (OVERWATCH on #2783).
-      if (!live && !closePressed && notLiveNow.current === runIdNow.current && holdsTypingNow.current) return;
+      // Another run live counts the same: taking it over here would move the words off the form.
+      if ((!live || live.run_id !== runIdNow.current) && !closePressed && notLiveNow.current === runIdNow.current && holdsTypingNow.current) return;
       if (live) {
         applyServerRun(live);
         setActionError(RUN_OUT_OF_DATE);
@@ -1790,7 +1794,7 @@ export default function SessionScriptLiveDelivery({
   // they reach a control; text can still be selected and copied. "Close this screen" sits outside it.
   const notLiveHere = notLiveFor === run.run_id;
   const notLiveLineId = useId();
-  const [queueWaiting, setQueueWaiting] = useState(false);
+  const [queueWaiting, setQueueWaiting] = useState(() => !queueIdle());
   useEffect(() => subscribeSaveQueue(() => setQueueWaiting(!queueIdle())), []);
   const notLiveWords = formHoldsTyping ? RUN_NOT_LIVE_TYPED : queueWaiting ? RUN_NOT_LIVE_TAPS : RUN_NOT_LIVE;
   const stopWhenNotLive = (event: SyntheticEvent) => {
@@ -1798,13 +1802,16 @@ export default function SessionScriptLiveDelivery({
     event.preventDefault();
     event.stopPropagation();
   };
-  const [closeState, setCloseState] = useState<'idle' | 'reading' | 'unread'>('idle');
   const closing = useRef(false);
   const closeScreen = async () => {
     if (closing.current) return;
     closing.current = true;
     setCloseState('reading');
-    const live = await readLiveRun();
+    // A deadline on the whole read, its body included: a read that hangs is an unreadable one.
+    const deadline = new AbortController();
+    const timer = setTimeout(() => deadline.abort(), 10_000);
+    const live = await readLiveRun(deadline.signal);
+    clearTimeout(timer);
     closing.current = false;
     if (live === 'unreadable') {
       setCloseState('unread');

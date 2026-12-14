@@ -4,7 +4,7 @@
 
 import { StrictMode, type ReactElement } from 'react';
 import '@testing-library/jest-dom';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
 import SessionScriptLiveDelivery, { EARLIER_SESSION_NOTES_WORDS, FINISH_FIELDS_LOCKED, NOTES_KEPT_OFF_PAGE, OLDER_NOTES_HELD_WORDS, OLDER_NOTES_WORDS, RUN_GONE, RUN_LOGS_UNREAD, RUN_NOT_LIVE_CLOSE_UNREAD, RUN_NOT_LIVE_TAPS, RUN_NOT_LIVE_TYPED } from './SessionScriptLiveDelivery';
 import SaveQueueNotice, { FAILED_WORDS, UNKNOWN_WORDS, WAITING_WORDS } from './SaveQueueNotice';
@@ -117,14 +117,14 @@ function scriptDetail(overrides: Record<string, unknown> = {}) {
 interface Handlers {
   detail?: () => Response | Promise<Response>;
   patch?: (body: Record<string, unknown>) => Response | Promise<Response>;
-  runsGet?: () => Response | Promise<Response>;
+  runsGet?: (init?: RequestInit) => Response | Promise<Response>;
   athletes?: () => Response | Promise<Response>;
   protocols?: () => Response | Promise<Response>;
   logPost?: (body: Record<string, unknown>) => Response | Promise<Response>;
   /** GET of the intervention ledger for one athlete (the before picture and the recovery read). */
   logGet?: () => Response | Promise<Response>;
   /** GET of this run's logs, the list in the log panel (LIVECLASS-1). Unset: none logged yet. */
-  runLogGet?: (url: string) => Response | Promise<Response>;
+  runLogGet?: (url: string, init?: RequestInit) => Response | Promise<Response>;
   /** GET /runs?finished=true: the gym's finished sessions (the recovery read after a finish). */
   finishedGet?: () => Response | Promise<Response>;
   roster?: () => Response | Promise<Response>;
@@ -154,7 +154,7 @@ function mockFetch(handlers: Handlers = {}) {
       throw new Error('No session check in this test: the queue does not keep saves');
     }
     if (url.includes('/api/pilot/coach/intervention-executions?session_run_id=')) {
-      return handlers.runLogGet ? handlers.runLogGet(url) : jsonResponse({ items: [] });
+      return handlers.runLogGet ? handlers.runLogGet(url, init) : jsonResponse({ items: [] });
     }
     if (url.includes('/api/pilot/coach/intervention-executions')) {
       if (init?.method !== 'POST') return handlers.logGet ? handlers.logGet() : jsonResponse({ items: [] });
@@ -195,7 +195,7 @@ function mockFetch(handlers: Handlers = {}) {
       throw new Error(`Unexpected finished GET: ${url}`);
     }
     if (url.includes('/api/pilot/session-scripts/runs')) {
-      if (handlers.runsGet) return handlers.runsGet();
+      if (handlers.runsGet) return handlers.runsGet(init);
       throw new Error(`Unexpected runs GET: ${url}`);
     }
     if (url.includes('/api/pilot/drill-library')) {
@@ -3518,6 +3518,64 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
         expect(screen.getByTestId('run-not-live-here')).toHaveTextContent(RUN_NOT_LIVE_TYPED);
       });
 
+      it('"Close this screen" whose read hangs: after 10 seconds the screen stays, says so, and Close works again', async () => {
+        jest.useFakeTimers();
+        const onRunGone = jest.fn();
+        let reads = 0;
+        await renderKept(liveRun(), {
+          runsGet: (init) => {
+            reads += 1;
+            if (reads === 2) {
+              // Cut off when the read's signal aborts, as fetch does.
+              return new Promise<Response>((_resolve, reject) => {
+                init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+              });
+            }
+            return jsonResponse({ run: null });
+          },
+        }, { onRunGone });
+        fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
+        fireEvent.change(screen.getByLabelText('What worked'), { target: { value: 'Jab drills landed' } });
+        await wake(5_000);
+        await tap('Close this screen');
+        await wait(9_000);
+        expect(screen.queryByRole('alert')).toBeNull();
+        await wait(1_000);
+        expect(screen.getByRole('alert')).toHaveTextContent(RUN_NOT_LIVE_CLOSE_UNREAD);
+        expect(onRunGone).not.toHaveBeenCalled();
+        await tap('Close this screen');
+        expect(onRunGone).toHaveBeenCalledWith(RUN_GONE);
+      });
+
+      it('a kept tap refused while the line shows and another run is live: that run is not taken over, the words stay', async () => {
+        jest.useFakeTimers();
+        const onRunGone = jest.fn();
+        let taps = 0;
+        await renderKept(liveRun(), {
+          presence,
+          presenceTap: () => {
+            taps += 1;
+            if (taps === 1) throw new TypeError('Failed to fetch');
+            return jsonResponse({ error: 'SESSION_RUN_NOT_LIVE' }, false, 409);
+          },
+          runsGet: () => jsonResponse({ run: liveRun({ run_id: 'ssrun_2' }) }),
+        }, { onRunGone });
+        fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
+        fireEvent.change(screen.getByLabelText('What worked'), { target: { value: 'Jab drills landed' } });
+        await tap('Mark here Ben Ortiz');
+        await wake(5_000);
+        expect(screen.getByTestId('run-not-live-here')).toHaveTextContent(RUN_NOT_LIVE_TYPED);
+        await wait(RESEND_MS);
+        await wait(0);
+        expect(taps).toBe(2);
+        expect(screen.getByLabelText('What worked')).toHaveValue('Jab drills landed');
+        expect(screen.getByTestId('run-not-live-here')).toHaveTextContent(RUN_NOT_LIVE_TYPED);
+        // Close is still the way out: it shows the run that is live.
+        await tap('Close this screen');
+        expect(screen.queryByTestId('run-not-live-here')).toBeNull();
+        expect(onRunGone).not.toHaveBeenCalled();
+      });
+
       it('nothing typed, only kept taps waiting: the console stays and says the taps are still being sent', async () => {
         jest.useFakeTimers();
         const onRunGone = jest.fn();
@@ -3583,6 +3641,36 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       expect(screen.getByTestId('run-logs-unread')).toHaveTextContent(RUN_LOGS_UNREAD);
       await logPair();
       expect(screen.getAllByText('logged')).toHaveLength(1);
+    });
+
+    it('a 2xx whose body is not the list is a failed read, never an empty one', async () => {
+      jest.useFakeTimers();
+      const notJson = { ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected token <'); } } as unknown as Response;
+      for (const answer of [() => notJson, () => jsonResponse({}), () => jsonResponse(null)]) {
+        await renderKept(liveRun(), { runLogGet: answer });
+        await openLog();
+        expect(screen.getByTestId('run-logs-unread')).toHaveTextContent(RUN_LOGS_UNREAD);
+        cleanup();
+      }
+    });
+
+    it('a read whose body hangs past 10 seconds is a failed read', async () => {
+      jest.useFakeTimers();
+      // The body is cut off when the read's signal aborts, as fetch does.
+      const hanging = (_url: string, init?: RequestInit) => ({
+        ok: true,
+        status: 200,
+        json: () => new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+        }),
+      }) as unknown as Response;
+      await renderKept(liveRun(), { runLogGet: hanging });
+      await openLog();
+      expect(screen.queryByTestId('run-logs-unread')).toBeNull();
+      await wait(9_000);
+      expect(screen.queryByTestId('run-logs-unread')).toBeNull();
+      await wait(1_000);
+      expect(screen.getByTestId('run-logs-unread')).toHaveTextContent(RUN_LOGS_UNREAD);
     });
 
     it('the finish fields are locked while a finish is kept, and open again after a refusal with the words still there', async () => {

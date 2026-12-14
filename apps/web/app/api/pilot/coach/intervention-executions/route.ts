@@ -36,7 +36,8 @@ export const runtime = 'nodejs';
 // may reach rather than the organization's whole ledger.
 
 const EXECUTION_ROLES = ['coach', 'organization_admin', 'admin'] as const;
-// A session run id as sessionScriptRuns.ts makes it (`ssrun_<ms>_<8 hex>`); anything else names no run.
+// A session run id is `ssrun_<ms>_<8 hex>` (sessionScriptRuns.ts). The check only keeps out what is no
+// id at all; any other id is a bound parameter that matches no row.
 const RUN_ID = /^[A-Za-z0-9_-]{1,100}$/;
 
 const optionalString = (value: unknown): string | undefined =>
