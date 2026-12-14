@@ -3220,7 +3220,7 @@ The injury, dizziness and distress stop line (DOC-027 Stop Rule Standard) is not
 
 > Coach sets the roles before the rep: the partner throws a single straight punch at the pace set; the athlete slips outside, returns 2 – 3, then pivots.
 >
-> Partner throws; athlete slips outside to the lead side, moving from the legs and trunk with a small head movement.
+> Partner throws a jab; athlete slips outside to the rear-hand side, moving from the legs and trunk with a small head movement.
 >
 > Athlete returns the cross, then the lead hook, from the slip position.
 >
@@ -3237,7 +3237,8 @@ The injury, dizziness and distress stop line (DOC-027 Stop Rule Standard) is not
   - DOC-027 (Punxsy Master Source Manual v1, Partner Drill Role Clarity Standard): "Role clarity should include pace, allowed actions, forbidden actions, and what the feeder is trying to show."
   - DOC-027 (Punxsy Master Source Manual v1, Feeder and Receiver Role Standard): "The feeder should not 'win' the drill unless the lesson specifically requires that pressure."
   - DOC-027 (Punxsy Master Source Manual v1, Three and Out): "Athlete resets before the next entry."
-- Note: adapted: the row, the 4.3 table, the Tier 2 slip line and the DOC-027 role lines made into steps; my addition: the partner throws a straight punch (the row does not name the punch).
+  - Jason 2026-12-14, the same correction for the Slip out drill (OD-2026-12-14-010): he named the punch (a jab) and corrected the side of step 2, so the step no longer matches The Long Road, Part 6, table 4.3, "Slip outside (to your lead side) | Cross".
+- Note: adapted: the row, the 4.3 table, the Tier 2 slip line and the DOC-027 role lines made into steps; my addition: the partner throws a straight punch (the row does not name the punch). Step 2's punch (a jab) and side (rear-hand) are now Jason's correction of 2026-12-14 (OD-2026-12-14-010), not the table's.
 
 **What good looks like** (INFERRED)
 
