@@ -4,6 +4,23 @@ Lane LIVEMIN-1 (App build lane, 2026-12-14). Plan only. Nothing is built before 
 Asked for by Overwatch on #2774 (2026-12-14 09:47Z). Read at `e1fa58d26851b9716a8da4dfd81d0ac3c9192d10`, the head of #2774, whose tree is the tree at `4a21a7d`. Paths are under `apps/web`; lines are in `app/coach/session-scripts/SessionScriptEditor.tsx` at that sha unless named.
 Labels: OBSERVED (read in code or run through the editor at that sha), INFERRED, UNVERIFIED.
 
+## 0. OVERWATCH: GO (#2779, 09:56Z), and what it changed
+
+What was built is this plan with these changes. Where they differ from sections 2-5, this section stands.
+- **No `lastEnd` (replaces it in 2b).** A set step's end that cannot be read is kept as typed in `half`. The plan's `end` stays the last end that could be read, so every end in the plan can be read. Move, Remove and Add then run on from it.
+- **A set step's start box.** Its start is still written at every key and moves nothing. Leaving the box, or any action that finishes it, reads a kept `half` again against the new start.
+- **`aria-invalid`** goes on every end box that shows `half`, set steps too. The "Not finished" line is for steps not set only.
+- **`startOpen` and `typeOpenStart` removed.** Every end can be read, so a new block always has a start. Question 1 fell away with them.
+- **Answers.**
+  - Question 2: the attribute and a bold line, no new style, and one picture at 390 wide.
+  - Question 3: yes, the step just left is not excused. Sentence 3 is for typing; after a move, a remove or an add, sentence 5 is the rule.
+- **Named exceptions to "a plan with every step set behaves exactly as today":**
+  - a move or a remove while an end cannot be read runs on from the last end that could be;
+  - a block added then gets that minute;
+  - Enter in a set step's end box finishes the box and does not save; a second Enter saves (Overwatch, 10:27Z).
+- **After the reviewer (Overwatch, 10:27Z).** For an end that can be read, `owned` is set when its minute changes (`String(end) !== block.end`), so "015" on a step showing 15 is not typed by hand.
+- **Outside this plan, at Overwatch's request (10:48Z).** `app/coach/workout-templates/MakeSessionScript.tsx` and its test: "A block with no minutes is given 5." becomes "A block with no minutes has no set time."
+
 ## 1. The faults, confirmed through the editor at `e1fa58d`
 
 Both were run as jest tests rendering the shipped editor, then removed. Neither is in a commit.
