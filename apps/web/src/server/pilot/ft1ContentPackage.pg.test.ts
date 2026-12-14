@@ -291,6 +291,7 @@ function withoutLaneRs(files: Record<string, string>): Record<string, string> {
  * with the rest of lane W4-8, so the stripped files drop each such step (the pre-lane files had no such link).
  */
 const CONTENT1_DRAFT = 'AI draft, lane CONTENT-1';
+const P1CONTENT_DRAFT = 'AI draft, lane P1CONTENT-1';
 const LANE_W48_CONTACT: Record<string, Record<number, string>> = { wtp_c2c4bec001a56b: { 1: 'none' } };
 const LANE_W48_LINE = /typed line of (?:wtp_[0-9a-f]{14} step \d+)(?:, wtp_[0-9a-f]{14} step \d+)*: '([^]*)'$/;
 function withoutLaneW48(files: Record<string, string>): Record<string, string> {
@@ -325,8 +326,15 @@ function withoutLaneW48(files: Record<string, string>): Record<string, string> {
     const contact = LANE_W48_CONTACT[row.template_id]?.[Number(row.ordinal)] ?? row.contact_level;
     return { ...row, drill_id: '', free_text_drill: heldInTitle ? '' : line, duration_minutes: timed ? '' : row.duration_minutes, contact_level: contact };
   };
+  // The first five Phase 1 rewrites (lane P1CONTENT-1) whose lane W4-8 links that rewrite chose, not lane W4-8: they
+  // carry the rewrite's items label and no lane drill_id label. Boxing skill keeps its lane label (its linked steps are
+  // still the ones the lane drills name), so it is stripped the lane's way, below.
+  const isRewrite = (labels: { items?: { draft?: unknown; drill_id?: unknown } }) => {
+    const draft = String(labels.items?.draft ?? '');
+    return draft.startsWith(CONTENT1_DRAFT) || (draft.startsWith(P1CONTENT_DRAFT) && labels.items?.drill_id === undefined);
+  };
   const content1Templates = new Set(rowsOf(files[TEMPLATES_CSV])
-    .filter((row) => String(JSON.parse(row.field_labels || '{}').items?.draft ?? '').startsWith(CONTENT1_DRAFT))
+    .filter((row) => isRewrite(JSON.parse(row.field_labels || '{}')))
     .map((row) => row.template_id));
   const linkedTemplates = new Set(rowsOf(files[ITEMS_CSV]).filter((row) => laneDrills.has(row.drill_id)).map((row) => row.template_id));
   const unlabelled = (row: Row): Row => {

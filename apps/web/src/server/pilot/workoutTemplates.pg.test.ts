@@ -756,4 +756,48 @@ describe('the committed workout templates, loaded through the content-import cor
     expect(await count('workout_templates', organizationId)).toBe(TEMPLATES.length);
     expect(await count('workout_template_items', organizationId)).toBe(ITEMS.length);
   });
+  // P1CONTENT-1 (wave 5 brief, 2026-12-14): the first five rewritten Phase 1
+  // workouts, read back through the app's own read after the real load. Each
+  // step links a drill, a live step carries no minutes (OD-2026-11-17-002) and
+  // the sparring source minutes stay in its details as information, and the
+  // Boxing skill step placed inside the cool-down names the cool-down's id.
+  test('the five rewritten Phase 1 workouts read back step by step through getWorkoutTemplateWithItems', async () => {
+    const organizationId = 'gym_wtpl_phase1';
+    const admin = await createSeedingGym(seedDb, organizationId);
+    expect((await loadReferenceContent(seedDb, { organizationId, actorAccountId: admin, datasets: DATASETS })).code).toBe(0);
+    const STEPS: Record<string, number> = {
+      wtp_c2c4bec001a56b: 7, // Boxing skill, 90
+      wtp_6de6cb7607bb2b: 5, // Conditioning (HIIT), 45
+      wtp_363e43d4f3f870: 12, // Strength, lower emphasis, 70
+      wtp_040289603033b6: 8, // Sparring, 75
+      wtp_f76a229c0ca26a: 9, // Scenario B Friday, 90
+    };
+    activeClient = seedDb;
+    try {
+      for (const [templateId, steps] of Object.entries(STEPS)) {
+        const read = await getWorkoutTemplateWithItems(organizationId, templateId);
+        expect(read).not.toBeNull();
+        expect(read!.template.coach_notes).toMatch(/^AI draft — coach to edit\./);
+        expect(read!.items.map((item) => item.ordinal)).toEqual(Array.from({ length: steps }, (_, index) => index + 1));
+        for (const item of read!.items) {
+          expect(item.drill_id).toBeTruthy();
+          expect(item.drill_name).toBeTruthy();
+          expect(item.free_text_drill ?? null).toBeNull();
+          if (!['none', 'light_technical'].includes(item.contact_level)) expect(item.duration_minutes).toBeNull();
+        }
+        const live = read!.items.filter((item) => item.contact_level === 'controlled_sparring');
+        expect(live).toHaveLength(templateId === 'wtp_040289603033b6' || templateId === 'wtp_f76a229c0ca26a' ? 1 : 0);
+      }
+      const sparring = await getWorkoutTemplateWithItems(organizationId, 'wtp_040289603033b6');
+      const liveStep = sparring!.items.find((item) => item.contact_level === 'controlled_sparring')!;
+      expect(liveStep.ordinal).toBe(4);
+      expect((liveStep.details as Record<string, unknown>).duration_minutes).toBe(30);
+      const skill = await getWorkoutTemplateWithItems(organizationId, 'wtp_c2c4bec001a56b');
+      const coolDown = skill!.items.find((item) => item.ordinal === 6)!;
+      const inside = skill!.items.find((item) => item.ordinal === 7)!;
+      expect((inside.details as Record<string, unknown>).within_item_id).toBe(coolDown.item_id);
+    } finally {
+      activeClient = null;
+    }
+  });
 });

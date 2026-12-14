@@ -358,8 +358,9 @@ describe('the committed amateur + pro rows', () => {
   const trackIds = new Set(tracks.map((row) => row.track_id));
   const items = rows(ITEMS).filter((row) => templateIds.has(row.template_id));
 
-  it('are 66 templates, 162 items, 14 tracks, 16 blocks and 498 block sessions, with blocks 8, 3, 3 and 2 per track', () => {
-    expect([templates.length, items.length, tracks.length]).toEqual([66, 162, 14]);
+  it('are 66 templates, 170 items, 14 tracks, 16 blocks and 498 block sessions, with blocks 8, 3, 3 and 2 per track', () => {
+    // 162 items as exported; 170 since lane P1CONTENT-1 (2026-12-14) rewrote the Scenario B Friday (1 -> 9 steps).
+    expect([templates.length, items.length, tracks.length]).toEqual([66, 170, 14]);
     const blocks = rows(BLOCKS).filter((row) => trackIds.has(row.track_id));
     expect([blocks.length, rows(SESSIONS).filter((row) => trackIds.has(row.track_id)).length]).toEqual([16, 498]);
     const perTrack: Record<string, number> = {};
@@ -370,9 +371,18 @@ describe('the committed amateur + pro rows', () => {
   // OD-2026-11-17-001: every blank session_type, difficulty, duration_minutes and intent is drafted.
   const DRAFTED = ['session_type', 'difficulty', 'duration_minutes', 'intent'];
   type Label = { status?: string; draft?: string; basis?: string; sources?: string[]; caveat?: string };
-  const drafted = templates.flatMap((row) => {
+  // Lane P1CONTENT-1 (2026-12-14) rewrote the written intent of the Scenario B Friday under its own draft mark;
+  // that is not this lane's draft of a blank cell, so it is left out here and pinned in the test below.
+  const P1CONTENT = 'AI draft, lane P1CONTENT-1, 2026-12-14';
+  const allDrafted = templates.flatMap((row) => {
     const labelsOf = JSON.parse(row.field_labels) as Record<string, Label>;
     return DRAFTED.filter((field) => labelsOf[field]?.draft).map((field) => ({ row, field, label: labelsOf[field] }));
+  });
+  const drafted = allDrafted.filter(({ label }) => !label.draft?.startsWith(P1CONTENT));
+
+  it('leave out of the drafted cells exactly the one Phase 1 rewrite (lane P1CONTENT-1)', () => {
+    expect(allDrafted.filter(({ label }) => label.draft?.startsWith(P1CONTENT)).map(({ row, field }) => `${row.template_id} ${field}`))
+      .toEqual(['wtp_f76a229c0ca26a intent']);
   });
 
   it('fill all four fields on every template, 68 of them drafted: 44 INFERRED, 24 UNVERIFIED, each with the marker, basis and the review sheet', () => {

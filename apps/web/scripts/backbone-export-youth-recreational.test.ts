@@ -443,7 +443,9 @@ describe('the committed youth + recreational rows', () => {
   it('are 27 templates, 240 items, 53 tracks, 3 blocks, 48 block sessions and 13 script blocks, and none of the 6 held DOC-136 templates', () => {
     const templateIds = new Set(templates.map((row) => row.template_id));
     const trackIds = new Set(tracks.map((row) => row.track_id));
-    expect([templates.length, rows(ITEMS).filter((row) => templateIds.has(row.template_id)).length]).toEqual([27, 240]);
+    // 240 as exported; 250 since lane P1CONTENT-1 (2026-12-14) rewrote four Phase 1 RC1 workouts as new versions
+    // (Conditioning 4 -> 5 steps, Strength 6 -> 12, Sparring 5 -> 8; Boxing skill stays at 7).
+    expect([templates.length, rows(ITEMS).filter((row) => templateIds.has(row.template_id)).length]).toEqual([27, 250]);
     const held = ['wtp_0f42c41a78dea4', 'wtp_35c593e3b96cdf', 'wtp_40b6956ea37245', 'wtp_b965c8174bd41a', 'wtp_f20745471ef7c4', 'wtp_fb399b5d31e70d'];
     for (const name of [TEMPLATES, ITEMS]) expect(rows(name).filter((row) => held.includes(row.template_id))).toEqual([]);
     expect([tracks.length, rows(BLOCKS).filter((row) => trackIds.has(row.track_id)).length, rows(SESSIONS).filter((row) => trackIds.has(row.track_id)).length]).toEqual([53, 3, 48]);
@@ -510,6 +512,12 @@ describe('the committed youth + recreational rows', () => {
       const labels = JSON.parse(row.field_labels) as Record<string, { status?: string; draft?: string; basis?: string; sources?: string[] }>;
       return DRAFTED.filter((field) => labels[field]?.draft).map((field) => ({ row, field, label: labels[field] }));
     });
+    // Lane P1CONTENT-1 (2026-12-14) rewrote the intent of four written Phase 1 workouts under its own draft mark;
+    // those are not this lane's drafts of blank cells, and are exactly these four.
+    const P1CONTENT = 'AI draft, lane P1CONTENT-1, 2026-12-14';
+    expect(drafted.filter(({ label }) => label.draft?.startsWith(P1CONTENT)).map(({ row, field }) => `${row.template_id} ${field}`).sort())
+      .toEqual(['wtp_040289603033b6 intent', 'wtp_363e43d4f3f870 intent', 'wtp_6de6cb7607bb2b intent', 'wtp_c2c4bec001a56b intent']);
+    drafted.splice(0, drafted.length, ...drafted.filter(({ label }) => !label.draft?.startsWith(P1CONTENT)));
     const byField = (field: string) => drafted.filter((entry) => entry.field === field).length;
     expect([drafted.length, byField('session_type'), byField('difficulty'), byField('duration_minutes'), byField('intent')]).toEqual([43, 17, 17, 7, 2]);
     // A duration from the same document's matching sheet, not the template's own content, is UNVERIFIED.
