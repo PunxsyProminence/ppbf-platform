@@ -237,6 +237,9 @@ export default function CoachAssessmentsPage() {
 
   /** `quiet` is a re-read on return: no loading state, and a failure keeps the history on screen. */
   const loadAthlete = useCallback(async (id: string, quiet = false): Promise<boolean> => {
+    // TESTPANELS-2 (36-F7): a read for an athlete who is no longer chosen is not sent, takes no
+    // number and touches no state.
+    if (currentAthlete.current !== id) return false;
     if (!id) {
       setData(null);
       setDataState('idle');
@@ -281,6 +284,8 @@ export default function CoachAssessmentsPage() {
   const latestQueue = useRef(0);
 
   const loadQueue = useCallback(async (id: string, quiet = false) => {
+    // TESTPANELS-2 (36-F7): the same rule; this is checked before the read takes a number.
+    if (currentAthlete.current !== id) return;
     const request = ++latestQueue.current;
     const stale = () => latestQueue.current !== request;
     if (!quiet) setQueue([]);

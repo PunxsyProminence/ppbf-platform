@@ -181,6 +181,33 @@ describe('gear catalogue against real Postgres', () => {
     expect(gear.gearMargin(row!)).toEqual({ margin_cents: 2000, margin_percent: 50 });
   });
 
+  // ADMINFORMS-1a. Real SQL for the two checks the unit tests only mock: the
+  // do-nothing insert, and the version compared as a moment.
+  it('refuses a new item on a taken id and leaves the stored item alone', async () => {
+    await gear.upsertGearProduct('org-1', GLOVES);
+
+    await expect(gear.createGearProduct('org-1', { ...GLOVES, name: 'Overwritten', retail_price_cents: 1 }))
+      .rejects.toMatchObject({ status: 409 });
+
+    const row = (await gear.listGearForOrganization('org-1')).find((r) => r.product_id === 'gloves-12oz');
+    expect(row?.name).toBe('Training gloves 12oz');
+    expect(row?.retail_price_cents).toBe(4000);
+  });
+
+  it('saves a change made to the version that was opened, then refuses the same version again', async () => {
+    await gear.upsertGearProduct('org-1', GLOVES);
+    const opened = (await gear.listGearForOrganization('org-1')).find((r) => r.product_id === 'gloves-12oz')!;
+
+    await gear.updateGearProduct('org-1', { ...GLOVES, retail_price_cents: 4500 }, opened.version);
+    await expect(gear.updateGearProduct('org-1', { ...GLOVES, retail_price_cents: 4600 }, opened.version))
+      .rejects.toMatchObject({ status: 409 });
+    await expect(gear.updateGearProduct('org-1', { ...GLOVES, product_id: 'gone' }, opened.version))
+      .rejects.toMatchObject({ status: 404 });
+
+    const row = (await gear.listGearForOrganization('org-1')).find((r) => r.product_id === 'gloves-12oz');
+    expect(row?.retail_price_cents).toBe(4500);
+  });
+
   // The whole reason the boundary exists. The gym pays half; the public sees
   // retail and nothing that would let them work out the rest.
   it('never returns the wholesale cost on the public read', async () => {

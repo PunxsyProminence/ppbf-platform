@@ -54,6 +54,7 @@ const ROW_FLAGGED = {
   files_by_split: { train: 7, validation: 2, test: 3 },
   footage_withdrawn_since: true,
   no_longer_confirmed_adults_only: false,
+  held_out_since_in_training: true,
   // Not sent by the route; here so a page that copies rows whole is caught.
   capture_take_id: 'take-id-should-not-show',
   account_id: 'account-id-should-not-show',
@@ -65,6 +66,7 @@ const ROW_CLEAN = {
   files_by_split: { train: 1, validation: 0, test: 0 },
   footage_withdrawn_since: false,
   no_longer_confirmed_adults_only: true,
+  held_out_since_in_training: false,
 };
 
 interface Reply { status: number; body?: unknown; wait?: Promise<void>; notJson?: boolean; network?: boolean }
@@ -211,7 +213,7 @@ describe('Export', () => {
   });
 
   test.each([
-    ['busy', 'An export is already running. Try again when it finishes.'],
+    ['busy', 'An export or a hold-out is running. Try again when it finishes.'],
     ['changed', 'The footage changed while the export was being built. Try again.'],
   ])('a 409 (%s) shows the server message and saves nothing', async (_kind, message) => {
     replies[`POST ${EXPORTS}`] = { status: 409, body: { error: message, code: 'X' } };
@@ -237,7 +239,7 @@ describe('Export', () => {
 });
 
 describe('the export list', () => {
-  test('shows date, versions, files per split and both flags in plain words', async () => {
+  test('shows date, versions, files per split and the three flags in plain words', async () => {
     await renderPage();
     const [first, second] = within(screen.getByRole('list', { name: 'Exports' })).getAllByRole('listitem');
 
@@ -246,11 +248,14 @@ describe('the export list', () => {
     expect(first).toHaveTextContent('Files: 7 train, 2 validation, 3 test');
     expect(first).toHaveTextContent('Footage withdrawn since: yes');
     expect(first).toHaveTextContent('A take no longer confirmed adults-only: no');
+    // 11F-F2 (Q2 A on #2746): a boxer held out since this export trained on them.
+    expect(first).toHaveTextContent('Trained on a boxer held out since: yes');
 
     expect(second).toHaveTextContent('November 20, 2026');
     expect(second).toHaveTextContent('Files: 1 train, 0 validation, 0 test');
     expect(second).toHaveTextContent('Footage withdrawn since: no');
     expect(second).toHaveTextContent('A take no longer confirmed adults-only: yes');
+    expect(second).toHaveTextContent('Trained on a boxer held out since: no');
   });
 
   test('shows export_id, which the saved file carries, and no other id', async () => {
@@ -403,12 +408,67 @@ describe('refusals in plain words (review fix 4)', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Held-out boxers are not set up yet');
   });
 
-  test('a hold-out that fails (500) says something went wrong', async () => {
-    replies[`POST ${HELD_OUT}`] = { status: 500, body: { error: 'Internal server error' } };
+});
+
+/* A HOLD-OUT'S LOST REPLY (11F-F2, Q3 B on #2746). A hold-out now waits for a
+   running export before it answers, so a gateway timeout or a dropped
+   connection is likelier. After a 5xx or no answer it is not known whether
+   the boxer was held out: the page says so, reads the held-out list again and
+   says what it shows. Only a 4xx is a refusal (the 404 test above). */
+describe('a hold-out whose reply is lost', () => {
+  const NOT_KNOWN = 'It is not known whether that hold-out went through.';
+  const HELD_B_AND_C = {
+    status: 200,
+    body: { ok: true, boxers: [{ boxer: 'Boxer B', held_out_at: '2026-11-03T15:00:00.000Z' }, { boxer: 'Boxer C', held_out_at: '2026-12-14T15:00:00.000Z' }] },
+  };
+
+  async function holdOutC() {
     await renderPage();
     await openConfirm();
+    expect(calls('GET', HELD_OUT)).toHaveLength(1);
+  }
+
+  test.each<[string, Reply]>([
+    ['a 500', { status: 500, body: { error: 'Internal server error' } }],
+    ['a gateway 504 that is not JSON', { status: 504, notJson: true }],
+    ['no answer at all', { status: 0, network: true }],
+  ])('%s: says it is not known, reads the list again and says it shows the boxer held out', async (_kind, reply) => {
+    replies[`POST ${HELD_OUT}`] = reply;
+    await holdOutC();
+    replies[`GET ${HELD_OUT}`] = HELD_B_AND_C;
     await press('Yes, hold out Boxer C');
-    expect(screen.getByRole('alert')).toHaveTextContent(WENT_WRONG);
+
+    expect(calls('GET', HELD_OUT).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByRole('status')).toHaveTextContent(`${NOT_KNOWN} The held-out list now shows Boxer C held out.`);
+    expect(screen.queryByText('Something went wrong. Try again.')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Internal server error/)).not.toBeInTheDocument();
+    expect(within(screen.getByRole('list', { name: 'Held-out boxers' })).getAllByRole('listitem')).toHaveLength(2);
+  });
+
+  test('the list read again does not show the boxer: says so, not as a failure, since it may still land', async () => {
+    replies[`POST ${HELD_OUT}`] = { status: 502, body: {} };
+    await holdOutC();
+    await press('Yes, hold out Boxer C');
+
+    expect(screen.getByRole('status')).toHaveTextContent(
+      `${NOT_KNOWN} The held-out list does not show Boxer C held out yet. It may still go through: reload the page to check before you try again.`,
+    );
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  test('the list cannot be read again either: says that, never held out or not', async () => {
+    replies[`POST ${HELD_OUT}`] = { status: 0, network: true };
+    await holdOutC();
+    replies[`GET ${HELD_OUT}`] = { status: 0, network: true };
+    await press('Yes, hold out Boxer C');
+
+    const said = screen.getAllByRole('alert').map((node) => node.textContent).join(' ');
+    expect(said).toContain(`${NOT_KNOWN} The held-out list could not be read again. Reload the page to see it.`);
+    expect(said).not.toMatch(/is held out\.|now shows|does not show/);
+    // The list still on screen is the one read before, and says it may be out of date.
+    const section = screen.getByRole('heading', { name: 'Held-out boxers' }).closest('section') as HTMLElement;
+    expect(within(section).getByRole('list', { name: 'Held-out boxers' })).toBeInTheDocument();
+    expect(within(section).getByText('The held-out list could not be read again. It may be out of date.')).toBeInTheDocument();
   });
 });
 
@@ -485,13 +545,17 @@ describe('no warning or disclaimer (8-Q3 A), in every state (review fix 8)', () 
     ['first read', {}],
     ['export saved', { run: () => press('Export') }],
     ['export refused (409)', {
-      before: () => { replies[`POST ${EXPORTS}`] = { status: 409, body: { error: 'An export is already running. Try again when it finishes.', left_out: { 'not confirmed adults-only': 1 } } }; },
+      before: () => { replies[`POST ${EXPORTS}`] = { status: 409, body: { error: 'An export or a hold-out is running. Try again when it finishes.', left_out: { 'not confirmed adults-only': 1 } } }; },
       run: () => press('Export'),
     }],
     ['export failed (500)', { before: () => { replies[`POST ${EXPORTS}`] = { status: 500, body: { error: 'Internal server error' } }; }, run: () => press('Export') }],
     ['signed out (401)', { before: () => { replies[`POST ${EXPORTS}`] = { status: 401, body: { error: 'Unauthorized' } }; }, run: () => press('Export') }],
     ['confirm step', { run: openConfirm }],
     ['boxer held out', { run: async () => { await openConfirm(); await press('Yes, hold out Boxer C'); } }],
+    ['hold-out reply lost (502)', {
+      before: () => { replies[`POST ${HELD_OUT}`] = { status: 502, body: {} }; },
+      run: async () => { await openConfirm(); await press('Yes, hold out Boxer C'); },
+    }],
     ['hold-out refused', {
       before: () => { replies[`POST ${HELD_OUT}`] = { status: 404, body: { error: 'Not found: no such boxer in this organization' } }; },
       run: async () => { await openConfirm(); await press('Yes, hold out Boxer C'); },

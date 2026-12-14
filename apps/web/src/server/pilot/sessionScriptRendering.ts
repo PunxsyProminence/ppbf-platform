@@ -1,5 +1,5 @@
 import { orNotWritten } from '@/src/lib/drillPresentation';
-import { explainLine } from '@/src/lib/sessionScriptWords';
+import { explainLine, holdsUnsetMinutes, stepMinutesWords } from '@/src/lib/sessionScriptWords';
 import type { SessionScriptBlockRow } from './sessionScripts';
 
 // THE TWO PURE RULES A PLAN'S WORDS AND LENGTH FOLLOW, shared by the in-app
@@ -26,7 +26,9 @@ export function statedLength(stated: number | null, lastEnd: number): number | n
 export type RenderedBlock = Pick<
   SessionScriptBlockRow,
   'start_offset_min' | 'end_offset_min' | 'block_label' | 'what_to_say' | 'what_to_explain' | 'what_to_watch' | 'what_to_fix'
->;
+>
+  // Missing reads set: an imported plan states its minutes (lane LIVEMIN-1), so the importer names neither.
+  & Partial<Pick<SessionScriptBlockRow, 'minutes_set' | 'contact_level'>>;
 
 /**
  * A plan as plain text, from its blocks in the order given: the plan's name,
@@ -36,8 +38,11 @@ export type RenderedBlock = Pick<
  */
 export function renderingFromBlocks(name: string, blocks: readonly RenderedBlock[]): string {
   const lines = [name];
+  // A step whose minutes were not set reads as such, and its plan's steps by their own lengths
+  // (lane LIVEMIN-1); a plan whose steps are all set reads as it always did.
+  const unsetPlan = holdsUnsetMinutes(blocks);
   for (const block of blocks) {
-    lines.push('', `${block.start_offset_min}-${block.end_offset_min} min  ${block.block_label}`);
+    lines.push('', `${stepMinutesWords(block, unsetPlan)}  ${block.block_label}`);
     const explain = explainLine(block.what_to_explain ?? '');
     for (const [label, value] of [
       ['Say', block.what_to_say ?? ''],

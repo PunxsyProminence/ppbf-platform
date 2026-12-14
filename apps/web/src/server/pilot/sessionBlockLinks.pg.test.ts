@@ -920,6 +920,70 @@ describe('the session picker pages, filters by day and says when and who', () =>
   });
 });
 
+// WEEKONE-1 PR a: the picker's day, its "on or before" filter, its order and its cursor all read the
+// run's night (sessionRunNight.ts). run-old-evening is how the old writer stored a 9:42 PM class on
+// Dec 12: the database's UTC day, Dec 13. run-new-evening is how the fixed writer stores one on
+// Dec 13. Paged one at a time across evening and morning runs, none is lost or shown twice.
+describe('the session picker reads each run as its night', () => {
+  test('an evening run is dated, filtered and paged as that evening, a morning run as its day', async () => {
+    const client = await seededDatabase('sbl_picker_night');
+    try {
+      await client.query(
+        `insert into pilot.session_script_runs
+           (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on,
+            run_state, started_at, ended_at, paused_seconds, created_at)
+         values ($1, 'run-old-evening', 'scr-1', 1, $2, '2026-12-13', 'completed', '2026-12-13T02:42:00Z', '2026-12-13T03:40:00Z', 0, '2026-12-13T03:40:00Z'),
+                ($1, 'run-morning-13', 'scr-1', 1, $2, '2026-12-13', 'completed', '2026-12-13T15:00:00Z', '2026-12-13T16:00:00Z', 0, '2026-12-13T16:00:00Z'),
+                ($1, 'run-new-evening', 'scr-1', 1, $2, '2026-12-13', 'completed', '2026-12-14T02:42:00Z', '2026-12-14T03:40:00Z', 0, '2026-12-14T03:40:00Z'),
+                ($1, 'run-morning-14', 'scr-1', 1, $2, '2026-12-14', 'completed', '2026-12-14T15:00:00Z', '2026-12-14T16:00:00Z', 0, '2026-12-14T16:00:00Z'),
+                ($1, 'run-given', 'scr-1', 1, $2, '2026-12-11', 'completed', '2026-12-14T17:00:00Z', '2026-12-14T18:00:00Z', 0, '2026-12-14T18:00:00Z'),
+                -- A day the coach gave (Dec 13) for a run started and created on Dec 12. Stored-day order
+                -- puts the old evening run first (same stored day, created later); night order puts this
+                -- one first (Dec 13 before Dec 12). It is what tells the two orders apart.
+                ($1, 'run-given-13', 'scr-1', 1, $2, '2026-12-13', 'completed', '2026-12-12T15:00:00Z', '2026-12-12T16:00:00Z', 0, '2026-12-12T16:00:00Z')`,
+        [ORG_ID, COACH_ID],
+      );
+
+      const seen: Array<[string, string]> = [];
+      let before: string | undefined;
+      for (let page = 0; page < 10; page += 1) {
+        const answer = await listSelectableRuns(ORG_ID, { limit: 1, before });
+        seen.push(...answer.runs.map((row): [string, string] => [row.run_id, row.delivered_on]));
+        if (!answer.has_more) break;
+        before = answer.runs[0]?.run_id;
+      }
+      expect(seen).toEqual([
+        ['run-morning-14', '2026-12-14'],
+        ['run-new-evening', '2026-12-13'],
+        ['run-morning-13', '2026-12-13'],
+        ['run-given-13', '2026-12-13'],
+        ['run-old-evening', '2026-12-12'],
+        ['run-given', '2026-12-11'],
+        ['run-2', '2026-08-17'],
+        ['run-1', '2026-08-10'],
+      ]);
+
+      // On or before Dec 12: the old evening run is Dec 12's, and the filter keeps it.
+      const onOrBefore = await listSelectableRuns(ORG_ID, { limit: 2, onOrBefore: '2026-12-12' });
+      expect(onOrBefore.runs.map((row) => row.run_id)).toEqual(['run-old-evening', 'run-given']);
+
+      // A block's sessions read the same night.
+      await insertBlock(client, 'blk-night');
+      for (const runId of ['run-old-evening', 'run-morning-13', 'run-given-13']) {
+        await linkSessionToBlock({ organizationId: ORG_ID, runId, blockId: 'blk-night', linkedByAccountId: COACH_ID });
+      }
+      const sessions = await listSessionsForBlock(ORG_ID, 'blk-night');
+      expect(sessions.map((row) => [row.run_id, row.delivered_on])).toEqual([
+        ['run-morning-13', '2026-12-13'],
+        ['run-given-13', '2026-12-13'],
+        ['run-old-evening', '2026-12-12'],
+      ]);
+    } finally {
+      await client.end();
+    }
+  });
+});
+
 // The last tie-break (run_id ascending) when two runs share delivered_on AND created_at.
 describe('the session picker pages across an exact tie', () => {
   test('runs tied on day and created_at come in run_id order, one per page, none skipped or repeated', async () => {

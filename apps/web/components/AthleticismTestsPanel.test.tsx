@@ -181,3 +181,89 @@ describe('REREAD-4: the timed-test panel on return', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 });
+
+// ---- TESTPANELS-2 (36-F7, 36-F8, 36-F9, 36-F12 and the lost-reply check) ----
+describe('TESTPANELS-2', () => {
+  async function fillSprint(value: string, date = '') {
+    fireEvent.change(screen.getByLabelText('Test'), { target: { value: 'ppbf-sprint-10m' } });
+    fireEvent.change(screen.getByLabelText('How it was timed'), { target: { value: 'phone_app' } });
+    fireEvent.change(screen.getByLabelText('Time, best of 3 (seconds)'), { target: { value } });
+    if (date) fireEvent.change(screen.getByLabelText('Test date (blank = today)'), { target: { value: date } });
+  }
+  const lost = (freshHistory: unknown[] | null) => fetchMock.mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST') return respond(500, {});
+    return freshHistory === null ? respond(500, {}) : respond(200, { ...PAYLOAD, history: freshHistory });
+  });
+
+  test('36-F9: a blank date is sent blank', async () => {
+    await act(async () => { render(<AthleticismTestsPanel athleteId="ath-1" athleteName="" />); });
+    await fillSprint('2.1');
+    await act(async () => { fireEvent.click(screen.getByText('Save time')); });
+    expect('administered_on' in posts()[0]).toBe(false);
+  });
+
+  test('36-F8: after a lost reply, both messages say a changed form is saved as a new result', async () => {
+    await act(async () => { render(<AthleticismTestsPanel athleteId="ath-1" athleteName="" />); });
+    await fillSprint('2.1');
+    lost(PAYLOAD.history);
+    await act(async () => { fireEvent.click(screen.getByText('Save time')); });
+    expect(screen.getByRole('alert').textContent).toContain('If you change anything, it is saved as a new result.');
+    lost(null);
+    await act(async () => { fireEvent.click(screen.getByText('Save time')); });
+    expect(screen.getByRole('alert').textContent).toContain('could not be read');
+    expect(screen.getByRole('alert').textContent).toContain('If you change anything, it is saved as a new result.');
+  });
+
+  test('lost reply: an older result with the same test, side, value and day never answers for this one', async () => {
+    await act(async () => { render(<AthleticismTestsPanel athleteId="ath-1" athleteName="" />); });
+    // t3 on screen: 10-m sprint, 2.08 s, 2026-12-01.
+    await fillSprint('2.08', '2026-12-01');
+    lost(PAYLOAD.history);
+    await act(async () => { fireEvent.click(screen.getByText('Save time')); });
+    expect(screen.getByRole('alert').textContent).toContain('does not show this time yet');
+    expect(screen.getByRole('alert').textContent).not.toContain('shows a time like this one');
+  });
+
+  test('lost reply: a row that was not on screen when Save was pressed shows it was recorded, also for a blank date', async () => {
+    await act(async () => { render(<AthleticismTestsPanel athleteId="ath-1" athleteName="" />); });
+    await fillSprint('2.08');
+    lost([timed('new1', 'ppbf-sprint-10m', '2026-12-14', 2.08, 'phone_app'), ...PAYLOAD.history]);
+    await act(async () => { fireEvent.click(screen.getByText('Save time')); });
+    expect(screen.getByRole('alert').textContent).toContain('shows a time like this one');
+  });
+
+  test('36-F12: a number typed for the next test during a save is kept, even when it equals the one sent', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    fetchMock.mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') { await held; return respond(201, { ok: true }); }
+      return respond(200, PAYLOAD);
+    });
+    await act(async () => { render(<AthleticismTestsPanel athleteId="ath-1" athleteName="" />); });
+    await fillSprint('2.1');
+    await act(async () => { fireEvent.click(screen.getByText('Save time')); });
+    fireEvent.change(screen.getByLabelText('Test'), { target: { value: 'ppbf-shuttle-4x10m' } });
+    fireEvent.change(screen.getByLabelText('Time, one try (seconds)'), { target: { value: '2.1' } });
+    await act(async () => { release(); });
+    expect((screen.getByLabelText('Time, one try (seconds)') as HTMLInputElement).value).toBe('2.1');
+  });
+
+  test('36-F7: a save that finishes after the panel is gone reads nothing and tells nobody', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    fetchMock.mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') { await held; return respond(201, { ok: true }); }
+      return respond(200, PAYLOAD);
+    });
+    const onSaved = jest.fn();
+    let view!: ReturnType<typeof render>;
+    await act(async () => { view = render(<AthleticismTestsPanel athleteId="ath-1" athleteName="" onSaved={onSaved} />); });
+    await fillSprint('2.1');
+    await act(async () => { fireEvent.click(screen.getByText('Save time')); });
+    const readsBefore = fetchMock.mock.calls.filter(([, init]) => init?.method !== 'POST').length;
+    view.unmount();
+    await act(async () => { release(); });
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method !== 'POST')).toHaveLength(readsBefore);
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+});

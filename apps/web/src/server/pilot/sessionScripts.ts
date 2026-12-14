@@ -62,6 +62,8 @@ export interface SessionScriptRow {
   created_by_account_id: string;
   created_at: string;
   updated_at: string;
+  /** The blocks' contact levels in running order: listSessionScripts only (WEEKONE-1 PR b, the words). */
+  block_contact_levels?: string[];
 }
 
 export interface SessionScriptBlockRow {
@@ -80,6 +82,12 @@ export interface SessionScriptBlockRow {
   drill_id: string | null;
   scale_level: SessionScriptScaleLevel | null;
   contact_level: string;
+  /**
+   * False when the step's minutes are not known (lane LIVEMIN-1): its offsets are a placeholder the
+   * table needs, and no reader shows them, counts them down or places a later step by them
+   * (OD-2026-11-17-002 ruling 3; sessionScriptWords.ts stepMinutesWords).
+   */
+  minutes_set: boolean;
 }
 
 export interface SessionScriptRenderingRow {
@@ -107,7 +115,7 @@ const SCRIPT_FIELDS =
 const BLOCK_FIELDS =
   'organization_id, block_id, script_id, block_order, start_offset_min, end_offset_min, block_label, '
   + 'what_to_say, what_to_explain, what_to_watch, what_to_fix, block_kind, drill_id, scale_level, '
-  + 'contact_level';
+  + 'contact_level, minutes_set';
 
 const RENDERING_FIELDS =
   'organization_id, rendering_id, script_id, format, audience_note, body, generated_from_blocks, created_at';
@@ -151,7 +159,11 @@ export async function listSessionScripts(
   } = {},
 ): Promise<SessionScriptRow[]> {
   return query<SessionScriptRow>(
-    `select ${SCRIPT_FIELDS}
+    `select ${SCRIPT_FIELDS},
+            -- WEEKONE-1 PR b: the blocks' own levels, for the planned-contact words; read only.
+            array(select b.contact_level from pilot.session_script_blocks b
+                   where b.organization_id = s.organization_id and b.script_id = s.script_id
+                   order by b.block_order) as block_contact_levels
      from pilot.session_scripts s
      where s.organization_id = $1
        and not exists (

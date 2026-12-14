@@ -29,7 +29,7 @@ type Split = 'train' | 'validation' | 'test';
 type LeftOut = Record<string, number>;
 interface ExportRow {
   export_id: string; exported_at: string; ontology_versions: string[]; files_by_split: Record<Split, number>;
-  footage_withdrawn_since: boolean; no_longer_confirmed_adults_only: boolean;
+  footage_withdrawn_since: boolean; no_longer_confirmed_adults_only: boolean; held_out_since_in_training: boolean;
 }
 interface HeldOut { boxer: string; held_out_at: string }
 interface Boxer { boxer_group_id: string; label: string; last_filmed_at: string | null }
@@ -176,6 +176,26 @@ function ExportDesk() {
       setChosen('');
       setHeld({ text: `${reply.body.boxer ?? chosenLabel} is held out.`, failed: false });
       await load();
+    } else if (reply.status === 0 || reply.status >= 500) {
+      // A LOST REPLY (11F-F2, Q3 B on #2746). A hold-out waits for a running export before it answers, so a
+      // gateway timeout or a dropped connection says nothing about whether it went through: say it is not
+      // known, read the held-out list again and say what it shows. Only a 4xx is a refusal. PROPOSED words.
+      const label = chosenLabel;
+      const again = await call<{ boxers: HeldOut[] }>(HELD_OUT_URL);
+      const list = again.ok && Array.isArray(again.body.boxers) ? again.body.boxers : null;
+      const notKnown = 'It is not known whether that hold-out went through.';
+      if (!list) {
+        setHeld({ text: `${notKnown} The held-out list could not be read again. Reload the page to see it.`, failed: true });
+        // The list above stays as it was read before: it says so (Every lane, added).
+        setHeldError({ text: 'The held-out list could not be read again. It may be out of date.', failed: true });
+      } else if (list.some((row) => row.boxer === label)) {
+        setChosen('');
+        setHeld({ text: `${notKnown} The held-out list now shows ${label} held out.`, failed: false });
+      } else {
+        // Not a failure: the hold-out may still be waiting for an export, and lands when it ends.
+        setHeld({ text: `${notKnown} The held-out list does not show ${label} held out yet. It may still go through: reload the page to check before you try again.`, failed: false });
+      }
+      if (list) await load();
     } else {
       setHeld(refusal(reply));
     }
@@ -209,6 +229,7 @@ function ExportDesk() {
                   <p>{`Files: ${row.files_by_split.train} train, ${row.files_by_split.validation} validation, ${row.files_by_split.test} test`}</p>
                   <p>{`Footage withdrawn since: ${yesNo(row.footage_withdrawn_since)}`}</p>
                   <p>{`A take no longer confirmed adults-only: ${yesNo(row.no_longer_confirmed_adults_only)}`}</p>
+                  <p>{`Trained on a boxer held out since: ${yesNo(row.held_out_since_in_training)}`}</p>
                   <p>{`export_id in its file: ${row.export_id}`}</p>
                 </li>
               ))}

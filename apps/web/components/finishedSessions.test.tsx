@@ -277,6 +277,31 @@ test('nothing recorded says not recorded, and is never filled from the plan', as
   expect(levelLine().textContent).toBe('Contact level: not recorded · Planned contact: contact');
 });
 
+// WEEKONE-1 PR b: the plan's planned contact in words from its blocks' own levels. Week 1 Monday,
+// one light technical block of seven, is stored as 'contact'; the line names the level and count.
+test('the planned contact names the highest level and how many blocks hold any', async () => {
+  serve(() => respond({ runs: [{
+    ...SCRIPTED,
+    contact_structure: 'contact',
+    contact_level_reached: null,
+    block_contact_levels: ['none', 'none', 'none', 'light_technical', 'none', 'none', 'none'],
+  }] }));
+  await act(async () => {
+    render(<FinishedSessions />);
+  });
+  expect(levelLine().textContent).toBe('Contact level: not recorded · Planned contact: Light technical contact in 1 of 7 blocks');
+});
+
+test('a plan whose blocks carry no level keeps the stored words: never less than the record', async () => {
+  serve(() => respond({ runs: [{
+    ...SCRIPTED, contact_structure: 'contact', contact_level_reached: null, block_contact_levels: ['none', 'none'],
+  }] }));
+  await act(async () => {
+    render(<FinishedSessions />);
+  });
+  expect(levelLine().textContent).toBe('Contact level: not recorded · Planned contact: contact');
+});
+
 test('a plain session with a recorded level shows it; one without says not recorded and has no planned line', async () => {
   serve(() => respond({ runs: [
     { ...PLAIN, run_id: 'ssrun_a', contact_level_reached: 'controlled_sparring' },

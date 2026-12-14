@@ -89,6 +89,8 @@ export async function GET(request: NextRequest) {
         contact_level_reached: run.contact_level_reached,
         // What the delivered plan version was written for, or null for a plain session.
         contact_structure: run.contact_structure,
+        // The plan version's blocks' levels, for the words "Light technical contact in 1 of 7 blocks".
+        block_contact_levels: run.block_contact_levels,
         run_state: run.run_state,
         delivered_on: run.delivered_on,
         started_at: run.started_at,
