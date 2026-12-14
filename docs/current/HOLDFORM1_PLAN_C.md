@@ -162,3 +162,22 @@ About 150 to 200 changed lines outside tests across the five source files.
   with no Save button and a "Clear what I typed" button.
 - Added to the allowlist for that point: `apps/web/components/ReturnPlanBlock.tsx`,
   `apps/web/app/coach/athlete-safety/page.tsx` and its `page.test.tsx`. No open PR touches them.
+
+## Added by OVERWATCH (comment 7684722402): 36-F6
+
+- **What went wrong on main.** A coach records one injury, then changes the fields while it is
+  still saving. When the save lands, `setEditing(savedId)` turns the form into an edit of the first
+  injury, and the next press overwrites every field of that record.
+- **Fix.** In `app/coach/athlete-safety/page.tsx`, the injury form's fields are locked while its save
+  is out:
+  - `field()` sets `disabled: busy` and ignores a change event while `busy`;
+  - Expected back keeps its plan lock after the spread;
+  - the return-plan select's own `onChange` has the same guard.
+- **Removed, because they can no longer happen:**
+  - on a save that answers: the three "typed after the press" endings, including the
+    `setEditing(savedId)` that made a new entry an edit by itself;
+  - on a lost reply that the re-read shows saved: the no-key "kept as an edit" ending;
+  - their four line constants.
+- **Kept:** the keyed `savedLine` endings. They judge an entry against the form as it stands now
+  (the REUSED refusal, a lost reply read as saved, and `load()`'s landed press). The form can still
+  change between two presses of one entry after a lost reply, while nothing is out.
