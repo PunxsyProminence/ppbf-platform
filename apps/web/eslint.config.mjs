@@ -28,7 +28,7 @@ const CONTROL_CHARACTER_HANDLERS = [
   "src/server/pilot/libraryPdfText.ts",
   "src/server/pilot/profileIdentity.ts",
   "src/server/pilot/profilePhotoPolicy.ts",
-  "src/server/pilot/shadowUploadPolicy.ts",
+  "src/shared/shadowUploadName.ts",
   "src/server/pilot/videoUploadPolicy.ts",
   "src/testing/legacyLoaderGoldenData/generate.mjs",
 ];
