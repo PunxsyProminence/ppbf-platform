@@ -573,7 +573,7 @@ describe('FILMCAP-1 PR b: one id per recording, and a lost answer is not known',
     };
     await choose();
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'No answer came back, so it is not known whether this recording arrived. Choose the same file again: it is never stored twice.',
+      'No answer came back, so it is not known whether this recording arrived. Choose the same file again for the same athlete: it is never stored twice.',
     );
     await choose();
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Too large.'));

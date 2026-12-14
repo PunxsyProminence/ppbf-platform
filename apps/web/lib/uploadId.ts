@@ -91,14 +91,16 @@ export const UPLOAD_DEADLINE_MS = 10 * 60_000;
 export async function postUpload<T extends { error?: string }>(url: string, form: FormData, refused: string): Promise<T> {
   let response: Response;
   let payload: T;
+  // AbortController and a timer, not AbortSignal.timeout, which older phones lack.
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), UPLOAD_DEADLINE_MS) : null;
   try {
-    const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-      ? AbortSignal.timeout(UPLOAD_DEADLINE_MS)
-      : undefined;
-    response = await fetch(url, { method: 'POST', credentials: 'include', body: form, signal });
+    response = await fetch(url, { method: 'POST', credentials: 'include', body: form, signal: controller?.signal });
     payload = (await response.json().catch(() => ({}))) as T;
   } catch {
     throw new UploadNotKnownError();
+  } finally {
+    if (timer) clearTimeout(timer);
   }
   if (response.ok) return payload;
   if (response.status >= 400 && response.status < 500) {

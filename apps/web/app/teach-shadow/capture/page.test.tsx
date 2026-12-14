@@ -1950,7 +1950,7 @@ describe('FILMCAP-1 PR b: one id per recording, and a lost answer is not known',
       fireEvent.change(input, { target: { files: [new File(['x'], 'angle.mp4', { type: 'video/mp4', lastModified: 7 })] } });
     });
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'No answer came back, so it is not known whether this recording arrived. Choose the same file again: it is never stored twice.',
+      'No answer came back, so it is not known whether this recording arrived. Choose the same file again for this same take: it is never stored twice.',
     );
   });
 });

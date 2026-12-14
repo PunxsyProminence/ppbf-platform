@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server';
 
 import { POST } from './route';
 import { rowIdFor } from '@/src/server/pilot/uploadRowId';
-import { query, queryOne, withTransaction } from '@/src/server/pilot/db';
+import { query, queryOne, withPoolClient, withTransaction } from '@/src/server/pilot/db';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { deletePilotVideoFile, uploadPilotVideoFile } from '@/src/server/pilot/blob';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
@@ -19,6 +19,7 @@ jest.mock('@/src/server/pilot/db', () => ({
   query: jest.fn(),
   queryOne: jest.fn(),
   withTransaction: jest.fn(),
+  withPoolClient: jest.fn(),
 }));
 
 /*
@@ -73,6 +74,14 @@ const transactionStatements: string[] = [];
       return { rows: (await mockQuery(text, params)) ?? [] };
     },
   }),
+);
+
+/*
+ * A Film Study row goes in on one held connection. Its statements still reach
+ * `query`, so the tests read the insert where they always did.
+ */
+(withPoolClient as jest.Mock).mockImplementation(async (work: (client: unknown) => Promise<unknown>) =>
+  work({ query: async (text: string, params?: unknown[]) => ({ rows: (await mockQuery(text, params)) ?? [] }) }),
 );
 
 afterEach(() => {
@@ -238,6 +247,33 @@ describe('POST /api/pilot/video/upload', () => {
     const uploadedPath = (uploadPilotVideoFile as jest.Mock).mock.calls[0][0];
     expect(deletePilotVideoFile).toHaveBeenCalledTimes(1);
     expect(deletePilotVideoFile).toHaveBeenCalledWith(uploadedPath);
+  });
+
+  test('FILMCAP-1 PR b: a Film Study insert whose pool cannot connect removes the footage: nothing was sent', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' }).mockResolvedValueOnce(null);
+    (withPoolClient as jest.Mock).mockRejectedValueOnce(Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }));
+    const res = await POST(uploadRequest({ file: videoFile(), athlete_id: 'ath-1' }));
+    expect(res.status).toBe(500);
+    expect(deletePilotVideoFile).toHaveBeenCalledTimes(1);
+  });
+
+  test('FILMCAP-1 PR b: an insert the database refused removes the footage even when the lookup also fails', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' }).mockRejectedValueOnce(new Error('lookup down'));
+    mockQuery.mockRejectedValueOnce(Object.assign(new Error('duplicate key'), { code: '23505' }));
+    const res = await POST(uploadRequest({ file: videoFile(), athlete_id: 'ath-1' }));
+    expect(res.status).toBe(500);
+    expect(deletePilotVideoFile).toHaveBeenCalledTimes(1);
+  });
+
+  test.each(['08006', '57P01', 'XX000'])('FILMCAP-1 PR b: an insert sent and then lost to %s (a connection or crash class) keeps the footage', async (code) => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' }).mockResolvedValueOnce(null);
+    mockQuery.mockRejectedValueOnce(Object.assign(new Error('terminating connection'), { code }));
+    const res = await POST(uploadRequest({ file: videoFile(), athlete_id: 'ath-1' }));
+    expect(res.status).toBe(500);
+    expect(deletePilotVideoFile).not.toHaveBeenCalled();
   });
 
   test('a successful upload deletes nothing', async () => {

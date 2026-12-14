@@ -764,7 +764,7 @@ describe('FILMCAP-1 PR b: one recording is stored once, however often it is sent
     }
   });
 
-  test('FILMCAP-1 a send that landed (its answer lost on the way), sent again after Next take, is told it is saved and stays one row', async () => {
+  test('FILMCAP-1 a send that landed, sent again after Next take (as after a lost answer), is told it is saved and stays one row', async () => {
     const client = await freshDatabase(FULL);
     try {
       expect((await upload({ video_session_id: ID, camera_angle: 'front_45' })).status).toBe(202);

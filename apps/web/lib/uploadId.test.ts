@@ -1,4 +1,4 @@
-import { chosenFileIds, isUploadNotKnown, makeUploadId, postUpload, settlesNotKnown, UploadRefusedError, UPLOAD_ID_PATTERN } from './uploadId';
+import { chosenFileIds, isUploadNotKnown, makeUploadId, postUpload, settlesNotKnown, UploadRefusedError, UPLOAD_DEADLINE_MS, UPLOAD_ID_PATTERN } from './uploadId';
 
 describe('FILMCAP-1 PR b: one id per recording', () => {
   const realCrypto = globalThis.crypto;
@@ -81,5 +81,22 @@ describe('FILMCAP-1 postUpload: what an answer means', () => {
     expect((lost as Error).message).not.toMatch(/Failed to fetch/);
     globalThis.fetch = jest.fn().mockResolvedValue({ ok: true, status: 202, json: async () => { throw new SyntaxError('no body'); } }) as unknown as typeof fetch;
     await expect(postUpload('/u', new FormData(), 'refused')).resolves.toEqual({});
+  });
+
+  test('FILMCAP-1 a send with no answer after ten minutes is ended and is not known', async () => {
+    jest.useFakeTimers();
+    try {
+      globalThis.fetch = jest.fn((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+        init.signal!.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+      })) as unknown as typeof fetch;
+      const pending = refusal();
+      jest.advanceTimersByTime(UPLOAD_DEADLINE_MS - 1);
+      await Promise.resolve();
+      jest.advanceTimersByTime(1);
+      const error = await pending;
+      expect(isUploadNotKnown(error)).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

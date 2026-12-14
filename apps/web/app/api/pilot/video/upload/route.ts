@@ -4,7 +4,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { assertActorCanAccessAthlete, requireRole } from '@/src/server/pilot/access';
 import { deletePilotVideoFile, uploadPilotVideoFile } from '@/src/server/pilot/blob';
-import { query, queryOne, withTransaction } from '@/src/server/pilot/db';
+import { query, queryOne, withPoolClient, withTransaction } from '@/src/server/pilot/db';
 import { ConflictError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import { emitShadowEvent } from '@/src/server/pilot/shadowEvents';
@@ -624,10 +624,11 @@ export async function POST(request: NextRequest) {
           });
         });
       } else {
-        await insertWithFacts((text, params) => {
+        // A connection is held before the flag is set: a pool that cannot connect sent nothing.
+        await withPoolClient((client) => insertWithFacts(async (text, params) => {
           insertSent = true;
-          return query(text, params);
-        });
+          await client.query(text, params);
+        }));
       }
     } catch (insertError) {
       /*
@@ -635,24 +636,25 @@ export async function POST(request: NextRequest) {
        * means the insert landed and its answer was lost: saved, the same
        * answer as a repeat. A row with another file is a send of the same id
        * that won: this request removes only its own file and answers as a
-       * repeat. No row: the first error stands, and this file is removed
-       * when the insert was never sent, or the database said it failed (a
-       * SQLSTATE; no class starts with E, as socket codes like EPIPE do).
-       * A connection dropped once the insert was sent may still be
-       * committing, so then the file is kept, as when the lookup fails.
+       * repeat. Otherwise the first error stands. This request's own path is
+       * on no row, whatever the lookup says, when the insert was never sent,
+       * or the take was found closed, or the database refused the statement
+       * (a SQLSTATE: no class starts with E, as socket codes like EPIPE do;
+       * classes 08, 57 and XX are a lost connection or a crash, not a
+       * refusal). Then the file is removed. An insert sent and then cut off
+       * may still be committing, so its file is kept.
        */
+      const code = insertError && typeof insertError === 'object' ? (insertError as { code?: unknown }).code : undefined;
+      const failedForSure = !insertSent
+        || insertError instanceof ConflictError
+        || (typeof code === 'string' && /^[0-9A-DF-Z][0-9A-Z]{4}$/.test(code) && !/^(08|57|XX)/.test(code));
       let stored: { row: StoredVideo; factColumns: boolean } | null | undefined;
       try {
         stored = await readStoredVideo(videoSessionId);
       } catch {
         stored = undefined;
       }
-      if (stored === undefined) throw insertError;
-      if (stored === null) {
-        const code = insertError && typeof insertError === 'object' ? (insertError as { code?: unknown }).code : undefined;
-        const failedForSure = !insertSent
-          || insertError instanceof ConflictError
-          || (typeof code === 'string' && /^[0-9A-DF-Z][0-9A-Z]{4}$/.test(code));
+      if (!stored) {
         if (failedForSure) await deletePilotVideoFile(blobPath).catch(() => undefined);
         throw insertError;
       }

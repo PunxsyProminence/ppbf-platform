@@ -620,7 +620,7 @@ export default function TeachShadowCapturePage() {
       if (session) await refresh(session.recording_session_id);
     } catch (error) {
       // A chosen file has no held panel: its only next step is choosing it again.
-      const again = isUploadNotKnown(error) && uploadId ? ' Choose the same file again: it is never stored twice.' : '';
+      const again = isUploadNotKnown(error) && uploadId ? ' Choose the same file again for this same take: it is never stored twice.' : '';
       setErrorMessage((error instanceof Error ? error.message : 'That file could not be added to this take.') + again);
     } finally {
       setAttaching(false);
