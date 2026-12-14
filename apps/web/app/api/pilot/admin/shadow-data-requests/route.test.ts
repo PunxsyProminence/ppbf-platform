@@ -66,7 +66,7 @@ function postRequest(body: unknown): NextRequest {
 beforeEach(() => {
   jest.clearAllMocks();
   mockRequirePrincipal.mockResolvedValue(principal('organization_admin'));
-  mockList.mockResolvedValue([]);
+  mockList.mockResolvedValue({ items: [], decidedLimit: 200, moreDecided: false });
 });
 
 describe('who may work the queue', () => {
@@ -122,6 +122,14 @@ describe('the status filter', () => {
 
     expect(mockList).toHaveBeenCalledWith(expect.anything(), undefined);
   });
+
+  it('passes on how many decided requests are shown and whether more are on file', async () => {
+    mockList.mockResolvedValue({ items: [], decidedLimit: 200, moreDecided: true });
+
+    const payload = await (await GET(getRequest())).json();
+
+    expect(payload).toEqual({ ok: true, items: [], decidedLimit: 200, moreDecided: true });
+  });
 });
 
 describe('what the action has to carry', () => {
@@ -174,11 +182,11 @@ describe('completing a request', () => {
     expect(mockComplete).toHaveBeenCalledWith(expect.anything(), 'req-1');
   });
 
-  it('audits the COUNT and never the conversations', async () => {
-    // An audit row listing which conversations were cleared would carry the
-    // shape of a person's chat history into a table read by more people than
-    // the chat ever was -- republishing what they asked to have removed. How
-    // many is the fact an auditor needs; which ones is not.
+  // COMPREG-1 item 8: the audit row is written by the decision itself, in its
+  // own transaction (shadowDataDeletionRequests.test.ts and
+  // shadowDeletionQueue.pg.test.ts). A second row written here, after the
+  // commit, is what could fail after the decision had been saved.
+  it('writes no audit row of its own: the decision writes it in its transaction', async () => {
     mockComplete.mockResolvedValue({
       requestId: 'req-1',
       status: 'completed',
@@ -189,18 +197,15 @@ describe('completing a request', () => {
 
     await POST(postRequest({ request_id: 'req-1', action: 'complete' }));
 
-    expect(mockAudit).toHaveBeenCalledTimes(1);
-    const event = mockAudit.mock.calls[0][0];
-    expect(event.entity_type).toBe('shadow_data_deletion_request');
-    expect(event.entity_id).toBe('req-1');
-    // How many typed correction texts were cleared (FIX-PRIV item 5), and
-    // never the text or the keys.
-    expect(event.details).toEqual({
-      action: 'complete', conversations_cleared: 3, conversations_held: 1, correction_texts_cleared: 2,
-    });
-    expect(event.shadow_mirror).toBe(false);
-    expect(['create', 'update', 'delete']).toContain(event.event_type);
-    expect(JSON.stringify(event)).not.toMatch(/conversation_id/i);
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  it('a decision whose audit row could not be written is a 500, not a refusal', async () => {
+    mockComplete.mockRejectedValue(new Error('insert into audit_events failed'));
+
+    const response = await POST(postRequest({ request_id: 'req-1', action: 'complete' }));
+
+    expect(response.status).toBe(500);
   });
 
   it('answers 409 for a request a colleague already handled, and audits nothing', async () => {
@@ -231,7 +236,7 @@ describe('denying a request', () => {
 
     expect(response.status).toBe(200);
     expect(mockComplete).not.toHaveBeenCalled();
-    expect(mockAudit.mock.calls[0][0].details)
-      .toEqual({ action: 'deny', conversations_cleared: 0, conversations_held: 0, correction_texts_cleared: 0 });
+    expect(mockDeny).toHaveBeenCalledWith(expect.anything(), 'req-1');
+    expect(mockAudit).not.toHaveBeenCalled();
   });
 });

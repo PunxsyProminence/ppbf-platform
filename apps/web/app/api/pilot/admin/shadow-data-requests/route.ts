@@ -1,7 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { requireRole } from '@/src/server/pilot/access';
-import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import {
   completeShadowDataDeletionRequest,
@@ -47,11 +46,11 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Unsupported status filter.' }, { status: 400 });
     }
 
-    const items = await listShadowDataDeletionRequests(
+    const queue = await listShadowDataDeletionRequests(
       principal,
       (requested as ShadowDataDeletionRequestStatus | null) ?? undefined,
     );
-    return NextResponse.json({ ok: true, items }, { headers: { 'Cache-Control': 'no-store' } });
+    return NextResponse.json({ ok: true, ...queue }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     return jsonError(error);
   }
@@ -78,31 +77,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Each writes its own audit row in the same transaction as the decision.
     const outcome = action === 'complete'
       ? await completeShadowDataDeletionRequest(principal, requestId)
       : await denyShadowDataDeletionRequest(principal, requestId);
-
-    await writePilotAuditEvent({
-      event_type: 'update',
-      actor_account_id: principal.accountId,
-      actor_role: principal.role,
-      organization_id: principal.organizationId,
-      entity_type: 'shadow_data_deletion_request',
-      entity_id: outcome.requestId,
-      /* The COUNT, not the conversations. An audit row recording which
-         conversations were cleared would carry a list of a person's chat
-         session ids into a table read by more people than the chat ever was --
-         republishing the shape of what they asked to have removed. How many is
-         the fact an auditor needs; which ones is not. */
-      details: {
-        action,
-        conversations_cleared: outcome.conversationsCleared,
-        conversations_held: outcome.conversationsHeld,
-        // How many typed correction texts were cleared; never the text or the keys.
-        correction_texts_cleared: outcome.correctionTextsCleared,
-      },
-      shadow_mirror: false,
-    });
 
     return NextResponse.json({ ok: true, ...outcome });
   } catch (error) {
