@@ -237,7 +237,12 @@ describe('a failed read, or a step with no countdown, never shows a number or a 
     expect(mmss(-1)).toBeNull();
     expect(mmss(Number.NaN)).toBeNull();
     expect(dialAngle(null, 12)).toBeNull();
-    expect(dialAngle(3, 0)).toBeNull();
+    expect(dialAngle(0, 0)).toBe(-90); // nobody due, nobody here: read, at rest
+    expect(dialAngle(3, 0)).toBe(90); // walk-ins with nobody due: full
+    for (const bad of [-2, 2.5, Number.NaN, Infinity]) {
+      expect(dialAngle(bad, 12)).toBeNull();
+      expect(dialAngle(3, bad)).toBeNull();
+    }
     expect(dialAngle(20, 12)).toBe(90);
   });
 

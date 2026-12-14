@@ -22,12 +22,21 @@ describe('dials: a failed read is grey, has no needle and says Not read', () => 
     expect(screen.getByRole('button')).toHaveAccessibleName('Here: 8 of 12.');
     expect(container.querySelector('.cb-dial__needle')).not.toBeNull();
   });
-  it.each([{ state: 'notRead' as const }, { state: 'read' as const, value: Number.NaN, of: 12 }, { state: 'read' as const, value: 3, of: 0 }])('%j: no needle, no number', (reading) => {
+  it.each([{ state: 'notRead' as const }, { state: 'read' as const, value: Number.NaN, of: 12 }, { state: 'read' as const, value: -2, of: 12 }, { state: 'read' as const, value: 2.5, of: 12 }])('%j: no needle, no number', (reading) => {
     const { container } = render(<Dial label="Seats" reading={reading} />);
     expect(container.querySelector('.cb-dial__needle')).toBeNull();
     expect(container.querySelector('.cb-dial--nr')).not.toBeNull();
     expect(container.textContent).toBe('SEATSNot read');
     expect(screen.getByRole('img')).toHaveAccessibleName('Seats: could not be read.');
+  });
+  it.each([
+    [0, 0, '0 of 0', -90],
+    [3, 0, '3 of 0', 90],
+  ])('a true %s of %s is a reading: needle drawn, "%s"', (value, of, words, angle) => {
+    const { container } = render(<Dial label="Here" reading={{ state: 'read', value, of }} />);
+    expect(container.querySelector('.cb-dial--nr')).toBeNull();
+    expect(container.textContent).toContain(words);
+    expect((container.querySelector('.cb-dial__needle') as HTMLElement).style.transform).toBe(`rotate(${angle}deg)`);
   });
   it('an old reading keeps a grey needle with the time it was read', () => {
     const { container } = render(<Dial label="Here" reading={{ state: 'read', value: 8, of: 12, at: READ }} />);
@@ -126,16 +135,24 @@ describe('safety tags: names only, never shown as clear', () => {
   it('optional: nobody to name draws nothing (ruling 7)', () => {
     expect(render(<SafetyTag kind="hold" names={[]} />).container.textContent).toBe('');
   });
-  it('holds not read: the last known names with their time, or Holds not read. Check before contact.', () => {
-    const { unmount } = render(<SafetyTag kind="notRead" lastKnown={KNOWN} />);
-    expect(screen.getByRole('group')).toHaveTextContent('? Holds not readLast known 5:42 PM: ▲ No sparring: Dee; ‖ Training hold, your call: Jax');
+  it.each([
+    ['both', 'Holds and restrictions not read', '▲ No sparring: Dee; ‖ Training hold, your call: Jax'],
+    ['holds', 'Holds not read', '‖ Training hold, your call: Jax'],
+    ['restrictions', 'Restrictions not read', '▲ No sparring: Dee'],
+  ] as const)('%s not read: says which, and the last known names of only that, with their time', (what, head, names) => {
+    const { unmount } = render(<SafetyTag kind="notRead" what={what} lastKnown={KNOWN} />);
+    expect(screen.getByRole('group')).toHaveTextContent(new RegExp(`^\\? ${head}Last known 5:42 PM: ${names.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`));
     unmount();
-    render(<SafetyTag kind="notRead" lastKnown={null} />);
-    expect(screen.getByRole('group')).toHaveAccessibleName('Holds not read. Check before contact.');
+    render(<SafetyTag kind="notRead" what={what} lastKnown={null} />);
+    expect(screen.getByRole('group')).toHaveAccessibleName(`${head}. Check before contact.`);
   });
-  it('last known with nobody flagged says so in words', () => {
-    render(<SafetyTag kind="notRead" lastKnown={{ at: READ, stopped: [], held: [] }} />);
-    expect(screen.getByRole('group')).toHaveTextContent('Last known 5:42 PM: nobody flagged');
+  it.each([
+    ['both', 'nobody flagged'],
+    ['holds', 'no holds'],
+    ['restrictions', 'no restrictions'],
+  ] as const)('last known with nobody flagged names the same thing (%s): %s', (what, words) => {
+    render(<SafetyTag kind="notRead" what={what} lastKnown={{ at: READ, stopped: [], held: [] }} />);
+    expect(screen.getByRole('group')).toHaveTextContent(`Last known 5:42 PM: ${words}`);
   });
 });
 
@@ -145,11 +162,18 @@ describe('Check before contact', () => {
     expect(document.body).toHaveTextContent('Check before contact▲ No sparring: Dee‖ Training hold, your call: Jax (not here yet)');
   });
   it('a failed read keeps the last known names, says it could not check, and offers Try again only when it retries', () => {
-    const { unmount } = render(<CheckBeforeContact state={{ kind: 'failed', lastKnown: KNOWN }} onRetry={PRESS} />);
-    expect(screen.getByRole('status')).toHaveTextContent('Could not check holdsLast known 5:42 PM: ▲ No sparring: Dee; ‖ Training hold, your call: JaxTry again');
+    const { unmount } = render(<CheckBeforeContact state={{ kind: 'failed', what: 'both', lastKnown: KNOWN }} onRetry={PRESS} />);
+    expect(screen.getByRole('status')).toHaveTextContent('Could not check holds and restrictionsLast known 5:42 PM: ▲ No sparring: Dee; ‖ Training hold, your call: JaxTry again');
     unmount();
-    render(<CheckBeforeContact state={{ kind: 'failed', lastKnown: null }} />);
-    expect(screen.getByRole('status')).toHaveTextContent(/^Holds not read\. Check before contact\.$/);
+    render(<CheckBeforeContact state={{ kind: 'failed', what: 'both', lastKnown: null }} />);
+    expect(screen.getByRole('status')).toHaveTextContent(/^Holds and restrictions not read\. Check before contact\.$/);
+  });
+  it('when only holds failed, the restrictions that were read still show, and the failure names holds only', () => {
+    const { unmount } = render(<CheckBeforeContact state={{ kind: 'failed', what: 'holds', lastKnown: KNOWN, read: { stopped: ['Dee', 'Oz'] } }} />);
+    expect(screen.getByRole('status')).toHaveTextContent('▲ No sparring: Dee, OzCould not check holdsLast known 5:42 PM: ‖ Training hold, your call: Jax');
+    unmount();
+    render(<CheckBeforeContact state={{ kind: 'failed', what: 'restrictions', lastKnown: null, read: { held: ['Jax'] } }} />);
+    expect(screen.getByRole('status')).toHaveTextContent('‖ Training hold, your call: JaxRestrictions not read. Check before contact.');
   });
   it('with nobody to check it draws nothing', () => {
     expect(render(<CheckBeforeContact state={{ kind: 'read', stopped: [], held: [] }} />).container.textContent).toBe('');
@@ -258,6 +282,11 @@ describe('rack, notices and the board message', () => {
     expect(screen.getByText('Notices could not be read')).toBeInTheDocument();
     expect(screen.queryByRole('button')).toBeNull();
   });
+  it('a long notice keeps its whole text for the press and for a screen reader', () => {
+    const long = 'Gym closed Sunday for maintenance. Open gym moves to Saturday 10 AM, coaches on the floor.';
+    render(<PinnedNotice text={long} index={2} onPress={PRESS} />);
+    expect(screen.getByRole('button')).toHaveAccessibleName(long);
+  });
   it('a blank notice draws nothing, not an empty paper', () => {
     for (const text of ['', '   ']) {
       const { container, unmount } = render(<PinnedNotice text={text} index={0} onPress={PRESS} />);
@@ -325,6 +354,24 @@ describe('the room keeps the floors (ruling 5)', () => {
     const small = /@container \(max-width: 260px\) \{([\s\S]*?)\n\}/.exec(SHEET)?.[1] ?? '';
     expect(small).toMatch(/\.cb-watch__b \{[^}]*max-width: 50cqw[^}]*text-wrap: balance/);
     expect(small).toMatch(/\.cb-watch__t \{[^}]*font-size: 25\.5cqw[^}]*line-height: \.9/);
+  });
+  it('the room\'s word buttons centre their word: the shared button reset inherits its alignment', () => {
+    for (const sel of ['.cb-alert__open', '.cb-strip__retry']) expect(`${sel} ${bodyOf(sel)}`).toMatch(/text-align: center/);
+  });
+  it('wide tags take their own row under the title, never its room; the title breaks between words', () => {
+    expect(bodyOf('.cb-head')).toMatch(/flex-wrap: wrap/);
+    expect(bodyOf('.cb-head__words')).toMatch(/flex: 1 1 240px/);
+    expect(bodyOf('.cb-head__title')).not.toMatch(/overflow-wrap: anywhere|word-break: break-all/);
+    expect(bodyOf('.cb-head__safe')).toMatch(/flex-wrap: wrap/);
+    expect(bodyOf('.cb-head__safe')).toMatch(/max-width: 100%/);
+    expect(bodyOf('.cb-head__safe')).not.toMatch(/flex: none/);
+    expect(bodyOf('.cb-stag')).toMatch(/max-width: 100%/);
+    expect(bodyOf('.cb-stag b')).not.toMatch(/nowrap/);
+  });
+  it('a notice shows at most four lines inside the torn edge, then "..."', () => {
+    expect(bodyOf('.cb-notice__t')).toMatch(/-webkit-line-clamp: 4/);
+    expect(bodyOf('.cb-notice__t')).toMatch(/overflow: hidden/);
+    for (const sel of ['.cb-notice__words', '.cb-notice--2 .cb-notice__words', '.cb-notice--3 .cb-notice__words']) expect(`${sel} ${bodyOf(sel)}`).toMatch(/inset: 22% /);
   });
   it('a tag grows to fit long words instead of cutting them', () => {
     expect(bodyOf('.cb-tag__front')).not.toMatch(/nowrap|position: absolute/);
