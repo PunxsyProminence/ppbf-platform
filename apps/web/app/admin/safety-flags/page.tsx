@@ -222,7 +222,7 @@ async function requestWithDeadline(url: string, init: RequestInit): Promise<Answ
 type ResolveDraft = { status: string; resolution: string; note: string };
 
 /** A note typed on a flag that has left the open list: kept on screen until the person puts it away. */
-interface NoteNotSent { flagId: string; about: string; note: string; sent: 'no' | 'unknown' }
+interface NoteNotSent { flagId: string; about: string; note: string; sent: 'no' | 'unknown' | 'resolved_with_earlier' }
 
 function describeFlag(flag: FlagRow | undefined): string {
   if (!flag) return 'A flag';
@@ -389,11 +389,19 @@ export default function SafetyFlagsBoardPage() {
       answerLost.current.delete(flagId);
       newestRead.current += 1; // an older read still on its way would put the flag back
       setFlagList(flagsRef.current.filter((flag) => flag.flag_id !== flagId));
+      const typedSince = draftsRef.current[flagId]?.note ?? draft.note;
       const rest = { ...draftsRef.current };
       delete rest[flagId];
       setDrafts(rest);
       setCardLine(flagId, null);
       setStatusLine(`${about} was resolved.`);
+      if (typedSince !== draft.note && typedSince.trim()) {
+        // Words typed while the resolve was on its way were not sent: they stay on screen.
+        setNotSent((current) => [
+          ...current.filter((item) => item.flagId !== flagId),
+          { flagId, about, note: typedSince, sent: 'resolved_with_earlier' },
+        ]);
+      }
       setSettled((count) => count + 1);
       if ((await reload()) === 'failed') {
         setErrorMessage('The flag was resolved, but the open-flag list could not be loaded again.');
@@ -497,10 +505,11 @@ export default function SafetyFlagsBoardPage() {
               <div className="alert-body">
                 <p className="alert-title">No longer open</p>
                 <p className="alert-msg">
-                  {item.about} is no longer open.{' '}
-                  {item.sent === 'no'
-                    ? 'Your note was not sent.'
-                    : 'It is not known whether your note was saved with it.'}
+                  {item.sent === 'resolved_with_earlier'
+                    ? `${item.about} was resolved with the note as you sent it. These words were not sent:`
+                    : `${item.about} is no longer open. ${item.sent === 'no'
+                      ? 'Your note was not sent.'
+                      : 'It is not known whether your note was saved with it.'}`}
                 </p>
                 <p className="t-body mt-[var(--s2)] [overflow-wrap:anywhere]">{item.note}</p>
                 <button type="button" className="btn btn--ghost mt-[var(--s2)]"

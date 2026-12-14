@@ -662,6 +662,30 @@ describe('SAFEQUEUE-1: who a flag is about, and one draft per flag', () => {
     expect((within(after).getByLabelText('Note (required)') as HTMLTextAreaElement).value).toBe('A note long enough.');
   });
 
+  test('words typed while a resolve is on its way are kept, saying the note as sent was saved', async () => {
+    let land: (value: Response) => void = () => {};
+    global.fetch = jest.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'PATCH') return new Promise<Response>((resolve) => { land = resolve; });
+      return { ok: true, status: 200, json: async () => ({ flags: [flagA] }) } as Response;
+    }) as unknown as typeof fetch;
+    await act(async () => {
+      render(<SafetyFlagsBoardPage />);
+    });
+    const cardA = await openAndType('code_a', 'Note as sent.');
+    await act(async () => {
+      fireEvent.click(within(cardA).getByRole('button', { name: 'Resolve flag' }));
+    });
+    const saving = screen.getByText('code_a').closest('li') as HTMLElement;
+    await act(async () => {
+      fireEvent.change(within(saving).getByLabelText('Note (required)'), { target: { value: 'Note as sent. And more words.' } });
+    });
+    await act(async () => {
+      land({ ok: true, status: 200, json: async () => ({ flag: {} }) } as Response);
+    });
+    expect(screen.getByText(/was resolved with the note as you sent it\. These words were not sent:/)).toBeTruthy();
+    expect(screen.getByText('Note as sent. And more words.')).toBeTruthy();
+  });
+
   test('a 2xx read without its list is a failed read, not an empty one', async () => {
     global.fetch = scripted([{ ok: true, status: 200, body: {} }], []);
     await act(async () => {

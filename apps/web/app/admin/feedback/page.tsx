@@ -204,7 +204,8 @@ function SubmissionCard({ item, scope, onSave, note, setNote, answerLine, isSavi
             {isSaving ? 'Saving…' : 'Save Triage'}
           </button>
           {answerLine ? (
-            <p role="status" className="text-[length:var(--t-sm)] font-semibold text-[color:var(--bone-100)]">{answerLine}</p>
+            // tabIndex -1: focus is sent here when the card has moved and its button has gone.
+            <p id={`answer-${item.submission_id}`} tabIndex={-1} role="status" className="text-[length:var(--t-sm)] font-semibold text-[color:var(--bone-100)]">{answerLine}</p>
           ) : null}
         </div>
       ) : null}
@@ -297,8 +298,10 @@ export default function FeedbackTriagePage() {
   // A closed report is shown when asked for; one re-opened here stays on screen whatever the control says.
   // A report with a note typed on it stays shown too.
   const closedShown = useMemo(
-    () => closed.filter((item) => showClosed || OPEN_STATUSES.has(item.triage_status) || Boolean(notes[item.submission_id]?.trim())),
-    [closed, showClosed, notes],
+    // A closed report carrying an answer or a typed note stays shown too: words never go into hiding with their card.
+    () => closed.filter((item) => showClosed || OPEN_STATUSES.has(item.triage_status)
+      || Boolean(notes[item.submission_id]?.trim()) || Boolean(answerLines[item.submission_id])),
+    [closed, showClosed, notes, answerLines],
   );
   // A note typed on a report the newest list no longer holds: kept on screen, never dropped without a word.
   const notesNotSent = useMemo(
@@ -308,6 +311,16 @@ export default function FeedbackTriagePage() {
 
   const statusNow = (submissionId: string): TriageStatus | null =>
     [...itemsRef.current, ...closedRef.current].find((item) => item.submission_id === submissionId)?.triage_status ?? null;
+
+  // After a save settles, if its card moved (a new card, so its button has gone) and nothing else
+  // holds focus, focus that card's answer line.
+  const [settledSave, setSettledSave] = useState<{ id: string; count: number } | null>(null);
+  useEffect(() => {
+    if (!settledSave) return;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    document.getElementById(`answer-${settledSave.id}`)?.focus({ preventScroll: true });
+  }, [settledSave]);
 
   async function saveTriage(submissionId: string, status: TriageStatus) {
     if (savingRef.current.has(submissionId)) return;
@@ -323,6 +336,7 @@ export default function FeedbackTriagePage() {
     } finally {
       savingRef.current.delete(submissionId);
       setSaving(new Set(savingRef.current));
+      setSettledSave((current) => ({ id: submissionId, count: (current?.count ?? 0) + 1 }));
     }
   }
 
@@ -491,6 +505,10 @@ export default function FeedbackTriagePage() {
                 ))}
               </div>
             </section>
+          ) : null}
+
+          {scope === 'organization' && isLoaded && !errorMessage && items.length === 0 && (closed.length > 0 || closedMore) ? (
+            <p className="t-body mt-[var(--s5)]">No open reports.</p>
           ) : null}
 
           {scope === 'organization' && (closed.length > 0 || closedMore) ? (

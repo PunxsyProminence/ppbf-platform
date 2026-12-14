@@ -402,6 +402,31 @@ describe('SAFEQUEUE-1: open reports first, closed behind a control, the note and
     expect(screen.getByText('1 submission needs a person today')).toBeTruthy();
   });
 
+  it('an answer never goes into hiding: a lost "done" whose re-read shows it closed keeps its line on the page', async () => {
+    let reads = 0;
+    await renderPage(jest.fn(async (url: string) => {
+      if (String(url).includes('/triage')) throw new TypeError('Failed to fetch');
+      reads += 1;
+      return jsonResponse(reads === 1
+        ? orgQueue([item('o1', 'safeguarding', 'new', 'OPEN ONE')])
+        : orgQueue([], [item('o1', 'safeguarding', 'done', 'OPEN ONE')]));
+    }));
+    const card = (await screen.findByText('OPEN ONE')).closest('article') as HTMLElement;
+    fireEvent.change(within(card).getByLabelText(/^status for submission o1$/i), { target: { value: 'done' } });
+    fireEvent.click(within(card).getByRole('button', { name: /save triage/i }));
+    // Not under "Show closed": shown without pressing it, with its answer, and focus on that answer.
+    const line = await screen.findByText(/Not known whether this was saved\. The list was read again: this report reads done/);
+    expect(screen.getByRole('button', { name: 'Show closed' })).toBeTruthy();
+    expect(screen.getByText('OPEN ONE')).toBeTruthy();
+    expect(document.activeElement).toBe(line);
+    expect(screen.getByText('No open reports.')).toBeTruthy();
+  });
+
+  it('says "No open reports." only after a read that worked', async () => {
+    await renderPage(listOnly(orgQueue([], [item('c1', 'product', 'done', 'CLOSED ONE')])));
+    expect(await screen.findByText('No open reports.')).toBeTruthy();
+  });
+
   it('a 2xx without its lists is a failed read, never "nobody has sent anything"', async () => {
     await renderPage(listOnly({ ok: true, scope: 'organization' }));
     expect(await screen.findByText('Unable to load submissions.')).toBeTruthy();
