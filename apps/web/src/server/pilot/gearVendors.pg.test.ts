@@ -465,6 +465,15 @@ describe('adding versus changing a supplier', () => {
     await expect(vendors.updateGearVendor('org-1', { ...EVERLAST, vendor_id: 'gone' }, opened.version))
       .rejects.toMatchObject({ status: 404 });
   });
+
+  it('does not let another gym change a supplier: a different gym looks like a missing id', async () => {
+    await vendors.upsertGearVendor('org-1', EVERLAST);
+    const opened = (await vendors.listVendorsForOrganization('org-1')).find((r) => r.vendor_id === EVERLAST.vendor_id)!;
+    await expect(vendors.updateGearVendor('org-2', { ...EVERLAST, notes: 'not yours' }, opened.version))
+      .rejects.toMatchObject({ status: 404 });
+    const row = (await vendors.listVendorsForOrganization('org-1')).find((r) => r.vendor_id === EVERLAST.vendor_id);
+    expect(row?.notes).toBe(EVERLAST.notes);
+  });
 });
 
 describe('what the gym has bought from whom', () => {

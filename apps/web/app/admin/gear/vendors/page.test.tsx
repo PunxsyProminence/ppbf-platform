@@ -149,5 +149,14 @@ describe('ADMINFORMS-1c: Edit, and no silent overwrite', () => {
     expect(await screen.findByText(/not known whether this saved\. The list shows this supplier with other values/)).toBeTruthy();
     expect(screen.queryByText('Saved.')).toBeNull();
   });
-});
 
+  it('net terms that are not whole days are not sent', async () => {
+    const posts = mockServer(() => reply(200, { ok: true }));
+    await openPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Everlast' }));
+    fireEvent.change(field('Net terms in days'), { target: { value: '1e2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save supplier' }));
+    expect(await screen.findByText('Net terms must be a whole number of days.')).toBeTruthy();
+    expect(posts).toHaveLength(0);
+  });
+});

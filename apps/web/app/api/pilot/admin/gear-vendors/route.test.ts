@@ -328,3 +328,18 @@ describe('ADMINFORMS-1c: add versus change', () => {
   });
 });
 
+describe('ADMINFORMS-1c: order of refusals', () => {
+  it('a coach sending no mode is refused 403, not told the page is out of date', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal({ role: 'coach' }));
+    const response = await post({ ...VENDOR, mode: undefined });
+    expect(response.status).toBe(403);
+  });
+
+  it('a password with no mode is still refused as a password', async () => {
+    const response = await post({ ...VENDOR, mode: undefined, password: 'hunter2' });
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).not.toMatch(/out of date/i);
+    expect(mockUpsert).not.toHaveBeenCalled();
+  });
+});
+

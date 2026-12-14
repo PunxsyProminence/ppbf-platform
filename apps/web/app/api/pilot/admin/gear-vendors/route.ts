@@ -91,12 +91,14 @@ export async function POST(request: NextRequest) {
 
     // Before anything is read out of the body, so a password is refused rather
     // than dropped on the floor by a parse that has no field for it.
-    const saveMode = parseSaveMode(body);
-
     const credential = credentialFieldError(body);
     if (credential) {
       throw new Error(credential);
     }
+
+    // Then whether this adds or changes: a request that does not say is a page
+    // left open across an update.
+    const saveMode = parseSaveMode(body);
 
     const input: GearVendorInput = {
       vendor_id: String(body.vendor_id ?? '').trim(),

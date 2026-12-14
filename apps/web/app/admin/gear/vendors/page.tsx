@@ -176,6 +176,12 @@ function VendorConsole() {
       setConflictId(id);
       return;
     }
+    // Whole days only. parseInt would turn "1e2" into 1 and text into null, and
+    // save terms the admin did not type.
+    if (netTerms.trim() !== '' && !/^\d+$/.test(netTerms.trim())) {
+      setSaveError('Net terms must be a whole number of days.');
+      return;
+    }
     setIsSaving(true);
     const sent = {
       vendor_id: id,
