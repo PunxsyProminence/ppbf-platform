@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { GYM_TIME_ZONE, formatGymDateNumeric, formatGymTimeOfDay } from '@/src/lib/gymTime';
 import { armOnly, pressArmed } from '@/src/testing/pressArmed';
@@ -26,7 +26,7 @@ jest.mock('./CoachNeedsYouStrip', () => ({ __esModule: true, default: () => null
 interface RouteResponses {
   liveRunMarks?: () => Response;
   floorPlans?: () => Promise<Response>;
-  reviewProjection?: () => Promise<Response>;
+  reviewProjection?: (signal?: AbortSignal | null) => Promise<Response>;
   observationProjection?: () => Promise<Response>;
   coachReviews?: () => Promise<Response>;
   announcements?: () => Promise<Response>;
@@ -137,7 +137,7 @@ function installFetch(routes: RouteResponses = {}): jest.Mock {
       return routes.floorPlans ? routes.floorPlans() : jsonResponse({ items: [] });
     }
     if (url.includes('/api/pilot/shadow/review-projection')) {
-      return routes.reviewProjection ? routes.reviewProjection() : jsonResponse({ queue: [] });
+      return routes.reviewProjection ? routes.reviewProjection(init?.signal) : jsonResponse({ queue: [] });
     }
     if (url.includes('/api/pilot/shadow/observation-projection')) {
       return routes.observationProjection ? routes.observationProjection() : jsonResponse({ items: [] });
@@ -1652,6 +1652,144 @@ describe('the SHADOW tab lets a coach act on review-queue items, as the Tasks ta
       fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
       await act(async () => { jest.advanceTimersByTime(15_000); });
       await waitFor(() => expect(screen.queryByText(/It is not known whether this went through/)).not.toBeNull());
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  // Leftover 2 (PR b): after a lost answer, the busy mark is cleared before
+  // the queue is read again, and only the case acted on is held: no buttons
+  // until a read that started after the loss comes back.
+  const pending = (id: string) => queueItem({ intake_case_id: id, summary: `Intake ${id}` });
+  const card = (id: string) => within(document.getElementById(`shadow-intel-${id}`)!);
+  function gate() {
+    let open!: () => void;
+    const shut = new Promise<void>((resolve) => { open = resolve; });
+    return { shut, open: () => open() };
+  }
+
+  test('while the re-read after a lost answer hangs, another case can be acted on; the case acted on shows Checking…', async () => {
+    const reread = gate();
+    let reads = 0;
+    const fetchMock = await renderWorkspace({
+      reviewProjection: async () => {
+        reads += 1;
+        if (reads > 1) await reread.shut;
+        return jsonResponse({ queue: [pending('case_1'), pending('case_2')] });
+      },
+      intakeReviewAction: async (body) => {
+        if (body.intake_case_id === 'case_1') throw new TypeError('Failed to fetch');
+        return jsonResponse({ ok: true, intake_case_id: body.intake_case_id, status: 'approved' });
+      },
+    });
+    openTab('SHADOW Intel');
+
+    fireEvent.click(card('case_1').getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(card('case_1').queryByText('Checking…')).not.toBeNull());
+    expect(card('case_1').queryByRole('button', { name: 'Approve' })).toBeNull();
+
+    fireEvent.click(card('case_2').getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(card('case_2').queryByText('Status: approved')).not.toBeNull());
+    expect(reviewActionCalls(fetchMock).map((call) => call.intake_case_id)).toEqual(['case_1', 'case_2']);
+
+    await act(async () => { reread.open(); });
+    await waitFor(() => expect(card('case_1').queryByText('Checking…')).toBeNull());
+    expect(card('case_1').getByRole('button', { name: 'Approve' })).toBeDefined();
+  });
+
+  test("a second case being sent stays busy when the first case's re-read lands", async () => {
+    const reread = gate();
+    const send = gate();
+    let reads = 0;
+    const fetchMock = await renderWorkspace({
+      reviewProjection: async () => {
+        reads += 1;
+        if (reads > 1) await reread.shut;
+        return jsonResponse({ queue: [pending('case_1'), pending('case_2')] });
+      },
+      intakeReviewAction: async (body) => {
+        if (body.intake_case_id === 'case_1') throw new TypeError('Failed to fetch');
+        await send.shut;
+        return jsonResponse({ ok: true, intake_case_id: body.intake_case_id, status: 'approved' });
+      },
+    });
+    openTab('SHADOW Intel');
+
+    fireEvent.click(card('case_1').getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(card('case_1').queryByText('Checking…')).not.toBeNull());
+    fireEvent.click(card('case_2').getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(reviewActionCalls(fetchMock)).toHaveLength(2));
+
+    await act(async () => { reread.open(); });
+    await waitFor(() => expect(card('case_1').queryByText('Checking…')).toBeNull());
+
+    const approve2 = card('case_2').getByRole('button', { name: 'Approve' });
+    expect(approve2.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(approve2);
+    fireEvent.click(card('case_1').getByRole('button', { name: 'Reject' }));
+    expect(reviewActionCalls(fetchMock)).toHaveLength(2);
+
+    await act(async () => { send.open(); });
+    await waitFor(() => expect(card('case_2').queryByText('Status: approved')).not.toBeNull());
+  });
+
+  test('a queue read that started before the action does not bring the buttons back', async () => {
+    const before = gate();
+    const after = gate();
+    let reads = 0;
+    let notes = 0;
+    await renderWorkspace({
+      reviewProjection: async () => {
+        reads += 1;
+        if (reads === 2) await before.shut;
+        if (reads === 3) await after.shut;
+        return jsonResponse({ queue: [pending('case_1')] });
+      },
+      // The first notes read fails, so the tab offers Retry: a queue read to start before the action.
+      observationProjection: async () => {
+        notes += 1;
+        return notes === 1 ? jsonResponse({}, { ok: false, status: 503 }) : jsonResponse({ items: [] });
+      },
+      intakeReviewAction: async () => { throw new TypeError('Failed to fetch'); },
+    });
+    openTab('SHADOW Intel');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry loading SHADOW queue' }));
+    await waitFor(() => expect(reads).toBe(2));
+    fireEvent.click(card('case_1').getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(reads).toBe(3));
+    expect(card('case_1').queryByText('Checking…')).not.toBeNull();
+
+    await act(async () => { before.open(); });
+    expect(card('case_1').queryByText('Checking…')).not.toBeNull();
+    expect(card('case_1').queryByRole('button', { name: 'Approve' })).toBeNull();
+
+    await act(async () => { after.open(); });
+    await waitFor(() => expect(card('case_1').queryByRole('button', { name: 'Approve' })).not.toBeNull());
+  });
+
+  test('a re-read that never answers ends at 15 seconds, and the card says what to do', async () => {
+    let reads = 0;
+    await renderWorkspace({
+      reviewProjection: (signal) => {
+        reads += 1;
+        if (reads === 1) return Promise.resolve(jsonResponse({ queue: [pending('case_1')] }));
+        return new Promise<Response>((_, reject) => {
+          signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+        });
+      },
+      intakeReviewAction: async () => { throw new TypeError('Failed to fetch'); },
+    });
+    openTab('SHADOW Intel');
+
+    jest.useFakeTimers({ advanceTimers: true });
+    try {
+      fireEvent.click(card('case_1').getByRole('button', { name: 'Approve' }));
+      await waitFor(() => expect(screen.queryByText('Checking…')).not.toBeNull());
+      await act(async () => { jest.advanceTimersByTime(15_000); });
+      await waitFor(() => expect(screen.queryByText(/The queue could not be read again, so it is not known whether this went through\. Press Retry below/)).not.toBeNull());
+      expect(screen.queryByText('Checking…')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
     } finally {
       jest.useRealTimers();
     }

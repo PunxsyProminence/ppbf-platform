@@ -596,7 +596,7 @@ export default function MembershipsPage() {
     const { sent } = pending;
     const program = sent.program_name.trim();
     const shown = rows.find((row) => row.athlete_id === sent.athlete_id && row.program_name === program && row.status === 'active');
-    if (shown && !isSavedRow(shown, sent)) {
+    if (shown && !isSavedRow({ ...shown }, sent)) {
       // One active row per athlete and program: one with other values was
       // there already, or was changed since. The form keeps what was typed.
       setEnrollNotice({

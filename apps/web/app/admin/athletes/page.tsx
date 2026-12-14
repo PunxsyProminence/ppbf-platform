@@ -590,12 +590,15 @@ function AthleteRecordsConsoleContent() {
     const next = { ...typed };
     const moved: Array<DraftField | 'active_flag'> = [];
     const both: DraftField[] = [];
+    // The server keeps text trimmed: "Ann " typed is "Ann" on the record.
+    const same = (x: string, y: string) => x.trim() === y.trim();
     for (const field of DRAFT_FIELDS) {
-      const touched = before ? typed[field] !== before[field] : false;
-      if (!touched) next[field] = now[field];
+      const touched = before ? !same(typed[field], before[field]) : false;
+      // What was typed, once the record says the same, is the record's value.
+      if (!touched || same(typed[field], now[field])) next[field] = now[field];
       if (before && now[field] !== before[field]) {
         moved.push(field);
-        if (touched && typed[field] !== now[field]) both.push(field);
+        if (touched && !same(typed[field], now[field])) both.push(field);
       }
     }
     if (before && now.active_flag !== before.active_flag) moved.push('active_flag');
