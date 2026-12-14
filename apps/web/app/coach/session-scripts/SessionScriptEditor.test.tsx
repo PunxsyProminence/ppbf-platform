@@ -1211,6 +1211,69 @@ describe('a step with no set minutes (LIVEMIN-1)', () => {
     expect(sentBlocks.some((edit) => 'set_minutes' in edit)).toBe(false);
   });
 
+  // Reviewer A on #2751: a start alone would set the step with an end the coach never saw.
+  it('the start of a step not set cannot be typed until its end is', async () => {
+    const { sent } = setup(undefined, SPARRING);
+
+    const start = block(2).getByLabelText('Starts at minute');
+    expect(start).toHaveAttribute('readonly');
+    type(start, '18');
+    expect(minutes(2)).toEqual(['20', '']);
+    type(block(2).getByLabelText('Ends at minute'), '45');
+    expect(block(2).getByLabelText('Starts at minute')).not.toHaveAttribute('readonly');
+    type(block(2).getByLabelText('Starts at minute'), '18');
+    await act(async () => save());
+
+    expect((sent().blocks as unknown[])[0]).toEqual({ block_id: 'blk-s', block_label: 'Sparring', start_offset_min: 18, end_offset_min: 45, set_minutes: true });
+  });
+
+  // Reviewer A on #2751: whatever is edited in between, the plan shown depends only on the ends typed now.
+  it('an end typed after other edits moves the same steps by the same amount; the nested step never moves', () => {
+    setup(undefined, SPARRING);
+    const end = () => block(2).getByLabelText('Ends at minute');
+
+    type(end(), '2');
+    type(block(4).getByLabelText('Title'), 'Bag work, heavy');
+    type(block(4).getByLabelText('Ends at minute'), '35');
+    type(end(), '22');
+    expect(minutes(3)).toEqual(['20', '']);
+    expect(minutes(4)).toEqual(['22', '32']);
+    type(end(), '');
+    expect(block(2).getByText('You set the time. Type the minute it ends to set its time.')).toBeInTheDocument();
+    expect(minutes(4)).toEqual(['25', '35']);
+  });
+
+  it('a step the coach retimes after it moved keeps the coach\'s minutes when the end is cleared', () => {
+    setup(undefined, SPARRING);
+
+    type(block(2).getByLabelText('Ends at minute'), '45');
+    type(block(4).getByLabelText('Ends at minute'), '55');
+    expect(minutes(4)).toEqual(['45', '55']);
+    type(block(2).getByLabelText('Ends at minute'), '');
+    expect(minutes(4)).toEqual(['25', '35']);
+  });
+
+  it('two steps not set in a row: each typed end moves what follows it, in any order of typing', () => {
+    const TWO = {
+      ...SCRIPT,
+      blocks: [
+        { block_id: 'blk-a', block_order: 1, block_label: 'Sparring A', start_offset_min: 20, end_offset_min: 25, minutes_set: false, contact_level: 'controlled_sparring' },
+        { block_id: 'blk-c', block_order: 2, block_label: 'Sparring B', start_offset_min: 25, end_offset_min: 30, minutes_set: false, contact_level: 'controlled_sparring' },
+        { block_id: 'blk-b', block_order: 3, block_label: 'Bag work', start_offset_min: 30, end_offset_min: 38, minutes_set: true, contact_level: 'none' },
+      ],
+    } as unknown as SessionScriptWithDetail;
+    setup(undefined, TWO);
+
+    type(block(1).getByLabelText('Ends at minute'), '30');
+    expect(minutes(2)).toEqual(['30', '']);
+    expect(minutes(3)).toEqual(['35', '43']);
+    type(block(2).getByLabelText('Ends at minute'), '40');
+    expect(minutes(3)).toEqual(['40', '48']);
+    type(block(1).getByLabelText('Ends at minute'), '28');
+    expect(minutes(2)).toEqual(['28', '40']);
+    expect(minutes(3)).toEqual(['40', '48']);
+  });
+
   it('a block added after a step not set starts at its placeholder end and moves with the rest when that end is typed', async () => {
     const LAST_UNSET = {
       ...SCRIPT,
