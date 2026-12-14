@@ -240,6 +240,11 @@
 .cb-check { display: flex; flex-direction: column; gap: 2px; border-left: 6px solid #ff9c90; padding: 2px 0 2px 18px; font-size: 30px; font-weight: 600; line-height: 1.3; color: #fff; }
 .cb-check b { color: #ffb7ad; font-size: 22px; line-height: 1.2; }
 .cb-check .cb-chalk-btn { align-self: flex-start; margin-top: 4px; }
+/* A failed check: the last known line is smaller (its names are also in the header tag), and Try again sits beside the words. */
+.cb-check--failed { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: center; }
+.cb-check--failed > :not(.cb-chalk-btn) { grid-column: 1; }
+.cb-check--failed .cb-chalk-btn { grid-column: 2; grid-row: 1 / span 4; align-self: center; margin: 0; }
+.cb-check__known { font-size: 22px; line-height: 1.25; }
 
 /* ---- new alert row, under the header ---- */
 .cb-alert { display: flex; align-items: center; gap: 14px; background: #e9dcb8 var(--cb-pic-paper) 10% 60% / 800px auto; color: var(--cb-ink); border-left: 14px solid var(--cb-red); }

@@ -90,11 +90,11 @@ export function CheckBeforeContact({ state, onRetry }: { state: CheckState; onRe
     const stopped = what === 'holds' ? (state.read?.stopped ?? []) : [];
     const held = what === 'restrictions' ? (state.read?.held ?? []) : [];
     return (
-      <div className="cb-check" role="status">
+      <div className="cb-check cb-check--failed" role="status">
         {stopped.length ? <span>{`${GLYPH.stop} ${W.noSparring}: ${stopped.join(', ')}`}</span> : null}
         {held.length ? <span>{`${GLYPH.hold} ${W.holdYourCall}: ${held.join(', ')}`}</span> : null}
         <b>{state.lastKnown ? W.checkFailed[what] : W.neverRead[what]}</b>
-        {state.lastKnown ? <span>{lastKnownText(state.lastKnown, what)}</span> : null}
+        {state.lastKnown ? <span className="cb-check__known">{lastKnownText(state.lastKnown, what)}</span> : null}
         {onRetry ? (
           <button type="button" className="cb-chalk-btn" onClick={onRetry}>
             {W.tryAgain}

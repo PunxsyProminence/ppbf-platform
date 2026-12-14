@@ -164,6 +164,8 @@ describe('Check before contact', () => {
   it('a failed read keeps the last known names, says it could not check, and offers Try again only when it retries', () => {
     const { unmount } = render(<CheckBeforeContact state={{ kind: 'failed', what: 'both', lastKnown: KNOWN }} onRetry={PRESS} />);
     expect(screen.getByRole('status')).toHaveTextContent('Could not check holds and restrictionsLast known 5:42 PM: ▲ No sparring: Dee; ‖ Training hold, your call: JaxTry again');
+    expect(screen.getByRole('status')).toHaveClass('cb-check--failed'); // the compact layout: Try again beside the words, the last known line smaller
+    expect(screen.getByText(/^Last known 5:42 PM/)).toHaveClass('cb-check__known');
     unmount();
     render(<CheckBeforeContact state={{ kind: 'failed', what: 'both', lastKnown: null }} />);
     expect(screen.getByRole('status')).toHaveTextContent(/^Holds and restrictions not read\. Check before contact\.$/);
