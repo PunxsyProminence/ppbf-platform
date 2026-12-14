@@ -120,6 +120,13 @@ export const W = {
     notYourAthlete: 'Not your athlete',
     registerUnavailable: 'Register unavailable',
     registerLoading: 'Loading the register',
+    /* Marked present today, not counted on the floor (CHALKBOARD-1 PR b3, OD-2026-11-25-002): the first only
+       when the schedule shows the present mark on a class not yet started; the day's record says no more. */
+    checkedInNotStarted: 'Checked in, class not started',
+    markedPresent: 'Marked present today',
+    /* Who is on the floor not read yet, or never answered: the tag claims neither side. */
+    floorLoading: 'Still reading',
+    floorUnavailable: 'Not read',
   },
   nobodyDue: 'Nobody is due today. Anyone who walks in shows up here.',
 

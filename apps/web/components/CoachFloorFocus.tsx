@@ -25,6 +25,7 @@ import {
   type ClockFace,
   type DialReading,
 } from './class-board';
+import type { FloorRead } from './OnTheFloorStaffLine';
 import { fetchTieableClasses } from './SessionClassPicker';
 
 /**
@@ -170,8 +171,10 @@ export interface CoachFloorFocusProps {
   readonly stepsReading?: boolean;
   /** Today's register (GET /api/pilot/coach/attendance-today): the last good read, kept when a later one fails. */
   readonly register?: RegisterRead;
-  /** The here marks of the live session (GET .../runs/{id}/athletes); null with no live session. */
-  readonly runHere?: RunHereRead | null;
+  /** Who is on the floor (GET /api/pilot/on-the-floor, the workspace's one read): Here, its order and the count. */
+  readonly floor?: FloorRead;
+  /** Present marks on today's classes the schedule reply holds (a coach's own classes), not cancelled, with each class's start. */
+  readonly todayPresent?: readonly { readonly athleteId: string; readonly startAt: string }[];
   /** The class the board shows: the live session's, or the coach's next one today. */
   readonly shownClass?: ShownClass | null;
   /** The live session as last read; null with none. */
@@ -180,7 +183,7 @@ export interface CoachFloorFocusProps {
   readonly accountRead?: 'loading' | 'loaded' | 'failed';
   /** The plan whose steps the board shows, as last read (the same read as `stepsBoard`). */
   readonly stepsPlan?: BoardPlan | null;
-  /** The strip's Try again: reads again whatever failed (the session, the register and readiness, the schedule, the account). */
+  /** The strip's Try again: reads again whatever failed (the session, the register and readiness, the schedule, the account, the floor). */
   readonly onRetryReads?: () => void;
   /** Those reads are still out: the strip's button says "Trying again..." and is off. */
   readonly readsRetrying?: boolean;
@@ -199,10 +202,6 @@ export interface RegisterRead {
     readonly covered: ReadonlySet<string>;
   } | null;
 }
-export interface RunHereRead {
-  readonly state: 'loading' | 'loaded' | 'failed';
-  readonly ids: ReadonlySet<string>;
-}
 export interface ShownClass {
   readonly id: string;
   readonly title: string;
@@ -214,6 +213,8 @@ export interface ShownClass {
   readonly registeredCount: number | null;
   /** Who is registered for it; null when the schedule did not say. */
   readonly registered: ReadonlySet<string> | null;
+  /** Its own register marks from the schedule reply; null or absent when the schedule did not say. */
+  readonly marks?: ReadonlyMap<string, RegisterMark> | null;
 }
 export interface LiveRead {
   readonly currentBlockId: string | null;
@@ -241,7 +242,7 @@ const HOME = {
   backToPlan: 'Back to the plan',
   noRoster: 'No athletes are on the roster.',
   failed: {
-    register: 'the register', readiness: 'readiness', session: 'whether a session is running', here: "the session's here marks",
+    register: 'the register', readiness: 'readiness', session: 'whether a session is running', floor: 'who is on the floor',
     classes: "today's classes", account: 'which classes are yours',
   },
   /** With only another coach's class still to come (the class list has no sentence for it). */
@@ -320,7 +321,8 @@ export default function CoachFloorFocus({
   onRetrySteps,
   stepsReading = false,
   register = { state: 'loading', last: null },
-  runHere = null,
+  floor = { state: 'loading', last: null },
+  todayPresent = [],
   shownClass = null,
   liveRead = null,
   stepsPlan = null,
@@ -403,10 +405,13 @@ export default function CoachFloorFocus({
   useEffect(() => {
     if (readingsOpen) listHeading.current?.focus();
     else if (wasOpen.current) {
-      const dial = dials.current?.querySelector('button');
-      // A session that started while the list was open hides the dials on the phone: then the other button.
-      if (openedBy.current === 'dial' && dial && (dial.checkVisibility?.() ?? true)) dial.focus();
-      else moreButton.current?.focus();
+      /* Back to what opened it, or else to the other one: a session that started while the list was open
+         hides the dials on the phone, and a tablet hides the button (the dial opens the same list), also
+         when the list was opened on a phone and the tablet was then turned. */
+      const dial = dials.current?.querySelector('button') ?? null;
+      const shown = (el: HTMLElement | null) => !!el && (el.checkVisibility?.() ?? true);
+      const order = openedBy.current === 'dial' ? [dial, moreButton.current] : [moreButton.current, dial];
+      (order.find(shown) ?? order[0])?.focus();
     }
     wasOpen.current = readingsOpen;
   }, [readingsOpen]);
@@ -416,9 +421,10 @@ export default function CoachFloorFocus({
     setReadingsOpen((open) => !open);
   };
 
-  // "Starts in 12 minutes" is said at this minute: the board draws it again each half minute, before a class only.
+  /* "Starts in 12 minutes" is said at this minute: the board draws it again each half minute, before a class,
+     and while a tag says "Checked in, class not started" (it stops saying it once the class has started). */
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const counting = !sessionLive && shownClass !== null;
+  const counting = (!sessionLive && shownClass !== null) || todayPresent.some((mark) => Date.parse(mark.startAt) > nowMs);
   useEffect(() => {
     if (!counting) return undefined;
     const tick = () => setNowMs(Date.now());
@@ -445,7 +451,7 @@ export default function CoachFloorFocus({
       ? 'Readiness not read'
       : readinessState === 'loading'
         ? 'Checking readiness'
-        : notValidatedReadings === 0 ? 'fresh check-ins' : `fresh check-ins, ${notValidatedReadings} not validated`;
+        : notValidatedReadings === 0 ? 'fresh check-ins' : `${notValidatedReadings} not validated`;
   const readingsDial: DialReading = readinessRead
     ? { state: 'read', value: withReading, of: athletes.length }
     : athletesState === 'loading' || (rosterRead && readinessState === 'loading') ? { state: 'loading' } : { state: 'notRead' };
@@ -458,53 +464,77 @@ export default function CoachFloorFocus({
     : (classesKnown && !sessionLive) || liveRead?.openGym ? { state: 'none' }
     : classBoard?.state === 'loading' || accountRead === 'loading' ? { state: 'loading' } : { state: 'notRead' };
 
-  /* THE RACK. A tag is on Here when either saved mark says so (OD-2026-11-21-006, "C: Either one"):
-     today's register, or the live session's here mark. Its other side says what the register says. */
+  /* THE RACK (CHALKBOARD-1 PR b3). Here, its order and the count come only from who is on the floor
+     (GET /api/pilot/on-the-floor), the gym's one answer under OD-2026-11-25-002: a family's own check-in
+     counts from its class's start, a staff mark from when it is written, and on a session tied to a
+     class a later Absent or Excused takes the child off. The other side of a tag says what the register
+     and the schedule reply say. */
+  const floorNames = floor.last;
+  const onFloor = new Set((floorNames ?? []).map((athlete) => athlete.athlete_id));
+  // After a good read, a failed one keeps each tag's last good side, "Last known".
+  const floorOld = floor.state === 'failed';
   const registerMarks = register.last;
   const scheduleOld = !!classBoard?.oldNote;
-  const tagOf = (athlete: FocusAthlete): { here: boolean; away: Away; lastKnown: boolean } => {
-    // A here mark kept from the last good read of the session's marks is last known too.
-    const byRun = runHere?.ids.has(athlete.id) === true;
-    const runOld = byRun && runHere?.state === 'failed';
-    if (!registerMarks) {
-      return byRun
-        ? { here: true, away: 'notHereYet', lastKnown: runOld }
-        : { here: false, away: register.state === 'loading' ? 'registerLoading' : 'registerUnavailable', lastKnown: false };
-    }
-    const lastKnown = register.state === 'failed';
-    const mark = registerMarks.marks.get(athlete.id);
-    if (mark === 'present' && !lastKnown) return { here: true, away: 'notHereYet', lastKnown: false };
-    if (byRun && !runOld) return { here: true, away: 'notHereYet', lastKnown: false };
-    if (mark === 'present' || byRun) return { here: true, away: 'notHereYet', lastKnown: true };
-    if (mark) return { here: false, away: mark, lastKnown };
-    if (!registerMarks.covered.has(athlete.id)) return { here: false, away: 'notYourAthlete', lastKnown };
-    // "Not here yet" rests on who is registered, from the schedule: an old schedule makes it last known.
+  const awayOf = (athlete: FocusAthlete): { away: Away; lastKnown: boolean } => {
+    if (!registerMarks) return { away: register.state === 'loading' ? 'registerLoading' : 'registerUnavailable', lastKnown: floorOld };
+    const lastKnown = register.state === 'failed' || floorOld;
     const registered = shownClass?.registered?.has(athlete.id) === true;
-    return { here: false, away: registered ? 'notHereYet' : 'noMarkYet', lastKnown: lastKnown || (registered && scheduleOld) };
+    /* The class shown keeps its own mark from the schedule reply. A day's Absent or Excused, with no mark of
+       the class's own, is another class's: for someone registered for this one it is "Not here yet". */
+    const own = shownClass?.marks?.get(athlete.id);
+    const day = registerMarks.marks.get(athlete.id);
+    const elsewhere = (day === 'absent' || day === 'excused') && registered && !!shownClass?.marks;
+    const mark = own ?? (elsewhere ? undefined : day);
+    if (mark === 'present') {
+      // Marked present, not counted on the floor: "class not started" only where the schedule shows it.
+      const ahead = todayPresent.some((entry) => entry.athleteId === athlete.id && Date.parse(entry.startAt) > nowMs);
+      return { away: ahead ? 'checkedInNotStarted' : 'markedPresent', lastKnown };
+    }
+    if (mark) return { away: mark, lastKnown };
+    if (!registerMarks.covered.has(athlete.id)) return { away: 'notYourAthlete', lastKnown };
+    // "Not here yet" rests on who is registered, from the schedule: an old schedule makes it last known.
+    return { away: registered ? 'notHereYet' : 'noMarkYet', lastKnown: lastKnown || (registered && scheduleOld) };
+  };
+  const tagOf = (athlete: FocusAthlete): { here: boolean; away: Away; lastKnown: boolean } => {
+    // Never answered: no tag claims Here or away.
+    if (!floorNames) return { here: false, away: floor.state === 'loading' ? 'floorLoading' : 'floorUnavailable', lastKnown: false };
+    if (onFloor.has(athlete.id)) return { here: true, away: 'notHereYet', lastKnown: floorOld };
+    return { here: false, ...awayOf(athlete) };
   };
   const tags = athletes.map((athlete) => ({ athlete, ...tagOf(athlete) }));
+  // Someone the read counts who is not on this page's roster (added since it opened) is Here too, with no press.
+  const rosterIds = new Set(athletes.map((athlete) => athlete.id));
+  const extraHere = rosterRead ? (floorNames ?? []).filter((athlete) => !rosterIds.has(athlete.athlete_id)) : [];
   const rank = (tag: (typeof tags)[number]) => (tag.here ? 0 : shownClass?.registered?.has(tag.athlete.id) ? 1 : 2);
   const racked = tags.map((tag, i) => ({ tag, i })).sort((a, b) => rank(a.tag) - rank(b.tag) || a.i - b.i).map(({ tag }) => tag);
-  // The register is the count's base; the session's marks alone are not a count of who is here.
-  const marksKnown = registerMarks !== null && (runHere == null || runHere.state !== 'loading');
-  // A count resting on a read that failed is not a count: "Not read", while each tag keeps its last known side.
-  const hereCount = rosterRead && marksKnown && register.state !== 'failed' && runHere?.state !== 'failed'
-    ? tags.filter((tag) => tag.here).length
-    : null;
+  const hereShown = racked.filter((tag) => tag.here).length;
+  const rosterTag = ({ athlete, here, away, lastKnown }: (typeof tags)[number]) => (
+    <NameTag key={athlete.id} name={athlete.name} saved={here} away={away} lastKnown={lastKnown} toggles={false} onPress={() => onSelectAthlete(athlete.id)} />
+  );
+  // Here first (the roster's, then the read's own names), then the rest. The read's names carry nothing else: no press.
+  const rackTags = rosterRead ? [
+    ...racked.slice(0, hereShown).map(rosterTag),
+    ...extraHere.map((athlete) => (
+      <NameTag key={`floor-${athlete.athlete_id}`} name={athlete.full_name} saved away="notHereYet" lastKnown={floorOld} toggles={false} />
+    )),
+    ...racked.slice(hereShown).map(rosterTag),
+  ] : [];
+  // The count is the floor read's; a failed read is "Not read", while each tag keeps its last good side.
+  const hereCount = floor.state === 'loaded' && floorNames ? floorNames.length : null;
   // Still being read, nothing failed: the loading word, not "Not read".
-  const hereLoading = hereCount === null && athletesState !== 'error' && register.state !== 'failed' && runHere?.state !== 'failed';
+  const hereLoading = floor.state === 'loading';
 
   /* WHAT COULD NOT BE READ, said once in the strip. A failed read is never "none". */
   const failed = ([
+    floor.state === 'failed' ? HOME.failed.floor : null,
     register.state === 'failed' ? HOME.failed.register : null,
     rosterRead && readinessState === 'error' ? HOME.failed.readiness : null,
     sessionState === 'error' || liveRead?.mayBeOld ? HOME.failed.session : null,
-    runHere?.state === 'failed' ? HOME.failed.here : null,
     // The title, the time, the clock, the seats and "Not here yet" come from the schedule.
     classBoard?.state === 'error' || scheduleOld ? HOME.failed.classes : null,
     accountRead === 'failed' ? HOME.failed.account : null,
   ] as (string | null)[]).filter((what): what is string => what !== null);
-  const aboutPeople = failed.some((what) => what === HOME.failed.register || what === HOME.failed.readiness || what === HOME.failed.here);
+  const aboutPeople = failed.some((what) => what === HOME.failed.register || what === HOME.failed.readiness || what === HOME.failed.floor);
   // One failure, one Try again: the strip owns it.
   const strip = failed.length > 0 ? (
     <ConnectionStrip state={{ kind: 'readFailed', what: sayList(failed), aboutPeople }} onRetry={onRetryReads} retrying={readsRetrying} />
@@ -744,17 +774,7 @@ export default function CoachFloorFocus({
           <div className="cb-side">
             {face && <Stopwatch face={face} paused={sessionLive && sessionPaused} stale={stale} />}
             <Rack here={hereCount} loading={hereLoading} empty={HOME.noRoster}>
-              {rosterRead && racked.map(({ athlete, here, away, lastKnown }) => (
-                <NameTag
-                  key={athlete.id}
-                  name={athlete.name}
-                  saved={here}
-                  away={away}
-                  lastKnown={lastKnown}
-                  toggles={false}
-                  onPress={() => onSelectAthlete(athlete.id)}
-                />
-              ))}
+              {rackTags}
             </Rack>
             {athletesState === 'loading' && <p className="cb-home__line">Loading the roster...</p>}
             {athletesState === 'error' && (

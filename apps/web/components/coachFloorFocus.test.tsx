@@ -276,9 +276,11 @@ test('a live-run read that failed is never shown as "no session"', () => {
   expect(screen.getByRole('link', { name: 'Open Session Plans' }).getAttribute('href')).toBe('/coach/session-scripts');
 });
 
-test('a roster that was not read leaves the readings dial and the rack unread', () => {
-  render(<CoachFloorFocus {...props({ athletes: [], athletesState: 'error', athletesError: 'Roster read failed.' })} />);
+test('a roster that was not read leaves the readings dial unread; the rack\'s count is the floor read\'s alone (PR b3)', () => {
+  const { rerender } = render(<CoachFloorFocus {...props({ athletes: [], athletesState: 'error', athletesError: 'Roster read failed.' })} />);
   expect(dial('Readings').getAttribute('aria-label')).toBe('Readings: could not be read. Roster not read.');
+  expect(screen.getByRole('region', { name: "Who's here: still reading." })).toBeTruthy();
+  rerender(<CoachFloorFocus {...props({ athletes: [], athletesState: 'error', athletesError: 'Roster read failed.', floor: { state: 'failed', last: null } })} />);
   expect(screen.getByRole('region', { name: "Who's here: Not read" })).toBeTruthy();
 });
 
@@ -306,7 +308,7 @@ test('an unvalidated check-in is counted and said as "Not validated", never as a
       })}
     />,
   );
-  expect(dial('Readings').getAttribute('aria-label')).toBe('Readings: 2 of 3. fresh check-ins, 1 not validated.');
+  expect(dial('Readings').getAttribute('aria-label')).toBe('Readings: 2 of 3. 1 not validated.');
   openReadings();
   expect(screen.getByRole('button', { name: 'Marcus Bell: readiness Not validated' })).toBeTruthy();
 });
@@ -318,7 +320,7 @@ test('an athlete on the roster who is not this coach\'s is marked so', () => {
 });
 
 test('an empty roster reads 0 of 0 with the needle at rest, and the rack says nobody is on the roster', () => {
-  render(<CoachFloorFocus {...props({ athletes: [], register: { state: 'loaded', last: { marks: new Map(), covered: new Set() } } })} />);
+  render(<CoachFloorFocus {...props({ athletes: [], register: { state: 'loaded', last: { marks: new Map(), covered: new Set() } }, floor: { state: 'loaded', last: [] } })} />);
   expect(dial('Readings').getAttribute('aria-label')).toBe('Readings: 0 of 0. fresh check-ins.');
   expect((dial('Readings').querySelector('.cb-dial__needle') as HTMLElement).style.transform).toBe('rotate(-90deg)');
   expect(screen.getAllByText('No athletes are on the roster.').length).toBeGreaterThan(0);
@@ -395,7 +397,7 @@ test('a band or an unvalidated staff reading still wins over a check-in, and onl
   expect(screen.getByRole('button', { name: 'Ada Rivera: readiness Green' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Marcus Bell: readiness Not validated' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Sam Ortiz: readiness Checked in' })).toBeTruthy();
-  expect(dial('Readings').getAttribute('aria-label')).toBe('Readings: 3 of 3. fresh check-ins, 1 not validated.');
+  expect(dial('Readings').getAttribute('aria-label')).toBe('Readings: 3 of 3. 1 not validated.');
 });
 
 describe('an athlete an admin marked inactive', () => {
