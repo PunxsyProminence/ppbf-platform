@@ -121,7 +121,7 @@ function jsonResponse(body: unknown, ok = true): Response {
 }
 
 describe('the board in the coach workspace', () => {
-  let schedule: Array<() => Promise<Response>>;
+  let schedule: Array<(url: string) => Promise<Response>>;
   let scheduleCalls: number;
   let scheduleUrls: string[];
   let accountFails: boolean;
@@ -145,7 +145,7 @@ describe('the board in the coach workspace', () => {
         const next = schedule[Math.min(scheduleCalls, schedule.length - 1)];
         scheduleCalls += 1;
         scheduleUrls.push(url);
-        return next();
+        return next(url);
       }
       if (url.includes('/api/pilot/auth/session')) {
         if (accountPending) return accountPending;
@@ -278,11 +278,11 @@ describe('the board in the coach workspace', () => {
     expect(scheduleCalls).toBeGreaterThanOrEqual(2);
   });
 
-  it('asks for today\'s gym day on, and after gym midnight for the new day (SCHEDWIN-1)', async () => {
+  it('asks from the gym day before today, and after gym midnight from the day before the new one (SCHEDWIN-1)', async () => {
     schedule = [async () => jsonResponse({ classes: [cls('a', '15:00', '16:00')] })];
     await mount();
     expect(scheduleUrls).toHaveLength(1);
-    expect(scheduleUrls[0]).toMatch(/\/api\/pilot\/scheduler\?from=2026-12-14$/);
+    expect(scheduleUrls[0]).toMatch(/\/api\/pilot\/scheduler\?from=2026-12-13$/);
     await act(async () => {
       await jest.advanceTimersByTimeAsync(61 * 60 * 1000);
     });
@@ -290,8 +290,40 @@ describe('the board in the coach workspace', () => {
     await act(async () => {
       await jest.advanceTimersByTimeAsync(14 * 60 * 60 * 1000);
     });
-    expect(scheduleUrls.at(-1)).toMatch(/\/api\/pilot\/scheduler\?from=2026-12-15$/);
-    expect(scheduleUrls.every((url) => /\?from=2026-12-1[45]$/.test(url))).toBe(true);
+    expect(scheduleUrls.at(-1)).toMatch(/\/api\/pilot\/scheduler\?from=2026-12-14$/);
+    expect(scheduleUrls.every((url) => /\?from=2026-12-1[34]$/.test(url))).toBe(true);
+  });
+
+  it('a live session tied to a class that ended before gym midnight keeps its title and seats after the midnight re-read', async () => {
+    // 23:50 at the gym on 14 Dec; the class ran 22:00-23:30 and its session is still live.
+    jest.setSystemTime(Date.parse('2026-12-15T04:50:00Z'));
+    const late = {
+      ...cls('late', '15:00', '16:00'),
+      start_at: '2026-12-15T03:00:00Z',
+      end_at: '2026-12-15T04:30:00Z',
+      capacity: 12,
+      registered_count: 3,
+    } as BoardClassInput;
+    // As the server answers a from= read: only classes that end after that gym day began.
+    schedule = [async (url) => {
+      const from = /from=(\d{4}-\d{2}-\d{2})/.exec(url)?.[1];
+      const dayStart: Record<string, number> = { '2026-12-13': Date.parse('2026-12-13T05:00:00Z'), '2026-12-14': Date.parse('2026-12-14T05:00:00Z'), '2026-12-15': Date.parse('2026-12-15T05:00:00Z') };
+      const after = from ? dayStart[from] : -Infinity;
+      return jsonResponse({ classes: [late].filter((item) => Date.parse(item.end_at) > after) });
+    }];
+    runsReply = async () => jsonResponse({
+      run: { run_id: 'r1', script_id: null, script_version: null, started_at: '2026-12-15T03:00:00Z', elapsed_seconds: 6600, is_paused: false, athletes_present: null, delivered_on: '2026-12-14', show_on_wall: false, class_id: 'late' },
+    });
+    await mount();
+    expect(screen.getByRole('heading', { level: 2, name: 'Class late' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Seats: 3 of 12.' })).toBeInTheDocument();
+    // Past midnight at the gym (05:00Z): the board's own timer reads again.
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(11 * 60 * 1000);
+    });
+    expect(scheduleUrls.at(-1)).toMatch(/\?from=2026-12-14$/);
+    expect(screen.getByRole('heading', { level: 2, name: 'Class late' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Seats: 3 of 12.' })).toBeInTheDocument();
   });
 
   it('reads again every ten minutes while in view, and not while hidden', async () => {

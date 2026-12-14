@@ -55,6 +55,7 @@ import {
   formatGymDay,
   formatGymTimeOfDay,
   gymDayIso,
+  addGymDays,
 } from '@/src/lib/gymTime';
 import { formatCalendarDay } from '@/lib/calendarDay';
 import {
@@ -1913,10 +1914,11 @@ export default function CoachWorkspace() {
     const seq = ++scheduleReadSeq.current;
     setScheduleReading(true);
     try {
-      // Today's gym day on (SCHEDWIN-1): every class the board draws ends after today began. Worked
-      // out at each read, so the read after gym midnight asks for the new day; no limit if the day
-      // cannot be told, never an empty one.
-      const day = gymDayIso();
+      // From the gym day before today (SCHEDWIN-1; Overwatch on #2791): a live session's class is
+      // looked up in this answer (stepsTarget, shownClass), and a session tied to an evening class
+      // can still run after gym midnight, when its class ended before today began. Worked out at
+      // each read with gym days, never minus 24 hours; no limit if the day cannot be told.
+      const day = gymDayIso(addGymDays(new Date(), -1));
       const response = await fetch(`${apiBase()}/api/pilot/scheduler${day ? `?from=${day}` : ''}`, {
         method: 'GET',
         credentials: 'include',
