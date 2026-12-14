@@ -70,6 +70,8 @@ It puts them on the before view of the coach home as well as on the running boar
 - The same role checks and the same athletes as the lists it replaces. It carries names and kinds only. Pain-report notes are not in its answer (OD-2026-11-23-006), not just left off the screen.
 - A new route, so it goes on the API list that the tests check.
 
+**Readings on the phone.** The readiness words are in the list the Readings dial opens, not on the name tags (asked of the owner for the morning). The design hides the dials on a phone while a class runs, so give that list another way in there, such as a line in what opens from the clock bar.
+
 **Done when (PR c).**
 - What needs the coach is on the running board: new alerts, family reports and escalations included, the red bag's count, "Check before contact", and the yellow strip. A coach who stays on this page for an hour misses nothing that the coach home would have shown. Opening an alert does not clear it; Handled does.
 - The coach home, opened during the class, shows the running step and the way back, and offers no Start for it.
