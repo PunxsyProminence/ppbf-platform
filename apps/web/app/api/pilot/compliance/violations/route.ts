@@ -2,9 +2,11 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { assertActorCanAccessAthlete } from '@/src/server/pilot/access';
 import { organizationActionableRoster } from '@/src/server/pilot/coachAthleteRoster';
+import { roleEquals } from '@/src/server/pilot/roleAlias';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import {
   ComplianceViolationAlreadyFiledError,
+  type ComplianceViolationPosition,
   type ComplianceViolationTransition,
   createComplianceViolation,
   FILM_STUDY_PROPOSAL_SOURCE,
@@ -37,6 +39,49 @@ async function auditViolationEvent(event: Parameters<typeof writePilotAuditEvent
   }
 }
 
+const SEVERITIES = new Set(['critical', 'high', 'medium', 'low']);
+const POSITION_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
+// An id is a bound value, never part of the SQL text, so any shape is safe to
+// carry. A strict pattern would make the route refuse a position it handed
+// out itself for a row whose id has another shape.
+const MAX_ID_LENGTH = 200;
+
+// Postgres text cannot hold a NUL, so a bound value carrying one fails as a
+// 500; no stored id has one.
+const validId = (value: string) => value.length > 0 && value.length <= MAX_ID_LENGTH && !value.includes('\u0000');
+
+function readId(raw: string | null, field: string): string | undefined {
+  if (raw === null) return undefined;
+  if (!validId(raw)) {
+    throw new Error(`Unsupported ${field}: expected an id of 1 to ${MAX_ID_LENGTH} characters`);
+  }
+  return raw;
+}
+
+// `before` is the place to read on from, as this route handed it out in
+// next_before: the exact instant (microseconds kept), a "|", and the id.
+// Split at the FIRST "|", so an id may contain one. The instant must come
+// back the same to the second: Node rolls 2026-02-31 over to March 3, which
+// Postgres would then refuse with a 500. Year 0000 is valid to Node and out
+// of range to Postgres, so the year starts at 0001.
+function readPosition(raw: string | null): ComplianceViolationPosition | undefined {
+  if (raw === null) return undefined;
+  const bar = raw.indexOf('|');
+  const createdAt = bar === -1 ? '' : raw.slice(0, bar);
+  const violationId = bar === -1 ? '' : raw.slice(bar + 1);
+  const parsed = POSITION_INSTANT.test(createdAt) ? new Date(createdAt) : null;
+  if (
+    !parsed
+    || Number.isNaN(parsed.getTime())
+    || parsed.toISOString().slice(0, 19) !== createdAt.slice(0, 19)
+    || createdAt.startsWith('0000')
+    || !validId(violationId)
+  ) {
+    throw new Error('Unsupported before: expected the next_before value this list handed out');
+  }
+  return { createdAt, violationId };
+}
+
 export async function GET(request: NextRequest) {
   try {
     const principal = await requirePrincipal(request);
@@ -48,15 +93,27 @@ export async function GET(request: NextRequest) {
     if (limit === null) {
       return NextResponse.json({ error: 'Invalid limit parameter' }, { status: 400 });
     }
+    const severity = request.nextUrl.searchParams.get('severity');
+    if (severity !== null && !SEVERITIES.has(severity)) {
+      throw new Error('Unsupported severity: expected "critical", "high", "medium", or "low"');
+    }
+    const before = readPosition(request.nextUrl.searchParams.get('before'));
+    const violationId = readId(request.nextUrl.searchParams.get('violation_id'), 'violation_id');
 
     if (athleteId) {
       await assertActorCanAccessAthlete(principal, athleteId);
     }
 
-    const violations = await getOrganizationViolations(principal.organizationId, {
+    const read = await getOrganizationViolations(principal.organizationId, {
       athleteId: athleteId || undefined,
       status: status || undefined,
-      limit,
+      severity: severity ?? undefined,
+      violationId,
+      before,
+      register: true,
+      // One row past the cap: whether it came back is whether there is an
+      // older page, without a count.
+      limit: limit + 1,
       // A coach's unfiltered list: every live athlete of their own gym, the
       // set the access gate admits (OD-2026-10-11-007; COACHREACH-1). A list,
       // not "no list": the admin view keeps a deleted athlete's open
@@ -67,11 +124,26 @@ export async function GET(request: NextRequest) {
     });
 
     // `limit` travels with the rows because this read is capped and ordered
-    // `created_at desc`: what comes back is the newest slice of the register,
-    // not the register. Callers were computing totals and severity counts off
-    // it and labelling them as the whole record. Naming the applied cap is
-    // what lets a screen say which window its figures cover.
-    return NextResponse.json({ items: violations, limit });
+    // newest first: what comes back is one page of the register, not the
+    // register. Naming the applied cap is what lets a screen say which window
+    // its figures cover. next_before is where the next page starts, as exact
+    // text, or null when there is no older row in this view.
+    const page = read.slice(0, limit);
+    const last = page[page.length - 1];
+    const nextBefore = read.length > limit && last?.position_at
+      ? `${last.position_at}|${last.violation_id}`
+      : null;
+    // The position leaves only as next_before. The Film Study flag is for the
+    // admin's register only: a coach's roster is wider than the athletes whose
+    // Film Study proposals they may read.
+    const filmStudyShown = roleEquals(principal.role, 'organization_admin');
+    const items = page.map((row) => {
+      const copy = { ...row };
+      delete copy.position_at;
+      if (!filmStudyShown) delete copy.filed_from_film_study;
+      return copy;
+    });
+    return NextResponse.json({ items, limit, next_before: nextBefore });
   } catch (error) {
     return jsonError(error);
   }

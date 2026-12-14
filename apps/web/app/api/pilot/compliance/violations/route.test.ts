@@ -121,10 +121,10 @@ describe('GET /api/pilot/compliance/violations', () => {
     expect(mockAthleteIdsForCoach).not.toHaveBeenCalled();
     expect(mockQuery).toHaveBeenCalledTimes(1);
     const [sql, params] = mockQuery.mock.calls[0] as [string, unknown[]];
-    expect(sql).toContain('athlete_id = any($2::text[])');
+    expect(sql).toContain('athlete_id = any($3::text[])');
     expect(sql).not.toContain('coach_id');
     expect(params[0]).toBe('org-1');
-    expect(params[1]).toEqual(['ath-own', 'ath-unassigned']);
+    expect(params[2]).toEqual(['ath-own', 'ath-unassigned']);
   });
 
   test("COACHREACH-1: a coach's list is read for the principal's own organization only", async () => {
@@ -136,7 +136,7 @@ describe('GET /api/pilot/compliance/violations', () => {
     expect(mockRoster).toHaveBeenCalledWith('org-2');
     const [, params] = mockQuery.mock.calls[0] as [string, unknown[]];
     expect(params[0]).toBe('org-2');
-    expect(params[1]).toEqual(['ath-7']);
+    expect(params[2]).toEqual(['ath-7']);
   });
 
   test('unfiltered organization_admin request is org-wide, not coach-scoped', async () => {
@@ -164,7 +164,8 @@ describe('GET /api/pilot/compliance/violations', () => {
       mockQuery.mockResolvedValueOnce([]);
       const res = await GET(getRequest('limit=100000'));
       expect(res.status).toBe(200);
-      expect(mockQuery).toHaveBeenCalledWith(expect.anything(), expect.arrayContaining([100]));
+      expect(mockQuery).toHaveBeenCalledWith(expect.anything(), expect.arrayContaining([101]));
+      expect((await res.json()).limit).toBe(100);
     });
 
     test('missing limit falls back to the default', async () => {
@@ -172,7 +173,150 @@ describe('GET /api/pilot/compliance/violations', () => {
       mockQuery.mockResolvedValueOnce([]);
       const res = await GET(getRequest());
       expect(res.status).toBe(200);
-      expect(mockQuery).toHaveBeenCalledWith(expect.anything(), expect.arrayContaining([50]));
+      expect(mockQuery).toHaveBeenCalledWith(expect.anything(), expect.arrayContaining([51]));
+      expect((await res.json()).limit).toBe(50);
+    });
+  });
+
+  // COMPREG-1: the register pages by position, filters severity on the
+  // server, and reads one row again after an action.
+  describe('paging, severity and one row (COMPREG-1)', () => {
+    const asAdmin = () => mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'organization_admin' }));
+    const row = (id: string, positionAt: string, extra: Record<string, unknown> = {}) => ({
+      violation_id: id,
+      rule_id: 'rule-1',
+      athlete_id: 'ath-1',
+      severity: 'high',
+      status: 'new',
+      created_at: new Date(positionAt),
+      position_at: positionAt,
+      filed_from_film_study: false,
+      ...extra,
+    });
+
+    test('a full page hands out the last row\u2019s exact position as next_before, and never sends position_at itself', async () => {
+      asAdmin();
+      mockQuery.mockResolvedValueOnce([
+        row('v3', '2026-08-10T00:00:00.000300Z'),
+        row('v2', '2026-08-10T00:00:00.000200Z'),
+        row('v1', '2026-08-10T00:00:00.000100Z'),
+      ]);
+      const res = await GET(getRequest('limit=2'));
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.items.map((item: { violation_id: string }) => item.violation_id)).toEqual(['v3', 'v2']);
+      expect(body.next_before).toBe('2026-08-10T00:00:00.000200Z|v2');
+      for (const item of body.items) expect(item).not.toHaveProperty('position_at');
+      expect(mockQuery).toHaveBeenCalledWith(expect.anything(), expect.arrayContaining([3]));
+    });
+
+    // OVERWATCH, F2 decided: the flag is for the admin's register only.
+    test('the Film Study flag reaches an admin, never a coach', async () => {
+      for (const role of ['organization_admin', 'admin'] as const) {
+        mockRequirePrincipal.mockResolvedValueOnce(principal({ role }));
+        mockQuery.mockResolvedValueOnce([row('v1', '2026-08-10T00:00:00.000100Z', { filed_from_film_study: true })]);
+        const body = await (await GET(getRequest())).json();
+        expect(body.items[0].filed_from_film_study).toBe(true);
+      }
+      mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach' }));
+      mockQuery.mockResolvedValueOnce([row('v1', '2026-08-10T00:00:00.000100Z', { filed_from_film_study: true })]);
+      const res = await GET(getRequest());
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.items.map((item: { violation_id: string }) => item.violation_id)).toEqual(['v1']);
+      expect(body.items[0]).not.toHaveProperty('filed_from_film_study');
+    });
+
+    test('a short page has no next_before', async () => {
+      asAdmin();
+      mockQuery.mockResolvedValueOnce([row('v1', '2026-08-10T00:00:00.000100Z')]);
+      const body = await (await GET(getRequest('limit=2'))).json();
+      expect(body.next_before).toBeNull();
+    });
+
+    test('before is split at the first "|" and passed as bound values; an id may hold a "|"', async () => {
+      asAdmin();
+      mockQuery.mockResolvedValueOnce([]);
+      const res = await GET(getRequest(`before=${encodeURIComponent('2026-08-10T00:00:00.000200Z|odd|id')}`));
+      expect(res.status).toBe(200);
+      const [sql, params] = mockQuery.mock.calls[0] as [string, unknown[]];
+      expect(sql).toContain('(created_at, violation_id) < ($3::timestamptz, $4)');
+      expect(sql).toContain('order by created_at desc, violation_id desc');
+      expect(params[2]).toBe('2026-08-10T00:00:00.000200Z');
+      expect(params[3]).toBe('odd|id');
+    });
+
+    test.each([
+      ['no bar', '2026-08-10T00:00:00.000200Z'],
+      ['no id', '2026-08-10T00:00:00.000200Z|'],
+      ['no instant', '|v1'],
+      ['milliseconds only', '2026-08-10T00:00:00.000Z|v1'],
+      ['no zone', '2026-08-10T00:00:00.000200|v1'],
+      ['a day that does not exist', '2026-02-31T00:00:00.000000Z|v1'],
+      ['an hour that does not exist', '2026-08-10T25:00:00.000000Z|v1'],
+      ['an id too long', `2026-08-10T00:00:00.000200Z|${'x'.repeat(201)}`],
+      ['an id holding a NUL', '2026-08-10T00:00:00.000200Z|a\u0000b'],
+      ['year 0000, which Node accepts and Postgres refuses', '0000-01-01T00:00:00.000000Z|v1'],
+      ['empty', ''],
+    ])('a bad before (%s) is a 400 and reads nothing', async (_label, raw) => {
+      asAdmin();
+      const res = await GET(getRequest(`before=${encodeURIComponent(raw)}`));
+      expect(res.status).toBe(400);
+      expect(mockQuery).not.toHaveBeenCalled();
+    });
+
+    test('an id of 200 characters is accepted', async () => {
+      asAdmin();
+      mockQuery.mockResolvedValueOnce([]);
+      const res = await GET(getRequest(`before=${encodeURIComponent(`2026-08-10T00:00:00.000200Z|${'x'.repeat(200)}`)}`));
+      expect(res.status).toBe(200);
+    });
+
+    test('severity is passed to the read with status', async () => {
+      asAdmin();
+      mockQuery.mockResolvedValueOnce([]);
+      expect((await GET(getRequest('status=new&severity=critical'))).status).toBe(200);
+      const [sql, params] = mockQuery.mock.calls[0] as [string, unknown[]];
+      expect(sql).toContain('and status = $3');
+      expect(sql).toContain('and severity = $4');
+      expect(params.slice(2, 4)).toEqual(['new', 'critical']);
+    });
+
+    test.each(['urgent', 'Critical', ''])('severity=%s is a 400 and reads nothing', async (raw) => {
+      asAdmin();
+      const res = await GET(getRequest(`severity=${raw}`));
+      expect(res.status).toBe(400);
+      expect(mockQuery).not.toHaveBeenCalled();
+    });
+
+    test('violation_id reads that one row through the same scope; a coach still gets the roster list', async () => {
+      mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach' }));
+      mockRoster.mockResolvedValueOnce([{ athlete_id: 'ath-own' }]);
+      mockQuery.mockResolvedValueOnce([]);
+      expect((await GET(getRequest('violation_id=v9'))).status).toBe(200);
+      const [sql, params] = mockQuery.mock.calls[0] as [string, unknown[]];
+      expect(sql).toContain('athlete_id = any($3::text[])');
+      expect(sql).toContain('and violation_id = $4');
+      expect(params[3]).toBe('v9');
+    });
+
+    test.each(['', 'x'.repeat(201), 'a\u0000b'])('a bad violation_id (case %#) is a 400', async (raw) => {
+      asAdmin();
+      const res = await GET(getRequest(`violation_id=${encodeURIComponent(raw)}`));
+      expect(res.status).toBe(400);
+      expect(mockQuery).not.toHaveBeenCalled();
+    });
+
+    test('where the record came from is one true/false; the stored details are never selected', async () => {
+      asAdmin();
+      mockQuery.mockResolvedValueOnce([]);
+      await GET(getRequest());
+      const [sql, params] = mockQuery.mock.calls[0] as [string, unknown[]];
+      const flat = sql.replace(/\s+/g, ' ');
+      expect(flat).toContain("coalesce(details->>'source' = $2, false) as filed_from_film_study");
+      expect(params[1]).toBe('film_study_proposal');
+      expect(flat).not.toMatch(/select[^(]*\bdetails\b\s*,/);
+      expect(flat).not.toContain('details as');
     });
   });
 });

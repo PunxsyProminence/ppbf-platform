@@ -103,6 +103,25 @@ export interface ComplianceViolation {
    */
   athlete_name?: string | null;
   rule_name?: string | null;
+  /**
+   * Register read only (getOrganizationViolations with `register: true`).
+   * position_at is created_at as exact UTC text with its microseconds: a
+   * JavaScript date keeps milliseconds, so a page position built from
+   * created_at as the page received it could skip or repeat rows filed in
+   * the same millisecond. filed_from_film_study says the record was filed
+   * from a Film Study suggestion; the stored details themselves never leave.
+   */
+  position_at?: string;
+  filed_from_film_study?: boolean;
+}
+
+/**
+ * A place in the register's order (created_at desc, violation_id desc): the
+ * next page holds the rows strictly after it. createdAt is position_at text.
+ */
+export interface ComplianceViolationPosition {
+  createdAt: string;
+  violationId: string;
 }
 
 // An organization admin runs the gym and legitimately reads exact violation
@@ -586,6 +605,12 @@ export async function getOrganizationViolations(
     severity?: string;
     limit?: number;
     athleteIds?: readonly string[];
+    /** One violation, through the same organization, deletion and athlete scope. */
+    violationId?: string;
+    /** Rows after this place in the order, for "Show older". Never an offset. */
+    before?: ComplianceViolationPosition;
+    /** The register route's two extra columns, position_at and filed_from_film_study. */
+    register?: boolean;
   },
 ): Promise<ComplianceViolation[]> {
   // A deleted athlete's violation leaves once it is closed -- resolved or
@@ -605,13 +630,20 @@ export async function getOrganizationViolations(
           and named_athlete.athlete_id = pilot.compliance_violations.athlete_id) as athlete_name,
       (select named_rule.rule_name from pilot.compliance_rules named_rule
         where named_rule.organization_id = pilot.compliance_violations.organization_id
-          and named_rule.rule_id = pilot.compliance_violations.rule_id) as rule_name
+          and named_rule.rule_id = pilot.compliance_violations.rule_id) as rule_name${filters?.register
+      ? `,
+      to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as position_at,
+      coalesce(details->>'source' = $2, false) as filed_from_film_study`
+      : ''}
     from pilot.compliance_violations
     where organization_id = $1
       and (status in (${COMPLIANCE_VIOLATION_OPEN_STATUSES.map((status) => `'${status}'`).join(', ')})
            or ${athleteNotDeletedSql('pilot.compliance_violations')})
   `;
   const params: unknown[] = [organizationId];
+  if (filters?.register) {
+    params.push(FILM_STUDY_PROPOSAL_SOURCE);
+  }
 
   if (filters?.athleteId) {
     sql += ` and athlete_id = $${params.length + 1}`;
@@ -643,7 +675,20 @@ export async function getOrganizationViolations(
     params.push(filters.severity);
   }
 
-  sql += ` order by created_at desc limit $${params.length + 1}`;
+  if (filters?.violationId) {
+    sql += ` and violation_id = $${params.length + 1}`;
+    params.push(filters.violationId);
+  }
+
+  // A place in the order, not a count of rows: a row closed or filed between
+  // two reads moves no other row's place, so the next page neither skips nor
+  // repeats one. violation_id breaks ties between rows filed at one instant.
+  if (filters?.before) {
+    sql += ` and (created_at, violation_id) < ($${params.length + 1}::timestamptz, $${params.length + 2})`;
+    params.push(filters.before.createdAt, filters.before.violationId);
+  }
+
+  sql += ` order by created_at desc, violation_id desc limit $${params.length + 1}`;
   params.push(filters?.limit || 50);
 
   return query<ComplianceViolation>(sql, params);
