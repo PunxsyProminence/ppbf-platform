@@ -93,8 +93,6 @@ function refusalWords(outcome: { status: number; error: string }): string {
   return outcome.error || 'The violation was not updated.';
 }
 
-// What one row's re-read found: the row as the server has it, no row (it has
-// left this register read), or no answer.
 type RowRead = { kind: 'row'; row: ComplianceViolation } | { kind: 'gone' } | { kind: 'failed' };
 
 const athleteLabel = (v: ComplianceViolation) => v.athlete_name || v.athlete_id;
@@ -133,9 +131,9 @@ const STATUS_BADGE: Record<ComplianceViolation['status'], { rung: string; glyph:
 export default function AdminComplianceCenterPage() {
   const [violations, setViolations] = useState<ComplianceViolation[]>([]);
   const [errorMessage, setErrorMessage] = useState('');
-  // What became of an acknowledge; kept apart from errorMessage, which says
-  // the list itself could not be read and stays until a read succeeds.
-  const [actionMessage, setActionMessage] = useState('');
+  // What became of an acknowledge, said on its own card: with older pages
+  // loaded the row can be far below the header, which is only for the list.
+  const [rowMessages, setRowMessages] = useState<Map<string, string>>(new Map());
   const [isLoading, setIsLoading] = useState(true);
   const [dataAuthoritative, setDataAuthoritative] = useState(false);
   // The page size the server applied, and where the next older page starts
@@ -145,6 +143,8 @@ export default function AdminComplianceCenterPage() {
   const [nextBefore, setNextBefore] = useState<string | null>(null);
   const [olderLoading, setOlderLoading] = useState(false);
   const [olderFailed, setOlderFailed] = useState(false);
+  const olderLoadingRef = useRef(false);
+  const olderButtonRef = useRef<HTMLButtonElement | null>(null);
   // Rows whose re-read after an action did not answer: each keeps its own
   // line, and the figures say they may be out of date.
   const [unreadRows, setUnreadRows] = useState<Set<string>>(new Set());
@@ -209,6 +209,8 @@ export default function AdminComplianceCenterPage() {
   // Per-row, not a single scalar: a transition in flight on one violation
   // must never disable another row's buttons.
   const [transitioningIds, setTransitioningIds] = useState<Set<string>>(new Set());
+  // The same, read by the handlers: two quick presses send once.
+  const transitioningRef = useRef<Set<string>>(new Set());
   // Counted from the rows on screen, never held beside them.
   const metrics = useMemo(
     () => ({
@@ -297,12 +299,11 @@ export default function AdminComplianceCenterPage() {
     for (const id of ids) void rereadRow(id);
   }, [rereadRow]);
 
-  // A fresh read of the view: on entry, and each time the status tab or the
-  // severity changes. It starts a new list.
   const readView = useCallback(async (view: View) => {
     listGenRef.current += 1;
     const generation = listGenRef.current;
     listReadsOutRef.current += 1;
+    olderLoadingRef.current = false;
     setIsLoading(true);
     setOlderLoading(false);
     try {
@@ -318,6 +319,7 @@ export default function AdminComplianceCenterPage() {
         setDataAuthoritative(true);
         setOlderFailed(false);
         setUnreadRows(new Set());
+        setRowMessages(new Map());
         setErrorMessage('');
         setIsLoading(false);
       }
@@ -349,11 +351,13 @@ export default function AdminComplianceCenterPage() {
   // "Show older": the next page after the server's own position, appended.
   // A row already shown is not shown twice.
   const readOlder = async () => {
-    if (!nextBefore || olderLoading) return;
+    if (!nextBefore || olderLoadingRef.current) return;
     const generation = listGenRef.current;
     const view = viewRef.current;
     listReadsOutRef.current += 1;
+    olderLoadingRef.current = true;
     setOlderLoading(true);
+    setOlderFailed(false);
     try {
       const res = await request(violationsUrl({ status: view.status, severity: view.severity, before: nextBefore }));
       if (!res.ok) throw new Error('older read failed');
@@ -364,12 +368,14 @@ export default function AdminComplianceCenterPage() {
         setViolations((rows) => {
           const shown = new Set(rows.map((row) => row.violation_id));
           const added = more.filter((row) => !shown.has(row.violation_id));
-          // "Show older" goes away: focus to the first row it added, or to the heading.
-          if (!following) pendingFocusRef.current = added[0]?.violation_id ?? '';
+          // "Show older" goes away: focus to the first row it added, or to
+          // the heading; only if focus was on the button or nowhere.
+          const active = document.activeElement;
+          const focusFree = !active || active === document.body || active === olderButtonRef.current;
+          if (!following && focusFree) pendingFocusRef.current = added[0]?.violation_id ?? '';
           return [...rows, ...added];
         });
         setNextBefore(following);
-        setOlderFailed(false);
         setOlderLoading(false);
       }
     } catch {
@@ -378,6 +384,7 @@ export default function AdminComplianceCenterPage() {
         setOlderLoading(false);
       }
     }
+    if (generation === listGenRef.current) olderLoadingRef.current = false;
     listReadLanded();
   };
 
@@ -405,19 +412,33 @@ export default function AdminComplianceCenterPage() {
   // Never that the admin's own reason was saved: another admin may have
   // closed it.
   const recordSays = (read: RowRead, before: ComplianceViolation['status'], offerRetry: boolean): string => {
-    if (read.kind === 'failed') return 'It could not be read again. Reload to see the record.';
+    // A reload would throw away what was typed; the server refuses a second
+    // close or escalate, so trying again is safe.
+    if (read.kind === 'failed') return 'The record could not be read again. Trying again is safe.';
     if (read.kind === 'gone') return 'It is no longer on this list.';
     if (read.row.status !== before) return `The record now says ${read.row.status}.`;
     return `The record still says ${read.row.status}.${offerRetry ? ' You can try again.' : ''}`;
   };
 
-  const markTransitioning = (id: string, on: boolean) =>
+  const setRowMessage = (id: string, words: string) =>
+    setRowMessages((prev) => {
+      if ((prev.get(id) ?? '') === words) return prev;
+      const next = new Map(prev);
+      if (words) next.set(id, words);
+      else next.delete(id);
+      return next;
+    });
+
+  const markTransitioning = (id: string, on: boolean) => {
+    if (on) transitioningRef.current.add(id);
+    else transitioningRef.current.delete(id);
     setTransitioningIds((prev) => {
       const next = new Set(prev);
       if (on) next.add(id);
       else next.delete(id);
       return next;
     });
+  };
 
   const handleEscalate = async () => {
     if (!selectedViolation || sendingRef.current) return;
@@ -461,6 +482,7 @@ export default function AdminComplianceCenterPage() {
     reason = '',
   ) => {
     const isClosure = action !== 'acknowledge';
+    if (!isClosure && transitioningRef.current.has(violation.violation_id)) return;
     const note = reason.trim();
     if (isClosure) {
       if (!note) {
@@ -486,7 +508,7 @@ export default function AdminComplianceCenterPage() {
         setCloseSending(false);
         closeClosingDialog();
       } else {
-        setActionMessage('');
+        setRowMessage(violation.violation_id, '');
       }
       markTransitioning(violation.violation_id, false);
       void settleRow(violation.violation_id);
@@ -500,7 +522,7 @@ export default function AdminComplianceCenterPage() {
     const said = outcome.kind === 'refused'
       ? refusalWords(outcome)
       : 'It is not known whether this was recorded.';
-    const show = isClosure ? setNoteRefusal : setActionMessage;
+    const show = isClosure ? setNoteRefusal : (words: string) => setRowMessage(violation.violation_id, words);
     show(`${said} The violation is being read again.`);
     const read = await settleRow(violation.violation_id);
     show(outcome.kind === 'refused' ? said : `${said} ${recordSays(read, violation.status, true)}`);
@@ -553,15 +575,6 @@ export default function AdminComplianceCenterPage() {
               <div className="alert-body">
                 <p className="alert-title">Attention</p>
                 <p className="alert-msg">{errorMessage}</p>
-              </div>
-            </div>
-          ) : null}
-          {actionMessage ? (
-            <div role="alert" className="alert alert--warning">
-              <span className="alert-icon" aria-hidden="true">▲</span>
-              <div className="alert-body">
-                <p className="alert-title">Attention</p>
-                <p className="alert-msg">{actionMessage}</p>
               </div>
             </div>
           ) : null}
@@ -723,47 +736,52 @@ export default function AdminComplianceCenterPage() {
                       {v.filed_from_film_study ? (
                         <p className="t-body mt-[var(--s3)]">Filed from a Film Study suggestion</p>
                       ) : null}
+                      {rowMessages.has(v.violation_id) ? (
+                        <p role="alert" className="t-body mt-[var(--s2)]">{rowMessages.get(v.violation_id)}</p>
+                      ) : null}
                       {unreadRows.has(v.violation_id) ? (
                         <p className="t-muted mt-[var(--s2)]">Its current state could not be read. Reload to see it.</p>
                       ) : null}
                     </div>
-                    {/* Only the actions the server will accept from this
+                    {/* aria-disabled, not disabled, while this row's send is
+                        out: a disabled button drops focus to the page body.
+                        Only the actions the server will accept from this
                         row's current state. resolved and dismissed are
                         terminal: no buttons. An escalated violation comes
                         back down by being resolved, never dismissed. */}
                     <div className="flex flex-col items-end gap-[var(--s2)]">
                       {v.status === 'new' ? (
                         <button
-                          onClick={() => void transitionViolation(v, 'acknowledge')}
-                          disabled={transitioningIds.has(v.violation_id)}
-                          className="btn--lever min-h-[44px] disabled:opacity-50"
+                          onClick={() => { if (!transitioningRef.current.has(v.violation_id)) void transitionViolation(v, 'acknowledge'); }}
+                          aria-disabled={transitioningIds.has(v.violation_id)}
+                          className="btn--lever min-h-[44px] aria-disabled:opacity-50"
                         >
                           Acknowledge
                         </button>
                       ) : null}
                       {v.status === 'new' || v.status === 'acknowledged' ? (
                         <button
-                          onClick={() => setSelectedViolation(v)}
-                          disabled={transitioningIds.has(v.violation_id)}
-                          className="btn--lever min-h-[44px] disabled:opacity-50"
+                          onClick={() => { if (!transitioningRef.current.has(v.violation_id)) setSelectedViolation(v); }}
+                          aria-disabled={transitioningIds.has(v.violation_id)}
+                          className="btn--lever min-h-[44px] aria-disabled:opacity-50"
                         >
                           Escalate
                         </button>
                       ) : null}
                       {v.status === 'acknowledged' || v.status === 'escalated' ? (
                         <button
-                          onClick={() => setClosing({ violation: v, action: 'resolve' })}
-                          disabled={transitioningIds.has(v.violation_id)}
-                          className="btn--lever min-h-[44px] disabled:opacity-50"
+                          onClick={() => { if (!transitioningRef.current.has(v.violation_id)) setClosing({ violation: v, action: 'resolve' }); }}
+                          aria-disabled={transitioningIds.has(v.violation_id)}
+                          className="btn--lever min-h-[44px] aria-disabled:opacity-50"
                         >
                           Resolve
                         </button>
                       ) : null}
                       {v.status === 'new' || v.status === 'acknowledged' ? (
                         <button
-                          onClick={() => setClosing({ violation: v, action: 'dismiss' })}
-                          disabled={transitioningIds.has(v.violation_id)}
-                          className="btn btn--ghost disabled:opacity-50"
+                          onClick={() => { if (!transitioningRef.current.has(v.violation_id)) setClosing({ violation: v, action: 'dismiss' }); }}
+                          aria-disabled={transitioningIds.has(v.violation_id)}
+                          className="btn btn--ghost"
                         >
                           Dismiss
                         </button>
@@ -780,9 +798,11 @@ export default function AdminComplianceCenterPage() {
             <div className="mt-[var(--s4)] flex flex-wrap items-center gap-[var(--s3)]">
               <button
                 type="button"
+                ref={olderButtonRef}
                 onClick={() => void readOlder()}
-                disabled={olderLoading}
-                className="btn btn--ghost disabled:opacity-50"
+                aria-disabled={olderLoading}
+                aria-busy={olderLoading}
+                className="btn btn--ghost"
               >
                 {olderLoading ? 'Reading older…' : 'Show older'}
               </button>
@@ -835,7 +855,6 @@ export default function AdminComplianceCenterPage() {
                     <option value="admin">Platform Admin</option>
                   </select>
                 </div>
-                {/* Its own answer, in the dialog, not behind it. */}
                 {escalateMessage ? (
                   <div role="alert" className="alert alert--warning alert--tight mb-[var(--s4)]">
                     <span className="alert-icon" aria-hidden="true">▲</span>

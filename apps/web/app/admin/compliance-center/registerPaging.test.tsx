@@ -666,3 +666,157 @@ describe('what an answer says, and where focus goes', () => {
     await waitFor(() => expect(document.activeElement).toBe(card));
   });
 });
+
+// OVERWATCH review at 08441dca: a disabled button drops focus to the body in
+// a real browser, so the buttons are aria-disabled and guarded by a ref.
+describe('buttons that are off while a send is out keep focus', () => {
+  test('a row’s buttons are aria-disabled, never disabled, while its send is out; a second press sends nothing', async () => {
+    const write = deferred<Response>();
+    const fetchMock = serve({
+      list: () => page([violation({ status: 'new' })]),
+      write: () => write.promise,
+      row: () => page([violation({ status: 'acknowledged' })]),
+    });
+    await renderPage();
+
+    const ack = screen.getByRole('button', { name: 'Acknowledge' });
+    ack.focus();
+    await act(async () => {
+      fireEvent.click(ack);
+    });
+    for (const name of ['Acknowledge', 'Escalate', 'Dismiss']) {
+      const button = screen.getByRole('button', { name });
+      expect(button.getAttribute('aria-disabled')).toBe('true');
+      expect(button.hasAttribute('disabled')).toBe(false);
+    }
+    expect(document.activeElement).toBe(ack);
+    await act(async () => {
+      fireEvent.click(ack);
+      fireEvent.click(screen.getByRole('button', { name: 'Escalate' }));
+    });
+    expect(fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'PATCH')).toHaveLength(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await act(async () => {
+      write.release(json({ ok: true }));
+    });
+  });
+
+  test('a close’s confirm pressed twice sends once', async () => {
+    const write = deferred<Response>();
+    const fetchMock = serve({ list: () => page([violation()]), write: () => write.promise });
+    await renderPage();
+
+    const dialog = await openClose('Resolve', WORDS);
+    await press(dialog, 'Resolve');
+    const confirm = within(dialog).getByRole('button', { name: 'Resolve' });
+    expect(confirm.getAttribute('aria-disabled')).toBe('true');
+    expect(confirm.hasAttribute('disabled')).toBe(false);
+    await press(dialog, 'Resolve');
+    expect(fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'PATCH')).toHaveLength(1);
+    await act(async () => {
+      write.release(json({ ok: true }));
+    });
+  });
+
+  test('Show older is aria-disabled while it reads, a second press sends nothing, and a retry clears the old failure', async () => {
+    const reads: Array<ReturnType<typeof deferred<Response>>> = [];
+    serve({
+      list: (params) => {
+        if (!params.get('before')) return page([violation()], '2026-08-10T00:00:00.000123Z|v1');
+        const held = deferred<Response>();
+        reads.push(held);
+        return held.promise;
+      },
+    });
+    await renderPage();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Show older' }));
+    });
+    const reading = screen.getByRole('button', { name: 'Reading older…' });
+    expect(reading.getAttribute('aria-disabled')).toBe('true');
+    expect(reading.hasAttribute('disabled')).toBe(false);
+    await act(async () => {
+      fireEvent.click(reading);
+    });
+    expect(reads).toHaveLength(1);
+    await act(async () => {
+      reads[0].release(json({}, 500));
+    });
+    expect(screen.getByText('Older violations could not be read. Try again.')).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Show older' }));
+    });
+    expect(screen.queryByText('Older violations could not be read. Try again.')).toBeNull();
+    await act(async () => {
+      reads[1].release(json({}, 500));
+    });
+    expect(screen.getByText('Older violations could not be read. Try again.')).toBeTruthy();
+  });
+
+  test('when the last older page lands, focus the admin moved elsewhere stays there', async () => {
+    const older = deferred<Response>();
+    serve({
+      list: (params) => (params.get('before')
+        ? older.promise
+        : page([violation({ status: 'new' })], '2026-08-10T00:00:00.000123Z|v1')),
+    });
+    await renderPage();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Show older' }));
+    });
+    const ack = screen.getByRole('button', { name: 'Acknowledge' });
+    ack.focus();
+    await act(async () => {
+      older.release(page([violation({ violation_id: 'v0', status: 'new' })]));
+    });
+    expect(screen.queryByRole('button', { name: 'Show older' })).toBeNull();
+    expect(document.activeElement).toBe(ack);
+  });
+});
+
+describe('what the record says, where the admin is looking', () => {
+  test('a refused Acknowledge is said on its own card, not at the top of the page', async () => {
+    serve({
+      list: () => page([
+        violation({ violation_id: 'v-a', status: 'new', athlete_name: 'First Kid' }),
+        violation({ violation_id: 'v-b', status: 'new', athlete_name: 'Second Kid' }),
+      ]),
+      write: () => json({ error: 'This violation cannot be acknowledged from its current state.' }, 409),
+      row: (id) => page([violation({ violation_id: id, status: 'new', athlete_name: id === 'v-a' ? 'First Kid' : 'Second Kid' })]),
+    });
+    await renderPage();
+
+    const second = screen.getByText('Athlete: Second Kid').closest('.mat-leather--raised') as HTMLElement;
+    await act(async () => {
+      fireEvent.click(within(second).getByRole('button', { name: 'Acknowledge' }));
+    });
+
+    await waitFor(() => expect(within(second).getByText('This violation cannot be acknowledged from its current state.')).toBeTruthy());
+    const first = screen.getByText('Athlete: First Kid').closest('.mat-leather--raised') as HTMLElement;
+    expect(within(first).queryByText(/cannot be acknowledged/)).toBeNull();
+    expect(screen.queryByText('Attention')).toBeNull();
+  });
+
+  test('a close whose answer is not known and whose row cannot be read keeps the words and says trying again is safe', async () => {
+    serve({
+      list: () => page([violation()]),
+      write: () => json({}, 503),
+      row: () => json({}, 500),
+    });
+    await renderPage();
+
+    const dialog = await openClose('Resolve', WORDS);
+    await press(dialog, 'Resolve');
+
+    await waitFor(() => expect(within(dialog).getByText(
+      'It is not known whether this was recorded. The record could not be read again. Trying again is safe.',
+    )).toBeTruthy());
+    expect(within(dialog).queryByText(/Reload/)).toBeNull();
+    expect((within(dialog).getByRole('textbox') as HTMLTextAreaElement).value).toBe(WORDS);
+    // The card keeps its own line.
+    expect(screen.getByText('Its current state could not be read. Reload to see it.')).toBeTruthy();
+  });
+});
