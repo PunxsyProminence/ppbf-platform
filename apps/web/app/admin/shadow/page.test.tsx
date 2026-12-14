@@ -1056,6 +1056,33 @@ describe('ADMINFORMS-1b: a refused or unknown Approve or Reject is shown on the 
     );
   });
 
+  // Leftover 3 (PR b): the one-case read fails but the queue read again
+  // works. The words say what that fresh read shows, from the rows it
+  // returned, or that the case is not in the part read.
+  it.each([
+    ['in the fresh read, says what the record shows', [{ ...queueEntry, status: 'approved', case_status: 'approved' }], 'It is not known whether this went through. The record shows Approved.'],
+    ['not in the fresh read, says so', [entryB], 'It is not known whether this went through. The queue was read again, and this case is not in the part read.'],
+  ])('one-case read fails, queue read works: the case %s', async (_label, fresh, words) => {
+    let reads = 0;
+    await openConsole([queueEntry], {
+      '/shadow/review-projection': async () => {
+        reads += 1;
+        if (reads === 1) return jsonResponse({ ok: true, queue: [queueEntry] });
+        // The one-case read after the lost answer fails; the queue read after it works.
+        return reads === 2 ? notOk() : jsonResponse({ ok: true, queue: fresh });
+      },
+      '/intake/review-action': rejects,
+    });
+    viewFirst();
+    await screen.findByTestId('record-status');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'APPROVE' }));
+    });
+    const notice = (await screen.findByTestId('row-notice')).textContent ?? '';
+    expect(notice).toContain(words);
+    expect(notice).not.toMatch(/could not be read again/);
+  });
+
   it('a 5xx on Promote is not called a refusal', async () => {
     await openConsole([{ ...queueEntry, status: 'approved' }], {
       '/intake/review-action': async () => jsonResponse({ error: 'boom' }, false, 500),

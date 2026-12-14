@@ -1713,12 +1713,18 @@ export default function AdminShadowConsolePage() {
     } catch {
       // The list on screen is as old as before the action: read it again, so
       // a failure there takes it off the screen and says so.
+      let rows: IntakeItem[];
       try {
-        await refreshBackendQueue();
+        rows = await refreshBackendQueue();
       } catch {
         // The read marks the queue unavailable itself.
+        return 'It is not known whether this went through, and the queue could not be read again to check.';
       }
-      return 'It is not known whether this went through, and the queue could not be read again to check.';
+      // The rows this read returned: the list in state is still the old one here.
+      const now = rows.find((entry) => entry.intakeCaseId === item.intakeCaseId);
+      return now
+        ? `It is not known whether this went through. ${recordSays(action, now.status)}`
+        : 'It is not known whether this went through. The queue was read again, and this case is not in the part read.';
     }
   }
 
