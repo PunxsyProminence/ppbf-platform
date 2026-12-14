@@ -143,6 +143,7 @@
 }
 .cb-tray__slot::before { content: ""; position: absolute; inset: 0; background: #f4f1e4; transform: scaleX(0); transform-origin: left; transition: transform .5s; }
 .cb-tray__slot > span { position: relative; }
+.cb-tray__note { flex-basis: 100%; margin: 0; padding: 0 12px; font-size: var(--cb-text, 19.2px); }
 .cb-tray__slot--reached::before { transform: none; opacity: .55; }
 .cb-tray__slot--reached, .cb-tray__slot--now { color: #1d1409; }
 .cb-tray__slot--now::before { transform: none; }

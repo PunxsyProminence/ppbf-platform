@@ -13,3 +13,6 @@ export function dialAngle(value: number | null, of: number | null): number | nul
 
 /** The last ten seconds of a countdown: the red ring. */
 export const LAST_SECONDS = 10;
+
+/** A countdown read a moment before its length was saved may be a few seconds over it: shown as the full length. More than this is not a time. */
+export const SLACK_SECONDS = 5;

@@ -1,60 +1,96 @@
 import { formatGymTimeOfDay } from '@/lib/gymTime';
-import { LAST_SECONDS, mmss } from './clock';
+import { LAST_SECONDS, SLACK_SECONDS, mmss } from './clock';
 import { W } from './words';
 
 /**
- * What the clock shows. Each kind is a moment in the design; the caller picks
- * one from what it has read. No kind runs a timer: the seconds come in as
- * props (CHALKBOARD-1 ruling 2).
- *   plan       a plain step against its planned minutes: "Plan time left".
- *              "Step time" and "Time is up" wait for PR e (a saved step start).
- *   over       the plan's minutes are used up: "Over plan +0:35".
- *   round      the round timer the coach set, work or rest. Rounds come only
- *              from that timer; plan steps hold none (ruling 10).
- *   noSetTime  a sparring step, or any step with no set minutes: "You set the
- *              time", never a countdown (ruling 11).
- *   notRead    the round timer could not be loaded: no number, no hand, no ring.
- * `stale` keeps the last good reading on the face, with the time it was read,
- * and says so in the class screen's own words (PACKAGE.md, failed-read table;
- * RoundTimerControls.tsx). Bad values (NaN, negative, a length of 0) read as
- * notRead.
+ * What the clock shows. Each kind is a moment in the design, or one the
+ * package adds (PACKAGE.md, "Clock moments the working design does not
+ * show"); the caller picks one from what it has read. No kind runs a timer:
+ * the seconds come in as props (CHALKBOARD-1 ruling 2).
+ *   before      a class not started. `minutes` to its start and `startsAt`;
+ *               the part chooses: "Starts at 5:30 PM" over an hour out,
+ *               "Starts in 12 minutes", "1 minute", and at 0 or later
+ *               "Class time 5:30 PM, Not started yet" (a late start is not a fault).
+ *   plan        a plain step against its planned minutes: "Plan time left".
+ *               "Step time" and "Time is up" wait for PR e (a saved step start).
+ *   over        the plan's minutes are used up: "Over plan +0:35".
+ *   round       the round timer the coach set, work or rest. Rounds come only
+ *               from that timer; plan steps hold none (ruling 10).
+ *   roundReady  rounds set, not started: "Ready", the round's length, "Round 1 of 3".
+ *   roundsDone  "All rounds done". Both are the timer's own words (PHASE_WORD).
+ *   noSetTime   a sparring step, or any step with no set minutes: "You set the
+ *               time", never a countdown (ruling 11).
+ *   notRead     no number, no hand, no ring; `what` says which read failed.
+ * `stale` keeps the last good reading and its top word, with the time it was
+ * read under the number, and says so in the class screen's own words
+ * (PACKAGE.md, failed-read table; RoundTimerControls.tsx). A value the face
+ * cannot show truthfully reads as notRead.
  */
 export type ClockFace =
-  | { kind: 'before'; minutes: number }
+  | { kind: 'before'; minutes: number; startsAt: Date | string }
   | { kind: 'none' }
   | { kind: 'after'; ranSeconds: number; plannedSeconds: number | null }
   | { kind: 'plan'; leftSeconds: number; ofSeconds: number }
   | { kind: 'over'; overSeconds: number }
   | { kind: 'round'; n: number; of: number | null; leftSeconds: number; ofSeconds: number; rest: boolean; sparring?: boolean }
+  | { kind: 'roundReady'; of: number; roundSeconds: number }
+  | { kind: 'roundsDone' }
   | { kind: 'noSetTime'; sparring?: boolean }
-  | { kind: 'notRead' };
+  | { kind: 'notRead'; what: 'timer' | 'time' };
 
-type Shown = { a: string; t: string; b: string; notRead?: boolean; word?: boolean; angle: number | null; warn?: boolean; rest?: boolean };
+type Shown = {
+  a: string;
+  t: string;
+  b: string;
+  /** Which read failed, when the face is not read. */
+  notRead?: 'timer' | 'time';
+  word?: boolean;
+  angle: number | null;
+  warn?: boolean;
+  rest?: boolean;
+  /** "Tap to set rounds": said only when the clock can be pressed. */
+  tapToSet?: boolean;
+};
 
 const ok = (n: number) => Number.isFinite(n) && n >= 0;
-/** A value the face cannot show truthfully: NaN, negative, or a length of 0. */
-function unreadable(face: ClockFace): boolean {
+const whole = (n: number) => Number.isInteger(n) && n >= 1;
+/** A countdown that is not a time: NaN, negative, a length of 0, or more than a few seconds over its length. */
+const badCount = (left: number, of: number) => !ok(left) || !ok(of) || of === 0 || left > of + SLACK_SECONDS;
+
+/** Which read a bad value came from, or null when the face can be shown. */
+function unreadable(face: ClockFace): 'timer' | 'time' | null {
   switch (face.kind) {
     case 'before':
-      return !ok(face.minutes);
+      return Number.isFinite(face.minutes) && formatGymTimeOfDay(face.startsAt) ? null : 'time';
     case 'after':
-      return !ok(face.ranSeconds) || (face.plannedSeconds != null && !ok(face.plannedSeconds));
+      return !ok(face.ranSeconds) || (face.plannedSeconds != null && !ok(face.plannedSeconds)) ? 'time' : null;
     case 'plan':
-    case 'round':
-      return !ok(face.leftSeconds) || !ok(face.ofSeconds) || face.ofSeconds === 0 || face.leftSeconds > face.ofSeconds;
+      return badCount(face.leftSeconds, face.ofSeconds) ? 'time' : null;
     case 'over':
-      return !ok(face.overSeconds);
+      return ok(face.overSeconds) ? null : 'time';
+    case 'round':
+      return badCount(face.leftSeconds, face.ofSeconds) || !whole(face.n) || (face.of != null && !whole(face.of)) ? 'timer' : null;
+    case 'roundReady':
+      return whole(face.of) && ok(face.roundSeconds) && face.roundSeconds > 0 ? null : 'timer';
     default:
-      return false;
+      return null;
   }
+}
+
+function before(minutes: number, at: string): Shown {
+  if (minutes <= 0) return { a: W.classTime, t: at, b: W.notStartedYet, word: true, angle: null };
+  if (minutes > 60) return { a: W.startsAt, t: at, b: '', word: true, angle: null };
+  const m = Math.ceil(minutes);
+  return { a: W.startsIn, t: String(m), b: m === 1 ? W.minuteWord : W.minutesWord, angle: -m * 6 };
 }
 
 /** What the face says. A value it cannot show truthfully reads as "Not read": never a blank number under a claim. */
 export function clockShows(face: ClockFace): Shown {
-  if (unreadable(face)) return clockShows({ kind: 'notRead' });
+  const bad = unreadable(face);
+  if (bad) return clockShows({ kind: 'notRead', what: bad });
   switch (face.kind) {
     case 'before':
-      return { a: W.startsIn, t: String(face.minutes), b: W.minutesWord, angle: -face.minutes * 6 };
+      return before(face.minutes, formatGymTimeOfDay(face.startsAt) ?? '');
     case 'none':
       return { a: '', t: W.noClass, b: W.today, word: true, angle: null };
     case 'after':
@@ -65,32 +101,38 @@ export function clockShows(face: ClockFace): Shown {
         angle: 0,
       };
     case 'plan': {
-      const warn = face.leftSeconds <= LAST_SECONDS;
+      const left = Math.min(face.leftSeconds, face.ofSeconds);
+      const warn = left <= LAST_SECONDS;
       return {
         a: W.planLeft,
-        t: mmss(face.leftSeconds) ?? '',
+        t: mmss(left) ?? '',
         b: warn ? W.lastTen : W.ofPlan(mmss(face.ofSeconds) ?? ''),
-        angle: face.ofSeconds > 0 ? (-360 * face.leftSeconds) / face.ofSeconds : 0,
+        angle: (-360 * left) / face.ofSeconds,
         warn,
       };
     }
     case 'over':
       return { a: W.overPlan, t: `+${mmss(face.overSeconds) ?? ''}`, b: W.nextWhenReady, angle: 0, warn: true };
     case 'round': {
-      const warn = face.leftSeconds <= LAST_SECONDS;
+      const left = Math.min(face.leftSeconds, face.ofSeconds);
+      const warn = left <= LAST_SECONDS;
       return {
         a: face.rest ? W.rest : W.round(face.n, face.of),
-        t: mmss(face.leftSeconds) ?? '',
+        t: mmss(left) ?? '',
         b: warn ? (face.rest ? W.getReady : W.lastTen) : face.sparring ? W.sparring : '',
-        angle: face.ofSeconds > 0 ? (-360 * face.leftSeconds) / face.ofSeconds : 0,
+        angle: (-360 * left) / face.ofSeconds,
         warn: warn && !face.rest,
         rest: face.rest,
       };
     }
+    case 'roundReady':
+      return { a: W.ready, t: mmss(face.roundSeconds) ?? '', b: W.round(1, face.of), angle: 0 };
+    case 'roundsDone':
+      return { a: '', t: W.allRoundsDone, b: '', word: true, angle: null };
     case 'noSetTime':
-      return { a: face.sparring ? W.sparring : '', t: W.youSetTime, b: W.tapToSet, word: true, angle: null };
+      return { a: face.sparring ? W.sparring : '', t: W.youSetTime, b: '', word: true, angle: null, tapToSet: true };
     case 'notRead':
-      return { a: '', t: W.clockNotRead, b: '', notRead: true, word: true, angle: null };
+      return { a: '', t: W.clockNotRead, b: '', notRead: face.what, word: true, angle: null };
   }
 }
 
@@ -111,27 +153,32 @@ export function Stopwatch({
   paused?: boolean;
   stale?: { at: Date | string };
   variant?: 'dial' | 'bar';
+  /** With no press the clock is not a button and offers no tap (nothing offers a press that does nothing). */
   onPress?: () => void;
 }) {
   const s = clockShows(face);
-  const notRead = !!s.notRead;
-  const at = stale ? formatGymTimeOfDay(stale.at) : null;
-  const top = stale && !notRead ? (at ? W.readAt(at) : W.lastReading) : s.a;
-  const note = notRead ? W.timerNotLoaded : stale ? W.timerStale : null;
-  const state = `${s.warn ? ' cb-watch--warn' : ''}${s.rest ? ' cb-watch--rest' : ''}${s.word ? ' cb-watch--word' : ''}${stale ? ' cb-watch--stale' : ''}${!s.word && s.t.length > 4 ? ' cb-watch--long' : ''}`;
-  const label = `${W.clockLabel} ${paused ? W.paused : ''} ${top} ${s.t} ${paused ? '' : s.b} ${note ?? ''}`.replace(/\s+/g, ' ').trim();
+  const old = stale && !s.notRead ? formatGymTimeOfDay(stale.at) : null;
+  const readLine = stale && !s.notRead ? (old ? W.readAt(old) : W.lastReading) : null;
+  /* An old reading keeps its top word; the time it was read goes under the number, and it has no red ring. */
+  const b = readLine ?? (s.tapToSet && onPress ? W.tapToSet : s.b);
+  const warn = s.warn && !readLine;
+  const note = s.notRead === 'timer' ? W.timerNotLoaded : s.notRead === 'time' ? W.timeNotRead : readLine ? W.timerStale : null;
+  const state = `${warn ? ' cb-watch--warn' : ''}${s.rest ? ' cb-watch--rest' : ''}${s.word ? ' cb-watch--word' : ''}${readLine ? ' cb-watch--stale' : ''}${!s.word && s.t.length > 4 ? ' cb-watch--long' : ''}`;
+  const label = `${onPress ? W.clockLabel : W.clockName} ${paused ? W.paused : ''} ${s.a} ${s.t} ${b} ${note ?? ''}`.replace(/\s+/g, ' ').trim();
+  const Shell = onPress ? 'button' : 'div';
+  const shell = onPress ? { type: 'button' as const, onClick: onPress } : { role: 'timer' };
   if (variant === 'bar') {
     return (
-      <button type="button" className={`cb-watchbar${state}`} aria-label={label} onClick={onPress}>
-        <span>{paused ? W.paused : top}</span>
+      <Shell {...shell} className={`cb-watchbar${state}`} aria-label={label}>
+        <span>{paused ? W.paused : s.a}</span>
         <b>{s.t}</b>
-        {note ? <small>{note}</small> : null}
-      </button>
+        {readLine || note ? <small>{[readLine, note].filter(Boolean).join('. ')}</small> : null}
+      </Shell>
     );
   }
   return (
     <div className="cb-watchbox">
-      <button type="button" className={`cb-watch${state}`} aria-label={label} onClick={onPress}>
+      <Shell {...shell} className={`cb-watch${state}`} aria-label={label}>
         {/* brass rim, dark bezel and the lit face, as in the design; drawn in CSS so no SVG id repeats */}
         <span className="cb-watch__brass" aria-hidden="true" />
         <span className="cb-watch__dial" aria-hidden="true" />
@@ -150,9 +197,9 @@ export function Stopwatch({
           )}
         </svg>
         <span className="cb-watch__face" aria-hidden="true">
-          <span className="cb-watch__a">{top}</span>
+          <span className="cb-watch__a">{s.a}</span>
           <span className="cb-watch__t">{s.t}</span>
-          <span className="cb-watch__b">{paused ? ' ' : s.b}</span>
+          <span className="cb-watch__b">{paused ? ' ' : b}</span>
         </span>
         {/* the small bell on the rim; it stands still (its ring is PR d's) */}
         <svg className="cb-watch__bell" viewBox="0 0 60 60" aria-hidden="true">
@@ -165,10 +212,10 @@ export function Stopwatch({
             {W.paused}
           </span>
         ) : null}
-      </button>
+      </Shell>
       {note ? (
         <p className="cb-watch__note" aria-hidden="true">
-          {note}
+          {paused && readLine ? `${readLine}. ${note}` : note}
         </p>
       ) : null}
     </div>

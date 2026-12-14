@@ -26,6 +26,8 @@ const STEPS: { name: string; min: number | null; contact: string }[] = [
 const CUE = 'Demonstrate for 1 minute then give each partner 3 minutes holding guard with 1 minute to switch; check one hand or elbow position per short hold.';
 /* 5:42 PM at the gym (America/New_York), a made-up time. */
 const LAST_GOOD = '2026-12-14T22:42:00Z';
+/* 5:30 PM at the gym, the made-up class time. */
+const CLASS_AT = '2026-12-14T22:30:00Z';
 const SPAR_CUE = 'You pick who spars. You set the rounds and you stop them.';
 const LOOK = 'Lead hand at cheek/eyebrow height, elbow in front of the ribs, not flared';
 
@@ -39,11 +41,11 @@ function Room({ id, caption, live, board, face, paused, stale, go }: { id: strin
       <div className="cb-room__main">
         {board}
         <div className="cb-side">
-          <Stopwatch face={face} paused={paused} stale={stale ? { at: LAST_GOOD } : undefined} />
+          <Stopwatch face={face} paused={paused} stale={stale ? { at: LAST_GOOD } : undefined} onPress={NOOP} />
         </div>
       </div>
       <footer className="cb-shelf">
-        <Stopwatch face={face} paused={paused} stale={stale ? { at: LAST_GOOD } : undefined} variant="bar" />
+        <Stopwatch face={face} paused={paused} stale={stale ? { at: LAST_GOOD } : undefined} variant="bar" onPress={NOOP} />
         {go}
       </footer>
     </section>
@@ -88,8 +90,11 @@ function Running({ id, caption, i, face, pace, paused, stale, bare }: { id: stri
   );
 }
 
-const FACES: [string, ClockFace, { paused?: boolean; stale?: boolean }?][] = [
-  ['Before', { kind: 'before', minutes: 12 }],
+const FACES: [string, ClockFace, { paused?: boolean; stale?: boolean; noPress?: boolean }?][] = [
+  ['Before', { kind: 'before', minutes: 12, startsAt: CLASS_AT }],
+  ['Before, more than an hour', { kind: 'before', minutes: 240, startsAt: CLASS_AT }],
+  ['Before, one minute', { kind: 'before', minutes: 1, startsAt: CLASS_AT }],
+  ['Class time, nobody has started it', { kind: 'before', minutes: -3, startsAt: CLASS_AT }],
   ['Plan time left', { kind: 'plan', leftSeconds: 385, ofSeconds: 480 }],
   ['Last ten seconds', { kind: 'plan', leftSeconds: 9, ofSeconds: 300 }],
   ['Over plan', { kind: 'over', overSeconds: 35 }],
@@ -98,12 +103,17 @@ const FACES: [string, ClockFace, { paused?: boolean; stale?: boolean }?][] = [
   ['Round, last ten', { kind: 'round', n: 2, of: 3, leftSeconds: 8, ofSeconds: 120, rest: false }],
   ['Sparring, no round timer set', { kind: 'noSetTime', sparring: true }],
   ['A step with no set minutes', { kind: 'noSetTime' }],
+  ['No set minutes, a clock with no press', { kind: 'noSetTime' }, { noPress: true }],
+  ['Rounds set, not started', { kind: 'roundReady', of: 3, roundSeconds: 180 }],
+  ['All rounds done', { kind: 'roundsDone' }],
   ['Sparring, rounds set', { kind: 'round', n: 2, of: null, leftSeconds: 70, ofSeconds: 120, rest: false, sparring: true }],
   ['Paused', { kind: 'plan', leftSeconds: 200, ofSeconds: 420 }, { paused: true }],
   ['Read failed, last reading kept', { kind: 'round', n: 2, of: 3, leftSeconds: 64, ofSeconds: 120, rest: false }, { stale: true }],
+  ['Read failed in the last ten: no red ring', { kind: 'round', n: 1, of: 3, leftSeconds: 6, ofSeconds: 60, rest: true }, { stale: true }],
   ['After class', { kind: 'after', ranSeconds: 2832, plannedSeconds: 2700 }],
   ['No class', { kind: 'none' }],
-  ['Round timer not loaded', { kind: 'notRead' }],
+  ['Round timer not loaded', { kind: 'notRead', what: 'timer' }],
+  ['Plan time not read', { kind: 'notRead', what: 'time' }],
 ];
 
 function Page() {
@@ -114,7 +124,7 @@ function Page() {
         <div className="spec-grid">
           {FACES.map(([label, face, opt]) => (
             <figure key={label}>
-              <Stopwatch face={face} paused={opt?.paused} stale={opt?.stale ? { at: LAST_GOOD } : undefined} />
+              <Stopwatch face={face} paused={opt?.paused} stale={opt?.stale ? { at: LAST_GOOD } : undefined} onPress={opt?.noPress ? undefined : NOOP} />
               <figcaption>{label}</figcaption>
             </figure>
           ))}
@@ -122,6 +132,10 @@ function Page() {
         <h2>Chalk tray, a sixteen-step plan (slots keep 55px and wrap)</h2>
         <div className="spec-tray">
           <ChalkTray steps={Array.from({ length: 16 }, (_, i) => ({ name: `Step ${i + 1}`, state: i < 9 ? 'reached' : i === 9 ? 'now' : 'ahead' }))} />
+        </div>
+        <h2>Chalk tray, the steps could not be read</h2>
+        <div className="spec-tray">
+          <ChalkTray steps={null} />
         </div>
         <h2>Brass plate and wooden tabs</h2>
         <div className="spec-row">
@@ -137,12 +151,12 @@ function Page() {
         id="before"
         caption="Before class"
         live={false}
-        face={{ kind: 'before', minutes: 12 }}
+        face={{ kind: 'before', minutes: 12, startsAt: CLASS_AT }}
         board={
           <ClassBoard title="Week 1 Monday" sub="5:30 PM, 45 minutes, 7 steps.">
             <ol className="cb-steps">
               {STEPS.map((s, i) => (
-                <StepLine key={i} minutes={s.min} name={s.name} open={i === 3} note={i === 3 ? CUE : undefined} onFullDrill={NOOP} />
+                <StepLine key={i} minutes={s.min} name={s.name} open={i === 3} note={i === 3 ? CUE : undefined} onToggle={NOOP} onFullDrill={NOOP} />
               ))}
             </ol>
           </ClassBoard>
@@ -159,7 +173,7 @@ function Page() {
       <Running id="over" caption="Running, over plan" i={2} face={{ kind: 'over', overSeconds: 35 }} pace="1 min behind" />
       <Running id="spar" caption="Running, sparring" i={5} face={{ kind: 'noSetTime', sparring: true }} />
       <Running id="stale" caption="Running, the read failed: last good step and reading kept" i={3} face={{ kind: 'round', n: 2, of: 2, leftSeconds: 64, ofSeconds: 180, rest: false }} pace="2 min behind" stale />
-      <Running id="notread" caption="Running, the round timer could not be loaded" i={3} face={{ kind: 'notRead' }} pace="2 min behind" />
+      <Running id="notread" caption="Running, the round timer could not be loaded" i={3} face={{ kind: 'notRead', what: 'timer' }} pace="2 min behind" />
       <Running id="bare" caption="Running, with no contact level and no coach notes (ruling 7)" i={4} face={{ kind: 'plan', leftSeconds: 385, ofSeconds: 480 }} pace="On time" bare />
       <Running id="paused" caption="Running, paused" i={2} face={{ kind: 'plan', leftSeconds: 200, ofSeconds: 420 }} pace="On time" paused />
     </>

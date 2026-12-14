@@ -19,28 +19,51 @@ const PARTS = ['BrassButton', 'ChalkTray', 'ClassBoard', 'StepLine', 'StepNow', 
 );
 const noComments = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, '');
 
+const PRESS = () => undefined;
+/* 5:30 PM and 5:42 PM at the gym (America/New_York). */
+const AT = '2026-12-14T22:30:00Z';
+const READ = '2026-12-14T22:42:00Z';
+
 describe('the clock says each moment in words', () => {
   const cases: [ClockFace, string[]][] = [
-    [{ kind: 'before', minutes: 12 }, ['Starts in', '12', 'minutes']],
+    [{ kind: 'before', minutes: 12, startsAt: AT }, ['Starts in', '12', 'minutes']],
+    [{ kind: 'before', minutes: 60, startsAt: AT }, ['Starts in', '60', 'minutes']],
+    [{ kind: 'before', minutes: 61, startsAt: AT }, ['Starts at', '5:30 PM']],
+    [{ kind: 'before', minutes: 240, startsAt: AT }, ['Starts at', '5:30 PM']],
+    [{ kind: 'before', minutes: 1, startsAt: AT }, ['Starts in', '1', 'minute']],
+    [{ kind: 'before', minutes: 0, startsAt: AT }, ['Class time', '5:30 PM', 'Not started yet']],
+    [{ kind: 'before', minutes: -3, startsAt: AT }, ['Class time', '5:30 PM', 'Not started yet']],
     [{ kind: 'plan', leftSeconds: 385, ofSeconds: 480 }, ['Plan time left', '6:25', 'of 8:00']],
     [{ kind: 'plan', leftSeconds: 9, ofSeconds: 300 }, ['Plan time left', '0:09', 'Last 10']],
+    [{ kind: 'plan', leftSeconds: 482, ofSeconds: 480 }, ['Plan time left', '8:00', 'of 8:00']],
     [{ kind: 'over', overSeconds: 35 }, ['Over plan', '+0:35', 'Next when ready']],
     [{ kind: 'round', n: 1, of: 2, leftSeconds: 145, ofSeconds: 180, rest: false }, ['Round 1 of 2', '2:25']],
     [{ kind: 'round', n: 1, of: 3, leftSeconds: 50, ofSeconds: 60, rest: true }, ['REST', '0:50']],
     [{ kind: 'round', n: 1, of: 3, leftSeconds: 8, ofSeconds: 60, rest: true }, ['REST', '0:08', 'Get ready']],
+    [{ kind: 'roundReady', of: 3, roundSeconds: 180 }, ['Ready', '3:00', 'Round 1 of 3']],
+    [{ kind: 'roundsDone' }, ['All rounds done']],
     [{ kind: 'noSetTime', sparring: true }, ['Sparring', 'You set the time', 'Tap to set rounds']],
     [{ kind: 'noSetTime' }, ['You set the time', 'Tap to set rounds']],
     [{ kind: 'after', ranSeconds: 2832, plannedSeconds: 2700 }, ['Class ran', '47:12', 'planned 45:00']],
     [{ kind: 'after', ranSeconds: 2832, plannedSeconds: null }, ['Class ran', '47:12', 'plan length not set']],
     [{ kind: 'none' }, ['No class', 'today']],
-    [{ kind: 'notRead' }, ['Not read']],
+    [{ kind: 'notRead', what: 'timer' }, ['Not read']],
   ];
   it.each(cases)('%j', (face, words) => {
-    const { container } = render(<Stopwatch face={face} />);
+    const { container } = render(<Stopwatch face={face} onPress={PRESS} />);
     const text = container.querySelector('.cb-watch__face')!.textContent!;
     for (const w of words) expect(text).toContain(w);
     // the screen reader gets the same words without the needle
     for (const w of words) expect(screen.getByRole('button').getAttribute('aria-label')).toContain(w);
+  });
+
+  it('a class that starts late is not a fault: never Not read, never a failed-read note', () => {
+    for (const minutes of [0, -3, -45]) {
+      const { container, unmount } = render(<Stopwatch face={{ kind: 'before', minutes, startsAt: AT }} />);
+      expect(container.textContent).not.toMatch(/Not read|could not/);
+      expect(container.querySelector('.cb-watch__hand, .cb-watch__note')).toBeNull();
+      unmount();
+    }
   });
 
   it('the last ten seconds of work and of the plan are red, and say so in words too', () => {
@@ -52,19 +75,47 @@ describe('the clock says each moment in words', () => {
   });
 
   it('paused says CLASS PAUSED in words', () => {
-    render(<Stopwatch face={{ kind: 'plan', leftSeconds: 200, ofSeconds: 420 }} paused />);
+    render(<Stopwatch face={{ kind: 'plan', leftSeconds: 200, ofSeconds: 420 }} paused onPress={PRESS} />);
     expect(screen.getByRole('button')).toHaveAccessibleName(expect.stringContaining('CLASS PAUSED'));
     expect(screen.getByText('CLASS PAUSED')).toBeInTheDocument();
   });
 
   it('the phone bar shows the same words', () => {
-    render(<Stopwatch face={{ kind: 'over', overSeconds: 35 }} variant="bar" />);
+    render(<Stopwatch face={{ kind: 'over', overSeconds: 35 }} variant="bar" onPress={PRESS} />);
     expect(screen.getByRole('button')).toHaveTextContent('Over plan+0:35');
   });
 });
 
+describe('nothing offers a press that does nothing', () => {
+  it.each(['dial', 'bar'] as const)('%s: with no press the clock is not a button and offers no tap', (variant) => {
+    render(<Stopwatch face={{ kind: 'noSetTime', sparring: true }} variant={variant} />);
+    expect(screen.queryByRole('button')).toBeNull();
+    const clock = screen.getByRole('timer');
+    expect(clock).toHaveAccessibleName('The clock. Sparring You set the time');
+    expect(document.body.textContent).not.toMatch(/Tap/);
+  });
+
+  it('with no pick the tray slots are not buttons; with one they are', () => {
+    const steps = [{ name: 'Warm-up', state: 'reached' as const }, { name: 'Guard', state: 'now' as const }];
+    const { unmount } = render(<ChalkTray steps={steps} />);
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+    unmount();
+    render(<ChalkTray steps={steps} onPick={PRESS} />);
+    expect(screen.getAllByRole('button')).toHaveLength(2);
+  });
+
+  it('a plan line with no note and no drill is not a button', () => {
+    const { unmount } = render(<ol><StepLine minutes={5} name="Warm-up" open={false} onToggle={PRESS} /></ol>);
+    expect(screen.queryByRole('button')).toBeNull();
+    unmount();
+    render(<ol><StepLine minutes={5} name="Warm-up" open={false} note="Easy pace" onToggle={PRESS} /></ol>);
+    expect(screen.getByRole('button')).toHaveAttribute('aria-expanded', 'false');
+  });
+});
+
 describe('a failed read, or a step with no countdown, never shows a number or a clear', () => {
-  it.each<ClockFace>([{ kind: 'notRead' }, { kind: 'noSetTime' }, { kind: 'noSetTime', sparring: true }, { kind: 'none' }])('%j: no digits, no hand, no ring', (face) => {
+  it.each<ClockFace>([{ kind: 'notRead', what: 'timer' }, { kind: 'notRead', what: 'time' }, { kind: 'noSetTime' }, { kind: 'noSetTime', sparring: true }, { kind: 'none' }, { kind: 'roundsDone' }])('%j: no digits, no hand, no ring', (face) => {
     const { container } = render(<Stopwatch face={face} />);
     expect(container.querySelector('.cb-watch__face')!.textContent).not.toMatch(/\d/);
     expect(container.querySelector('.cb-watch__hand')).toBeNull();
@@ -72,46 +123,68 @@ describe('a failed read, or a step with no countdown, never shows a number or a 
   });
 
   it.each(['dial', 'bar'] as const)('%s: the round timer that could not be loaded says so on screen, in the class screen\'s own words', (variant) => {
-    render(<Stopwatch face={{ kind: 'notRead' }} variant={variant} />);
+    render(<Stopwatch face={{ kind: 'notRead', what: 'timer' }} variant={variant} onPress={PRESS} />);
     expect(screen.getByText('The round timer could not be loaded.')).toBeInTheDocument();
     expect(screen.getByRole('button')).toHaveAccessibleName(expect.stringContaining('The round timer could not be loaded.'));
     expect(screen.queryByText('Try again')).toBeNull(); // the part wires no retry
   });
 
-  it.each(['dial', 'bar'] as const)('%s: an old reading stays with the time it was read and the class screen\'s words', (variant) => {
-    render(<Stopwatch face={{ kind: 'round', n: 2, of: 3, leftSeconds: 64, ofSeconds: 120, rest: false }} stale={{ at: '2026-12-14T22:42:00Z' }} variant={variant} />);
-    expect(screen.getByRole('button')).toHaveAccessibleName(expect.stringMatching(/^The clock\. Tap to change it\. Read 5:42 PM 1:04 .*Last reading -- the server could not be reached just now\.$/));
-    expect(screen.getByText('Read 5:42 PM')).toBeInTheDocument();
-    expect(screen.getByText('Last reading -- the server could not be reached just now.')).toBeInTheDocument();
+  it.each(['dial', 'bar'] as const)('%s: a plan clock that could not be read says the time could not be read, not the round timer', (variant) => {
+    render(<Stopwatch face={{ kind: 'plan', leftSeconds: Number.NaN, ofSeconds: 480 }} variant={variant} />);
+    expect(screen.getByText('The time could not be read.')).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/round timer/);
+  });
+
+  it.each(['dial', 'bar'] as const)('%s: an old reading keeps its top word, with the time it was read and the class screen\'s words', (variant) => {
+    const { container } = render(<Stopwatch face={{ kind: 'round', n: 2, of: 3, leftSeconds: 64, ofSeconds: 120, rest: false }} stale={{ at: READ }} variant={variant} onPress={PRESS} />);
+    expect(screen.getByRole('button')).toHaveAccessibleName('The clock. Tap to change it. Round 2 of 3 1:04 Read 5:42 PM Last reading -- the server could not be reached just now.');
+    expect(container.textContent).toMatch(/^Round 2 of 3/);
+    expect(container.textContent).toContain('Read 5:42 PM');
+    expect(container.textContent).toContain('Last reading -- the server could not be reached just now.');
+  });
+
+  it('an old reading in the last ten keeps REST, drops Get ready, and has no red ring', () => {
+    const { container } = render(<Stopwatch face={{ kind: 'round', n: 1, of: 3, leftSeconds: 6, ofSeconds: 60, rest: false }} stale={{ at: READ }} />);
+    expect(container.querySelector('.cb-watch__a')!.textContent).toBe('Round 1 of 3');
+    expect(container.querySelector('.cb-watch__b')!.textContent).toBe('Read 5:42 PM');
+    expect(container.querySelector('.cb-watch--warn')).toBeNull();
+    expect(container.textContent).not.toMatch(/Last 10|Get ready/);
+    const { container: rest } = render(<Stopwatch face={{ kind: 'round', n: 1, of: 3, leftSeconds: 6, ofSeconds: 60, rest: true }} stale={{ at: READ }} variant="bar" />);
+    expect(rest.textContent).toMatch(/^REST0:06Read 5:42 PM\. /);
+    expect(rest.textContent).not.toMatch(/Get ready/);
   });
 
   it('paused and stale together still say both on the phone bar', () => {
-    render(<Stopwatch face={{ kind: 'plan', leftSeconds: 60, ofSeconds: 120 }} paused stale={{ at: '2026-12-14T22:42:00Z' }} variant="bar" />);
-    expect(screen.getByRole('button')).toHaveTextContent(/CLASS PAUSED.*Last reading -- the server could not be reached just now\./);
+    render(<Stopwatch face={{ kind: 'plan', leftSeconds: 60, ofSeconds: 120 }} paused stale={{ at: READ }} variant="bar" />);
+    expect(screen.getByRole('timer')).toHaveTextContent(/CLASS PAUSED.*Read 5:42 PM\. Last reading -- the server could not be reached just now\./);
   });
 
   it('the running step keeps the last good step after a failed read, with the time and Try again', () => {
-    render(<StepNow index={2} total={7} name="Guard" contact="none" lastRead={{ at: '2026-12-14T22:42:00Z', onRetry: () => undefined }} next={null} />);
+    render(<StepNow index={2} total={7} name="Guard" contact="none" lastRead={{ at: READ, onRetry: () => undefined }} next={null} />);
     expect(screen.getByText(/Last read/)).toHaveTextContent('Last read 5:42 PM');
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Guard' })).toBeInTheDocument();
   });
 
-  it.each<ClockFace>([
-    { kind: 'before', minutes: Number.NaN },
-    { kind: 'before', minutes: -3 },
-    { kind: 'plan', leftSeconds: -5, ofSeconds: 60 },
-    { kind: 'plan', leftSeconds: Number.NaN, ofSeconds: 60 },
-    { kind: 'plan', leftSeconds: 300, ofSeconds: 0 },
-    { kind: 'over', overSeconds: Number.NaN },
-    { kind: 'round', n: 1, of: 2, leftSeconds: 90, ofSeconds: 60, rest: false },
-    { kind: 'after', ranSeconds: -1, plannedSeconds: 2700 },
-  ])('a value it cannot show truthfully reads as Not read, with no claim around it: %j', (face) => {
-    expect(clockShows(face)).toEqual(clockShows({ kind: 'notRead' }));
+  it.each<[ClockFace, 'timer' | 'time']>([
+    [{ kind: 'before', minutes: Number.NaN, startsAt: AT }, 'time'],
+    [{ kind: 'before', minutes: 12, startsAt: 'not a time' }, 'time'],
+    [{ kind: 'plan', leftSeconds: -5, ofSeconds: 60 }, 'time'],
+    [{ kind: 'plan', leftSeconds: Number.NaN, ofSeconds: 60 }, 'time'],
+    [{ kind: 'plan', leftSeconds: 300, ofSeconds: 0 }, 'time'],
+    [{ kind: 'plan', leftSeconds: 486, ofSeconds: 480 }, 'time'],
+    [{ kind: 'over', overSeconds: Number.NaN }, 'time'],
+    [{ kind: 'after', ranSeconds: -1, plannedSeconds: 2700 }, 'time'],
+    [{ kind: 'round', n: 1, of: 2, leftSeconds: 90, ofSeconds: 60, rest: false }, 'timer'],
+    [{ kind: 'round', n: 0, of: 2, leftSeconds: 30, ofSeconds: 60, rest: false }, 'timer'],
+    [{ kind: 'roundReady', of: 0, roundSeconds: 180 }, 'timer'],
+    [{ kind: 'roundReady', of: 3, roundSeconds: Number.NaN }, 'timer'],
+  ])('a value it cannot show truthfully reads as Not read, with no claim around it: %j', (face, what) => {
+    expect(clockShows(face)).toEqual(clockShows({ kind: 'notRead', what }));
     for (const variant of ['dial', 'bar'] as const) {
-      const { container, unmount } = render(<Stopwatch face={face} variant={variant} />);
+      const { container, unmount } = render(<Stopwatch face={face} variant={variant} onPress={PRESS} />);
       const btn = container.querySelector('button')!;
-      expect(btn.textContent + (btn.getAttribute('aria-label') ?? '')).not.toMatch(/\d|NaN|Last 10|Plan time left|Over plan/);
+      expect(btn.textContent + (btn.getAttribute('aria-label') ?? '')).not.toMatch(/\d|NaN|Last 10|Plan time left|Over plan|Ready|Starts/);
       expect(container.querySelector('.cb-watch--warn, .cb-watch__hand, .cb-watch__ring')).toBeNull();
       unmount();
     }
@@ -126,12 +199,20 @@ describe('a failed read, or a step with no countdown, never shows a number or a 
   });
 
   it('a step with no set minutes says You set the time and shows no number (ruling 11)', () => {
-    render(<ol><StepLine minutes={null} name="Sparring" open={false} /></ol>);
-    const line = screen.getByRole('button');
+    const { container } = render(<ol><StepLine minutes={null} name="Sparring" open={false} /></ol>);
+    const line = container.querySelector('.cb-step__line')!;
     expect(line).toHaveTextContent('You set the time');
     expect(line.textContent).not.toMatch(/\d/);
     render(<StepNow index={0} total={2} name="Warm-up" contact="none" next={{ name: 'Sparring', minutes: null }} />);
     expect(screen.getByText(/Next:/).textContent).toBe('Next: Sparring, you set the time');
+  });
+
+  it('the tray says when the steps could not be read, never No steps today', () => {
+    const { container, unmount } = render(<ChalkTray steps={null} />);
+    expect(container.textContent).toBe('The steps could not be read.');
+    expect(screen.queryByRole('button')).toBeNull();
+    unmount();
+    expect(render(<ChalkTray steps={[]} />).container.textContent).toBe('No steps today');
   });
 
   it('contact level and coach notes are optional, and leave no gap (ruling 7)', () => {
@@ -143,7 +224,7 @@ describe('a failed read, or a step with no countdown, never shows a number or a 
     expect(line.querySelector('.cb-step__det')).toBeNull();
     // and no control that does nothing: Full drill only when something opens it
     expect(container.querySelector('.cb-chalk-btn')).toBeNull();
-    const { container: stale } = render(<StepNow index={0} total={1} name="Guard" lastRead={{ at: '2026-12-14T22:42:00Z' }} next={null} />);
+    const { container: stale } = render(<StepNow index={0} total={1} name="Guard" lastRead={{ at: READ }} next={null} />);
     expect(stale.querySelector('button')).toBeNull();
   });
 
@@ -164,7 +245,7 @@ describe('the words wait for what is real', () => {
 
   it('a step the class got to is reached, never done', () => {
     render(<ChalkTray steps={[{ name: 'Warm-up', state: 'reached' }, { name: 'Guard', state: 'now' }, { name: 'Cool-down', state: 'ahead' }]} />);
-    const slots = screen.getAllByRole('button');
+    const slots = screen.getAllByRole('listitem');
     expect(slots[0]).toHaveAccessibleName('Step 1 of 3: Warm-up, reached');
     expect(slots[1]).toHaveAccessibleName('Step 2 of 3: Guard, now');
     expect(slots[1]).toHaveAttribute('aria-current', 'step');

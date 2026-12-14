@@ -30,6 +30,10 @@ export const W = {
 
   startsIn: 'Starts in',
   minutesWord: 'minutes',
+  minuteWord: 'minute',
+  startsAt: 'Starts at',
+  classTime: 'Class time',
+  notStartedYet: 'Not started yet',
   noClass: 'No class',
   today: 'today',
   classRan: 'Class ran',
@@ -43,6 +47,9 @@ export const W = {
   getReady: 'Get ready',
   round: (n: number, of: number | null) => (of ? `Round ${n} of ${of}` : `Round ${n}`),
   rest: 'REST',
+  /* The round timer's own phase words (components/RoundTimerControls.tsx PHASE_WORD). */
+  ready: 'Ready',
+  allRoundsDone: 'All rounds done',
   sparring: 'Sparring',
   youSetTime: 'You set the time',
   youSetTimeLower: 'you set the time',
@@ -52,16 +59,19 @@ export const W = {
   /* The class screen's own words for the round timer (components/RoundTimerControls.tsx). */
   timerNotLoaded: 'The round timer could not be loaded.',
   timerStale: 'Last reading -- the server could not be reached just now.',
+  timeNotRead: 'The time could not be read.',
   lastReading: 'Last reading',
   readAt: (at: string) => `Read ${at}`,
   lastRead: (at: string) => `Last read ${at}`,
   lastReadUnknownTime: 'Last read earlier',
   tryAgain: 'Try again',
   clockLabel: 'The clock. Tap to change it.',
+  clockName: 'The clock.',
 
   reached: 'reached',
   now: 'now',
   noStepsToday: 'No steps today',
+  stepsNotRead: 'The steps could not be read.',
 } as const;
 
 /* Contact levels as pilot.drill_library stores them
