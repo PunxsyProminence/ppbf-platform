@@ -1791,4 +1791,49 @@ describe('a step not set that came with no start (LIVEMIN-1 follow-up)', () => {
       { ref: expect.any(String), kind: 'text', block_kind: 'instruction', block_label: 'Guard talk', text: 'Hands up.', contact_level: 'none', start_offset_min: 15, end_offset_min: 20 },
     ]);
   });
+
+  it('a start typed one key at a time ("1", then "10") is read once, on leaving: the set step below it stays put (follow-up reviewer)', async () => {
+    const fetchMock = jest.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'PATCH') return answer(200, { outcome: 'updated', script: SCRIPT });
+      if (String(url).includes('script_id=')) {
+        return answer(200, { script: { script_id: 'scr-9', name: 'Saturday seniors', blocks: [
+          { block_id: 'blk-90', block_label: 'Body shots', block_kind: 'drill_round', contact_level: 'controlled_sparring', minutes_set: false },
+        ] } });
+      }
+      return answer(200, { scripts: [{ script_id: 'scr-9', name: 'Saturday seniors' }] });
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    render(<SessionScriptEditor script={planOf([['A', 0, 5, true], ['B', 10, 15, true], ['C', 20, 25, true]])} onSaved={jest.fn()} onCancel={jest.fn()} />);
+    enter(3, '25x');
+    fireEvent.click(screen.getByRole('button', { name: 'Copy a block from a plan' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Saturday seniors' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Body shots (Drill, Controlled sparring)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move up, block 4' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move up, block 3' }));
+    enter(4, '25');
+    const box = block(2).getByLabelText('Starts at minute');
+    type(box, '1');
+    type(box, '10');
+    fireEvent.blur(box);
+    expect([minutes(2), minutes(3), minutes(4)]).toEqual([['10', ''], ['10', '15'], ['20', '25']]);
+    await act(async () => save());
+    const body = JSON.parse(String(fetchMock.mock.calls.find((one) => one[1]?.method === 'PATCH')?.[1]?.body)) as Record<string, unknown>;
+    expect(body.add_blocks).toEqual([copyAt(10, 15)]);
+    expect(body.order).toEqual(['blk-a', expect.any(String), 'blk-b', 'blk-c']);
+    expect(Object.keys(body).sort()).toEqual(['add_blocks', 'expected_updated_at', 'order', 'script_id']);
+  });
+
+  it('an end typed before the start is read once against the start left, not against a key on the way ("3", then "30")', async () => {
+    const { sent } = await withOpenStart();
+    enter(2, '12');
+    const box = block(2).getByLabelText('Starts at minute');
+    type(box, '3');
+    type(box, '30');
+    fireEvent.blur(box);
+    expect(minutes(2)).toEqual(['30', '12']);
+    expect(await sent()).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent('Block 2: finish typing the minute it ends, or clear it, before you save.');
+    enter(2, '40');
+    expect((await sent())?.add_blocks).toEqual([copyAt(30, 40, true)]);
+  });
 });
