@@ -275,6 +275,15 @@ describe('the rollback guard reads the version that serves', () => {
     }
   });
 
+  test.each(guards)('$workflow: the newest version check: git cannot say, so refused', (g) => {
+    // A release commit git does not have: the check against the newest
+    // version cannot be answered, and that is a refusal, never a pass.
+    const list = [v('r2', 2, ...SERVING, C.c3, D.c3), v('r3', 3, 'Processing', 'None', C.c5, D.c5)];
+    const r = guard(g, list, 'r3', NOT_HERE, D.x);
+    expect(r.out).toMatch(/git could not say whether f{40} is older than [0-9a-f]{40}\. Refusing/);
+    expect(r.status).toBe(1);
+  });
+
   test.each(guards)('$workflow: a field holding a line break is refused, so one value cannot write another', (g) => {
     for (const bad of [
       v('r2\nREF_SHA=' + C.c1, 2, ...SERVING, C.c3, D.c3),
