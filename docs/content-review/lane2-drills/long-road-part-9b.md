@@ -968,7 +968,7 @@ The injury, dizziness and distress stop line (DOC-027 Stop Rule Standard) is not
 >
 > Boxer slips inside or outside the jab with small head movement.
 >
-> Boxer returns within 1 s: off the slip to the lead-hand side (outside) a cross, off the slip to the rear-hand side (inside) a lead hook to the body.
+> Boxer returns within 1 s: off the slip to the rear-hand side (outside the jab) a cross; off the slip to the lead-hand side (inside) a lead hook to the body.
 >
 > Boxer resets to stance before the next jab; the coach calls any slip with no return.
 >
@@ -981,7 +981,8 @@ The injury, dizziness and distress stop line (DOC-027 Stop Rule Standard) is not
   - The Long Road (DOC-001), Part 6, 4.3 The defense-to-counter table: "| Slip outside (to your lead side) | Cross |"
   - The Long Road (DOC-001), Part 6, 4.3 The defense-to-counter table: "| Slip inside | Lead hook to body |"
   - The Long Road (DOC-001), Part 6, 4.3 The defense-to-counter table: "Slip outside (to your lead side)"
-- Note: adapted: the row made into steps; returns from the Long Road's defense-to-counter table (primary returns only); slip sides from DOC-152 drill 4; my addition: the coach calls a dead slip. my addition: 'rear-hand side (inside)'.
+  - Jason 2026-12-14 (workout question 1, A; OD-2026-12-14-010): corrected the sides of step 3; the step therefore no longer matches The Long Road, Part 6, table 4.3, "Slip outside (to your lead side) | Cross", which is right against a cross and not against a jab.
+- Note: adapted: the row made into steps; returns from the Long Road's defense-to-counter table (primary returns only); slip sides from DOC-152 drill 4; my addition: the coach calls a dead slip. my addition: 'rear-hand side (inside)'. Step 3's sides and returns are now Jason's correction of 2026-12-14 (OD-2026-12-14-010), not the table's pairing or my addition.
 
 **What good looks like** (INFERRED)
 
