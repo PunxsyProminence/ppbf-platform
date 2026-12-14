@@ -9,6 +9,7 @@ How to read it:
 - Source of the text: branch `overwatch/phase1-content-drafts`, commit `05d6d830d78d0753fc76fa0a1b9845425d4d2547`, `docs/content-review/phase1-drafts/phase1-batch{2,3}-{templates,items}-DRAFT.csv`, each sha256 checked against App Overwatch's list. The text below is the draft's, word for word; this lane changed no wording. The draft's own sheet, `PHASE1-ALL-WORKOUTS-SHEET.md` on that commit, shows both weeks and how they grow.
 - Batches 4 and 5 (13 more pages) come in the next PR, so this sheet stops at batch 3.
 - 7 pages are new (ids for all 15 new pages of batches 2 to 5: `PHASE1_PAGES_D_IDS.md`). 4 replace a one-line page under its own id: each becomes a NEW VERSION at load, and the old version and its steps are kept. Its one-line steps are also kept in the new version's `details.replaced_steps`, each with its words, its source text and the page that now does its work.
+- Scenario C Thursday evening (page 8 of this sheet) loses its live step: the one-line page held "Boxing tactical 75 min: constrained live" (`controlled_sparring`); the drafts make that evening "Pads and footwork, nothing live". So the page is no longer coach-run, and with no live step the medical-restriction check (which looks for a sparring step) no longer applies to it. No draft page takes that live work.
 - Every step links a current library drill at that drill's contact level. A step with no minutes is either live (`controlled_sparring`: the coach sets rounds in person, OD-2026-11-17-002) or sits inside the step its clock line names (`details.within_item_id`, shown as "inside step N").
 - Which days open each page is the plan-days PR (#2749), to be rewritten to the day map (`phase1-plan-days-MAP-DRAFT.csv`, same commit).
 - Issuing to an athlete's phone: one rewritten page, Scenario C Tuesday, links drills with no coaching cue yet ("Pad Round With Called Sequences", "Bag Work With Stated Purpose"), so the app refuses to issue it until a coach writes one (OD-2026-10-06-026 cue rule). Before, it was typed text and coach-run.
@@ -203,7 +204,7 @@ Planned 75 of 75 minutes.
 
 Planned 75 of 75 minutes.
 
-**One-line steps it replaces:** step 1 "Restoration 40 min: low-load movement and aerobic restoration work" (none) now on `wtp_42fb02a15e1899` (Phase 1 — Foundation / Novice — Restoration, 40 minutes); step 2 "Boxing tactical 75 min: constrained live" (controlled_sparring) now on this page.
+**One-line steps it replaces:** step 1 "Restoration 40 min: low-load movement and aerobic restoration work" (none) now on `wtp_42fb02a15e1899` (Phase 1 — Foundation / Novice — Restoration, 40 minutes); step 2 "Boxing tactical 75 min: constrained live" (controlled_sparring) is not carried to any page: the drafts make this evening "Pads and footwork, nothing live, 75" (PHASE1-ALL-WORKOUTS-SHEET.md, Scenario C week, Thursday evening) and this page's coach notes say "Nothing new and nothing live tonight"; no draft page takes this live work.
 
 **Jason:** _to answer_ (Approve / Change: ... / Hold)
 

@@ -7,6 +7,8 @@
 //   of its own page (details.within_item_id), and that step has minutes (App Overwatch on #2748, 2026-12-14):
 //   without it the plan puts the step after its parent and the session reads too long.
 // - Every step links a drill at that drill's contact level, and a page without a live step adds up to its length.
+// - A replaced live step is said to stay only on a page that has a live step; where the drafts drop the live work
+//   (Scenario C Thursday, "Pads and footwork, nothing live"), it is marked not_carried instead.
 
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -55,6 +57,19 @@ const stepsOf = (all: readonly Row[], templateId: string) => all
   .sort((a, b) => Number(a.ordinal) - Number(b.ordinal));
 const within = (item: Row): unknown => (item.details ? JSON.parse(item.details).within_item_id : undefined);
 
+type Replaced = { ordinal: number; contact_level: string; now_on?: string; not_carried?: string };
+const replacedOf = (rows: readonly Row[], templateId: string): Replaced[] =>
+  (JSON.parse(rows.find((row) => row.template_id === templateId)!.details).replaced_steps ?? []) as Replaced[];
+const LIVE = ['controlled_sparring', 'open_sparring'];
+
+/** Replaced live steps said to be done on a page that has no live step. */
+function liveClaims(rows: readonly Row[]): string[] {
+  return REWRITTEN.flatMap((templateId) => replacedOf(rows, templateId)
+    .filter((step) => LIVE.includes(step.contact_level) && step.now_on !== undefined)
+    .filter((step) => !stepsOf(items, step.now_on!).some((item) => LIVE.includes(item.contact_level)))
+    .map((step) => `${templateId} ${step.ordinal}`));
+}
+
 /** Steps with no minutes that are neither live nor inside a step with minutes on the same page. */
 function unplaced(all: readonly Row[]): string[] {
   const out: string[] = [];
@@ -86,6 +101,18 @@ describe('the Phase 1 pages of batches 2 to 5 (P1CONTENT-1 PR d)', () => {
     expect(pageSteps.filter((item) => within(item) !== undefined)).toHaveLength(6);
     // A live step sits inside nothing.
     expect(pageSteps.filter((item) => item.contact_level === 'controlled_sparring' && within(item) !== undefined)).toEqual([]);
+  });
+
+  it('keep a replaced live step only where live work stays: on a page with a live step, or marked not carried', () => {
+    expect(liveClaims(templates)).toEqual([]);
+    const notCarried = REWRITTEN.flatMap((templateId) => replacedOf(templates, templateId).filter((step) => step.not_carried).map((step) => `${templateId} ${step.ordinal}`));
+    expect(notCarried).toEqual(['wtp_43010f10a6b0b3 2']); // Scenario C Thursday: "Pads and footwork, nothing live"
+    // Negative control: the same step said to stay on its own page, as this PR's first build had it.
+    const claimed = templates.map((row) => (row.template_id !== 'wtp_43010f10a6b0b3' ? row : {
+      ...row,
+      details: JSON.stringify({ ...JSON.parse(row.details), replaced_steps: replacedOf(templates, row.template_id).map((step) => (step.ordinal === 2 ? { ...step, not_carried: undefined, now_on: row.template_id } : step)) }),
+    }));
+    expect(liveClaims(claimed)).toEqual(['wtp_43010f10a6b0b3 2']);
   });
 
   it('would name a step that lost its link (negative control)', () => {
