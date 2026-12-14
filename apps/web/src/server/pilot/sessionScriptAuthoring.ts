@@ -9,7 +9,7 @@ import { normalizeCell } from './contentImport/values';
 import { VOCABULARIES } from './contentImport/vocabularies';
 import type { PilotRole } from './contracts';
 import { withTransaction } from './db';
-import { BLOCK_RENDERED_FORMATS, FROM_DRILL, FROM_TEMPLATE, templateSectionWords } from '@/src/lib/sessionScriptWords';
+import { BLOCK_RENDERED_FORMATS, FROM_DRILL, FROM_TEMPLATE, holdsUnsetMinutes, templateSectionWords } from '@/src/lib/sessionScriptWords';
 import type { SessionScriptBlockRow, SessionScriptRow } from './sessionScripts';
 import { type RenderedBlock, renderingFromBlocks, statedLength } from './sessionScriptRendering';
 import { getWorkoutTemplateWithItems, issueOrder, issueParents, type WorkoutTemplateItemWithDrillHead } from './workoutTemplates';
@@ -68,9 +68,11 @@ import { getWorkoutTemplateWithItems, issueOrder, issueParents, type WorkoutTemp
 // session's and scopes every read and write below.
 
 /**
- * What a template step with no minutes of its own starts at, unless an owner placed it inside
- * another step by a link issueOrder follows: it then runs inside that step's minutes
- * (blocksFromTemplateSteps). The coach edits it.
+ * The PLACEHOLDER window a template step with no minutes of its own is stored with, unless an owner
+ * placed it inside a step whose minutes are set (it then runs inside that step's minutes;
+ * blocksFromTemplateSteps). The table needs a window (pilot_ssb_window); the step is stored
+ * minutes_set false and no reader shows, counts down or places a later step by this number
+ * (lane LIVEMIN-1; OD-2026-11-17-002 ruling 3; Q3 = A on #2747 keeps it 5). The coach sets the time.
  */
 export const DEFAULT_STEP_MINUTES = 5;
 
@@ -168,6 +170,7 @@ export interface TemplateScriptBlock {
   drill_id: string | null;
   scale_level: SessionScriptBlockRow['scale_level'];
   contact_level: string;
+  minutes_set: boolean;
 }
 
 /**
@@ -175,7 +178,10 @@ export interface TemplateScriptBlock {
  * template runs them (issueOrder). Pure.
  *
  * Each block runs on from the one before it, for its step's minutes, or
- * DEFAULT_STEP_MINUTES when the step states none. A step an owner placed inside
+ * DEFAULT_STEP_MINUTES when the step states none: that block is minutes_set
+ * false, its window a placeholder (lane LIVEMIN-1). A step inside a step whose
+ * minutes are not set, that states none, is not set either: its window is its
+ * parent's placeholder (Q1 = A on #2747). A step an owner placed inside
  * another (details.within_item_id, followed as issueOrder follows it) that
  * states no minutes adds none: it runs inside its parent's time, so its block
  * has its parent's minutes and the next block starts where it would without it
@@ -197,7 +203,7 @@ export interface TemplateScriptBlock {
  */
 export function blocksFromTemplateSteps(templateName: string, steps: readonly TemplateStep[]): TemplateScriptBlock[] {
   const parents = issueParents(steps);
-  const windows = new Map<string, { start: number; end: number }>();
+  const windows = new Map<string, { start: number; end: number; set: boolean }>();
   let offset = 0;
   return issueOrder(steps).map((step, index) => {
     const parent = parents.get(step.item_id) ?? null;
@@ -205,7 +211,9 @@ export function blocksFromTemplateSteps(templateName: string, steps: readonly Te
     const inside = step.duration_minutes === null && parent !== null ? windows.get(parent) : undefined;
     const start = inside ? inside.start : offset;
     const end = inside ? inside.end : (offset += step.duration_minutes ?? DEFAULT_STEP_MINUTES);
-    windows.set(step.item_id, { start, end });
+    // Set when the step states its minutes, or runs inside a step whose minutes are set.
+    const set = step.duration_minutes !== null || (inside?.set ?? false);
+    windows.set(step.item_id, { start, end, set });
     // In words, and said to be the template's (F-078): "From the template: Warm-up, 3 reps".
     const facts = [step.block.trim() === '' ? '' : templateSectionWords(step.block), step.rep_count === null ? '' : `${step.rep_count} reps`]
       .filter((part) => part !== '');
@@ -228,6 +236,7 @@ export function blocksFromTemplateSteps(templateName: string, steps: readonly Te
       drill_id: step.drill_id,
       scale_level: step.scale_level,
       contact_level: step.contact_level,
+      minutes_set: set,
     };
   });
 }
@@ -314,8 +323,10 @@ export async function createSessionScriptFromTemplate(
         params.organizationId,
         scriptId,
         name,
-        // A template whose length is not set makes a plan with no stated length (statedLength).
-        statedLength(template.duration_minutes, lastEnd),
+        // A template whose length is not set makes a plan with no stated length (statedLength). A plan
+        // holding a step whose minutes are not set keeps the workout's own length: its last end is
+        // placed by placeholders (lane LIVEMIN-1).
+        statedLength(template.duration_minutes, holdsUnsetMinutes(blocks) ? 0 : lastEnd),
         // In the blocks' running order, which the label's "without, then with contact" reads.
         contactStructure(blocks),
         `Workout template: ${template.name} v${template.version}`,
@@ -326,8 +337,9 @@ export async function createSessionScriptFromTemplate(
       await client.query(
         `insert into pilot.session_script_blocks (
            organization_id, block_id, script_id, block_order, start_offset_min, end_offset_min,
-           block_label, what_to_say, what_to_explain, block_kind, drill_id, scale_level, contact_level
-         ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+           block_label, what_to_say, what_to_explain, block_kind, drill_id, scale_level, contact_level,
+           minutes_set
+         ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
         [
           params.organizationId,
           mintId('blk'),
@@ -342,6 +354,7 @@ export async function createSessionScriptFromTemplate(
           block.drill_id,
           block.scale_level,
           block.contact_level,
+          block.minutes_set,
         ],
       );
     }
@@ -372,6 +385,12 @@ export interface SessionScriptBlockEdit {
   block_label: string;
   start_offset_min: number;
   end_offset_min: number;
+  /**
+   * The coach typed this step's minutes (lane LIVEMIN-1): a step whose minutes were not set is set
+   * by it, even at the placeholder's own length. Without it, only a change of the step's LENGTH sets
+   * them; a step moved whole (a new start and end, the same length) keeps what it had (#2747).
+   */
+  set_minutes?: boolean;
 }
 
 interface BlockAddPlace {
@@ -389,7 +408,7 @@ interface BlockAddPlace {
 export type SessionScriptBlockAdd =
   | (BlockAddPlace & { kind: 'drill'; drill_id: string; block_label?: string })
   | (BlockAddPlace & { kind: 'text'; block_kind: string; block_label: string; text: string; contact_level: string })
-  | (BlockAddPlace & { kind: 'copy'; block_id: string; block_label?: string });
+  | (BlockAddPlace & { kind: 'copy'; block_id: string; block_label?: string; set_minutes?: boolean });
 
 /** A text block is any kind but a drill round (the migration's ten kinds, :84-86). */
 const TEXT_BLOCK_KINDS: readonly string[] = [
@@ -702,12 +721,19 @@ export async function editSessionScript(
             block_label: edit.block_label,
             start_offset_min: edit.start_offset_min,
             end_offset_min: edit.end_offset_min,
+            // Set once the coach types the minutes or changes the length; moving a step is not
+            // setting it, and nothing here unsets a step (lane LIVEMIN-1; #2747).
+            minutes_set: block.minutes_set || edit.set_minutes === true
+              || edit.end_offset_min - edit.start_offset_min !== block.end_offset_min - block.start_offset_min,
           }),
           block_order: structural ? index + 1 : block.block_order,
         };
       }
       const add = addByRef.get(id) as (typeof adds)[number];
-      const place = { block_id: null, block_order: index + 1, start_offset_min: add.start_offset_min, end_offset_min: add.end_offset_min };
+      // A drill or text block the coach places has the minutes the coach gave it.
+      const place = {
+        block_id: null, block_order: index + 1, start_offset_min: add.start_offset_min, end_offset_min: add.end_offset_min, minutes_set: true,
+      };
       if (add.kind === 'text') {
         return {
           ...place, block_label: add.block_label, what_to_say: add.text || null, what_to_explain: null, what_to_watch: null,
@@ -718,8 +744,9 @@ export async function editSessionScript(
       if (add.kind === 'copy') {
         // Everything the source block says, its contact level included (the sizing); a new id, its own
         // place; its drill's current version (copyHeads, locked in lockDrills), never below its contact.
-        const { block_label, what_to_say, what_to_explain, what_to_watch, what_to_fix, block_kind, drill_id, scale_level, contact_level } =
-          sources.get(add.block_id) as SessionScriptBlockRow;
+        const {
+          block_label, what_to_say, what_to_explain, what_to_watch, what_to_fix, block_kind, drill_id, scale_level, contact_level, minutes_set,
+        } = sources.get(add.block_id) as SessionScriptBlockRow;
         const drill = drill_id === null ? null : (drills.get(heads.get(drill_id) as string) as DrillForBlock);
         if (!CONTACT_LADDER.includes(contact_level)) refuse('SESSION_SCRIPT_BLOCK_CONTACT_INVALID');
         if (drill && CONTACT_LADDER.indexOf(contact_level) > CONTACT_LADDER.indexOf(drill.contact_level)) {
@@ -730,6 +757,8 @@ export async function editSessionScript(
           // The "From the drill" line names the version the block links (audit 2026-10-17 item 4; reviewer C).
           what_to_explain: drill && what_to_explain?.startsWith(FROM_DRILL) ? `${FROM_DRILL}${drill.name}` : what_to_explain,
           what_to_watch, what_to_fix, block_kind, drill_id: drill?.drill_id ?? null, scale_level, contact_level,
+          // A copy carries its source's mark (lane LIVEMIN-1), unless the coach typed its minutes.
+          minutes_set: minutes_set || add.set_minutes === true,
         };
       }
       const drill = drills.get(add.drill_id) as DrillForBlock;
@@ -753,14 +782,16 @@ export async function editSessionScript(
     };
     const changed = blocks.filter((block) => {
       const was = before(block);
-      return was !== undefined && (moved(block) || block.block_label !== was.block_label);
+      return was !== undefined && (moved(block) || block.block_label !== was.block_label || block.minutes_set !== was.minutes_set);
     });
     const minutesChanged = blocks.some(moved);
     const name = newName ?? script.name;
     if (!structural && changed.length === 0 && name === script.name) {
       return { outcome: 'unchanged', script_id: script.script_id, version: script.version };
     }
-    const totalMinutes = minutesChanged
+    // While a step's minutes are not set, the last end is placed by a placeholder: the stated length
+    // stays as it is (lane LIVEMIN-1).
+    const totalMinutes = minutesChanged && !holdsUnsetMinutes(blocks)
       ? statedLength(script.total_minutes, blocks.reduce((last, block) => Math.max(last, block.end_offset_min), 0))
       : script.total_minutes;
     const contact = structural ? contactStructureAfter(script.contact_structure, blocks) : script.contact_structure;
@@ -778,12 +809,12 @@ export async function editSessionScript(
         `insert into pilot.session_script_blocks (
            organization_id, block_id, script_id, block_order, start_offset_min, end_offset_min,
            block_label, what_to_say, what_to_explain, what_to_watch, what_to_fix, block_kind,
-           drill_id, scale_level, contact_level
-         ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+           drill_id, scale_level, contact_level, minutes_set
+         ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
         [
           params.organizationId, mintId('blk'), scriptId, block.block_order, block.start_offset_min,
           block.end_offset_min, block.block_label, block.what_to_say, block.what_to_explain, block.what_to_watch,
-          block.what_to_fix, block.block_kind, block.drill_id, block.scale_level, block.contact_level,
+          block.what_to_fix, block.block_kind, block.drill_id, block.scale_level, block.contact_level, block.minutes_set,
         ],
       );
 
@@ -813,11 +844,11 @@ export async function editSessionScript(
         } else if (structural || changed.includes(block)) {
           await client.query(
             `update pilot.session_script_blocks
-                set block_order = $4, block_label = $5, start_offset_min = $6, end_offset_min = $7
+                set block_order = $4, block_label = $5, start_offset_min = $6, end_offset_min = $7, minutes_set = $8
               where organization_id = $1 and script_id = $2 and block_id = $3`,
             [
               params.organizationId, script.script_id, block.block_id, block.block_order,
-              block.block_label, block.start_offset_min, block.end_offset_min,
+              block.block_label, block.start_offset_min, block.end_offset_min, block.minutes_set,
             ],
           );
         }
@@ -849,10 +880,10 @@ export async function editSessionScript(
           `insert into pilot.session_script_blocks (
              organization_id, block_id, script_id, block_order, start_offset_min, end_offset_min,
              block_label, what_to_say, what_to_explain, what_to_watch, what_to_fix, block_kind,
-             drill_id, scale_level, contact_level
+             drill_id, scale_level, contact_level, minutes_set
            )
            select organization_id, $4, $3, $8, $5, $6, $7, what_to_say, what_to_explain,
-                  what_to_watch, what_to_fix, block_kind, drill_id, scale_level, contact_level
+                  what_to_watch, what_to_fix, block_kind, drill_id, scale_level, contact_level, $9
              from pilot.session_script_blocks
             where organization_id = $1 and block_id = $2`,
           [
@@ -864,6 +895,8 @@ export async function editSessionScript(
             block.end_offset_min,
             block.block_label,
             block.block_order,
+            // The stored mark, or the one this edit set (lane LIVEMIN-1).
+            block.minutes_set,
           ],
         );
       }

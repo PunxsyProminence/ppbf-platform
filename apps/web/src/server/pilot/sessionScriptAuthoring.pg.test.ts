@@ -695,9 +695,10 @@ describe('what a family is sent of a coach-made script', () => {
         expect(text).not.toContain(staffOnly);
       }
       for (const block of sent.blocks) {
+        // minutes_set says only whether the offsets beside it are known (lane LIVEMIN-1).
         expect(Object.keys(block).sort()).toEqual([
           'block_id', 'block_kind', 'block_order', 'contact_level', 'drill_id', 'end_offset_min',
-          'organization_id', 'scale_level', 'script_id', 'start_offset_min',
+          'minutes_set', 'organization_id', 'scale_level', 'script_id', 'start_offset_min',
         ]);
       }
       expect(sent).toMatchObject({ name: 'Fixture Workout', theme: '', total_minutes: 45 });
@@ -727,8 +728,11 @@ describe('editing a session script', () => {
     expect(result).toEqual({ outcome: 'updated', script_id: created.script_id, version: 1 });
     expect((await getSessionScriptLineage(gym.organizationId, created.script_id)).map((row) => row.version)).toEqual([1]);
     const after = await getSessionScriptWithDetail(gym.organizationId, created.script_id);
-    // The last block now ends past the 45 minutes the template stated, so the stated length is 50.
-    expect(after).toMatchObject({ name: 'Renamed plan', version: 1, total_minutes: 50, created_by_account_id: gym.coachId });
+    // The last block now ends past the 45 minutes the template stated, but 'Partner mirror' still has
+    // no set minutes, so the clock it places is not known: the stated length stays the workout's 45
+    // (lane LIVEMIN-1). The sparring step's new length sets its minutes.
+    expect(after).toMatchObject({ name: 'Renamed plan', version: 1, total_minutes: 45, created_by_account_id: gym.coachId });
+    expect(after!.blocks.map((block) => block.minutes_set)).toEqual([true, false, true]);
     expect(after!.blocks.map((block) => [block.block_id, block.block_label, block.start_offset_min, block.end_offset_min])).toEqual([
       [first.block_id, 'Jab warm-up', 0, 10],
       // Not named in the edit: kept exactly.
@@ -1566,7 +1570,9 @@ describe('audit 2026-10-17: version names, the template under lock, and renderin
 
     expect(result.outcome).toBe('updated');
     const after = await getSessionScriptWithDetail(gym.organizationId, created.script_id);
-    expect(renderingFromBlocks('Friday plan', after!.blocks)).toContain('0-12 min  Long jab round');
+    // Two steps still have no set minutes, so each step reads its own length (lane LIVEMIN-1).
+    expect(renderingFromBlocks('Friday plan', after!.blocks)).toContain('12 min  Long jab round');
+    expect(renderingFromBlocks('Friday plan', after!.blocks)).toContain('You set the time  Sparring Round');
     expect(await renderings(gym, created.script_id)).toEqual([
       ['cheat_sheet', renderingFromBlocks('Friday plan', after!.blocks), true],
       ['class_plan', 'Written by hand.', false],
@@ -1591,7 +1597,9 @@ describe('audit 2026-10-17: version names, the template under lock, and renderin
     expect(result.outcome).toBe('new_version');
     expect(await storedBytes(gym, created.script_id)).toBe(v1Bytes);
     const v2 = await getSessionScriptWithDetail(gym.organizationId, result.script_id);
-    expect(renderingFromBlocks('Fixture Workout', v2!.blocks)).toContain('11-20 min  Two rounds');
+    // Its new length sets the sparring step; 'Partner mirror' is still not set, so lengths, not ranges.
+    expect(renderingFromBlocks('Fixture Workout', v2!.blocks)).toContain('9 min  Two rounds');
+    expect(renderingFromBlocks('Fixture Workout', v2!.blocks)).toContain('No set time  Partner mirror');
     expect(await renderings(gym, result.script_id)).toEqual([
       ['cheat_sheet', renderingFromBlocks('Fixture Workout', v2!.blocks), true],
       ['class_plan', 'Written by hand.', false],
@@ -2476,5 +2484,169 @@ describe("a step's typed words in the plan (STEPWORDS-1, 3A-F4)", () => {
     for (const coachOnly of ['TAILMARK', 'DOSAGEMARK', 'From the template', 'reset on the whistle']) {
       expect(text).not.toContain(coachOnly);
     }
+  });
+});
+
+describe('a step with no minutes is not set, and nothing counts it down (lane LIVEMIN-1, #2747)', () => {
+  /**
+   * A workout: a 10 minute warm-up, controlled sparring with no minutes (the workout table allows
+   * none, pilot_wti_no_contact_volume), a typed step inside the sparring with none, and 8 minutes of
+   * bag work. Stated length 40.
+   */
+  async function sparringPlan(tag: string) {
+    const gym = await newGym(tag);
+    const step = (item_id: string, ordinal: number, duration_minutes: string, contact_level: string, within: string | null) => ({
+      item_id, ordinal: String(ordinal), block: 'technical', drill_id: '', free_text_drill: `Step ${item_id}`,
+      scale_level: '', duration_minutes, rep_count: '', contact_level, coach_note: '',
+      details: within === null ? '' : JSON.stringify({ within_item_id: within }),
+    });
+    await insertTemplateRows(gym, { template_id: 'wtp_spar', name: 'Sparring night', duration_minutes: '40', intent: 'Fixture intent' }, [
+      step('wti_warm', 1, '10', 'none', null),
+      step('wti_spar', 2, '', 'controlled_sparring', null),
+      step('wti_in', 3, '', 'none', 'wti_spar'),
+      step('wti_bag', 4, '8', 'none', null),
+    ], new Map());
+    const created = await create(gym, undefined, 'wtp_spar');
+    const detail = await getSessionScriptWithDetail(gym.organizationId, created.script_id);
+    return { gym, created, blocks: detail!.blocks, detail: detail! };
+  }
+
+  const marks = (blocks: { block_label: string; start_offset_min: number; end_offset_min: number; minutes_set: boolean }[]) =>
+    blocks.map((block) => [block.block_label, block.start_offset_min, block.end_offset_min, block.minutes_set]);
+
+  test('the live step is saved not set, as is the step inside it; the stated length is the workout\'s', async () => {
+    const { blocks, detail } = await sparringPlan('livemin-make');
+    expect(marks(blocks)).toEqual([
+      ['Step wti_warm', 0, 10, true],
+      ['Step wti_spar', 10, 15, false],
+      ['Step wti_in', 10, 15, false],
+      ['Step wti_bag', 15, 23, true],
+    ]);
+    expect(detail.total_minutes).toBe(40);
+    const stored = await client.query(
+      `select block_order, minutes_set from pilot.session_script_blocks where script_id = $1 order by block_order`,
+      [detail.script_id],
+    );
+    expect(stored.rows).toEqual([
+      { block_order: 1, minutes_set: true },
+      { block_order: 2, minutes_set: false },
+      { block_order: 3, minutes_set: false },
+      { block_order: 4, minutes_set: true },
+    ]);
+  });
+
+  test('the TV read gives no countdown on the live step or any step after it; the step before it counts down', async () => {
+    const { gym, created, blocks } = await sparringPlan('livemin-tv');
+    const minted = await mintGymTvPairCode(gym.organizationId, gym.coachId, 'Gym main');
+    const paired = await redeemGymTvPairCode(minted.code);
+    if (!paired) throw new Error('test bug: pairing failed');
+    const run = await startSessionScriptRun(gym.organizationId, gym.coachId, { scriptId: created.script_id });
+    await setSessionScriptRunShowOnWall(gym.organizationId, gym.coachId, run.run_id, true);
+    await sendRunToGymTv(gym.organizationId, gym.coachId, minted.tv_id, run.run_id);
+
+    const countdowns: Array<[string, number | null]> = [];
+    for (const block of blocks) {
+      await moveSessionScriptRunCursor(gym.organizationId, gym.coachId, run.run_id, block.block_id);
+      const screen = (await readGymTvSession(paired.device_key))!.session!;
+      expect(screen.current_block!.block_id).toBe(block.block_id);
+      countdowns.push([block.block_label, screen.current_block!.seconds_to_scheduled_end]);
+      // The TV gets the mark, and nothing more about the step.
+      expect(screen.blocks.map((b) => b.minutes_set)).toEqual([true, false, false, true]);
+      expect(JSON.stringify(screen)).not.toContain('contact');
+    }
+    // A few seconds into the run, the warm-up has nearly 10 minutes left on the plan's clock.
+    expect(countdowns[0][1]).toBeGreaterThan(9 * 60);
+    expect(countdowns.slice(1)).toEqual([['Step wti_spar', null], ['Step wti_in', null], ['Step wti_bag', null]]);
+  });
+
+  test('the coach text copy says "You set the time" for sparring and shows own lengths, never a 5 minute range', async () => {
+    const { blocks } = await sparringPlan('livemin-text');
+    const text = renderingFromBlocks('Sparring night', blocks);
+    expect(text).toContain('10 min  Step wti_warm');
+    expect(text).toContain('You set the time  Step wti_spar');
+    expect(text).toContain('No set time  Step wti_in');
+    expect(text).toContain('8 min  Step wti_bag');
+    expect(text).not.toMatch(/\d+-\d+ min/);
+  });
+
+  test('moving a step is not setting it; a new length, or set_minutes, sets it; a title edit keeps the mark (#2747)', async () => {
+    const { gym, created, blocks } = await sparringPlan('livemin-edit');
+    const [warm, spar, inside] = blocks;
+    // A longer warm-up moves sparring from 10-15 to 20-25: the same length, so still not set.
+    await edit(gym, created.script_id, {
+      blocks: [
+        { block_id: warm.block_id, block_label: warm.block_label, start_offset_min: 0, end_offset_min: 20 },
+        { block_id: spar.block_id, block_label: 'Sparring rounds', start_offset_min: 20, end_offset_min: 25 },
+      ],
+    });
+    let now = (await getSessionScriptWithDetail(gym.organizationId, created.script_id))!;
+    expect(marks(now.blocks).slice(0, 3)).toEqual([
+      ['Step wti_warm', 0, 20, true],
+      ['Sparring rounds', 20, 25, false],
+      ['Step wti_in', 10, 15, false],
+    ]);
+    // Still a step not set: the stated length stays the workout's.
+    expect(now.total_minutes).toBe(40);
+
+    // 20-25 to 20-40: a new length sets it.
+    await edit(gym, created.script_id, {
+      blocks: [{ block_id: spar.block_id, block_label: 'Sparring rounds', start_offset_min: 20, end_offset_min: 40 }],
+    });
+    now = (await getSessionScriptWithDetail(gym.organizationId, created.script_id))!;
+    expect(now.blocks[1].minutes_set).toBe(true);
+
+    // The coach types the placeholder's own minutes for the step inside: set_minutes sets it.
+    await edit(gym, created.script_id, {
+      blocks: [{ block_id: inside.block_id, block_label: inside.block_label, start_offset_min: 10, end_offset_min: 15, set_minutes: true }],
+    });
+    now = (await getSessionScriptWithDetail(gym.organizationId, created.script_id))!;
+    expect(now.blocks.map((block) => block.minutes_set)).toEqual([true, true, true, true]);
+    // Every step set: the stated length is measured again, as before LIVEMIN-1.
+    expect(now.total_minutes).toBe(40);
+  });
+
+  test('the spec case: 40-45 to 50-55 stays not set; 40-45 to 40-60 sets it', async () => {
+    const { gym, created, blocks } = await sparringPlan('livemin-spec');
+    const spar = blocks[1];
+    await edit(gym, created.script_id, { blocks: [{ block_id: spar.block_id, block_label: spar.block_label, start_offset_min: 40, end_offset_min: 45 }] });
+    await edit(gym, created.script_id, { blocks: [{ block_id: spar.block_id, block_label: spar.block_label, start_offset_min: 50, end_offset_min: 55 }] });
+    let now = (await getSessionScriptWithDetail(gym.organizationId, created.script_id))!;
+    expect(now.blocks[1]).toMatchObject({ start_offset_min: 50, end_offset_min: 55, minutes_set: false });
+    await edit(gym, created.script_id, { blocks: [{ block_id: spar.block_id, block_label: spar.block_label, start_offset_min: 40, end_offset_min: 45 }] });
+    await edit(gym, created.script_id, { blocks: [{ block_id: spar.block_id, block_label: spar.block_label, start_offset_min: 40, end_offset_min: 60 }] });
+    now = (await getSessionScriptWithDetail(gym.organizationId, created.script_id))!;
+    expect(now.blocks[1]).toMatchObject({ start_offset_min: 40, end_offset_min: 60, minutes_set: true });
+  });
+
+  test('a copied step carries its mark; a new version after a run carries every mark, and an edit\'s set mark', async () => {
+    const { gym, created, blocks } = await sparringPlan('livemin-copy');
+    const [warm, spar] = blocks;
+    await edit(gym, created.script_id, {
+      add: [
+        { ref: 'spar-copy', kind: 'copy', block_id: spar.block_id, start_offset_min: 23, end_offset_min: 28 },
+        { ref: 'warm-copy', kind: 'copy', block_id: warm.block_id, start_offset_min: 28, end_offset_min: 38 },
+        { ref: 'typed-copy', kind: 'copy', block_id: spar.block_id, start_offset_min: 38, end_offset_min: 43, set_minutes: true },
+      ],
+    });
+    const copied = (await getSessionScriptWithDetail(gym.organizationId, created.script_id))!;
+    expect(copied.blocks.map((block) => block.minutes_set)).toEqual([true, false, false, true, false, true, true]);
+
+    const run = await startSessionScriptRun(gym.organizationId, gym.coachId, { scriptId: created.script_id });
+    await finishSessionScriptRun(gym.organizationId, gym.coachId, run.run_id, { runState: 'completed' });
+    // A delivered plan: the edit writes version 2. A title-only edit of sparring keeps it not set; a
+    // new length on the step inside sets it there.
+    const inside = copied.blocks[2];
+    const result = await edit(gym, created.script_id, {
+      blocks: [
+        { block_id: spar.block_id, block_label: 'Sparring, v2', start_offset_min: 10, end_offset_min: 15 },
+        { block_id: inside.block_id, block_label: inside.block_label, start_offset_min: 10, end_offset_min: 12 },
+      ],
+    });
+    expect(result.outcome).toBe('new_version');
+    const v2 = (await getSessionScriptWithDetail(gym.organizationId, result.script_id))!;
+    expect(v2.blocks.map((block) => block.minutes_set)).toEqual([true, false, true, true, false, true, true]);
+    // Version 1 is as it was.
+    const v1 = (await getSessionScriptWithDetail(gym.organizationId, created.script_id))!;
+    expect(v1.blocks.map((block) => block.minutes_set)).toEqual([true, false, false, true, false, true, true]);
   });
 });
