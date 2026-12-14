@@ -10,6 +10,7 @@ import { findRegistrationBlockingHold } from './trainingHolds';
 import { coachDisplayNameFor } from '@/src/shared/coachDisplayName';
 
 import { classCancelRefusal, coverTakenAtMs, type CancelActor, type CancelRefusal } from './schedulerCancelRule';
+import { type SchedulerReadScope } from './schedulerReadScope';
 import { SESSION_MAX_MINUTES } from './sessionLength';
 
 export type SchedulerRole = 'athlete' | 'parent' | 'coach' | 'organization_admin' | 'admin';
@@ -102,7 +103,28 @@ export interface SchedulerStore {
   attendance: SchedulerAttendance[];
 }
 
-export async function listSchedulerStore(organizationId: string): Promise<SchedulerStore> {
+export async function listSchedulerStore(
+  organizationId: string,
+  scope: SchedulerReadScope = { kind: 'all' },
+): Promise<SchedulerStore> {
+  /* The narrowing is SQL, so rows outside the scope are never read. $2 is the
+     scope's one value; a whole read passes no $2 and runs the same SQL as
+     before. Registrations and marks follow the classes read, in the same
+     organization. */
+  const params: unknown[] = scope.kind === 'all' ? [organizationId] : [organizationId, scope.kind === 'from' ? scope.fromInstant : scope.classId];
+  const classScope = scope.kind === 'from'
+    ? 'and c.end_at > $2::timestamptz'
+    : scope.kind === 'class' ? 'and c.class_id = $2' : '';
+  const classIdsInScope = scope.kind === 'from'
+    ? 'select k.class_id from pilot.scheduler_classes k where k.organization_id = $1 and k.end_at > $2::timestamptz'
+    : 'select k.class_id from pilot.scheduler_classes k where k.organization_id = $1 and k.class_id = $2';
+  const rowScope = scope.kind === 'all' ? '' : `and class_id in (${classIdsInScope})`;
+  const requestScope = scope.kind === 'class'
+    ? `and request_id in (
+         select k.coaching_request_id from pilot.scheduler_classes k
+          where k.organization_id = $1 and k.class_id = $2 and k.coaching_request_id is not null
+       )`
+    : '';
   const [classes, registrations, coachingRequests, attendance] = await Promise.all([
     query<SchedulerClass>(
       `select c.class_id, c.title, c.start_at::text, c.end_at::text, c.location, c.capacity,
@@ -120,8 +142,9 @@ export async function listSchedulerStore(organizationId: string): Promise<Schedu
           limit 1
        ) head on true
        where c.organization_id = $1
+         ${classScope}
        order by c.start_at asc, c.created_at desc`,
-      [organizationId],
+      params,
     ),
     // Scope B: a deleted athlete's registrations, coaching requests and
     // attendance are marked deleted with them, for every role this store
@@ -134,8 +157,9 @@ export async function listSchedulerStore(organizationId: string): Promise<Schedu
        from pilot.scheduler_registrations
        where organization_id = $1
          and ${athleteNotDeletedSql('pilot.scheduler_registrations')}
+         ${rowScope}
        order by created_at desc`,
-      [organizationId],
+      params,
     ),
     query<SchedulerCoachingRequest>(
       `select request_id, athlete_id, requested_by_role, requested_by_account_id,
@@ -144,8 +168,9 @@ export async function listSchedulerStore(organizationId: string): Promise<Schedu
        from pilot.scheduler_coaching_requests
        where organization_id = $1
          and ${athleteNotDeletedSql('pilot.scheduler_coaching_requests')}
+         ${requestScope}
        order by created_at desc`,
-      [organizationId],
+      scope.kind === 'class' ? params : [organizationId],
     ),
     query<SchedulerAttendance>(
       `select attendance_id, class_id, athlete_id, status, method,
@@ -154,8 +179,9 @@ export async function listSchedulerStore(organizationId: string): Promise<Schedu
        from pilot.scheduler_attendance
        where organization_id = $1
          and ${athleteNotDeletedSql('pilot.scheduler_attendance')}
+         ${rowScope}
        order by checked_in_at desc`,
-      [organizationId],
+      params,
     ),
   ]);
 
