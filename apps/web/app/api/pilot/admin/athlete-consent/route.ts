@@ -300,6 +300,19 @@ export async function GET(request: NextRequest) {
             && row.consent.missingParentIds.length === 0
             ? { retained_refusal: true as const }
             : {}),
+          /* PHOTOS ONLY, FROM A FORMER GUARDIAN (ADMINRECS-1, 32B-F1): a purged
+             guardian's signed photo-only choice is not a refusal, so ok stays
+             true, but the video gate still refuses on it
+             (videoPlaybackConsent.ts walks consent.retained). Said here so the
+             audit does not read plain "Consent on file" for a child whose video
+             is blocked. Same normalisation as the gates; only the flag goes
+             out, as with retained_refusal. Never on an adult's row. */
+          ...(!adult
+            && row.consent.ok
+            && row.consent.retained.some((g) =>
+              normalizeWaiverStatusText(g.status) === 'signed' && g.coversVideo === false)
+            ? { retained_photo_only: true as const }
+            : {}),
           guardian_count: row.consent.guardianIds.length,
           missing_guardian_count: row.consent.missingParentIds.length,
           per_guardian: row.consent.perGuardian.map((g) => ({

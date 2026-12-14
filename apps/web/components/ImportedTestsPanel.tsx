@@ -1,9 +1,9 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
-import { formatGymDay } from '@/src/lib/gymTime';
+import { formatGymDay, gymDayIso } from '@/src/lib/gymTime';
 
 /*
  * One number for three of the imported physical tests, for ONE athlete (TESTREC-1 PR b, D1: an AI
@@ -35,6 +35,12 @@ export interface ImportedResultInfo {
   unit: string;
 }
 
+function newKey(): string {
+  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `imported-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
 function errorText(status: number, serverText: string | undefined): string {
   if (status === 401) return 'Not saved: your sign-in has ended. Sign in again.';
   if (status === 403) return 'Not saved: this account cannot change this athlete\'s record.';
@@ -57,6 +63,10 @@ export default function ImportedTestsPanel({ athleteId, athleteName, tests, resu
   const [date, setDate] = useState('');
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
+  // TESTPANELS-1: one request key per press of save, sent again on a retry while what is sent is
+  // unchanged, so a lost reply cannot record the result twice. A refusal (4xx) wrote nothing.
+  const pending = useRef<{ key: string; body: string; on: string | undefined } | null>(null);
+  const unknownSave = useRef(false);
 
   const heading = (text: string) => `${text}${athleteName ? ` for ${athleteName}` : ''}`;
   const day = (iso: string) => formatGymDay(iso) ?? iso;
@@ -88,6 +98,27 @@ export default function ImportedTestsPanel({ athleteId, athleteName, tests, resu
       setMessage({ tone: 'error', text: `Enter the result in ${chosen.unit}.` });
       return;
     }
+    const sentValue = value;
+    const fields = { kind: 'imported_test', athlete_id: athleteId, protocol_id: chosen.protocol_id, value: number, administered_on: date || undefined };
+    const bodyText = JSON.stringify(fields);
+    const reuse = pending.current?.body === bodyText ? pending.current : null;
+    const key = reuse ? reuse.key : newKey();
+    // A blank date means today: pin which day at the first press, so a retry after gym midnight
+    // asks for the same day and finds its own row.
+    const on = reuse ? reuse.on : date || gymDayIso() || undefined;
+    if (!reuse) unknownSave.current = false;
+    pending.current = { key, body: bodyText, on };
+    // A lost reply is not "not saved". Say it is not known and ask the page to read again. This panel
+    // is not told whether that read worked, so it does not claim it did: it points at the list below.
+    const lostReply = async () => {
+      unknownSave.current = true;
+      setMessage({ tone: 'error', text: 'Not known whether this saved. Reading the list again...' });
+      await Promise.resolve(onSaved()).catch(() => undefined);
+      setMessage({
+        tone: 'error',
+        text: 'Not known whether this saved. Look for this result under "Other physical test results" below; if the list looks out of date, refresh the page. Pressing Save again records it only if the first try did not.',
+      });
+    };
     setSaving(true);
     setMessage(null);
     try {
@@ -95,18 +126,28 @@ export default function ImportedTestsPanel({ athleteId, athleteName, tests, resu
         method: 'POST',
         credentials: 'include',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ kind: 'imported_test', athlete_id: athleteId, protocol_id: chosen.protocol_id, value: number, administered_on: date || undefined }),
+        body: JSON.stringify({ ...fields, administered_on: on, request_key: key }),
       });
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
       if (!response.ok) {
+        if (response.status >= 500) {
+          await lostReply();
+          return;
+        }
+        pending.current = null;
+        unknownSave.current = false;
         setMessage({ tone: 'error', text: errorText(response.status, payload.error) });
         return;
       }
-      setValue('');
-      await onSaved();
-      setMessage({ tone: 'ok', text: 'Result saved.' });
+      pending.current = null;
+      const afterLostReply = unknownSave.current;
+      unknownSave.current = false;
+      // Clear only what was sent: a number typed while the save ran stays.
+      setValue((v) => (v === sentValue ? '' : v));
+      await Promise.resolve(onSaved()).catch(() => undefined);
+      setMessage({ tone: 'ok', text: afterLostReply ? 'Result saved. It is recorded once.' : 'Result saved.' });
     } catch {
-      setMessage({ tone: 'error', text: 'Not saved: the server could not be reached.' });
+      await lostReply();
     } finally {
       setSaving(false);
     }
@@ -131,7 +172,7 @@ export default function ImportedTestsPanel({ athleteId, athleteName, tests, resu
           <form onSubmit={submit} className="space-y-[var(--s4)]">
             <div className="field">
               <label htmlFor="importedTest" className="t-label">Test</label>
-              <select id="importedTest" className="input input--kiosk" value={testId} onChange={(e) => setTestId(e.target.value)}>
+              <select id="importedTest" className="input input--kiosk" value={testId} onChange={(e) => { setTestId(e.target.value); setValue(''); }}>
                 <option value="">Choose a test</option>
                 {loaded.map((t) => <option key={t.protocol_id} value={t.protocol_id}>{t.name}</option>)}
               </select>

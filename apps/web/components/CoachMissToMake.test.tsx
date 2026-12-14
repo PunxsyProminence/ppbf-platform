@@ -122,3 +122,69 @@ test('rows without their reviewed result are not read, and nothing is fetched', 
   expect(screen.getByText('Not shown: these attempts came without their reviewed result.')).toBeTruthy();
   expect(fetchMock).not.toHaveBeenCalled();
 });
+
+// CLASSRUN-1 (R2 B-F10): interventions and holds are read with each set of comparisons. The page keys
+// the panel on the athlete, so the same athlete with new attempts is the same panel: a new pair must not
+// say "None recorded" from the read made before it.
+describe('a new comparison for the same athlete reads again', () => {
+  const D4 = '2026-12-04T22:00:00.000Z';
+  const D6 = '2026-12-06T22:00:00.000Z';
+  const MISS2 = attempt('att-4', 7, D4);
+  const MAKE2 = attempt('att-5', 11, D6);
+  const LATER = { execution_id: 'ex-9', athlete_id: 'ath-1', protocol_title: 'Late footwork', version: 1, status: 'completed', actual_start: '2026-12-05T22:00:00.000Z', actual_end: '2026-12-05T22:00:00.000Z', created_at: '2026-12-05T22:00:00.000Z' };
+
+  function sequenced(answers: Array<() => Promise<Response>>) {
+    let index = 0;
+    return jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/training-holds')) return { ok: true, json: async () => ({ ok: true, holds: [] }) } as Response;
+      if (!url.includes('/intervention-executions')) throw new Error(`unexpected ${url}`);
+      const answer = answers[Math.min(index, answers.length - 1)];
+      index += 1;
+      return answer();
+    }) as unknown as typeof fetch;
+  }
+
+  it('a new pair triggers a new read, shows "Reading…" until it answers, then the new record', async () => {
+    let releaseSecond: (() => void) | null = null;
+    const fetchMock = sequenced([
+      async () => ({ ok: true, json: async () => ({ items: [] }) }) as Response,
+      () => new Promise<Response>((resolve) => { releaseSecond = () => resolve({ ok: true, json: async () => ({ items: [LATER] }) } as Response); }),
+    ]);
+    global.fetch = fetchMock;
+    let view: ReturnType<typeof render> | undefined;
+    await act(async () => {
+      view = render(<CoachMissToMake athleteId="ath-1" attempts={[MAKE, MISS]} />);
+    });
+    expect(screen.getAllByText('None recorded').length).toBeGreaterThan(0);
+    await act(async () => {
+      view!.rerender(<CoachMissToMake athleteId="ath-1" attempts={[MAKE2, MISS2, MAKE, MISS]} />);
+    });
+    const executionCalls = () => (fetchMock as unknown as jest.Mock).mock.calls.filter(([url]) => String(url).includes('/intervention-executions'));
+    expect(executionCalls()).toHaveLength(2);
+    expect(screen.queryByText(/Late footwork/)).toBeNull();
+    expect(screen.getAllByText('Reading…').length).toBeGreaterThan(0);
+    await act(async () => {
+      releaseSecond!();
+    });
+    expect(screen.getByText(/^Late footwork · completed · /)).toBeTruthy();
+    expect(screen.queryByText('Reading…')).toBeNull();
+  });
+
+  it('a failed new read says the interventions could not be read, not "None recorded"', async () => {
+    global.fetch = sequenced([
+      async () => ({ ok: true, json: async () => ({ items: [] }) }) as Response,
+      async () => ({ ok: false, json: async () => ({}) }) as Response,
+    ]);
+    let view: ReturnType<typeof render> | undefined;
+    await act(async () => {
+      view = render(<CoachMissToMake athleteId="ath-1" attempts={[MAKE, MISS]} />);
+    });
+    await act(async () => {
+      view!.rerender(<CoachMissToMake athleteId="ath-1" attempts={[MAKE2, MISS2, MAKE, MISS]} />);
+    });
+    expect(screen.getAllByText('Interventions could not be read').length).toBe(2);
+    expect(screen.getAllByText('None recorded').length).toBe(2); // the holds, read and empty, for each pair
+  });
+});
+

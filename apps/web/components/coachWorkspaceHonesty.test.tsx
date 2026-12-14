@@ -4,7 +4,7 @@
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-import { GYM_TIME_ZONE, formatGymDateNumeric } from '@/src/lib/gymTime';
+import { GYM_TIME_ZONE, formatGymDateNumeric, formatGymTimeOfDay } from '@/src/lib/gymTime';
 import { armOnly, pressArmed } from '@/src/testing/pressArmed';
 
 import type { AnnouncementItem } from './AnnouncementBanner';
@@ -545,6 +545,41 @@ describe("today's schedule comes from the scheduler, and a failed read is not an
 
     expect(screen.queryByText('Thursday Sparring')).toBeNull();
     expect(screen.queryByText(/No class is scheduled for you today/i)).not.toBeNull();
+  });
+
+  // SCHED-2 31B-F2, what remains (round 32): every private session is stored as "Private session".
+  // The coach reads whose it is and when, as on the Schedule page, from the coaching requests and
+  // the roster the page already reads. No new reader.
+  test('a private session today reads "Private session: <athlete>, <time>"; a group class keeps its title', async () => {
+    const privateToday = classToday({ class_id: 'class-private', title: 'Private session', coaching_request_id: 'req-1' });
+    await renderWorkspace({
+      athletesList: () => jsonResponse({ items: [{ athlete_id: 'ath_private', full_name: 'Private Athlete' }] }),
+      scheduler: () => jsonResponse({
+        ok: true,
+        classes: [privateToday, classToday({ coaching_request_id: null })],
+        coaching_requests: [{ request_id: 'req-1', athlete_id: 'ath_private', status: 'approved' }],
+      }),
+    });
+
+    const time = formatGymTimeOfDay(privateToday.start_at as string);
+    expect(await screen.findByText(`Private session: Private Athlete, ${time}`)).not.toBeNull();
+    expect(screen.queryByText('Private session')).toBeNull();
+    expect(screen.queryByText('Foundations Boxing')).not.toBeNull();
+  });
+
+  test('a private session whose athlete is not on the roster never shows an id', async () => {
+    const privateToday = classToday({ class_id: 'class-private', title: 'Private session', coaching_request_id: 'req-1' });
+    await renderWorkspace({
+      scheduler: () => jsonResponse({
+        ok: true,
+        classes: [privateToday],
+        coaching_requests: [{ request_id: 'req-1', athlete_id: 'ath_unknown', status: 'approved' }],
+      }),
+    });
+
+    const time = formatGymTimeOfDay(privateToday.start_at as string);
+    expect(await screen.findByText(`Private session: athlete name not available, ${time}`)).not.toBeNull();
+    expect(screen.queryByText(/ath_unknown/)).toBeNull();
   });
 
   test('a failed schedule read never renders as "nothing is on tonight"', async () => {

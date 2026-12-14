@@ -79,7 +79,7 @@ test('a save sends only the sides filled in, with the test\'s usual unit, and re
   await act(async () => { fireEvent.click(screen.getByText('Save mobility reading')); });
   expect(posts()).toEqual([{
     athlete_id: 'ath-1', kind: 'mobility_readings', protocol_id: 'ppbf-mobility-knee-to-wall', method: 'tape_measure',
-    unit: 'cm', readings: [{ side: 'left', value: 9.5 }], note: '',
+    unit: 'cm', readings: [{ side: 'left', value: 9.5 }], note: '', request_key: expect.any(String), administered_on: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
   }]);
   expect(screen.getByRole('status').textContent).toBe('Mobility reading saved.');
 });

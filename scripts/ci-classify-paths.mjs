@@ -108,6 +108,9 @@ export const PG_SUITE_DEPENDENCIES = [
   // minor-limit and consent suites run through it.
   'apps/web/src/lib/minorAge.ts',
   'apps/web/src/lib/sessionScriptWords.ts',
+  // The order a template's steps are issued and planned in; workoutTemplates.ts re-exports it and the
+  // issue and session-script pg suites run through it (lane STEPWORDS-1, 3A-F6).
+  'apps/web/src/lib/templateIssueOrder.ts',
   'apps/web/src/shared/achievementPaths.ts',
   'apps/web/src/shared/adultPathwayStages.ts',
   'apps/web/src/shared/coachDevelopment.ts',

@@ -114,6 +114,12 @@ interface DeepTrackResult {
   restrictionRefused: boolean;
   onlyRestrictionRefused: boolean;
   restrictionMessage: string | undefined;
+  /* BODYMASS-1, 19A-F4: the server's words when it refused the weight (0 or
+     below); undefined when it did not. Nothing else of the entry is touched. */
+  weightRefusedMessage: string | undefined;
+  /* How many sent this press neither saved nor were refused (restriction or
+     weight): lost or failed, so not known to be on record. */
+  notSavedOtherwise: number;
   // How many observations this press sent (a retry sends only what is not stored).
   sentCount: number;
   // Every idempotency key now on record for this entry.
@@ -148,6 +154,26 @@ interface PendingRetry {
   observedAt: string;
   submission: string;
   stored: ReadonlySet<string>;
+  /* BODYMASS-1: the server refused this try's weight. Then a press whose boxes
+     differ from it ONLY in the weight still continues this entry, so fixing
+     the weight never sends the rest a second time. The refused weight was not
+     stored, so its key is free for the fixed one. */
+  weightRefused?: boolean;
+}
+
+/* BODYMASS-1, 19A-F4 (Overwatch Q1 A on #2725): the words the server's
+   refusal uses (athleteBodyMass.ts, BODY_MASS_ABOVE_ZERO_MESSAGE). */
+const WEIGHT_ABOVE_ZERO = 'Enter a weight above 0.';
+const WEIGHT_REFUSED_CODE = 'BODY_MASS_AT_OR_BELOW_ZERO';
+
+/** The entry's boxes without its weight, to tell whether only the weight changed. */
+function withoutWeight(submission: string): string {
+  try {
+    const parsed = JSON.parse(submission) as Array<{ kind?: unknown }>;
+    return JSON.stringify(parsed.filter((observation) => observation.kind !== 'body_weight'));
+  } catch {
+    return submission;
+  }
 }
 
 /** One observation of an entry, before it has a context. */
@@ -305,6 +331,7 @@ async function submitDeepTrackObservations(input: {
       medical_restriction_note?: { message?: string };
     };
     const restrictionRefused = response.status === 403 && payload.code === 'MEDICAL_RESTRICTION';
+    const weightRefused = response.status === 400 && payload.code === WEIGHT_REFUSED_CODE;
     const noteMessage = payload.medical_restriction_note?.message;
     return {
       key: observation.key,
@@ -314,6 +341,9 @@ async function submitDeepTrackObservations(input: {
       holdReviewRaised: response.ok && payload.holdReview?.raised === true,
       calculationFailed: response.ok && payload.calculation?.failed === true,
       restrictionRefused,
+      weightRefusedMessage: weightRefused
+        ? (typeof payload.error === 'string' ? payload.error : WEIGHT_ABOVE_ZERO)
+        : undefined,
       restrictionMessage: typeof noteMessage === 'string'
         ? noteMessage
         : restrictionRefused && typeof payload.error === 'string'
@@ -385,6 +415,9 @@ async function submitDeepTrackObservations(input: {
     // lost to the network or a server fault), so the rest really is on record.
     onlyRestrictionRefused: savedCount + fulfilled.filter((value) => value.restrictionRefused).length === results.length,
     restrictionMessage: fulfilled.find((value) => value.restrictionMessage)?.restrictionMessage,
+    weightRefusedMessage: fulfilled.find((value) => value.weightRefusedMessage)?.weightRefusedMessage,
+    notSavedOtherwise: results.length - savedCount
+      - fulfilled.filter((value) => !value.ok && (value.restrictionRefused || value.weightRefusedMessage !== undefined)).length,
   };
 }
 
@@ -1023,6 +1056,12 @@ export default function SparringTelemetryPage() {
       setStatusMessage(`Minutes of actual work has to be between 1 and ${MINUTES_WORKED_MAX}.`);
       return;
     }
+    // BODYMASS-1, 19A-F4: a weight of 0 or below was stored, never counted and
+    // could not be corrected. Nothing is sent; every box stays as typed.
+    if (bodyWeightKg.trim() && Number(bodyWeightKg) <= 0) {
+      setStatusMessage(WEIGHT_ABOVE_ZERO);
+      return;
+    }
 
     setIsSubmitting(true);
     const observations = buildDeepTrackObservations({
@@ -1046,7 +1085,8 @@ export default function SparringTelemetryPage() {
        continue the entry an unfinished try started (PendingRetry). */
     const pending = retry
       && retry.athleteId === athleteId
-      && retry.submission === submission
+      && (retry.submission === submission
+        || (retry.weightRefused === true && withoutWeight(retry.submission) === withoutWeight(submission)))
       && gymDayIso(retry.observedAt) === gymDayIso(new Date())
       ? retry
       : null;
@@ -1061,6 +1101,7 @@ export default function SparringTelemetryPage() {
       const {
         ok, savedCount, safetyReviewRaised, safetyReviewLesson, holdReviewRaised, calculationFailed,
         restrictionRefused, onlyRestrictionRefused, restrictionMessage, sentCount, stored, recheck,
+        weightRefusedMessage, notSavedOtherwise,
       } = await submitDeepTrackObservations({
         athleteId: subject,
         contextId,
@@ -1077,11 +1118,40 @@ export default function SparringTelemetryPage() {
       // A finished save drops only its own athlete's retry.
       setRetry((current) => (finished
         ? (current && current.athleteId !== subject ? current : null)
-        : { athleteId: subject, contextId, observedAt, submission, stored }));
+        : { athleteId: subject, contextId, observedAt, submission, stored, weightRefused: weightRefusedMessage !== undefined }));
       if (savedCount > 0) setSavedTick((tick) => tick + 1);
       const priorStored = (pending?.stored.size ?? 0) > 0;
       // How to finish an unfinished save without storing twice.
       const retryLine = ' Press Log This Session again without changing anything to send the rest.';
+
+      /* BODYMASS-1: the server refused the weight (a try sent before this
+         page checked it, or any caller the check missed). An answer, not a
+         lost connection: say so, keep every box, and let a fixed weight
+         finish this same entry (PendingRetry.weightRefused). */
+      if (weightRefusedMessage !== undefined) {
+        setStatusMessage(`The weight was not saved. ${weightRefusedMessage}`
+          + (notSavedOtherwise === 0
+            ? (restrictionRefused ? '' : ` Everything else is on ${words.record}.`)
+            // Lost or failed answers may still have stored: not confirmed,
+            // never "not saved". The same key finds a stored row on the next press.
+            : savedCount > 0 || priorStored
+              ? ` Some of the rest is on ${words.record}; the rest of it is not confirmed yet -- check your connection.`
+              : ` None of the rest is confirmed on ${words.record} yet -- check your connection.`)
+          + (restrictionRefused
+            ? ' The contact numbers were not saved: a USA Boxing medical restriction is on file.'
+              + (restrictionMessage ? ` ${restrictionMessage}` : '')
+            : '')
+          + ' Fix the weight, or clear it, and press Log This Session again: what is already on '
+          + `${words.record} is not saved twice.`
+          // What the numbers that did go through raised or missed: said now,
+          // since a stored number is not sent again (reviewer 1).
+          + (safetyReviewRaised
+            ? ' There is no current medical clearance on file for this athlete, so your coach has been asked to look at it.'
+            : '')
+          + (holdReviewRaised ? ` ${words.holdReview}` : '')
+          + (calculationFailed ? CALCULATION_NOT_RUN : ''));
+        return;
+      }
 
       if (savedCount === 0 && sentCount > 0 && !(priorStored && finished)) {
         // A refusal for a medical restriction is named here too, not left

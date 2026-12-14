@@ -6963,6 +6963,27 @@ describe('End training holds once for a typed note that is not shared', () => {
     expect(endsSent()[0]).not.toHaveProperty('notes');
   });
 
+  // 32A-F3: words added after the hold are words the athlete has not yet been told about.
+  test('words added after the hold hold again; the press after that, with the same text, ends without them', async () => {
+    const box = await openUnsharedSession();
+    fireEvent.change(box, { target: { value: 'Ribs sore.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'End training' }));
+    expect(await screen.findByText(HOLD)).toBeTruthy();
+
+    fireEvent.change(box, { target: { value: 'Ribs sore. Left wrist too.' } });
+    expect(screen.queryByText(HOLD)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'End training' }));
+    expect(await screen.findByText(HOLD)).toBeTruthy();
+    await settle();
+    expect(updates()).toHaveLength(0);
+    expect(box.value).toBe('Ribs sore. Left wrist too.');
+
+    fireEvent.click(screen.getByRole('button', { name: 'End training' }));
+    await waitFor(() => expect(endsSent()).toHaveLength(1));
+    expect(updates()).toHaveLength(1);
+    expect(JSON.stringify(endsSent()[0])).not.toContain('wrist');
+  });
+
   test('emptied between the presses: the next press ends with no second hold', async () => {
     const box = await openUnsharedSession();
     fireEvent.change(box, { target: { value: 'Ribs sore on the left.' } });

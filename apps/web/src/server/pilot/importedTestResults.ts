@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+
+import { findKeyedSave, keyedAssessmentId, type ExpectedKeyedRow } from './assessmentRequestKey';
 import { query, queryOne } from './db';
 import { readStoredNumber } from './assessmentResults';
 import { ValidationError } from './errors';
@@ -104,6 +107,8 @@ export async function listImportedTests(organizationId: string): Promise<Importe
 }
 
 export interface RecordImportedInput {
+  /** TESTPANELS-1: one press of save; sent again on a retry. Absent = an unkeyed save. */
+  requestKey?: string | null;
   athleteId: string;
   protocolId: unknown;
   value: unknown;
@@ -138,6 +143,31 @@ export async function recordImportedTestResult(writer: ImportedWriter, input: Re
   );
   if (!athlete) throw new Error('Forbidden: athlete does not belong to organization');
 
+  // TESTPANELS-1: a keyed save has a fixed id, so a retry finds its own row instead of writing again.
+  const keyed: ExpectedKeyedRow[] | null = input.requestKey
+    ? [{
+      assessmentId: keyedAssessmentId(writer.organizationId, input.requestKey, input.athleteId, spec.protocol_id, 'none'),
+      protocolId: spec.protocol_id,
+      result: { value, unit: spec.unit },
+    }]
+    : null;
+  const readKeyed = async (): Promise<ImportedResult | null> => {
+    const ids = keyed ? await findKeyedSave(writer.organizationId, input.athleteId, administeredOn, note, keyed) : null;
+    if (!ids) return null;
+    const stored = await query<Parameters<typeof toResult>[0]>(
+      `select a.assessment_id, a.protocol_id, a.protocol_version, a.result, a.administered_on::text as administered_on,
+              a.created_at, p.name as test_name
+         from pilot.assessments a
+         join pilot.assessment_protocols p
+           on p.organization_id = a.organization_id and p.protocol_id = a.protocol_id and p.protocol_version = a.protocol_version
+        where a.organization_id = $1 and a.assessment_id = $2::uuid`,
+      [writer.organizationId, ids[0]],
+    );
+    return stored[0] ? toResult(stored[0]) : null;
+  };
+  const prior = await readKeyed();
+  if (prior) return prior;
+
   // The protocol row and the athlete are joined inside the one statement, so a test taken off or an
   // athlete deleted after the check above writes nothing.
   const rows = await query<{
@@ -148,7 +178,7 @@ export async function recordImportedTestResult(writer: ImportedWriter, input: Re
        insert into pilot.assessments
          (organization_id, assessment_id, athlete_id, assessor_account_id, assessment_type, result,
           protocol_id, protocol_version, administration_kind, administered_on, assessor_role, conditions_note)
-       select $1, gen_random_uuid(), ath.athlete_id, $3, 'physical_test',
+       select $1, $10::uuid, ath.athlete_id, $3, 'physical_test',
               jsonb_build_object('value', $4::numeric, 'unit', $5::text),
               p.protocol_id, p.protocol_version, 'ad_hoc', $6::date, $7, $8
        from pilot.athletes ath
@@ -158,6 +188,7 @@ export async function recordImportedTestResult(writer: ImportedWriter, input: Re
          order by protocol_version desc limit 1
        ) p on true
        where ath.organization_id = $1 and ath.athlete_id = $2 and ath.deleted_at is null
+       on conflict (organization_id, assessment_id) do nothing
        returning *
      )
      select s.assessment_id, s.protocol_id, s.protocol_version, s.result, s.administered_on::text as administered_on,
@@ -165,9 +196,13 @@ export async function recordImportedTestResult(writer: ImportedWriter, input: Re
      from saved s
      join pilot.assessment_protocols p
        on p.organization_id = s.organization_id and p.protocol_id = s.protocol_id and p.protocol_version = s.protocol_version`,
-    [writer.organizationId, input.athleteId, writer.accountId, value, spec.unit, administeredOn, writer.role, note, spec.protocol_id],
+    [writer.organizationId, input.athleteId, writer.accountId, value, spec.unit, administeredOn, writer.role, note, spec.protocol_id,
+      keyed ? keyed[0].assessmentId : randomUUID()],
   );
   if (rows.length !== 1) {
+    // A twin of this keyed save won the race: its row is the answer.
+    const twin = await readKeyed();
+    if (twin) return twin;
     throw new ValidationError("That test is not loaded for this gym, so a result cannot be saved.", 'IMPORTED_TEST_NOT_LOADED');
   }
   return toResult(rows[0]);

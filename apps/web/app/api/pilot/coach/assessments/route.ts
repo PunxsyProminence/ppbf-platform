@@ -15,6 +15,7 @@ import {
   recordSkillRatings,
   recordTimedTestResult,
 } from '@/src/server/pilot/assessmentResults';
+import { parseOptionalRequestKey } from '@/src/server/pilot/assessmentRequestKey';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { listImportedTestResults, listImportedTests, recordImportedTestResult } from '@/src/server/pilot/importedTestResults';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
@@ -179,6 +180,10 @@ export async function POST(request: NextRequest) {
     const athleteId = requireAthleteId(body.athlete_id);
     await assertActorCanAccessAthlete(principal, athleteId);
 
+    // TESTPANELS-1: one press of save; optional, so every other caller saves as before.
+    const requestKey = ['timed_test', 'mobility_readings', 'imported_test', 'jump'].includes(String(body.kind))
+      ? parseOptionalRequestKey(body.request_key)
+      : null;
     const today = gymDayIso();
     if (!today) throw new Error('Unable to resolve the gym date.');
     const writer = { organizationId: principal.organizationId, accountId: principal.accountId, role: principal.role };
@@ -193,6 +198,7 @@ export async function POST(request: NextRequest) {
           method: body.method,
           unit: body.unit,
           readings: body.readings,
+          requestKey,
           note: body.note,
           today,
         });
@@ -221,6 +227,7 @@ export async function POST(request: NextRequest) {
         athleteId,
         protocolId: body.protocol_id,
         value: body.value,
+        requestKey,
         administeredOn: body.administered_on,
         note: body.note,
         today,
@@ -235,6 +242,7 @@ export async function POST(request: NextRequest) {
         athleteId,
         protocolId: body.protocol_id,
         valueCm: body.value_cm,
+        requestKey,
         administeredOn: body.administered_on,
         note: body.note,
         today,
@@ -247,6 +255,7 @@ export async function POST(request: NextRequest) {
         protocolId: body.protocol_id,
         method: body.method,
         times: body.times,
+        requestKey,
         administeredOn: body.administered_on,
         note: body.note,
         today,

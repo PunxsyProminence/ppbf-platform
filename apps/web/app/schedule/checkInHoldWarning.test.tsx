@@ -96,7 +96,14 @@ async function checkIn(): Promise<void> {
 }
 
 describe('attendance check-in on a held athlete', () => {
+  // The staff register opens only on a class of the gym's day (SCHED-2 32C-F1), so the clock is
+  // pinned to the fixture class's day, while it runs.
+  beforeEach(() => {
+    jest.useFakeTimers({ now: Date.parse('2026-08-03T13:30:00.000Z'), advanceTimers: true });
+  });
+
   afterEach(() => {
+    jest.useRealTimers();
     jest.restoreAllMocks();
   });
 
