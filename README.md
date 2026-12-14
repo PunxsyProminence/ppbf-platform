@@ -60,3 +60,14 @@ strip's Try again shows. Added at 1180x820 and 390x844:
 Added at 1180x820:
 - `stepsfail`: the board before a class whose steps could not be loaded. The class still names its
   workout ("Workout: Week 1 Monday") above "The steps could not be loaded." and its Try again.
+
+## b2: after class and no class (#2772), at a8acb6e
+
+`b2/` is PR b2's board on the coach home at commit a8acb6e on `claude/clever-goldberg-9frctk`, bundled
+the same way as `b/`, at 1180x820 and 390x844. The times in them are the harness's own clock, so
+they can read as early morning. Views:
+- `b2after`: the coach's last class today has ended. Title and time with its workout, "Its time is
+  over.", the next class (on a later day, with its day). The clock says "No more classes today", and
+  there is no Seats dial.
+- `b2none`: no class for this coach today. A gym saying with "No class today" under it, then the
+  next class. No Seats dial.
