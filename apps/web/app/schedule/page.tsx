@@ -758,7 +758,10 @@ export default function SchedulerPage() {
   const [classEdit, setClassEdit] = useState<ClassEditForm | null>(null);
   /* An edit whose reply was lost and which the class read after it did not show (PR d item 6):
      the server may still be saving, so the form offers a button that reads the schedule again. */
-  const [classEditUnsure, setClassEditUnsure] = useState<{ classId: string; sent: ClassEditSentValues } | null>(null);
+  // Every send of the open form whose outcome is not known, oldest first (OVERWATCH on #2761,
+  // 04:31Z: two lost replies in a row). Kept until the form is re-based, saved, closed or opened
+  // again; a refusal does not clear it, as an earlier send may still land.
+  const [classEditUnsure, setClassEditUnsure] = useState<{ classId: string; sents: ClassEditSentValues[] } | null>(null);
   const loadSchedulerState = useCallback(async (options?: { quiet?: boolean; background?: boolean }) => {
     loadsRunning.current += 1;
     // One reading of the clock per load, for the page's clock and its "today" alike.
@@ -1026,7 +1029,8 @@ export default function SchedulerPage() {
        "not saved". */
   /* After a lost reply: read the schedule and say what the class shows (PR d item 6). Never
      "not saved": the server may still be saving, so a class without the change says "yet". */
-  async function readBackClassEdit(classId: string, sent: ClassEditSentValues, formNow: ClassEditForm | null) {
+  async function readBackClassEdit(classId: string, sents: ClassEditSentValues[], formNow: ClassEditForm | null) {
+    const sent = sents[sents.length - 1];
     lastReadClasses.current = null;
     await loadSchedulerState(LOST_ANSWER_REREAD);
     // Set by the read above, or still null when it failed (TypeScript cannot see across the await).
@@ -1034,7 +1038,7 @@ export default function SchedulerPage() {
     const now = read?.find((item) => item.class_id === classId);
     if (!read) {
       setActionMessage('Not known whether the change was saved: the schedule could not be read again. Check the class before trying again.');
-      setClassEditUnsure({ classId, sent });
+      setClassEditUnsure({ classId, sents });
     } else if (now && classShowsEdit(now, sent)) {
       setClassEditUnsure(null);
       // Reviewer A on PR d: what was typed after the lost reply is not thrown away. The form
@@ -1048,9 +1052,14 @@ export default function SchedulerPage() {
         setActionMessage('The schedule was read again: the class shows your change.');
         setClassEdit((current) => (current?.classId === classId ? null : current));
       }
+    } else if (now && sents.slice(0, -1).some((earlier) => classShowsEdit(now, earlier))) {
+      // An earlier send landed, not the last: the last was typed since, so the form is kept.
+      setClassEditUnsure(null);
+      setActionMessage('The schedule was read again: the class shows your earlier change. What you typed since is still in the form.');
+      setClassEdit((current) => (current?.classId === classId ? classEditReopenedOn(current, classEditValuesOf(now)) : current));
     } else {
       setActionMessage('The class does not show your change yet. It may still be saving. Read the schedule again before you save again.');
-      setClassEditUnsure({ classId, sent });
+      setClassEditUnsure({ classId, sents });
     }
   }
 
@@ -1060,7 +1069,7 @@ export default function SchedulerPage() {
     showError('');
     setActionMessage('Reading the schedule again.');
     try {
-      await readBackClassEdit(classEditUnsure.classId, classEditUnsure.sent, classEdit);
+      await readBackClassEdit(classEditUnsure.classId, classEditUnsure.sents, classEdit);
     } finally {
       setActionInFlight(false);
     }
@@ -1069,10 +1078,10 @@ export default function SchedulerPage() {
   async function saveClassEdit(form: ClassEditForm) {
     if (actionInFlight) return;
     setActionInFlight(true);
-    // The earlier lost save of this form, if one is still unsure: a CLASS_CHANGED that shows
-    // exactly it is the coach's own change, not someone else's.
-    const earlierSent = classEditUnsure?.classId === form.classId ? classEditUnsure.sent : null;
-    setClassEditUnsure(null);
+    // The earlier sends of this form whose outcome is not known: a CLASS_CHANGED that shows
+    // exactly one of them is the coach's own change, not someone else's. Not cleared here: a
+    // refusal keeps them, as an earlier send may still land.
+    const earlierSents = classEditUnsure?.classId === form.classId ? classEditUnsure.sents : [];
     setConfirmCancelClassId('');
     setConfirmRestoreClassId('');
     setConfirmWithdrawRequestId('');
@@ -1097,12 +1106,14 @@ export default function SchedulerPage() {
       const answered = response !== null && response.status < 500 && (result.ok === true || typeof result.error === 'string');
       if (!answered) {
         setActionMessage('Not known whether the change was saved. Reading the schedule again.');
-        await readBackClassEdit(form.classId, sent, form);
+        await readBackClassEdit(form.classId, [...earlierSents, sent], form);
         return;
       }
       if (response?.status === 409 && result.code === 'CLASS_CHANGED' && result.current) {
-        if (earlierSent && classShowsEdit(result.current, earlierSent)) {
-          const current = result.current;
+        const current = result.current;
+        // Re-based or opened again on the class as it is now: either way the list ends.
+        setClassEditUnsure(null);
+        if (earlierSents.some((earlier) => classShowsEdit(current, earlier))) {
           setActionMessage('The class shows your earlier change. What you typed since is still in the form. Save again.');
           setClassEdit((open) => (open?.classId === form.classId ? classEditReopenedOn(open, current) : open));
           await loadSchedulerState(LOST_ANSWER_REREAD);
@@ -1122,6 +1133,7 @@ export default function SchedulerPage() {
         return;
       }
       setActionMessage(classEditSavedWords(result.changed !== false, Number(result.moved_up ?? 0)));
+      setClassEditUnsure(null);
       setClassEdit(null);
       await loadSchedulerState({ quiet: true });
     } finally {

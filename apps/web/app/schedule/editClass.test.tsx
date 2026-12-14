@@ -750,3 +750,85 @@ describe('the next Save after a lost reply that landed (OVERWATCH on #2761)', ()
     expect(await screen.findByText('Class changed.')).toBeInTheDocument();
   });
 });
+
+/* OVERWATCH on #2761 (04:31Z): two lost replies in a row, as a Wi-Fi drop gives. Every send whose
+   outcome is not known is kept, so the first, landed, is still known as the coach's own. */
+describe('two lost replies in a row (OVERWATCH on #2761)', () => {
+  type Stored = { title: string; start_at: string; end_at: string; location: string; capacity: number; coach_account_id: string };
+
+  function droppingServer() {
+    let stored: Stored = { ...OPENED };
+    let down = false;
+    let presses = 0;
+    const fetchMock = installFetchMock({
+      role: 'coach',
+      classes: () => [classRow('c1', stored.title, { ...stored })],
+      readFails: () => down,
+      post: (body) => {
+        presses += 1;
+        if (presses === 1) {
+          // Saved; then the connection drops before the reply.
+          stored = { ...stored, title: String(body.title), capacity: Number(body.capacity) };
+          down = true;
+          return 'lost';
+        }
+        if (down) return 'lost'; // nothing arrives
+        const opened = body.opened as Stored;
+        if (opened.title !== stored.title || opened.capacity !== stored.capacity || opened.location !== stored.location) {
+          return { status: 409, body: { error: 'This class was changed by someone else. Here it is now.', code: 'CLASS_CHANGED', class_id: 'c1', current: stored } };
+        }
+        stored = { ...stored, title: String(body.title), capacity: Number(body.capacity), location: String(body.location) };
+        return { status: 200, body: { ok: true, class_id: 'c1', changed: true, moved_up: 0 } };
+      },
+    });
+    return { fetchMock, stored: () => stored, back: () => { down = false; } };
+  }
+
+  const READ_FAILED = 'Not known whether the change was saved: the schedule could not be read again. Check the class before trying again.';
+
+  async function twoLostSaves() {
+    await renderPage();
+    const form = openEdit('Boxing Basics');
+    fireEvent.change(within(form).getByLabelText('Class title'), { target: { value: 'Boxing Basics II' } });
+    await save(form); // 1: saved, reply lost, read fails
+    await screen.findByText(READ_FAILED);
+    const open = screen.getByRole('form', { name: 'Edit class' });
+    fireEvent.change(within(open).getByLabelText('Places in the class'), { target: { value: '20' } });
+    await save(screen.getByRole('form', { name: 'Edit class' })); // 2: nothing arrives, read fails
+    await screen.findByText(READ_FAILED);
+  }
+
+  test('steps 1-3: Save once the connection is back answers CLASS_CHANGED with the first change; the form keeps the 20, and the next Save stores title and 20', async () => {
+    const server = droppingServer();
+    await twoLostSaves();
+    server.back();
+    await save(screen.getByRole('form', { name: 'Edit class' })); // 3
+
+    expect(await screen.findByText('The class shows your earlier change. What you typed since is still in the form. Save again.')).toBeInTheDocument();
+    expect(screen.queryByText('This class was changed by someone else. Here it is now.')).not.toBeInTheDocument();
+    const kept = screen.getByRole('form', { name: 'Edit class' });
+    expect(within(kept).getByLabelText('Places in the class')).toHaveValue(20);
+
+    await save(kept);
+    expect(await screen.findByText('Class changed.')).toBeInTheDocument();
+    expect(server.stored()).toMatchObject({ title: 'Boxing Basics II', capacity: 20 });
+  });
+
+  test('the same with "Read the schedule again" between 2 and 3: the read shows the first change, the form is kept, and Save stores title and 20', async () => {
+    const server = droppingServer();
+    await twoLostSaves();
+    server.back();
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('form', { name: 'Edit class' })).getByRole('button', { name: 'Read the schedule again' }));
+    });
+    expect(await screen.findByText('The schedule was read again: the class shows your earlier change. What you typed since is still in the form.')).toBeInTheDocument();
+    const kept = screen.getByRole('form', { name: 'Edit class' });
+    expect(within(kept).getByLabelText('Places in the class')).toHaveValue(20);
+
+    await save(kept); // 3
+    expect(await screen.findByText('Class changed.')).toBeInTheDocument();
+    expect(screen.queryByText('This class was changed by someone else. Here it is now.')).not.toBeInTheDocument();
+    expect(server.stored()).toMatchObject({ title: 'Boxing Basics II', capacity: 20 });
+  });
+});
+
