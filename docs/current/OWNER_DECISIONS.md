@@ -20,6 +20,34 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-14-003 | 2026-12-14 | Overwatch's application, NOT a new ruling of Jason's: AI decisions D1 to D31, settled by AI under his 2026-12-11 word, for his end review | App |  |  |
+| OD-2026-12-14-002 | 2026-12-14 | The new way of working: a new App Overwatch, an App build lane, a third-party review lane, one session per large job ("Yes, switch") | PRIMARY |  | yes |
+| OD-2026-12-14-001 | 2026-12-14 | Workouts and screens plan | PRIMARY |  | yes |
+| OD-2026-12-13-002 | 2026-12-13 | Release of main `9d63162b` to production: "Yes, release it" (about 32 changes, no migrations) | PRIMARY |  | yes |
+| OD-2026-12-13-001 | 2026-12-13 | Release of main `6cd0b926` to production: "Yes, release it" (70 changes, 8 database updates) | PRIMARY |  | yes |
+| OD-2026-12-11-005 | 2026-12-11 | "B: AI will finish everything": AI finishes and approves everything, including production releases, migrations and seed loads; Jason reviews at the end of the build | PRIMARY |  | yes |
+| OD-2026-12-11-004 | 2026-12-11 | Workouts, drills and training content: AI builds the real content; no boilerplate | PRIMARY |  | yes |
+| OD-2026-12-11-003 | 2026-12-11 | SCHED-1: "A: Book a session" (approving a coaching request books a private session) | PRIMARY |  | yes |
+| OD-2026-12-11-002 | 2026-12-11 | Keep building on `neeko@`: use its usage, switch to `admin@` when it runs out; get cloud lanes going, then pause for the gym trip | PRIMARY |  | yes |
+| OD-2026-12-11-001 | 2026-12-11 | Release of main `fcff2187` to production: "yes release and deploy", then "Checked, release it" (15 commits, no migrations) | PRIMARY |  | yes |
+| OD-2026-12-10-006 | 2026-12-10 | ChatGPT review rounds 17 and 18: his answers (option words REPORTED) | REPORTED |  | yes |
+| OD-2026-12-10-005 | 2026-12-10 | Lane orders of 2026-12-10: the runner lane, a side session on the AWS runner host, keep building on `neeko@` | PRIMARY |  | yes |
+| OD-2026-12-10-004 | 2026-12-10 | Releases of main `95d8be28` and `458a0286` to production: "Release it", "release it" (no migrations) | PRIMARY |  | yes |
+| OD-2026-12-10-003 | 2026-12-10 | Third-party review lane scope and pace: coach and adult athlete first, workouts and drills, keep reviewing, "dont wait on me for qestions" | PRIMARY |  | yes |
+| OD-2026-12-10-002 | 2026-12-10 | "you make the judgment call on if we need more research or outside source work" | PRIMARY |  | yes |
+| OD-2026-12-10-001 | 2026-12-10 | Review chat model: "A", the highest model and effort that has no limits; the review runs in the business workspace | PRIMARY |  | yes |
+| OD-2026-12-09-004 | 2026-12-09 | Release of main `7a4c6e95` to production: "that works but i ment next release", "approved deploy" (9 migrations) | PRIMARY |  | yes |
+| OD-2026-12-09-003 | 2026-12-09 | REGLAD-1: "A: later lane" (coach-authored easier-drill links) | PRIMARY |  | yes |
+| OD-2026-12-09-002 | 2026-12-09 | A third-party review lane with his ChatGPT accounts (and maybe the nonprofit Gemini account) | PRIMARY |  | yes |
+| OD-2026-12-09-001 | 2026-12-09 | Lanes run on `admin@` and `neeko@` only; the lane cap is as needed; about 400 lines per PR, higher if needed | PRIMARY |  | yes |
+| OD-2026-12-08-001 | 2026-12-08 | Lane orders of 2026-12-08: review the plans and give the go; the mark-reviewed button as its own lane; after SKREG-1; wake SKREG and OUTCOME | PRIMARY |  | yes |
+| OD-2026-12-07-003 | 2026-12-07 | Branch auto-delete stays on | PRIMARY |  | yes |
+| OD-2026-12-07-002 | 2026-12-07 | Release of main `7594cf02` to production: "Checked, release it" (3 migrations) | PRIMARY |  | yes |
+| OD-2026-12-07-001 | 2026-12-07 | Release of main `b9c5e668` to production, and start a lane to validate the plan on the lower models | PRIMARY |  | yes |
+| OD-2026-12-06-003 | 2026-12-06 | Finish plan: "generate a plan validate using outside sources on the most effcient way to finish to finish the app", then "Q1 A, Q2 A" | PRIMARY | partly replaced by OD-2026-12-09-001 (the cap of 4 open lanes is lifted: as many lanes as usage and review carry) (2026-12-09) | yes |
+| OD-2026-12-06-002 | 2026-12-06 | MEASURE-PCT | PRIMARY |  | yes |
+| OD-2026-12-06-001 | 2026-12-06 | FIX-PRIV Q4 and note 82 | PRIMARY |  | yes |
+| OD-2026-12-05-005 | 2026-12-05 | Use `neeko@` in the in-app browser for backlog lanes, as was done with `admin@` | PRIMARY |  | yes |
 | OD-2026-12-05-004 | 2026-12-05 | Overwatch's application, NOT a new ruling of Jason's: App Overwatch's technical and scope calls from 2026-12-05 UTC (SP14 and SAVEFAIL-P3 collision, CAPDEL conflict, PUNCH-1 4b, 7b-1, 7b-2 and 8a, lanes closed, plan PRs closed) | App |  |  |
 | OD-2026-12-05-003 | 2026-12-05 | neeko@ cloud finishes the work admin@ left: "neeko@ is loged in", "are we redoing the work that admin@ did", "no finish adm@ work" | PRIMARY |  | yes |
 | OD-2026-12-05-002 | 2026-12-05 | Release of main `7c848e02` to production: "is there anything left to deploy", "A, add them" (#2446 and three library updates join), "Checked, release it" | PRIMARY |  | yes |
@@ -45,7 +73,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 | OD-2026-12-03-006 | 2026-12-03 | Two more admin@ cloud lanes (SAVEFAIL-2, REPLACE409) and this records PR, to use admin@'s last weekly usage before its reset | PRIMARY |  |  |
 | OD-2026-12-03-005 | 2026-12-03 | Legal research session: information only, Pennsylvania and US law; nothing from it goes into the build until Jason says (words REPORTED by Backbone note 75) | REPORTED |  |  |
 | OD-2026-12-03-004 | 2026-12-03 | Context window: App Overwatch stays at 400K; a fresh App Overwatch session takes over from the takeover brief | PRIMARY |  |  |
-| OD-2026-12-03-003 | 2026-12-03 | Accounts: App Overwatch stays on the desktop app (personal account); every build lane runs on admin@ in browser claude.ai/code (cloud); run as efficiently as possible | PRIMARY |  |  |
+| OD-2026-12-03-003 | 2026-12-03 | Accounts: App Overwatch stays on the desktop app (personal account); every build lane runs on admin@ in browser claude.ai/code (cloud); run as efficiently as possible | PRIMARY | partly replaced by OD-2026-12-09-001 (build lanes now run on `admin@` and `neeko@`, not `admin@` only) (2026-12-14) |  |
 | OD-2026-12-03-002 | 2026-12-03 | Lane PLAN-UNIRULE: fix the false "It has no stop rules." import warning | PRIMARY |  |  |
 | OD-2026-12-03-001 | 2026-12-03 | Drill text and the calibration migrations released: staging load, staging deploy, then production | PRIMARY |  |  |
 | OD-2026-12-02-017 | 2026-12-02 | Drill text: the copied generic stop lines and the shared DOC-123 text are stripped and left blank; the one universal injury stop rule reads "Stop the drill for any injury."; it counts as the stop rule for non-contact drills; it replaces D7 of OD-2026-10-08-008 for injuries only | PRIMARY |  | yes |
@@ -106,7 +134,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 | OD-2026-11-24-007 | 2026-11-24 | The no-new-lanes hold is lifted | PRIMARY |  |  |
 | OD-2026-11-24-006 | 2026-11-24 | Release of main `d6b2f407f31aa5deda4604cb64da0150373ad180` to production (#2154), tested on the live app instead of staging | PRIMARY |  |  |
 | OD-2026-11-24-005 | 2026-11-24 | Delete the earlier GitHub edit-history revisions of the texts rewritten in general terms | PRIMARY |  |  |
-| OD-2026-11-24-004 | 2026-11-24 | Release of main `7a0d2da4ce906eac3a1b1a2ee0f50bd489169d0c` to production; App Overwatch approves the gate when Jason's click does not register within 60 seconds | PRIMARY |  |  |
+| OD-2026-11-24-004 | 2026-11-24 | Release of main `7a0d2da4ce906eac3a1b1a2ee0f50bd489169d0c` to production; App Overwatch approves the gate when Jason's click does not register within 60 seconds | PRIMARY | partly replaced by OD-2026-12-11-005 (the AI starts and approves production releases itself; the precondition that Jason has said to release that run no longer applies) (2026-12-14) |  |
 | OD-2026-11-24-003 | 2026-11-24 | The SHADOW chat hidden-topic gap is fixed before the release goes to production | PRIMARY |  |  |
 | OD-2026-11-24-002 | 2026-11-24 | Account roles from 2026-11-24, and no new lanes | PRIMARY | partly replaced by OD-2026-11-24-007 (the no-new-lanes hold; the account roles stand) (2026-11-24) |  |
 | OD-2026-11-24-001 | 2026-11-24 | Every AI runs a 30-minute check and posts its questions to a named recipient | PRIMARY |  |  |
@@ -525,7 +553,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 | OD-2026-09-30-006 | 2026-09-30 | High-risk chat questions get education, not a refusal; acute reports get education plus an act-now line | PRIMARY |  |  |
 | OD-2026-09-30-005 | 2026-09-30 | Safety outranks runtime readiness and the global chat limits; the review-queue write gets its own bound | PRIMARY |  |  |
 | OD-2026-09-30-004 | 2026-09-30 | Answers to the housekeeping question batch (2026-09-30) | PRIMARY |  |  |
-| OD-2026-09-30-003 | 2026-09-30 | The housekeeping thread is overwatch: general contractor, ChatGPT liaison, deployment lead | PRIMARY | partly replaced by OD-2026-10-01-001 (G6) (2026-11-11) |  |
+| OD-2026-09-30-003 | 2026-09-30 | The housekeeping thread is overwatch: general contractor, ChatGPT liaison, deployment lead | PRIMARY | partly replaced by OD-2026-10-01-001 (G6) (2026-11-11); partly replaced by OD-2026-12-14-002 (lane briefs, plan answers and lane questions move from Overwatch to the App build lane; merges, releases and the final check stay with App Overwatch) (2026-12-14) |  |
 | OD-2026-09-30-002 | 2026-09-30 | Teaching footage is withdrawn, never deleted; a withdrawal says why; and the teaching loop must be walkable by a coach | PRIMARY |  |  |
 | OD-2026-09-30-001 | 2026-09-30 | Migrate before deploying, and Claude may click the MIGRATION gate on a named run | PRIMARY |  |  |
 | OD-2026-09-29-006 | 2026-09-29 | Research baseline repair: the repo patch by PR, production by a pinned tool, archive not reject, tiers by the spec | PRIMARY |  |  |
@@ -747,6 +775,538 @@ written to fix in two other files.
 What this file can shorten is only the first shape: a session about to assert a
 policy can now check whether one has been ruled. It cannot prevent the second,
 and should not try to.
+
+---
+
+## OD-2026-12-14-003 -- Overwatch's application, NOT a new ruling of Jason's: AI decisions D1 to D31, settled by AI under his 2026-12-11 word, for his end review
+
+**Provenance: App Overwatch's own calls**, not Jason's words. They are 31 product questions settled by AI under OD-2026-12-11-005 ("we bookmarked, and i am going to let AI finsih an approve everything, ill review everything at the end of the build"). Source: `reviews/third-party/AI-DECISIONS-2026-12-11.md` in the App Overwatch working folder (REPORTED; read 2026-12-14). Method (REPORTED, same file): the third-party review lane wrote its picks first, a fresh Claude reader picked from the same questions without seeing them, and where they differed the option safer for minors' privacy, or the smaller build, was taken. ChatGPT gave an opinion on 2026-12-13 (ordinary Chat; it read the questions, not the code). Nothing here loosens minors' privacy or safety.
+
+**For Jason's end review.** Any of these can be changed then. Three (D6, D9, D14) were already ruled by Jason and are listed only for completeness.
+
+**Calls, one line each:**
+1. **D1** Coaches record the imported physical tests that give one number (each with a unit, protocol id and version); questionnaires and rubrics stay reference only.
+2. **D2** The coach sees the gates and criteria of the adult's current pathway stage, read only.
+3. **D3** Every note shared on a day stays visible until withdrawn or the day ends.
+4. **D4** No new triggers for the same-day symptom question after sparring logs.
+5. **D5** A coach does not see that an athlete answered "none of these" (kept private). ChatGPT differed.
+6. **D6** Ruled by Jason, no block on Start training or contact logs from a training hold (OD-2026-10-06-024, OD-2026-11-29-001); the USA Boxing medical restriction stays the one hard block (OD-2026-11-10-002).
+7. **D7** A coach builds a workout template's steps on screen; creating a template stays with the gym admin.
+8. **D8** The coach types the weeks for each uncounted block when starting Block Templates; saved on that athlete's blocks only.
+9. **D9** Ruled by Jason, only the athlete writes goals (OD-2026-10-12-011).
+10. **D10** A "log what I watched" button saves a coach-watched completion already verified.
+11. **D11** A "Close request" button ties a saved result to a testing request.
+12. **D12** The staff class row on /schedule shows the attached plan's name; staff only.
+13. **D13** A coach cannot enter an athlete in a competition; it stays with the gym admin. ChatGPT differed.
+14. **D14** Ruled by Jason, the adult does not see their own pathway stage (OD-2026-10-05-006 part (b)).
+15. **D15** No new wording that tells an adult a tagged sparring clip is hidden. ChatGPT differed; one Claude reader also differed.
+16. **D16** "Watch first" is kept as it is (the server cannot see playback). ChatGPT differed.
+17. **D17** The readiness board does not show check-in answers.
+18. **D18** Athletes 18 and over see the session type and enjoyment they typed at check-out; under 18 unchanged; a missing date of birth reads as under 18.
+19. **D19** The adult's drill exposure stays staff only. ChatGPT differed.
+20. **D20** The adult does not see the class plan they trained in or linked class sessions. ChatGPT differed.
+21. **D21** The adult does not see their own next planned session and its marks, for now. ChatGPT differed; one Claude reader also differed.
+22. **D22** Program and phase are not shown beside the plan. ChatGPT differed.
+23. **D23** The contact level recorded at a class stays a staff record. ChatGPT differed.
+24. **D24** An ended guardian link at 18 keeps its row and says "link ended at 18".
+25. **D25** Board members see no notice text; the page says so. ChatGPT differed; one Claude reader also differed.
+26. **D26** The gym admin can withdraw a catalog drill (recorded, nothing deleted).
+27. **D27** The coach's finished-session list shows the session's own contact level only, no athlete's level. ChatGPT differed; one Claude reader also differed. As built in #2715 it showed the planned level, not the recorded one; a fix was sent to the lane (REPORTED).
+28. **D28** An adult's own attempt stays "open floor". ChatGPT differed; one Claude reader also differed.
+29. **D29** Step notes on issued workouts are for coaches only (PR #2706); this changes Overwatch's own reading of OD-2026-10-10-004 ruling 5, not words of Jason's. ChatGPT agreed.
+30. **D30** When an adult ends training with an unshared typed note, the first press holds and says so, the second ends without the note (PR #2704). ChatGPT agreed.
+31. **D31** A coach-recorded skinfold result is shown to coaches and the organization admin only (PR #2712); OD-2026-10-17-026 keeps skinfolds but does not say who sees them. ChatGPT agreed with the closest option; it would let an adult, and only an adult, see their own.
+
+**Where ChatGPT differed (12 items, REPORTED, same file; OVERWATCH_START.md of 2026-12-14 names the same twelve):** D5, D13, D15, D16, D19, D20, D21, D22, D23, D25, D27, D28. On five of them (D15, D21, D25, D27, D28) one of the two Claude reviewers had also picked ChatGPT's option, so two of three reviewers preferred it; the file lists those first for Jason. No decision was changed by ChatGPT's view, and none reopens a ruling of Jason's.
+
+**Ruling:** none by Jason. He is told in one line and reviews them at the end of the build.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-14-002 -- The new way of working: a new App Overwatch, an App build lane, a third-party review lane, one session per large job ("Yes, switch")
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch session transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl` (session local_803a59ab): Jason's typed message, held as a queued-command attachment (origin human) at line 66151 (2026-12-14 01:23:37.601 UTC; its queue entry is line 66149), and his typed "Yes, switch" at line 66261 (01:27:28.685 UTC).
+
+**Jason (2026-12-14 01:23:37 UTC):** *"i told it to start it as a seperate lane, let take a better look at how we have shifted or work flow, i suggest that we start a new overwatch, have 1 lane that continues to build the app useing the claude in th ein app browser, a lane that is doing the third party checking with chat gpt, small fixes get routed like ow and larger gets it own branch"*
+
+**Jason (2026-12-14 01:27:28 UTC):** *"Yes, switch"*
+
+**What he said yes to (REPORTED: `setup/SETUP.md` in the App Overwatch working folder, written 2026-12-14, and STATUS.md 2026-12-14T01:29Z):**
+- **App Overwatch** (a new session): final check, merges, staging, releases, data loads, migrations through the workflow, Jason's decisions, records. It does not build or drive the claude.ai/code tab.
+- **App build lane:** drives Claude in the in-app browser (`admin@`, `neeko@`): writes briefs, starts cloud lanes, answers plans with GO, reads every finished change line by line and pins it. It never merges, deploys, loads data or migrates.
+- **Third-party review lane:** checks merged work and release candidates with ChatGPT in ordinary Chat. It does not change the app or post on GitHub.
+- **One session per large job:** its own plan and its own talks with Jason; its output goes to the build lane to be built.
+- **Routing:** small (one change, about 400 lines or fewer outside tests, nothing for Jason to decide) goes to the build lane; large (several changes, a new look, new content, or Jason must choose) gets its own session. A review finding that must stop a release goes to Overwatch as well, first line "RELEASE BLOCKER". Whoever builds something never gives the final okay.
+- By "branch" Jason means a separate session, not a git branch (the reading of Overwatch and the review lane, REPORTED; the review lane cites his 2026-09-22 "lets branch this chat").
+
+**Ruling:** the setup above, as of 2026-12-14. Where OD-2026-09-30-003 has App Overwatch write lane briefs, answer plans with GO and take lane questions, the App build lane does that now; merges, releases, data loads, migrations and the final check stay with App Overwatch. The lane accounts rule (OD-2026-12-09-001) and the 400-line size rule are unchanged.
+
+**Not ruled here:** the order of the new sessions' work.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-14-001 -- Workouts and screens plan: "yes do that in a seperate branch"
+
+**Provenance: PRIMARY.** Read by script from the third-party review lane's transcript `~/.claude/projects/C--Dev/ac0a6872-bc83-4a64-b6e5-1ad5f3103227.jsonl`: Jason's typed message at line 816 (2026-12-14 01:20:39.278 UTC), answering the lane's question "Go with the revised plan?" (line 806, 01:08:49Z; options "Yes, go" and "Change something"). His earlier typed messages in that lane the same hour: "ok search for what i want the workouts and ui ux to be and tell what you thing my intetnt is" (line 85, 00:44:08Z), "yes so how do we fix that" (line 501, 00:55:12Z), "ask overwatch what it thinks" (line 723, 01:06:08Z).
+
+**Jason (2026-12-14 01:20:39 UTC):** *"yes do that in a seperate branch"*
+
+**The plan he answered (the lane's own text, line 811, OBSERVED):** (1) App Overwatch loads the pilot workouts on the test site and the team runs Week 1 Monday there: coach, TV, athlete log, back to coach; (2) fix whatever gets in the way and put today's class and workout on the coach's board; (3) two mock-ups of the coach floor for Jason to react to; (4) five sessions written with ChatGPT and checked, then the rest, Phase 1 first.
+
+**Ruling, as applied (REPORTED: the lane's message to App Overwatch at 01:22Z, line 66093 of the App Overwatch transcript):** steps 1 and 2 are App Overwatch's and the build lane's; the mock-ups and the writing go to a separate session ("Real workouts and coach floor mock-ups"), which writes only notes and CSVs, no app code and no GitHub writes. His words govern; whether "do that" meant the whole plan or only steps 3 and 4 is the lane's reading.
+
+**Not ruled here:** the production load of the workouts and drill text. His 2026-12-11 "B" (OD-2026-12-11-005) already covers seed loads, and the lane advised he not be asked again; that is its advice, not his word.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-13-002 -- Release of main `9d63162b` to production: "Yes, release it" (about 32 changes, no migrations)
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch session transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl` (session local_803a59ab): Jason's typed message at line 64790 (2026-12-13 23:12:49.404 UTC), answering App Overwatch's card at line 64768 (23:08:55Z): "Put the waiting changes live once tests, staging and both AI reviews pass?" with options "Yes, release it" and "Not yet".
+
+**Jason (2026-12-13 23:12:49 UTC):** *"Yes, release it"*
+
+**What was done (runs OBSERVED by `gh run list` 2026-12-14; the rest REPORTED, STATUS.md 2026-12-13T23:14Z and 2026-12-14T00:45Z):**
+- Main `9d63162b23ddd9728849c99e8d39022cd6fce38b`, the release after `6cd0b926`. Changes: 32 (STATUS.md at 23:14Z) or 33 (at 00:45Z). No migrations. CI run 49182637756.
+- Staging: deploy-staging **49185178245**, success on `9d63162b`.
+- Production: deploy-production **49186599224**, success on `9d63162b` (created 2026-12-14T00:40:45Z). Revision `app-ppbf-production--0000247`, 100%, Healthy, digest `sha256:b2a0055ab52ec1ec9b6b202d29a2cad3ae6c8cd8480a048285ae9b7d8978bf9c` = the staging artifact. Site, login, schedule and coach class pages answered 200. Rollback target: `6cd0b926`, revision 0000246.
+- Both AI reviewers returned SHIP. The gate was approved by App Overwatch, quoting "Yes, release it" and his "B: AI will finish everything..." (OD-2026-12-11-005). Nobody has used the live site signed in (REPORTED, OVERWATCH_START.md).
+
+**Ruling:** release main `9d63162b` to production. Done.
+
+**Not ruled here:** the next release.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-13-001 -- Release of main `6cd0b926` to production: "Yes, release it" (70 changes, 8 database updates)
+
+**Provenance: PRIMARY.** Read by script from the same transcript: Jason's typed message at line 61814 (2026-12-13 00:22:46.768 UTC; line 61816 holds it as the user turn). The question put to him is REPORTED from STATUS.md (2026-12-13T00:23Z): release the staged version, 70 changes and 8 database updates, to the live site now. His typed "whats left to build" and "or change'" (lines 61652 and 61669, 00:21Z) came just before.
+
+**Jason (2026-12-13 00:22:46 UTC):** *"Yes, release it"*
+
+**What was done (deploy runs OBSERVED by `gh run list` 2026-12-14; the rest REPORTED, STATUS.md 2026-12-13T02:08Z, 16:06Z and 16:33Z):**
+- Main `6cd0b92631cecf6fa9653ecec84ca66c410512c5`. Staging: deploy-staging **49007687417** (2026-12-12T18:04Z), success.
+- Eight production migrations ran in order. The first, athlete-plan-start-day, passed (apply-migrations run 49045352180). The release script was cut off by an app restart; run 49046000074 (barrier-report-handled-marks) waited at its gate on an expired runner and was cancelled, nothing half-applied, and dispatched again. The 7 remaining migrations succeeded as runs 49131631152, 49131919253, 49132228578, 49132548495, 49132861996, 49133175878 and 49133498037 (OBSERVED, nine runs on `6cd0b926` after 16:03Z are listed; the names of six of them are not in STATUS.md).
+- deploy-production **49133813275**, success on `6cd0b926` (created 2026-12-13T16:24:22Z). Revision `app-ppbf-production--0000246`, digest `sha256:72e9bd6ff2b41c93f5e5e0f8a76049b3ef79c67d1d46ca7382f59c7bdf2f805b`; site and login 200. The gates were approved by App Overwatch, quoting his words and his 2026-12-11 "B" (OD-2026-12-11-005).
+- This PC's clock was about 13 h 54 min behind that day (STATUS.md, 2026-12-13T16:06Z), so some STATUS.md times between the restart and the fix are wrong; the run times here are GitHub's.
+
+**Ruling:** release main `6cd0b926` to production. Done.
+
+**Not ruled here:** the next release.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-11-005 -- "B: AI will finish everything": AI finishes and approves everything, including production releases, migrations and seed loads; Jason reviews at the end of the build
+
+**Provenance: PRIMARY.** Read by script from two transcripts. In the third-party review lane's transcript `~/.claude/projects/C--Dev/d0b98570-bbef-45fe-84a4-b958e5af89ff.jsonl` (session local_c1b3064c): his typed message at line 44648 (2026-12-11 20:53:54.631 UTC). In the App Overwatch transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl` (session local_803a59ab): typed at line 51643 (19:27:36 UTC) and line 53696 (20:58:19.730 UTC), the last answering App Overwatch's card at line 53695 (20:56:51Z), to which he sent a message instead of picking an option.
+
+**Jason (2026-12-11 19:27:36 UTC):** *"lets book mark where we are at, then let the AIs do it"*
+
+**Jason (2026-12-11 20:53:54 UTC):** *"we bookmarked, and i am going to let AI finsih an approve everything, ill review everything at the end of the build"*
+
+**App Overwatch's question (line 53695, copied by script):**
+> Does your 2026-12-11 ruling ("let AI finish and approve everything, I'll review everything at the end of the build") also cover production releases, production migrations and production seed loads?
+> - **A (recommended): per-release word.** AI approves content and design calls. Each production release still waits for one word from you.
+> - **B: AI releases too.** Overwatch ships to the live site and approves the production gate itself after staging checks pass.
+> - **C: hold production.** Nothing goes live until your end-of-build review.
+> *In plain terms:* does the live gym website change only when you say so (A), whenever AI is satisfied (B), or not until the build is done (C)?
+
+**Jason (2026-12-11 20:58:19 UTC):** *"B: AI will finish everything, review check with each other ect"*
+
+**Ruling:** option B, against the recommended A. AI finishes and approves content, design calls, production releases, production migrations and production seed loads; the AIs check each other; Jason reviews everything at the end of the build. This goes beyond OD-2026-11-24-004, which let App Overwatch approve a production gate only for a run he had already said to release: under B the AI starts and approves releases itself. Cost, stated once in the question: the live site can change without a per-release word from him. Applied by App Overwatch (REPORTED, `setup/SETUP.md`): releases, migrations and seed loads need two AI reviewers to say SHIP and staging to pass; Overwatch approves the gate.
+
+**What was done under it before he next spoke (REPORTED, STATUS.md 2026-12-12T04:25Z; runs OBSERVED by `gh run list`):** release of main `8382707e` (60 commits since `fcff2187`): deploy-staging **48874539322** (2026-12-11T20:59Z), production migrations sparring-exposure-void (**48926940727**) and cohort-signoffs (**48927246988**), deploy-production **48927602902**, success; revision `app-ppbf-production--0000245`, 100%, Healthy, digest `sha256:4195738c0237...` (truncated in STATUS.md). Two adversarial AI reviewers returned GO; the gates were approved by App Overwatch under his "B". Not checked: any signed-in screen. The two releases that followed (OD-2026-12-13-001 and -002) also carry his "Yes, release it".
+
+**Not ruled here:** nothing in this ruling loosens minors' safety or privacy (the review file `AI-DECISIONS-2026-12-11.md` says the same); what he changes at the end review.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-11-004 -- Workouts, drills and training content: AI builds the real content; no boilerplate
+
+**Provenance: PRIMARY.** Read by script from the third-party review lane's transcript `~/.claude/projects/C--Dev/d0b98570-bbef-45fe-84a4-b958e5af89ff.jsonl`: Jason's typed message queued at line 40082 (2026-12-11 19:24:19.690 UTC), after his "ok now lets look at the work outs drills and training info and how they relate" (line 37614, 18:50Z).
+
+**Jason (2026-12-11 19:24:19 UTC):** *"this is a big piece of the guts of the app, review the work, for the initial set up let AI build it, most of the work outs and programs used were built in chat gpt, between you and chat gpt find and fix them, they should not be boiler plated, they need to be real"*
+
+**Ruling:** for the initial set up the AIs build the workouts, programs and drill content; the review lane and ChatGPT find and fix the existing ones; the content must be real, not boilerplate.
+
+**Not ruled here:** which workouts are written first (see OD-2026-12-14-001 for the plan he answered on 2026-12-14).
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-11-003 -- SCHED-1: "A: Book a session" (approving a coaching request books a private session)
+
+**Provenance: PRIMARY** for his words (App Overwatch transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl`, typed at line 47948, 2026-12-11 15:03:42.435 UTC); the question (SCHED-1 Q1, PR #2597) and its reading are REPORTED from STATUS.md 2026-12-11T15:04Z, because the question card itself was not located in the transcript.
+
+**Jason (2026-12-11 15:03:42 UTC):** *"A: Book a session"*
+
+**Ruling, as applied (REPORTED, STATUS.md):** approving a coaching request books a capacity-1 private session on the class schedule and registers the athlete; no migration. STATUS.md also records "Q2 A (hold refuses)"; his words for Q2 were not found in the transcript, so Q2 is not recorded here.
+
+**Not ruled here:** SCHED-1 Q2.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-11-002 -- Keep building on `neeko@`: use its usage, switch to `admin@` when it runs out; get cloud lanes going, then pause for the gym trip
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl`, typed messages (times UTC): line 47569 (14:55:19), line 48574 (15:45:20), line 49736 (16:57:55, with an attached system note before his words), line 51182 (18:49:47), line 51872 (19:39:40) and line 53971 (21:01:30).
+
+**Jason (2026-12-11 14:55:19 UTC):** *"use as much usage as you need as long as the lanes finsih before we run out in neeko the we will switch to admin"*
+
+**Jason (2026-12-11 15:45:20 UTC):** *"signed in keep working on app too"*
+
+**Jason (2026-12-11 16:57:55 UTC and 18:49:47 UTC):** *"keep working on app"* (twice)
+
+**Jason (2026-12-11 19:39:40 UTC):** *"use up the neeko@ sage with the most efficiet model an effort"*
+
+**Jason (2026-12-11 21:01:30 UTC):** *"i give you permission to get lanes going in its cloude then i want you to pause work while i travel to the gym we will loss online access for a bit"*
+
+**Ruling:** lanes keep running on `neeko@` and use up its allowance on the most efficient model and effort that fits the task, provided the lanes finish before `neeko@` runs out; then lanes switch to `admin@` (the lanes rule of OD-2026-12-09-001 in use). App Overwatch may start lanes in the cloud on his permission, then pauses work while he travels to the gym and is offline. "its cloude" is read as the cloud lane (claude.ai/code) for the account he had just signed in (REPORTED, STATUS.md 2026-12-11).
+
+**Not ruled here:** a ceiling on usage; how long the pause lasted (he wrote "im back" at 2026-12-12 03:27Z, line 54193).
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-11-001 -- Release of main `fcff2187` to production: "yes release and deploy", then "Checked, release it" (15 commits, no migrations)
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl`: typed at line 42341 (2026-12-11 02:04:52.770 UTC) and line 42860 (02:24:42.501 UTC). That his second word followed his own signed-in staging check is REPORTED (STATUS.md 02:25Z).
+
+**Jason (2026-12-11 02:04:52 UTC):** *"yes release and deploy"*
+
+**Jason (2026-12-11 02:24:42 UTC):** *"Checked, release it"*
+
+**What was done (runs OBSERVED by `gh run list` 2026-12-14; the rest REPORTED, STATUS.md 2026-12-11):** main `fcff2187`, 15 commits since `458a0286`, no migrations. deploy-staging **48695416065** (02:05Z), staging digest `sha256:442f6cc25475ca0cbc33f78d31c9df5c829218917871cdf5f4ab424b70151f7c`. deploy-production **48697946898** (created 02:25:03Z), success; revision `app-ppbf-production--0000244`, 100%, digest = the staging artifact. The gate was approved by App Overwatch at 02:27:28Z under the 60-second rule (OD-2026-11-24-004). The first release whose schema check and deploy ran on Azure runners.
+
+**Ruling:** release main `fcff2187` to production. Done.
+
+**Not ruled here:** the next release.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-10-006 -- ChatGPT review rounds 17 and 18: his answers (option words REPORTED)
+
+**Provenance: REPORTED.** Both are recorded in STATUS.md (2026-12-10T14:34Z and 16:25Z) as answers he gave in the third-party review lane; the answer cards were not located in a transcript, so the option words below are as STATUS.md quotes them.
+
+**Round 17 (14:34Z), "the recommended A" each:** 17B-F1 "A: One log (Recommended)" (one log completes an issued workout step; plain assignments keep 4); 17F-F6 "A: Yes, accepted only (Recommended)" (the athlete sees coach-accepted Film Study observations in What SHADOW noticed); 17F-F5 "A: Feed learning (Recommended)" (decision outcomes feed the SHADOW learning loop and Scout metrics); 17G-F10 "A: All coaches' footage (Recommended)" (the cutter lists all released teaching footage in the gym).
+
+**Round 18 (16:25Z):** 18C-F3 "A: Show on the TV (Recommended)" (the paired gym TV shows a class's floor groups and stations; the TV name rule applies); 18D-F5 "A: Same flags (Recommended)" (coach-recorded sparring raises the same clearance and hold flags).
+
+**Ruling:** as quoted.
+
+**Not ruled here:** anything else in those rounds.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-10-005 -- Lane orders of 2026-12-10: the runner lane, a side session on the AWS runner host, keep building on `neeko@`
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl`: typed at line 37568 (2026-12-10 18:46:04.812 UTC), line 39258 (20:27:19.813 UTC) and line 39429 (20:30:27.758 UTC).
+
+**Jason (2026-12-10 18:46:04 UTC):** *"i approve open a session under this to investigate the amazon host"*
+
+**Jason (2026-12-10 20:27:19 UTC):** *"start the runner lane"*
+
+**Jason (2026-12-10 20:30:27 UTC):** *"ok keep build with the neeko@"*
+
+**Ruling, as applied (REPORTED, STATUS.md 2026-12-10T18:46Z and 20:29Z):** a read-only side session investigated why production schema checks landed on an AWS runner that the production firewall refuses (findings in shared notes); the RUNNER-1 lane started on `neeko@` in cloud (deploy-staging split and the Azure-runner launch jobs). Lanes keep building on `neeko@`.
+
+**Not ruled here:** nothing beyond these three orders.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-10-004 -- Releases of main `95d8be28` and `458a0286` to production: "Release it", "release it" (no migrations)
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl`: typed at line 36555 (2026-12-10 15:56:50.358 UTC) and line 37427 (18:15:10.681 UTC, an attached system note before his words). His earlier "do we have stuff to deploy what is currently working" (line 36452, 15:54:34Z).
+
+**Jason (2026-12-10 15:56:50 UTC):** *"Release it"*
+
+**Jason (2026-12-10 18:15:10 UTC):** *"release it"*
+
+**What was done (runs OBSERVED by `gh run list` 2026-12-14; the rest REPORTED, STATUS.md 2026-12-10):**
+- `95d8be28` (9 PRs since `7a4c6e95`, no migrations; he chose to release without his signed-in staging check first, cost stated once): deploy-staging **48586217637**, deploy-production **48588660735**, success; revision `app-ppbf-production--0000242`, digest prefix `081d310c`.
+- `458a0286` (two PRs, #2539 and #2540, no migrations): deploy-staging **48617129119** (attempt 1 hit an AWS runner timeout, attempt 2 passed), digest `sha256:ec0e0e392402c87c2e08335996a3d24d6af6818563c9d3b423497093706ad09d`. deploy-production **48618843772** failed at the schema check on an AWS runner timeout before any production step; the same release was dispatched again as **48619649669**, success; revision `app-ppbf-production--0000243`. Gates approved by App Overwatch under the 60-second rule.
+
+**Ruling:** release both. Done.
+
+**Not ruled here:** the next release.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-10-003 -- Third-party review lane scope and pace: coach and adult athlete first, workouts and drills, keep reviewing, "dont wait on me for qestions"
+
+**Provenance: PRIMARY.** Read by script from the third-party review lane's transcript `~/.claude/projects/C--Dev/d0b98570-bbef-45fe-84a4-b958e5af89ff.jsonl` (session local_c1b3064c), typed messages (times UTC): line 14847 (2026-12-10 12:33:57), line 16081 (13:05:08), line 19743 (18:15:44), line 21591 (18:49:21), line 27534 (2026-12-11 01:55:14) and line 34395 (2026-12-11 15:44:32).
+
+**Jason (12-10 12:33:57):** *"lets run a review pass and or passes on coaches and adult athelete, lest get that fully operation with everything that touches them"*
+
+**Jason (12-10 13:05:08):** *"pass them on to overwatch, i want to specifically focus on workouts, drills, and how the app supports training, with shadow"*
+
+**Jason (12-10 18:15:44):** *"no i want to keeo working the adult athlete and coach pieces of the app"*
+
+**Jason (12-10 18:49:21):** *"you and chat gpt keep focusing the adult athlete and coach lanes and every way they inetract with each other"*
+
+**Jason (12-11 01:55:14):** *"i still want to review funtion, consult chat gpt keep reviewing the app"*
+
+**Jason (12-11 15:44:32):** *"yes to all, keep working dont wait on me for qestions just log if you need me move on and we will catch up"*
+
+**Ruling:** the review lane, with ChatGPT, keeps reviewing; focus is the coach and the adult athlete and every way they interact, then workouts, drills and how the app supports training with SHADOW. From 2026-12-11 15:44 the lane does not wait for him on questions: it logs them and moves on.
+
+**Not ruled here:** a stop date for the review rounds.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-10-002 -- "you make the judgment call on if we need more research or outside source work"
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl`: typed at line 34420 (2026-12-10 02:31:32.288 UTC; an attached system note precedes his words).
+
+**Jason (2026-12-10 02:31:32 UTC):** *"you make the judgment call on if we need more research or outside source work"*
+
+**Ruling, as applied by App Overwatch (REPORTED, STATUS.md 2026-12-10T02:32Z; not his words):** no more concurrency research (the review lane runs 6 ChatGPT chats at once on High, falling back to 4); outside review continues with ChatGPT only; a Claude Science analysis of rounds 1 to 5 queued; no other new research. His words govern.
+
+**Not ruled here:** any research topic by name.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-10-001 -- Review chat model: "A", the highest model and effort that has no limits; the review runs in the business workspace
+
+**Provenance: PRIMARY** for his words (App Overwatch transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl`, typed at lines 34035, 34076, 34105 and 34204, 2026-12-10 00:23 to 00:37 UTC); the question behind the bare "A" is REPORTED (STATUS.md 2026-12-10T00:38Z).
+
+**Jason (2026-12-10 00:23:23 UTC):** *"Ok it is the pro account if that means anything 100 dollars"*
+
+**Jason (2026-12-10 00:24:21 UTC):** *"I do have both for the account sorry this lane is the business work space"*
+
+**Jason (2026-12-10 00:25:34 UTC):** *"And use the highest model and effort that has no limits"*
+
+**Jason (2026-12-10 00:37:54 UTC):** *"A"*
+
+**Ruling, as applied (REPORTED, STATUS.md):** the review chats use the highest available model (High now, Extra High when offered), dropping one step only on a ChatGPT limit message; the review stays on the Punxsy Prominence business workspace.
+
+**Not ruled here:** which ChatGPT plan is billed beyond what he said.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-09-004 -- Release of main `7a4c6e95` to production: "that works but i ment next release", "approved deploy" (9 migrations)
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl`: typed at line 32938 (2026-12-09 20:37:21.437 UTC) and line 33007 (20:43:29.552 UTC). The question that "that works" answered was not read; per STATUS.md (2026-12-09T20:48Z) both were taken as the release word.
+
+**Jason (2026-12-09 20:37:21 UTC):** *"that works but i ment next release"*
+
+**Jason (2026-12-09 20:43:29 UTC):** *"approved deploy"*
+
+**What was done (runs OBSERVED by `gh run list` 2026-12-14; the rest REPORTED, STATUS.md 2026-12-09T20:48Z and 21:37Z):** main `7a4c6e95`, 41 commits since `7594cf02`. deploy-staging **48399939623**, digest `sha256:c0030adef23154cbaa81eddef65c27e8c955635068bb3e639f2ffe4b0807d7bd`. Nine production migrations first, in order: goal-links, independent-executions, training-attempt-partials, session-objective-outcomes, frustration-responses, reset-entries, confidence-entries, skill-rating-pair-reviews, drill-easier-links (nine apply-migrations runs on `7a4c6e95` between 20:48Z and 21:23Z, all success; not mapped one to one to names). deploy-production **48410175640**, success (created 21:31:53Z); revision `app-ppbf-production--0000241`. Gates approved by App Overwatch under the 60-second rule. His signed-in staging check was NOT done (cost stated once; he approved).
+
+**Ruling:** release main `7a4c6e95` to production. Done.
+
+**Not ruled here:** the next release.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-09-003 -- REGLAD-1: "A: later lane" (coach-authored easier-drill links)
+
+**Provenance: PRIMARY** for his words (App Overwatch transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl`, line 32471, 2026-12-09 16:56:58.204 UTC); the question is REPORTED (STATUS.md 2026-12-09T16:57Z: the REGLAD-1 #2527 question).
+
+**Jason (2026-12-09 16:56:58 UTC):** *"A: later lane"*
+
+**Ruling, as applied (REPORTED):** coach-authored easier-drill links get their own lane with one new table, after REGLAD-1 merges (queued as EASYLINK-1).
+
+**Not ruled here:** the table's design.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-09-002 -- A third-party review lane with his ChatGPT accounts (and maybe the nonprofit Gemini account): "never say never"
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl`: typed at line 31739 (2026-12-09 14:08:21.165 UTC) and line 31764 (14:08:56.407 UTC); and from the review lane's transcript `~/.claude/projects/C--Dev/d0b98570-bbef-45fe-84a4-b958e5af89ff.jsonl`: "Drop Gemini" at line 2916 (17:47:19.949 UTC) and "dont worry about boodle box just stick with chat gpt" at line 4254 (21:03:16.309 UTC).
+
+**Jason (2026-12-09 14:08:21 UTC):** *"never say never, i want set up a lane here for the app that uses my chat gpt accounts and maybe the nonproft gemini account if i have it to have a 3rd party app review what we have built,"*
+
+**Jason (2026-12-09 14:08:56 UTC):** *"validate that with an outside source to see if that is a good practice"*
+
+**Jason (2026-12-09 17:47:19 UTC, in the review lane):** *"Drop Gemini"*
+
+**Jason (2026-12-09 21:03:16 UTC, in the review lane):** *"dont worry about boodle box just stick with chat gpt"*
+
+**Ruling, as applied (REPORTED, STATUS.md 2026-12-09T14:10Z):** the third-party review lane (REVIEW-3P) started as a local session on the desktop app's personal account (session local_c1b3064c), plan first, findings to `reviews/third-party/`. Gemini and the other tool he tried were dropped; ChatGPT in ordinary Chat is the reviewer.
+
+**Not ruled here:** nothing further.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-09-001 -- Lanes run on `admin@` and `neeko@` only; the lane cap is as needed; about 400 lines per PR, higher if needed
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl`, typed messages: line 31463 (2026-12-09 13:41:29.610 UTC), line 31512 (13:42:22.816 UTC) and line 31576 (13:49:08.257 UTC). Between them he asked at line 31541 (13:46Z) "does 6 lane violate the small changes that we decided was best practice?".
+
+**Jason (13:41:29 UTC):** *"Yes, allow it"* (answering a question about letting the personal Ultra account run lanes; the question is REPORTED, STATUS.md 2026-12-09T13:49Z; replaced eight minutes later by his last message below)
+
+**Jason (13:42:22 UTC):** *"18% in a pro premium account at neeko at is significant use use it first"*
+
+**Jason (13:49:08 UTC):** *"I do more with the ultra account than app build, originall neeko@ was for claude science but now its part of claude, so new rule is to run all lanes through admin and neeko, we can raise the cap as much as we need too  as long as we keep the 400 lines higher if needed"*
+
+**Ruling:** every build lane runs on `admin@` and `neeko@` (both in browser claude.ai/code); no build lanes on the desktop app's personal Ultra account by default; the lane cap is lifted, as many lanes as the two accounts' usage and Overwatch's review can carry; each lane PR stays about 400 changed lines outside tests, higher only when needed and stated in the PR. `neeko@` is used first while its allowance is significant (REPORTED, STATUS.md: its new-lane stop was raised from 90% to 95%). This replaces his 13:41 "Yes, allow it", the 2026-12-03 rule that every build lane runs on `admin@` (OD-2026-12-03-003, in part), and the 4-open-lane cap of OD-2026-12-06-003. He added later the same day (OD-2026-12-09-002) that a lane on the desktop account may be assigned specifically ("never say never").
+
+**Not ruled here:** a number for the new cap; per-account model and effort.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-08-001 -- Lane orders of 2026-12-08: review the plans and give the go; the mark-reviewed button as its own lane; after SKREG-1; wake SKREG and OUTCOME
+
+**Provenance: PRIMARY** for his words (App Overwatch transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl`, typed at lines 28079, 28203, 28257 and 28331, 2026-12-08 18:13 to 18:56 UTC); their application is REPORTED (STATUS.md 2026-12-08T18:08Z to 18:36Z).
+
+**Jason (18:13:31 UTC):** *"review the plans and give the go"*
+
+**Jason (18:30:03 UTC):** *"add the mark reviewed button as its own lane"*
+
+**Jason (18:36:19 UTC):** *"After SKREG-1"*
+
+**Jason (18:56:37 UTC):** *"wake skreg and outcome now"*
+
+**Ruling, as applied (REPORTED):** App Overwatch gave the GO on the three new lanes' plans (SKREG-1 #2502, ICOMP-1 #2503, OUTCOME-1 #2504); SKREG-2 (the mark-reviewed button) is its own lane that starts after SKREG-1 merges; SKREG-1 and OUTCOME-1 were woken to act on their GO.
+
+**Not ruled here:** nothing further.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-07-003 -- Branch auto-delete stays on: "deleteion is fine we set it up that way"
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl`: typed at line 26182 (2026-12-07 19:31:45.661 UTC). What it answered (a question about restoring branches deleted on merge) is REPORTED (STATUS.md 2026-12-07T19:32Z).
+
+**Jason (2026-12-07 19:31:45 UTC):** *"deleteion is fine we set it up that way"*
+
+**Ruling, as applied (REPORTED):** `delete_branch_on_merge` stays on; no more post-merge branch restores.
+
+**Not ruled here:** nothing else about branches.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-07-002 -- Release of main `7594cf02` to production: "Checked, release it" (3 migrations)
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl`: typed at line 25135 (2026-12-07 13:45:30.969 UTC).
+
+**Jason (2026-12-07 13:45:30 UTC):** *"Checked, release it"*
+
+**What was done (runs OBSERVED by `gh run list` 2026-12-14; the rest REPORTED, STATUS.md 2026-12-07T14:03Z):** deploy-staging **47821473007**. Production migrations drill-home-safe-marks (**47834811472**), coach-doctrine-entries (**47835298267**) and progression-gap-recovery (**47835855559**), then deploy-production **47836337305**, success (created 13:57:56Z); revision `app-ppbf-production--0000240`, digest prefix `de67955a`. Gates approved under the 60-second rule (one AWS-runner retry).
+
+**Ruling:** release main `7594cf02` to production. Done.
+
+**Not ruled here:** the next release.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-07-001 -- Release of main `b9c5e668` to production, and start a lane to validate the plan on the lower models: "ship and release"
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl`: typed at line 23204 (2026-12-07 05:42:39.136 UTC).
+
+**Jason (2026-12-07 05:42:39 UTC):** *"ship and release, and while that is going start a lane and validate your plan using the lower modles"*
+
+**What was done (runs OBSERVED by `gh run list` 2026-12-14; the rest REPORTED, STATUS.md 2026-12-06 23:44Z and 2026-12-07 05:55Z):** staging migrations calibration-gold-body-points (47716897606) and teach-training-exports (47717054500), deploy-staging **47717220282**; production migrations **47758472124** and **47758798944**; deploy-production **47759155555**, success (created 05:49:38Z); revision `app-ppbf-production--0000239`, digest prefix `9d97ec0b` (truncated in STATUS.md). Gates approved under the 60-second rule. A lane (DOC-1) was started on `neeko@` and the finish plan validated (REPORTED).
+
+**Ruling:** release main `b9c5e668` to production, and start a lane to validate the plan on the lower models. Done.
+
+**Not ruled here:** the next release.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-06-003 -- Finish plan: "generate a plan validate using outside sources on the most effcient way to finish to finish the app", then "Q1 A, Q2 A"
+
+**Provenance: PRIMARY** for his words (App Overwatch transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl`, typed at line 21535 (2026-12-06 18:23:14.420 UTC) and line 22130 (23:32:11.465 UTC)); the two questions are REPORTED, STATUS.md 2026-12-06 23:33Z, which reads them as approving the finish plan.
+
+**Jason (2026-12-06 18:23:14 UTC):** *"generate a plan validate using outside sources on the most effcient way to finish to finish the app"*
+
+**Jason (2026-12-06 23:32:11 UTC):** *"Q1 A, Q2 A"*
+
+**Ruling, as applied (REPORTED):** the finish plan was approved: a cap of 4 open build lanes, weekly releases with sign-off walks. Four lanes started on `neeko@` (AS10-4, AS8-2, SIGNOFF-PACK, CONFIRM-XW). The question text was not read, so only this STATUS.md reading is recorded.
+
+**Not ruled here:** nothing further.
+
+**Status, 2026-12-09:** partly replaced by OD-2026-12-09-001 (the cap of 4 open lanes is lifted: as many lanes as usage and review carry). The newer entry's own words: "we can raise the cap as much as we need too"
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-06-002 -- MEASURE-PCT: "Yes, measure it"
+
+**Provenance: PRIMARY** for his words (App Overwatch transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl`, typed at line 21153, 2026-12-06 17:36:38.850 UTC, after his "What %of the app is complete" at line 20919, 14:58Z); what it answered is REPORTED (STATUS.md 2026-12-06T17:38Z).
+
+**Jason (2026-12-06 17:36:38 UTC):** *"Yes, measure it"*
+
+**Ruling, as applied (REPORTED):** the MEASURE-PCT lane started on `neeko@` in cloud (Sonnet 5.5 medium) to measure how much of the app is complete. STATUS.md notes a correction owed to him on the module counts.
+
+**Not ruled here:** nothing further.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-06-001 -- FIX-PRIV Q4 and note 82: "q4 A, and go ahead with note 82"
+
+**Provenance: PRIMARY** for his words (App Overwatch transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl`, typed at line 17492, 2026-12-06 01:18:06.295 UTC); the questions are REPORTED (STATUS.md 2026-12-05 21:40Z and 2026-12-06 01:24Z: FIX-PRIV Q4, and a Backbone note 82 about moving the Claude Science projects into Claude).
+
+**Jason (2026-12-06 01:18:06 UTC):** *"q4 A, and go ahead with note 82"*
+
+**Ruling, as applied (REPORTED):** Q4 A was posted on the FIX-PRIV plan (#2458: FP-5 GO). On note 82 the Claude Science daemon and window were stopped and the projects backed up and set up inside Claude. His later typed messages the same night are steps of that move (drag and drop, allow, restart) and are not rulings.
+
+**Not ruled here:** the content of Q4 and note 82 beyond that reading.
+
+**Status:** recorded 2026-12-14 by PR.
+
+---
+
+## OD-2026-12-05-005 -- Use `neeko@` in the in-app browser for backlog lanes, as was done with `admin@`
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl`: typed at line 16176 (2026-12-05 20:53:39.361 UTC) and line 16206 (20:54:58.600 UTC).
+
+**Jason (2026-12-05 20:53:39 UTC):** *"i thought you were gonna se neeko@ thats in the in app browser now"*
+
+**Jason (2026-12-05 20:54:58 UTC):** *"use it thake you did with admin@"*
+
+**Ruling, as applied (REPORTED, STATUS.md 2026-12-05 21:01Z):** four backlog lanes (FIX-CAL, FIX-PRIV, FIX-OFF, FIX-CI) started on `neeko@` in cloud, each with a plan gate first. This extends OD-2026-12-05-003 (neeko@ finishes the work admin@ left) to new backlog lanes.
+
+**Not ruled here:** any lane beyond those four.
+
+**Status:** recorded 2026-12-14 by PR.
 
 ---
 
@@ -1746,6 +2306,9 @@ App Overwatch picked the client-side remainder of the failed-save fixes (OD-2026
 **Jason (15:39:29 UTC):** *"admin@ is ope in in app browser run everything through it in its cloude, it has 6% of premium left that reset today, run as efficient as possible"*
 
 **Rulings:** (1) Option B, against the recommendation: App Overwatch stays on the desktop app on Jason's personal account; every build lane runs on admin@ in browser claude.ai/code, opened in the in-app browser. No lane runs as a local desktop session. (2) Lanes are lean: Sonnet at low or medium effort; App Overwatch may review a small diff itself instead of a reviewer subagent, to save admin@ usage (App Overwatch's application of "run as efficient as possible"). The workspace rules file was updated the same day (REPORTED, STATUS.md 15:13Z).
+
+**Status, 2026-12-14:** partly replaced by OD-2026-12-09-001 (build lanes now run on `admin@` and `neeko@`, not `admin@` only). The newer entry's own words: "new rule is to run all lanes through admin and neeko"
+
 
 **Status:** recorded 2026-12-03 by PR.
 
@@ -3056,6 +3619,9 @@ A second question was also on screen at that moment (01:40 UTC), on the three de
 **Ruling:** release main `7a0d2da4` to production. From now on, once Jason has said to release a specific run and has been asked to approve its gate, if GitHub shows no approval 60 seconds later App Overwatch approves that run's gate itself.
 
 **Applied (Overwatch, not his words):** deploy-production run 45470829927, release digest `sha256:f6e5f3f6e27435ed8598063d9bef1d469c919db26b323243c2b0dc4a737eafa4` (the staging artifact of deploy-staging run 45458331627), no migration in `b5bfc111..7a0d2da4`. GitHub showed 0 approvals about two minutes after his "Approved"; Overwatch checked the pending gate was environment 19006343562 "production" on branch main at `7a0d2da4` and approved it as PunxsyProminence, with a gate comment quoting his words. Live: revision `app-ppbf-production--0000215` at 100% traffic on that digest; www returned 200. The 60-second rule covers only a run Jason has already said to release; it never starts a release. Overwatch's signed-in staging check before release (in the browsers, on "lets sign you into the browsers to run the checks like before") passed every item it could reach; the admin note reader had no held note on staging to open.
+
+**Status, 2026-12-14:** partly replaced by OD-2026-12-11-005 (the AI starts and approves production releases itself; the precondition that Jason has said to release that run no longer applies). The newer entry's own words: "B: AI will finish everything, review check with each other ect"
+
 
 **Status:** recorded 2026-11-24 by PR.
 
@@ -17434,6 +18000,9 @@ ChatGPT the architect and reviewer, Jason owner and final authority. This entry
 adds how the Claude threads are organised among themselves.
 
 **Status, 2026-11-11:** partly replaced by OD-2026-10-01-001 (G6). The newer entry's own words: "This replaces G6 of OD-2026-09-30-003"
+
+**Status, 2026-12-14:** partly replaced by OD-2026-12-14-002 (lane briefs, plan answers and lane questions move from Overwatch to the App build lane; merges, releases and the final check stay with App Overwatch). The newer entry's own words: "Yes, switch"
+
 
 ---
 
