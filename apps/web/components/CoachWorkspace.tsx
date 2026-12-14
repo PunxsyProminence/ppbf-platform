@@ -52,7 +52,6 @@ import {
   formatGymDateTimeShort,
   formatGymDay,
   formatGymTimeOfDay,
-  gymDayIso,
 } from '@/src/lib/gymTime';
 import { formatCalendarDay } from '@/lib/calendarDay';
 import {
