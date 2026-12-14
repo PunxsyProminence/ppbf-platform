@@ -1,0 +1,85 @@
+track_id,track_block_id,block_order,week,week_in_block,day,template_lineage_id,note
+trk_2e224d9fc9f63c,trb_54f685ffdabc24,1,1,1,Monday,NEW-90-first-day,
+trk_2e224d9fc9f63c,trb_54f685ffdabc24,1,1,1,Tuesday,wtp_08e72f7394aefe,
+trk_2e224d9fc9f63c,trb_54f685ffdabc24,1,1,1,Wednesday,wtp_aa6e79d35d0ec7,
+trk_2e224d9fc9f63c,trb_54f685ffdabc24,1,1,1,Thursday,wtp_010bb6fbf7c731,
+trk_2e224d9fc9f63c,trb_54f685ffdabc24,1,1,1,Friday,wtp_c90799996823b7,
+trk_2e224d9fc9f63c,trb_54f685ffdabc24,1,1,1,Saturday,wtp_1745f8a78ac098,
+trk_2e224d9fc9f63c,trb_54f685ffdabc24,1,1,1,Sunday,wtp_5df3589b9085d2,
+trk_2e224d9fc9f63c,trb_54f685ffdabc24,1,2,2,Monday,wtp_e33a4f20bca215,
+trk_2e224d9fc9f63c,trb_54f685ffdabc24,1,2,2,Tuesday,wtp_08e72f7394aefe,
+trk_2e224d9fc9f63c,trb_54f685ffdabc24,1,2,2,Wednesday,wtp_aa6e79d35d0ec7,
+trk_2e224d9fc9f63c,trb_54f685ffdabc24,1,2,2,Thursday,wtp_010bb6fbf7c731,
+trk_2e224d9fc9f63c,trb_54f685ffdabc24,1,2,2,Friday,NEW-90-test-day,
+trk_2e224d9fc9f63c,trb_54f685ffdabc24,1,2,2,Saturday,wtp_c90799996823b7,
+trk_2e224d9fc9f63c,trb_54f685ffdabc24,1,2,2,Sunday,wtp_5df3589b9085d2,
+trk_2e224d9fc9f63c,trb_54f685ffdabc24,1,3,3,Monday,wtp_e33a4f20bca215,
+trk_2e224d9fc9f63c,trb_54f685ffdabc24,1,3,3,Tuesday,wtp_08e72f7394aefe,
+trk_2e224d9fc9f63c,trb_54f685ffdabc24,1,3,3,Wednesday,wtp_aa6e79d35d0ec7,
+trk_2e224d9fc9f63c,trb_54f685ffdabc24,1,3,3,Thursday,wtp_010bb6fbf7c731,
+trk_2e224d9fc9f63c,trb_54f685ffdabc24,1,3,3,Friday,wtp_c90799996823b7,
+trk_2e224d9fc9f63c,trb_54f685ffdabc24,1,3,3,Saturday,wtp_1745f8a78ac098,
+trk_2e224d9fc9f63c,trb_54f685ffdabc24,1,3,3,Sunday,wtp_5df3589b9085d2,
+trk_2e224d9fc9f63c,trb_54f685ffdabc24,1,4,4,Monday,wtp_e33a4f20bca215,lighter week
+trk_2e224d9fc9f63c,trb_54f685ffdabc24,1,4,4,Tuesday,wtp_08e72f7394aefe,lighter week
+trk_2e224d9fc9f63c,trb_54f685ffdabc24,1,4,4,Wednesday,wtp_aa6e79d35d0ec7,lighter week
+trk_2e224d9fc9f63c,trb_54f685ffdabc24,1,4,4,Thursday,wtp_010bb6fbf7c731,lighter week
+trk_2e224d9fc9f63c,trb_54f685ffdabc24,1,4,4,Friday,wtp_c90799996823b7,lighter week
+trk_2e224d9fc9f63c,trb_54f685ffdabc24,1,4,4,Saturday,wtp_1745f8a78ac098,lighter week
+trk_2e224d9fc9f63c,trb_54f685ffdabc24,1,4,4,Sunday,wtp_5df3589b9085d2,lighter week
+trk_2e224d9fc9f63c,trb_570460a62a7b88,2,5,1,Monday,NEW-90-one-two,
+trk_2e224d9fc9f63c,trb_570460a62a7b88,2,5,1,Tuesday,NEW-90-strength-a,
+trk_2e224d9fc9f63c,trb_570460a62a7b88,2,5,1,Wednesday,NEW-90-intervals,
+trk_2e224d9fc9f63c,trb_570460a62a7b88,2,5,1,Thursday,NEW-90-lead-hook,
+trk_2e224d9fc9f63c,trb_570460a62a7b88,2,5,1,Friday,NEW-90-strength-b,
+trk_2e224d9fc9f63c,trb_570460a62a7b88,2,5,1,Saturday,NEW-90-bag-and-easy,
+trk_2e224d9fc9f63c,trb_570460a62a7b88,2,5,1,Sunday,wtp_5df3589b9085d2,
+trk_2e224d9fc9f63c,trb_570460a62a7b88,2,6,2,Monday,NEW-90-one-two,
+trk_2e224d9fc9f63c,trb_570460a62a7b88,2,6,2,Tuesday,NEW-90-strength-a,
+trk_2e224d9fc9f63c,trb_570460a62a7b88,2,6,2,Wednesday,NEW-90-intervals,
+trk_2e224d9fc9f63c,trb_570460a62a7b88,2,6,2,Thursday,NEW-90-lead-hook,
+trk_2e224d9fc9f63c,trb_570460a62a7b88,2,6,2,Friday,NEW-90-strength-b,
+trk_2e224d9fc9f63c,trb_570460a62a7b88,2,6,2,Saturday,NEW-90-film-day,
+trk_2e224d9fc9f63c,trb_570460a62a7b88,2,6,2,Sunday,wtp_5df3589b9085d2,
+trk_2e224d9fc9f63c,trb_570460a62a7b88,2,7,3,Monday,NEW-90-one-two,
+trk_2e224d9fc9f63c,trb_570460a62a7b88,2,7,3,Tuesday,NEW-90-strength-a,
+trk_2e224d9fc9f63c,trb_570460a62a7b88,2,7,3,Wednesday,NEW-90-intervals,
+trk_2e224d9fc9f63c,trb_570460a62a7b88,2,7,3,Thursday,NEW-90-lead-hook,
+trk_2e224d9fc9f63c,trb_570460a62a7b88,2,7,3,Friday,NEW-90-strength-b,
+trk_2e224d9fc9f63c,trb_570460a62a7b88,2,7,3,Saturday,NEW-90-bag-and-easy,
+trk_2e224d9fc9f63c,trb_570460a62a7b88,2,7,3,Sunday,wtp_5df3589b9085d2,
+trk_2e224d9fc9f63c,trb_570460a62a7b88,2,8,4,Monday,NEW-90-one-two,lighter week
+trk_2e224d9fc9f63c,trb_570460a62a7b88,2,8,4,Tuesday,NEW-90-strength-a,lighter week
+trk_2e224d9fc9f63c,trb_570460a62a7b88,2,8,4,Wednesday,NEW-90-intervals,lighter week
+trk_2e224d9fc9f63c,trb_570460a62a7b88,2,8,4,Thursday,NEW-90-lead-hook,lighter week
+trk_2e224d9fc9f63c,trb_570460a62a7b88,2,8,4,Friday,NEW-90-strength-b,lighter week
+trk_2e224d9fc9f63c,trb_570460a62a7b88,2,8,4,Saturday,NEW-90-bag-and-easy,lighter week
+trk_2e224d9fc9f63c,trb_570460a62a7b88,2,8,4,Sunday,wtp_5df3589b9085d2,lighter week
+trk_2e224d9fc9f63c,trb_1bdff7e3cdeed4,3,9,1,Monday,NEW-90-catch-and-answer,
+trk_2e224d9fc9f63c,trb_1bdff7e3cdeed4,3,9,1,Tuesday,NEW-90-strength-a-power,
+trk_2e224d9fc9f63c,trb_1bdff7e3cdeed4,3,9,1,Wednesday,NEW-90-conditioning,
+trk_2e224d9fc9f63c,trb_1bdff7e3cdeed4,3,9,1,Thursday,NEW-90-slip-and-answer,
+trk_2e224d9fc9f63c,trb_1bdff7e3cdeed4,3,9,1,Friday,NEW-90-strength-b-power,
+trk_2e224d9fc9f63c,trb_1bdff7e3cdeed4,3,9,1,Saturday,NEW-90-put-it-together,
+trk_2e224d9fc9f63c,trb_1bdff7e3cdeed4,3,9,1,Sunday,wtp_5df3589b9085d2,
+trk_2e224d9fc9f63c,trb_1bdff7e3cdeed4,3,10,2,Monday,NEW-90-catch-and-answer,
+trk_2e224d9fc9f63c,trb_1bdff7e3cdeed4,3,10,2,Tuesday,NEW-90-strength-a-power,
+trk_2e224d9fc9f63c,trb_1bdff7e3cdeed4,3,10,2,Wednesday,NEW-90-conditioning,
+trk_2e224d9fc9f63c,trb_1bdff7e3cdeed4,3,10,2,Thursday,NEW-90-slip-and-answer,
+trk_2e224d9fc9f63c,trb_1bdff7e3cdeed4,3,10,2,Friday,NEW-90-strength-b-power,
+trk_2e224d9fc9f63c,trb_1bdff7e3cdeed4,3,10,2,Saturday,NEW-90-put-it-together,
+trk_2e224d9fc9f63c,trb_1bdff7e3cdeed4,3,10,2,Sunday,wtp_5df3589b9085d2,
+trk_2e224d9fc9f63c,trb_1bdff7e3cdeed4,3,11,3,Monday,NEW-90-catch-and-answer,
+trk_2e224d9fc9f63c,trb_1bdff7e3cdeed4,3,11,3,Tuesday,NEW-90-strength-a-power,
+trk_2e224d9fc9f63c,trb_1bdff7e3cdeed4,3,11,3,Wednesday,NEW-90-conditioning,
+trk_2e224d9fc9f63c,trb_1bdff7e3cdeed4,3,11,3,Thursday,NEW-90-slip-and-answer,
+trk_2e224d9fc9f63c,trb_1bdff7e3cdeed4,3,11,3,Friday,NEW-90-strength-b-power,
+trk_2e224d9fc9f63c,trb_1bdff7e3cdeed4,3,11,3,Saturday,NEW-90-put-it-together,
+trk_2e224d9fc9f63c,trb_1bdff7e3cdeed4,3,11,3,Sunday,wtp_5df3589b9085d2,
+trk_2e224d9fc9f63c,trb_1bdff7e3cdeed4,3,12,4,Monday,NEW-90-catch-and-answer,lighter week
+trk_2e224d9fc9f63c,trb_1bdff7e3cdeed4,3,12,4,Tuesday,NEW-90-strength-a-power,lighter week
+trk_2e224d9fc9f63c,trb_1bdff7e3cdeed4,3,12,4,Wednesday,NEW-90-conditioning,lighter week
+trk_2e224d9fc9f63c,trb_1bdff7e3cdeed4,3,12,4,Thursday,NEW-90-slip-and-answer,lighter week
+trk_2e224d9fc9f63c,trb_1bdff7e3cdeed4,3,12,4,Friday,NEW-90-test-day,lighter week
+trk_2e224d9fc9f63c,trb_1bdff7e3cdeed4,3,12,4,Saturday,NEW-90-film-day,lighter week
+trk_2e224d9fc9f63c,trb_1bdff7e3cdeed4,3,12,4,Sunday,wtp_5df3589b9085d2,lighter week
