@@ -4,6 +4,7 @@ import {
   validateShadowUploadContent,
   validateShadowUploadTransport,
 } from './shadowUploadPolicy';
+import { safeShadowUploadName } from '@/src/shared/shadowUploadName';
 
 describe('SHADOW upload policy', () => {
   test('requires a bounded multipart request before form parsing', () => {
@@ -82,5 +83,32 @@ describe('SHADOW upload policy', () => {
       { contentType: 'application/pdf' },
       new Uint8Array(),
     ).ok).toBe(false);
+  });
+});
+
+describe('the stored name, shared with the intake page', () => {
+  it('is what describeShadowUpload stores, for a name with brackets', () => {
+    expect(describeShadowUpload({ name: 'waiver (1).pdf', type: 'application/pdf', size: 10 })?.safeOriginalName).toBe('waiver _1_.pdf');
+  });
+  // Control characters, written as visible escapes, at the start, in the
+  // middle and just before the extension. Each is dropped, and the server's
+  // stored name is the page's, character for character.
+  it.each([
+    ['\u0001waiver.pdf', 'waiver.pdf'],
+    ['wai\u0001ver.pdf', 'waiver.pdf'],
+    ['waiver\u0001.pdf', 'waiver.pdf'],
+    ['\u001fwaiver.pdf', 'waiver.pdf'],
+    ['wai\u001fver.pdf', 'waiver.pdf'],
+    ['waiver\u001f.pdf', 'waiver.pdf'],
+    ['\u007fwaiver.pdf', 'waiver.pdf'],
+    ['wai\u007fver.pdf', 'waiver.pdf'],
+    ['waiver\u007f.pdf', 'waiver.pdf'],
+    ['\twaiver.pdf', 'waiver.pdf'],
+    ['wai\tver.pdf', 'waiver.pdf'],
+    ['waiver\t.pdf', 'waiver.pdf'],
+    ['\u0001 club\t(1)\u007f.pdf', 'club_1_.pdf'],
+  ])('%j is stored as %j, on the page and on the server', (name, stored) => {
+    expect(safeShadowUploadName(name)).toBe(stored);
+    expect(describeShadowUpload({ name, type: 'application/pdf', size: 10 })?.safeOriginalName).toBe(stored);
   });
 });

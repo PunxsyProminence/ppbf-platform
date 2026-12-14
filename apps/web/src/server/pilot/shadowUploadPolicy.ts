@@ -1,3 +1,5 @@
+import { safeShadowUploadName, splitShadowUploadName } from '@/src/shared/shadowUploadName';
+
 export const SHADOW_UPLOAD_MAX_FILE_BYTES = 10 * 1024 * 1024;
 export const SHADOW_UPLOAD_MAX_REQUEST_BYTES = SHADOW_UPLOAD_MAX_FILE_BYTES + (1024 * 1024);
 
@@ -61,25 +63,14 @@ export function describeShadowUpload(file: {
     return null;
   }
 
-  const untrustedBaseName = file.name.split(/[\\/]/).pop() ?? '';
-  const extensionMatch = /(\.[A-Za-z0-9]+)$/.exec(untrustedBaseName);
-  const extension = extensionMatch?.[1]?.toLowerCase() ?? '';
+  const { extension } = splitShadowUploadName(file.name);
   const expectedType = ALLOWED_UPLOAD_TYPES.get(extension);
   if (!expectedType || file.type.toLowerCase() !== expectedType) {
     return null;
   }
 
-  const rawStem = untrustedBaseName.slice(0, Math.max(0, untrustedBaseName.length - extension.length));
-  const safeStem = rawStem
-    .replace(/[\u0000-\u001f\u007f]/g, '')
-    .replace(/[^A-Za-z0-9 _.-]+/g, '_')
-    .replace(/\s+/g, ' ')
-    .replace(/^\.+/, '')
-    .trim()
-    .slice(0, 160) || 'document';
-
   return {
-    safeOriginalName: `${safeStem}${extension}`,
+    safeOriginalName: safeShadowUploadName(file.name),
     generatedFileName: `source${extension}`,
     contentType: expectedType,
   };

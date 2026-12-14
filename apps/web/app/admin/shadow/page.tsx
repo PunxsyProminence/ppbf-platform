@@ -5,7 +5,9 @@ import Link from 'next/link';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { usePilotSession } from '@/components/usePilotSession';
 import { apiBase } from '@/lib/apiBase';
-import { formatGymDateShort, formatGymDateTimeShort } from '@/src/lib/gymTime';
+import { formatGymDateShort, formatGymDateTime, formatGymDateTimeShort } from '@/src/lib/gymTime';
+import { safeShadowUploadName } from '@/src/shared/shadowUploadName';
+import { beginOlderRead, endOlderRead, findAddedRow, useFocusAfterOlder, type OlderGuard } from '@/src/lib/showOlderFocus';
 import type { OrgMetrics } from '@/app/api/pilot/shadow/metrics/route';
 import {
   interpretShadowFeedbackReviewResponse,
@@ -17,6 +19,7 @@ import {
 // (audit AS-2): the real workflow is document review -> approve/reject ->
 // import, so only statuses the backend can actually produce remain.
 type IntakeStatus = 'Pending' | 'Approved' | 'Rejected' | 'Imported';
+type BackendCaseStatus = 'pending_review' | 'approved' | 'rejected' | 'promoted';
 type DataType =
   | 'System'
   | 'Command'
@@ -61,6 +64,8 @@ interface IntakeItem {
   source: string;
   suggestedDestination: IntakeDestination;
   status: IntakeStatus;
+  /** The case's own status as last read: what Approve and Reject send back as expected_status. */
+  caseStatus: BackendCaseStatus;
   reviewNeeded: boolean;
   /** The server's own count of documents, athlete and event for the case. Plain text, never an input. */
   caseFacts: string;
@@ -94,9 +99,12 @@ interface ShadowUploadResponse {
 
 interface ReviewQueueApiResponse {
   ok: boolean;
+  total?: number;
   queue: Array<{
     intake_case_id: string;
-    status: 'pending_review' | 'approved' | 'rejected' | 'promoted';
+    status: BackendCaseStatus;
+    /** The case's own status. The row shows it, the filter uses it, and Approve and Reject send it. */
+    case_status?: BackendCaseStatus;
     summary: string;
     primary_athlete_id: string | null;
     created_at: string;
@@ -176,6 +184,61 @@ type ReadState = 'loading' | 'loaded' | 'unavailable';
 const INTAKE_QUEUE_UNAVAILABLE =
   'The intake queue could not be loaded. The list is unavailable, not empty. Reload to retry.';
 const INTAKE_QUEUE_LOADING = 'Loading intake queue…';
+
+// The queue is read 25 cases at a time, newest first; a re-read after a write
+// reads again as many as are on screen, up to the server's 200 per read.
+const QUEUE_PAGE = 25;
+const QUEUE_READ_CAP = 200;
+const FILTER_TO_BACKEND: Record<IntakeStatus, BackendCaseStatus> = {
+  Pending: 'pending_review',
+  Approved: 'approved',
+  Rejected: 'rejected',
+  Imported: 'promoted',
+};
+// One deadline over the whole upload, its answer's body included. PDFs can be large.
+const UPLOAD_DEADLINE_MS = 60_000;
+
+type QueueEntry = ReviewQueueApiResponse['queue'][number];
+
+function toQueueItem(entry: QueueEntry): IntakeItem {
+  const athleteSuffix = entry.primary_athlete_id ? ` | Athlete: ${entry.primary_athlete_id}` : '';
+  const eventSuffix = entry.shadow_event_name ? ` | Event: ${entry.shadow_event_name}` : '';
+  // The case's own status, not the one derived from its latest event: a later
+  // event (a document review) would make an approved or imported case read as
+  // pending, and an Approve or Reject sent from it would be refused.
+  const caseStatus = entry.case_status ?? entry.status;
+  return {
+    id: entry.intake_case_id,
+    intakeCaseId: entry.intake_case_id,
+    itemName: entry.summary,
+    dataType: 'File Intake',
+    source: 'SHADOW Upload',
+    suggestedDestination: 'Admin Hub',
+    status: fromBackendStatus(caseStatus),
+    caseStatus,
+    reviewNeeded: caseStatus === 'pending_review',
+    caseFacts: `Documents in case: ${entry.document_count}${athleteSuffix}${eventSuffix}`,
+    timestamp: entry.created_at,
+    lastUpdatedAt: entry.updated_at,
+  };
+}
+
+/** One read of the review projection. Good only with a 2xx and the list and total it promised. */
+async function readQueuePage(body: Record<string, unknown>): Promise<{ items: IntakeItem[]; total: number }> {
+  const response = await fetch(`${apiBase()}/api/pilot/shadow/review-projection`, {
+    credentials: 'include',
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const payload = (await response.json().catch(() => null)) as (Partial<ReviewQueueApiResponse> & { error?: string }) | null;
+  // `{ ok: false, queue: [] }` and `{ ok: true }` are both a read that
+  // did not come back, not an empty queue.
+  if (!response.ok || payload?.ok !== true || !Array.isArray(payload.queue) || typeof payload.total !== 'number') {
+    throw new Error(payload?.error || 'Failed to load review queue');
+  }
+  return { items: payload.queue.map(toQueueItem), total: payload.total };
+}
 
 // The authority stream is the gym's and refuses the platform owner
 // (OD-2026-10-10-004 ruling 3), so it is asked for only when the caller says so.
@@ -1175,6 +1238,29 @@ export default function AdminShadowConsolePage() {
   const [commandInput, setCommandInput] = useState('');
   const [pendingQueue, setPendingQueue] = useState<IntakeItem[]>([]);
   const [intakeQueueRead, setIntakeQueueRead] = useState<ReadState>('loading');
+  // How many cases the filter matches on the server, and how many to hold on
+  // screen (grows with "Show older"). Reads are numbered; the newest wins.
+  const [queueTotal, setQueueTotal] = useState<number | null>(null);
+  const queueTargetRef = useRef(QUEUE_PAGE);
+  const queueReadSeqRef = useRef(0);
+  const [olderRead, setOlderRead] = useState<'idle' | 'loading' | 'failed'>('idle');
+  // "Show older" refuses a press while its own read or any re-read is out
+  // (showOlderFocus.ts); after the last page the focus goes to the first row
+  // it added, else to the "Showing" line.
+  const olderGuard = useRef<OlderGuard['current']>(null) as OlderGuard;
+  const queueRereadsOutRef = useRef(0);
+  const [queueRereading, setQueueRereading] = useState(false);
+  const queueListRef = useRef<HTMLDivElement>(null);
+  const queueShownRef = useRef<HTMLParagraphElement>(null);
+  const focusAfterOlder = useFocusAfterOlder();
+  // The filter the rows on screen were read under. Until the read for a new
+  // filter lands, the page says it is reading, not the old rows' numbers.
+  const [queueReadFilter, setQueueReadFilter] = useState<'ALL' | IntakeStatus>('ALL');
+  const queueReadFilterRef = useRef<'ALL' | IntakeStatus>('ALL');
+  // The header's counts, each the server's total for that status; "—" until
+  // their own read has settled.
+  const [statusTotals, setStatusTotals] = useState<{ pending: number | null; approved: number | null }>({ pending: null, approved: null });
+  const [statusTotalsSettled, setStatusTotalsSettled] = useState(false);
   const [backendQueueReady, setBackendQueueReady] = useState(false);
   // The same fact, readable without waiting for a render. The A / R / I keys
   // reach handleItemAction through a ref that is refreshed in an effect, so
@@ -1184,6 +1270,7 @@ export default function AdminShadowConsolePage() {
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [uploadedFileName, setUploadedFileName] = useState('');
   const [queueFilterStatus, setQueueFilterStatus] = useState<'ALL' | IntakeStatus>('ALL');
+  const queueFilterRef = useRef<'ALL' | IntakeStatus>('ALL');
   const [queueSort, setQueueSort] = useState<QueueSort>('newest');
   const [telemetryEvents, setTelemetryEvents] = useState<TelemetryEvent[]>([]);
   const [showTelemetry, setShowTelemetry] = useState(false);
@@ -1194,6 +1281,9 @@ export default function AdminShadowConsolePage() {
   const [isUploading, setIsUploading] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [uploadError, setUploadError] = useState('');
+  // What an upload's answer means when it is not a refusal: in, but the list
+  // could not be refreshed; or not known.
+  const [uploadNotice, setUploadNotice] = useState('');
   const [lastIngestSummary, setLastIngestSummary] = useState<ShadowUploadResponse | null>(null);
   // Typed against the route's exported OrgMetrics on purpose: this panel
   // once read a flat shape the API had stopped returning, and a blind cast
@@ -1288,60 +1378,125 @@ export default function AdminShadowConsolePage() {
   // and again after every review action, promotion and upload.
   async function refreshBackendQueue(): Promise<IntakeItem[]> {
     if (gymReads !== true) return [];
+    const seq = ++queueReadSeqRef.current;
+    const filter = queueFilterRef.current;
+    const status = filter === 'ALL' ? undefined : FILTER_TO_BACKEND[filter];
+    const target = Math.max(QUEUE_PAGE, queueTargetRef.current);
+    queueRereadsOutRef.current += 1;
+    setQueueRereading(true);
     try {
-      const response = await fetch(`${apiBase()}/api/pilot/shadow/review-projection`, {
-        credentials: 'include',
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
-      });
+      // The filter goes to the server, so the cut comes after it. The same span
+      // as on screen is read again from the top, in reads of at most 200.
+      const rows: IntakeItem[] = [];
+      let total = 0;
+      do {
+        const page = await readQueuePage({ limit: Math.min(QUEUE_READ_CAP, target - rows.length), offset: rows.length, ...(status ? { status } : {}) });
+        total = page.total;
+        const held = rows.length;
+        for (const item of page.items) {
+          if (!rows.some((row) => row.id === item.id)) rows.push(item);
+        }
+        // A read that adds no row ends it: a case that moved up between two
+        // reads would otherwise bring back only rows already held, for ever.
+        if (rows.length === held) break;
+      } while (rows.length < Math.min(target, total));
 
-      const payload = (await response.json()) as (Partial<ReviewQueueApiResponse> & { error?: string }) | null;
-      // `{ ok: false, queue: [] }` and `{ ok: true }` are both a read that
-      // did not come back, not an empty queue.
-      if (!response.ok || payload?.ok !== true || !Array.isArray(payload.queue)) {
-        throw new Error(payload?.error || 'Failed to load review queue');
+      if (seq === queueReadSeqRef.current) {
+        setPendingQueue(rows);
+        setQueueTotal(total);
+        setQueueReadFilter(filter);
+        queueReadFilterRef.current = filter;
+        setOlderRead('idle');
+        backendQueueReadyRef.current = true;
+        setBackendQueueReady(true);
+        setIntakeQueueRead('loaded');
+        // A queue read worked, so a message that is only about a failed re-read
+        // is no longer true. Refusals and "not known ... the record shows" stay.
+        setRowNotices((current) => {
+          const kept = Object.fromEntries(Object.entries(current).filter(([, notice]) => !notice.text.includes('could not be read again')));
+          return Object.keys(kept).length === Object.keys(current).length ? current : kept;
+        });
       }
-
-      const mapped: IntakeItem[] = payload.queue.map((entry) => {
-        const athleteSuffix = entry.primary_athlete_id ? ` | Athlete: ${entry.primary_athlete_id}` : '';
-        const eventSuffix = entry.shadow_event_name ? ` | Event: ${entry.shadow_event_name}` : '';
-
-        return {
-        id: entry.intake_case_id,
-        intakeCaseId: entry.intake_case_id,
-        itemName: entry.summary,
-        dataType: 'File Intake',
-        source: 'SHADOW Upload',
-        suggestedDestination: 'Admin Hub',
-        status: fromBackendStatus(entry.status),
-        reviewNeeded: entry.status === 'pending_review',
-        caseFacts: `Documents in case: ${entry.document_count}${athleteSuffix}${eventSuffix}`,
-        timestamp: entry.created_at,
-        lastUpdatedAt: entry.updated_at,
-        };
-      });
-
-      setPendingQueue(mapped);
-      backendQueueReadyRef.current = true;
-      setBackendQueueReady(true);
-      setIntakeQueueRead('loaded');
-      // A queue read worked, so a message that is only about a failed re-read
-      // is no longer true. Refusals and "not known ... the record shows" stay.
-      setRowNotices((current) => {
-        const kept = Object.fromEntries(Object.entries(current).filter(([, notice]) => !notice.text.includes('could not be read again')));
-        return Object.keys(kept).length === Object.keys(current).length ? current : kept;
-      });
-      return mapped;
+      void refreshStatusTotals(seq);
+      return rows;
     } catch (error) {
-      setIntakeQueueRead('unavailable');
-      // The list is no longer on screen, so the review and promotion writes
-      // are refused until a read comes back: the A / R / I keys would
-      // otherwise act on a selected row the admin cannot see.
-      backendQueueReadyRef.current = false;
-      setBackendQueueReady(false);
+      if (seq === queueReadSeqRef.current) {
+        setIntakeQueueRead('unavailable');
+        // The list is no longer on screen, so the review and promotion writes
+        // are refused until a read comes back: the A / R / I keys would
+        // otherwise act on a selected row the admin cannot see.
+        backendQueueReadyRef.current = false;
+        setBackendQueueReady(false);
+        setStatusTotals({ pending: null, approved: null });
+        setStatusTotalsSettled(true);
+      }
       throw error;
+    } finally {
+      queueRereadsOutRef.current -= 1;
+      if (queueRereadsOutRef.current === 0) setQueueRereading(false);
     }
+  }
+
+  // The header's Pending and Approved: the server's total for each status
+  // (limit 1), so they are right past the rows on screen and under any filter.
+  async function refreshStatusTotals(seq: number) {
+    const [pending, approved] = await Promise.allSettled([
+      readQueuePage({ limit: 1, status: 'pending_review' }),
+      readQueuePage({ limit: 1, status: 'approved' }),
+    ]);
+    if (seq !== queueReadSeqRef.current) return;
+    setStatusTotals({
+      pending: pending.status === 'fulfilled' ? pending.value.total : null,
+      approved: approved.status === 'fulfilled' ? approved.value.total : null,
+    });
+    setStatusTotalsSettled(true);
+  }
+
+  // "Show older": the next 25 after the rows on screen, under the same filter.
+  // It does nothing while a re-read is out, and a re-read that starts while it
+  // is out takes its place: the page is then dropped, never added to rows it
+  // was not read after. When it lands it adds to the rows on screen now.
+  async function loadOlderCases() {
+    if (gymReads !== true || queueRereadsOutRef.current > 0) return;
+    const filter = queueFilterRef.current;
+    const read = beginOlderRead(olderGuard, filter);
+    if (!read) return;
+    const seq = queueReadSeqRef.current;
+    const status = filter === 'ALL' ? undefined : FILTER_TO_BACKEND[filter];
+    setOlderRead('loading');
+    let landed = false;
+    try {
+      const page = await readQueuePage({ limit: QUEUE_PAGE, offset: pendingQueue.length, ...(status ? { status } : {}) });
+      if (seq !== queueReadSeqRef.current || olderGuard.current !== read) return;
+      landed = true;
+      const added = page.items.filter((item) => !pendingQueue.some((row) => row.id === item.id));
+      const shown = pendingQueue.length + added.length;
+      setPendingQueue((current) => [...current, ...page.items.filter((item) => !current.some((row) => row.id === item.id))]);
+      queueTargetRef.current = Math.max(queueTargetRef.current, shown);
+      setQueueTotal(page.total);
+      setOlderRead('idle');
+      if (shown >= page.total) {
+        focusAfterOlder(() => findAddedRow(queueListRef.current, added[0]?.id ?? null) ?? queueShownRef.current);
+      }
+    } catch {
+      if (seq === queueReadSeqRef.current && olderGuard.current === read) {
+        landed = true;
+        setOlderRead('failed');
+      }
+    } finally {
+      endOlderRead(olderGuard, read);
+      // Dropped for a newer read: that read speaks for the list.
+      if (!landed) setOlderRead((current) => (current === 'loading' ? 'idle' : current));
+    }
+  }
+
+  function changeQueueFilter(next: 'ALL' | IntakeStatus) {
+    queueFilterRef.current = next;
+    queueTargetRef.current = QUEUE_PAGE;
+    setQueueFilterStatus(next);
+    void refreshBackendQueue().catch(() => {
+      // The read marks the queue unavailable itself.
+    });
   }
 
   async function refreshShadowFeedbackReviews() {
@@ -1512,6 +1667,14 @@ export default function AdminShadowConsolePage() {
     }
     const payload = (await response.json().catch(() => ({}))) as { error?: string; athlete_id?: string };
     if (!response.ok) {
+      if (response.status === 409) {
+        // The case moved since this screen read it: show what it is now.
+        try {
+          await refreshBackendQueue();
+        } catch {
+          // The read marks the queue unavailable itself.
+        }
+      }
       if (response.status < 500) throw new refusal(payload.error || fallback);
       throw new ResultUnknown();
     }
@@ -1539,10 +1702,22 @@ export default function AdminShadowConsolePage() {
       return 'It is not known whether this went through, and the queue could not be read again to check.';
     }
     try {
-      const fresh = await refreshBackendQueue();
-      const now = fresh.find((entry) => entry.intakeCaseId === item.intakeCaseId);
+      // That one case, whatever the filter: a case that only left the filter
+      // is still on the record.
+      const one = await readQueuePage({ intake_case_id: item.intakeCaseId, limit: 1 });
+      const now = one.items.find((entry) => entry.intakeCaseId === item.intakeCaseId);
+      void refreshBackendQueue().catch(() => {
+        // The read marks the queue unavailable itself.
+      });
       return `It is not known whether this went through. ${recordSays(action, now ? now.status : null)}`;
     } catch {
+      // The list on screen is as old as before the action: read it again, so
+      // a failure there takes it off the screen and says so.
+      try {
+        await refreshBackendQueue();
+      } catch {
+        // The read marks the queue unavailable itself.
+      }
       return 'It is not known whether this went through, and the queue could not be read again to check.';
     }
   }
@@ -1553,7 +1728,7 @@ export default function AdminShadowConsolePage() {
     }
     const sentNotes = typedNotesRef.current[item.intakeCaseId] ?? '';
     await sendReviewAction(
-      { intake_case_id: item.intakeCaseId, action: backendAction, notes: sentNotes },
+      { intake_case_id: item.intakeCaseId, action: backendAction, notes: sentNotes, expected_status: item.caseStatus },
       ReviewRefusal,
       `Failed to ${backendAction} intake case`,
       // Used: a Reject is final. An Approve keeps the notes, because Promote reads them next.
@@ -1761,6 +1936,19 @@ export default function AdminShadowConsolePage() {
       return;
     }
 
+    // A new filter's read is out, so the rows are not on screen: a key press
+    // must not act on a case from the old filter that cannot be seen.
+    if (queueFilterRef.current !== queueReadFilterRef.current) {
+      appendConsoleLog({
+        source: 'SHADOW',
+        dataType: item.dataType,
+        status: 'Blocked',
+        message: 'Blocked: the list for this filter is still being read. Nothing was sent.',
+        destination: 'SHADOW Local State',
+      });
+      return;
+    }
+
     if (action === 'APPROVE' || action === 'REJECT') {
       await handleReviewAction(item, action);
       return;
@@ -1800,7 +1988,7 @@ export default function AdminShadowConsolePage() {
         source: 'SHADOW',
         dataType: 'System',
         status: 'Status',
-        message: `Queue=${intakeQueueRead === 'loaded' ? pendingQueue.length : intakeQueueRead} | Selected=${selectedItem ? selectedItem.itemName : 'None'}`,
+        message: `Queue=${intakeQueueRead === 'loaded' ? `${pendingQueue.length} shown of ${queueTotal ?? pendingQueue.length}` : intakeQueueRead} | Selected=${selectedItem ? selectedItem.itemName : 'None'}`,
         destination: 'SHADOW Local State',
       });
     } else if (submitted === 'list') {
@@ -1812,7 +2000,7 @@ export default function AdminShadowConsolePage() {
           intakeQueueNotRead
             ?? (pendingQueue.length === 0
               ? 'No pending intake items in queue.'
-              : `Pending items: ${pendingQueue.map((item) => item.itemName).join(' | ')}`),
+              : `Cases shown (${pendingQueue.length} of ${queueTotal ?? pendingQueue.length}): ${pendingQueue.map((item) => item.itemName).join(' | ')}`),
         destination: 'SHADOW Local State',
       });
     } else if (submitted === 'clear') {
@@ -1834,7 +2022,7 @@ export default function AdminShadowConsolePage() {
         status: 'Summary',
         message:
           intakeQueueNotRead
-            ?? `Queue status: ${pendingQueue.length} pending item(s). Review documents, then APPROVE and IMPORT.`,
+            ?? `Queue status: ${pendingQueue.length} of ${queueTotal ?? pendingQueue.length} case(s) shown. Review documents, then APPROVE and IMPORT.`,
         destination: 'Admin Hub',
       });
     } else if (submitted === 'approve' || submitted === 'reject') {
@@ -1885,80 +2073,151 @@ export default function AdminShadowConsolePage() {
 
     setIsUploading(true);
     setUploadedFileName(file.name);
+    setUploadNotice('');
 
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('hint', 'admin-upload');
+    formData.append('document_type', 'general_intake');
+
+    // The upload and the refresh after it are separate steps: once the upload
+    // has answered 2xx the file is in, whatever the list read does.
+    let response: Response | null = null;
+    let payload: (ShadowUploadResponse | { error?: string }) | null = null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), UPLOAD_DEADLINE_MS);
     try {
-      const formData = new FormData();
-      formData.append('file', file);
-      formData.append('hint', 'admin-upload');
-      formData.append('document_type', 'general_intake');
-
-      const response = await fetch(`${apiBase()}/api/pilot/shadow/upload`, {
+      response = await fetch(`${apiBase()}/api/pilot/shadow/upload`, {
         credentials: 'include',
         method: 'POST',
         body: formData,
+        signal: controller.signal,
       });
+      payload = (await response.json().catch(() => null)) as ShadowUploadResponse | { error?: string } | null;
+    } catch {
+      response = null;
+    } finally {
+      clearTimeout(timer);
+    }
 
-      const payload = (await response.json()) as ShadowUploadResponse | { error?: string };
+    try {
+      if (!response || response.status >= 500) {
+        // A dropped connection, the deadline or a 5xx: not known. Read the
+        // queue before offering the upload again.
+        const words = await describeLostUpload(file.name);
+        setUploadNotice(words);
+        appendConsoleLog({
+          source: 'SHADOW',
+          dataType: 'File Intake',
+          status: 'Not Known',
+          message: words,
+          destination: 'SHADOW Local State',
+        });
+        return;
+      }
 
-      if (!response.ok || !('ok' in payload)) {
-        const errorMessage = 'error' in payload && payload.error ? payload.error : 'Ingest request failed';
-        throw new Error(errorMessage);
+      if (!response.ok) {
+        const message = payload && 'error' in payload && payload.error ? payload.error : 'Ingest request failed';
+        setUploadError(message);
+        appendConsoleLog({
+          source: 'SHADOW',
+          dataType: 'File Intake',
+          status: 'Error',
+          message: `Upload refused: ${message}`,
+          destination: 'SHADOW Local State',
+        });
+        return;
       }
 
       const destination = toDestination('Admin Hub');
-      const now = nowIso();
+      const answered = payload && 'ok' in payload && typeof payload.intake_case_id === 'string' ? payload : null;
+      if (answered) {
+        const now = nowIso();
+        const newItem: IntakeItem = {
+          id: answered.intake_case_id,
+          intakeCaseId: answered.intake_case_id,
+          itemName: file.name,
+          dataType: 'File Intake',
+          source: 'Admin Upload',
+          suggestedDestination: destination,
+          status: 'Pending',
+          caseStatus: 'pending_review',
+          reviewNeeded: true,
+          caseFacts: '',
+          timestamp: now,
+          lastUpdatedAt: now,
+        };
 
-      const newItem: IntakeItem = {
-        id: payload.intake_case_id,
-        intakeCaseId: payload.intake_case_id,
-        itemName: file.name,
-        dataType: 'File Intake',
-        source: 'Admin Upload',
-        suggestedDestination: destination,
-        status: 'Pending',
-        reviewNeeded: true,
-        caseFacts: '',
-        timestamp: now,
-        lastUpdatedAt: now,
-      };
+        setUploadAnswers((prev) => ({
+          ...prev,
+          [answered.intake_case_id]: {
+            classification: answered.classification,
+            routed_queue: answered.routed_queue,
+            document_type: answered.document_type,
+          },
+        }));
+        setPendingQueue((prev) => [newItem, ...prev.filter((entry) => entry.intakeCaseId !== newItem.intakeCaseId)]);
+        setSelectedItemId(newItem.id);
+        setLastIngestSummary(answered);
+      } else {
+        setUploadNotice(`${file.name} is in. Its case number could not be read from the answer.`);
+      }
 
-      setUploadAnswers((prev) => ({
-        ...prev,
-        [payload.intake_case_id]: {
-          classification: payload.classification,
-          routed_queue: payload.routed_queue,
-          document_type: payload.document_type,
-        },
-      }));
-      setPendingQueue((prev) => [newItem, ...prev.filter((entry) => entry.intakeCaseId !== newItem.intakeCaseId)]);
-      setSelectedItemId(newItem.id);
-      setLastIngestSummary(payload);
-
-      await refreshBackendQueue();
-      await refreshShadowOperationalReads();
+      const caseWords = answered ? `${file.name} is in as case ${answered.intake_case_id}.` : `${file.name} is in.`;
+      try {
+        await refreshBackendQueue();
+      } catch {
+        setUploadNotice(`${caseWords} The list could not be refreshed. Do not upload it again; reload the queue to see it.`);
+        appendConsoleLog({
+          source: 'SHADOW',
+          dataType: 'File Intake',
+          status: 'Uploaded; list refresh failed',
+          message: `${caseWords} The list could not be refreshed.`,
+          destination,
+        });
+        return;
+      }
+      try {
+        await refreshShadowOperationalReads();
+      } catch {
+        // Other panels' reads; they mark their own state.
+      }
 
       appendConsoleLog({
         source: 'SHADOW',
         dataType: 'File Intake',
         status: 'Processed',
-        message: `PDF processed and staged as case ${payload.intake_case_id}.`,
+        message: answered ? `PDF processed and staged as case ${answered.intake_case_id}.` : `${caseWords}`,
         destination,
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown upload failure';
-      setUploadError(message);
-      appendConsoleLog({
-        source: 'SHADOW',
-        dataType: 'File Intake',
-        status: 'Error',
-        message: `Upload processing failed: ${message}`,
-        destination: 'SHADOW Local State',
       });
     } finally {
       setIsUploading(false);
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
+    }
+  }
+
+  // After an upload whose answer was lost: read the newest cases, with no
+  // filter, and say whether one with this file name is there and when it was
+  // added. Its time is not compared with the press: one is the server's clock
+  // and the other this device's, and an older upload of the same name may be
+  // there too, so the person decides.
+  async function describeLostUpload(fileName: string): Promise<string> {
+    try {
+      const newest = await readQueuePage({ limit: QUEUE_PAGE });
+      // The server stores the cleaned name ("waiver (1).pdf" is "waiver _1_.pdf").
+      const storedName = safeShadowUploadName(fileName);
+      const match = newest.items.find((item) => item.itemName === `SHADOW upload: ${storedName}`);
+      void refreshBackendQueue().catch(() => {
+        // The read marks the queue unavailable itself.
+      });
+      if (match) {
+        return `It is not known whether ${fileName} went in. The queue shows ${storedName}, added ${formatGymDateTime(match.timestamp) ?? match.timestamp}, as case ${match.intakeCaseId}. If that is this upload, do not send it again.`;
+      }
+      return `It is not known whether ${fileName} went in. The queue does not show ${storedName} yet; it may still be on its way in.`;
+    } catch {
+      return `It is not known whether ${fileName} went in, and the queue could not be read to check. Reload the queue before uploading it again.`;
     }
   }
 
@@ -2044,12 +2303,20 @@ export default function AdminShadowConsolePage() {
     });
   }, [pendingQueue, queueFilterStatus, queueSort]);
 
-  const queueCounts = useMemo(() => {
-    return {
-      pending: pendingQueue.filter((item) => item.status === 'Pending').length,
-      approved: pendingQueue.filter((item) => item.status === 'Approved').length,
-    };
-  }, [pendingQueue]);
+  // Notices whose row is not listed (it left the filter, or is not loaded) are
+  // drawn above the list, so a 409's words are not lost with their row.
+  const unlistedNotices = useMemo(() => {
+    const listed = new Set(filteredSortedQueue.map((item) => item.id));
+    const name = (id: string) => pendingQueue.find((item) => item.id === id)?.itemName ?? rowNotices[id]?.name ?? 'This case';
+    return [
+      ...Object.entries(promoteRefusals).filter(([id]) => !listed.has(id)).map(([id, text]) => ({ id: `promote-${id}`, text: `${name(id)}: Promotion refused: ${text}` })),
+      ...Object.entries(rowNotices).filter(([id]) => !listed.has(id)).map(([id, notice]) => ({ id: `row-${id}`, text: `${notice.name}: ${notice.text}` })),
+    ];
+  }, [filteredSortedQueue, pendingQueue, promoteRefusals, rowNotices]);
+
+  const countWords = (count: number | null) => (intakeQueueRead === 'loading' || !statusTotalsSettled ? '—' : count === null ? 'unavailable' : count);
+  const readingNewFilter = queueReadFilter !== queueFilterStatus;
+  const filterWords = (filter: 'ALL' | IntakeStatus) => (filter === 'ALL' ? 'cases' : `${STATUS_WORDS[filter].toLowerCase()} cases`);
 
   const commandHints = ['merge', 'status', 'list', 'clear', 'summarize', 'approve', 'reject'];
 
@@ -2112,8 +2379,8 @@ export default function AdminShadowConsolePage() {
 
           <section className="rounded-[var(--r-md)] border border-[color:rgba(230,227,214,.16)] bg-[rgba(0,0,0,.25)] p-[var(--s4)]">
             <div className="mb-[var(--s4)] flex flex-wrap gap-[var(--s4)] font-mono text-[length:var(--t-xs)] uppercase tracking-[0.14em] text-[color:var(--brass-300)]">
-              <span>Pending: {intakeQueueRead === 'loaded' ? queueCounts.pending : intakeQueueRead === 'loading' ? '—' : 'unavailable'}</span>
-              <span>Approved: {intakeQueueRead === 'loaded' ? queueCounts.approved : intakeQueueRead === 'loading' ? '—' : 'unavailable'}</span>
+              <span>Pending: {countWords(statusTotals.pending)}</span>
+              <span>Approved: {countWords(statusTotals.approved)}</span>
             </div>
             <div className="max-h-[500px] space-y-3 overflow-y-auto pr-1">
               {consoleLogs.map((log) => (
@@ -2185,7 +2452,7 @@ export default function AdminShadowConsolePage() {
                 <span className="t-label mb-[var(--s2)] block">Filter Status</span>
                 <select
                   value={queueFilterStatus}
-                  onChange={(event) => setQueueFilterStatus(event.target.value as 'ALL' | IntakeStatus)}
+                  onChange={(event) => changeQueueFilter(event.target.value as 'ALL' | IntakeStatus)}
                   className="select"
                 >
                   <option value="ALL">ALL</option>
@@ -2219,13 +2486,34 @@ export default function AdminShadowConsolePage() {
                   </p>
                 ))}
               </>
-            ) : filteredSortedQueue.length === 0 ? (
-              <p className="t-body">No pending intake items. Use Upload File to create staging entries.</p>
             ) : (
-              <div className="space-y-3">
+              <>
+              <p ref={queueShownRef} tabIndex={-1} data-testid="queue-shown" className="t-eyebrow mb-[var(--s3)]">
+                {readingNewFilter
+                  ? `Reading the ${filterWords(queueFilterStatus)}…`
+                  : `Showing ${pendingQueue.length} of ${queueTotal ?? pendingQueue.length} ${filterWords(queueFilterStatus)}`}
+                {!readingNewFilter && queueSort !== 'newest' && queueTotal !== null && pendingQueue.length < queueTotal
+                  ? `. Sorted among the ${pendingQueue.length} shown; ${queueTotal - pendingQueue.length} older are not loaded.`
+                  : ''}
+              </p>
+              {unlistedNotices.map((notice) => (
+                <p key={notice.id} role="alert" data-testid="row-notice" className="mb-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]">
+                  {notice.text}
+                </p>
+              ))}
+              {readingNewFilter ? null : filteredSortedQueue.length === 0 ? (
+                <p className="t-body">
+                  {queueFilterStatus === 'ALL'
+                    ? 'No pending intake items. Use Upload File to create staging entries.'
+                    : 'No cases with this status.'}
+                </p>
+              ) : (
+              <div ref={queueListRef} className="space-y-3">
                 {filteredSortedQueue.map((item) => (
                   <article
                     key={item.id}
+                    data-row-key={item.id}
+                    tabIndex={-1}
                     className={`rounded-[var(--r-md)] border p-[var(--s4)] ${selectedItemId === item.id ? 'border-[color:var(--brass-300)] bg-[var(--hide-800)]' : 'border-[color:var(--hide-700)] bg-[var(--hide-900)]'}`}
                   >
                     <div className="grid gap-2 text-[length:var(--t-sm)] text-[color:var(--bone-200)] md:grid-cols-2">
@@ -2272,6 +2560,25 @@ export default function AdminShadowConsolePage() {
                   </article>
                 ))}
               </div>
+              )}
+              {!readingNewFilter && queueTotal !== null && pendingQueue.length < queueTotal ? (
+                <div className="mt-[var(--s4)] space-y-[var(--s2)]">
+                  <button
+                    type="button"
+                    onClick={() => void loadOlderCases()}
+                    aria-disabled={olderRead === 'loading' || queueRereading}
+                    className="btn btn--ghost"
+                  >
+                    {olderRead === 'loading' ? 'Reading older cases…' : 'Show older'}
+                  </button>
+                  {olderRead === 'failed' ? (
+                    <p role="alert" className="text-[length:var(--t-xs)] text-[color:var(--brass-300)]">
+                      The older cases could not be read. The cases above are still as read.
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+              </>
             )}
           </section>
           ) : null}
@@ -2318,6 +2625,7 @@ export default function AdminShadowConsolePage() {
                 </button>
                 {uploadedFileName && <p className="t-body">Last staged file: {uploadedFileName}</p>}
                 {uploadError && <p role="alert" className="alert alert--warning"><span className="alert-icon">▲</span><span className="alert-msg">{uploadError}</span></p>}
+                {uploadNotice && <p role="status" data-testid="upload-notice" className="alert alert--warning"><span className="alert-icon">▲</span><span className="alert-msg">{uploadNotice}</span></p>}
                 {lastIngestSummary && (
                   <div className="t-data border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s3)]">
                     <p>Intake Case: {lastIngestSummary.intake_case_id}</p>

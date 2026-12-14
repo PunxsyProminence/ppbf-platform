@@ -10,7 +10,7 @@
 // roster that could not be read never renders as a gym with no athletes.
 
 import type { ReactNode } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import AthleteRecordsPage from './page';
 import { usePilotSession, type PilotSessionState } from '@/components/usePilotSession';
@@ -155,8 +155,17 @@ describe('/admin/athletes', () => {
       emergency_contact: 'Ruth Kellerman 814-555-0143',
       active_flag: true,
       coach_id: 'coach-1',
-      created_at: '2026-07-01T12:00:00.000Z',
-      updated_at: expect.any(String),
+      // What the form showed, so a save from a stale screen is refused. The
+      // timestamps are the server's clock now and are not sent.
+      opened: {
+        full_name: 'Dawn Kellerman',
+        dob: '2012-04-07',
+        weight_class: '106',
+        gym_status: 'training',
+        emergency_contact: 'Ruth Kellerman 814-555-0143',
+        active_flag: true,
+        coach_id: 'coach-1',
+      },
     });
   });
 
@@ -452,6 +461,8 @@ describe('/admin/athletes', () => {
     expect(bodyOf(updateCall as [string, RequestInit]).coach_id).toBe('coach-1');
   });
 
+  // A 5xx is a lost answer: not known, never "not saved". The record is read
+  // again and the page says what it shows.
   test('a failed save says so and does not claim the correction landed', async () => {
     const fetchMock = consoleFetch((url) =>
       url.includes('/api/pilot/athletes/update') ? jsonResponse({ error: 'Internal server error' }, false, 500) : undefined);
@@ -463,8 +474,8 @@ describe('/admin/athletes', () => {
     fireEvent.change(screen.getByLabelText(/full name/i), { target: { value: 'Dawn Kellermann' } });
     fireEvent.click(screen.getByRole('button', { name: /save correction/i }));
 
-    expect(await screen.findByRole('alert')).toBeDefined();
-    expect(screen.queryByText(/is saved\./i)).toBeNull();
+    expect(await screen.findByText(/It is not known whether this saved\. The record does not show your change yet\./)).toBeDefined();
+    expect(screen.queryByText(/Dawn Kellermann is saved\./i)).toBeNull();
     // The edit is still on screen, so the admin can retry rather than retype.
     expect((screen.getByLabelText(/full name/i) as HTMLInputElement).value).toBe('Dawn Kellermann');
   });
@@ -762,5 +773,319 @@ describe('Who Trains On What on Athlete Records', () => {
     expect(await screen.findByText('Loading...')).toBeTruthy();
     expect(screen.queryByRole('heading', { name: 'Who Trains On What' })).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+// OFFICE-1 items 1, 2 and 8 to 14: a save carries what the form showed; a 409
+// or a lost answer reads the record again and takes it into the form in one way.
+describe('/admin/athletes: a save from a screen that no longer shows the record', () => {
+  const stored = rosterBody.items[0];
+
+  function withUpdate(changes: Record<string, unknown>, update: () => Promise<Response>) {
+    let updateSent = false;
+    return jest.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/api/pilot/athletes/update')) {
+        updateSent = true;
+        return update();
+      }
+      if (String(url).includes('/api/pilot/athletes/list') && updateSent) {
+        return jsonResponse({ items: [{ ...stored, ...changes }] });
+      }
+      return consoleFetch()(url, init);
+    });
+  }
+
+  async function openRecord() {
+    render(<AthleteRecordsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /correct record/i }));
+  }
+
+  test('item 1: a 409 keeps what was typed, takes the new value where nothing was typed, and names what changed', async () => {
+    global.fetch = withUpdate(
+      { emergency_contact: 'Contact changed elsewhere' },
+      async () => jsonResponse({ error: 'Someone changed this record since you opened it. Nothing was saved.', code: 'ATHLETE_RECORD_CHANGED' }, false, 409),
+    ) as unknown as typeof fetch;
+    await openRecord();
+
+    fireEvent.change(screen.getByLabelText(/weight class/i), { target: { value: '112' } });
+    fireEvent.click(screen.getByRole('button', { name: /save correction/i }));
+
+    expect(await screen.findByText(/Someone changed this record since you opened it: emergency contact\. Nothing was saved\./)).toBeDefined();
+    expect((screen.getByLabelText(/weight class/i) as HTMLInputElement).value).toBe('112');
+    expect((screen.getByLabelText(/emergency contact/i, { selector: 'textarea, input' }) as HTMLInputElement).value).toBe('Contact changed elsewhere');
+  });
+
+  test('item 12: a field both people changed keeps the typing, and the notice says what the record holds', async () => {
+    global.fetch = withUpdate(
+      { weight_class: '119' },
+      async () => jsonResponse({ code: 'ATHLETE_RECORD_CHANGED' }, false, 409),
+    ) as unknown as typeof fetch;
+    await openRecord();
+
+    fireEvent.change(screen.getByLabelText(/weight class/i), { target: { value: '112' } });
+    fireEvent.click(screen.getByRole('button', { name: /save correction/i }));
+
+    expect(await screen.findByText(/weight class now holds "119"/)).toBeDefined();
+    expect((screen.getByLabelText(/weight class/i) as HTMLInputElement).value).toBe('112');
+  });
+
+  test('item 8: after a 409, the new record is not counted as the person\'s edit, and Discard goes back to it', async () => {
+    const fetchMock = withUpdate(
+      { emergency_contact: 'Contact changed elsewhere' },
+      async () => jsonResponse({ code: 'ATHLETE_RECORD_CHANGED' }, false, 409),
+    );
+    global.fetch = fetchMock as unknown as typeof fetch;
+    await openRecord();
+
+    fireEvent.change(screen.getByLabelText(/weight class/i), { target: { value: '112' } });
+    fireEvent.click(screen.getByRole('button', { name: /save correction/i }));
+    await screen.findByText(/Someone changed this record/);
+
+    fireEvent.click(screen.getByRole('button', { name: /discard changes/i }));
+
+    expect((screen.getByLabelText(/weight class/i) as HTMLInputElement).value).toBe('106');
+    expect((screen.getByLabelText(/emergency contact/i, { selector: 'textarea, input' }) as HTMLInputElement).value).toBe('Contact changed elsewhere');
+    expect(screen.getByRole('button', { name: /nothing to save/i })).toBeDefined();
+
+    // The next save carries the record it now shows as `opened`.
+    fireEvent.change(screen.getByLabelText(/weight class/i), { target: { value: '112' } });
+    fireEvent.click(screen.getByRole('button', { name: /save correction/i }));
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.filter((call) => String(call[0]).includes('/athletes/update'))).toHaveLength(2);
+    });
+    const second = fetchMock.mock.calls.filter((call) => String(call[0]).includes('/athletes/update'))[1];
+    expect((bodyOf(second as [string, RequestInit]).opened as Record<string, unknown>).emergency_contact).toBe('Contact changed elsewhere');
+  });
+
+  test('item 10: "Left the gym" refused 409 closes the question, and the block reads what the record says now', async () => {
+    global.fetch = withUpdate(
+      { active_flag: false },
+      async () => jsonResponse({ code: 'ATHLETE_RECORD_CHANGED' }, false, 409),
+    ) as unknown as typeof fetch;
+    await openRecord();
+
+    fireEvent.click(screen.getByRole('button', { name: /mark as left the gym/i }));
+    fireEvent.click(screen.getByRole('button', { name: /yes, mark as left/i }));
+
+    expect(await screen.findByText(/Someone changed this record since you opened it: left the gym or back\./)).toBeDefined();
+    expect(screen.queryByRole('button', { name: /yes, mark as/i })).toBeNull();
+    expect(screen.getByRole('button', { name: /^mark as back$/i })).toBeDefined();
+  });
+
+  test('item 10: a lost answer on "Left the gym" closes the question too', async () => {
+    global.fetch = withUpdate({}, async () => { throw new TypeError('Failed to fetch'); }) as unknown as typeof fetch;
+    await openRecord();
+
+    fireEvent.click(screen.getByRole('button', { name: /mark as left the gym/i }));
+    fireEvent.click(screen.getByRole('button', { name: /yes, mark as left/i }));
+
+    expect(await screen.findByText(/It is not known whether this saved\./)).toBeDefined();
+    expect(screen.queryByRole('button', { name: /yes, mark as/i })).toBeNull();
+  });
+
+  test('item 11: a lost answer compares only the fields this save changed', async () => {
+    // The weight class landed; someone else also changed the emergency
+    // contact. The record shows this person's change.
+    global.fetch = withUpdate(
+      { weight_class: '112', emergency_contact: 'Contact changed elsewhere' },
+      async () => { throw new TypeError('Failed to fetch'); },
+    ) as unknown as typeof fetch;
+    await openRecord();
+
+    fireEvent.change(screen.getByLabelText(/weight class/i), { target: { value: '112' } });
+    fireEvent.click(screen.getByRole('button', { name: /save correction/i }));
+
+    expect(await screen.findByText(/the record now shows your change/)).toBeDefined();
+    expect(screen.getByRole('button', { name: /nothing to save/i })).toBeDefined();
+  });
+
+  test('item 11: a lost answer the record does not show keeps the typing and says saving again is safe', async () => {
+    global.fetch = withUpdate({}, async () => jsonResponse({ error: 'Internal server error' }, false, 503)) as unknown as typeof fetch;
+    await openRecord();
+
+    fireEvent.change(screen.getByLabelText(/weight class/i), { target: { value: '112' } });
+    fireEvent.click(screen.getByRole('button', { name: /save correction/i }));
+
+    expect(await screen.findByText('It is not known whether this saved. The record does not show your change yet. Your typing is kept; saving again is safe.')).toBeDefined();
+    expect((screen.getByLabelText(/weight class/i) as HTMLInputElement).value).toBe('112');
+  });
+
+  test('item 11: a lost answer over a field someone else also changed names it, and does not say saving again is safe', async () => {
+    global.fetch = withUpdate({ weight_class: '119' }, async () => { throw new TypeError('Failed to fetch'); }) as unknown as typeof fetch;
+    await openRecord();
+
+    fireEvent.change(screen.getByLabelText(/weight class/i), { target: { value: '112' } });
+    fireEvent.click(screen.getByRole('button', { name: /save correction/i }));
+
+    expect(await screen.findByText(/someone else also changed a field you changed\. You and they both changed some fields; saving again replaces what the record holds: weight class now holds "119"\./)).toBeDefined();
+    expect(screen.queryByText(/saving again is safe/)).toBeNull();
+    expect((screen.getByLabelText(/weight class/i) as HTMLInputElement).value).toBe('112');
+  });
+
+  test('Overwatch 1: a lost answer over a contact someone else changed says what the record holds, not that saving is safe', async () => {
+    global.fetch = withUpdate({ emergency_contact: '888' }, async () => { throw new TypeError('Failed to fetch'); }) as unknown as typeof fetch;
+    await openRecord();
+    const contact = () => screen.getByLabelText(/emergency contact/i, { selector: 'textarea, input' }) as HTMLInputElement;
+
+    fireEvent.change(contact(), { target: { value: '777' } });
+    fireEvent.click(screen.getByRole('button', { name: /save correction/i }));
+
+    expect(await screen.findByText(/saving again replaces what the record holds: emergency contact now holds "888"\./)).toBeDefined();
+    expect(screen.queryByText(/saving again is safe/)).toBeNull();
+    expect(contact().value).toBe('777');
+  });
+
+  test('Overwatch 1: after a save that landed, a field typed in since and changed by someone else is named', async () => {
+    let release: (() => void) | undefined;
+    let updateSent = false;
+    global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/api/pilot/athletes/update')) {
+        updateSent = true;
+        return new Promise<Response>((resolve) => { release = () => resolve(jsonResponse({ ok: true })); });
+      }
+      if (String(url).includes('/api/pilot/athletes/list') && updateSent) {
+        return jsonResponse({ items: [{ ...stored, weight_class: '112', emergency_contact: '888' }] });
+      }
+      return consoleFetch()(url, init);
+    }) as unknown as typeof fetch;
+    await openRecord();
+    const contact = () => screen.getByLabelText(/emergency contact/i, { selector: 'textarea, input' }) as HTMLInputElement;
+
+    fireEvent.change(screen.getByLabelText(/weight class/i), { target: { value: '112' } });
+    fireEvent.click(screen.getByRole('button', { name: /save correction/i }));
+    await waitFor(() => expect(release).toBeDefined());
+    fireEvent.change(contact(), { target: { value: '777' } });
+    await act(async () => { release?.(); });
+
+    expect(await screen.findByText(/Someone else has changed this record since\. You and they both changed some fields; saving again replaces what the record holds: emergency contact now holds "888"\./)).toBeDefined();
+    expect(contact().value).toBe('777');
+  });
+
+  test('Overwatch 3: a trailing space is trimmed in the send and in the box, so nothing is left to save', async () => {
+    let updateSent = false;
+    global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/api/pilot/athletes/update')) {
+        updateSent = true;
+        return jsonResponse({ ok: true });
+      }
+      if (String(url).includes('/api/pilot/athletes/list') && updateSent) {
+        return jsonResponse({ items: [{ ...stored, full_name: 'Ann' }] });
+      }
+      return consoleFetch()(url, init);
+    }) as unknown as typeof fetch;
+    await openRecord();
+
+    fireEvent.change(screen.getByLabelText(/full name/i), { target: { value: 'Ann ' } });
+    fireEvent.click(screen.getByRole('button', { name: /save correction/i }));
+
+    expect(await screen.findByText(/Ann is saved\./)).toBeDefined();
+    expect((screen.getByLabelText(/full name/i) as HTMLInputElement).value).toBe('Ann');
+    expect(screen.getByRole('button', { name: /nothing to save/i })).toBeDefined();
+  });
+
+  test('Overwatch 2: a refusal of one athlete\'s save, after another was opened, is said with the name and leaves the open form alone', async () => {
+    const other = { ...stored, athlete_id: 'ath-002', full_name: 'Lee Ortiz', weight_class: '120' };
+    let release: (() => void) | undefined;
+    global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/api/pilot/athletes/list')) return jsonResponse({ items: [stored, other] });
+      if (String(url).includes('/api/pilot/athletes/update')) {
+        return new Promise<Response>((resolve) => {
+          release = () => resolve(jsonResponse({ error: 'Forbidden: not allowed here' }, false, 403));
+        });
+      }
+      return consoleFetch()(url, init);
+    }) as unknown as typeof fetch;
+    render(<AthleteRecordsPage />);
+    fireEvent.click((await screen.findAllByRole('button', { name: /correct record/i }))[0]);
+
+    fireEvent.change(screen.getByLabelText(/weight class/i), { target: { value: '112' } });
+    fireEvent.click(screen.getByRole('button', { name: /save correction/i }));
+    await waitFor(() => expect(release).toBeDefined());
+    fireEvent.click(screen.getByRole('button', { name: /correct record/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /discard and open lee ortiz/i }));
+    expect((screen.getByLabelText(/full name/i) as HTMLInputElement).value).toBe('Lee Ortiz');
+    await act(async () => { release?.(); });
+
+    expect(await screen.findByText('The change to Dawn Kellerman was not saved: Forbidden: not allowed here')).toBeDefined();
+    expect((screen.getByLabelText(/full name/i) as HTMLInputElement).value).toBe('Lee Ortiz');
+    expect((screen.getByLabelText(/weight class/i) as HTMLInputElement).value).toBe('120');
+  });
+
+  test('a roster re-read that hangs after a save ends at its deadline and frees the form', async () => {
+    let updateSent = false;
+    global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/api/pilot/athletes/update')) {
+        updateSent = true;
+        return jsonResponse({ ok: true });
+      }
+      if (String(url).includes('/api/pilot/athletes/list') && updateSent) {
+        return new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+        });
+      }
+      return consoleFetch()(url, init);
+    }) as unknown as typeof fetch;
+    await openRecord();
+
+    jest.useFakeTimers({ advanceTimers: true });
+    try {
+      fireEvent.change(screen.getByLabelText(/weight class/i), { target: { value: '112' } });
+      fireEvent.click(screen.getByRole('button', { name: /save correction/i }));
+      expect(await screen.findByRole('button', { name: /saving/i })).toBeDefined();
+      await act(async () => { jest.advanceTimersByTime(15_000); });
+      expect(await screen.findByText(/The record could not be read again/)).toBeDefined();
+      expect(screen.queryByRole('button', { name: /saving/i })).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('item 9: a save that landed is not refused next time when the re-read fails', async () => {
+    let updates = 0;
+    const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/api/pilot/athletes/update')) {
+        updates += 1;
+        return jsonResponse({ ok: true });
+      }
+      if (String(url).includes('/api/pilot/athletes/list') && updates > 0) {
+        return jsonResponse({ error: 'down' }, false, 503);
+      }
+      return consoleFetch()(url, init);
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    await openRecord();
+
+    fireEvent.change(screen.getByLabelText(/weight class/i), { target: { value: '112' } });
+    fireEvent.click(screen.getByRole('button', { name: /save correction/i }));
+    expect(await screen.findByText(/The record could not be read again/)).toBeDefined();
+    expect(screen.getByText(/The athlete list could not be read again/)).toBeDefined();
+
+    fireEvent.change(screen.getByLabelText(/full name/i), { target: { value: 'Dawn Kellermann' } });
+    fireEvent.click(screen.getByRole('button', { name: /save correction/i }));
+    await waitFor(() => expect(updates).toBe(2));
+    const second = fetchMock.mock.calls.filter((call) => String(call[0]).includes('/athletes/update'))[1];
+    expect((bodyOf(second as [string, RequestInit]).opened as Record<string, unknown>).weight_class).toBe('112');
+  });
+
+  test('item 14: Save keeps the focus through a save: aria-disabled, never disabled', async () => {
+    global.fetch = consoleFetch() as unknown as typeof fetch;
+    await openRecord();
+
+    fireEvent.change(screen.getByLabelText(/weight class/i), { target: { value: '112' } });
+    const save = screen.getByRole('button', { name: /save correction/i });
+    fireEvent.click(save);
+
+    expect(await screen.findByText(/is saved\. Their sessions/)).toBeDefined();
+    const after = screen.getByRole('button', { name: /nothing to save/i });
+    expect(after.hasAttribute('disabled')).toBe(false);
+    expect(after.getAttribute('aria-disabled')).toBe('true');
+  });
+
+  test('a 2xx roster whose body is not a list is unavailable, not an empty gym', async () => {
+    global.fetch = consoleFetch((url) => (url.includes('/api/pilot/athletes/list') ? jsonResponse({ ok: true }) : undefined)) as unknown as typeof fetch;
+
+    render(<AthleteRecordsPage />);
+
+    expect(await screen.findByText(/Your athlete records could not be read/)).toBeDefined();
   });
 });

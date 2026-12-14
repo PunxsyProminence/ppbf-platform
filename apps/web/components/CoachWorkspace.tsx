@@ -526,7 +526,9 @@ function formatElapsed(totalSeconds: number): string {
 
 interface ShadowReviewQueueItem {
   intake_case_id: string;
+  /** The case's own status (the projection's case_status, read in its place): shown, and sent back as expected_status. */
   status: 'pending_review' | 'approved' | 'rejected' | 'promoted';
+  case_status?: 'pending_review' | 'approved' | 'rejected' | 'promoted';
   summary: string;
   document_count: number;
   updated_at: string;
@@ -2520,7 +2522,10 @@ export default function CoachWorkspace() {
               queue?: ShadowReviewQueueItem[];
               total?: number;
             };
-            setShadowQueue(queuePayload.queue ?? []);
+            // The case's own status, not the one its latest event suggests: a
+            // later event would make an approved or imported case read as
+            // pending and offer Approve and Reject on it.
+            setShadowQueue((queuePayload.queue ?? []).map((item) => ({ ...item, status: item.case_status ?? item.status })));
             // The projection reports how many cases exist, not just how many it
             // returned. Kept so the panel can say what it is not showing rather
             // than letting a coach believe the queue ends at the last card.
@@ -2708,7 +2713,10 @@ export default function CoachWorkspace() {
     }
   }
 
-  async function actOnIntakeCase(intakeCaseId: string, action: 'approve' | 'reject') {
+  // Sends the status the card showed (expected_status); the server refuses
+  // (409) when the case has moved since. Only a 4xx is a refusal: a dropped
+  // connection or a 5xx is not known, and the queue is read again.
+  async function actOnIntakeCase(intakeCaseId: string, action: 'approve' | 'reject', shownStatus: ShadowReviewQueueItem['status']) {
     if (intakeActionBusyId) {
       return;
     }
@@ -2716,30 +2724,48 @@ export default function CoachWorkspace() {
     setIntakeActionBusyId(intakeCaseId);
     setIntakeActionErrors((prev) => ({ ...prev, [intakeCaseId]: '' }));
 
+    // One deadline on the whole request, body included: past it the answer is lost.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
     try {
-      const response = await fetch(`${apiBase()}/api/pilot/intake/review-action`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ intake_case_id: intakeCaseId, action }),
-      });
+      let response: Response | null = null;
+      try {
+        response = await fetch(`${apiBase()}/api/pilot/intake/review-action`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ intake_case_id: intakeCaseId, action, expected_status: shownStatus }),
+          signal: controller.signal,
+        });
+      } catch {
+        response = null;
+      }
 
-      const payload = (await response.json().catch(() => ({}))) as { ok?: boolean; status?: string; error?: string };
-
-      if (!response.ok || !payload.ok) {
-        setIntakeActionErrors((prev) => ({ ...prev, [intakeCaseId]: refusalWords({ error: payload.error, status: response.status }) }));
+      if (!response || response.status >= 500) {
+        setIntakeActionErrors((prev) => ({ ...prev, [intakeCaseId]: 'It is not known whether this went through. The queue is being read again; check the case before acting again.' }));
+        await loadShadowData();
         return;
       }
 
-      const nextStatus = payload.status;
+      const payload = (await response.json().catch(() => ({}))) as { ok?: boolean; status?: string; error?: string };
+      clearTimeout(timer);
+      if (!response.ok) {
+        const refusedStatus = response.status;
+        setIntakeActionErrors((prev) => ({ ...prev, [intakeCaseId]: refusalWords({ error: payload.error, status: refusedStatus }) }));
+        // The case moved since this card read it: show what it is now.
+        if (response.status === 409) await loadShadowData();
+        return;
+      }
+
+      // A 2xx is done, whatever its body.
+      const nextStatus = payload.status ?? (action === 'approve' ? 'approved' : 'rejected');
       if (nextStatus === 'approved' || nextStatus === 'rejected') {
         setShadowQueue((prev) => prev.map((item) => (
           item.intake_case_id === intakeCaseId ? { ...item, status: nextStatus } : item
         )));
       }
-    } catch {
-      setIntakeActionErrors((prev) => ({ ...prev, [intakeCaseId]: 'Network error -- action was not applied. Please try again.' }));
     } finally {
+      clearTimeout(timer);
       setIntakeActionBusyId(null);
     }
   }
@@ -5408,7 +5434,7 @@ export default function CoachWorkspace() {
                               <button
                                 type="button"
                                 disabled={intakeActionBusyId === item.intake_case_id}
-                                onClick={() => void actOnIntakeCase(item.intake_case_id, 'approve')}
+                                onClick={() => void actOnIntakeCase(item.intake_case_id, 'approve', item.status)}
                                 className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-60"
                               >
                                 Approve
@@ -5416,7 +5442,7 @@ export default function CoachWorkspace() {
                               <button
                                 type="button"
                                 disabled={intakeActionBusyId === item.intake_case_id}
-                                onClick={() => void actOnIntakeCase(item.intake_case_id, 'reject')}
+                                onClick={() => void actOnIntakeCase(item.intake_case_id, 'reject', item.status)}
                                 className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-60"
                               >
                                 Reject

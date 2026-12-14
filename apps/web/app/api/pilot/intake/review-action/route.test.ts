@@ -9,6 +9,7 @@ import { upsertAthlete } from '@/src/server/pilot/entities';
 import {
   assertActorCanAccessIntakeCase,
   assertGuardianAccountUnchanged,
+  assertIntakeCaseStatusUnchanged,
   bindIntakeDocumentsToOwner,
   createAssessment,
   createAttendance,
@@ -81,6 +82,10 @@ jest.mock('@/src/server/pilot/intake', () => ({
   writePromotedAthleteRecord:
     jest.requireActual('@/src/server/pilot/intake').writePromotedAthleteRecord,
   assertGuardianAccountUnchanged: jest.fn(),
+  // Reject and approve: the locked status check (its own pg suite runs it on
+  // a real database); here it passes unless a test says otherwise.
+  assertIntakeCaseStatusUnchanged: jest.fn(),
+  requireExpectedIntakeStatus: jest.requireActual('@/src/server/pilot/intake').requireExpectedIntakeStatus,
   getIntakeCaseById: jest.fn(),
   // Promotion refuses outright when a case has no scanned documents, so the
   // fixture supplies one that passes review.
@@ -1282,7 +1287,7 @@ describe('review-action authorizes the actor against the case before mutating it
     return new NextRequest('http://localhost/api/pilot/intake/review-action', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ intake_case_id: 'case-1', action: 'reject' }),
+      body: JSON.stringify({ intake_case_id: 'case-1', action: 'reject', expected_status: 'pending_review' }),
     });
   }
 
@@ -1514,7 +1519,7 @@ describe('approve cannot un-promote a case', () => {
     const response = await POST(new NextRequest('http://localhost/api/pilot/intake/review-action', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ intake_case_id: 'case-1', action: 'approve' }),
+      body: JSON.stringify({ intake_case_id: 'case-1', action: 'approve', expected_status: 'approved' }),
     }));
 
     const body = (await response.json()) as { error?: string };
@@ -1586,5 +1591,69 @@ describe('WRONGREC-1 PR c: a case promoted to one athlete is not promoted to ano
     const response = await POST(promoteRequest(undefined));
     expect(response.status).toBe(200);
     expect(mockUpsertAthlete).toHaveBeenCalledTimes(1);
+  });
+});
+
+// OFFICE-1 items 5 and 6: reject and approve carry the status the screen
+// showed, are checked under a lock, and write the decision and its audit row
+// on one transaction. The event, research requirement and metric follow the
+// commit and cannot undo it.
+describe('reject and approve: the screen\'s status, one transaction, then the shadow record', () => {
+  const mockStatusCheck = assertIntakeCaseStatusUnchanged as jest.Mock;
+  const mockAudit = writePilotAuditEvent as jest.Mock;
+  const mockEmit = emitShadowEvent as jest.Mock;
+
+  function decide(action: 'approve' | 'reject', extra: Record<string, unknown> = {}) {
+    return POST(new NextRequest('http://localhost/api/pilot/intake/review-action', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ intake_case_id: 'case-1', action, ...extra }),
+    }));
+  }
+
+  beforeEach(() => {
+    mockRequirePrincipal.mockResolvedValue(principal());
+    mockAuthority.mockResolvedValue({ found: true, submittedByAccountId: 'acct-admin', subjectAthleteIds: [] });
+    mockGetIntakeCase.mockResolvedValue({ intake_case_id: 'case-1', status: 'pending_review' } as never);
+  });
+
+  test.each(['approve', 'reject'] as const)('%s without expected_status is refused 400 "reload the page" and writes nothing', async (action) => {
+    const response = await decide(action);
+
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { error: string }).error).toMatch(/Reload the page/);
+    expect(mockUpdateStatus).not.toHaveBeenCalled();
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  test.each(['approve', 'reject'] as const)('%s runs the check, the decision and the audit row on one transaction', async (action) => {
+    const response = await decide(action, { expected_status: 'pending_review' });
+
+    expect(response.status).toBe(200);
+    expect(mockStatusCheck).toHaveBeenCalledWith(txClient, 'org-real', 'case-1', 'pending_review', action);
+    expect(mockUpdateStatus.mock.calls[0][1]).toBe(txClient);
+    expect(mockAudit.mock.calls[0][1]).toBe(txClient);
+  });
+
+  test('a 409 from the check is passed on, and nothing after it runs', async () => {
+    mockStatusCheck.mockRejectedValueOnce(new ConflictError('This case changed since your screen read it: it is now promoted. Nothing was saved.', 'INTAKE_CASE_CHANGED'));
+
+    const response = await decide('reject', { expected_status: 'pending_review' });
+
+    expect(response.status).toBe(409);
+    expect(((await response.json()) as { code: string }).code).toBe('INTAKE_CASE_CHANGED');
+    expect(mockUpdateStatus).not.toHaveBeenCalled();
+    expect(mockEmit).not.toHaveBeenCalled();
+  });
+
+  test('a failed shadow event after the commit still answers 200, because the decision stands', async () => {
+    mockEmit.mockRejectedValueOnce(new Error('shadow event store down'));
+    const quiet = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const response = await decide('reject', { expected_status: 'pending_review' });
+
+    expect(response.status).toBe(200);
+    expect(mockCreateResearchRequirement).toHaveBeenCalled();
+    quiet.mockRestore();
   });
 });
