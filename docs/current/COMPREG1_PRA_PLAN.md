@@ -116,7 +116,7 @@ Where it runs: this container has no Postgres (AGENT_KERNEL.md, "Running the tes
 
 About 45 lines in `compliance.ts`, 60 in the route, 210 in the page: about 315 changed lines outside tests. Tests about 400.
 
-As built (Overwatch answered "A, keep it as one PR"): 845 changed lines outside tests, measured with `git diff --numstat origin/main`: `page.tsx` +524/-190, `route.ts` +74/-7, `compliance.ts` +47/-2, `package.json` +1. Most of it is one page file: the GO's dialog and ordering rules (items 3-12) and the review fixes all live there, and the row re-read is shared by the dialogs and the list.
+As built (Overwatch answered "A, keep it as one PR"): 878 changed lines outside tests, measured with `git diff --numstat origin/main`: `page.tsx` +550/-192, `route.ts` +79/-7, `compliance.ts` +47/-2, `package.json` +1. Most of it is one page file: the GO's dialog and ordering rules (items 3-12) and the review fixes all live there, and the row re-read is shared by the dialogs and the list.
 
 ## Questions
 
