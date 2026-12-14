@@ -245,7 +245,10 @@ function withoutLaneHw(files: Record<string, string>): Record<string, string> {
     out[name] = rewrite(files[name], (row) => !hwDrillIds.has(row.drill_id) && !(row.source_ref ?? '').startsWith(HW_SOURCE));
   }
   out[TEMPLATES_CSV] = rewrite(files[TEMPLATES_CSV], (row) => !hwTemplateIds.has(row.template_id));
-  out[ITEMS_CSV] = rewrite(files[ITEMS_CSV], (row) => !hwTemplateIds.has(row.template_id));
+  // The P1CONTENT-1 Strength rewrite (2026-12-14, after lane HW) links lane HW's Glute bridge as its step 2: the
+  // rewrite's own choice, labelled by its items draft mark; the drill goes with lane HW, so that step goes too.
+  out[ITEMS_CSV] = rewrite(files[ITEMS_CSV], (row) => !hwTemplateIds.has(row.template_id)
+    && !(P1CONTENT_REWRITES.includes(row.template_id) && hwDrillIds.has(row.drill_id)));
   return out;
 }
 /**
@@ -292,6 +295,8 @@ function withoutLaneRs(files: Record<string, string>): Record<string, string> {
  */
 const CONTENT1_DRAFT = 'AI draft, lane CONTENT-1';
 const P1CONTENT_DRAFT = 'AI draft, lane P1CONTENT-1';
+/** The P1CONTENT-1 rewrites whose lane W4-8 (and lane HW) links are the rewrite's own choice: exactly these four. */
+const P1CONTENT_REWRITES = ['wtp_040289603033b6', 'wtp_363e43d4f3f870', 'wtp_6de6cb7607bb2b', 'wtp_f76a229c0ca26a'];
 const LANE_W48_CONTACT: Record<string, Record<number, string>> = { wtp_c2c4bec001a56b: { 1: 'none' } };
 const LANE_W48_LINE = /typed line of (?:wtp_[0-9a-f]{14} step \d+)(?:, wtp_[0-9a-f]{14} step \d+)*: '([^]*)'$/;
 function withoutLaneW48(files: Record<string, string>): Record<string, string> {
@@ -336,6 +341,10 @@ function withoutLaneW48(files: Record<string, string>): Record<string, string> {
   const content1Templates = new Set(rowsOf(files[TEMPLATES_CSV])
     .filter((row) => isRewrite(JSON.parse(row.field_labels || '{}')))
     .map((row) => row.template_id));
+  const p1Matched = [...content1Templates].filter((id) => String(JSON.parse(rowsOf(files[TEMPLATES_CSV]).find((row) => row.template_id === id)!.field_labels).items?.draft ?? '').startsWith(P1CONTENT_DRAFT)).sort();
+  if (JSON.stringify(p1Matched) !== JSON.stringify(P1CONTENT_REWRITES)) {
+    throw new Error(`P1CONTENT-1 rewrites stripped the rewrite's way: ${p1Matched.join(', ')}; expected ${P1CONTENT_REWRITES.join(', ')}`);
+  }
   const linkedTemplates = new Set(rowsOf(files[ITEMS_CSV]).filter((row) => laneDrills.has(row.drill_id)).map((row) => row.template_id));
   const unlabelled = (row: Row): Row => {
     if (!linkedTemplates.has(row.template_id)) return row;
