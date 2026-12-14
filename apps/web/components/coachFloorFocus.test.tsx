@@ -51,8 +51,19 @@ beforeEach(() => {
   global.fetch = fetchSpy as unknown as typeof fetch;
 });
 
+/* CHALKBOARD-1 PR b: the floor panel's list of readings is on the board now, opened by the Readings
+   dial or by "Today's readings" (Overwatch's correction to point 5 of the GO). */
+function openReadings() {
+  fireEvent.click(screen.getByRole('button', { name: "Today's readings" }));
+}
+/** The dial by its label; its accessible name holds its value and its note. */
+function dial(label: string): HTMLElement {
+  return screen.getAllByLabelText(new RegExp(`^${label}: `))[0];
+}
+
 test('readiness is shown as its band in words, and an athlete with no reading is never shown as fine', () => {
   render(<CoachFloorFocus {...props()} />);
+  openReadings();
   expect(screen.getByRole('button', { name: 'Ada Rivera: readiness Green' })).toBeTruthy();
   const unknown = screen.getByRole('button', { name: 'Marcus Bell: readiness No reading' });
   expect(unknown.textContent).toContain('No reading');
@@ -62,6 +73,7 @@ test('readiness is shown as its band in words, and an athlete with no reading is
 test('choosing an athlete only hands the id back; the view reads nothing about them', () => {
   const onSelectAthlete = jest.fn();
   render(<CoachFloorFocus {...props({ onSelectAthlete })} />);
+  openReadings();
   fireEvent.click(screen.getByRole('button', { name: 'Ada Rivera: readiness Green' }));
   expect(onSelectAthlete).toHaveBeenCalledWith('ath_1');
   expect(fetchSpy).not.toHaveBeenCalled();
@@ -240,51 +252,46 @@ test('everything else on the dashboard stays one tap away', () => {
   expect(screen.getByRole('link', { name: /Everything else on the dashboard/ }).getAttribute('href')).toBe('#coach-dashboard-details');
 });
 
-/* THE GAUGES. Each is a count the workspace already holds; one that was not
-   read is "?" with the reason, never 0. */
-function gauge(label: string) {
-  const glance = within(screen.getByLabelText('Today at a glance'));
-  return glance.getByText(label).closest('.coach-floor-focus__gauge') as HTMLElement;
-}
-
-test('the gauges show the counts the board was handed', () => {
+/* THE DIALS (CHALKBOARD-1 PR b; they were the gauges). Each is a count the workspace already holds;
+   one that was not read says so with the reason, never 0. The Athletes and Session gauges are gone:
+   the rack holds the roster, and the board itself says whether a session runs. */
+test('the readings dial shows the count the board was handed', () => {
   render(<CoachFloorFocus {...props()} />);
-  expect(gauge('Athletes').textContent).toContain('2');
   // One GREEN, one UNKNOWN: one reading, out of two.
-  expect(gauge('Readings').textContent).toContain('1 of 2');
-  expect(gauge('Session').textContent).toContain('None');
-  // No mode here: the board's toggle is gone (CF-05), so the gauge names what it reads.
-  expect(gauge('Session').textContent).toContain('Nothing running');
-  expect(gauge('Session').textContent).not.toContain('mode');
+  expect(dial('Readings').getAttribute('aria-label')).toBe('Readings: 1 of 2. fresh check-ins.');
+  expect(screen.getByRole('button', { name: 'Start or pick a session' })).toBeTruthy();
+  expect(screen.queryByRole('link', { name: 'Return to live delivery' })).toBeNull();
 });
 
-test('a running session reads as live delivery on the session gauge (CF-05)', () => {
+test('a running session is one way back to it, with no Start (CF-05)', () => {
   render(<CoachFloorFocus {...props({ sessionLive: true })} />);
-  expect(gauge('Session').textContent).toContain('Running');
-  expect(gauge('Session').textContent).toContain('Live delivery');
-  expect(gauge('Session').textContent).not.toContain('Nothing running');
+  expect(screen.getByRole('link', { name: 'Return to live delivery' }).getAttribute('href')).toBe('/coach/class');
+  expect(screen.queryByRole('button', { name: 'Start or pick a session' })).toBeNull();
 });
 
 test('a live-run read that failed is never shown as "no session"', () => {
   render(<CoachFloorFocus {...props({ sessionState: 'error' })} />);
-  expect(gauge('Session').textContent).toContain('?');
-  expect(gauge('Session').textContent).not.toContain('None');
-  expect(screen.queryByRole('link', { name: 'Start or pick a session' })).toBeNull();
+  expect(screen.getByRole('status').textContent).toContain('Whether a session is running could not be read.');
+  expect(screen.queryByRole('button', { name: 'Start or pick a session' })).toBeNull();
   expect(screen.getByRole('link', { name: 'Open Session Plans' }).getAttribute('href')).toBe('/coach/session-scripts');
 });
 
-test('a roster that was not read leaves the athlete and readings gauges unknown', () => {
+test('a roster that was not read leaves the readings dial and the rack unread', () => {
   render(<CoachFloorFocus {...props({ athletes: [], athletesState: 'error', athletesError: 'Roster read failed.' })} />);
-  expect(gauge('Athletes').textContent).toContain('?');
-  expect(gauge('Readings').textContent).toContain('?');
-  expect(gauge('Readings').querySelector('.coach-floor-focus__dial')).toBeNull();
+  expect(dial('Readings').getAttribute('aria-label')).toBe('Readings: could not be read. Roster not read.');
+  expect(screen.getByRole('region', { name: "Who's here: Not read" })).toBeTruthy();
 });
 
-test('a readiness read that failed makes the readings gauge "?", never 0 of N', () => {
+test('a readiness read that failed makes the readings dial unread, never 0 of N, and the list gives no word as today\'s', () => {
   render(<CoachFloorFocus {...props({ readinessState: 'error' })} />);
-  expect(gauge('Readings').textContent).toContain('?');
-  expect(gauge('Readings').textContent).toContain('Readiness not read');
-  expect(gauge('Readings').querySelector('.coach-floor-focus__dial')).toBeNull();
+  expect(dial('Readings').getAttribute('aria-label')).toBe('Readings: could not be read. Readiness not read.');
+  openReadings();
+  const list = screen.getByRole('region', { name: 'Readings' });
+  expect(within(list).getByText('Readiness not read')).toBeTruthy();
+  expect(within(list).getByRole('button', { name: 'Ada Rivera' })).toBeTruthy();
+  for (const word of ['Green', 'Yellow', 'Red', 'No reading', 'Not validated', 'Checked in']) {
+    expect(within(list).queryByText(word)).toBeNull();
+  }
 });
 
 test('an unvalidated check-in is counted and said as "Not validated", never as a band', () => {
@@ -299,20 +306,22 @@ test('an unvalidated check-in is counted and said as "Not validated", never as a
       })}
     />,
   );
+  expect(dial('Readings').getAttribute('aria-label')).toBe('Readings: 2 of 3. fresh check-ins, 1 not validated.');
+  openReadings();
   expect(screen.getByRole('button', { name: 'Marcus Bell: readiness Not validated' })).toBeTruthy();
-  expect(gauge('Readings').textContent).toContain('2 of 3');
-  expect(gauge('Readings').textContent).toContain('1 not validated');
 });
 
 test('an athlete on the roster who is not this coach\'s is marked so', () => {
   render(<CoachFloorFocus {...props({ athletes: [{ id: 'ath_9', name: 'Demo Two', readiness: 'UNKNOWN', isMine: false }] })} />);
+  openReadings();
   expect(screen.getByText('Not your athlete')).toBeTruthy();
 });
 
-test('an empty roster draws no dial', () => {
-  render(<CoachFloorFocus {...props({ athletes: [] })} />);
-  expect(gauge('Readings').textContent).toContain('0 of 0');
-  expect(gauge('Readings').querySelector('.coach-floor-focus__dial')).toBeNull();
+test('an empty roster reads 0 of 0 with the needle at rest, and the rack says nobody is on the roster', () => {
+  render(<CoachFloorFocus {...props({ athletes: [], register: { state: 'loaded', last: { marks: new Map(), covered: new Set() } } })} />);
+  expect(dial('Readings').getAttribute('aria-label')).toBe('Readings: 0 of 0. fresh check-ins.');
+  expect((dial('Readings').querySelector('.cb-dial__needle') as HTMLElement).style.transform).toBe('rotate(-90deg)');
+  expect(screen.getAllByText('No athletes are on the roster.').length).toBeGreaterThan(0);
 });
 
 test('no heading on the board carries a feed panel\'s name, and the session sentence is not repeated', () => {
@@ -363,11 +372,11 @@ test('an athlete\'s own check-in today is a reading: counted, said as "Checked i
       })}
     />,
   );
+  openReadings();
   expect(screen.getByRole('button', { name: 'Ada Rivera: readiness Checked in' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Marcus Bell: readiness No reading' })).toBeTruthy();
-  expect(gauge('Readings').textContent).toContain('1 of 2');
   // A self-report is not one of the staff judgements counted as "not validated".
-  expect(gauge('Readings').textContent).not.toContain('not validated');
+  expect(dial('Readings').getAttribute('aria-label')).toBe('Readings: 1 of 2. fresh check-ins.');
 });
 
 test('a band or an unvalidated staff reading still wins over a check-in, and only staff readings count as "not validated"', () => {
@@ -382,11 +391,11 @@ test('a band or an unvalidated staff reading still wins over a check-in, and onl
       })}
     />,
   );
+  openReadings();
   expect(screen.getByRole('button', { name: 'Ada Rivera: readiness Green' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Marcus Bell: readiness Not validated' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Sam Ortiz: readiness Checked in' })).toBeTruthy();
-  expect(gauge('Readings').textContent).toContain('3 of 3');
-  expect(gauge('Readings').textContent).toContain('1 not validated');
+  expect(dial('Readings').getAttribute('aria-label')).toBe('Readings: 3 of 3. fresh check-ins, 1 not validated.');
 });
 
 describe('an athlete an admin marked inactive', () => {
@@ -402,13 +411,14 @@ describe('an athlete an admin marked inactive', () => {
       />,
     );
 
-    const roster = screen.getByRole('region', { name: 'The floor' });
+    openReadings();
+    const roster = screen.getByRole('region', { name: 'Readings' });
     const row = within(roster).getByRole('button', { name: /^Marcus Bell \(inactive\)/ });
     expect(within(row).getByText('Inactive')).toBeTruthy();
     expect(within(roster).getByRole('button', { name: /^Ada Rivera: readiness/ })).toBeTruthy();
     expect(within(roster).queryAllByText('Inactive')).toHaveLength(1);
     // Marked, not removed: the count still reads what the roster holds.
-    expect(screen.getByLabelText('Today at a glance').textContent).toMatch(/Athletes.*2.*on the roster/);
+    expect(dial('Readings').getAttribute('aria-label')).toBe('Readings: 1 of 2. fresh check-ins.');
   });
 });
 
@@ -467,8 +477,9 @@ test('the board carries no "Needs you now" card, no pager and no "Needs you" gau
   expect(screen.queryByRole('button', { name: 'Next →' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Open' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Acknowledge' })).toBeNull();
-  expect(within(screen.getByLabelText('Today at a glance')).queryByText('Needs you')).toBeNull();
-  expect(within(screen.getByLabelText('Today at a glance')).getAllByRole('term').map((t) => t.textContent)).toEqual([
-    'Athletes', 'Readings', 'Session',
-  ]);
+  // CHALKBOARD-1 PR b: the dials are Readings and Seats; no Needs you, and no Here until PR d.
+  expect(screen.queryByLabelText(/^Needs you/)).toBeNull();
+  expect(screen.queryByLabelText(/^Here: /)).toBeNull();
+  expect(dial('Readings')).toBeTruthy();
+  expect(dial('Seats')).toBeTruthy();
 });

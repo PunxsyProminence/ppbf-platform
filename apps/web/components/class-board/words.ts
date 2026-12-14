@@ -63,13 +63,14 @@ export const W = {
   clockNotRead: 'Not read',
   /* The class screen's own words for the round timer (components/RoundTimerControls.tsx). */
   timerNotLoaded: 'The round timer could not be loaded.',
-  timerStale: 'Last reading -- the server could not be reached just now.',
+  timerStale: 'Last reading. It could not be read again.',
   timeNotRead: 'The time could not be read.',
   lastReading: 'Last reading',
   readAt: (at: string) => `Read ${at}`,
   lastRead: (at: string) => `Last read ${at}`,
   lastReadUnknownTime: 'Last read earlier',
   tryAgain: 'Try again',
+  tryingAgain: 'Trying again...',
   clockLabel: 'The clock. Tap to change it.',
   clockName: 'The clock.',
 
@@ -108,9 +109,23 @@ export const W = {
   nobodyFlagged: { holds: 'no holds', restrictions: 'no restrictions', both: 'nobody flagged' },
   whosHere: "Who's here",
   hereCount: (n: number, of: number) => `${n} of ${of}`,
+  /* With no due number yet (PR d brings one): the tags on Here, never "of" the roster. */
+  hereNow: (n: number) => `${n} here`,
+  /* The other side of a tag, from the register (the coach home's roster rows, CoachWorkspace.tsx). */
+  away: {
+    notHereYet: 'Not here yet',
+    noMarkYet: 'No mark yet',
+    absent: 'Absent',
+    excused: 'Excused',
+    notYourAthlete: 'Not your athlete',
+    registerUnavailable: 'Register unavailable',
+    registerLoading: 'Loading the register',
+  },
   nobodyDue: 'Nobody is due today. Anyone who walks in shows up here.',
 
   dialNotRead: 'Not read',
+  dialLoading: '…',
+  dialSrLoading: (label: string) => `${label}: still reading.`,
   dialNone: 'No class',
   dialOf: (value: number, of: number) => `${value} of ${of}`,
   dialSr: (label: string, text: string) => `${label}: ${text}.`,
