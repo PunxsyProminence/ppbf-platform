@@ -1258,7 +1258,7 @@ describe('OFFICE-1 item 4: the queue says how many there are, and reaches the ol
     status: index < 20 ? 'pending_review' as const : 'approved' as const,
   }));
 
-  it('shows 25 of 30, and Show older reads the next ones after the rows on screen', async () => {
+  it('shows 25 of 30, and Show older reads the longer span again from the top', async () => {
     const fetchMock = renderConsoleWith({ '/shadow/review-projection': async () => jsonResponse({ ok: true, queue: many }) });
     await screen.findByText('Case 1');
 
@@ -1271,8 +1271,44 @@ describe('OFFICE-1 item 4: the queue says how many there are, and reaches the ol
 
     expect(await screen.findByText('Case 30')).toBeTruthy();
     expect(screen.getByTestId('queue-shown').textContent).toContain('Showing 30 of 30 cases');
-    expect(projectionBodies(fetchMock)).toContainEqual({ limit: 25, offset: 25 });
+    expect(projectionBodies(fetchMock)).toContainEqual({ limit: 50, offset: 0 });
     expect(screen.queryByRole('button', { name: 'Show older' })).toBeNull();
+  });
+
+  it('Show older pressed while the read after an Approve is out does not bring back the row as pending', async () => {
+    let approved = false;
+    const held: Array<() => void> = [];
+    renderConsoleWith({
+      '/shadow/review-projection': async () => {
+        // The server as it stands when the read is made; held reads answer later.
+        const queue = many.map((entry, index) => (index === 0 && approved ? { ...entry, status: 'approved' as const } : entry));
+        const answer = jsonResponse({ ok: true, queue });
+        if (!approved) return answer;
+        return new Promise<Response>((resolve) => { held.push(() => resolve(answer)); });
+      },
+      '/intake/review-action': async () => {
+        approved = true;
+        return jsonResponse({ ok: true });
+      },
+    });
+    await screen.findByText('Case 1');
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'VIEW' })[0]);
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: 'APPROVE' })[0]);
+    });
+    await waitFor(() => expect(held.length).toBe(1));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Show older' }));
+    });
+    await waitFor(() => expect(held.length).toBe(2));
+    // The read after the Approve lands first, then the Show older read.
+    await act(async () => { held[0](); });
+    await act(async () => { held[1](); });
+
+    expect(await screen.findByText('Case 30')).toBeTruthy();
+    const caseOne = Array.from(document.querySelectorAll('article')).find((row) => /Item Name: Case 1Source/.test(row.textContent ?? ''));
+    expect(caseOne?.textContent).toMatch(/Status: \S*Approved/);
   });
 
   it('sends the filter to the server, so it filters before the cut', async () => {

@@ -30,7 +30,7 @@ interface RouteResponses {
   observationProjection?: () => Promise<Response>;
   coachReviews?: () => Promise<Response>;
   announcements?: () => Promise<Response>;
-  intakeReviewAction?: (body: { intake_case_id?: string; action?: string }) => Promise<Response>;
+  intakeReviewAction?: (body: { intake_case_id?: string; action?: string }, signal?: AbortSignal | null) => Promise<Response>;
   painReports?: () => Promise<Response>;
   barrierReports?: () => Promise<Response>;
   athletesList?: () => Promise<Response> | Response;
@@ -169,7 +169,7 @@ function installFetch(routes: RouteResponses = {}): jest.Mock {
     }
     if (url.includes('/api/pilot/intake/review-action')) {
       const body = JSON.parse(String(init?.body ?? '{}')) as { intake_case_id?: string; action?: string };
-      if (routes.intakeReviewAction) return routes.intakeReviewAction(body);
+      if (routes.intakeReviewAction) return routes.intakeReviewAction(body, init?.signal);
       const status = body.action === 'approve' ? 'approved' : 'rejected';
       return jsonResponse({ ok: true, intake_case_id: body.intake_case_id, status });
     }
@@ -1636,6 +1636,25 @@ describe('the SHADOW tab lets a coach act on review-queue items, as the Tasks ta
     await waitFor(() => expect(screen.queryByText(/It is not known whether this went through/)).not.toBeNull());
     expect(screen.queryByText(/not applied/)).toBeNull();
     await waitFor(() => expect(queueReads).toBeGreaterThan(readsBefore));
+  });
+
+  test('a review action that never answers ends at its deadline as not known', async () => {
+    await renderWorkspace({
+      reviewProjection: async () => jsonResponse({ queue: [queueItem()] }),
+      intakeReviewAction: (_body, signal) => new Promise<Response>((_, reject) => {
+        signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+      }),
+    });
+    openTab('SHADOW Intel');
+
+    jest.useFakeTimers({ advanceTimers: true });
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+      await act(async () => { jest.advanceTimersByTime(15_000); });
+      await waitFor(() => expect(screen.queryByText(/It is not known whether this went through/)).not.toBeNull());
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test('a double-click sends exactly one review-action request', async () => {

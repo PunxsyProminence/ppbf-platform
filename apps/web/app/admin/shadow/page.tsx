@@ -1359,7 +1359,7 @@ export default function AdminShadowConsolePage() {
 
   // The read state is set here, not in a caller's catch: this runs on mount
   // and again after every review action, promotion and upload.
-  async function refreshBackendQueue(): Promise<IntakeItem[]> {
+  async function refreshBackendQueue(options: { keepOnFailure?: boolean } = {}): Promise<IntakeItem[]> {
     if (gymReads !== true) return [];
     const seq = ++queueReadSeqRef.current;
     const filter = queueFilterRef.current;
@@ -1396,7 +1396,7 @@ export default function AdminShadowConsolePage() {
       void refreshStatusTotals(seq);
       return rows;
     } catch (error) {
-      if (seq === queueReadSeqRef.current) {
+      if (seq === queueReadSeqRef.current && !options.keepOnFailure) {
         setIntakeQueueRead('unavailable');
         // The list is no longer on screen, so the review and promotion writes
         // are refused until a read comes back: the A / R / I keys would
@@ -1423,23 +1423,22 @@ export default function AdminShadowConsolePage() {
     });
   }
 
-  // "Show older": the next 25 after the rows on screen, under the same filter.
+  // "Show older": 25 more under the same filter. The whole span is read again
+  // from the top as one numbered read, so rows from before an approve or a
+  // reject cannot come back over a newer read. A failure keeps the list.
   async function loadOlderCases() {
     if (olderRead === 'loading' || gymReads !== true) return;
-    const seq = queueReadSeqRef.current;
-    const filter = queueFilterRef.current;
-    const status = filter === 'ALL' ? undefined : FILTER_TO_BACKEND[filter];
+    const before = queueTargetRef.current;
+    queueTargetRef.current = pendingQueue.length + QUEUE_PAGE;
     setOlderRead('loading');
+    const seq = queueReadSeqRef.current + 1;
     try {
-      const page = await readQueuePage({ limit: QUEUE_PAGE, offset: pendingQueue.length, ...(status ? { status } : {}) });
-      if (seq !== queueReadSeqRef.current) return;
-      const merged = [...pendingQueue, ...page.items.filter((item) => !pendingQueue.some((row) => row.id === item.id))];
-      queueTargetRef.current = merged.length;
-      setPendingQueue(merged);
-      setQueueTotal(page.total);
-      setOlderRead('idle');
+      await refreshBackendQueue({ keepOnFailure: true });
     } catch {
-      if (seq === queueReadSeqRef.current) setOlderRead('failed');
+      if (seq === queueReadSeqRef.current) {
+        queueTargetRef.current = before;
+        setOlderRead('failed');
+      }
     }
   }
 

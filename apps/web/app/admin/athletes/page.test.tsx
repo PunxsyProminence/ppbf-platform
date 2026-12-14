@@ -10,7 +10,7 @@
 // roster that could not be read never renders as a gym with no athletes.
 
 import type { ReactNode } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import AthleteRecordsPage from './page';
 import { usePilotSession, type PilotSessionState } from '@/components/usePilotSession';
@@ -908,6 +908,47 @@ describe('/admin/athletes: a save from a screen that no longer shows the record'
 
     expect(await screen.findByText('It is not known whether this saved. The record does not show your change yet. Your typing is kept; saving again is safe.')).toBeDefined();
     expect((screen.getByLabelText(/weight class/i) as HTMLInputElement).value).toBe('112');
+  });
+
+  test('item 11: a lost answer over a field someone else also changed names it, and does not say saving again is safe', async () => {
+    global.fetch = withUpdate({ weight_class: '119' }, async () => { throw new TypeError('Failed to fetch'); }) as unknown as typeof fetch;
+    await openRecord();
+
+    fireEvent.change(screen.getByLabelText(/weight class/i), { target: { value: '112' } });
+    fireEvent.click(screen.getByRole('button', { name: /save correction/i }));
+
+    expect(await screen.findByText(/someone else also changed a field you changed, and saving again replaces it: weight class now holds "119"\./)).toBeDefined();
+    expect(screen.queryByText(/saving again is safe/)).toBeNull();
+    expect((screen.getByLabelText(/weight class/i) as HTMLInputElement).value).toBe('112');
+  });
+
+  test('a roster re-read that hangs after a save ends at its deadline and frees the form', async () => {
+    let updateSent = false;
+    global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/api/pilot/athletes/update')) {
+        updateSent = true;
+        return jsonResponse({ ok: true });
+      }
+      if (String(url).includes('/api/pilot/athletes/list') && updateSent) {
+        return new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+        });
+      }
+      return consoleFetch()(url, init);
+    }) as unknown as typeof fetch;
+    await openRecord();
+
+    jest.useFakeTimers({ advanceTimers: true });
+    try {
+      fireEvent.change(screen.getByLabelText(/weight class/i), { target: { value: '112' } });
+      fireEvent.click(screen.getByRole('button', { name: /save correction/i }));
+      expect(await screen.findByRole('button', { name: /saving/i })).toBeDefined();
+      await act(async () => { jest.advanceTimersByTime(15_000); });
+      expect(await screen.findByText(/The record could not be read again/)).toBeDefined();
+      expect(screen.queryByRole('button', { name: /saving/i })).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test('item 9: a save that landed is not refused next time when the re-read fails', async () => {

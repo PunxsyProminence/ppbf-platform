@@ -2571,6 +2571,9 @@ export default function CoachWorkspace() {
     setIntakeActionBusyId(intakeCaseId);
     setIntakeActionErrors((prev) => ({ ...prev, [intakeCaseId]: '' }));
 
+    // One deadline on the whole request, body included: past it the answer is lost.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
     try {
       let response: Response | null = null;
       try {
@@ -2579,6 +2582,7 @@ export default function CoachWorkspace() {
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ intake_case_id: intakeCaseId, action, expected_status: shownStatus }),
+          signal: controller.signal,
         });
       } catch {
         response = null;
@@ -2591,6 +2595,7 @@ export default function CoachWorkspace() {
       }
 
       const payload = (await response.json().catch(() => ({}))) as { ok?: boolean; status?: string; error?: string };
+      clearTimeout(timer);
       if (!response.ok) {
         const refusedStatus = response.status;
         setIntakeActionErrors((prev) => ({ ...prev, [intakeCaseId]: refusalWords({ error: payload.error, status: refusedStatus }) }));
@@ -2607,6 +2612,7 @@ export default function CoachWorkspace() {
         )));
       }
     } finally {
+      clearTimeout(timer);
       setIntakeActionBusyId(null);
     }
   }

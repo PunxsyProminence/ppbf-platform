@@ -291,76 +291,84 @@ function AthleteRecordsConsoleContent() {
   const load = useCallback(async (options: { keepOnFailure?: boolean } = {}): Promise<RosterAthlete[] | null> => {
     if (!options.keepOnFailure) setError('');
 
-    const [rosterResult, staffResult] = await Promise.allSettled([
-      fetch(`${apiBase()}/api/pilot/athletes/list`, { method: 'GET', credentials: 'include' }),
-      fetch(`${apiBase()}/api/pilot/admin/staff`, { method: 'GET', credentials: 'include' }),
-    ]);
+    // One deadline for both reads, bodies included: a read that hangs after a
+    // save must not hold the form on "Saving..." for good.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), SAVE_DEADLINE_MS);
+    try {
+      const [rosterResult, staffResult] = await Promise.allSettled([
+        fetch(`${apiBase()}/api/pilot/athletes/list`, { method: 'GET', credentials: 'include', signal: controller.signal }),
+        fetch(`${apiBase()}/api/pilot/admin/staff`, { method: 'GET', credentials: 'include', signal: controller.signal }),
+      ]);
 
-    // A read is good only with a 2xx and the list it promised.
-    const payload = rosterResult.status === 'fulfilled' && rosterResult.value.ok
-      ? (await rosterResult.value.json().catch(() => null)) as { items?: unknown } | null
-      : null;
-    let readable: RosterAthlete[] | null = null;
-    if (!payload || !Array.isArray(payload.items)) {
-      if (options.keepOnFailure && rosterLoadRef.current === 'loaded') {
-        setRosterStale(true);
+      // A read is good only with a 2xx and the list it promised.
+      const payload = rosterResult.status === 'fulfilled' && rosterResult.value.ok
+        ? (await rosterResult.value.json().catch(() => null)) as { items?: unknown } | null
+        : null;
+      let readable: RosterAthlete[] | null = null;
+      if (!payload || !Array.isArray(payload.items)) {
+        if (options.keepOnFailure && rosterLoadRef.current === 'loaded') {
+          setRosterStale(true);
+        } else {
+          setRoster([]);
+          setUnreadableRows(0);
+          setRosterLoad('unavailable');
+          rosterLoadRef.current = 'unavailable';
+        }
       } else {
-        setRoster([]);
-        setUnreadableRows(0);
-        setRosterLoad('unavailable');
-        rosterLoadRef.current = 'unavailable';
+        const rows: unknown[] = payload.items;
+        readable = rows
+          .map(normalizeRosterAthlete)
+          .filter((athlete): athlete is RosterAthlete => athlete !== null);
+
+        setRoster(readable);
+        setUnreadableRows(rows.length - readable.length);
+        setRosterLoad('loaded');
+        rosterLoadRef.current = 'loaded';
+        setRosterStale(false);
       }
-    } else {
-      const rows: unknown[] = payload.items;
-      readable = rows
-        .map(normalizeRosterAthlete)
-        .filter((athlete): athlete is RosterAthlete => athlete !== null);
 
-      setRoster(readable);
-      setUnreadableRows(rows.length - readable.length);
-      setRosterLoad('loaded');
-      rosterLoadRef.current = 'loaded';
-      setRosterStale(false);
-    }
+      // The coach directory only decides whether the assignment can be changed
+      // here. Losing it must not cost the admin the ability to fix a name or a
+      // date of birth, and it must never reassign the athlete by default.
+      if (staffResult.status !== 'fulfilled' || !staffResult.value.ok) {
+        setCoachesAvailable(false);
+        return readable;
+      }
 
-    // The coach directory only decides whether the assignment can be changed
-    // here. Losing it must not cost the admin the ability to fix a name or a
-    // date of birth, and it must never reassign the athlete by default.
-    if (staffResult.status !== 'fulfilled' || !staffResult.value.ok) {
-      setCoachesAvailable(false);
+      const staffPayload = (await staffResult.value.json().catch(() => ({}))) as {
+        ok?: boolean;
+        members?: Array<{ account_id?: string; login_email?: string | null; staff_display_name?: string | null; role?: string; active_flag?: boolean; membership_active?: boolean }>;
+      };
+
+      if (staffPayload.ok !== true) {
+        setCoachesAvailable(false);
+        return readable;
+      }
+
+      const everyCoach = (staffPayload.members ?? [])
+        .filter((member) => member.role === 'coach')
+        .map((member) => {
+          const selectable = member.active_flag !== false && member.membership_active !== false;
+          return {
+            account_id: readString(member.account_id),
+            login_email: member.login_email ?? null,
+            // Only for a coach still active here, as every server reader gates it
+            // (staffDisplayNameRead.ts): one who has left is named from the login.
+            staff_display_name: selectable ? member.staff_display_name ?? null : null,
+            selectable,
+          };
+        })
+        .filter((coach) => coach.account_id.length > 0);
+      setCoachDirectory(everyCoach.map(({ account_id, login_email, staff_display_name }) => ({ account_id, login_email, staff_display_name })));
+      setCoaches(everyCoach
+        .filter((coach) => coach.selectable)
+        .map(({ account_id, login_email, staff_display_name }) => ({ account_id, login_email, staff_display_name })));
+      setCoachesAvailable(true);
       return readable;
+    } finally {
+      clearTimeout(timer);
     }
-
-    const staffPayload = (await staffResult.value.json().catch(() => ({}))) as {
-      ok?: boolean;
-      members?: Array<{ account_id?: string; login_email?: string | null; staff_display_name?: string | null; role?: string; active_flag?: boolean; membership_active?: boolean }>;
-    };
-
-    if (staffPayload.ok !== true) {
-      setCoachesAvailable(false);
-      return readable;
-    }
-
-    const everyCoach = (staffPayload.members ?? [])
-      .filter((member) => member.role === 'coach')
-      .map((member) => {
-        const selectable = member.active_flag !== false && member.membership_active !== false;
-        return {
-          account_id: readString(member.account_id),
-          login_email: member.login_email ?? null,
-          // Only for a coach still active here, as every server reader gates it
-          // (staffDisplayNameRead.ts): one who has left is named from the login.
-          staff_display_name: selectable ? member.staff_display_name ?? null : null,
-          selectable,
-        };
-      })
-      .filter((coach) => coach.account_id.length > 0);
-    setCoachDirectory(everyCoach.map(({ account_id, login_email, staff_display_name }) => ({ account_id, login_email, staff_display_name })));
-    setCoaches(everyCoach
-      .filter((coach) => coach.selectable)
-      .map(({ account_id, login_email, staff_display_name }) => ({ account_id, login_email, staff_display_name })));
-    setCoachesAvailable(true);
-    return readable;
   }, []);
 
   useEffect(() => {
@@ -712,12 +720,20 @@ function AthleteRecordsConsoleContent() {
       }
       const shown = openedFrom(fresh);
       const landed = changedFields.every((field) => shown[field] === sent[field]);
-      takeRecord(fresh);
+      const { both } = takeRecord(fresh);
       if (landed) {
         setNotice('It is not known whether that save answered, but the record now shows your change.');
         return true;
       }
-      setError('It is not known whether this saved. The record does not show your change yet. Your typing is kept; saving again is safe.');
+      // Someone else may have changed a field this person also changed: name
+      // it, or the next save replaces their value unseen.
+      const holds = both.map((field) => `${FIELD_LABELS[field]} now holds ${holdsWords(field, fresh)}`);
+      setError(
+        'It is not known whether this saved. The record does not show your change yet. Your typing is kept; '
+        + (holds.length
+          ? `someone else also changed a field you changed, and saving again replaces it: ${holds.join('; ')}.`
+          : 'saving again is safe.'),
+      );
       return false;
     } finally {
       savingRef.current = false;
