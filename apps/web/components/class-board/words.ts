@@ -13,7 +13,11 @@
  *   - a step the class got to is "reached", never "done";
  *   - a plain step's clock is "Plan time left" or "Over plan" until a step's
  *     start is saved (PR e).
- * The safety words (restriction, hold, kept taps) arrive with the safety tags.
+ * Safety words (PACKAGE.md rules 1-3; OD-2026-11-29-001, OD-2026-10-06-024,
+ * OD-2026-11-10-002):
+ *   - a USA Boxing restriction is "No sparring" (a stop);
+ *   - a training hold is "Contact hold, your call" (a warning; the coach decides);
+ *   - a kept tap is "kept, not saved yet" until the server answers.
  */
 export const GLYPH = { stop: '▲', hold: '‖', here: '✓', unknown: '?' } as const;
 
@@ -72,6 +76,61 @@ export const W = {
   now: 'now',
   noStepsToday: 'No steps today',
   stepsNotRead: 'The steps could not be read.',
+
+  /* ---- the room (a2). Words from the design (docs/lane-briefs/chalkboard/
+     chalkboard-live.html) unless PACKAGE.md's failed-read table gives its own. ---- */
+  classNotRead: "Could not read today's class",
+  noClassToday: 'No class today',
+
+  checkFirst: 'Check before contact',
+  checkFailed: 'Could not check holds',
+  holdsNeverRead: 'Holds not read. Check before contact.',
+  noSparring: 'No sparring',
+  holdYourCall: 'Contact hold, your call',
+  holdShort: 'Contact hold',
+  holdsNotRead: 'Holds not read',
+  lastKnownShort: 'Last known',
+  lastKnown: (at: string) => `Last known ${at}`,
+  notHereYetShort: '(not here yet)',
+  openList: 'Open the list.',
+  more: (n: number) => `+${n} more`,
+
+  here: 'Here',
+  notHereYet: 'Not here yet',
+  saving: 'Saving',
+  kept: 'Kept, not saved yet',
+  refused: 'Refused: look again',
+  hereHoldUnknown: 'Here, ? hold',
+  whosHere: "Who's here",
+  hereCount: (n: number, of: number) => `${n} of ${of}`,
+  nobodyDue: 'Nobody is due today. Anyone who walks in shows up here.',
+
+  dialNotRead: 'Not read',
+  dialNone: 'No class',
+  dialOf: (value: number, of: number) => `${value} of ${of}`,
+  dialSr: (label: string, text: string) => `${label}: ${text}.`,
+  dialSrNotRead: (label: string) => `${label}: could not be read.`,
+
+  needsYou: 'Needs you',
+  notChecked: 'Not checked',
+  needsYouSr: (n: number) => `Needs you: ${n}.`,
+  needsYouUrgent: 'A safety report is among them.',
+  needsYouNotChecked: 'Needs you: not checked.',
+
+  newAlert: (count: number) => (count > 1 ? `${count} NEW` : 'NEW'),
+  andMore: (n: number) => `, and ${n} more`,
+  open: 'Open',
+  alertsNotChecked: 'Could not check for new alerts',
+
+  noWifi: (since: string) => `No wifi since ${since}.`,
+  noWifiNoTime: 'No wifi.',
+  keptTaps: (n: number) => `${n} tap${n === 1 ? '' : 's'} kept, not saved yet.`,
+  readFailed: (what: string) => `${what} could not be read. Nobody is marked fine.`,
+  backOnline: 'Back online.',
+  tapsSaved: (n: number) => `${n} tap${n === 1 ? '' : 's'} saved.`,
+  tapsRefused: (n: number) => `${n} tap${n === 1 ? '' : 's'} refused: look again.`,
+
+  noticesNotRead: 'Notices could not be read',
 } as const;
 
 /* Contact levels as pilot.drill_library stores them

@@ -1,6 +1,31 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReactNode } from 'react';
-import { BrassButton, ChalkTray, ClassBoard, StepLine, StepNow, Stopwatch, type ClockFace, type TrayStep } from './index';
+import {
+  AlertRow,
+  Bag,
+  BoardMessage,
+  BrassButton,
+  ChalkTray,
+  CheckBeforeContact,
+  ClassBoard,
+  ConnectionStrip,
+  Dial,
+  NameTag,
+  PinnedNotice,
+  Rack,
+  SafetyTag,
+  StepLine,
+  StepNow,
+  Stopwatch,
+  type CheckState,
+  type ClockFace,
+  type DialReading,
+  type LastKnown,
+  type StripState,
+  type TrayStep,
+  W,
+  boardSaying,
+} from './index';
 
 /**
  * The specimen page, design-system/components/class-board.html, drawn from
@@ -32,28 +57,80 @@ const SPAR_CUE = 'You pick who spars. You set the rounds and you stop them.';
 const LOOK = 'Lead hand at cheek/eyebrow height, elbow in front of the ribs, not flared';
 
 const NOOP = () => undefined;
+
+/* The room: twelve made-up names, as in the design. Dee has a USA Boxing restriction, Jax a training hold. */
+type Person = { n: string; here: boolean; flag?: 'restriction' | 'hold' };
+const PEOPLE: Person[] = [
+  { n: 'Ace', here: true }, { n: 'Bo', here: true }, { n: 'Cruz', here: true }, { n: 'Dee', here: true, flag: 'restriction' },
+  { n: 'Eli', here: true }, { n: 'Finn', here: true }, { n: 'Gia', here: true }, { n: 'Huck', here: true },
+  { n: 'Ivy', here: false }, { n: 'Jax', here: false, flag: 'hold' }, { n: 'Kit', here: false }, { n: 'Lou', here: false },
+];
+/* Sixteen names, eight of them flagged: every flagged name must still be reachable. */
+const MANY: Person[] = ['Ace', 'Bo', 'Cruz', 'Dee', 'Eli', 'Finn', 'Gia', 'Huck', 'Ivy', 'Jax', 'Kit', 'Lou', 'Mo', 'Nia', 'Oz', 'Pip'].map((n, i) => ({
+  n,
+  here: i % 4 !== 3,
+  flag: i < 8 ? (i % 2 ? 'hold' : 'restriction') : undefined,
+}));
+const NOTICES = ['Tournament prep starts Monday', 'New equipment arriving Thursday', 'Gym closed Sunday for maintenance'];
+const LAST_KNOWN: LastKnown = { at: LAST_GOOD, stopped: ['Dee'], held: ['Jax'] };
+/* A day with no class: the gym's own saying, picked as the members' chalkboard picks it (library unread here). */
+const SAYING = boardSaying(null, 'class-board-specimen');
+
+type Reads = 'ok' | 'failed';
+function Safety({ people, reads }: { people: Person[]; reads: Reads }) {
+  if (reads === 'failed') return <SafetyTag kind="notRead" lastKnown={LAST_KNOWN} onPress={NOOP} />;
+  return (
+    <>
+      <SafetyTag kind="restriction" names={people.filter((p) => p.flag === 'restriction').map((p) => p.n)} onPress={NOOP} />
+      <SafetyTag kind="hold" names={people.filter((p) => p.flag === 'hold').map((p) => p.n)} onPress={NOOP} />
+    </>
+  );
+}
+function RackOf({ people, reads, kept }: { people: Person[]; reads: Reads; kept?: string }) {
+  return (
+    <Rack here={reads === 'failed' ? null : people.filter((p) => p.here).length} of={reads === 'failed' ? null : people.length}>
+      {people.map((p) => (
+        <NameTag key={p.n} name={p.n} presence={p.n === kept ? 'kept' : p.here ? 'here' : 'away'} flag={p.flag ?? null} flagsRead={reads === 'ok'} onPress={NOOP} />
+      ))}
+    </Rack>
+  );
+}
+function Dials({ reads, people }: { reads: Reads; people: Person[] }) {
+  const r = (value: number, of: number): DialReading => (reads === 'failed' ? { state: 'notRead' } : { state: 'read', value, of });
+  return (
+    <div className="cb-dials">
+      <Dial label="Here" reading={r(people.filter((p) => p.here).length, people.length)} onPress={NOOP} />
+      <Dial label="Seats" reading={r(people.length, 16)} onPress={NOOP} />
+      <Dial label="Readings" reading={r(8, 12)} onPress={NOOP} />
+    </div>
+  );
+}
 const tray = (now: number): TrayStep[] => STEPS.map((s, i) => ({ name: s.name, state: i < now ? 'reached' : i === now ? 'now' : 'ahead' }));
 const next = (i: number) => (STEPS[i + 1] ? { name: STEPS[i + 1].name, minutes: STEPS[i + 1].min } : null);
 
-function Room({ id, caption, live, board, face, paused, stale, go }: { id: string; caption: string; live: boolean; board: ReactNode; face: ClockFace; paused?: boolean; stale?: boolean; go: ReactNode }) {
+function Room({ id, caption, live, board, face, paused, stale, go, rack, shelf }: { id: string; caption: string; live: boolean; board: ReactNode; face: ClockFace; paused?: boolean; stale?: boolean; go: ReactNode; rack?: ReactNode; shelf?: ReactNode }) {
   return (
     <section className={`cb cb-room spec-full${live ? ' cb-room--live' : ''}`} id={id} aria-label={caption}>
       <div className="cb-room__main">
         {board}
         <div className="cb-side">
           <Stopwatch face={face} paused={paused} stale={stale ? { at: LAST_GOOD } : undefined} onPress={NOOP} />
+          {rack}
         </div>
       </div>
       <footer className="cb-shelf">
         <Stopwatch face={face} paused={paused} stale={stale ? { at: LAST_GOOD } : undefined} variant="bar" onPress={NOOP} />
+        {shelf}
         {go}
       </footer>
     </section>
   );
 }
 
-function Running({ id, caption, i, face, pace, paused, stale, bare }: { id: string; caption: string; i: number; face: ClockFace; pace?: string; paused?: boolean; stale?: boolean; bare?: boolean }) {
+function Running({ id, caption, i, face, pace, paused, stale, bare, alert, strip, reads = 'ok' }: { id: string; caption: string; i: number; face: ClockFace; pace?: string; paused?: boolean; stale?: boolean; bare?: boolean; alert?: boolean; strip?: StripState; reads?: Reads }) {
   const s = STEPS[i];
+  /* Check before contact: on a step with contact, the caller names who is stopped for its level and who is held. */
+  const check: CheckState | null = bare || s.contact === 'none' ? null : reads === 'failed' ? { kind: 'failed', lastKnown: LAST_KNOWN } : { kind: 'read', stopped: s.contact.endsWith('sparring') ? ['Dee'] : [], held: ['Jax'], notHere: ['Jax'] };
   const last = i === STEPS.length - 1;
   return (
     <Room
@@ -64,7 +141,13 @@ function Running({ id, caption, i, face, pace, paused, stale, bare }: { id: stri
       paused={paused}
       stale={stale}
       board={
-        <ClassBoard title="Week 1 Monday" tray={<ChalkTray steps={tray(i)} />}>
+        <ClassBoard
+          title="Week 1 Monday"
+          safety={bare ? undefined : <Safety people={PEOPLE} reads={reads} />}
+          alert={alert || reads === 'failed' ? <AlertRow alert={{ kind: 'Pain report', who: 'Cruz' }} failed={reads === 'failed' ? { at: LAST_GOOD } : undefined} onOpen={NOOP} /> : undefined}
+          strip={strip ? <ConnectionStrip state={strip} onRetry={NOOP} /> : undefined}
+          tray={<ChalkTray steps={tray(i)} />}
+        >
           <StepNow
             index={i}
             total={STEPS.length}
@@ -74,11 +157,13 @@ function Running({ id, caption, i, face, pace, paused, stale, bare }: { id: stri
             lastRead={stale ? { at: LAST_GOOD, onRetry: NOOP } : undefined}
             cue={bare ? undefined : i === 3 ? CUE : i === 5 ? SPAR_CUE : undefined}
             lookFor={bare ? undefined : i === 3 ? LOOK : undefined}
+            check={check ? <CheckBeforeContact state={check} onRetry={NOOP} /> : undefined}
             next={next(i)}
             onFullDrill={NOOP}
           />
         </ClassBoard>
       }
+      shelf={bare ? undefined : <Bag count={reads === 'failed' ? null : alert ? 2 : 1} urgent={alert} onPress={NOOP} />}
       go={
         <div className="cb-shelf__go">
           <BrassButton variant="tab" label={paused ? 'Resume' : 'Pause'} />
@@ -147,26 +232,9 @@ function Page() {
           <BrassButton variant="tab" label="Tap again to end" armed />
         </div>
       </div>
-      <Room
-        id="before"
-        caption="Before class"
-        live={false}
-        face={{ kind: 'before', minutes: 12, startsAt: CLASS_AT }}
-        board={
-          <ClassBoard title="Week 1 Monday" sub="5:30 PM, 45 minutes, 7 steps.">
-            <ol className="cb-steps">
-              {STEPS.map((s, i) => (
-                <StepLine key={i} minutes={s.min} name={s.name} open={i === 3} note={i === 3 ? CUE : undefined} onToggle={NOOP} onFullDrill={NOOP} />
-              ))}
-            </ol>
-          </ClassBoard>
-        }
-        go={
-          <div className="cb-shelf__go cb-shelf__go--one">
-            <BrassButton label="Start class" />
-          </div>
-        }
-      />
+      <Before id="before" caption="Before class" people={PEOPLE} reads="ok" />
+      <Before id="many" caption="Before class: sixteen names, eight flagged, every one reachable" people={MANY} reads="ok" />
+      <Before id="before-fail" caption="Before class, nothing could be read: no number, no clear" people={PEOPLE} reads="failed" />
       <Running id="run" caption="Running, the coach's round timer set" i={3} face={{ kind: 'round', n: 1, of: 2, leftSeconds: 145, ofSeconds: 180, rest: false }} pace="2 min behind" />
       <Running id="rest" caption="Running, rest" i={1} face={{ kind: 'round', n: 1, of: 3, leftSeconds: 50, ofSeconds: 60, rest: true }} pace="On time" />
       <Running id="ten" caption="Running, plan time left, last ten seconds" i={0} face={{ kind: 'plan', leftSeconds: 9, ofSeconds: 300 }} pace="On time" />
@@ -175,8 +243,74 @@ function Page() {
       <Running id="stale" caption="Running, the read failed: last good step and reading kept" i={3} face={{ kind: 'round', n: 2, of: 2, leftSeconds: 64, ofSeconds: 180, rest: false }} pace="2 min behind" stale />
       <Running id="notread" caption="Running, the round timer could not be loaded" i={3} face={{ kind: 'notRead', what: 'timer' }} pace="2 min behind" />
       <Running id="bare" caption="Running, with no contact level and no coach notes (ruling 7)" i={4} face={{ kind: 'plan', leftSeconds: 385, ofSeconds: 480 }} pace="On time" bare />
+      <Running id="alert" caption="Running, a new alert in its own row" i={3} face={{ kind: 'round', n: 1, of: 2, leftSeconds: 145, ofSeconds: 180, rest: false }} pace="2 min behind" alert />
+      <Running id="wifi" caption="Running, no wifi: taps kept, not saved yet" i={2} face={{ kind: 'plan', leftSeconds: 200, ofSeconds: 420 }} pace="On time" strip={{ kind: 'offline', since: LAST_GOOD, kept: 2 }} />
+      <Running id="fail" caption="Running, the reads failed: last known names with their time" i={3} face={{ kind: 'round', n: 2, of: 2, leftSeconds: 64, ofSeconds: 180, rest: false }} stale strip={{ kind: 'readFailed', what: 'Readings' }} reads="failed" />
+      <Message id="after" caption="After class">
+        <BoardMessage
+          heading="Week 1 Monday is done"
+          numbers={[{ value: '8 of 12', label: 'were here' }, { value: '7 of 7', label: 'steps reached' }, { value: '47 min', label: 'planned 45' }, { value: null, label: 'still need you' }]}
+          line="Next class: Open gym, 6:45 PM. No plan picked yet."
+        />
+      </Message>
+      <Message id="none" caption="No class today: a saying, with the status line under it (ruling 8)">
+        <BoardMessage heading="No class today" saying={SAYING} line="Next class: Week 1 Wednesday, 5:30 PM Wednesday." />
+      </Message>
+      <Message id="unread" caption="Today's class could not be read: never No class today">
+        <BoardMessage heading="Could not read today's class" actions={<button type="button" className="cb-chalk-btn" onClick={NOOP}>{W.tryAgain}</button>} />
+      </Message>
       <Running id="paused" caption="Running, paused" i={2} face={{ kind: 'plan', leftSeconds: 200, ofSeconds: 420 }} pace="On time" paused />
     </>
+  );
+}
+
+function Before({ id, caption, people, reads }: { id: string; caption: string; people: Person[]; reads: Reads }) {
+  return (
+    <Room
+      id={id}
+      caption={caption}
+      live={false}
+      face={{ kind: 'before', minutes: 12, startsAt: CLASS_AT }}
+      board={
+        <ClassBoard title="Week 1 Monday" sub="5:30 PM, 45 minutes, 7 steps." safety={reads === 'failed' ? <SafetyTag kind="notRead" lastKnown={null} /> : <Safety people={people} reads={reads} />}>
+          <div className="cb-before">
+            <ol className="cb-steps">
+              {STEPS.map((s, i) => (
+                <StepLine key={i} minutes={s.min} name={s.name} open={i === 3} note={i === 3 ? CUE : undefined} onToggle={NOOP} onFullDrill={NOOP} />
+              ))}
+            </ol>
+            <div className="cb-notices">
+              {reads === 'failed' ? <PinnedNotice text={null} index={0} /> : NOTICES.map((t, i) => <PinnedNotice key={t} text={t} index={i} onPress={NOOP} />)}
+            </div>
+          </div>
+        </ClassBoard>
+      }
+      rack={<RackOf people={people} reads={reads} />}
+      shelf={
+        <>
+          <Dials reads={reads} people={people} />
+          <Bag count={reads === 'failed' ? null : 4} urgent onPress={NOOP} />
+        </>
+      }
+      go={
+        <div className="cb-shelf__go cb-shelf__go--one">
+          <BrassButton label="Start class" />
+        </div>
+      }
+    />
+  );
+}
+
+function Message({ id, caption, children }: { id: string; caption: string; children: ReactNode }) {
+  return (
+    <Room
+      id={id}
+      caption={caption}
+      live={false}
+      face={id === 'after' ? { kind: 'after', ranSeconds: 2832, plannedSeconds: 2700 } : id === 'none' ? { kind: 'none' } : { kind: 'notRead', what: 'time' }}
+      board={<ClassBoard title={id === 'none' ? 'Monday' : 'Week 1 Monday'}>{children}</ClassBoard>}
+      go={null}
+    />
   );
 }
 
