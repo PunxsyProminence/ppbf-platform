@@ -1164,7 +1164,7 @@ export default function AdminShadowConsolePage() {
   const [promoteRefusals, setPromoteRefusals] = useState<Record<string, string>>({});
   // Whole sentences for a row: a refused Approve or Reject, or a result that is
   // not known. By case id; cleared when that case's action is tried again.
-  const [rowNotices, setRowNotices] = useState<Record<string, string>>({});
+  const [rowNotices, setRowNotices] = useState<Record<string, { name: string; text: string }>>({});
   // What the admin typed in the Notes box, by case id. Kept here, not on the
   // queue item, because every read rebuilds the items. The ref is the same
   // value for code that runs after an await.
@@ -1326,6 +1326,12 @@ export default function AdminShadowConsolePage() {
       backendQueueReadyRef.current = true;
       setBackendQueueReady(true);
       setIntakeQueueRead('loaded');
+      // A queue read worked, so a message that is only about a failed re-read
+      // is no longer true. Refusals and "not known ... the record shows" stay.
+      setRowNotices((current) => {
+        const kept = Object.fromEntries(Object.entries(current).filter(([, notice]) => !notice.text.includes('could not be read again')));
+        return Object.keys(kept).length === Object.keys(current).length ? current : kept;
+      });
       return mapped;
     } catch (error) {
       setIntakeQueueRead('unavailable');
@@ -1624,7 +1630,7 @@ export default function AdminShadowConsolePage() {
       } else {
         notice = error instanceof Error ? error.message : 'That did not go through.';
       }
-      setRowNotices((current) => ({ ...current, [item.id]: notice }));
+      setRowNotices((current) => ({ ...current, [item.id]: { name: item.itemName, text: notice } }));
       appendConsoleLog({
         source: 'SHADOW',
         dataType: item.dataType,
@@ -1681,10 +1687,10 @@ export default function AdminShadowConsolePage() {
         setPromoteRefusals((current) => ({ ...current, [item.id]: error.message }));
       } else if (error instanceof ResultUnknown) {
         unknownNotice = await describeUnknown(item, 'promote');
-        setRowNotices((current) => ({ ...current, [item.id]: unknownNotice }));
+        setRowNotices((current) => ({ ...current, [item.id]: { name: item.itemName, text: unknownNotice } }));
       } else if (error instanceof ReadbackFailed) {
         unknownNotice = 'The server accepted this, but the queue could not be read again to show it. Reload the queue to see the record.';
-        setRowNotices((current) => ({ ...current, [item.id]: unknownNotice }));
+        setRowNotices((current) => ({ ...current, [item.id]: { name: item.itemName, text: unknownNotice } }));
       }
       appendConsoleLog({
         source: 'SHADOW',
@@ -2209,7 +2215,7 @@ export default function AdminShadowConsolePage() {
                 {/* The rows are not on screen, so what an Approve, Reject or Import just said shows here. */}
                 {Object.entries(rowNotices).map(([caseId, notice]) => (
                   <p key={caseId} role="alert" data-testid="row-notice" className="mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]">
-                    {notice}
+                    {notice.name}: {notice.text}
                   </p>
                 ))}
               </>
@@ -2259,7 +2265,7 @@ export default function AdminShadowConsolePage() {
                     ) : null}
                     {rowNotices[item.id] ? (
                       <p role="alert" data-testid="row-notice" className="mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]">
-                        {rowNotices[item.id]}
+                        {rowNotices[item.id].text}
                       </p>
                     ) : null}
                     {item.reviewNeeded && !intakeWriteRefusal ? <CaseDocumentsPanel intakeCaseId={item.intakeCaseId} /> : null}

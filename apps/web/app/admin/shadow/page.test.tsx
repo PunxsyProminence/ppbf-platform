@@ -1015,7 +1015,7 @@ describe('ADMINFORMS-1b: a refused or unknown Approve or Reject is shown on the 
       fireEvent.click(screen.getByRole('button', { name: 'APPROVE' }));
     });
     expect((await screen.findByTestId('row-notice')).textContent).toBe(
-      'It is not known whether this went through, and the queue could not be read again to check.',
+      'Board packet intake: It is not known whether this went through, and the queue could not be read again to check.',
     );
   });
 
@@ -1099,6 +1099,52 @@ describe('ADMINFORMS-1b: accepted, but the read-back fails', () => {
     });
     expect((await screen.findByTestId('row-notice')).textContent).toBe('Reject refused: Not allowed for this case.');
     expect(notesBox().value).toBe('my reason');
+  });
+});
+
+describe('ADMINFORMS-1b: row messages stay true and say which case', () => {
+  it('names the case in a message shown while the rows are off the screen', async () => {
+    let reads = 0;
+    await openConsole([queueEntry], {
+      '/shadow/review-projection': async () => {
+        reads += 1;
+        return reads > 1 ? notOk() : jsonResponse({ ok: true, queue: [queueEntry] });
+      },
+      '/intake/review-action': async () => jsonResponse({ ok: true }),
+    });
+    viewFirst();
+    await screen.findByTestId('record-status');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'APPROVE' }));
+    });
+    expect((await screen.findByTestId('row-notice')).textContent).toBe(
+      'Board packet intake: The server accepted this, but the queue could not be read again to show it. Reload the queue to see the record.',
+    );
+  });
+
+  it('drops a "could not be read again" message once a queue read works, and keeps a refusal', async () => {
+    let reads = 0;
+    await openConsole([queueEntry, entryB], {
+      '/shadow/review-projection': async () => {
+        reads += 1;
+        // read 1 loads; read 2 (after Approve) fails; read 3 (after an upload) works
+        return reads === 2 ? notOk() : jsonResponse({ ok: true, queue: [queueEntry, entryB] });
+      },
+      '/intake/review-action': async () => jsonResponse({ ok: true }),
+      '/shadow/upload': async () =>
+        jsonResponse({ ok: true, intake_case_id: 'case-3', classification: 'waiver', routed_queue: 'admin', document_type: 'general_intake' }),
+    });
+    fireEvent.click(screen.getAllByRole('button', { name: 'VIEW' })[0]);
+    await screen.findByTestId('record-status');
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: 'APPROVE' })[0]);
+    });
+    expect((await screen.findByTestId('row-notice')).textContent).toContain('could not be read again');
+
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(fileInput, { target: { files: [new File(['%PDF'], 'waiver.pdf', { type: 'application/pdf' })] } });
+    await waitFor(() => expect(reads).toBeGreaterThanOrEqual(3));
+    await waitFor(() => expect(screen.queryByTestId('row-notice')).toBeNull());
   });
 });
 
