@@ -1,0 +1,384 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>The Floor, live chalkboard</title><style>
+@font-face{font-family:Osw;src:url([[01.woff2]]) format("woff2");font-weight:200 700}
+@font-face{font-family:Chalk;src:url([[02.woff2]]) format("woff2");font-weight:400 700}
+:root{--bone:#F3E6C4;--bone2:#D8C8A0;--ink:#1E1408;--chalk:#F6F4EC;--chalk2:#D2D0C6;--brass:#E0BC70;--rust:#C05A1E;--rust-ink:#FFDCC0;--red:#A81E22;--green:#3F7D4E;--gap:14px;--wipe:210ms}
+*,*::before,*::after{box-sizing:border-box}
+html,body{height:100%}html{-webkit-text-size-adjust:100%}
+body{margin:0;overflow:hidden;font-family:Osw,"Arial Narrow",sans-serif;color:var(--bone);background:#1a0f07 url([[09.webp]]) center/cover;-webkit-tap-highlight-color:transparent}
+h1,h2,h3,p,ul,ol{margin:0}ul,ol{padding:0;list-style:none}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:inherit;touch-action:manipulation}
+button:focus-visible{outline:3px solid #fff;outline-offset:3px;border-radius:6px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+[hidden]{display:none!important}
+.app{height:100dvh;display:flex;flex-direction:column}
+
+/* the "pretend" strip: not part of the screen being designed */
+.demo{flex:none;display:flex;gap:8px;align-items:center;overflow-x:auto;padding:6px 12px;background:#0b0806;border-bottom:1px solid #4a3a22;scrollbar-width:none}
+.demo b{font-size:15px;font-weight:500;color:#b9a67c;white-space:nowrap;margin-right:4px}
+.demo button{flex:none;min-height:40px;padding:0 13px;border-radius:99px;background:#2a2118;border:1px solid #6b5836;font-size:16px;font-weight:500;color:#efe2bf;white-space:nowrap}
+.demo button.go{background:#d8b25c;color:#1b1206;font-weight:700;border-color:#f3d992}
+.demo button:active{transform:translateY(1px)}
+
+/* frame */
+.room{position:relative;flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 306px;gap:var(--gap);padding:12px 14px 6px 16px}
+.lamp{position:absolute;inset:0;background:radial-gradient(70% 90% at 42% 0,rgba(255,214,140,.30),rgba(255,190,110,.10) 45%,transparent 75%);opacity:0;transition:opacity .9s;pointer-events:none}
+.live .lamp{opacity:1}
+.board,.side,.watch,.rack{z-index:1}.rack{position:relative}
+
+/* the board */
+.board{position:relative;min-height:0;border:20px solid transparent;border-image:url([[10.webp]]) 36 stretch;background:url([[11.webp]]) center/cover;background-clip:padding-box;box-shadow:0 14px 26px rgba(0,0,0,.75);color:var(--chalk);display:grid;grid-template-rows:auto auto auto minmax(0,1fr) auto}
+.head{display:flex;gap:16px;align-items:center;padding:8px 18px 8px;border-bottom:2.5px solid rgba(244,242,234,.55)}
+.head .w{flex:1;min-width:0}
+.head h1{font:700 46px/1 Chalk}
+.head p{font-size:21px;line-height:1.3;color:#fff}
+.head .why{min-height:55px;margin:-12px 0 -10px;font-size:20px;text-decoration:underline;text-underline-offset:5px}
+.safe{display:flex;gap:10px;flex:none}
+.stag{position:relative;min-height:66px;min-width:150px;padding:8px 14px 8px 38px;text-align:left;color:var(--ink);background:url([[05.webp]]) 30% 20%/700px auto;clip-path:polygon(20px 0,100% 0,100% 100%,20px 100%,0 72%,0 28%)}
+.stag::before{content:"";position:absolute;left:13px;top:50%;width:12px;height:12px;margin-top:-6px;border-radius:50%;background:#17110a;box-shadow:0 0 0 4px #a8712f}
+.stag b{display:block;font-size:20px;line-height:1.15;font-weight:700;white-space:nowrap}
+.stag.r b{color:#8d2f06}.stag.h b{color:#4d370f}
+.stag span{display:block;font-size:21px;line-height:1.2;font-weight:600}
+.safew{filter:drop-shadow(0 4px 5px rgba(0,0,0,.7))}
+
+/* connection strip: says so in words, stays until it is fixed */
+.strip{display:flex;align-items:center;gap:14px;background:#F0D48A;color:#231704;padding:7px 18px;font-size:21px;font-weight:600;line-height:1.25}
+.strip.ok{background:#cfe3c4}
+.strip button{margin-left:auto;min-height:55px;flex:none;padding:0 18px;border:2.5px solid #231704;border-radius:8px;font-weight:700}
+
+/* stage: what is written on the board, and the eraser that changes it */
+.stage{position:relative;min-height:0;overflow:hidden;container-type:size}
+.view{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;padding:10px 18px 8px;display:flex;flex-direction:column;scrollbar-width:thin;scrollbar-color:#777 transparent}
+.wipe{position:absolute;inset:0 -90px;background:url([[11.webp]]) center/cover;transform:translateX(-112%);pointer-events:none;z-index:3;visibility:hidden}
+.wipe i{position:absolute;right:-6px;top:50%;width:76px;height:200px;margin-top:-100px;border-radius:10px;background:linear-gradient(90deg,#7c4a22,#a5672f 40%,#6b3d19 41%,#2c2a28 42%,#4a4743 100%);box-shadow:0 8px 16px rgba(0,0,0,.6)}
+.wipe.in{visibility:visible;transition:transform var(--wipe) ease-in;transform:none}
+.wipe.out{visibility:visible;transition:transform calc(var(--wipe)*1.25) ease-out;transform:translateX(112%)}
+.dust{position:absolute;inset:0;z-index:2;pointer-events:none;background:radial-gradient(60% 40% at 50% 55%,rgba(244,242,234,.16),transparent 70%);opacity:0}
+.dust.on{animation:dust 1.4s ease-out}@keyframes dust{0%{opacity:0}25%{opacity:1}100%{opacity:0}}
+
+/* before class: the plan, and the papers on the wall */
+.before{flex-direction:row;gap:14px;padding-right:8px;overflow:hidden}
+.steps{flex:1;min-width:0;overflow-y:auto;display:flex;flex-direction:column;scrollbar-width:thin;scrollbar-color:#777 transparent}
+.steps>li{flex:1 0 auto;border-bottom:1.5px solid rgba(244,242,234,.2);display:flex;flex-direction:column;justify-content:center}.steps>li:last-child{border:0}
+.sb{display:grid;grid-template-columns:60px 1fr;align-items:center;min-height:56px;width:100%}
+.sb b{font-size:32px;font-weight:600;line-height:1;text-align:center;border-right:2.5px solid rgba(244,242,234,.45);margin-right:14px;padding:3px 0}
+.sb span{font:700 30px/1.02 Chalk}
+.det{display:flex;gap:14px;align-items:flex-end;padding:0 4px 10px 74px}.det p{flex:1;font-size:22px;line-height:1.38;font-weight:400;color:#fff}
+.cbtn{flex:none;min-height:56px;padding:0 18px;border:2.5px solid rgba(244,242,234,.8);border-radius:8px;font-size:21px;font-weight:600;color:#fff;text-align:center}
+.cbtn:active{transform:translateY(2px)}
+.papers{flex:none;width:172px;display:flex;flex-direction:column;gap:2px;align-items:center;justify-content:center}
+.note{position:relative;display:block;width:min(158px,30cqh);text-align:center;color:#1b150d;filter:drop-shadow(0 6px 6px rgba(0,0,0,.5));transition:transform .35s}
+.note span{position:absolute;inset:22% 9% 12%;display:flex;align-items:center;justify-content:center;font-weight:500;font-size:19.2px;line-height:1.15}
+.note:nth-child(2){transform:rotate(1.5deg) translateX(5px)}.note:nth-child(3){transform:rotate(-2deg) translateX(-4px)}
+.p1{aspect-ratio:379/400;background:url([[06.webp]]) center/100% 100%}.p2{aspect-ratio:379/400;background:url([[07.webp]]) center/100% 100%}.p3{aspect-ratio:370/390;background:url([[08.webp]]) center/100% 100%}
+
+/* class running: one drill, big */
+.run{gap:14px}.run .nx{margin-top:auto}
+.run .k{display:flex;align-items:center;gap:14px;font-size:26px;font-weight:600;color:var(--brass);letter-spacing:.02em}
+.pace{margin-left:auto;color:#fff;font-size:24px}
+.chip{border:2.5px solid currentColor;border-radius:7px;padding:3px 12px;font-size:22px;color:#fff;font-weight:600;letter-spacing:.01em}
+.chip.light{color:#FFD9A0}.chip.live{background:var(--red);border-color:#ff9c90;color:#fff}
+.run h2{font:700 66px/.98 Chalk;text-wrap:balance;margin-top:2px}
+.run h2.long{font-size:54px}
+.run.f1 h2{font-size:54px}.run.f1 .cue{font-size:27px;line-height:1.28}.run.f1 .look{font-size:25px}.run.f1{gap:9px}
+.run.f2 h2{font-size:46px}.run.f2 .cue{font-size:25px}.run.f2 .look{font-size:24px}.run.f2 .look.out{font-size:27px}.run.f2 .nx p{font-size:24px}
+.run.f3 .look:not(.out){display:none}
+.run.f4{gap:5px}.run.f4 h2{font-size:40px}.run.f4 .cue{font-size:23px;line-height:1.25}.run.f4 .look.out{font-size:26px}.run.f4 .k{font-size:22px}.run.f4 .chip{font-size:20px;padding:1px 10px}.run.f4 .nx{padding-top:4px}.run.f4 .nx p{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.run.f5 .nx{display:none}
+.run .cue,.look,.nx p,.after .next{text-wrap:pretty}
+.run .cue{font-size:29px;line-height:1.34;font-weight:400;color:#fff;max-width:34em}
+.look{border-left:6px solid var(--brass);padding:2px 0 2px 18px;font-size:27px;line-height:1.3;color:#fff}.look b{display:block;color:var(--brass);font-size:22px;font-weight:600;line-height:1.2}
+.look.out{border-color:#ff9c90;font-size:30px;font-weight:600}.look.out span{display:block}.look.out .cbtn{margin:4px 0 0 10px}.look.out b{color:#ffb7ad}
+.nx{display:flex;align-items:center;gap:16px;border-top:2px solid rgba(244,242,234,.35);padding-top:8px}
+.nx p{flex:1;min-width:0;font-size:28px;line-height:1.15;color:var(--chalk2);font-weight:500}.nx p b{color:#fff;font-weight:600}
+
+.after{justify-content:center;gap:16px}.after h2{font:700 62px/1 Chalk}
+.after .big{display:flex;gap:34px;flex-wrap:wrap}.after .big li{font-size:25px;color:var(--chalk2);font-weight:500}.after .big b{display:block;font-size:58px;line-height:1.05;color:#fff;font-weight:600}
+.after .row{display:flex;gap:14px;flex-wrap:wrap;align-items:center}.after .next{font-size:28px;line-height:1.3;color:#fff;border-top:2px solid rgba(244,242,234,.35);padding-top:12px}
+
+/* chalk tray: where the class is */
+.tray{position:relative;display:flex;gap:6px;padding:6px 14px 8px;border-top:3px solid #6f4b22;background:linear-gradient(#8a5f2f,#6a4520)}
+.tray button{flex:1;min-height:55px;display:grid;place-items:center;border-radius:6px;background:rgba(20,12,4,.55);font-size:24px;font-weight:600;color:#d9c79b;position:relative;overflow:hidden}
+.tray button::before{content:"";position:absolute;inset:0;background:#F4F1E4;transform:scaleX(0);transform-origin:left;transition:transform .5s}
+.tray button span{position:relative}
+.tray .done::before{transform:none;opacity:.55}.tray .done{color:#1d1409}
+.tray .now::before{transform:none}.tray .now{color:#1d1409;font-weight:700;box-shadow:0 0 0 3px var(--brass)}
+
+/* side: the watch and the name tags */
+.side{min-height:0;display:flex;flex-direction:column;gap:8px}
+.watch{position:relative;width:282px;aspect-ratio:1;container-type:inline-size;margin:0 auto;flex:none;filter:drop-shadow(0 9px 10px rgba(0,0,0,.75))}
+.watch svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.hand{transform-origin:150px 150px;transition:transform 1s linear}.hand.jump{transition:transform .6s cubic-bezier(.3,1.4,.5,1)}
+.warnring{opacity:0;transition:opacity .25s}.warn .warnring{opacity:1}
+.restring{opacity:0;transition:opacity .25s}.rest .restring{opacity:1}
+.face{position:absolute;inset:17% 13%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:#1d1307;line-height:1}
+.face .a{font-size:max(19.2px,8.2cqw);font-weight:700;letter-spacing:.03em}
+.face .t{font-size:30.5cqw;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.01em;margin:2px 0 4px}
+.face .t.word{font-size:15.5cqw;line-height:1.02;letter-spacing:0}
+.face .b{font-size:max(19.2px,7.8cqw);font-weight:600;line-height:1.1}
+.bell{position:absolute;inset:auto!important;right:-1.5%!important;top:-3%!important;width:22%!important;height:22%!important;transform-origin:50% 8%}
+.bell.ring{animation:ring 1.1s ease-in-out}@keyframes ring{0%,100%{transform:none}12%{transform:rotate(26deg)}30%{transform:rotate(-22deg)}48%{transform:rotate(15deg)}66%{transform:rotate(-9deg)}84%{transform:rotate(4deg)}}
+.stampP{position:absolute;left:50%;top:78%;transform:translate(-50%,-50%) rotate(-11deg);border:6px solid var(--red);color:var(--red);background:rgba(250,243,222,.94);font-size:12.5cqw;font-weight:700;letter-spacing:.02em;white-space:nowrap;padding:2px 12px;border-radius:10px;line-height:1.1}
+
+.rack{flex:1;min-height:0;display:flex;flex-direction:column;background:linear-gradient(#54361a,#402711);border-radius:10px;box-shadow:inset 0 0 0 2px rgba(0,0,0,.45),inset 0 2px 0 rgba(255,220,170,.2),0 6px 10px rgba(0,0,0,.55);padding:6px 8px 8px}
+.rack h3{display:flex;justify-content:space-between;align-items:baseline;font-size:21px;line-height:1.1;font-weight:600;padding:0 4px 3px}.rack h3 b{font-size:25px}
+.tags{flex:1;min-height:0;overflow-y:auto;display:grid;grid-template-columns:1fr 1fr;gap:6px;align-content:start;scrollbar-width:none}
+.nob{grid-column:1/-1;padding:14px 8px;font-size:23px;line-height:1.35;color:#eadbb2}
+.tag{height:57px;perspective:500px}
+.tag>span{position:relative;display:block;width:100%;height:100%;transform-style:preserve-3d;transition:transform .45s cubic-bezier(.3,1.3,.5,1);transform:rotateX(180deg)}
+.tag[aria-pressed=true]>span{transform:none}
+.tag i{position:absolute;inset:0;font-style:normal;backface-visibility:hidden;border-radius:7px;padding:5px 8px 4px 12px;display:flex;flex-direction:column;justify-content:center;line-height:1.1;font-size:19.2px;white-space:nowrap}
+.tag i b{font-size:22px;font-weight:700}
+.tag .f{background:url([[05.webp]]) 20% 30%/600px auto;color:var(--ink);box-shadow:inset 5px 0 0 #a8712f}
+.tag.res .f{box-shadow:inset 5px 0 0 var(--rust)}.tag.hold .f{box-shadow:inset 5px 0 0 #8a6414}
+.tag.res .f span,.tag.hold .f span{font-weight:700}.tag.res .f span{color:#8d2f06}.tag.hold .f span{color:#4d370f}
+.tag .k2{background:#2a1a0c;color:#e0cfa4;transform:rotateX(180deg);box-shadow:inset 0 0 0 2px dashed}.tag .k2{border:2px dashed #7a5d35}
+.tag.wait .k2{border-style:solid;border-color:#F0D48A;color:#F0D48A}
+.tag.new .f{outline:4px solid #F0D48A;outline-offset:-2px}
+
+/* shelf: controls never move and never cover anything */
+.shelf{position:relative;flex:none;display:flex;align-items:center;gap:12px;padding:4px 14px max(8px,env(safe-area-inset-bottom)) 16px}
+.dials{display:flex;gap:8px;flex:none}
+.gauge{position:relative;display:block;width:122px;aspect-ratio:400/370;background:url([[03.webp]]) center/100% 100%;filter:drop-shadow(0 5px 6px rgba(0,0,0,.75));transition:transform .12s}
+.gauge:active,.bagw:active{transform:translateY(2px)}
+.gauge svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.needle{transition:transform .9s cubic-bezier(.3,1.5,.5,1)}
+.gauge text{font-family:Osw;font-weight:700;fill:#1C1204;text-anchor:middle;paint-order:stroke;stroke:rgba(255,236,180,.4);stroke-width:1.5px}
+.gauge.nr .needle{opacity:0}.gauge.nr{filter:drop-shadow(0 5px 6px rgba(0,0,0,.75)) grayscale(.75)}
+.gl{font-size:64px}.gv{font-size:92px}
+.mini{display:none}.pace{white-space:nowrap}
+.bagw{position:relative;width:118px;flex:none}
+.bag{position:relative;display:block;width:100%;aspect-ratio:202/148;filter:drop-shadow(0 7px 7px rgba(0,0,0,.7));background-position:center;background-size:100% 100%}
+.bag .n{position:absolute;left:0;right:0;top:7%;text-align:center;font-weight:700;font-size:34px;color:#FFF1CC;text-shadow:0 2px 3px #000,0 0 3px #000;line-height:1}
+.bagw small{display:block;text-align:center;font-size:20px;font-weight:600;line-height:1;margin-top:1px;text-shadow:0 2px 3px #000}
+.hop{animation:hop .55s ease-out}@keyframes hop{0%,100%{transform:none}30%{transform:translateY(-16px) rotate(-5deg)}60%{transform:translateY(0) rotate(3deg)}}
+.go{flex:1;display:grid;grid-template-columns:112px 1fr 112px;gap:12px;min-width:0;align-items:center}
+.go.one{grid-template-columns:1fr!important}
+.tab{min-height:78px;border-radius:9px;font-size:24px;font-weight:600;color:var(--bone);display:grid;place-items:center;text-align:center;line-height:1.1;background:linear-gradient(#6a4324,#4a2c15 55%,#3b2210);box-shadow:inset 0 1px 0 rgba(255,220,170,.28),inset 0 0 0 3px rgba(40,20,8,.65),0 3px 6px rgba(0,0,0,.6);position:relative}
+.tab::after{content:"";position:absolute;inset:5px;border:1.5px dashed rgba(236,203,150,.42);border-radius:6px;pointer-events:none}
+.tab.arm{background:linear-gradient(#b3302b,#7d1518)}
+.start{display:grid;place-items:center;width:100%;min-height:98px;background:url([[04.webp]]) center/100% 100% no-repeat;color:#1A1003;filter:drop-shadow(0 6px 7px rgba(0,0,0,.8));font-size:54px;font-weight:700;line-height:1;text-align:center;text-transform:uppercase;text-shadow:0 1px 0 rgba(255,238,186,.55);transition:transform .08s,filter .08s}
+.start:active{transform:translateY(4px);filter:drop-shadow(0 1px 2px rgba(0,0,0,.8)) brightness(.94)}
+.start.m{font-size:38px}
+
+/* a new thing that needs the coach: it gets its own row, so it never covers the safety tags or the clock */
+.slipw{display:grid;grid-template-rows:1fr;transition:grid-template-rows .3s ease-out;overflow:hidden}
+.slipw.up{grid-template-rows:0fr}
+.slip{min-height:0;overflow:hidden;display:flex;align-items:center;gap:14px;background:url([[05.webp]]) 10% 60%/800px auto;color:var(--ink);border-left:14px solid var(--red)}
+.slip p{flex:1;font-size:28px;line-height:1.15;font-weight:600;padding:9px 0 9px 16px}.slip p small{font-size:21px;font-weight:700;color:#8b1417;margin-right:12px;white-space:nowrap}
+.slip button{flex:none;min-height:58px;min-width:120px;margin:7px 12px 7px 0;text-align:center;border-radius:8px;background:#2a180a;color:#fff;font-size:23px;font-weight:700}
+
+.veil{position:fixed;inset:0;background:rgba(6,4,2,.74);display:none;align-items:center;justify-content:center;padding:30px 14px 14px;z-index:50}.veil.on{display:flex}
+.clip{position:relative;width:min(760px,100%);max-height:100%;display:flex;flex-direction:column;border-radius:12px;padding:34px 14px 14px;background:linear-gradient(90deg,#4b2d16,#6b4223 30%,#5a361b 70%,#3f2511);box-shadow:0 18px 50px #000}
+.clip::before{content:"";position:absolute;left:50%;top:-15px;width:190px;height:46px;margin-left:-95px;border-radius:12px 12px 7px 7px;background:linear-gradient(#efe0b4,#b59248 30%,#8a6a2c 62%,#c6a560 80%,#5c441a)}
+.sheet{overflow:auto;background:url([[05.webp]]) center top/900px auto;color:var(--ink);padding:22px}
+.sheet h2{font-size:32px;line-height:1.1}.sheet p{font-size:22px;line-height:1.42;margin-top:8px;font-weight:400}.sheet .s{font-size:19.2px;font-weight:700;color:#6a4410;margin-top:16px}
+.sheet li{display:flex;gap:12px;align-items:center;font-size:23px;font-weight:600;border-bottom:1px solid rgba(70,45,15,.32);min-height:58px;padding:6px 0}.sheet li span{flex:1}
+.sheet li button{min-height:55px;min-width:120px;text-align:center;border:2px solid #5b3a16;border-radius:8px;font-weight:700;font-size:20px;padding:0 12px}
+.close{min-height:62px;margin-top:10px;border-radius:8px;font-size:23px;font-weight:700;text-align:center;background:#1d1006;box-shadow:inset 0 0 0 2px rgba(236,203,150,.35)}
+
+/* tablet upright */
+@media (max-width:1000px) and (min-width:700px){
+ .room{grid-template-columns:minmax(0,1fr);grid-template-rows:296px minmax(0,1fr)}.side{order:-1}
+ .side{flex-direction:row;gap:14px}.watch{width:276px;margin:0}.tags{grid-template-columns:repeat(3,1fr)}
+ .head{flex-wrap:wrap}
+ .dials .gauge{width:98px}.gl,.gv{font-size:82px}.bagw{width:100px}.go{grid-template-columns:92px 1fr 92px;gap:8px}.start{font-size:44px}.start.m{font-size:30px}.shelf{gap:8px}
+ .run h2{font-size:72px}.run h2.long{font-size:60px}.run .cue{font-size:32px}
+}
+/* phone: same order, controls have their own row */
+@media (max-width:699px){
+ .room{display:flex;flex-direction:column;overflow-y:auto;padding:8px 8px 10px;gap:10px}
+ .board{flex:none;border-width:13px;display:flex;flex-direction:column}.head{flex-direction:column;gap:6px;padding:6px 10px}.head h1{font-size:38px}.head p{font-size:19.2px}.head .why{font-size:19.2px}
+ .head .w{width:100%}.safe{width:100%}.safew{flex:1}.stag{width:100%;min-width:0;padding:8px 4px 8px 34px}.stag b{font-size:19.2px}
+ .strip{font-size:19.2px;padding:7px 10px}
+ .stage{min-height:300px;container-type:normal}.view{position:relative;inset:auto;padding:8px 10px;overflow:visible}.before{flex-direction:column}.steps{overflow:visible}
+ .sb{grid-template-columns:48px 1fr}.sb b{font-size:27px;margin-right:10px}.sb span{font-size:26px}.det{flex-direction:column;align-items:stretch;padding-left:6px}
+ .papers{width:100%;flex-direction:row}.papers{flex-wrap:wrap}.note{width:46%;max-width:170px}
+ .run{min-height:300px}.run h2{font-size:44px}.run h2.long{font-size:38px}.run .cue{font-size:23px}.look{font-size:22px}.look b{font-size:20px}.look.out{font-size:27px}.run .k{font-size:22px}.chip{font-size:19.2px}.nx{flex-wrap:wrap}.nx p{font-size:23px;flex-basis:100%}.nx .cbtn{width:100%}
+ .after h2{font-size:44px}.after .big{gap:20px}.after .big b{font-size:42px}.after .big li,.after .next{font-size:21px}
+ .tray{padding:5px 6px;gap:4px}
+ .side{display:contents}.watch{width:210px;order:-1}.rack{flex:none}.tags{overflow:visible}
+ .live .dials,.live .watch,.mini.word span{display:none}.run .k{flex-wrap:wrap;gap:6px 12px}.run .k>*{white-space:nowrap}
+ .live .mini{order:-1}.live .mini{flex:1;display:flex;align-items:center;justify-content:center;gap:12px;min-height:74px;background:url([[04.webp]]) center/100% 100% no-repeat;color:#1A1003;font-weight:700;font-size:24px;line-height:1.05}.mini b{font-size:46px;font-variant-numeric:tabular-nums}.mini.warn b{color:#8b1417}.mini.word b{font-size:28px}
+ .shelf{flex-wrap:wrap;gap:8px;padding:6px 8px max(8px,env(safe-area-inset-bottom));background:#140b05}.dials{flex:1;gap:6px}.gauge{width:calc(33.3% - 4px);max-width:96px}.gl,.gv{font-size:88px}.bagw{width:84px}.bag .n{font-size:26px}
+ .go{flex-basis:100%;grid-template-columns:78px 1fr 78px;gap:8px}.start{min-height:72px;font-size:34px}.start.m{font-size:24px}.tab{min-height:66px;font-size:20px}
+ .slip p{font-size:22px;padding-left:10px}.slip p small{display:block}.slip button{min-width:84px}
+}
+@media (min-width:1001px) and (max-height:870px){.watch{width:252px}.tag{height:55px}.tags{gap:5px}}
+@media (min-width:1001px) and (max-height:800px){.watch{width:218px}.tags{gap:4px}.tag{height:55px}.run h2{font-size:56px}.run h2.long{font-size:46px}.run .cue{font-size:25px}}
+@container (max-height:430px){.steps .sb span{font-size:26px}.steps .sb{min-height:55px}.after{gap:10px}.after h2{font-size:46px}.after .big b{font-size:44px}.after .big li{font-size:22px}.after .next{font-size:24px;padding-top:8px}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+</style></head><body>
+<div class="app" id="app">
+<nav class="demo" aria-label="Try it. These buttons pretend to be the gym."><b>TRY IT: make the gym do something</b>
+<button class="go" data-x="play">▶ Play a whole class (1 min)</button><button data-x="walk">Someone walks in</button><button data-x="ten">Skip to last 10 seconds</button><button data-x="pain">Pain report comes in</button><button data-x="spar">A sparring step</button><button data-x="wifi">Wifi drops / returns</button><button data-x="fail">Readings can't be read</button><button data-x="holds">Holds can't be read</button><button data-x="full">Full class, 8 to watch</button><button data-x="over">Class ends</button><button data-x="none">Day with no class</button><button data-x="reset">Start over</button></nav>
+<main class="room" id="room"><div class="lamp"></div>
+ <section class="board" aria-label="The board">
+  <header class="head"><div class="w"><h1 id="ttl"></h1><p id="sub"></p></div>
+   <div class="safe" id="safe" aria-label="Who must not spar or have contact"></div></header>
+  <div class="slipw up" id="slip" role="alert"></div>
+  <div id="stripw"></div>
+  <div class="stage" id="stage"><div class="view" id="view"></div><div class="dust" id="dust"></div><div class="wipe" id="wipe"><i></i></div></div>
+  <div class="tray" id="tray" aria-label="Steps in this class"></div>
+ </section>
+ <section class="side">
+  <button class="watch" id="watch" aria-label="The clock. Tap to change it."></button>
+  <div class="rack"><h3><span>Who's here</span><b id="cnt"></b></h3><div class="tags" id="tags"></div></div>
+ </section>
+</main>
+<footer class="shelf"><button class="mini" id="mini" aria-label="The clock"></button><div class="dials" id="dials"></div><div id="bag"></div><div class="go" id="go"></div></footer>
+</div>
+<div class="veil" id="veil" role="dialog" aria-modal="true"><div class="clip"><div class="sheet" id="sheet" tabindex="0"></div><button class="close" id="close">Close</button></div></div>
+<script>
+const D=[[D]];
+const BAG={a:"[[13.webp]]",b:"[[14.webp]]",c:"[[15.webp]]"};
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const quiet=()=>matchMedia('(prefers-reduced-motion:reduce)').matches;
+/* Made-up people. */
+const mk=()=>['Ace','Bo','Cruz','Dee','Eli','Finn','Gia','Huck','Ivy','Jax','Kit','Lou'].map((n,i)=>({n,here:i<8,read:![5,9,10,11].includes(i),res:n==='Dee',hold:n==='Jax'}));
+/* What each step asks of the round clock. Made up: in the app the coach sets the round clock. */
+const R=[null,{n:3,w:120,r:60},{n:2,w:120,r:60},{n:2,w:180,r:60},{n:3,w:120,r:60},{n:2,w:120,r:60},null];
+const SPAR={name:'Sparring',min:null,contact:'live',note:'You pick who spars. You set the rounds and you stop them.'};
+let S;
+function reset(){S={phase:'before',i:0,sel:-1,sp:null,st:0,left:0,ran:0,spar:false,paused:false,off:false,fail:false,speed:1,safeNext:0,arm:0,slip:null,fresh:null,saving:{},queue:0,back:'',base:0,over:0,holdsFail:false,
+ P:mk(),items:[{k:'Pain report',w:'Huck',b:'Open'},{k:'Family note',w:'Kit’s family',b:'Open'},{k:'Card to check',w:'Ace',b:'Check'},{k:'Card to check',w:'Bo',b:'Check'}],notes:['Tournament prep starts Monday','New equipment arriving Thursday','Gym closed Sunday for maintenance'],mins:12}}
+reset();
+const step=()=>S.spar?SPAR:D.steps[S.i];
+const startOf=i=>D.steps.slice(0,i).reduce((a,x)=>a+x.min*60,0);
+const used=()=>S.phase!=='run'&&S.phase!=='after'?0:(step().min||0)*60-S.left+S.over;
+/* Against the plan: needs only how long the class has run and the plan's own minutes. */
+function pace(){const m=Math.round((S.base-startOf(S.i)+S.over)/60);return m>0?`${m} min behind`:m<0?`${-m} min ahead`:'On time'}
+const here=()=>S.P.filter(p=>p.here).length,reads=()=>S.P.filter(p=>p.read).length;
+const mmss=s=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
+/* The round clock, worked out from the seconds used in this step. */
+function rnd(){const r=R[S.i],s=step();if(S.phase!=='run')return null;if(S.spar){if(!S.sp)return null;const c=S.sp.w+S.sp.r,n=Math.floor(S.st/c)+1,t=S.st-(n-1)*c;return t<S.sp.w?{k:'work',n,left:S.sp.w-t,of:S.sp.w}:{k:'rest',n,left:c-t,of:S.sp.r}}if(!r)return null;const tot=s.min*60,used=tot-S.left,lead=tot-(r.n*r.w+(r.n-1)*r.r);
+ if(used<lead)return{k:'talk',left:lead-used,of:lead};let t=used-lead;const c=r.w+r.r,n=Math.min(r.n,Math.floor(t/c)+1);t-=(n-1)*c;
+ return t<r.w?{k:'work',n,tot:r.n,left:r.w-t,of:r.w}:{k:'rest',n,tot:r.n,left:c-t,of:r.r}}
+
+/* ---------- pieces ---------- */
+function watchHTML(){let t='';for(let i=0;i<60;i++){const a=i*6,b=i%5===0;t+=`<line x1="150" y1="${b?29:31}" x2="150" y2="${b?44:39}" transform="rotate(${a} 150 150)" stroke="#2a1c0a" stroke-width="${b?4:1.8}"/>`}
+ return `<svg viewBox="0 0 300 300" aria-hidden="true"><defs><radialGradient id="rim" cx="35%" cy="28%" r="85%"><stop offset="0" stop-color="#fbe9b4"/><stop offset=".45" stop-color="#c39a48"/><stop offset="1" stop-color="#5e4316"/></radialGradient><radialGradient id="fc" cx="45%" cy="38%" r="70%"><stop offset="0" stop-color="#FFF8E2"/><stop offset="1" stop-color="#E6D3A2"/></radialGradient></defs>
+ <circle cx="150" cy="150" r="148" fill="url(#rim)"/><circle cx="150" cy="150" r="128" fill="#3a2810"/><circle cx="150" cy="150" r="125" fill="url(#fc)"/>${t}
+ <circle class="restring" cx="150" cy="150" r="116" fill="none" stroke="#2E6E96" stroke-width="17"/><circle class="warnring" cx="150" cy="150" r="116" fill="none" stroke="#A81E22" stroke-width="17"/>
+ <g class="hand" id="hand"><path d="M150 21L160 47L150 42L140 47Z" fill="#A81E22" stroke="#3b0a0b" stroke-width="2"/></g></svg>
+ <div class="face" id="face"></div><svg class="bell" id="bell" viewBox="0 0 60 60" aria-hidden="true"><path d="M30 5c3 0 5 2 5 5 9 2 13 10 13 19 0 9 3 12 6 15H6c3-3 6-6 6-15 0-9 4-17 13-19 0-3 2-5 5-5z" fill="url(#rim)" stroke="#3a2810" stroke-width="2.5"/><circle cx="30" cy="49" r="6" fill="#8a6a2c" stroke="#3a2810" stroke-width="2.5"/></svg><div id="pstamp"></div>`}
+function gaugeHTML(k){let a='';for(let i=0;i<=8;i++){const t=Math.PI*(1-i/8),c=Math.cos(t),s=Math.sin(t);a+=`<line x1="${199+c*126}" y1="${198-s*126}" x2="${199+c*(i%4?112:104)}" y2="${198-s*(i%4?112:104)}" stroke="#E9D59C" stroke-width="${i%4?3:5}"/>`}
+ return `<button class="gauge" data-g="${k}"><svg viewBox="0 0 400 370" aria-hidden="true"><path d="M45 199A154 154 0 0 1 353 199Z" fill="#1b1812"/><path d="M61 198A138 138 0 0 1 337 198" fill="none" stroke="#7f6a38" stroke-opacity=".55" stroke-width="17"/>${a}<g class="needle" style="transform-origin:199px 198px;transform:rotate(-90deg)"><path d="M189 198L196 74Q199 66 202 74L209 198Z" fill="#F3D88F" stroke="#2b1f0a" stroke-width="1.5"/></g><circle cx="199" cy="199" r="22" fill="#c9a654" stroke="#4b3812" stroke-width="3"/><text x="199" y="274" class="gl"></text><text x="199" y="356" class="gv"></text></svg><span class="sr"></span></button>`}
+$('#watch').innerHTML=watchHTML();$('#dials').innerHTML=['here','seats','read'].map(gaugeHTML).join('');
+
+const G={here:()=>['Here',here(),S.P.length],seats:()=>['Seats',S.P.length,16],read:()=>S.fail?['Readings',null,0]:['Readings',reads(),S.P.length]};
+function gauges(){$$('.gauge').forEach(b=>{const none=S.phase==='none'&&b.dataset.g!=='read';let [l,v,of]=G[b.dataset.g]();if(none)v=undefined;
+ b.classList.toggle('nr',v==null);b.querySelector('.needle').style.transform=`rotate(${v==null?-98:-90+180*v/of}deg)`;b.querySelector('.gl').textContent=l.toUpperCase();const t=b.querySelector('.gv');t.textContent=v===null?'Not read':v===undefined?'No class':`${v} of ${of}`;
+ b.querySelector('.sr').textContent=v===null?`${l}: could not be read. Try again.`:`${l}: ${t.textContent}. Open the list.`})}
+function tags(){if($$('.tag').length!==S.P.length||S.phase==='none'){$('#tags').innerHTML=S.phase==='none'?'<p class="nob">Nobody is due today. Anyone who walks in shows up here.</p>':S.P.map((p,i)=>`<button class="tag ${p.res?'res':p.hold?'hold':''}" data-p="${i}" aria-pressed="${p.here}"><span><i class="f"><b>${p.n}</b><span>${p.res?'▲ No sparring':p.hold?'‖ Contact hold':'✓ Here'}</span></i><i class="k2"><b>${p.n}</b><span>${p.hold?'‖ Not here yet':'Not here yet'}</span></i></span></button>`).join('')}
+ $$('.tag').forEach((t,i)=>{const p=S.P[i];t.setAttribute('aria-pressed',p.here);t.classList.toggle('new',S.fresh===i);t.classList.toggle('wait',!!S.saving[i]);const q=S.holdsFail;t.className=`tag ${p.res?'res':p.hold?'hold':''}${S.fresh===i?' new':''}${S.saving[i]?' wait':''}`;t.querySelector('.f span').textContent=q?(p.res?'▲ Last known':p.hold?'‖ Last known':'✓ Here, ? hold'):p.res?'▲ No sparring':p.hold?'‖ Contact hold':'✓ Here';t.querySelector('.k2 span').textContent=S.saving[i]||(q?'':p.res?'▲ ':p.hold?'‖ ':'')+'Not here yet'});$('#cnt').textContent=S.phase==='none'?'':`${here()} of ${S.P.length}`}
+function bag(){const n=S.items.length,c=n===0?'c':S.items.some(x=>/Pain|Safety/.test(x.k))?'a':'b';$('#bag').innerHTML=`<button class="bagw" data-bag aria-label="Needs you: ${n}. Open the list."><span class="bag" style="background-image:url(${BAG[c]})"><span class="n">${n}</span></span><small>Needs you</small></button>`}
+function go(){const r=S.phase==='run',last=S.i===D.steps.length-1&&!S.spar;
+ $('#go').classList.toggle('one',!r);$('#go').innerHTML=(r?`<button class="tab" data-do="pause">${S.paused?'Resume':'Pause'}</button>`:'')+
+ (S.phase==='before'?'<button class="start" data-do="start">Start class</button>':r?`<button class="start" data-do="next">${last?'Finish':'Next'}</button>`:S.phase==='after'?'<button class="start m" data-do="note">Write the note</button>':'<button class="start m" data-do="open">Start open gym</button>')+
+ (r?`<button class="tab ${S.arm?'arm':''}" data-do="end">${S.arm?'Tap again to end':'End'}</button>`:'')}
+function tray(){$('#tray').hidden=S.phase==='before'||S.phase==='none';$('#tray').innerHTML=S.phase==='none'?'<button disabled><span>No steps today</span></button>':D.steps.map((s,i)=>{const c=S.phase==='after'&&i<=S.i||S.phase==='run'&&i<S.i?'done':S.phase==='run'&&i===S.i?'now':'';return `<button class="${c}" data-t="${i}" aria-label="Step ${i+1}: ${esc(s.name)}${c==='now'?', now':c==='done'?', done':''}"><span>${c==='done'?'✓':i+1}</span></button>`}).join('')}
+/* On a contact step: who to check first. A USA Boxing restriction is a stop. A Training Hold warns; the coach decides. */
+const checkFirst=s=>{if(s.contact==='none')return '';if(S.holdsFail)return `<div class="look out"><b>Check before contact: could not be read just now</b><span>Last known 5:42 PM: ${S.P.filter(p=>p.res||p.hold).map(p=>(p.res?'▲':'‖')+'\u00a0'+p.n).join(', ')}<button class="cbtn" data-x="holds">Try again</button></span></div>`;
+ const a=s.contact==='live'?S.P.filter(p=>p.res):[],h=S.P.filter(p=>p.hold),n=p=>p.n+(p.here?'':' (not here yet)');if(!a.length&&!h.length)return '';
+ return `<div class="look out"><b>Check before contact</b>${a.length?`<span>▲ No sparring: ${a.map(n).join(', ')}</span>`:''}${h.length?`<span>‖ Contact hold, your call: ${h.map(n).join(', ')}</span>`:''}</div>`};
+const lookFor=s=>{const g=(s.good||'').split('\n').filter(Boolean)[0];return g?`<p class="look"><b>Look for</b>${esc(g)}</p>`:''};
+const CT={none:['','No contact'],light_technical:['light','Light contact'],live:['live','Live sparring']};
+function view(){const v=$('#view');
+ if(S.phase==='before'){v.className='view before';v.innerHTML=`<ol class="steps">${D.steps.map((s,i)=>`<li><button class="sb" data-sel="${i}" aria-expanded="${i===S.sel}"><b>${s.min}</b><span>${esc(s.name)}</span></button>${i===S.sel?`<div class="det"><p>${esc(s.note)}</p><button class="cbtn" data-full="${i}">Full drill</button></div>`:''}</li>`).join('')}</ol><div class="papers">${S.notes.map((n,i)=>`<button class="note p${i+1}" data-note="${i}"><span>${n}</span></button>`).join('')}</div>`}
+ else if(S.phase==='run'){const s=step(),n=S.spar?D.steps[S.i+1]:D.steps[S.i+1],c=CT[s.contact]||CT.none;v.className='view run';v.innerHTML=`<div><div class="k"><span>Step ${S.i+1} of ${D.steps.length}</span><span class="chip ${c[0]}">${c[1]}</span>${S.spar?'':`<span class="pace" id="pace">${pace()}</span>`}</div><h2 class="${s.name.length>44?'long':''}">${esc(s.name)}</h2></div>${checkFirst(s)}<p class="cue">${esc(s.note)}</p>${lookFor(s)}<div class="nx"><p>${n?`Next: <b>${esc(n.name)}</b>, ${n.min} min`:'Last step. Then the class is done.'}</p><button class="cbtn" data-full="${S.i}">Full drill</button></div>`}
+ else if(S.phase==='after'){v.className='view after';v.innerHTML=`<h2>Week 1 Monday is done</h2><ul class="big"><li><b>${here()} of ${S.P.length}</b>were here</li><li><b>${S.i+1} of 7</b>steps reached</li><li><b>${Math.round((S.base+used())/60)} min</b>planned 45</li><li><b>${S.items.length}</b>still need you</li></ul><div class="row"><button class="cbtn" data-bag>Open what needs you</button><button class="cbtn" data-full="0">See the steps</button></div><p class="next">Next class: Open gym, 6:45 PM. No plan picked yet.</p>`}
+ else{v.className='view after';v.innerHTML=`<h2>No class today</h2><p class="next" style="border:0;padding:0">Next class: Week 1 Wednesday, 5:30 PM Wednesday.</p><div class="row"><button class="cbtn" data-x2="plan">Look at Wednesday's plan</button><button class="cbtn" data-bag>Open what needs you</button></div>`}
+ v.scrollTop=0;fit()}
+/* If a drill is long, the words step down twice; then the look-for line leaves (it is in Full drill), and only while an alert is up on a small screen, the Next line. Who stays out never leaves. */
+function fit(){const v=$('#view');if(S.phase!=='run'||innerWidth<700)return;const F=['f1','f2','f3','f4','f5'];v.classList.remove(...F);for(const c of F){if(v.scrollHeight<=v.clientHeight+1)break;v.classList.add(c)}}
+addEventListener('resize',fit);
+function head(){$('#ttl').textContent=S.phase==='none'?'Tuesday':S.spar?'Friday':'Week 1 Monday';
+ $('#sub').innerHTML=S.phase==='before'?`5:30 PM, 45 minutes, 7 steps. <button class="why" data-why>What today is for</button>`:S.phase==='run'?'':S.phase==='after'?'Class is over':'Open gym hours 4:00 to 8:00 PM';
+ if(S.phase==='none'){$('#safe').innerHTML='';return}
+ if(S.holdsFail){$('#safe').innerHTML=`<span class="safew"><button class="stag r" data-x="holds"><b>? Holds not read</b><span>Last known 5:42 PM: ${S.P.filter(p=>p.res||p.hold).map(p=>(p.res?'▲':'‖')+'\u00a0'+p.n).join(', ')}</span></button></span>`;return}
+ const K=[['r','▲ No sparring',S.P.filter(p=>p.res)],['h','‖ Contact hold',S.P.filter(p=>p.hold)]].filter(k=>k[2].length);
+ $('#safe').innerHTML=K.map(([c,l,a])=>`<span class="safew"><button class="stag ${c}" data-flag="${c}"><b>${l}${a.length>1?` (${a.length})`:''}</b><span>${names(a)}</span></button></span>`).join('')}
+/* Two names, then a count that says so. The tap lists everyone. */
+const names=a=>a.length<3?a.map(p=>p.n).join(', '):`${a[0].n}, ${a[1].n} +${a.length-2} more`;
+function strip(){const q=S.queue;$('#stripw').innerHTML=S.off?`<div class="strip" role="status"><span>No wifi since 5:42 PM. ${q?`${q} tap${q>1?'s':''} kept, not saved yet.`:'Taps are kept until it is back.'} Clock: this tablet’s own.</span><button data-x="wifi">Try again</button></div>`:S.back?`<div class="strip ok" role="status"><span>${S.back}</span></div>`:S.fail?`<div class="strip" role="status"><span>Readings could not be read. Nobody is marked fine.</span><button data-x="fail">Try again</button></div>`:'';fit()}
+const kept=()=>{if(S.off){S.queue++;strip()}};
+
+/* ---------- the watch ---------- */
+let lastKey='';
+function watch(jump){const w=$('#watch'),f=$('#face'),h=$('#hand');let a='',t='',b='',word=false,ang=0,warn=false,rest=false,key=S.phase+S.i+S.spar;
+ if(S.phase==='before'){a='Starts in';t=S.mins;b='minutes';ang=-S.mins*6}
+ else if(S.phase==='none'){t='Closed clock';word=true;t='No class';b='today'}
+ else if(S.phase==='after'){a='Class ran';t=mmss(S.base+used());b='planned 45:00';ang=0}
+ else if(S.spar&&!S.sp){a='Sparring';t='You set the time';word=true;b='Tap to set rounds'}
+ else{const r=rnd();if(r&&r.k!=='talk'){a=r.k==='work'?`Round ${r.n}${r.tot?` of ${r.tot}`:''}`:'REST';t=mmss(r.left);b=S.spar?'Sparring':`Step ${mmss(S.left)}`;ang=-360*r.left/r.of;rest=r.k==='rest';warn=r.left<=10;key+=r.k+r.n}
+  else{a='Step time';t=mmss(S.left);b=r?'then rounds':`of ${step().min}:00`;ang=-360*S.left/(step().min*60);warn=S.left<=10;key+='s'}
+  if(S.left<=0&&!S.spar){a='Time is up';t='+'+mmss(S.over);b='Next when ready';ang=0;warn=true;rest=false;key+='up'}else if(warn)b=rest?'Get ready':'Last 10'}
+ h.classList.toggle('jump',!!jump||key!==lastKey);h.style.transform=`rotate(${ang}deg)`;w.classList.toggle('warn',warn&&!rest);w.classList.toggle('rest',rest);
+ f.innerHTML=`<span class="a">${a}</span><span class="t ${word?'word':''}">${t}</span><span class="b">${b}</span>`;
+ if(S.phase==='run'&&S.paused)f.lastChild.textContent='\u00a0';$('#pstamp').innerHTML=S.phase==='run'&&S.paused?'<span class="stampP">CLASS PAUSED</span>':'';
+ const m=$('#mini');m.className='mini'+(warn&&!rest?' warn':'')+(word?' word':'');m.innerHTML=`<span>${S.paused?'Class paused':a}</span><b>${t}</b>`;
+ if(lastKey&&key!==lastKey&&S.phase==='run'&&!S.paused)ring();lastKey=key}
+function ring(){const b=$('#bell');b.classList.remove('ring');void b.getBoundingClientRect();b.classList.add('ring')}
+function dust(){const d=$('#dust');d.classList.remove('on');void d.offsetWidth;d.classList.add('on')}
+
+/* ---------- the eraser ---------- */
+let wiping=0;
+function wipe(then){const w=$('#wipe');const id=++wiping;if(quiet()){then();return}w.className='wipe';w.style.transition='none';void w.offsetWidth;w.style.transition='';w.classList.add('in');
+ setTimeout(()=>{then();if(id!==wiping)return;w.classList.remove('in');w.classList.add('out');dust();setTimeout(()=>{if(id===wiping)w.className='wipe'},320)},225)}
+function all(erase){$('#app').classList.toggle('live',S.phase==='run');head();strip();tray();gauges();tags();bag();go();watch(true);erase?wipe(view):view()}
+
+/* ---------- things that happen ---------- */
+function start(){S.phase='run';S.i=0;S.base=0;S.over=0;S.spar=false;S.left=D.steps[0].min*60;S.safeNext=Date.now()+1200;all(true);ring()}
+function next(){if(Date.now()<S.safeNext)return;if(S.spar){S.spar=false}if(S.i>=D.steps.length-1)return over();S.base+=used();S.over=0;S.i++;S.left=D.steps[S.i].min*60;S.paused=false;S.arm=0;S.safeNext=Date.now()+700;all(true)}
+function over(){S.phase='after';S.paused=false;S.spar=false;S.arm=0;S.speed=1;all(true);ring()}
+function arrive(i){const p=S.P[i];if(!p||p.here||S.saving[i])return;if(S.off){S.saving[i]='Waiting for wifi';S.queue++;tags();return strip()}S.saving[i]='Saving';tags();setTimeout(()=>{delete S.saving[i];landed(i)},450)}
+function landed(i){const p=S.P[i];p.here=true;p.read=p.read||!p.hold;S.fresh=i;tags();gauges();if(S.phase==='run'&&(p.hold||p.res))view();const el=$$('.tag')[i];el&&innerWidth>699&&el.scrollIntoView({block:'nearest'});clearTimeout(arrive.t);arrive.t=setTimeout(()=>{S.fresh=null;tags()},4000)}
+function need(k,w){S.items.unshift({k,w,b:'Open'});bag();$('.bag').classList.add('hop');S.slip={k,w,c:S.slip?S.slip.c+1:1};const c=S.slip.c;const s=$('#slip');s.innerHTML=`<div class="slip"><p><small>▲ ${c>1?c+' ':''}NEW</small>${k}: ${w}${c>1?`, and ${c-1} more`:''}</p><button data-slip>Open</button></div>`;void s.offsetHeight;s.classList.remove('up');setTimeout(fit,quiet()?0:320)}
+const unslip=()=>{S.slip=null;$('#slip').classList.add('up');setTimeout(fit,quiet()?0:320)};
+
+setInterval(()=>{if(S.phase!=='run'||S.paused)return;if(S.spar){if(S.sp){S.st+=S.speed;watch()}return}if(S.left<=0)S.over+=S.speed;else S.left=Math.max(0,S.left-S.speed);watch();const e=$('#pace');if(e)e.textContent=pace()},1000);
+
+/* ---------- the one-minute class ---------- */
+let film=[];
+function stopFilm(){film.forEach(clearTimeout);film=[]}
+function play(){stopFilm();reset();unslip();S.P.forEach((p,i)=>p.here=i<6);all(true);let t=0;const at=(d,f)=>{t+=d;film.push(setTimeout(f,t))};
+ at(1500,()=>arrive(6));at(1300,()=>arrive(7));at(1300,()=>arrive(8));at(1300,()=>{S.mins=1;watch(true);arrive(10)});
+ at(2200,start);at(3200,()=>{S.left=13;watch(true)});at(7000,()=>arrive(9));at(7500,()=>{S.left=0;S.safeNext=0;next()});
+ at(4000,()=>{S.left=D.steps[1].min*60-61;watch(true)});at(4200,()=>{S.left=D.steps[1].min*60-168;watch(true)});
+ at(3500,()=>need('Pain report','Cruz'));at(9500,()=>{S.left=365-30;watch(true)});at(3500,()=>{S.paused=true;go();watch()});at(2800,()=>{S.paused=false;go();watch()});
+ for(let k=0;k<5;k++)at(k?2300:2600,()=>{S.left=0;S.over=k===1?70:0;S.safeNext=0;next()});at(3200,()=>{S.left=0;S.safeNext=0;next()})}
+
+/* ---------- sheets ---------- */
+let back;function open(h){back=document.activeElement;$('#sheet').innerHTML=h;$('#veil').classList.add('on');$('#close').focus({preventScroll:true})}
+function shut(){$('#veil').classList.remove('on');back&&back.focus&&back.focus({preventScroll:true})}
+const full=i=>{const s=D.steps[i];return `<h2>${esc(s.name)}</h2><p>${s.min} minutes</p><p class="s">Coach note</p><p>${esc(s.note)}</p><p class="s">How it runs</p><p style="white-space:pre-line">${esc(s.how||'')}</p><p class="s">What good looks like</p><p style="white-space:pre-line">${esc(s.good||'')}</p><p class="s">What today is for</p><p>${esc(D.intent)}</p>`};
+const jumpTo=i=>S.phase==='run'&&i!==S.i?`<p style="margin:0 0 16px"><button class="cbtn" style="color:var(--ink);border-color:#5b3a16;width:100%" data-jump="${i}">Go to this step now</button></p>`:'';
+const bagList=()=>`<h2>Needs you: ${S.items.length}</h2><ul>${S.items.map((x,i)=>`<li><span>${x.k}: ${x.w}</span><button data-done="${i}">${x.b}</button></li>`).join('')||'<li>Nothing is waiting.</li>'}</ul>`;
+document.addEventListener('click',e=>{if(e.target.id==='veil'||e.target.id==='close')return shut();const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+ if(d.x){if(d.x!=='play'&&film.length&&d.x!=='walk'&&d.x!=='pain')stopFilm();
+  return ({play,walk(){const i=S.P.findIndex(p=>!p.here);if(i<0){S.P.forEach((p,j)=>p.here=j<8);tags();gauges()}else arrive(i)},ten(){if(S.phase!=='run')start();S.spar=false;const r=rnd();S.left=r&&r.k!=='talk'&&r.left>12?S.left-(r.left-12):12;watch(true)},pain(){need('Pain report',['Cruz','Gia','Ivy'][Math.floor(Math.random()*3)])},spar(){if(S.phase!=='run'){start()}S.i=Math.max(S.i,4);S.spar=true;S.sp=null;all(true)},wifi(){S.off=!S.off;if(!S.off){const n=S.queue,w=Object.keys(S.saving);S.queue=0;S.back=`Back online.${n?` ${n} tap${n>1?'s':''} saved.`:''}`;S.saving={};w.forEach(i=>landed(+i));tags();setTimeout(()=>{S.back='';strip()},4000)}strip()},fail(){S.fail=!S.fail;strip();gauges()},holds(){S.holdsFail=!S.holdsFail;head();tags();if(S.phase==='run')view()},full(){S.P=mk().concat(['Max','Ned','Oz','Pia'].map(n=>({n,here:true,read:true,res:false,hold:false})));['Ace','Gia','Max','Oz'].forEach(n=>S.P.find(p=>p.n===n).res=true);['Bo','Pia'].forEach(n=>S.P.find(p=>p.n===n).hold=true);all(false)},over(){over()},none(){unslip();S.phase='none';all(true)},reset(){reset();unslip();all(true)}})[d.x]()}
+ if(d.do){if(d.do!=='end'&&d.do!=='note'&&d.do!=='open')kept();if(d.do==='start')return start();if(d.do==='next')return next();if(d.do==='pause'){S.paused=!S.paused;go();return watch()}
+  if(d.do==='end'){if(S.arm)return over();S.arm=1;go();return setTimeout(()=>{if(S.arm){S.arm=0;go()}},3500)}
+  return open(d.do==='note'?'<h2>Session note</h2><p>In the app this opens the note for this class.</p>':'<h2>Open gym</h2><p>In the app this starts a plain session with a clock and no plan.</p>')}
+ if(d.p!==undefined){const p=S.P[+d.p];if(p.here){p.here=false;tags();gauges()}else arrive(+d.p);return}
+ if(d.sel!==undefined){S.sel=S.sel===+d.sel?-1:+d.sel;view();const n=$(`[data-sel="${d.sel}"]`);return n&&n.focus({preventScroll:true})}
+ if(d.full!==undefined||d.t!==undefined)return open((d.t!==undefined?jumpTo(+d.t):'')+full(+(d.full??d.t)));
+ if(d.jump!==undefined){shut();S.base+=used();S.over=0;S.i=+d.jump;S.spar=false;S.left=D.steps[S.i].min*60;S.paused=false;return all(true)}
+ if(d.rw){S.sp={w:+d.rw,r:60};S.st=0;shut();go();return watch(true)}
+ if(b.id==='watch'||b.id==='mini'){if(S.spar)return open('<h2>Sparring rounds</h2><p>Pick the round length. One minute rest between rounds. It runs until you stop it.</p><ul>'+[[60,'1:00'],[90,'1:30'],[120,'2:00'],[180,'3:00']].map(x=>`<li><span>${x[1]} rounds</span><button data-rw="${x[0]}">Start</button></li>`).join('')+'</ul>');return open('<h2>The clock</h2><p>In the app this opens the round clock settings.</p>')}
+ if(d.slip!==undefined){const s=S.slip;unslip();if(s.c>1)return open(bagList());return open(`<h2>${s.k}: ${s.w}</h2><p>In the app this opens the real report. The details stay off the board, because athletes can see the board.</p><p>Until you mark it handled, the bag stays red and keeps counting it.</p><ul><li><span>${s.k}: ${s.w}</span><button data-done="0">Handled</button></li></ul>`)}
+ if(d.bag!==undefined||b.classList.contains('bagw')){unslip();return open(bagList())}
+ if(d.done!==undefined){S.items.splice(+d.done,1);bag();$('#sheet').innerHTML=bagList();if(S.phase==='after')view();return}
+ if(d.flag!==undefined){const r=d.flag==='r',a=S.P.filter(p=>r?p.res:p.hold);return open(`<h2>${r?'▲ No sparring':'‖ Contact hold'}: ${a.length}</h2><p>${r?'USA Boxing medical restriction on file. No sparring until the date has passed and a physician’s release is on file.':'On a Training Hold for contact. The hold warns you; you decide.'}</p><ul>${a.map(p=>`<li><span>${p.n}</span>${p.here?'Here':'Not here yet'}</li>`).join('')}</ul>`)}
+ if(d.why!==undefined)return open(`<h2>What today is for</h2><p>${esc(D.intent)}</p>`);
+ if(d.note!==undefined)return open(`<h2>${S.notes[+d.note]}</h2><p>Gym notice. In the app these come from the notices the gym already posts.</p>`);
+ if(d.g){if(S.fail&&d.g==='read'){S.fail=false;strip();return gauges()}const[l,v,of]=G[d.g]();return open(`<h2>${l}: ${v} of ${of}</h2><ul>${S.P.map(p=>`<li><span>${p.n}</span>${d.g==='read'?(p.read?'Read today':'No reading'):p.here?'Here':'Not here yet'}</li>`).join('')}</ul>`)}
+ if(d.x2)return open('<h2>Week 1 Wednesday</h2><p>In the app this opens that plan.</p>')});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')shut()});
+view();all(false);
+/* for pictures: ?s=run|ten|rest|pain|spar|wifi|fail|after|none|paused */
+const q=new URLSearchParams(location.search).get('s');if(q){document.querySelector('.demo').hidden=new URLSearchParams(location.search).has('clean');const inst=document.createElement('style');inst.textContent='*{transition:none!important;animation:none!important}';document.head.append(inst);
+ const run=(i,l,late)=>{start();S.i=i;S.base=startOf(i)+(late||0)*60;S.left=l??D.steps[i].min*60;all(false);clearTimeout();wiping++;$('#wipe').className='wipe'};
+ ({before(){},run(){run(3,D.steps[3].min*60-95,2)},many(){run(3,300);document.querySelector('[data-x=full]').click()},holds(){run(3,300);S.holdsFail=true;all(false)},up(){run(2,0,1);S.over=35;all(false)},kept(){run(2,200);S.off=true;S.queue=2;S.saving[8]='Waiting for wifi';strip();tags()},early(){run(4,200);over()},ten(){run(0,9)},rest(){run(1,D.steps[1].min*60-170+0)},two(){run(1,400);need('Family report','Kit’s family');need('Pain report','Cruz')},pain(){run(1,400);need('Pain report','Cruz')},spar(){run(4);S.spar=true;landed(9);all(false)},wifi(){run(2,200);S.off=true;strip()},fail(){S.fail=true;strip();gauges()},after(){run(6,0);S.base+=2*60;over()},none(){S.phase='none';all(false)},paused(){run(2,200);S.paused=true;go();watch()}})[q]?.();setTimeout(()=>{view()},260)}
+</script></body></html>
