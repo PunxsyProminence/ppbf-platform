@@ -234,6 +234,22 @@ describe('the board in the coach workspace', () => {
     expect(quotesCalls).toBe(1);
   });
 
+  it('the quotes library is not read while another tab is open, and is read once on coming back to the board', async () => {
+    let answer: (response: Response) => void = () => {};
+    schedule = [() => new Promise<Response>((resolve) => { answer = resolve; })];
+    await mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Goals' }));
+    await act(async () => {
+      answer(jsonResponse({ classes: [] }));
+    });
+    await act(async () => {});
+    expect(quotesCalls).toBe(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Dashboard' }));
+    await act(async () => {});
+    expect(quotesCalls).toBe(1);
+    expect(screen.getByRole('heading', { level: 3, name: 'No class today' })).toBeInTheDocument();
+  });
+
   it('a day with no class and a failed quotes read: one of the gym\'s own sayings, never a made-up one', async () => {
     quotesReply = async () => jsonResponse({}, false);
     schedule = [async () => jsonResponse({ classes: [] })];
