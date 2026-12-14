@@ -9,7 +9,7 @@
 // the invite form to refusing a parent it cannot link.
 
 import type { ReactNode } from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import PeopleConsolePage from './page';
 
@@ -46,7 +46,8 @@ interface MockOptions {
   roster?: unknown[];
   rosterOk?: boolean;
   onPost?: (body: Record<string, unknown>) => { ok: boolean; status?: number; error?: string };
-  onDelete?: (body: Record<string, unknown>) => { ok: boolean; status?: number; error?: string };
+  // 'network-error': the removal is sent and no answer comes back (ADMINRECS-1).
+  onDelete?: (body: Record<string, unknown>) => { ok: boolean; status?: number; error?: string } | 'network-error';
   onPatch?: (body: Record<string, unknown>) => { ok: boolean; status?: number; error?: string };
   onGuardianMove?: (body: Record<string, unknown>) => Record<string, unknown>;
   onActivationReset?: (body: Record<string, unknown>) => Record<string, unknown>;
@@ -99,6 +100,7 @@ function fetchMock(options: MockOptions = {}) {
         const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
         const handler = method === 'POST' ? options.onPost : method === 'DELETE' ? options.onDelete : options.onPatch;
         const outcome = handler ? handler(body) : { ok: true };
+        if (outcome === 'network-error') throw new TypeError('Failed to fetch');
         return {
           ok: outcome.ok,
           status: outcome.status ?? (outcome.ok ? 200 : 400),
@@ -755,6 +757,53 @@ describe('removing a guardian link', () => {
 
       expect(await screen.findByText(/can still see Sam Rivera: another guardian record still links them\./)).toBeTruthy();
       expect(screen.queryByText(/can no longer see Sam Rivera/)).toBeNull();
+    });
+  });
+
+  /* ADMINRECS-1, 32B-F4: a removal whose reply is lost is not reported as
+     failed. The page says it is not known, reads the list again, then says
+     what the record shows; a failed re-read keeps the list on screen. */
+  describe('ADMINRECS-1 a lost reply to removing a guardian link', () => {
+    async function removeSam() {
+      render(<PeopleConsolePage />);
+      const removeButtons = await screen.findAllByRole('button', { name: 'Remove' });
+      fireEvent.click(removeButtons[1]);
+      fireEvent.click(screen.getByRole('button', { name: /Confirm Remove/i }));
+    }
+
+    test('the re-read shows the link gone: says what the record shows, never "failed"', async () => {
+      const links = [...LINKED.guardianLinks];
+      global.fetch = fetchMock({
+        ...LINKED,
+        guardianLinks: links,
+        onDelete: (body) => {
+          links.splice(links.findIndex((link) => link.account_id === body.account_id && link.athlete_id === body.athlete_id), 1);
+          return 'network-error';
+        },
+      }) as never;
+      await removeSam();
+      expect(await screen.findByText(/^The record shows .* no longer linked to Sam Rivera\.$/)).toBeTruthy();
+      expect(screen.queryByText(/Could not remove that guardian link/)).toBeNull();
+      expect(screen.queryByText(/can no longer see Sam Rivera/)).toBeNull();
+    });
+
+    test('the re-read still shows the link: says it was not removed', async () => {
+      global.fetch = fetchMock({ ...LINKED, onDelete: () => 'network-error' }) as never;
+      await removeSam();
+      expect(await screen.findByText(/^The record still shows .* linked to Sam Rivera: not removed\.$/)).toBeTruthy();
+      expect(screen.queryByText(/Could not remove that guardian link/)).toBeNull();
+    });
+
+    test('the re-read fails too: still not known, and the list on screen is kept', async () => {
+      global.fetch = fetchMock({
+        ...LINKED,
+        onDelete: () => 'network-error',
+        onStaffGet: (call) => (call >= 2 ? 'network-error' : undefined),
+      }) as never;
+      await removeSam();
+      expect(await screen.findByText(/^Still not known whether .* link to Sam Rivera was removed: the list could not be read\.$/)).toBeTruthy();
+      expect(screen.getByText('Sam Rivera')).toBeTruthy();
+      expect(screen.getAllByRole('button', { name: 'Remove' }).length).toBeGreaterThan(0);
     });
   });
 
@@ -1447,5 +1496,25 @@ describe('D24: a guardian link that ended at 18', () => {
     expect(ended.textContent).toMatch(/^Link ended at 18:\s*Alex Johnson\s*\(mother\)/);
     const live = screen.getByText('Sam Rivera').parentElement as HTMLElement;
     expect(live.textContent).toMatch(/^Sees\s*Sam Rivera/);
+  });
+
+  // ADMINRECS-1, 32B-F3: no Remove on an ended link (the server refuses it for
+  // a guardian whose only child it is); a live link keeps its Remove.
+  test('an ended link offers no Remove; a live link still does', async () => {
+    global.fetch = fetchMock({
+      members: [guardianMember()],
+      guardianLinks: [
+        { account_id: 'dana@example.com', parent_id: 'par-1', athlete_id: 'ath-1', athlete_full_name: 'Alex Johnson', relationship_to_athlete: 'mother', link_ended: true },
+        { account_id: 'dana@example.com', parent_id: 'par-1', athlete_id: 'ath-2', athlete_full_name: 'Sam Rivera', relationship_to_athlete: 'mother', link_ended: false },
+      ],
+      roster: ROSTER,
+    }) as never;
+
+    render(<PeopleConsolePage />);
+
+    const ended = (await screen.findByText('Alex Johnson')).closest('li') as HTMLElement;
+    expect(within(ended).queryByRole('button', { name: 'Remove' })).toBeNull();
+    const live = screen.getByText('Sam Rivera').closest('li') as HTMLElement;
+    expect(within(live).getByRole('button', { name: 'Remove' })).toBeTruthy();
   });
 });

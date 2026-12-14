@@ -718,7 +718,7 @@ describe('GUARDREC-1 what is on file is shown', () => {
     });
   });
 
-  test("on an adult's row a guardian's form shows its status and day only: no scope, since it counts for nothing", async () => {
+  test("on an adult's row a guardian's form shows its status and day, and says it no longer counts (ADMINRECS-1, 32B-F6)", async () => {
     const items = [{
       athlete_id: 'ath-ad', athlete_name: 'Adult Linked', consent_ok: false, consent_basis: 'own', own_state: 'none', guardian_count: 1, missing_guardian_count: 0,
       per_guardian: [guardian('p-ad', 'Gil Former', { status: 'signed', consented: true, covers_video: true, public_use_allowed: true, signed_at: '2026-08-01T12:00:00.000Z' })],
@@ -727,8 +727,43 @@ describe('GUARDREC-1 what is on file is shown', () => {
     render(<AthleteConsentAuditPage />);
     await screen.findByText('Adult Linked');
     const row = rowOf('Adult Linked');
-    expect(within(row).getByText(`On file: signed, recorded ${AUG1}`)).toBeInTheDocument();
+    expect(within(row).getByText(`On file: signed, recorded ${AUG1} · no longer counts for a new publication (18 or over)`)).toBeInTheDocument();
     expect(within(row).queryByText(/video:/)).not.toBeInTheDocument();
+  });
+
+  test("a minor's row never says a guardian's form no longer counts", async () => {
+    const items = [{
+      athlete_id: 'ath-mn', athlete_name: 'Minor Linked', consent_ok: true, guardian_count: 1, missing_guardian_count: 0,
+      per_guardian: [guardian('p-mn', 'Mo Current', { status: 'signed', consented: true, covers_video: true, public_use_allowed: false, signed_at: '2026-08-01T12:00:00.000Z' })],
+    }];
+    global.fetch = jest.fn().mockResolvedValue(jsonResponse({ ok: true, items })) as unknown as typeof fetch;
+    render(<AthleteConsentAuditPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'All athletes' }));
+    const row = rowOf('Minor Linked');
+    expect(within(row).getByText(/^On file: signed/)).toBeInTheDocument();
+    expect(within(row).queryByText(/no longer counts/)).not.toBeInTheDocument();
+  });
+
+  test("consent on file with a former guardian's retained photos-only choice: the badge carries the limit (ADMINRECS-1, 32B-F1)", async () => {
+    const items = [
+      {
+        athlete_id: 'ath-po', athlete_name: 'Photo Athlete', consent_ok: true, retained_photo_only: true, guardian_count: 1, missing_guardian_count: 0,
+        per_guardian: [guardian('p-po', 'Po Current', { status: 'signed', consented: true, covers_video: true, public_use_allowed: false })],
+      },
+      {
+        athlete_id: 'ath-pl', athlete_name: 'Plain Athlete', consent_ok: true, guardian_count: 1, missing_guardian_count: 0,
+        per_guardian: [guardian('p-pl', 'Pl Current', { status: 'signed', consented: true, covers_video: true, public_use_allowed: false })],
+      },
+    ];
+    global.fetch = jest.fn().mockResolvedValue(jsonResponse({ ok: true, items })) as unknown as typeof fetch;
+    render(<AthleteConsentAuditPage />);
+    // Still under "Consent on file": photo consent is on file.
+    fireEvent.click(await screen.findByRole('button', { name: 'Consent on file' }));
+    const photo = rowOf('Photo Athlete');
+    expect(within(photo).getByText('Consent on file: photos only, not video')).toBeInTheDocument();
+    const plain = rowOf('Plain Athlete');
+    expect(within(plain).getByText('Consent on file')).toBeInTheDocument();
+    expect(within(plain).queryByText(/photos only/)).not.toBeInTheDocument();
   });
 
   test('a retained refusal reads as such, with its reason; a plain Missing row does not', async () => {
