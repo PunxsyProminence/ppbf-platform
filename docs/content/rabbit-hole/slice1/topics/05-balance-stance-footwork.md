@@ -1,17 +1,17 @@
 # Balance, stance and footwork
-Level 5 · The science · Topic 5 · Read by two fresh readers, nothing left to fix
+Level 5 · The science · Topic 5 · Read by two fresh readers; third-party fixes of 2026-12-15 applied
 
 More skilled boxers pushed harder through the front of the foot when punching, and harder pushes went with punches that sped up more quickly; the study cannot show one causes the other. *(a comparison; 24 adult college boxers; moderate)* [1]
 
-Competitive boxers spread their weight between their feet differently from people who do no sport; the study cannot tell whether boxing caused this or the people who took up boxing were already different. *(a comparison; 20 adult boxers, 20 adults who do no sport; moderate)* [2]
+Competitive boxers spread their weight between their feet differently from people who do no sport; the study cannot tell whether boxing caused this or the people who took up boxing were already different. *(a comparison; 20 adult boxers, 20 adults who do no sport; low to moderate)* [2]
 
 ## Brain and nerves
-When the inner-ear balance sense was tested with an electric current, the leg muscles of boxing and muay thai fighters answered differently from non-fighters', and the study could not say why. *(a lab test; adults; moderate)* [3]
+When the inner-ear balance sense was tested with an electric current, the leg muscles of boxing and muay thai fighters answered differently from non-fighters', and the study could not say why. *(a lab test; adults; low to moderate)* [3]
 
 How the brain keeps balance while a boxer punches and moves: the Library has nothing on this yet; a research request is filed.
 
 ## Muscles and energy
-The feet's push into the floor rises and falls with punch force, but the saying that a set share of power "comes from the legs" has no measured number behind it in the studies the Library found. *(a review of a few studies; adult boxers, mostly men; disputed)* [4]
+The feet's push into the floor rises and falls with punch force, but the saying that a set share of power "comes from the legs" has no measured number behind it in the studies the Library found. *(three studies read together; adult boxers, mostly men; disputed)* [4]
 
 Across 20 studies, strength training improved balance, strength and power in combat sport athletes. *(a review of many studies; 504 athletes, mostly men; moderate)* [5]
 

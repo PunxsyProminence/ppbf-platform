@@ -1,15 +1,15 @@
 # How a punch makes force
-Level 5 · The science · Topic 6 · Read by two fresh readers, nothing left to fix
+Level 5 · The science · Topic 6 · Read by two fresh readers; third-party fixes of 2026-12-15 applied
 
 In top amateur boxers, heavier ones hit a dummy harder mainly through more body mass in the punch, not faster hands. *(a lab test; 7 adult male Olympic boxers; strong)* [1]
 When a rear straight landed, about 95% of the hit came from the punching arm slowing down, the biggest share from the upper arm, then the forearm, then the fist and glove; it was one punch type on a lab target, not an opponent, and did not measure how much arm speed came from the legs and body first. *(a lab test; 9 adult male expert college boxers; weak)* [2]
 
 ## Brain and nerves
-In one session, trained fighters punched about 4% faster and 5% harder when told to focus outside the body, not on their body; the study did not check whether it lasted. *(an experiment; 15 adult boxers and kickboxers; moderate)* [3]
+Right after the instruction, trained fighters punched about 4% faster and 5% harder when told to focus outside the body, not on their body; the study did not check whether it lasted. *(an experiment; 15 adult boxers and kickboxers; moderate)* [3]
 Whether such cues help generally is disputed: a re-check found much of the advantage may come from which studies got published. *(a review of many studies; mixed groups; disputed)* [4]
 
 ## Muscles and energy
-The legs play a part: how hard and fast boxers pushed the floor rose and fell with punch output; no study the Library found gives a checked figure for the legs' share, so "a set percentage from the legs" is unchecked. *(a review of a few studies; adult amateur boxers, mostly men; disputed)* [5]
+The legs play a part: how hard and fast boxers pushed the floor rose and fell with punch output; no study the Library found gives a checked figure for the legs' share, so "a set percentage from the legs" is unchecked. *(three studies read together; adult amateur boxers, mostly men; disputed)* [5]
 After a 9.5-minute leg workout, punch force dropped about 4% on average across all punches, most in the cross and left hook. *(a lab test; 10 adult male amateur boxers; weak)* [6]
 Pro-level college boxers pressed harder through the front of the foot than amateur-level ones; more pressure there went with punches gaining speed faster; this does not show cause. *(a comparison; 24 adult college boxers; moderate)* [7]
 Boxers with stronger legs, and more explosive ones, tend to punch harder; that does not show strength training alone raises it. *(a review plus a comparison; adult boxers, mostly men; moderate)* [8]
@@ -23,7 +23,7 @@ In adults, 4 weeks of weighted jumping drills did not change single-punch force 
 Nearly all studies tested small adult groups, mostly men.
 
 ## How sure we are
-Studies disagree on which punch is hardest, most likely because lab machines differ. *(two lab tests; adult male amateur boxers; moderate)* [12]
+Studies disagree on which punch is hardest, perhaps because lab machines differ. *(two lab tests; adult male amateur boxers; moderate)* [12]
 Three store-bought punch trackers did not closely match lab measures of force or speed. *(a lab test; 20 adult men; strong)* [13]
 Besides the jumping study above and one more whose results are not given, the Library has nothing on how boxers under 18 make punch force, and nothing it can cite for women separately; a research request is filed.
 

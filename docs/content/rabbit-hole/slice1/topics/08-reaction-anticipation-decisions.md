@@ -1,5 +1,5 @@
 # Reaction, anticipation and decisions
-Level 5 · The science · Topic 8 · Read by two fresh readers, nothing left to fix
+Level 5 · The science · Topic 8 · Read by two fresh readers; third-party fixes of 2026-12-15 applied
 
 Skilled fighters in combat sports read attacks and answer them faster and more accurately than non-experts do *(a review of many studies; combat-sport athletes of mixed ages, not only boxers; moderate)* [1]. Reviews say it is still an open question whether training this skill away from real fighting carries into competition *(reviews of studies; athletes, mixed ages; an untested idea)* [2].
 
@@ -16,7 +16,7 @@ In karate, not boxing, 12 sessions of perceptual-motor training improved decisio
 Most studies here tested adults or groups of mixed ages. In boxers aged 12 to 18, punch reaction time got faster over 8 weeks of jump or skipping-rope training, but with no untrained group, normal boxing training or growing up could explain it *(an experiment without an untrained group; 24 boxers aged 12 to 18; weak)* [10]. Apart from one small karate study of girls averaging about 16 and one small cricket study that included late teens, the Library has nothing yet on how reading attacks and making decisions develop in 12 to 17 year olds; a research request is filed. Nor does it show whether the expert-versus-beginner findings above hold at those ages; a research request is filed.
 
 ## How sure we are
-Not every study agrees: in a kicking task, experienced martial artists were no better than non-athletes at predicting where a kick would land, perhaps because the task was easy *(a comparison; 76 adults, kicking not punching; moderate)* [11].
+Not every study agrees: in a kicking task, experienced martial artists were no better than non-athletes at predicting where a kick would land, perhaps because the task was easy *(a comparison; adults, kicking not punching; moderate)* [11].
 
 ## Keep digging
 - A comparison of perceptual anticipation in combat sports between experts and non-experts: A systematic review and meta-analysis. — https://pubmed.ncbi.nlm.nih.gov/36389534/
