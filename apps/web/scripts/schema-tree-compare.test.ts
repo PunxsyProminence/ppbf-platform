@@ -670,6 +670,7 @@ describe('statements the fourth reviews found read wrong', () => {
     unreadable(`do $$ declare tbl regclass := 'pilot.u'::regclass; v text; begin for tbl in select 'pilot.t'::regclass loop end loop; ${tail} end $$;`, U);
     unreadable(`do $$ declare tbl regclass := 'pilot.u'::regclass; v text; begin
       begin select 'pilot.t'::regclass into tbl; raise exception 'x'; exception when others then null; end; ${tail} end $$;`, U);
+    unreadable(`do $$ declare tbl regclass := 'pilot.u'::regclass; v text; begin select 'pilot.t'::regclass into strict tbl; ${tail} end $$;`, U);
     // Left alone, the DECLARE value is read: no stop (no check on pilot.u).
     expect(read(`do $$ declare tbl regclass := 'pilot.u'::regclass; v text; begin ${tail} end $$;`, U)).toEqual([]);
   });
@@ -697,6 +698,7 @@ describe('plain statements the fourth reviews found read wrong (each measured on
 
   test('statements that take or make more than they say: DROP COLUMN CASCADE, OWNED BY, WITH ... SELECT INTO, a constraint or event trigger, a function that changes tables', () => {
     unreadable('create table pilot.g (id int, a int, z int generated always as (a * 2) stored); alter table pilot.g drop column a cascade;');
+    unreadable('alter table pilot.t drop column c cascade;');
     // Without CASCADE Postgres refuses it ("other objects depend on it").
     unreadable('create table pilot.g (id int, a int, z int generated always as (a * 2) stored); alter table pilot.g drop column a;');
     unreadable('create table pilot.o (id int); create sequence pilot.t_b_key owned by pilot.o.id;');
