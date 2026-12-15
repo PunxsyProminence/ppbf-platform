@@ -240,6 +240,22 @@ create trigger t_guard before insert on pilot.t for each row execute function pi
     const table = await compare(tree(FN), tree(FN, [['drop_t', 'drop table pilot.t;']]));
     expect(ids(table).filter((id) => id.startsWith('trigger:'))).toEqual([]);
   });
+
+  test('an extension Y has and main drops is a stop: its functions go with it', async () => {
+    const ext = 'create extension if not exists pgcrypto;\n';
+    const r = await compare(tree(`${ext}${FN}`), tree(`${ext}${FN}`, [['drop_ext', 'drop extension pgcrypto;']]));
+    expect(stopsOf(r).map((s) => [s.id, s.file])).toEqual([['extension:pgcrypto', file('drop_ext')]]);
+    const same = await compare(tree(`${ext}${FN}`), tree(`${ext}${FN}`));
+    expect([same.code, ids(same)]).toEqual([0, []]);
+  });
+
+  test('a trigger main replaced by a check rule of the same name is still a stop; one main disabled is a change in the summary', async () => {
+    const replaced = await compare(tree(FN), tree(FN, [['guard_to_check', 'drop trigger t_guard on pilot.t; alter table pilot.t add constraint t_guard check (a > 0);']]));
+    expect(ids(replaced)).toEqual(['trigger:pilot.t.t_guard']);
+    const disabled = await compare(tree(FN), tree(FN, [['guard_off', 'alter table pilot.t disable trigger t_guard;']]));
+    expect([disabled.code, ids(disabled)]).toEqual([0, []]);
+    expect(disabled.out.results?.[0]?.summary.join('\n')).toMatch(/trigger t_guard changed: .* in Y; .* \(disabled\) in main/);
+  });
 });
 
 describe('views, and the column fields Overwatch round 52 asked for', () => {
@@ -436,7 +452,48 @@ create domain pilot.ds as text check (pilot.slow(value)); alter table pilot.t ad
     doc.version -= 1;
     fs.writeFileSync(saved, JSON.stringify(doc));
     const old = await check(saved, 'drift_version');
-    expect([old.code, old.out.refused]).toEqual([2, expect.stringContaining('format 2')]);
+    expect([old.code, old.out.refused]).toEqual([2, expect.stringContaining('format 3')]);
+    // A format 2 file (saved before functions and triggers were recorded) is refused (OVERWATCH 7749423188, Q6).
+    fs.writeFileSync(saved, JSON.stringify({ ...doc, format: 2, version: doc.version + 1 }));
+    const two = await check(saved, 'drift_version');
+    expect([two.code, two.out.refused]).toEqual([2, expect.stringContaining('the file is not one this script writes (format 3)')]);
+  });
+
+  test('a function or a trigger the file has and the database lacks is a stop; a changed body or definition goes to the summary', async () => {
+    const YF = `${Y}create function pilot.score(a int, b text) returns int language sql as $f$ select a $f$;
+create function pilot.guard() returns trigger language plpgsql as $f$ begin return new; end $f$;
+create trigger t_guard before insert on pilot.t for each row execute function pilot.guard();\n`;
+    const saved = path.join(tmp, 'y-catalog-fn.json');
+    expect((await run(['--pg', adminUrl(), '--older', tree(YF), '--newer', tree(YF), '--save-older', saved])).code).toBe(0);
+    const doc = JSON.parse(fs.readFileSync(saved, 'utf8'));
+    expect([doc.format, doc.functions.map(([sig]: [string]) => sig).sort(), doc.triggers.map(([k]: [string]) => k), doc.extensions])
+      .toEqual([3, ['pilot.guard()', 'pilot.score(a integer, b text)'], ['pilot.t.t_guard'], []]);
+    const base = `create function pilot.score(a int, b text) returns int language sql as $f$ select a $f$;
+create function pilot.guard() returns trigger language plpgsql as $f$ begin return new; end $f$;
+create trigger t_guard before insert on pilot.t for each row execute function pilot.guard();`;
+    await scratch('drift_fn_same', base);
+    const same = await check(saved, 'drift_fn_same');
+    expect([same.code, ids(same)]).toEqual([0, []]);
+    await scratch('drift_fn_off', `${base}\ndrop trigger t_guard on pilot.t; drop function pilot.score(int, text);`);
+    const off = await check(saved, 'drift_fn_off');
+    expect([off.code, ids(off)]).toEqual([1, ['function:pilot.score(a integer, b text)', 'trigger:pilot.t.t_guard']]);
+    expect(stopsOf(off).every((s) => s.file.startsWith('pilot_slice_postgres.sql in Y ('))).toBe(true);
+    await scratch('drift_fn_changed', `${base}\ncreate or replace function pilot.score(a int, b text) returns int language sql as $f$ select a + 1 $f$;
+drop trigger t_guard on pilot.t; create trigger t_guard before insert or update on pilot.t for each row execute function pilot.guard();
+alter table pilot.t add constraint t_guard2 check (a > 0);`);
+    const changed = await check(saved, 'drift_fn_changed');
+    expect([changed.code, ids(changed)]).toEqual([0, []]);
+    const summary = changed.out.results?.[0]?.summary.join('\n') ?? '';
+    expect(summary).toContain('function pilot.score(a integer, b text) differs');
+    expect(summary).toContain('pilot.t: trigger t_guard differs');
+    // An extension the file has and the database lacks.
+    const withExt = { ...doc, extensions: ['pgcrypto'] };
+    const extFile = path.join(tmp, 'y-catalog-ext.json');
+    fs.writeFileSync(extFile, JSON.stringify(withExt));
+    expect(ids(await check(extFile, 'drift_fn_same'))).toEqual(['extension:pgcrypto']);
+    // A trigger replaced by a check rule of the same name is still missing.
+    await scratch('drift_fn_check', `${base}\ndrop trigger t_guard on pilot.t; alter table pilot.t add constraint t_guard check (a > 0);`);
+    expect(ids(await check(saved, 'drift_fn_check'))).toEqual(['trigger:pilot.t.t_guard']);
   });
 });
 
@@ -503,9 +560,35 @@ describe('refusals (exit 2), never a guess', () => {
     const r = await run(['--pg', `postgres://postgres:postgres@localhost:${dead}/postgres`, '--older', tree(BASE), '--newer', tree(BASE)]);
     expect([r.code, r.out.refused]).toEqual([2, expect.stringContaining('ECONNREFUSED')]);
     const saved = path.join(tmp, 'y-catalog-dead.json');
-    fs.writeFileSync(saved, JSON.stringify({ format: 2, version: 18, ref: 'x', rels: [], parents: [], columns: [], keys: [], files: [] }));
+    fs.writeFileSync(saved, JSON.stringify({ format: 3, version: 18, ref: 'x', rels: [], parents: [], columns: [], keys: [], functions: [], extensions: [], triggers: [], files: [] }));
     const c = await run(['--check', saved, '--db', `postgres://postgres:postgres@localhost:${dead}/postgres`]);
     expect([c.code, c.out.refused]).toEqual([2, expect.stringContaining('ECONNREFUSED')]);
+  });
+
+  test('a host every address of which refuses (an error with an empty message) refuses (exit 2), never "no stop"', async () => {
+    // Node tries each address a name resolves to; when all refuse, pg rejects with an AggregateError whose message is ''.
+    const preload = path.join(tmp, 'two-addresses.cjs');
+    fs.writeFileSync(preload, `const dns = require('dns'); const lookup = dns.lookup;
+dns.lookup = function (host, opts, cb) {
+  if (typeof opts === 'function') { cb = opts; opts = {}; }
+  if (host !== 'two.test' && host !== 'localhost') return lookup.call(dns, host, opts, cb);
+  const all = [{ address: '127.0.0.1', family: 4 }, { address: '::1', family: 6 }];
+  process.nextTick(() => (opts && opts.all ? cb(null, all) : cb(null, '127.0.0.1', 4)));
+};`);
+    const dead = await findFreePort();
+    const saved = path.join(tmp, 'y-catalog-two.json');
+    fs.writeFileSync(saved, JSON.stringify({ format: 3, version: 18, ref: 'x', rels: [], parents: [], columns: [], keys: [], functions: [], extensions: [], triggers: [], files: [] }));
+    for (const args of [['--check', saved, '--db', `postgres://postgres:postgres@two.test:${dead}/postgres`],
+      ['--pg', `postgres://postgres:postgres@localhost:${dead}/postgres`, '--older', tree(BASE), '--newer', tree(BASE)]]) {
+      const r = await new Promise<Run>((resolve) => {
+        execFile(process.execPath, ['--require', preload, SCRIPT, ...args, '--json'], (error, stdout, stderr) => {
+          let out = {};
+          try { out = JSON.parse(stdout.trim().split('\n').pop() ?? '{}'); } catch { out = {}; }
+          resolve({ code: error ? (typeof error.code === 'number' ? error.code : 99) : 0, out, stderr });
+        });
+      });
+      expect([r.code, r.out.refused]).toEqual([2, expect.stringMatching(/ECONNREFUSED|EAFNOSUPPORT|EADDRNOTAVAIL/)]);
+    }
   });
 
   test('a commit that does not exist refuses', async () => {
@@ -597,7 +680,7 @@ const setPassword = async (from, to) => { const c = new Client({ connectionStrin
     expect([r.code, r.out]).toEqual([0, expect.stringContaining('compared on postgres (PostgreSQL) 16.99 (stand-in)')]);
     expect(r.output).toBe(`catalog_sha256=${sha256(file)}\n`);
     expect(r.out).toContain(`Catalog file of 794bd80bb7fe6e2d45a5d1d522abb211aa3cb127: SHA-256 ${sha256(file)}`);
-    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(expect.objectContaining({ format: 2, ref: '794bd80bb7fe6e2d45a5d1d522abb211aa3cb127', serverVersion: expect.any(String) }));
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(expect.objectContaining({ format: 3, ref: '794bd80bb7fe6e2d45a5d1d522abb211aa3cb127', serverVersion: expect.any(String) }));
     const run = r.docker[0];
     expect(run.slice(0, 3)).toEqual(['run', '-d', '--rm']);
     expect(run.slice(-3)).toEqual(['-p', '127.0.0.1::5432', IMAGE]);

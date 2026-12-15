@@ -41,7 +41,7 @@
 //
 // CHECKING A DATABASE AGAINST Y. --save-older writes Y's compared catalog
 // (tables and views, columns with type, NOT NULL, default, identity and
-// generated, keys) to a file; --check reads a database's catalog (catalog
+// generated, keys, functions, triggers and extensions; format 3) to a file; --check reads a database's catalog (catalog
 // queries only, one read-only transaction, a statement and a lock timeout,
 // never a row of data) and stops on anything Y has that it lacks or has
 // differently, and on a column it has on a table Y has, NOT NULL with no
@@ -197,7 +197,8 @@ async function readAll(client, evaluate) {
     // An invalid index (a partitioned index missing a partition's, a failed CONCURRENTLY) enforces nothing for ON CONFLICT.
     keys.set(r.name, { table: r.t, kind: 'unique index', def: `${r.def}${r.indisvalid ? '' : ' (not valid)'}` });
   }
-  for (const r of await q(`select n.nspname || '.' || c.relname as t, g.tgname, pg_get_triggerdef(g.oid) as def
+  // A disabled trigger keeps its definition; marked, so main disabling one shows as a change.
+  for (const r of await q(`select n.nspname || '.' || c.relname as t, g.tgname, pg_get_triggerdef(g.oid) || case g.tgenabled when 'D' then ' (disabled)' else '' end as def
     from pg_trigger g join pg_class c on c.oid = g.tgrelid join pg_namespace n on n.oid = c.relnamespace where not g.tgisinternal and ${USER_SCHEMAS}`)) {
     rules.set(`${r.t}.${r.tgname}`, { table: r.t, kind: 'trigger', def: r.def });
   }
@@ -208,7 +209,10 @@ async function readAll(client, evaluate) {
       case when p.prokind in ('f', 'p') then pg_get_functiondef(p.oid) else '' end as def
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace where ${USER_SCHEMAS}
       and not exists (select 1 from pg_depend d where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')`)).map((r) => [r.sig, r.def]));
-  return { version, serverVersion, rels, parents, columns, keys, rules, enums, functions };
+  // Extensions by name (their functions are left out above; their versions differ between servers): one Y has and
+  // main drops takes every function of it with it.
+  const extensions = (await q("select extname from pg_extension where extname <> 'plpgsql' order by 1")).map((r) => r.extname);
+  return { version, serverVersion, rels, parents, columns, keys, rules, enums, functions, extensions };
 }
 
 /**
@@ -250,6 +254,7 @@ function states(cat) {
   for (const [k, c] of cat.keys) out.set(`key ${k}`, `${c.kind}|${c.table}|${c.def}`);
   for (const [k, r] of cat.rules) if (r.kind === 'trigger') out.set(`trigger ${k}`, r.def);
   for (const [sig, def] of cat.functions) out.set(`function ${sig}`, def);
+  for (const name of cat.extensions) out.set(`extension ${name}`, '');
   return out;
 }
 
@@ -306,7 +311,7 @@ export async function applyTree(adminUrl, ref, repoRoot = REPO_ROOT) {
       });
       await evaluateDefaults(reader, catalog);
     } catch (e) {
-      throw new Refusal(`${tree.label}: ${e.message.split('\n')[0]}`);
+      throw new Refusal(`${tree.label}: ${why(e).split('\n')[0]}`);
     } finally {
       await migrations.end().catch(() => {});
       await reader.end().catch(() => {});
@@ -395,8 +400,11 @@ export function compare(y, main) {
     if (!M.functions.has(sig)) stops.push({ id: `function:${sig}`, table: sig.slice(0, sig.indexOf('.')), rule: 'function dropped, renamed or its arguments changed', detail: `${sig}: Y has it; main has no function of that name and arguments`, file: file(`function ${sig}`) });
     else if (M.functions.get(sig) !== def) summary.push(`function ${sig} changed: its body or settings differ in main (${file(`function ${sig}`)})`);
   }
+  for (const name of Y.extensions) {
+    if (!M.extensions.includes(name)) stops.push({ id: `extension:${name}`, table: name, rule: 'extension dropped', detail: `${name}: Y has it; main does not, so every function of it is gone`, file: file(`extension ${name}`) });
+  }
   for (const [k, r] of [...Y.rules].sort()) {
-    if (r.kind !== 'trigger' || !both(r.table) || M.rules.has(k)) continue;
+    if (r.kind !== 'trigger' || !both(r.table) || M.rules.get(k)?.kind === 'trigger') continue;
     stops.push({ id: `trigger:${k}`, table: r.table, rule: 'trigger dropped or renamed', detail: `${k.slice(r.table.length + 1)}: Y has it; main has no trigger of that name on ${r.table}`, file: file(`trigger ${k}`) });
   }
   for (const [k, r] of [...M.rules].sort()) {
@@ -416,7 +424,8 @@ export function compare(y, main) {
 /** Y's compared catalog, written so a database can be checked against it later without applying anything. */
 export function catalogFile(y) {
   return {
-    format: 2,
+    // 3: functions and triggers added (OVERWATCH 7749423188 on #2805); --check refuses format 2.
+    format: 3,
     ref: y.label,
     version: y.catalog.version,
     serverVersion: y.catalog.serverVersion,
@@ -424,6 +433,9 @@ export function catalogFile(y) {
     parents: [...y.catalog.parents],
     columns: [...y.catalog.columns],
     keys: [...y.catalog.keys],
+    functions: [...y.catalog.functions],
+    extensions: [...y.catalog.extensions],
+    triggers: [...y.catalog.rules].filter(([, r]) => r.kind === 'trigger'),
     files: [...y.lastFile],
   };
 }
@@ -436,7 +448,7 @@ export function catalogFile(y) {
  * (definitions print differently across major versions).
  */
 export function checkAgainst(saved, cat) {
-  if (saved.format !== 2) throw new Refusal('the file is not one this script writes (format 2): save it again');
+  if (saved.format !== 3) throw new Refusal('the file is not one this script writes (format 3): save it again');
   if (saved.version !== cat.version) throw new Refusal(`the file was made on Postgres ${saved.version} and the database is ${cat.version}: compare one engine with itself`);
   const files = new Map(saved.files);
   const made = (state) => `${files.get(state)?.file ?? 'unknown'} in Y (${saved.ref})`;
@@ -460,6 +472,20 @@ export function checkAgainst(saved, cat) {
     const m = cat.keys.get(k);
     if (!m) stops.push({ id: `key:${k}`, table: c.table, rule: `${c.kind} missing`, detail: `${k}: ${c.def} in Y; the database has no key of that name`, file: made(`key ${k}`) });
     else if (m.kind !== c.kind || m.table !== c.table || m.def !== c.def) stops.push({ id: `keydef:${k}`, table: c.table, rule: `${c.kind} differs`, detail: `${k}: ${c.def} in Y; ${m.kind} ${m.def} in the database`, file: made(`key ${k}`) });
+  }
+  // A function or trigger Y relies on that the database lacks: Y's statements fail or lose a rule (7749423188, Q6).
+  for (const [sig, def] of saved.functions) {
+    if (!cat.functions.has(sig)) stops.push({ id: `function:${sig}`, table: sig.slice(0, sig.indexOf('.')), rule: 'function missing', detail: `${sig}: Y has it; the database has no function of that name and arguments`, file: made(`function ${sig}`) });
+    else if (cat.functions.get(sig) !== def) summary.push(`function ${sig} differs: its body or settings in the database are not Y's (${made(`function ${sig}`)})`);
+  }
+  for (const name of saved.extensions) {
+    if (!cat.extensions.includes(name)) stops.push({ id: `extension:${name}`, table: name, rule: 'extension missing', detail: `${name}: Y has it; the database does not`, file: made(`extension ${name}`) });
+  }
+  for (const [k, r] of saved.triggers) {
+    if (cat.rels.get(r.table) !== rels.get(r.table)) continue;
+    const m = cat.rules.get(k);
+    if (m?.kind !== 'trigger') stops.push({ id: `trigger:${k}`, table: r.table, rule: 'trigger missing', detail: `${k.slice(r.table.length + 1)}: Y has it; the database has no trigger of that name on ${r.table}`, file: made(`trigger ${k}`) });
+    else if (m.def !== r.def) summary.push(`${r.table}: trigger ${k.slice(r.table.length + 1)} differs: ${r.def} in Y; ${m.def} in the database`);
   }
   for (const [t, kind] of cat.rels) if (!rels.has(t)) summary.push(`${t}: a ${kind} the database has and Y has not`);
   for (const [k, c] of cat.columns) {
@@ -501,10 +527,13 @@ const USAGE = `usage: schema-catalog-compare.mjs
   --pg <admin url> (--older <Y> --newer <main> [--save-older <file>] | --replay <newest> <older> ...) [--json]
   --check <file> --db <url> [--json]   (reads the database only, in a read-only transaction)`;
 
+/** Why something failed, never empty: an AggregateError (every address of a host refused) has an empty message. */
+const why = (e) => e?.message || (Array.isArray(e?.errors) ? e.errors.map((x) => x?.message || String(x)).filter(Boolean).join('; ') : '') || String(e) || 'unknown error';
+
 function report(results, json, refused) {
   const total = results.reduce((n, r) => n + r.stops.length, 0);
   if (json) console.log(JSON.stringify(refused ? { refused, results } : { results }));
-  if (refused) { console.error(`refused: ${refused}`); return 2; }
+  if (refused !== undefined) { console.error(`refused: ${refused}`); return 2; }
   if (!json) console.log(`${results.length} go-back(s), ${total} stop(s).`);
   return total ? 1 : 0;
 }
@@ -523,7 +552,7 @@ export async function main(argv) {
       const serverVersions = { file: saved.serverVersion ?? 'not recorded', database: cat.serverVersion };
       return report([{ older: saved.ref, newer: 'the database', serverVersions, ...result }], json);
     } catch (e) {
-      return report([], json, e.message);
+      return report([], json, why(e));
     }
   }
   const adminUrl = at('--pg') ?? process.env.GOBACK_PG_URL;
@@ -551,7 +580,7 @@ export async function main(argv) {
       for (const k of applied.keys()) if (k !== older) applied.delete(k);
     }
   } catch (e) {
-    return report(results, json, e.message);
+    return report(results, json, why(e));
   }
   return report(results, json);
 }

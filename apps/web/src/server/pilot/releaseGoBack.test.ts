@@ -119,6 +119,8 @@ commit('c0', '2026-08-01T00:00:00Z', { 'infra/azure/a.sql': 'a0', 'infra/azure/b
 commit('c1', '2026-12-01T00:00:00Z');
 commit('c2', '2026-12-02T00:00:00Z', { 'readme.txt': 'r2' });
 commit('c3', '2026-12-03T00:00:00Z', { 'infra/azure/b.sql': 'b3' });
+// A rename: the reviewed list must name the file under both names.
+fs.renameSync(path.join(gitDir, 'infra/azure/b.sql'), path.join(gitDir, 'infra/azure/b2.sql'));
 commit('c4', '2026-12-04T00:00:00Z');
 commit('c5', '2026-12-05T00:00:00Z', { 'infra/azure/a.sql': 'a5' });
 commit('c6', '2026-12-06T00:00:00Z');
@@ -128,7 +130,7 @@ git('2026-12-06T00:00:00Z', 'checkout', '-q', 'main');
 // The step runs `node scripts/release-go-back.mjs` from the checkout; this one is the repository's own.
 fs.symlinkSync(path.join(REPO, 'scripts'), path.join(gitDir, 'scripts'));
 const NOT_HERE = 'f'.repeat(40);
-const FILES_C2 = 'infra/azure/a.sql infra/azure/b.sql';
+const FILES_C2 = 'infra/azure/a.sql infra/azure/b.sql infra/azure/b2.sql';
 
 // ---- the stand-in gh: answers `gh api <path>` from a fixture, and logs each call.
 fs.mkdirSync(binDir);
@@ -151,41 +153,50 @@ else if ((m = /^repos\\/o\\/r\\/actions\\/workflows\\/([a-z-]+\\.yml)\\/runs\\?(
     .filter((r) => q.get('status') === 'completed' || (q.get('status') === 'success' && r.conclusion === 'success'))
     .sort((x, y) => y.created.localeCompare(x.created));
   const page = Number(q.get('page'));
+  // shift: from page 2 on, the list as it is after this many new runs arrived (the first ones repeat).
+  const shift = (page > 1 && f.shift && f.shift[m[1] + ' ' + q.get('status')]) || 0;
   const count = (f.count && f.count[m[1] + ' ' + q.get('status')]) ?? all.length;
-  out({ total_count: count, workflow_runs: all.slice((page - 1) * 100, page * 100).map((r) => ({ id: r.id, run_number: r.number, display_title: r.title, head_sha: r.head, conclusion: r.conclusion, created_at: r.created })) });
-} else if ((m = /^repos\\/o\\/r\\/actions\\/runs\\/(\\d+)\\/jobs\\?per_page=100$/.exec(p))) {
+  out({ total_count: count, workflow_runs: all.slice((page - 1) * 100 - shift, page * 100 - shift).map((r) => ({ id: r.id, run_number: r.number, display_title: r.title, head_sha: r.head, conclusion: r.conclusion, created_at: r.created })) });
+} else if ((m = /^repos\\/o\\/r\\/actions\\/runs\\/(\\d+)\\/jobs\\?per_page=100&filter=all$/.exec(p))) {
   const r = (f.runs || []).find((x) => String(x.id) === m[1]);
-  out({ jobs: [{ name: 'launch', steps: [] }, { name: r.job, steps: r.steps }] });
+  const attempts = r.attempts || [{ conclusion: r.conclusion, steps: r.steps }];
+  const jobs = [{ name: 'launch', run_attempt: 1, conclusion: 'success', steps: [] }, ...attempts.map((a, i) => ({ name: r.job, run_attempt: i + 1, conclusion: a.conclusion, steps: a.steps }))];
+  out({ total_count: (f.jobCount && f.jobCount[r.number]) ?? jobs.length, jobs });
 } else { process.stderr.write('gh stand-in: unexpected path ' + p + '\\n'); process.exit(97); }
 `;
 fs.writeFileSync(path.join(binDir, 'gh'), GH, { mode: 0o755 });
 
 afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-interface FxRun { file: string; id: number; number: number; title: string; head: string; conclusion: string; created: string; job: string; steps: Array<{ name: string; conclusion: string }> }
+interface Step { name: string; conclusion: string; completed_at?: string }
+interface FxRun { file: string; id: number; number: number; title: string; head: string; conclusion: string; created: string; job: string; steps: Step[]; attempts?: Array<{ conclusion: string; steps: Step[] }> }
 let ids = 1000;
 const day = (d: number, h = 0): string => new Date(Date.UTC(2026, 11, d, h)).toISOString().replace('.000Z', 'Z');
+const plus = (at: string, minutes: number): string => new Date(Date.parse(at) + minutes * 60000).toISOString().replace('.000Z', 'Z');
+/** The deploy step 5 minutes after the run was made, the wait 10 minutes after (or at waitAt). */
+const steps = (at: string, deployed: string, waited: string, waitAt?: string): Step[] => [
+  { name: DEPLOY, conclusion: deployed, completed_at: plus(at, 5) }, { name: WAIT, conclusion: waited, completed_at: waitAt ?? plus(at, 10) }];
 /** A deploy-production run that released `sha`, titled as this PR titles it. */
-function dp(number: number, sha: string, at: string, o: { conclusion?: string; waited?: string; deployed?: string; title?: string; head?: string } = {}): FxRun {
+function dp(number: number, sha: string, at: string, o: { conclusion?: string; waited?: string; deployed?: string; title?: string; head?: string; waitAt?: string } = {}): FxRun {
   ids += 1;
   return {
     file: DP, id: ids, number, title: o.title ?? `deploy-production: release ${sha}`, head: o.head ?? C.c6, created: at,
     conclusion: o.conclusion ?? 'success', job: 'build-and-deploy',
-    steps: [{ name: DEPLOY, conclusion: o.deployed ?? 'success' }, { name: WAIT, conclusion: o.waited ?? 'success' }],
+    steps: steps(at, o.deployed ?? 'success', o.waited ?? 'success', o.waitAt),
   };
 }
 /** A release-one-approval run: it always releases its head. */
-function roa(number: number, sha: string, at: string, o: { conclusion?: string; waited?: string; deployed?: string } = {}): FxRun {
+function roa(number: number, sha: string, at: string, o: { conclusion?: string; waited?: string; deployed?: string; waitAt?: string } = {}): FxRun {
   ids += 1;
   return {
     file: ROA, id: ids, number, title: 'release-one-approval', head: sha, created: at, conclusion: o.conclusion ?? 'success', job: 'production',
-    steps: [{ name: DEPLOY, conclusion: o.deployed ?? 'success' }, { name: WAIT, conclusion: o.waited ?? 'success' }],
+    steps: steps(at, o.deployed ?? 'success', o.waited ?? 'success', o.waitAt),
   };
 }
 /** c2 released on the 10th, c4 on the 12th, c5 (by release-one-approval) on the 13th: production runs c5. */
 const history = (): FxRun[] => [dp(10, C.c2, day(10)), dp(11, C.c4, day(12)), roa(3, C.c5, day(13))];
 
-interface Fixture { main?: string; runs?: FxRun[]; fail?: string[]; garble?: string[]; count?: Record<string, number> }
+interface Fixture { main?: string; runs?: FxRun[]; fail?: string[]; garble?: string[]; count?: Record<string, number>; jobCount?: Record<number, number>; shift?: Record<string, number> }
 interface Out { status: number | null; out: string; summary: string; output: string; gh: string[] }
 let n = 0;
 /** Runs one guard step's real text with the given inputs. */
@@ -229,7 +240,7 @@ describe('guard, allow_rollback=YES: the older commit was released, and what goi
     const r = released();
     expect([r.status, r.out]).toEqual([0, expect.stringContaining(`## Going back from ${C.c5} to ${C.c2}`)]);
     expect(r.summary).toBe(r.out);
-    expect(r.out).toContain('run 3 is the newest whose wait step passed');
+    expect(r.out).toContain('run 3 is the run whose wait step passed last');
     expect(r.out).toContain(`${C.c2} was last released by run 10 at ${day(10)}. It is 2 release(s) back; only the release just before ${C.c5} has already run on this database.`);
     expect(r.out).toContain("Main's settings stay: if a setting is the fault, going back does not help.");
     expect(r.out).toContain('Not checked by this run: data loaded since');
@@ -237,10 +248,10 @@ describe('guard, allow_rollback=YES: the older commit was released, and what goi
     expect(r.out).toContain('### 3 change(s) undone');
     for (const c of ['c3', 'c4', 'c5']) expect(r.out).toContain(`${C[c].slice(0, 7)} ${c} change`);
     expect(r.out).not.toContain('c6 change');
-    expect(r.out).toContain('### Schema files that differ, listed as reviewed: 2\n\n- infra/azure/a.sql\n- infra/azure/b.sql');
+    expect(r.out).toContain('### Schema files that differ, listed as reviewed: 3\n\n- infra/azure/a.sql\n- infra/azure/b.sql\n- infra/azure/b2.sql');
     expect(r.out).toContain('a narrowed value list, a changed unique key, a new trigger');
     // Read-only calls only, each a GET by `gh api <path>`.
-    expect(r.gh.every((call) => /^api repos\/o\/r\/(git\/ref\/heads\/main|actions\/workflows\/[a-z-]+\.yml\/runs\?|actions\/runs\/\d+\/jobs\?per_page=100$)/.test(call))).toBe(true);
+    expect(r.gh.every((call) => /^api repos\/o\/r\/(git\/ref\/heads\/main|actions\/workflows\/[a-z-]+\.yml\/runs\?|actions\/runs\/\d+\/jobs\?per_page=100&filter=all$)/.test(call))).toBe(true);
   });
 
   test.each([
@@ -329,18 +340,48 @@ describe('guard, allow_rollback=YES: the older commit was released, and what goi
     refusedWith(released({}, { runs: unnamed }), 'run 11 of deploy-production.yml put a version live whose commit its title does not name');
   });
 
+  test('X is by when the wait passed, not when the run was made: a run made earlier that took production later is X', () => {
+    // release-one-approval run 3, made on the 12th, waits in staging; deploy-production run 11, made on the 13th, goes
+    // live first; run 3's production job goes live on the 14th.
+    const runs = [dp(10, C.c2, day(10)), roa(3, C.c5, day(12), { waitAt: day(14) }), dp(11, C.c4, day(13)),
+      dp(12, C.c6, day(13, 6), { conclusion: 'failure', waited: 'failure' })];
+    const r = released({}, { runs });
+    expect([r.status, r.out]).toEqual([0, expect.stringContaining(`## Going back from ${C.c5} to ${C.c2}`)]);
+    expect(r.out).toContain('run 3 is the run whose wait step passed last');
+    // Run 12's deploy that failed its wait before run 3 went live is not a note.
+    expect(r.out).not.toContain('tried to put');
+  });
+
+  test('every attempt counts: a first attempt that put a version live, then a re-run that stopped early, is still X', () => {
+    const rerun = { ...dp(12, C.c6, day(14), { conclusion: 'failure' }), attempts: [
+      { conclusion: 'failure', steps: steps(day(14), 'success', 'success') },
+      { conclusion: 'failure', steps: steps(day(14, 2), 'skipped', 'skipped') },
+    ] };
+    const r = released({}, { runs: [...history(), rerun] });
+    expect([r.status, r.out]).toEqual([0, expect.stringContaining(`## Going back from ${C.c6} to ${C.c2}`)]);
+    expect(r.out).toContain(`- Run 12 put ${C.c6} live and then failed its checks.`);
+    expect(r.gh.filter((c) => c.includes('/jobs?')).every((c) => c.endsWith('&filter=all'))).toBe(true);
+  });
+
+  test('a job list short of its count, or a passed wait with no time, refuses', () => {
+    refusedWith(released({}, { jobCount: { 3: 5 } }), "GitHub's job list for run 3 of release-one-approval.yml could not be read in full");
+    const timeless = { ...roa(3, C.c5, day(13)), steps: [{ name: DEPLOY, conclusion: 'success' }, { name: WAIT, conclusion: 'success' }] };
+    refusedWith(released({}, { runs: [dp(10, C.c2, day(10)), timeless] }), 'run 3 of release-one-approval.yml: GitHub gives no time for its wait step');
+  });
+
   test.each([
     ['empty', ''],
-    ['one missing', 'infra/azure/a.sql'],
+    ['one missing', 'infra/azure/a.sql infra/azure/b.sql'],
+    ['without the name a renamed file had in Y', 'infra/azure/a.sql infra/azure/b2.sql'],
     ['one extra', `${FILES_C2} infra/azure/c.sql`],
     ['a file outside infra/azure', `${FILES_C2} readme.txt`],
   ])('the reviewed list %s is refused, naming the files', (_label, reviewed) => {
     refusedWith(released({ reviewed }), 'reviewed_schema_files must list exactly the files under infra/azure that differ');
-    expect(released({ reviewed }).out).toContain('They are: infra/azure/a.sql infra/azure/b.sql.');
+    expect(released({ reviewed }).out).toContain('They are: infra/azure/a.sql infra/azure/b.sql infra/azure/b2.sql.');
   });
 
   test('the reviewed list in any order, with commas or repeats, is the same list; none differ: it must be empty', () => {
-    expect(released({ reviewed: 'infra/azure/b.sql,infra/azure/a.sql infra/azure/b.sql' }).status).toBe(0);
+    expect(released({ reviewed: 'infra/azure/b2.sql,infra/azure/b.sql infra/azure/a.sql infra/azure/b.sql' }).status).toBe(0);
     // From c6 back to c5: no file under infra/azure differs.
     const runs = [dp(10, C.c5, day(10)), dp(11, C.c6, day(12))];
     const none = released({ confirm_sha: C.c5, reviewed: '' }, { runs });
@@ -361,6 +402,9 @@ describe('guard, allow_rollback=YES: the older commit was released, and what goi
     expect(r.status).toBe(0);
     expect(r.gh.filter((c) => c.includes('deploy-production.yml/runs') && c.includes('status=success')).map((c) => /[?&]page=(\d+)/.exec(c)?.[1])).toEqual(['1', '2']);
     refusedWith(released({}, { count: { 'deploy-production.yml success': 3 } }), "GitHub's run list for deploy-production.yml gave 2 runs; it counts 3");
+    // A new run arriving between pages pushes one run onto the next page twice: refused, not read past.
+    const moved = released({}, { runs: [...history(), ...filler], shift: { 'deploy-production.yml success': 1 } });
+    refusedWith(moved, "GitHub's run list for deploy-production.yml changed while it was read. Dispatch again");
   });
 });
 
@@ -434,6 +478,27 @@ describe('guard: a run without allow_rollback=YES does what it did before', () =
     expect([r.status, r.stdout]).toEqual([1, expect.stringContaining('PG_IMAGE must be public.ecr.aws/docker/library/postgres:16 pinned by its sha256 digest')]);
   });
 
+  test('compare and check refuse an exit 0 that carries no result: they need the one result they asked for', () => {
+    // A stand-in compare script, reached through GITHUB_WORKSPACE, that says nothing and exits 0; a stand-in docker.
+    const ws = path.join(tmp, 'empty-workspace');
+    fs.mkdirSync(path.join(ws, 'apps/web/scripts'), { recursive: true });
+    fs.writeFileSync(path.join(ws, 'apps/web/scripts/schema-catalog-compare.mjs'), "console.log(JSON.stringify({ results: [] }));\n");
+    const dbin = path.join(tmp, 'docker-ok');
+    fs.mkdirSync(dbin, { recursive: true });
+    fs.writeFileSync(path.join(dbin, 'docker'), '#!/bin/sh\ncase "$1" in run) echo c;; port) echo 127.0.0.1:1;; *) exit 0;; esac\n', { mode: 0o755 });
+    const catalog = path.join(tmp, 'empty-catalog.json');
+    fs.writeFileSync(catalog, '{"format":2,"ref":"x"}');
+    const sha = execFileSync('sha256sum', [catalog], { encoding: 'utf8' }).split(' ')[0];
+    const go = (command: string, extra: Record<string, string>) => spawnSync(process.execPath, [path.join(REPO, 'scripts/release-go-back.mjs'), command], {
+      cwd: gitDir, encoding: 'utf8', env: asEnv({ PATH: `${dbin}:${process.env.PATH}`, GITHUB_WORKSPACE: ws, ...extra }),
+    });
+    const compare = go('compare', { CATALOG_FILE: path.join(tmp, 'empty-out.json'), PG_IMAGE: `public.ecr.aws/docker/library/postgres:16@sha256:${'c'.repeat(64)}`, CONFIRM_SHA: C.c2, MAIN_SHA: C.c6 });
+    expect([compare.status, compare.stdout]).toEqual([1, expect.stringContaining('::error::the compare refused: no result')]);
+    const check = go('check', { CATALOG_FILE: catalog, CATALOG_SHA256: sha, DATABASE_URL: 'postgres://x' });
+    expect([check.status, check.stdout]).toEqual([1, expect.stringContaining('::error::the check refused: no result')]);
+    expect(check.stdout).not.toContain('No drift');
+  });
+
   test('the run title names the commit a run releases, and " (go back)" when it goes back', () => {
     expect(read(DP)).toContain(`\nname: deploy-production\n`);
     const title = read(DP).split('\n').filter((l) => l.startsWith('run-name:'));
@@ -442,18 +507,18 @@ describe('guard: a run without allow_rollback=YES does what it did before', () =
 });
 
 describe('the commit that forced confirm_sha = head, on this repository\'s own history', () => {
-  // 010b5975 (#15, 2026-07-22) and its first parent. Needs the full history, as CI's unit job checks out (fetch-depth: 0).
-  const FORCED = '010b5975d7de9bf935894776d8f1da2ec6d1534e';
+  // f8391436 (#747, 2026-08-27) and its first parent. Needs the full history, as CI's unit job checks out (fetch-depth: 0).
+  const FORCED = 'f8391436de92d13168594569dd56f9af3f710a03';
   const has = spawnSync('git', ['cat-file', '-e', `${FORCED}^`], { cwd: REPO }).status === 0;
   (has ? test : test.skip)('a run titled "deploy-production" released its head from that commit on, and nothing before it', () => {
     const before = execFileSync('git', ['rev-parse', `${FORCED}^`], { cwd: REPO, encoding: 'utf8' }).trim();
     const after = FORCED;
     const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).trim();
-    const reviewed = execFileSync('git', ['diff', '--name-only', after, head, '--', 'infra/azure'], { cwd: REPO, encoding: 'utf8' }).trim().split('\n').filter(Boolean).join(' ');
+    const reviewed = execFileSync('git', ['diff', '--no-renames', '--name-only', after, head, '--', 'infra/azure'], { cwd: REPO, encoding: 'utf8' }).trim().split('\n').filter(Boolean).join(' ');
     const runs = [dp(1, '', day(1), { title: 'deploy-production', head: before }), dp(2, '', day(2), { title: 'deploy-production', head: after }), dp(3, head, day(3))];
     const r = guardStep(CHECK, { confirm_sha: after, reviewed, head }, { runs, main: head }, REPO);
     expect([r.status, r.out]).toEqual([0, expect.stringContaining(`${after} was last released by run 2`)]);
-    const old = execFileSync('git', ['diff', '--name-only', before, head, '--', 'infra/azure'], { cwd: REPO, encoding: 'utf8' }).trim().split('\n').filter(Boolean).join(' ');
+    const old = execFileSync('git', ['diff', '--no-renames', '--name-only', before, head, '--', 'infra/azure'], { cwd: REPO, encoding: 'utf8' }).trim().split('\n').filter(Boolean).join(' ');
     refusedWith(guardStep(CHECK, { confirm_sha: before, reviewed: old, head }, { runs, main: head }, REPO), `${before} was not released by any successful run GitHub lists (2 read).`);
   });
 });

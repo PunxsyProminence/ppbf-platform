@@ -10,10 +10,16 @@
 #   * Staging only. The resource group and the app are fixed in this file. No
 #     input chooses a database, an app or a resource group; the one input is
 #     the commit to compare, and the compare refuses anything but a full SHA.
-#   * It never reads a production credential, and names no production secret.
+#   * It names no production secret, no production environment and no
+#     production target, and never reads production's connection string.
 #   * The `staging` environment and its credential, the same way
 #     apply-migrations.yml reaches staging (its launch job included). No new
-#     secret, no new environment.
+#     secret, no new environment. Be aware: per deploy-production.yml's OIDC
+#     note, the app behind AZURE_CLIENT_ID also carries production's
+#     federated credential, so what keeps this workflow on staging is the
+#     target fixed below, not the identity. The launch job, as in
+#     apply-migrations.yml, signs in from main without an environment, only to
+#     start a single-use runner when PPBF_AZURE_DB_RUNNER is 'true'.
 #   * The check is read only: schema-catalog-compare.mjs --check reads inside
 #     one READ ONLY transaction (statement timeout 30 s, lock timeout 5 s).
 #   * It deploys nothing and writes nothing: no deploy, no migration, no
