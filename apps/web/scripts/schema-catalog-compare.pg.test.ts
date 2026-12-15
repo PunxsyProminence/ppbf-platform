@@ -255,6 +255,8 @@ create trigger t_guard before insert on pilot.t for each row execute function pi
     const disabled = await compare(tree(FN), tree(FN, [['guard_off', 'alter table pilot.t disable trigger t_guard;']]));
     expect([disabled.code, ids(disabled)]).toEqual([0, []]);
     expect(disabled.out.results?.[0]?.summary.join('\n')).toMatch(/trigger t_guard changed: .* in Y; .* \(disabled\) in main/);
+    const replica = await compare(tree(FN), tree(FN, [['guard_replica', 'alter table pilot.t enable replica trigger t_guard;']]));
+    expect(replica.out.results?.[0]?.summary.join('\n')).toMatch(/trigger t_guard changed: .* in Y; .* \(replica only: off in normal sessions\) in main/);
   });
 });
 

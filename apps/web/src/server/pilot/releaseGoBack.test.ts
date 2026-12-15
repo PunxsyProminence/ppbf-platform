@@ -115,10 +115,12 @@ const commit = (name: string, date: string, files: Record<string, string> = {}):
   git(date, 'commit', '-q', '--allow-empty', '-m', `${name} change`);
   C[name] = git(date, 'rev-parse', 'HEAD');
 };
-commit('c0', '2026-08-01T00:00:00Z', { 'infra/azure/a.sql': 'a0', 'infra/azure/b.sql': 'b0', 'readme.txt': 'r0' });
+// b.sql is long enough, and changed little enough, that git sees c4's move as a rename of it.
+const B = Array.from({ length: 40 }, (_x, i) => `select ${i}; -- line ${i} of b`);
+commit('c0', '2026-08-01T00:00:00Z', { 'infra/azure/a.sql': 'a0', 'infra/azure/b.sql': `${B.join('\n')}\n`, 'readme.txt': 'r0' });
 commit('c1', '2026-12-01T00:00:00Z');
 commit('c2', '2026-12-02T00:00:00Z', { 'readme.txt': 'r2' });
-commit('c3', '2026-12-03T00:00:00Z', { 'infra/azure/b.sql': 'b3' });
+commit('c3', '2026-12-03T00:00:00Z', { 'infra/azure/b.sql': `${['select 0; -- changed', ...B.slice(1)].join('\n')}\n` });
 // A rename: the reviewed list must name the file under both names.
 fs.renameSync(path.join(gitDir, 'infra/azure/b.sql'), path.join(gitDir, 'infra/azure/b2.sql'));
 commit('c4', '2026-12-04T00:00:00Z');
@@ -150,12 +152,17 @@ else if ((m = /^repos\\/o\\/r\\/actions\\/workflows\\/([a-z-]+\\.yml)\\/runs\\?(
   const q = new URLSearchParams(m[2]);
   if (q.get('branch') !== 'main' || q.get('event') !== 'workflow_dispatch' || q.get('per_page') !== '100') { process.stderr.write('gh stand-in: unexpected query ' + m[2] + '\\n'); process.exit(98); }
   const all = (f.runs || []).filter((r) => r.file === m[1])
-    .filter((r) => q.get('status') === 'completed' || (q.get('status') === 'success' && r.conclusion === 'success'))
+    .filter((r) => {
+      const st = r.status || 'completed';
+      if (q.get('status') === 'success') return st === 'completed' && r.conclusion === 'success';
+      return st === q.get('status');
+    })
     .sort((x, y) => y.created.localeCompare(x.created));
   const page = Number(q.get('page'));
   // shift: from page 2 on, the list as it is after this many new runs arrived (the first ones repeat).
   const shift = (page > 1 && f.shift && f.shift[m[1] + ' ' + q.get('status')]) || 0;
-  const count = (f.count && f.count[m[1] + ' ' + q.get('status')]) ?? all.length;
+  const key = m[1] + ' ' + q.get('status');
+  const count = (page > 1 && f.countLater && f.countLater[key]) || ((f.count && f.count[key]) ?? all.length);
   out({ total_count: count, workflow_runs: all.slice((page - 1) * 100 - shift, page * 100 - shift).map((r) => ({ id: r.id, run_number: r.number, display_title: r.title, head_sha: r.head, conclusion: r.conclusion, created_at: r.created })) });
 } else if ((m = /^repos\\/o\\/r\\/actions\\/runs\\/(\\d+)\\/jobs\\?per_page=100&filter=all$/.exec(p))) {
   const r = (f.runs || []).find((x) => String(x.id) === m[1]);
@@ -169,7 +176,7 @@ fs.writeFileSync(path.join(binDir, 'gh'), GH, { mode: 0o755 });
 afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 interface Step { name: string; conclusion: string; completed_at?: string }
-interface FxRun { file: string; id: number; number: number; title: string; head: string; conclusion: string; created: string; job: string; steps: Step[]; attempts?: Array<{ conclusion: string; steps: Step[] }> }
+interface FxRun { file: string; id: number; number: number; title: string; head: string; conclusion: string; created: string; job: string; steps: Step[]; attempts?: Array<{ conclusion: string; steps: Step[] }>; status?: string }
 let ids = 1000;
 const day = (d: number, h = 0): string => new Date(Date.UTC(2026, 11, d, h)).toISOString().replace('.000Z', 'Z');
 const plus = (at: string, minutes: number): string => new Date(Date.parse(at) + minutes * 60000).toISOString().replace('.000Z', 'Z');
@@ -196,7 +203,7 @@ function roa(number: number, sha: string, at: string, o: { conclusion?: string; 
 /** c2 released on the 10th, c4 on the 12th, c5 (by release-one-approval) on the 13th: production runs c5. */
 const history = (): FxRun[] => [dp(10, C.c2, day(10)), dp(11, C.c4, day(12)), roa(3, C.c5, day(13))];
 
-interface Fixture { main?: string; runs?: FxRun[]; fail?: string[]; garble?: string[]; count?: Record<string, number>; jobCount?: Record<number, number>; shift?: Record<string, number> }
+interface Fixture { main?: string; runs?: FxRun[]; fail?: string[]; garble?: string[]; count?: Record<string, number>; jobCount?: Record<number, number>; shift?: Record<string, number>; countLater?: Record<string, number> }
 interface Out { status: number | null; out: string; summary: string; output: string; gh: string[] }
 let n = 0;
 /** Runs one guard step's real text with the given inputs. */
@@ -220,7 +227,7 @@ function guardStep(name: string, inputs: { confirm_sha?: string; allow_rollback?
     encoding: 'utf8',
     env: asEnv({
       PATH: `${binDir}:${process.env.PATH}`, HOME: tmp, GH_FIXTURE: fx, GH_LOG: log, GITHUB_REPOSITORY: 'o/r',
-      GITHUB_RUN_ATTEMPT: inputs.attempt ?? '1', GITHUB_STEP_SUMMARY: summary, GITHUB_OUTPUT: output, NOW: now,
+      GITHUB_RUN_ATTEMPT: inputs.attempt ?? '1', GITHUB_RUN_ID: '777', GITHUB_STEP_SUMMARY: summary, GITHUB_OUTPUT: output, NOW: now,
       ...envOf(DP, 'guard', name, ctx),
     }),
   });
@@ -363,6 +370,20 @@ describe('guard, allow_rollback=YES: the older commit was released, and what goi
     expect(r.gh.filter((c) => c.includes('/jobs?')).every((c) => c.endsWith('&filter=all'))).toBe(true);
   });
 
+  test('a release run still going refuses; this run itself does not count', () => {
+    for (const status of ['queued', 'in_progress', 'waiting', 'requested', 'pending']) {
+      const going = { ...roa(4, C.c6, day(14)), status };
+      refusedWith(released({}, { runs: [...history(), going] }), `run 4 of release-one-approval.yml is still going (${status}). Wait for it to end, or cancel it`);
+    }
+    const self = { ...dp(12, C.c2, day(15), { title: `deploy-production: release ${C.c2} (go back)` }), id: 777, status: 'in_progress' };
+    expect(released({}, { runs: [...history(), self] }).status).toBe(0);
+  });
+
+  test('two runs that put different commits live in the same second refuse: which serves cannot be told', () => {
+    const runs = [dp(10, C.c2, day(10)), dp(11, C.c4, day(12), { waitAt: day(13) }), roa(3, C.c5, day(12, 1), { waitAt: day(13) })];
+    refusedWith(released({}, { runs }), 'put different commits live in the same second');
+  });
+
   test('a job list short of its count, or a passed wait with no time, refuses', () => {
     refusedWith(released({}, { jobCount: { 3: 5 } }), "GitHub's job list for run 3 of release-one-approval.yml could not be read in full");
     const timeless = { ...roa(3, C.c5, day(13)), steps: [{ name: DEPLOY, conclusion: 'success' }, { name: WAIT, conclusion: 'success' }] };
@@ -405,6 +426,9 @@ describe('guard, allow_rollback=YES: the older commit was released, and what goi
     // A new run arriving between pages pushes one run onto the next page twice: refused, not read past.
     const moved = released({}, { runs: [...history(), ...filler], shift: { 'deploy-production.yml success': 1 } });
     refusedWith(moved, "GitHub's run list for deploy-production.yml changed while it was read. Dispatch again");
+    // A run that leaves the list between pages (a re-run starts) moves the count: refused too.
+    const shrunk = released({}, { runs: [...history(), ...filler], countLater: { 'deploy-production.yml success': 151 } });
+    refusedWith(shrunk, "GitHub's run list for deploy-production.yml changed while it was read. Dispatch again");
   });
 });
 

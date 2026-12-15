@@ -65,9 +65,13 @@ function gh(apiPath) {
 /** Every run of a workflow on main, dispatched, read page by page until the count is reached (never --paginate). */
 function runsOf(wf, status) {
   const out = [];
+  let count;
   for (let page = 1; ; page += 1) {
     const r = gh(`repos/${env.GITHUB_REPOSITORY}/actions/workflows/${wf.file}/runs?branch=main&event=workflow_dispatch&status=${status}&per_page=100&page=${page}`);
     if (!Array.isArray(r.workflow_runs) || !Number.isInteger(r.total_count)) throw new Refusal(`GitHub's run list for ${wf.file} has no runs or count`);
+    // A count that moves between pages means a run joined or left the list while it was read.
+    count ??= r.total_count;
+    if (r.total_count !== count) throw new Refusal(`GitHub's run list for ${wf.file} changed while it was read. Dispatch again`);
     for (const run of r.workflow_runs) {
       // A run seen twice means the list moved while it was read (a new run pushes the rest down a page).
       if (out.some((o) => o.id === run.id)) throw new Refusal(`GitHub's run list for ${wf.file} changed while it was read. Dispatch again`);
@@ -93,7 +97,9 @@ function releasedBy(run) {
   return null;
 }
 
-const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
+// GitHub gives step times as 2026-12-15T20:17:39Z (read on run 277's job list); compared as numbers.
+const timeOf = (t) => (typeof t === 'string' && /^\d{4}-\d\d-\d\dT/.test(t) ? Date.parse(t) : NaN);
+const UNFINISHED = ['queued', 'in_progress', 'waiting', 'requested', 'pending'];
 /**
  * X: what the wait step that passed LAST put live (plan, section 8, PR c point 3), by when that step finished, over
  * every attempt of every completed release run (a run created earlier can take production later), and what was tried
@@ -110,14 +116,21 @@ function serving() {
       const wait = steps.find((s) => s.name === WAIT);
       const deploy = steps.find((s) => DEPLOY.test(s.name) && ['success', 'failure'].includes(s.conclusion));
       if (wait?.conclusion === 'success') {
-        if (!TIME.test(wait.completed_at ?? '')) throw new Refusal(`run ${run.run_number} of ${run.wf.file}: GitHub gives no time for its wait step`);
-        lives.push({ run, job, at: wait.completed_at });
-      } else if (deploy) tries.push({ run, at: TIME.test(deploy.completed_at ?? '') ? deploy.completed_at : run.created_at });
+        const at = timeOf(wait.completed_at);
+        if (!Number.isFinite(at)) throw new Refusal(`run ${run.run_number} of ${run.wf.file}: GitHub gives no time for its wait step`);
+        lives.push({ run, job, at });
+      } else if (deploy) {
+        const at = timeOf(deploy.completed_at);
+        if (!Number.isFinite(at)) throw new Refusal(`run ${run.run_number} of ${run.wf.file}: GitHub gives no time for its deploy step`);
+        tries.push({ run, at });
+      }
     }
   }
-  const live = lives.sort((a, b) => b.at.localeCompare(a.at))[0];
+  const live = lives.sort((a, b) => b.at - a.at)[0];
   if (!live) throw new Refusal('no run that GitHub still lists put a version live');
   const x = releasedBy(live.run);
+  const tie = lives.find((l) => l.at === live.at && releasedBy(l.run) !== x);
+  if (tie) throw new Refusal(`runs ${live.run.run_number} and ${tie.run.run_number} put different commits live in the same second: which serves cannot be told`);
   if (!x) throw new Refusal(`run ${live.run.run_number} of ${live.run.wf.file} put a version live whose commit its title does not name`);
   const notes = [];
   if (live.job.conclusion !== 'success') notes.push(`Run ${live.run.run_number} put ${x} live and then failed its checks.`);
@@ -136,6 +149,14 @@ function released() {
   const newest = gh(`repos/${env.GITHUB_REPOSITORY}/git/ref/heads/main`)?.object?.sha;
   if (!SHA.test(newest ?? '')) throw new Refusal('main\'s newest commit could not be read');
   if (newest !== main) throw new Refusal(`this run is for ${main}, and main's newest is now ${newest}. Dispatch again from main`);
+  // A release run still going (other than this one) may put a version live after this check, or hold an attempt
+  // that already did, which the completed list does not show (review of 296419a4).
+  for (const wf of WORKFLOWS) {
+    for (const status of UNFINISHED) {
+      const going = runsOf(wf, status).find((r) => String(r.id) !== String(env.GITHUB_RUN_ID));
+      if (going) throw new Refusal(`run ${going.run_number} of ${wf.file} is still going (${status}). Wait for it to end, or cancel it, then dispatch again`);
+    }
+  }
   if (!isAncestor(y, main) || !git('cat-file', '-t', y).startsWith('commit')) throw new Refusal(`${y} is not a commit on main`);
 
   const releases = WORKFLOWS.flatMap((wf) => runsOf(wf, 'success')).sort((a, b) => b.created_at.localeCompare(a.created_at))

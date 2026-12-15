@@ -197,8 +197,9 @@ async function readAll(client, evaluate) {
     // An invalid index (a partitioned index missing a partition's, a failed CONCURRENTLY) enforces nothing for ON CONFLICT.
     keys.set(r.name, { table: r.t, kind: 'unique index', def: `${r.def}${r.indisvalid ? '' : ' (not valid)'}` });
   }
-  // A disabled trigger keeps its definition; marked, so main disabling one shows as a change.
-  for (const r of await q(`select n.nspname || '.' || c.relname as t, g.tgname, pg_get_triggerdef(g.oid) || case g.tgenabled when 'D' then ' (disabled)' else '' end as def
+  // A disabled trigger keeps its definition; marked, so main disabling one shows as a change. So is one that fires
+  // only for replicas ('R': off in normal sessions) or always ('A').
+  for (const r of await q(`select n.nspname || '.' || c.relname as t, g.tgname, pg_get_triggerdef(g.oid) || case g.tgenabled when 'D' then ' (disabled)' when 'R' then ' (replica only: off in normal sessions)' when 'A' then ' (always)' else '' end as def
     from pg_trigger g join pg_class c on c.oid = g.tgrelid join pg_namespace n on n.oid = c.relnamespace where not g.tgisinternal and ${USER_SCHEMAS}`)) {
     rules.set(`${r.t}.${r.tgname}`, { table: r.t, kind: 'trigger', def: r.def });
   }
