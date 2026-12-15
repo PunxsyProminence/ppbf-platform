@@ -173,6 +173,16 @@ describe('the rules, on made-up trees', () => {
     expect(s[0].file).toBe('pilot_slice_postgres_later_migration.sql');
   });
 
+  test('files are read in the tree\'s own apply order, not by name', () => {
+    // `all` runs z_make_key, then a_drop_key: the key ends gone. By name, the
+    // drop would come first and the key would stay.
+    const older = tree(`${BASE}create unique index pilot_t_k on pilot.t (b);\n`);
+    const newer = tree(BASE, [['z_make_key', 'create unique index if not exists pilot_t_k on pilot.t (b);'], ['a_drop_key', 'drop index if exists pilot.pilot_t_k;']]);
+    const s = stops(older, newer);
+    expect(ids(s)).toEqual(['key:pilot.pilot_t_k']);
+    expect(s[0].file).toBe('pilot_slice_postgres_a_drop_key_migration.sql');
+  });
+
   test('a dropped column takes its key along; a dropped table is one stop', () => {
     expect(ids(stops(tree(BASE), tree(BASE, [['drop_a', 'alter table pilot.t drop column a;']])))).toEqual(['col:pilot.t.a', 'key:pilot.t_a_key']);
     expect(ids(stops(tree(BASE), tree(BASE, [['drop_t', 'drop table pilot.t;']])))).toEqual(['table:pilot.t']);
