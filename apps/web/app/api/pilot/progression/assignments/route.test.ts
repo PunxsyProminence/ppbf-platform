@@ -57,7 +57,7 @@ const mockQueryOne = queryOne as jest.Mock;
 const mockWithTransaction = withTransaction as jest.Mock;
 const mockReadClosedCards = readClosedCards as jest.Mock;
 const CLOSED_CARDS = {
-  cards: { 'asg-1': { contact_level: 'none', requires_coach_authorization: false, stop_rules: ['Stop when the guard drops.'], scale_levels: [], level_three_text: false } },
+  cards: { 'asg-1': { contact_level: 'none', requires_coach_authorization: false, stop_rules: ['Stop when the guard drops.'], readiness_at_top: false, scale_levels: [], level_three_text: false } },
   top: { every_drill: [{ text: 'Stop the drill for any injury.', contact_levels: null }], before_contact: [] },
 };
 

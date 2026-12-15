@@ -55,6 +55,34 @@ const EXPANDER = 'rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400
 // and without it an expander reads as a plain label.
 const EXPANDER_SUMMARY = 't-label min-h-[44px] in-data-[surface=kiosk]:min-h-[var(--tap)] cursor-pointer py-[var(--s3)]';
 
+/**
+ * The drill's own words for its sections, exported so the workout card that
+ * opens level by level (DrillLevels.tsx, lane RH-1) says exactly what this page
+ * says and never keeps a second copy.
+ */
+export const DRILL_WORDS = {
+  stopRules: 'Stop rules',
+  everyDrill: 'Stop rules for every drill',
+  beforeContact: 'Before contact or maximal effort',
+  noStopRules: 'No stop rules are recorded for this drill.',
+  purpose: 'What it is for',
+  setup: 'Setup',
+  equipment: 'Equipment',
+  howItRuns: 'How it runs',
+  good: 'What good looks like',
+  bad: 'What to avoid',
+  commonErrors: 'Common errors',
+  exit: 'Move on when',
+  cues: 'Coaching cues',
+  corrections: 'Corrections',
+  ifItBreaks: 'If it breaks',
+  scaling: 'Scaling',
+  constraint: 'Constraint:',
+  watchFor: 'Watch for:',
+  chosen: ' · chosen for this block',
+  start: ' · where to start',
+} as const;
+
 export interface DrillDetailProps {
   view: DrillDetailView;
   audience: 'athlete' | 'coach';
@@ -181,18 +209,18 @@ export default function DrillDetail({ view, audience, actions, looksRight, focus
           {field('requires_coach_authorization')}
         </p>
         {ownStops.length === 0 && everyDrillStops.length === 0 && (
-          <p className={BODY}>No stop rules are recorded for this drill.</p>
+          <p className={BODY}>{DRILL_WORDS.noStopRules}</p>
         )}
         {ownStops.length > 0 && (
-          <StopRuleList heading="Stop rules" rules={ownStops} mark={field('stop_rules')} />
+          <StopRuleList heading={DRILL_WORDS.stopRules} rules={ownStops} mark={field('stop_rules')} />
         )}
         {everyDrillStops.length > 0 && (
-          <StopRuleList heading="Stop rules for every drill" rules={everyDrillStops} />
+          <StopRuleList heading={DRILL_WORDS.everyDrill} rules={everyDrillStops} />
         )}
         {readiness.length > 0 && (
           // Each of the drill's own rules carries the mark; the list's one press goes here only without "Stop rules".
           <StopRuleList
-            heading="Before contact or maximal effort"
+            heading={DRILL_WORDS.beforeContact}
             rules={readiness}
             itemMark={(rule) => (rule.origin !== 'drill' ? null
               : ownStops.length === 0 && rule === readiness.find((each) => each.origin === 'drill') ? field('stop_rules') : markOnly('stop_rules'))}
@@ -200,137 +228,55 @@ export default function DrillDetail({ view, audience, actions, looksRight, focus
         )}
       </section>
 
-      {view.purpose && (
-        <section className={SECTION}>
-          <Heading mark={field('purpose')}>What it is for</Heading>
-          <p className={BODY}>{view.purpose}</p>
-        </section>
-      )}
+      {view.purpose && <DrillTextSection heading={DRILL_WORDS.purpose} text={view.purpose} mark={field('purpose')} />}
 
       {/* Setup instructions and equipment each under their true label: in most
           of the corpus the "setup" column holds only the equipment word. */}
-      {setup && (
-        <section className={SECTION}>
-          <Heading mark={field('standard_setup')}>Setup</Heading>
-          <p className={BODY}>{setup}</p>
-        </section>
-      )}
-      {equipment && (
-        <section className={SECTION}>
-          <Heading mark={field(equipmentKey, 'Equipment')}>Equipment</Heading>
-          <p className={BODY}>{equipment}</p>
-        </section>
-      )}
+      {setup && <DrillTextSection heading={DRILL_WORDS.setup} text={setup} mark={field('standard_setup')} />}
+      {equipment && <DrillTextSection heading={DRILL_WORDS.equipment} text={equipment} mark={field(equipmentKey, 'Equipment')} />}
 
-      {steps.length > 0 && (
-        <section className={SECTION}>
-          <Heading mark={field('execution')}>How it runs</Heading>
-          {steps.length > 1 ? (
-            <ol className={`${BODY} list-decimal space-y-[var(--s2)] pl-[var(--s5)]`}>
-              {steps.map((step, index) => (
-                <li key={`${view.id}-step-${index}`}>{step}</li>
-              ))}
-            </ol>
-          ) : (
-            <p className={BODY}>{steps[0]}</p>
-          )}
-        </section>
-      )}
+      {steps.length > 0 && <DrillHowItRuns id={view.id} steps={steps} mark={field('execution')} />}
+
+      <DrillListSection id={`${view.id}-good`} heading={DRILL_WORDS.good} items={good} mark={field('what_good_looks_like')} />
 
       <section className={SECTION}>
-        <Heading mark={field('what_good_looks_like')}>What good looks like</Heading>
-        <ul className={LIST}>
-          {good.map((item, index) => <li key={`${view.id}-good-${index}`}>{item}</li>)}
-        </ul>
+        <Heading mark={field('what_bad_looks_like')}>{DRILL_WORDS.bad}</Heading>
+        <DrillItems id={`${view.id}-bad`} items={bad} />
+        <p className="t-label text-[color:var(--bone-300)]">{DRILL_WORDS.commonErrors}{field('common_errors')}</p>
+        <DrillItems id={`${view.id}-error`} items={errors} />
       </section>
 
-      <section className={SECTION}>
-        <Heading mark={field('what_bad_looks_like')}>What to avoid</Heading>
-        <ul className={LIST}>
-          {bad.map((item, index) => <li key={`${view.id}-bad-${index}`}>{item}</li>)}
-        </ul>
-        <p className="t-label text-[color:var(--bone-300)]">Common errors{field('common_errors')}</p>
-        <ul className={LIST}>
-          {errors.map((item, index) => <li key={`${view.id}-error-${index}`}>{item}</li>)}
-        </ul>
-      </section>
+      <DrillListSection id={`${view.id}-exit`} heading={DRILL_WORDS.exit} items={exitCondition} mark={field('exit_condition')} />
 
-      <section className={SECTION}>
-        <Heading mark={field('exit_condition')}>Move on when</Heading>
-        <ul className={LIST}>
-          {exitCondition.map((item, index) => <li key={`${view.id}-exit-${index}`}>{item}</li>)}
-        </ul>
-      </section>
-
-      {view.cues.length > 0 && (
-        <section className={SECTION}>
-          <Heading mark={field('cues')}>Coaching cues</Heading>
-          <ul className="flex flex-wrap gap-[var(--s2)]">
-            {view.cues.map((cue, index) => (
-              <li
-                key={`${view.id}-cue-${index}-${cue}`}
-                className={`rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] px-[var(--s3)] py-[var(--s2)] text-[length:var(--t-xs)] ${KIOSK_TEXT} text-[color:var(--bone-300)] ${CARD_INK}`}
-              >
-                {cue}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      {view.cues.length > 0 && <DrillCues id={view.id} cues={view.cues} mark={field('cues')} />}
 
       {/* LEVEL 3: corrections, one expander deep; an unwritten field says so. */}
       <details className={EXPANDER}>
-        <summary className={EXPANDER_SUMMARY}>Corrections{markOnly('corrections')}</summary>
+        <summary className={EXPANDER_SUMMARY}>{DRILL_WORDS.corrections}{markOnly('corrections')}</summary>
         {pressFor('corrections')}
-        <ul className={`${LIST} mt-[var(--s2)]`}>
-          {corrections.map((item, index) => <li key={`${view.id}-correction-${index}`}>{item}</li>)}
-        </ul>
-        <p className="t-label mt-[var(--s2)] text-[color:var(--bone-300)]">If it breaks{field('correction_path')}</p>
-        <ul className={LIST}>
-          {correctionPath.map((item, index) => <li key={`${view.id}-correction-path-${index}`}>{item}</li>)}
-        </ul>
+        <DrillItems id={`${view.id}-correction`} items={corrections} className="mt-[var(--s2)]" />
+        <p className="t-label mt-[var(--s2)] text-[color:var(--bone-300)]">{DRILL_WORDS.ifItBreaks}{field('correction_path')}</p>
+        <DrillItems id={`${view.id}-correction-path`} items={correctionPath} />
       </details>
 
       {view.scaleLevels.length > 0 && (
         <section className={SECTION}>
-          <h3 className="t-label">Scaling</h3>
+          <h3 className="t-label">{DRILL_WORDS.scaling}</h3>
           <div className="space-y-[var(--s2)]">
             {view.scaleLevels.map((level) => (
               // LEVEL 3: each level expands. The starting level opens by default,
               // so the ordinary way to run the drill is visible without a click;
               // a level the plan chose opens instead.
-              <details
+              <DrillScaleLevel
                 key={`${view.id}-scale-${level.level}`}
-                className={EXPANDER}
+                level={level}
                 open={openLevel ? level.level === openLevel : level.isStartingPoint}
-              >
-                <summary className={EXPANDER_SUMMARY}>
-                  {scaleLevelName(level.level)}
-                  {level.level === openLevel ? ' · chosen for this block' : ''}
-                  {level.isStartingPoint ? ' · where to start' : ''}
-                  {level.contactLevel && level.contactLevel !== view.contactLevel
-                    ? ` · ${humanizeContactLevel(level.contactLevel)}`
-                    : ''}
-                  {audience === 'coach' && level.authoringState && level.authoringState !== 'authored'
-                    ? ' · draft, not floor-validated'
-                    : ''}
-                  {mark(drafts?.scaleLevels[level.level])}
-                </summary>
-                <div className="mt-[var(--s2)] space-y-[var(--s2)]">
-                  {press(drafts?.scaleLevels[level.level], `scale_levels.${level.level}`, scaleLevelName(level.level))}
-                  {level.demand && <p className={BODY}>{level.demand}</p>}
-                  {level.constraint && (
-                    <p className={BODY}>
-                      <span className="font-semibold text-[color:var(--bone-200)] in-[.ge-drillcase]:text-[color:inherit]">Constraint:</span> {level.constraint}
-                    </p>
-                  )}
-                  {audience === 'coach' && level.watchPoint && (
-                    <p className={BODY}>
-                      <span className="font-semibold text-[color:var(--bone-200)] in-[.ge-drillcase]:text-[color:inherit]">Watch for:</span> {level.watchPoint}
-                    </p>
-                  )}
-                </div>
-              </details>
+                chosen={level.level === openLevel}
+                drillContactLevel={view.contactLevel}
+                audience={audience}
+                mark={mark(drafts?.scaleLevels[level.level])}
+                press={press(drafts?.scaleLevels[level.level], `scale_levels.${level.level}`, scaleLevelName(level.level))}
+              />
             ))}
           </div>
         </section>
@@ -342,7 +288,7 @@ export default function DrillDetail({ view, audience, actions, looksRight, focus
 }
 
 /** A section heading, with the staff AI-draft mark beside it (not inside: the heading keeps its name). */
-function Heading({ children, mark }: { children: ReactNode; mark: ReactNode }) {
+export function Heading({ children, mark }: { children: ReactNode; mark: ReactNode }) {
   if (!mark) return <h3 className="t-label">{children}</h3>;
   return (
     <div className="flex flex-wrap items-baseline">
@@ -381,7 +327,7 @@ function DraftMark({ state }: { state: boolean | null | undefined }) {
   );
 }
 
-function StopRuleList({ heading, rules, mark = null, itemMark }: {
+export function StopRuleList({ heading, rules, mark = null, itemMark }: {
   heading: string;
   rules: DrillStopRuleView[];
   mark?: ReactNode;
@@ -608,6 +554,118 @@ function CitedClaim({ claimId, entry, loaded }: { claimId: string; entry: Ground
           )}
         </dd>
       </dl>
+    </details>
+  );
+}
+
+/** A list of a field's lines, as every list section of this page draws them. */
+export function DrillItems({ id, items, className = '' }: { id: string; items: string[]; className?: string }) {
+  return (
+    <ul className={className ? `${LIST} ${className}` : LIST}>
+      {items.map((item, index) => <li key={`${id}-${index}`}>{item}</li>)}
+    </ul>
+  );
+}
+
+/** A heading and its list ("What good looks like", "Move on when"). */
+export function DrillListSection({ id, heading, items, mark = null }: { id: string; heading: string; items: string[]; mark?: ReactNode }) {
+  return (
+    <section className={SECTION}>
+      <Heading mark={mark}>{heading}</Heading>
+      <DrillItems id={id} items={items} />
+    </section>
+  );
+}
+
+/** A heading and one paragraph ("What it is for", "Setup", "Equipment"). */
+export function DrillTextSection({ heading, text, mark = null }: { heading: string; text: string; mark?: ReactNode }) {
+  return (
+    <section className={SECTION}>
+      <Heading mark={mark}>{heading}</Heading>
+      <p className={BODY}>{text}</p>
+    </section>
+  );
+}
+
+/** "How it runs": numbered where the author wrote steps, prose otherwise (executionSteps). */
+export function DrillHowItRuns({ id, steps, mark = null }: { id: string; steps: string[]; mark?: ReactNode }) {
+  return (
+    <section className={SECTION}>
+      <Heading mark={mark}>{DRILL_WORDS.howItRuns}</Heading>
+      {steps.length > 1 ? (
+        <ol className={`${BODY} list-decimal space-y-[var(--s2)] pl-[var(--s5)]`}>
+          {steps.map((step, index) => (
+            <li key={`${id}-step-${index}`}>{step}</li>
+          ))}
+        </ol>
+      ) : (
+        <p className={BODY}>{steps[0]}</p>
+      )}
+    </section>
+  );
+}
+
+/** "Coaching cues", one chip each. */
+export function DrillCues({ id, cues, mark = null }: { id: string; cues: string[]; mark?: ReactNode }) {
+  return (
+    <section className={SECTION}>
+      <Heading mark={mark}>{DRILL_WORDS.cues}</Heading>
+      <ul className="flex flex-wrap gap-[var(--s2)]">
+        {cues.map((cue, index) => (
+          <li
+            key={`${id}-cue-${index}-${cue}`}
+            className={`rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] px-[var(--s3)] py-[var(--s2)] text-[length:var(--t-xs)] ${KIOSK_TEXT} text-[color:var(--bone-300)] ${CARD_INK}`}
+          >
+            {cue}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/**
+ * One scale level, as an expander. LEVEL 3 of this page: the starting level
+ * opens by default, so the ordinary way to run the drill is visible without a
+ * click; a level the plan chose opens instead.
+ */
+export function DrillScaleLevel({ level, open, chosen, drillContactLevel, audience, mark = null, press = null }: {
+  level: DrillDetailView['scaleLevels'][number];
+  open: boolean;
+  chosen: boolean;
+  drillContactLevel: string;
+  audience: 'athlete' | 'coach';
+  mark?: ReactNode;
+  press?: ReactNode;
+}) {
+  return (
+    <details className={EXPANDER} open={open}>
+      <summary className={EXPANDER_SUMMARY}>
+        {scaleLevelName(level.level)}
+        {chosen ? DRILL_WORDS.chosen : ''}
+        {level.isStartingPoint ? DRILL_WORDS.start : ''}
+        {level.contactLevel && level.contactLevel !== drillContactLevel
+          ? ` · ${humanizeContactLevel(level.contactLevel)}`
+          : ''}
+        {audience === 'coach' && level.authoringState && level.authoringState !== 'authored'
+          ? ' · draft, not floor-validated'
+          : ''}
+        {mark}
+      </summary>
+      <div className="mt-[var(--s2)] space-y-[var(--s2)]">
+        {press}
+        {level.demand && <p className={BODY}>{level.demand}</p>}
+        {level.constraint && (
+          <p className={BODY}>
+            <span className="font-semibold text-[color:var(--bone-200)] in-[.ge-drillcase]:text-[color:inherit]">{DRILL_WORDS.constraint}</span> {level.constraint}
+          </p>
+        )}
+        {audience === 'coach' && level.watchPoint && (
+          <p className={BODY}>
+            <span className="font-semibold text-[color:var(--bone-200)] in-[.ge-drillcase]:text-[color:inherit]">{DRILL_WORDS.watchFor}</span> {level.watchPoint}
+          </p>
+        )}
+      </div>
     </details>
   );
 }

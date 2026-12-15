@@ -138,7 +138,7 @@ function connectionStringFor(database: string): string {
 /** A reference version whose every text carries `label`, so a wrong version shows as wrong words. */
 async function insertReference(
   client: Client,
-  opts: { organizationId?: string; drillId: string; label: string; active?: boolean; lineageId?: string; version?: number; supersedes?: string | null; bare?: boolean; contact?: string; authorization?: boolean },
+  opts: { organizationId?: string; drillId: string; label: string; active?: boolean; lineageId?: string; version?: number; supersedes?: string | null; bare?: boolean; contact?: string; authorization?: boolean; rules?: 'all' | 'rewarm_only' | 'own_only' },
 ): Promise<void> {
   const organizationId = opts.organizationId ?? ORG_A;
   const { drillId, label } = opts;
@@ -167,12 +167,16 @@ async function insertReference(
       [organizationId, drillId],
     );
   }
+  // 'rewarm_only' is the seed's 29-drill case: the re-warm line is its only rule.
+  const rules = opts.rules ?? 'all';
   await client.query(
     `insert into pilot.drill_stop_rules (organization_id, stop_rule_id, drill_id, ordinal, condition_text, scope, rule_kind)
-     values ($1, $2 || '-1', $2, 1, $3 || ' stop when the guard drops [A2-070].', 'drill_specific', 'safety'),
-            ($1, $2 || '-2', $2, 2, $4, 'universal', 'warmup_decay'),
-            ($1, $2 || '-3', $2, 3, $3 || ' stop the set when it stops sharpening.', 'drill_specific', 'warmup_decay')`,
-    [organizationId, drillId, label, REWARM],
+     select $1, $2 || '-' || r.ordinal, $2, r.ordinal, r.text, r.scope, r.kind
+       from (values (1, $3 || ' stop when the guard drops [A2-070].', 'drill_specific', 'safety'),
+                    (2, $4, 'universal', 'warmup_decay'),
+                    (3, $3 || ' stop the set when it stops sharpening.', 'drill_specific', 'warmup_decay')) as r(ordinal, text, scope, kind)
+      where ($5 = 'all') or ($5 = 'rewarm_only' and r.ordinal = 2) or ($5 = 'own_only' and r.ordinal <> 2)`,
+    [organizationId, drillId, label, REWARM, rules],
   );
 }
 
@@ -260,7 +264,7 @@ async function seededDatabase(): Promise<Client> {
   await insertAssignment(client, { assignmentId: ASG_PINNED, drillId: OP_V1 });
 
   // Retired by the gym: open work keeps it, finished work does not.
-  await insertReference(client, { drillId: REF_RETIRED, label: 'Retired' });
+  await insertReference(client, { drillId: REF_RETIRED, label: 'Retired', rules: 'own_only' });
   await insertOperational(client, { drillId: OP_RETIRED, referenceDrillId: REF_RETIRED, active: false });
   await insertAssignment(client, { assignmentId: ASG_RETIRED_OPEN, drillId: OP_RETIRED });
   await insertAssignment(client, { assignmentId: ASG_RETIRED_DONE, drillId: OP_RETIRED, status: 'completed' });
@@ -271,7 +275,7 @@ async function seededDatabase(): Promise<Client> {
   await insertAssignment(client, { assignmentId: ASG_WITHDRAWN, drillId: OP_WITHDRAWN });
 
   // Nothing written for level 3, no scale levels.
-  await insertReference(client, { drillId: REF_BARE, label: 'Bare', bare: true });
+  await insertReference(client, { drillId: REF_BARE, label: 'Bare', bare: true, rules: 'rewarm_only' });
   await insertOperational(client, { drillId: OP_BARE, referenceDrillId: REF_BARE });
   await insertAssignment(client, { assignmentId: ASG_BARE, drillId: OP_BARE });
 
@@ -346,6 +350,7 @@ describe('the closed card reads the drill version the instruction opens (real da
       contact_level: 'controlled_sparring',
       requires_coach_authorization: true,
       stop_rules: ['Live stop when the guard drops.', 'Live stop the set when it stops sharpening.'],
+      readiness_at_top: true,
       scale_levels: [
         { level: 'A', is_starting_point: false, contact_level: 'none' },
         { level: 'B', is_starting_point: true, contact_level: 'controlled_sparring' },
@@ -376,6 +381,15 @@ describe('the closed card reads the drill version the instruction opens (real da
   test('nothing written for level 3 and no scale levels: level 3 is empty', async () => {
     const { cards } = await readClosedCards(ORG_A, ORG_A_WORK);
     expect(cards[ASG_BARE]).toMatchObject({ level_three_text: false, scale_levels: [] });
+  });
+
+  test('a drill whose only rule is the re-warm line: no rules on its card, and the flag says its line is at the top', async () => {
+    const { cards, top } = await readClosedCards(ORG_A, ORG_A_WORK);
+    expect(cards[ASG_BARE]).toMatchObject({ stop_rules: [], readiness_at_top: true });
+    expect(top.before_contact).toEqual([REWARM]);
+    // A drill with no re-warm line: the flag is false, never guessed from the top.
+    expect(cards[ASG_RETIRED_OPEN]).toMatchObject({ readiness_at_top: false });
+    expect(cards[ASG_RETIRED_OPEN].stop_rules).toHaveLength(2);
   });
 
   test("another gym's assignment is never read, and its own ids give its own words", async () => {
@@ -427,6 +441,7 @@ describe('parity with the instruction the athlete opens (real database)', () => 
       expect(card.requires_coach_authorization).toBe(Boolean(instruction.drill.requires_coach_authorization));
       const own = instruction.drill.stop_rules.map((rule) => rule.condition_text);
       expect([...card.stop_rules, ...top.before_contact.filter((text) => own.includes(text))].sort()).toEqual([...own].sort());
+      expect(card.readiness_at_top).toBe(instruction.drill.stop_rules.some((rule) => rule.rule_kind === 'warmup_decay' && rule.scope === 'universal'));
       expect(card.scale_levels.map((level) => level.level)).toEqual(instruction.drill.scale_levels.map((level) => level.scale_level));
     }
   });

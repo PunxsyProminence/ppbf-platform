@@ -44,6 +44,8 @@ export interface ClosedCardLines {
   requires_coach_authorization: boolean;
   /** The drill's own stop rules for its card, in checklist order. */
   stop_rules: string[];
+  /** The drill has a readiness line, said once at the top instead of on its card. */
+  readiness_at_top: boolean;
   scale_levels: ClosedCardScaleLevel[];
   /** Whether common errors, corrections or what to avoid has anything written. */
   level_three_text: boolean;
@@ -141,15 +143,19 @@ export async function readClosedCards(organizationId: string, work: readonly Clo
 
   for (const card of row?.cards ?? []) {
     const stopRules: string[] = [];
+    let readinessAtTop = false;
     for (const rule of card.rules) {
       const text = stripGroundingClaimTags(rule.text);
-      if (rule.kind === READINESS && rule.scope === 'universal') addReadiness(text);
-      else stopRules.push(text);
+      if (rule.kind === READINESS && rule.scope === 'universal') {
+        addReadiness(text);
+        readinessAtTop = true;
+      } else stopRules.push(text);
     }
     cards[card.assignment_id] = {
       contact_level: card.contact_level,
       requires_coach_authorization: Boolean(card.requires_coach_authorization),
       stop_rules: stopRules,
+      readiness_at_top: readinessAtTop,
       scale_levels: card.scale_levels.map((level) => ({
         level: level.level,
         is_starting_point: Boolean(level.is_starting_point),

@@ -1,10 +1,34 @@
 # RH-1 plan: the workout's steps start closed and open in place
 
-Plan only. Nothing is built before a comment starting "OVERWATCH: GO".
+Overwatch gave GO with changes on 2026-12-14 (a PR comment starting "OVERWATCH: GO, with the changes below"). Section 0 says what changed and how PR a builds it; where it differs from sections 1 to 7, section 0 wins. Sections 1 to 7 are the plan as first posted.
 
 Brief: section "RH-1" of `docs/lane-briefs/WAVE7_2026-12-14.md` (branch `overwatch/lane-briefs`), read with "Every lane" (WAVE3), "Every lane, added" (WAVE5) and the house rules at the top of WAVE6. Source rule for the levels: the owner's words of 2026-12-14 quoted in that brief, which replace the three-level limit of OD-2026-09-19-001 with five fixed levels; the rest of that ruling holds.
 
 Facts were read at origin/main `470ea38718d28b2b749c557be6fb8d8690f761d3`. Paths are under `apps/web`. Labels: OBSERVED (read in code or data, with file:line), INFERRED, UNVERIFIED.
+
+## 0. Overwatch's GO, and how PR a builds it
+
+**Q1, the readiness lines.** Neither A nor B. The server decides and sends two lists. A drill's own `warmup_decay` rule with stored scope `universal` (the re-warm line, 63 seed drills) goes to the top once, under "Before contact or maximal effort", whatever the number of steps that have it: no counting, no step numbers beside it. "Stop the set when the work stops sharpening position ..." (`drill_specific`, 5 drills) stays on its own closed card. Both stay in level 2 of their own drill. Built: `src/server/pilot/drillClosedCard.ts` puts the first into `top.before_contact` and the second into the card's `stop_rules`; each card says `readiness_at_top` when its line went up. The view keeps leaving the scope label out (R3).
+
+**Q2.** A drill with no library instruction says: "There are no library instructions for this drill. Ask your coach how to run it." Never "No stop rules are recorded" there.
+
+**Q3.** Lines not read: each card says "The stop rules for this drill, and whether it needs coach authorization, could not be read. Ask your coach how to run it."; the top says "The stop rules for every drill could not be read." An answer **without** the `closed_cards` key counts as not read, as null does.
+
+**Changes, as built in PR a**
+1. A drill with no rule of its own on the card says "No stop rules of its own. The ones at the top apply to it." when rules do stand at the top for it: its own re-warm line went up (`readiness_at_top`), or a gym rule covers its contact level. DrillDetail's "No stop rules are recorded for this drill." only when nothing at the top applies.
+2. The gym's rules are their own list in the answer (`top.every_drill`), read in the same statement, so a Floor with only typed or gym-written work still shows them.
+3. Level 2 does not wait for the drill read and does not fail with it: the row's own line and cues, the dose, the status and "Log completion" are drawn at once; only the library text says "Loading the drill…" or "The drill did not load ..." with "Try again". A read with no answer in 15 seconds counts as failed (`components/drills/useDrillLevelState.ts`).
+4. "Log completion" is in level 2 of every card that has it today, typed steps included. A typed step always has "Do it".
+5. Open levels are kept outside the Floor: `src/lib/openWorkCards.ts`, this tab's sessionStorage, ids and levels only, for one athlete; another athlete's read gets nothing; `clearRoleSession` forgets it (sign-out and a refused session). Tested the real way: the workspace is taken down, the row changes as a log changes it, the workspace is drawn again.
+6. Whether level 3 has anything is known before any read: `level_three_text` per drill in the same statement (common errors, corrections, what to avoid, by `isNotWritten`, the open card's rule) plus the scale levels (`hasLevelThree`, `src/lib/drillLevels.ts`). When the lines were not read, "Fix it, scale it" is offered.
+7. Contact on the closed card is the step's own, as the coach entered it. Where the drill's differs: "Drill's contact level: X". Where the chosen scale level's differs: "Contact at <level>: X".
+8. "What it is for" in level 2 is the row's own line (`d.focus`) when it has one, the library's otherwise.
+9. Named UI changes: the status word, frequency and due date leave the card face for level 2.
+10. No step note for the athlete: the server sends none (STEPNOTE-1), and the card no longer draws one if it were sent.
+
+PR b (coach page) takes 11 (name the opened older version and say issuing gives the newest when the gym can run it) and 12 (the typed text beside a drill, with the prescription).
+
+**Corrections to the plan below.** The pg suites do run in this container (embedded Postgres): `npm run -s test:migrations:drill-closed-card` ran here, so "CAN'T here" in section 7 is wrong; each suite was also seen failing against mutants. The controls are "Do it" and "Fix it, scale it" (labels "Do it: <step N, name>"), not "Open ..."/"Close ...". Files beyond section 6's list: `src/lib/drillLevels.ts`, `src/lib/openWorkCards.ts`, `components/drills/useDrillLevelState.ts`, `components/roleSession.ts` (one call), `package.json` (the suite's script), and their tests.
 
 ## 1. The brief's facts, checked at origin/main
 

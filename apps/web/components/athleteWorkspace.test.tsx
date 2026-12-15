@@ -25,6 +25,7 @@ import AthleteWorkspace, { SMART_GOAL_CATEGORIES } from './AthleteWorkspace';
 import { ASK_SHADOW_HELP_LINE, ASK_SHADOW_SAFESPORT_LINE, ASK_SHADOW_SENT_LINE } from './askShadowWords';
 import { formatGymStamp, gymDayIso } from '@/src/lib/gymTime';
 import { IssuedWorkoutsUnreadableError } from '@/src/lib/issuedWorkouts';
+import { clearRoleSession } from './roleSession';
 
 type FetchCall = { url: string; method: string; body: Record<string, unknown> };
 
@@ -86,6 +87,10 @@ let storedAssignments: Array<Record<string, unknown>> = [];
 /** The `workouts` the assignments read sends beside its items (lane P7c).
  * Undefined leaves the key out, as an older server's answer would. */
 let storedWorkouts: unknown;
+/** The closed cards' lines the athlete's read sends (lane RH-1). Undefined leaves the key out. */
+let storedClosedCards: unknown;
+/** How GET /api/pilot/progression/drill-instruction answers, per assignment id (RH-1). Unset: nothing to open. */
+let instructionAnswer: ((assignmentId: string) => Promise<Response>) | null = null;
 /**
  * W-D2: what /api/pilot/drill-library answers for an athlete -- the reference
  * drills this gym has adopted, already filtered and projected by the server.
@@ -196,14 +201,21 @@ function openSurface(): string {
 }
 
 /**
- * The work on the Floor, in the order drawn. Read off each card's Log
- * completion link -- every open card has one -- because other panels on the
- * page draw level-4 headings of their own.
+ * The work on the Floor, in the order drawn. Read off each card's "Do it"
+ * control -- every open card has one, and Log completion is inside it (RH-1) --
+ * because other panels on the page draw level-4 headings of their own.
  */
 function floorWorkTitles(): string[] {
   return screen
-    .getAllByRole('link', { name: /^Log completion: / })
-    .map((link) => (link.getAttribute('aria-label') ?? '').replace('Log completion: ', ''));
+    .getAllByRole('button', { name: /^Do it: / })
+    .map((button) => (button.getAttribute('aria-label') ?? '').replace('Do it: ', ''));
+}
+
+/** Opens a Floor card to level 2 ("Do it"), as an athlete does (RH-1). */
+function openFloorCard(label: string): HTMLElement {
+  const button = screen.getByRole('button', { name: `Do it: ${label}` });
+  if (button.getAttribute('aria-expanded') !== 'true') fireEvent.click(button);
+  return button;
 }
 
 /** One coach-assigned row as GET /api/pilot/progression/assignments returns it. */
@@ -278,6 +290,9 @@ beforeEach(() => {
   sessionUpdateDrops = false;
   storedAssignments = [];
   storedWorkouts = undefined;
+  storedClosedCards = undefined;
+  instructionAnswer = null;
+  window.sessionStorage.clear();
   storedReferenceDrills = [];
   storedShadowObservations = [];
   storedReferenceDrillDetails = {};
@@ -478,7 +493,12 @@ beforeEach(() => {
       return jsonResponse({
         items: storedAssignments,
         ...(storedWorkouts === undefined ? {} : { workouts: storedWorkouts }),
+        ...(storedClosedCards === undefined ? {} : { closed_cards: storedClosedCards }),
       });
+    }
+    if (url.includes('/api/pilot/progression/drill-instruction')) {
+      const assignmentId = decodeURIComponent(url.split('assignment_id=')[1] ?? '');
+      return instructionAnswer ? instructionAnswer(assignmentId) : jsonResponse({ assignment_id: assignmentId, assigned_by: 'Coach', state: 'unavailable' });
     }
     // W-D2: the Learn surface reads the reference library, not the operational
     // drill list. Matched BEFORE any bare /api/pilot/drills branch would be,
@@ -2922,11 +2942,11 @@ describe('an issued workout keeps its shape on the Floor', () => {
   /** What a card's two links call its work: a step is named with its number. */
   const linkLabel = (title: string) => (STEP_OF[title] ? `Step ${STEP_OF[title]}, ${title}` : title);
 
-  /** The card of one piece of work, found from its heading; it must hold that work's own log link. */
+  /** The card of one piece of work, found from its heading; it must hold that work's own "Do it" control. */
   function cardOf(grid: HTMLElement, title: string): HTMLElement {
     const card = within(grid).getByRole('heading', { name: title }).closest('div.mat-leather--raised') as HTMLElement;
-    expect(within(card).getAllByRole('link', { name: /^Log completion: / })).toHaveLength(1);
-    expect(within(card).getByRole('link', { name: `Log completion: ${linkLabel(title)}` })).toBeTruthy();
+    expect(within(card).getAllByRole('button', { name: /^Do it: / })).toHaveLength(1);
+    expect(within(card).getByRole('button', { name: `Do it: ${linkLabel(title)}` })).toBeTruthy();
     return card;
   }
 
@@ -2959,22 +2979,26 @@ describe('an issued workout keeps its shape on the Floor', () => {
     expect(floorWorkTitles()).toEqual(['Shadowbox', 'Step 2, Skip Rope', 'Step 5, Jab Ladder', 'Step 7, Body Sparring', 'Heavy Bag']);
   });
 
-  test('each step says its number, then exactly: the scale level when the coach set one, the contact level as written, and the note', async () => {
+  test('each step says its number and the contact level as written closed; the scale level when the coach set one open; never a step note', async () => {
     await openFloorWith(WORK, [WORKOUT]);
     const grid = await floorGrid('Technical Tuesday');
-    const lines = (title: string) => within(cardOf(grid, title)).getByTestId('step-notes').textContent;
 
     expect(within(cardOf(grid, 'Skip Rope')).getByText('Step 2')).toBeTruthy();
-    expect(lines('Skip Rope')).toBe('Scale: Easier (A)Contact: No contactNote: Easy pace.');
+    expect(within(cardOf(grid, 'Skip Rope')).getByText('Contact: No contact')).toBeTruthy();
+    expect(within(cardOf(grid, 'Skip Rope')).queryByText('Scale: Easier (A)')).toBeNull();
+    openFloorCard('Step 2, Skip Rope');
+    expect(within(cardOf(grid, 'Skip Rope')).getByText('Scale: Easier (A)')).toBeTruthy();
+    // A step note is written for coaches: the server sends an athlete none (STEPNOTE-1), and one sent anyway is not drawn.
+    expect(cardOf(grid, 'Skip Rope').textContent).not.toContain('Easy pace.');
     // A level the coach left open is not shown and nothing stands in for it.
+    openFloorCard('Step 5, Jab Ladder');
     expect(within(cardOf(grid, 'Jab Ladder')).getByText('Step 5')).toBeTruthy();
-    expect(lines('Jab Ladder')).toBe('Contact: Light technical contact');
-    expect(within(cardOf(grid, 'Body Sparring')).getByText('Step 7')).toBeTruthy();
-    expect(lines('Body Sparring')).toBe('Scale: Harder (C)Contact: Controlled sparringNote: Two rounds.\nCoach watching.');
+    expect(within(cardOf(grid, 'Jab Ladder')).getByText('Contact: Light technical contact')).toBeTruthy();
+    expect(cardOf(grid, 'Jab Ladder').textContent).not.toMatch(/Scale:/);
+    expect(within(cardOf(grid, 'Body Sparring')).getByText('Contact: Controlled sparring')).toBeTruthy();
     // Work that is a step of no workout carries no step lines at all.
-    expect(within(cardOf(grid, 'Shadowbox')).queryByTestId('step-notes')).toBeNull();
-    expect(cardOf(grid, 'Shadowbox').textContent).not.toMatch(/Step \d/);
-    expect(within(grid).getAllByTestId('step-notes')).toHaveLength(3);
+    openFloorCard('Shadowbox');
+    expect(cardOf(grid, 'Shadowbox').textContent).not.toMatch(/Step \d|Contact:|Scale:|Note:/);
   });
 
   test('the contact level is shown and nothing is said about it: a sparring step has no alert or badge, and is opened and logged like any other', async () => {
@@ -2985,11 +3009,15 @@ describe('an issued workout keeps its shape on the Floor', () => {
     // Nothing on the grid is an alert, and the card carries no badge or tooltip.
     expect(within(grid).queryByRole('alert')).toBeNull();
     expect(sparring.querySelector('.alert, .badge, [title]')).toBeNull();
-    // Its whole text: its step, its name, its status, the three lines, its
-    // details toggle (the row carries a description, WO-N5-03), its two links.
+    // Its whole closed text: its step, its name, its contact level, the stop
+    // rules line (this answer carries none, so it says they were not read),
+    // and its two controls (RH-1).
     expect(sparring.textContent).toBe(
-      'Step 7Body SparringassignedScale: Harder (C)Contact: Controlled sparringNote: Two rounds.\nCoach watching.Show detailsOpen drillLog completion',
+      'Step 7Body SparringContact: Controlled sparringThe stop rules for this drill, and whether it needs coach authorization, could not be read. Ask your coach how to run it.Do itFix it, scale it',
     );
+    fireEvent.click(within(sparring).getByRole('button', { name: 'Fix it, scale it: Step 7, Body Sparring' }));
+    expect(within(grid).queryByRole('alert')).toBeNull();
+    expect(sparring.querySelector('.alert, .badge, [title]')).toBeNull();
     expect(within(sparring).getByRole('link', { name: 'Open drill: Step 7, Body Sparring' }).getAttribute('href'))
       .toBe('/athlete/progression-intelligence?assignment=as-w3&intent=instruction');
     expect(within(sparring).getByRole('link', { name: 'Log completion: Step 7, Body Sparring' }).getAttribute('href'))
@@ -3002,6 +3030,10 @@ describe('an issued workout keeps its shape on the Floor', () => {
     await floorGrid('Technical Tuesday');
 
     expect(floorWorkTitles()).toEqual(['Shadowbox', 'Step 2, Skip Rope', 'Step 5, Skip Rope', 'Step 7, Body Sparring', 'Heavy Bag']);
+    for (const title of ['Shadowbox', 'Step 2, Skip Rope', 'Step 5, Skip Rope']) {
+      openFloorCard(title);
+      fireEvent.click(screen.getByRole('button', { name: `Fix it, scale it: ${title}` }));
+    }
     expect(screen.getByRole('link', { name: 'Open drill: Step 2, Skip Rope' }).getAttribute('href')).toContain('assignment=as-w1&');
     expect(screen.getByRole('link', { name: 'Open drill: Step 5, Skip Rope' }).getAttribute('href')).toContain('assignment=as-w2&');
     expect(screen.getByRole('link', { name: 'Open drill: Shadowbox' })).toBeTruthy();
@@ -3011,8 +3043,11 @@ describe('an issued workout keeps its shape on the Floor', () => {
     await openFloorWith(WORK, [WORKOUT]);
     const grid = await floorGrid('Technical Tuesday');
 
+    // Closed: the time or the reps. Open: the dose and the status, as before.
     expect(within(cardOf(grid, 'Skip Rope')).getByText('5 min')).toBeTruthy();
     const ladder = cardOf(grid, 'Jab Ladder');
+    expect(within(ladder).getByText('20 reps')).toBeTruthy();
+    openFloorCard('Step 5, Jab Ladder');
     expect(within(ladder).getByText('20')).toBeTruthy();
     expect(within(ladder).getByText('in progress')).toBeTruthy();
   });
@@ -3074,7 +3109,7 @@ describe('an issued workout keeps its shape on the Floor', () => {
     // Inside it: the heading, both block names, and the three steps -- only those.
     expect(within(panel).getByTestId('floor-issued-workout')).toBeTruthy();
     expect(headings(panel)).toEqual(['h4: Technical Tuesday', 'h5: Warm-up', 'h6: Skip Rope', 'h5: Main work', 'h6: Jab Ladder', 'h6: Body Sparring']);
-    expect(within(panel).getAllByRole('link', { name: /^Log completion: / })).toHaveLength(3);
+    expect(within(panel).getAllByRole('button', { name: /^Do it: / })).toHaveLength(3);
     // The work in no workout stands on the grid itself, before and after the
     // panel, so the panel's edge is where the workout ends.
     expect(cardsDirectlyIn(grid)).toEqual(['Shadowbox', 'Heavy Bag']);
@@ -3178,6 +3213,8 @@ describe('the Floor is the work a coach assigned', () => {
     const titles = floorWorkTitles();
     // Not re-ranked: in_progress came first from the API, so it stays first.
     expect(titles).toEqual(['Slip drill', 'Jab-cross on the bag']);
+    openFloorCard('Slip drill');
+    openFloorCard('Jab-cross on the bag');
     expect(screen.getByText('in progress')).toBeTruthy();
     expect(screen.getByText('assigned')).toBeTruthy();
   });
@@ -3198,6 +3235,11 @@ describe('the Floor is the work a coach assigned', () => {
     openTab('Floor');
 
     const dosed = (await screen.findByRole('heading', { level: 4, name: 'Jab-cross on the bag' })).closest('div.mat-leather--raised') as HTMLElement;
+    // Closed: the time and the reps. Open: every figure the coach set (RH-1).
+    expect(within(dosed).getByText('12 min · 30 reps')).toBeTruthy();
+    expect(within(dosed).queryByText('3x/week')).toBeNull();
+    openFloorCard('Jab-cross on the bag');
+    openFloorCard('Slip drill');
     expect(within(dosed).getByText('30')).toBeTruthy();
     expect(within(dosed).getByText('12 min')).toBeTruthy();
     expect(within(dosed).getByText('3x/week')).toBeTruthy();
@@ -3218,6 +3260,10 @@ describe('the Floor is the work a coach assigned', () => {
     await renderWorkspace();
     openTab('Floor');
 
+    await screen.findByRole('button', { name: 'Do it: Jab-cross on the bag' });
+    openFloorCard('Jab-cross on the bag');
+    fireEvent.click(screen.getByRole('button', { name: 'Fix it, scale it: Jab-cross on the bag' }));
+    openFloorCard('Coach note work');
     const open = await screen.findByRole('link', { name: 'Open drill: Jab-cross on the bag' });
     expect(open.getAttribute('href')).toBe('/athlete/progression-intelligence?assignment=as-1&intent=instruction');
     expect(screen.getByRole('link', { name: 'Log completion: Jab-cross on the bag' }).getAttribute('href'))
@@ -3294,100 +3340,315 @@ describe('the Floor is the work a coach assigned', () => {
 // already carries -- what the drill is for and its coaching cues -- and
 // nothing else. Cards open independently (N5-03-Q1 A); the two
 // links stay usable either way; nothing new is read or written.
-describe('a Floor card opens in place to its own details', () => {
+// Lane RH-1 (the owner's request of 2026-12-14; Overwatch GO on #2798): every
+// Floor card starts closed and opens in place, level by level. Closed, it keeps
+// what must never be hidden: the name, the time or reps, the contact level, the
+// sign-off and the drill's own stop rules. "Do it" draws the dose, the row's own
+// line and "Log completion" at once, and the library's text once its one read
+// answers. The gym's rules and the re-warm line are said once, at the top.
+describe('a Floor card starts closed and opens in place, level by level (RH-1)', () => {
+  const REWARM = 'Re-warm before contact after twenty minutes idle.';
+  const GYM_RULE = 'Stop the drill for any injury.';
   const LONG = `${'Keep the rear hand home and turn the hip through. '.repeat(40)}End of instruction.`;
 
-  async function openFloorWith(work: Array<Record<string, unknown>>) {
+  const lines = (overrides: Record<string, unknown> = {}) => ({
+    contact_level: 'light_technical',
+    requires_coach_authorization: false,
+    stop_rules: ['Stop when the guard drops.'],
+    readiness_at_top: false,
+    scale_levels: [],
+    level_three_text: true,
+    ...overrides,
+  });
+  const top = (overrides: Record<string, unknown> = {}) => ({
+    every_drill: [{ text: GYM_RULE, contact_levels: null }],
+    before_contact: [REWARM],
+    ...overrides,
+  });
+
+  /** The drill-instruction answer for an athlete, as the route sends it. */
+  const libraryDrill = (assignmentId: string) => jsonResponse({
+    assignment_id: assignmentId,
+    assigned_by: 'Coach',
+    state: 'available',
+    audience: 'athlete',
+    drill: {
+      name: 'Jab Ladder',
+      purpose: 'Library purpose.',
+      setup: 'Partner holds one mitt.',
+      execution: 'Step in behind the jab.\n\nBring the hand home.',
+      contact_level: 'light_technical',
+      requires_coach_authorization: false,
+      cues: ['Library cue'],
+      what_good_looks_like: 'Hand home before the next beat',
+      what_bad_looks_like: 'Hand drops on the way back',
+      common_errors: 'Pawing the jab',
+      corrections: 'Slow the tempo',
+      scale_levels: [
+        { scale_level: 'A', is_starting_point: false, demand_description: 'Half pace, no partner.', constraint_applied: '', contact_level: 'none', coach_watch_point: '' },
+        { scale_level: 'B', is_starting_point: true, demand_description: 'The drill as designed.', constraint_applied: '', contact_level: 'light_technical', coach_watch_point: '' },
+      ],
+      stop_rules: [
+        { ordinal: 1, condition_text: 'Stop when the guard drops.', scope: 'drill_specific', rule_kind: 'safety', origin: 'drill' },
+        { ordinal: 2, condition_text: REWARM, scope: 'universal', rule_kind: 'warmup_decay', origin: 'drill' },
+      ],
+      universal_stop_rules: [],
+    },
+  });
+
+  const instructionReads = () => fetchCalls.filter((call) => call.url.includes('/api/pilot/progression/drill-instruction')).length;
+  const doIt = (label: string) => screen.getByRole('button', { name: `Do it: ${label}` });
+  const cardOf = (label: string) => doIt(label).closest('div.mat-leather--raised') as HTMLElement;
+  const settle = () => act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  async function openFloorWith(work: Array<Record<string, unknown>>, closedCards: unknown, firstLabel = String(work[0].drill_display_name)) {
     storedAssignments = work;
+    storedClosedCards = closedCards;
     await renderWorkspace();
     openTab('Floor');
-    await screen.findByRole('link', { name: `Log completion: ${String(work[0].drill_display_name)}` });
+    await screen.findByRole('button', { name: `Do it: ${firstLabel}` });
   }
 
-  const toggle = (name: string) => screen.getByRole('button', { name: new RegExp(`^(Show|Hide) details: ${name}$`) });
-
-  test('collapsed by default; opening shows the description and cues the row carries', async () => {
-    await openFloorWith([
-      assignment({ drill_display_name: 'Jab Ladder', drill_display_description: 'Jab from range, step in.', drill_cues: ['Chin down', 'Hand home'], completion_percentage: 40 }),
-    ]);
-    const button = toggle('Jab Ladder');
-    expect(button.textContent).toBe('Show details');
-    expect(button.getAttribute('aria-expanded')).toBe('false');
-    expect(screen.queryByText('Jab from range, step in.')).toBeNull();
-
-    fireEvent.click(button);
-    expect(button.textContent).toBe('Hide details');
-    expect(button.getAttribute('aria-expanded')).toBe('true');
-    const details = document.getElementById(button.getAttribute('aria-controls') ?? '') as HTMLElement;
-    expect(details).toBeTruthy();
-    expect(within(details).getByText('What it is for')).toBeTruthy();
-    expect(within(details).getByText('Jab from range, step in.')).toBeTruthy();
-    expect(within(details).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Chin down', 'Hand home']);
-    // Only the instructions: no completion figure is drawn here.
-    expect(details.textContent).toBe('What it is forJab from range, step in.Coaching cuesChin downHand home');
-
-    fireEvent.click(button);
-    expect(button.getAttribute('aria-expanded')).toBe('false');
-    expect(screen.queryByText('Jab from range, step in.')).toBeNull();
+  test('closed: the name, time and reps, contact, sign-off and its own stop rules; nothing else, and nothing read', async () => {
+    await openFloorWith(
+      [assignment({ drill_display_name: 'Jab Ladder', drill_display_description: 'Row focus.', duration_minutes: 12, rep_count: 30 })],
+      { cards: { 'as-1': lines({ requires_coach_authorization: true }) }, top: top() },
+    );
+    const card = cardOf('Jab Ladder');
+    expect(card.textContent).toBe(
+      'Jab Ladder12 min · 30 repsContact: Light technical contactCoach authorization requiredStop rulesStop when the guard drops.Do itFix it, scale it',
+    );
+    expect(doIt('Jab Ladder').getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('link', { name: 'Log completion: Jab Ladder' })).toBeNull();
+    expect(instructionReads()).toBe(0);
   });
 
-  test('two cards open independently, so both can be read at once', async () => {
-    await openFloorWith([
-      assignment({ assignment_id: 'as-a', drill_display_name: 'Jab Ladder', drill_display_description: 'First drill text.' }),
-      assignment({ assignment_id: 'as-b', drill_display_name: 'Slip Line', drill_display_description: 'Second drill text.' }),
-    ]);
-    fireEvent.click(toggle('Jab Ladder'));
+  test('"Do it" draws the dose, the row line and Log completion at once, the library text once read, and reads once', async () => {
+    let answer: (response: Response) => void = () => {};
+    instructionAnswer = () => new Promise<Response>((resolve) => { answer = resolve; });
+    await openFloorWith(
+      [assignment({ drill_display_name: 'Jab Ladder', drill_display_description: 'Row focus.', rep_count: 30 })],
+      { cards: { 'as-1': lines() }, top: top() },
+    );
+    fireEvent.click(doIt('Jab Ladder'));
+    // Before the read answers: what the row carries, and the log action.
+    expect(screen.getByRole('link', { name: 'Log completion: Jab Ladder' }).getAttribute('href')).toBe(
+      '/athlete/progression-intelligence?assignment=as-1&intent=log',
+    );
+    expect(within(cardOf('Jab Ladder')).getByText('Row focus.')).toBeTruthy();
+    expect(within(cardOf('Jab Ladder')).getByText('Loading the drill…')).toBeTruthy();
+    expect(instructionReads()).toBe(1);
+
+    await act(async () => {
+      answer(libraryDrill('as-1'));
+      await Promise.resolve();
+    });
+    const card = cardOf('Jab Ladder');
+    await within(card).findByText('Partner holds one mitt.');
+    expect(within(card).queryByText('Loading the drill…')).toBeNull();
+    // The row's own line wins over the library's (Overwatch change 8); the library's cues fill an empty row.
+    expect(within(card).queryByText('Library purpose.')).toBeNull();
+    expect(within(card).getByText('Library cue')).toBeTruthy();
+    expect(within(card).getByText('Hand home before the next beat')).toBeTruthy();
+    // The re-warm line stays in level 2 of its own drill.
+    expect(within(card).getByText(REWARM)).toBeTruthy();
+    // Level 3 is not drawn until it is asked for.
+    expect(within(card).queryByText('Pawing the jab')).toBeNull();
+
+    // Closing and opening again reads nothing new.
+    fireEvent.click(doIt('Jab Ladder'));
+    expect(within(cardOf('Jab Ladder')).queryByText('Partner holds one mitt.')).toBeNull();
+    fireEvent.click(doIt('Jab Ladder'));
+    expect(within(cardOf('Jab Ladder')).getByText('Partner holds one mitt.')).toBeTruthy();
+    expect(instructionReads()).toBe(1);
+  });
+
+  test('"Fix it, scale it" opens errors, corrections, what to avoid and the other scale levels, and closing level 2 closes it', async () => {
+    instructionAnswer = async (id) => libraryDrill(id);
+    await openFloorWith([assignment({ drill_display_name: 'Jab Ladder' })], { cards: { 'as-1': lines() }, top: top() });
+    const fix = screen.getByRole('button', { name: 'Fix it, scale it: Jab Ladder' });
+    fireEvent.click(fix);
+    expect(fix.getAttribute('aria-expanded')).toBe('true');
+    expect(doIt('Jab Ladder').getAttribute('aria-expanded')).toBe('true');
+    const card = cardOf('Jab Ladder');
+    await within(card).findByText('Pawing the jab');
+    expect(within(card).getByText('Slow the tempo')).toBeTruthy();
+    expect(within(card).getByText('Hand drops on the way back')).toBeTruthy();
+    expect(card.textContent).toContain('Half pace, no partner.');
+    expect(screen.getByRole('link', { name: 'Open drill: Jab Ladder' }).getAttribute('href')).toBe(
+      '/athlete/progression-intelligence?assignment=as-1&intent=instruction',
+    );
+    fireEvent.click(doIt('Jab Ladder'));
+    expect(fix.getAttribute('aria-expanded')).toBe('false');
+    expect(within(cardOf('Jab Ladder')).queryByText('Pawing the jab')).toBeNull();
+  });
+
+  test('a drill with nothing for level 3 offers no "Fix it, scale it", known before anything is read', async () => {
+    await openFloorWith(
+      [assignment({ drill_display_name: 'Bare Drill' })],
+      { cards: { 'as-1': lines({ level_three_text: false, scale_levels: [] }) }, top: top() },
+    );
+    expect(screen.queryByRole('button', { name: /Fix it, scale it/ })).toBeNull();
+    expect(instructionReads()).toBe(0);
+  });
+
+  test('the 29-drill case: its only rule is the re-warm line, so the card says the top applies and the top block says it once', async () => {
+    await openFloorWith(
+      [
+        assignment({ assignment_id: 'as-a', drill_display_name: 'Conditioned Sparring' }),
+        assignment({ assignment_id: 'as-b', drill_display_name: 'Partner Slips' }),
+      ],
+      {
+        cards: {
+          'as-a': lines({ stop_rules: [], readiness_at_top: true, contact_level: 'controlled_sparring', requires_coach_authorization: true }),
+          'as-b': lines({ stop_rules: [], readiness_at_top: true }),
+        },
+        top: top({ every_drill: [] }),
+      },
+    );
+    for (const name of ['Conditioned Sparring', 'Partner Slips']) {
+      expect(within(cardOf(name)).getByText('No stop rules of its own. The ones at the top apply to it.')).toBeTruthy();
+      expect(cardOf(name).textContent).not.toContain('No stop rules are recorded');
+      expect(cardOf(name).textContent).not.toContain(REWARM);
+    }
+    const safety = screen.getByRole('region', { name: 'Safety' });
+    expect(within(safety).getByText('Before contact or maximal effort')).toBeTruthy();
+    expect(within(safety).getAllByText(REWARM)).toHaveLength(1);
+    // Once in all: no step number beside it, and never under a drill's heading.
+    expect(screen.getAllByText(REWARM)).toHaveLength(1);
+    expect(safety.textContent).not.toMatch(/Step \d/);
+  });
+
+  test("a drill with no rule of its own and none at the top says DrillDetail's sentence", async () => {
+    await openFloorWith(
+      [assignment({ drill_display_name: 'Quiet Drill' })],
+      { cards: { 'as-1': lines({ stop_rules: [] }) }, top: { every_drill: [], before_contact: [] } },
+    );
+    expect(within(cardOf('Quiet Drill')).getByText('No stop rules are recorded for this drill.')).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Safety' })).toBeNull();
+  });
+
+  test('an answer without the closed lines: each card says the rules and the sign-off are not known, and the top says so', async () => {
+    await openFloorWith([assignment({ drill_display_name: 'Body Sparring' })], undefined);
+    const card = cardOf('Body Sparring');
+    expect(within(card).getByText(
+      'The stop rules for this drill, and whether it needs coach authorization, could not be read. Ask your coach how to run it.',
+    )).toBeTruthy();
+    expect(screen.getByText('The stop rules for every drill could not be read.')).toBeTruthy();
+    // Not known is never drawn as "not required" or "none".
+    expect(screen.queryByText('Coach authorization required')).toBeNull();
+    expect(card.textContent).not.toMatch(/No stop rules/);
+    // Whether level 3 is empty is not known either: it is offered.
+    expect(screen.getByRole('button', { name: 'Fix it, scale it: Body Sparring' })).toBeTruthy();
+  });
+
+  test("a Floor with only typed work still shows the gym's rule, and opening a typed card reads nothing", async () => {
+    await openFloorWith(
+      [assignment({ drill_id: null, drill_display_name: 'Typed Work', drill_display_description: '', drill_description: 'Three rounds as the coach wrote it.' })],
+      { cards: {}, top: top({ before_contact: [] }) },
+    );
+    expect(within(screen.getByRole('region', { name: 'Safety' })).getByText(GYM_RULE)).toBeTruthy();
+    // A typed card has no drill: no stop-rule sentence of its own, no library sentence.
+    expect(cardOf('Typed Work').textContent).toBe('Typed WorkDo it');
+    fireEvent.click(doIt('Typed Work'));
+    expect(screen.getByText('Three rounds as the coach wrote it.')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Log completion: Typed Work' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /Open drill/ })).toBeNull();
+    await settle();
+    expect(instructionReads()).toBe(0);
+  });
+
+  test('a drill with no library instructions says so, without a reason, and reads nothing', async () => {
+    await openFloorWith([assignment({ drill_display_name: 'Gym Drill' })], { cards: {}, top: top() });
+    expect(within(cardOf('Gym Drill')).getByText(
+      'There are no library instructions for this drill. Ask your coach how to run it.',
+    )).toBeTruthy();
+    fireEvent.click(doIt('Gym Drill'));
+    await settle();
+    expect(instructionReads()).toBe(0);
+    expect(screen.getByRole('link', { name: 'Log completion: Gym Drill' })).toBeTruthy();
+  });
+
+  test('"Log completion" works while the drill read hangs', async () => {
+    instructionAnswer = () => new Promise<Response>(() => {});
+    await openFloorWith([assignment({ drill_display_name: 'Jab Ladder', drill_display_description: 'Row focus.' })], { cards: { 'as-1': lines() }, top: top() });
+    fireEvent.click(doIt('Jab Ladder'));
+    await settle();
+    expect(screen.getByText('Loading the drill…')).toBeTruthy();
+    const log = screen.getByRole('link', { name: 'Log completion: Jab Ladder' });
+    expect(log.getAttribute('href')).toBe('/athlete/progression-intelligence?assignment=as-1&intent=log');
+    expect(log.closest('[aria-busy="true"], [disabled]')).toBeNull();
+  });
+
+  test('a failed read says the drill did not load and offers Try again; the closed lines and the log action stay', async () => {
+    let calls = 0;
+    instructionAnswer = async (id) => {
+      calls += 1;
+      return calls === 1 ? jsonResponse({ error: 'unavailable' }, false) : libraryDrill(id);
+    };
+    await openFloorWith([assignment({ drill_display_name: 'Jab Ladder' })], { cards: { 'as-1': lines({ requires_coach_authorization: true }) }, top: top() });
+    fireEvent.click(doIt('Jab Ladder'));
+    const card = cardOf('Jab Ladder');
+    await within(card).findByText('The drill did not load. Nothing about your assignment changed — try again in a minute.');
+    expect(within(card).getByText('Coach authorization required')).toBeTruthy();
+    expect(within(card).getByText('Stop when the guard drops.')).toBeTruthy();
+    expect(within(card).getByRole('link', { name: 'Log completion: Jab Ladder' })).toBeTruthy();
+    fireEvent.click(within(card).getByRole('button', { name: 'Try again' }));
+    await within(cardOf('Jab Ladder')).findByText('Partner holds one mitt.');
+    expect(instructionReads()).toBe(2);
+  });
+
+  test('two cards open independently, each control a native button that keeps focus and points at its own level', async () => {
+    instructionAnswer = async (id) => libraryDrill(id);
+    await openFloorWith(
+      [
+        assignment({ assignment_id: 'as-a', drill_display_name: 'Jab Ladder', drill_display_description: 'First drill text.' }),
+        assignment({ assignment_id: 'as-b', drill_display_name: 'Slip Line', drill_display_description: 'Second drill text.' }),
+      ],
+      { cards: { 'as-a': lines(), 'as-b': lines() }, top: top() },
+    );
+    const first = doIt('Jab Ladder');
+    expect(first.tagName).toBe('BUTTON');
+    expect(first.getAttribute('type')).toBe('button');
+    first.focus();
+    fireEvent.click(first);
+    expect(document.activeElement).toBe(first);
     expect(screen.getByText('First drill text.')).toBeTruthy();
     expect(screen.queryByText('Second drill text.')).toBeNull();
-    fireEvent.click(toggle('Slip Line'));
+    fireEvent.click(doIt('Slip Line'));
     expect(screen.getByText('First drill text.')).toBeTruthy();
     expect(screen.getByText('Second drill text.')).toBeTruthy();
-    // Each button points at its own details, by an id no other card shares.
-    const [first, second] = ['Jab Ladder', 'Slip Line'].map((name) => toggle(name).getAttribute('aria-controls') ?? '');
-    expect(first).not.toBe('');
-    expect(first).not.toBe(second);
-    expect(document.getElementById(first)?.textContent).toContain('First drill text.');
-    expect(document.getElementById(second)?.textContent).toContain('Second drill text.');
-    fireEvent.click(toggle('Jab Ladder'));
+    const [a, b] = ['Jab Ladder', 'Slip Line'].map((name) => doIt(name).getAttribute('aria-controls') ?? '');
+    expect(a).not.toBe('');
+    expect(a).not.toBe(b);
+    expect(document.getElementById(a)?.textContent).toContain('First drill text.');
+    fireEvent.click(first);
+    expect(document.activeElement).toBe(first);
     expect(screen.queryByText('First drill text.')).toBeNull();
     expect(screen.getByText('Second drill text.')).toBeTruthy();
+    await settle();
   });
 
-  // jsdom sends no click for Enter or Space; a native button gets both from
-  // the browser, so this pins that it is one, and that focus stays on it.
-  test('the toggle is a native button that keeps focus as it opens and closes', async () => {
-    await openFloorWith([assignment({ drill_display_name: 'Jab Ladder', drill_display_description: 'Keyboard text.' })]);
-    const button = toggle('Jab Ladder');
-    expect(button.tagName).toBe('BUTTON');
-    expect(button.getAttribute('type')).toBe('button');
-    button.focus();
-    fireEvent.click(button);
-    expect(button.getAttribute('aria-expanded')).toBe('true');
-    expect(document.activeElement).toBe(button);
-    fireEvent.click(button);
-    expect(button.getAttribute('aria-expanded')).toBe('false');
-    expect(document.activeElement).toBe(button);
-  });
-
-  // jsdom cannot measure layout, so the class contract is the proof: nothing
-  // clamps, truncates or hides overflow, and an unbroken run of text wraps.
-  test('a long description is shown whole, not cut short, and long unbroken text wraps', async () => {
+  // jsdom cannot measure layout, so the class contract is the proof.
+  test('a long row line is shown whole, not cut short, and long unbroken text wraps', async () => {
     const unbroken = `https://example.org/${'x'.repeat(300)}`;
-    await openFloorWith([assignment({ drill_display_name: 'Jab Ladder', drill_display_description: `${LONG}\n${unbroken}` })]);
-    fireEvent.click(toggle('Jab Ladder'));
+    await openFloorWith([assignment({ drill_display_name: 'Jab Ladder', drill_display_description: `${LONG}\n${unbroken}` })], { cards: {}, top: top() });
+    fireEvent.click(doIt('Jab Ladder'));
     const text = screen.getByText((_, element) => element?.tagName === 'P' && (element.textContent ?? '').startsWith('Keep the rear hand'));
     expect(text.textContent).toBe(`${LONG}\n${unbroken}`);
-    const card = text.closest('div.mat-leather--raised') as HTMLElement;
-    const details = document.getElementById(toggle('Jab Ladder').getAttribute('aria-controls') ?? '') as HTMLElement;
-    for (const element of [text, details, card]) {
+    const card = cardOf('Jab Ladder');
+    const level = document.getElementById(doIt('Jab Ladder').getAttribute('aria-controls') ?? '') as HTMLElement;
+    for (const element of [text, level, card]) {
       expect(element.className).not.toMatch(/truncate|line-clamp|overflow-hidden|max-h-/);
     }
-    expect(text.className).toContain('whitespace-pre-line');
-    expect(details.className).toContain('[overflow-wrap:anywhere]');
+    expect(level.className).toContain('[overflow-wrap:anywhere]');
     expect(card.className).toContain('min-w-0');
   });
 
-  test('two steps on the same drill each name their own toggle', async () => {
+  test('two steps on the same drill each name their own controls', async () => {
     storedWorkouts = [{
       issue_id: 'issue-1',
       athlete_id: 'athlete-001',
@@ -3400,54 +3661,74 @@ describe('a Floor card opens in place to its own details', () => {
         { ordinal: 2, block: 'main_work', scale_level: null, contact_level: 'none', coach_note: null, assignment_id: 'as-s2' },
       ],
     }];
-    storedAssignments = [
-      assignment({ assignment_id: 'as-s1', drill_display_name: 'Jab Ladder', drill_display_description: 'First step text.' }),
-      assignment({ assignment_id: 'as-s2', drill_display_name: 'Jab Ladder', drill_display_description: 'Second step text.' }),
-    ];
-    await renderWorkspace();
-    openTab('Floor');
-    fireEvent.click(await screen.findByRole('button', { name: 'Show details: Step 2, Jab Ladder' }));
+    await openFloorWith(
+      [
+        assignment({ assignment_id: 'as-s1', drill_display_name: 'Jab Ladder', drill_display_description: 'First step text.' }),
+        assignment({ assignment_id: 'as-s2', drill_display_name: 'Jab Ladder', drill_display_description: 'Second step text.' }),
+      ],
+      { cards: {}, top: top() },
+      'Step 1, Jab Ladder',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Do it: Step 2, Jab Ladder' }));
     expect(screen.getByText('Second step text.')).toBeTruthy();
     expect(screen.queryByText('First step text.')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Show details: Step 1, Jab Ladder' }).getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByRole('button', { name: 'Do it: Step 1, Jab Ladder' }).getAttribute('aria-expanded')).toBe('false');
   });
 
-  test('only what the row has is shown, and a row with nothing more offers no toggle', async () => {
-    await openFloorWith([
-      assignment({ assignment_id: 'as-a', drill_display_name: 'Cues Only', drill_display_description: '', drill_description: '', drill_cues: ['Eyes up', null, '  '], completion_percentage: 60 }),
-      assignment({ assignment_id: 'as-b', drill_display_name: 'Bare Row', drill_display_description: '', drill_description: '', drill_cues: null, completion_percentage: 60 }),
-    ]);
-    fireEvent.click(toggle('Cues Only'));
-    const details = document.getElementById(toggle('Cues Only').getAttribute('aria-controls') ?? '') as HTMLElement;
-    expect(details.textContent).toBe('Coaching cuesEyes up');
-    expect(screen.queryByRole('button', { name: /details: Bare Row$/ })).toBeNull();
+  test('a step whose contact differs from the drill and the chosen scale level shows each, named', async () => {
+    storedWorkouts = [{
+      issue_id: 'issue-1',
+      athlete_id: 'athlete-001',
+      template_name: 'Technical Tuesday',
+      template_version: 1,
+      issued_at: '2026-10-11T15:00:00.000Z',
+      issued_by_name: 'Coach J Rivera',
+      steps: [{ ordinal: 1, block: 'main_work', scale_level: 'A', contact_level: 'none', coach_note: null, assignment_id: 'as-1' }],
+    }];
+    await openFloorWith([assignment({ drill_display_name: 'Jab Ladder' })], {
+      cards: { 'as-1': lines({ contact_level: 'light_technical', scale_levels: [{ level: 'A', is_starting_point: false, contact_level: 'controlled_sparring' }] }) },
+      top: top(),
+    }, 'Step 1, Jab Ladder');
+    const card = screen.getByRole('button', { name: 'Do it: Step 1, Jab Ladder' }).closest('div.mat-leather--raised') as HTMLElement;
+    expect(within(card).getByText('Contact: No contact')).toBeTruthy();
+    expect(within(card).getByText("Drill's contact level: Light technical contact")).toBeTruthy();
+    expect(within(card).getByText('Contact at Easier (A): Controlled sparring')).toBeTruthy();
   });
 
-  test('a typed assignment with no drill shows what the coach typed, and a blank display text falls back to it', async () => {
-    await openFloorWith([
-      assignment({ assignment_id: 'as-a', drill_id: null, drill_display_name: 'Typed Work', drill_display_description: '', drill_description: 'Three rounds as the coach wrote it.' }),
-      assignment({ assignment_id: 'as-b', drill_display_name: 'Blank Focus', drill_display_description: '   ', drill_description: 'The words assigned.' }),
-    ]);
-    fireEvent.click(toggle('Typed Work'));
-    fireEvent.click(toggle('Blank Focus'));
-    expect(screen.getByText('Three rounds as the coach wrote it.')).toBeTruthy();
-    expect(screen.getByText('The words assigned.')).toBeTruthy();
-  });
+  test('out to Progress, log, back: the card is still open; another athlete or a sign-out opens nothing', async () => {
+    instructionAnswer = async (id) => libraryDrill(id);
+    await openFloorWith([assignment({ drill_display_name: 'Jab Ladder', drill_display_description: 'Row focus.' })], { cards: { 'as-1': lines() }, top: top() });
+    fireEvent.click(screen.getByRole('button', { name: 'Fix it, scale it: Jab Ladder' }));
+    await within(cardOf('Jab Ladder')).findByText('Pawing the jab');
+    // "Log completion" is a link to the Progress page: the workspace is taken down.
+    expect(screen.getByRole('link', { name: 'Log completion: Jab Ladder' }).getAttribute('href')).toContain('intent=log');
+    const stored = JSON.parse(window.sessionStorage.getItem('ppbf.athlete.openWorkCards') ?? 'null') as { athleteId: string; open: Record<string, number> };
+    expect(stored.open).toEqual({ 'as-1': 3 });
+    // Ids and levels only: nothing about the work.
+    expect(JSON.stringify(stored)).not.toMatch(/Jab|Row focus|guard/);
+    cleanup();
 
-  test('open or closed, both links still lead to the work, and opening reads and writes nothing', async () => {
-    await openFloorWith([assignment({ assignment_id: 'as-9', drill_display_name: 'Jab Ladder', drill_display_description: 'Text.' })]);
-    const before = fetchCalls.length;
-    fireEvent.click(toggle('Jab Ladder'));
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(fetchCalls.length).toBe(before);
-    expect(screen.getByRole('link', { name: 'Open drill: Jab Ladder' }).getAttribute('href')).toBe(
-      '/athlete/progression-intelligence?assignment=as-9&intent=instruction',
-    );
-    expect(screen.getByRole('link', { name: 'Log completion: Jab Ladder' }).getAttribute('href')).toBe(
-      '/athlete/progression-intelligence?assignment=as-9&intent=log',
-    );
+    // Logged on the Progress page: the row now says so. Back to the Floor.
+    storedAssignments = [assignment({ drill_display_name: 'Jab Ladder', drill_display_description: 'Row focus.', status: 'in_progress', completion_percentage: 50 })];
+    await renderWorkspace();
+    openTab('Floor');
+    const again = await screen.findByRole('button', { name: 'Do it: Jab Ladder' });
+    expect(again.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Fix it, scale it: Jab Ladder' }).getAttribute('aria-expanded')).toBe('true');
+    await within(cardOf('Jab Ladder')).findByText('Pawing the jab');
+    cleanup();
+
+    // Kept for another athlete: opens nothing here.
+    window.sessionStorage.setItem('ppbf.athlete.openWorkCards', JSON.stringify({ athleteId: 'someone-else', open: { 'as-1': 3 } }));
+    await renderWorkspace();
+    openTab('Floor');
+    expect((await screen.findByRole('button', { name: 'Do it: Jab Ladder' })).getAttribute('aria-expanded')).toBe('false');
+    cleanup();
+
+    // Signing out forgets it.
+    window.sessionStorage.setItem('ppbf.athlete.openWorkCards', JSON.stringify({ athleteId: stored.athleteId, open: { 'as-1': 3 } }));
+    clearRoleSession();
+    expect(window.sessionStorage.getItem('ppbf.athlete.openWorkCards')).toBeNull();
   });
 });
 
