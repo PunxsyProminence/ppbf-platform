@@ -852,6 +852,9 @@ describe('what the sixth review found read wrong (each measured on 16.15)', () =
     expect(ids(two('select 1;', guard("E't\\xc3\\xa9_key'"), base))).toEqual(['key:pilot.té_key']);
     // Bytes that are no UTF-8, or a zero byte: Postgres refuses the string.
     unreadable(guard("E't\\351_key'"), base);
+    unreadable(guard("E't\\0_key'"), base);
+    unreadable(guard("E't\\uD83D_key'"), base);
+    expect(two('select 1;', guard("E't\\uD83D\\uDE00_key'"), base)).toEqual([]);
   });
 
   test('an unquoted name is lowered only in A-Z (scansup.c downcase_identifier)', () => {
@@ -860,6 +863,10 @@ describe('what the sixth review found read wrong (each measured on 16.15)', () =
     // Measured: tÉ_KEY lowers to tÉ_key and drops it; té_key is another name and skips.
     expect(ids(two('select 1;', 'alter table pilot.t drop constraint if exists tÉ_KEY;', base))).toEqual(['key:pilot.tÉ_key']);
     expect(two('select 1;', 'alter table pilot.t drop constraint if exists té_key;', base)).toEqual([]);
+    // A name printed as pg_get_indexdef prints it ("é" quoted), however it was written.
+    const withE = `${BASE}alter table pilot.t add column "é" text;\n`;
+    expect(two('create unique index t_e on pilot.t (é);', 'create unique index t_e on pilot.t ("é");', withE)).toEqual([]);
+    expect(ids(two('create unique index t_e on pilot.t (é);', 'create unique index t_e on pilot.t (b);', withE))).toEqual(['keydef:pilot.t_e']);
   });
 
   test('a dollar quote with a non-ASCII tag, and strings continued over a newline, are read as Postgres reads them', () => {
@@ -888,6 +895,7 @@ describe('what the sixth review found read wrong (each measured on 16.15)', () =
     // Measured: a row with z NULL gets past these.
     expect(req('(a, z) is null or a is not null')).toEqual([]);
     expect(req('z is not distinct from null or a > 0')).toEqual([]);
+    expect(req('not ((a, z) is null)')).toEqual([]);
   });
 });
 
