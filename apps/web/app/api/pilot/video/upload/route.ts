@@ -4,7 +4,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { assertActorCanAccessAthlete, requireRole } from '@/src/server/pilot/access';
 import { deletePilotVideoFile, uploadPilotVideoFile } from '@/src/server/pilot/blob';
-import { query, queryOne, withTransaction } from '@/src/server/pilot/db';
+import { query, queryOne, withPoolClient, withTransaction } from '@/src/server/pilot/db';
 import { ConflictError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import { emitShadowEvent } from '@/src/server/pilot/shadowEvents';
@@ -17,6 +17,8 @@ import {
 import { writeShadowTelemetryEvent } from '@/src/server/pilot/shadowTelemetry';
 import { isCameraAngle, isCameraHeight, isFrameSide } from '@/src/server/pilot/teachShadow/cameraFacts';
 import { isVideoScanConfigured, resolveVideoScanConfig } from '@/src/server/pilot/videoScanPolicy';
+import { UPLOAD_ID_PATTERN } from '@/lib/uploadId';
+import { rowIdFor } from '@/src/server/pilot/uploadRowId';
 import {
   describeVideoUpload,
   validateVideoUploadSignature,
@@ -25,6 +27,97 @@ import {
 
 
 const TAKE_CLOSED_WORDS = 'That attempt is already closed. Start the next take and record again.';
+// One answer for every repeat that does not match, so it tells nothing about the other video.
+const NOT_MATCHED_WORDS = 'That recording could not be matched. Save it to this phone or record again.';
+
+/*
+ * A ROW ALREADY STORED UNDER AN ID (FILMCAP-1 PR b). Read by id alone, in any
+ * gym, because the id is the table's primary key: whether it matches is
+ * decided by the caller, and a mismatch answers the same in every case.
+ */
+interface StoredVideo {
+  organization_id: string;
+  uploaded_by_account_id: string;
+  athlete_id: string | null;
+  capture_take_id: string | null;
+  file_size_bytes: string | number;
+  title: string;
+  status: string;
+  blob_path: string;
+  camera_angle?: string | null;
+  camera_height?: string | null;
+  frame_width_px?: number | null;
+}
+
+async function readStoredVideo(videoSessionId: string): Promise<{ row: StoredVideo; factColumns: boolean } | null> {
+  const columns = 'organization_id, uploaded_by_account_id, athlete_id, capture_take_id, file_size_bytes, title, status, blob_path';
+  try {
+    const row = await queryOne<StoredVideo>(
+      `select ${columns}, camera_angle, camera_height, frame_width_px from pilot.video_sessions where video_session_id = $1`,
+      [videoSessionId],
+    );
+    return row ? { row, factColumns: true } : null;
+  } catch (error) {
+    // Before the facts migration (42703) the row is read without them.
+    if (!(error && typeof error === 'object' && (error as { code?: unknown }).code === '42703')) throw error;
+    const row = await queryOne<StoredVideo>(`select ${columns} from pilot.video_sessions where video_session_id = $1`, [videoSessionId]);
+    return row ? { row, factColumns: false } : null;
+  }
+}
+
+interface ThisSend {
+  organizationId: string;
+  accountId: string;
+  athleteId: string | null;
+  captureTakeId: string | null;
+  size: number;
+}
+
+/*
+ * THE ANSWER TO A REPEAT: the same shape as a first send, read from the row.
+ * It matches only with the same gym, uploader and size, and the same take
+ * (Teach Shadow) or the same athlete and no take (Film Study). Anything else
+ * is one plain refusal. The row's real status is given; the words say it has
+ * arrived, never that it can be watched.
+ */
+function answerStored(stored: { row: StoredVideo; factColumns: boolean }, videoSessionId: string, send: ThisSend, facts: UploadFacts) {
+  const { row } = stored;
+  const matches = row.organization_id === send.organizationId
+    && row.uploaded_by_account_id === send.accountId
+    && Number(row.file_size_bytes) === send.size
+    && (send.captureTakeId !== null
+      ? row.capture_take_id === send.captureTakeId
+      : row.capture_take_id === null && (row.athlete_id ?? null) === send.athleteId);
+  // reason: this 409 says a row has the id, so it does not settle a lost answer on the page.
+  if (!matches) return NextResponse.json({ error: NOT_MATCHED_WORDS, reason: 'not_matched' }, { status: 409 });
+  // A mark that was sent and is not on the row is not_saved.
+  const onRow: Record<FactKey, unknown> = {
+    camera_angle: row.camera_angle ?? null,
+    camera_height: row.camera_height ?? null,
+    frame_size: row.frame_width_px ?? null,
+  };
+  for (const key of factsToSave(facts)) {
+    if (stored.factColumns && onRow[key] !== null) {
+      facts.status[key] = 'saved';
+    } else {
+      facts.status[key] = 'not_saved';
+      facts.reasons[key] = stored.factColumns ? 'not_accepted' : 'not_available_yet';
+    }
+  }
+  return NextResponse.json(
+    {
+      video_session_id: videoSessionId,
+      title: row.title,
+      status: row.status,
+      accepted_for_security_review: true,
+      scan_pending: isVideoScanConfigured(resolveVideoScanConfig()),
+      already_saved: true,
+      file_marks: { ...facts.status, ...(Object.keys(facts.reasons).length > 0 ? { not_saved_reasons: facts.reasons } : {}) },
+      message: 'This recording had already arrived. It was not stored twice.',
+    },
+    { status: 202 },
+  );
+}
 
 export const runtime = 'nodejs';
 
@@ -230,6 +323,7 @@ export async function POST(request: NextRequest) {
     const captureTakeId = typeof captureTakeIdValue === 'string' ? captureTakeIdValue.trim() : '';
     let recordingSessionId: string | null = null;
     let captureTakeIdForRow: string | null = null;
+    let takeIsOpen = false;
     if (captureTakeId) {
       const take = await query<{ recording_session_id: string; state: string }>(
         `select t.recording_session_id, t.state
@@ -242,9 +336,9 @@ export async function POST(request: NextRequest) {
       if (take.length === 0) {
         return NextResponse.json({ error: 'Not found: no such capture take' }, { status: 404 });
       }
-      if (take[0].state !== 'open') {
-        return NextResponse.json({ error: TAKE_CLOSED_WORDS }, { status: 409 });
-      }
+      // The closed-take refusal waits until every other check and the repeat
+      // lookup have run: a first send that landed is saved, not refused (PR b).
+      takeIsOpen = take[0].state === 'open';
       recordingSessionId = take[0].recording_session_id;
       captureTakeIdForRow = captureTakeId;
 
@@ -372,8 +466,39 @@ export async function POST(request: NextRequest) {
 
     const facts = readUploadFacts(formData, captureTakeIdForRow !== null);
 
-    const videoSessionId = randomUUID();
-    const blobPath = `${principal.organizationId}/${videoSessionId}/${uploadDescriptor.generatedFileName}`;
+    /*
+     * ONE RECORDING IS STORED ONCE (FILMCAP-1 PR b). The page sends the id it
+     * made when the recording was finished or the file chosen, with every try.
+     * A repeat is found here, after every check above and BEFORE any byte is
+     * stored, so it can never overwrite or delete the first file. Without an
+     * id the upload works as before.
+     */
+    const sentId = formText(formData.get('video_session_id')).toLowerCase();
+    if (sentId && !UPLOAD_ID_PATTERN.test(sentId)) {
+      return NextResponse.json({ error: 'Unsupported video_session_id: expected the id the page made for this recording.' }, { status: 400 });
+    }
+    const thisSend: ThisSend = {
+      organizationId: principal.organizationId,
+      accountId: principal.accountId,
+      athleteId: captureTakeIdForRow ? null : athleteId || null,
+      captureTakeId: captureTakeIdForRow,
+      size: file.size,
+    };
+    const rowId = sentId ? rowIdFor(principal.organizationId, sentId) : null;
+    if (rowId) {
+      const earlier = await readStoredVideo(rowId);
+      if (earlier) return answerStored(earlier, rowId, thisSend, facts);
+    }
+    if (captureTakeIdForRow && !takeIsOpen) {
+      return NextResponse.json({ error: TAKE_CLOSED_WORDS }, { status: 409 });
+    }
+
+    const videoSessionId = rowId ?? randomUUID();
+    // With an id, each try stores under its own folder: two sends at once
+    // can never write over each other, and each removes only its own file.
+    const blobPath = rowId
+      ? `${principal.organizationId}/${videoSessionId}/${randomUUID()}/${uploadDescriptor.generatedFileName}`
+      : `${principal.organizationId}/${videoSessionId}/${uploadDescriptor.generatedFileName}`;
 
     await uploadPilotVideoFile(blobPath, file);
 
@@ -458,6 +583,8 @@ export async function POST(request: NextRequest) {
         }
       }
     };
+    // Set just before the insert goes out: before it, a failure stored no row.
+    let insertSent = false;
     try {
       if (captureTakeIdForRow && recordingSessionId) {
         /*
@@ -487,6 +614,7 @@ export async function POST(request: NextRequest) {
           await insertWithFacts(async (text, params) => {
             await client.query('savepoint upload_row');
             try {
+              insertSent = true;
               await client.query(text, params);
             } catch (rowError) {
               await client.query('rollback to savepoint upload_row');
@@ -496,22 +624,42 @@ export async function POST(request: NextRequest) {
           });
         });
       } else {
-        await insertWithFacts(query);
+        // A connection is held before the flag is set: a pool that cannot connect sent nothing.
+        await withPoolClient((client) => insertWithFacts(async (text, params) => {
+          insertSent = true;
+          await client.query(text, params);
+        }));
       }
     } catch (insertError) {
-      let recorded: boolean | null;
+      /*
+       * WHAT THE DATABASE HOLDS DECIDES. A row with this request's own file
+       * means the insert landed and its answer was lost: saved, the same
+       * answer as a repeat. A row with another file is a send of the same id
+       * that won: this request removes only its own file and answers as a
+       * repeat. Otherwise the first error stands. This request's own path is
+       * on no row, whatever the lookup says, when the insert was never sent,
+       * or the take was found closed, or the database refused the statement
+       * (a SQLSTATE: no class starts with E, as socket codes like EPIPE do;
+       * classes 08, 57 and XX are a lost connection or a crash, not a
+       * refusal). Then the file is removed. An insert sent and then cut off
+       * may still be committing, so its file is kept.
+       */
+      const code = insertError && typeof insertError === 'object' ? (insertError as { code?: unknown }).code : undefined;
+      const failedForSure = !insertSent
+        || insertError instanceof ConflictError
+        || (typeof code === 'string' && /^[0-9A-DF-Z][0-9A-Z]{4}$/.test(code) && !/^(08|57|XX)/.test(code));
+      let stored: { row: StoredVideo; factColumns: boolean } | null | undefined;
       try {
-        recorded = Boolean(await queryOne(
-          'select 1 as recorded from pilot.video_sessions where video_session_id = $1',
-          [videoSessionId],
-        ));
+        stored = await readStoredVideo(videoSessionId);
       } catch {
-        recorded = null;
+        stored = undefined;
       }
-      if (recorded === false) {
-        await deletePilotVideoFile(blobPath).catch(() => undefined);
+      if (!stored) {
+        if (failedForSure) await deletePilotVideoFile(blobPath).catch(() => undefined);
+        throw insertError;
       }
-      throw insertError;
+      if (stored.row.blob_path !== blobPath) await deletePilotVideoFile(blobPath).catch(() => undefined);
+      return answerStored(stored, videoSessionId, thisSend, facts);
     }
 
     /*

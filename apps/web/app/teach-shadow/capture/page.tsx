@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { useCameraRecorder } from '@/components/useCameraRecorder';
 import { apiBase } from '@/lib/apiBase';
+import { chosenFileIds, isUploadNotKnown, postUpload } from '@/lib/uploadId';
 import { CAPTURE_MAX_BLOB_BYTES } from '@/lib/capturePolicy';
 import { formatGymDateTime } from '@/lib/gymTime';
 import ClusterNav from '@/components/ClusterNav';
@@ -269,6 +270,8 @@ export default function TeachShadowCapturePage() {
      never to whichever take is current when the picker returns (WRONGREC-1
      PR c, 11E-F9): a take that closed meanwhile is refused by the server. */
   const pickerTakeRef = useRef<string | null>(null);
+  // Ids of files chosen on this page, in its memory only (OVERWATCH, PR b point 3).
+  const [idForChosen] = useState(chosenFileIds);
   /* Bumped each time this page puts a session on screen or takes it off
      (start, join, resume, Next take, Finish). A re-read begun before then
      answers about a session or take no longer shown, and is dropped
@@ -335,21 +338,18 @@ export default function TeachShadowCapturePage() {
   const recorder = useCameraRecorder<TakeContext>({
     unsupportedFormatMessage:
       'This browser cannot record a format the platform accepts. Use "Add an angle from a file" to attach one to this take instead.',
-    onRecorded: async (file, { recordedAt, context }) => {
+    onRecorded: async (file, { recordedAt, context, uploadId }) => {
       const form = new FormData();
       form.append('file', file);
       form.append('capture_take_id', context.captureTakeId);
       form.append('capture_source', 'in_app_recording');
       await appendHowFilmed(form, file, context);
       form.append('recorded_at', recordedAt);
+      // One id per recording, sent with every try: it is stored once (FILMCAP-1 PR b).
+      if (uploadId) form.append('video_session_id', uploadId);
 
-      const response = await fetch(`${apiBase()}/api/pilot/video/upload`, {
-        method: 'POST',
-        credentials: 'include',
-        body: form,
-      });
-      const payload = (await response.json().catch(() => ({}))) as UploadAnswer;
-      if (!response.ok) throw new Error(payload.error || 'The recording could not be uploaded.');
+      // A 2xx is done; a 4xx is a refusal; a lost answer is "not known".
+      const payload = await postUpload<UploadAnswer>(`${apiBase()}/api/pilot/video/upload`, form, 'The recording could not be uploaded.');
       noteAngleNotSaved(payload);
 
       if (session) await refresh(session.recording_session_id);
@@ -605,24 +605,23 @@ export default function TeachShadowCapturePage() {
     setErrorMessage('');
     setAttaching(true);
     setBusy(true);
+    // The same file for the same take keeps its id, so choosing it again is stored once.
+    const uploadId = idForChosen(chosen, captureTakeId);
     try {
       const form = new FormData();
       form.append('file', chosen);
       form.append('capture_take_id', captureTakeId);
       form.append('capture_source', 'file_upload');
       await appendHowFilmed(form, chosen, contextFor(captureTakeId));
+      if (uploadId) form.append('video_session_id', uploadId);
 
-      const response = await fetch(`${apiBase()}/api/pilot/video/upload`, {
-        method: 'POST',
-        credentials: 'include',
-        body: form,
-      });
-      const payload = (await response.json().catch(() => ({}))) as UploadAnswer;
-      if (!response.ok) throw new Error(payload.error || 'That file could not be added to this take.');
+      const payload = await postUpload<UploadAnswer>(`${apiBase()}/api/pilot/video/upload`, form, 'That file could not be added to this take.');
       noteAngleNotSaved(payload);
       if (session) await refresh(session.recording_session_id);
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : 'That file could not be added to this take.');
+      // A chosen file has no held panel: its only next step is choosing it again.
+      const again = isUploadNotKnown(error) && uploadId ? ' Choose the same file again for this same take: it is never stored twice.' : '';
+      setErrorMessage((error instanceof Error ? error.message : 'That file could not be added to this take.') + again);
     } finally {
       setAttaching(false);
       setBusy(false);
@@ -637,6 +636,10 @@ export default function TeachShadowCapturePage() {
    * one the person has pressed Save to this phone for. Another phone can still
    * move on; the held panel says what that means.
    */
+  const heldTakeClosed = held !== null && (!take || take.capture_take_id !== held.context.captureTakeId);
+  /* A lost answer for a file with an id: it may have landed before its take
+     closed, and a repeat of one that landed is saved, not refused (PR b). */
+  const heldMayHaveArrived = held !== null && held.notKnown && held.uploadId !== null;
   const heldLocksTake = held !== null && take !== null && held.context.captureTakeId === take.capture_take_id && !heldSavedToPhone;
   const marksNow = session?.marks_available === true && Boolean(take?.marks);
   if (marksNow && sessionId !== null && marksSeenFor !== sessionId) setMarksSeenFor(sessionId);
@@ -712,25 +715,32 @@ export default function TeachShadowCapturePage() {
               className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]"
             >
               <p role="status" className="t-body" data-testid="held-recording">
-                A recording did not upload. It is being kept on this page ({(held.file.size / (1024 * 1024)).toFixed(1)} MB
+                {/* A lost answer is not "did not upload": it may have arrived (GO 13). */}
+                {held.notKnown
+                  ? (held.uploadId
+                    ? 'It is not known whether this recording arrived. Try again: it is never stored twice. '
+                    : 'It is not known whether this recording arrived. ')
+                  : 'A recording did not upload. '}
+                It is being kept on this page ({(held.file.size / (1024 * 1024)).toFixed(1)} MB
                 {held.context.marksOn
                   ? held.context.cameraAngle ? `, ${ANGLE_WORDS[held.context.cameraAngle]}` : ''
                   : held.context.cameraView ? `, ${held.context.cameraView}` : ''}) and nothing has been thrown away.{' '}
                 {heldSavedToPhone
-                  ? 'Save to this phone was pressed. Check that the copy is on your phone before you discard it here or close this page.'
+                  ? 'Save to this phone was pressed. Check that the copy is on your phone before you discard it here or close this page. When the recording is in the app, delete the copy on this phone.'
                   : 'It is not saved to your phone yet: use Save to this phone, and do not close or reload this page until you have.'}
               </p>
-              {!take || take.capture_take_id !== held.context.captureTakeId ? (
+              {heldTakeClosed ? (
                 <p role="status" className="t-body mt-[var(--s2)]" data-testid="held-take-closed">
-                  The take it was recorded for has since been closed, so it will be refused. Save it to this phone
-                  to keep it.
+                  {heldMayHaveArrived
+                    ? 'The take it was recorded for has since been closed. If it arrived before that, Try again says so; if it did not, it will be refused. Save it to this phone to keep it.'
+                    : 'The take it was recorded for has since been closed, so it will be refused. Save it to this phone to keep it.'}
                 </p>
               ) : null}
               <div className="mt-[var(--s3)] flex flex-wrap gap-[var(--s3)]">
                 <button
                   type="button"
                   className="btn"
-                  disabled={phase !== 'idle' || !take || take.capture_take_id !== held.context.captureTakeId}
+                  disabled={phase !== 'idle' || (heldTakeClosed && !heldMayHaveArrived)}
                   onClick={() => void retryHeld()}
                 >
                   {phase === 'uploading' ? 'Uploading…' : 'Try again'}
@@ -743,7 +753,9 @@ export default function TeachShadowCapturePage() {
                   onClick={() => {
                     if (window.confirm(heldSavedToPhone
                       ? 'Discard this recording? Check first that the copy is on this phone.'
-                      : 'Discard this recording? It is not saved anywhere else.')) discardHeld();
+                      : held.notKnown
+                        ? 'Discard this recording? It is not known whether it arrived, and it is not saved on this phone.'
+                        : 'Discard this recording? It is not saved anywhere else.')) discardHeld();
                   }}
                 >
                   Discard recording
@@ -1050,7 +1062,9 @@ export default function TeachShadowCapturePage() {
                 </div>
                 {heldLocksTake ? (
                   <p id="held-locks-take" className="t-body mt-[var(--s2)]" data-testid="held-locks-take">
-                    A recording for this take has not uploaded. Send it again, save it to this phone, or discard it first.
+                    {held?.notKnown
+                      ? 'A recording for this take is not confirmed yet. Send it again, save it to this phone, or discard it first.'
+                      : 'A recording for this take has not uploaded. Send it again, save it to this phone, or discard it first.'}
                   </p>
                 ) : null}
                 {movedOnNotice !== null && movedOnNotice === take?.capture_take_id ? (

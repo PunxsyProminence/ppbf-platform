@@ -400,10 +400,14 @@ describe('the committed FT1 rows', () => {
     // hwContentPackage.test.ts checks them. Lane RS (#2008) gave three existing drills a cue taken word for word from a
     // committed source (OD-2026-11-15-011 ruling 3, a new version), labelled the same way; committedTemplateIssueSweep.test.ts
     // checks what that changes. Lane W4-8's drills for the typed steps of the mixed templates (OD-2026-11-19-030) are AI
-    // drafts off the stage map too, as lane HW's (#2162); typedLinesContent.test.ts checks them.
+    // drafts off the stage map too, as lane HW's (#2162); typedLinesContent.test.ts checks them. Lane DRILLCUES-5 gave five
+    // existing drills their first cues (OD-2026-12-14-007 item 1) and Technique Hold Under Volume a second stop rule
+    // (OD-2026-12-03-019 ruling 3), labelled the same way; committedTemplateIssueSweep.test.ts checks what that changes.
     const HW = '"draft":"AI draft, lane HW, 2026-11-19';
     const RS = '"draft":"AI selection, lane RS, 2026-11-20';
     const LANE_RS_CUE_DRILLS = ['drl_146f4afdc88839', 'drl_39ed71de8c14cd', 'drl_af8541eacc70e5'];
+    const DC5 = '"draft":"AI draft, lane DRILLCUES-5, 2026-12-14';
+    const LANE_DC5_CUE_DRILLS = ['drl_0ffe13585e6bdc', 'drl_111f0a8ae15fc3', 'drl_3c2aad1eb8baa9', 'drl_b755caac79e37e', 'drl_c11293701ebdec'];
     const laneHw = (row: Record<string, string>) => (row.name ?? '').startsWith('PPBF Home Day ') || (row.content_class ?? '').startsWith('AI DRAFT - lane HW');
     const laneW48 = (row: Record<string, string>) => (row.content_class ?? '').startsWith('AI DRAFT - lane W4-8');
     for (const [name, key] of [[DRILLS, 'drill_id'], [TEMPLATES, 'template_id']] as const) {
@@ -414,18 +418,25 @@ describe('the committed FT1 rows', () => {
         // The one existing drill lane HW gave a cue, and the three lane RS did, keep blank evidence and stage keys; their
         // labels hold only that cue's label.
         const laneCue = row.field_labels.includes(HW) || (row.field_labels.includes(RS) && LANE_RS_CUE_DRILLS.includes(row.drill_id));
+        const laneDc5 = row.field_labels.includes(DC5) && LANE_DC5_CUE_DRILLS.includes(row.drill_id);
         // Lane R7 (OD-2026-11-29-002; App Overwatch's answers A on #2295 and #2298): leave out R7-marked exit_condition / correction_path
         // entries first; a label cell with nothing else left counts as blank, and the lane HW / RS cue-only exception applies to what is left.
         const parsed = (row.field_labels === '' ? {} : JSON.parse(row.field_labels)) as Record<string, { draft?: unknown }>;
         const left = Object.entries(parsed).filter(([field, label]) => !((field === 'exit_condition' || field === 'correction_path')
           && String(label?.draft ?? '').startsWith('AI draft, lane R7, 2026-11-30')));
-        const labels = left.length === 0 || (laneCue && left.map(([field]) => field).join() === 'cues') ? '' : row.field_labels;
+        const leftFields = left.map(([field]) => field).join();
+        // Lane DRILLCUES-5: the cues label, and on Technique Hold Under Volume alone the label of its new stop rule.
+        const dc5Fields = row.drill_id === 'drl_b755caac79e37e' ? 'cues,stop_rules' : 'cues';
+        const labels = left.length === 0 || (laneCue && leftFields === 'cues') || (laneDc5 && leftFields === dc5Fields) ? '' : row.field_labels;
         expect([key, labels, row.evidence, row.stage_keys]).toEqual([key, '', '', '']);
       }
     }
     // The lane RS exception covers exactly its three drills.
     const rsRows = rowsOf(fs.readFileSync(path.join(SEED_DATA_DIR, DRILLS), 'utf8')).filter((row) => row.field_labels.includes(RS));
     expect(rsRows.map((row) => row.drill_id).sort()).toEqual(LANE_RS_CUE_DRILLS);
+    // The lane DRILLCUES-5 exception covers exactly its five drills.
+    const dc5Rows = rowsOf(fs.readFileSync(path.join(SEED_DATA_DIR, DRILLS), 'utf8')).filter((row) => row.field_labels.includes(DC5));
+    expect(dc5Rows.map((row) => row.drill_id).sort()).toEqual(LANE_DC5_CUE_DRILLS);
   });
   it('are 131 drills, 131 cues, 235 stop rules, 33 templates, 209 items (131 before the 2026-12-11 pilot rewrite: Weeks 1-8 Monday to Thursday are now 206 steps, the Friday Protocol still 3), 1 track, 8 blocks and 40 block sessions', () => {
     expect(count(DRILLS, (row) => row.stage_keys === 'FT1')).toBe(131);

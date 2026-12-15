@@ -118,6 +118,11 @@ const HOME_JOBS: ReadonlyArray<{ section: string; title: string; extra?: readonl
   { section: 'Safety', title: 'Safety', shown: ['/coach/athlete-safety', '/coach/sparring-exposure'] },
 ];
 
+// A case whose answer was lost, when the queue could not be read again to check.
+// The same case once a queue read that started after the loss has come back.
+const INTAKE_READ_AGAIN_WORDS = 'It is not known whether this went through. The queue has been read again: check the status above before acting again.';
+const INTAKE_HOLD_FAILED_WORDS = 'The queue could not be read again, so it is not known whether this went through. Press Retry below, or reload the page, before acting on this case.';
+
 const doorLabel = (href: string): string | null => BUILDING.find((door) => door.href === href)?.label ?? null;
 
 /** A page with a door label; one with none is left out rather than shown as a bare address. */
@@ -1252,13 +1257,34 @@ export default function CoachWorkspace() {
   const [reviewSubmitting, setReviewSubmitting] = useState(false);
   const [shadowQueue, setShadowQueue] = useState<ShadowReviewQueueItem[]>([]);
   const [shadowObservations, setShadowObservations] = useState<ShadowObservationItem[]>([]);
-  const [shadowReadError, setShadowReadError] = useState('');
   const [shadowQueueUnavailable, setShadowQueueUnavailable] = useState(false);
   // Its own flag for the same reason the queue has one: the combined
   // shadowReadError cannot tell the observation panel that IT is the one
   // that failed, and without this the panel printed "No ... items returned".
   const [shadowObservationsUnavailable, setShadowObservationsUnavailable] = useState(false);
   const [shadowQueueTotal, setShadowQueueTotal] = useState<number | null>(null);
+  const shadowReadError = shadowQueueUnavailable || shadowObservationsUnavailable
+    ? `SHADOW's ${[shadowQueueUnavailable && 'review queue', shadowObservationsUnavailable && 'notes'].filter(Boolean).join(' and ')} could not be loaded.`
+    : '';
+  // Queue reads are numbered: an older answer never repaints a newer one.
+  const queueReadSeq = useRef(0);
+  const queueSettledSeq = useRef(0);
+  const notesReadSeq = useRef(0);
+  const notesSettledSeq = useRef(0);
+  // Cases whose answer was lost: no buttons until a queue read that started
+  // after the loss (number above `after`) comes back. `failed`: one did not.
+  type IntakeHold = { after: number; failed: boolean };
+  const [intakeHeld, setIntakeHeldState] = useState<Record<string, IntakeHold>>({});
+  const intakeHeldRef = useRef<Record<string, IntakeHold>>({});
+  const updateIntakeHeld = useCallback((next: (current: Record<string, IntakeHold>) => Record<string, IntakeHold>) => {
+    intakeHeldRef.current = next(intakeHeldRef.current);
+    setIntakeHeldState(intakeHeldRef.current);
+  }, []);
+  const intakeBusyRef = useRef<string | null>(null);
+  // Cases answered 2xx: the status the answer gave, and the number of the last
+  // queue read started before it. A read at or below that number says nothing
+  // about the case; one that started after the answer wins.
+  const intakeAnsweredRef = useRef<Record<string, { at: number; status: ShadowReviewQueueItem['status'] }>>({});
   // Per-item, not a single shared flag: a coach can be resolving one case
   // while a different one's error is still on screen.
   const [intakeActionBusyId, setIntakeActionBusyId] = useState<string | null>(null);
@@ -2496,83 +2522,115 @@ export default function CoachWorkspace() {
     void loadAthletes();
   }, [loadAthletes]);
 
-  const loadShadowData = useCallback(async () => {
-      try {
-        const [queueResult, observationResult] = await Promise.allSettled([
-          fetch(`${apiBase()}/api/pilot/shadow/review-projection`, {
-            method: 'POST',
-            credentials: 'include',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ limit: 20 }),
-          }),
-          fetch(`${apiBase()}/api/pilot/shadow/observation-projection`, {
-            method: 'POST',
-            credentials: 'include',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ limit: 20 }),
-          }),
-        ]);
-
-        let queueError = '';
-        let observationError = '';
-
-        if (queueResult.status === 'fulfilled') {
-          if (queueResult.value.ok) {
-            const queuePayload = (await queueResult.value.json()) as {
-              queue?: ShadowReviewQueueItem[];
-              total?: number;
-            };
-            // The case's own status, not the one its latest event suggests: a
-            // later event would make an approved or imported case read as
-            // pending and offer Approve and Reject on it.
-            setShadowQueue((queuePayload.queue ?? []).map((item) => ({ ...item, status: item.case_status ?? item.status })));
-            // The projection reports how many cases exist, not just how many it
-            // returned. Kept so the panel can say what it is not showing rather
-            // than letting a coach believe the queue ends at the last card.
-            setShadowQueueTotal(
-              typeof queuePayload.total === 'number' ? queuePayload.total : null,
-            );
-          } else {
-            queueError = 'review projection';
-          }
-        } else {
-          queueError = 'review projection';
-        }
-
-        if (observationResult.status === 'fulfilled') {
-          if (observationResult.value.ok) {
-            const observationPayload = (await observationResult.value.json()) as {
-              items?: ShadowObservationItem[];
-            };
-            setShadowObservations(observationPayload.items ?? []);
-          } else {
-            observationError = 'observation projection';
-          }
-        } else {
-          observationError = 'observation projection';
-        }
-
-        // Tracked apart from the combined message because the task board is
-        // built from the review projection alone: an observation-projection
-        // failure must not flag the board, and a queue failure must, wherever
-        // that board is rendered.
-        setShadowQueueUnavailable(Boolean(queueError));
-        setShadowObservationsUnavailable(Boolean(observationError));
-
-        if (queueError || observationError) {
-          const failed = [queueError, observationError].filter(Boolean).join(' and ');
-          // The parts in words, not the projection names (UXB-31).
-          const failedWords = failed.replace('review projection', 'review queue').replace('observation projection', 'notes');
-          setShadowReadError(`SHADOW's ${failedWords} could not be loaded.`);
-        } else {
-          setShadowReadError('');
-        }
-      } catch (error) {
-        setShadowQueueUnavailable(true);
-        setShadowObservationsUnavailable(true);
-        setShadowReadError(error instanceof Error ? error.message : 'SHADOW\'s notes could not be loaded.');
+  /** Reads the review queue, with its own 15-second deadline; true when it was read. */
+  const readShadowQueue = useCallback(async (): Promise<boolean> => {
+    const seq = ++queueReadSeq.current;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/shadow/review-projection`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ limit: 20 }),
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error('review queue');
+      const queuePayload = (await response.json()) as { queue?: unknown; total?: unknown };
+      // A reply without a list is not a queue of none.
+      if (!Array.isArray(queuePayload.queue)) throw new Error('review queue');
+      if (seq < queueSettledSeq.current) return true;
+      queueSettledSeq.current = seq;
+      const held = intakeHeldRef.current;
+      const answered = intakeAnsweredRef.current;
+      intakeAnsweredRef.current = Object.fromEntries(Object.entries(answered).filter(([, note]) => seq <= note.at));
+      // The case's own status, not the one its latest event suggests: a
+      // later event would make an approved or imported case read as
+      // pending and offer Approve and Reject on it.
+      const fresh = (queuePayload.queue as ShadowReviewQueueItem[]).map((item) => ({ ...item, status: item.case_status ?? item.status }));
+      // A read that started before an answer was lost says nothing about
+      // that case: it keeps what the card showed.
+      setShadowQueue((prev) => {
+        // Likewise a read from before an answer that came back: the card
+        // keeps the status that answer gave.
+        const readBefore = (id: string) => (held[id] !== undefined && seq <= held[id].after)
+          || (answered[id] !== undefined && seq <= answered[id].at);
+        const kept = fresh.map((item) => {
+          if (!readBefore(item.intake_case_id)) return item;
+          const shown = prev.find((card) => card.intake_case_id === item.intake_case_id);
+          if (shown) return shown;
+          // Off the screen when the answer came: the status it gave still holds.
+          const note = answered[item.intake_case_id];
+          return note && seq <= note.at ? { ...item, status: note.status } : item;
+        });
+        // Nor does it take such a case off the screen.
+        const missing = prev.filter((shown) => (
+          readBefore(shown.intake_case_id) && !kept.some((item) => item.intake_case_id === shown.intake_case_id)
+        ));
+        return [...kept, ...missing];
+      });
+      // The projection reports how many cases exist, not just how many it
+      // returned. Kept so the panel can say what it is not showing rather
+      // than letting a coach believe the queue ends at the last card.
+      setShadowQueueTotal(typeof queuePayload.total === 'number' ? queuePayload.total : null);
+      // Tracked apart from the notes because the task board is built from the
+      // review queue alone: a notes failure must not flag the board.
+      setShadowQueueUnavailable(false);
+      const released = Object.keys(held).filter((id) => seq > held[id].after);
+      if (released.length > 0) {
+        setIntakeActionErrors((prev) => ({
+          ...prev,
+          ...Object.fromEntries(released.map((id) => [id, INTAKE_READ_AGAIN_WORDS])),
+        }));
       }
+      updateIntakeHeld((current) => Object.fromEntries(Object.entries(current).filter(([, hold]) => seq <= hold.after)));
+      return true;
+    } catch {
+      if (seq >= queueSettledSeq.current) {
+        queueSettledSeq.current = seq;
+        setShadowQueueUnavailable(true);
+      }
+      updateIntakeHeld((current) => Object.fromEntries(Object.entries(current).map(([id, hold]) => [id, seq > hold.after ? { ...hold, failed: true } : hold])));
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }, [updateIntakeHeld]);
+
+  const readShadowNotes = useCallback(async () => {
+    const seq = ++notesReadSeq.current;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/shadow/observation-projection`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ limit: 20 }),
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error('notes');
+      const observationPayload = (await response.json()) as { items?: unknown };
+      // A reply without a list is not "no notes".
+      if (!Array.isArray(observationPayload.items)) throw new Error('notes');
+      if (seq < notesSettledSeq.current) return;
+      notesSettledSeq.current = seq;
+      setShadowObservations(observationPayload.items as ShadowObservationItem[]);
+      setShadowObservationsUnavailable(false);
+    } catch {
+      if (seq < notesSettledSeq.current) return;
+      notesSettledSeq.current = seq;
+      setShadowObservationsUnavailable(true);
+    } finally {
+      clearTimeout(timer);
+    }
   }, []);
+
+  /** Both reads; says whether the queue was read, and does not wait for the notes. */
+  const loadShadowData = useCallback(async (): Promise<boolean> => {
+    void readShadowNotes();
+    return readShadowQueue();
+  }, [readShadowNotes, readShadowQueue]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -2717,11 +2775,24 @@ export default function CoachWorkspace() {
   // (409) when the case has moved since. Only a 4xx is a refusal: a dropped
   // connection or a 5xx is not known, and the queue is read again.
   async function actOnIntakeCase(intakeCaseId: string, action: 'approve' | 'reject', shownStatus: ShadowReviewQueueItem['status']) {
-    if (intakeActionBusyId) {
+    if (intakeBusyRef.current) {
       return;
     }
 
+    intakeBusyRef.current = intakeCaseId;
     setIntakeActionBusyId(intakeCaseId);
+    // Only while the mark is still this case's: by the time a re-read lands,
+    // another case may be the one being sent.
+    // Once per send: the same case may be sent again before this one's
+    // re-read lands, and that send's mark is not this one's to clear.
+    let released = false;
+    const releaseBusy = () => {
+      if (released) return;
+      released = true;
+      if (intakeBusyRef.current !== intakeCaseId) return;
+      intakeBusyRef.current = null;
+      setIntakeActionBusyId(null);
+    };
     setIntakeActionErrors((prev) => ({ ...prev, [intakeCaseId]: '' }));
 
     // One deadline on the whole request, body included: past it the answer is lost.
@@ -2743,6 +2814,10 @@ export default function CoachWorkspace() {
 
       if (!response || response.status >= 500) {
         setIntakeActionErrors((prev) => ({ ...prev, [intakeCaseId]: 'It is not known whether this went through. The queue is being read again; check the case before acting again.' }));
+        // This case waits for a read that starts from here; the others can be acted on.
+        updateIntakeHeld((current) => ({ ...current, [intakeCaseId]: { after: queueReadSeq.current, failed: false } }));
+        clearTimeout(timer);
+        releaseBusy();
         await loadShadowData();
         return;
       }
@@ -2753,20 +2828,24 @@ export default function CoachWorkspace() {
         const refusedStatus = response.status;
         setIntakeActionErrors((prev) => ({ ...prev, [intakeCaseId]: refusalWords({ error: payload.error, status: refusedStatus }) }));
         // The case moved since this card read it: show what it is now.
-        if (response.status === 409) await loadShadowData();
+        if (response.status === 409) {
+          releaseBusy();
+          await loadShadowData();
+        }
         return;
       }
 
       // A 2xx is done, whatever its body.
       const nextStatus = payload.status ?? (action === 'approve' ? 'approved' : 'rejected');
       if (nextStatus === 'approved' || nextStatus === 'rejected') {
+        intakeAnsweredRef.current = { ...intakeAnsweredRef.current, [intakeCaseId]: { at: queueReadSeq.current, status: nextStatus } };
         setShadowQueue((prev) => prev.map((item) => (
           item.intake_case_id === intakeCaseId ? { ...item, status: nextStatus } : item
         )));
       }
     } finally {
       clearTimeout(timer);
-      setIntakeActionBusyId(null);
+      releaseBusy();
     }
   }
 
@@ -5404,7 +5483,18 @@ export default function CoachWorkspace() {
                 <div className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
                   <h3 className="t-eyebrow">SHADOW review queue</h3>
                   {shadowQueueUnavailable ? (
-                    <p className="t-muted mt-[var(--s3)]">The review queue could not be read.</p>
+                    <>
+                      <p className="t-muted mt-[var(--s3)]">The review queue could not be read.</p>
+                      {/* A case whose answer was lost stays on screen, to say what to do. */}
+                      {shadowQueue.filter((item) => intakeHeld[item.intake_case_id]).map((item) => (
+                        <div key={item.intake_case_id} className="mt-[var(--s3)] rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.18)] bg-[rgba(0,0,0,.28)] p-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-300)]">
+                          <p className="font-semibold text-[color:var(--bone-200)]">{item.summary}</p>
+                          <p className="mt-[var(--s2)] text-[color:var(--restricted-ink)]" role="status">
+                            {intakeHeld[item.intake_case_id].failed ? INTAKE_HOLD_FAILED_WORDS : 'Checking…'}
+                          </p>
+                        </div>
+                      ))}
+                    </>
                   ) : shadowQueue.length === 0 ? (
                     <p className="t-muted mt-[var(--s3)]">No SHADOW queue items returned.</p>
                   ) : (
@@ -5429,21 +5519,25 @@ export default function CoachWorkspace() {
                           <p className="font-semibold text-[color:var(--bone-200)]">{item.summary}</p>
                           <p>Status: {shadowObservationStateLabel(item.status)}</p>
                           <p>Documents: {item.document_count}</p>
-                          {item.status === 'pending_review' && (
+                          {intakeHeld[item.intake_case_id] ? (
+                            <p className="mt-[var(--s2)] t-muted" role="status">
+                              {intakeHeld[item.intake_case_id].failed ? INTAKE_HOLD_FAILED_WORDS : 'Checking…'}
+                            </p>
+                          ) : item.status === 'pending_review' && (
                             <div className="mt-[var(--s2)] flex flex-wrap gap-[var(--s2)]">
                               <button
                                 type="button"
-                                disabled={intakeActionBusyId === item.intake_case_id}
+                                aria-disabled={intakeActionBusyId === item.intake_case_id}
                                 onClick={() => void actOnIntakeCase(item.intake_case_id, 'approve', item.status)}
-                                className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-60"
+                                className="btn btn--ghost aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
                               >
                                 Approve
                               </button>
                               <button
                                 type="button"
-                                disabled={intakeActionBusyId === item.intake_case_id}
+                                aria-disabled={intakeActionBusyId === item.intake_case_id}
                                 onClick={() => void actOnIntakeCase(item.intake_case_id, 'reject', item.status)}
-                                className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-60"
+                                className="btn btn--ghost aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
                               >
                                 Reject
                               </button>

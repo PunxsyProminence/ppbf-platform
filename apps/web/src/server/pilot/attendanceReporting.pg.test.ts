@@ -43,6 +43,7 @@ const SERVER_SCRIPT_PATH = path.resolve(__dirname, '../../../scripts/test-embedd
 const INFRA_DIR = path.resolve(__dirname, '../../../../../infra/azure');
 
 const ORG_ID = 'org-attendance-trend';
+const GYM = 'America/New_York';
 const COACH_ID = 'acct-attendance-trend-coach';
 const ATHLETE_ID = 'ATH-ATTENDANCE-TREND-1';
 
@@ -213,7 +214,7 @@ describe('getWeeklyAttendanceTrend against real Postgres', () => {
       expect(rows).toHaveLength(3);
 
       const { rows: [{ week_start: currentWeekStart }] } = await client.query<{ week_start: string }>(
-        `select date_trunc('week', now())::date::text as week_start`,
+        `select date_trunc('week', now() at time zone '${GYM}')::date::text as week_start`,
       );
       expect(rows.map((row) => row.week_start)).not.toContain(currentWeekStart);
     } finally {
@@ -262,7 +263,7 @@ describe('getWeeklyAttendanceTrend against real Postgres', () => {
       await insertClass(
         client,
         'class-w2b',
-        "date_trunc('week', now() - interval '2 weeks') + interval '3 days'",
+        `(date_trunc('week', (now() - interval '2 weeks') at time zone '${GYM}') + interval '3 days') at time zone '${GYM}'`,
       );
       await insertRegistration(client, 'reg-w2b', 'class-w2b');
       await client.query(
@@ -303,13 +304,71 @@ describe('getWeeklyAttendanceTrend against real Postgres', () => {
       expect(mine).toHaveLength(1);
       expect(mine[0].present_count).toBe(1);
 
-      expect(await getWeeklyAttendanceTrend(ORG_ID, { weeks: 1, athleteIds: ['ATH-SOMEONE-ELSE'] })).toEqual([]);
-      expect(await getWeeklyAttendanceTrend(ORG_ID, { weeks: 1, athleteIds: [] })).toEqual([]);
-      expect(await getWeeklyAttendanceTrend(ORG_ID, { weeks: 1 })).toHaveLength(1);
+      // Every call returns the one week; only its count changes.
+      const marked = async (options: Parameters<typeof getWeeklyAttendanceTrend>[1]) =>
+        (await getWeeklyAttendanceTrend(ORG_ID, { weeks: 1, ...options })).map((week) => week.total_marked);
+      expect(await marked({ athleteIds: ['ATH-SOMEONE-ELSE'] })).toEqual([0]);
+      expect(await marked({ athleteIds: [] })).toEqual([0]);
+      expect(await marked({})).toEqual([1]);
       // Both scopes together are an AND: the class's coach with the athlete in
       // reach counts; another coach with the same athlete list does not.
-      expect(await getWeeklyAttendanceTrend(ORG_ID, { weeks: 1, coachAccountId: COACH_ID, athleteIds: [ATHLETE_ID] })).toHaveLength(1);
-      expect(await getWeeklyAttendanceTrend(ORG_ID, { weeks: 1, coachAccountId: 'acct-not-this-class', athleteIds: [ATHLETE_ID] })).toEqual([]);
+      expect(await marked({ coachAccountId: COACH_ID, athleteIds: [ATHLETE_ID] })).toEqual([1]);
+      expect(await marked({ coachAccountId: 'acct-not-this-class', athleteIds: [ATHLETE_ID] })).toEqual([0]);
+    } finally {
+      activeClient = null;
+      await client.end();
+    }
+  });
+
+  // Item 9 (wave 6): all eight weeks come back, empty ones as empty, never 0%.
+  test('every week of the window comes back, an empty week with zero marks and no rate', async () => {
+    const client = await freshDatabase('ppbf_test_attendance_trend_zero_fill');
+    activeClient = client;
+    try {
+      // Marks in the 2nd to 7th week back only: the first and last weeks of
+      // the window are empty, the two ends the page used to drop.
+      for (const n of [2, 4, 7]) await seedWeek(client, `w${n}`, `now() - interval '${n} weeks'`);
+
+      const rows = await getWeeklyAttendanceTrend(ORG_ID, { weeks: 8 });
+
+      expect(rows).toHaveLength(8);
+      const { rows: expected } = await client.query<{ week_start: string }>(
+        `select (date_trunc('week', now() at time zone '${GYM}') - n * interval '1 week')::date::text as week_start
+           from generate_series(8, 1, -1) n`,
+      );
+      expect(rows.map((row) => row.week_start)).toEqual(expected.map((row) => row.week_start));
+      expect(rows.map((row) => row.total_marked)).toEqual([0, 1, 0, 0, 1, 0, 1, 0]);
+      expect(rows[0]).toMatchObject({ present_count: 0, absent_count: 0, excused_count: 0, attendance_rate: null });
+      expect(rows[7]).toMatchObject({ total_marked: 0, attendance_rate: null });
+    } finally {
+      activeClient = null;
+      await client.end();
+    }
+  });
+
+  // Overwatch on item 9: weeks are the gym's, whatever zone the database
+  // session is in. 8 pm on a Sunday in the gym is Monday in UTC.
+  test("a Sunday evening class counts in the gym's week, with the session in UTC", async () => {
+    const client = await freshDatabase('ppbf_test_attendance_trend_sunday_evening');
+    activeClient = client;
+    try {
+      await client.query(`set time zone 'UTC'`);
+      // The Sunday that ends last week in the gym, at 8 pm gym time.
+      await seedWeek(
+        client,
+        'sunday-evening',
+        `(date_trunc('week', now() at time zone '${GYM}') - interval '1 day' + interval '20 hours') at time zone '${GYM}'`,
+      );
+
+      const rows = await getWeeklyAttendanceTrend(ORG_ID, { weeks: 2 });
+
+      const { rows: [{ last_week: lastWeek }] } = await client.query<{ last_week: string }>(
+        `select (date_trunc('week', now() at time zone '${GYM}') - interval '1 week')::date::text as last_week`,
+      );
+      expect(rows.map((row) => [row.week_start, row.total_marked])).toEqual([
+        [expect.any(String), 0],
+        [lastWeek, 1],
+      ]);
     } finally {
       activeClient = null;
       await client.end();

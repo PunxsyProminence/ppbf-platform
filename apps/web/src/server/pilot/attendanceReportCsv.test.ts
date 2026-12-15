@@ -18,6 +18,7 @@ function row(overrides: Partial<AttendanceAthleteSummary>): AttendanceAthleteSum
     excused_count: 0,
     total_marked: 0,
     last_marked_at: null,
+    active_flag: true,
     attendance_rate: null,
     ...overrides,
   };
@@ -41,9 +42,18 @@ test('a period line, a header, and one row per athlete', () => {
 
   expect(lines(csv)).toEqual([
     '"Attendance by athlete, 2026-09-14 to 2026-10-13 (by class date, gym time)"',
-    '"Athlete","Present","Absent","Excused","Marked","Attendance rate","Last marked (gym time)"',
-    '"Ada Rivera","3","1","2","6","75%",""',
+    '"Athlete","Present","Absent","Excused","Marked","Attendance rate","Last marked (gym time)","Active now"',
+    '"Ada Rivera","3","1","2","6","75%","","Yes"',
   ]);
+});
+
+test('an athlete who has left keeps their row, with "Active now" last, reading No', () => {
+  const csv = attendanceByAthleteCsv(
+    [row({ full_name: 'Left Since', present_count: 2, total_marked: 2, attendance_rate: 1, active_flag: false })],
+    { fromDay: '2026-10-01', toDay: '2026-10-13' },
+  );
+
+  expect(lines(csv)[2]).toBe('"Left Since","2","0","0","2","100%","","No"');
 });
 
 test('no rate is blank, never 0; a real 0% is written as 0%', () => {
@@ -57,9 +67,9 @@ test('no rate is blank, never 0; a real 0% is written as 0%', () => {
   );
 
   const [, , never, excused, absent] = lines(csv);
-  expect(never).toBe('"Never Marked","0","0","0","0","",""');
-  expect(excused).toBe('"Excused Only","0","0","2","2","",""');
-  expect(absent).toBe('"All Absent","0","3","0","3","0%",""');
+  expect(never).toBe('"Never Marked","0","0","0","0","","","Yes"');
+  expect(excused).toBe('"Excused Only","0","0","2","2","","","Yes"');
+  expect(absent).toBe('"All Absent","0","3","0","3","0%","","Yes"');
 });
 
 test('the last mark is in gym time: an 11:30 pm Eastern mark is still that day', () => {

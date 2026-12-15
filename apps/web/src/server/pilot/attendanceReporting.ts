@@ -24,6 +24,12 @@ export interface AttendanceAthleteSummary {
   total_marked: number;
   last_marked_at: string | null;
   /**
+   * Whether the athlete is active today, on the day of the read -- not in the
+   * period. Only a read for a period can return an athlete who has left (one
+   * with marks in it); without a period every row is active.
+   */
+  active_flag: boolean;
+  /**
    * present / (present + absent), rounded to 3 decimal places. Excused marks
    * are not counted against the rate -- an excused absence is not the same
    * claim as an unexcused one. `null` when there is no present/absent mark
@@ -49,6 +55,7 @@ interface OrganizationSummaryRow {
   excused_count: number;
   total_marked: number;
   last_marked_at: string | null;
+  active_flag: boolean;
 }
 
 function computeAttendanceRate(presentCount: number, absentCount: number): number | null {
@@ -81,7 +88,10 @@ export interface AttendanceSummaryOptions {
  * and the resulting rate. Includes every active athlete in scope even if they
  * have never been marked (0 counts, `attendance_rate: null`), so a gap in
  * recording is visible on the dashboard rather than the athlete silently not
- * appearing.
+ * appearing. For a period (since, from or to), an athlete who has left since
+ * but has marks in it stays in too, with `active_flag: false`: their marks
+ * happened. Without a period, only active athletes: otherwise everyone who
+ * ever left would sit on the dashboard for good.
  */
 export async function getOrganizationAttendanceSummary(
   organizationId: string,
@@ -100,7 +110,8 @@ export async function getOrganizationAttendanceSummary(
        coalesce(agg.absent_count, 0)::int as absent_count,
        coalesce(agg.excused_count, 0)::int as excused_count,
        coalesce(agg.total_marked, 0)::int as total_marked,
-       agg.last_marked_at
+       agg.last_marked_at,
+       ath.active_flag
      from pilot.athletes ath
      left join (
        select
@@ -140,7 +151,13 @@ export async function getOrganizationAttendanceSummary(
        group by a.athlete_id
      ) agg on agg.athlete_id = ath.athlete_id
      where ath.organization_id = $1
-       and ath.active_flag = true
+       and (
+         ath.active_flag = true
+         or (
+           ($3::timestamptz is not null or $4::date is not null or $5::date is not null)
+           and agg.athlete_id is not null
+         )
+       )
        -- active_flag and deleted_at are different things: deletion clears
        -- neither the other's flag nor this row, so both predicates are needed.
        and ath.deleted_at is null
@@ -174,6 +191,7 @@ export async function getOrganizationAttendanceSummary(
     excused_count: row.excused_count,
     total_marked: row.total_marked,
     last_marked_at: row.last_marked_at,
+    active_flag: row.active_flag,
     attendance_rate: computeAttendanceRate(row.present_count, row.absent_count),
   }));
 }
@@ -240,10 +258,12 @@ interface WeeklyTrendSummaryRow {
  * actually happened. Same registration-backed join as the org summary, for
  * the same reason: an unregistered stray mark must not inflate a week's rate.
  *
- * A week with zero marks is OMITTED, not zero-filled -- attendance-rate:
- * null would be indistinguishable from a real 0% week, and this module's own
- * doctrine (see AttendanceAthleteSummary) is that "no data" and "a reported
- * 0%" must never share a representation. The page fills gaps on render.
+ * Every week of the window comes back, in order: a week with no marks has
+ * zero counts and `attendance_rate: null`, never 0% -- "no data" and "a
+ * reported 0%" must never share a representation (see AttendanceAthleteSummary).
+ *
+ * Weeks are the gym's: Monday to Sunday in GYM_TIME_ZONE, not in the
+ * database's own zone, so a Sunday evening class counts in its own week.
  *
  * The window is the `weeks` most recent FULLY COMPLETED weeks -- it excludes
  * the current, still-in-progress week explicitly (c.start_at < this week's
@@ -265,38 +285,59 @@ export async function getWeeklyAttendanceTrend(
   const weeks = Math.min(52, Math.max(1, Math.trunc(options.weeks ?? 8)));
 
   const rows = await query<WeeklyTrendSummaryRow>(
-    `select
-       date_trunc('week', c.start_at)::date::text as week_start,
-       count(*) filter (where a.status = 'present')::int as present_count,
-       count(*) filter (where a.status = 'absent')::int as absent_count,
-       count(*) filter (where a.status = 'excused')::int as excused_count,
-       count(*)::int as total_marked
-     from pilot.scheduler_attendance a
-     join pilot.scheduler_classes c
-       on c.organization_id = a.organization_id and c.class_id = a.class_id
-     join pilot.scheduler_registrations reg
-       on reg.organization_id = a.organization_id
-       and reg.class_id = a.class_id
-       and reg.athlete_id = a.athlete_id
-       and reg.status = 'registered'
-     where a.organization_id = $1
-       -- A cancelled class's marks stop counting (lane LC), as in the summary.
-       and c.status <> 'cancelled'
-       and c.start_at >= date_trunc('week', now()) - ($2 * interval '1 week')
-       and c.start_at < date_trunc('week', now())
-       -- Scope B, and agreement with getOrganizationAttendanceSummary, which
-       -- already leaves deleted athletes out: their marks are marked deleted.
-       and ${athleteNotDeletedSql('a')}
-       and (
-         $3::text is null
-         or c.coach_account_id = $3
-         or c.scheduled_by_account_id = $3
-         or c.covering_coach_account_id = $3
-       )
-       and ($4::text[] is null or a.athlete_id = any($4::text[]))
-     group by date_trunc('week', c.start_at)
-     order by week_start asc`,
-    [organizationId, weeks, coachAccountId, athleteIds],
+    `with bounds as (
+       select date_trunc('week', now() at time zone $5::text) as this_week
+     ),
+     weeks as (
+       select gs::date as week_start
+       from bounds, generate_series(
+         this_week - ($2 * interval '1 week'),
+         this_week - interval '1 week',
+         interval '1 week'
+       ) gs
+     ),
+     marks as (
+       select
+         date_trunc('week', c.start_at at time zone $5::text)::date as week_start,
+         count(*) filter (where a.status = 'present') as present_count,
+         count(*) filter (where a.status = 'absent') as absent_count,
+         count(*) filter (where a.status = 'excused') as excused_count,
+         count(*) as total_marked
+       from bounds, pilot.scheduler_attendance a
+       join pilot.scheduler_classes c
+         on c.organization_id = a.organization_id and c.class_id = a.class_id
+       join pilot.scheduler_registrations reg
+         on reg.organization_id = a.organization_id
+         and reg.class_id = a.class_id
+         and reg.athlete_id = a.athlete_id
+         and reg.status = 'registered'
+       where a.organization_id = $1
+         -- A cancelled class's marks stop counting (lane LC), as in the summary.
+         and c.status <> 'cancelled'
+         and c.start_at >= (this_week - ($2 * interval '1 week')) at time zone $5::text
+         and c.start_at < this_week at time zone $5::text
+         -- Scope B, and agreement with getOrganizationAttendanceSummary, which
+         -- already leaves deleted athletes out: their marks are marked deleted.
+         and ${athleteNotDeletedSql('a')}
+         and (
+           $3::text is null
+           or c.coach_account_id = $3
+           or c.scheduled_by_account_id = $3
+           or c.covering_coach_account_id = $3
+         )
+         and ($4::text[] is null or a.athlete_id = any($4::text[]))
+       group by 1
+     )
+     select
+       w.week_start::text as week_start,
+       coalesce(m.present_count, 0)::int as present_count,
+       coalesce(m.absent_count, 0)::int as absent_count,
+       coalesce(m.excused_count, 0)::int as excused_count,
+       coalesce(m.total_marked, 0)::int as total_marked
+     from weeks w
+     left join marks m on m.week_start = w.week_start
+     order by w.week_start asc`,
+    [organizationId, weeks, coachAccountId, athleteIds, GYM_TIME_ZONE],
   );
 
   return rows.map((row) => ({
@@ -329,7 +370,9 @@ export function attendanceByAthleteCsv(
   rows: readonly AttendanceAthleteSummary[],
   period: { fromDay: string; toDay: string },
 ): string {
-  const header = ['Athlete', 'Present', 'Absent', 'Excused', 'Marked', 'Attendance rate', 'Last marked (gym time)'];
+  // "Active now" is last and says how things stand on the day of the
+  // download, not in the period: an athlete who left keeps their marks.
+  const header = ['Athlete', 'Present', 'Absent', 'Excused', 'Marked', 'Attendance rate', 'Last marked (gym time)', 'Active now'];
   const lines = [
     [`Attendance by athlete, ${period.fromDay} to ${period.toDay} (by class date, gym time)`],
     header,
@@ -341,6 +384,7 @@ export function attendanceByAthleteCsv(
       String(row.total_marked),
       row.attendance_rate === null ? '' : `${Math.round(row.attendance_rate * 1000) / 10}%`,
       row.last_marked_at ? formatGymDateTime(row.last_marked_at) ?? '' : '',
+      row.active_flag ? 'Yes' : 'No',
     ]),
   ];
   return `\uFEFF${lines.map((cells) => cells.map(csvCell).join(',')).join('\r\n')}\r\n`;

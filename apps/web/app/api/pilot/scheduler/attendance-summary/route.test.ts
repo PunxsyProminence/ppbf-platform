@@ -356,6 +356,7 @@ describe('the attendance-by-athlete report (RP-01)', () => {
     excused_count: 1,
     total_marked: 5,
     last_marked_at: '2026-10-08 23:30:00+00',
+    active_flag: true,
     attendance_rate: 0.75,
   };
 

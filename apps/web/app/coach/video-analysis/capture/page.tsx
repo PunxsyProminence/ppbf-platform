@@ -5,6 +5,7 @@ import RoleSessionGate from '@/components/RoleSessionGate';
 import { useCameraRecorder } from '@/components/useCameraRecorder';
 import { apiBase } from '@/lib/apiBase';
 import { CAPTURE_MAX_BLOB_BYTES } from '@/lib/capturePolicy';
+import { chosenFileIds, isUploadNotKnown, postUpload } from '@/lib/uploadId';
 
 /*
  * FILM STUDY: the recorder.
@@ -64,6 +65,7 @@ export default function FilmStudyCapturePage() {
     subject: { athleteId: string; title: string },
     recordedAt: string | null,
     source: string,
+    uploadId: string | null,
   ) {
     const form = new FormData();
     form.append('file', file);
@@ -71,15 +73,12 @@ export default function FilmStudyCapturePage() {
     form.append('capture_source', source);
     if (subject.title.trim()) form.append('title', subject.title.trim());
     if (recordedAt) form.append('recorded_at', recordedAt);
+    // One id per recording, sent with every try: it is stored once (FILMCAP-1 PR b).
+    if (uploadId) form.append('video_session_id', uploadId);
     // No capture_take_id, deliberately. See the note at the top of this file.
 
-    const response = await fetch(`${apiBase()}/api/pilot/video/upload`, {
-      method: 'POST',
-      credentials: 'include',
-      body: form,
-    });
-    const payload = (await response.json().catch(() => ({}))) as { error?: string };
-    if (!response.ok) throw new Error(payload.error || 'The recording could not be uploaded.');
+    // A 2xx is done; a 4xx is a refusal; a lost answer is "not known".
+    await postUpload<{ error?: string }>(`${apiBase()}/api/pilot/video/upload`, form, 'The recording could not be uploaded.');
     setUploaded((count) => count + 1);
     // The title named that footage; the next recording starts without it,
     // unless the coach has already typed a new one, or the box is now about
@@ -92,8 +91,8 @@ export default function FilmStudyCapturePage() {
   const recorder = useCameraRecorder<{ athleteId: string; title: string }>({
     unsupportedFormatMessage:
       'This browser cannot record a format the platform accepts. Use "Choose a file instead" to upload footage shot elsewhere.',
-    onRecorded: async (file, { recordedAt, context }) => {
-      await sendToFilmStudy(file, context, recordedAt, 'in_app_recording');
+    onRecorded: async (file, { recordedAt, context, uploadId }) => {
+      await sendToFilmStudy(file, context, recordedAt, 'in_app_recording', uploadId);
     },
     /*
      * A FAILED UPLOAD KEEPS THE FOOTAGE (FILMCAP-1, 10D-F1): it is held in this
@@ -155,6 +154,8 @@ export default function FilmStudyCapturePage() {
 
   // Fixed when the file picker is opened, for the same reason.
   const fileSubject = useRef<{ athleteId: string; title: string } | null>(null);
+  // Ids of files chosen on this page, in its memory only (OVERWATCH, PR b point 3).
+  const [idForChosen] = useState(chosenFileIds);
 
   async function uploadExistingFile(chosen: File) {
     const subject = fileSubject.current;
@@ -163,13 +164,17 @@ export default function FilmStudyCapturePage() {
     setErrorMessage('');
     setAttaching(true);
     setBusy(true);
+    // The same file for the same athlete keeps its id, so choosing it again is stored once.
+    const uploadId = idForChosen(chosen, subject.athleteId);
     try {
       // capture_source says a file was chosen, not recorded. Calling a file
       // this app never recorded an in-app recording would be a false
       // provenance claim on somebody else's bytes.
-      await sendToFilmStudy(chosen, subject, null, 'file_upload');
+      await sendToFilmStudy(chosen, subject, null, 'file_upload', uploadId);
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : 'That file could not be uploaded.');
+      // A chosen file has no held panel: its only next step is choosing it again.
+      const again = isUploadNotKnown(error) && uploadId ? ' Choose the same file again for the same athlete: it is never stored twice.' : '';
+      setErrorMessage((error instanceof Error ? error.message : 'That file could not be uploaded.') + again);
     } finally {
       setAttaching(false);
       setBusy(false);
@@ -247,12 +252,16 @@ export default function FilmStudyCapturePage() {
               className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]"
             >
               <p role="status" className="t-body" data-testid="held-recording">
+                {/* A lost answer is not "did not upload": it may have arrived (GO 13). */}
+                {held.notKnown ? (held.uploadId
+                    ? 'It is not known whether this recording arrived. Try again: it is never stored twice. '
+                    : 'It is not known whether this recording arrived. ') : null}
                 A recording of {heldAthleteName ?? 'the athlete it was recorded for'}
-                {held.context.title.trim() ? <>, &ldquo;{held.context.title.trim()}&rdquo;,</> : null} did not upload. It is
-                being kept on this page ({(held.file.size / (1024 * 1024)).toFixed(1)} MB) and nothing has been thrown
-                away.{' '}
+                {held.context.title.trim() ? <>, &ldquo;{held.context.title.trim()}&rdquo;,</> : null}{' '}
+                {held.notKnown ? 'is' : 'did not upload. It is'} being kept on this page
+                ({(held.file.size / (1024 * 1024)).toFixed(1)} MB) and nothing has been thrown away.{' '}
                 {heldSavedToPhone
-                  ? 'Save to this phone was pressed. Check that the copy is on your phone before you discard it here or close this page.'
+                  ? 'Save to this phone was pressed. Check that the copy is on your phone before you discard it here or close this page. When the recording is in the app, delete the copy on this phone.'
                   : 'It is not saved to your phone yet: use Save to this phone, and do not close or reload this page until you have.'}
               </p>
               <div className="mt-[var(--s3)] flex flex-wrap gap-[var(--s3)]">
@@ -276,7 +285,9 @@ export default function FilmStudyCapturePage() {
                     if (phase !== 'idle') return;
                     if (window.confirm(heldSavedToPhone
                       ? 'Discard this recording? Check first that the copy is on this phone.'
-                      : 'Discard this recording? It is not saved anywhere else.')) discardHeld();
+                      : held.notKnown
+                        ? 'Discard this recording? It is not known whether it arrived, and it is not saved on this phone.'
+                        : 'Discard this recording? It is not saved anywhere else.')) discardHeld();
                   }}
                 >
                   Discard recording

@@ -1,7 +1,8 @@
 import { NextRequest } from 'next/server';
 
 import { POST } from './route';
-import { query, queryOne, withTransaction } from '@/src/server/pilot/db';
+import { rowIdFor } from '@/src/server/pilot/uploadRowId';
+import { query, queryOne, withPoolClient, withTransaction } from '@/src/server/pilot/db';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { deletePilotVideoFile, uploadPilotVideoFile } from '@/src/server/pilot/blob';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
@@ -18,6 +19,7 @@ jest.mock('@/src/server/pilot/db', () => ({
   query: jest.fn(),
   queryOne: jest.fn(),
   withTransaction: jest.fn(),
+  withPoolClient: jest.fn(),
 }));
 
 /*
@@ -72,6 +74,14 @@ const transactionStatements: string[] = [];
       return { rows: (await mockQuery(text, params)) ?? [] };
     },
   }),
+);
+
+/*
+ * A Film Study row goes in on one held connection. Its statements still reach
+ * `query`, so the tests read the insert where they always did.
+ */
+(withPoolClient as jest.Mock).mockImplementation(async (work: (client: unknown) => Promise<unknown>) =>
+  work({ query: async (text: string, params?: unknown[]) => ({ rows: (await mockQuery(text, params)) ?? [] }) }),
 );
 
 afterEach(() => {
@@ -204,7 +214,8 @@ describe('POST /api/pilot/video/upload', () => {
   test('a failed row insert deletes the footage it just stored, and still fails', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal({}));
     mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' });
-    mockQuery.mockRejectedValueOnce(new Error('insert failed'));
+    // The database answered with a SQLSTATE: the statement failed for sure.
+    mockQuery.mockRejectedValueOnce(Object.assign(new Error('insert failed'), { code: '23505' }));
     mockQueryOne.mockResolvedValueOnce(null); // the database confirms: no row
     const res = await POST(uploadRequest({ file: videoFile(), athlete_id: 'ath-1' }));
     expect(res.status).toBe(500);
@@ -212,6 +223,66 @@ describe('POST /api/pilot/video/upload', () => {
     expect(uploadedPath).toMatch(/^org-1\//);
     expect(deletePilotVideoFile).toHaveBeenCalledTimes(1);
     expect(deletePilotVideoFile).toHaveBeenCalledWith(uploadedPath);
+  });
+
+  test.each(['ECONNRESET', 'EPIPE'])('FILMCAP-1 PR b: an insert sent and then cut off (%s) keeps the footage, since the row may still be committing', async (code) => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' });
+    mockQuery.mockRejectedValueOnce(Object.assign(new Error('Connection terminated unexpectedly'), { code }));
+    mockQueryOne.mockResolvedValueOnce(null); // not visible yet
+    const res = await POST(uploadRequest({ file: videoFile(), athlete_id: 'ath-1' }));
+    expect(res.status).toBe(500);
+    expect(deletePilotVideoFile).not.toHaveBeenCalled();
+  });
+
+  test('FILMCAP-1 PR b: a connection lost before the insert was sent removes the footage: no row can come of it', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQuery.mockResolvedValueOnce([{ recording_session_id: 'rs-1', state: 'open' }]); // the take check
+    // The pool cannot open the transaction: nothing reaches the database.
+    (withTransaction as jest.Mock).mockRejectedValueOnce(Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }));
+    mockQueryOne.mockResolvedValueOnce(null);
+    const res = await POST(uploadRequest({ file: videoFile(), capture_take_id: 'take-1', capture_source: 'in_app_recording' }));
+    expect(res.status).toBe(500);
+    expect(mockQuery.mock.calls.some(([text]) => String(text).includes('insert into pilot.video_sessions'))).toBe(false);
+    const uploadedPath = (uploadPilotVideoFile as jest.Mock).mock.calls[0][0];
+    expect(deletePilotVideoFile).toHaveBeenCalledTimes(1);
+    expect(deletePilotVideoFile).toHaveBeenCalledWith(uploadedPath);
+  });
+
+  test('FILMCAP-1 PR b: a Film Study insert whose pool cannot connect removes the footage: nothing was sent', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' }).mockResolvedValueOnce(null);
+    (withPoolClient as jest.Mock).mockRejectedValueOnce(Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }));
+    const res = await POST(uploadRequest({ file: videoFile(), athlete_id: 'ath-1' }));
+    expect(res.status).toBe(500);
+    expect(deletePilotVideoFile).toHaveBeenCalledTimes(1);
+  });
+
+  test('FILMCAP-1 PR b: an insert the database refused removes the footage even when the lookup also fails', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' }).mockRejectedValueOnce(new Error('lookup down'));
+    mockQuery.mockRejectedValueOnce(Object.assign(new Error('duplicate key'), { code: '23505' }));
+    const res = await POST(uploadRequest({ file: videoFile(), athlete_id: 'ath-1' }));
+    expect(res.status).toBe(500);
+    expect(deletePilotVideoFile).toHaveBeenCalledTimes(1);
+  });
+
+  test.each(['08006', '57P01', 'XX000'])('FILMCAP-1 PR b: an insert sent and then lost to %s (a connection or crash class) keeps the footage', async (code) => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' }).mockResolvedValueOnce(null);
+    mockQuery.mockRejectedValueOnce(Object.assign(new Error('terminating connection'), { code }));
+    const res = await POST(uploadRequest({ file: videoFile(), athlete_id: 'ath-1' }));
+    expect(res.status).toBe(500);
+    expect(deletePilotVideoFile).not.toHaveBeenCalled();
+  });
+
+  test('FILMCAP-1 PR b: an insert lost to a connection class keeps the footage when the lookup also fails', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' }).mockRejectedValueOnce(new Error('lookup down'));
+    mockQuery.mockRejectedValueOnce(Object.assign(new Error('terminating connection'), { code: '57P01' }));
+    const res = await POST(uploadRequest({ file: videoFile(), athlete_id: 'ath-1' }));
+    expect(res.status).toBe(500);
+    expect(deletePilotVideoFile).not.toHaveBeenCalled();
   });
 
   test('a successful upload deletes nothing', async () => {
@@ -234,12 +305,19 @@ describe('POST /api/pilot/video/upload', () => {
     expect(deletePilotVideoFile).toHaveBeenCalledTimes(1);
   });
 
-  test('an insert that reports failure but did commit keeps its footage', async () => {
+  test('an insert that reports failure but did commit keeps its footage and answers saved (FILMCAP-1 PR b, GO 9)', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    let storedPath = '';
+    (uploadPilotVideoFile as jest.Mock).mockImplementationOnce(async (path: string) => { storedPath = path; });
     mockQuery.mockRejectedValueOnce(new Error('connection lost after commit'));
-    mockQueryOne.mockResolvedValueOnce({ recorded: 1 });
+    mockQueryOne.mockImplementationOnce(async () => ({
+      organization_id: 'org-1', uploaded_by_account_id: 'coach-1', athlete_id: null, capture_take_id: null,
+      file_size_bytes: '12', title: 'clip.mp4', status: 'quarantined', blob_path: storedPath,
+      camera_angle: null, camera_height: null, frame_width_px: null,
+    }));
     const res = await POST(uploadRequest({ file: videoFile() }));
-    expect(res.status).toBe(500);
+    expect(res.status).toBe(202);
+    expect(await res.json()).toEqual(expect.objectContaining({ already_saved: true, status: 'quarantined' }));
     expect(mockQueryOne).toHaveBeenCalledWith(
       expect.stringContaining('from pilot.video_sessions where video_session_id = $1'),
       [expect.stringMatching(/^[0-9a-f-]{36}$/)],
@@ -378,6 +456,18 @@ describe('a capture recording carries its take and its subject', () => {
 
   test('a closed take is refused rather than silently attaching to a finished attempt', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQuery.mockResolvedValueOnce([{ recording_session_id: 'rs-1', state: 'closed' }]);
+
+    const response = await POST(
+      uploadRequest({ file: videoFile(), capture_take_id: 'take-1' }),
+    );
+
+    expect(response.status).toBe(409);
+    expect(uploadPilotVideoFile).not.toHaveBeenCalled();
+  });
+
+  test('FILMCAP-1 PR b: a closed take that also names an athlete is refused for the athlete first, and nothing is stored', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
     assignedAthlete();
     mockQuery.mockResolvedValueOnce([{ recording_session_id: 'rs-1', state: 'closed' }]);
 
@@ -385,7 +475,8 @@ describe('a capture recording carries its take and its subject', () => {
       uploadRequest({ file: videoFile(), capture_take_id: 'take-1', athlete_id: 'ath-1' }),
     );
 
-    expect(response.status).toBe(409);
+    expect(response.status).toBe(400);
+    expect(uploadPilotVideoFile).not.toHaveBeenCalled();
   });
 
   /*
@@ -805,5 +896,199 @@ describe('FILMCAP-1 (11E-F2): a saved upload answers as saved', () => {
     expect(logged.mock.calls.filter(([m]) => String(m).startsWith('video upload saved')).map(([, d]) => d))
       .toEqual([{ step: 'shadow_event', code: null }]);
     logged.mockRestore();
+  });
+});
+
+describe('FILMCAP-1 PR b: one recording is stored once, however often it is sent', () => {
+  const ID = '0b6a2f6e-4c1d-4a8e-9f2b-3c4d5e6f7a8b';
+  const filmStudyRow = (overrides: Record<string, unknown> = {}) => ({
+    organization_id: 'org-1', uploaded_by_account_id: 'coach-1', athlete_id: 'ath-1', capture_take_id: null,
+    file_size_bytes: '12', title: 'Southpaw counters', status: 'quarantined', blob_path: `org-1/${ID}/first/source.mp4`,
+    camera_angle: null, camera_height: null, frame_width_px: null,
+    ...overrides,
+  });
+  const inserts = () => mockQuery.mock.calls.filter(([text]) => String(text).includes('insert into pilot.video_sessions'));
+
+  test('FILMCAP-1 a first send stores under the page\'s id, in its own attempt folder', async () => {
+    mockQueryOne.mockReset();
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' }).mockResolvedValueOnce(null);
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQuery.mockResolvedValueOnce([]);
+    const res = await POST(uploadRequest({ file: videoFile(), athlete_id: 'ath-1', capture_source: 'in_app_recording', video_session_id: ID.toUpperCase() }));
+    expect(res.status).toBe(202);
+    // The row's key is the gym's hash of the page's id, never the page's id itself.
+    const rowId = rowIdFor('org-1', ID);
+    expect(rowId).not.toBe(ID);
+    expect(rowIdFor('org-2', ID)).not.toBe(rowId);
+    expect((await res.json()).video_session_id).toBe(rowId);
+    const [path] = (uploadPilotVideoFile as jest.Mock).mock.calls[0]!;
+    expect(path).toMatch(new RegExp(`^org-1/${rowId}/[0-9a-f-]{36}/source\\.mp4$`));
+    expect(inserts()[0]![1]![0]).toBe(rowId);
+    expect(mockQueryOne.mock.calls.find(([text]) => String(text).includes('from pilot.video_sessions'))![1]).toEqual([rowId]);
+  });
+
+  test('FILMCAP-1 a matching repeat is "already saved", from the row, and stores, deletes and inserts nothing', async () => {
+    mockQueryOne.mockReset();
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' }).mockResolvedValueOnce(filmStudyRow({ status: 'ready' }));
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    const res = await POST(uploadRequest({ file: videoFile(), athlete_id: 'ath-1', capture_source: 'in_app_recording', video_session_id: ID }));
+    expect(res.status).toBe(202);
+    const body = await res.json();
+    expect(body).toEqual(expect.objectContaining({ video_session_id: rowIdFor('org-1', ID), already_saved: true, status: 'ready', title: 'Southpaw counters' }));
+    expect(body.message).not.toMatch(/watch|play/i);
+    expect(uploadPilotVideoFile).not.toHaveBeenCalled();
+    expect(deletePilotVideoFile).not.toHaveBeenCalled();
+    expect(inserts()).toHaveLength(0);
+  });
+
+  test.each([
+    ['another gym', { organization_id: 'org-2' }],
+    ['another uploader', { uploaded_by_account_id: 'coach-2' }],
+    ['another athlete', { athlete_id: 'ath-2' }],
+    ['another size', { file_size_bytes: '13' }],
+    ['a take, where this send has none', { capture_take_id: 'take-1', athlete_id: null }],
+  ] as Array<[string, Record<string, unknown>]>)('FILMCAP-1 the same id from %s: the same plain 409, and neither the row nor any file is touched', async (_case, rowChange) => {
+    mockQueryOne.mockReset();
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' }).mockResolvedValueOnce(filmStudyRow(rowChange));
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    const res = await POST(uploadRequest({ file: videoFile(), athlete_id: 'ath-1', capture_source: 'in_app_recording', video_session_id: ID }));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: 'That recording could not be matched. Save it to this phone or record again.', reason: 'not_matched' });
+    expect(uploadPilotVideoFile).not.toHaveBeenCalled();
+    expect(deletePilotVideoFile).not.toHaveBeenCalled();
+    expect(mockQuery.mock.calls.some(([text]) => /insert|update|delete/i.test(String(text)))).toBe(false);
+  });
+
+  test('FILMCAP-1 the same id for another take: the same plain 409, nothing touched', async () => {
+    mockQueryOne.mockReset();
+    mockQueryOne.mockResolvedValueOnce(filmStudyRow({ athlete_id: null, capture_take_id: 'take-other' }));
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQuery.mockResolvedValueOnce([{ recording_session_id: 'rs-1', state: 'open' }]);
+    const res = await POST(uploadRequest({ file: videoFile(), capture_take_id: 'take-1', capture_source: 'in_app_recording', video_session_id: ID }));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: 'That recording could not be matched. Save it to this phone or record again.', reason: 'not_matched' });
+    expect(uploadPilotVideoFile).not.toHaveBeenCalled();
+    expect(deletePilotVideoFile).not.toHaveBeenCalled();
+  });
+
+  test('FILMCAP-1 a repeat after its take closed is saved, not refused, with the marks read from the row', async () => {
+    mockQueryOne.mockReset();
+    mockQueryOne.mockResolvedValueOnce(filmStudyRow({ athlete_id: null, capture_take_id: 'take-1', camera_angle: 'front', camera_height: null }));
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQuery.mockResolvedValueOnce([{ recording_session_id: 'rs-1', state: 'closed' }]);
+    const res = await POST(uploadRequest({
+      file: videoFile(), capture_take_id: 'take-1', capture_source: 'in_app_recording', video_session_id: ID,
+      camera_angle: 'front', camera_height: 'chest',
+    }));
+    expect(res.status).toBe(202);
+    const body = await res.json();
+    expect(body.already_saved).toBe(true);
+    expect(body.file_marks).toEqual(expect.objectContaining({ camera_angle: 'saved', camera_height: 'not_saved', frame_size: 'not_sent' }));
+    // A valid mark that was sent and is not on the row reads not_saved.
+    expect(body.file_marks.not_saved_reasons).toEqual({ camera_height: 'not_accepted' });
+    expect(uploadPilotVideoFile).not.toHaveBeenCalled();
+  });
+
+  test('FILMCAP-1 an id that is not a UUID is refused before anything is stored', async () => {
+    mockQueryOne.mockReset();
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' });
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    const res = await POST(uploadRequest({ file: videoFile(), athlete_id: 'ath-1', capture_source: 'in_app_recording', video_session_id: 'not-an-id' }));
+    expect(res.status).toBe(400);
+    expect(uploadPilotVideoFile).not.toHaveBeenCalled();
+  });
+
+  test('FILMCAP-1 every check runs before the lookup: an athlete outside the gym is 403 and the id is never read', async () => {
+    mockQueryOne.mockReset();
+    mockQueryOne.mockResolvedValueOnce(null); // athlete access refused
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    const res = await POST(uploadRequest({ file: videoFile(), athlete_id: 'ath-other', capture_source: 'in_app_recording', video_session_id: ID }));
+    expect(res.status).toBe(403);
+    expect(mockQueryOne).toHaveBeenCalledTimes(1);
+    expect(uploadPilotVideoFile).not.toHaveBeenCalled();
+  });
+
+  test('FILMCAP-1 a send that lost the race removes only its own file and answers as the repeat it is', async () => {
+    mockQueryOne.mockReset();
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' }).mockResolvedValueOnce(null).mockResolvedValueOnce(filmStudyRow());
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQuery.mockRejectedValueOnce(Object.assign(new Error('duplicate key'), { code: '23505' }));
+    const res = await POST(uploadRequest({ file: videoFile(), athlete_id: 'ath-1', capture_source: 'in_app_recording', video_session_id: ID }));
+    expect(res.status).toBe(202);
+    expect((await res.json()).already_saved).toBe(true);
+    const [ownPath] = (uploadPilotVideoFile as jest.Mock).mock.calls[0]!;
+    expect(deletePilotVideoFile).toHaveBeenCalledTimes(1);
+    expect(deletePilotVideoFile).toHaveBeenCalledWith(ownPath);
+    expect(ownPath).not.toBe(filmStudyRow().blob_path);
+  });
+
+  test('FILMCAP-1 a failed insert with no row under the id: the first error stands and only its own file goes', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockQueryOne.mockReset();
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' }).mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQuery.mockRejectedValueOnce(Object.assign(new Error('deadlock'), { code: '40P01' }));
+    const res = await POST(uploadRequest({ file: videoFile(), athlete_id: 'ath-1', capture_source: 'in_app_recording', video_session_id: ID }));
+    expect(res.status).toBe(500);
+    const [ownPath] = (uploadPilotVideoFile as jest.Mock).mock.calls[0]!;
+    expect(deletePilotVideoFile).toHaveBeenCalledTimes(1);
+    expect(deletePilotVideoFile).toHaveBeenCalledWith(ownPath);
+    (console.error as jest.Mock).mockRestore();
+  });
+});
+
+/*
+ * FILMCAP-1 PR b, GO 14. Every refusal that exists today still comes back for a
+ * first send that carries an id, with the same status and words, and nothing is
+ * stored. The repeat lookup runs only after all of them; for a closed take it
+ * runs, finds no row, and the take's refusal stands.
+ */
+describe('FILMCAP-1 PR b: a first send with an id meets every refusal it met before', () => {
+  const ID = '3c6a2f6e-4c1d-4a8e-9f2b-3c4d5e6f7a8b';
+  const lookups = () => mockQueryOne.mock.calls.filter(([text]) => String(text).includes('from pilot.video_sessions'));
+  beforeEach(() => {
+    mockQuery.mockReset();
+    mockQueryOne.mockReset();
+    (uploadPilotVideoFile as jest.Mock).mockClear();
+  });
+
+  const textFile = () => new File(['plain text'], 'notes.txt', { type: 'text/plain' });
+  const fakeMp4 = () => new File([new Uint8Array(16)], 'clip.mp4', { type: 'video/mp4' });
+  const cases: Array<[string, number, RegExp, Record<string, string | Blob>, () => void]> = [
+    ['no file', 400, /^Missing video file$/, {}, () => undefined],
+    ['a type that is not video', 415, /^Only bounded MP4/, { file: textFile() }, () => undefined],
+    ['bytes that are not the declared type', 415, /^The video content does not match/, { file: fakeMp4() }, () => undefined],
+    ['a title over 200 characters', 400, /^Video title or notes exceed/, { file: videoFile(), title: 'x'.repeat(201) }, () => undefined],
+    ['an unknown capture_source', 400, /^Unsupported capture_source/, { file: videoFile(), capture_source: 'camera_roll' }, () => undefined],
+    ['a take from another gym', 404, /^Not found: no such capture take$/, { file: videoFile(), capture_take_id: 'take-x' }, () => mockQuery.mockResolvedValueOnce([])],
+    ['a take that names an athlete', 400, /^Teach Shadow footage is anonymous/, { file: videoFile(), capture_take_id: 'take-1', athlete_id: 'ath-1' }, () => {
+      mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' });
+      mockQuery.mockResolvedValueOnce([{ recording_session_id: 'rs-1', state: 'open' }]);
+    }],
+    ['a recording with no athlete and no take', 400, /^A recording must say which athlete/, { file: videoFile(), capture_source: 'in_app_recording' }, () => undefined],
+    ['a recorded_at that is not a real day', 400, /^Unsupported recorded_at/, { file: videoFile(), athlete_id: 'ath-1', recorded_at: '2026-02-30T10:00:00Z' }, () => {
+      mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' });
+    }],
+  ];
+
+  test.each(cases)('FILMCAP-1 %s: the same refusal, no lookup, nothing stored', async (_name, status, words, fields, arrange) => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    arrange();
+    const res = await POST(uploadRequest({ ...fields, video_session_id: ID }));
+    expect(res.status).toBe(status);
+    expect((await res.json()).error).toMatch(words);
+    expect(lookups()).toHaveLength(0);
+    expect(uploadPilotVideoFile).not.toHaveBeenCalled();
+  });
+
+  test('FILMCAP-1 a closed take, never sent before: looked up, no row, the same 409, nothing stored', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQuery.mockResolvedValueOnce([{ recording_session_id: 'rs-1', state: 'closed' }]);
+    mockQueryOne.mockResolvedValueOnce(null);
+    const res = await POST(uploadRequest({ file: videoFile(), capture_take_id: 'take-1', video_session_id: ID }));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: 'That attempt is already closed. Start the next take and record again.' });
+    expect(lookups()).toHaveLength(1);
+    expect(uploadPilotVideoFile).not.toHaveBeenCalled();
   });
 });

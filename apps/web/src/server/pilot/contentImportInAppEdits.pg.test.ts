@@ -910,3 +910,98 @@ describe('a session script a coach edited in the app', () => {
     expect(await scriptHead(org, S2)).toMatchObject({ version: 1, name: `Script ${S2}` });
   });
 });
+
+// ---------------------------------------------------------------------------
+// Lane DRILLCUES-5 (OD-2026-12-14-007 item 1): five live drills get their first
+// cues, and Technique Hold Under Volume a second stop rule, from the committed
+// files. BEFORE is the same five drills as main held them before this lane: no
+// cue rows, one stop rule, and no cues / stop_rules label and no stop rule 2
+// line in the drill's own text. The lane's rows are taken off the committed
+// files, so the test follows whatever the committed files say.
+
+const DC5 = ['drl_0ffe13585e6bdc', 'drl_111f0a8ae15fc3', 'drl_3c2aad1eb8baa9', 'drl_b755caac79e37e', 'drl_c11293701ebdec'];
+const DC5_HOLD = 'drl_b755caac79e37e';
+const DC5_STOP_2 = ' Stop the drill when form breaks sooner each bout and the rest between bouts no longer brings it back; go back to level A (stop rule 2).';
+const DC5_AFTER: Files = Object.fromEntries(Object.keys(COMMITTED).map((file) => {
+  const rows = rowsOf(COMMITTED, file).filter((row) => DC5.includes(row.drill_id));
+  return [file, withRows(COMMITTED, file, rows)[file]];
+}));
+const DC5_BEFORE: Files = (() => {
+  let files = withRows(DC5_AFTER, CUES_CSV, []);
+  const stops = 'drill-library/seed_drill_stop_rules.csv';
+  files = withRows(files, stops, rowsOf(files, stops).filter((row) => !(row.drill_id === DC5_HOLD && row.ordinal === '2')));
+  return withRows(files, LIBRARY_CSV, rowsOf(files, LIBRARY_CSV).map((row) => {
+    const labels = JSON.parse(row.field_labels) as Record<string, unknown>;
+    delete labels.cues;
+    delete labels.stop_rules;
+    return { ...row, field_labels: JSON.stringify(labels), correction_path: row.correction_path.replace(DC5_STOP_2, '') };
+  }));
+})();
+
+async function cuesOf(org: string, drillId: string): Promise<string[]> {
+  return (await client.query<{ cue_text: string }>(
+    'select cue_text from pilot.drill_cues where organization_id = $1 and drill_id = $2 order by cue_text',
+    [org, drillId],
+  )).rows.map((row) => row.cue_text);
+}
+
+describe('lane DRILLCUES-5: the committed cues reach five drills that are already live', () => {
+  it('BEFORE is what main held: no cue for any of the five, one stop rule on Technique Hold Under Volume', () => {
+    expect(DC5.every((id) => rowsOf(DC5_AFTER, LIBRARY_CSV).some((row) => row.drill_id === id))).toBe(true);
+    expect(rowsOf(DC5_BEFORE, CUES_CSV)).toEqual([]);
+    expect(rowsOf(DC5_AFTER, CUES_CSV).length).toBe(18);
+    const hold = rowsOf(DC5_AFTER, LIBRARY_CSV).find((row) => row.drill_id === DC5_HOLD) as Row;
+    expect(hold.correction_path).toContain(DC5_STOP_2);
+  });
+
+  it('one new version each, carrying the cues; a second load writes nothing', async () => {
+    const { org, admin } = await createGym();
+    await applyCommitted(org, admin, DC5_BEFORE);
+    for (const id of DC5) expect(await cuesOf(org, id)).toEqual([]);
+
+    const shown = await plan(org, admin, DC5_AFTER);
+    expect(shown.blocking).toEqual([]);
+    for (const id of DC5) expect(unitOf(shown, 'drill-library', id)).toMatchObject({ outcome: 'new_version', fromVersion: 1, toVersion: 2 });
+    expect(shown.counts['drill-library']).toEqual({ new: 0, new_version: 5, unchanged: 0, absent: 0, reject: 0 });
+    await applyCommitted(org, admin, DC5_AFTER, shown.planHash);
+
+    const committedCues = rowsOf(DC5_AFTER, CUES_CSV);
+    for (const id of DC5) {
+      const v2 = await head(org, 'drill_library', id);
+      expect({ id, version: v2.version, active: v2.active }).toEqual({ id, version: 2, active: true });
+      expect(await cuesOf(org, v2.drill_id)).toEqual(committedCues.filter((row) => row.drill_id === id).map((row) => row.cue_text).sort());
+      // The old version keeps what it had: nothing new attaches to history.
+      expect(await cuesOf(org, id)).toEqual([]);
+    }
+    const holdV2 = await head(org, 'drill_library', DC5_HOLD);
+    expect((await client.query(
+      'select ordinal, rule_kind from pilot.drill_stop_rules where organization_id = $1 and drill_id = $2 order by ordinal',
+      [org, holdV2.drill_id],
+    )).rows).toEqual([{ ordinal: 1, rule_kind: 'warmup_decay' }, { ordinal: 2, rule_kind: 'technique_degradation' }]);
+
+    const again = await plan(org, admin, DC5_AFTER);
+    expect(again.counts['drill-library']).toEqual({ new: 0, new_version: 0, unchanged: 5, absent: 0, reject: 0 });
+    expect(again.changes).toBe(0);
+    await applyCommitted(org, admin, DC5_AFTER, again.planHash);
+    for (const id of DC5) expect(await head(org, 'drill_library', id)).toMatchObject({ version: 2 });
+  });
+
+  it("a drill a coach edited in the app is held, without its cues; the other four still load", async () => {
+    const { org, admin } = await createGym();
+    await applyCommitted(org, admin, DC5_BEFORE);
+    await coachEditsDrill(org, DC5_HOLD, { purpose: 'Coach purpose.' });
+
+    const shown = await plan(org, admin, DC5_AFTER);
+    expect(shown.blocking).toEqual([]);
+    expect(unitOf(shown, 'drill-library', DC5_HOLD)).toMatchObject({ outcome: 'held', heldBy: 'in_app_edit' });
+    expect(shown.counts['drill-library']).toEqual({ new: 0, new_version: 4, unchanged: 0, absent: 0, reject: 0, held: 1 });
+    await applyCommitted(org, admin, DC5_AFTER, shown.planHash);
+
+    const kept = await head(org, 'drill_library', DC5_HOLD);
+    expect(kept).toMatchObject({ version: 2, purpose: 'Coach purpose.', created_by_role: 'coach' });
+    expect(await cuesOf(org, kept.drill_id)).toEqual([]);
+    for (const id of DC5.filter((candidate) => candidate !== DC5_HOLD)) {
+      expect(await head(org, 'drill_library', id)).toMatchObject({ version: 2 });
+    }
+  });
+});

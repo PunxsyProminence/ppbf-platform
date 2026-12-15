@@ -97,6 +97,8 @@ export const PG_SUITE_DEPENDENCIES = [
   'apps/web/components/roomPlaces.ts',
   'apps/web/lib/calendarDay.ts',
   'apps/web/lib/feedbackWording.ts',
+  // The upload route checks the page's recording id against its shape (FILMCAP-1 PR b).
+  'apps/web/lib/uploadId.ts',
   // libraryIntakeRecovery.pg.test.ts (L54) drives the intake client against the routes.
   'apps/web/src/client/libraryTextIntake.ts',
   'apps/web/src/lib/drillAdoptionReadiness.ts',
