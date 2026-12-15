@@ -267,6 +267,9 @@ describe('what the first review found (each measured on 16.15)', () => {
   test('each file runs in a fresh session, as production runs it: a SET in one file reaches neither later files nor the catalog read', async () => {
     const enumBase = `create type pilot.mood as enum ('a');\n${BASE}alter table pilot.t add column m pilot.mood;\n`;
     expect(ids(await compare(tree(enumBase), tree(enumBase, [['sp', 'set search_path = pilot, public;']])))).toEqual([]);
+    // In production the next file starts with the default search_path, so an unqualified table lands in public.
+    const y = tree(BASE, [['u', 'create table public.u (id int);']]);
+    expect(ids(await compare(y, tree(BASE, [['sp', 'set search_path = pilot, public;'], ['u', 'create table u (id int);']])))).toEqual([]);
   });
 
   test('a column made generated or GENERATED ALWAYS AS IDENTITY, and a detached partition, are stops', async () => {
@@ -278,7 +281,7 @@ describe('what the first review found (each measured on 16.15)', () => {
 });
 
 describe('checking a database against Y\'s saved catalog (read only)', () => {
-  const Y = `${BASE}create view pilot.v as select id, a, b from pilot.t;\nalter table pilot.t add column k text not null default 'open_floor';\n`;
+  const Y = `${BASE}create view pilot.v as select id, a, b from pilot.t;\nalter table pilot.t add column k text not null default 'open_floor';\ncreate unique index t_bk on pilot.t (b);\n`;
   const scratchUrl = (db: string) => `postgres://postgres:postgres@localhost:${PG_PORT}/${db}`;
   async function scratch(db: string, extra: string): Promise<void> {
     const admin = new Client({ connectionString: adminUrl() });
@@ -297,6 +300,11 @@ describe('checking a database against Y\'s saved catalog (read only)', () => {
     const made = await run(['--pg', adminUrl(), '--older', tree(Y), '--newer', tree(Y), '--save-older', saved]);
     expect(made.code).toBe(0);
     await scratch('drift_same', '');
+    // A database whose own search_path differs still prints every name in full.
+    const owner = new Client({ connectionString: adminUrl() });
+    await owner.connect();
+    await owner.query('alter database drift_same set search_path = pilot, public');
+    await owner.end();
     const same = await check(saved, 'drift_same');
     expect([same.code, ids(same)]).toEqual([0, []]);
     await scratch('drift_off', `alter table pilot.t drop constraint t_a_key; alter table pilot.t alter column k set default 'x';
@@ -305,6 +313,25 @@ describe('checking a database against Y\'s saved catalog (read only)', () => {
     expect([off.code, ids(off)]).toEqual([1, ['col:pilot.v.b', 'coldef:pilot.t.k', 'key:pilot.t_a_key']]);
     // Each made by Y's base file.
     expect(stopsOf(off).every((s) => s.file.startsWith('pilot_slice_postgres.sql in Y ('))).toBe(true);
+  });
+
+  test('the check writes nothing: a sequence a domain check would move stays where it was', async () => {
+    const withSeq = `${Y}create sequence pilot.s; create function pilot.w(v int) returns boolean language sql as $f$ select nextval('pilot.s') > 0 $f$;
+create domain pilot.dw as int check (pilot.w(value)); alter table pilot.t add column w pilot.dw;\n`;
+    const saved = path.join(tmp, 'y-catalog-seq.json');
+    await run(['--pg', adminUrl(), '--older', tree(withSeq), '--newer', tree(withSeq), '--save-older', saved]);
+    const admin = new Client({ connectionString: adminUrl() });
+    await admin.connect();
+    await admin.query('create database drift_seq');
+    await admin.end();
+    const c = new Client({ connectionString: scratchUrl('drift_seq') });
+    await c.connect();
+    await c.query(`create schema pilot;\n${withSeq}`);
+    const before = (await c.query('select last_value, is_called from pilot.s')).rows[0];
+    const r = await check(saved, 'drift_seq');
+    expect(r.code).toBe(0);
+    expect((await c.query('select last_value, is_called from pilot.s')).rows[0]).toEqual(before);
+    await c.end();
   });
 
   test('a file made on another Postgres major version is refused', async () => {
