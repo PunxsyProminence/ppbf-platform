@@ -383,7 +383,7 @@ exec ${realGit} "$@"
     }
   });
 
-  test('release-one-approval: the stand-in fails only that call: without it, the same release goes on', () => {
+  test('release-one-approval: without the stand-in, the same release goes on (the refusal above comes from the stand-in)', () => {
     const r = run(runOf(ROA, 'production', GUARD), {
       INCOMING_SHA: C.c4, INCOMING_DIGEST: D.x, ALLOW_ROLLBACK: 'NO', FIXED_AFTER_GO_BACK: '', GITHUB_WORKFLOW: 'release-one-approval',
     }, { list: JSON.stringify(list), latest: 'r2' });
