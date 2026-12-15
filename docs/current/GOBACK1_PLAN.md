@@ -1,9 +1,11 @@
 # GOBACK-1 plan: allow_rollback=YES must be able to go back (48-F1)
 
-STATUS: PR a BUILT under "OVERWATCH: GO for PR a" (#2799, 2026-12-14). PR b
-waits for a second GO, after the review lane has checked its method against
-outside sources. The rulings and changes of that GO are in section 7, and they
-override anything above them that they contradict.
+STATUS: PR a BUILT under "OVERWATCH: GO for PR a" (#2799, 2026-12-14). The
+rest has its GO ("OVERWATCH: GO for the rest", #2799, 2026-12-14), in two
+more PRs: PR b, the comparison of the two database trees, alone; PR c, the
+workflow. The rulings of the first GO are in section 7, those of the second
+in section 8. Section 8 overrides section 7 and everything above it where
+they differ; section 7 overrides everything above it.
 
 Brief: section "GOBACK-1" of `docs/lane-briefs/WAVE9_2026-12-14.md` on branch
 `overwatch/lane-briefs`, with "Every lane" (WAVE3), "Every lane, added"
@@ -548,4 +550,110 @@ code, each with its reason. None loosens what origin/main refuses.
   version mode in the template (`infra/modules/container-app.bicep:35`; the
   live setting was not read here), and Overwatch's read saw one serving
   version. Multiple-version mode is not handled.
+
+## 8. "OVERWATCH: GO for the rest" (#2799, 2026-12-14)
+
+The review lane checked the plan against outside sources; App Overwatch and
+this lane checked their points in the code at `470ea387`. This section
+replaces the plan and section 7 where they differ.
+
+**PR a, in addition to section 7:** this section, and one sentence in
+`docs/AI_DELIVERY_PIPELINE.md` (the rollback paragraph): `allow_rollback: YES`
+cannot take an older commit yet, see GOBACK-1. Nothing more in that doc before
+PR c.
+
+**What was "PR b" in sections 2 and 7 is now two PRs, b and c.** YES stays
+refused until PR c is in. Both are HIGH: two fresh reviewers each, every
+refusal with its break-it proof, READY as usual. About 400 lines outside tests
+each; a PR that needs more says so.
+
+### PR b: the comparison of the two database trees, alone
+
+A script with tests. No workflow changes. It opens from fresh main once PR a
+has posted READY; it needs nothing from PR a and shares no file with it.
+
+Why: today's reader cannot carry the rule "a missing unique or primary key
+always stops" (answer 4 of section 7). From CREATE TABLE it takes only the
+table's name (`pilot-verify-schema.mjs:103`, `:382`), indexes by name only
+(`:386`), and keys by their quoted words (`:295-311`).
+
+1. It reads Y's `infra/azure` and main's as text, each in its own apply
+   order, and compares **where each tree ends up**, not single statements.
+   A key written in a table and dropped by a later file of the same tree is
+   gone in that tree. DO blocks are read too.
+2. **These always stop, and no file list can excuse them:**
+   - a column, primary key, unique key, exclusion constraint or unique index
+     that Y ends with and main dropped, renamed, or changed under the same
+     name (columns, expressions, the WHERE part);
+   - a column main has and Y has not, on a table Y has, that ends required
+     with no default, also when it was added empty and made required later.
+3. Keys without a name get the name Postgres gives them. A statement in this
+   area the script cannot read is a stop that prints it, never a skip.
+4. Each stop says in words: the table, the rule, and the file that changed it.
+5. **Tests:**
+   - the real pair: `411333a2` writes
+     `pilot_calibration_sets_one_per_annotator_uq` inside CREATE TABLE, and
+     `1a6b2284` drops it;
+   - the two index names that had two definitions:
+     `pilot_drill_library_one_active_name` and `pilot_drills_one_name_per_org`;
+   - one each for a renamed column, an unnamed key, a required column added in
+     two steps, and two trees that are the same.
+6. **Proof in the description:** a replay over the last 40 production
+   releases, each going back one, with the command, listing every stop with
+   its reason. The review lane saw none of these in that range. Any stop found
+   is posted as "QUESTION FOR App Overwatch" before READY.
+7. `pilot-verify-schema.mjs` stays as it is. NO releases read exactly as
+   today.
+
+### PR c: the workflow
+
+After PR a and PR b are merged. Points 1 to 6 and 8 and section 7, with these
+changes:
+
+1. **Run titles (replaces change 10 of section 7).** Three whole-line forms
+   count, with a test each:
+   - `deploy-production`, and then the old-run rule: its head counts when it
+     descends from `010b5975`;
+   - `deploy-production: release <40 hex>`;
+   - the same with ` (go back)`.
+   All 178 successful runs on main carry the first form today (App Overwatch's
+   count); change 10 as written would have refused every one of them.
+   Anything else is not released.
+2. **The image, not only the commit.** A second staging build moves the tag.
+   For YES, when the version list has versions labelled Y:
+   - the typed digest must be the image of one of them, and, where that
+     version carries `PPBF_RELEASE_RUN`, of a run that succeeded; then the ACR
+     tag is not asked. A copy made by hand carries Y's run number too; that is
+     fine.
+   - Two different images labelled Y and no run number to tell them apart:
+     the digest is accepted only if it is one of the two, and both are printed
+     in the summary.
+   - No version labelled Y: the tag check as today, and the summary says so.
+3. **X is the last run whose wait step passed.**
+   - Wait passed, then a later step failed: "run N put X live and then failed
+     its checks".
+   - Deploy ran and the wait failed: "run N tried to put X in; whether it
+     served is not known". That run's commit is not X.
+4. **PR b's script runs for YES**, before the existing check on Y's tree.
+   - What a person may sign for by naming the file: check constraints, plain
+     indexes, function bodies, comments, defaults, not-null, "validated".
+   - A missing table, column, view, function or trigger stops, as planned.
+   - A stop names the way by hand, with a person reading the files.
+5. **"Validate Production AI Configuration" for YES:**
+   - An empty or wrong address still refuses. A new version picks the
+     setting up, and people's chat would go to an address nobody approved.
+   - An empty or wrong API version or name is a warning in the summary:
+     "SHADOW may not answer after this".
+   - NO as today.
+6. **The summary also says:**
+   - how many releases back Y is, and that only the release just before has
+     already run on this database;
+   - "main's settings stay: if a setting is the fault, going back does not
+     help";
+   - each new trigger, new unique rule and narrowed list, on a table Y has,
+     from the differing files.
+7. **No run found and Y older than 90 days:** "GitHub keeps runs for 90 days,
+   so this cannot tell whether it was released", and the way by hand. Still a
+   refusal.
+8. The delivery doc changes here, and the sentence added in PR a goes.
 
