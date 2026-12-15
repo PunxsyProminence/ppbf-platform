@@ -325,23 +325,14 @@ const TYPED_IN_MIXED: Record<string, number[]> = {};
  * refusing drills' lineage keys. An entry leaves this list when its drill can
  * be adopted. Lane RS (#2008) gave sourced cues to Wrap Under Supervision,
  * Seated Combination Work and Technique-Only Fitness Session, which took four
- * templates off this list.
+ * templates off this list. Lane DRILLCUES-5 gave Technique Hold Under Volume
+ * the two cues the owner picked (OD-2026-12-03-019 ruling 3; in the app before
+ * a coach approves them under OD-2026-12-11-005, OD-2026-12-14-007 item 1),
+ * which took Intermediate Combinations — Random Practice (step 6) off it, and
+ * cues to Bag Work With Stated Purpose and Pad Round With Called Sequences,
+ * which took the five rewritten Phase 1 workouts (lane P1CONTENT-1) off it.
  */
-const DRILL_REFUSALS: Record<string, string[]> = {
-  // Technique Hold Under Volume: needs coach text (OD-2026-10-11-009 item 3:
-  // its cue is drafted for a coach to approve, not put in the app).
-  wtp_e3c1f50475379b: ["drl_b755caac79e37e"], // Intermediate Combinations — Random Practice (step 6)
-  // P1CONTENT-1 PR d: three rewritten Phase 1 pages link Pad Round With Called Sequences and Bag Work With
-  // Stated Purpose, neither of which has a committed cue; before, all three were typed text and coach-run.
-  wtp_6664906527b540: ["drl_111f0a8ae15fc3", "drl_3c2aad1eb8baa9"], // Scenario C Tuesday (steps 3, 4)
-  wtp_996aa8be552ed0: ["drl_111f0a8ae15fc3", "drl_3c2aad1eb8baa9"], // Scenario B Wednesday (steps 3, 4)
-  wtp_c4ce7036fc104d: ["drl_3c2aad1eb8baa9"], // Scenario C Wednesday (step 7)
-  // Bag Work With Stated Purpose: no committed cue. Linked by the first five rewritten Phase 1 workouts
-  // (lane P1CONTENT-1, 2026-12-14), which took these two, and the Strength and Conditioning workouts, off
-  // COACH_RUN: their steps are all library drills now. Raised to App Overwatch on the lane's PR a.
-  wtp_040289603033b6: ["drl_3c2aad1eb8baa9"], // Phase 1 — Sparring session, 75 min (step 6)
-  wtp_f76a229c0ca26a: ["drl_3c2aad1eb8baa9"], // Phase 1 — Scenario B Friday (step 7)
-};
+const DRILL_REFUSALS: Record<string, string[]> = {};
 
 function bySignature(refusals: readonly Refusal[]) {
   const out: Record<string, { typed: number[]; drills: string[] }> = {};
