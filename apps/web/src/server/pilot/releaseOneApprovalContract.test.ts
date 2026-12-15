@@ -172,12 +172,14 @@ const SHADOW_QUEUE_EARLY = 'Refuse To Migrate While SHADOW Jobs Are Waiting';
 /**
  * Every copied step and exactly how it may differ from its source.
  *
- * The differences are of four kinds and no others: the digest comes from the
+ * The differences are of five kinds and no others: the digest comes from the
  * staging job instead of a dispatch input; the SHA is the run's own instead of
  * a dispatch input; three messages that told the operator to go and run
- * another workflow now say what is true of a run that did the work itself; and
+ * another workflow now say what is true of a run that did the work itself;
  * the database reachability probe (lane DBT) sits only in the FIRST database
- * step of each job, which is not the same step here as in the source workflows.
+ * step of each job, which is not the same step here as in the source
+ * workflows; and the fixed_after_go_back input, which this workflow does not
+ * have, is empty (lane GOBACK-1, PR a).
  */
 const COPIES: Copy[] = [
   fromStaging('Checkout Source Code'),
@@ -221,9 +223,12 @@ const COPIES: Copy[] = [
       'The staging job of this run pushed that digest tagged with this commit, so the tag has been moved or removed since. Do not approve a re-dispatch until that is explained.',
     ],
   ]),
+  // Lane GOBACK-1, PR a: this workflow has no fixed_after_go_back input, so
+  // the go-back refusal here always refuses and points to deploy-production.
   fromProduction('Refuse a Rollback Nobody Asked For', [
     [SHA_INPUT, FROZEN_SHA],
     [DIGEST_INPUT, DIGEST_OUTPUT],
+    ['FIXED_AFTER_GO_BACK: ${{ inputs.fixed_after_go_back }}', "FIXED_AFTER_GO_BACK: ''"],
   ]),
   fromProduction('Validate Production AI Configuration'),
   {

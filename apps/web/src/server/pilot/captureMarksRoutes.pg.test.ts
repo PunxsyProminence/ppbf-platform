@@ -28,6 +28,7 @@ import { Client } from 'pg';
 import type { PilotPrincipal } from './auth';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { deletePilotVideoFile, uploadPilotVideoFile } from '@/src/server/pilot/blob';
+import { rowIdFor } from '@/src/server/pilot/uploadRowId';
 import { POST as uploadPOST } from '@/app/api/pilot/video/upload/route';
 import { GET as capGET, POST as capPOST } from '@/app/api/pilot/video/capture-session/route';
 
@@ -712,6 +713,120 @@ describe('FILMCAP-1: two presses of Next take move on once', () => {
       expect(plain.status).toBe(200);
       expect(plain.body.moved_on_elsewhere).toBeUndefined();
       expect((await takes(client)).rows.map((row) => row.state)).toEqual(['closed', 'open']);
+    } finally {
+      await client.end();
+    }
+  });
+});
+
+/*
+ * FILMCAP-1 PR b. The page makes one id for a recording and sends it each time;
+ * the primary key of pilot.video_sessions keeps it to one row. On the real
+ * database, through the route; the store is mocked, so "one file" is the one
+ * path the row names, with every other path the sends wrote removed again.
+ */
+describe('FILMCAP-1 PR b: one recording is stored once, however often it is sent', () => {
+  const ID = '0f6e2b9c-3d1a-4c5e-8f7a-9b0c1d2e3f40';
+  const rowsFor = (client: Client) =>
+    client.query<{ video_session_id: string; blob_path: string; capture_take_id: string | null }>(
+      `select video_session_id, blob_path, capture_take_id from pilot.video_sessions order by created_at`,
+    );
+  const storedPaths = () => (uploadPilotVideoFile as jest.Mock).mock.calls.map((call) => call[0] as string);
+  const removedPaths = () => (deletePilotVideoFile as jest.Mock).mock.calls.map((call) => call[0] as string);
+
+  async function chosenFile(fields: Record<string, string>) {
+    mockRequirePrincipal.mockResolvedValueOnce(COACH_A);
+    const response = await uploadPOST(uploadRequest({ file: videoFile(), capture_source: 'file_upload', ...fields }));
+    return { status: response.status, body: (await response.json()) as Answer };
+  }
+
+  beforeEach(() => {
+    (uploadPilotVideoFile as jest.Mock).mockClear();
+    (deletePilotVideoFile as jest.Mock).mockClear();
+  });
+
+  test('FILMCAP-1 two sends of one recording at once leave one row and one file', async () => {
+    const client = await freshDatabase(FULL);
+    try {
+      const [first, second] = await Promise.all([upload({ video_session_id: ID }), upload({ video_session_id: ID })]);
+      expect([first.status, second.status]).toEqual([202, 202]);
+      expect([first.body.already_saved, second.body.already_saved].filter(Boolean)).toHaveLength(1);
+      const { rows } = await rowsFor(client);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.video_session_id).toBe(rowIdFor(ORG_A, ID));
+      const written = storedPaths();
+      expect(written).toHaveLength(2);
+      expect(new Set(written).size).toBe(2);
+      // The path the row names stays; the other send's path, and only that, is removed.
+      expect(removedPaths()).toEqual(written.filter((p) => p !== rows[0]!.blob_path));
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('FILMCAP-1 a send that landed, sent again after Next take (as after a lost answer), is told it is saved and stays one row', async () => {
+    const client = await freshDatabase(FULL);
+    try {
+      expect((await upload({ video_session_id: ID, camera_angle: 'front_45' })).status).toBe(202);
+      expect((await cap({ action: 'advance_take', recording_session_id: 'rs-marks', capture_take_id: 'take-marks' })).status).toBe(200);
+      const again = await upload({ video_session_id: ID, camera_angle: 'front_45' });
+      expect(again.status).toBe(202);
+      expect(again.body).toEqual(
+        expect.objectContaining({ video_session_id: rowIdFor(ORG_A, ID), already_saved: true, status: 'quarantined', file_marks: expect.objectContaining({ camera_angle: 'saved' }) }),
+      );
+      expect((await rowsFor(client)).rows).toHaveLength(1);
+      expect(storedPaths()).toHaveLength(1);
+      // A recording never sent before is still refused on the closed take.
+      const fresh = await upload({ video_session_id: '1f6e2b9c-3d1a-4c5e-8f7a-9b0c1d2e3f40' });
+      expect(fresh.status).toBe(409);
+      expect((await rowsFor(client)).rows).toHaveLength(1);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('FILMCAP-1 the same page id from another gym is its own row: no 409, nothing that says the id is in use', async () => {
+    const client = await freshDatabase(FULL);
+    try {
+      await client.query(`insert into pilot.organizations (organization_id, organization_name, status) values ('org-marks-b', 'org-marks-b', 'active')`);
+      await client.query(`insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ('coach-marks-b', 'coach', 'org-marks-b', 'microsoft')`);
+      expect((await chosenFile({ video_session_id: ID })).status).toBe(202);
+      mockRequirePrincipal.mockResolvedValueOnce({ ...COACH_A, accountId: 'coach-marks-b', organizationId: 'org-marks-b' });
+      const response = await uploadPOST(uploadRequest({ file: videoFile(), capture_source: 'file_upload', video_session_id: ID }));
+      const body = (await response.json()) as Answer;
+      expect(response.status).toBe(202);
+      expect(body.already_saved).toBeUndefined();
+      expect(body.video_session_id).toBe(rowIdFor('org-marks-b', ID));
+      expect(body.video_session_id).not.toBe(rowIdFor(ORG_A, ID));
+      const { rows } = await client.query<{ video_session_id: string; organization_id: string }>(
+        `select video_session_id, organization_id from pilot.video_sessions order by organization_id`,
+      );
+      expect(rows).toEqual([
+        { video_session_id: rowIdFor(ORG_A, ID), organization_id: ORG_A },
+        { video_session_id: rowIdFor('org-marks-b', ID), organization_id: 'org-marks-b' },
+      ]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('FILMCAP-1 a chosen file whose answer was lost, sent again with its id, is one row; sent with a new id, a second', async () => {
+    const client = await freshDatabase(FULL);
+    try {
+      expect((await chosenFile({ video_session_id: ID })).status).toBe(202);
+      const again = await chosenFile({ video_session_id: ID });
+      expect(again.status).toBe(202);
+      expect(again.body.already_saved).toBe(true);
+      expect((await rowsFor(client)).rows).toHaveLength(1);
+      // The same file chosen for something else gets a new id from the page.
+      const other = await chosenFile({ video_session_id: '2f6e2b9c-3d1a-4c5e-8f7a-9b0c1d2e3f40' });
+      expect(other.status).toBe(202);
+      expect(other.body.already_saved).toBeUndefined();
+      expect((await rowsFor(client)).rows).toHaveLength(2);
+      // The id sent once for a file with no take is not taken by a send for the take.
+      const crossed = await upload({ video_session_id: ID });
+      expect(crossed.status).toBe(409);
+      expect((await rowsFor(client)).rows).toHaveLength(2);
     } finally {
       await client.end();
     }

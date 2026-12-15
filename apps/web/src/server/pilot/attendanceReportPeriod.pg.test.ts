@@ -249,6 +249,61 @@ describe('the attendance report period (RP-01)', () => {
     }
   });
 
+  // Item 7 (wave 6): an athlete who left after the period still has their
+  // marks in it. A period keeps them, marked as not active now; without a
+  // period the dashboard stays as it was, active athletes only.
+  test('an athlete who left keeps their row for a period with marks in it, and only then', async () => {
+    const client = await seededDatabase('arp_left');
+    try {
+      for (const [athleteId, name, deleted] of [
+        ['ATH-LEFT', 'Lee Left', false],
+        ['ATH-LEFT-EARLY', 'Lou Left Earlier', false],
+        ['ATH-LEFT-DELETED', 'Les Deleted', true],
+      ] as const) {
+        await client.query(
+          `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status,
+             emergency_contact, active_flag, coach_id, created_at, updated_at, deleted_at)
+           values ($1, $2, $3, '2011-05-06', 'fly', 'active', 'contact', true, $4, now(), now(), null)`,
+          [ORG, athleteId, name, COACH],
+        );
+        await markedClass(client, ORG, `c-${athleteId}`, athleteId === 'ATH-LEFT-EARLY' ? '2026-09-20 18:00' : '2026-10-06 18:00', 'present', athleteId);
+        await client.query(
+          `update pilot.athletes set active_flag = false, deleted_at = case when $3 then now() else null end
+           where organization_id = $1 and athlete_id = $2`,
+          [ORG, athleteId, deleted],
+        );
+      }
+
+      const period = await getOrganizationAttendanceSummary(ORG, { fromDay: '2026-10-01', toDay: '2026-10-13' });
+      expect(period.find((row) => row.athlete_id === 'ATH-LEFT')).toMatchObject({
+        active_flag: false, present_count: 1, total_marked: 1, attendance_rate: 1,
+      });
+      expect(period.find((row) => row.athlete_id === ATHLETE)?.active_flag).toBe(true);
+      // Left with no mark in the period, or deleted: not listed.
+      expect(period.some((row) => row.athlete_id === 'ATH-LEFT-EARLY')).toBe(false);
+      expect(period.some((row) => row.athlete_id === 'ATH-LEFT-DELETED')).toBe(false);
+      // `since` is a period too.
+      const since = await getOrganizationAttendanceSummary(ORG, { sinceIso: '2000-01-01T00:00:00Z' });
+      expect(since.find((row) => row.athlete_id === 'ATH-LEFT')?.active_flag).toBe(false);
+      // Marks only before `since` (which counts by when the mark was made): not listed.
+      await client.query(
+        `update pilot.scheduler_attendance set checked_in_at = '2026-09-20 22:00Z'
+         where organization_id = $1 and athlete_id = 'ATH-LEFT-EARLY'`,
+        [ORG],
+      );
+      const late = await getOrganizationAttendanceSummary(ORG, { sinceIso: '2026-10-01T00:00:00Z' });
+      expect(late.some((row) => row.athlete_id === 'ATH-LEFT-EARLY')).toBe(false);
+      expect(late.some((row) => row.athlete_id === 'ATH-LEFT')).toBe(true);
+
+      // No period: nobody who has left, as the dashboard reads it today.
+      const all = await getOrganizationAttendanceSummary(ORG);
+      expect(all.filter((row) => !row.active_flag)).toEqual([]);
+      expect(all.some((row) => row.athlete_id.startsWith('ATH-LEFT'))).toBe(false);
+    } finally {
+      await client.end();
+    }
+  });
+
   test('a one-day period is that gym day only', async () => {
     const client = await seededDatabase('arp_one_day');
     try {

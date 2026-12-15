@@ -53,27 +53,44 @@ test('a real weekly trend renders the trend strip with a week label', async () =
   expect(screen.getByRole('img', { name: /Week of Jul 27: 83%/ })).toBeDefined();
 });
 
-// Round 9 review: getWeeklyAttendanceTrend omits a week with zero marks
-// rather than zero-filling it, and its own doc comment says "the page fills
-// gaps on render" -- this pins that the page actually does, instead of
-// silently rendering the surviving weeks back-to-back as if nothing were
-// skipped.
-test('an omitted week between two real weeks renders as a distinct gap, not a silent skip', async () => {
+// Item 9 (wave 6): the server sends every week of the window, an empty one
+// with zero marks and no rate. The page draws all eight, the first and last
+// included, an empty week as "0 marked" in the dashed look.
+function week(weekStart: string, present: number, absent = 0) {
+  const marked = present + absent;
+  return {
+    week_start: weekStart, present_count: present, absent_count: absent, excused_count: 0,
+    total_marked: marked, attendance_rate: marked === 0 ? null : Math.round((present / marked) * 1000) / 1000,
+  };
+}
+
+test('all eight weeks are drawn, an empty first and last week as "0 marked", dashed', async () => {
   installFetch({
     ok: true,
     trend: [
-      { week_start: '2026-07-13', present_count: 4, absent_count: 0, excused_count: 0, total_marked: 4, attendance_rate: 1 },
-      // 2026-07-20 is missing -- a closed-gym week with zero marks.
-      { week_start: '2026-07-27', present_count: 5, absent_count: 1, excused_count: 0, total_marked: 6, attendance_rate: 0.833 },
+      week('2026-06-08', 0), week('2026-06-15', 4), week('2026-06-22', 0), week('2026-06-29', 3, 1),
+      week('2026-07-06', 0), week('2026-07-13', 4), week('2026-07-20', 0), week('2026-07-27', 0),
     ],
   });
 
   render(<AttendanceDashboardPage />);
 
   await screen.findByText('Weekly trend (last 8 weeks)');
-  expect(screen.getByRole('img', { name: /Week of Jul 13: 100%/ })).toBeDefined();
-  expect(screen.getByRole('img', { name: /Week of Jul 27: 83%/ })).toBeDefined();
-  expect(screen.getByRole('img', { name: /Week of Jul 20: no attendance data/ })).toBeDefined();
+  const bars = screen.getAllByRole('img', { name: /^Week of / });
+  expect(bars).toHaveLength(8);
+  expect(bars[0].getAttribute('aria-label')).toBe('Week of Jun 8: 0 marked');
+  expect(bars[7].getAttribute('aria-label')).toBe('Week of Jul 27: 0 marked');
+  expect(bars[0].className).toContain('border-dashed');
+  expect(screen.getByRole('img', { name: 'Week of Jun 29: 75%' }).className).not.toContain('border-dashed');
+});
+
+test('eight weeks with no mark in any draw no strip', async () => {
+  installFetch({ ok: true, trend: ['2026-07-20', '2026-07-27'].map((day) => week(day, 0)) });
+
+  render(<AttendanceDashboardPage />);
+
+  await screen.findByText('No active athletes in scope yet');
+  expect(screen.queryByText(/Weekly trend/)).toBeNull();
 });
 
 test('an empty trend renders no trend strip, not an empty one', async () => {
@@ -99,6 +116,24 @@ test('a failed trend fetch does not break the rest of the dashboard', async () =
   expect(screen.queryByText(/Weekly trend/)).toBeNull();
 });
 
+// Item 8 (wave 6): the count is of athletes with no mark of any kind, absent
+// and excused included, so the words say "marked", not "checked in".
+test('the tile and the line under the title say "never marked", not "never checked in"', async () => {
+  global.fetch = jest.fn(async (url: string) => (String(url).includes('trend=1')
+    ? jsonResponse({ ok: true, trend: [] })
+    : jsonResponse({ ok: true, athletes: [
+      { athlete_id: 'ath-1', full_name: 'Always Absent', present_count: 0, absent_count: 2, excused_count: 0, total_marked: 2, last_marked_at: '2026-08-01T00:00:00.000Z', attendance_rate: 0 },
+      { athlete_id: 'ath-2', full_name: 'No Mark Yet', present_count: 0, absent_count: 0, excused_count: 0, total_marked: 0, last_marked_at: null, attendance_rate: null },
+    ] }))) as unknown as typeof fetch;
+
+  render(<AttendanceDashboardPage />);
+
+  await screen.findByText('Always Absent');
+  expect(tileValue('Never marked')).toBe('1');
+  expect(screen.queryByText(/checked in/i)).toBeNull();
+  expect(screen.getByText(/never marked for a class \(present, absent or excused\)/)).toBeDefined();
+});
+
 // The #991 class: a read that failed must never be counted as zero athletes.
 function tileValue(label: string): string {
   const eyebrow = screen.getByText(label);
@@ -111,7 +146,7 @@ describe.each([
   ['refused', () => jsonResponse({ error: 'Unable to load attendance summary.' }, false)],
   ['rejected', () => { throw new Error('network down'); }],
 ])('a %s attendance summary read', (_label, summaryAnswer) => {
-  test('leaves the counts unstated instead of showing 0 tracked and 0 never checked in', async () => {
+  test('leaves the counts unstated instead of showing 0 tracked and 0 never marked', async () => {
     global.fetch = jest.fn(async (url: string) => {
       if (String(url).includes('trend=1')) return jsonResponse({ trend: [] });
       return summaryAnswer();
@@ -121,7 +156,7 @@ describe.each([
 
     await screen.findByText(/attendance could not be loaded/i);
     expect(tileValue('Athletes tracked')).toBe('—');
-    expect(tileValue('Never checked in')).toBe('—');
+    expect(tileValue('Never marked')).toBe('—');
   });
 });
 

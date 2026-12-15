@@ -107,7 +107,15 @@ const DEPLOYMENT_ONLY: Record<string, string> = {
     + 'never reads it; the rollback guard reads it back off the app with '
     + '`az containerapp show` to refuse a deploy older than what is running. It '
     + 'is produced by the deployment operation, so a developer has nothing to '
-    + 'put in a local file for it.',
+    + 'put in a local file for it. Since lane GOBACK-1 (PR a) staging carries it too, '
+    + 'from github.sha, so the go-back test can be practised there.',
+  PPBF_RELEASE_RUN:
+    'This run\'s own mark, `<run id>-<run attempt>`, stamped by every deploy step '
+    + '(lane GOBACK-1, PR a; App Overwatch on #2799). The same release applied a '
+    + 'second time makes no new version, so without a value that changes per run '
+    + 'the wait after the update read an older, possibly failed one. The waits '
+    + 'read it back with `az containerapp revision show`; the application never '
+    + 'reads it, and a developer has nothing to put in a local file for it.',
 };
 
 interface Assignment {

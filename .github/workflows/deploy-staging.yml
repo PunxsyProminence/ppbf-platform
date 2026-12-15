@@ -468,6 +468,12 @@ jobs:
       # AZURE_STORAGE_CONNECTION_STRING.
       - name: Deploy to Azure Container App
         env:
+          # The release label and this run's own mark (lane GOBACK-1, PR a).
+          # Nothing in the app reads either: the label lets App Overwatch
+          # practise the production go-back test here, and the mark lets the
+          # wait below tell this run's version from an older one.
+          RELEASE_SHA: ${{ github.sha }}
+          RELEASE_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
           AZURE_AI_ENDPOINT: ${{ vars.AZURE_AI_ENDPOINT }}
           AZURE_AI_DEPLOYMENT_NAME: ${{ vars.AZURE_AI_DEPLOYMENT_NAME }}
           AZURE_AI_API_VERSION: ${{ vars.AZURE_AI_API_VERSION }}
@@ -576,6 +582,8 @@ jobs:
             --resource-group "$RESOURCE_GROUP" \
             --image "${ACR_LOGIN_SERVER}/ppbf-frontend@${{ needs.build.outputs.digest }}" \
             --set-env-vars \
+              PPBF_RELEASE_SHA="$RELEASE_SHA" \
+              PPBF_RELEASE_RUN="$RELEASE_RUN" \
               AZURE_POSTGRES_CONNECTION_STRING=secretref:azure-postgres-connection-string \
               AZURE_STORAGE_CONNECTION_STRING=secretref:azure-storage-connection-string \
               PPBF_MS_TENANT_ID=secretref:ppbf-ms-tenant-id \
@@ -630,22 +638,35 @@ jobs:
       # is talking to the revision this run just deployed, so wait until the
       # latest revision is Running and holds 100% of traffic.
       - name: Wait For New Revision To Take Traffic
+        env:
+          RELEASE_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           LATEST="$(az containerapp show --name app-ppbf-staging \
             --resource-group "$RESOURCE_GROUP" \
             --query properties.latestRevisionName -o tsv)"
+          test -n "$LATEST"
+          # This run's own mark (PPBF_RELEASE_RUN, set by the deploy step): the
+          # same release applied a second time makes no new version, so
+          # without it this would read an older, possibly failed one.
+          REVISION_RUN="$(az containerapp revision show --name app-ppbf-staging \
+            --resource-group "$RESOURCE_GROUP" --revision "$LATEST" \
+            --query "properties.template.containers[0].env[?name=='PPBF_RELEASE_RUN'].value | [0]" -o tsv)"
+          if [ "$REVISION_RUN" != "$RELEASE_RUN" ]; then
+            echo "::error::Latest revision $LATEST was not made by this run: it carries PPBF_RELEASE_RUN '${REVISION_RUN:-<none>}', this run is '$RELEASE_RUN'. Azure made no new version, or another run made a newer one. Read back what serves before doing anything else."
+            exit 1
+          fi
           echo "Waiting on revision $LATEST"
           for i in $(seq 1 60); do
             READ="$(az containerapp revision show --name app-ppbf-staging \
               --resource-group "$RESOURCE_GROUP" --revision "$LATEST" \
-              --query "[properties.runningState, properties.trafficWeight]" -o tsv | tr '\n' ' ')"
+              --query "[properties.runningState, properties.trafficWeight, properties.healthState]" -o tsv | tr '\n' ' ')"
             echo "  $i: $READ"
             case "$READ" in
-              "Running 100"*) exit 0 ;;
+              "Running 100 Healthy"*) exit 0 ;;
             esac
             sleep 5
           done
-          echo "::error::Revision $LATEST did not reach Running/100% traffic within 5 minutes."
+          echo "::error::Revision $LATEST did not reach Running/100% traffic and Healthy within 5 minutes."
           exit 1
 
       - name: Resolve Staging API Base URL

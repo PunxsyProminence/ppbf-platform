@@ -75,7 +75,8 @@ describe('the copied generic drill text is stripped (DRILLTEXT)', () => {
   });
 
   it('a cited number belongs to the rule whose words precede it, and the row counts are what the strip leaves', () => {
-    expect(stops).toHaveLength(1680 - 595);
+    // + 1: lane DRILLCUES-5's stop rule 2 on Technique Hold Under Volume (OD-2026-12-03-019 ruling 3).
+    expect(stops).toHaveLength(1680 - 595 + 1);
     for (const drill of library) {
       const own = stopsOf.get(drill.drill_id) ?? [];
       for (const [, text, number] of drill.correction_path.matchAll(/(?:^|[:.] )([^.\n]*?) \(stop rule (\d+)\)\./g)) {

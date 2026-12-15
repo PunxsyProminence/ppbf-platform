@@ -554,7 +554,8 @@ describe('the office cancels a class after it has run; its marks stop counting a
       Object.fromEntries(sessions.map((session) => [session.key, session.on_floor]));
     return {
       summary: { present: athlete?.present_count, absent: athlete?.absent_count, marked: athlete?.total_marked },
-      trend: trend.map((week) => ({ present: week.present_count, absent: week.absent_count, marked: week.total_marked })),
+      // Every week of the window comes back; the weeks with marks are what changes.
+      trend: trend.filter((week) => week.total_marked > 0).map((week) => ({ present: week.present_count, absent: week.absent_count, marked: week.total_marked })),
       publicBoard: { total: publicBoard.on_floor_total, perClass: perClass(publicBoard.sessions) },
       pairedBoard: { total: pairedBoard.on_floor_total, perClass: perClass(pairedBoard.sessions) },
       rosterRate: lines.find((cells) => cells.includes(ATHLETE_ID))?.[rateAt],
