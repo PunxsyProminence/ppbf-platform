@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { assertActorCanAccessAthlete } from '@/src/server/pilot/access';
 import { getCoachDisplayName } from '@/src/server/pilot/achievements';
 import { notesForAssignedWork } from '@/src/server/pilot/appNotes';
+import { readClosedCards } from '@/src/server/pilot/drillClosedCard';
 import { DRILL_DIFFICULTIES, getDrill, isDrillDifficulty } from '@/src/server/pilot/drills';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { drillIsAtSparringLevel, medicalRestrictionNote } from '@/src/server/pilot/medicalRestrictions';
@@ -28,6 +29,21 @@ function carriesText(value: unknown): boolean {
   if (value === undefined || value === null) return false;
   if (typeof value === 'string') return value.trim().length > 0;
   return true;
+}
+
+/**
+ * What the athlete's closed workout cards show (RH-1): the stop rules, contact
+ * level and sign-off of the drill each piece of open work opens, and the gym's
+ * rules once. A read that fails never fails the list: the answer carries null,
+ * and each card says its stop rules could not be read.
+ */
+async function closedCardsOrNull(organizationId: string, assignments: Parameters<typeof readClosedCards>[1]) {
+  try {
+    return await readClosedCards(organizationId, assignments);
+  } catch (error) {
+    console.error({ event: 'assignments-closed-cards-unreadable', error });
+    return null;
+  }
 }
 
 export async function GET(request: NextRequest) {
@@ -86,7 +102,13 @@ export async function GET(request: NextRequest) {
     if (principal.role !== 'athlete' && principal.role !== 'parent') {
       return NextResponse.json({ items });
     }
-    return NextResponse.json({ items, workouts: await toFamilyIssuedWorkouts(await readWorkouts(), nameFor) });
+    const workouts = await toFamilyIssuedWorkouts(await readWorkouts(), nameFor);
+    if (principal.role !== 'athlete') {
+      // The guardian's answer is not changed by one field (RH-1): the closed
+      // card's lines are read for the athlete only.
+      return NextResponse.json({ items, workouts });
+    }
+    return NextResponse.json({ items, workouts, closed_cards: await closedCardsOrNull(principal.organizationId, assignments) });
   } catch (error) {
     return jsonError(error);
   }
