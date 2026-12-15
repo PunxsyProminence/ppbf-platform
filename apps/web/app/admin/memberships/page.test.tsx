@@ -309,7 +309,7 @@ describe('truthful roster and save states', () => {
   const PROGRAMS = { items: [{ program_id: 'prog-1', program_name: 'Youth Boxing', status: 'active', active_member_count: 1 }] };
 
   /** Each queue answers in order; its last reply repeats. */
-  function scriptedFetch(script: { roster?: Reply[]; list?: Reply[]; post?: Reply; patch?: Reply }) {
+  function scriptedFetch(script: { roster?: Reply[]; list?: Reply[]; post?: Reply; patch?: Reply; programs?: Reply[] }) {
     const roster = script.roster ?? [{ status: 200, body: { items: [{ athlete_id: 'ath-2', full_name: 'Casey Stone' }] } }];
     const list = script.list ?? [{ status: 200, body: { items: [MEMBERSHIP] } }];
     const next = (queue: Reply[]) => (queue.length > 1 ? queue.shift()! : queue[0]);
@@ -320,7 +320,7 @@ describe('truthful roster and save states', () => {
     return jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.includes('/athletes/list')) return answer(next(roster));
-      if (url.includes('/admin/programs')) return answer({ status: 200, body: PROGRAMS });
+      if (url.includes('/admin/programs')) return answer(script.programs ? next(script.programs) : { status: 200, body: PROGRAMS });
       if (url.includes('/admin/memberships') && init?.method === 'POST') return answer(script.post ?? { status: 200, body: { item: CASEY_ROW } });
       if (url.includes('/admin/memberships') && init?.method === 'PATCH') {
         return answer(script.patch ?? { status: 200, body: { item: { ...MEMBERSHIP, ...(JSON.parse(String(init.body)) as object) } } });
@@ -441,6 +441,165 @@ describe('truthful roster and save states', () => {
     expect(screen.getByText('Not saved: the list does not show Casey Stone active in Youth Boxing. Save again when ready.')).toBeTruthy();
     expect(screen.queryByText(/Failed to fetch/)).toBeNull();
     expect((screen.getByLabelText('Athlete') as HTMLSelectElement).value).toBe('ath-2');
+  });
+
+  // Item 11 (wave 6): one active row per athlete and program. After a lost
+  // answer, an active row with another start date or percent is one that was
+  // there already (or changed since), so this save did not go in as typed.
+  test('a lost reply with an active row of other values says Not saved as typed, and keeps the form', async () => {
+    for (const other of [{ started_on: '2026-08-15' }, { scholarship_percent: 50 }]) {
+      cleanup();
+      global.fetch = scriptedFetch({
+        post: 'network',
+        list: [{ status: 200, body: { items: [MEMBERSHIP] } }, { status: 200, body: { items: [MEMBERSHIP, { ...CASEY_ROW, ...other }] } }],
+      });
+      await renderPage();
+      await fillAndSave();
+
+      const started = 'started_on' in other ? 'August 15, 2026' : 'September 1, 2026';
+      const percent = 'scholarship_percent' in other ? 50 : 0;
+      expect(screen.getByText(`Not saved as typed: the list shows Casey Stone already active in Youth Boxing, started ${started}, ${percent}% scholarship. Change that row if needed.`)).toBeTruthy();
+      expect(screen.queryByText(/No need to save again/)).toBeNull();
+      expect((screen.getByLabelText('Athlete') as HTMLSelectElement).value).toBe('ath-2');
+    }
+  });
+
+  // Item 10 (wave 6): the member counts follow every membership write that
+  // was not refused, and a failed count read says so beside the counts only.
+  const counted = (n: number) => ({ status: 200, body: { items: [{ ...PROGRAMS.items[0], active_member_count: n }] } });
+  const countCell = () => within(screen.getByRole('table', { name: /^Programs/ })).getAllByRole('cell')[2].textContent;
+
+  test('an enrolment and a lapse each read the member counts again', async () => {
+    global.fetch = scriptedFetch({
+      programs: [counted(1), counted(2), counted(1), counted(2)],
+      list: [{ status: 200, body: { items: [MEMBERSHIP] } }, { status: 200, body: { items: [MEMBERSHIP, CASEY_ROW] } }],
+    });
+    await renderPage();
+    expect(countCell()).toBe('1');
+
+    await fillAndSave();
+    expect(countCell()).toBe('2');
+
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: 'Mark lapsed' })[0]);
+    });
+    expect(countCell()).toBe('1');
+  });
+
+  test('a failed count read keeps the counts, says they may be out of date, and leaves the save words alone', async () => {
+    global.fetch = scriptedFetch({
+      programs: [counted(1), { status: 500 }],
+      list: [{ status: 200, body: { items: [MEMBERSHIP] } }, { status: 200, body: { items: [MEMBERSHIP, CASEY_ROW] } }],
+    });
+    await renderPage();
+    await fillAndSave();
+
+    expect(countCell()).toBe('1');
+    expect(screen.getByText('The member counts may be out of date: the programs could not be read again.')).toBeTruthy();
+    expect(screen.queryByText(/could not be saved|Not saved|didn't refresh/)).toBeNull();
+  });
+
+  test('an older count read that lands late does not repaint newer counts', async () => {
+    const base = scriptedFetch({
+      programs: [counted(1), counted(2), counted(3)],
+      list: [{ status: 200, body: { items: [MEMBERSHIP] } }, { status: 200, body: { items: [MEMBERSHIP, CASEY_ROW] } }],
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let programReads = 0;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const reply = await base(input, init);
+      // The read after the enrolment is answered, but only arrives later.
+      if (String(input).includes('/admin/programs') && ++programReads === 2) await gate;
+      return reply;
+    }) as unknown as typeof fetch;
+    await renderPage();
+    await fillAndSave();
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: 'Mark lapsed' })[0]);
+    });
+    expect(countCell()).toBe('3');
+
+    await act(async () => {
+      release();
+    });
+    expect(countCell()).toBe('3');
+  });
+
+  test('a count read that overtakes the first programs read and fails does not leave "Loading programs…" for good', async () => {
+    const base = scriptedFetch({
+      programs: [counted(1), { status: 500 }],
+      list: [{ status: 200, body: { items: [MEMBERSHIP] } }, { status: 200, body: { items: [MEMBERSHIP, CASEY_ROW] } }],
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let programReads = 0;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const reply = await base(input, init);
+      if (String(input).includes('/admin/programs') && ++programReads === 1) await gate;
+      return reply;
+    }) as unknown as typeof fetch;
+    await renderPage();
+    await fillAndSave();
+
+    await act(async () => {
+      release();
+    });
+    expect(screen.queryByText('Loading programs…')).toBeNull();
+    expect(screen.getByText('Programs could not be read')).toBeTruthy();
+  });
+
+  test('an older row change that went in, then a newer one refused: the counts are still read again', async () => {
+    const base = scriptedFetch({
+      list: [{ status: 200, body: { items: [MEMBERSHIP, CASEY_ROW] } }],
+      programs: [counted(2), counted(1)],
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let patches = 0;
+    let programReads = 0;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/admin/programs')) programReads += 1;
+      if (url.includes('/admin/memberships') && init?.method === 'PATCH') {
+        patches += 1;
+        if (patches === 2) {
+          return { ok: false, status: 400, json: async () => ({ error: 'Not found' }) } as Response;
+        }
+        await gate;
+      }
+      return base(input, init);
+    }) as unknown as typeof fetch;
+    await renderPage();
+    expect(programReads).toBe(1);
+
+    const lapse = screen.getAllByRole('button', { name: 'Mark lapsed' });
+    await act(async () => {
+      fireEvent.click(lapse[0]);
+    });
+    await act(async () => {
+      fireEvent.click(lapse[1]);
+    });
+    expect(patches).toBe(2);
+
+    await act(async () => {
+      release();
+    });
+    expect(programReads).toBe(2);
+    expect(countCell()).toBe('1');
+  });
+
+  test('a programs answer without a list leaves the programs on screen', async () => {
+    global.fetch = scriptedFetch({
+      programs: [counted(1), { status: 200, body: { error: 'odd' } }],
+      list: [{ status: 200, body: { items: [MEMBERSHIP] } }, { status: 200, body: { items: [MEMBERSHIP, CASEY_ROW] } }],
+    });
+    await renderPage();
+    await fillAndSave();
+
+    expect(screen.queryByText('No programs on record')).toBeNull();
+    expect(countCell()).toBe('1');
+    expect(screen.getByText('The member counts may be out of date: the programs could not be read again.')).toBeTruthy();
   });
 
   test('a lost reply with an unreadable list says not sure, keeps the form, and Check again settles it', async () => {

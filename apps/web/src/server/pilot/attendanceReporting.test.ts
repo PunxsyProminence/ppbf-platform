@@ -143,13 +143,13 @@ describe('getWeeklyAttendanceTrend', () => {
     expect(sql).toContain("reg.status = 'registered'");
   });
 
-  test('buckets by the class start_at, not the mark timestamp', async () => {
+  test('buckets by the class start_at in gym time, not the mark timestamp', async () => {
     mockQuery.mockResolvedValueOnce([]);
 
     await getWeeklyAttendanceTrend('org-1');
 
     const [sql] = mockQuery.mock.calls[0];
-    expect(sql).toContain("date_trunc('week', c.start_at)");
+    expect(sql).toContain("date_trunc('week', c.start_at at time zone $5::text)");
   });
 
   // Round 9 review: the window must exclude the current, still-in-progress
@@ -164,21 +164,21 @@ describe('getWeeklyAttendanceTrend', () => {
     await getWeeklyAttendanceTrend('org-1', { weeks: 8 });
 
     const [sql] = mockQuery.mock.calls[0];
-    expect(sql).toContain("c.start_at < date_trunc('week', now())");
+    expect(sql).toContain('c.start_at < this_week at time zone $5::text');
   });
 
   test('weeks defaults to 8 and is clamped to a sane range', async () => {
     mockQuery.mockResolvedValueOnce([]);
     await getWeeklyAttendanceTrend('org-1');
-    expect(mockQuery.mock.calls[0][1]).toEqual(['org-1', 8, null, null]);
+    expect(mockQuery.mock.calls[0][1]).toEqual(['org-1', 8, null, null, 'America/New_York']);
 
     mockQuery.mockResolvedValueOnce([]);
     await getWeeklyAttendanceTrend('org-1', { weeks: 500 });
-    expect(mockQuery.mock.calls[1][1]).toEqual(['org-1', 52, null, null]);
+    expect(mockQuery.mock.calls[1][1]).toEqual(['org-1', 52, null, null, 'America/New_York']);
 
     mockQuery.mockResolvedValueOnce([]);
     await getWeeklyAttendanceTrend('org-1', { weeks: 0 });
-    expect(mockQuery.mock.calls[2][1]).toEqual(['org-1', 1, null, null]);
+    expect(mockQuery.mock.calls[2][1]).toEqual(['org-1', 1, null, null, 'America/New_York']);
   });
 
   test('a coach scope narrows to their own classes, same ownership test as the org summary', async () => {
@@ -188,7 +188,7 @@ describe('getWeeklyAttendanceTrend', () => {
 
     const [sql, params] = mockQuery.mock.calls[0];
     expect(sql).toContain('c.coach_account_id = $3');
-    expect(params).toEqual(['org-1', 8, 'coach-1', null]);
+    expect(params).toEqual(['org-1', 8, 'coach-1', null, 'America/New_York']);
   });
 
   // CL-A2: class ownership is self-grantable through cover_class, so a coach's
@@ -200,6 +200,6 @@ describe('getWeeklyAttendanceTrend', () => {
 
     const [sql, params] = mockQuery.mock.calls[0];
     expect(sql).toContain('a.athlete_id = any($4::text[])');
-    expect(params).toEqual(['org-1', 8, 'coach-1', ['ath-1']]);
+    expect(params).toEqual(['org-1', 8, 'coach-1', ['ath-1'], 'America/New_York']);
   });
 });

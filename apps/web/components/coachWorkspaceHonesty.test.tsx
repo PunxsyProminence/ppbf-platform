@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { GYM_TIME_ZONE, formatGymDateNumeric, formatGymTimeOfDay } from '@/src/lib/gymTime';
 import { armOnly, pressArmed } from '@/src/testing/pressArmed';
@@ -26,7 +26,7 @@ jest.mock('./CoachNeedsYouStrip', () => ({ __esModule: true, default: () => null
 interface RouteResponses {
   liveRunMarks?: () => Response;
   floorPlans?: () => Promise<Response>;
-  reviewProjection?: () => Promise<Response>;
+  reviewProjection?: (signal?: AbortSignal | null) => Promise<Response>;
   observationProjection?: () => Promise<Response>;
   coachReviews?: () => Promise<Response>;
   announcements?: () => Promise<Response>;
@@ -137,7 +137,7 @@ function installFetch(routes: RouteResponses = {}): jest.Mock {
       return routes.floorPlans ? routes.floorPlans() : jsonResponse({ items: [] });
     }
     if (url.includes('/api/pilot/shadow/review-projection')) {
-      return routes.reviewProjection ? routes.reviewProjection() : jsonResponse({ queue: [] });
+      return routes.reviewProjection ? routes.reviewProjection(init?.signal) : jsonResponse({ queue: [] });
     }
     if (url.includes('/api/pilot/shadow/observation-projection')) {
       return routes.observationProjection ? routes.observationProjection() : jsonResponse({ items: [] });
@@ -1652,6 +1652,308 @@ describe('the SHADOW tab lets a coach act on review-queue items, as the Tasks ta
       fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
       await act(async () => { jest.advanceTimersByTime(15_000); });
       await waitFor(() => expect(screen.queryByText(/It is not known whether this went through/)).not.toBeNull());
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  // Leftover 2 (PR b): after a lost answer, the busy mark is cleared before
+  // the queue is read again, and only the case acted on is held: no buttons
+  // until a read that started after the loss comes back.
+  const pending = (id: string) => queueItem({ intake_case_id: id, summary: `Intake ${id}` });
+  const card = (id: string) => within(document.getElementById(`shadow-intel-${id}`)!);
+  function gate() {
+    let open!: () => void;
+    const shut = new Promise<void>((resolve) => { open = resolve; });
+    return { shut, open: () => open() };
+  }
+
+  test('while the re-read after a lost answer hangs, another case can be acted on; the case acted on shows Checking…', async () => {
+    const reread = gate();
+    let reads = 0;
+    const fetchMock = await renderWorkspace({
+      reviewProjection: async () => {
+        reads += 1;
+        if (reads > 1) await reread.shut;
+        return jsonResponse({ queue: [pending('case_1'), pending('case_2')] });
+      },
+      intakeReviewAction: async (body) => {
+        if (body.intake_case_id === 'case_1') throw new TypeError('Failed to fetch');
+        return jsonResponse({ ok: true, intake_case_id: body.intake_case_id, status: 'approved' });
+      },
+    });
+    openTab('SHADOW Intel');
+
+    fireEvent.click(card('case_1').getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(card('case_1').queryByText('Checking…')).not.toBeNull());
+    expect(card('case_1').queryByRole('button', { name: 'Approve' })).toBeNull();
+
+    fireEvent.click(card('case_2').getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(card('case_2').queryByText('Status: approved')).not.toBeNull());
+    expect(reviewActionCalls(fetchMock).map((call) => call.intake_case_id)).toEqual(['case_1', 'case_2']);
+
+    await act(async () => { reread.open(); });
+    await waitFor(() => expect(card('case_1').queryByText('Checking…')).toBeNull());
+    expect(card('case_1').getByRole('button', { name: 'Approve' })).toBeDefined();
+    // The re-read started before case 2 was approved, so it says nothing
+    // about case 2: the card keeps "approved", with no buttons.
+    expect(card('case_2').queryByText('Status: approved')).not.toBeNull();
+    expect(card('case_2').queryByRole('button', { name: 'Approve' })).toBeNull();
+    // "Being read again" is no longer true once it has been.
+    expect(card('case_1').queryByText(/being read again/)).toBeNull();
+    expect(card('case_1').queryByText(/The queue has been read again: check the status above before acting again\./)).not.toBeNull();
+  });
+
+  test("a second case being sent stays busy when the first case's re-read lands", async () => {
+    const reread = gate();
+    const send = gate();
+    let reads = 0;
+    const fetchMock = await renderWorkspace({
+      reviewProjection: async () => {
+        reads += 1;
+        if (reads > 1) await reread.shut;
+        return jsonResponse({ queue: [pending('case_1'), pending('case_2')] });
+      },
+      intakeReviewAction: async (body) => {
+        if (body.intake_case_id === 'case_1') throw new TypeError('Failed to fetch');
+        await send.shut;
+        return jsonResponse({ ok: true, intake_case_id: body.intake_case_id, status: 'approved' });
+      },
+    });
+    openTab('SHADOW Intel');
+
+    fireEvent.click(card('case_1').getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(card('case_1').queryByText('Checking…')).not.toBeNull());
+    fireEvent.click(card('case_2').getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(reviewActionCalls(fetchMock)).toHaveLength(2));
+
+    await act(async () => { reread.open(); });
+    await waitFor(() => expect(card('case_1').queryByText('Checking…')).toBeNull());
+
+    const approve2 = card('case_2').getByRole('button', { name: 'Approve' });
+    expect(approve2.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(approve2);
+    fireEvent.click(card('case_1').getByRole('button', { name: 'Reject' }));
+    expect(reviewActionCalls(fetchMock)).toHaveLength(2);
+
+    await act(async () => { send.open(); });
+    await waitFor(() => expect(card('case_2').queryByText('Status: approved')).not.toBeNull());
+  });
+
+  test('a queue read that started before the action does not bring the buttons back', async () => {
+    const before = gate();
+    const after = gate();
+    let reads = 0;
+    let notes = 0;
+    await renderWorkspace({
+      reviewProjection: async () => {
+        reads += 1;
+        if (reads === 2) {
+          await before.shut;
+          // Read before the action: it does not list the case at all.
+          return jsonResponse({ queue: [] });
+        }
+        if (reads === 3) await after.shut;
+        return jsonResponse({ queue: [pending('case_1')] });
+      },
+      // The first notes read fails, so the tab offers Retry: a queue read to start before the action.
+      observationProjection: async () => {
+        notes += 1;
+        return notes === 1 ? jsonResponse({}, { ok: false, status: 503 }) : jsonResponse({ items: [] });
+      },
+      intakeReviewAction: async () => { throw new TypeError('Failed to fetch'); },
+    });
+    openTab('SHADOW Intel');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry loading SHADOW queue' }));
+    await waitFor(() => expect(reads).toBe(2));
+    fireEvent.click(card('case_1').getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(reads).toBe(3));
+    expect(card('case_1').queryByText('Checking…')).not.toBeNull();
+
+    await act(async () => { before.open(); });
+    expect(card('case_1').queryByText('Checking…')).not.toBeNull();
+    expect(card('case_1').queryByRole('button', { name: 'Approve' })).toBeNull();
+
+    await act(async () => { after.open(); });
+    await waitFor(() => expect(card('case_1').queryByRole('button', { name: 'Approve' })).not.toBeNull());
+  });
+
+  test('while the read after the loss is out, a failed older read leaves the card on "Checking…"', async () => {
+    const before = gate();
+    const after = gate();
+    let reads = 0;
+    let notes = 0;
+    await renderWorkspace({
+      reviewProjection: async () => {
+        reads += 1;
+        if (reads === 2) { await before.shut; return jsonResponse({}, { ok: false, status: 503 }); }
+        if (reads === 3) await after.shut;
+        return jsonResponse({ queue: [pending('case_1')] });
+      },
+      observationProjection: async () => {
+        notes += 1;
+        return notes === 1 ? jsonResponse({}, { ok: false, status: 503 }) : jsonResponse({ items: [] });
+      },
+      intakeReviewAction: async () => { throw new TypeError('Failed to fetch'); },
+    });
+    openTab('SHADOW Intel');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry loading SHADOW queue' }));
+    await waitFor(() => expect(reads).toBe(2));
+    fireEvent.click(card('case_1').getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(reads).toBe(3));
+
+    await act(async () => { before.open(); });
+    expect(screen.getByText('The review queue could not be read.')).toBeDefined();
+    expect(screen.getByText('Checking…')).toBeDefined();
+    expect(screen.queryByText(/Press Retry below/)).toBeNull();
+
+    await act(async () => { after.open(); });
+    await waitFor(() => expect(card('case_1').queryByRole('button', { name: 'Approve' })).not.toBeNull());
+  });
+
+  test('a notes reply without a list says the notes could not be loaded, not that there are none', async () => {
+    await renderWorkspace({ observationProjection: async () => jsonResponse({ ok: true }) });
+    openTab('SHADOW Intel');
+
+    expect(screen.getByText('Observations could not be read.')).toBeDefined();
+    expect(screen.queryByText('No SHADOW observation items returned.')).toBeNull();
+  });
+
+  test('a case off the screen when its approval answer came is not brought back as pending by an older read', async () => {
+    const readA = gate();
+    const readB = gate();
+    const send = gate();
+    let reads = 0;
+    let notes = 0;
+    await renderWorkspace({
+      reviewProjection: async () => {
+        reads += 1;
+        if (reads === 2) { await readA.shut; return jsonResponse({ queue: [pending('case_1')] }); }
+        if (reads === 3) await readB.shut;
+        return jsonResponse({ queue: [pending('case_1'), pending('case_2')] });
+      },
+      observationProjection: async () => {
+        notes += 1;
+        return notes <= 3 ? jsonResponse({}, { ok: false, status: 503 }) : jsonResponse({ items: [] });
+      },
+      intakeReviewAction: async (body) => {
+        await send.shut;
+        return jsonResponse({ ok: true, intake_case_id: body.intake_case_id, status: 'approved' });
+      },
+    });
+    openTab('SHADOW Intel');
+
+    // Two reads out, both started before the approval.
+    fireEvent.click(screen.getByRole('button', { name: 'Retry loading SHADOW queue' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry loading SHADOW queue' }));
+    await waitFor(() => expect(reads).toBe(3));
+    fireEvent.click(card('case_2').getByRole('button', { name: 'Approve' }));
+
+    // The first lands without case 2, so its card goes; then the approval answers.
+    await act(async () => { readA.open(); });
+    expect(document.getElementById('shadow-intel-case_2')).toBeNull();
+    await act(async () => { send.open(); });
+    // The second, also from before the approval, lists case 2 as pending.
+    await act(async () => { readB.open(); });
+
+    await waitFor(() => expect(document.getElementById('shadow-intel-case_2')).not.toBeNull());
+    expect(card('case_2').queryByText('Status: approved')).not.toBeNull();
+    expect(card('case_2').queryByRole('button', { name: 'Approve' })).toBeNull();
+  });
+
+  test('a queue read that started after an approval wins over the answer', async () => {
+    let reads = 0;
+    let notes = 0;
+    await renderWorkspace({
+      reviewProjection: async () => {
+        reads += 1;
+        // Read after the approval: the case is waiting for review again.
+        return jsonResponse({ queue: [pending('case_2')] });
+      },
+      observationProjection: async () => {
+        notes += 1;
+        return notes === 1 ? jsonResponse({}, { ok: false, status: 503 }) : jsonResponse({ items: [] });
+      },
+    });
+    openTab('SHADOW Intel');
+
+    fireEvent.click(card('case_2').getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(card('case_2').queryByText('Status: approved')).not.toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry loading SHADOW queue' }));
+    await waitFor(() => expect(card('case_2').queryByText('Status: waiting for review')).not.toBeNull());
+    expect(card('case_2').getByRole('button', { name: 'Approve' })).toBeDefined();
+    expect(reads).toBe(2);
+  });
+
+  test('sending the same case again before its first re-read lands: that re-read does not clear the new send\'s mark', async () => {
+    const firstReread = gate();
+    const secondSend = gate();
+    let reads = 0;
+    let notes = 0;
+    let sends = 0;
+    const fetchMock = await renderWorkspace({
+      reviewProjection: async () => {
+        reads += 1;
+        if (reads === 2) await firstReread.shut;
+        return jsonResponse({ queue: [pending('case_1')] });
+      },
+      observationProjection: async () => {
+        notes += 1;
+        // The notes fail until the Retry, so the tab keeps offering it.
+        return notes <= 2 ? jsonResponse({}, { ok: false, status: 503 }) : jsonResponse({ items: [] });
+      },
+      intakeReviewAction: async (body) => {
+        sends += 1;
+        if (sends === 1) throw new TypeError('Failed to fetch');
+        await secondSend.shut;
+        return jsonResponse({ ok: true, intake_case_id: body.intake_case_id, status: 'approved' });
+      },
+    });
+    openTab('SHADOW Intel');
+
+    fireEvent.click(card('case_1').getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(card('case_1').queryByText('Checking…')).not.toBeNull());
+    // Retry: a read after the loss lands first and brings the buttons back.
+    fireEvent.click(screen.getByRole('button', { name: 'Retry loading SHADOW queue' }));
+    await waitFor(() => expect(card('case_1').queryByRole('button', { name: 'Approve' })).not.toBeNull());
+    fireEvent.click(card('case_1').getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(reviewActionCalls(fetchMock)).toHaveLength(2));
+
+    await act(async () => { firstReread.open(); });
+    const approve = card('case_1').getByRole('button', { name: 'Approve' });
+    expect(approve.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(approve);
+    expect(reviewActionCalls(fetchMock)).toHaveLength(2);
+
+    await act(async () => { secondSend.open(); });
+    await waitFor(() => expect(card('case_1').queryByText('Status: approved')).not.toBeNull());
+  });
+
+  test('a re-read that never answers ends at 15 seconds, and the card says what to do', async () => {
+    let reads = 0;
+    await renderWorkspace({
+      reviewProjection: (signal) => {
+        reads += 1;
+        if (reads === 1) return Promise.resolve(jsonResponse({ queue: [pending('case_1')] }));
+        return new Promise<Response>((_, reject) => {
+          signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+        });
+      },
+      intakeReviewAction: async () => { throw new TypeError('Failed to fetch'); },
+    });
+    openTab('SHADOW Intel');
+
+    jest.useFakeTimers({ advanceTimers: true });
+    try {
+      fireEvent.click(card('case_1').getByRole('button', { name: 'Approve' }));
+      await waitFor(() => expect(screen.queryByText('Checking…')).not.toBeNull());
+      await act(async () => { jest.advanceTimersByTime(15_000); });
+      await waitFor(() => expect(screen.queryByText(/The queue could not be read again, so it is not known whether this went through\. Press Retry below/)).not.toBeNull());
+      expect(screen.queryByText('Checking…')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
     } finally {
       jest.useRealTimers();
     }

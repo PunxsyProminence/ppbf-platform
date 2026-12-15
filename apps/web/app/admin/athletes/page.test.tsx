@@ -983,6 +983,22 @@ describe('/admin/athletes: a save from a screen that no longer shows the record'
     expect(screen.getByRole('button', { name: /nothing to save/i })).toBeDefined();
   });
 
+  // Leftover 1 (PR b): a lost answer whose save did land, with a trailing
+  // space typed. The record holds the trimmed text: that is not a field both
+  // people changed, and the form takes the record's value.
+  test('leftover 1: a lost answer that landed "Ann " names no field as changed by both, and leaves nothing to save', async () => {
+    global.fetch = withUpdate({ full_name: 'Ann' }, async () => { throw new TypeError('Failed to fetch'); }) as unknown as typeof fetch;
+    await openRecord();
+
+    fireEvent.change(screen.getByLabelText(/full name/i), { target: { value: 'Ann ' } });
+    fireEvent.click(screen.getByRole('button', { name: /save correction/i }));
+
+    expect(await screen.findByText(/the record now shows your change/)).toBeDefined();
+    expect(screen.queryByText(/both changed/)).toBeNull();
+    expect((screen.getByLabelText(/full name/i) as HTMLInputElement).value).toBe('Ann');
+    expect(screen.getByRole('button', { name: /nothing to save/i })).toBeDefined();
+  });
+
   test('Overwatch 2: a refusal of one athlete\'s save, after another was opened, is said with the name and leaves the open form alone', async () => {
     const other = { ...stored, athlete_id: 'ath-002', full_name: 'Lee Ortiz', weight_class: '120' };
     let release: (() => void) | undefined;

@@ -369,6 +369,9 @@ export default function MembershipsPage() {
   const saveSeq = useRef(0);
   const rowSeq = useRef(0);
   const listSeq = useRef(0);
+  const programsSeq = useRef(0);
+  // The member counts after a membership write could not be re-read.
+  const [countsStale, setCountsStale] = useState(false);
   // The form as typed now, for a reply that lands after the admin kept typing.
   const formRef = useRef(form);
   useEffect(() => {
@@ -460,16 +463,36 @@ export default function MembershipsPage() {
   };
 
   const reloadPrograms = useCallback(async (signal?: AbortSignal) => {
+    const seq = ++programsSeq.current;
     const response = await fetch(`${apiBase()}/api/pilot/admin/programs`, {
       method: 'GET',
       credentials: 'include',
       signal,
     });
     if (!response.ok) throw new Error('Unable to load programs.');
-    const payload = (await response.json()) as { items?: ProgramRow[] };
-    setPrograms(payload.items ?? []);
+    const payload = (await response.json()) as { items?: unknown };
+    // A reply without a list is not a catalogue of none: the programs on screen stay.
+    if (!Array.isArray(payload.items)) throw new Error('Unable to load programs.');
+    // A read that a later one overtook does not repaint the counts.
+    if (seq !== programsSeq.current) return;
+    setPrograms(payload.items as ProgramRow[]);
     setProgramsLoad('loaded');
+    setCountsStale(false);
   }, []);
+
+  /** After a membership write: the programs' member counts follow. A failed
+   *  read says so beside the counts, never in what the page says about the save. */
+  const refreshCounts = async () => {
+    const mine = programsSeq.current + 1;
+    try {
+      await reloadPrograms();
+    } catch {
+      if (programsSeq.current !== mine) return;
+      setCountsStale(true);
+      // It may have overtaken the first read: "loading" would then stand for good.
+      setProgramsLoad((current) => (current === 'loading' ? 'unavailable' : current));
+    }
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -576,6 +599,16 @@ export default function MembershipsPage() {
     const { sent } = pending;
     const program = sent.program_name.trim();
     const shown = rows.find((row) => row.athlete_id === sent.athlete_id && row.program_name === program && row.status === 'active');
+    if (shown && !isSavedRow({ ...shown }, sent)) {
+      // One active row per athlete and program: one with other values was
+      // there already, or was changed since. The form keeps what was typed.
+      setEnrollNotice({
+        tone: 'critical',
+        text: `Not saved as typed: the list shows ${shown.athlete_name} already active in ${shown.program_name}, started ${formatGymDay(shown.started_on) ?? shown.started_on}, ${shown.scholarship_percent}% scholarship. Change that row if needed.`,
+        recheck: null,
+      });
+      return;
+    }
     if (!shown) {
       const pickedName = athletes.find((athlete) => athlete.athlete_id === sent.athlete_id)?.full_name ?? 'this athlete';
       setEnrollNotice({ tone: 'critical', text: `Not saved: the list does not show ${pickedName} active in ${program}. Save again when ready.`, recheck: null });
@@ -640,11 +673,15 @@ export default function MembershipsPage() {
 
   const patch = async (row: MembershipRow, change: RowChange) => {
     const seq = ++rowSeq.current;
+    // Not refused: once the list has said what it shows, the counts follow.
+    let wrote = false;
     setBusyId(row.membership_id);
     setRowNotice(null);
     setPendingRow(null);
     try {
       const response = await sendWrite('PATCH', { membership_id: row.membership_id, ...change });
+      // Not refused: the counts follow, even when a newer change speaks for the rows.
+      wrote = !(response && isRefusal(response.status));
       // One notice slot for the rows: the newest change speaks, and the
       // table shows every row as the server holds it.
       if (seq !== rowSeq.current) return;
@@ -665,12 +702,14 @@ export default function MembershipsPage() {
       await settle({ kind: 'row', at: { seq, membershipId: row.membership_id, athleteName: row.athlete_name, change } });
     } finally {
       setBusyId(null);
+      if (wrote) void refreshCounts();
     }
   };
 
   const handleCreate = async () => {
     const sent = form;
     const seq = ++saveSeq.current;
+    let wrote = false;
     setBusyId('new');
     setEnrollNotice(null);
     setPendingSave(null);
@@ -681,6 +720,7 @@ export default function MembershipsPage() {
         setEnrollNotice({ tone: 'critical', text: await refusedWords(response, ENROLL_REFUSAL_WORDS), recheck: null });
         return;
       }
+      wrote = true;
       const payload = response?.ok ? ((await response.json().catch(() => null)) as { item?: unknown } | null) : null;
       if (payload && isSavedRow(payload.item, sent)) {
         // Confirmed: from here nothing may report the save as failed or lose
@@ -698,6 +738,7 @@ export default function MembershipsPage() {
       await settle({ kind: 'save', at: { seq, sent } });
     } finally {
       setBusyId(null);
+      if (wrote) void refreshCounts();
     }
   };
 
@@ -738,7 +779,10 @@ export default function MembershipsPage() {
         </div>
       ) : (
         <table className="ledger">
-          <caption className="text-left">Programs</caption>
+          <caption className="text-left">
+            Programs
+            {countsStale ? <span className="block t-body">The member counts may be out of date: the programs could not be read again.</span> : null}
+          </caption>
           <thead>
             <tr>
               <th scope="col">Program</th>
