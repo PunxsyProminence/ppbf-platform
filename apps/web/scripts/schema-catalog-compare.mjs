@@ -143,8 +143,11 @@ async function readAll(client, evaluate) {
     if (t.typtype === 'b' && Number(t.typelem)) return what(t.typelem, depth + 1);
     return ` (${{ e: 'enum', c: 'composite', r: 'range', m: 'multirange' }[t.typtype] ?? t.typtype})`;
   };
-  // A domain declared NOT NULL along its chain (catalog only); with evaluate, one whose NULL cast fails, a check too.
-  const declared = (oid, depth = 0) => { const t = types.get(oid); return Boolean(t && t.typtype === 'd' && depth < 32 && (t.typnotnull || declared(t.typbasetype, depth + 1))); };
+  // From the catalog alone: a domain along whose chain is a NOT NULL or any check may refuse NULL (a check that lets
+  // NULL through is a false stop, which fails safe). With evaluate (throwaway databases only), NULL is cast to each
+  // domain in the read-only transaction: a check that fails, or that would write, refuses it.
+  const checked = new Set((await q("select contypid from pg_constraint where contype = 'c' and contypid <> 0")).map((r) => r.contypid));
+  const declared = (oid, depth = 0) => { const t = types.get(oid); return Boolean(t && t.typtype === 'd' && depth < 32 && (t.typnotnull || checked.has(oid) || declared(t.typbasetype, depth + 1))); };
   const refusesNull = new Set();
   for (const t of types.values()) {
     if (t.typtype !== 'd' || !evaluate) continue;
@@ -164,8 +167,9 @@ async function readAll(client, evaluate) {
     const notNull = r.attnotnull || declared(r.atttypid);
     columns.set(`${r.t}.${r.col}`, {
       table: r.t, name: r.col, type: `${r.type}${what(r.atttypid)}`, notNull, required: evaluate ? r.attnotnull || refusesNull.has(r.atttypid) : notNull,
-      // Postgres keeps a NULL cast to another typmod as a default (measured on 16.15: NULL::numeric(10,2)): no value.
-      hasDefault: r.attidentity !== '' || r.attgenerated !== '' || (Boolean(def) && !/^NULL::[a-z_ ."]+(\([0-9, ]+\))?(\[\])*$/i.test(def)),
+      // Without evaluating: a default with NULL in it, outside its string literals, may give NULL (NULL::numeric(10,2),
+      // (NULL::text)::a_domain, NULLIF(1, 1) as printed on 16.15) and counts as none, which fails safe.
+      hasDefault: r.attidentity !== '' || r.attgenerated !== '' || (Boolean(def) && !/\bNULL/i.test(def.replace(/'(?:[^']|'')*'/g, "''"))),
       default: def, identity: r.attidentity, generated: r.attgenerated,
     });
   }
@@ -303,7 +307,7 @@ export async function applyTree(adminUrl, ref, repoRoot = REPO_ROOT) {
 
 /** A pg client whose lost connection is an error on its next query, never a crash. */
 function client(connectionString) {
-  const c = new pg.Client({ connectionString });
+  const c = new pg.Client({ connectionString, connectionTimeoutMillis: 15000 });
   c.on('error', () => {});
   return c;
 }
@@ -388,6 +392,7 @@ export function compare(y, main) {
 /** Y's compared catalog, written so a database can be checked against it later without applying anything. */
 export function catalogFile(y) {
   return {
+    format: 2,
     ref: y.label,
     version: y.catalog.version,
     rels: [...y.catalog.rels],
@@ -406,6 +411,7 @@ export function catalogFile(y) {
  * (definitions print differently across major versions).
  */
 export function checkAgainst(saved, cat) {
+  if (saved.format !== 2) throw new Refusal('the file is not one this script writes (format 2): save it again');
   if (saved.version !== cat.version) throw new Refusal(`the file was made on Postgres ${saved.version} and the database is ${cat.version}: compare one engine with itself`);
   const files = new Map(saved.files);
   const made = (state) => `${files.get(state)?.file ?? 'unknown'} in Y (${saved.ref})`;

@@ -282,11 +282,11 @@ describe('what the first review found (each measured on 16.15)', () => {
 });
 
 describe('checking a database against Y\'s saved catalog (read only)', () => {
-  // An enum column prints its type's name, which a search_path would leave unqualified; a domain whose check refuses
-  // NULL is required when applied (evaluated) but not declared NOT NULL, which is what the check compares.
+  // An enum column prints its type's name, which a search_path would leave unqualified; a domain whose check lets NULL
+  // through is not required when applied (evaluated) but may refuse NULL as the catalog alone says, which the check compares.
   const Y = `${BASE}create view pilot.v as select id, a, b from pilot.t;\nalter table pilot.t add column k text not null default 'open_floor';
 create unique index t_bk on pilot.t (b);\ncreate type pilot.mood as enum ('calm'); alter table pilot.t add column m pilot.mood;
-create domain pilot.dn as text check (value is not null); alter table pilot.t add column dn pilot.dn default 'x';\n`;
+create domain pilot.dn as text check (value <> ''); alter table pilot.t add column dn pilot.dn;\n`;
   const scratchUrl = (db: string) => `postgres://postgres:postgres@localhost:${PG_PORT}/${db}`;
   async function scratch(db: string, extra: string): Promise<void> {
     const admin = new Client({ connectionString: adminUrl() });
@@ -328,11 +328,14 @@ create domain pilot.dn as text check (value is not null); alter table pilot.t ad
       alter table pilot.t add column nd numeric(10,2) not null default null::numeric(10,2);
       alter table pilot.t add column q int not null default 1; alter table pilot.t add column o text;
       create domain pilot.nn as int not null; alter table pilot.t add column nn pilot.nn;
+      create domain pilot.ck as text check (value is not null); alter table pilot.t add column ck pilot.ck;
+      alter table pilot.t add column ts timestamp(3) not null default null::timestamp(3);
+      alter table pilot.t add column ni int not null default nullif(1, 1); alter table pilot.t add column sx text not null default 'NULL';
       create unique index t_ck on pilot.t (c); create table pilot.extra (id int);`);
     const r = await check(saved, 'drift_extra');
-    expect([r.code, ids(r)]).toEqual([1, ['req:pilot.t.nd', 'req:pilot.t.nn', 'req:pilot.t.r']]);
+    expect([r.code, ids(r)]).toEqual([1, ['req:pilot.t.ck', 'req:pilot.t.nd', 'req:pilot.t.ni', 'req:pilot.t.nn', 'req:pilot.t.r', 'req:pilot.t.ts']]);
     const summary = r.out.results?.[0]?.summary ?? [];
-    for (const word of ['column q ', 'column o ', 'pilot.t_ck', 'pilot.extra']) expect(summary.some((line) => line.includes(word))).toBe(true);
+    for (const word of ['column q ', 'column o ', 'column sx ', 'pilot.t_ck', 'pilot.extra']) expect(summary.some((line) => line.includes(word))).toBe(true);
   });
 
   test('the read is one read-only transaction with a statement and a lock timeout: a write in it is refused', async () => {
@@ -359,11 +362,13 @@ create domain pilot.dn as text check (value is not null); alter table pilot.t ad
     await c.end();
   });
 
-  test('the check writes nothing: a sequence a domain check would move stays where it was', async () => {
+  test('the check runs no function of the database and writes nothing: a slow domain check is never called, a sequence stays', async () => {
     const withSeq = `${Y}create sequence pilot.s; create function pilot.w(v int) returns boolean language sql as $f$ select nextval('pilot.s') > 0 $f$;
-create domain pilot.dw as int check (pilot.w(value)); alter table pilot.t add column w pilot.dw;\n`;
+create domain pilot.dw as int check (pilot.w(value)); alter table pilot.t add column w pilot.dw default 1;
+create function pilot.slow(v text) returns boolean language sql as $f$ select pg_sleep(10) is not null $f$;
+create domain pilot.ds as text check (pilot.slow(value)); alter table pilot.t add column sl pilot.ds default 'x';\n`;
     const saved = path.join(tmp, 'y-catalog-seq.json');
-    await run(['--pg', adminUrl(), '--older', tree(withSeq), '--newer', tree(withSeq), '--save-older', saved]);
+    await run(['--pg', adminUrl(), '--older', tree(Y), '--newer', tree(Y), '--save-older', saved]);
     const admin = new Client({ connectionString: adminUrl() });
     await admin.connect();
     await admin.query('create database drift_seq');
@@ -372,7 +377,10 @@ create domain pilot.dw as int check (pilot.w(value)); alter table pilot.t add co
     await c.connect();
     await c.query(`create schema pilot;\n${withSeq}`);
     const before = (await c.query('select last_value, is_called from pilot.s')).rows[0];
+    const started = Date.now();
     const r = await check(saved, 'drift_seq');
+    // Casting NULL to pilot.ds alone takes 10 s.
+    expect(Date.now() - started).toBeLessThan(8000);
     expect(r.code).toBe(0);
     expect((await c.query('select last_value, is_called from pilot.s')).rows[0]).toEqual(before);
     await c.end();
@@ -388,6 +396,12 @@ create domain pilot.dw as int check (pilot.w(value)); alter table pilot.t add co
     const r = await check(saved, 'drift_version');
     expect(r.code).toBe(2);
     expect(r.out.refused).toContain('one engine with itself');
+    // A file without this script's format (one saved before NOT NULL was recorded the catalog's way) is refused too.
+    delete doc.format;
+    doc.version -= 1;
+    fs.writeFileSync(saved, JSON.stringify(doc));
+    const old = await check(saved, 'drift_version');
+    expect([old.code, old.out.refused]).toEqual([2, expect.stringContaining('format 2')]);
   });
 });
 
