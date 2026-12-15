@@ -208,6 +208,14 @@ describe('DO blocks: what Postgres would run, and both ways where the reader can
     }
   });
 
+  test('a DO run through EXECUTE is read both ways too', () => {
+    const nested = (cond: string) => tree(WITH_K, [['drop_k', 'drop index pilot.pilot_t_k;'],
+      ['nested', `do $$ begin execute 'do $x$ begin if ${cond} then ${MAKE_K} end if; end $x$'; end $$;`]]);
+    expect(stops(tree(WITH_K), nested("to_regclass(''pilot.t'') is not null"))).toEqual([]);
+    expect(stops(tree(WITH_K), nested('exists (select 1 from pilot.t)')).map((x) => x.detail))
+      .toEqual([expect.stringMatching(/a DO block run from inside another, whose keys or columns depend on a condition this reader cannot read/)]);
+  });
+
   test('EXECUTE of a literal runs each statement in it', () => {
     expect(ids(stops(tree(WITH_K), tree(WITH_K, [['two', "do $$ begin execute 'select 1; drop index pilot.pilot_t_k'; end $$;"]])))).toEqual(['key:pilot.pilot_t_k']);
     expect(ids(stops(tree(WITH_K), tree(WITH_K, [['two', "do $$ begin execute 'alter table pilot.t drop column c; drop index pilot.pilot_t_k'; end $$;"]]))))
@@ -272,8 +280,9 @@ describe('statements the reviewers found read wrong', () => {
 
   test('a comment straight after an operator is a comment', () => {
     const older = `${BASE}create unique index pilot_t_k on pilot.t (b);\n`;
-    expect(stops(tree(older), tree(older, [['comment', 'alter table pilot.t alter column a set default 1+-- drop index pilot.pilot_t_k;\n2;']]))).toEqual([]);
-    expect(stops(tree(older), tree(older, [['comment', 'alter table pilot.t alter column a set default 1+/* drop index pilot.pilot_t_k; */2;']]))).toEqual([]);
+    // Read as part of the operator, the ; in the comment would end the statement and the drop would run.
+    expect(stops(tree(older), tree(older, [['comment', 'alter table pilot.t alter column a set default 1+-- the old default; drop index pilot.pilot_t_k\n2;']]))).toEqual([]);
+    expect(stops(tree(older), tree(older, [['comment', 'alter table pilot.t alter column a set default 1+/* the old default; drop index pilot.pilot_t_k */2;']]))).toEqual([]);
   });
 
   test('each stop names the file that broke its rule, not the last file that touched the column', () => {

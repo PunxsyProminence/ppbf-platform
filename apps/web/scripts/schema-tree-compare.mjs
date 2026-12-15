@@ -882,7 +882,16 @@ function apply(tree, tokens, ctx = {}) {
   const refuse = (why) => { throw new Unreadable(`${why}: ${text()}`); };
   const q = () => { const n = cur.qname(); if (typeof n !== 'string') refuse(n ? `an unqualified table ${n.unqualified}` : 'no table name'); return n; };
 
-  if (cur.eat('do')) return applyDo(tree, cur.rest(), ctx);
+  if (cur.eat('do')) {
+    // A DO run from inside another (through EXECUTE): read both ways, as applyTop does; two outcomes cannot be kept here.
+    const other = tree.clone();
+    other.guarded = tree.guarded;
+    if (!applyDo(tree, cur.rest(), ctx, 'true')) return;
+    applyDo(other, cur.rest(), ctx, 'false');
+    if (fingerprint(tree) !== fingerprint(other)) throw new Unreadable('a DO block run from inside another, whose keys or columns depend on a condition this reader cannot read');
+    markDifferentConstraints(tree, other);
+    return;
+  }
 
   if (cur.eat('create')) {
     cur.eat('or', 'replace');
