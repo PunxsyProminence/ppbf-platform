@@ -28,6 +28,8 @@ Facts were read at origin/main `470ea38718d28b2b749c557be6fb8d8690f761d3`. Paths
 
 PR b (coach page) takes 11 (name the opened older version and say issuing gives the newest when the gym can run it) and 12 (the typed text beside a drill, with the prescription).
 
+**After review (two fresh reviewers).** The top's readiness lines carry their contact levels and whether they are the gym's (`from_gym`): a gym readiness line limited to some contact levels says so ("Only for: ..."), and only this drill's own line, or a gym rule that covers its contact level, makes a card say "The ones at the top apply to it". A drill read that answers with nothing to open says the Q2 sentence in level 2. When the closed lines were not read but the drill read answers, level 2 shows the sign-off and the stop rules from that read.
+
 **Corrections to the plan below.** The pg suites do run in this container (embedded Postgres): `npm run -s test:migrations:drill-closed-card` ran here, so "CAN'T here" in section 7 is wrong; each suite was also seen failing against mutants. The controls are "Do it" and "Fix it, scale it" (labels "Do it: <step N, name>"), not "Open ..."/"Close ...". Files beyond section 6's list: `src/lib/drillLevels.ts`, `src/lib/openWorkCards.ts`, `components/drills/useDrillLevelState.ts`, `components/roleSession.ts` (one call), `package.json` (the suite's script), and their tests.
 
 ## 1. The brief's facts, checked at origin/main

@@ -57,14 +57,23 @@ export interface GymRuleLine {
   contact_levels: string[] | null;
 }
 
+export interface ReadinessLine extends GymRuleLine {
+  /** The gym's own line, not a drill's. */
+  from_gym: boolean;
+}
+
 export interface ClosedCards {
   /** Keyed by assignment_id. Work with nothing to open has no key. */
   cards: Record<string, ClosedCardLines>;
   top: {
     /** The gym's stored-once stop rules. */
     every_drill: GymRuleLine[];
-    /** Readiness lines: the re-warm line, and any of the gym's own of that kind. Each text once. */
-    before_contact: string[];
+    /**
+     * Readiness lines: a drill's re-warm line (for every drill: Overwatch Q1),
+     * and the gym's own of that kind with their contact levels kept. Each text
+     * once: a drill's line comes first and, being for every drill, wins.
+     */
+    before_contact: ReadinessLine[];
   };
 }
 
@@ -136,9 +145,9 @@ export async function readClosedCards(organizationId: string, work: readonly Clo
   );
 
   const cards: Record<string, ClosedCardLines> = {};
-  const beforeContact: string[] = [];
-  const addReadiness = (text: string) => {
-    if (!beforeContact.includes(text)) beforeContact.push(text);
+  const beforeContact: ReadinessLine[] = [];
+  const addReadiness = (text: string, contactLevels: string[] | null, fromGym: boolean) => {
+    if (!beforeContact.some((line) => line.text === text)) beforeContact.push({ text, contact_levels: contactLevels, from_gym: fromGym });
   };
 
   for (const card of row?.cards ?? []) {
@@ -147,7 +156,7 @@ export async function readClosedCards(organizationId: string, work: readonly Clo
     for (const rule of card.rules) {
       const text = stripGroundingClaimTags(rule.text);
       if (rule.kind === READINESS && rule.scope === 'universal') {
-        addReadiness(text);
+        addReadiness(text, null, false);
         readinessAtTop = true;
       } else stopRules.push(text);
     }
@@ -172,7 +181,7 @@ export async function readClosedCards(organizationId: string, work: readonly Clo
   const everyDrill: GymRuleLine[] = [];
   for (const rule of row?.gym ?? []) {
     const text = stripGroundingClaimTags(rule.text);
-    if (rule.kind === READINESS) addReadiness(text);
+    if (rule.kind === READINESS) addReadiness(text, rule.contact_levels ?? null, true);
     else everyDrill.push({ text, contact_levels: rule.contact_levels ?? null });
   }
 

@@ -419,14 +419,17 @@ function FloorWorkCard({ work, step, closed, levels }: {
     </>
   );
   // Rules stand at the top for this drill: its own re-warm line, or a gym rule that covers its contact level.
-  const gymRulesApply = lines !== undefined && (lines.readiness_at_top || (closed?.top.every_drill ?? []).some((rule) => !rule.contact_levels
-    || rule.contact_levels.includes(lines.contact_level)));
+  // Another drill's re-warm line at the top does not count: only this drill's own, or the gym's.
+  const gymRulesApply = lines !== undefined && (lines.readiness_at_top
+    || [...(closed?.top.every_drill ?? []), ...(closed?.top.before_contact ?? []).filter((line) => line.from_gym)]
+      .some((rule) => !rule.contact_levels || rule.contact_levels.includes(lines.contact_level)));
   const description = [work.drill_display_description, work.drill_description]
     .map((text) => (text ?? '').trim())
     .find((text) => text !== '') ?? '';
   const cues = (work.drill_cues ?? []).filter((cue): cue is string => typeof cue === 'string' && cue.trim() !== '');
   const read = levels.readOf(key);
-  const startRead = useCallback(() => levels.startRead(key), [levels, key]);
+  const { startRead: startLevelRead } = levels;
+  const startRead = useCallback(() => startLevelRead(key), [startLevelRead, key]);
   const doIt = (
     <>
       <dl className="grid grid-cols-2 gap-[var(--s3)] text-[length:var(--t-md)]">
@@ -485,7 +488,7 @@ function FloorWorkCard({ work, step, closed, levels }: {
       contact={contact}
       closed={closedState}
       gymRulesApply={gymRulesApply}
-      levels={drillLevels({ purpose: description, cues, doIt, fullPage, chosenScale }, read, levelThree, 'athlete', startRead)}
+      levels={drillLevels({ purpose: description, cues, doIt, fullPage, chosenScale }, read, levelThree, 'athlete', startRead, closedState.shape !== 'not_read')}
       depth={levels.depthOf(key)}
       onDepth={(depth) => levels.setDepth(key, depth)}
       read={read}
@@ -4552,7 +4555,7 @@ export default function AthleteWorkspace() {
                   written. Open drill writes nothing; Log completion opens the
                   form, and only its Save writes. */}
               {!assignedWorkLoading && !assignedWorkError && openCoachWork.length > 0 && backendAthleteId && (
-                <FloorWorkList athleteId={backendAthleteId} work={openCoachWork} workouts={coachWorkouts} closed={coachClosedCards} />
+                <FloorWorkList key={backendAthleteId} athleteId={backendAthleteId} work={openCoachWork} workouts={coachWorkouts} closed={coachClosedCards} />
               )}
 
               {/* AN EMPTY FLOOR IS THE HERO, not a footnote. On the day an

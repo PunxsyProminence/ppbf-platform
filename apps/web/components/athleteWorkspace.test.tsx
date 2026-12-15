@@ -3362,7 +3362,7 @@ describe('a Floor card starts closed and opens in place, level by level (RH-1)',
   });
   const top = (overrides: Record<string, unknown> = {}) => ({
     every_drill: [{ text: GYM_RULE, contact_levels: null }],
-    before_contact: [REWARM],
+    before_contact: [{ text: REWARM, contact_levels: null, from_gym: false }],
     ...overrides,
   });
 
@@ -3520,6 +3520,24 @@ describe('a Floor card starts closed and opens in place, level by level (RH-1)',
     // Once in all: no step number beside it, and never under a drill's heading.
     expect(screen.getAllByText(REWARM)).toHaveLength(1);
     expect(safety.textContent).not.toMatch(/Step \d/);
+  });
+
+  test("a gym rule narrowed to some contact levels says which, at the top, readiness lines included", async () => {
+    await openFloorWith(
+      [assignment({ drill_display_name: 'Shadow Rounds' })],
+      {
+        cards: { 'as-1': lines({ stop_rules: [], contact_level: 'none' }) },
+        top: {
+          every_drill: [{ text: 'Stop sparring at a standing count.', contact_levels: ['controlled_sparring'] }],
+          before_contact: [{ text: 'Re-warm before sparring after a long rest.', contact_levels: ['controlled_sparring'], from_gym: true }],
+        },
+      },
+    );
+    const safety = screen.getByRole('region', { name: 'Safety' });
+    expect(within(safety).getByText('Stop sparring at a standing count. Only for: Controlled sparring.')).toBeTruthy();
+    expect(within(safety).getByText('Re-warm before sparring after a long rest. Only for: Controlled sparring.')).toBeTruthy();
+    // Neither covers a no-contact drill, so its card does not point at them.
+    expect(within(cardOf('Shadow Rounds')).getByText('No stop rules are recorded for this drill.')).toBeTruthy();
   });
 
   test("a drill with no rule of its own and none at the top says DrillDetail's sentence", async () => {
@@ -3693,6 +3711,49 @@ describe('a Floor card starts closed and opens in place, level by level (RH-1)',
     expect(within(card).getByText('Contact: No contact')).toBeTruthy();
     expect(within(card).getByText("Drill's contact level: Light technical contact")).toBeTruthy();
     expect(within(card).getByText('Contact at Easier (A): Controlled sparring')).toBeTruthy();
+  });
+
+  test('a drill read that answers with nothing to open says so in level 2, never a drill with nothing written', async () => {
+    // The default answer: state 'unavailable'.
+    await openFloorWith([assignment({ drill_display_name: 'Jab Ladder' })], { cards: { 'as-1': lines() }, top: top() });
+    fireEvent.click(doIt('Jab Ladder'));
+    await within(cardOf('Jab Ladder')).findByText('There are no library instructions for this drill. Ask your coach how to run it.');
+    expect(screen.getByRole('link', { name: 'Log completion: Jab Ladder' })).toBeTruthy();
+  });
+
+  test('lines not read, drill read answered: level 2 says the sign-off and the stop rules the closed card could not', async () => {
+    instructionAnswer = async (id) => {
+      const answer = await libraryDrill(id).json() as { drill: Record<string, unknown> };
+      return jsonResponse({ ...answer, drill: { ...answer.drill, requires_coach_authorization: true, universal_stop_rules: [{ ordinal: 1, condition_text: GYM_RULE, rule_kind: 'safety', origin: 'universal' }] } });
+    };
+    await openFloorWith([assignment({ drill_display_name: 'Jab Ladder' })], undefined);
+    expect(screen.queryByText('Coach authorization required')).toBeNull();
+    fireEvent.click(doIt('Jab Ladder'));
+    const card = cardOf('Jab Ladder');
+    await within(card).findByText('Coach authorization required');
+    expect(within(card).getByText('Stop when the guard drops.')).toBeTruthy();
+    expect(within(card).getByText(GYM_RULE)).toBeTruthy();
+    // The re-warm line is a readiness line: under its own heading, not with the stop rules.
+    expect(within(card).getAllByText(REWARM)).toHaveLength(1);
+  });
+
+  test('a card stays open, and is not read again, while the list reads itself again on a return', async () => {
+    instructionAnswer = async (id) => libraryDrill(id);
+    await openFloorWith([assignment({ drill_display_name: 'Jab Ladder', drill_display_description: 'Row focus.' })], { cards: { 'as-1': lines() }, top: top() });
+    fireEvent.click(doIt('Jab Ladder'));
+    await within(cardOf('Jab Ladder')).findByText('Partner holds one mitt.');
+    const listReads = () => fetchCalls.filter((call) => call.url.includes('/api/pilot/progression/assignments')).length;
+    const before = listReads();
+    storedAssignments = [assignment({ drill_display_name: 'Jab Ladder', drill_display_description: 'Row focus.', completion_percentage: 40, status: 'in_progress' })];
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await waitFor(() => expect(listReads()).toBeGreaterThan(before), { timeout: 3000 });
+    await settle();
+    expect(doIt('Jab Ladder').getAttribute('aria-expanded')).toBe('true');
+    expect(within(cardOf('Jab Ladder')).getByText('Partner holds one mitt.')).toBeTruthy();
+    expect(within(cardOf('Jab Ladder')).getByText('in progress')).toBeTruthy();
+    expect(instructionReads()).toBe(1);
   });
 
   test('out to Progress, log, back: the card is still open; another athlete or a sign-out opens nothing', async () => {

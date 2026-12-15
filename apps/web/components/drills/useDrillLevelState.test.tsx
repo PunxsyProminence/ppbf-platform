@@ -51,8 +51,10 @@ test('only the newest read of a card paints; a superseded one says nothing', asy
     await Promise.resolve();
   });
   expect(result.current.readOf('as-1')).toEqual({ status: 'ready', view: null });
+  // The superseded read answers late with a drill: it must not paint over the newest.
+  const stale = { ...OPENED, view: { id: 'stale' } as unknown as OpenedInstruction['view'] };
   await act(async () => {
-    answers[0](OPENED);
+    answers[0](stale);
     await Promise.resolve();
   });
   expect(result.current.readOf('as-1')).toEqual({ status: 'ready', view: null });

@@ -23,7 +23,7 @@ import { type ReactNode, useEffect, useId } from 'react';
 
 import { executionSteps, humanizeContactLevel, isNotWritten, listItems, setupAndEquipment } from '@/src/lib/drillPresentation';
 import { levelTwoScale, otherScaleLevels } from '@/src/lib/drillLevels';
-import type { ClosedCardLines, ClosedCards } from '@/src/server/pilot/drillClosedCard';
+import type { ClosedCardLines, ClosedCards, GymRuleLine } from '@/src/server/pilot/drillClosedCard';
 
 import {
   DRILL_WORDS,
@@ -173,13 +173,16 @@ function ruleViews(texts: readonly string[], origin: DrillStopRuleView['origin']
 export function WorkoutTopRules({ top }: { top: ClosedCards['top'] | null }) {
   if (top === null) return <p className="t-body">{TOP_NOT_READ}</p>;
   if (top.every_drill.length === 0 && top.before_contact.length === 0) return null;
-  const everyDrill = top.every_drill.map((rule) => (rule.contact_levels
+  // A gym rule narrowed to some contact levels says which.
+  const said = (rule: GymRuleLine) => (rule.contact_levels
     ? `${rule.text} Only for: ${rule.contact_levels.map(humanizeContactLevel).join(', ')}.`
-    : rule.text));
+    : rule.text);
+  const everyDrill = top.every_drill.map(said);
+  const beforeContact = top.before_contact.map(said);
   return (
     <section aria-label="Safety" className="mat-leather--raised rounded-[var(--r-lg)] border-2 border-[color:var(--brass-700)] p-[var(--s4)] space-y-[var(--s3)]">
       {everyDrill.length > 0 && <StopRuleList heading={DRILL_WORDS.everyDrill} rules={ruleViews(everyDrill, 'universal')} />}
-      {top.before_contact.length > 0 && <StopRuleList heading={DRILL_WORDS.beforeContact} rules={ruleViews(top.before_contact, 'universal')} />}
+      {beforeContact.length > 0 && <StopRuleList heading={DRILL_WORDS.beforeContact} rules={ruleViews(beforeContact, 'universal')} />}
     </section>
   );
 }
@@ -207,6 +210,8 @@ export function drillLevels(
   levelThree: boolean,
   audience: 'athlete' | 'coach',
   onRetry: () => void,
+  /** False when the closed card's lines could not be read: level 2 then says what the drill read has of them. */
+  closedLinesRead = true,
 ): DrillLevel[] {
   const view = read.status === 'ready' ? read.view : null;
   const purpose = row.purpose.trim() !== '' ? row.purpose : view?.purpose ?? '';
@@ -227,7 +232,20 @@ export function drillLevels(
           <button type="button" className="btn btn--kiosk btn--ghost" onClick={onRetry}>Try again</button>
         </div>
       )
-      : null;
+      // It answered, with nothing to open: said, never shown as a drill with nothing written.
+      : read.status === 'ready' && view === null
+        ? <p className="t-body">{NO_LIBRARY_INSTRUCTIONS}</p>
+        : null;
+  // The closed card could not say these; the drill read can.
+  const ownRules = view?.stopRules.filter((rule) => rule.origin === 'drill' && rule.kind !== 'warmup_decay') ?? [];
+  const gymRules = view?.stopRules.filter((rule) => rule.origin === 'universal' && rule.kind !== 'warmup_decay') ?? [];
+  const recovered = !closedLinesRead && view ? (
+    <>
+      {view.requiresCoachAuthorization && <p className="t-body font-semibold">{AUTHORIZATION_REQUIRED}</p>}
+      {ownRules.length > 0 && <StopRuleList heading={DRILL_WORDS.stopRules} rules={ownRules} />}
+      {gymRules.length > 0 && <StopRuleList heading={DRILL_WORDS.everyDrill} rules={gymRules} />}
+    </>
+  ) : null;
 
   const others = view ? otherScaleLevels(view.scaleLevels, row.chosenScale) : [];
   const errors = written(view?.commonErrors);
@@ -237,6 +255,7 @@ export function drillLevels(
     <>
       {purpose.trim() !== '' && <DrillTextSection heading={DRILL_WORDS.purpose} text={purpose} />}
       {status}
+      {recovered}
       {setup && <DrillTextSection heading={DRILL_WORDS.setup} text={setup} />}
       {equipment && <DrillTextSection heading={DRILL_WORDS.equipment} text={equipment} />}
       {steps.length > 0 && view && <DrillHowItRuns id={view.id} steps={steps} />}

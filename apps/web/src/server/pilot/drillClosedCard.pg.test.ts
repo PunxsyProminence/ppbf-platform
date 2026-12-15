@@ -243,6 +243,7 @@ async function seededDatabase(): Promise<Client> {
      values ($1, 'ust_rh1_a1', 'ust_rh1_a1', 1, 'Stop the drill for any injury [A2-070].', 'safety', null),
             ($1, 'ust_rh1_a2', 'ust_rh1_a2', 2, 'Stop sparring at a standing count.', 'safety', array['controlled_sparring']),
             ($1, 'ust_rh1_a3', 'ust_rh1_a3', 3, $2, 'warmup_decay', null),
+            ($1, 'ust_rh1_a4', 'ust_rh1_a4', 4, 'Re-warm before sparring after a long rest.', 'warmup_decay', array['controlled_sparring']),
             ($3, 'ust_rh1_b1', 'ust_rh1_b1', 1, 'Org B rule never shown to A.', 'safety', null)`,
     [ORG_A, REWARM, ORG_B],
   );
@@ -386,7 +387,7 @@ describe('the closed card reads the drill version the instruction opens (real da
   test('a drill whose only rule is the re-warm line: no rules on its card, and the flag says its line is at the top', async () => {
     const { cards, top } = await readClosedCards(ORG_A, ORG_A_WORK);
     expect(cards[ASG_BARE]).toMatchObject({ stop_rules: [], readiness_at_top: true });
-    expect(top.before_contact).toEqual([REWARM]);
+    expect(top.before_contact.map((line) => line.text)).toContain(REWARM);
     // A drill with no re-warm line: the flag is false, never guessed from the top.
     expect(cards[ASG_RETIRED_OPEN]).toMatchObject({ readiness_at_top: false });
     expect(cards[ASG_RETIRED_OPEN].stop_rules).toHaveLength(2);
@@ -411,7 +412,11 @@ describe("the gym's rules and the re-warm line are their own lists (real databas
         { text: 'Stop the drill for any injury.', contact_levels: null },
         { text: 'Stop sparring at a standing count.', contact_levels: ['controlled_sparring'] },
       ],
-      before_contact: [REWARM],
+      // The re-warm line once, for every drill; the gym's own readiness line keeps its contact levels.
+      before_contact: [
+        { text: REWARM, contact_levels: null, from_gym: false },
+        { text: 'Re-warm before sparring after a long rest.', contact_levels: ['controlled_sparring'], from_gym: true },
+      ],
     });
   });
 
@@ -440,7 +445,7 @@ describe('parity with the instruction the athlete opens (real database)', () => 
       expect(card.contact_level).toBe(instruction.drill.contact_level);
       expect(card.requires_coach_authorization).toBe(Boolean(instruction.drill.requires_coach_authorization));
       const own = instruction.drill.stop_rules.map((rule) => rule.condition_text);
-      expect([...card.stop_rules, ...top.before_contact.filter((text) => own.includes(text))].sort()).toEqual([...own].sort());
+      expect([...card.stop_rules, ...top.before_contact.map((line) => line.text).filter((text) => own.includes(text))].sort()).toEqual([...own].sort());
       expect(card.readiness_at_top).toBe(instruction.drill.stop_rules.some((rule) => rule.rule_kind === 'warmup_decay' && rule.scope === 'universal'));
       expect(card.scale_levels.map((level) => level.level)).toEqual(instruction.drill.scale_levels.map((level) => level.scale_level));
     }
