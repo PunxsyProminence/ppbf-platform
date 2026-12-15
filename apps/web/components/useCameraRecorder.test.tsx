@@ -4,6 +4,7 @@
 
 import { act, renderHook } from '@testing-library/react';
 
+import { UploadNotKnownError, UploadRefusedError } from '@/lib/uploadId';
 import { useCameraRecorder } from './useCameraRecorder';
 
 /*
@@ -272,5 +273,70 @@ describe('FILMCAP-1: the page names the saved file, and the hook says a save was
     expect(onRecorded).toHaveBeenCalledTimes(2);
     await act(async () => { release(); });
     expect(hook.result.current.held).toBeNull();
+  });
+});
+
+describe('FILMCAP-1 PR b: the id and what the last answer was', () => {
+  test('FILMCAP-1 one id is made when the recording finishes, and the retry sends the same', async () => {
+    const onRecorded = jest.fn().mockRejectedValueOnce(new UploadNotKnownError()).mockResolvedValueOnce(undefined);
+    const hook = setup({ keep: true, onRecorded });
+    await film(hook);
+    const firstId = onRecorded.mock.calls[0]![1].uploadId;
+    expect(firstId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(hook.result.current.held).toEqual(expect.objectContaining({ uploadId: firstId, notKnown: true }));
+    await act(async () => { await hook.result.current.retryHeld(); });
+    expect(onRecorded.mock.calls[1]![1].uploadId).toBe(firstId);
+  });
+
+  test('FILMCAP-1 a refusal that comes before the lookup (signed out, too many) leaves a lost answer "not known"', async () => {
+    const onRecorded = jest.fn()
+      .mockRejectedValueOnce(new UploadNotKnownError())
+      .mockRejectedValueOnce(new UploadRefusedError('Sign in again.', 401))
+      .mockRejectedValueOnce(new UploadRefusedError('Too many uploads.', 429));
+    const hook = setup({ keep: true, onRecorded });
+    await film(hook);
+    await act(async () => { await hook.result.current.retryHeld(); });
+    expect(hook.result.current.held).toEqual(expect.objectContaining({ notKnown: true }));
+    await act(async () => { await hook.result.current.retryHeld(); });
+    expect(hook.result.current.held).toEqual(expect.objectContaining({ notKnown: true }));
+  });
+
+  test('FILMCAP-1 a not-matched 409 after a lost answer (the row is there, under another account) leaves it "not known"', async () => {
+    const onRecorded = jest.fn()
+      .mockRejectedValueOnce(new UploadNotKnownError())
+      .mockRejectedValueOnce(new UploadRefusedError('That recording could not be matched.', 409, 'not_matched'));
+    const hook = setup({ keep: true, onRecorded });
+    await film(hook);
+    await act(async () => { await hook.result.current.retryHeld(); });
+    expect(hook.result.current.held).toEqual(expect.objectContaining({ notKnown: true }));
+  });
+
+  test('FILMCAP-1 a 409 after a lost answer settles it: no longer "not known", and the save is kept', async () => {
+    const onRecorded = jest.fn().mockRejectedValueOnce(new UploadNotKnownError()).mockRejectedValueOnce(new UploadRefusedError('That attempt is already closed.', 409));
+    const hook = setup({ keep: true, onRecorded });
+    await film(hook);
+    (URL as unknown as { createObjectURL: unknown }).createObjectURL = jest.fn(() => 'blob:saved');
+    (URL as unknown as { revokeObjectURL: unknown }).revokeObjectURL = jest.fn();
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    act(() => { hook.result.current.saveHeld(); });
+    await act(async () => { await hook.result.current.retryHeld(); });
+    expect(hook.result.current.held).toEqual(expect.objectContaining({ notKnown: false }));
+    expect(hook.result.current.heldSavedToPhone).toBe(true);
+    click.mockRestore();
+  });
+
+  test('FILMCAP-1 with no crypto at all the recording still goes, with no id, and is held when it fails', async () => {
+    const realCrypto = globalThis.crypto;
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, value: undefined });
+    try {
+      const onRecorded = jest.fn().mockRejectedValue(new Error('down'));
+      const hook = setup({ keep: true, onRecorded });
+      await film(hook);
+      expect(onRecorded).toHaveBeenCalledTimes(1);
+      expect(onRecorded.mock.calls[0]![1].uploadId).toBeNull();
+      expect(hook.result.current.held).toEqual(expect.objectContaining({ uploadId: null }));
+    } finally {
+      Object.defineProperty(globalThis, 'crypto', { configurable: true, value: realCrypto });
+    }
   });
 });
