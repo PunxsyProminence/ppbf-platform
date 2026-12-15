@@ -1088,7 +1088,10 @@ export function extractTree(commit, into) {
   if (!/^[0-9a-f]{7,40}$/.test(commit)) throw new Error(`${commit} is not a commit id`);
   fs.mkdirSync(into, { recursive: true });
   const tar = path.join(into, '.tree.tar');
-  const git = spawnSync('git', ['archive', '--format=tar', '-o', tar, commit, 'infra/azure', '.github/workflows/apply-migrations.yml'], { encoding: 'utf8' });
+  // Paths are the repository's, wherever the command is run from.
+  const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' });
+  if (top.status !== 0) throw new Error(`git rev-parse: ${top.stderr.trim()}`);
+  const git = spawnSync('git', ['archive', '--format=tar', '-o', tar, commit, 'infra/azure', '.github/workflows/apply-migrations.yml'], { encoding: 'utf8', cwd: top.stdout.trim() });
   if (git.status !== 0) throw new Error(`git archive ${commit}: ${git.stderr.trim()}`);
   const untar = spawnSync('tar', ['-xf', tar, '-C', into], { encoding: 'utf8' });
   if (untar.status !== 0) throw new Error(`tar: ${untar.stderr.trim()}`);
@@ -1120,6 +1123,10 @@ if (invokedAsScript()) {
         process.stdout.write(`go back from ${commits[k]} to ${commits[k + 1]}: ${stops.length} stop(s)\n`);
         for (const line of formatStops(stops)) process.stdout.write(`  ${line}\n`);
       }
+    } catch (e) {
+      // A commit that cannot be read is no answer: exit 2, never 0.
+      process.stderr.write(`replay failed: ${e.message}\n`);
+      process.exit(2);
     } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
     process.stdout.write(`${commits.length - 1} go-back(s), ${any} stop(s).\n`);
     process.exit(any ? 1 : 0);

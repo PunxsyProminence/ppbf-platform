@@ -19,8 +19,8 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'schema-tree-test-'));
 afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 interface Run { status: number | null; out: string }
-function cli(args: string[]): Run {
-  const r = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: REPO, encoding: 'utf8' });
+function cli(args: string[], cwd = REPO): Run {
+  const r = spawnSync(process.execPath, [SCRIPT, ...args], { cwd, encoding: 'utf8' });
   return { status: r.status, out: `${r.stdout}${r.stderr}` };
 }
 
@@ -232,7 +232,7 @@ describe('the rules, on made-up trees', () => {
     expect(stops(tree(BASE), tree(BASE, [['rows', byRows.replace('alter column b set not null', 'validate constraint t_a_key')]]))).toEqual([]);
   });
 
-  test('the command line: 0 with no stop, 1 with stops printed, 2 for wrong arguments', () => {
+  test('the command line: 0 with no stop, 1 with stops printed, 2 for wrong arguments or a commit it cannot read', () => {
     const same = cli(['--older', tree(BASE), '--newer', tree(BASE)]);
     expect(same.status).toBe(0);
     const one = cli(['--older', tree(BASE), '--newer', tree(BASE, [['drop_c', 'alter table pilot.t drop column c;']])]);
@@ -240,5 +240,13 @@ describe('the rules, on made-up trees', () => {
     expect(one.status).toBe(1);
     expect(cli(['--older', REPO]).status).toBe(2);
     expect(cli(['--replay', '1a6b2284']).status).toBe(2);
+    // A commit git cannot read is no answer: 2, never 0.
+    const bad = cli(['--replay', '1a6b2284', 'deadbeef']);
+    expect(bad.status).toBe(2);
+    expect(bad.out).toMatch(/replay failed: git archive deadbeef/);
+    // From apps/web, the paths are still the repository's.
+    const fromApp = cli(['--replay', '1a6b2284', '411333a2'], path.join(REPO, 'apps/web'));
+    expect(fromApp.status).toBe(1);
+    expect(fromApp.out).toMatch(/pilot_calibration_sets_one_per_annotator_uq/);
   });
 });
