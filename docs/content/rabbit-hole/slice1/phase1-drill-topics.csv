@@ -1,0 +1,89 @@
+drill_id,drill_name,phase1_steps,phase1_workouts,main_topic,other_topics,why
+drl_4845ed05215e9b,Evaluate → Reset: Close the Session on Its One Focus,17,17,2 Feedback and cues,1 How skills are learned and kept,looks back at one focus before leaving
+drl_a5f52ff0aa9d2e,"Phase 1 Cool-Down: Easy Movement, Static Stretching, 4-2-6 Breathing, Log",17,17,21 Breathing and cool-down,20 Stretching and range of motion; 15 Training load and effort,"easy movement, static stretches, slow breathing, effort in the log"
+drl_6d21ac893974ec,"Phase 1 Warm-Up: General, Joint Prep, Activation, Neck Holds",17,17,19 Warm-up,16 Neck strength and head control,"four parts in 12 minutes, the last one neck holds"
+drl_6529e148d4b491,"Bag Rounds on the Session Focus: Themes With KPIs, 5 × 3 Minutes",10,10,"3 Repetition, order and variety in practice",1 How skills are learned and kept; 13 High-intensity intervals,"one job per bag round, and no two jabs in a row the same"
+drl_07afeb6383daab,"Single moving pad, lead hand only",10,10,"8 Reaction, anticipation and decisions","3 Repetition, order and variety in practice; 18 Hands, wrists and shoulders",lead hand only against a pad that keeps moving
+drl_02c1253c606e21,"Burst Finisher: 20/10 on Bike or Treadmill, or Maximal Shadow Rounds",7,7,13 High-intensity intervals,14 Fatigue and technique,about four minutes of hard bursts to end a skill session
+drl_3c2aad1eb8baa9,Bag Work With Stated Purpose,5,5,"24 Confidence, nerves and focus",2 Feedback and cues,"says the aim first, then checks whether it was met"
+drl_325b6ba2613eb0,Cool-Down Walk and Breathe,4,4,21 Breathing and cool-down,22 Sleep and recovery,easy walk and long breaths until breathing settles
+drl_0eaa11e875ffef,Hip and Ankle Preparation,4,4,19 Warm-up,"20 Stretching and range of motion; 5 Balance, stance and footwork",the ankle and hip positions that stance and pivots need
+drl_01326d571835e6,"Isometric holds — flexion, extension, both lateral flexions",4,4,16 Neck strength and head control,,holds the head still against pressure in four directions
+drl_786d761c9321c0,Post-Session Mobility,4,4,20 Stretching and range of motion,22 Sleep and recovery,"easy range work for shoulders, hips and upper back after training"
+drl_81b9474a9fc367,Continuous Aerobic Base,3,3,12 Aerobic base,15 Training load and effort,steady easy work that builds the base
+drl_40f93d01bd4b69,"Dynamic Mobility for Hips, Upper Back and Shoulders",3,3,20 Stretching and range of motion,19 Warm-up,"hips, upper back and shoulders, small to full range"
+drl_8aabee41f71840,Range-find and exit,3,3,9 Distance and timing,"8 Reaction, anticipation and decisions","jab to find the range, then leave at once"
+drl_f54d4fe102fb09,Shoulder Preparation,3,3,"18 Hands, wrists and shoulders",19 Warm-up,shoulder range before any bag or pad work
+drl_367b662564784e,Sparring Debrief,3,3,2 Feedback and cues,"24 Confidence, nerves and focus","one thing that worked and one that did not, then compare"
+drl_4138c56f76331e,Band-resisted head rotation and anti-rotation,2,2,16 Neck strength and head control,,"turns the head against a band, then refuses to be turned"
+drl_a693cb7bd591e4,"Barbell row, dumbbell row, single-arm row",2,2,10 Strength for beginners,"18 Hands, wrists and shoulders","pulling, to balance what punching does to the front of the shoulder"
+drl_31f81811de1b2f,Conditioned Sparring — Single Task,2,2,"8 Reaction, anticipation and decisions",17 Head contact and the brain; 1 How skills are learned and kept,one action allowed against a partner who only defends
+drl_d0d14430bb0ddb,"Face pulls, external rotation at multiple angles, prone Y/T/W, serratus work",2,2,"18 Hands, wrists and shoulders",10 Strength for beginners,small pulls and turn-outs for the back of the shoulder
+drl_b7720d791b970b,Fresh Technical Check Before the Conditioning Set,2,2,14 Fatigue and technique,2 Feedback and cues,the fresh score that the tired score is held against
+drl_dbb0347500e7eb,General Movement Warm-Up,2,2,19 Warm-up,,from walking to boxing steps over several minutes
+drl_3cc110cc6213ba,High-Intensity Interval Training (HIIT),2,2,13 High-intensity intervals,12 Aerobic base; 15 Training load and effort,adds up minutes near top heart rate
+drl_9a34519a91aee6,Landmine punch press,2,2,6 How a punch makes force,7 Hip and trunk rotation; 11 Power: jumps and throws,"a punching press from the floor up, moved fast"
+drl_2d8fdd51b92261,Medicine ball punch throw,2,2,11 Power: jumps and throws,6 How a punch makes force,light ball thrown with a punching action at top speed
+drl_111f0a8ae15fc3,Pad Round With Called Sequences,2,2,"8 Reaction, anticipation and decisions",2 Feedback and cues,answers calls that come at uneven times
+drl_4b07e8c1f3c6b1,Pivot off the lead foot after the 1-2,2,2,"5 Balance, stance and footwork","8 Reaction, anticipation and decisions; 3 Repetition, order and variety in practice","one new step after the 1-2, first alone and then on an uneven cue"
+drl_e3362ef055ceff,Pre-Session Intention,2,2,"24 Confidence, nerves and focus",,writes one aim and looks back at it
+drl_4f85f40352957b,"SIT Cool-Down: Easy Until Heart Rate Under 120, Then Mobility",2,2,21 Breathing and cool-down,20 Stretching and range of motion,"keeps moving until the pulse is under 120, then mobility"
+drl_db082783ba4f15,"SIT Warm-Up: Easy Minutes, Progressive Builds, Two Maximal Efforts",2,2,19 Warm-up,13 High-intensity intervals,"easy minutes, five builds and two short bursts before all-out work"
+drl_e7279a0244efa5,"Same Technical Check After the Conditioning Set, First-Failure Log",2,2,14 Fatigue and technique,2 Feedback and cues,"the same check straight after, and what broke first"
+drl_1315b52f037c2a,Self-Assessment Against Criterion,2,2,2 Feedback and cues,1 How skills are learned and kept,rates their own rep before hearing the coach's rating
+drl_e7587c167c1ebd,Shadow With an Imagined Opponent,2,2,"8 Reaction, anticipation and decisions","24 Confidence, nerves and focus",shadow boxes against one named problem
+drl_e1f757f0c3e703,Stop Signal Rehearsal,2,2,17 Head contact and the brain,"24 Confidence, nerves and focus",the stop answer is drilled before any contact
+drl_69afcc79abc4f3,Weighted chin-up and pull-up,2,2,10 Strength for beginners,"18 Hands, wrists and shoulders",pulling strength set against body weight
+drl_303ec8fb854066,20/10 punch-outs,1,1,13 High-intensity intervals,14 Fatigue and technique,"six 20-second bursts a round, guard up through each 10-second gap"
+drl_3386077176c91d,Accuracy when tired,1,1,14 Fatigue and technique,9 Distance and timing,"hit rate on a small target, scored after conditioning"
+drl_f472a511f53d54,Anti-Rotation Hold,1,1,7 Hip and trunk rotation,10 Strength for beginners,trunk resists a sideways pull
+drl_b6356060d21414,Bag intervals matched to bout format,1,1,14 Fatigue and technique,13 High-intensity intervals,one technical target held through 3-minute work rounds
+drl_21a95f8298507b,Ballistic bench press throw,1,1,11 Power: jumps and throws,"18 Hands, wrists and shoulders",a light bar pushed at top speed
+drl_97ee0ae7f003ac,Bench press or floor press,1,1,10 Strength for beginners,"18 Hands, wrists and shoulders",basic pressing at moderate volume
+drl_5c075cf813c4d8,Body Shot Level Change,1,1,"5 Balance, stance and footwork",7 Hip and trunk rotation,"bends the knees, not the waist, to reach the body"
+drl_eaf0e3cba383bf,Box drill,1,1,"5 Balance, stance and footwork",,"forward, back and sideways round a square, never out of stance"
+drl_ee5c66d0ff8f24,"Broad jump, vertical jump, box jump",1,1,11 Power: jumps and throws,15 Training load and effort,"jump far or high, land quietly, write the number"
+drl_45e3aa3d653dec,Combination 1 – 2 – 3 – 2,1,1,6 How a punch makes force,1 How skills are learned and kept; 7 Hip and trunk rotation,four punches and a step off as one learned sequence
+drl_3a97c9c9fe1e9d,Combination Catch – 1 – 2,1,1,"8 Reaction, anticipation and decisions",1 How skills are learned and kept,"one catch, one fixed answer"
+drl_094befdb483578,Combination Feint 1 – 2 – 3,1,1,"8 Reaction, anticipation and decisions",1 How skills are learned and kept,"shows a fake, then throws off the reaction"
+drl_a144ad94d6f48d,Combination Roll – 3 – 6,1,1,7 Hip and trunk rotation,"8 Reaction, anticipation and decisions",the roll under the hook loads the hook and the uppercut
+drl_6e1a591f720088,Combination discipline,1,1,14 Fatigue and technique,1 How skills are learned and kept,"three punches at most, then move, while tired"
+drl_55ceaa36d2ecec,Cut-off drill,1,1,9 Distance and timing,"5 Balance, stance and footwork; 8 Reaction, anticipation and decisions","steps to where the partner is going, not where they are"
+drl_03b9c6da4f9fe9,Diaphragmatic breathing,1,1,21 Breathing and cool-down,"24 Confidence, nerves and focus","belly breathing with a long breath out, used between rounds"
+drl_87d9424cc9f2a3,Distance Defence,1,1,9 Distance and timing,"5 Balance, stance and footwork",moves back only as far as needed to miss the hand
+drl_03947956e0019b,Dynamic Mobility With Light Shadowboxing,1,1,19 Warm-up,20 Stretching and range of motion,"arm circles, hip turns and slow twists into light shadow"
+drl_2d85a3b7a132a7,Film Study — Single Question,1,1,4 Learning by watching,"8 Reaction, anticipation and decisions",watches a clip to answer one question
+drl_cbc25e710fb3e3,Glute bridge,1,1,10 Strength for beginners,7 Hip and trunk rotation,hip strength with no kit
+drl_d4f43917646ac7,Herding,1,1,9 Distance and timing,"5 Balance, stance and footwork; 8 Reaction, anticipation and decisions",steers a moving partner into a taped area with feet only
+drl_0af42a73a6878f,Hook Arc on the Bag,1,1,7 Hip and trunk rotation,"6 How a punch makes force; 18 Hands, wrists and shoulders","elbow as high as the fist, low volume"
+drl_355d5113d7c340,"Hurdle hops, pogo hops, ankle stiffness work",1,1,11 Power: jumps and throws,"5 Balance, stance and footwork","quick, stiff bounces from the ankles"
+drl_e87143cad096a4,In and Out on the Line,1,1,9 Distance and timing,"5 Balance, stance and footwork",crosses a line and is back out on a fixed count
+drl_9994cbb4a19315,Jab While Moving,1,1,"5 Balance, stance and footwork",6 How a punch makes force,the punch lands as the foot lands
+drl_4433cfd4fde518,Jump squat,1,1,11 Power: jumps and throws,6 How a punch makes force,a fast dip and a full jump with full rest
+drl_d0af795c388a24,Loaded Carry,1,1,10 Strength for beginners,"18 Hands, wrists and shoulders",braced trunk and grip over a distance
+drl_61b46656c61585,Medicine ball overhead slam and chest pass,1,1,11 Power: jumps and throws,7 Hip and trunk rotation,"ball slams and chest passes, easy to load"
+drl_331ef97b959faa,Mirror movement,1,1,9 Distance and timing,"8 Reaction, anticipation and decisions; 5 Balance, stance and footwork",keeps the same gap while the partner leads
+drl_25e4934a3ab2ab,Neck Preparation,1,1,16 Neck strength and head control,19 Warm-up,gentle neck range before training; the drill itself says it is not concussion protection
+drl_61b0f5ffcdff04,Own Range Calibration,1,1,9 Distance and timing,,finds and marks their own reach on the floor
+drl_acf2fe66e284ff,Partner Drill Contract,1,1,17 Head contact and the brain,"24 Confidence, nerves and focus","who leads, how hard and how to stop, said before contact"
+drl_f0156a0b5388f7,Pivot circuit,1,1,"5 Balance, stance and footwork",7 Hip and trunk rotation,"90 degrees off one foot, then a reset"
+drl_7b233bde705ac5,"Plyometric push-ups, clap push-ups, drop push-ups",1,1,11 Power: jumps and throws,"18 Hands, wrists and shoulders",push-ups fast enough for the hands to leave the floor
+drl_c3b5b4d2fd7983,Pull counter,1,1,"8 Reaction, anticipation and decisions",9 Distance and timing,"pulls just out of the jab, then lands as it falls short"
+drl_4a483392725951,Punch-on-the-move,1,1,"5 Balance, stance and footwork",6 How a punch makes force,"punches while travelling, so the feet never have to stop"
+drl_1d53ce540efd71,Punching mechanics review,1,1,2 Feedback and cues,"18 Hands, wrists and shoulders","slow motion of their own fist at impact: knuckles, wrist, line"
+drl_ec1217050c15b0,Range Break and Rebuild,1,1,9 Distance and timing,"5 Balance, stance and footwork",closes to touching range and rebuilds to their own
+drl_dd2ea2579a20a3,Range measurement,1,1,9 Distance and timing,,measures each range so it can be felt without looking
+drl_da603edd55075d,Rear Hook Placement,1,1,6 How a punch makes force,9 Distance and timing,rear hook at close range; reaching fails it
+drl_c4ac99142ee8a2,Rear-foot-elevated split squat,1,1,10 Strength for beginners,"5 Balance, stance and footwork; 6 How a punch makes force",leg strength in the split stance they punch from
+drl_47332a2172ca34,Romanian deadlift,1,1,10 Strength for beginners,6 How a punch makes force,hip hinge that loads the back of the leg
+drl_f49dc21b0918ef,"SIT Record: Speed or Power at 7, 17 and 27 Seconds of Each Rep",1,1,13 High-intensity intervals,15 Training load and effort,writes speed at three points so the drop can be seen
+drl_39c464a38cad01,Shoulder tag,1,1,9 Distance and timing,"8 Reaction, anticipation and decisions; 17 Head contact and the brain","touch the shoulder and get out, with no head contact"
+drl_c35acff94e6251,Slip line,1,1,16 Neck strength and head control,"5 Balance, stance and footwork","small knee-bend slips while walking a rope, no fold at the waist"
+drl_b97ad47142a90d,Slip-and-counter pairs,1,1,"8 Reaction, anticipation and decisions",16 Neck strength and head control,answers every slip within a second
+drl_dbe3f9dd2d62cc,Sprint Interval Training (SIT),1,1,13 High-intensity intervals,,30 seconds flat out from the first second
+drl_13242d8acf3944,"Technical Spar: Jab Only, Jab and Cross, Then Open but Controlled",1,1,"8 Reaction, anticipation and decisions",17 Head contact and the brain; 9 Distance and timing,tools widen one round at a time while the pace stays controlled
+drl_09e85ad8df9c95,Thoracic spine mobility,1,1,20 Stretching and range of motion,"7 Hip and trunk rotation; 18 Hands, wrists and shoulders",keeps the upper back turning so the shoulder does not pay for it
+drl_17d2688da30c44,Trap-bar deadlift,1,1,10 Strength for beginners,6 How a punch makes force,loads the hips and knees that drive the punch
+drl_3e2e2cb0a54792,Two-Punch Called,1,1,"3 Repetition, order and variety in practice","8 Reaction, anticipation and decisions","pairs called in random order, never in blocks"
+drl_484dc64b436811,Uppercut in the Pocket,1,1,6 How a punch makes force,7 Hip and trunk rotation,"elbow under the fist, close range only"
+drl_35aac3b481205b,Wall calf raise,1,1,10 Strength for beginners,"5 Balance, stance and footwork","calf strength with no kit, slow on the way down"
