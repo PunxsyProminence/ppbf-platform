@@ -24,7 +24,6 @@ const FOREIGN = [
 
 // Every coach- or athlete-facing tag of a claim above that stays, and why.
 const KEPT_TAGS = [
-  'drl_0ffe13585e6bdc corrections B6-005', // Outside Control, class C (row 24)
   'drl_acf2fe66e284ff corrections A2-088', // Partner Drill Contract, class B (row 25)
   'drl_87f94622479ae5 corrections A6-030', // Rope Line Recovery, class B (row 28)
   'drl_87f94622479ae5 corrections B6-005', // Rope Line Recovery, class B (row 28)
@@ -42,7 +41,7 @@ const EXACT: Array<[string, string, string]> = [
   ['drl_93b8eac77911a2', 'what_good_looks_like', "Both boxers' registration and current medical clearance are confirmed and on file before gloves touch."],
   ['drl_a8fcfc8f0a4c63', 'transfer', 'This is also the habit that follows these boxers, where guard control is exactly the kind of thing that shows up in behavioural analysis at higher levels, including guard-drop time [A2-060].'],
   ['drl_93b8eac77911a2', 'corrections', 'Coach checks registration and a medical check from within the last 12 months before any pairing steps in, every time, with no exceptions.'],
-  ['drl_0ffe13585e6bdc', 'corrections', 'consistent with the certification structure required to run full-contact sessions [B6-005].'],
+  ['drl_0ffe13585e6bdc', 'corrections', 'before letting partner pressure continue, run by a certified coach, as every full-contact session should be.'],
   ['drl_acf2fe66e284ff', 'corrections', "the same authority England Boxing gives a supervisor to halt a skills bout that isn't running as intended [A2-088]."],
   ['drl_8c5a8a78b41320', 'corrections', 'given the severity governing bodies attach to head-blow outcomes [A5-150].'],
   ['drl_87f94622479ae5', 'corrections', "consistent with England Boxing's requirement that all sparring and contact drilling be run by a licensed supervising coach [A6-030][B6-005]."],
