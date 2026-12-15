@@ -153,7 +153,8 @@ else if ((m = /^repos\\/o\\/r\\/actions\\/workflows\\/([a-z-]+\\.yml)\\/runs\\?(
   if (q.get('branch') !== 'main' || q.get('event') !== 'workflow_dispatch' || q.get('per_page') !== '100') { process.stderr.write('gh stand-in: unexpected query ' + m[2] + '\\n'); process.exit(98); }
   const all = (f.runs || []).filter((r) => r.file === m[1])
     .filter((r) => {
-      const st = r.status || 'completed';
+      // later: the run's status once any job list has been read (a re-run started in between).
+      const st = (r.later && fs.existsSync(process.env.GH_FIXTURE + '.jobs-read') && r.later) || r.status || 'completed';
       if (q.get('status') === 'success') return st === 'completed' && r.conclusion === 'success';
       return st === q.get('status');
     })
@@ -166,6 +167,7 @@ else if ((m = /^repos\\/o\\/r\\/actions\\/workflows\\/([a-z-]+\\.yml)\\/runs\\?(
   out({ total_count: count, workflow_runs: all.slice((page - 1) * 100 - shift, page * 100 - shift).map((r) => ({ id: r.id, run_number: r.number, display_title: r.title, head_sha: r.head, conclusion: r.conclusion, created_at: r.created })) });
 } else if ((m = /^repos\\/o\\/r\\/actions\\/runs\\/(\\d+)\\/jobs\\?per_page=100&filter=all$/.exec(p))) {
   const r = (f.runs || []).find((x) => String(x.id) === m[1]);
+  fs.writeFileSync(process.env.GH_FIXTURE + '.jobs-read', '');
   const attempts = r.attempts || [{ conclusion: r.conclusion, steps: r.steps }];
   const jobs = [{ name: 'launch', run_attempt: 1, conclusion: 'success', steps: [] }, ...attempts.map((a, i) => ({ name: r.job, run_attempt: i + 1, conclusion: a.conclusion, steps: a.steps }))];
   out({ total_count: (f.jobCount && f.jobCount[r.number]) ?? jobs.length, jobs });
@@ -176,7 +178,7 @@ fs.writeFileSync(path.join(binDir, 'gh'), GH, { mode: 0o755 });
 afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 interface Step { name: string; conclusion: string; completed_at?: string }
-interface FxRun { file: string; id: number; number: number; title: string; head: string; conclusion: string; created: string; job: string; steps: Step[]; attempts?: Array<{ conclusion: string; steps: Step[] }>; status?: string }
+interface FxRun { file: string; id: number; number: number; title: string; head: string; conclusion: string; created: string; job: string; steps: Step[]; attempts?: Array<{ conclusion: string; steps: Step[] }>; status?: string; later?: string }
 let ids = 1000;
 const day = (d: number, h = 0): string => new Date(Date.UTC(2026, 11, d, h)).toISOString().replace('.000Z', 'Z');
 const plus = (at: string, minutes: number): string => new Date(Date.parse(at) + minutes * 60000).toISOString().replace('.000Z', 'Z');
@@ -337,6 +339,11 @@ describe('guard, allow_rollback=YES: the older commit was released, and what goi
     expect(r.out).toContain(`## Going back from ${C.c5} to ${C.c2}`);
     expect(r.out).toContain(`- Run 12 tried to put ${C.c6} in; whether it served is not known.`);
     expect(r.out).not.toContain('Run 13');
+    // One whose deploy finished in the same second as X's wait cannot be placed before or after it: a note too.
+    const same = { ...dp(12, C.c6, day(13, 6)), conclusion: 'failure', steps: [{ name: DEPLOY, conclusion: 'success', completed_at: plus(day(13), 10) }, { name: WAIT, conclusion: 'failure', completed_at: plus(day(13), 20) }] };
+    const s = released({}, { runs: [...history(), same] });
+    expect(s.status).toBe(0);
+    expect(s.out).toContain(`- Run 12 tried to put ${C.c6} in; whether it served is not known.`);
   });
 
   test('no run that put a version live, or one whose title does not name its commit: refused', () => {
@@ -375,6 +382,9 @@ describe('guard, allow_rollback=YES: the older commit was released, and what goi
       const going = { ...roa(4, C.c6, day(14)), status };
       refusedWith(released({}, { runs: [...history(), going] }), `run 4 of release-one-approval.yml is still going (${status}). Wait for it to end, or cancel it`);
     }
+    // A run re-run while X is read leaves the completed list; the second look sees it going.
+    const rerun = { ...roa(3, C.c5, day(13)), later: 'queued' };
+    refusedWith(released({}, { runs: [dp(10, C.c2, day(10)), dp(11, C.c4, day(12)), rerun] }), 'run 3 of release-one-approval.yml is still going (queued)');
     const self = { ...dp(12, C.c2, day(15), { title: `deploy-production: release ${C.c2} (go back)` }), id: 777, status: 'in_progress' };
     expect(released({}, { runs: [...history(), self] }).status).toBe(0);
   });
@@ -391,6 +401,11 @@ describe('guard, allow_rollback=YES: the older commit was released, and what goi
     // A deploy whose wait did not pass, with no time, cannot be placed before or after X: refused, not guessed.
     const untimed = { ...roa(4, C.c6, day(14)), steps: [{ name: DEPLOY, conclusion: 'success' }, { name: WAIT, conclusion: 'failure' }] };
     refusedWith(released({}, { runs: [...history(), untimed] }), 'run 4 of release-one-approval.yml: GitHub gives no time for its deploy step');
+    // A time in another form, or of a day that does not exist, is not guessed at.
+    for (const at of ['2026-12-13T10:00:00', '2026-12-13T10:00:00+01:00', '2026-02-30T10:00:00Z', '2026-12-13 10:00:00Z']) {
+      const odd = { ...roa(3, C.c5, day(13)), steps: [{ name: DEPLOY, conclusion: 'success', completed_at: at }, { name: WAIT, conclusion: 'success', completed_at: at }] };
+      refusedWith(released({}, { runs: [dp(10, C.c2, day(10)), odd] }), 'run 3 of release-one-approval.yml: GitHub gives no time for its wait step');
+    }
   });
 
   test.each([

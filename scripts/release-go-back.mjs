@@ -97,14 +97,30 @@ function releasedBy(run) {
   return null;
 }
 
-// GitHub gives step times as 2026-12-15T20:17:39Z (read on run 277's job list); compared as numbers.
-const timeOf = (t) => (typeof t === 'string' && /^\d{4}-\d\d-\d\dT/.test(t) ? Date.parse(t) : NaN);
+// GitHub gives step times as 2026-12-15T20:17:39Z (read on run 277's job list); compared as numbers. Only that
+// form, in UTC, of a date that exists, is read: no other form is guessed at (review of 931cfa60).
+const timeOf = (t) => {
+  if (typeof t !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/.test(t)) return NaN;
+  const at = Date.parse(t);
+  return Number.isFinite(at) && new Date(at).toISOString().slice(0, 19) === t.slice(0, 19) ? at : NaN;
+};
 const UNFINISHED = ['queued', 'in_progress', 'waiting', 'requested', 'pending'];
 /**
  * X: what the wait step that passed LAST put live (plan, section 8, PR c point 3), by when that step finished, over
  * every attempt of every completed release run (a run created earlier can take production later), and what was tried
  * after it. One job list per run: about one GitHub call per release run of the last 90 days.
  */
+// A release run still going (other than this one) may put a version live after this check, or hold an attempt
+// that already did, which the completed list does not show (review of 296419a4).
+function noneGoing() {
+  for (const wf of WORKFLOWS) {
+    for (const status of UNFINISHED) {
+      const going = runsOf(wf, status).find((r) => String(r.id) !== String(env.GITHUB_RUN_ID));
+      if (going) throw new Refusal(`run ${going.run_number} of ${wf.file} is still going (${status}). Wait for it to end, or cancel it, then dispatch again`);
+    }
+  }
+}
+
 function serving() {
   const lives = [];
   const tries = [];
@@ -135,7 +151,8 @@ function serving() {
   const notes = [];
   if (live.job.conclusion !== 'success') notes.push(`Run ${live.run.run_number} put ${x} live and then failed its checks.`);
   const after = new Map();
-  for (const t of tries.filter((t) => t.at > live.at)) after.set(t.run.id, t.run);
+  // A deploy in the same second as X's wait cannot be placed before or after it: a note, as for one after it.
+  for (const t of tries.filter((t) => t.at >= live.at)) after.set(t.run.id, t.run);
   for (const run of after.values()) notes.push(`Run ${run.run_number} tried to put ${releasedBy(run) ?? 'a commit its title does not name'} in; whether it served is not known.`);
   return { x, run: live.run, notes };
 }
@@ -149,14 +166,7 @@ function released() {
   const newest = gh(`repos/${env.GITHUB_REPOSITORY}/git/ref/heads/main`)?.object?.sha;
   if (!SHA.test(newest ?? '')) throw new Refusal('main\'s newest commit could not be read');
   if (newest !== main) throw new Refusal(`this run is for ${main}, and main's newest is now ${newest}. Dispatch again from main`);
-  // A release run still going (other than this one) may put a version live after this check, or hold an attempt
-  // that already did, which the completed list does not show (review of 296419a4).
-  for (const wf of WORKFLOWS) {
-    for (const status of UNFINISHED) {
-      const going = runsOf(wf, status).find((r) => String(r.id) !== String(env.GITHUB_RUN_ID));
-      if (going) throw new Refusal(`run ${going.run_number} of ${wf.file} is still going (${status}). Wait for it to end, or cancel it, then dispatch again`);
-    }
-  }
+  noneGoing();
   if (!isAncestor(y, main) || !git('cat-file', '-t', y).startsWith('commit')) throw new Refusal(`${y} is not a commit on main`);
 
   const releases = WORKFLOWS.flatMap((wf) => runsOf(wf, 'success')).sort((a, b) => b.created_at.localeCompare(a.created_at))
@@ -168,6 +178,8 @@ function released() {
     throw new Refusal(`${y} was not released by any successful run GitHub lists (${releases.length} read).${old} Go back by hand: App Overwatch, az containerapp revision copy`);
   }
   const { x, run, notes } = serving();
+  // Again after X is read: a run re-run in between leaves the completed list with all its attempts (review of 931cfa60).
+  noneGoing();
   if (x === y) throw new Refusal(`${y} is what production runs (run ${run.run_number}): nothing to go back from`);
   if (!isAncestor(y, x)) throw new Refusal(`${y} is not older than ${x}, which production runs (run ${run.run_number}): not a go-back`);
 
