@@ -377,6 +377,23 @@ export class Tree {
     return c;
   }
 
+  /** Take another outcome's state in place (a nested DO block ran on a copy). */
+  become(o) {
+    for (const k of ['tables', 'indexes', 'gone', 'unreadable', 'otherRels', 'domains', 'consUnknown']) this[k] = o[k];
+  }
+
+  /** What another outcome folded into this one leaves unknown, or could not read. */
+  absorb(o) {
+    const u = this.consUnknown;
+    const v = o.consUnknown;
+    u.all ||= v.all;
+    u.elsewhere ||= v.elsewhere;
+    for (const k of ['added', 'gone', 'names']) for (const x of v[k]) u[k].add(x);
+    for (const x of o.otherRels) this.otherRels.add(x);
+    const seen = new Set(this.unreadable.map((x) => `${x.file}\u0000${x.why}`));
+    for (const x of o.unreadable) if (!seen.has(`${x.file}\u0000${x.why}`)) this.unreadable.push(x);
+  }
+
   schemaOf(q) { return q.split('.')[0]; }
 
   /**
@@ -385,7 +402,8 @@ export class Tree {
    * of the schema (ChooseConstraintName, and ChooseRelationName for a key).
    */
   taken(schema, name, { relations, constraints }) {
-    if (relations && (this.tables.has(`${schema}.${name}`) || this.indexes.has(`${schema}.${name}`))) return true;
+    // indexcmds.c ChooseRelationName: any row of pg_class in the schema (a sequence, view or composite type too).
+    if (relations && (this.tables.has(`${schema}.${name}`) || this.indexes.has(`${schema}.${name}`) || this.otherRels.has(`${schema}.${name}`))) return true;
     if (constraints) for (const [q, t] of this.tables) if (this.schemaOf(q) === schema && t.cons.has(name)) return true;
     return false;
   }
@@ -455,6 +473,9 @@ export class Tree {
     this.tables.set(nq, t);
     t.file = this.file;
     for (const ix of this.indexes.values()) if (ix.table === q) ix.table = nq;
+    // What is not known of its constraints goes with it.
+    for (const k of ['added', 'gone']) if (this.consUnknown[k].delete(q)) this.consUnknown[k].add(nq);
+    for (const n of [...this.consUnknown.names]) if (n.startsWith(`${q}.`)) { this.consUnknown.names.delete(n); this.consUnknown.names.add(`${nq}.${n.slice(q.length + 1)}`); }
     this.bury(`table:${q}`, `renamed to ${nq}`);
     this.unbury(`table:${nq}`);
   }
@@ -462,7 +483,7 @@ export class Tree {
   // ---- columns
   putColumn(q, t, col) {
     // file: where the column was made or renamed; typeFile, reqFile: what last set its type, or its NOT NULL or default.
-    t.columns.set(col.name, { type: col.type, typeName: col.typeName, notNull: col.notNull, hasDefault: col.hasDefault, identity: Boolean(col.identity), file: this.file, typeFile: this.file, reqFile: this.file });
+    t.columns.set(col.name, { type: col.type, typeName: col.typeName, notNull: col.notNull, hasDefault: col.hasDefault, identity: Boolean(col.identity), attrdef: 'attrdef' in col ? col.attrdef : col.hasDefault && !col.identity, kind: col.kind ?? 'plain', kindFile: this.file, file: this.file, typeFile: this.file, reqFile: this.file });
     if (col.sequence) this.otherRels.add(`${this.schemaOf(q)}.${makeObjectName(q.split('.')[1], col.name, 'seq')}`);
     this.unbury(`col:${q}.${col.name}`);
   }
@@ -515,7 +536,14 @@ export class Tree {
     const swap = (tokens) => tokens.map((tk) => (tk.t === 'id' && tk.v === from ? { ...tk, v: to } : tk));
     for (const c of t.cons.values()) if (uses(c.def)) { c.def = swap(c.def); c.file = this.file; }
     for (const ix of this.indexes.values()) {
-      if (ix.table === q && uses(ix.def)) { ix.def = swap(ix.def); ix.uses = ix.uses.map((u) => (u === from ? to : u)); ix.file = this.file; }
+      if (ix.table === q && uses(ix.def)) {
+        ix.def = swap(ix.def);
+        ix.uses = ix.uses.map((u) => (u === from ? to : u));
+        if (ix.plainCols) ix.plainCols = ix.plainCols.map((u) => (u === from ? to : u));
+        // What indexText prints follows the column too.
+        if (ix.shape) ix.shape = { ...ix.shape, elements: ix.shape.elements.map(swap), include: ix.shape.include.map((u) => (u === from ? to : u)), where: ix.shape.where && swap(ix.shape.where) };
+        ix.file = this.file;
+      }
     }
   }
 
@@ -527,6 +555,7 @@ export class Tree {
     Object.assign(col, change);
     if ('type' in change) col.typeFile = this.file;
     if ('notNull' in change || 'hasDefault' in change) col.reqFile = this.file;
+    if ('kind' in change) col.kindFile = this.file;
   }
 
   // ---- constraints and indexes
@@ -677,6 +706,8 @@ const TYPE_ALIASES = new Map([
 
 /** A column type in one spelling, so two trees can be compared. */
 export function normalizeType(tokens) {
+  // "char" in quotes is the one-byte type, not char(1) (format_type.c prints it quoted).
+  if (tokens[0]?.t === 'id' && tokens[0].q && tokens[0].v === 'char') return `"char"${render(tokens.slice(1))}`;
   let text = render(tokens).replace(/\s+/g, ' ').trim();
   text = text.replace(/\bcharacter varying\b/g, 'varchar').replace(/\bdouble precision\b/g, 'float8')
     .replace(/\btimestamp with time zone\b/g, 'timestamptz').replace(/\btimestamp without time zone\b/g, 'timestamp')
@@ -685,15 +716,52 @@ export function normalizeType(tokens) {
   const m = /^([a-z0-9_]+)(.*)$/.exec(text);
   if (!m) return text;
   const base = TYPE_ALIASES.get(m[1]) ?? m[1];
+  // CHAR with no length is char(1), and format_type prints it so.
+  if (base === 'character' && !m[2].startsWith('(')) return `character(1)${m[2]}`;
   return `${base}${m[2]}`;
 }
 
-/** DEFAULT NULL, also cast: no default. */
-function isNullExpr(expr) {
-  const t = unwrap(expr);
-  if (plain(t[0], 'null') && (t.length === 1 || isOp(t[1], '::'))) return true;
-  if (plain(t[0], 'cast') && isOp(t[1], '(')) { const inner = new Cursor(t); inner.i = 1; const g = inner.group(); return inner.done() && plain(g[0], 'null') && plain(g[1], 'as'); }
-  return false;
+/**
+ * DEFAULT NULL, in parentheses or cast any number of times: no default a row
+ * can use. (Postgres stores no default for a bare null of the column's own
+ * type, heap.c AddRelationNewConstraints; for a domain or another type it
+ * stores the cast, but a NOT NULL column still refuses the row.)
+ */
+function isNullExpr(expr) { return nullCasts(expr) !== null; }
+
+/** For a null default: the types it is cast to, in one spelling each; null for any other expression. */
+function nullCasts(expr) {
+  let t = unwrap(expr);
+  const casts = [];
+  for (;;) {
+    if (plain(t[0], 'cast') && isOp(t[1], '(')) {
+      const inner = new Cursor(t); inner.i = 1; const g = inner.group();
+      if (!inner.done()) return null;
+      const as = g.findIndex((tk, k) => plain(tk, 'as') && k > 0);
+      if (as < 0) return null;
+      casts.push(normalizeType(g.slice(as + 1)));
+      t = unwrap(g.slice(0, as));
+      continue;
+    }
+    // x::type[::type...]: drop the last cast and look again.
+    let depth = 0;
+    let cast = -1;
+    t.forEach((tk, k) => { if (isOp(tk, '(') || isOp(tk, '[')) depth += 1; if (isOp(tk, ')') || isOp(tk, ']')) depth -= 1; if (depth === 0 && isOp(tk, '::')) cast = k; });
+    if (cast > 0) { casts.push(normalizeType(t.slice(cast + 1))); t = unwrap(t.slice(0, cast)); continue; }
+    return t.length === 1 && plain(t[0], 'null') ? casts : null;
+  }
+}
+
+/**
+ * Whether Postgres keeps a pg_attrdef entry for this default (atthasdef):
+ * none for a null of the column's own type (heap.c drops a null Const), one
+ * for a null cast through another type (measured on 16.15:
+ * `int default (null)::text::int` has atthasdef true). undefined: cannot tell.
+ */
+function storesDefault(expr, type) {
+  const casts = nullCasts(expr);
+  if (casts === null) return true;
+  return casts.every((c) => c === type) ? false : undefined;
 }
 
 const SERIALS = ['serial', 'bigserial', 'smallserial', 'serial2', 'serial4', 'serial8'];
@@ -720,6 +788,7 @@ function parseColumn(tokens) {
       const expr = cur.until(COLUMN_CLAUSE.filter((w) => w !== 'null'));
       if (!expr.length) throw new Unreadable(`a DEFAULT with nothing after it: ${render(tokens)}`);
       col.hasDefault = !isNullExpr(expr);
+      col.attrdef = storesDefault(expr, col.type);
     } else if (cur.is('primary', 'key') || cur.is('unique')) {
       const kind = cur.eat('primary', 'key') ? 'p' : (cur.eat('unique'), 'u');
       const nulls = kind === 'u' && cur.eat('nulls', 'not', 'distinct');
@@ -745,9 +814,18 @@ function parseColumn(tokens) {
       }
       col.constraints.push({ name: conName, kind: 'f', def: cur.t.slice(start, cur.i), cols: [name] });
     } else if (cur.eat('generated')) {
-      // GENERATED ... AS IDENTITY is NOT NULL as well; GENERATED ALWAYS AS (expr) STORED is not.
-      const how = cur.until(COLUMN_CLAUSE, false);
-      if (how.some((tk) => plain(tk, 'identity'))) { col.notNull = true; col.sequence = true; col.identity = true; }
+      // GENERATED ALWAYS|BY DEFAULT AS IDENTITY [(options)] is NOT NULL as well;
+      // GENERATED ALWAYS AS (expr) STORED is not. Read by hand: DEFAULT here is not a default.
+      const always = cur.eat('always');
+      if (!always && !cur.eat('by', 'default')) throw new Unreadable(`a GENERATED clause: ${render(tokens)}`);
+      if (!cur.eat('as')) throw new Unreadable(`a GENERATED clause: ${render(tokens)}`);
+      if (cur.eat('identity')) {
+        if (isOp(cur.peek(), '(')) cur.group();
+        col.notNull = true; col.sequence = true; col.identity = true; col.kind = always ? 'identity always' : 'identity by default';
+      } else {
+        if (!always || !cur.group() || !cur.eat('stored')) throw new Unreadable(`a GENERATED clause: ${render(tokens)}`);
+        col.kind = 'generated';
+      }
       col.hasDefault = true;
     } else if (cur.eat('collate') || cur.eat('deferrable') || cur.eat('initially') || cur.eat('not', 'deferrable')) {
       cur.until(COLUMN_CLAUSE, false);
@@ -777,15 +855,19 @@ function keyConstraint(name, kind, cols, nullsNotDistinct, rest) {
   const c = new Cursor(rest);
   let include = [];
   const defer = [];
+  let deferrable = false;
+  let deferred = false;
   while (!c.done()) {
     if (c.eat('include')) { include = c.group() ?? []; continue; }
     if (c.eat('with')) { c.group(); continue; }
     if (c.eat('using', 'index', 'tablespace')) { c.name(); continue; }
     if (c.eat('not', 'deferrable') || c.eat('initially', 'immediate')) continue;
-    if (c.eat('deferrable')) { defer.push(...tokensFor('deferrable')); continue; }
-    if (c.eat('initially', 'deferred')) { defer.push(...tokensFor('initially deferred')); continue; }
+    if (c.eat('deferrable')) { deferrable = true; continue; }
+    // INITIALLY DEFERRED makes the key DEFERRABLE too (measured on 16.15: condeferrable true).
+    if (c.eat('initially', 'deferred')) { deferrable = true; deferred = true; continue; }
     throw new Unreadable(`a key clause: ${render(c.rest())}`);
   }
+  if (deferrable) defer.push(...tokensFor(deferred ? 'deferrable initially deferred' : 'deferrable'));
   const def = [...tokensFor('using btree'), { t: 'op', v: '(' }, ...cols, { t: 'op', v: ')' },
     ...(include.length ? [...tokensFor('include'), { t: 'op', v: '(' }, ...include, { t: 'op', v: ')' }] : []),
     ...(nullsNotDistinct ? tokensFor('nulls not distinct') : []), ...defer];
@@ -883,13 +965,10 @@ function apply(tree, tokens, ctx = {}) {
   const q = () => { const n = cur.qname(); if (typeof n !== 'string') refuse(n ? `an unqualified table ${n.unqualified}` : 'no table name'); return n; };
 
   if (cur.eat('do')) {
-    // A DO run from inside another (through EXECUTE): read both ways, as applyTop does; two outcomes cannot be kept here.
-    const other = tree.clone();
-    other.guarded = tree.guarded;
-    if (!applyDo(tree, cur.rest(), ctx, 'true')) return;
-    applyDo(other, cur.rest(), ctx, 'false');
-    if (fingerprint(tree) !== fingerprint(other)) throw new Unreadable('a DO block run from inside another, whose keys or columns depend on a condition this reader cannot read');
-    markDifferentConstraints(tree, other);
+    // A DO run from inside another (through EXECUTE): its ways cannot be kept apart here, so they must end alike.
+    const ways = runDo(tree, cur.rest(), ctx);
+    if (ways.length > 1) throw new Unreadable('a DO block run from inside another, whose keys or columns depend on a condition this reader cannot read');
+    tree.become(ways[0]);
     return;
   }
 
@@ -931,7 +1010,7 @@ function apply(tree, tokens, ctx = {}) {
       const rest = cur.rest();
       const dflt = rest.findIndex((tk) => plain(tk, 'default'));
       const notNull = rest.some((tk, k) => plain(tk, 'not') && plain(rest[k + 1], 'null'));
-      tree.domains.set(dname, { notNull, hasDefault: dflt >= 0 && !isNullExpr(new Cursor(rest.slice(dflt + 1)).until(['constraint', 'not', 'null', 'check', 'collate'])) });
+      tree.domains.set(dname, { notNull, hasDefault: dflt >= 0 && !isNullExpr(new Cursor(rest.slice(dflt + 1)).until(['constraint', 'not', 'null', 'check', 'collate'])), file: tree.file });
       tree.consUnknown.elsewhere = true;
       return;
     }
@@ -942,14 +1021,36 @@ function apply(tree, tokens, ctx = {}) {
       if (typeof tq === 'string') tree.consUnknown.added.add(tq); else tree.consUnknown.all = true;
       return;
     }
-    cur.eat('temporary'); cur.eat('temp'); cur.eat('recursive');
-    if (cur.eat('materialized', 'view') || cur.eat('view') || cur.eat('sequence') || cur.eat('foreign', 'table') || cur.eat('type')) {
+    const temp = cur.eat('temporary') || cur.eat('temp') || cur.eat('local', 'temporary') || cur.eat('local', 'temp');
+    // A temporary table lives in its own session's schema and is gone at its end.
+    if (temp && cur.eat('table')) return;
+    cur.eat('recursive');
+    if (cur.eat('materialized', 'view') || cur.eat('view') || cur.eat('sequence') || cur.eat('foreign', 'table')) {
       cur.eat('if', 'not', 'exists');
       const n = cur.qname();
       if (typeof n === 'string') tree.otherRels.add(n);
       return;
     }
-    return; // functions, triggers, schemas, policies, extensions: outside this area
+    if (cur.eat('type')) {
+      // A composite type is a row of pg_class (its name is taken for a relation); an enum, range or shell is not.
+      const n = cur.qname();
+      if (typeof n === 'string' && cur.eat('as') && isOp(cur.peek(), '(')) tree.otherRels.add(n);
+      return;
+    }
+    if (cur.eat('schema')) {
+      // Only CREATE SCHEMA [IF NOT EXISTS] name [AUTHORIZATION role]: one with elements makes tables this reader would not see.
+      cur.eat('if', 'not', 'exists');
+      if (!cur.is('authorization')) cur.name();
+      if (cur.eat('authorization')) cur.name();
+      if (!cur.done()) refuse('CREATE SCHEMA with elements');
+      return;
+    }
+    // Outside this area, and they make no table, column, key or index:
+    if (cur.eat('function') || cur.eat('procedure') || cur.eat('trigger') || cur.eat('policy') || cur.eat('extension')
+      || cur.eat('aggregate') || cur.eat('operator') || cur.eat('cast') || cur.eat('rule') || cur.eat('role') || cur.eat('event', 'trigger')
+      || cur.eat('publication') || cur.eat('collation') || cur.eat('language') || cur.eat('trusted') || cur.eat('text', 'search')
+      || cur.eat('statistics') || cur.eat('user') || cur.eat('group')) return;
+    refuse('a CREATE this reader does not know');
   }
 
   if (cur.eat('drop', 'table')) {
@@ -979,18 +1080,36 @@ function apply(tree, tokens, ctx = {}) {
     const ifExists = cur.eat('if', 'exists');
     const n = q();
     if (cur.eat('rename', 'to')) {
+      // tablecmds.c RenameRelation: ALTER INDEX ... RENAME renames whatever relation has the name, a table too.
+      if (tree.tables.has(n)) { tree.renameTable(n, cur.name()); return; }
+      if (tree.otherRels.has(n)) { tree.otherRels.delete(n); tree.otherRels.add(`${tree.schemaOf(n)}.${cur.name()}`); return; }
       if (ifExists && !tree.indexes.has(n)) return;
       tree.renameIndex(n, cur.name());
       return;
     }
-    return; // SET (...), SET TABLESPACE: no change here
+    if (cur.is('rename')) refuse('ALTER INDEX ... RENAME of a column');
+    if (cur.eat('set', 'schema')) refuse('ALTER INDEX SET SCHEMA');
+    return; // SET (...), SET TABLESPACE, ATTACH PARTITION: no change here
   }
 
   if (cur.eat('alter', 'table')) {
     const ifExists = cur.eat('if', 'exists');
     cur.eat('only');
     const name = q();
-    if (ifExists && !tree.tables.has(name)) return;
+    if (cur.is('rename', 'to') && !tree.tables.has(name)) {
+      // tablecmds.c RenameRelation: ALTER TABLE ... RENAME TO renames an index, view or sequence of that name too.
+      cur.eat('rename', 'to');
+      if (tree.indexes.has(name)) { tree.renameIndex(name, cur.name()); return; }
+      if (tree.otherRels.has(name)) { tree.otherRels.delete(name); tree.otherRels.add(`${tree.schemaOf(name)}.${cur.name()}`); return; }
+      if (ifExists) return;
+      tree.renameTable(name, cur.name());
+      return;
+    }
+    if (ifExists && !tree.tables.has(name)) {
+      // A view, sequence or index of that name is not skipped: what the action does to it is not read here.
+      if (tree.indexes.has(name) || tree.otherRels.has(name)) refuse('ALTER TABLE IF EXISTS of a relation that is not a table');
+      return;
+    }
     if (cur.eat('rename')) {
       if (cur.eat('to')) { tree.renameTable(name, cur.name()); return; }
       if (cur.eat('constraint')) { const from = cur.name(); cur.eat('to'); tree.renameConstraint(name, from, cur.name()); return; }
@@ -1005,9 +1124,13 @@ function apply(tree, tokens, ctx = {}) {
     return;
   }
 
+  // ROLLBACK, SAVEPOINT, ABORT, ROLLBACK TO and END would undo or end what this reader has applied.
+  if (cur.is('rollback') || cur.is('savepoint') || cur.is('abort') || cur.is('release') || cur.is('end') || cur.is('prepare')) refuse('transaction control other than BEGIN and COMMIT');
   if (cur.eat('comment') || cur.eat('grant') || cur.eat('revoke') || cur.eat('insert') || cur.eat('update') || cur.eat('delete')
     || cur.eat('select') || cur.eat('lock') || cur.eat('set') || cur.eat('reset') || cur.eat('begin') || cur.eat('commit')
-    || cur.eat('analyze') || cur.eat('vacuum') || cur.eat('notify') || cur.eat('truncate') || cur.eat('with')) return;
+    || cur.eat('analyze') || cur.eat('vacuum') || cur.eat('notify') || cur.eat('truncate') || cur.eat('with')
+    || cur.eat('refresh', 'materialized', 'view') || cur.eat('cluster') || cur.eat('reindex') || cur.eat('call') || cur.eat('perform')
+    || cur.eat('discard') || cur.eat('listen') || cur.eat('security', 'label')) return;
 
   if (cur.is('drop', 'domain') || cur.is('alter', 'domain')) {
     const drop = cur.eat('drop', 'domain');
@@ -1026,26 +1149,54 @@ function apply(tree, tokens, ctx = {}) {
     else if (cur.eat('set', 'default')) d.hasDefault = !isNullExpr(cur.rest());
     else if (cur.eat('drop', 'default')) d.hasDefault = false;
     else if (AREA_WORDS.test(text()) || cur.is('rename')) refuse('an ALTER DOMAIN this reader does not know');
+    else return;
+    d.file = tree.file;
     return;
   }
 
-  if (cur.eat('drop') || cur.eat('alter')) {
-    // DROP/ALTER of a view, function, trigger, type, policy, sequence, schema, extension, role.
-    if (cur.is('table') || cur.is('index')) refuse('an unread DROP/ALTER');
-    const kind = render(tokens.slice(1, 3));
-    // CASCADE from a schema, type, sequence, function or extension can take columns, defaults or keys with it.
-    if (plain(tokens[0], 'drop') && tokens.some((tk) => plain(tk, 'cascade'))
-      && !/^(view|materialized view|trigger|policy|rule|publication|subscription|role|owned|event trigger)\b/.test(kind)) {
+  if (cur.is('drop') || cur.is('alter')) {
+    const drop = cur.eat('drop');
+    if (!drop) cur.eat('alter');
+    // Relations of pg_class that are not tables: a view, materialized view, sequence, foreign table or composite type.
+    const relKindWord = cur.eat('materialized', 'view') ? 'materialized view' : cur.eat('view') ? 'view' : cur.eat('sequence') ? 'sequence'
+      : cur.eat('foreign', 'table') ? 'foreign table' : cur.eat('type') ? 'type' : null;
+    if (relKindWord) {
+      if (drop) {
+        cur.eat('if', 'exists');
+        // CASCADE from a sequence or type can take a column default or a column with it; from a view, only views.
+        if (tokens.some((tk) => plain(tk, 'cascade')) && !['view', 'materialized view'].includes(relKindWord)) refuse(`DROP ${relKindWord.toUpperCase()} ... CASCADE, which can take columns or defaults with it`);
+        for (const part of splitTop(cur.rest())) {
+          const n = new Cursor(part).qname();
+          if (typeof n === 'string') tree.otherRels.delete(n);
+        }
+        return;
+      }
+      cur.eat('if', 'exists');
+      const n = cur.qname();
+      if (typeof n === 'string' && tree.tables.has(n)) refuse(`ALTER ${relKindWord.toUpperCase()} of a table`);
+      // tablecmds.c renameatt: RENAME COLUMN through ALTER VIEW and the like reaches a table's column too; RENAME ATTRIBUTE a type's.
+      if (cur.is('rename') && !cur.is('rename', 'to') && !(relKindWord === 'type' && cur.is('rename', 'value'))) refuse(`ALTER ${relKindWord.toUpperCase()} ... RENAME of a column`);
+      if (cur.eat('set', 'schema')) refuse(`ALTER ${relKindWord.toUpperCase()} SET SCHEMA`);
+      if (cur.eat('rename', 'to') && typeof n === 'string') {
+        const to = cur.name();
+        tree.otherRels.delete(n);
+        tree.otherRels.add(`${tree.schemaOf(n)}.${to}`);
+      }
+      return;
+    }
+    // Objects that hold no table, column, key or index: dropped or altered here, nothing in this area moves.
+    const word = cur.peek();
+    const KINDS = ['function', 'procedure', 'trigger', 'policy', 'rule', 'role', 'aggregate', 'operator', 'publication', 'subscription', 'event', 'extension', 'cast', 'default', 'user', 'group', 'collation', 'language', 'text', 'statistics', 'routine'];
+    if (!word || word.t !== 'id' || !KINDS.includes(word.v)) refuse(`a ${drop ? 'DROP' : 'ALTER'} this reader does not know (a schema, DROP OWNED, a server and the like can move or drop tables)`);
+    // CASCADE from a function or extension can take a column default, a generated column or an index on an expression with it.
+    if (drop && tokens.some((tk) => plain(tk, 'cascade'))
+      && !['trigger', 'policy', 'rule', 'role', 'publication', 'subscription', 'event', 'user', 'group', 'statistics'].includes(word.v)) {
       refuse('DROP ... CASCADE of something that columns, defaults or keys can depend on');
     }
-    if (plain(tokens[0], 'alter') && /^(view|materialized view|sequence)\b/.test(kind)) {
-      const r = tokens.findIndex((tk, k) => plain(tk, 'rename') && plain(tokens[k + 1], 'to'));
-      const n = new Cursor(tokens.slice(plain(tokens[1], 'materialized') ? 3 : 2).filter((tk) => !plain(tk, 'if') && !plain(tk, 'exists'))).qname();
-      if (r > 0 && typeof n === 'string' && tokens[r + 2]?.t === 'id') tree.otherRels.add(`${n.split('.')[0]}.${tokens[r + 2].v}`);
-    }
+    if (!drop && plain(word, 'extension') && tokens.some((tk) => plain(tk, 'schema'))) refuse('ALTER EXTENSION ... SET SCHEMA');
     return;
   }
-  if (AREA_WORDS.test(render(tokens))) refuse('a statement this reader does not know');
+  refuse('a statement this reader does not know');
 }
 
 function alterAction(tree, name, action, refuse) {
@@ -1080,14 +1231,27 @@ function alterAction(tree, name, action, refuse) {
     const col = cur.name();
     if (cur.eat('set', 'not', 'null')) return tree.alterColumn(name, col, { notNull: true });
     if (cur.eat('drop', 'not', 'null')) return tree.alterColumn(name, col, { notNull: false });
-    if (cur.eat('set', 'default')) return tree.alterColumn(name, col, { hasDefault: !isNullExpr(cur.rest()) });
-    if (cur.eat('drop', 'default')) return tree.alterColumn(name, col, { hasDefault: false });
+    if (cur.eat('set', 'default')) return tree.alterColumn(name, col, { hasDefault: !isNullExpr(cur.rest()), attrdef: storesDefault(cur.rest(), tree.tables.get(name)?.columns.get(col)?.type) });
+    if (cur.eat('drop', 'default')) return tree.alterColumn(name, col, { hasDefault: false, attrdef: false });
     if (cur.eat('set', 'data', 'type') || cur.eat('type')) { const ty = cur.until(['using', 'collate']); return tree.alterColumn(name, col, { type: normalizeType(ty), typeName: typeName(ty) }); }
     // An identity column counts as having a default for inserts, but has no pg_attrdef entry: atthasdef is false.
-    if (cur.eat('add', 'generated')) return tree.alterColumn(name, col, { hasDefault: true, identity: true });
-    if (cur.eat('set', 'generated')) return tree.alterColumn(name, col, { hasDefault: true });
-    if (cur.eat('drop', 'identity')) return tree.alterColumn(name, col, { hasDefault: false, identity: false });
-    if (cur.eat('drop', 'expression')) return tree.alterColumn(name, col, { hasDefault: false });
+    if (cur.eat('add', 'generated')) {
+      const always = cur.eat('always');
+      if (!always && !cur.eat('by', 'default')) refuse('an ADD GENERATED this reader does not know');
+      // tablecmds.c ATExecAddIdentity: an identity is NOT NULL already, and makes a sequence named for the column.
+      tree.otherRels.add(`${tree.schemaOf(name)}.${makeObjectName(name.split('.')[1], col, 'seq')}`);
+      return tree.alterColumn(name, col, { hasDefault: true, identity: true, attrdef: false, kind: always ? 'identity always' : 'identity by default' });
+    }
+    if (cur.is('set', 'generated') || cur.is('set', 'increment') || cur.is('set', 'start') || cur.is('restart')) {
+      // SET GENERATED ALWAYS|BY DEFAULT and sequence options, in any order.
+      let kind;
+      for (let k = cur.i; k < cur.t.length; k += 1) {
+        if (plain(cur.t[k], 'generated')) kind = plain(cur.t[k + 1], 'always') ? 'identity always' : 'identity by default';
+      }
+      return tree.alterColumn(name, col, kind ? { kind } : {});
+    }
+    if (cur.eat('drop', 'identity')) return tree.alterColumn(name, col, { hasDefault: false, identity: false, kind: 'plain' });
+    if (cur.eat('drop', 'expression')) return tree.alterColumn(name, col, { hasDefault: false, attrdef: false, kind: 'plain' });
     if (cur.eat('set', 'statistics') || cur.eat('set', 'storage') || cur.eat('set') || cur.eat('reset')) return;
     refuse('an ALTER COLUMN this reader does not know');
   }
@@ -1103,7 +1267,7 @@ function alterAction(tree, name, action, refuse) {
 function fingerprint(tree) {
   const cols = [...tree.tables].map(([q, t]) => [q, [...t.columns], [...t.cons].filter(([, c]) => c.index).map(([n, c]) => [n, c.kind, render(c.def)])]);
   const ixs = [...tree.indexes].map(([q, ix]) => [q, ix.table, ix.unique, render(ix.def)]);
-  return JSON.stringify([cols.map(([q, c, k]) => [q, c.map(([n, v]) => [n, v.type, v.notNull, v.hasDefault, v.identity]), k]), ixs, [...tree.domains]]);
+  return JSON.stringify([cols.map(([q, c, k]) => [q, c.map(([n, v]) => [n, v.type, v.notNull, v.hasDefault, v.identity, v.attrdef, v.kind]), k]), ixs, [...tree.domains]]);
 }
 
 /** Every constraint, by table: to see which tables a statement under an unknown condition touched. */
@@ -1128,7 +1292,13 @@ function doEvents(body) {
       if (isOp(c.peek(), '<<')) { c.i += 1; c.name(); c.op('>>'); continue; }
       if (c.eat('declare')) { inDeclare = true; continue; }
       if (c.eat('begin')) { inDeclare = false; events.push({ k: 'begin' }); continue; }
-      if (inDeclare) { c.i = c.t.length; break; }
+      if (inDeclare) {
+        // name [CONSTANT] type [:= | DEFAULT expr]: the value, when it is given.
+        const at = c.t.findIndex((tk, j) => j > 0 && (isOp(tk, ':=') || isOp(tk, '=') || plain(tk, 'default')));
+        if (c.peek()?.t === 'id') events.push({ k: 'decl', name: c.peek().v, expr: at > 0 ? c.t.slice(at + 1) : null });
+        c.i = c.t.length;
+        break;
+      }
       if (c.eat('end', 'if')) { events.push({ k: 'endif' }); continue; }
       if (c.eat('end', 'loop')) { events.push({ k: 'endloop' }); c.name(); continue; }
       if (c.eat('end', 'case')) { events.push({ k: 'endcase' }); continue; }
@@ -1339,7 +1509,9 @@ function evalExists(tree, inner) {
     const hd = flag('atthasdef');
     if ((want.has('attnotnull') && typeof nn !== 'boolean') || (want.has('atthasdef') && typeof hd !== 'boolean')) return null;
     // atthasdef: a pg_attrdef entry, which a default, a serial or a generated expression has and an identity has not.
-    return names.some((n) => { const col = tree.tables.get(q).columns.get(n); return col && (nn === undefined || col.notNull === nn) && (hd === undefined || (col.hasDefault && !col.identity) === hd); });
+    const cols = names.map((n) => tree.tables.get(q).columns.get(n)).filter(Boolean);
+    if (hd !== undefined && cols.some((col) => col.attrdef === undefined)) return null;
+    return cols.some((col) => (nn === undefined || col.notNull === nn) && (hd === undefined || col.attrdef === hd));
   }
   if (rel === 'information_schema.columns' || rel === 'information_schema.tables') {
     const isCols = rel.endsWith('columns');
@@ -1347,24 +1519,30 @@ function evalExists(tree, inner) {
     const [schema] = strs('table_schema') ?? [];
     const [table] = strs('table_name') ?? [];
     if (!schema || !table || (strs('table_schema').length !== 1) || (strs('table_name').length !== 1)) return null;
-    const kind = relKind(tree, `${regName(schema)}.${regName(table)}`);
+    // These views hold the names as text: compared as written, case and all, not as identifiers.
+    const kind = relKind(tree, `${schema}.${table}`);
     if (kind === 'none' || kind === 'index') return false;
     if (kind !== 'table') return null;
     if (!isCols) return true;
     const names = strs('column_name');
+    if (names && names.some((n) => n === undefined)) return null;
     const nullable = strs('is_nullable');
     if (nullable && (nullable.length !== 1 || !['YES', 'NO'].includes(nullable[0]))) return null;
     const t = tree.tables.get(`${schema}.${table}`);
-    return [...t.columns].some(([n, col]) => (!names || names.includes(n)) && (!nullable || (nullable[0] === 'NO') === col.notNull));
+    // information_schema.sql: is_nullable is NO when attnotnull, or when the type is a NOT NULL domain.
+    const notNull = (col) => col.notNull || Boolean(col.typeName && tree.domains.get(col.typeName)?.notNull);
+    return [...t.columns].some(([n, col]) => (!names || names.includes(n)) && (!nullable || (nullable[0] === 'NO') === notNull(col)));
   }
   if (rel === 'pg_indexes') {
     if (!only('schemaname', 'tablename', 'indexname') || !want.has('schemaname') || !want.has('indexname')) return null;
-    const [schema] = strs('schemaname');
-    const found = strs('indexname').some((n) => {
+    const schemas = strs('schemaname');
+    const names = strs('indexname');
+    const tables = strs('tablename');
+    if ([schemas, names, tables].some((l) => l && l.some((v) => v === undefined))) return null;
+    return schemas.some((schema) => names.some((n) => {
       const ix = tree.indexes.get(`${schema}.${n}`);
-      return ix && (!want.has('tablename') || strs('tablename').includes(ix.table.split('.')[1]));
-    });
-    return found;
+      return Boolean(ix) && (!tables || tables.includes(ix.table.split('.')[1]));
+    }));
   }
   return null;
 }
@@ -1601,24 +1779,39 @@ function evalIndexRow(tree, c) {
 }
 
 /**
- * A query over pg_constraint whose WHERE holds, as one of its top-level AND
- * parts, contype = 'c' or 'f' (or IN of those): what it finds is a check or a
- * foreign key, never a key. Also the tables, when a part names them by
- * conrelid. null when the query is not that shape.
+ * A query over pg_constraint that can find only checks and foreign keys: its
+ * WHERE holds, as one of its top-level AND parts, contype = 'c' or 'f' (or IN
+ * of those), and it has no OR at that level and no UNION, INTERSECT or EXCEPT.
+ * Returns the tables it is limited to (by conrelid, or by joins to pg_class
+ * and pg_namespace and their names; null for any table), and what each
+ * output of its select list is: 'conname', 'conrelid' (the constraint's own
+ * table, as regclass) or 'other'. null when the query is not that shape.
  */
-function checksAndKeysOnly(query) {
+function checksAndKeysOnly(query, consts = new Map()) {
+  if (query.some((tk) => ['union', 'intersect', 'except'].some((w) => plain(tk, w)))) return null;
   const c = new Cursor(query);
-  const from = query.findIndex((tk) => plain(tk, 'from'));
-  if (from < 0) return null;
-  c.i = from + 1;
-  if (c.name() !== 'pg_constraint' && !(isOp(c.peek(), '.') && (c.i += 1) && c.name() === 'pg_constraint')) return null;
-  c.eat('as');
-  const alias = c.peek()?.t === 'id' && !['where', 'join', 'inner', 'left'].some((w) => plain(c.peek(), w)) ? c.name() : null;
+  if (!c.eat('select')) return null;
+  c.eat('distinct');
+  const list = c.until(['into', 'from']);
+  if (c.eat('into')) c.name();
+  if (!c.eat('from')) return null;
+  const relName = () => { if (plain(c.peek(), 'pg_catalog') && isOp(c.peek(1), '.')) c.i += 2; return c.name(); };
+  if (relName() !== 'pg_constraint') return null;
+  const STOP = ['where', 'join', 'inner', 'left', 'on', 'right', 'full', 'cross', 'natural'];
+  const aliasHere = () => { c.eat('as'); return c.peek()?.t === 'id' && !STOP.some((w) => plain(c.peek(), w)) ? c.name() : null; };
+  const alias = aliasHere() ?? 'pg_constraint';
+  let classAlias = null;
+  let nsAlias = null;
   // Inner and left joins keep only rows of pg_constraint, fewer or repeated: what it finds is still what the WHERE allows.
   while (c.is('join') || c.is('inner', 'join') || c.is('left', 'join') || c.is('left', 'outer', 'join')) {
     if (!c.eat('inner')) { c.eat('left'); c.eat('outer'); }
     c.eat('join');
-    c.until(['join', 'inner', 'left', 'where', 'right', 'full', 'cross', 'natural', ','], false);
+    const rel = relName();
+    const a = aliasHere() ?? rel;
+    const on = c.eat('on') ? c.until(['join', 'inner', 'left', 'where', 'right', 'full', 'cross', 'natural'], false).map((tk) => tk.v).join(' ') : null;
+    const joins = (x, y) => on === `${x} = ${y}` || on === `${y} = ${x}`;
+    if (rel === 'pg_class' && joins(`${a} . oid`, `${alias} . conrelid`)) classAlias = a;
+    if (rel === 'pg_namespace' && classAlias && joins(`${a} . oid`, `${classAlias} . relnamespace`)) nsAlias = a;
   }
   if (!c.eat('where')) return null;
   const parts = [];
@@ -1627,194 +1820,298 @@ function checksAndKeysOnly(query) {
   for (const tk of c.rest()) {
     if (isOp(tk, '(')) depth += 1;
     if (isOp(tk, ')')) depth -= 1;
-    if (depth === 0 && (plain(tk, 'or') || plain(tk, 'order') || plain(tk, 'limit') || plain(tk, 'union'))) { if (!plain(tk, 'or')) break; return null; }
+    if (depth === 0 && plain(tk, 'or')) return null;
+    if (depth === 0 && (plain(tk, 'order') || plain(tk, 'limit'))) break;
     if (depth === 0 && plain(tk, 'and')) { parts.push(cur); cur = []; } else cur.push(tk);
   }
   if (cur.length) parts.push(cur);
-  const col = (p, name) => (p[0]?.v === name && p[0].t === 'id') ? 1 : (alias && p[0]?.v === alias && isOp(p[1], '.') && p[2]?.v === name ? 3 : 0);
+  /** Where `name` of the relation `a` starts in a part, past its name: 0 when it is not there. */
+  const col = (p, a, name) => {
+    if (a === alias && p[0]?.t === 'id' && !p[0].q && p[0].v === name && !isOp(p[1], '.')) return 1;
+    return plain(p[0], a) && isOp(p[1], '.') && plain(p[2], name) ? 3 : 0;
+  };
+  const literal = (p, k) => (isOp(p[k], '=') && p.length === k + 2 && p[k + 1].t === 'str' ? p[k + 1].v : null);
   let kindsOk = false;
   let tables = null;
+  let relname = null;
+  let nspname = null;
   for (const p of parts) {
-    let k = col(p, 'contype');
+    let k = col(p, alias, 'contype');
     if (k) {
       const vals = isOp(p[k], '=') && p.length === k + 2 ? [p[k + 1]] : (plain(p[k], 'in') && isOp(p[k + 1], '(') && isOp(p[p.length - 1], ')') ? splitTop(p.slice(k + 2, -1)).map((x) => (x.length === 1 ? x[0] : null)) : null);
       if (vals && vals.every((v) => v && v.t === 'str' && ['c', 'f'].includes(v.v))) kindsOk = true;
       continue;
     }
-    k = col(p, 'conrelid');
+    k = col(p, alias, 'conrelid');
     if (k) {
       const regs = isOp(p[k], '=') ? [p.slice(k + 1)] : (plain(p[k], 'in') && isOp(p[k + 1], '(') && isOp(p[p.length - 1], ')') ? splitTop(p.slice(k + 2, -1)) : null);
-      const names = regs?.map((r) => {
+      const names = regs?.map((given) => {
+        // A DECLARE value never changed stands for itself.
+        const r = given.length === 1 && given[0].t === 'id' && consts.get(given[0].v) ? consts.get(given[0].v) : given;
         if (r.length === 3 && r[0].t === 'str' && isOp(r[1], '::') && plain(r[2], 'regclass')) return regName(r[0].v);
         if (r.length === 4 && plain(r[0], 'to_regclass') && r[2]?.t === 'str') return regName(r[2].v);
         return null;
       });
       if (names && names.every((n) => n && n.includes('.'))) tables = names;
+      continue;
     }
+    if (classAlias && (k = col(p, classAlias, 'relname'))) relname = literal(p, k) ?? relname;
+    if (nsAlias && (k = col(p, nsAlias, 'nspname'))) nspname = literal(p, k) ?? nspname;
   }
-  return kindsOk ? { tables } : null;
+  if (!tables && relname !== null && nspname !== null) tables = [`${nspname}.${relname}`];
+  const items = new Map();
+  for (const item of splitTop(list)) {
+    let t = item;
+    let out = null;
+    const as = t.findIndex((tk) => plain(tk, 'as'));
+    if (as > 0) { out = t[as + 1]?.v ?? null; t = t.slice(0, as); }
+    const base = t.length >= 3 && plain(t[0], alias) && isOp(t[1], '.') ? t.slice(2) : t;
+    let what = 'other';
+    if (base.length === 1 && plain(base[0], 'conname')) what = 'conname';
+    else if (base.length === 3 && plain(base[0], 'conrelid') && isOp(base[1], '::') && plain(base[2], 'regclass')) what = 'conrelid';
+    out ??= base.length === 1 && base[0].t === 'id' ? base[0].v : null;
+    if (out) items.set(out, what);
+  }
+  return kindsOk ? { tables, items } : null;
 }
 
 const SYSTEM_COLUMNS = new Set(['ctid', 'xmin', 'xmax', 'cmin', 'cmax', 'tableoid']);
+const QUIET_RAISE = new Set(['debug', 'log', 'info', 'notice', 'warning']);
+const MAX_PATHS = 64;
 
 /**
- * Run a DO block. A condition this reader can read picks the branch, as
- * Postgres would. A condition it cannot read (rows, variables, an index's
- * predicate text) is read as true when `assume` is 'true' and as false when it
- * is 'false': a loop then runs once or not at all; a block with an EXCEPTION
- * part runs its body, or its handler instead. readTree runs a block both ways
- * when the two differ, and keeps both outcomes. Two ways cover every case only
- * when one such decision changes keys or columns, with no other undecided
- * condition inside it, and not in a loop or CASE: anything more is a stop.
- * RAISE EXCEPTION is read as not raised: a tree whose migration raised was
- * never applied, so neither side of a go-back is such a tree.
- * Returns whether any condition this reader could not read was met.
+ * The events of a DO block's body, and the BEGINs that have an EXCEPTION part.
  */
-function applyDo(tree, rest, ctx, assume = 'true') {
+function readDo(rest) {
   const cur = new Cursor(rest);
   if (cur.eat('language')) { const lang = cur.name(); if (lang !== 'plpgsql') throw new Unreadable(`a DO block in ${lang}`); }
   const body = cur.peek();
   if (!body || body.t !== 'str' || cur.t.length !== cur.i + 1) throw new Unreadable('a DO block whose body is not one string');
   const events = doEvents(body.v);
   const withHandler = new Set();
-  {
-    const open = [];
-    events.forEach((e, k) => {
-      if (e.k === 'begin') open.push(k);
-      if (e.k === 'exception' && open.length) withHandler.add(open[open.length - 1]);
-      if (e.k === 'end') open.pop();
-    });
-  }
-  const taken = assume === 'true';
-  const frames = [];
-  const vars = new Map();
-  let undecided = false;
-  /** the open stretch under an undecided condition: { snap, cause, nested } */
-  let region = null;
-  let changed = 0;
-  const unknownOpen = () => frames.some((f) => f.unknown);
-  /** Under an undecided condition, a statement that finds nothing to act on does nothing, as a guard would. */
+  /** Loops whose body can RETURN or raise: whether the body runs at all is then a choice. */
+  const escapes = new Set();
+  const open = [];
+  const loops = [];
+  events.forEach((e, k) => {
+    if (e.k === 'begin') open.push(k);
+    if (e.k === 'exception' && open.length) withHandler.add(open[open.length - 1]);
+    if (e.k === 'end') open.pop();
+    if (e.k === 'loop') loops.push(k);
+    if (e.k === 'endloop') loops.pop();
+    const head = e.k === 'stmt' && e.tokens[0]?.t === 'id' && !e.tokens[0].q ? e.tokens[0].v : null;
+    if (head === 'return' || (head === 'raise' && !(e.tokens[1]?.t === 'id' && QUIET_RAISE.has(e.tokens[1].v)))) for (const l of loops) escapes.add(l);
+  });
+  return { events, withHandler, escapes };
+}
+
+/**
+ * Run a DO block along one path, as Postgres would. A condition this reader
+ * can read picks the branch. Each it cannot read is a choice, taken from
+ * `choices` in order (true past its end): an IF or ELSIF on rows, a variable
+ * or FOUND; whether a loop's body runs; whether a block with an EXCEPTION
+ * part ends in its body or in its handler, and which arm; which arm of a CASE.
+ * Returns the choices made, and whether this path raises an exception that
+ * nothing catches (then it never happened: a tree whose migration raised was
+ * never applied).
+ */
+function runDoPath(tree, { events, withHandler, escapes }, ctx, choices, at) {
+  const made = [];
+  const choose = () => { const v = made.length < choices.length ? choices[made.length] : true; made.push(v); return v; };
+  // `at`: the stretch of events to run, and the frames and names it starts with.
+  const frames = at.frames.map((f) => ({ ...f }));
+  /** select ... INTO name: the select; a name given another value: null. consts: a DECLARE value never changed. */
+  const vars = new Map(at.vars);
+  const consts = new Map(at.consts);
+  const end = (how) => ({ made, raised: how === 'raised', returned: how === 'returned', frames, vars, consts });
+  const skipping = (upTo = frames.length) => frames.slice(0, upTo).some((f) => f.state === false);
+  /** Under a choice, a statement that finds nothing to act on does nothing, as a guard would. */
   const runOne = (stmt) => {
-    const wasGuarded = tree.guarded;
-    tree.guarded = wasGuarded || unknownOpen();
-    try { apply(tree, stmt, ctx); } finally { tree.guarded = wasGuarded; }
+    const was = tree.guarded;
+    tree.guarded = was || frames.some((f) => f.unknown);
+    try { apply(tree, stmt, ctx); } finally { tree.guarded = was; }
   };
-  /** RETURN reached under an undecided condition (taken this way), or seen in a branch skipped that way */
-  let returned = false;
-  let undecidedReturn = false;
-  const status = () => (returned || frames.some((f) => f.state === false) ? 'skip' : 'run');
-  const openRegion = (cause) => {
-    undecided = true;
-    if (region) { region.nested = true; return; }
-    region = { snap: fingerprint(tree), cause };
+  const top = (k) => {
+    const f = frames[frames.length - 1];
+    if (!f || (k && !k.includes(f.k))) throw new Unreadable('a DO block whose blocks, IFs, loops and CASEs this reader cannot match');
+    return f;
   };
-  const closeRegion = () => {
-    if (!region || unknownOpen()) return;
-    if (fingerprint(tree) !== region.snap) {
-      if (region.cause === 'loop' || region.cause === 'case') {
-        throw new Unreadable(`keys or columns change inside ${region.cause === 'loop' ? 'a loop' : 'a CASE'} whose runs this reader cannot tell`);
-      }
-      if (region.nested) throw new Unreadable('keys or columns change under a condition this reader cannot read, with another such condition inside it');
-      changed += 1;
-      if (changed > 1) throw new Unreadable('keys or columns change under two conditions this reader cannot read in one DO block');
-    }
-    region = null;
-  };
-  /** state of a frame for a condition value: true, false, or undecided (taken or not, by `assume`). */
-  const decide = (v, cause) => {
-    if (v !== null) return { state: v, unknown: false };
-    openRegion(cause);
-    return { state: taken, unknown: true };
-  };
-  for (let k = 0; k < events.length; k += 1) {
+  const cond = (tokens) => { const v = evalCond(tree, tokens); return v === null ? { v: choose(), unknown: true } : { v, unknown: false }; };
+  for (let k = at.from; k < at.to; k += 1) {
     const e = events[k];
-    const st = status();
+    const skip = skipping();
+    if (e.k === 'decl') { consts.set(e.name, consts.has(e.name) ? null : e.expr); continue; }
     if (e.k === 'begin') {
-      if (withHandler.has(k) && st === 'run') frames.push({ k: 'block', ...decide(null, 'block') });
+      if (withHandler.has(k) && !skip) { const body = choose(); frames.push({ k: 'block', choice: true, body, state: body, unknown: true, armDone: false }); }
       else frames.push({ k: 'block', state: true, unknown: false });
       continue;
     }
-    if (e.k === 'exception') {
-      // The handler runs instead of the body: the other way round from the body.
-      const f = frames[frames.length - 1];
-      if (f && f.unknown) {
-        f.unknown = false; closeRegion();
-        f.unknown = true; f.state = !taken;
-        if (status() === 'run') openRegion('handler');
-      } else if (f) f.state = false; // a body that ran: its handler did not
+    if (e.k === 'exception') { const f = top(['block']); f.inHandler = true; f.state = false; continue; }
+    if (e.k === 'when') {
+      const f = top(['block', 'case']);
+      const outer = skipping(frames.length - 1);
+      const open = f.k === 'case' ? f.choice : f.choice && !f.body;
+      if (open && !outer && !f.armDone) { f.state = choose(); f.armDone = f.state; } else f.state = false;
       continue;
     }
-    if (e.k === 'when') continue;
-    if (e.k === 'end') { frames.pop(); closeRegion(); continue; }
-    if (e.k === 'if') {
-      if (st === 'skip') { frames.push({ k: 'if', state: false, unknown: false, done: true }); continue; }
-      const d = decide(evalCond(tree, e.cond), 'if');
-      frames.push({ k: 'if', ...d, done: d.state === true });
-      continue;
-    }
-    if (e.k === 'elsif' || e.k === 'else') {
-      const f = frames[frames.length - 1];
-      if (!f || f.k !== 'if') {
-        if (e.k === 'else' && f && f.k === 'case') continue;
-        throw new Unreadable('a DO block whose IF and END IF this reader cannot match');
-      }
+    if (e.k === 'end') {
+      const f = top(['block']);
       frames.pop();
-      const outer = status();
-      closeRegion();
-      if (f.done || outer === 'skip') { frames.push({ ...f, state: false, unknown: false }); continue; }
-      const d = e.k === 'else' ? { state: true, unknown: false } : decide(evalCond(tree, e.cond), 'if');
-      frames.push({ k: 'if', ...d, done: d.state === true });
+      // The handler was the way taken, and no arm caught it: the exception goes on.
+      if (f.choice && !f.body && !f.armDone) return end('raised');
       continue;
     }
-    if (e.k === 'endif' || e.k === 'endloop' || e.k === 'endcase') { frames.pop(); closeRegion(); continue; }
+    if (e.k === 'if') {
+      if (skip) { frames.push({ k: 'if', state: false, done: true, unknown: false }); continue; }
+      const c = cond(e.cond);
+      frames.push({ k: 'if', state: c.v, done: c.v, unknown: c.unknown });
+      continue;
+    }
+    if (e.k === 'elsif') {
+      const f = top(['if']);
+      if (f.done || skipping(frames.length - 1)) { f.state = false; continue; }
+      const c = cond(e.cond);
+      Object.assign(f, { state: c.v, done: c.v, unknown: f.unknown || c.unknown });
+      continue;
+    }
+    if (e.k === 'else') {
+      const f = top(['if', 'case']);
+      const outer = skipping(frames.length - 1);
+      if (f.k === 'if') { f.state = !f.done && !outer; f.done = true; } else { f.state = f.choice && !f.armDone && !outer; f.armDone = true; }
+      continue;
+    }
+    if (e.k === 'endif' || e.k === 'endcase') { top([e.k === 'endif' ? 'if' : 'case']); frames.pop(); continue; }
     if (e.k === 'loop') {
-      if (st === 'skip') frames.push({ k: 'loop', state: false, unknown: false, loopVar: e.loopVar, query: e.query });
-      else frames.push({ k: 'loop', ...decide(null, 'loop'), loopVar: e.loopVar, query: e.query });
+      if (skip) { frames.push({ k: 'loop', state: false, unknown: false, loopVar: e.loopVar, query: e.query }); continue; }
+      // Its body runs once, standing for any number of runs; not at all as well, when the body can RETURN or raise.
+      const runs = escapes.has(k) ? choose() : true;
+      frames.push({ k: 'loop', state: runs, unknown: true, loopVar: e.loopVar, query: e.query, snap: runs ? stateKey(tree) : null, vars: new Map(vars) });
+      continue;
+    }
+    if (e.k === 'endloop') {
+      const f = top(['loop']);
+      frames.pop();
+      // One run of the body stands for any number of them only when it changes nothing compared here.
+      if (f.snap && stateKey(tree) !== f.snap) throw new Unreadable('keys, columns or constraints change inside a loop whose runs this reader cannot tell');
+      // A name given a value in the body may hold it or not after the loop.
+      for (const [name, v] of vars) if (f.vars.get(name) !== v) { vars.set(name, null); consts.set(name, null); }
       continue;
     }
     if (e.k === 'case') {
-      if (st === 'skip') frames.push({ k: 'case', state: false, unknown: false });
-      else frames.push({ k: 'case', ...decide(null, 'case') });
+      frames.push(skip ? { k: 'case', state: false, unknown: false, choice: false, armDone: true } : { k: 'case', state: false, unknown: true, choice: true, armDone: false });
       continue;
     }
     // a statement
+    if (skip) continue;
     const stmt = e.tokens;
     const head = stmt[0]?.t === 'id' && !stmt[0].q ? stmt[0].v : null;
-    if (st === 'skip') {
-      if (head === 'return' && !returned && frames.some((f) => f.unknown)) undecidedReturn = true;
-      continue;
-    }
-    if (head === 'return') {
-      if (!unknownOpen()) break;
-      // Taken this way, the rest of the block does not run; the other way it does.
-      returned = true;
-      undecidedReturn = true;
-      continue;
+    if (head === 'return') return end('returned');
+    if (head === 'raise') {
+      if (stmt[1]?.t === 'id' && !stmt[1].q && QUIET_RAISE.has(stmt[1].v)) continue;
+      return end('raised');
     }
     if (head === 'exit' || head === 'continue') {
-      if (!frames.some((f) => f.k === 'loop')) throw new Unreadable(`${head.toUpperCase()} outside a loop`);
+      const loop = [...frames].reverse().find((f) => f.k === 'loop');
+      if (!loop) throw new Unreadable(`${head.toUpperCase()} outside a loop`);
+      if (stmt.length > 1 && !plain(stmt[1], 'when')) throw new Unreadable(`${head.toUpperCase()} with a label: ${render(stmt)}`);
+      // The rest of this run of the body does not run.
+      if (stmt.length === 1 || cond(stmt.slice(2)).v) loop.state = false;
       continue;
     }
-    if (head === 'execute') { applyExecute(tree, stmt, frames, vars, runOne); continue; }
-    if (head === 'select') {
+    if (head === 'execute') { applyExecute(tree, stmt, frames, { vars, consts }, runOne); continue; }
+    const assign = (name, value) => { vars.set(name, value); consts.set(name, null); };
+    if (stmt[0]?.t === 'id' && (isOp(stmt[1], ':=') || (isOp(stmt[1], '=') && !head))) { assign(stmt[0].v, null); continue; }
+    if (head === 'select' || head === 'get' || head === 'perform') {
       const into = stmt.findIndex((tk) => plain(tk, 'into'));
-      if (into > 0 && stmt[into + 1]?.t === 'id') vars.set(stmt[into + 1].v, stmt);
+      if (head === 'select' && into > 0) stmt.slice(into + 1).filter((tk, j, all) => tk.t === 'id' && (j === 0 || isOp(all[j - 1], ','))).forEach((tk, j) => assign(tk.v, j === 0 ? stmt : null));
+      if (head === 'get') { const v = stmt.find((tk, j) => j > 1 && tk.t === 'id'); if (v) assign(v.v, null); }
     }
-    const isDdl = ['alter', 'create', 'drop', 'comment', 'grant', 'revoke', 'lock', 'do'].includes(head);
-    if (!isDdl) {
-      if (AREA_WORDS.test(render(stmt)) && !['raise', 'perform', 'select', 'insert', 'update', 'delete', 'null', 'get', 'assert'].includes(head)
-        && !(stmt[1] && isOp(stmt[1], ':='))) {
-        throw new Unreadable(`a statement in a DO block this reader does not know: ${render(stmt).slice(0, 300)}`);
-      }
-      continue;
-    }
+    // PL/pgSQL statements that change no table; every other statement is read as SQL, which knows only what it allows.
+    if (['perform', 'null', 'get', 'assert'].includes(head)) continue;
+    if (['select', 'insert', 'update', 'delete', 'with'].includes(head)) continue;
     runOne(stmt);
   }
-  while (frames.length) { frames.pop(); }
-  closeRegion();
-  // An early RETURN is one undecided choice already; a key or column change under another is a second.
-  if (undecidedReturn && changed > 0) throw new Unreadable('keys or columns change in a DO block that may RETURN early under a condition this reader cannot read');
-  return undecided;
+  if (frames.length !== at.depth) throw new Unreadable('a DO block whose blocks, IFs, loops and CASEs this reader cannot match');
+  return end('ran');
+}
+
+/**
+ * The stretches a DO block is run in: up to and including each statement or
+ * construct at the top of its outermost block, so that ways that end alike
+ * there are merged before the next. The whole block as one stretch when its
+ * outermost block has an EXCEPTION part.
+ */
+function stretches({ events, withHandler }) {
+  const b = events.findIndex((e) => e.k === 'begin');
+  const whole = [[0, events.length]];
+  if (b < 0 || withHandler.has(b) || events[events.length - 1].k !== 'end') return whole;
+  const cuts = [];
+  let from = 0;
+  let depth = 0;
+  for (let k = b; k < events.length; k += 1) {
+    const e = events[k];
+    if (['begin', 'if', 'loop', 'case'].includes(e.k)) depth += 1;
+    if (['end', 'endif', 'endloop', 'endcase'].includes(e.k)) depth -= 1;
+    if (depth === 0 && k !== events.length - 1) return whole;
+    if (k > b && depth === 1 && e.k !== 'decl' && k < events.length - 1) { cuts.push([from, k + 1]); from = k + 1; }
+  }
+  cuts.push([from, events.length]);
+  return cuts;
+}
+
+/**
+ * Every way a DO block can go, each on its own copy of the tree: the
+ * outcomes, one per set of keys and columns. Checks and foreign keys that
+ * differ between ways that end with the same keys and columns are marked
+ * unknown. More than MAX_PATHS ways at once, or none that does not raise, is
+ * a stop.
+ */
+function runDo(tree, rest, ctx) {
+  const read = readDo(rest);
+  const parts = stretches(read);
+  let ways = [{ tree, frames: [], vars: new Map(), consts: new Map(), done: false }];
+  const names = (m) => JSON.stringify([...m].map(([n, v]) => [n, v && render(v)]));
+  parts.forEach(([from, to], p) => {
+    const depth = p === parts.length - 1 ? 0 : 1;
+    const next = new Map();
+    for (const w of ways) {
+      if (w.done) { next.set(`done ${next.size}`, w); continue; }
+      const todo = [[]];
+      let paths = 0;
+      while (todo.length) {
+        const prefix = todo.pop();
+        paths += 1;
+        if (paths > MAX_PATHS) throw new Unreadable(`a DO block with more than ${MAX_PATHS} ways it can go`);
+        const t = w.tree.clone();
+        t.guarded = tree.guarded;
+        const r = runDoPath(t, read, ctx, prefix, { from, to, depth, frames: w.frames, vars: w.vars, consts: w.consts });
+        for (let j = r.made.length - 1; j >= prefix.length; j -= 1) todo.push([...r.made.slice(0, j), !r.made[j]]);
+        if (r.raised) continue;
+        // Ways that end alike here go on as one; what either could not read stays a stop.
+        const key = `${r.returned}\u0000${stateKey(t)}\u0000${names(r.vars)}\u0000${names(r.consts)}`;
+        const same = next.get(key);
+        if (same) same.tree.absorb(t);
+        else next.set(key, { tree: t, frames: r.returned ? [] : r.frames, vars: r.vars, consts: r.consts, done: r.returned });
+      }
+    }
+    if (next.size > MAX_PATHS) throw new Unreadable(`a DO block with more than ${MAX_PATHS} ways it can go`);
+    ways = [...next.values()];
+  });
+  if (!ways.length) throw new Unreadable('a DO block that raises an exception whichever way it goes');
+  return collapse(ways.map((w) => w.tree));
+}
+
+/** One outcome per set of keys and columns; what differs in checks and foreign keys becomes unknown. */
+function collapse(outcomes) {
+  const groups = new Map();
+  for (const t of outcomes) {
+    const f = fingerprint(t);
+    const g = groups.get(f);
+    if (!g) { groups.set(f, t); continue; }
+    markDifferentConstraints(g, t);
+    g.absorb(t);
+  }
+  return [...groups.values()];
 }
 
 /**
@@ -1822,7 +2119,8 @@ function applyDo(tree, rest, ctx, assume = 'true') {
  * under the same conditions. format(...) is read only in three shapes outside
  * keys and columns; it then leaves that table's constraint names unknown.
  */
-function applyExecute(tree, stmt, frames, vars, run) {
+function applyExecute(tree, stmt, frames, { vars, consts }, run) {
+  const refuse = () => { throw new Unreadable(`an EXECUTE whose effect on keys and columns cannot be read: ${render(stmt).slice(0, 300)}`); };
   const c = new Cursor(stmt.slice(1));
   if (c.peek()?.t === 'str' && c.t.length === 1) {
     let inner;
@@ -1830,41 +2128,66 @@ function applyExecute(tree, stmt, frames, vars, run) {
     for (const s of inner) run(s);
     return;
   }
-  if (c.eat('format')) {
-    const args = splitTop(c.group() ?? []);
-    const template = args[0]?.length === 1 && args[0][0].t === 'str' ? args[0][0].v : null;
-    if (template !== null && c.done()) {
-      const t = template.toLowerCase().replace(/\s+/g, ' ').trim();
-      if (/^comment on /.test(t)) return;
-      const table = /^alter table (?:if exists )?(?:only )?(\S+) /.exec(t)?.[1];
-      const named = table && /^[a-z_][a-z0-9_$]*\.[a-z_][a-z0-9_$]*$/.test(table) ? table : null;
-      const forTables = (tables, how) => {
-        if (tables) for (const q of tables) tree.consUnknown[how].add(q);
-        else tree.consUnknown.all = true;
-      };
-      if (/^alter table \S+ add constraint %i foreign key /.test(t)) {
-        // The table from a loop row: the tables its query names as text, if it names any.
-        const tableArg = args.length >= 3 ? render(args[1]) : '';
-        const loop = [...frames].reverse().find((f) => f.k === 'loop' && f.loopVar && tableArg.startsWith(`${f.loopVar}.`));
-        const listed = loop ? loop.query.filter((tk) => tk.t === 'str' && /^[a-z_][a-z0-9_$]*\.[a-z_][a-z0-9_$]*$/.test(tk.v)).map((tk) => tk.v) : [];
-        forTables(named ? [named] : listed.length ? listed : null, 'added');
-        return;
-      }
-      if (/^alter table \S+ drop constraint (if exists )?%i$/.test(t)) {
-        // The name comes from a loop over pg_constraint, or a variable read from it.
-        const arg = args[args.length - 1] ? render(args[args.length - 1]) : '';
-        const loop = [...frames].reverse().find((f) => f.k === 'loop' && f.loopVar && arg.startsWith(`${f.loopVar}.`));
-        const read = loop ? loop.query : vars.get(arg);
-        const found = read ? checksAndKeysOnly(read) : null;
-        const tableArg = args.length === 3 ? render(args[1]) : null;
-        if (found && (named || (tableArg && loop && tableArg.startsWith(`${loop.loopVar}.`)))) {
-          forTables(named ? [named] : found.tables, 'gone');
-          return;
-        }
-      }
-    }
+  if (!c.eat('format')) refuse();
+  const args = splitTop(c.group() ?? []);
+  const template = args[0]?.length === 1 && args[0][0].t === 'str' ? args[0][0].v : null;
+  if (template === null || !c.done()) refuse();
+  // One statement, read whole: nothing after the part this reader knows.
+  let pieces;
+  try { pieces = statements(lex(template)); } catch { refuse(); }
+  if (pieces.length !== 1) refuse();
+  const t = template.toLowerCase().replace(/\s+/g, ' ').trim();
+  const rowField = (arg) => {
+    const text = render(arg ?? []);
+    const loop = [...frames].reverse().find((f) => f.k === 'loop' && f.loopVar && text.startsWith(`${f.loopVar}.`));
+    return loop ? { loop, field: text.slice(loop.loopVar.length + 1) } : { text };
+  };
+  const NAME = '[a-z_][a-z0-9_$]*\\.[a-z_][a-z0-9_$]*';
+  const forTables = (tables, how) => {
+    if (tables) for (const q of tables) tree.consUnknown[how].add(q);
+    else tree.consUnknown.all = true;
+  };
+  // A comment, with its text given as %L: no key or column changes.
+  if (/^comment on /.test(t) && !t.includes('%s')) return;
+  // A foreign key added under a name given as %I, to a table named or given as %s from a loop row.
+  const fk = new RegExp(`^alter table (${NAME}|%s) add constraint %i foreign key \\([a-z0-9_, ]*\\) references ${NAME} ?\\([a-z0-9_, ]*\\)(?: on (?:delete|update) (?:cascade|restrict|no action|set null|set default))*(?: not valid)?$`).exec(t);
+  if (fk) {
+    if (args.length !== (fk[1] === '%s' ? 3 : 2)) refuse();
+    if (fk[1] !== '%s') { forTables([fk[1]], 'added'); return; }
+    const row = rowField(args[1]);
+    if (!row.loop) refuse();
+    // The tables a loop row can hold: the names its query writes as text.
+    const listed = row.loop.query.filter((tk) => tk.t === 'str' && new RegExp(`^${NAME}$`).test(tk.v)).map((tk) => tk.v);
+    forTables(listed.length ? listed : null, 'added');
+    return;
   }
-  throw new Unreadable(`an EXECUTE whose effect on keys and columns cannot be read: ${render(stmt).slice(0, 300)}`);
+  // A constraint dropped by a name found in pg_constraint, checks and foreign keys only.
+  const drop = new RegExp(`^alter table (${NAME}|%s) drop constraint (?:if exists )?%i$`).exec(t);
+  if (drop) {
+    if (args.length !== (drop[1] === '%s' ? 3 : 2)) refuse();
+    const name = rowField(args[args.length - 1]);
+    let found = null;
+    if (name.loop) {
+      found = checksAndKeysOnly(name.loop.query, consts);
+      if (found?.items.get(name.field) !== 'conname') refuse();
+    } else {
+      const read = vars.get(name.text);
+      found = read ? checksAndKeysOnly(read, consts) : null;
+      if (!found || found.items.size !== 1 || [...found.items.values()][0] !== 'conname') refuse();
+    }
+    if (drop[1] !== '%s') {
+      // A table named in the text: the query must find that table's constraints only.
+      if (!found.tables || found.tables.length !== 1 || found.tables[0] !== drop[1]) refuse();
+      forTables([drop[1]], 'gone');
+      return;
+    }
+    // The table from the same loop row, as the constraint's own table.
+    const table = rowField(args[1]);
+    if (!name.loop || table.loop !== name.loop || found.items.get(table.field) !== 'conrelid') refuse();
+    forTables(found.tables, 'gone');
+    return;
+  }
+  refuse();
 }
 
 // ---------------------------------------------------------------- a tree, and two compared
@@ -1897,17 +2220,10 @@ function markDifferentConstraints(a, b) {
   }
 }
 
-/** One statement on one outcome: the outcomes after it (two when a DO block can go either way). */
+/** One statement on one outcome: the outcomes after it (more than one when a DO block can go more ways). */
 function applyTop(tree, stmt) {
   if (!plain(stmt[0], 'do')) { apply(tree, stmt); return [tree]; }
-  // Run it the one way; only if a condition went undecided, run a copy the other way.
-  const other = tree.clone();
-  if (!applyDo(tree, stmt.slice(1), {}, 'true')) return [tree];
-  applyDo(other, stmt.slice(1), {}, 'false');
-  if (fingerprint(tree) !== fingerprint(other)) return [tree, other];
-  // The same keys and columns either way: one outcome, with the checks and foreign keys that differ marked unknown.
-  markDifferentConstraints(tree, other);
-  return [tree];
+  return runDo(tree, stmt.slice(1), {});
 }
 
 const MAX_OUTCOMES = 8;
@@ -1939,7 +2255,8 @@ export function readTree(files, label) {
       }
       if (next.length > outcomes.length || outcomes.length > 1) {
         const seen = new Map();
-        for (const t of next) { const key = stateKey(t); if (!seen.has(key)) seen.set(key, t); }
+        // Two that end alike are one; what either could not read stays a stop.
+        for (const t of next) { const key = stateKey(t); const g = seen.get(key); if (!g) seen.set(key, t); else g.absorb(t); }
         outcomes = [...seen.values()];
       } else outcomes = next;
       if (outcomes.length > MAX_OUTCOMES) {
@@ -1970,6 +2287,9 @@ function keysOf(tree) {
   return keys;
 }
 
+/** Columns an insert may not give a value to (without OVERRIDING SYSTEM VALUE). */
+const WRITTEN_BY_POSTGRES = new Set(['generated', 'identity always']);
+
 /** NOT NULL with no default, from the column or its domain. */
 function required(tree, col) {
   const d = col.typeName ? tree.domains.get(col.typeName) : undefined;
@@ -1995,7 +2315,7 @@ export function compareTrees(older, newer) {
 function compareOutcomes(older, newer) {
   const stops = [];
   for (const [label, tree] of [['Y', older], ['main', newer]]) {
-    for (const u of tree.unreadable) stops.push({ id: `unread:${label}:${u.file}`, table: '-', rule: 'cannot be read', detail: `in ${label}'s tree: ${u.why}`, file: u.file });
+    for (const u of tree.unreadable) stops.push({ id: `unread:${label}:${u.file}`, table: 'not known (a statement that cannot be read)', rule: 'cannot be read', detail: `in ${label}'s tree: ${u.why}`, file: u.file });
   }
   for (const [q, yt] of older.tables) {
     const mt = newer.tables.get(q);
@@ -2011,12 +2331,18 @@ function compareOutcomes(older, newer) {
         stops.push({ id: `col:${q}.${name}`, table: q, rule: 'column dropped or renamed', detail: `${name}: Y has it; main ${g ? g.how : 'never makes it'}`, file: g?.file ?? '(not in main)' });
       } else if (yc.type !== mc.type) {
         stops.push({ id: `type:${q}.${name}`, table: q, rule: 'column changed under the same name', detail: `${name}: ${yc.type} in Y, ${mc.type} in main`, file: mc.typeFile });
+      } else if (WRITTEN_BY_POSTGRES.has(yc.kind) !== WRITTEN_BY_POSTGRES.has(mc.kind)) {
+        // A generated or GENERATED ALWAYS identity column refuses the value an insert gives it.
+        stops.push({ id: `kind:${q}.${name}`, table: q, rule: 'column changed under the same name', detail: `${name}: a ${yc.kind} column in Y, a ${mc.kind} column in main`, file: mc.kindFile });
       }
     }
     for (const [name, mc] of mt.columns) {
       if (yt.columns.has(name)) continue;
       if (required(newer, mc)) {
-        stops.push({ id: `req:${q}.${name}`, table: q, rule: 'required column Y does not write', detail: `${name}: NOT NULL with no default in main, absent in Y, so Y's inserts fail`, file: mc.reqFile });
+        // Required through its domain: the domain's file and the file that gave the column that type.
+        const d = mc.typeName ? newer.domains.get(mc.typeName) : undefined;
+        const file = d && !mc.notNull ? [...new Set([d.file, mc.typeFile])].join(' and ') : d ? [...new Set([mc.reqFile, d.file])].join(' and ') : mc.reqFile;
+        stops.push({ id: `req:${q}.${name}`, table: q, rule: 'required column Y does not write', detail: `${name}: NOT NULL with no default in main${d ? ` (its type is the domain ${mc.typeName})` : ''}, absent in Y, so Y's inserts fail`, file });
       }
     }
   }

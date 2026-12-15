@@ -113,6 +113,7 @@ describe('DO blocks: what Postgres would run, and both ways where the reader can
     ['remake_k', `do $$ ${declare ? `declare ${declare}` : ''} begin ${body} end $$;`],
   ]);
   const MAKE_K = 'create unique index pilot_t_k on pilot.t (b);';
+  const rule0 = (main: string) => stops(tree(WITH_K), main).map((x) => `${x.rule}: ${x.detail}`);
 
   test('a condition it can read picks the branch: the other branch, ELSE included, is not run', () => {
     // pilot.t exists: the THEN branch runs, the ELSE does not.
@@ -142,21 +143,55 @@ describe('DO blocks: what Postgres would run, and both ways where the reader can
     expect(stops(tree(BASE), tree(BASE, [['rows', 'do $$ begin if not exists (select 1 from pilot.t where b is null) then alter table pilot.t alter column b set not null; end if; end $$;']]))).toEqual([]);
   });
 
-  test('what two ways cannot cover is a stop: a loop or CASE, one such condition inside another, two in one block, more than 8 ways', () => {
+  test('every way Postgres could go is read: conditions inside conditions, ELSIF, CASE, two in a block; a loop that changes keys, or more than 8 ways, is a stop', () => {
     const rule = (main: string) => stops(tree(WITH_K), main).map((x) => `${x.rule}: ${x.detail}`);
+    const U = 'exists (select 1 from pilot.t)';
+    const V = "exists (select 1 from pilot.t where b > '1')";
+    // A loop whose runs this reader cannot count, changing a key: a stop that says so.
     expect(rule(remade(`for r in select b from pilot.t loop ${MAKE_K.replace('index', 'index if not exists')} end loop;`, 'r record;')))
-      .toEqual([expect.stringMatching(/cannot be read: in main's tree: keys or columns change inside a loop whose runs this reader cannot tell/)]);
-    expect(rule(remade(`if exists (select 1 from pilot.t) then if exists (select 1 from pilot.t where b > '1') then ${MAKE_K} end if; end if;`)))
-      .toEqual([expect.stringMatching(/with another such condition inside it/)]);
-    expect(rule(tree(WITH_K, [['two', `do $$ begin
-      if exists (select 1 from pilot.t) then drop index pilot.pilot_t_k; end if;
-      if exists (select 1 from pilot.t where b > '1') then alter table pilot.t drop column c; end if;
-    end $$;`]]))).toContainEqual(expect.stringMatching(/under two conditions this reader cannot read in one DO block/));
+      .toContainEqual(expect.stringMatching(/cannot be read: in main's tree: keys, columns or constraints change inside a loop whose runs this reader cannot tell/));
+    // One such condition inside another: each way read; a way that skips the key loses it, and if none does, no stop.
+    expect(ids(stops(tree(WITH_K), remade(`if ${U} then if ${V} then ${MAKE_K} end if; end if;`)))).toEqual(['key:pilot.pilot_t_k']);
+    expect(stops(tree(WITH_K), remade(`if ${U} then if ${V} then ${MAKE_K} else ${MAKE_K} end if; else ${MAKE_K} end if;`))).toEqual([]);
+    // ELSIF runs only when what came before did not: after a condition it cannot read, both again.
+    expect(stops(tree(WITH_K), remade(`if ${U} then ${MAKE_K} elsif to_regclass('pilot.t') is not null then ${MAKE_K} end if;`))).toEqual([]);
+    expect(ids(stops(tree(WITH_K), remade(`if ${U} then ${MAKE_K} elsif to_regclass('pilot.t') is null then ${MAKE_K} end if;`)))).toEqual(['key:pilot.pilot_t_k']);
+    expect(ids(stops(tree(WITH_K), remade(`if ${U} then ${MAKE_K} elsif ${V} then ${MAKE_K} end if;`)))).toEqual(['key:pilot.pilot_t_k']);
+    // CASE: each arm a way, ELSE too; one arm only runs.
+    expect(stops(tree(WITH_K), remade(`case when ${U} then ${MAKE_K} else ${MAKE_K} end case;`))).toEqual([]);
+    expect(ids(stops(tree(WITH_K), remade(`case when ${U} then ${MAKE_K} when ${V} then ${MAKE_K} else null; end case;`)))).toEqual(['key:pilot.pilot_t_k']);
+    // Two in one block: each read.
+    expect(ids(stops(tree(WITH_K), tree(WITH_K, [['two', `do $$ begin
+      if ${U} then drop index pilot.pilot_t_k; end if;
+      if ${V} then alter table pilot.t drop column c; end if;
+    end $$;`]])))).toEqual(['col:pilot.t.c', 'key:pilot.pilot_t_k']);
     // Four blocks, each two ways: sixteen.
     const four = [1, 2, 3, 4].map((i): [string, string] => [`rows${i}`, `do $$ begin if exists (select 1 from pilot.t where a = ${i}) then alter table pilot.t add column z${i} int; end if; end $$;`]);
     expect(rule(tree(WITH_K, four))).toContainEqual(expect.stringMatching(/more than 8 ways this tree could have gone/));
     // Three: eight ways, read.
     expect(rule(tree(WITH_K, four.slice(0, 3)))).toEqual([]);
+  });
+
+  test('a block with an EXCEPTION part: a way where the handler re-raises fails the migration and is not a way the tree ends', () => {
+    expect(stops(tree(WITH_K), remade(`begin ${MAKE_K} exception when others then raise; end;`))).toEqual([]);
+    expect(stops(tree(WITH_K), remade(`begin ${MAKE_K} exception when others then raise exception 'no'; end;`))).toEqual([]);
+    // A handler arm that swallows the error: the key may not be made.
+    expect(ids(stops(tree(WITH_K), remade(`begin ${MAKE_K} exception when duplicate_table then null; when others then raise; end;`)))).toEqual(['key:pilot.pilot_t_k']);
+    // A NOTICE does not stop the block.
+    expect(ids(stops(tree(WITH_K), remade(`begin ${MAKE_K} exception when others then raise notice 'skipped'; end;`)))).toEqual(['key:pilot.pilot_t_k']);
+    // Every way raises: the migration cannot apply, a stop.
+    expect(rule0(remade(`raise exception 'never';`))).toContainEqual(expect.stringMatching(/a DO block that raises an exception whichever way it goes/));
+  });
+
+  test('a constant from DECLARE names the table a loop reads; given a new value, it is not known any more', () => {
+    const loop = (assign: string) => tree(BASE, [['loop', `do $$ declare tbl regclass := 'pilot.t'::regclass; r record; begin ${assign}
+      for r in select con.conname from pg_constraint con where con.conrelid = tbl and con.contype = 'c' loop
+        execute format('alter table pilot.t drop constraint %I', r.conname);
+      end loop;
+    end $$;`]]);
+    expect(stops(tree(BASE), loop(''))).toEqual([]);
+    const s = stops(tree(BASE), loop("tbl := 'pilot.other'::regclass;"));
+    expect(s.map((x) => x.rule)).toEqual(['cannot be read']);
   });
 
   test('atthasdef as Postgres keeps it: a default has one, an identity has none', () => {
@@ -212,8 +247,9 @@ describe('DO blocks: what Postgres would run, and both ways where the reader can
     const nested = (cond: string) => tree(WITH_K, [['drop_k', 'drop index pilot.pilot_t_k;'],
       ['nested', `do $$ begin execute 'do $x$ begin if ${cond} then ${MAKE_K} end if; end $x$'; end $$;`]]);
     expect(stops(tree(WITH_K), nested("to_regclass(''pilot.t'') is not null"))).toEqual([]);
+    // Inside another DO its ways cannot be kept apart: a stop that says so, and the outer DO is not applied.
     expect(stops(tree(WITH_K), nested('exists (select 1 from pilot.t)')).map((x) => x.detail))
-      .toEqual([expect.stringMatching(/a DO block run from inside another, whose keys or columns depend on a condition this reader cannot read/)]);
+      .toContainEqual(expect.stringMatching(/a DO block run from inside another, whose keys or columns depend on a condition this reader cannot read/));
   });
 
   test('EXECUTE of a literal runs each statement in it', () => {
@@ -240,6 +276,13 @@ describe('statements the reviewers found read wrong', () => {
     expect(req('create domain pilot.req as int not null default 0; alter table pilot.t add column z pilot.req;')).toEqual([]);
     expect(req('alter table pilot.t add column z int not null default null::int;')).toEqual(['req:pilot.t.z']);
     expect(req('alter table pilot.t add column z int not null default cast(null as int);')).toEqual(['req:pilot.t.z']);
+    expect(req('alter table pilot.t add column z text not null default (null)::text;')).toEqual(['req:pilot.t.z']);
+    expect(req('alter table pilot.t add column z int not null default ((null))::text::int;')).toEqual(['req:pilot.t.z']);
+    expect(req('alter table pilot.t add column z int not null default cast((null) as int);')).toEqual(['req:pilot.t.z']);
+    expect(req("alter table pilot.t add column z text not null default ('x')::text;")).toEqual([]);
+    // GENERATED BY DEFAULT AS IDENTITY: DEFAULT there is not a default clause; the column fills itself.
+    expect(req('alter table pilot.t add column z int generated by default as identity;')).toEqual([]);
+    expect(req('alter table pilot.t add column z int generated by default as identity (start with 10);')).toEqual([]);
     expect(req('alter table pilot.t add column z uuid references pilot.t(id) not null;')).toEqual(['req:pilot.t.z']);
     expect(req('alter table pilot.t add column z uuid references pilot.t(id) on delete set default not null;')).toEqual(['req:pilot.t.z']);
     // Postgres 16.15: PRIMARY KEY USING INDEX sets NOT NULL on its columns.
@@ -295,6 +338,150 @@ describe('statements the reviewers found read wrong', () => {
   test('a file the reader trips on is a stop naming that file', () => {
     const s = stops(tree(BASE), tree(BASE, [['broken', "alter table pilot.t add column z text default 'never closed;"]]));
     expect(s.map((x) => [x.rule, x.file])).toEqual([['cannot be read', 'pilot_slice_postgres_broken_migration.sql']]);
+  });
+});
+
+describe('statements the second reviews found read wrong', () => {
+  const WITH_K = `${BASE}create unique index pilot_t_k on pilot.t (b);\n`;
+  const rules = (older: string, newer: string) => stops(older, newer).map((x) => `${x.rule}: ${x.detail}`);
+  const unread = (sql: string, base = BASE) => {
+    const s = stops(tree(base), tree(base, [['x', sql]]));
+    expect(s.map((x) => x.rule)).toContain('cannot be read');
+    expect(s.find((x) => x.rule === 'cannot be read')!.table).toBe('not known (a statement that cannot be read)');
+    return s;
+  };
+
+  test('statements that can move or drop a table or column this reader would not see are a stop, not a skip', () => {
+    // tablecmds.c renameatt: RENAME COLUMN through ALTER VIEW and the like reaches a table's column.
+    for (const sql of ['alter view pilot.t rename column b to b2;', 'alter materialized view pilot.t rename column b to b2;',
+      'alter foreign table pilot.t rename column b to b2;', 'alter type pilot.ct rename attribute z to z2;', 'alter view if exists pilot.v rename b to b2;',
+      'alter schema pilot rename to p2;', 'drop owned by someone;', 'drop schema legacy;', 'create schema s2 create table s2.x (a int);',
+      'alter view pilot.t rename to t2;', 'alter sequence pilot.t rename to t2;', 'alter view pilot.v set schema other;',
+      'begin; alter table pilot.t drop column c; rollback;', 'savepoint a;', 'rollback to savepoint a;', 'abort;',
+      'create server s foreign data wrapper w;', 'copy pilot.t from stdin;', 'alter database x set search_path = other;']) unread(sql);
+    // These hold no table, column, key or index.
+    expect(stops(tree(BASE), tree(BASE, [['ok', `create schema if not exists s2 authorization someone; create schema s3;
+      create or replace view pilot.v as select a from pilot.t; alter view pilot.v rename to v2; alter type pilot.mood rename value 'a' to 'b';
+      create or replace function pilot.f() returns int language sql as $f$ select 1 $f$; alter function pilot.f() owner to someone;
+      create temp table scratch (a int); drop view pilot.v2; begin; commit;`]]))).toEqual([]);
+  });
+
+  test('a rename through the other kind of ALTER: ALTER INDEX renames a table, ALTER TABLE an index (tablecmds.c RenameRelation)', () => {
+    expect(rules(tree(WITH_K), tree(WITH_K, [['x', 'alter index pilot.t rename to t2;']])))
+      .toEqual(['table dropped or renamed: Y has the table and its columns; main renamed to pilot.t2']);
+    expect(rules(tree(WITH_K), tree(WITH_K, [['x', 'alter index if exists pilot.t rename to t2;']])))
+      .toEqual(['table dropped or renamed: Y has the table and its columns; main renamed to pilot.t2']);
+    expect(ids(stops(tree(WITH_K), tree(WITH_K, [['x', 'alter table pilot.pilot_t_k rename to k2;']])))).toEqual(['key:pilot.pilot_t_k']);
+    expect(ids(stops(tree(WITH_K), tree(WITH_K, [['x', 'alter table if exists pilot.pilot_t_k rename to k2;']])))).toEqual(['key:pilot.pilot_t_k']);
+    // ALTER TABLE IF EXISTS of an index that is not a rename: not skipped.
+    unread('alter table if exists pilot.pilot_t_k add column z int;', WITH_K);
+  });
+
+  test('a name Postgres would give is taken by a sequence or composite type too (measured on 16.15: t_a_key1), not by an enum', () => {
+    const got = names(tree('create sequence pilot.t_a_key;\ncreate type pilot.t_b_key as enum (\'x\');\ncreate type pilot.t_c_key as (z int);\ncreate table pilot.t (a int, b int, c int, unique (a), unique (b), unique (c));\n'));
+    expect(got.cons.sort()).toEqual(['t_a_key1', 't_b_key', 't_c_key1']);
+    // A dropped sequence frees its name.
+    expect(names(tree('create sequence pilot.t_a_key;\ndrop sequence pilot.t_a_key;\ncreate table pilot.t (a int, unique (a));\n')).cons).toEqual(['t_a_key']);
+  });
+
+  test('INITIALLY DEFERRED makes a key DEFERRABLE (measured on 16.15): written either way, the same key', () => {
+    const t = (key: string) => tree(`create table pilot.t (a int, constraint t_a_key unique (a) ${key});\n`);
+    expect(stops(t('deferrable initially deferred'), t('initially deferred'))).toEqual([]);
+    expect(stops(t('deferrable'), t('deferrable initially immediate'))).toEqual([]);
+    expect(ids(stops(t('initially deferred'), t('')))).toEqual(['keydef:pilot.t_a_key']);
+  });
+
+  test('a column made required through its domain names the domain\'s file', () => {
+    const s = stops(tree(BASE), tree(BASE, [['dom', 'create domain pilot.d as int;'], ['add', 'alter table pilot.t add column z pilot.d;'], ['req', 'alter domain pilot.d set not null;']]));
+    expect(s.map((x) => x.id)).toEqual(['req:pilot.t.z']);
+    expect(s[0].file).toBe('pilot_slice_postgres_req_migration.sql and pilot_slice_postgres_add_migration.sql');
+    expect(s[0].detail).toMatch(/its type is the domain d/);
+  });
+
+  test('"char" in quotes is its own type, not char(1); a generated or GENERATED ALWAYS column is a column changed under the same name', () => {
+    const col = (def: string) => tree(`create table pilot.t (id int, z ${def});\n`);
+    expect(rules(col('"char"'), col('char'))).toEqual(['column changed under the same name: z: "char" in Y, character(1) in main']);
+    expect(stops(col('char'), col('character(1)'))).toEqual([]);
+    expect(rules(col('int'), col('int generated always as identity'))).toEqual(['column changed under the same name: z: a plain column in Y, a identity always column in main']);
+    expect(rules(col('int'), col('int generated always as (id) stored'))).toEqual(['column changed under the same name: z: a plain column in Y, a generated column in main']);
+    expect(rules(col('int generated always as (id) stored'), col('int'))).toEqual(['column changed under the same name: z: a generated column in Y, a plain column in main']);
+    // BY DEFAULT takes the value an insert gives: like a default, which a person may sign for (PR c).
+    expect(stops(col('int'), col('int generated by default as identity'))).toEqual([]);
+    expect(stops(col('int generated always as identity'), col('int generated always as identity'))).toEqual([]);
+    // Made so by ALTER, and named by the file that did it.
+    const s = stops(col('int not null'), tree('create table pilot.t (id int, z int not null);\n', [['ident', 'alter table pilot.t alter column z add generated always as identity;']]));
+    expect(s.map((x) => [x.id, x.file])).toEqual([['kind:pilot.t.z', 'pilot_slice_postgres_ident_migration.sql']]);
+    expect(stops(col('int generated always as identity'), tree('create table pilot.t (id int, z int generated always as identity);\n', [['x', 'alter table pilot.t alter column z set generated by default;']]))).toHaveLength(1);
+    expect(stops(col('int'), tree('create table pilot.t (id int, z int generated always as (id) stored);\n', [['x', 'alter table pilot.t alter column z drop expression;']]))).toEqual([]);
+  });
+
+  test('a renamed column: an index guard then reads the index with the new name', () => {
+    const renamed = `${WITH_K}alter table pilot.t rename column b to b2;\n`;
+    const guard = `do $$ begin
+      if exists (select 1 from pg_index i join pg_class c on c.oid = i.indexrelid
+                 where i.indrelid = 'pilot.t'::regclass and c.relname = 'pilot_t_k' and not (pg_get_indexdef(i.indexrelid) like '%(b2)')) then
+        drop index pilot.pilot_t_k;
+      end if;
+    end $$;`;
+    expect(stops(tree(renamed), tree(renamed, [['guard', guard]]))).toEqual([]);
+  });
+
+  test('a table renamed: what is not known of its constraints goes with it', () => {
+    const base = "create table pilot.t (id uuid primary key, a int not null, b text check (b <> ''), c text, unique (a));\ncreate unique index pilot_t_k on pilot.t (b);\n";
+    const older = tree(base, [['ren', 'alter table pilot.t rename to t2;']]);
+    const newer = tree(base, [
+      ['loop', `do $$ declare r record; begin
+        for r in select con.conname from pg_constraint con where con.conrelid = 'pilot.t'::regclass and con.contype = 'c' loop
+          execute format('alter table pilot.t drop constraint %I', r.conname);
+        end loop;
+      end $$;`],
+      ['ren', 'alter table pilot.t rename to t2;'],
+      ['drop_k', 'drop index pilot.pilot_t_k;'],
+      ['remake', "do $$ begin if exists (select 1 from pg_constraint where conrelid = 'pilot.t2'::regclass and conname = 't_b_check') then create unique index pilot_t_k on pilot.t2 (b); end if; end $$;"],
+    ]);
+    // t_b_check may be gone: both ways, and the way that skips the index loses it.
+    expect(ids(stops(older, newer))).toEqual(['key:pilot.pilot_t_k']);
+  });
+
+  test('two ways that end alike are one, and what either could not read stays a stop', () => {
+    const newer = tree(BASE, [
+      ['maybe', "do $$ begin if exists (select 1 from pilot.t) then alter table pilot.t add column z int; end if; end $$;"],
+      ['drop_z', 'alter table pilot.t drop column z;'],
+    ]);
+    expect(rules(tree(BASE), newer)).toEqual([expect.stringMatching(/^cannot be read: in main's tree: DROP COLUMN pilot\.t\.z, which does not exist/)]);
+  });
+
+  test('catalog lookups read as Postgres answers them: pg_indexes over several schemas, information_schema by exact name and with domains', () => {
+    // Every schema in the list, not the first only: the index is there, the RAISE never runs.
+    expect(stops(tree(WITH_K), tree(WITH_K, [['x', "do $$ begin if not exists (select 1 from pg_indexes where schemaname in ('public', 'pilot') and indexname = 'pilot_t_k') then raise exception 'gone'; end if; end $$;"]]))).toEqual([]);
+    // information_schema holds names as text: 'T' is no table here, and is not 't'.
+    expect(stops(tree(WITH_K), tree(WITH_K, [['x', "do $$ begin if exists (select 1 from information_schema.tables where table_schema = 'pilot' and table_name = 'T') then drop index pilot.pilot_t_k; end if; end $$;"]]))).toEqual([]);
+    expect(stops(tree(WITH_K), tree(WITH_K, [['x', "do $$ begin if exists (select 1 from information_schema.columns where table_schema = 'pilot' and table_name = 'T' and column_name = 'b') then drop index pilot.pilot_t_k; end if; end $$;"]]))).toEqual([]);
+    // information_schema.sql: is_nullable is NO for a column of a NOT NULL domain.
+    const dom = "create domain pilot.dnn as text not null;\nalter table pilot.t add column z pilot.dnn default 'x';\n";
+    expect(ids(stops(tree(BASE), tree(BASE, [['dom', dom], ['x', "do $$ begin if exists (select 1 from information_schema.columns where table_schema = 'pilot' and table_name = 't' and column_name = 'z' and is_nullable = 'NO') then alter table pilot.t alter column z drop default; end if; end $$;"]])))).toEqual(['req:pilot.t.z']);
+  });
+
+  test('a loop over constraints: UNION, a name not from the row, more after the template, or a table that is not the one asked about, is a stop', () => {
+    const loop = (query: string, exec: string) => tree(WITH_K, [['loop', `do $$ declare r record; begin
+      for r in ${query} loop
+        execute ${exec};
+      end loop;
+    end $$;`]]);
+    const Q = "select con.conname from pg_constraint con where con.conrelid = 'pilot.t'::regclass and con.contype = 'c'";
+    const DROP = "format('alter table pilot.t drop constraint %I', r.conname)";
+    expect(stops(tree(WITH_K), loop(Q, DROP))).toEqual([]);
+    for (const [q, e] of [
+      [`${Q} union select 't_a_key'`, DROP],
+      [Q, "format('alter table pilot.t drop constraint %I', 't_a_key')"],
+      [Q, "format('alter table pilot.t drop constraint %I', r.conname || '')"],
+      [Q, "format('comment on table pilot.t is %L; drop index pilot.pilot_t_k', r.conname)"],
+      [Q, "format('alter table pilot.t add constraint %I foreign key (a) references pilot.t (a); drop index pilot.pilot_t_k', r.conname)"],
+      ["select con.conname from pg_constraint con where con.conrelid in ('pilot.t'::regclass, 'pilot.u'::regclass) and con.contype = 'c'", DROP],
+    ]) {
+      const s = stops(tree(WITH_K), loop(q, e));
+      expect(s.map((x) => x.rule)).toContain('cannot be read');
+    }
   });
 });
 
