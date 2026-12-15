@@ -1006,7 +1006,8 @@ describe('a refusal writes nothing', () => {
     // name each branch above; if a branch changes, this test and the words change together.
     test("the coach page's older-version words match the fallback and the refusal", async () => {
       const words = olderVersionWords('Jab Drill');
-      expect(words).toBe('This step opens Jab Drill, the version it was written against. Issuing gives the newest version. '
+      expect(words).toBe('This step opens Jab Drill, the version it was written against. '
+        + 'Issuing gives the newest version when the gym runs it or can adopt it, and refuses the step when the gym retired it. '
         + 'If the newest version is withdrawn or not ready, issuing gives an older version of it that the gym runs and this workout names, '
         + 'and refuses the step when there is none.');
 
@@ -1024,6 +1025,25 @@ describe('a refusal writes nothing', () => {
       await insertReference(none, 'ref-v2', 'Jab Drill II', { lineageId: 'lin-ft1', version: 2, active: false });
       await insertTemplate(none, ['ref-v1']);
       expect((await issue(none)).outcome).toBe('refused');
+
+      // The gym runs the newest version: the gym's drill, even with its reference withdrawn.
+      const runsHead = await newGym('rh1-words-runs-head');
+      await insertReference(runsHead, 'ref-v1', 'Jab Drill', { lineageId: 'lin-ft1', version: 1, superseded: true });
+      await insertReference(runsHead, 'ref-v2', 'Jab Drill II', { lineageId: 'lin-ft1', version: 2 });
+      const headDrill = await adopt(runsHead, 'ref-v2', 'Jab Drill II');
+      await client.query(`update pilot.drill_library set active = false where organization_id = $1 and drill_id = 'ref-v2'`, [runsHead.organizationId]);
+      await insertTemplate(runsHead, ['ref-v1']);
+      const ran = await issue(runsHead);
+      expect(ran.outcome === 'issued' && ran.steps[0].assignment.drill_id).toBe(headDrill);
+
+      // The gym retired the newest version: refused, though the version is active and ready.
+      const retired = await newGym('rh1-words-retired-head');
+      await insertReference(retired, 'ref-v1', 'Jab Drill', { lineageId: 'lin-ft1', version: 1, superseded: true });
+      await insertReference(retired, 'ref-v2', 'Jab Drill II', { lineageId: 'lin-ft1', version: 2 });
+      const retiredDrill = await adopt(retired, 'ref-v2', 'Jab Drill II');
+      await updateDrill({ organizationId: retired.organizationId, drillId: retiredDrill, active: false });
+      await insertTemplate(retired, ['ref-v1']);
+      expect((await issue(retired)).outcome).toBe('refused');
     });
 
     test('class-plan readiness (planTemplateIssue on the detail read) is ready for a template pinned to v1 when v2 is ready', async () => {

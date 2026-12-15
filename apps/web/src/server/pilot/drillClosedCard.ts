@@ -103,8 +103,8 @@ interface CardRow {
   what_bad_looks_like: string | null;
   rules: RuleRow[];
   scale_levels: ClosedCardScaleLevel[];
-  /** Coach read only: this version's pilot.content_record_labels.field_labels, null with no row. */
-  field_labels?: unknown;
+  /** Coach read only: this version's label row ({field_labels}, which may itself be null); null with no row. */
+  labels?: { field_labels: unknown } | null;
 }
 
 interface GymRow { text: string; kind: string; contact_levels: string[] | null }
@@ -176,8 +176,8 @@ export async function readTemplateClosedCards(organizationId: string, drillIds: 
     `select
        coalesce((
          select json_agg(json_build_object('key', dl.drill_id, ${CARD_COLUMNS},
-                  'field_labels', (
-                     select r.field_labels from pilot.content_record_labels r
+                  'labels', (
+                     select json_build_object('field_labels', r.field_labels) from pilot.content_record_labels r
                      where r.organization_id = dl.organization_id and r.target_kind = 'drill'
                        and r.target_lineage_id = dl.lineage_id and r.target_version = dl.version))
                 order by array_position($2::text[], dl.drill_id))
@@ -223,10 +223,9 @@ function shapeClosedCards(row: { cards: CardRow[]; gym: GymRow[] } | null, said:
         corrections: said(card.corrections ?? ''),
         bad: said(card.what_bad_looks_like ?? ''),
       }),
-      // The coach read only: DrillDetail's rule, a version with no label row draws no mark.
-      ...(typeof card.field_labels === 'object' && card.field_labels !== null && !Array.isArray(card.field_labels)
-        ? { stop_rules_draft: drillFieldDrafts(card.field_labels).stop_rules }
-        : {}),
+      // The coach read only, as getDrillWithDetail: a label row makes the version labelled (a row with no
+      // field_labels reads every field as not checked); a version with no label row draws no mark.
+      ...(card.labels ? { stop_rules_draft: drillFieldDrafts(card.labels.field_labels).stop_rules } : {}),
     };
   }
 

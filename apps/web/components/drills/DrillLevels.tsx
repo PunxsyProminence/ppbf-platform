@@ -302,7 +302,10 @@ export function drillLevels(
       {written(view?.good) && <DrillListSection id={`${view?.id}-good`} heading={DRILL_WORDS.good} items={written(view?.good) ?? []} mark={mark('what_good_looks_like')} />}
       {written(view?.correctionPath) && <DrillListSection id={`${view?.id}-path`} heading={DRILL_WORDS.ifItBreaks} items={written(view?.correctionPath) ?? []} mark={mark('correction_path')} />}
       {written(view?.exitCondition) && <DrillListSection id={`${view?.id}-exit`} heading={DRILL_WORDS.exit} items={written(view?.exitCondition) ?? []} mark={mark('exit_condition')} />}
-      {readiness.length > 0 && <StopRuleList heading={DRILL_WORDS.beforeContact} rules={readiness} mark={mark('stop_rules')} />}
+      {readiness.length > 0 && (
+        // As DrillDetail: the drill's own lines carry the mark, the gym's stored-once lines none.
+        <StopRuleList heading={DRILL_WORDS.beforeContact} rules={readiness} itemMark={(rule) => (rule.origin === 'drill' ? mark('stop_rules') : null)} />
+      )}
       {scale && view && (
         <DrillScaleLevel level={scale} open chosen={scale.level === row.chosenScale} drillContactLevel={view.contactLevel} audience={audience} mark={scaleMark(scale.level)} />
       )}

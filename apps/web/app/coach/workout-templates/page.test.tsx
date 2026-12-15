@@ -2983,8 +2983,12 @@ describe('RH-1 PR b: the steps open level by level', () => {
     requires_coach_authorization: true, content_class: 'COACHING CRAFT', source_ref: null, grounding_claim_ids: [],
     field_provenance: 'PPBF source manual v3', active: true, created_by_account_id: null, created_by_role: null,
     created_at: '2026-09-16T00:00:00.000Z', updated_at: '2026-09-16T00:00:00.000Z',
-    scale_levels: [], universal_stop_rules: [], cues: [], secondary_skills: [],
-    stop_rules: [{ organization_id: 'org-1', stop_rule_id: 'st-1', drill_id: 'dl-jab-v1', ordinal: 1, condition_text: '[A2-070] Stop when the hand stops coming home.', scope: 'drill_specific', rule_kind: 'technique_degradation', origin: 'drill' }],
+    scale_levels: [], cues: [], secondary_skills: [],
+    universal_stop_rules: [{ organization_id: 'org-1', universal_rule_id: 'u-1', lineage_id: 'u-1', version: 1, ordinal: 1, condition_text: 'Gym re-warm before sparring.', rule_kind: 'warmup_decay', applies_to_contact_levels: null, origin: 'universal' }],
+    stop_rules: [
+      { organization_id: 'org-1', stop_rule_id: 'st-1', drill_id: 'dl-jab-v1', ordinal: 1, condition_text: '[A2-070] Stop when the hand stops coming home.', scope: 'drill_specific', rule_kind: 'technique_degradation', origin: 'drill' },
+      { organization_id: 'org-1', stop_rule_id: 'st-2', drill_id: 'dl-jab-v1', ordinal: 2, condition_text: 'Stop the set when the jab stops sharpening.', scope: 'drill_specific', rule_kind: 'warmup_decay', origin: 'drill' },
+    ],
     field_drafts: { purpose: true, stop_rules: true, labelled: true, scale_levels: {} },
   };
   const DRILL_ITEM = item({
@@ -3054,11 +3058,14 @@ describe('RH-1 PR b: the steps open level by level', () => {
     expect(String(drillReads(fetchMock)[0][0])).toContain('drill_id=dl-jab-v1');
     expect(jab).toHaveTextContent('6 min: 3 x 2 min');
     expect(jab).toHaveTextContent('Note for coaches: Call the return.');
-    expect(jab).toHaveTextContent('This step opens Jab return v1, the version it was written against. Issuing gives the newest version. '
+    expect(jab).toHaveTextContent('This step opens Jab return v1, the version it was written against. '
+      + 'Issuing gives the newest version when the gym runs it or can adopt it, and refuses the step when the gym retired it. '
       + 'If the newest version is withdrawn or not ready, issuing gives an older version of it that the gym runs and this workout names, '
       + 'and refuses the step when there is none.');
-    // The coach's draft marks ride along in level 2.
+    // The coach's draft marks ride along in level 2: the drill's own readiness line has one, the gym's none (as DrillDetail).
     expect(within(jab).getAllByText(AI_DRAFT_MARK).length).toBeGreaterThan(1);
+    expect(within(jab).getByText('Stop the set when the jab stops sharpening.').closest('li')).toHaveTextContent(AI_DRAFT_MARK);
+    expect(within(jab).getByText('Gym re-warm before sparring.').closest('li')).not.toHaveTextContent(AI_DRAFT_MARK);
 
     fireEvent.click(within(jab).getByRole('button', { name: 'Do it: Step 1, Jab return' }));
     fireEvent.click(within(jab).getByRole('button', { name: 'Do it: Step 1, Jab return' }));

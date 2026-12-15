@@ -48,11 +48,14 @@ export function hasLevelThree(
  * (workoutTemplates.ts): issuing names the lineage head (namedByLineageHead),
  * except that a head the gym cannot be moved onto -- withdrawn or not ready --
  * falls back to an older version of it the gym runs, when the workout names one
- * (resolveStepsToHead); with none, the step is refused and named.
+ * (resolveStepsToHead); with none, the step is refused and named. A head the
+ * gym runs is issued as the gym's drill even when its reference was withdrawn,
+ * and a head the gym retired is refused (planTemplateIssue).
  * workoutTemplateIssue.pg.test.ts pins these words to those branches.
  */
 export function olderVersionWords(drillName: string): string {
-  return `This step opens ${drillName}, the version it was written against. Issuing gives the newest version. `
+  return `This step opens ${drillName}, the version it was written against. `
+    + 'Issuing gives the newest version when the gym runs it or can adopt it, and refuses the step when the gym retired it. '
     + 'If the newest version is withdrawn or not ready, issuing gives an older version of it that the gym runs and this workout names, '
     + 'and refuses the step when there is none.';
 }

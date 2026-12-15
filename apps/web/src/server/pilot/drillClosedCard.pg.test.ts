@@ -293,6 +293,13 @@ async function seededDatabase(): Promise<Client> {
      values ($1, 'drill', $2, 1, $3::jsonb, 'imp-rh1', 'acct-rh1-author', 'platform_owner')`,
     [ORG_A, REF_LIVE, JSON.stringify({ stop_rules: { draft: { by: 'model' } }, purpose: { status: 'checked' } })],
   );
+  // A label row with evidence only: labelled, every field not checked (getDrillWithDetail's rule).
+  await client.query(
+    `insert into pilot.content_record_labels
+       (organization_id, target_kind, target_lineage_id, target_version, field_labels, evidence, import_id, recorded_by_account_id, recorded_by_role)
+     values ($1, 'drill', $2, 1, null, '{}'::jsonb, 'imp-rh1', 'acct-rh1-author', 'platform_owner')`,
+    [ORG_A, REF_WITHDRAWN],
+  );
 
   return client;
 }
@@ -489,6 +496,12 @@ describe('the coach template read (real database)', () => {
     expect(cards[REF_LIVE].stop_rules_draft).toBe(live?.field_drafts?.stop_rules);
     expect(cards[REF_LIVE].stop_rules_draft).toBe(true);
     expect(cards[REF_V1]).not.toHaveProperty('stop_rules_draft');
+    // A row with no field labels: labelled, the stop rules not checked (null), as the coach's drill read says.
+    const withdrawn = await getDrillWithDetail(ORG_A, REF_WITHDRAWN);
+    expect(withdrawn?.field_drafts?.labelled).toBe(true);
+    const { cards: again } = await readTemplateClosedCards(ORG_A, [REF_WITHDRAWN]);
+    expect(again[REF_WITHDRAWN].stop_rules_draft).toBeNull();
+    expect(again[REF_WITHDRAWN].stop_rules_draft).toBe(withdrawn?.field_drafts?.stop_rules);
   });
 
   test("another gym's drill of the same id is never read, nor its rules", async () => {
