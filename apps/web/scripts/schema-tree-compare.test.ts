@@ -142,6 +142,33 @@ describe('DO blocks: what Postgres would run, and both ways where the reader can
     expect(stops(tree(BASE), tree(BASE, [['rows', 'do $$ begin if not exists (select 1 from pilot.t where b is null) then alter table pilot.t alter column b set not null; end if; end $$;']]))).toEqual([]);
   });
 
+  test('what two ways cannot cover is a stop: a loop or CASE, one such condition inside another, two in one block, more than 8 ways', () => {
+    const rule = (main: string) => stops(tree(WITH_K), main).map((x) => `${x.rule}: ${x.detail}`);
+    expect(rule(remade(`for r in select b from pilot.t loop ${MAKE_K.replace('index', 'index if not exists')} end loop;`, 'r record;')))
+      .toEqual([expect.stringMatching(/cannot be read: in main's tree: keys or columns change inside a loop whose runs this reader cannot tell/)]);
+    expect(rule(remade(`if exists (select 1 from pilot.t) then if exists (select 1 from pilot.t where b > '1') then ${MAKE_K} end if; end if;`)))
+      .toEqual([expect.stringMatching(/with another such condition inside it/)]);
+    expect(rule(tree(WITH_K, [['two', `do $$ begin
+      if exists (select 1 from pilot.t) then drop index pilot.pilot_t_k; end if;
+      if exists (select 1 from pilot.t where b > '1') then alter table pilot.t drop column c; end if;
+    end $$;`]]))).toContainEqual(expect.stringMatching(/under two conditions this reader cannot read in one DO block/));
+    // Four blocks, each two ways: sixteen.
+    const four = [1, 2, 3, 4].map((i): [string, string] => [`rows${i}`, `do $$ begin if exists (select 1 from pilot.t where a = ${i}) then alter table pilot.t add column z${i} int; end if; end $$;`]);
+    expect(rule(tree(WITH_K, four))).toContainEqual(expect.stringMatching(/more than 8 ways this tree could have gone/));
+    // Three: eight ways, read.
+    expect(rule(tree(WITH_K, four.slice(0, 3)))).toEqual([]);
+  });
+
+  test('atthasdef as Postgres keeps it: a default has one, an identity has none', () => {
+    const dropDefault = `do $$ begin
+      if exists (select 1 from pg_attribute where attrelid = 'pilot.t'::regclass and attname = 'd' and not attisdropped and atthasdef) then
+        alter table pilot.t alter column d drop default;
+      end if;
+    end $$;`;
+    expect(ids(stops(tree(BASE), tree(BASE, [['add_d', 'alter table pilot.t add column d int not null default 0;'], ['drop_default', dropDefault]])))).toEqual(['req:pilot.t.d']);
+    expect(stops(tree(BASE), tree(BASE, [['add_d', 'alter table pilot.t add column d int generated always as identity;'], ['drop_default', dropDefault]]))).toEqual([]);
+  });
+
   test('an index guard read as pg_get_indexdef and pg_get_expr print it (Postgres 16.15, measured)', () => {
     // The shape of content_import's guard: drop the index unless it is already the new shape, then make it.
     const guard = (like: string) => tree(`${BASE}create unique index pilot_t_k on pilot.t (a, b) where c is null;\n`, [['reshape', `do $$ begin
