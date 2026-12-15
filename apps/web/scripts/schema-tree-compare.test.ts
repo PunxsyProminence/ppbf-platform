@@ -112,6 +112,10 @@ describe('the rules, on made-up trees', () => {
     const k = stops(tree(BASE), tree(BASE, [['rename_a', 'alter table pilot.t rename column a to a2;']]));
     expect(ids(k)).toEqual(['col:pilot.t.a', 'keydef:pilot.t_a_key', 'req:pilot.t.a2']);
     expect(new Set(k.map((x) => x.file))).toEqual(new Set(['pilot_slice_postgres_rename_a_migration.sql']));
+    // The key follows the new name: dropping a2 later takes the key with it.
+    const d = stops(tree(BASE), tree(BASE, [['rename_a', 'alter table pilot.t rename column a to a2;'], ['drop_a2', 'alter table pilot.t drop column a2;']]));
+    expect(ids(d)).toEqual(['col:pilot.t.a', 'key:pilot.t_a_key']);
+    expect(d.find((x) => x.id === 'key:pilot.t_a_key')!.file).toBe('pilot_slice_postgres_drop_a2_migration.sql');
   });
 
   test('a key with no name gets the name Postgres gives it, and its drop is a stop', () => {
@@ -157,6 +161,8 @@ describe('the rules, on made-up trees', () => {
     expect(ids(stops(older, remake('(lower(b)) where c is not null')))).toEqual(['keydef:pilot.pilot_t_k']);
     expect(ids(stops(older, remake('(lower(b))')))).toEqual(['keydef:pilot.pilot_t_k']);
     expect(stops(older, remake('( LOWER( b ) )  WHERE (c IS NULL)'))).toEqual([]);
+    // Extra parentheses around an element are the same key.
+    expect(stops(older, remake('(((lower(b)))) where c is null'))).toEqual([]);
     // A unique index that main makes not unique.
     expect(ids(stops(older, tree(BASE, [['plain', 'create index pilot_t_k on pilot.t (lower(b)) where c is null;']])))).toEqual(['key:pilot.pilot_t_k']);
   });
