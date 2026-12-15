@@ -37,10 +37,13 @@
 //
 // CHECKING A DATABASE AGAINST Y. --save-older writes Y's compared catalog
 // (tables and views, columns with type, NOT NULL, default, identity and
-// generated, keys) to a file; --check reads a database's catalog in a
-// read-only transaction and stops on anything Y has that it lacks or has
-// differently. A file made on one Postgres major version is never compared
-// with another: definitions print differently across them.
+// generated, keys) to a file; --check reads a database's catalog (catalog
+// queries only, one read-only transaction, a statement and a lock timeout,
+// never a row of data) and stops on anything Y has that it lacks or has
+// differently, and on a column it has on a table Y has, NOT NULL with no
+// default, that Y lacks. Its other extras go to the summary. A file made on
+// one Postgres major version is never compared with another: definitions
+// print differently across them.
 //
 // Usage:
 //   node scripts/schema-catalog-compare.mjs --pg <admin url> --older <Y> --newer <main> [--save-older <file>] [--json]
@@ -98,22 +101,29 @@ export function treeDir(ref, repoRoot = REPO_ROOT) {
 const REL_KIND = { r: 'table', p: 'table', v: 'view', m: 'view' };
 
 /**
- * Where a database stands: its tables and views, their columns, the keys, and
- * the summary rules, each with a state to compare. Reads only, in a read-only
- * transaction, with search_path set to pg_catalog so every name prints in
- * full whatever a migration set.
+ * Runs fn in one read-only transaction (a write in it is refused), with
+ * search_path set to pg_catalog so every name prints in full whatever a
+ * migration set, a statement and a lock timeout, then rolls back.
  */
-export async function readCatalog(client) {
+export async function inReadOnly(client, fn) {
   await client.query('begin transaction isolation level repeatable read read only');
   try {
-    await client.query('set local search_path = pg_catalog');
-    return await readAll(client);
+    await client.query("set local search_path = pg_catalog; set local statement_timeout = '30s'; set local lock_timeout = '5s'");
+    return await fn();
   } finally {
     await client.query('rollback');
   }
 }
 
-async function readAll(client) {
+/**
+ * Where a database stands: its tables and views, their columns, the keys, and
+ * the summary rules, each with a state to compare. Catalog queries only, in
+ * inReadOnly; with { evaluate }, on a throwaway database only, it also casts
+ * NULL to each domain to learn whether a check refuses it.
+ */
+export const readCatalog = (client, { evaluate = false } = {}) => inReadOnly(client, () => readAll(client, evaluate));
+
+async function readAll(client, evaluate) {
   const q = async (sql) => (await client.query(sql)).rows;
   const version = Math.floor(Number((await q("select current_setting('server_version_num') as v"))[0].v) / 10000);
   const relRows = await q(`select n.nspname || '.' || c.relname as t, c.relkind,
@@ -124,7 +134,7 @@ async function readAll(client) {
   const parents = new Map(relRows.filter((r) => r.parent).map((r) => [r.t, r.parent]));
   // Types made in the schema: a column's type is its printed name plus what it is (a domain over what, an enum, ...),
   // so a type remade under the same name is a change.
-  const types = new Map((await q(`select t.oid, t.typtype, t.typelem, format_type(t.typbasetype, t.typtypmod) as base, t.typbasetype
+  const types = new Map((await q(`select t.oid, t.typtype, t.typelem, format_type(t.typbasetype, t.typtypmod) as base, t.typbasetype, t.typnotnull
     from pg_type t join pg_namespace n on n.oid = t.typnamespace where ${USER_SCHEMAS}`)).map((r) => [r.oid, r]));
   const what = (oid, depth = 0) => {
     const t = types.get(oid);
@@ -133,10 +143,11 @@ async function readAll(client) {
     if (t.typtype === 'b' && Number(t.typelem)) return what(t.typelem, depth + 1);
     return ` (${{ e: 'enum', c: 'composite', r: 'range', m: 'multirange' }[t.typtype] ?? t.typtype})`;
   };
-  // A domain refuses NULL if casting NULL to it fails: NOT NULL or a check, along its whole chain (casts write nothing).
+  // A domain declared NOT NULL along its chain (catalog only); with evaluate, one whose NULL cast fails, a check too.
+  const declared = (oid, depth = 0) => { const t = types.get(oid); return Boolean(t && t.typtype === 'd' && depth < 32 && (t.typnotnull || declared(t.typbasetype, depth + 1))); };
   const refusesNull = new Set();
   for (const t of types.values()) {
-    if (t.typtype !== 'd') continue;
+    if (t.typtype !== 'd' || !evaluate) continue;
     await client.query('savepoint domain_null');
     try { await client.query(`select null::${(await q(`select format_type(${Number(t.oid)}, null) as n`))[0].n}`); } catch { refusesNull.add(t.oid); }
     await client.query('rollback to savepoint domain_null');
@@ -150,9 +161,12 @@ async function readAll(client) {
     // The default an insert that leaves the column out gets: the column's own, else its domain's (DefineDomain copies
     // its base's default when it is made). Whether it gives NULL is learned by evaluating it (see applyTree).
     const def = r.atthasdef ? r.def : r.typdefault ?? null;
+    const notNull = r.attnotnull || declared(r.atttypid);
     columns.set(`${r.t}.${r.col}`, {
-      table: r.t, name: r.col, type: `${r.type}${what(r.atttypid)}`, required: r.attnotnull || refusesNull.has(r.atttypid),
-      hasDefault: r.attidentity !== '' || r.attgenerated !== '' || Boolean(def), default: def, identity: r.attidentity, generated: r.attgenerated,
+      table: r.t, name: r.col, type: `${r.type}${what(r.atttypid)}`, notNull, required: evaluate ? r.attnotnull || refusesNull.has(r.atttypid) : notNull,
+      // Postgres keeps a NULL cast to another typmod as a default (measured on 16.15: NULL::numeric(10,2)): no value.
+      hasDefault: r.attidentity !== '' || r.attgenerated !== '' || (Boolean(def) && !/^NULL::[a-z_ ."]+(\([0-9, ]+\))?(\[\])*$/i.test(def)),
+      default: def, identity: r.attidentity, generated: r.attgenerated,
     });
   }
   const keys = new Map();
@@ -205,6 +219,8 @@ async function evaluateDefaults(client, catalog) {
 
 const describe = (c) => `${c.type}${c.required ? ' required' : ''}${c.default ? ` default ${c.default}` : ''}${c.identity ? ` identity ${c.identity}` : ''}${c.generated ? ' generated' : ''}`;
 const columnState = (c) => `${c.type}|${c.required}|${c.default}|${c.identity}|${c.generated}`;
+// The read-only check compares what the catalog declares (it evaluates nothing): NOT NULL, not what a check refuses.
+const checkState = (c) => `${c.type}|${c.notNull}|${c.default}|${c.identity}|${c.generated}`;
 
 /** Every object of a catalog, and each part of a column, with a text that changes when it does. */
 function states(cat) {
@@ -261,7 +277,7 @@ export async function applyTree(adminUrl, ref, repoRoot = REPO_ROOT) {
         workflowPath: path.join(tree.dir, WORKFLOW),
         afterEach: async (file) => {
           await migrations.query('discard all');
-          catalog = await readCatalog(reader);
+          catalog = await readCatalog(reader, { evaluate: true });
           step += 1;
           const now = states(catalog);
           for (const [k, v] of now) if (before.get(k) !== v) lastFile.set(k, { file, step });
@@ -384,31 +400,45 @@ export function catalogFile(y) {
 
 /**
  * A live database against Y's file: everything Y has that the database lacks
- * or has differently is a stop. What the database has beyond Y is not. The
- * same engine only (definitions print differently across major versions).
+ * or has differently is a stop, and so is a column the database has, on a
+ * table Y has, that is NOT NULL with no default and not in Y (Y's inserts
+ * fail). The database's other extras go to the summary. The same engine only
+ * (definitions print differently across major versions).
  */
 export function checkAgainst(saved, cat) {
   if (saved.version !== cat.version) throw new Refusal(`the file was made on Postgres ${saved.version} and the database is ${cat.version}: compare one engine with itself`);
   const files = new Map(saved.files);
   const made = (state) => `${files.get(state)?.file ?? 'unknown'} in Y (${saved.ref})`;
   const parents = new Map(saved.parents);
+  const rels = new Map(saved.rels);
+  const columns = new Map(saved.columns);
+  const keys = new Map(saved.keys);
   const stops = [];
+  const summary = [];
   for (const [t, kind] of saved.rels) {
     if (cat.rels.get(t) !== kind) stops.push({ id: `table:${t}`, table: t, rule: `${kind} missing or not a ${kind}`, detail: `the database has ${cat.rels.get(t) ?? 'nothing'} of that name`, file: made(`table ${t}`) });
     else if ((parents.get(t) ?? '') !== (cat.parents.get(t) ?? '')) stops.push({ id: `part:${t}`, table: t, rule: 'partition differs', detail: `partition of ${parents.get(t) ?? 'nothing'} in Y; of ${cat.parents.get(t) ?? 'nothing'} in the database`, file: made(`table ${t}`) });
   }
   for (const [k, c] of saved.columns) {
-    if (cat.rels.get(c.table) !== new Map(saved.rels).get(c.table)) continue;
+    if (cat.rels.get(c.table) !== rels.get(c.table)) continue;
     const m = cat.columns.get(k);
     if (!m) stops.push({ id: `col:${k}`, table: c.table, rule: 'column missing', detail: `${c.name}: Y has it; the database does not`, file: made(`column ${k}`) });
-    else if (columnState(m) !== columnState(c)) stops.push({ id: `coldef:${k}`, table: c.table, rule: 'column differs', detail: `${c.name}: ${describe(c)} in Y; ${describe(m)} in the database`, file: made(`column ${k}`) });
+    else if (checkState(m) !== checkState(c)) stops.push({ id: `coldef:${k}`, table: c.table, rule: 'column differs', detail: `${c.name}: ${describe(c)} in Y; ${describe(m)} in the database`, file: made(`column ${k}`) });
   }
   for (const [k, c] of saved.keys) {
     const m = cat.keys.get(k);
     if (!m) stops.push({ id: `key:${k}`, table: c.table, rule: `${c.kind} missing`, detail: `${k}: ${c.def} in Y; the database has no key of that name`, file: made(`key ${k}`) });
     else if (m.kind !== c.kind || m.table !== c.table || m.def !== c.def) stops.push({ id: `keydef:${k}`, table: c.table, rule: `${c.kind} differs`, detail: `${k}: ${c.def} in Y; ${m.kind} ${m.def} in the database`, file: made(`key ${k}`) });
   }
-  return { stops, summary: [] };
+  for (const [t, kind] of cat.rels) if (!rels.has(t)) summary.push(`${t}: a ${kind} the database has and Y has not`);
+  for (const [k, c] of cat.columns) {
+    if (!rels.has(c.table) || cat.rels.get(c.table) !== rels.get(c.table) || columns.has(k)) continue;
+    if (rels.get(c.table) === 'table' && c.notNull && !c.hasDefault) {
+      stops.push({ id: `req:${k}`, table: c.table, rule: 'required column Y does not write', detail: `${c.name}: NOT NULL with no default in the database; Y has no such column, so its inserts fail`, file: 'none: the database only' });
+    } else summary.push(`${c.table}: column ${c.name} the database has and Y has not: ${describe(c)}`);
+  }
+  for (const [k, c] of cat.keys) if (!keys.has(k)) summary.push(`${c.table}: ${c.kind} ${k} the database has and Y has not: ${c.def}`);
+  return { stops, summary };
 }
 
 /** Reads a database's catalog inside a read-only transaction, so nothing can be written to it. */

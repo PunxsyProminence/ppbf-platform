@@ -14,6 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import type { Readable } from 'node:stream';
+import { pathToFileURL } from 'node:url';
 
 import { Client } from 'pg';
 
@@ -281,7 +282,11 @@ describe('what the first review found (each measured on 16.15)', () => {
 });
 
 describe('checking a database against Y\'s saved catalog (read only)', () => {
-  const Y = `${BASE}create view pilot.v as select id, a, b from pilot.t;\nalter table pilot.t add column k text not null default 'open_floor';\ncreate unique index t_bk on pilot.t (b);\n`;
+  // An enum column prints its type's name, which a search_path would leave unqualified; a domain whose check refuses
+  // NULL is required when applied (evaluated) but not declared NOT NULL, which is what the check compares.
+  const Y = `${BASE}create view pilot.v as select id, a, b from pilot.t;\nalter table pilot.t add column k text not null default 'open_floor';
+create unique index t_bk on pilot.t (b);\ncreate type pilot.mood as enum ('calm'); alter table pilot.t add column m pilot.mood;
+create domain pilot.dn as text check (value is not null); alter table pilot.t add column dn pilot.dn default 'x';\n`;
   const scratchUrl = (db: string) => `postgres://postgres:postgres@localhost:${PG_PORT}/${db}`;
   async function scratch(db: string, extra: string): Promise<void> {
     const admin = new Client({ connectionString: adminUrl() });
@@ -313,6 +318,45 @@ describe('checking a database against Y\'s saved catalog (read only)', () => {
     expect([off.code, ids(off)]).toEqual([1, ['col:pilot.v.b', 'coldef:pilot.t.k', 'key:pilot.t_a_key']]);
     // Each made by Y's base file.
     expect(stopsOf(off).every((s) => s.file.startsWith('pilot_slice_postgres.sql in Y ('))).toBe(true);
+  });
+
+  test('a column the database has and Y has not, NOT NULL with no default, is a stop; other extras go to the summary', async () => {
+    const saved = path.join(tmp, 'y-catalog-extra.json');
+    await run(['--pg', adminUrl(), '--older', tree(Y), '--newer', tree(Y), '--save-older', saved]);
+    // A NULL cast to another typmod is kept as a default and gives no value (measured on 16.15).
+    await scratch('drift_extra', `alter table pilot.t add column r int; alter table pilot.t alter column r set not null;
+      alter table pilot.t add column nd numeric(10,2) not null default null::numeric(10,2);
+      alter table pilot.t add column q int not null default 1; alter table pilot.t add column o text;
+      create domain pilot.nn as int not null; alter table pilot.t add column nn pilot.nn;
+      create unique index t_ck on pilot.t (c); create table pilot.extra (id int);`);
+    const r = await check(saved, 'drift_extra');
+    expect([r.code, ids(r)]).toEqual([1, ['req:pilot.t.nd', 'req:pilot.t.nn', 'req:pilot.t.r']]);
+    const summary = r.out.results?.[0]?.summary ?? [];
+    for (const word of ['column q ', 'column o ', 'pilot.t_ck', 'pilot.extra']) expect(summary.some((line) => line.includes(word))).toBe(true);
+  });
+
+  test('the read is one read-only transaction with a statement and a lock timeout: a write in it is refused', async () => {
+    await scratch('drift_ro', '');
+    const code = `const { inReadOnly } = await import(process.env.S); const pg = (await import(process.env.P)).default;
+      const c = new pg.Client({ connectionString: process.env.U }); await c.connect();
+      const out = await inReadOnly(c, async () => {
+        const show = async (n) => (await c.query('show ' + n)).rows[0][n];
+        const o = { statement: await show('statement_timeout'), lock: await show('lock_timeout') };
+        try { await c.query('create table pilot.written (id int)'); o.write = 'allowed'; } catch (e) { o.write = e.message; }
+        return o;
+      });
+      await c.end(); console.log(JSON.stringify(out)); process.exit(0);`;
+    const env = { ...process.env, S: pathToFileURL(SCRIPT).href, P: pathToFileURL(require.resolve('pg')).href, U: scratchUrl('drift_ro') };
+    const out = await new Promise<string>((resolve, reject) => {
+      execFile(process.execPath, ['--input-type=module', '-e', code], { env }, (error, stdout) => (error ? reject(error) : resolve(stdout)));
+    });
+    const r = JSON.parse(out.trim());
+    expect([r.statement, r.lock]).toEqual(['30s', '5s']);
+    expect(r.write).toContain('read-only transaction');
+    const c = new Client({ connectionString: scratchUrl('drift_ro') });
+    await c.connect();
+    expect((await c.query("select to_regclass('pilot.written') as t")).rows[0].t).toBeNull();
+    await c.end();
   });
 
   test('the check writes nothing: a sequence a domain check would move stays where it was', async () => {
