@@ -19,14 +19,18 @@
 //     expressions, WHERE part);
 //   - a column main has and Y has not, on a table Y has, that ends required
 //     (NOT NULL, or a NOT NULL domain) with no default: Y's inserts leave it
-//     out and fail. Identity and generated columns fill themselves.
+//     out and fail. Identity and generated columns fill themselves;
+//   - a function Y has (schema, name and argument types) that main lacks, and
+//     a trigger Y has on a table Y has that main lacks (GOBACK-1 PR c,
+//     question 6).
 // Each stop names the table, the rule and the file that did it: the last file
 // of main after which that object took the state main ends with (read from
 // the catalog after every file); for what only Y has, Y's file.
 //
 // THE SUMMARY (for a person; never a stop): check and foreign-key rules added
-// or changed, triggers added, enum values main lacks, and NOT NULL, the
-// default, identity or generated changed on a column Y has.
+// or changed, triggers added or changed, function bodies changed, enum values
+// main lacks, and NOT NULL, the default, identity or generated changed on a
+// column Y has.
 //
 // REFUSALS (exit 2): a tree whose order cannot be read, a file that fails to
 // apply, a Postgres that is not on this machine. Never a fallback to name
@@ -126,6 +130,8 @@ export const readCatalog = (client, { evaluate = false } = {}) => inReadOnly(cli
 async function readAll(client, evaluate) {
   const q = async (sql) => (await client.query(sql)).rows;
   const version = Math.floor(Number((await q("select current_setting('server_version_num') as v"))[0].v) / 10000);
+  // Printed next to each other by release-go-back.mjs, so a false stop from a minor version shows as one (GO 7749264932, point 7).
+  const serverVersion = (await q("select current_setting('server_version') as v"))[0].v;
   const relRows = await q(`select n.nspname || '.' || c.relname as t, c.relkind,
       (select pn.nspname || '.' || pc.relname from pg_inherits i join pg_class pc on pc.oid = i.inhparent join pg_namespace pn on pn.oid = pc.relnamespace
         where c.relispartition and i.inhrelid = c.oid) as parent
@@ -197,7 +203,12 @@ async function readAll(client, evaluate) {
   }
   const enums = new Map((await q(`select n.nspname || '.' || t.typname as name, array_agg(e.enumlabel::text order by e.enumsortorder) as labels
     from pg_enum e join pg_type t on t.oid = e.enumtypid join pg_namespace n on n.oid = t.typnamespace group by 1`)).map((r) => [r.name, r.labels]));
-  return { version, rels, parents, columns, keys, rules, enums };
+  // Functions by schema, name and argument types (how Postgres tells overloads apart); an aggregate's body is not printed.
+  const functions = new Map((await q(`select n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' as sig,
+      case when p.prokind in ('f', 'p') then pg_get_functiondef(p.oid) else '' end as def
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace where ${USER_SCHEMAS}
+      and not exists (select 1 from pg_depend d where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')`)).map((r) => [r.sig, r.def]));
+  return { version, serverVersion, rels, parents, columns, keys, rules, enums, functions };
 }
 
 /**
@@ -237,6 +248,8 @@ function states(cat) {
     out.set(`column ${k} default`, `${c.default}|${c.identity}|${c.generated}`);
   }
   for (const [k, c] of cat.keys) out.set(`key ${k}`, `${c.kind}|${c.table}|${c.def}`);
+  for (const [k, r] of cat.rules) if (r.kind === 'trigger') out.set(`trigger ${k}`, r.def);
+  for (const [sig, def] of cat.functions) out.set(`function ${sig}`, def);
   return out;
 }
 
@@ -252,9 +265,11 @@ export async function applyTree(adminUrl, ref, repoRoot = REPO_ROOT) {
   const name = `goback_${crypto.randomBytes(6).toString('hex')}`;
   const password = crypto.randomBytes(18).toString('hex');
   const admin = client(adminUrl);
+  let connected = false;
   live.add({ adminUrl, name });
   try {
     await admin.connect();
+    connected = true;
     // Each tree runs as its own role: no superuser, no CREATEDB or CREATEROLE, owner of its own database only (made
     // from template0), so a migration cannot run programs, read files, add extensions that are not trusted, make
     // roles, or reach another database; and nothing one tree makes is there for the other.
@@ -298,9 +313,10 @@ export async function applyTree(adminUrl, ref, repoRoot = REPO_ROOT) {
     }
     return { label: tree.label, catalog, lastFile };
   } finally {
-    await dropOwn(admin, name);
+    // A client that never connected is never asked again: pg would leave that promise unsettled.
+    if (connected) await dropOwn(admin, name);
     live.delete([...live].find((x) => x.name === name));
-    await admin.end().catch(() => {});
+    if (connected) await admin.end().catch(() => {});
     tree.cleanup();
   }
 }
@@ -324,8 +340,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, async () => {
     for (const { adminUrl, name } of live) {
       const admin = client(adminUrl);
-      try { await admin.connect(); await dropOwn(admin, name); } catch { /* the server is gone */ }
-      await admin.end().catch(() => {});
+      try { await admin.connect(); await dropOwn(admin, name); await admin.end().catch(() => {}); } catch { /* the server is gone */ }
     }
     console.error(`refused: stopped by ${signal}`);
     process.exit(2);
@@ -375,6 +390,15 @@ export function compare(y, main) {
       stops.push({ id: `keydef:${k}`, table: c.table, rule: `${c.kind} changed under the same name`, detail: `${k}: ${c.kind} ${c.def} on ${c.table} in Y; ${m.kind} ${m.def} on ${m.table} in main`, file: file(`key ${k}`) });
     }
   }
+  // A function Y calls, or a trigger Y's writes rely on, that main dropped or renamed: Y's statements fail or lose a rule.
+  for (const [sig, def] of [...Y.functions].sort()) {
+    if (!M.functions.has(sig)) stops.push({ id: `function:${sig}`, table: sig.slice(0, sig.indexOf('.')), rule: 'function dropped, renamed or its arguments changed', detail: `${sig}: Y has it; main has no function of that name and arguments`, file: file(`function ${sig}`) });
+    else if (M.functions.get(sig) !== def) summary.push(`function ${sig} changed: its body or settings differ in main (${file(`function ${sig}`)})`);
+  }
+  for (const [k, r] of [...Y.rules].sort()) {
+    if (r.kind !== 'trigger' || !both(r.table) || M.rules.has(k)) continue;
+    stops.push({ id: `trigger:${k}`, table: r.table, rule: 'trigger dropped or renamed', detail: `${k.slice(r.table.length + 1)}: Y has it; main has no trigger of that name on ${r.table}`, file: file(`trigger ${k}`) });
+  }
   for (const [k, r] of [...M.rules].sort()) {
     if (!Y.rels.has(r.table)) continue;
     const name = k.slice(r.table.length + 1);
@@ -395,6 +419,7 @@ export function catalogFile(y) {
     format: 2,
     ref: y.label,
     version: y.catalog.version,
+    serverVersion: y.catalog.serverVersion,
     rels: [...y.catalog.rels],
     parents: [...y.catalog.parents],
     columns: [...y.catalog.columns],
@@ -492,9 +517,11 @@ export async function main(argv) {
     if (!at('--db')) return report([], json, USAGE);
     try {
       const saved = JSON.parse(fs.readFileSync(at('--check'), 'utf8'));
-      const result = checkAgainst(saved, await readOnly(at('--db')));
+      const cat = await readOnly(at('--db'));
+      const result = checkAgainst(saved, cat);
       if (!json) console.log(formatResult(saved.ref, 'the database', result));
-      return report([{ older: saved.ref, newer: 'the database', ...result }], json);
+      const serverVersions = { file: saved.serverVersion ?? 'not recorded', database: cat.serverVersion };
+      return report([{ older: saved.ref, newer: 'the database', serverVersions, ...result }], json);
     } catch (e) {
       return report([], json, e.message);
     }
@@ -530,5 +557,9 @@ export async function main(argv) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (e) => { console.error(e); process.exitCode = 2; });
+  // Refused unless main says otherwise: a run that ends without a result (a promise left unsettled) is never "no stop".
+  process.exitCode = 2;
+  process.on('exit', (code) => { if (code === 2 && !settled) console.error('refused: stopped without a result'); });
+  let settled = false;
+  main(process.argv.slice(2)).finally(() => { settled = true; }).then((code) => { process.exitCode = code; }, (e) => { console.error(e); process.exitCode = 2; });
 }

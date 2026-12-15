@@ -6,8 +6,12 @@ more PRs: PR b, the comparison of the two database trees, alone; PR c, the
 workflow. The rulings of the first GO are in section 7, those of the second
 in section 8. Section 8 overrides section 7 and everything above it where
 they differ; section 7 overrides everything above it. PR a and PR b are
-merged (PR b by method A); section 9 is PR c's plan after that, waiting for a
-GO, and overrides section 8 where they differ.
+merged (PR b by method A); section 9 is PR c's plan after that, and
+overrides section 8 where they differ. Its GO ("OVERWATCH:" on #2805,
+2026-12-15) took answer A to questions 6 to 9: PR c is split in two. PR c1
+(guard, release-one-approval refusing YES, go-back-check.yml, the tests) is
+built on #2805; YES is still refused at the start of build-and-deploy until
+PR c2.
 
 Brief: section "GOBACK-1" of `docs/lane-briefs/WAVE9_2026-12-14.md` on branch
 `overwatch/lane-briefs`, with "Every lane" (WAVE3), "Every lane, added"

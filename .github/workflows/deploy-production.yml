@@ -36,6 +36,9 @@
 # ─────────────────────────────────────────────────────────────────────────
 
 name: deploy-production
+# The commit this run releases, so the run history says what went live (GOBACK-1: a go-back run's head is not what it
+# released). Display text only, never shell; release-go-back.mjs reads these exact forms and counts only a run that succeeded.
+run-name: "deploy-production: release ${{ inputs.confirm_sha }}${{ inputs.allow_rollback == 'YES' && ' (go back)' || '' }}"
 
 on:
   workflow_dispatch:
@@ -65,6 +68,11 @@ on:
         required: false
         default: ""
         type: string
+      reviewed_schema_files:
+        description: "Only with allow_rollback=YES: every file under infra/azure that differs between that commit and main's newest, read by a person. Leave empty otherwise."
+        required: false
+        default: ""
+        type: string
 
 permissions:
   id-token: write
@@ -84,6 +92,13 @@ concurrency:
 jobs:
   guard:
     runs-on: ubuntu-latest
+    # actions: read, for a go-back's look at the run history (GOBACK-1, plan section 7, answer 1). No id-token: this job
+    # never signs in to Azure.
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      catalog_sha256: ${{ steps.compare.outputs.catalog_sha256 }}
     steps:
       - name: Verify running from main
         run: |
@@ -104,12 +119,14 @@ jobs:
           # production connection string. Same reasoning as
           # migration-declaration.yml, which says it in full.
           CONFIRM_SHA: ${{ inputs.confirm_sha }}
+          ALLOW_ROLLBACK: ${{ inputs.allow_rollback }}
         run: |
           if [ -z "$CONFIRM_SHA" ]; then
             echo "::error::confirm_sha is empty. Re-running a previous run does not re-supply workflow_dispatch inputs -- dispatch a fresh run with confirm_sha=${{ github.sha }}."
             exit 1
           fi
-          if [ "$CONFIRM_SHA" != "${{ github.sha }}" ]; then
+          # A go-back names an older commit; the steps below check it instead.
+          if [ "$CONFIRM_SHA" != "${{ github.sha }}" ] && [ "$ALLOW_ROLLBACK" != "YES" ]; then
             echo "::error::confirm_sha ('$CONFIRM_SHA') does not match the checked-out commit ('${{ github.sha }}'). Pass the full 40-character SHA. Refusing to deploy."
             exit 1
           fi
@@ -131,6 +148,65 @@ jobs:
             echo "::error::release_digest must be a sha256 digest captured from staging."
             exit 1
           fi
+
+      - name: Verify Reviewed Schema Files Come Only With A Go-Back
+        env:
+          ALLOW_ROLLBACK: ${{ inputs.allow_rollback }}
+          REVIEWED_SCHEMA_FILES: ${{ inputs.reviewed_schema_files }}
+        run: |
+          if [ -n "$REVIEWED_SCHEMA_FILES" ] && [ "$ALLOW_ROLLBACK" != "YES" ]; then
+            echo "::error::reviewed_schema_files is only for allow_rollback=YES. Leave it empty."
+            exit 1
+          fi
+
+      # ── allow_rollback=YES only, before the approval (GOBACK-1, docs/current/GOBACK1_PLAN.md sections 3, 8, 9). ──
+      # git and GitHub only: no Azure session and no secret in this job. The person approving reads the summary.
+      - name: Checkout Source Code For A Go-Back
+        if: ${{ inputs.allow_rollback == 'YES' }}
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node For A Go-Back
+        if: ${{ inputs.allow_rollback == 'YES' }}
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Check The Older Commit Was Released For A Go-Back
+        if: ${{ inputs.allow_rollback == 'YES' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONFIRM_SHA: ${{ inputs.confirm_sha }}
+          MAIN_SHA: ${{ github.sha }}
+          REVIEWED_SCHEMA_FILES: ${{ inputs.reviewed_schema_files }}
+        run: node scripts/release-go-back.mjs released
+
+      - name: Install Locked Dependencies For A Go-Back
+        if: ${{ inputs.allow_rollback == 'YES' }}
+        run: npm ci
+
+      # Postgres 16 in a container on this runner, the image pinned by digest; each tree runs as its own role there.
+      - name: Compare The Two Database Trees For A Go-Back
+        id: compare
+        if: ${{ inputs.allow_rollback == 'YES' }}
+        env:
+          CONFIRM_SHA: ${{ inputs.confirm_sha }}
+          MAIN_SHA: ${{ github.sha }}
+          CATALOG_FILE: ${{ runner.temp }}/go-back-catalog.json
+          PG_IMAGE: public.ecr.aws/docker/library/postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+        run: node scripts/release-go-back.mjs compare
+
+      - name: Keep The Older Commit Catalog For The Production Job
+        if: ${{ inputs.allow_rollback == 'YES' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: go-back-catalog-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/go-back-catalog.json
+          if-no-files-found: error
+          retention-days: 1
 
   build-and-deploy:
     needs: [guard, launch]
@@ -169,6 +245,16 @@ jobs:
       RESOURCE_GROUP: ${{ secrets.AZURE_PRODUCTION_RESOURCE_GROUP }}
       CONTAINER_APP_NAME: app-ppbf-production
     steps:
+      # GOBACK-1 PR c1: `guard` checks a go-back; this job cannot carry one out until PR c2.
+      - name: Refuse A Go-Back Until It Can Be Carried Out
+        env:
+          ALLOW_ROLLBACK: ${{ inputs.allow_rollback }}
+        run: |
+          if [ "$ALLOW_ROLLBACK" = "YES" ]; then
+            echo "::error::allow_rollback=YES is checked before the approval but cannot be carried out yet (GOBACK-1 PR c2). Go back by hand: App Overwatch, az containerapp revision copy. Nothing was changed."
+            exit 1
+          fi
+
       # Full history: the rollback guard below asks whether the commit being
       # deployed is an ANCESTOR of the one production already runs, and the
       # default shallow clone cannot answer that.

@@ -305,7 +305,12 @@ const OMITTED: Record<SourceFile, Record<string, string>> = {
       'Replaced by "Refuse Promotion While The Gate Athlete Fixture May Be Live", which fails the job '
       + 'instead of reporting, so production is never offered while a gate credential may be live.',
   },
-  'deploy-production.yml': {},
+  'deploy-production.yml': {
+    // Lane GOBACK-1, PR c1 (OVERWATCH GO 7749264932, point 9).
+    'Refuse A Go-Back Until It Can Be Carried Out':
+      'deploy-production refuses allow_rollback=YES here until GOBACK-1 PR c2. This workflow never goes back: '
+      + '"Refuse A Re-Run, A Wrong Ref Or A Wrong Commit" refuses YES as the first step of both jobs.',
+  },
 };
 
 /**
@@ -315,6 +320,9 @@ const OMITTED: Record<SourceFile, Record<string, string>> = {
  * deploy-production's `guard` job, or to apply-migrations, fails this suite
  * until someone decides whether this workflow needs it too.
  */
+const GO_BACK_ONLY = 'A go-back step: it runs only with allow_rollback=YES. This workflow never goes back: '
+  + '"Refuse A Re-Run, A Wrong Ref Or A Wrong Commit" refuses YES as the first step of both jobs (lane GOBACK-1, PR c1).';
+
 const REPLACED: Record<string, { file: string; job: string; steps: Record<string, string> }> = {
   'deploy-production.yml guard': {
     file: 'deploy-production.yml',
@@ -327,6 +335,15 @@ const REPLACED: Record<string, { file: string; job: string; steps: Record<string
         'No counterpart, on purpose: there is no attestation. The run applies the migrations and the schema check verifies them.',
       'Verify supplied release digest format':
         '"Verify The Staged Digest Was Handed On", the same sha256 pattern applied to the staging job output.',
+      'Verify Reviewed Schema Files Come Only With A Go-Back':
+        'No counterpart: this workflow has no reviewed_schema_files input, and it refuses allow_rollback=YES '
+        + 'in "Refuse A Re-Run, A Wrong Ref Or A Wrong Commit" (lane GOBACK-1, PR c1).',
+      'Checkout Source Code For A Go-Back': GO_BACK_ONLY,
+      'Set up Node For A Go-Back': GO_BACK_ONLY,
+      'Check The Older Commit Was Released For A Go-Back': GO_BACK_ONLY,
+      'Install Locked Dependencies For A Go-Back': GO_BACK_ONLY,
+      'Compare The Two Database Trees For A Go-Back': GO_BACK_ONLY,
+      'Keep The Older Commit Catalog For The Production Job': GO_BACK_ONLY,
     },
   },
   'apply-migrations.yml apply': {
@@ -378,12 +395,14 @@ const FROZEN: Record<string, string> = {
   // Lane RUNNER-1, PR b3 (RUNNER1_PLAN_B.md, Q2 A): was 7ac9185a...; the only
   // change is `needs: [staging, launch]` and `runs-on` from the launch output.
   'production job header': '9c52154692d0804ce9bd3e828ef9e64ad5f9651c605cee1b0e746a9ab54d566a',
-  'staging: Refuse A Re-Run, A Wrong Ref Or A Wrong Commit': '36c3659904b636fb1b42fd435e89d136880e804cf34a589aa2de07d108dbc4cb',
+  // Lane GOBACK-1, PR c1: was 36c36599...; refuses allow_rollback=YES first, nothing else changed.
+  'staging: Refuse A Re-Run, A Wrong Ref Or A Wrong Commit': '1c1e4aad05eb712ef61d073fb97aaf155b15c9d01dec389f0d3e3401156a70f0',
   'staging: Verify The Checkout Is The Frozen Commit': '7d97d51267ee66fb7109f05a7c20457250d0ca82647ca3b315e617b564b5d7a8',
   'staging: Apply Staging Migrations': '3659ad062ce43c6ef9721dc50723dc2cddf5021dcee1275c14a1517975f0b9ed',
   'staging: Refuse Promotion While The Gate Athlete Fixture May Be Live': 'ab309b7c837d4badb5b0a7f6712a883d31eaa75c1b072b2d490b523a623da070',
   'staging: Say Whether The Staging Gate Ran': '4772b8f04643af15e6f7e2b6223277d98d792efd4edeb4427273dfa257b76afc',
-  'production: Refuse A Re-Run, A Wrong Ref Or A Wrong Commit': '36c3659904b636fb1b42fd435e89d136880e804cf34a589aa2de07d108dbc4cb',
+  // Lane GOBACK-1, PR c1: was 36c36599...; refuses allow_rollback=YES first, nothing else changed.
+  'production: Refuse A Re-Run, A Wrong Ref Or A Wrong Commit': '1c1e4aad05eb712ef61d073fb97aaf155b15c9d01dec389f0d3e3401156a70f0',
   'production: Verify The Staged Digest Was Handed On': 'be2771b43627ff52c12b39f1da879377162e582852816d7f12ad8550751c0caf',
   'production: Verify The Checkout Is The Frozen Commit': '7d97d51267ee66fb7109f05a7c20457250d0ca82647ca3b315e617b564b5d7a8',
   'production: Apply Production Migrations': '09d034ab01c0a7d64cc0e670b73c6d19bf6758e6c56f5dc6581c8466aa52a519',
@@ -586,7 +605,16 @@ describe('release-one-approval: a re-run changes nothing', () => {
     expect(guard).toMatch(/if \[ -z "\$CONFIRM_SHA" \]/);
     expect(guard).toMatch(/if \[ "\$CONFIRM_SHA" != "\$HEAD_SHA" \]/);
     expect(guard).toMatch(/if \[ "\$CONFIRM_PRODUCTION" != "production" \]/);
-    expect(guard.match(/^\s+exit 1$/gm)).toHaveLength(5);
+    expect(guard.match(/^\s+exit 1$/gm)).toHaveLength(6);
+  });
+
+  test('the guard refuses allow_rollback=YES before anything else: this workflow never goes back (GOBACK-1)', () => {
+    const guard = staging[0].text;
+    expect(guard).toMatch(/ALLOW_ROLLBACK: \$\{\{ inputs\.allow_rollback \}\}/);
+    const body = guard.slice(guard.indexOf('run: |'));
+    expect(body.split('\n').filter((l) => /^\s+if /.test(l))[0])
+      .toBe('          if [ "$ALLOW_ROLLBACK" = "YES" ]; then');
+    expect(body).toMatch(/if \[ "\$ALLOW_ROLLBACK" = "YES" \]; then\n\s+echo "::error::release-one-approval cannot go back[^\n]*\n\s+exit 1\n/);
   });
 });
 

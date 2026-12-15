@@ -1,0 +1,212 @@
+# go-back-check: the dry run of a go-back's database checks, on STAGING ONLY.
+#
+# Lane GOBACK-1, PR c1 (OVERWATCH GO 7749264932 on #2805, point 8). Before
+# deploy-production lets allow_rollback=YES through (PR c2), App Overwatch runs
+# this against staging: the same compare `guard` runs for a go-back, and the
+# same read-only check `build-and-deploy` will run against production, here
+# against staging's database. App Overwatch runs it; the lane does not.
+#
+# ITS LIMITS, each held by apps/web/src/server/pilot/releaseGoBack.test.ts:
+#   * Staging only. The resource group and the app are fixed in this file. No
+#     input chooses a database, an app or a resource group; the one input is
+#     the commit to compare, and the compare refuses anything but a full SHA.
+#   * It never reads a production credential, and names no production secret.
+#   * The `staging` environment and its credential, the same way
+#     apply-migrations.yml reaches staging (its launch job included). No new
+#     secret, no new environment.
+#   * The check is read only: schema-catalog-compare.mjs --check reads inside
+#     one READ ONLY transaction (statement timeout 30 s, lock timeout 5 s).
+#   * It deploys nothing and writes nothing: no deploy, no migration, no
+#     secret or setting changed. The compare runs on a throwaway Postgres in a
+#     container on GitHub's runner, not on staging.
+#
+# What it prints: the compare's stops and summary for <confirm_sha> against
+# main's newest, the catalog file's SHA-256, then staging against that file,
+# with the Postgres version of each. A stop that only a minor version explains
+# is a false stop; the run lists it, and App Overwatch reads it.
+
+name: go-back-check
+run-name: "go-back-check: staging, going back to ${{ inputs.confirm_sha }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_sha:
+        description: "The older commit a go-back would return to (full 40-character SHA). Staging is only read; nothing is changed."
+        required: true
+        type: string
+
+# id-token for the check job's and the launch job's Azure sign-in, as in
+# apply-migrations.yml; the compare job narrows itself to contents: read.
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: go-back-check
+  cancel-in-progress: false
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      catalog_sha256: ${{ steps.compare.outputs.catalog_sha256 }}
+    steps:
+      - name: Verify Running From Main
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::go-back-check runs from main only, not $REF. Nothing was changed."
+            exit 1
+          fi
+
+      - name: Checkout Source Code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Locked Dependencies
+        run: npm ci
+
+      # The same step as deploy-production's guard, the same image.
+      - name: Compare The Two Database Trees
+        id: compare
+        env:
+          CONFIRM_SHA: ${{ inputs.confirm_sha }}
+          MAIN_SHA: ${{ github.sha }}
+          CATALOG_FILE: ${{ runner.temp }}/go-back-catalog.json
+          PG_IMAGE: public.ecr.aws/docker/library/postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+        run: node scripts/release-go-back.mjs compare
+
+      - name: Keep The Older Commit Catalog For The Check
+        uses: actions/upload-artifact@v7
+        with:
+          name: go-back-catalog-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/go-back-catalog.json
+          if-no-files-found: error
+          retention-days: 1
+
+  check:
+    needs: [compare, launch]
+    environment: staging
+    # Where this job runs: the launch job at the end of this file, as in
+    # apply-migrations.yml. The database firewall admits only Azure.
+    runs-on: ${{ fromJSON(needs.launch.outputs.runs-on) }}
+    timeout-minutes: 20
+    env:
+      RESOURCE_GROUP: rg-ppbf-enterprise-staging
+      CONTAINER_APP_NAME: app-ppbf-staging
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Locked Dependencies
+        run: npm ci
+
+      - name: Fetch The Older Commit Catalog
+        uses: actions/download-artifact@v7
+        with:
+          name: go-back-catalog-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/go-back-catalog
+
+      - name: Authenticate via Azure OIDC
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # As apply-migrations.yml's "Resolve Database Connection", from the app
+      # named in this file: masked, and kept in this job's environment for the
+      # probe and the check.
+      - name: Resolve Staging Database Connection
+        run: |
+          CONN="$(az containerapp secret show \
+            --name "$CONTAINER_APP_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --secret-name azure-postgres-connection-string \
+            --query value -o tsv)"
+          test -n "$CONN"
+          echo "::add-mask::$CONN"
+          echo "AZURE_POSTGRES_CONNECTION_STRING=$CONN" >> "$GITHUB_ENV"
+
+      - name: Check The Database Is Reachable From This Runner
+        uses: ./.github/actions/db-preflight
+
+      - name: Check Staging Against The Older Commit Catalog
+        env:
+          CATALOG_FILE: ${{ runner.temp }}/go-back-catalog/go-back-catalog.json
+          CATALOG_SHA256: ${{ needs.compare.outputs.catalog_sha256 }}
+        run: DATABASE_URL="$AZURE_POSTGRES_CONNECTION_STRING" node scripts/release-go-back.mjs check
+
+  # Where `check` runs, as apply-migrations.yml's launch: a single-use runner
+  # inside Azure when the repository variable PPBF_AZURE_DB_RUNNER is 'true'
+  # and the run is from main, GitHub's runner otherwise. It declares no
+  # environment; the `staging` environment stays on `check`.
+  launch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    outputs:
+      runs-on: ${{ steps.azure.outputs.runs-on || '"ubuntu-latest"' }}
+    steps:
+      - name: Choose The Runner
+        id: route
+        env:
+          SWITCH: ${{ vars.PPBF_AZURE_DB_RUNNER }}
+        run: |
+          if [ "${SWITCH,,}" = "true" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            echo "azure=true" >> "$GITHUB_OUTPUT"
+            echo "check runs on a single-use runner in Azure."
+          else
+            echo "azure=false" >> "$GITHUB_OUTPUT"
+            echo "check runs on GitHub's runner (PPBF_AZURE_DB_RUNNER is not 'true', or this run is not from main)."
+          fi
+
+      - name: Checkout Source Code
+        if: steps.route.outputs.azure == 'true'
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Authenticate via Azure OIDC
+        if: steps.route.outputs.azure == 'true'
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Launch A Runner In Azure
+        id: azure
+        if: steps.route.outputs.azure == 'true'
+        uses: ./.github/actions/azure-runner-launch
+        with:
+          app-id: ${{ vars.PPBF_RUNNER_APP_ID }}
+          installation-id: ${{ vars.PPBF_RUNNER_INSTALLATION_ID }}
+
+      # Fail closed: a launch that reported success but named no runner must
+      # not quietly send check to GitHub's runner.
+      - name: Check A Runner Was Named
+        if: steps.route.outputs.azure == 'true'
+        env:
+          RUNS_ON: ${{ steps.azure.outputs.runs-on }}
+        run: test -n "$RUNS_ON"
