@@ -306,6 +306,38 @@ describe('the rollback guard reads the version that serves', () => {
     }
   });
 
+  test.each(guards)('$workflow: a state that is not text is refused, so it cannot write another value either', (g) => {
+    // c3 serves; a stale dispatch of c2 arrives. The newest version's health
+    // comes back as a list holding a line break. Written out as text, it
+    // would add REF_SHA= and REF_IMAGE= lines naming c2's image, and the guard
+    // would read "same image already running".
+    const forged = [`x\nREF_SHA=\nREF_IMAGE=acr.example/ppbf-frontend@${D.c2}`] as unknown as string;
+    const list = [v('r2', 2, ...SERVING, C.c3, D.c3), v('r3', 3, 'Processing', forged, null, D.x)];
+    const r = guard(g, list, 'r3', C.c2, D.c2);
+    expect(r.out).toMatch(/has a state that is not text\. Refusing/);
+    expect(r.out).not.toMatch(/Same image already running/);
+    expect(r.status).toBe(1);
+    // Control: the same list with a plain state is the silent rollback it is.
+    const plain = guard(g, [v('r2', 2, ...SERVING, C.c3, D.c3), v('r3', 3, 'Processing', 'None', null, D.x)], 'r3', C.c2, D.c2);
+    expect(plain.out).toMatch(/REFUSING A SILENT ROLLBACK/);
+    expect(plain.status).toBe(1);
+  });
+
+  test.each(guards)('$workflow: a newest version with no commit label here: the newest-version check says it cannot run', (g) => {
+    // c3 serves; the newest version carries no label, or a commit this
+    // repository does not have. The check is not skipped without a word.
+    for (const label of [null, NOT_HERE]) {
+      const list = [v('r2', 2, ...SERVING, C.c3, D.c3), v('r3', 3, 'Processing', 'None', label, D.x)];
+      const r = guard(g, list, 'r3', C.c4, D.c4);
+      expect(r.out).toMatch(/::warning::The newest version, r3 \(Processing\/None\), carries .* which is not a commit in this repository's history/);
+      expect(r.out).toMatch(/compared with  : r2 \(serving\)/);
+      expect(r.status).toBe(0);
+    }
+    // No warning when the newest is the serving one.
+    const one = guard(g, [v('r2', 2, ...SERVING, null, D.c3)], 'r2', C.c4, D.c4);
+    expect(one.out).not.toMatch(/The newest version, r2/);
+  });
+
   test('the whole answer is never asked for: the list query names six fields', () => {
     for (const g of guards) {
       const text = runOf(g.file, g.job, GUARD);

@@ -127,6 +127,11 @@ function main() {
       && [v.name, v.created, v.running, v.health, v.image, labelOf(v)].some((x) => typeof x === 'string' && /[\r\n]/.test(x))) {
       refuse('A field in the version list holds a line break. Refusing.');
     }
+    // A state is text or nothing. Anything else (a list, an object) would be
+    // written out as text below, line breaks and all.
+    if (v && typeof v === 'object' && [v.running, v.health].some((x) => x !== undefined && x !== null && typeof x !== 'string')) {
+      refuse('A version in the list has a state that is not text. Refusing.');
+    }
     if (!v || typeof v !== 'object' || typeof v.name !== 'string' || !v.name
       || typeof v.created !== 'string' || Number.isNaN(Date.parse(v.created))) {
       refuse('A version in the list has no name or no creation time. Refusing.', versions.filter((x) => x && typeof x === 'object'));
@@ -192,9 +197,11 @@ function main() {
   // newer release is still starting must not slip past).
   const newestSha = labelOf(newest);
   const newestState = `${newest.running ?? '-'}/${newest.health ?? '-'}`;
-  process.stdout.write(`REF_SOURCE=${source}\nREF_NAME=${ref.name}\nREF_IMAGE=${image}\nREF_SHA=${refSha}\n`
-    + `NEWEST_NAME=${newest.name}\nNEWEST_SHA=${newestSha}\nNEWEST_STATE=${newestState}\n`
-    + `WENT_BACK_FROM=${wentBackFrom}\n`);
+  const fields = [['REF_SOURCE', source], ['REF_NAME', ref.name], ['REF_IMAGE', image], ['REF_SHA', refSha],
+    ['NEWEST_NAME', newest.name], ['NEWEST_SHA', newestSha], ['NEWEST_STATE', newestState], ['WENT_BACK_FROM', wentBackFrom]];
+  // The last word on "one value cannot write another": every value, as written.
+  if (fields.some(([, value]) => /[\r\n]/.test(String(value)))) refuse('A value to be written holds a line break. Refusing.');
+  process.stdout.write(fields.map(([key, value]) => `${key}=${value}\n`).join(''));
 }
 
 // Importable for tests without reading stdin.

@@ -467,6 +467,12 @@ jobs:
                 exit 1
                 ;;
             esac
+          elif [ "$NEWEST_NAME" != "$REF_NAME" ] && [ "$NEWEST_SHA" != "$INCOMING_SHA" ]; then
+            # Not skipped without a word: the old guard warned when it could
+            # not check the commit it compared with, and so does this.
+            echo "::warning::The newest version, ${NEWEST_NAME} (${NEWEST_STATE}), carries ${NEWEST_SHA:-no PPBF_RELEASE_SHA}," \
+                 "which is not a commit in this repository's history, so this release cannot be checked for being older" \
+                 "than it. Proceeding on the serving version alone."
           fi
 
           if [ "$RUNNING_DIGEST" = "$INCOMING_DIGEST" ]; then

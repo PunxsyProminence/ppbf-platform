@@ -339,8 +339,9 @@ describe('unchanged: SHA checks, digest steps and environment lines', () => {
     { label: 'deploy-production: Verify release digest exists in ACR and was built from this commit', read: () => step(PRODUCTION, 'build-and-deploy', 'Verify release digest exists in ACR and was built from this commit').text, sha: 'b6c988a4ca431927ed3fcbb20e9ea98596123de64f643ba9c82f37f5758ecbb1' },
     // Lane GOBACK-1, PR a (OVERWATCH GO on #2799): was 2c1972ad...; reads the serving version from the
     // version list and refuses a release after a go-back, and still refuses a release older than the
-    // newest version unless allow_rollback=YES (releaseServingVersion.test.ts runs it).
-    { label: 'deploy-production: Refuse a Rollback Nobody Asked For', read: () => step(PRODUCTION, 'build-and-deploy', 'Refuse a Rollback Nobody Asked For').text, sha: '42990583a989914592d699839700347c0d756e97a8cf6f9443d4f8f820d88c37' },
+    // newest version unless allow_rollback=YES (releaseServingVersion.test.ts runs it). Since 42990583...:
+    // a warning when the newest version's label is not a commit here (fresh review of 5b7d5328..34dd6903).
+    { label: 'deploy-production: Refuse a Rollback Nobody Asked For', read: () => step(PRODUCTION, 'build-and-deploy', 'Refuse a Rollback Nobody Asked For').text, sha: 'f8781e74f083a9f866c58041caab623be66a981284c6b8973bad7dc1b0a3fb6d' },
     // Lane GOBACK-1, PR a: was 0a85efb1...; adds RELEASE_RUN and PPBF_RELEASE_RUN, nothing else.
     { label: 'deploy-production: Deploy Tested Digest to Azure Container App (Production)', read: () => step(PRODUCTION, 'build-and-deploy', 'Deploy Tested Digest to Azure Container App (Production)').text, sha: 'd7e4d60e3018c6bdbff7891b7e188fc856017ead4441d82e8b6cea66a0c46967' },
     // Lane GOBACK-1, PR a: was 2bff7384...; checks this run's PPBF_RELEASE_RUN first, then waits for Running 100 Healthy.
