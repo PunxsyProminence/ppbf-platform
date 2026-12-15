@@ -200,7 +200,8 @@ describe('DO blocks: what Postgres would run, and both ways where the reader can
     end $$;`]]);
     expect(stops(tree(BASE), loop("con.contype = 'c'"))).toEqual([]);
     expect(stops(tree(BASE), loop("con.contype in ('c', 'f')"))).toEqual([]);
-    for (const where of ["con.contype = 'u'", "(con.contype = 'c' or con.conname like '%_key')", "pg_get_constraintdef(con.oid) like '%a%'"]) {
+    // AND binds before OR: the last one also finds every constraint named %_key, keys included.
+    for (const where of ["con.contype = 'u'", "(con.contype = 'c' or con.conname like '%_key')", "pg_get_constraintdef(con.oid) like '%a%'", "con.contype = 'c' or con.conname like '%_key'"]) {
       const s = stops(tree(BASE), loop(where));
       expect(s.map((x) => x.rule)).toEqual(['cannot be read']);
       expect(s[0].detail).toMatch(/an EXECUTE whose effect on keys and columns cannot be read/);
