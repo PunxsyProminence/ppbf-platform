@@ -5,6 +5,7 @@ import { getCoachDisplayName } from '@/src/server/pilot/achievements';
 import { query, queryOne, withTransaction } from '@/src/server/pilot/db';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
+import { readClosedCards } from '@/src/server/pilot/drillClosedCard';
 
 // USA Boxing medical restriction gate (lane P22b): stubbed to "nothing on
 // file" so this suite keeps testing its own path; medicalRestrictions.pg.test.ts
@@ -35,6 +36,10 @@ jest.mock('@/src/server/pilot/achievements', () => {
   return { ...actual, getCoachDisplayName: jest.fn() };
 });
 
+// The closed card's lines (RH-1) are their own SQL, proven against real rows in
+// drillClosedCard.pg.test.ts; here only who is sent them, and what a failure does.
+jest.mock('@/src/server/pilot/drillClosedCard', () => ({ readClosedCards: jest.fn() }));
+
 jest.mock('@/src/server/pilot/db', () => ({
   query: jest.fn(),
   queryOne: jest.fn(),
@@ -50,8 +55,14 @@ const mockCoachName = getCoachDisplayName as jest.Mock;
 const mockQuery = query as jest.Mock;
 const mockQueryOne = queryOne as jest.Mock;
 const mockWithTransaction = withTransaction as jest.Mock;
+const mockReadClosedCards = readClosedCards as jest.Mock;
+const CLOSED_CARDS = {
+  cards: { 'asg-1': { contact_level: 'none', requires_coach_authorization: false, stop_rules: ['Stop when the guard drops.'], readiness_at_top: false, scale_levels: [], level_three_text: false } },
+  top: { every_drill: [{ text: 'Stop the drill for any injury.', contact_levels: null }], before_contact: [] },
+};
 
 beforeEach(() => {
+  mockReadClosedCards.mockResolvedValue(CLOSED_CARDS);
   // A transaction client returns the pg Result shape ({ rows }), unlike the
   // module's query() which returns the rows array directly.
   mockWithTransaction.mockImplementation(
@@ -442,7 +453,7 @@ describe('GET /api/pilot/progression/assignments: the shape of an issued workout
   test('with no assignments there is nothing to ask about: no shape read, an empty list', async () => {
     const { body } = await read('athlete', [], []);
 
-    expect(body).toEqual({ items: [], workouts: [] });
+    expect(body).toEqual({ items: [], workouts: [], closed_cards: CLOSED_CARDS });
     expect(mockQuery).toHaveBeenCalledTimes(1);
   });
 
@@ -462,8 +473,11 @@ describe('GET /api/pilot/progression/assignments: the shape of an issued workout
         steps: FAMILY_STEPS,
       },
     ]);
-    // Key for key what the athlete is sent, and nothing more.
-    expect(guardian.body).toEqual(athlete.body);
+    // Key for key what the athlete is sent, and nothing more: the closed
+    // card's lines (RH-1) are the athlete's alone.
+    const { closed_cards: athleteOnly, ...athleteRest } = athlete.body;
+    expect(athleteOnly).toEqual(CLOSED_CARDS);
+    expect(guardian.body).toEqual(athleteRest);
     expect(JSON.stringify(guardian.body)).not.toContain('acct-coach');
     expect(JSON.stringify(guardian.body)).not.toContain('account_id');
   });
@@ -522,6 +536,49 @@ describe('GET /api/pilot/progression/assignments: the shape of an issued workout
     } finally {
       consoleError.mockRestore();
     }
+  });
+
+  describe("the closed card's lines (RH-1): the athlete's alone", () => {
+    test("the athlete is sent them, read once for this read's own assignments in the session's organization", async () => {
+      const { res, body } = await read('athlete', ASSIGNMENTS, STEP_ROWS);
+
+      expect(res.status).toBe(200);
+      expect(body.closed_cards).toEqual(CLOSED_CARDS);
+      expect(mockReadClosedCards).toHaveBeenCalledTimes(1);
+      const [organizationId, work] = mockReadClosedCards.mock.calls[0];
+      expect(organizationId).toBe('org-1');
+      expect((work as Array<{ assignment_id: string }>).map((item) => item.assignment_id)).toEqual(['asg-loose', 'asg-2', 'asg-1', 'asg-3']);
+    });
+
+    test("a guardian's answer is the same keys as before, and the read never runs for them", async () => {
+      const { body } = await read('parent', ASSIGNMENTS, STEP_ROWS);
+
+      expect(Object.keys(body).sort()).toEqual(['items', 'workouts']);
+      expect(mockReadClosedCards).not.toHaveBeenCalled();
+    });
+
+    test('staff are not sent them and the read never runs for them', async () => {
+      for (const role of ['coach', 'organization_admin'] as const) {
+        const { body } = await read(role, ASSIGNMENTS, STEP_ROWS);
+        expect(body).not.toHaveProperty('closed_cards');
+      }
+      expect(mockReadClosedCards).not.toHaveBeenCalled();
+    });
+
+    test('a read that fails never fails the list: the answer says null, and the work is all there', async () => {
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        mockReadClosedCards.mockRejectedValueOnce(new Error('relation does not exist'));
+        const { res, body } = await read('athlete', ASSIGNMENTS, STEP_ROWS);
+
+        expect(res.status).toBe(200);
+        expect(body.closed_cards).toBeNull();
+        expect((body.items as unknown[]).length).toBe(4);
+        expect((body.workouts as unknown[]).length).toBe(1);
+      } finally {
+        consoleError.mockRestore();
+      }
+    });
   });
 
   test('two workouts come back in the order the read gave them, each with its own steps', async () => {

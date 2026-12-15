@@ -267,15 +267,18 @@ test('ATHLETE: the REAL assignment read still returns the work assigned to them'
   await expect(response.json()).resolves.toEqual({
     items: [{ assignment_id: 'assignment-1', athlete_id: 'ath-1', drill_name: 'Jump rope', assigned_by_name: 'Coach Jo Rivera' }],
     workouts: [],
+    // The closed workout cards' lines (lane RH-1), read for an athlete only: this
+    // database answers that read with nothing, so there are no lines and no rules.
+    closed_cards: { cards: {}, top: { every_drill: [], before_contact: [] } },
   });
   // The real getAthleteAssignments ran: it asked the assignments table, and
   // it asked inside this athlete's own organization.
   const [sql, params] = mockQuery.mock.calls[0];
   expect(sql).toContain('pilot.drill_assignments');
   expect(params).toEqual(expect.arrayContaining(['org-1', 'ath-1']));
-  // Its single-row reads are the guard's live-row check and the coach-name
-  // read, both in the same org.
-  expect(mockQueryOne).toHaveBeenCalledTimes(2);
+  // Its single-row reads are the guard's live-row check, the coach-name read
+  // and the closed cards' one statement (RH-1), all in the same org.
+  expect(mockQueryOne).toHaveBeenCalledTimes(3);
   const [guardSql, guardParams] = mockQueryOne.mock.calls[0];
   expect(guardSql).toContain('pilot.athletes');
   expect(guardSql).toContain('deleted_at is null');
@@ -283,4 +286,7 @@ test('ATHLETE: the REAL assignment read still returns the work assigned to them'
   const [nameSql, nameParams] = mockQueryOne.mock.calls[1];
   expect(nameSql).toContain('pilot.accounts');
   expect(nameParams).toEqual(['org-1', 'coach-1']);
+  const [cardsSql, cardsParams] = mockQueryOne.mock.calls[2];
+  expect(cardsSql).toContain('pilot.drill_assignments');
+  expect(cardsParams).toEqual(expect.arrayContaining(['org-1']));
 });

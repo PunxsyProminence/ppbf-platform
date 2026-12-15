@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import React, { type FormEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
+import React, { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import AnnouncementBanner from './AnnouncementBanner';
 import AthleteAchievements from './AthleteAchievements';
@@ -18,7 +18,6 @@ import { SESSION_TYPES, SESSION_TYPE_QUESTION, type SessionType } from '@/src/sh
 import SparringSymptomCheck from './SparringSymptomCheck';
 import Chalkboard from './Chalkboard';
 import GymWallModule from './GymWallModule';
-import StepNotes from './IssuedWorkoutStepNotes';
 import WorkAxis from './WorkAxis';
 import OnTheFloorFamilyLine from './OnTheFloorFamilyLine';
 import PersonalGoalBoard from './PersonalGoalBoard';
@@ -45,10 +44,16 @@ import { allTrackIds, trackManifests, type TrackID } from './trackAssignments';
 import { cx } from './uiStyles';
 import useGymSound from './useGymSound';
 import DrillDetail from './drills/DrillDetail';
+import DrillLevels, { type ClosedState, WorkoutTopRules, drillLevels } from './drills/DrillLevels';
+import { readAssignmentInstruction } from './drills/drillInstructionRead';
+import { type DrillLevelState, useDrillLevelState } from './drills/useDrillLevelState';
+import { hasLevelThree } from '@/src/lib/drillLevels';
+import { readOpenWorkCards, rememberOpenWorkCards } from '@/src/lib/openWorkCards';
+import type { ClosedCards } from '@/src/server/pilot/drillClosedCard';
 import { fromAthleteDrillDetail, type DrillDetailView } from './drills/drillDetailView';
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
-import { humanizeContactLevel } from '@/src/lib/drillPresentation';
+import { humanizeContactLevel, scaleLevelName } from '@/src/lib/drillPresentation';
 import { formatGymDateTime, formatGymStamp, formatGymTimeOfDay, gymDayIso } from '@/src/lib/gymTime';
 import { templateSectionWords } from '@/src/lib/sessionScriptWords';
 import {
@@ -299,40 +304,141 @@ function progressionLink(assignmentId: string, intent: 'instruction' | 'log'): s
   return `/athlete/progression-intelligence?assignment=${encodeURIComponent(assignmentId)}&intent=${intent}`;
 }
 
+/** The closed card's lines, as the athlete's assignments answer sends them (RH-1). A missing or unreadable key is not read. */
+function closedCardsFrom(data: Record<string, unknown>): ClosedCards | null {
+  const value = data.closed_cards as ClosedCards | null | undefined;
+  if (!value || typeof value !== 'object' || typeof value.cards !== 'object' || value.cards === null || !value.top
+    || !Array.isArray(value.top.every_drill) || !Array.isArray(value.top.before_contact)) return null;
+  return value;
+}
+
 /**
- * One piece of open work on the Floor. Every figure is the coach's, drawn only
- * when they set it. `step` is set when the work is a step of an issued
- * workout: the card then says its step number and what the template says
- * beside the step, and its two links name the step, so two steps on the same
- * drill are not two links with one name.
+ * The Floor's open work, every card starting closed and opening in place (lane
+ * RH-1). The list holds each card's open level and its drill, keyed by the
+ * assignment, so a card stays open across a re-read of the list, and the open
+ * levels are kept for this athlete while they step out to the Progress page
+ * and back (openWorkCards.ts). The gym's rules and the re-warm line are said
+ * once, above every card.
  */
-function FloorWorkCard({ work, step }: { work: CoachWorkItem; step: IssuedWorkoutStepView | null }) {
+function FloorWorkList({ athleteId, work, workouts, closed }: {
+  athleteId: string;
+  work: CoachWorkItem[];
+  workouts: IssuedWorkoutView[];
+  closed: ClosedCards | null;
+}) {
+  const readDrill = useCallback((assignmentId: string, signal: AbortSignal) => readAssignmentInstruction(assignmentId, signal), []);
+  const remember = useCallback((open: Record<string, number>) => rememberOpenWorkCards(athleteId, open), [athleteId]);
+  const levels = useDrillLevelState(readDrill, () => readOpenWorkCards(athleteId), remember);
+  const card = (key: string, assignment: CoachWorkItem, step: IssuedWorkoutStepView | null) => (
+    <FloorWorkCard key={key} work={assignment} step={step} closed={closed} levels={levels} />
+  );
+  return (
+    <>
+      <WorkoutTopRules top={closed ? closed.top : null} />
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-[var(--s4)]">
+        {/* An issued workout template keeps its shape here too (lane
+            P7c): ONE panel across the grid holding its name, a block
+            name wherever the block changes, and its open steps in
+            the coach's order. Only OPEN work is on the Floor, so the
+            panel says how many of the workout's steps that is; the
+            total is every step of the workout, which the assignments
+            answer sends whatever their status. */}
+        {sectionAssignedWork(work, workouts).map((section) => {
+          if (section.kind === 'assignment') return card(section.key, section.assignment, null);
+          const total = section.workout.steps.length;
+          return (
+            <div key={section.key} className={`${PANEL} md:col-span-2`} data-testid="floor-issued-workout-panel">
+              <div data-testid="floor-issued-workout">
+                <p className="t-eyebrow">Workout</p>
+                <h4 className="mt-[var(--s2)] text-[length:var(--t-lg)] font-bold text-[color:var(--bone-100)]">
+                  {section.workout.template_name}
+                </h4>
+                <p className="t-muted mt-[var(--s2)]">
+                  {section.stepCount === total
+                    ? `${total === 1 ? '1 step' : `${total} steps`} to do, in this order`
+                    : `${section.stepCount} of ${total} steps still to do, in this order`}
+                </p>
+              </div>
+              <div className="mt-[var(--s4)] grid grid-cols-1 md:grid-cols-2 gap-[var(--s4)]">
+                {section.parts.map((part) => (part.kind === 'block' ? (
+                  <h5 key={part.key} className="t-label md:col-span-2">
+                    {templateSectionWords(part.block)}
+                  </h5>
+                ) : card(part.key, part.assignment, part.step)))}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+/**
+ * One piece of open work on the Floor (RH-1). Closed: the step, the name, the
+ * time or reps, the contact level as the coach entered it (and the drill's or
+ * the chosen scale level's where it differs, named), the sign-off and the
+ * drill's own stop rules. "Do it" opens what to train from, with the dose and
+ * Log completion; "Fix it, scale it" opens errors, corrections, what to avoid
+ * and the other scale levels. Every figure is the coach's, drawn only when
+ * they set it. Opening reads the drill once; reading records nothing.
+ */
+function FloorWorkCard({ work, step, closed, levels }: {
+  work: CoachWorkItem;
+  step: IssuedWorkoutStepView | null;
+  closed: ClosedCards | null;
+  levels: DrillLevelState;
+}) {
   const name = work.drill_display_name || work.drill_name;
   const label = step ? `Step ${step.ordinal}, ${name}` : name;
-  // Under a workout and its block the drill's heading is one level further down.
-  const WorkHeading = step ? 'h6' : 'h4';
-  // Its details are only what the row already carries -- the assigned drill's
-  // own row, read as every other assignment surface reads it, or what the
-  // coach typed when there is no drill. Nothing is fetched or filled in. Each
-  // card opens on its own, so two can be read side by side (N5-03-Q1 A).
-  const [open, setOpen] = useState(false);
-  const detailsId = useId();
+  const key = work.assignment_id;
+  const freeText = step?.free_text_step === true || !work.drill_id;
+  const lines = closed?.cards[key];
+  const closedState: ClosedState = freeText ? { shape: 'free_text' }
+    : closed === null ? { shape: 'not_read' }
+      : lines ? { shape: 'lines', lines } : { shape: 'no_instruction' };
+  const chosenScale = step?.scale_level ?? null;
+  const scaleLines = lines?.scale_levels.map((level) => ({ level: level.level, isStartingPoint: level.is_starting_point })) ?? [];
+  const levelThree = closedState.shape === 'lines' ? hasLevelThree(closedState.lines.level_three_text, scaleLines, chosenScale)
+    : closedState.shape === 'not_read';
+  const amount = [
+    work.duration_minutes != null ? `${work.duration_minutes} min` : null,
+    work.rep_count != null ? `${work.rep_count} reps` : null,
+  ].filter(Boolean).join(' · ') || null;
+  // The step's own contact level, as the coach entered it; the drill's, or the chosen level's, beside it where different.
+  const chosenContact = lines?.scale_levels.find((level) => level.level === chosenScale)?.contact_level;
+  const contact = step?.free_text_step ? <p>Contact level: not set</p> : (
+    <>
+      {step && <p>Contact: {humanizeContactLevel(step.contact_level)}</p>}
+      {lines && (!step || lines.contact_level !== step.contact_level) && (
+        <p>{step ? "Drill's contact level" : 'Contact'}: {humanizeContactLevel(lines.contact_level)}</p>
+      )}
+      {step && chosenScale && chosenContact && chosenContact !== step.contact_level && (
+        <p>Contact at {scaleLevelName(chosenScale)}: {humanizeContactLevel(chosenContact)}</p>
+      )}
+    </>
+  );
+  // Rules stand at the top for this drill: its own re-warm line, or a gym rule that covers any contact level
+  // the card shows (the step's, the drill's, the chosen scale level's). Another drill's re-warm line does not count.
+  const shownContact = [step && !step.free_text_step ? step.contact_level : null, lines?.contact_level, chosenContact]
+    .filter((level): level is string => typeof level === 'string');
+  const gymRulesApply = lines !== undefined && (lines.readiness_at_top
+    || [...(closed?.top.every_drill ?? []), ...(closed?.top.before_contact ?? []).filter((line) => line.from_gym)]
+      .some((rule) => !rule.contact_levels || rule.contact_levels.some((level) => shownContact.includes(level))));
   const description = [work.drill_display_description, work.drill_description]
     .map((text) => (text ?? '').trim())
     .find((text) => text !== '') ?? '';
   const cues = (work.drill_cues ?? []).filter((cue): cue is string => typeof cue === 'string' && cue.trim() !== '');
-  const hasDetails = description !== '' || cues.length > 0;
-  return (
-    <div className="mat-leather--raised min-w-0 rounded-[var(--r-lg)] p-[var(--s4)] space-y-[var(--s4)]">
-      <div className="flex items-start justify-between gap-[var(--s4)]">
-        <div className="min-w-0">
-          {step && <p className="t-label">Step {step.ordinal}</p>}
-          <WorkHeading className="text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">{name}</WorkHeading>
-        </div>
-        <span className="t-label">{work.status.replaceAll('_', ' ')}</span>
-      </div>
-      {step && <StepNotes step={step} />}
+  const read = levels.readOf(key);
+  const { startRead: startLevelRead } = levels;
+  const startRead = useCallback(() => startLevelRead(key), [startLevelRead, key]);
+  const doIt = (
+    <>
       <dl className="grid grid-cols-2 gap-[var(--s3)] text-[length:var(--t-md)]">
+        <div>
+          <dt className="t-label">Status</dt>
+          <dd className="t-data mt-[var(--s2)]">{work.status.replaceAll('_', ' ')}</dd>
+        </div>
         {work.rep_count != null && (
           <div>
             <dt className="t-label">Reps</dt>
@@ -358,59 +464,39 @@ function FloorWorkCard({ work, step }: { work: CoachWorkItem; step: IssuedWorkou
           </div>
         )}
       </dl>
-      {hasDetails && (
-        <div>
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-controls={open ? detailsId : undefined}
-            aria-label={`${open ? 'Hide details' : 'Show details'}: ${label}`}
-            onClick={() => setOpen((was) => !was)}
-            className="btn btn--kiosk btn--ghost"
-          >
-            {open ? 'Hide details' : 'Show details'}
-          </button>
-          {open && (
-            <div id={detailsId} className="mt-[var(--s3)] space-y-[var(--s3)] t-body break-words [overflow-wrap:anywhere]">
-              {description !== '' && (
-                <div>
-                  <p className="t-label">What it is for</p>
-                  <p className="mt-[var(--s2)] whitespace-pre-line">{description}</p>
-                </div>
-              )}
-              {cues.length > 0 && (
-                <div>
-                  <p className="t-label">Coaching cues</p>
-                  <ul className="mt-[var(--s2)] list-disc pl-[var(--s5)] space-y-[var(--s1)]">
-                    {cues.map((cue, index) => (
-                      <li key={`${index}:${cue}`}>{cue}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-      <div className="flex flex-wrap gap-[var(--s3)]">
-        {work.drill_id ? (
-          <Link
-            href={progressionLink(work.assignment_id, 'instruction')}
-            aria-label={`Open drill: ${label}`}
-            className="btn btn--kiosk btn--ghost"
-          >
-            Open drill
-          </Link>
-        ) : null}
-        <Link
-          href={progressionLink(work.assignment_id, 'log')}
-          aria-label={`Log completion: ${label}`}
-          className="btn btn--kiosk"
-        >
+      {chosenScale && <p className="t-body">Scale: {scaleLevelName(chosenScale)}</p>}
+      {/* No step note: an athlete is not sent one (STEPNOTE-1; Overwatch change 10 on #2798). */}
+      <div>
+        <Link href={progressionLink(work.assignment_id, 'log')} aria-label={`Log completion: ${label}`} className="btn btn--kiosk">
           Log completion
         </Link>
       </div>
+    </>
+  );
+  const fullPage = work.drill_id ? (
+    <div>
+      <Link href={progressionLink(work.assignment_id, 'instruction')} aria-label={`Open drill: ${label}`} className="btn btn--kiosk btn--ghost">
+        Open drill
+      </Link>
     </div>
+  ) : null;
+  return (
+    <DrillLevels
+      label={label}
+      name={name}
+      stepNumber={step ? step.ordinal : null}
+      headingLevel={step ? 'h6' : 'h4'}
+      amount={amount}
+      contact={contact}
+      closed={closedState}
+      gymRulesApply={gymRulesApply}
+      levels={drillLevels({ purpose: description, cues, doIt, fullPage, chosenScale }, read, levelThree, 'athlete', startRead, closedState.shape !== 'not_read')}
+      depth={levels.depthOf(key)}
+      onDepth={(depth) => levels.setDepth(key, depth)}
+      read={read}
+      onRead={startRead}
+      needsRead={!freeText && closedState.shape !== 'no_instruction'}
+    />
   );
 }
 
@@ -1406,6 +1492,8 @@ export default function AthleteWorkspace() {
   // The issued workouts the open work is steps of (lane P7c), as the same
   // read sends them beside the items.
   const [coachWorkouts, setCoachWorkouts] = useState<IssuedWorkoutView[]>([]);
+  // The closed cards' lines (RH-1); null when the answer did not carry them readably.
+  const [coachClosedCards, setCoachClosedCards] = useState<ClosedCards | null>(null);
   const [assignedWorkLoading, setAssignedWorkLoading] = useState(true);
   // The athlete the shown assigned work was read for (null: nothing shown).
   const assignedWorkReadOnceRef = useRef<string | null>(null);
@@ -2064,7 +2152,7 @@ export default function AthleteWorkspace() {
       );
       if (!response.ok) throw new Error('Your assigned work did not load.');
 
-      const data = (await response.json()) as { items?: CoachWorkItem[]; workouts?: unknown };
+      const data = (await response.json()) as { items?: CoachWorkItem[]; workouts?: unknown } & Record<string, unknown>;
       // A late answer for an earlier read or another athlete is dropped.
       if (signal?.aborted) return;
       // Read before either is set. Workouts the Floor cannot read are a failed
@@ -2079,6 +2167,7 @@ export default function AthleteWorkspace() {
       }
       setOpenCoachWork((data.items ?? []).filter((item) => isOpenCoachWork(item.status)));
       setCoachWorkouts(workouts);
+      setCoachClosedCards(closedCardsFrom(data));
       setAssignedWorkError(null);
       assignedWorkReadOnceRef.current = backendAthleteId;
     } catch (error) {
@@ -4467,48 +4556,8 @@ export default function AthleteWorkspace() {
                   drill opener, one log form, one place a completion is
                   written. Open drill writes nothing; Log completion opens the
                   form, and only its Save writes. */}
-              {!assignedWorkLoading && !assignedWorkError && openCoachWork.length > 0 && (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-[var(--s4)]">
-                  {/* An issued workout template keeps its shape here too (lane
-                      P7c): ONE panel across the grid holding its name, a block
-                      name wherever the block changes, and its open steps in
-                      the coach's order. The panel is the ground its text is
-                      read against, and its edge is where the workout ends.
-                      Only OPEN work is on the Floor, so the panel says how
-                      many of the workout's steps that is; the total is every
-                      step of the workout, which the assignments answer sends
-                      whatever their status. */}
-                  {sectionAssignedWork(openCoachWork, coachWorkouts).map((section) => {
-                    if (section.kind === 'assignment') {
-                      return <FloorWorkCard key={section.key} work={section.assignment} step={null} />;
-                    }
-                    const total = section.workout.steps.length;
-                    return (
-                      <div key={section.key} className={`${PANEL} md:col-span-2`} data-testid="floor-issued-workout-panel">
-                        <div data-testid="floor-issued-workout">
-                          <p className="t-eyebrow">Workout</p>
-                          <h4 className="mt-[var(--s2)] text-[length:var(--t-lg)] font-bold text-[color:var(--bone-100)]">
-                            {section.workout.template_name}
-                          </h4>
-                          <p className="t-muted mt-[var(--s2)]">
-                            {section.stepCount === total
-                              ? `${total === 1 ? '1 step' : `${total} steps`} to do, in this order`
-                              : `${section.stepCount} of ${total} steps still to do, in this order`}
-                          </p>
-                        </div>
-                        <div className="mt-[var(--s4)] grid grid-cols-1 md:grid-cols-2 gap-[var(--s4)]">
-                          {section.parts.map((part) => (part.kind === 'block' ? (
-                            <h5 key={part.key} className="t-label md:col-span-2">
-                              {templateSectionWords(part.block)}
-                            </h5>
-                          ) : (
-                            <FloorWorkCard key={part.key} work={part.assignment} step={part.step} />
-                          )))}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+              {!assignedWorkLoading && !assignedWorkError && openCoachWork.length > 0 && backendAthleteId && (
+                <FloorWorkList key={backendAthleteId} athleteId={backendAthleteId} work={openCoachWork} workouts={coachWorkouts} closed={coachClosedCards} />
               )}
 
               {/* AN EMPTY FLOOR IS THE HERO, not a footnote. On the day an
