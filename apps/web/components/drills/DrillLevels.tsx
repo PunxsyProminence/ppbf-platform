@@ -32,9 +32,11 @@ import {
   DrillListSection,
   DrillScaleLevel,
   DrillTextSection,
+  DraftMark,
   StopRuleList,
 } from './DrillDetail';
 import type { DrillDetailView, DrillStopRuleView } from './drillDetailView';
+import type { DrillMarkedField } from '@/src/server/pilot/drillLibraryV3';
 
 /** The words of the athlete Progress page, where the same read is made. */
 export const LOADING_THE_DRILL = 'Loading the drill…';
@@ -47,6 +49,28 @@ export const TOP_NOT_READ = 'The stop rules for every drill could not be read.';
 /** Overwatch change 1 on #2798: never deny the gym's rules standing above the card. */
 export const NONE_OF_ITS_OWN = 'No stop rules of its own. The ones at the top apply to it.';
 export const AUTHORIZATION_REQUIRED = 'Coach authorization required';
+/** The coach's page says the same without sending a coach to their coach (PR b). */
+export const NO_LIBRARY_INSTRUCTIONS_COACH = 'There are no library instructions for this drill.';
+export const CLOSED_LINES_NOT_READ_COACH = 'The stop rules for this drill, and whether it needs coach authorization, could not be read.';
+
+/** The closed lines as a read answers them; a missing or unreadable value is not read (null). */
+export function closedCardsFrom(raw: unknown): ClosedCards | null {
+  const value = raw as ClosedCards | null | undefined;
+  if (!value || typeof value !== 'object' || typeof value.cards !== 'object' || value.cards === null || !value.top
+    || !Array.isArray(value.top.every_drill) || !Array.isArray(value.top.before_contact)) return null;
+  return value;
+}
+
+/**
+ * Whether rules at the top stand for this card: its own re-warm line, or a gym
+ * rule covering any contact level the card shows. Another drill's re-warm line
+ * does not count.
+ */
+export function gymRulesApplyTo(lines: ClosedCardLines | undefined, top: ClosedCards['top'] | undefined, shownContact: readonly string[]): boolean {
+  return lines !== undefined && (lines.readiness_at_top
+    || [...(top?.every_drill ?? []), ...(top?.before_contact ?? []).filter((line) => line.from_gym)]
+      .some((rule) => !rule.contact_levels || rule.contact_levels.some((level) => shownContact.includes(level))));
+}
 
 /** What the closed card knows before anything is opened. */
 export type ClosedState =
@@ -77,7 +101,7 @@ export interface DrillLevelsProps {
   label: string;
   name: string;
   stepNumber: number | null;
-  headingLevel: 'h4' | 'h6';
+  headingLevel: 'h4' | 'h5' | 'h6';
   /** Time or reps, as the coach set them; null draws nothing. */
   amount: string | null;
   /** The contact line(s) of the closed card. */
@@ -93,12 +117,13 @@ export interface DrillLevelsProps {
   read: DrillRead;
   onRead: () => void;
   needsRead: boolean;
+  audience?: 'athlete' | 'coach';
 }
 
 const BODY = 't-body break-words [overflow-wrap:anywhere]';
 
 export default function DrillLevels(props: DrillLevelsProps) {
-  const { label, name, stepNumber, headingLevel: Heading, amount, contact, closed, gymRulesApply, levels, depth, onDepth, read, onRead, needsRead } = props;
+  const { label, name, stepNumber, headingLevel: Heading, amount, contact, closed, gymRulesApply, levels, depth, onDepth, read, onRead, needsRead, audience = 'athlete' } = props;
   const contentId = useId();
 
   // Read once, on the first opening, and again only on "Try again".
@@ -116,7 +141,7 @@ export default function DrillLevels(props: DrillLevelsProps) {
       <div className={`${BODY} space-y-[var(--s2)]`}>
         {amount && <p>{amount}</p>}
         {contact}
-        <ClosedSafety closed={closed} gymRulesApply={gymRulesApply} />
+        <ClosedSafety closed={closed} gymRulesApply={gymRulesApply} audience={audience} />
       </div>
       {offered.length > 0 && (
         <div className="flex flex-wrap gap-[var(--s3)]">
@@ -148,16 +173,21 @@ export default function DrillLevels(props: DrillLevelsProps) {
   );
 }
 
-function ClosedSafety({ closed, gymRulesApply }: { closed: ClosedState; gymRulesApply: boolean }) {
+function ClosedSafety({ closed, gymRulesApply, audience }: { closed: ClosedState; gymRulesApply: boolean; audience: 'athlete' | 'coach' }) {
   if (closed.shape === 'free_text') return null;
-  if (closed.shape === 'no_instruction') return <p>{NO_LIBRARY_INSTRUCTIONS}</p>;
-  if (closed.shape === 'not_read') return <p>{CLOSED_LINES_NOT_READ}</p>;
+  if (closed.shape === 'no_instruction') return <p>{audience === 'coach' ? NO_LIBRARY_INSTRUCTIONS_COACH : NO_LIBRARY_INSTRUCTIONS}</p>;
+  if (closed.shape === 'not_read') return <p>{audience === 'coach' ? CLOSED_LINES_NOT_READ_COACH : CLOSED_LINES_NOT_READ}</p>;
   const { lines } = closed;
   return (
     <>
       {lines.requires_coach_authorization && <p className="font-semibold">{AUTHORIZATION_REQUIRED}</p>}
       {lines.stop_rules.length > 0 ? (
-        <StopRuleList heading={DRILL_WORDS.stopRules} rules={ruleViews(lines.stop_rules, 'drill')} />
+        <StopRuleList
+          heading={DRILL_WORDS.stopRules}
+          rules={ruleViews(lines.stop_rules, 'drill')}
+          // The coach's card only: the AI-draft mark DrillDetail puts beside the list (OD-2026-11-19-012).
+          mark={lines.stop_rules_draft !== undefined ? <DraftMark state={lines.stop_rules_draft} /> : null}
+        />
       ) : (
         <p>{gymRulesApply ? NONE_OF_ITS_OWN : DRILL_WORDS.noStopRules}</p>
       )}
@@ -196,6 +226,8 @@ export interface RowFacts {
   /** The link to the full drill page; null when there is none. */
   fullPage: ReactNode;
   chosenScale: string | null;
+  /** Level 3's own lines that need no drill (the coach's sheet fields); level 3 opens for them alone. */
+  fixIt?: ReactNode;
 }
 
 /**
@@ -217,11 +249,17 @@ export function drillLevels(
   const purpose = row.purpose.trim() !== '' ? row.purpose : view?.purpose ?? '';
   const cues = row.cues.length > 0 ? row.cues : view?.cues ?? [];
   const { setup, equipment } = view ? setupAndEquipment(view.setup, view.equipment, view.id, view.coach?.lineageId) : { setup: null, equipment: null };
+  // DrillDetail's rule: equipment shown from the setup column is marked as setup.
+  const equipmentKey: DrillMarkedField = view && !view.equipment.trim() && setup === null && view.setup.trim() ? 'standard_setup' : 'equipment_needed';
   const steps = view ? executionSteps(view.execution) : [];
   const shownScale = view ? levelTwoScale(view.scaleLevels, row.chosenScale) : null;
   const scale = view?.scaleLevels.find((level) => level.level === shownScale) ?? null;
   const readiness = view?.stopRules.filter((rule) => rule.kind === 'warmup_decay') ?? [];
   const written = (text: string | undefined) => (text && !isNotWritten(text) ? listItems(text) : null);
+  // The coach's AI-draft marks, as DrillDetail draws them: only on a labelled version, never for an athlete.
+  const drafts = audience === 'coach' && view?.coach?.fieldDrafts.labelled === true ? view.coach.fieldDrafts : null;
+  const mark = (key: DrillMarkedField) => (drafts ? <DraftMark state={drafts.fields[key]} /> : null);
+  const scaleMark = (level: string) => (drafts ? <DraftMark state={drafts.scaleLevels[level]} /> : null);
 
   const status = read.status === 'loading'
     ? <p className="working">{LOADING_THE_DRILL}</p>
@@ -234,7 +272,7 @@ export function drillLevels(
       )
       // It answered, with nothing to open: said, never shown as a drill with nothing written.
       : read.status === 'ready' && view === null
-        ? <p className="t-body">{NO_LIBRARY_INSTRUCTIONS}</p>
+        ? <p className="t-body">{audience === 'coach' ? NO_LIBRARY_INSTRUCTIONS_COACH : NO_LIBRARY_INSTRUCTIONS}</p>
         : null;
   // The closed card could not say these; the drill read can.
   const ownRules = view?.stopRules.filter((rule) => rule.origin === 'drill' && rule.kind !== 'warmup_decay') ?? [];
@@ -242,7 +280,7 @@ export function drillLevels(
   const recovered = !closedLinesRead && view ? (
     <>
       {view.requiresCoachAuthorization && <p className="t-body font-semibold">{AUTHORIZATION_REQUIRED}</p>}
-      {ownRules.length > 0 && <StopRuleList heading={DRILL_WORDS.stopRules} rules={ownRules} />}
+      {ownRules.length > 0 && <StopRuleList heading={DRILL_WORDS.stopRules} rules={ownRules} mark={mark('stop_rules')} />}
       {gymRules.length > 0 && <StopRuleList heading={DRILL_WORDS.everyDrill} rules={gymRules} />}
     </>
   ) : null;
@@ -253,37 +291,38 @@ export function drillLevels(
   const bad = written(view?.bad);
   const two = (
     <>
-      {purpose.trim() !== '' && <DrillTextSection heading={DRILL_WORDS.purpose} text={purpose} />}
+      {purpose.trim() !== '' && <DrillTextSection heading={DRILL_WORDS.purpose} text={purpose} mark={mark('purpose')} />}
       {status}
       {recovered}
-      {setup && <DrillTextSection heading={DRILL_WORDS.setup} text={setup} />}
-      {equipment && <DrillTextSection heading={DRILL_WORDS.equipment} text={equipment} />}
-      {steps.length > 0 && view && <DrillHowItRuns id={view.id} steps={steps} />}
+      {setup && <DrillTextSection heading={DRILL_WORDS.setup} text={setup} mark={mark('standard_setup')} />}
+      {equipment && <DrillTextSection heading={DRILL_WORDS.equipment} text={equipment} mark={mark(equipmentKey)} />}
+      {steps.length > 0 && view && <DrillHowItRuns id={view.id} steps={steps} mark={mark('execution')} />}
       {row.doIt}
-      {cues.length > 0 && <DrillCues id={`${view?.id ?? 'row'}-cues`} cues={cues} />}
-      {written(view?.good) && <DrillListSection id={`${view?.id}-good`} heading={DRILL_WORDS.good} items={written(view?.good) ?? []} />}
-      {written(view?.correctionPath) && <DrillListSection id={`${view?.id}-path`} heading={DRILL_WORDS.ifItBreaks} items={written(view?.correctionPath) ?? []} />}
-      {written(view?.exitCondition) && <DrillListSection id={`${view?.id}-exit`} heading={DRILL_WORDS.exit} items={written(view?.exitCondition) ?? []} />}
-      {readiness.length > 0 && <StopRuleList heading={DRILL_WORDS.beforeContact} rules={readiness} />}
+      {cues.length > 0 && <DrillCues id={`${view?.id ?? 'row'}-cues`} cues={cues} mark={mark('cues')} />}
+      {written(view?.good) && <DrillListSection id={`${view?.id}-good`} heading={DRILL_WORDS.good} items={written(view?.good) ?? []} mark={mark('what_good_looks_like')} />}
+      {written(view?.correctionPath) && <DrillListSection id={`${view?.id}-path`} heading={DRILL_WORDS.ifItBreaks} items={written(view?.correctionPath) ?? []} mark={mark('correction_path')} />}
+      {written(view?.exitCondition) && <DrillListSection id={`${view?.id}-exit`} heading={DRILL_WORDS.exit} items={written(view?.exitCondition) ?? []} mark={mark('exit_condition')} />}
+      {readiness.length > 0 && <StopRuleList heading={DRILL_WORDS.beforeContact} rules={readiness} mark={mark('stop_rules')} />}
       {scale && view && (
-        <DrillScaleLevel level={scale} open chosen={scale.level === row.chosenScale} drillContactLevel={view.contactLevel} audience={audience} />
+        <DrillScaleLevel level={scale} open chosen={scale.level === row.chosenScale} drillContactLevel={view.contactLevel} audience={audience} mark={scaleMark(scale.level)} />
       )}
       {!levelThree && row.fullPage}
     </>
   );
   const three = (
     <>
-      {errors && <DrillListSection id={`${view?.id}-errors`} heading={DRILL_WORDS.commonErrors} items={errors} />}
-      {corrections && <DrillListSection id={`${view?.id}-corrections`} heading={DRILL_WORDS.corrections} items={corrections} />}
-      {bad && <DrillListSection id={`${view?.id}-bad`} heading={DRILL_WORDS.bad} items={bad} />}
+      {errors && <DrillListSection id={`${view?.id}-errors`} heading={DRILL_WORDS.commonErrors} items={errors} mark={mark('common_errors')} />}
+      {corrections && <DrillListSection id={`${view?.id}-corrections`} heading={DRILL_WORDS.corrections} items={corrections} mark={mark('corrections')} />}
+      {bad && <DrillListSection id={`${view?.id}-bad`} heading={DRILL_WORDS.bad} items={bad} mark={mark('what_bad_looks_like')} />}
       {view && others.map((level) => (
-        <DrillScaleLevel key={level.level} level={level} open={false} chosen={false} drillContactLevel={view.contactLevel} audience={audience} />
+        <DrillScaleLevel key={level.level} level={level} open={false} chosen={false} drillContactLevel={view.contactLevel} audience={audience} mark={scaleMark(level.level)} />
       ))}
+      {row.fixIt}
       {row.fullPage}
     </>
   );
   return [
     { level: 2, control: 'Do it', available: true, content: two },
-    { level: 3, control: 'Fix it, scale it', available: levelThree, content: three },
+    { level: 3, control: 'Fix it, scale it', available: levelThree || Boolean(row.fixIt), content: three },
   ];
 }

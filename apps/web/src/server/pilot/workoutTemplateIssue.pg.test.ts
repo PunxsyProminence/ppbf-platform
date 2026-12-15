@@ -82,6 +82,7 @@ jest.mock('./db', () => ({
   }),
 }));
 
+import { olderVersionWords } from '@/src/lib/drillLevels';
 import { issueCoachCard } from './coachCards';
 import { query, queryOne, withTransaction } from './db';
 import { markDrillFloorTested } from './drillFloorValidations';
@@ -999,6 +1000,30 @@ describe('a refusal writes nothing', () => {
       if (result.outcome !== 'refused') return;
       expect(result.drills).toMatchObject([{ steps: [1, 2], drill_id: 'ref-v2', name: 'Jab Drill II' }]);
       expect(await written(gym)).toEqual(NOTHING);
+    });
+
+    // RH-1 PR b (Overwatch answer 2 on #2807): the coach's page says which version issuing gives. The words
+    // name each branch above; if a branch changes, this test and the words change together.
+    test("the coach page's older-version words match the fallback and the refusal", async () => {
+      const words = olderVersionWords('Jab Drill');
+      expect(words).toBe('This step opens Jab Drill, the version it was written against. Issuing gives the newest version. '
+        + 'If the newest version is withdrawn or not ready, issuing gives an older version of it that the gym runs and this workout names, '
+        + 'and refuses the step when there is none.');
+
+      const runs = await newGym('rh1-words-fallback');
+      await insertReference(runs, 'ref-v1', 'Jab Drill', { lineageId: 'lin-ft1', version: 1 });
+      const oldId = await adopt(runs, 'ref-v1', 'Jab Drill');
+      await supersedeV1(runs);
+      await insertReference(runs, 'ref-v2', 'Jab Drill', { lineageId: 'lin-ft1', version: 2, stopRules: false });
+      await insertTemplate(runs, ['ref-v1']);
+      const fellBack = await issue(runs);
+      expect(fellBack.outcome === 'issued' && fellBack.steps[0].assignment.drill_id).toBe(oldId);
+
+      const none = await newGym('rh1-words-refused');
+      await insertReference(none, 'ref-v1', 'Jab Drill', { lineageId: 'lin-ft1', version: 1, superseded: true });
+      await insertReference(none, 'ref-v2', 'Jab Drill II', { lineageId: 'lin-ft1', version: 2, active: false });
+      await insertTemplate(none, ['ref-v1']);
+      expect((await issue(none)).outcome).toBe('refused');
     });
 
     test('class-plan readiness (planTemplateIssue on the detail read) is ready for a template pinned to v1 when v2 is ready', async () => {

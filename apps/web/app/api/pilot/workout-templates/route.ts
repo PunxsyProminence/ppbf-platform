@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { requireRole } from '@/src/server/pilot/access';
 import { COACHING_CONTENT_READER_ROLES } from '@/src/server/pilot/coachingContentAccess';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
+import { readTemplateClosedCards } from '@/src/server/pilot/drillClosedCard';
 import { editWorkoutTemplate, parseWorkoutTemplateEdit } from '@/src/server/pilot/workoutTemplateEdit';
 import {
   projectWorkoutTemplateDetailForReader,
@@ -101,9 +102,17 @@ export async function GET(request: NextRequest) {
       if (readsFullWorkoutTemplates(principal.role)) {
         // The plan and the draft marks are read together: the marks need only
         // the template row, and turn their own failure into "not checked".
-        const [checked, fieldDrafts] = await Promise.all([
+        const [checked, fieldDrafts, closedCards] = await Promise.all([
           checkedBeforeIssue(principal.organizationId, detail.items),
           readWorkoutTemplateFieldDrafts(principal.organizationId, detail.template),
+          // Each step's closed lines (lane RH-1 PR b): a failed read is null, and the page says so.
+          readTemplateClosedCards(
+            principal.organizationId,
+            detail.items.flatMap((item) => (item.drill_id === null ? [] : [item.drill_id])),
+          ).catch((error) => {
+            console.error({ event: 'workout-template-closed-cards-unreadable', error });
+            return null;
+          }),
         ]);
         return NextResponse.json({
           ...projected,
@@ -112,6 +121,7 @@ export async function GET(request: NextRequest) {
           // Which shown fields are still AI drafts, for the staff mark (lane ED-UI PR3; OW25-57:
           // coaches and admins only). This branch alone: every other reader gets the projection.
           field_drafts: fieldDrafts,
+          closed_cards: closedCards,
         });
       }
       return NextResponse.json(projected);

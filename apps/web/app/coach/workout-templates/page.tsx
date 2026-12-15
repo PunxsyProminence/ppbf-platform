@@ -7,8 +7,13 @@ import AppNotesList, { type NotesAnswer, readNotesAnswer } from '@/components/Ap
 import RoleSessionGate from '@/components/RoleSessionGate';
 import WorkAxis from '@/components/WorkAxis';
 import { apiBase } from '@/lib/apiBase';
-import { NOT_SET, orNotWritten } from '@/src/lib/drillPresentation';
-import { AI_DRAFT_MARK, DRAFT_NOT_CHECKED } from '@/src/lib/sessionScriptWords';
+import DrillLevels, { type ClosedState, WorkoutTopRules, closedCardsFrom, drillLevels, gymRulesApplyTo } from '@/components/drills/DrillLevels';
+import { readReferenceInstruction } from '@/components/drills/drillInstructionRead';
+import { type DrillLevelState, useDrillLevelState } from '@/components/drills/useDrillLevelState';
+import { hasLevelThree, olderVersionWords } from '@/src/lib/drillLevels';
+import { NOT_SET, humanizeContactLevel, orNotWritten, scaleLevelName } from '@/src/lib/drillPresentation';
+import { AI_DRAFT_MARK, DRAFT_NOT_CHECKED, templateSectionWords } from '@/src/lib/sessionScriptWords';
+import type { ClosedCards } from '@/src/server/pilot/drillClosedCard';
 import { issueOrder } from '@/src/lib/templateIssueOrder';
 import MakeSessionScript from './MakeSessionScript';
 import TemplateEditForm, { type TemplateEditOutcome } from './TemplateEditForm';
@@ -57,6 +62,8 @@ interface TemplateDetail {
    * reader. null: the check could not run.
    */
   refusedDrills?: RefusedDrill[] | null;
+  /** Each step's closed lines (lane RH-1 PR b); null when not read, and each card says so. */
+  closedCards: ClosedCards | null;
   /** Which shown fields are still AI drafts (lane ED-UI PR3): sent to coaches and admins only; undefined when not sent. */
   fieldDrafts?: TemplateFieldDrafts;
 }
@@ -838,6 +845,115 @@ function TemplateFacts({ detail, press }: { detail: TemplateDetail; press?: Look
   );
 }
 
+/** A step's key in the page's level state: the template, the item and the drill version it opens. */
+function stepKey(templateId: string, item: TemplateItem): string {
+  return JSON.stringify([templateId, item.item_id, item.drill_id]);
+}
+function stepDrillOf(key: string): string {
+  return String((JSON.parse(key) as unknown[])[2]);
+}
+
+/**
+ * One template step, closed until opened (lane RH-1 PR b). Closed: the step, the name, the prescription,
+ * the contact level as stored (the drill's and the chosen scale level's beside it where different, named),
+ * whether an older version is used, the sign-off and the drill's own stop rules with their AI-draft mark.
+ * "Do it" adds the item's own lines and the coach's read of the drill version the step names; "Fix it,
+ * scale it" adds errors, corrections, what to avoid, the other scale levels and the sheet's fields.
+ */
+function TemplateStepCard({ templateId, item, closed, levels }: {
+  templateId: string;
+  item: TemplateItem;
+  closed: ClosedCards | null;
+  levels: DrillLevelState;
+}) {
+  const key = stepKey(templateId, item);
+  const name = itemName(item);
+  const typed = item.drill_id === null;
+  const lines = typed ? undefined : closed?.cards[item.drill_id as string];
+  const closedState: ClosedState = typed ? { shape: 'free_text' }
+    : closed === null ? { shape: 'not_read' }
+      : lines ? { shape: 'lines', lines } : { shape: 'no_instruction' };
+  const chosenScale = item.scale_level;
+  const scaleLines = lines?.scale_levels.map((level) => ({ level: level.level, isStartingPoint: level.is_starting_point })) ?? [];
+  const levelThree = closedState.shape === 'lines' ? hasLevelThree(closedState.lines.level_three_text, scaleLines, chosenScale)
+    : closedState.shape === 'not_read';
+  const chosenContact = lines?.scale_levels.find((level) => level.level === chosenScale)?.contact_level;
+  // A typed step has no drill, so no contact level (brief item 9; Overwatch answer 3 on #2807).
+  const contact = typed ? <p>Contact level: not set</p> : (
+    <>
+      <p>Contact: {humanizeContactLevel(item.contact_level)}</p>
+      {lines && lines.contact_level !== item.contact_level && <p>Drill&apos;s contact level: {humanizeContactLevel(lines.contact_level)}</p>}
+      {chosenScale && chosenContact && chosenContact !== item.contact_level && (
+        <p>Contact at {scaleLevelName(chosenScale)}: {humanizeContactLevel(chosenContact)}</p>
+      )}
+      {/* Said, not fixed: the server never repoints an item (workoutTemplates.ts), so the coach decides. */}
+      {item.uses_older_drill_version && <p>Uses an older drill version.</p>}
+    </>
+  );
+  const shownContact = [typed ? null : item.contact_level, lines?.contact_level, chosenContact]
+    .filter((level): level is string => typeof level === 'string');
+  const read = levels.readOf(key);
+  const { startRead: startLevelRead } = levels;
+  const startRead = useCallback(() => startLevelRead(stepKey(templateId, item)), [startLevelRead, templateId, item]);
+  const prescription = itemPrescription(item);
+  const text = itemText(item);
+  const note = (item.coach_note ?? '').trim() !== '' ? item.coach_note : null;
+  const older = item.uses_older_drill_version ? olderVersionWords(item.drill_name ?? item.drill_id ?? name) : null;
+  const doIt = older || text || chosenScale || note ? (
+    <div className="t-body space-y-[var(--s2)]">
+      {older && <p>{older}</p>}
+      {text && <p>{prescription ? `${prescription}: ${text}` : text}</p>}
+      {chosenScale && <p>Scale {chosenScale}</p>}
+      {note && <p><span className="t-label">Note for coaches: </span>{note}</p>}
+    </div>
+  ) : null;
+  const minutes = sheetMinutes(item);
+  const sheet = sheetFields(item);
+  // The source sheet's own fields, as written (lane YR): information only.
+  const fixIt = minutes !== null || sheet.length > 0 ? (
+    <div className="t-body space-y-[var(--s2)]">
+      {minutes !== null && <p>{`Sheet says ${minutes} min (information; not timed or issued)`}</p>}
+      {sheet.length > 0 && (
+        <div>
+          <p className="t-label">From the sheet</p>
+          <dl className="mt-[var(--s1)]">
+            {sheet.map(([field, value]) => (
+              <div key={field} className="mt-[var(--s1)]">
+                <dt className="inline font-semibold">{`${field.replace(/_/g, ' ')}: `}</dt>
+                <dd className="inline whitespace-pre-line">{sheetText(value)}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
+    </div>
+  ) : null;
+  // A typed step with nothing for "Do it" offers no empty level.
+  const offered = drillLevels(
+    { purpose: '', cues: [], doIt, fullPage: null, chosenScale, fixIt },
+    read, levelThree, 'coach', startRead, closedState.shape !== 'not_read',
+  ).filter((level) => !(typed && level.level === 2 && doIt === null));
+  return (
+    <DrillLevels
+      label={`Step ${item.ordinal}, ${name}`}
+      name={name}
+      stepNumber={item.ordinal}
+      headingLevel="h5"
+      amount={prescription || null}
+      contact={contact}
+      closed={closedState}
+      gymRulesApply={gymRulesApplyTo(lines, closed?.top, shownContact)}
+      levels={offered}
+      depth={levels.depthOf(key)}
+      onDepth={(depth) => levels.setDepth(key, depth)}
+      read={read}
+      onRead={startRead}
+      needsRead={!typed && closedState.shape !== 'no_instruction'}
+      audience="coach"
+    />
+  );
+}
+
 function CoachWorkoutTemplates() {
   const [templates, setTemplates] = useState<Template[]>([]);
   const [loading, setLoading] = useState(true);
@@ -893,6 +1009,10 @@ function CoachWorkoutTemplates() {
   const [athletes, setAthletes] = useState<ReachableAthlete[] | null>(null);
   const [athletesFailed, setAthletesFailed] = useState(false);
   const athletesRead = useRef(0);
+  // Each step's open level and drill (lane RH-1 PR b), held here by template and item, so a card stays open
+  // across a re-open of the same template and an edit's Cancel. Not kept once the page is left.
+  const readStepDrill = useCallback((key: string, signal: AbortSignal) => readReferenceInstruction(stepDrillOf(key), signal), []);
+  const stepLevels = useDrillLevelState(readStepDrill, () => ({}));
 
   const loadAthletes = useCallback(async () => {
     athletesRead.current += 1;
@@ -982,6 +1102,7 @@ function CoachWorkoutTemplates() {
         untested_drills?: unknown;
         refused_drills?: unknown;
         field_drafts?: unknown;
+        closed_cards?: unknown;
       };
       if (!payload.template) throw new Error('That workout template could not be opened.');
       if (latest()) {
@@ -1001,6 +1122,7 @@ function CoachWorkoutTemplates() {
           fieldDrafts: typeof payload.field_drafts === 'object' && payload.field_drafts !== null
             ? (payload.field_drafts as TemplateFieldDrafts)
             : undefined,
+          closedCards: closedCardsFrom(payload.closed_cards),
         });
       }
     } catch (error) {
@@ -1243,71 +1365,21 @@ function CoachWorkoutTemplates() {
                   </p>
                 )}
 
+                {/* The gym's rules and the re-warm line, once, above every step (RH-1, as on the Floor). */}
+                {detail.items.length > 0 && (
+                  <div className="mt-[var(--s4)]"><WorkoutTopRules top={detail.closedCards ? detail.closedCards.top : null} /></div>
+                )}
+
                 {/* In the order the steps will be issued and planned (issueOrder; lane STEPWORDS-1,
-                    3A-F6): a step an owner placed inside another sits straight after it. */}
+                    3A-F6): a step an owner placed inside another sits straight after it. Each step starts
+                    closed and opens in place (RH-1 PR b); the block is named where it changes. */}
                 <ol className="mt-[var(--s4)] flex flex-col gap-[var(--s3)]">
-                  {issueOrder(detail.items).map((item) => (
-                    <li
-                      key={item.item_id}
-                      className="rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s4)]"
-                    >
-                      <div className="flex flex-wrap items-baseline gap-[var(--s3)]">
-                        {/* The template's own step number, as a refused step and the edit form name it:
-                            once a nested step moves up, the list's place is not its number. */}
-                        <span className="t-label">{`Step ${item.ordinal}`}</span>
-                        <span className="plaque" style={{ fontSize: 'var(--t-md)' }}>{item.block.replace(/_/g, ' ')}</span>
-                        <h4 className="t-command text-[length:var(--t-md)]">
-                          {/* The lineage head's name; the raw drill_id only
-                              when that row did not resolve. */}
-                          {itemName(item)}
-                        </h4>
-                        {itemPrescription(item) !== '' && (
-                          <span className="t-label">{itemPrescription(item)}</span>
-                        )}
-                        {item.scale_level && (
-                          <span className="t-label">Scale {item.scale_level}</span>
-                        )}
-                        {sheetMinutes(item) !== null && (
-                          <span className="t-label text-[color:var(--bone-400)]">
-                            {`Sheet says ${sheetMinutes(item)} min (information; not timed or issued)`}
-                          </span>
-                        )}
-                        <span className="t-label text-[color:var(--bone-400)]">
-                          {item.contact_level.replace(/_/g, ' ')}
-                        </span>
-                      </div>
-                      {/* The template still points at the drill version it
-                          was written against; the library has a newer one.
-                          Said, not fixed -- the server never repoints an item
-                          (workoutTemplates.ts), so the coach decides. */}
-                      {item.uses_older_drill_version && (
-                        <p className="t-body mt-[var(--s2)] text-[length:var(--t-md)] text-[color:var(--bone-300)]">
-                          Uses an older drill version.
-                        </p>
+                  {issueOrder(detail.items).map((item, index, ordered) => (
+                    <li key={item.item_id} className="space-y-[var(--s3)]">
+                      {(index === 0 || ordered[index - 1].block !== item.block) && (
+                        <h4 className="t-label">{templateSectionWords(item.block)}</h4>
                       )}
-                      {itemText(item) !== null && (
-                        <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">{itemText(item)}</p>
-                      )}
-                      {(item.coach_note ?? '').trim() !== '' && (
-                        <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
-                          <span className="t-label">Note for coaches: </span>
-                          {item.coach_note}
-                        </p>
-                      )}
-                      {/* The source sheet's own fields for this item, as written (lane YR): information only. */}
-                      {sheetFields(item).length > 0 && (
-                        <details className="mt-[var(--s2)]">
-                          <summary className="t-label min-h-[var(--tap)] cursor-pointer py-[var(--s3)]">From the sheet</summary>
-                          <dl className="mt-[var(--s1)]">
-                            {sheetFields(item).map(([key, value]) => (
-                              <div key={key} className="t-body mt-[var(--s1)] text-[length:var(--t-md)] text-[color:var(--bone-300)]">
-                                <dt className="inline font-semibold">{`${key.replace(/_/g, ' ')}: `}</dt>
-                                <dd className="inline whitespace-pre-line">{sheetText(value)}</dd>
-                              </div>
-                            ))}
-                          </dl>
-                        </details>
-                      )}
+                      <TemplateStepCard templateId={detail.template.template_id} item={item} closed={detail.closedCards} levels={stepLevels} />
                     </li>
                   ))}
                 </ol>

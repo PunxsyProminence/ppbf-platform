@@ -44,7 +44,7 @@ import { allTrackIds, trackManifests, type TrackID } from './trackAssignments';
 import { cx } from './uiStyles';
 import useGymSound from './useGymSound';
 import DrillDetail from './drills/DrillDetail';
-import DrillLevels, { type ClosedState, WorkoutTopRules, drillLevels } from './drills/DrillLevels';
+import DrillLevels, { type ClosedState, WorkoutTopRules, closedCardsFrom, drillLevels, gymRulesApplyTo } from './drills/DrillLevels';
 import { readAssignmentInstruction } from './drills/drillInstructionRead';
 import { type DrillLevelState, useDrillLevelState } from './drills/useDrillLevelState';
 import { hasLevelThree } from '@/src/lib/drillLevels';
@@ -304,14 +304,6 @@ function progressionLink(assignmentId: string, intent: 'instruction' | 'log'): s
   return `/athlete/progression-intelligence?assignment=${encodeURIComponent(assignmentId)}&intent=${intent}`;
 }
 
-/** The closed card's lines, as the athlete's assignments answer sends them (RH-1). A missing or unreadable key is not read. */
-function closedCardsFrom(data: Record<string, unknown>): ClosedCards | null {
-  const value = data.closed_cards as ClosedCards | null | undefined;
-  if (!value || typeof value !== 'object' || typeof value.cards !== 'object' || value.cards === null || !value.top
-    || !Array.isArray(value.top.every_drill) || !Array.isArray(value.top.before_contact)) return null;
-  return value;
-}
-
 /**
  * The Floor's open work, every card starting closed and opening in place (lane
  * RH-1). The list holds each card's open level and its drill, keyed by the
@@ -422,9 +414,7 @@ function FloorWorkCard({ work, step, closed, levels }: {
   // the card shows (the step's, the drill's, the chosen scale level's). Another drill's re-warm line does not count.
   const shownContact = [step && !step.free_text_step ? step.contact_level : null, lines?.contact_level, chosenContact]
     .filter((level): level is string => typeof level === 'string');
-  const gymRulesApply = lines !== undefined && (lines.readiness_at_top
-    || [...(closed?.top.every_drill ?? []), ...(closed?.top.before_contact ?? []).filter((line) => line.from_gym)]
-      .some((rule) => !rule.contact_levels || rule.contact_levels.some((level) => shownContact.includes(level))));
+  const gymRulesApply = gymRulesApplyTo(lines, closed?.top, shownContact);
   const description = [work.drill_display_description, work.drill_description]
     .map((text) => (text ?? '').trim())
     .find((text) => text !== '') ?? '';
@@ -2167,7 +2157,7 @@ export default function AthleteWorkspace() {
       }
       setOpenCoachWork((data.items ?? []).filter((item) => isOpenCoachWork(item.status)));
       setCoachWorkouts(workouts);
-      setCoachClosedCards(closedCardsFrom(data));
+      setCoachClosedCards(closedCardsFrom(data.closed_cards));
       setAssignedWorkError(null);
       assignedWorkReadOnceRef.current = backendAthleteId;
     } catch (error) {
