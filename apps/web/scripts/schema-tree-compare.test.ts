@@ -159,9 +159,13 @@ describe('DO blocks: what Postgres would run, and both ways where the reader can
     expect(stops(tree(WITH_K), remade(`if ${U} then ${MAKE_K} elsif to_regclass('pilot.t') is not null then ${MAKE_K} end if;`))).toEqual([]);
     expect(ids(stops(tree(WITH_K), remade(`if ${U} then ${MAKE_K} elsif to_regclass('pilot.t') is null then ${MAKE_K} end if;`)))).toEqual(['key:pilot.pilot_t_k']);
     expect(ids(stops(tree(WITH_K), remade(`if ${U} then ${MAKE_K} elsif ${V} then ${MAKE_K} end if;`)))).toEqual(['key:pilot.pilot_t_k']);
+    // ... and not when the IF ran: the way that took it never makes the key.
+    expect(ids(stops(tree(WITH_K), remade(`if ${U} then null; elsif to_regclass('pilot.t') is not null then ${MAKE_K} end if;`)))).toEqual(['key:pilot.pilot_t_k']);
     // CASE: each arm a way, ELSE too; one arm only runs.
     expect(stops(tree(WITH_K), remade(`case when ${U} then ${MAKE_K} else ${MAKE_K} end case;`))).toEqual([]);
     expect(ids(stops(tree(WITH_K), remade(`case when ${U} then ${MAKE_K} when ${V} then ${MAKE_K} else null; end case;`)))).toEqual(['key:pilot.pilot_t_k']);
+    // Two arms never both run: a column added by one and made NOT NULL by the other is never required.
+    expect(stops(tree(WITH_K), tree(WITH_K, [['x', `do $$ begin case when ${U} then alter table pilot.t add column z int; when ${V} then alter table pilot.t alter column z set not null; else null; end case; end $$;`]]))).toEqual([]);
     // Seven conditions in a row: ways that end alike are merged after each, so 128 ways are not run at once.
     const seven = [1, 2, 3, 4, 5, 6, 7].map((i) => `if exists (select 1 from pilot.t where a = ${i}) then raise notice 'x'; end if;`).join(' ');
     expect(stops(tree(WITH_K), remade(`${seven} ${MAKE_K}`))).toEqual([]);
@@ -372,6 +376,10 @@ describe('statements the second reviews found read wrong', () => {
       'alter view pilot.t rename to t2;', 'alter sequence pilot.t rename to t2;', 'alter view pilot.v set schema other;',
       'begin; alter table pilot.t drop column c; rollback;', 'savepoint a;', 'rollback to savepoint a;', 'abort;',
       'create server s foreign data wrapper w;', 'copy pilot.t from stdin;', 'alter database x set search_path = other;']) unread(sql);
+    // Said as what it is: ROLLBACK and the like would undo what was read before them.
+    for (const sql of ['begin; alter table pilot.t drop column c; rollback;', 'savepoint a;', 'abort;']) {
+      expect(unread(sql).map((x) => x.detail)).toContainEqual(expect.stringMatching(/transaction control other than BEGIN and COMMIT/));
+    }
     // These hold no table, column, key or index.
     expect(stops(tree(BASE), tree(BASE, [['ok', `create schema if not exists s2 authorization someone; create schema s3;
       create or replace view pilot.v as select a from pilot.t; alter view pilot.v rename to v2; alter type pilot.mood rename value 'a' to 'b';
@@ -484,8 +492,14 @@ describe('statements the second reviews found read wrong', () => {
     const Q = "select con.conname from pg_constraint con where con.conrelid = 'pilot.t'::regclass and con.contype = 'c'";
     const DROP = "format('alter table pilot.t drop constraint %I', r.conname)";
     expect(stops(tree(WITH_K), loop(Q, DROP))).toEqual([]);
+    // A part it does not read (connoinherit) must not hide a UNION or an OR after it.
+    const Q2 = "select con.conname from pg_constraint con where con.conrelid = 'pilot.t'::regclass and con.contype = 'c' and con.connoinherit";
     for (const [q, e] of [
       [`${Q} union select 't_a_key'`, DROP],
+      [`${Q2} union select 't_a_key'`, DROP],
+      [`${Q2} or con.contype = 'u'`, DROP],
+      [Q, "format('drop index pilot.%I', 'pilot_t_k')"],
+      [Q, "format('alter table pilot.t drop column %I', r.conname)"],
       [Q, "format('alter table pilot.t drop constraint %I', 't_a_key')"],
       [Q, "format('alter table pilot.t drop constraint %I', r.conname || '')"],
       [Q, "format('comment on table pilot.t is %L; drop index pilot.pilot_t_k', r.conname)"],
