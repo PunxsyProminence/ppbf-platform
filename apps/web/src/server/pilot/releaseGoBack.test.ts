@@ -384,10 +384,13 @@ describe('guard, allow_rollback=YES: the older commit was released, and what goi
     refusedWith(released({}, { runs }), 'put different commits live in the same second');
   });
 
-  test('a job list short of its count, or a passed wait with no time, refuses', () => {
+  test('a job list short of its count, or a passed wait or a deploy with no time, refuses', () => {
     refusedWith(released({}, { jobCount: { 3: 5 } }), "GitHub's job list for run 3 of release-one-approval.yml could not be read in full");
     const timeless = { ...roa(3, C.c5, day(13)), steps: [{ name: DEPLOY, conclusion: 'success' }, { name: WAIT, conclusion: 'success' }] };
     refusedWith(released({}, { runs: [dp(10, C.c2, day(10)), timeless] }), 'run 3 of release-one-approval.yml: GitHub gives no time for its wait step');
+    // A deploy whose wait did not pass, with no time, cannot be placed before or after X: refused, not guessed.
+    const untimed = { ...roa(4, C.c6, day(14)), steps: [{ name: DEPLOY, conclusion: 'success' }, { name: WAIT, conclusion: 'failure' }] };
+    refusedWith(released({}, { runs: [...history(), untimed] }), 'run 4 of release-one-approval.yml: GitHub gives no time for its deploy step');
   });
 
   test.each([
