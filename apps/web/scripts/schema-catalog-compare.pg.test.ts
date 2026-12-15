@@ -227,6 +227,56 @@ describe('views, and the column fields Overwatch round 52 asked for', () => {
   });
 });
 
+describe('what the first review found (each measured on 16.15)', () => {
+  const add = (sql: string) => compare(tree(BASE), tree(BASE, [['x', sql]]));
+
+  test('a default that gives NULL is no default: a required column with one is a stop', async () => {
+    for (const d of ['null::numeric(10,2)', 'nullif(1, 1)', '(case when false then 1 end)']) {
+      expect(ids(await add(`alter table pilot.t add column z numeric(10,2) not null default ${d};`))).toEqual(['req:pilot.t.z']);
+    }
+    expect(ids(await add('create domain pilot.d as numeric(10,2) not null default null::numeric(10,2); alter table pilot.t add column z pilot.d;'))).toEqual(['req:pilot.t.z']);
+    // A domain check that refuses NULL makes it required too; a default that gives a value does not.
+    expect(ids(await add('create domain pilot.d as int check (value is not null); alter table pilot.t add column z pilot.d;'))).toEqual(['req:pilot.t.z']);
+    expect(ids(await add('alter table pilot.t add column z numeric(10,2) not null default nullif(1, 2);'))).toEqual([]);
+  });
+
+  test('a type remade under the same name is a change: a domain\'s length or base, a domain made an enum', async () => {
+    const typed = (t: string) => tree(`${t}\n${BASE}alter table pilot.t add column z pilot.code;\n`);
+    expect(ids(await compare(typed('create domain pilot.code as varchar(50);'), typed('create domain pilot.code as varchar(10);')))).toEqual(['type:pilot.t.z']);
+    expect(ids(await compare(typed('create domain pilot.code as text;'), typed('create domain pilot.code as int;')))).toEqual(['type:pilot.t.z']);
+    expect(ids(await compare(typed('create domain pilot.code as text;'), typed("create type pilot.code as enum ('x');")))).toEqual(['type:pilot.t.z']);
+    expect(ids(await compare(typed('create domain pilot.code as varchar(50);'), typed('create domain pilot.code as varchar(50);')))).toEqual([]);
+  });
+
+  test('an invalid unique index, and a unique index on a materialized view, are keys', async () => {
+    const part = 'create table pilot.p (id int, k int, v int) partition by list (k); create table pilot.p1 partition of pilot.p for values in (1);\n';
+    const invalid = await compare(tree(`${BASE}${part}create unique index p_v on pilot.p (id, k, v);\n`),
+      tree(`${BASE}${part}create unique index p_v on only pilot.p (id, k, v); create unique index p1_v on pilot.p1 (id, k, v);\n`));
+    expect(ids(invalid)).toContain('keydef:pilot.p_v');
+    const mv = `${BASE}create materialized view pilot.mv as select id, a from pilot.t;\n`;
+    expect(ids(await compare(tree(`${mv}create unique index mv_id on pilot.mv (id);\n`), tree(mv)))).toEqual(['key:pilot.mv_id']);
+  });
+
+  test('a stop names the file that changed that part of the column, not a later file that changed another part', async () => {
+    const retyped = await compare(tree(BASE), tree(BASE, [['retype', 'alter table pilot.t alter column b type varchar(20);'], ['nn', 'alter table pilot.t alter column b set not null;']]));
+    expect(stopsOf(retyped).map((s) => [s.id, s.file])).toEqual([['type:pilot.t.b', file('retype')]]);
+    const widened = await compare(tree(BASE), tree(BASE, [['add_z', 'alter table pilot.t add column z int not null;'], ['widen', 'alter table pilot.t alter column z type bigint;']]));
+    expect(stopsOf(widened).map((s) => [s.id, s.file])).toEqual([['req:pilot.t.z', file('add_z')]]);
+  });
+
+  test('each file runs in a fresh session, as production runs it: a SET in one file reaches neither later files nor the catalog read', async () => {
+    const enumBase = `create type pilot.mood as enum ('a');\n${BASE}alter table pilot.t add column m pilot.mood;\n`;
+    expect(ids(await compare(tree(enumBase), tree(enumBase, [['sp', 'set search_path = pilot, public;']])))).toEqual([]);
+  });
+
+  test('a column made generated or GENERATED ALWAYS AS IDENTITY, and a detached partition, are stops', async () => {
+    expect(ids(await add('alter table pilot.t alter column a add generated always as identity;'))).toEqual(['gen:pilot.t.a']);
+    expect(ids(await add('alter table pilot.t drop column c; alter table pilot.t add column c text generated always as (b) stored;'))).toEqual(['gen:pilot.t.c']);
+    const part = 'create table pilot.p (id int, k int) partition by list (k); create table pilot.p1 partition of pilot.p for values in (1);\n';
+    expect(ids(await compare(tree(`${BASE}${part}`), tree(`${BASE}${part}`, [['detach', 'alter table pilot.p detach partition pilot.p1;']])))).toEqual(['part:pilot.p1']);
+  });
+});
+
 describe('checking a database against Y\'s saved catalog (read only)', () => {
   const Y = `${BASE}create view pilot.v as select id, a, b from pilot.t;\nalter table pilot.t add column k text not null default 'open_floor';\n`;
   const scratchUrl = (db: string) => `postgres://postgres:postgres@localhost:${PG_PORT}/${db}`;
@@ -289,6 +339,43 @@ describe('refusals (exit 2), never a guess', () => {
     const r = await run(['--pg', 'postgres://u:p@db.example.invalid:5432/postgres', '--older', tree(BASE), '--newer', tree(BASE)]);
     expect(r.code).toBe(2);
     expect(r.stderr).toContain('must be on this machine');
+  });
+
+  test('a URL that names this machine first and another host after is refused (pg connects to the last)', async () => {
+    const r = await run(['--pg', `postgres://postgres:postgres@localhost:${PG_PORT}/postgres?host=localhost&host=db.example.invalid`, '--older', tree(BASE), '--newer', tree(BASE)]);
+    expect(r.code).toBe(2);
+    expect(r.out.refused).toContain('must be on this machine');
+  });
+
+  test('a tree runs as its own role, not a superuser: a program, a role or a file read from a migration is refused', async () => {
+    for (const sql of ["copy (select 1) to program 'true';", 'create role goback_planted;', "select pg_read_file('/etc/hostname');"]) {
+      const r = await compare(tree(BASE), tree(BASE, [['reach', sql]]));
+      expect([r.code, r.out.refused]).toEqual([2, expect.stringContaining(file('reach'))]);
+    }
+  });
+
+  test('a migration file that is a link is refused', async () => {
+    const root = tree(BASE, [['linked', 'select 1;']]);
+    fs.rmSync(path.join(root, `infra/azure/${file('linked')}`));
+    fs.symlinkSync('/etc/hostname', path.join(root, `infra/azure/${file('linked')}`));
+    const r = await compare(tree(BASE), root);
+    expect([r.code, r.out.refused]).toEqual([2, expect.stringContaining('is a link')]);
+  });
+
+  test('a lost connection or a signal refuses (exit 2) and leaves no database or role behind', async () => {
+    const lost = await compare(tree(BASE), tree(BASE, [['kill', 'select pg_terminate_backend(pg_backend_pid());']]));
+    expect(lost.code).toBe(2);
+    const child = spawn(process.execPath, [SCRIPT, '--pg', adminUrl(), '--older', tree(BASE), '--newer', tree(BASE, [['slow', 'select pg_sleep(30);']])], { stdio: 'ignore' });
+    const exited = new Promise<number | null>((resolve) => child.once('exit', (code) => resolve(code)));
+    const admin = new Client({ connectionString: adminUrl() });
+    await admin.connect();
+    const left = async () => (await admin.query("select datname as n from pg_database where datname like 'goback%' union all select rolname from pg_roles where rolname like 'goback%'")).rows;
+    for (let i = 0; i < 200 && (await left()).length === 0; i += 1) await new Promise((r) => setTimeout(r, 100));
+    expect((await left()).length).toBeGreaterThan(0);
+    child.kill('SIGTERM');
+    expect(await exited).toBe(2);
+    expect(await left()).toEqual([]);
+    await admin.end();
   });
 
   test('a commit that does not exist refuses', async () => {

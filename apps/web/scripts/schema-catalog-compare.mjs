@@ -68,8 +68,18 @@ const USER_SCHEMAS = "n.nspname not in ('pg_catalog', 'information_schema') and 
 export class Refusal extends Error {}
 
 /** A tree to apply: a folder as given, or a commit written to a temp folder. */
+/** A tree may not reach outside itself: a link among its files is refused. */
+function noLinks(dir, label) {
+  for (const f of [WORKFLOW, ...fs.readdirSync(path.join(dir, 'infra/azure'), { withFileTypes: false }).map((n) => `infra/azure/${n}`)]) {
+    if (fs.existsSync(path.join(dir, f)) && fs.lstatSync(path.join(dir, f)).isSymbolicLink()) throw new Refusal(`${label}: ${f} is a link`);
+  }
+}
+
 export function treeDir(ref, repoRoot = REPO_ROOT) {
-  if (fs.existsSync(ref) && fs.statSync(ref).isDirectory()) return { dir: ref, label: ref, cleanup: () => {} };
+  if (fs.existsSync(ref) && fs.statSync(ref).isDirectory()) {
+    if (fs.existsSync(path.join(ref, 'infra/azure'))) noLinks(ref, ref);
+    return { dir: ref, label: ref, cleanup: () => {} };
+  }
   if (!/^[0-9a-f]{7,40}$/i.test(ref)) throw new Refusal(`not a folder or a commit: ${ref}`);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'goback-tree-'));
   const tar = path.join(dir, 'tree.tar');
@@ -80,121 +90,226 @@ export function treeDir(ref, repoRoot = REPO_ROOT) {
     fs.rmSync(dir, { recursive: true, force: true });
     throw new Refusal(`cannot read the tree of ${ref}: ${String(e.stderr ?? e.message).trim()}`);
   }
-  return { dir, label: ref, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+  const cleanup = () => fs.rmSync(dir, { recursive: true, force: true });
+  try { noLinks(dir, ref); } catch (e) { cleanup(); throw e; }
+  return { dir, label: ref, cleanup };
 }
-
-const NULL_DEFAULT = /^NULL(::[\w\s."[\]()]+)?$/i;
 
 const REL_KIND = { r: 'table', p: 'table', v: 'view', m: 'view' };
 
 /**
  * Where a database stands: its tables and views, their columns, the keys, and
- * the summary rules, each with a state to compare. Only reads.
+ * the summary rules, each with a state to compare. Reads only, in a read-only
+ * transaction, with search_path set to pg_catalog so every name prints in
+ * full whatever a migration set.
  */
 export async function readCatalog(client) {
-  const version = Math.floor(Number((await client.query("select current_setting('server_version_num') as v")).rows[0].v) / 10000);
-  const rels = new Map((await client.query(`select n.nspname || '.' || c.relname as t, c.relkind from pg_class c join pg_namespace n on n.oid = c.relnamespace
-    where c.relkind in ('r', 'p', 'v', 'm') and ${USER_SCHEMAS}`)).rows.map((r) => [r.t, REL_KIND[r.relkind]]));
-  // Domains: NOT NULL anywhere along the chain refuses NULL at insert; the default is the domain's own (DefineDomain
-  // copies its base's default when it is made).
-  const domains = new Map((await client.query(`select t.oid, t.typbasetype, t.typnotnull, t.typdefault from pg_type t where t.typtype = 'd'`))
-    .rows.map((r) => [r.oid, r]));
-  const domainNotNull = (oid) => { for (let d = domains.get(oid), k = 0; d && k < 64; d = domains.get(d.typbasetype), k += 1) if (d.typnotnull) return true; return false; };
+  await client.query('begin transaction isolation level repeatable read read only');
+  try {
+    await client.query('set local search_path = pg_catalog');
+    return await readAll(client);
+  } finally {
+    await client.query('rollback');
+  }
+}
+
+async function readAll(client) {
+  const q = async (sql) => (await client.query(sql)).rows;
+  const version = Math.floor(Number((await q("select current_setting('server_version_num') as v"))[0].v) / 10000);
+  const relRows = await q(`select n.nspname || '.' || c.relname as t, c.relkind,
+      (select pn.nspname || '.' || pc.relname from pg_inherits i join pg_class pc on pc.oid = i.inhparent join pg_namespace pn on pn.oid = pc.relnamespace
+        where c.relispartition and i.inhrelid = c.oid) as parent
+    from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind in ('r', 'p', 'v', 'm') and ${USER_SCHEMAS}`);
+  const rels = new Map(relRows.map((r) => [r.t, REL_KIND[r.relkind]]));
+  const parents = new Map(relRows.filter((r) => r.parent).map((r) => [r.t, r.parent]));
+  // Types made in the schema: a column's type is its printed name plus what it is (a domain over what, an enum, ...),
+  // so a type remade under the same name is a change.
+  const types = new Map((await q(`select t.oid, t.typtype, t.typelem, format_type(t.typbasetype, t.typtypmod) as base, t.typbasetype
+    from pg_type t join pg_namespace n on n.oid = t.typnamespace where ${USER_SCHEMAS}`)).map((r) => [r.oid, r]));
+  const what = (oid, depth = 0) => {
+    const t = types.get(oid);
+    if (!t || depth > 32) return '';
+    if (t.typtype === 'd') return ` (domain over ${t.base}${what(t.typbasetype, depth + 1)})`;
+    if (t.typtype === 'b' && Number(t.typelem)) return what(t.typelem, depth + 1);
+    return ` (${{ e: 'enum', c: 'composite', r: 'range', m: 'multirange' }[t.typtype] ?? t.typtype})`;
+  };
+  // A domain refuses NULL if casting NULL to it fails: NOT NULL or a check, along its whole chain (casts write nothing).
+  const refusesNull = new Set();
+  for (const t of types.values()) {
+    if (t.typtype !== 'd') continue;
+    await client.query('savepoint domain_null');
+    try { await client.query(`select null::${(await q(`select format_type(${Number(t.oid)}, null) as n`))[0].n}`); } catch { refusesNull.add(t.oid); }
+    await client.query('rollback to savepoint domain_null');
+  }
   const columns = new Map();
-  for (const r of (await client.query(`select n.nspname || '.' || c.relname as t, a.attname as col, format_type(a.atttypid, a.atttypmod) as type,
-      a.attnotnull, a.atthasdef, a.attidentity, a.attgenerated, a.atttypid, pg_get_expr(d.adbin, d.adrelid) as def
-    from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace
+  for (const r of await q(`select n.nspname || '.' || c.relname as t, a.attname as col, format_type(a.atttypid, a.atttypmod) as type,
+      a.attnotnull, a.atthasdef, a.attidentity, a.attgenerated, a.atttypid, pg_get_expr(d.adbin, d.adrelid) as def, ty.typdefault
+    from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace join pg_type ty on ty.oid = a.atttypid
     left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
-    where c.relkind in ('r', 'p', 'v', 'm') and a.attnum > 0 and not a.attisdropped and ${USER_SCHEMAS}`)).rows) {
-    const dom = domains.get(r.atttypid);
-    const required = r.attnotnull || domainNotNull(r.atttypid);
-    // The default an insert that leaves the column out gets: the column's own, else its domain's.
-    const def = r.atthasdef ? r.def : dom?.typdefault ?? null;
-    const hasDefault = r.attidentity !== '' || r.attgenerated !== '' || Boolean(def && !NULL_DEFAULT.test(def.trim()));
+    where c.relkind in ('r', 'p', 'v', 'm') and a.attnum > 0 and not a.attisdropped and ${USER_SCHEMAS}`)) {
+    // The default an insert that leaves the column out gets: the column's own, else its domain's (DefineDomain copies
+    // its base's default when it is made). Whether it gives NULL is learned by evaluating it (see applyTree).
+    const def = r.atthasdef ? r.def : r.typdefault ?? null;
     columns.set(`${r.t}.${r.col}`, {
-      table: r.t, name: r.col, type: r.type, required, hasDefault, default: def, identity: r.attidentity, generated: r.attgenerated,
+      table: r.t, name: r.col, type: `${r.type}${what(r.atttypid)}`, required: r.attnotnull || refusesNull.has(r.atttypid),
+      hasDefault: r.attidentity !== '' || r.attgenerated !== '' || Boolean(def), default: def, identity: r.attidentity, generated: r.attgenerated,
     });
   }
   const keys = new Map();
   const rules = new Map();
-  for (const r of (await client.query(`select n.nspname as s, k.conname, n.nspname || '.' || c.relname as t, k.contype, pg_get_constraintdef(k.oid) as def
-    from pg_constraint k join pg_class c on c.oid = k.conrelid join pg_namespace n on n.oid = c.relnamespace where ${USER_SCHEMAS}`)).rows) {
+  for (const r of await q(`select n.nspname as s, k.conname, n.nspname || '.' || c.relname as t, k.contype, pg_get_constraintdef(k.oid) as def
+    from pg_constraint k join pg_class c on c.oid = k.conrelid join pg_namespace n on n.oid = c.relnamespace where ${USER_SCHEMAS}`)) {
+    // Only p, u, x are keys; c and f go to the summary. Postgres 18's NOT NULL rows (contype n) are read as attnotnull.
     const kind = { p: 'primary key', u: 'unique key', x: 'exclusion constraint', c: 'check rule', f: 'foreign key' }[r.contype];
     if (!kind) continue;
     // A key's index takes its name, unique in the schema; a check or foreign key is named only within its table.
     if ('pux'.includes(r.contype)) keys.set(`${r.s}.${r.conname}`, { table: r.t, kind, def: r.def });
     else rules.set(`${r.t}.${r.conname}`, { table: r.t, kind, def: r.def });
   }
-  for (const r of (await client.query(`select n.nspname || '.' || ic.relname as name, n.nspname || '.' || c.relname as t, pg_get_indexdef(i.indexrelid) as def
+  for (const r of await q(`select n.nspname || '.' || ic.relname as name, n.nspname || '.' || c.relname as t, pg_get_indexdef(i.indexrelid) as def, i.indisvalid
     from pg_index i join pg_class ic on ic.oid = i.indexrelid join pg_class c on c.oid = i.indrelid join pg_namespace n on n.oid = ic.relnamespace
     where i.indisunique and ${USER_SCHEMAS}
-      and not exists (select 1 from pg_constraint k where k.conindid = i.indexrelid and k.conrelid = i.indrelid and k.contype in ('p', 'u', 'x'))`)).rows) {
-    keys.set(r.name, { table: r.t, kind: 'unique index', def: r.def });
+      and not exists (select 1 from pg_constraint k where k.conindid = i.indexrelid and k.conrelid = i.indrelid and k.contype in ('p', 'u', 'x'))`)) {
+    // An invalid index (a partitioned index missing a partition's, a failed CONCURRENTLY) enforces nothing for ON CONFLICT.
+    keys.set(r.name, { table: r.t, kind: 'unique index', def: `${r.def}${r.indisvalid ? '' : ' (not valid)'}` });
   }
-  for (const r of (await client.query(`select n.nspname || '.' || c.relname as t, g.tgname, pg_get_triggerdef(g.oid) as def
-    from pg_trigger g join pg_class c on c.oid = g.tgrelid join pg_namespace n on n.oid = c.relnamespace where not g.tgisinternal and ${USER_SCHEMAS}`)).rows) {
+  for (const r of await q(`select n.nspname || '.' || c.relname as t, g.tgname, pg_get_triggerdef(g.oid) as def
+    from pg_trigger g join pg_class c on c.oid = g.tgrelid join pg_namespace n on n.oid = c.relnamespace where not g.tgisinternal and ${USER_SCHEMAS}`)) {
     rules.set(`${r.t}.${r.tgname}`, { table: r.t, kind: 'trigger', def: r.def });
   }
-  const enums = new Map((await client.query(`select n.nspname || '.' || t.typname as name, array_agg(e.enumlabel::text order by e.enumsortorder) as labels
-    from pg_enum e join pg_type t on t.oid = e.enumtypid join pg_namespace n on n.oid = t.typnamespace group by 1`)).rows.map((r) => [r.name, r.labels]));
-  return { version, rels, columns, keys, rules, enums };
+  const enums = new Map((await q(`select n.nspname || '.' || t.typname as name, array_agg(e.enumlabel::text order by e.enumsortorder) as labels
+    from pg_enum e join pg_type t on t.oid = e.enumtypid join pg_namespace n on n.oid = t.typnamespace group by 1`)).map((r) => [r.name, r.labels]));
+  return { version, rels, parents, columns, keys, rules, enums };
 }
 
-const COLUMN_FIELDS = ['type', 'required', 'default', 'identity', 'generated'];
-const columnState = (c) => COLUMN_FIELDS.map((f) => `${f}=${c[f]}`).join('|');
-const describe = (c) => `${c.type}${c.required ? ' required' : ''}${c.default ? ` default ${c.default}` : ''}${c.identity ? ` identity ${c.identity}` : ''}${c.generated ? ' generated' : ''}`;
+/**
+ * Whether each required column's default gives a value: evaluated, since
+ * `NULL::numeric(10,2)`, `NULLIF(1, 1)` or a CASE can all give NULL. One that
+ * gives NULL or fails is no default. Run only on a throwaway database
+ * (the transaction is rolled back; a sequence may move).
+ */
+async function evaluateDefaults(client, catalog) {
+  await client.query('begin');
+  try {
+    await client.query('set local search_path = pg_catalog');
+    for (const c of catalog.columns.values()) {
+      if (!c.required || !c.default || c.identity || c.generated) continue;
+      await client.query('savepoint d');
+      try { c.hasDefault = !(await client.query(`select (${c.default}) is null as n`)).rows[0].n; } catch { c.hasDefault = false; }
+      await client.query('rollback to savepoint d');
+    }
+  } finally {
+    await client.query('rollback');
+  }
+}
 
-/** Every object of a catalog with a text that changes when the object does. */
+const describe = (c) => `${c.type}${c.required ? ' required' : ''}${c.default ? ` default ${c.default}` : ''}${c.identity ? ` identity ${c.identity}` : ''}${c.generated ? ' generated' : ''}`;
+const columnState = (c) => `${c.type}|${c.required}|${c.default}|${c.identity}|${c.generated}`;
+
+/** Every object of a catalog, and each part of a column, with a text that changes when it does. */
 function states(cat) {
   const out = new Map();
-  for (const [t, kind] of cat.rels) out.set(`table ${t}`, kind);
-  for (const [k, c] of cat.columns) out.set(`column ${k}`, columnState(c));
+  for (const [t, kind] of cat.rels) out.set(`table ${t}`, `${kind}|${cat.parents.get(t) ?? ''}`);
+  for (const [k, c] of cat.columns) {
+    out.set(`column ${k}`, '');
+    out.set(`column ${k} type`, c.type);
+    out.set(`column ${k} required`, String(c.required));
+    out.set(`column ${k} default`, `${c.default}|${c.identity}|${c.generated}`);
+  }
   for (const [k, c] of cat.keys) out.set(`key ${k}`, `${c.kind}|${c.table}|${c.def}`);
   return out;
 }
 
 /**
  * Applies one tree to a new database on the server, reading the catalog after
- * every file to learn which file last changed each object. The database is
- * dropped before this returns.
+ * every file (on a second connection) to learn which file last changed each
+ * object. After each file the session is reset (DISCARD ALL), as production
+ * runs each file in its own process (apply-migrations.yml: npm run
+ * pilot:apply-<file>). The database is dropped before this returns.
  */
 export async function applyTree(adminUrl, ref, repoRoot = REPO_ROOT) {
   const tree = treeDir(ref, repoRoot);
-  const db = `goback_${crypto.randomBytes(6).toString('hex')}`;
-  const admin = new pg.Client({ connectionString: adminUrl });
-  await admin.connect();
+  const name = `goback_${crypto.randomBytes(6).toString('hex')}`;
+  const password = crypto.randomBytes(18).toString('hex');
+  const admin = client(adminUrl);
+  live.add({ adminUrl, name });
   try {
-    await admin.query(`create database ${db}`);
+    await admin.connect();
+    // Each tree runs as its own role: no superuser, no CREATEDB or CREATEROLE, owner of its own database only (made
+    // from template0), so a migration cannot run programs, read files, add extensions that are not trusted, make
+    // roles, or reach another database; and nothing one tree makes is there for the other.
+    await admin.query(`create role ${name} login nosuperuser nocreatedb nocreaterole noreplication password '${password}'`);
+    await admin.query(`create database ${name} owner ${name} template template0`);
     const url = new URL(adminUrl);
-    url.pathname = `/${db}`;
-    const client = new pg.Client({ connectionString: url.toString() });
-    await client.connect();
+    url.pathname = `/${name}`;
+    // As query parameters, which pg reads after the user part, so a socket URL (no host part) works too.
+    url.username = '';
+    url.password = '';
+    url.searchParams.set('user', name);
+    url.searchParams.set('password', password);
+    const migrations = client(url.toString());
+    const reader = client(url.toString());
+    await migrations.connect();
+    await reader.connect();
     const lastFile = new Map();
     let before = new Map();
+    let step = 0;
     let catalog;
     try {
-      await applyFullSchema(client, {
+      await applyFullSchema(migrations, {
         infraDir: path.join(tree.dir, 'infra/azure'),
         workflowPath: path.join(tree.dir, WORKFLOW),
         afterEach: async (file) => {
-          catalog = await readCatalog(client);
+          await migrations.query('discard all');
+          catalog = await readCatalog(reader);
+          step += 1;
           const now = states(catalog);
-          for (const [k, v] of now) if (before.get(k) !== v) lastFile.set(k, file);
-          for (const k of before.keys()) if (!now.has(k)) lastFile.set(k, file);
+          for (const [k, v] of now) if (before.get(k) !== v) lastFile.set(k, { file, step });
+          for (const k of before.keys()) if (!now.has(k)) lastFile.set(k, { file, step });
           before = now;
         },
       });
+      await evaluateDefaults(reader, catalog);
     } catch (e) {
       throw new Refusal(`${tree.label}: ${e.message.split('\n')[0]}`);
     } finally {
-      await client.end();
+      await migrations.end().catch(() => {});
+      await reader.end().catch(() => {});
     }
     return { label: tree.label, catalog, lastFile };
   } finally {
-    await admin.query(`drop database if exists ${db} with (force)`).catch(() => {});
-    await admin.end();
+    await dropOwn(admin, name);
+    live.delete([...live].find((x) => x.name === name));
+    await admin.end().catch(() => {});
     tree.cleanup();
   }
+}
+
+/** A pg client whose lost connection is an error on its next query, never a crash. */
+function client(connectionString) {
+  const c = new pg.Client({ connectionString });
+  c.on('error', () => {});
+  return c;
+}
+
+/** Drops a tree's database and role. */
+async function dropOwn(admin, name) {
+  await admin.query(`drop database if exists ${name} with (force)`).catch(() => {});
+  await admin.query(`drop role if exists ${name}`).catch((e) => console.error(`could not drop role ${name}: ${e.message}`));
+}
+
+// What is made and not yet dropped, so a signal drops it too.
+const live = new Set();
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, async () => {
+    for (const { adminUrl, name } of live) {
+      const admin = client(adminUrl);
+      try { await admin.connect(); await dropOwn(admin, name); } catch { /* the server is gone */ }
+      await admin.end().catch(() => {});
+    }
+    console.error(`refused: stopped by ${signal}`);
+    process.exit(2);
+  });
 }
 
 /** The stops and the summary for going back from main (newer) to Y (older). */
@@ -203,24 +318,34 @@ export function compare(y, main) {
   const M = main.catalog;
   const stops = [];
   const summary = [];
-  // The file that left main's object as it ends; for what only Y has, Y's own file.
-  const file = (state) => main.lastFile.get(state) ?? `(not in main) ${y.lastFile.get(state)} in Y`;
+  // The file that left main's object (or the latest of its parts) as it ends; for what only Y has, Y's own file.
+  const file = (...states) => {
+    const seen = states.map((st) => main.lastFile.get(st)).filter(Boolean).sort((a, b) => b.step - a.step);
+    return seen[0]?.file ?? `(not in main) ${y.lastFile.get(states[0])?.file} in Y`;
+  };
   const both = (t) => M.rels.get(t) === Y.rels.get(t);
   for (const [t, kind] of [...Y.rels].sort()) {
     if (!M.rels.has(t)) stops.push({ id: `table:${t}`, table: t, rule: `${kind} dropped or renamed`, detail: 'Y has it; main does not', file: file(`table ${t}`) });
     else if (!both(t)) stops.push({ id: `table:${t}`, table: t, rule: `${kind} made a ${M.rels.get(t)}`, detail: `a ${kind} in Y; a ${M.rels.get(t)} in main`, file: file(`table ${t}`) });
+    // A partition detached or moved: Y's inserts through the parent find no partition for those rows.
+    else if ((Y.parents.get(t) ?? '') !== (M.parents.get(t) ?? '')) {
+      stops.push({ id: `part:${t}`, table: t, rule: 'partition detached or moved', detail: `partition of ${Y.parents.get(t) ?? 'nothing'} in Y; of ${M.parents.get(t) ?? 'nothing'} in main`, file: file(`table ${t}`) });
+    }
   }
   for (const [k, c] of [...Y.columns].sort()) {
     if (!both(c.table)) continue;
     const m = M.columns.get(k);
     if (!m) stops.push({ id: `col:${k}`, table: c.table, rule: 'column dropped or renamed', detail: `${c.name}: Y has it; main does not`, file: file(`column ${k}`) });
-    else if (m.type !== c.type) stops.push({ id: `type:${k}`, table: c.table, rule: 'column type changed', detail: `${c.name}: ${c.type} in Y; ${m.type} in main`, file: file(`column ${k}`) });
-    // NOT NULL, the default, identity and generated on a column Y has: for a person (PR c's list), never a stop.
-    else if (columnState(m) !== columnState(c)) summary.push(`${c.table}: column ${c.name}: ${describe(c)} in Y; ${describe(m)} in main (${file(`column ${k}`)})`);
+    else if (m.type !== c.type) stops.push({ id: `type:${k}`, table: c.table, rule: 'column type changed', detail: `${c.name}: ${c.type} in Y; ${m.type} in main`, file: file(`column ${k} type`) });
+    // A column main makes generated, or GENERATED ALWAYS AS IDENTITY, refuses the values Y writes to it.
+    else if ((m.generated && !c.generated) || (m.identity === 'a' && c.identity !== 'a')) {
+      stops.push({ id: `gen:${k}`, table: c.table, rule: 'column made generated', detail: `${c.name}: ${describe(c)} in Y; ${describe(m)} in main, which refuses a value written to it`, file: file(`column ${k} default`) });
+    // NOT NULL and the default on a column Y has: for a person (PR c's list), never a stop.
+    } else if (columnState(m) !== columnState(c)) summary.push(`${c.table}: column ${c.name}: ${describe(c)} in Y; ${describe(m)} in main (${file(`column ${k} required`, `column ${k} default`)})`);
   }
   for (const [k, c] of [...M.columns].sort()) {
     if (Y.rels.get(c.table) !== 'table' || !both(c.table) || Y.columns.has(k) || !c.required || c.hasDefault) continue;
-    stops.push({ id: `req:${k}`, table: c.table, rule: 'required column Y does not write', detail: `${c.name}: required with no default in main; Y has no such column, so its inserts fail`, file: file(`column ${k}`) });
+    stops.push({ id: `req:${k}`, table: c.table, rule: 'required column Y does not write', detail: `${c.name}: required with no default in main; Y has no such column, so its inserts fail`, file: file(`column ${k}`, `column ${k} required`, `column ${k} default`) });
   }
   for (const [k, c] of [...Y.keys].sort()) {
     if (!both(c.table)) continue;
@@ -250,6 +375,7 @@ export function catalogFile(y) {
     ref: y.label,
     version: y.catalog.version,
     rels: [...y.catalog.rels],
+    parents: [...y.catalog.parents],
     columns: [...y.catalog.columns],
     keys: [...y.catalog.keys],
     files: [...y.lastFile],
@@ -264,10 +390,12 @@ export function catalogFile(y) {
 export function checkAgainst(saved, cat) {
   if (saved.version !== cat.version) throw new Refusal(`the file was made on Postgres ${saved.version} and the database is ${cat.version}: compare one engine with itself`);
   const files = new Map(saved.files);
-  const made = (state) => `${files.get(state) ?? 'unknown'} in Y (${saved.ref})`;
+  const made = (state) => `${files.get(state)?.file ?? 'unknown'} in Y (${saved.ref})`;
+  const parents = new Map(saved.parents);
   const stops = [];
   for (const [t, kind] of saved.rels) {
     if (cat.rels.get(t) !== kind) stops.push({ id: `table:${t}`, table: t, rule: `${kind} missing or not a ${kind}`, detail: `the database has ${cat.rels.get(t) ?? 'nothing'} of that name`, file: made(`table ${t}`) });
+    else if ((parents.get(t) ?? '') !== (cat.parents.get(t) ?? '')) stops.push({ id: `part:${t}`, table: t, rule: 'partition differs', detail: `partition of ${parents.get(t) ?? 'nothing'} in Y; of ${cat.parents.get(t) ?? 'nothing'} in the database`, file: made(`table ${t}`) });
   }
   for (const [k, c] of saved.columns) {
     if (cat.rels.get(c.table) !== new Map(saved.rels).get(c.table)) continue;
@@ -285,15 +413,12 @@ export function checkAgainst(saved, cat) {
 
 /** Reads a database's catalog inside a read-only transaction, so nothing can be written to it. */
 export async function readOnly(url) {
-  const client = new pg.Client({ connectionString: url });
-  await client.connect();
+  const c = client(url);
+  await c.connect();
   try {
-    await client.query('begin transaction isolation level repeatable read read only');
-    const cat = await readCatalog(client);
-    await client.query('rollback');
-    return cat;
+    return await readCatalog(c);
   } finally {
-    await client.end();
+    await c.end().catch(() => {});
   }
 }
 
@@ -304,11 +429,11 @@ export function formatResult(y, main, { stops, summary }) {
   return lines.join('\n');
 }
 
+/** Where pg itself will connect (its own parse of the URL and the environment): only this machine. */
 function isLocal(adminUrl) {
-  let url;
-  try { url = new URL(adminUrl); } catch { return false; }
-  const host = url.searchParams.get('host') ?? url.hostname;
-  return ['localhost', '127.0.0.1', '[::1]', '::1'].includes(host) || host.startsWith('/');
+  let host;
+  try { host = new pg.Client({ connectionString: adminUrl }).host; } catch { return false; }
+  return typeof host === 'string' && (['localhost', '127.0.0.1', '::1'].includes(host) || host.startsWith('/'));
 }
 
 const USAGE = `usage: schema-catalog-compare.mjs
@@ -328,7 +453,7 @@ export async function main(argv) {
   const args = argv.filter((a) => a !== '--json');
   const at = (flag) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : undefined; };
   if (at('--check')) {
-    if (!at('--db')) { console.error(USAGE); return 2; }
+    if (!at('--db')) return report([], json, USAGE);
     try {
       const saved = JSON.parse(fs.readFileSync(at('--check'), 'utf8'));
       const result = checkAgainst(saved, await readOnly(at('--db')));
@@ -341,17 +466,13 @@ export async function main(argv) {
   const adminUrl = at('--pg') ?? process.env.GOBACK_PG_URL;
   let pairs;
   if (args.includes('--replay')) {
-    const list = args.slice(args.indexOf('--replay') + 1).filter((a) => !a.startsWith('--') && a !== adminUrl);
+    const rest = args.slice(args.indexOf('--replay') + 1);
+    const end = rest.findIndex((a) => a.startsWith('--'));
+    const list = end < 0 ? rest : rest.slice(0, end);
     pairs = list.slice(1).map((older, i) => [list[i], older]);
   } else if (at('--older') && at('--newer')) pairs = [[at('--newer'), at('--older')]];
-  if (!adminUrl || !pairs?.length) {
-    console.error(USAGE);
-    return 2;
-  }
-  if (!isLocal(adminUrl)) {
-    console.error('refused: the Postgres must be on this machine (a throwaway server), never a shared or live one');
-    return 2;
-  }
+  if (!adminUrl || !pairs?.length) return report([], json, USAGE);
+  if (!isLocal(adminUrl)) return report([], json, 'the Postgres must be on this machine (a throwaway server), never a shared or live one');
   const applied = new Map();
   const tree = async (ref) => { if (!applied.has(ref)) applied.set(ref, await applyTree(adminUrl, ref)); return applied.get(ref); };
   const results = [];
