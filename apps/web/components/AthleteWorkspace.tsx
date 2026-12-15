@@ -418,11 +418,13 @@ function FloorWorkCard({ work, step, closed, levels }: {
       )}
     </>
   );
-  // Rules stand at the top for this drill: its own re-warm line, or a gym rule that covers its contact level.
-  // Another drill's re-warm line at the top does not count: only this drill's own, or the gym's.
+  // Rules stand at the top for this drill: its own re-warm line, or a gym rule that covers any contact level
+  // the card shows (the step's, the drill's, the chosen scale level's). Another drill's re-warm line does not count.
+  const shownContact = [step && !step.free_text_step ? step.contact_level : null, lines?.contact_level, chosenContact]
+    .filter((level): level is string => typeof level === 'string');
   const gymRulesApply = lines !== undefined && (lines.readiness_at_top
     || [...(closed?.top.every_drill ?? []), ...(closed?.top.before_contact ?? []).filter((line) => line.from_gym)]
-      .some((rule) => !rule.contact_levels || rule.contact_levels.includes(lines.contact_level)));
+      .some((rule) => !rule.contact_levels || rule.contact_levels.some((level) => shownContact.includes(level))));
   const description = [work.drill_display_description, work.drill_description]
     .map((text) => (text ?? '').trim())
     .find((text) => text !== '') ?? '';

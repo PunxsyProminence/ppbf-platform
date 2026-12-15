@@ -3540,6 +3540,50 @@ describe('a Floor card starts closed and opens in place, level by level (RH-1)',
     expect(within(cardOf('Shadow Rounds')).getByText('No stop rules are recorded for this drill.')).toBeTruthy();
   });
 
+  test('a narrowed gym rule applies to a card when it covers the contact level the step was entered at, not only the drill\'s', async () => {
+    const workout = (ordinal: number, contact: string, assignmentId: string, scale: string | null = null) => ({
+      ordinal, block: 'main_work', scale_level: scale, contact_level: contact, coach_note: null, assignment_id: assignmentId,
+    });
+    storedWorkouts = [{
+      issue_id: 'issue-1',
+      athlete_id: 'athlete-001',
+      template_name: 'Sparring Day',
+      template_version: 1,
+      issued_at: '2026-10-11T15:00:00.000Z',
+      issued_by_name: 'Coach J Rivera',
+      steps: [
+        workout(1, 'controlled_sparring', 'as-s1'),
+        workout(2, 'light_technical', 'as-s2', 'C'),
+        workout(3, 'light_technical', 'as-s3'),
+      ],
+    }];
+    const drill = lines({ stop_rules: [], contact_level: 'light_technical' });
+    await openFloorWith(
+      [
+        assignment({ assignment_id: 'as-s1', drill_display_name: 'Entered Sparring' }),
+        assignment({ assignment_id: 'as-s2', drill_display_name: 'Chosen Sparring' }),
+        assignment({ assignment_id: 'as-s3', drill_display_name: 'Light Only' }),
+      ],
+      {
+        cards: {
+          'as-s1': drill,
+          'as-s2': lines({ stop_rules: [], contact_level: 'light_technical', scale_levels: [{ level: 'C', is_starting_point: false, contact_level: 'controlled_sparring' }] }),
+          'as-s3': drill,
+        },
+        top: { every_drill: [{ text: 'Stop sparring at a standing count.', contact_levels: ['controlled_sparring'] }], before_contact: [] },
+      },
+      'Step 1, Entered Sparring',
+    );
+    const card = (label: string) => screen.getByRole('button', { name: `Do it: ${label}` }).closest('div.mat-leather--raised') as HTMLElement;
+    // The step's own level, as the coach entered it.
+    expect(within(card('Step 1, Entered Sparring')).getByText('Contact: Controlled sparring')).toBeTruthy();
+    expect(within(card('Step 1, Entered Sparring')).getByText('No stop rules of its own. The ones at the top apply to it.')).toBeTruthy();
+    // The chosen scale level's.
+    expect(within(card('Step 2, Chosen Sparring')).getByText('No stop rules of its own. The ones at the top apply to it.')).toBeTruthy();
+    // No level the card shows is covered: DrillDetail's sentence.
+    expect(within(card('Step 3, Light Only')).getByText('No stop rules are recorded for this drill.')).toBeTruthy();
+  });
+
   test("a drill with no rule of its own and none at the top says DrillDetail's sentence", async () => {
     await openFloorWith(
       [assignment({ drill_display_name: 'Quiet Drill' })],
