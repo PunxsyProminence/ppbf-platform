@@ -82,8 +82,12 @@ export async function listMigrationFiles(infraDir = DEFAULT_INFRA_DIR, workflowP
  *
  * Returns { order, rounds } -- rounds is always 1 on success, kept only so
  * existing callers asserting `rounds > 0` do not need to change.
+ *
+ * `afterEach(file)`, when given, is awaited after the base schema and after
+ * each migration has committed, with that file's name. It runs outside the
+ * migration's own transaction, so it can only read what the file left.
  */
-export async function applyFullSchema(client, { infraDir = DEFAULT_INFRA_DIR, workflowPath = undefined } = {}) {
+export async function applyFullSchema(client, { infraDir = DEFAULT_INFRA_DIR, workflowPath = undefined, afterEach = undefined } = {}) {
   const trace = process.env.PPBF_FULL_SCHEMA_TRACE === '1';
   const statementTimeoutMs = Number(process.env.PPBF_FULL_SCHEMA_STATEMENT_TIMEOUT_MS ?? 0);
   if (!Number.isInteger(statementTimeoutMs) || statementTimeoutMs < 0) {
@@ -102,6 +106,7 @@ export async function applyFullSchema(client, { infraDir = DEFAULT_INFRA_DIR, wo
     if (trace) console.error(`[full-schema] base-failed file=${BASE_SCHEMA_FILE} error=${message}`);
     throw error;
   }
+  if (afterEach) await afterEach(BASE_SCHEMA_FILE);
 
   const files = await listMigrationFiles(infraDir, workflowPath);
   const sql = new Map();
@@ -129,6 +134,7 @@ export async function applyFullSchema(client, { infraDir = DEFAULT_INFRA_DIR, wo
         `applyFullSchema stopped at ${file} (authoritative position ${order.length + 1}/${files.length}): ${message}`,
       );
     }
+    if (afterEach) await afterEach(file);
   }
 
   return { order, rounds: 1 };
