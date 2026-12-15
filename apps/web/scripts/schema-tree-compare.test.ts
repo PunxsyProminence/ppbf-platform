@@ -364,7 +364,8 @@ describe('statements the second reviews found read wrong', () => {
   const unread = (sql: string, base = BASE) => {
     const s = stops(tree(base), tree(base, [['x', sql]]));
     expect(s.map((x) => x.rule)).toContain('cannot be read');
-    expect(s.find((x) => x.rule === 'cannot be read')!.table).toBe('not known (a statement that cannot be read)');
+    // The table, when the statement names one this tree has; otherwise said so.
+    expect(s.find((x) => x.rule === 'cannot be read')!.table).toMatch(/^(pilot\.t|not known \(a statement that cannot be read\))$/);
     return s;
   };
 
@@ -375,6 +376,8 @@ describe('statements the second reviews found read wrong', () => {
       'alter schema pilot rename to p2;', 'drop owned by someone;', 'drop schema legacy;', 'create schema s2 create table s2.x (a int);',
       'alter view pilot.t rename to t2;', 'alter sequence pilot.t rename to t2;', 'alter view pilot.v set schema other;',
       'begin; alter table pilot.t drop column c; rollback;', 'savepoint a;', 'rollback to savepoint a;', 'abort;',
+      'alter type pilot.mood rename value \'a\' to \'b\';', 'alter type pilot.s rename to s2;', 'create extension if not exists x;', 'drop extension x;',
+      'alter extension x add table pilot.t;', 'alter index pilot.pilot_t_k depends on extension x;', 'drop table pilot.t cascade;',
       'create server s foreign data wrapper w;', 'copy pilot.t from stdin;', 'alter database x set search_path = other;']) unread(sql);
     // Said as what it is: ROLLBACK and the like would undo what was read before them.
     for (const sql of ['begin; alter table pilot.t drop column c; rollback;', 'savepoint a;', 'abort;']) {
@@ -382,7 +385,7 @@ describe('statements the second reviews found read wrong', () => {
     }
     // These hold no table, column, key or index.
     expect(stops(tree(BASE), tree(BASE, [['ok', `create schema if not exists s2 authorization someone; create schema s3;
-      create or replace view pilot.v as select a from pilot.t; alter view pilot.v rename to v2; alter type pilot.mood rename value 'a' to 'b';
+      create or replace view pilot.v as select a from pilot.t; alter view pilot.v rename to v2; end; start transaction;
       create or replace function pilot.f() returns int language sql as $f$ select 1 $f$; alter function pilot.f() owner to someone;
       create temp table scratch (a int); drop view pilot.v2; begin; commit;`]]))).toEqual([]);
   });
@@ -416,7 +419,7 @@ describe('statements the second reviews found read wrong', () => {
     const s = stops(tree(BASE), tree(BASE, [['dom', 'create domain pilot.d as int;'], ['add', 'alter table pilot.t add column z pilot.d;'], ['req', 'alter domain pilot.d set not null;']]));
     expect(s.map((x) => x.id)).toEqual(['req:pilot.t.z']);
     expect(s[0].file).toBe('pilot_slice_postgres_req_migration.sql and pilot_slice_postgres_add_migration.sql');
-    expect(s[0].detail).toMatch(/its type is the domain d/);
+    expect(s[0].detail).toMatch(/its type is the domain pilot\.d/);
   });
 
   test('"char" in quotes is its own type, not char(1); a generated or GENERATED ALWAYS column is a column changed under the same name', () => {
@@ -509,6 +512,134 @@ describe('statements the second reviews found read wrong', () => {
       const s = stops(tree(WITH_K), loop(q, e));
       expect(s.map((x) => x.rule)).toContain('cannot be read');
     }
+  });
+});
+
+describe('statements the third reviews found read wrong', () => {
+  const WITH_K = `${BASE}create unique index pilot_t_k on pilot.t (b);\n`;
+  const read = (main: string, base = WITH_K) => stops(tree(base), tree(base, [['x', main]]));
+  const unreadable = (main: string, base = WITH_K) => expect(read(main, base).map((x) => x.rule)).toContain('cannot be read');
+
+  test('a name given to DROP CONSTRAINT through EXECUTE: read only when nothing else can give it a value (measured: each of these drops t_a_key)', () => {
+    const v = "declare v text; begin select conname into v from pg_constraint where conrelid = 'pilot.t'::regclass and contype = 'c'; ";
+    const drop = "execute format('alter table pilot.t drop constraint %I', v);";
+    // As the real trees write it: read, no stop.
+    expect(read(`do $$ ${v} if v is not null then ${drop} end if; end $$;`)).toEqual([]);
+    for (const body of [
+      `for v in select 't_a_key' loop null; end loop; ${drop}`,
+      `declare v text := 't_a_key'; begin ${drop} end;`,
+      `select 't_a_key' into strict v; ${drop}`,
+      `begin v := 't_a_key'; raise exception 'x'; exception when others then null; end; ${drop}`,
+      `begin raise exception 't_a_key'; exception when others then get stacked diagnostics v = message_text; end; ${drop}`,
+      `for i in 1..2 loop ${drop} v := 't_a_key'; end loop;`,
+    ]) unreadable(`do $$ ${v} ${body} end $$;`);
+    // A loop row given another value, or two items of one name (PL/pgSQL takes the first).
+    const chk = `${WITH_K}alter table pilot.t add constraint t_b_check check (b <> '');\n`;
+    unreadable(`do $$ declare r record; begin for r in select conname from pg_constraint where conrelid = 'pilot.t'::regclass and contype = 'c' loop
+      select 't_a_key'::name as conname into r; execute format('alter table pilot.t drop constraint %I', r.conname); end loop; end $$;`, chk);
+    unreadable(`do $$ declare r record; begin for r in select 't_a_key'::name as conname, con.conname as conname from pg_constraint con where con.conrelid = 'pilot.t'::regclass and con.contype = 'c' loop
+      execute format('alter table pilot.t drop constraint %I', r.conname); end loop; end $$;`, chk);
+    // One row name reused by FOR loops one after another, as board_role does: read.
+    expect(read(`do $$ declare r record; begin
+      for r in select conname from pg_constraint where conrelid = 'pilot.t'::regclass and contype = 'c' loop execute format('alter table pilot.t drop constraint %I', r.conname); end loop;
+      for r in select conname from pg_constraint where conrelid = 'pilot.t'::regclass and contype = 'c' loop execute format('alter table pilot.t drop constraint %I', r.conname); end loop;
+    end $$;`, chk)).toEqual([]);
+  });
+
+  test('format(): %s and positions are text put in as it is; a foreign key\'s %s table only from a VALUES list of table names', () => {
+    unreadable("do $$ begin execute format('comment on table pilot.t is %1$s', 'null; drop index pilot.pilot_t_k'); end $$;");
+    unreadable("do $$ begin execute format('comment on table pilot.t is %s', '''x'''); end $$;");
+    unreadable(`do $$ declare r record; begin for r in select 'pilot.t drop column b,' as tbl loop
+      execute format('alter table %s add constraint %I foreign key (id) references pilot.t (id)', r.tbl, 't_fk'); end loop; end $$;`);
+    // The multiorg shape: read.
+    expect(read(`do $$ declare spec record; begin for spec in select * from (values ('pilot.t', 't_fk')) as t(tbl, con) loop
+      execute format('alter table %s add constraint %I foreign key (id) references pilot.t (id)', spec.tbl, spec.con); end loop; end $$;`)).toEqual([]);
+  });
+
+  test('an index guard with OR at the top: AND binds first, so no part holds for every row; both ways are read', () => {
+    expect(ids(read(`do $$ begin
+      if exists (select 1 from pg_index i join pg_class c on c.oid = i.indexrelid
+                 where i.indrelid = 'pilot.t'::regclass and c.relname = 'pilot_t_old' and i.indisunique
+                    or pg_get_indexdef(i.indexrelid) like '%(b)%') then
+        drop index pilot.pilot_t_k;
+      end if;
+    end $$;`))).toEqual(['key:pilot.pilot_t_k']);
+  });
+
+  test('views, sequences and types are part of where a way ends: two ways that differ only there are not merged', () => {
+    const base = 'create table if not exists pilot.t (id uuid primary key, a int not null, b text);\n';
+    const y = tree(base, [['x', 'create sequence pilot.t_b_key; alter table pilot.t add unique (b);']]);
+    const m = tree(base, [['x', 'do $$ begin if exists (select 1 from pilot.t) then create sequence pilot.t_b_key; end if; end $$; alter table pilot.t add unique (b);']]);
+    // An empty table: no sequence, and the key is t_b_key, so Y's t_b_key1 is gone in that way.
+    expect(ids(stops(y, m))).toEqual(['key:pilot.t_b_key1']);
+    // A loop whose body makes one: its runs are not known.
+    unreadable("do $$ begin for i in 1..2 loop if to_regclass('pilot.marker') is not null then drop index pilot.pilot_t_k; end if; create sequence if not exists pilot.marker; end loop; end $$;");
+  });
+
+  test('what the script cannot see is not "none": a system relation; COMMIT in a DO; SELECT INTO a table', () => {
+    expect(ids(read("do $$ begin if to_regclass('pg_catalog.pg_class') is not null then drop index pilot.pilot_t_k; end if; end $$;"))).toEqual(['key:pilot.pilot_t_k']);
+    unreadable("do $$ begin drop index pilot.pilot_t_k; commit; create unique index pilot_t_k on pilot.t (b); end $$;");
+    unreadable('select 1::int as id into pilot.x;');
+    // DO with LANGUAGE after the body, as Postgres also takes it.
+    expect(read("do $$ begin null; end $$ language plpgsql;")).toEqual([]);
+  });
+
+  test('a check\'s name counts its columns only, not a type that has a column\'s name (measured on 16.15: t_starts_at_check)', () => {
+    expect(names(tree('create table pilot.t (id int, starts_at timestamptz, date int, check (starts_at::date > \'2020-01-01\'));\n')).cons).toEqual(['t_starts_at_check']);
+  });
+
+  test('INCLUDE names met twice get a digit (indexcmds.c ChooseIndexColumnNames; measured: t_a_b_a1_key, t_a_a1_idx)', () => {
+    const got = names(tree('create table pilot.t (id int, a int, b int);\nalter table pilot.t add unique (a) include (b, a);\ncreate unique index on pilot.t (a) include (a);\n'));
+    expect(got.indexes.sort()).toEqual(['pilot.t_a_a1_idx', 'pilot.t_a_b_a1_key']);
+  });
+
+  test('one ALTER TABLE runs its DROPs first, then ADD COLUMN, constraints, SET NOT NULL, defaults (tablecmds.c passes; measured)', () => {
+    expect(ids(read('alter table pilot.t add column z int; alter table pilot.t alter column z set not null, alter column z drop not null;'))).toEqual(['req:pilot.t.z']);
+    // The key dropped first, then made again with its own name: the same key.
+    expect(read('alter table pilot.t add unique (a), drop constraint t_a_key;')).toEqual([]);
+    expect(read('alter table pilot.t add column z int not null default 1; alter table pilot.t alter column z set default 5, alter column z drop default;')).toEqual([]);
+  });
+
+  test('domains: by schema, through another domain, with a column\'s own DEFAULT NULL, with a NOT NULL check added later (each measured)', () => {
+    const req = (sql: string) => ids(stops(tree(BASE), tree(BASE, [['add', sql]])));
+    expect(req('create domain pilot.d as int not null; alter table pilot.t add column x pilot.d; drop domain if exists public.d;')).toEqual(['req:pilot.t.x']);
+    // heap.c keeps a column's null default on a domain type, over the domain's own default.
+    expect(req('create domain pilot.d as int not null default 0; alter table pilot.t add column x pilot.d default null;')).toEqual(['req:pilot.t.x']);
+    expect(req('create domain pilot.d as int default 0; alter table pilot.t add column x pilot.d not null; alter table pilot.t alter column x set default null;')).toEqual(['req:pilot.t.x']);
+    expect(req('create domain pilot.d1 as int not null; create domain pilot.d2 as pilot.d1; alter table pilot.t add column x pilot.d2;')).toEqual(['req:pilot.t.x']);
+    expect(req('create domain pilot.d as int; alter domain pilot.d add constraint d_nn check (value is not null); alter table pilot.t add column x pilot.d;')).toEqual(['req:pilot.t.x']);
+    // atthasdef: kept for a domain column's null default, so the guard runs.
+    const WITH_D = `${WITH_K}create domain pilot.dd as int;\nalter table pilot.t add column z pilot.dd default null;\n`;
+    expect(ids(stops(tree(WITH_D), tree(WITH_D, [['x', "do $$ begin if exists (select 1 from pg_attribute where attrelid = 'pilot.t'::regclass and attname = 'z' and atthasdef) then drop index pilot.pilot_t_k; end if; end $$;"]])))).toEqual(['key:pilot.pilot_t_k']);
+    // A name without its schema that is also a domain's: which one depends on search_path.
+    unreadable('create domain pilot.d as int not null; alter table pilot.t add column x d;', BASE);
+    unreadable('create domain d as int not null;', BASE);
+  });
+
+  test('each stop names the file that did it: a table dropped and made again, a table renamed, a column renamed over another', () => {
+    const s1 = stops(tree(BASE), tree(BASE, [['remake', 'drop table pilot.t; create table pilot.t (id uuid primary key);']]));
+    expect(s1.map((x) => x.file)).toEqual(s1.map(() => 'pilot_slice_postgres_remake_migration.sql'));
+    const s2 = stops(tree(BASE), tree(BASE, [['ren', 'alter table pilot.t rename to t_old; create table pilot.t (id uuid primary key);']]));
+    expect(s2.length).toBeGreaterThan(0);
+    expect(s2.map((x) => x.file)).toEqual(s2.map(() => 'pilot_slice_postgres_ren_migration.sql'));
+    const s3 = stops(tree(BASE), tree(BASE, [['x', 'alter table pilot.t drop column a;'], ['ren', 'alter table pilot.t rename column b to a;']]));
+    expect(s3.find((x) => x.id === 'type:pilot.t.a')!.file).toBe('pilot_slice_postgres_ren_migration.sql');
+  });
+
+  test('a generated column made another way is changed under the same name; equal types in other spellings are equal (format_type, measured)', () => {
+    const col = (def: string) => tree(`create table pilot.t (id int, a int, z ${def});\n`);
+    expect(ids(stops(col('int generated always as (a * 2) stored'), col('int generated always as (a + 1000) stored')))).toEqual(['kind:pilot.t.z']);
+    expect(stops(col('int generated always as (a * 2) stored'), col('int generated always as ((a * 2)) stored'))).toEqual([]);
+    for (const [a, b] of [['timestamp(3) with time zone', 'timestamptz(3)'], ['bigint', 'serial8'], ['float', 'double precision'], ['float(10)', 'real'], ['int[5]', 'integer[]'], ['timestamp(2)', 'timestamp(2) without time zone']]) {
+      expect(stops(col(a), col(b))).toEqual([]);
+    }
+    expect(ids(stops(col('float(10)'), col('float(30)')))).toEqual(['type:pilot.t.z']);
+    // A column with COLLATE: what its unique index counts as equal changes, and pg_get_indexdef does not show it.
+    unreadable('alter table pilot.t add column e text collate "C";');
+  });
+
+  test('DROP VIEW ... CASCADE takes a column whose type is the view\'s row (measured on 16.15): a stop', () => {
+    unreadable('create view pilot.va as select 1 as x; alter table pilot.t add column y pilot.va; drop view pilot.va cascade;');
   });
 });
 
