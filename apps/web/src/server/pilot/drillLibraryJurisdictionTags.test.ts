@@ -39,7 +39,7 @@ const EXACT: Array<[string, string, string]> = [
   ['drl_2d85a3b7a132a7', 'corrections', 'If the footage includes a minor, coach confirms written parental consent is on file and that the clip is stored and disposed of per club policy before it is reviewed or kept.'],
   ['drl_93b8eac77911a2', 'what_bad_looks_like', 'Sparring starts without documented medical clearance or with an unregistered boxer.'],
   ['drl_93b8eac77911a2', 'what_good_looks_like', "Both boxers' registration and current medical clearance are confirmed and on file before gloves touch."],
-  ['drl_a8fcfc8f0a4c63', 'transfer', 'This is also the habit that follows these boxers, where guard control is exactly the kind of thing that shows up in behavioural analysis at higher levels, including guard-drop time [A2-060].'],
+  ['drl_a8fcfc8f0a4c63', 'transfer', 'This is also a habit these boxers carry forward: guard control is exactly the kind of thing that shows up in behavioural analysis at higher levels, including guard-drop time [A2-060].'],
   ['drl_93b8eac77911a2', 'corrections', 'Coach checks registration and a medical check from within the last 12 months before any pairing steps in, every time, with no exceptions.'],
   ['drl_0ffe13585e6bdc', 'corrections', 'before letting partner pressure continue, run by a certified coach, as every full-contact session should be.'],
   ['drl_acf2fe66e284ff', 'corrections', "the same authority England Boxing gives a supervisor to halt a skills bout that isn't running as intended [A2-088]."],
