@@ -119,6 +119,8 @@ describe('DO blocks: what Postgres would run, and both ways where the reader can
     // pilot.t exists: the THEN branch runs, the ELSE does not.
     expect(stops(tree(WITH_K), remade(`if to_regclass('pilot.t') is not null then ${MAKE_K} else drop index if exists pilot.pilot_t_k; end if;`))).toEqual([]);
     expect(ids(stops(tree(WITH_K), remade(`if to_regclass('pilot.t') is null then ${MAKE_K} end if;`)))).toEqual(['key:pilot.pilot_t_k']);
+    // An EXECUTE in a branch not taken does not run either.
+    expect(stops(tree(WITH_K), tree(WITH_K, [['x', "do $$ begin if to_regclass('pilot.nope') is not null then execute 'drop index pilot.pilot_t_k'; end if; end $$;"]]))).toEqual([]);
     // Y's side too: a branch that never runs leaves Y's column where it was.
     const neverInY = tree(BASE, [['never', "do $$ begin if to_regclass('pilot.nope') is not null then alter table pilot.t drop column c; end if; end $$;"]]);
     expect(ids(stops(neverInY, tree(BASE, [['drop_c', 'alter table pilot.t drop column c;']])))).toEqual(['col:pilot.t.c']);
@@ -160,6 +162,9 @@ describe('DO blocks: what Postgres would run, and both ways where the reader can
     // CASE: each arm a way, ELSE too; one arm only runs.
     expect(stops(tree(WITH_K), remade(`case when ${U} then ${MAKE_K} else ${MAKE_K} end case;`))).toEqual([]);
     expect(ids(stops(tree(WITH_K), remade(`case when ${U} then ${MAKE_K} when ${V} then ${MAKE_K} else null; end case;`)))).toEqual(['key:pilot.pilot_t_k']);
+    // Seven conditions in a row: ways that end alike are merged after each, so 128 ways are not run at once.
+    const seven = [1, 2, 3, 4, 5, 6, 7].map((i) => `if exists (select 1 from pilot.t where a = ${i}) then raise notice 'x'; end if;`).join(' ');
+    expect(stops(tree(WITH_K), remade(`${seven} ${MAKE_K}`))).toEqual([]);
     // Two in one block: each read.
     expect(ids(stops(tree(WITH_K), tree(WITH_K, [['two', `do $$ begin
       if ${U} then drop index pilot.pilot_t_k; end if;
@@ -202,6 +207,14 @@ describe('DO blocks: what Postgres would run, and both ways where the reader can
     end $$;`;
     expect(ids(stops(tree(BASE), tree(BASE, [['add_d', 'alter table pilot.t add column d int not null default 0;'], ['drop_default', dropDefault]])))).toEqual(['req:pilot.t.d']);
     expect(stops(tree(BASE), tree(BASE, [['add_d', 'alter table pilot.t add column d int generated always as identity;'], ['drop_default', dropDefault]]))).toEqual([]);
+    // A null default: none kept for a null of the column's own type; one kept for a null cast through another
+    // (measured on 16.15: int default (null)::text::int has atthasdef true), which this reader does not decide.
+    const WITH_K = `${BASE}create unique index pilot_t_k on pilot.t (b);\n`;
+    const guarded = (dflt: string) => tree(WITH_K, [['add_d', `alter table pilot.t add column d int default ${dflt};`], ['guard', `do $$ begin
+      if exists (select 1 from pg_attribute where attrelid = 'pilot.t'::regclass and attname = 'd' and not attisdropped and atthasdef) then drop index pilot.pilot_t_k; end if;
+    end $$;`]]);
+    expect(stops(tree(WITH_K), guarded('cast(null as int)'))).toEqual([]);
+    expect(ids(stops(tree(WITH_K), guarded('(null)::text::int')))).toEqual(['key:pilot.pilot_t_k']);
   });
 
   test('an index guard read as pg_get_indexdef and pg_get_expr print it (Postgres 16.15, measured)', () => {
