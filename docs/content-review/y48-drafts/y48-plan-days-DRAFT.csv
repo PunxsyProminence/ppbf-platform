@@ -1,0 +1,49 @@
+track_id,track_block_id,block_order,week,week_in_block,day,template_lineage_id,note
+trk_c517c15740fb41,trb_c64abe90c8c37d,1,1,1,Monday,wtp_43c793b8f90e77,week 1 check: Baseline Movement Assessment in step 3
+trk_c517c15740fb41,trb_c64abe90c8c37d,1,1,1,Tuesday,wtp_43c793b8f90e77,week 1 check: Baseline Movement Assessment in step 3
+trk_c517c15740fb41,trb_c64abe90c8c37d,1,1,1,Wednesday,wtp_43c793b8f90e77,week 1 check: Baseline Movement Assessment in step 3
+trk_c517c15740fb41,trb_c64abe90c8c37d,1,1,1,Thursday,wtp_43c793b8f90e77,week 1 check: Baseline Movement Assessment in step 3
+trk_c517c15740fb41,trb_c64abe90c8c37d,1,2,2,Monday,NEW-y48-week-2,
+trk_c517c15740fb41,trb_c64abe90c8c37d,1,2,2,Tuesday,NEW-y48-week-2,
+trk_c517c15740fb41,trb_c64abe90c8c37d,1,2,2,Wednesday,NEW-y48-week-2,
+trk_c517c15740fb41,trb_c64abe90c8c37d,1,2,2,Thursday,NEW-y48-week-2,
+trk_c517c15740fb41,trb_c64abe90c8c37d,1,3,3,Monday,NEW-y48-week-3,
+trk_c517c15740fb41,trb_c64abe90c8c37d,1,3,3,Tuesday,NEW-y48-week-3,
+trk_c517c15740fb41,trb_c64abe90c8c37d,1,3,3,Wednesday,NEW-y48-week-3,
+trk_c517c15740fb41,trb_c64abe90c8c37d,1,3,3,Thursday,NEW-y48-week-3,
+trk_c517c15740fb41,trb_c64abe90c8c37d,1,4,4,Monday,NEW-y48-week-4,check week
+trk_c517c15740fb41,trb_c64abe90c8c37d,1,4,4,Tuesday,NEW-y48-week-4,check week
+trk_c517c15740fb41,trb_c64abe90c8c37d,1,4,4,Wednesday,NEW-y48-week-4,check week
+trk_c517c15740fb41,trb_c64abe90c8c37d,1,4,4,Thursday,NEW-y48-week-4,check week
+trk_c517c15740fb41,trb_cad7c5df114c63,2,5,1,Monday,wtp_ed57bea28de0f7,
+trk_c517c15740fb41,trb_cad7c5df114c63,2,5,1,Tuesday,wtp_ed57bea28de0f7,
+trk_c517c15740fb41,trb_cad7c5df114c63,2,5,1,Wednesday,wtp_ed57bea28de0f7,
+trk_c517c15740fb41,trb_cad7c5df114c63,2,5,1,Thursday,wtp_ed57bea28de0f7,
+trk_c517c15740fb41,trb_cad7c5df114c63,2,6,2,Monday,NEW-y48-week-6,
+trk_c517c15740fb41,trb_cad7c5df114c63,2,6,2,Tuesday,NEW-y48-week-6,
+trk_c517c15740fb41,trb_cad7c5df114c63,2,6,2,Wednesday,NEW-y48-week-6,
+trk_c517c15740fb41,trb_cad7c5df114c63,2,6,2,Thursday,NEW-y48-week-6,
+trk_c517c15740fb41,trb_cad7c5df114c63,2,7,3,Monday,NEW-y48-week-7,
+trk_c517c15740fb41,trb_cad7c5df114c63,2,7,3,Tuesday,NEW-y48-week-7,
+trk_c517c15740fb41,trb_cad7c5df114c63,2,7,3,Wednesday,NEW-y48-week-7,
+trk_c517c15740fb41,trb_cad7c5df114c63,2,7,3,Thursday,NEW-y48-week-7,
+trk_c517c15740fb41,trb_cad7c5df114c63,2,8,4,Monday,NEW-y48-week-8,check week
+trk_c517c15740fb41,trb_cad7c5df114c63,2,8,4,Tuesday,NEW-y48-week-8,check week
+trk_c517c15740fb41,trb_cad7c5df114c63,2,8,4,Wednesday,NEW-y48-week-8,check week
+trk_c517c15740fb41,trb_cad7c5df114c63,2,8,4,Thursday,NEW-y48-week-8,check week
+trk_c517c15740fb41,trb_bfa65096c50477,3,9,1,Monday,wtp_d861f584584788,
+trk_c517c15740fb41,trb_bfa65096c50477,3,9,1,Tuesday,wtp_d861f584584788,
+trk_c517c15740fb41,trb_bfa65096c50477,3,9,1,Wednesday,wtp_d861f584584788,
+trk_c517c15740fb41,trb_bfa65096c50477,3,9,1,Thursday,wtp_d861f584584788,
+trk_c517c15740fb41,trb_bfa65096c50477,3,10,2,Monday,NEW-y48-week-10,
+trk_c517c15740fb41,trb_bfa65096c50477,3,10,2,Tuesday,NEW-y48-week-10,
+trk_c517c15740fb41,trb_bfa65096c50477,3,10,2,Wednesday,NEW-y48-week-10,
+trk_c517c15740fb41,trb_bfa65096c50477,3,10,2,Thursday,NEW-y48-week-10,
+trk_c517c15740fb41,trb_bfa65096c50477,3,11,3,Monday,NEW-y48-week-11,
+trk_c517c15740fb41,trb_bfa65096c50477,3,11,3,Tuesday,NEW-y48-week-11,
+trk_c517c15740fb41,trb_bfa65096c50477,3,11,3,Wednesday,NEW-y48-week-11,
+trk_c517c15740fb41,trb_bfa65096c50477,3,11,3,Thursday,NEW-y48-week-11,
+trk_c517c15740fb41,trb_bfa65096c50477,3,12,4,Monday,NEW-y48-week-12,check week
+trk_c517c15740fb41,trb_bfa65096c50477,3,12,4,Tuesday,NEW-y48-week-12,check week
+trk_c517c15740fb41,trb_bfa65096c50477,3,12,4,Wednesday,NEW-y48-week-12,check week
+trk_c517c15740fb41,trb_bfa65096c50477,3,12,4,Thursday,NEW-y48-week-12,check week
