@@ -34,15 +34,16 @@ const KEPT_TAGS = [
 // which are unchanged.
 const EXACT: Array<[string, string, string]> = [
   ['drl_d305c9e9ba7ddd', 'what_good_looks_like', 'Both boxers are registered with medical clearance documented before stepping in.'],
-  ['drl_d305c9e9ba7ddd', 'what_good_looks_like', 'The licensed coach is present and controlling the exchange, not just observing.'],
+  ['drl_d305c9e9ba7ddd', 'what_good_looks_like', 'The certified coach is present and controlling the exchange, not just observing.'],
   ['drl_31f81811de1b2f', 'corrections', 'If a boxer takes a blow to the head or the session gets stopped for that reason, end sparring for that boxer and route through the concussion return protocol before any resumption; confirm registration and medical clearance are current before that boxer sparring resumes at all.'],
   ['drl_2d85a3b7a132a7', 'corrections', 'If the footage includes a minor, coach confirms written parental consent is on file and that the clip is stored and disposed of per club policy before it is reviewed or kept.'],
   ['drl_93b8eac77911a2', 'what_bad_looks_like', 'Sparring starts without documented medical clearance or with an unregistered boxer.'],
   ['drl_93b8eac77911a2', 'what_good_looks_like', "Both boxers' registration and current medical clearance are confirmed and on file before gloves touch."],
   ['drl_a8fcfc8f0a4c63', 'transfer', 'This is also a habit these boxers carry forward: guard control is exactly the kind of thing that shows up in behavioural analysis at higher levels, including guard-drop time [A2-060].'],
-  ['drl_93b8eac77911a2', 'corrections', 'Coach checks registration and a medical check from within the last 12 months before any pairing steps in, every time, with no exceptions.'],
-  ['drl_0ffe13585e6bdc', 'corrections', 'before letting partner pressure continue, run by a certified coach, as every full-contact session should be.'],
+  ['drl_93b8eac77911a2', 'corrections', 'Coach checks registration and documented medical clearance from within the last 12 months before any pairing steps in, every time, with no exceptions.'],
+  ['drl_0ffe13585e6bdc', 'corrections', 'Coach confirms this conditioned contact work is running under the direct, authorized supervision of a certified coach, as every full-contact session should be, before letting partner pressure continue.'],
   ['drl_acf2fe66e284ff', 'corrections', "the same authority England Boxing gives a supervisor to halt a skills bout that isn't running as intended [A2-088]."],
+  ['drl_acf2fe66e284ff', 'transfer', 'Treating the stop signal as absolute builds the trust that closely matched live work depends on.'],
   ['drl_8c5a8a78b41320', 'corrections', 'given the severity governing bodies attach to head-blow outcomes [A5-150].'],
   ['drl_87f94622479ae5', 'corrections', "consistent with England Boxing's requirement that all sparring and contact drilling be run by a licensed supervising coach [A6-030][B6-005]."],
 ];
