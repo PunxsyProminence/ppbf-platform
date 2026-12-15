@@ -158,3 +158,81 @@ CAN'T here: this container has the `psql` client and no Postgres (AGENT_KERNEL, 
 Pictures (closed, level 2, level 3 at 390 px and 820 x 1180, dark leather on the Floor, parchment where the coach page uses it) are taken with Playwright against the running page with the two reads answered from the seed rows of `wtp_363e43d4f3f870` (12 steps). A real-database render is not possible in this container: say so in each PR.
 
 Reviewers: PR a two fresh-context reviewers (the screen and its failures; who can now read what). PR b one.
+
+---
+
+# PR b plan: the coach's workout page
+
+Plan only for PR b. Nothing is built before a comment starting "OVERWATCH: GO". PR a merged as `706ca9b96c41953674f816a1c4b2459869f2df00`; this branch starts there. Facts read at that commit; paths under `apps/web`.
+
+## b1. Facts, checked
+
+| Fact | Found | Label |
+|---|---|---|
+| The list | `app/coach/workout-templates/page.tsx:1248-1314`: one `li` per item in `issueOrder`. Each shows the step, a block plaque, the name, `itemPrescription`, "Scale X", "Sheet says N min (information; not timed or issued)", the stored contact level, "Uses an older drill version." (`:1282-1286`), `itemText` (`:1288-1290`), "Note for coaches" (`:1291-1296`) and a "From the sheet" `details` (`:1298-1311`). No drill opener. | OBSERVED |
+| Who sees it | The page gate is `RoleSessionGate allowedRoles={['coach', 'admin']}` (`:1487`). The route's full branch is `readsFullWorkoutTemplates` (coach, organization admin; `workoutTemplateProjection.ts:34-36`), where `field_drafts` and the issue lists are read in one `Promise.all` (`route.ts:101-116`). | OBSERVED |
+| Which drill an item names | `item.drill_id` is a `pilot.drill_library` id: the version the item was written against (`workoutTemplates.ts:205-224`, join `pinned`). The heading shows the lineage head's name (`itemName`, `page.tsx:704-709`); `drill_name` is the pinned version's name. Issuing names the head (`namedByLineageHead`, `workoutTemplates.ts:356-358`), falling back to the version the gym runs when it cannot move (`:465-473`). | OBSERVED |
+| The coach drill read | `readReferenceInstruction(drillId)` → `GET /api/pilot/drill-library?drill_id=` → for an author `getDrillWithDetail` (`drillLibraryV3.ts:~420-466`): the row by id with no `active` filter, its stop rules as stored (claim tags not stripped), the gym rules for its contact level, scale levels, cues, the draft marks. Used today by `/coach/cards` and the live session script. | OBSERVED |
+| Draft marks | DrillDetail's parts take a `mark` (`DrillDetail.tsx:141-160, 290`); PR a exported those parts. | OBSERVED |
+| Editing | The list is drawn only while the template is not being edited (`page.tsx` view block `editingId !== template_id`); opening another template clears `detail` (`:968`, `:1008`). So the list unmounts on edit and on every re-open. | OBSERVED |
+| Seed counts | 911 template items in 159 templates; 670 name a drill, 241 are typed. 51 name a drill **and** carry typed text (`itemText`). 428 have sheet details. No lineage has a second version, so no seed step uses an older version. | OBSERVED (seed CSVs, Python count) |
+
+## b2. What is built
+
+- **Each item renders `DrillLevels`**, keyed by `item_id`. Open state is held by the page, keyed by `template_id` and `item_id`, so a card stays open across a re-open of the same template and after Cancel on an edit. It is not kept after the page is left: a coach does not leave this page to log.
+- **Closed:**
+  - the step number, the name and the prescription (`itemPrescription`);
+  - the contact level as stored on the item; the drill's own level beside it when different, and the chosen scale level's, named (as PR a);
+  - "Coach authorization required";
+  - the drill's own stop rules, with their AI-draft marks;
+  - "Uses an older drill version." stays in view.
+  - A typed item (no drill): its text is its name, with "Contact level: not set" (brief item 9; a named UI change: today the stored level is shown).
+- **The top of "The blocks", once:** the gym's rules and the readiness lines (Q1 of PR a), from the same lists.
+- **Level 2 ("Do it"):**
+  - the prescription with `itemText` beside it (change 12);
+  - "Scale X", or where to start;
+  - "Note for coaches";
+  - DrillDetail's coach view of the item's own drill version, read with `readReferenceInstruction(item.drill_id)` on first opening, with its draft marks (no "Looks right" press here);
+  - loading, failure, "Try again" and the 15-second deadline as on the Floor.
+- **Older version (change 11):** when `uses_older_drill_version`, level 2 says which version is opened (`drill_name`) and that issuing gives the newest version when the gym can run it. Words asked as Q2.
+- **Level 3 ("Fix it, scale it"):** common errors, corrections, what to avoid, the other scale levels, then "From the sheet" and "Sheet says N min". A typed item with sheet fields has level 3 for those alone.
+- **Named UI changes:** the block plaque becomes a heading where the block changes, as on the Floor. "Scale X", "Note for coaches", `itemText`, "Sheet says" and "From the sheet" move off the card face into levels 2 and 3. Nothing is removed.
+- **Not touched:** editing, issuing, the session plan, the template's own marks and presses, the list of templates.
+
+## b3. Where the closed text comes from
+
+- `drillClosedCard.ts` gains `readTemplateClosedCards(organizationId, drillIds)`: the same statement shape and the same shaping (the two lists, `readiness_at_top`, `level_three_text`), keyed by the item's `drill_id`, read from `pilot.drill_library` by id with **no `active` filter**, as the coach's drill read. One statement; the gym rules list in it.
+- `GET /api/pilot/workout-templates?template_id=`, **full branch only**, adds `closed_cards` to its `Promise.all`. Other readers get the projection as today, and a route test pins their keys. A failed read answers `closed_cards: null`, and the cards say so, as on the Floor.
+- Cost: one round trip per template open; one row per distinct drill (12 at most in the seed's Phase 1 workouts).
+
+## b4. Questions
+
+QUESTION FOR App Overwatch: claim tags (for example "[A2-070]") on the coach's closed card?
+- **A (recommended):** as the coach's own drill read gives the text: not stripped. The closed card and level 2 then say the same words, as `/coach/drills` does today.
+- B: stripped, as for the athlete.
+Checked, not answered in: OWNER_DECISIONS (OD-2026-11-19-012 covers draft marks, not tags), the WAVE7 brief, this file's section 0.
+
+QUESTION FOR App Overwatch: words for a step on an older drill version (change 11)?
+- **A (recommended):** "This step opens <drill_name>, the version it was written against. Issuing gives the newest version when the gym can run it."
+- B: other words you give.
+Checked, not answered in: the GO on #2798 (gives the content, not the words), `workoutTemplates.ts` comments.
+
+QUESTION FOR App Overwatch: the contact line of a typed item on this page?
+- **A (recommended):** "Contact level: not set", as brief item 9 and OD-2026-12-02-005 item 6 say. Named UI change.
+- B: the stored level, as today.
+Checked, not answered in: the WAVE7 brief (item 9 is written for both pages), OD-2026-12-02-005.
+
+## b5. Size, files, tests
+
+About 250 lines outside tests:
+- `app/coach/workout-templates/page.tsx`, about 160;
+- `src/server/pilot/drillClosedCard.ts`, about 40, sharing the shaping with the athlete read;
+- `app/api/pilot/workout-templates/route.ts`, about 10;
+- `components/drills/DrillLevels.tsx`, about 30: marks passed through, a coach row.
+
+Tests, each seen failing on origin/main first:
+- the page: closed by default; the top block once; level 2 reads once; failure and "Try again"; level 3 with the sheet; the older-version words; a typed item; open state kept across a re-open and an edit's Cancel; editing and issuing unchanged;
+- the route: `closed_cards` for coach and organization admin only, other readers' keys unchanged, a failure gives null;
+- the pg suite: `readTemplateClosedCards` reads the item's own version, a withdrawn (inactive) drill still reads for the coach, another gym never, one statement.
+
+Pictures: closed, level 2 and level 3 at 390 x 844 and 820 x 1180, of `wtp_363e43d4f3f870`. One fresh reviewer.
