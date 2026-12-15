@@ -1,5 +1,5 @@
 # usage: python -I -B check48.py <seed-data folder at main>   run from how-it-was-made.
-# Checks the 12 weekly workouts of the 48-Session Fully Scripted Youth Coaching Manual, its 48 plan days and y48-SHEET.md. Prints FAILS n.
+# Checks the 12 weekly workouts of the 48-Session Fully Scripted Youth Coaching Manual, its 48 plan days and y48-SHEET.md. Prints FAILS n, and exits 1 when n is above 0 (exit 0 only on zero faults).
 # Round 1 (2026-12-15) adds C1-C6 from Y48-CHECK-1.md and C7-C10 from Y48-RULINGS-1.md; each is tagged [Cn] in its failure text.
 import csv,sys,collections,re
 sys.stdout.reconfigure(encoding='utf-8'); csv.field_size_limit(10**9)
@@ -422,3 +422,4 @@ for n,t in wk.items():
         if re.search(UNIV,xl) and not univ_ok: bad.append(f'[C13] week {n}: a summary says every call, but step 9 main line lists its calls: {x[:70]}')
 print('workouts',len(T),'steps',len(I),'plan days',len(MAP),'| longest step note',max(len(i['coach_note']) for i in I),'| longest coach notes',max(len(t['coach_notes']) for t in T))
 print('FAILS',len(bad)); [print(' ',b) for b in bad]
+sys.exit(1 if bad else 0)
