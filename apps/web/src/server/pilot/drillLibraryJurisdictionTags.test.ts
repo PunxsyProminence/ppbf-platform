@@ -9,9 +9,10 @@ import { readCsv } from './contentImport/csv';
 // are not US rules (England or UK only, Indiana only, or World Boxing's international rules). A
 // drill sentence that is our own practice no longer carries their tag, and the drill no longer
 // lists them in grounding_claim_ids; the sentence itself stays word for word. A sentence that names
-// the foreign rule honestly (class B), or states it as ours and waits for App Overwatch's ruling
-// (class C), keeps its tag, and the drill keeps that claim in grounding_claim_ids. Plan and rulings:
-// the JURISRC-1 plan PR and its "OVERWATCH: GO" comment.
+// the foreign rule honestly (class B) keeps its tag, and the drill keeps that claim in
+// grounding_claim_ids. A sentence that stated a foreign rule as ours (class C) was reworded as App
+// Overwatch ruled, and lost its tag. Plan and rulings: the JURISRC-1 plan PR and its "OVERWATCH:"
+// comments.
 
 const LIBRARY = path.resolve(__dirname, '../../../seed-data/drill-library/seed_drill_library.csv');
 
@@ -23,8 +24,6 @@ const FOREIGN = [
 
 // Every coach- or athlete-facing tag of a claim above that stays, and why.
 const KEPT_TAGS = [
-  'drl_a8fcfc8f0a4c63 transfer A2-088', // Jab Return Under Count, class C (row 16)
-  'drl_93b8eac77911a2 corrections A5-149', // Open Sparring, class C (row 17)
   'drl_0ffe13585e6bdc corrections B6-005', // Outside Control, class C (row 24)
   'drl_acf2fe66e284ff corrections A2-088', // Partner Drill Contract, class B (row 25)
   'drl_87f94622479ae5 corrections A6-030', // Rope Line Recovery, class B (row 28)
@@ -32,7 +31,8 @@ const KEPT_TAGS = [
 ].sort();
 
 // Sentences that must read exactly so: the protective lines whose tag went (rows 4, 5, 7, 9, 20, 22),
-// and the class B and C lines and row 27, which are unchanged.
+// the class C lines as App Overwatch ruled them (rows 16, 17, 24), and the class B lines and row 27,
+// which are unchanged.
 const EXACT: Array<[string, string, string]> = [
   ['drl_d305c9e9ba7ddd', 'what_good_looks_like', 'Both boxers are registered with medical clearance documented before stepping in.'],
   ['drl_d305c9e9ba7ddd', 'what_good_looks_like', 'The licensed coach is present and controlling the exchange, not just observing.'],
@@ -40,8 +40,8 @@ const EXACT: Array<[string, string, string]> = [
   ['drl_2d85a3b7a132a7', 'corrections', 'If the footage includes a minor, coach confirms written parental consent is on file and that the clip is stored and disposed of per club policy before it is reviewed or kept.'],
   ['drl_93b8eac77911a2', 'what_bad_looks_like', 'Sparring starts without documented medical clearance or with an unregistered boxer.'],
   ['drl_93b8eac77911a2', 'what_good_looks_like', "Both boxers' registration and current medical clearance are confirmed and on file before gloves touch."],
-  ['drl_a8fcfc8f0a4c63', 'transfer', 'This is also the habit that follows these boxers into skills bout competition once they reach eligible age [A2-088]'],
-  ['drl_93b8eac77911a2', 'corrections', 'Coach checks registration and Annual Medical documentation before any pairing steps in, every time, with no exceptions [A5-149].'],
+  ['drl_a8fcfc8f0a4c63', 'transfer', 'This is also the habit that follows these boxers, where guard control is exactly the kind of thing that shows up in behavioural analysis at higher levels, including guard-drop time [A2-060].'],
+  ['drl_93b8eac77911a2', 'corrections', 'Coach checks registration and a medical check from within the last 12 months before any pairing steps in, every time, with no exceptions.'],
   ['drl_0ffe13585e6bdc', 'corrections', 'consistent with the certification structure required to run full-contact sessions [B6-005].'],
   ['drl_acf2fe66e284ff', 'corrections', "the same authority England Boxing gives a supervisor to halt a skills bout that isn't running as intended [A2-088]."],
   ['drl_8c5a8a78b41320', 'corrections', 'given the severity governing bodies attach to head-blow outcomes [A5-150].'],
