@@ -359,7 +359,7 @@ A release operator does not repair product code as part of the release.
 
 - Before deployment: stop at the failed gate and return the exact run, step, input, and evidence.
 - After deployment: read the actual running SHA/digest, preserve failure evidence, and prepare either a retry or rollback packet.
-- A rollback requires Jason's explicit authorization and a known prior SHA/digest. Dispatch with `allow_rollback: YES` only when the rollback is deliberate.
+- A rollback requires Jason's explicit authorization and a known prior SHA/digest. Dispatch with `allow_rollback: YES` only when the rollback is deliberate. `allow_rollback: YES` cannot take an older commit yet, see GOBACK-1 (`docs/current/GOBACK1_PLAN.md`).
 
 ## Production-state records
 
