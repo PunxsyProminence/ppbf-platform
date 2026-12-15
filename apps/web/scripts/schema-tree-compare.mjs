@@ -77,24 +77,47 @@ function shortName(v) {
   return v;
 }
 
+const utf8 = new TextEncoder();
 /**
  * One backslash escape of an E'' string, as scan.l reads it: \b \f \n \r \t,
- * \o \oo \ooo (octal), \xh \xhh (hex), \uXXXX, \UXXXXXXXX; any other
- * character stands for itself. [text, length read].
+ * \o \oo \ooo (octal) and \xh \xhh (hex), each one byte; \uXXXX and
+ * \UXXXXXXXX, a code point (a surrogate pair as one); any other character
+ * stands for itself. [bytes, length read]. What Postgres refuses (a lone
+ * surrogate, code point 0) is refused here too.
  */
 function escapeAt(sql, i) {
   const c = sql[i + 1];
-  const simple = { b: String.fromCharCode(8), f: String.fromCharCode(12), n: '\n', r: '\r', t: '\t' };
-  if (c in simple) return [simple[c], 2];
+  const simple = { b: 8, f: 12, n: 10, r: 13, t: 9 };
+  if (c in simple) return [[simple[c]], 2];
   let m = /^[0-7]{1,3}/.exec(sql.slice(i + 1, i + 4));
-  if (m) return [String.fromCharCode(parseInt(m[0], 8) & 0xff), 1 + m[0].length];
+  if (m) return [[parseInt(m[0], 8) & 0xff], 1 + m[0].length];
   m = /^x([0-9A-Fa-f]{1,2})/.exec(sql.slice(i + 1, i + 4));
-  if (m) return [String.fromCharCode(parseInt(m[1], 16)), 1 + m[0].length];
+  if (m) return [[parseInt(m[1], 16)], 1 + m[0].length];
   m = /^(?:u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8}))/.exec(sql.slice(i + 1, i + 10));
-  if (m) return [String.fromCodePoint(parseInt(m[1] ?? m[2], 16)), 1 + m[0].length];
+  if (m) {
+    let cp = parseInt(m[1] ?? m[2], 16);
+    let len = 1 + m[0].length;
+    if (cp >= 0xd800 && cp <= 0xdbff) {
+      const low = /^\\u([0-9A-Fa-f]{4})/.exec(sql.slice(i + len, i + len + 6));
+      const lo = low ? parseInt(low[1], 16) : 0;
+      if (!(lo >= 0xdc00 && lo <= 0xdfff)) throw new Error('an E\'\' string with a lone Unicode surrogate, which Postgres refuses');
+      cp = 0x10000 + ((cp - 0xd800) << 10) + (lo - 0xdc00);
+      len += 6;
+    }
+    if (cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) throw new Error('an E\'\' string with a Unicode escape Postgres refuses');
+    return [[...utf8.encode(String.fromCodePoint(cp))], len];
+  }
   if (c === undefined) throw new Error('an unclosed string');
-  return [c, 2];
+  const cp = sql.codePointAt(i + 1);
+  const ch = String.fromCodePoint(cp);
+  return [[...utf8.encode(ch)], 1 + ch.length];
 }
+
+// scan.l quotecontinue: a string closed, then white space holding a newline (and -- comments), then a quote, goes on.
+const CONTINUES = /(?:[ \t\f]|--[^\n\r]*)*[\n\r](?:[ \t\n\r\f]|--[^\n\r]*[\n\r])*'/y;
+const continuesAt = (sql, i) => { CONTINUES.lastIndex = i; return CONTINUES.test(sql) ? CONTINUES.lastIndex : -1; };
+
+const DOLLAR_TAG = /\$([A-Za-z_\u0080-\uffff][A-Za-z_0-9\u0080-\uffff]*)?\$/y;
 
 export function lex(sql) {
   const out = [];
@@ -117,18 +140,35 @@ export function lex(sql) {
     if (c === "'" || ((c === 'e' || c === 'E') && sql[i + 1] === "'" && !/[\w$]/.test(sql[i - 1] ?? ''))) {
       const escapes = c !== "'";
       i += escapes ? 2 : 1;
+      // An E'' string is bytes (an octal or hex escape is one byte), read as UTF-8 at its end as Postgres does.
+      const bytes = [];
       let v = '';
+      const flush = () => { if (v) { bytes.push(...utf8.encode(v)); v = ''; } };
       for (;;) {
         if (i >= n) throw new Error('an unclosed string');
-        if (escapes && sql[i] === '\\') { const [text, len] = escapeAt(sql, i); v += text; i += len; continue; }
-        if (sql[i] === "'") { if (sql[i + 1] === "'") { v += "'"; i += 2; continue; } i += 1; break; }
+        if (escapes && sql[i] === '\\') { flush(); const [b, len] = escapeAt(sql, i); bytes.push(...b); i += len; continue; }
+        if (sql[i] === "'") {
+          if (sql[i + 1] === "'") { v += "'"; i += 2; continue; }
+          i += 1;
+          const on = continuesAt(sql, i);
+          if (on < 0) break;
+          i = on;
+          continue;
+        }
         v += sql[i]; i += 1;
+      }
+      if (escapes) {
+        flush();
+        if (bytes.includes(0)) throw new Error('an E\'\' string with a zero byte, which Postgres refuses');
+        try { v = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(bytes)); } catch { throw new Error('an E\'\' string whose bytes are not UTF-8, which Postgres refuses'); }
       }
       out.push({ t: 'str', v, at, end: i });
       continue;
     }
     if (c === '$') {
-      const m = /^\$([A-Za-z_][A-Za-z_0-9]*)?\$/.exec(sql.slice(i, i + 64));
+      // scan.l dolq_start [A-Za-z\200-\377_], dolq_cont [A-Za-z\200-\377_0-9]: any length, any non-ASCII letter.
+      DOLLAR_TAG.lastIndex = i;
+      const m = DOLLAR_TAG.exec(sql);
       if (m) {
         const end = sql.indexOf(m[0], i + m[0].length);
         if (end < 0) throw new Error(`an unclosed ${m[0]} body`);
@@ -151,7 +191,8 @@ export function lex(sql) {
     if (/[A-Za-z_\u0080-￿]/.test(c)) {
       let j = i + 1;
       while (j < n && /[A-Za-z0-9_$\u0080-￿]/.test(sql[j])) j += 1;
-      out.push({ t: 'id', v: shortName(sql.slice(i, j).toLowerCase()), at, end: j });
+      // scansup.c downcase_identifier: in UTF8 only A-Z are lowered.
+      out.push({ t: 'id', v: shortName(sql.slice(i, j).replace(/[A-Z]/g, (x) => x.toLowerCase())), at, end: j });
       i = j;
       continue;
     }
@@ -174,6 +215,33 @@ export function lex(sql) {
   return out;
 }
 
+/**
+ * Settings that change how the server reads the text that follows: with
+ * standard_conforming_strings off, '' strings take backslash escapes
+ * (scan.l: BEGIN(xe)); client_encoding (or SET NAMES) changes what the bytes
+ * of a name are. This reader assumes the server's own (on; UTF8) throughout,
+ * so a file that names either, anywhere (in a DO block or function body too),
+ * or calls set_config with a name it computes, is refused.
+ */
+function changesHowTextReads(tokens) {
+  const SETTINGS = ['standard_conforming_strings', 'client_encoding'];
+  for (let j = 0; j < tokens.length; j += 1) {
+    const tk = tokens[j];
+    if (tk.t === 'id' && SETTINGS.includes(tk.v.toLowerCase())) return `it changes ${tk.v.toLowerCase()}, which changes how later text reads`;
+    if (plain(tk, 'set') && plain(tokens[j + 1], 'names')) return 'SET NAMES changes client_encoding, which changes how later text reads';
+    if (plain(tk, 'set_config') && isOp(tokens[j + 1], '(') && !(tokens[j + 2]?.t === 'str' && isOp(tokens[j + 3], ','))) return 'set_config with a setting name it computes';
+    if (tk.t === 'str') {
+      const word = SETTINGS.find((w) => tk.v.toLowerCase().includes(w));
+      if (word) return `a string names ${word}, which would change how later text reads`;
+      let inner = null;
+      try { inner = lex(tk.v); } catch { /* not SQL */ }
+      const why = inner && changesHowTextReads(inner);
+      if (why) return why;
+    }
+  }
+  return null;
+}
+
 /** Split tokens into statements on `;`. */
 export function statements(tokens) {
   const list = [];
@@ -192,7 +260,8 @@ const isOp = (tk, v) => tk && tk.t === 'op' && tk.v === v;
 export function render(tokens) {
   return tokens.map((tk) => {
     if (tk.t === 'str') return `'${tk.v.replace(/'/g, "''")}'`;
-    if (tk.t === 'id' && tk.q && !/^[a-z_][a-z0-9_$]*$/.test(tk.v)) return `"${tk.v.replace(/"/g, '""')}"`;
+    // As quote_ident: a name that is not plain lower-case ASCII is printed quoted, however it was written.
+    if (tk.t === 'id' && !/^[a-z_][a-z0-9_$]*$/.test(tk.v)) return `"${tk.v.replace(/"/g, '""')}"`;
     return tk.v;
   }).join(' ').replace(/ ?([(),.[\]]|::) ?/g, '$1');
 }
@@ -444,6 +513,11 @@ export class Tree {
     this.otherRels.delete(q);
     this.otherRels.add(nq);
     for (const t of this.tables.values()) for (const col of t.columns.values()) if (col.seqName === q) col.seqName = nq;
+  }
+
+  /** A sequence dropped: no column names it as its own any more. */
+  forgetSequence(q) {
+    for (const t of this.tables.values()) for (const col of t.columns.values()) if (col.seqName === q) col.seqName = null;
   }
 
   /** The file that last made or changed a type of this tree. */
@@ -1145,13 +1219,41 @@ function refusesNull(def, nulls) {
       if (closesAtEnd) return value(t.slice(1, -1));
     }
     if (!mentions(t)) return ANY;
-    if (t.length === 3 && isNull(t[0]) && plain(t[1], 'is') && plain(t[2], 'null')) return new Set([T]);
-    if (t.length === 4 && isNull(t[0]) && plain(t[1], 'is') && plain(t[2], 'not') && plain(t[3], 'null')) return new Set([F]);
-    if (t.length === 2 && isNull(t[0]) && plain(t[1], 'isnull')) return new Set([T]);
-    if (t.length === 2 && isNull(t[0]) && plain(t[1], 'notnull')) return new Set([F]);
+    // x IS [NOT] NULL, ISNULL, NOTNULL, IS [NOT] DISTINCT FROM NULL, where x is the column, in parentheses or cast
+    // (a cast of NULL is NULL), or a row of plain columns: a row IS NOT NULL is false when one of them is NULL.
+    const ends = (...w) => t.length > w.length && w.every((x, k) => plain(t[t.length - w.length + k], x));
+    const forms = [[['is', 'null'], T], [['isnull'], T], [['is', 'not', 'null'], F], [['notnull'], F],
+      [['is', 'not', 'distinct', 'from', 'null'], T], [['is', 'distinct', 'from', 'null'], F]];
+    for (const [w, out] of forms) {
+      if (!ends(...w)) continue;
+      const s = nullSubject(t.slice(0, t.length - w.length));
+      if (s === 'null') return new Set([out]);
+      if (s === 'row-with-null' && out === F) return new Set([F]);
+      return ANY;
+    }
     // Any other part: NULL for a strict operator, any value otherwise. Only an always-false check counts, and NULL is
     // never false, so the two need not be told apart.
     return ANY;
+  };
+  // The column itself, (x), x::type, or ROW(...)/(a, b) holding it: 'null', 'row-with-null', or null.
+  const nullSubject = (s) => {
+    let u = s;
+    for (;;) {
+      const at = u.findLastIndex((tk) => isOp(tk, '::'));
+      if (at > 0 && u.slice(at + 1).every((tk) => tk.t === 'id' || tk.t === 'num' || ['(', ')', '[', ']', '.', ','].includes(tk.v))) { u = u.slice(0, at); continue; }
+      if (u.length >= 2 && isOp(u[0], '(') && isOp(u[u.length - 1], ')')) {
+        let depth = 0;
+        const whole = u.every((tk, j) => { if (isOp(tk, '(')) depth += 1; if (isOp(tk, ')')) depth -= 1; return depth > 0 || j === u.length - 1; });
+        if (whole) {
+          const parts = splitTop(u.slice(1, -1));
+          if (parts.length === 1) { u = parts[0]; continue; }
+          return parts.some((p) => p.length === 1 && isNull(p[0])) ? 'row-with-null' : null;
+        }
+      }
+      if (plain(u[0], 'row') && isOp(u[1], '(')) return nullSubject(u.slice(1)) === 'null' ? 'row-with-null' : nullSubject(u.slice(1));
+      break;
+    }
+    return u.length === 1 && isNull(u[0]) ? 'null' : null;
   };
   const v = value(expr);
   return v.size === 1 && v.has(F);
@@ -1475,7 +1577,7 @@ function apply(tree, tokens, ctx = {}) {
         for (const part of splitTop(cur.rest())) {
           const n = new Cursor(part).qname();
           // DROP TYPE drops a domain too (measured on 16.15).
-          if (typeof n === 'string') { tree.otherRels.delete(n); if (relKindWord === 'type') { tree.typeDefs.delete(n); tree.domains.delete(n); } }
+          if (typeof n === 'string') { tree.otherRels.delete(n); tree.forgetSequence(n); if (relKindWord === 'type') { tree.typeDefs.delete(n); tree.domains.delete(n); } }
         }
         return;
       }
@@ -1598,8 +1700,16 @@ function alterAction(tree, name, action, refuse) {
       return tree.alterColumn(name, col, kind ? { kind } : {});
     }
     if (cur.eat('drop', 'identity')) {
+      const ifExists = cur.eat('if', 'exists');
+      const was = tree.tables.get(name)?.columns.get(col);
+      // tablecmds.c ATExecDropIdentity: on a column that is no identity, IF EXISTS is a notice that changes nothing;
+      // without it, an error.
+      if (was && !was.identity) {
+        if (ifExists || tree.guarded) return;
+        throw new Unreadable(`DROP IDENTITY of ${name}.${col}, which is no identity column`);
+      }
       // tablecmds.c ATExecDropIdentity drops the identity's sequence (measured).
-      const seq = tree.tables.get(name)?.columns.get(col)?.seqName;
+      const seq = was?.seqName;
       if (seq) tree.otherRels.delete(seq);
       return tree.alterColumn(name, col, { hasDefault: false, identity: false, kind: 'plain', seqName: null });
     }
@@ -2739,6 +2849,11 @@ export function readTree(files, label) {
       for (const t of outcomes) t.unreadable.push({ file: base, why: `the file cannot be read: ${e.message}` });
       continue;
     }
+    const how = changesHowTextReads(tokens);
+    if (how) {
+      for (const t of outcomes) t.unreadable.push({ file: base, why: `the file cannot be read: ${how}` });
+      continue;
+    }
     for (const stmt of statements(tokens)) {
       const next = [];
       for (const t of outcomes) {
@@ -2811,7 +2926,10 @@ const files = (inMain, inY) => (inY && inY !== inMain && !mainApplied.has(inY) ?
 function typeDef(tree, name, depth = 0) {
   const def = name ? tree.domains.get(name)?.def ?? tree.typeDefs.get(name)?.def ?? null : null;
   if (def === null || depth > 16) return def;
-  const under = [...def.matchAll(/\b([a-z_][a-z0-9_$]*\.[a-z_][a-z0-9_$]*)\b/g)].map((m) => m[1]).filter((n) => n !== name && (tree.domains.has(n) || tree.typeDefs.has(n)));
+  // Every schema.name in it, quoted or not, read back from its printed tokens.
+  const t = lex(def);
+  const named = t.flatMap((tk, j) => (tk.t === 'id' && isOp(t[j + 1], '.') && t[j + 2]?.t === 'id' && !isOp(t[j - 1], '.') ? [`${tk.v}.${t[j + 2].v}`] : []));
+  const under = [...new Set(named)].filter((n) => n !== name && (tree.domains.has(n) || tree.typeDefs.has(n)));
   return under.length ? `${def} {${under.map((n) => `${n}: ${typeDef(tree, n, depth + 1)}`).join('; ')}}` : def;
 }
 

@@ -831,6 +831,66 @@ describe('what the fifth review found read wrong (each measured on 16.15)', () =
   });
 });
 
+describe('what the sixth review found read wrong (each measured on 16.15)', () => {
+  const two = (y: string, m: string, base = BASE) => stops(tree(base, [['x', y]]), tree(base, [['x', m]]));
+  const unreadable = (m: string, base = BASE) => expect(two('select 1;', m, base).map((x) => x.rule)).toContain('cannot be read');
+
+  test('a file that changes how text reads (standard_conforming_strings, client_encoding, SET NAMES, set_config of a computed name) is refused', () => {
+    unreadable("set standard_conforming_strings = off; select 'a\\''; alter table pilot.t drop column c; select '\\'';");
+    unreadable("select set_config('standard_conforming_strings', 'off', false);");
+    unreadable("select set_config('standard_' || 'conforming_strings', 'off', false);");
+    unreadable("do $$ begin perform set_config('client_' || 'encoding', 'LATIN1', false); end $$;");
+    unreadable("set names 'LATIN1';");
+    // A setting that does not change how text reads is no stop.
+    expect(two('select 1;', "select set_config('app.x', '1', true); set lock_timeout = '10s';")).toEqual([]);
+  });
+
+  test('an octal or hex escape is one byte, and the bytes are read as UTF-8', () => {
+    const base = `${BASE}alter table pilot.t add constraint "té_key" unique (c);\n`;
+    const guard = (lit: string) => `do $$ begin if exists (select 1 from pg_constraint where conname = ${lit}) then alter table pilot.t drop constraint "té_key"; end if; end $$;`;
+    expect(ids(two('select 1;', guard("E't\\303\\251_key'"), base))).toEqual(['key:pilot.té_key']);
+    expect(ids(two('select 1;', guard("E't\\xc3\\xa9_key'"), base))).toEqual(['key:pilot.té_key']);
+    // Bytes that are no UTF-8, or a zero byte: Postgres refuses the string.
+    unreadable(guard("E't\\351_key'"), base);
+  });
+
+  test('an unquoted name is lowered only in A-Z (scansup.c downcase_identifier)', () => {
+    const base = `${BASE}alter table pilot.t add constraint "tÉ_key" unique (c);\n`;
+    expect(ids(two('select 1;', 'alter table pilot.t drop constraint if exists tÉ_key;', base))).toEqual(['key:pilot.tÉ_key']);
+    // Measured: tÉ_KEY lowers to tÉ_key and drops it; té_key is another name and skips.
+    expect(ids(two('select 1;', 'alter table pilot.t drop constraint if exists tÉ_KEY;', base))).toEqual(['key:pilot.tÉ_key']);
+    expect(two('select 1;', 'alter table pilot.t drop constraint if exists té_key;', base)).toEqual([]);
+  });
+
+  test('a dollar quote with a non-ASCII tag, and strings continued over a newline, are read as Postgres reads them', () => {
+    unreadable('create function pilot.f() returns void language sql as $é$ alter table pilot.t drop column c $é$; select pilot.f();');
+    unreadable("create function pilot.f() returns void language sql as $f$ do 'begin al'\n'ter table pilot.t dr'\n'op constraint t_a_key; end' $f$; select pilot.f();");
+    // 't_a' newline '_key' is one string, 't_a_key'; on one line it is no continuation.
+    expect(ids(two('select 1;', "do $$ begin if exists (select 1 from pg_constraint where conname = 't_a' -- part\n  '_key') then alter table pilot.t drop constraint t_a_key; end if; end $$;"))).toEqual(['key:pilot.t_a_key']);
+  });
+
+  test('a type under a domain is compared when its name is quoted', () => {
+    const made = (v: string) => tree(`create type pilot."E" as enum ('${v}');\ncreate domain pilot.d as pilot."E";\ncreate table pilot.t (id uuid primary key, z pilot.d);\n`);
+    expect(ids(stops(made('a'), made('b')))).toEqual(['typedef:pilot.t.z']);
+    expect(stops(made('a'), made('a'))).toEqual([]);
+  });
+
+  test('DROP IDENTITY IF EXISTS on a serial changes nothing; a dropped sequence is no column\'s own any more', () => {
+    expect(ids(two('alter table pilot.t add column s int not null default 0; create unique index t_s_seq on pilot.t (b);',
+      'alter table pilot.t add column s serial; alter table pilot.t alter column s drop identity if exists; create unique index if not exists t_s_seq on pilot.t (b);'))).toEqual(['key:pilot.t_s_seq']);
+    expect(ids(two('create unique index t_s_seq on pilot.t (b);',
+      'alter table pilot.t add column s serial; alter table pilot.t alter column s drop default; drop sequence pilot.t_s_seq; create sequence pilot.t_s_seq; alter table pilot.t drop column s; create unique index if not exists t_s_seq on pilot.t (b);'))).toEqual(['key:pilot.t_s_seq']);
+  });
+
+  test('a check refusing NULL written another way: (z), a cast, IS DISTINCT FROM NULL, a row holding it', () => {
+    const req = (c: string) => ids(two('select 1;', `alter table pilot.t add column z int; alter table pilot.t add constraint t_z check (${c}) not valid;`));
+    for (const c of ['(z) is not null', 'z is distinct from null', 'z::text is not null', 'row(a, z) is not null', '(a, z) is not null']) expect(req(c)).toEqual(['req:pilot.t.z']);
+    // Measured: a row with z NULL gets past these.
+    expect(req('(a, z) is null or a is not null')).toEqual([]);
+    expect(req('z is not distinct from null or a > 0')).toEqual([]);
+  });
+});
+
 describe('the rules, on made-up trees', () => {
   test('the same tree twice: no stop', () => {
     expect(stops(tree(BASE), tree(BASE))).toEqual([]);
