@@ -546,6 +546,16 @@ code, each with its reason. None loosens what origin/main refuses.
 - **A version made in the same millisecond as the serving one is skipped**
   in the go-back search. Confirmed by running the reader. Unlikely with Azure
   timestamps.
+- **A go-back copy that is newest but not yet serving is not a go-back.**
+  (Fresh review of `5b7d5328..34dd6903`.) With c5 serving and a copy of c3
+  newest and still starting, a release of c5 or a later commit passes. main
+  passes it too: it compares with the newest version's settings (the c3
+  copy), and c5 is not an ancestor of c3. Production runs share one
+  concurrency group (`deploy-production.yml:73`), so a copy still starting
+  when another run reads the list is a go-back whose run has ended without
+  it serving: the case "the newest version failed and an older one serves".
+- **The same review's fourth point** (c3 serves, a newer c4 stopped) is the
+  re-activation limit above.
 - **Traffic weight is not read** in the serving test. The app is in single
   version mode in the template (`infra/modules/container-app.bicep:35`; the
   live setting was not read here), and Overwatch's read saw one serving
