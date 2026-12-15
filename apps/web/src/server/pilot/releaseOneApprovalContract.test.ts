@@ -163,6 +163,51 @@ const fromStaging = (name: string, substitutions?: [string, string][]): Copy =>
 const fromProduction = (name: string, substitutions?: [string, string][]): Copy =>
   ({ job: 'production', name, source: 'deploy-production.yml', substitutions });
 
+/** The last ancestry check in the rollback guard, as deploy-production has it until PR c2. */
+const RUNNING_ANCESTRY_SOURCE = [
+  '          if git merge-base --is-ancestor "$INCOMING_SHA" "$RUNNING_SHA"; then\n',
+  '            if [ "$ALLOW_ROLLBACK" = "YES" ]; then\n',
+  '              echo "::warning::ROLLBACK: ${INCOMING_SHA} is an ancestor of the running" \\\n',
+  '                   "${RUNNING_SHA}. Proceeding because allow_rollback=YES."\n',
+  '              exit 0\n',
+  '            fi\n',
+  '            echo "::error::REFUSING A SILENT ROLLBACK."\n',
+  '            echo "::error::Production runs ${RUNNING_SHA}. This run would deploy ${INCOMING_SHA}," \\\n',
+  '                 "which is an ANCESTOR of it -- every change between the two would be reverted."\n',
+  '            echo "::error::If that is what you want, dispatch again with allow_rollback=YES."\n',
+  '            echo "::error::If it is not, this is probably a stale dispatch that has been sitting" \\\n',
+  '                 "at the approval gate while newer work shipped. Cancel it."\n',
+  '            exit 1\n',
+  '          fi\n',
+].join('');
+/** The same check here: git failing refuses (OVERWATCH 7750522400, 55-N1). */
+const RUNNING_ANCESTRY_HERE = [
+  '          # 0 is older, 1 is not; any other code is git failing, which refuses\n',
+  '          # rather than reading as "not older" (review ROUND-55, 55-N1).\n',
+  '          RUNNING_OLDER=0\n',
+  '          git merge-base --is-ancestor "$INCOMING_SHA" "$RUNNING_SHA" || RUNNING_OLDER=$?\n',
+  '          case "$RUNNING_OLDER" in\n',
+  '            0)\n',
+  '              if [ "$ALLOW_ROLLBACK" = "YES" ]; then\n',
+  '                echo "::warning::ROLLBACK: ${INCOMING_SHA} is an ancestor of the running" \\\n',
+  '                     "${RUNNING_SHA}. Proceeding because allow_rollback=YES."\n',
+  '                exit 0\n',
+  '              fi\n',
+  '              echo "::error::REFUSING A SILENT ROLLBACK."\n',
+  '              echo "::error::Production runs ${RUNNING_SHA}. This run would deploy ${INCOMING_SHA}," \\\n',
+  '                   "which is an ANCESTOR of it -- every change between the two would be reverted."\n',
+  '              echo "::error::If that is what you want, dispatch again with allow_rollback=YES."\n',
+  '              echo "::error::If it is not, this is probably a stale dispatch that has been sitting" \\\n',
+  '                   "at the approval gate while newer work shipped. Cancel it."\n',
+  '              exit 1\n',
+  '              ;;\n',
+  '            1) ;;\n',
+  '            *)\n',
+  '              echo "::error::git could not say whether ${INCOMING_SHA} is older than ${RUNNING_SHA} (exit ${RUNNING_OLDER}). Refusing."\n',
+  '              exit 1\n',
+  '              ;;\n',
+  '          esac\n',
+].join('');
 const SHADOW_QUEUE = 'Refuse To Deploy While SHADOW Jobs Are Waiting';
 /** Lane DBT's probe: one per job, before that job's first database contact. */
 const PROBE_LINE = '          AZURE_POSTGRES_CONNECTION_STRING="$CONN" node "$GITHUB_WORKSPACE/scripts/db-reachability-probe.mjs"\n';
@@ -225,10 +270,15 @@ const COPIES: Copy[] = [
   ]),
   // Lane GOBACK-1, PR a: this workflow has no fixed_after_go_back input, so
   // the go-back refusal here always refuses and points to deploy-production.
+  // Lane GOBACK-1, PR c1 (OVERWATCH 7750522400 on #2805, review ROUND-55 55-N1):
+  // here a git error in the last ancestry check refuses instead of reading as
+  // "not older". deploy-production gets the same change in PR c2, which then
+  // drops this substitution.
   fromProduction('Refuse a Rollback Nobody Asked For', [
     [SHA_INPUT, FROZEN_SHA],
     [DIGEST_INPUT, DIGEST_OUTPUT],
     ['FIXED_AFTER_GO_BACK: ${{ inputs.fixed_after_go_back }}', "FIXED_AFTER_GO_BACK: ''"],
+    [RUNNING_ANCESTRY_SOURCE, RUNNING_ANCESTRY_HERE],
   ]),
   fromProduction('Validate Production AI Configuration'),
   {
