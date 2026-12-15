@@ -795,6 +795,7 @@ describe('what the fifth review found read wrong (each measured on 16.15)', () =
     expect(two('select 1;', "do $$ begin if exists (select 1 from pg_constraint where conname = E'nope\\'s') then alter table pilot.t drop constraint t_a_key; end if; end $$;")).toEqual([]);
     unreadable("create function pilot.f() returns void language sql as E'\\141lter table pilot.t \\144rop constraint t_a_key';");
     unreadable("do $$ begin if exists (select 1 from pg_constraint where conname = U&'t\\005fa_key') then alter table pilot.t drop constraint t_a_key; end if; end $$;");
+    unreadable("comment on table pilot.t is U&'d\\0061ta';");
   });
 
   test('a DO block label, and a function that reaches DDL through a string inside its body, are refused', () => {
