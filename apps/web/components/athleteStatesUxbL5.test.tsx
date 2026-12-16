@@ -21,6 +21,7 @@ jest.mock('next/link', () => ({
 }));
 
 import AthleteCheckInPanel from './AthleteCheckInPanel';
+import { skipToAnswers } from '@/src/testing/checkInSteps';
 import AthleteAchievements from './AthleteAchievements';
 import PersonalGoalBoard from './PersonalGoalBoard';
 import AthleteWorkspace, { AthleteScheduleView } from './AthleteWorkspace';
@@ -50,6 +51,8 @@ describe('Wellness: a failed read is an alert with Try again (UXB-06)', () => {
   test('the form is named Wellness and saves as "Save wellness", never "Check in" (UXB-19)', () => {
     render(<AthleteCheckInPanel today={null} recent={[]} loading={false} loadError={null} onSaved={() => {}} />);
 
+    expect(screen.queryByRole('button', { name: /check in/i })).toBeNull();
+    skipToAnswers();
     expect(screen.getByRole('button', { name: 'Save how I feel' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /check in/i })).toBeNull();
   });

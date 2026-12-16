@@ -8,6 +8,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 
 import AthleteCheckInPanel, { type AthleteCheckInRecord } from './AthleteCheckInPanel';
+import { openMoreDetail, skipToAnswers } from '@/src/testing/checkInSteps';
 
 // UXB-06: a Wellness read that failed used to replace the panel with one line
 // and no way back, and the Floor opens on this check. The form stays, with Try
@@ -27,6 +28,7 @@ test('a failed read says so with Try again, which reads it again, and keeps the 
   expect(onRetry).toHaveBeenCalledTimes(1);
   // The form is still there to use.
   expect(screen.getByRole('heading', { name: 'How I feel today' })).toBeInTheDocument();
+  skipToAnswers();
   expect(screen.getByRole('button', { name: /save how i feel/i })).toBeEnabled();
 });
 
@@ -63,6 +65,7 @@ test('already checked in earlier: the athlete is told what they just entered was
   answering(true);
   render(<Harness />);
 
+  openMoreDetail();
   fireEvent.change(screen.getByLabelText('How many hours did you sleep?'), { target: { value: '5' } });
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: /save how i feel/i }));
@@ -80,6 +83,7 @@ test('already checked in earlier: the athlete is told what they just entered was
 test('a first check-in today says nothing about earlier answers', async () => {
   answering(false);
   render(<Harness />);
+  skipToAnswers();
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: /save how i feel/i }));
   });
@@ -99,6 +103,7 @@ test('with the form kept, a check-in can still be sent and the stored one is sho
     <AthleteCheckInPanel today={null} recent={[]} loading={false} loadError="Your check-in did not load." onRetry={() => undefined} onSaved={onSaved} />,
   );
 
+  skipToAnswers();
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: /save how i feel/i }));
   });

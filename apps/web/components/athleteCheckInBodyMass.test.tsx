@@ -6,6 +6,7 @@ import '@testing-library/jest-dom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
 import AthleteCheckInPanel from './AthleteCheckInPanel';
+import { openMoreDetail, skipToAnswers } from '@/src/testing/checkInSteps';
 
 // Optional body mass on the athlete's check-in form (elite-boxing item 5).
 // Blank is not sent; a number goes with the chosen unit.
@@ -37,6 +38,7 @@ async function renderPanel() {
 }
 
 async function submit() {
+  skipToAnswers();
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: /save how i feel/i }));
   });
@@ -56,6 +58,7 @@ test('left blank, no body mass is sent', async () => {
 test('a weight goes in pounds by default', async () => {
   const fetchMock = installFetch();
   await renderPanel();
+  openMoreDetail();
   fireEvent.change(screen.getByLabelText('Body mass (optional)'), { target: { value: '152.4' } });
   await submit();
 
@@ -65,6 +68,7 @@ test('a weight goes in pounds by default', async () => {
 test('kilograms can be chosen', async () => {
   const fetchMock = installFetch();
   await renderPanel();
+  openMoreDetail();
   fireEvent.change(screen.getByLabelText('Body mass (optional)'), { target: { value: '69' } });
   fireEvent.change(screen.getByLabelText('Body mass unit'), { target: { value: 'kg' } });
   await submit();
@@ -89,6 +93,7 @@ test.each([
   const { rerender } = render(
     <AthleteCheckInPanel today={null} recent={[]} loading={false} loadError={null} onSaved={() => undefined} />,
   );
+  openMoreDetail();
   fireEvent.change(screen.getByLabelText('Body mass (optional)'), { target: { value: '152.4' } });
   await submit();
   rerender(
@@ -107,6 +112,7 @@ describe('correcting a mistyped weight after check-in (Jason 2026-10-04, "Athlet
     const { rerender } = render(
       <AthleteCheckInPanel today={null} recent={[]} loading={false} loadError={null} onSaved={() => undefined} />,
     );
+    openMoreDetail();
     fireEvent.change(screen.getByLabelText('Body mass (optional)'), { target: { value: '15.2' } });
     await submit();
     await act(async () => {
@@ -182,6 +188,7 @@ test('two presses of Check in in the same tick send one check-in (#1529)', async
   global.fetch = fetchMock as unknown as typeof fetch;
   await renderPanel();
 
+  skipToAnswers();
   const button = screen.getByRole('button', { name: /save how i feel/i });
   await act(async () => {
     fireEvent.click(button);
@@ -271,6 +278,7 @@ describe('a check-in whose weight failed gets its weight added once (CHECKIN-1, 
     const { rerender } = render(
       <AthleteCheckInPanel today={null} recent={[]} loading={false} loadError={null} onSaved={() => undefined} />,
     );
+    openMoreDetail();
     fireEvent.change(screen.getByLabelText('Body mass (optional)'), { target: { value: '152.4' } });
     await submit();
     await act(async () => {
@@ -318,6 +326,7 @@ describe('a check-in whose weight failed gets its weight added once (CHECKIN-1, 
   test('no control when the weight saved, or none was entered', async () => {
     installFetch(true, false);
     render(<AthleteCheckInPanel today={null} recent={[]} loading={false} loadError={null} onSaved={() => undefined} />);
+    openMoreDetail();
     fireEvent.change(screen.getByLabelText('Body mass (optional)'), { target: { value: '152.4' } });
     await submit();
     expect(screen.queryByRole('button', { name: 'Add body mass' })).toBeNull();
@@ -328,6 +337,7 @@ describe('a check-in whose weight failed gets its weight added once (CHECKIN-1, 
     const onDraftChange = jest.fn();
     const props = { recent: [], loading: false, loadError: null, onSaved: () => undefined, onDraftChange };
     const { rerender } = render(<AthleteCheckInPanel today={null} {...props} />);
+    openMoreDetail();
     fireEvent.change(screen.getByLabelText('Body mass (optional)'), { target: { value: '152.4' } });
     await submit();
     await act(async () => { rerender(<AthleteCheckInPanel today={savedRecord() as never} {...props} />); });

@@ -26,6 +26,7 @@ jest.mock('next/link', () => ({
 }));
 
 import AthleteWorkspace from './AthleteWorkspace';
+import { answerShortQuestion, openMoreDetail, showShortQuestion } from '@/src/testing/checkInSteps';
 
 type FetchCall = { url: string; method: string; body: Record<string, unknown> };
 
@@ -249,7 +250,9 @@ test('with a training hold, the hold notice comes right after Report pain, insid
 test('unsaved How I feel today answers survive Report pain and the way back, and nothing is written', async () => {
   await renderWorkspace();
   const sore4 = /^How sore are you\? 4:/;
-  fireEvent.click(await screen.findByRole('button', { name: sore4 }));
+  await screen.findByText('1 of 4');
+  answerShortQuestion('How sore are you?', 4);
+  openMoreDetail();
   fireEvent.change(screen.getByLabelText('How many hours did you sleep?'), { target: { value: '7.5' } });
 
   fireEvent.click(corner().getByRole('button', { name: 'Report pain or soreness' }));
@@ -257,8 +260,10 @@ test('unsaved How I feel today answers survive Report pain and the way back, and
   expect(screen.queryByRole('button', { name: sore4 })).toBeNull();
 
   fireEvent.click(screen.getByRole('button', { name: 'How I feel today' }));
-  expect((await screen.findByRole('button', { name: sore4 })).getAttribute('aria-pressed')).toBe('true');
-  expect((screen.getByLabelText('How many hours did you sleep?') as HTMLInputElement).value).toBe('7.5');
+  // Back on the answers, with the detail open as it was left (ARRIVAL-1 PR a).
+  expect((await screen.findByLabelText('How many hours did you sleep?') as HTMLInputElement).value).toBe('7.5');
+  showShortQuestion('How sore are you?');
+  expect(screen.getByRole('button', { name: sore4 }).getAttribute('aria-pressed')).toBe('true');
   // Kept, not sent: no check-in, pain report or session write.
   const writes = ['/api/pilot/athlete/check-in', '/api/pilot/shadow/formulas/observations', '/api/pilot/sessions'];
   expect(fetchCalls.filter((call) => call.method !== 'GET' && writes.some((path) => call.url.includes(path)))).toHaveLength(0);
