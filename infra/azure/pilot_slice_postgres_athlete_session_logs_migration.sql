@@ -51,8 +51,14 @@
 -- table's key is the only exception to this repo's "no drops" rule here (App Overwatch on #2824: the
 -- rule protects stored data, and there is none).
 --
+-- GOING BACK. The key keeps its name, pilot_athlete_session_logs_pk, with new columns, so the go-back
+-- catalog compare (schema-catalog-compare.mjs) stops on it when going back from a release with this
+-- revision to one with #2822's two-column key. That stop is expected; no code before NUTRI-1 PR 4
+-- writes the table.
+--
 -- Idempotent: create table if not exists, if-not-exists indexes,
--- catalog-guarded constraints, no destructive alters. No
+-- catalog-guarded constraints, no destructive alters beyond the
+-- re-key drop above. No
 -- begin;/commit; here on purpose, matching this repo's
 -- runner-opens-the-transaction convention (the runner is
 -- apps/web/scripts/pilot-apply-athlete-session-logs-migration.mjs).
@@ -68,15 +74,11 @@ create table if not exists pilot.athlete_session_logs (
   updated_at timestamptz not null
 );
 
--- The read path a later PR adds (one athlete's logs), and the athlete
--- cascade's own lookup.
-create index if not exists idx_athlete_session_logs_athlete
-  on pilot.athlete_session_logs (organization_id, athlete_id);
-
 -- Every key and check is added separately from the table, catalog-guarded,
 -- so a re-run over a table that already exists without one of them still
 -- converges on having it. A same-named constraint that differs, or was left
--- NOT VALID, is not replaced here (that would take a drop); the runner's
+-- NOT VALID, is not replaced here (that would take a drop), except #2822's
+-- two-column key on an empty table (the re-key, first below); the runner's
 -- readiness refuses it and nothing commits.
 do $$
 begin
@@ -86,6 +88,8 @@ begin
       and conrelid = to_regclass('pilot.athlete_session_logs')
       and pg_get_constraintdef(oid) = 'PRIMARY KEY (organization_id, session_id)'
   ) then
+    -- Held to commit: no row can be written between the check below and the drop, whatever order
+    -- the statements around this block are in.
     lock table pilot.athlete_session_logs in access exclusive mode;
     if exists (select 1 from pilot.athlete_session_logs) then
       raise exception 'ATHLETE_SESSION_LOGS_REKEY_REFUSED: the table holds rows; stored logs are not re-keyed here';
@@ -159,6 +163,12 @@ begin
   end if;
 end
 $$;
+
+-- The read path (one athlete's logs), and the athlete cascade's own lookup.
+-- After the do block (PR 3b), so a re-key takes its exclusive lock first and two
+-- runners at once queue on it instead of both holding SHARE from this index.
+create index if not exists idx_athlete_session_logs_athlete
+  on pilot.athlete_session_logs (organization_id, athlete_id);
 
 comment on column pilot.athlete_session_logs.session_quality is
   'Athlete self-report after training: how well the technique held up, 1-5, higher is better. NULL means not reported -- never 0, never a default. Never a band, threshold or readiness input (D-PK74-4).';

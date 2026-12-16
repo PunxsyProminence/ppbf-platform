@@ -6,7 +6,8 @@
 // table that holds rows); the log going with its athlete and with
 // its session; a log refused, by key, on a session or athlete that is not there or is another
 // gym's, while pilot.sessions itself is left exactly as it was; a re-run that converges,
-// including over a table that already exists without its keys; rows already stored untouched; nothing destructive in the file; and the runner's readiness
+// including over a table that already exists without its keys; rows already stored untouched; nothing destructive in the file but PR 3b's one guarded drop of an
+// empty table's two-column key; and the runner's readiness
 // refusing each object it did not produce. Spins up the disposable local embedded Postgres the
 // other migration suites use. It never connects to production or staging.
 
@@ -598,10 +599,12 @@ describe('athlete session logs migration (NUTRI-1 PR 3)', () => {
   test('a table already at the three-column key keeps its rows through a re-run', async () => {
     const client = await freshDatabase('logs_rekey_rows_kept');
     try {
-      await addLog(client, { session_quality: 4 });
-      await addLog(client, { athlete: OTHER_ATHLETE, session_quality: 1 });
+      await addLog(client, { session_quality: 4, first_technical_failure: 'jab dropped' });
+      await addLog(client, { athlete: OTHER_ATHLETE, session_quality: 1, next_training_adjustment: 'hands up' });
+      const before = (await client.query('select * from pilot.athlete_session_logs order by athlete_id')).rows;
       await applyRunner(client, migrationSql);
-      expect(await logCount(client)).toBe(2);
+      expect((await client.query('select * from pilot.athlete_session_logs order by athlete_id')).rows).toEqual(before);
+      expect(before).toHaveLength(2);
     } finally {
       await client.end();
     }
