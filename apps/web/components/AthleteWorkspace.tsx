@@ -38,6 +38,8 @@ import ShadowChatButton from './ShadowChatButton';
 import { observationsForAthlete, reviewStateLine } from './shadowObservationsForAthlete';
 import AthleteCorner from './AthleteCorner';
 import AthleteArrivalSteps, { type ArrivalStepsDone } from './AthleteArrivalSteps';
+import { TabletDoneBar, TabletWho, useGymTabletMarked, useTabletLeave } from './TabletArrival';
+import type { FightCardPayload } from './profileClient';
 import ThenAndNow from './ThenAndNow';
 import FromYourCoach from './FromYourCoach';
 import TrainingCard, { type TrainingCardSummary, type TrainingSession } from './TrainingCard';
@@ -3779,6 +3781,18 @@ export default function AthleteWorkspace() {
      other group keep their order, except that on Today the rail comes after
      I'm here. */
   const arrivalOrder = activeTab === 'bio-checkin';
+  /* ARRIVAL MODE ON A GYM TABLET (ARRIVAL-1 PR d; the mock's "Shared door
+     tablet"). On How I feel today, on a device the gym admin marked a gym
+     tablet, the page is only the arrival steps: Report pain and any hold, the
+     steps, I'm here, How I feel today, Start and End training, the next-day
+     sparring check (a safety step stays), the athlete's name with "Not you?",
+     and "Done, sign me out" pinned to the bottom. Not drawn on that device:
+     coach's work, goals, Schedule and Ask SHADOW, the rail, the fight card
+     (still read, for the name), Gym today, injuries, the cycle card and the
+     page foot. Every other tab, and every unmarked device, is unchanged. */
+  const tabletArrival = useGymTabletMarked() && arrivalOrder;
+  const tabletLeave = useTabletLeave();
+  const [fightCard, setFightCard] = useState<FightCardPayload | null>(null);
   const imHere = <ImHereCard {...imHereState} />;
   /* The arrival steps' marks (ARRIVAL-1 PR c), each from a read this page
      already makes, and only from a record in hand: a read still loading or
@@ -3832,6 +3846,7 @@ export default function AthleteWorkspace() {
       <div className="max-w-7xl mx-auto p-[var(--s4)] space-y-[var(--s6)]">
         {/* HEADER */}
         <div className="border-b-2 border-[color:var(--brass-700)] pb-[var(--s5)] space-y-[var(--s4)]">
+          {tabletArrival && <TabletWho name={fightCard?.displayName ?? null} {...tabletLeave} />}
           <div>
             {/* Coach in the corner, not a product manager. "Athlete
                 Development Workspace" and "execute daily work... achieve SMART
@@ -3905,6 +3920,7 @@ export default function AthleteWorkspace() {
             endTraining={endTraining}
             afterEnd={afterSparring}
             checkInLineRef={cornerLineRef}
+            tabletArrival={tabletArrival}
           />
         )}
 
@@ -3935,6 +3951,7 @@ export default function AthleteWorkspace() {
             Five groups an athlete can hold in their head, each opening onto the
             surfaces it owns. A group with one surface has no second row: there
             is nothing to choose between, so nothing is drawn. */}
+        {!tabletArrival && (
         <div className="mat-leather rounded-[var(--r-md)]">
           <div className="flex flex-wrap gap-[var(--s2)] p-[var(--s3)]">
             {tabGroups.map(group => (
@@ -3985,11 +4002,12 @@ export default function AthleteWorkspace() {
             </div>
           )}
         </div>
+        )}
 
         {/* The athlete's own fight card. Self-contained: it fetches its own
             data and renders nothing until it has some, so this is the single
             insertion the profile layer makes into this file. */}
-        <ProfileHeader />
+        <ProfileHeader hidden={tabletArrival} onCard={setFightCard} />
 
         {/* GYM TODAY (ARRIVAL-1 PR b; owner, "Yes, as mocked"). On How I feel
             today, who is on the floor, the Gym Notices and the chalkboard fold
@@ -3999,6 +4017,7 @@ export default function AthleteWorkspace() {
             every other tab nothing is folded. The notices and the chalkboard
             hold the same place in every case, so a tab change never reads
             them again. */}
+        {!tabletArrival && (
         <div>
           {arrivalOrder && (
             <button
@@ -4035,6 +4054,7 @@ export default function AthleteWorkspace() {
             <Chalkboard placement="athlete_workspace" />
           </div>
         </div>
+        )}
 
         {/* The role summary, the training card, achievements, "Off the
             screen", and "What's Coming" all moved to the foot of the
@@ -4963,13 +4983,13 @@ export default function AthleteWorkspace() {
 
           {/* The check-in panel is in My Corner on this tab (ARRIVAL-1 PR b),
               not drawn here a second time. */}
-          {activeTab === 'bio-checkin' && <MyInjuries />}
+          {activeTab === 'bio-checkin' && !tabletArrival && <MyInjuries />}
           {/* The next-day sparring symptom check: renders nothing unless the
               athlete sparred on the previous gym day. */}
           {activeTab === 'bio-checkin' && <SparringSymptomCheck context="next_day" />}
           {/* The athlete's private cycle card (OD-2026-10-17-023 item 4): only
               the athlete's own route feeds it, and nothing else shows it. */}
-          {activeTab === 'bio-checkin' && (
+          {activeTab === 'bio-checkin' && !tabletArrival && (
             <div className={PANEL}>
               <AthleteCyclePanel />
             </div>
@@ -5386,6 +5406,7 @@ export default function AthleteWorkspace() {
           </div>
         ) : null}
 
+        {!tabletArrival && (<>
         {/* ROLE SUMMARY PANEL. Next Session comes from the scheduler read the
             Schedule tab makes (UXB-17): a booked class, "Nothing booked." on an
             answered empty read, "Unavailable" on a failed one. */}
@@ -5434,6 +5455,7 @@ export default function AthleteWorkspace() {
             </Link>
           </div>
         </div>
+        </>)}
 
         {/* PAIN MODAL */}
         {showPainModal && selectedPainLocation && aboveTheHeader(
@@ -5567,6 +5589,7 @@ export default function AthleteWorkspace() {
           </div>
         )}
 
+        {!tabletArrival && (<>
         {/* The gym wall, at the foot of the page where ambient furniture
             belongs. See the note where it used to hang, above the daily
             reminder. */}
@@ -5575,6 +5598,9 @@ export default function AthleteWorkspace() {
         {/* The four words, at the foot of the page. See WorkAxis for why this
             is not the motto strip that was taken out of this header. */}
         <WorkAxis />
+        </>)}
+
+        {tabletArrival && <TabletDoneBar {...tabletLeave} />}
       </div>
     </div>
   );
