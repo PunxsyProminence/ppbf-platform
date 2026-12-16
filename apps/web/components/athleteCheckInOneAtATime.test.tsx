@@ -160,13 +160,17 @@ test('the second tap of a quick double tap does not answer the next question', (
   expect(onScreen()).toEqual([SORENESS.question]);
   // Same place, a moment later: the finger's second tap.
   fireEvent.click(answer(SORENESS.question, 4), { detail: 2 });
-  fireEvent.click(screen.getByRole('button', { name: 'Skip' }), { detail: 1 });
+  fireEvent.click(answer(SORENESS.question, 3), { detail: 1 });
   expect(onScreen()).toEqual([SORENESS.question]);
   expect(answer(SORENESS.question, 4)).toHaveAttribute('aria-pressed', 'false');
   // A tap after the question has settled counts.
   now.mockReturnValue(1_000_500);
   fireEvent.click(answer(SORENESS.question, 4), { detail: 1 });
   expect(onScreen()).toEqual([MOOD.question]);
+  // Skip is not held: a quick run of Skips is how an athlete gets to Save.
+  fireEvent.click(screen.getByRole('button', { name: 'Skip' }), { detail: 1 });
+  fireEvent.click(screen.getByRole('button', { name: 'Skip' }), { detail: 1 });
+  expect(screen.getByRole('button', { name: 'Save how I feel' })).toBeInTheDocument();
 });
 
 test('Back from a question opened by Change goes back to the answers, even from question 1', () => {

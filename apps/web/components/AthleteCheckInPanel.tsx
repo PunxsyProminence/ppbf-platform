@@ -269,9 +269,11 @@ export default function AthleteCheckInPanel({
   const movedRef = useRef(false);
   /* A QUICK DOUBLE TAP IS ONE TAP (review of PR a). The next question's
      answers stand where the finger just was, so the second tap of a double
-     tap would answer a question nobody read. A pointer click within SETTLE_MS
-     of a move is ignored. A keyboard press (click detail 0) never is: focus
-     has already moved off the buttons to the new question. */
+     tap would answer a question nobody read. A pointer click on an answer
+     within SETTLE_MS of a move is ignored. A keyboard press (click detail 0)
+     never is: focus has already moved off the buttons to the new question.
+     Back and Skip are not held: a doubled one records nothing, and a quick
+     run of Skips is how an athlete gets to Save. */
   const lastMoveRef = useRef(0);
   const settled = (event: MouseEvent<HTMLButtonElement>) => (
     event.detail === 0 || Date.now() - lastMoveRef.current >= SETTLE_MS
@@ -674,7 +676,7 @@ export default function AthleteCheckInPanel({
               {step > 0 || changing ? (
                 <button
                   type="button"
-                  onClick={(event) => { if (settled(event)) goTo(changing ? SUMMARY_STEP : step - 1); }}
+                  onClick={() => goTo(changing ? SUMMARY_STEP : step - 1)}
                   className="btn btn--kiosk btn--ghost"
                 >
                   Back
@@ -682,7 +684,7 @@ export default function AthleteCheckInPanel({
               ) : <span />}
               <button
                 type="button"
-                onClick={(event) => { if (settled(event)) goTo(afterThisQuestion()); }}
+                onClick={() => goTo(afterThisQuestion())}
                 className="btn btn--kiosk btn--ghost"
               >
                 Skip
