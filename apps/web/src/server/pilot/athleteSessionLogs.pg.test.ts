@@ -2,10 +2,12 @@
 // (lane NUTRI-1, PR 3: pilot.athlete_session_logs, the athlete's after-training log).
 //
 // What needs a real database to prove: the quality scale and the text lengths, absent staying
-// absent with no default invented; one log per session; the log going with its athlete and with
+// absent with no default invented; one log per athlete per session (re-keyed by PR 3b, refusing a
+// table that holds rows); the log going with its athlete and with
 // its session; a log refused, by key, on a session or athlete that is not there or is another
 // gym's, while pilot.sessions itself is left exactly as it was; a re-run that converges,
-// including over a table that already exists without its keys; rows already stored untouched; nothing destructive in the file; and the runner's readiness
+// including over a table that already exists without its keys; rows already stored untouched; nothing destructive in the file but PR 3b's one guarded drop of an
+// empty table's two-column key; and the runner's readiness
 // refusing each object it did not produce. Spins up the disposable local embedded Postgres the
 // other migration suites use. It never connects to production or staging.
 
@@ -373,11 +375,14 @@ describe('athlete session logs migration (NUTRI-1 PR 3)', () => {
     }
   });
 
-  test('one log per session', async () => {
+  test('one log per athlete per session', async () => {
     const client = await freshDatabase('logs_one_per_session');
     try {
       await addLog(client, { session_quality: 3 });
       expect(await refusal(addLog(client, { session_quality: 5 }))).toEqual({ code: UNIQUE_VIOLATION, constraint: PK });
+      expect((await client.query(
+        `select pg_get_constraintdef(oid) as def from pg_constraint where conname = $1`, [PK],
+      )).rows).toEqual([{ def: 'PRIMARY KEY (organization_id, session_id, athlete_id)' }]);
       // The athlete changes their own row in place.
       await client.query(`update pilot.athlete_session_logs set session_quality = 5, updated_at = now() where session_id = $1`, [SESSION]);
       expect((await client.query('select session_quality from pilot.athlete_session_logs')).rows).toEqual([{ session_quality: 5 }]);
@@ -429,11 +434,11 @@ describe('athlete session logs migration (NUTRI-1 PR 3)', () => {
     // same gym, and a session that has a log still moves to another athlete. PR 4's module refuses
     // the first inside the write transaction; every reader shows a log only while
     // sessions.athlete_id still equals the log's athlete_id, so the second never shows one
-    // athlete's words under another. Pinned here so that rule is not forgotten. Two more things PR 4
-    // inherits from these keys (reviewer finding): after a move, one-log-per-session refuses the new
-    // owner's log while the old one stands, and PR 4 must decide that without revealing the old
-    // words exist; and purging the new owner cascades through the session and deletes the old
-    // author's log too, as for session_staff_notes.
+    // athlete's words under another. Pinned here so that rule is not forgotten. Since PR 3b the key
+    // is one log per athlete per session (App Overwatch on #2824): after a move the new owner's own
+    // log stands beside the old one, and nothing has to delete the first athlete's words. Purging
+    // the new owner still cascades through the session and deletes the old author's log too, as for
+    // session_staff_notes.
     const client = await freshDatabase('logs_pairing');
     try {
       await addLog(client, { session: OTHER_SESSION, athlete: ATHLETE, session_quality: 2 });
@@ -448,6 +453,14 @@ describe('athlete session logs migration (NUTRI-1 PR 3)', () => {
         `select l.athlete_id, s.athlete_id as session_athlete_id from pilot.athlete_session_logs l
            join pilot.sessions s using (organization_id, session_id)`,
       )).rows).toEqual([{ athlete_id: ATHLETE, session_athlete_id: OTHER_ATHLETE }]);
+      // The new owner's own log on the same session is taken; both stand, each under its author.
+      await addLog(client, { athlete: OTHER_ATHLETE, session_quality: 4 });
+      expect((await client.query(
+        `select athlete_id, session_quality, first_technical_failure from pilot.athlete_session_logs order by athlete_id`,
+      )).rows).toEqual([
+        { athlete_id: ATHLETE, session_quality: null, first_technical_failure: 'feet crossed' },
+        { athlete_id: OTHER_ATHLETE, session_quality: 4, first_technical_failure: null },
+      ]);
     } finally {
       await client.end();
     }
@@ -523,6 +536,80 @@ describe('athlete session logs migration (NUTRI-1 PR 3)', () => {
     }
   });
 
+  // PR 3b. Production's shape before it: the table as #2822 applied it, with the two-column key.
+  async function standAtPr2822Key(client: Client): Promise<void> {
+    await client.query(`alter table pilot.athlete_session_logs drop constraint ${PK}`);
+    await client.query(`alter table pilot.athlete_session_logs add constraint ${PK} primary key (organization_id, session_id)`);
+  }
+
+  async function primaryKey(client: Client): Promise<string[]> {
+    return (await client.query(
+      `select pg_get_constraintdef(oid) as def from pg_constraint
+        where conrelid = 'pilot.athlete_session_logs'::regclass and contype = 'p'`,
+    )).rows.map((row) => row.def);
+  }
+
+  test('a fresh full schema, and the runner applied twice over it (the all order), end at the three-column key', async () => {
+    const client = await freshDatabase('logs_rekey_fresh');
+    try {
+      expect(await primaryKey(client)).toEqual(['PRIMARY KEY (organization_id, session_id, athlete_id)']);
+      await applyRunner(client, migrationSql);
+      await applyRunner(client, migrationSql);
+      expect(await primaryKey(client)).toEqual(['PRIMARY KEY (organization_id, session_id, athlete_id)']);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test("production's shape (#2822's two-column key, empty) is re-keyed, and a re-run changes nothing", async () => {
+    const client = await freshDatabase('logs_rekey_production');
+    try {
+      await standAtPr2822Key(client);
+      // Control: before the run the old key refuses the second athlete's log on one session.
+      await addLog(client, { session_quality: 2 });
+      expect(await refusal(addLog(client, { athlete: OTHER_ATHLETE }))).toEqual({ code: UNIQUE_VIOLATION, constraint: PK });
+      await client.query('delete from pilot.athlete_session_logs');
+
+      await applyRunner(client, migrationSql);
+      expect(await primaryKey(client)).toEqual(['PRIMARY KEY (organization_id, session_id, athlete_id)']);
+      await applyRunner(client, migrationSql);
+      expect(await primaryKey(client)).toEqual(['PRIMARY KEY (organization_id, session_id, athlete_id)']);
+      await addLog(client, { session_quality: 2 });
+      await addLog(client, { athlete: OTHER_ATHLETE, session_quality: 3 });
+      expect(await logCount(client)).toBe(2);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test("#2822's key over a table that holds a row is refused, rolled back and left exactly as it was", async () => {
+    const client = await freshDatabase('logs_rekey_refused');
+    try {
+      await standAtPr2822Key(client);
+      await addLog(client, { session_quality: 4, first_technical_failure: 'jab dropped' });
+      await expect(applyRunner(client, migrationSql)).rejects.toThrow('ATHLETE_SESSION_LOGS_REKEY_REFUSED');
+      expect(await primaryKey(client)).toEqual(['PRIMARY KEY (organization_id, session_id)']);
+      expect((await client.query('select session_quality, first_technical_failure from pilot.athlete_session_logs')).rows)
+        .toEqual([{ session_quality: 4, first_technical_failure: 'jab dropped' }]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a table already at the three-column key keeps its rows through a re-run', async () => {
+    const client = await freshDatabase('logs_rekey_rows_kept');
+    try {
+      await addLog(client, { session_quality: 4, first_technical_failure: 'jab dropped' });
+      await addLog(client, { athlete: OTHER_ATHLETE, session_quality: 1, next_training_adjustment: 'hands up' });
+      const before = (await client.query('select * from pilot.athlete_session_logs order by athlete_id')).rows;
+      await applyRunner(client, migrationSql);
+      expect((await client.query('select * from pilot.athlete_session_logs order by athlete_id')).rows).toEqual(before);
+      expect(before).toHaveLength(2);
+    } finally {
+      await client.end();
+    }
+  });
+
   test('the file holds nothing destructive, changes no access and opens no transaction of its own', () => {
     // One left-to-right pass: a string literal (prose, which may hold "--") becomes '', and a line
     // comment (which may hold an apostrophe) is removed, whichever starts first.
@@ -532,7 +619,11 @@ describe('athlete session logs migration (NUTRI-1 PR 3)', () => {
     // The one phrase holding a listed word that the file needs: the keys' own cascade. Counted, so
     // nothing else can hide behind it.
     expect(sql.split('on delete cascade').length - 1).toBe(2);
-    const scanned = sql.split('on delete cascade').join('');
+    // PR 3b's one guarded drop: #2822's two-column key, only on a table with no row (asserted in the
+    // do block below). Counted, so no other drop can hide behind it.
+    const REKEY_DROP = 'alter table pilot.athlete_session_logs\n      drop constraint pilot_athlete_session_logs_pk;';
+    expect(sql.split(REKEY_DROP).length - 1).toBe(1);
+    const scanned = sql.split('on delete cascade').join('').split(REKEY_DROP).join('');
     // No word that drops, rewrites, fills, renames or re-defaults anything, that changes who can
     // read or write (grant, revoke, policy, owner, security, view, trigger, function), or that
     // hides a statement from these checks (dynamic SQL, quoted identifiers).
@@ -566,14 +657,18 @@ describe('athlete session logs migration (NUTRI-1 PR 3)', () => {
       "comment on column pilot.athlete_session_logs.first_technical_failure is ''",
       "comment on column pilot.athlete_session_logs.next_training_adjustment is ''",
     ]);
-    // Inside it: six catalog-guarded `add constraint`, nothing else.
+    // Inside it: the re-key guard (PR 3b), then six catalog-guarded `add constraint`, nothing else.
     const body = sql.slice(doStart + 5, doEnd).replace(/\s+/g, ' ').trim();
     const guarded = (name: string, definition: string) =>
       `if not exists ( select 1 from pg_constraint where conname = '' and conrelid = to_regclass('') ) then `
       + `alter table pilot.athlete_session_logs add constraint ${name} ${definition}; end if;`;
     expect(body).toBe([
       'begin',
-      guarded(PK, 'primary key (organization_id, session_id)'),
+      "if exists ( select 1 from pg_constraint where conname = '' and conrelid = to_regclass('') "
+        + "and pg_get_constraintdef(oid) = '' ) then lock table pilot.athlete_session_logs in access exclusive mode; "
+        + "if exists (select 1 from pilot.athlete_session_logs) then raise exception ''; end if; "
+        + 'alter table pilot.athlete_session_logs drop constraint pilot_athlete_session_logs_pk; end if;',
+      guarded(PK, 'primary key (organization_id, session_id, athlete_id)'),
       guarded(ATHLETE_FK, 'foreign key (organization_id, athlete_id) references pilot.athletes (organization_id, athlete_id) on delete cascade'),
       guarded(SESSION_FK, 'foreign key (organization_id, session_id) references pilot.sessions (organization_id, session_id) on delete cascade'),
       guarded(QUALITY_CHECK, 'check (session_quality is null or session_quality between 1 and 5)'),
@@ -598,7 +693,9 @@ describe('athlete session logs migration (NUTRI-1 PR 3)', () => {
     ['next_training_adjustment_column_ready', `alter table ${T} alter column next_training_adjustment set default ''`],
     ['created_at_column_ready', `alter table ${T} alter column created_at set default now()`],
     ['updated_at_column_ready', `alter table ${T} alter column updated_at drop not null`],
-    ['primary_key_ready', replaceConstraint(PK, 'primary key (organization_id, session_id, athlete_id)')],
+    // #2822's two-column key, which production held before PR 3b, is now the wrong one.
+    ['primary_key_ready', replaceConstraint(PK, 'primary key (organization_id, session_id)')],
+    ['primary_key_ready', replaceConstraint(PK, 'primary key (session_id, organization_id, athlete_id)')],
     ['athlete_fk_ready', replaceConstraint(ATHLETE_FK,
       'foreign key (organization_id, athlete_id) references pilot.athletes (organization_id, athlete_id)')],
     ['session_fk_ready', replaceConstraint(SESSION_FK,
@@ -656,7 +753,7 @@ describe('athlete session logs migration (NUTRI-1 PR 3)', () => {
     }
   });
 
-  test('a same-named check or key left NOT VALID is refused, not repaired: the file never drops a constraint', async () => {
+  test('a same-named check or key left NOT VALID is refused, not repaired: the file drops no constraint but #2822\'s empty-table key', async () => {
     const client = await freshDatabase('logs_not_valid');
     try {
       await client.query(replaceConstraint(QUALITY_CHECK, 'check (session_quality is null or session_quality between 1 and 5) not valid'));

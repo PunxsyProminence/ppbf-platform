@@ -7,7 +7,7 @@ import { Client } from 'pg';
 import { assertDeclaredWriteTargetFromEnv } from './lib/postgres-write-target.mjs';
 
 // Applies the athlete session logs migration (lane NUTRI-1, PR 3: pilot.athlete_session_logs, the
-// after-training log) inside one transaction. The operator names the host and database they believe
+// after-training log; PR 3b: re-keyed to one log per athlete per session) inside one transaction. The operator names the host and database they believe
 // they are pointing at (PPBF_EXPECTED_POSTGRES_HOSTNAME / _DATABASE); a mismatch refuses before
 // connecting.
 
@@ -85,7 +85,7 @@ const READINESS_QUERY = `
     ${columnIs('created_at', 'timestamp with time zone', true)} as created_at_column_ready,
     ${columnIs('updated_at', 'timestamp with time zone', true)} as updated_at_column_ready,
     ${constraintIs('pilot_athlete_session_logs_pk', 'p',
-      'PRIMARY KEY (organization_id, session_id)')} as primary_key_ready,
+      'PRIMARY KEY (organization_id, session_id, athlete_id)')} as primary_key_ready,
     ${constraintIs('pilot_athlete_session_logs_athlete_fk', 'f',
       'FOREIGN KEY (organization_id, athlete_id) REFERENCES pilot.athletes(organization_id, athlete_id) ON DELETE CASCADE')} as athlete_fk_ready,
     ${constraintIs('pilot_athlete_session_logs_session_fk', 'f',
@@ -114,7 +114,9 @@ const READINESS_QUERY = `
 `;
 
 export async function applyMigrationTransaction(client, sql) {
-  await client.query('BEGIN');
+  // READ COMMITTED on purpose: the re-key's row check (PR 3b) runs after its table lock, and must see
+  // rows committed before that lock, whatever the server's default isolation is.
+  await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');
   try {
     // Adding a foreign key takes a SHARE ROW EXCLUSIVE lock on the table it points at
     // (pilot.sessions, pilot.athletes), which holds their writes for a moment on the first apply.
