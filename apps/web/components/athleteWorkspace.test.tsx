@@ -657,6 +657,7 @@ describe('one session check-in per press (#1529)', () => {
 /* AS8-1 (lane AS-8, plan #2020; Overwatch Q1 A, Q2 A, Q4 A): the screen the
    workspace opens on, and the order of the blocks above the tab content. */
 describe('the opening screen (lane AS-8)', () => {
+  const PANEL_HEADING = /^(How I feel today|Saved for today)$/;
   const precedes = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
   test('the workspace opens on How I feel today, with I\'m here and My Corner on it (ATH-01)', async () => {
@@ -670,29 +671,96 @@ describe('the opening screen (lane AS-8)', () => {
     expect(await myCorner.findByRole('button', { name: 'Start training' })).toBeTruthy();
   });
 
-  /* Overwatch Q-PHONE A on #2036: My Corner first, so Report pain stays on a
-     phone's opening screen; then the group nav and I'm here; then the fight
-     card, Gym Notices and chalkboard (ATH-02: the nav is above those). */
-  test.each([['How I feel today'], ['Dashboard']])(
-    'on %s: header, then My Corner, then the group nav and I\'m here, then the chalkboard (ATH-02, Q-PHONE A)',
+  /* ARRIVAL-1 PR b (owner, 2026-12-15, "Yes, as mocked"): How I feel today
+     reads in the order an athlete comes through the door. Report pain first,
+     so it stays on a phone's opening screen (Overwatch Q-PHONE A on #2036,
+     kept); then I'm here, How I feel today and Start training in My Corner;
+     then the group nav (ATH-02: above the fight card, notices and chalkboard);
+     then "Gym today", folded. On Today the steps come before the nav:
+     Overwatch Q2 A on #2020 put I'm here after it, and yields there to the
+     owner's order. */
+  test('on How I feel today: Report pain, I\'m here, How I feel today, Start training, then the group nav, then Gym today', async () => {
+    const { container } = render(<AthleteWorkspace />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const heading = screen.getByRole('heading', { level: 1 });
+    const myCorner = screen.getByRole('region', { name: 'My Corner' });
+    const reportPain = within(myCorner).getByRole('button', { name: 'Report pain or soreness' });
+    const imHere = within(myCorner).getByRole('region', { name: "Today's class" });
+    // The panel's heading: "Saved for today" once today's is in (this file's read has one).
+    const howIFeel = await within(myCorner).findByRole('heading', { name: PANEL_HEADING });
+    const startTraining = await within(myCorner).findByRole('button', { name: 'Start training' });
+    const nav = screen.getByRole('button', { name: 'Today' });
+    const gymToday = screen.getByRole('button', { name: 'Gym today' });
+    const chalkboard = container.querySelector('.chalkboard') as Element;
+    expect(chalkboard).not.toBeNull();
+    const order: Element[] = [heading, reportPain, imHere, howIFeel, startTraining, nav, gymToday, chalkboard];
+    order.slice(1).forEach((element, index) => expect(precedes(order[index], element)).toBe(true));
+    expect(precedes(myCorner, nav)).toBe(true);
+    // Drawn once: in My Corner, not again as the tab's content.
+    expect(screen.getAllByRole('heading', { name: PANEL_HEADING })).toHaveLength(1);
+    expect(screen.getAllByRole('region', { name: "Today's class" })).toHaveLength(1);
+  });
+
+  test('"Gym today" is closed at first and holds who is on the floor, the Gym Notices and the chalkboard', async () => {
+    liveAnnouncements = [announcement({ kind: 'notice', message: 'Ring two is closed tonight.' })];
+    const { container } = render(<AthleteWorkspace />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const gymToday = screen.getByRole('button', { name: 'Gym today' });
+    expect(gymToday.getAttribute('aria-expanded')).toBe('false');
+    const folded = document.getElementById(gymToday.getAttribute('aria-controls') as string) as HTMLElement;
+    expect(folded.hidden).toBe(true);
+    const notices = await screen.findByText('Gym Notices');
+    for (const inside of [
+      container.querySelector('.chalkboard'),
+      screen.queryByRole('region', { name: 'On the floor', hidden: true }),
+      notices,
+    ]) {
+      expect(inside).not.toBeNull();
+      expect(folded.contains(inside)).toBe(true);
+    }
+    // Nothing of it is above the fold-out: the floor line is not beside I'm here on this tab.
+    expect(precedes(gymToday, folded)).toBe(true);
+
+    fireEvent.click(gymToday);
+    expect(gymToday.getAttribute('aria-expanded')).toBe('true');
+    expect(folded.hidden).toBe(false);
+    fireEvent.click(gymToday);
+    expect(folded.hidden).toBe(true);
+  });
+
+  test.each([['Dashboard'], ['Floor']])(
+    'on %s: I\'m here before the group nav, the floor line beside it, and nothing folded',
     async (tab) => {
       const { container } = render(<AthleteWorkspace />);
       await act(async () => {
         await Promise.resolve();
       });
-      if (tab === 'Dashboard') fireEvent.click(screen.getByRole('button', { name: 'Dashboard' }));
+      fireEvent.click(screen.getByRole('button', { name: tab }));
       const heading = screen.getByRole('heading', { level: 1 });
       const nav = screen.getByRole('button', { name: 'Today' });
       const imHere = screen.getByRole('region', { name: "Today's class" });
-      const myCorner = screen.getByRole('region', { name: 'My Corner' });
-      const reportPain = within(myCorner).getByRole('button', { name: 'Report pain or soreness' });
+      const onTheFloor = screen.getByRole('region', { name: 'On the floor' });
       const chalkboard = container.querySelector('.chalkboard') as Element;
-      expect(chalkboard).not.toBeNull();
-      expect(precedes(heading, myCorner)).toBe(true);
-      expect(precedes(reportPain, nav)).toBe(true);
-      expect(precedes(myCorner, nav)).toBe(true);
-      expect(precedes(nav, imHere)).toBe(true);
-      expect(precedes(imHere, chalkboard)).toBe(true);
+      const myCorner = screen.queryByRole('region', { name: 'My Corner' });
+      if (tab === 'Dashboard') {
+        expect(myCorner).not.toBeNull();
+        expect(precedes(heading, myCorner as Element)).toBe(true);
+        expect(precedes(within(myCorner as HTMLElement).getByRole('button', { name: 'Report pain or soreness' }), imHere)).toBe(true);
+        expect((myCorner as Element).contains(imHere)).toBe(false);
+      } else {
+        expect(myCorner).toBeNull();
+      }
+      expect(precedes(heading, imHere)).toBe(true);
+      expect(precedes(imHere, onTheFloor)).toBe(true);
+      expect(precedes(onTheFloor, nav)).toBe(true);
+      expect(precedes(nav, chalkboard)).toBe(true);
+      expect(screen.queryByRole('button', { name: 'Gym today' })).toBeNull();
+      expect(chalkboard.closest('[hidden]')).toBeNull();
+      expect(screen.queryByRole('heading', { name: PANEL_HEADING })).toBeNull();
     },
   );
 

@@ -39,6 +39,12 @@ import { useRoomNames } from '@/src/client/roomNames';
  * session. While one is open, the workspace's own End training control sits
  * right under that line (the endTraining slot); the corner only places it.
  *
+ * ARRIVAL ORDER (ARRIVAL-1 PR b; owner, 2026-12-15, "Yes, as mocked"). On How
+ * I feel today the workspace puts I'm here and the How I feel today panel in
+ * the beforeTraining slot, so the day reads in the order a door is walked
+ * through: Report pain (and any hold), I'm here, How I feel today, Start
+ * training. The corner only places them.
+ *
  * NOT HERE, ON PURPOSE: the mock-up's "CLEARED" (the workspace reads no
  * clearance) and "Next session" (it reads no schedule; the Schedule tab hands
  * off to the unified scheduler). The athlete's name is on the fight card below.
@@ -73,6 +79,8 @@ export interface AthleteCornerProps {
   readonly checkInFailed?: boolean;
   /** Rendered right after the pain panel, full width: the training-hold notice. */
   readonly afterPain?: React.ReactNode;
+  /** After that, before Start training, full width: I'm here and How I feel today, each on its own ground. */
+  readonly beforeTraining?: React.ReactNode;
   /**
    * The workspace's End training (lane U3 B4), rendered right after the Start
    * training panel, full width, only while that panel says "Training started".
@@ -107,6 +115,7 @@ export default function AthleteCorner({
   closedByApp = false,
   checkInFailed = false,
   afterPain,
+  beforeTraining,
   endTraining,
   afterEnd,
   checkInLineRef,
@@ -147,6 +156,14 @@ export default function AthleteCorner({
         </div>
 
         {afterPain ? <div className="athlete-corner__wide">{afterPain}</div> : null}
+
+        {/* Not an athlete-corner__wide: what goes here brings its own ground,
+            so it is not set on a second leather panel. */}
+        {beforeTraining ? (
+          <div className="col-span-full min-w-0 space-y-[var(--s3)]" data-section="arrival">
+            {beforeTraining}
+          </div>
+        ) : null}
 
         <div className="athlete-corner__panel" data-section="check-in">
           <p className="athlete-corner__label">Start training</p>

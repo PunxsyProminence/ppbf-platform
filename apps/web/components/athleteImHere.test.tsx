@@ -434,7 +434,11 @@ describe('where it sits and what it is called', () => {
     expect(read('components/AthleteWorkspace.tsx')).toContain(
       '<AthleteImHere athleteId={backendAthleteId} schedule={todaySchedule.read} onReload={reloadTodaySchedule} />',
     );
-    expect(read('components/AthleteWorkspace.tsx')).toMatch(/\{activeGroup === 'today' && \(\s*<AthleteImHere /);
+    // ARRIVAL-1 PR b: in My Corner on How I feel today, before the rail on the Dashboard and the Floor.
+    const workspace = read('components/AthleteWorkspace.tsx');
+    expect(workspace).toContain("const arrivalOrder = activeTab === 'bio-checkin';");
+    expect(workspace).toContain('beforeTraining={arrivalOrder ? <>{imHere}{checkInPanel}</> : undefined}');
+    expect(workspace).toContain("{activeGroup === 'today' && !arrivalOrder && imHere}");
   });
   test('the same write /schedule makes for a family', () => {
     expect(read('app/schedule/page.tsx')).toContain(

@@ -251,3 +251,34 @@ test('the corner says "Your coach\'s work" and "Open Schedule"', () => {
   expect(screen.getByRole('link', { name: 'Open Schedule' }).getAttribute('href')).toBe('/schedule');
   expect(screen.queryByRole('link', { name: 'Open Scheduler' })).toBeNull();
 });
+
+describe('the arrival slot (ARRIVAL-1 PR b)', () => {
+  const precedes = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+  test('sits after Report pain and the hold notice, before Start training', () => {
+    render(
+      <AthleteCorner
+        {...props({
+          afterPain: <p>Hold notice</p>,
+          beforeTraining: <><section aria-label="I'm here card" /><section aria-label="How I feel card" /></>,
+        })}
+      />,
+    );
+    const order = [
+      screen.getByRole('button', { name: 'Report pain or soreness' }),
+      screen.getByText('Hold notice'),
+      screen.getByRole('region', { name: "I'm here card" }),
+      screen.getByRole('region', { name: 'How I feel card' }),
+      screen.getByRole('button', { name: 'Start training' }),
+    ];
+    order.slice(1).forEach((element, index) => expect(precedes(order[index], element)).toBe(true));
+    // Not set on a second leather panel: what goes there brings its own ground.
+    const slot = screen.getByRole('region', { name: "I'm here card" }).parentElement as HTMLElement;
+    expect(slot.className).not.toMatch(/athlete-corner__(wide|panel)/);
+  });
+
+  test('draws nothing when it is not given', () => {
+    const { container } = render(<AthleteCorner {...props()} />);
+    expect(container.querySelector('[data-section="arrival"]')).toBeNull();
+  });
+});

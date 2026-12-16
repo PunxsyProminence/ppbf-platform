@@ -1603,6 +1603,10 @@ export default function AthleteWorkspace() {
   const [endedAt, setEndedAt] = useState(0);
   const cornerLineRef = useRef<HTMLParagraphElement>(null);
   const railLineRef = useRef<HTMLParagraphElement>(null);
+  // "Gym today" on How I feel today (ARRIVAL-1 PR b): closed at first, and
+  // kept as the athlete left it while the workspace is open.
+  const [gymTodayOpen, setGymTodayOpen] = useState(false);
+  const gymTodayId = React.useId();
 
   /* ONE SESSION WRITE AT A TIME. A note publication and check-out both send
      the WHOLE session row to /api/pilot/sessions/update, and the server applies
@@ -3769,6 +3773,47 @@ export default function AthleteWorkspace() {
     </EndTrainingControl>
   ) : null;
 
+  /* ARRIVAL ORDER (ARRIVAL-1 PR b; owner, 2026-12-15, "Yes, as mocked"). On
+     How I feel today, where the workspace opens, the page reads in the order
+     an athlete comes through the door: Report pain (and any hold), I'm here,
+     How I feel today, Start training, then the rest of My Corner, the rail,
+     the fight card, and "Gym today" folded. The Dashboard, the Floor and every
+     other group keep their order, except that on Today the rail comes after
+     I'm here. */
+  const arrivalOrder = activeTab === 'bio-checkin';
+  const imHere = (
+    <AthleteImHere athleteId={backendAthleteId} schedule={todaySchedule.read} onReload={reloadTodaySchedule} />
+  );
+  /* CHECK IN -- the athlete's own arrival record.
+
+     The ~70 lines of sliders that stood here wrote to local React state and
+     persisted nothing; that is why the tab was pulled on 2026-08-21. The panel
+     now writes to /api/pilot/athlete/check-in. It lives in its own file because
+     a surface a child uses every day should be readable without scrolling
+     through three thousand lines of everything else. */
+  const checkInPanel = (
+    <AthleteCheckInPanel
+      today={todayCheckIn}
+      recent={recentCheckIns}
+      loading={checkInLoading}
+      loadError={checkInLoadError}
+      onRetry={backendAthleteId ? () => void loadCheckIn() : undefined}
+      readDraft={readCheckInDraft}
+      onDraftChange={rememberCheckInDraft}
+      onSaved={(row) => {
+        // Saved: nothing is left unsaved.
+        checkInDraftRef.current = null;
+        // The server has answered with today's check-in: the failed read is no longer the news.
+        setCheckInLoadError(null);
+        setTodayCheckIn(row);
+        setRecentCheckIns((current) =>
+          current.some((entry) => entry.check_in_id === row.check_in_id)
+            ? current
+            : [row, ...current]);
+      }}
+    />
+  );
+
   return (
     /* Gym-floor kiosk surface: ink ground with the floor room's brick wall
        (PAGE_MAP), the same room pattern /schedule uses. Law 5 applies to
@@ -3846,18 +3891,38 @@ export default function AthleteWorkspace() {
             checkedOutToday={checkedOutToday}
             checkInFailed={checkInFailed}
             afterPain={<><TrainingHoldBanner onRead={setHoldRead} /><MedicalRestrictionNotice hold={holdRead} /></>}
+            beforeTraining={arrivalOrder ? <>{imHere}{checkInPanel}</> : undefined}
             endTraining={endTraining}
             afterEnd={afterSparring}
             checkInLineRef={cornerLineRef}
           />
         )}
 
+        {/* Attendance where the athlete already is (lane U2, audit UX-A A-4;
+            Jason 2026-10-17, "A: Rename + I'm here on Today"): one "I'm here"
+            for today's class on every Today tab. On How I feel today it is in
+            My Corner, after Report pain; on the Dashboard and the Floor it is
+            here, before the rail. */}
+        {activeGroup === 'today' && !arrivalOrder && imHere}
+
+        {/* WHO IS ON THE FLOOR NOW (lane W4-3, FN-2; Jason Q3.4 A): the athlete's own status, beside I'm
+            here on Today. Mounted on every tab and drawn on Today only, so a tab change does not read it
+            again; not mounted without the athlete's own record (FN-0 check 8). On How I feel today it is
+            in "Gym today" below instead (ARRIVAL-1 PR b), so it is read again on a move to or from that
+            tab. */}
+        {backendAthleteId && !arrivalOrder ? <OnTheFloorFamilyLine reader="athlete" visible={activeGroup === 'today'} /> : null}
+
         {/* GROUP NAVIGATION — floor-sized targets (Law 5), two levels. Under
             My Corner where it is drawn, else under the header and the hold and
-            restriction notices; I'm here comes after it. Both sit above the
-            fight card, notices and chalkboard, so the way on is not below them
-            (lane AS-8, scrub ATH-02; Overwatch Q2 A on #2020, as Q-PHONE A on
-            #2036 replaced it: My Corner first).
+            restriction notices. On the Today group it comes after the day's
+            steps (I'm here, and on How I feel today the check-in), and on
+            every tab above the fight card, notices and chalkboard, so the way
+            on is not below them (lane AS-8, scrub ATH-02; Q-PHONE A on #2036:
+            My Corner first).
+            OWNER'S ORDER, NOT Q2 A: Overwatch Q2 A on #2020 put I'm here after
+            the rail. On Today it yields to the owner's "Yes, as mocked"
+            (2026-12-15, ARRIVAL-1): the steps come first, the rail after
+            them. Do not put I'm here back under the rail.
             Five groups an athlete can hold in their head, each opening onto the
             surfaces it owns. A group with one surface has no second row: there
             is nothing to choose between, so nothing is drawn. */}
@@ -3912,38 +3977,55 @@ export default function AthleteWorkspace() {
           )}
         </div>
 
-        {/* Attendance where the athlete already is (lane U2, audit UX-A A-4;
-            Jason 2026-10-17, "A: Rename + I'm here on Today"): one "I'm here"
-            for today's class on every Today tab. */}
-        {activeGroup === 'today' && (
-          <AthleteImHere athleteId={backendAthleteId} schedule={todaySchedule.read} onReload={reloadTodaySchedule} />
-        )}
-
-        {/* WHO IS ON THE FLOOR NOW (lane W4-3, FN-2; Jason Q3.4 A): the athlete's own status, beside I'm
-            here on Today. Mounted on every tab and drawn on Today only, so a tab change does not read it
-            again; not mounted without the athlete's own record (FN-0 check 8). */}
-        {backendAthleteId ? <OnTheFloorFamilyLine reader="athlete" visible={activeGroup === 'today'} /> : null}
-
         {/* The athlete's own fight card. Self-contained: it fetches its own
             data and renders nothing until it has some, so this is the single
             insertion the profile layer makes into this file. */}
         <ProfileHeader />
 
-        {/* Notices are posted paper on the leather wall. */}
-        <AnnouncementBanner
-          placement="athlete_workspace"
-          kind="notice"
-          heading="Gym Notices"
-          className="mat-paper rounded-[var(--r-lg)] p-[var(--s4)]"
-        />
+        {/* GYM TODAY (ARRIVAL-1 PR b; owner, "Yes, as mocked"). On How I feel
+            today, who is on the floor, the Gym Notices and the chalkboard fold
+            away under one "Gym today" button, closed at first, so the steps
+            above are the screen. A notice is seen there only when it is
+            opened: that cost was said once and the owner chose the mock. On
+            every other tab nothing is folded. The notices and the chalkboard
+            hold the same place in every case, so a tab change never reads
+            them again. */}
+        <div>
+          {arrivalOrder && (
+            <button
+              type="button"
+              aria-expanded={gymTodayOpen}
+              aria-controls={gymTodayId}
+              onClick={() => setGymTodayOpen((open) => !open)}
+              className="btn btn--kiosk btn--ghost"
+            >
+              Gym today <span aria-hidden="true">{gymTodayOpen ? '▴' : '▾'}</span>
+            </button>
+          )}
+          <div
+            id={gymTodayId}
+            hidden={arrivalOrder && !gymTodayOpen}
+            className={cx('space-y-[var(--s6)]', arrivalOrder && 'mt-[var(--s4)]')}
+          >
+            {backendAthleteId && arrivalOrder ? <OnTheFloorFamilyLine reader="athlete" visible /> : null}
 
-        {/* The chalkboard REPLACES the paper "From the Gym" card that used to
-            sit here. Same table, same placement, same kind ('motivation') --
-            what changed is the object. A line somebody wrote by hand was being
-            rendered as a clean UI card with a heading on it; it is slate and
-            chalk now, and it shows one line rather than a list, because that is
-            what a board by the door holds. See Chalkboard.tsx. */}
-        <Chalkboard placement="athlete_workspace" />
+            {/* Notices are posted paper on the leather wall. */}
+            <AnnouncementBanner
+              placement="athlete_workspace"
+              kind="notice"
+              heading="Gym Notices"
+              className="mat-paper rounded-[var(--r-lg)] p-[var(--s4)]"
+            />
+
+            {/* The chalkboard REPLACES the paper "From the Gym" card that used to
+                sit here. Same table, same placement, same kind ('motivation') --
+                what changed is the object. A line somebody wrote by hand was being
+                rendered as a clean UI card with a heading on it; it is slate and
+                chalk now, and it shows one line rather than a list, because that is
+                what a board by the door holds. See Chalkboard.tsx. */}
+            <Chalkboard placement="athlete_workspace" />
+          </div>
+        </div>
 
         {/* The role summary, the training card, achievements, "Off the
             screen", and "What's Coming" all moved to the foot of the
@@ -4870,36 +4952,8 @@ export default function AthleteWorkspace() {
             </div>
           )}
 
-          {/* CHECK IN -- the athlete's own arrival record.
-
-              The ~70 lines of sliders that stood here wrote to local React
-              state and persisted nothing; that is why the tab was pulled on
-              2026-08-21. The panel now writes to /api/pilot/athlete/check-in.
-              It lives in its own file because a surface a child uses every day
-              should be readable without scrolling through three thousand lines
-              of everything else. */}
-          {activeTab === 'bio-checkin' && (
-            <AthleteCheckInPanel
-              today={todayCheckIn}
-              recent={recentCheckIns}
-              loading={checkInLoading}
-              loadError={checkInLoadError}
-              onRetry={backendAthleteId ? () => void loadCheckIn() : undefined}
-              readDraft={readCheckInDraft}
-              onDraftChange={rememberCheckInDraft}
-              onSaved={(row) => {
-                // Saved: nothing is left unsaved.
-                checkInDraftRef.current = null;
-                // The server has answered with today's check-in: the failed read is no longer the news.
-                setCheckInLoadError(null);
-                setTodayCheckIn(row);
-                setRecentCheckIns((current) =>
-                  current.some((entry) => entry.check_in_id === row.check_in_id)
-                    ? current
-                    : [row, ...current]);
-              }}
-            />
-          )}
+          {/* The check-in panel is in My Corner on this tab (ARRIVAL-1 PR b),
+              not drawn here a second time. */}
           {activeTab === 'bio-checkin' && <MyInjuries />}
           {/* The next-day sparring symptom check: renders nothing unless the
               athlete sparred on the previous gym day. */}
