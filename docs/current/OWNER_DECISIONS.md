@@ -20,6 +20,15 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-16-005 | 2026-12-16 | NUTRI-1's three questions: a youth logs their own food and supplements, parents see the new recovery fields, and nutrition education and advice go into the app | PRIMARY |  | yes |
+| OD-2026-12-16-004 | 2026-12-16 | "when things are ready release them, we can change it later if i dont like it" | PRIMARY |  |  |
+| OD-2026-12-16-003 | 2026-12-16 | VIS-1 picks A1, B1, C1 ("go with your recomendations") | PRIMARY |  |  |
+| OD-2026-12-16-002 | 2026-12-16 | "keep it going disregaurd grok credit, release as thingsbecome available" | PRIMARY |  |  |
+| OD-2026-12-16-001 | 2026-12-16 | an athlete may watch their own tagged sparring clips when the coach plays them from the app ("Yes, with the coach") | PRIMARY |  |  |
+| OD-2026-12-15-004 | 2026-12-15 | the $150 xAI API credit is spent on app UI/UX and visuals, and App Overwatch holds it | PRIMARY |  |  |
+| OD-2026-12-15-003 | 2026-12-15 | "Hide behind a tap": on phones, the donation QR codes sit behind a tap | PRIMARY |  |  |
+| OD-2026-12-15-002 | 2026-12-15 | "lets open a lane to do what the website and hompage lane is doing only for inside the app"; "keep it going" | PRIMARY |  |  |
+| OD-2026-12-15-001 | 2026-12-15 | "w-013 it could be an avatar, AA-008 SHADOW is ok": a child may be shown by an avatar; SHADOW answering a parent with no one checking first is accepted | PRIMARY |  |  |
 | OD-2026-12-14-016 | 2026-12-14 | A session of its own for the home page and the website | PRIMARY |  | yes |
 | OD-2026-12-14-015 | 2026-12-14 | Release of main `794bd80b` to production, his approval clicks given to App Overwatch for it, and the drill and workout loads | PRIMARY |  | yes |
 | OD-2026-12-14-014 | 2026-12-14 | Jason: release when ready; from now on research common practice, check it with ChatGPT, both bring outside sources | PRIMARY |  | yes |
@@ -788,6 +797,155 @@ written to fix in two other files.
 What this file can shorten is only the first shape: a session about to assert a
 policy can now check whether one has been ruled. It cannot prevent the second,
 and should not try to.
+
+---
+
+## OD-2026-12-16-005 -- NUTRI-1's three questions: a youth logs their own food and supplements, parents see the new recovery fields, and nutrition education and advice go into the app
+
+**Provenance: PRIMARY.** Jason answered three question cards in the session "Third-party review lane" (local_c1b3064c). The cards were posted at 2026-12-16T14:02:55Z and he answered at 23:02:24Z. App Overwatch read the card and his answers in that transcript (OBSERVED). He typed all three answers in his own words; he did not pick an option label.
+
+**His words, with each question as posted:**
+- Q1: "may an athlete under 18 log their own supplements and food notes, and who reads them?" His answer: *"Yes"*. The options were A, like body mass (recommended); B, no parents; C, coach logs it.
+- Q2: "should a linked parent see a youth's new recovery fields (sleep opportunity, fatigue, the after-training log)?" His answer: *"Yes"*. The options were A, no parent view (recommended); B, read-only for parents; C, words only.
+- Q3: "what should 'PHYS-07 handoff' mean in the app's food log?" His answer: *"However we need to do it to get nutritional education and eadvise into the app"*. The options were A, nothing extra (recommended); B, one note line.
+
+**Rulings** (the plain reading; his words govern):
+1. **Q1.** An athlete under 18 may log their own supplements and their food, fluid and tolerance notes.
+   - Who reads is Overwatch's application of his "Yes" together with his Q2 "Yes": the body-mass pattern (option A). Any coach of the gym, linked parents and the org admin read the log.
+   - The athlete or a coach may correct an entry, and the original is kept.
+2. **Q2.** Linked parents see a youth's new recovery fields: sleep opportunity, fatigue and the after-training log.
+   - They see them read-only, for youth only, in the Parent Hub next to body mass (option B, the plain reading of "see").
+   - This goes against the recommended A. The card did not state the cost; the review lane stated it to him right after his answer: one more build PR (a parent route and card).
+   - It changes the line "PARENTS READ NONE OF IT" (`apps/web/src/server/pilot/privacyTiers.ts:497` and `:520` at main `a8d14e80`, Overwatch's QD2 call) for these fields only.
+   - Parents still do not read the older check-in answers (energy, sleep hours, mood).
+3. **Q3.** The goal is nutrition education and advice in the app; he leaves the how to the build. Overwatch applies it this way:
+   - (a) **The coach note.** The day's food log gets the optional line "Note for the coach about body mass" (option B). Coaches see it as typed, with no flag or alert.
+   - (b) **The no-advice lines are lifted.** These lines in `docs/current/NUTRI1_PLAN.md` give way: the section 0 line that the plan adds no dose advice and does not read the LR-160 table, "no Long Road numbers on the screen" (4.3), and the dose field's "no prefill".
+     - The Food and supplements card carries nutrition education: the nutrition track's readings and the library's youth lines.
+     - Beside an entry it shows the Long Road dose, with its source named, as information and an overridable default. D-PK74-3 already allows this ("the Long Road table and doses stay as information and defaults, overridable").
+     - For an athlete under 18, the youth line shows with it.
+   - Still no gate, threshold, readiness band or alert (D-PK74-4).
+   - The exact screen goes in a revision of NUTRI1_PLAN.md, which two reviewers read before it is built.
+
+**Not ruled here:** the exact screens and wording; parents reading the older check-in answers; any AI-written nutrition advice (in-app AI still educates and drafts, and is never diagnostic).
+
+**Status:** recorded 2026-12-16 by PR.
+
+---
+
+## OD-2026-12-16-004 -- "when things are ready release them, we can change it later if i dont like it"
+
+**Provenance: PRIMARY.** Jason typed this in App Overwatch (local_0eaa76e4) at 2026-12-16T13:30Z. He was answering "Revert the door-tablet piece for now (A), or hold everything for your check (B)?", while away from the gym and checking in remotely.
+
+**Ruling:** release each batch once it is ready (two AI reviewers SHIP, staging passes), including ARRIVAL-1 PR d (#2813), without waiting for his signed-in check on a real tablet. Any change he doesn't like is fixed afterwards. This waives, for #2813, the "Jason's signed-in check on staging" step for sign-in and minors' screens, and reaffirms OD-2026-12-16-002.
+
+**Cost, stated once in the same exchange:** not verified on a real device: where Done sits with the on-screen keyboard open, and the real sign-out against the server. Off switch: unmark the tablet in Customize the Gym (this also turns off the idle sign-out from #1985), or roll production back to the previous revision on his word.
+
+**Status:** recorded 2026-12-16 by PR.
+
+---
+
+## OD-2026-12-16-003 -- VIS-1 picks A1, B1, C1 ("go with your recomendations")
+
+**Provenance: PRIMARY.** Jason typed "go with your recomendations" in the session "App screens design lane (inside the app)" (local_e690d560), answering the QUESTION FOR Jason on #2811 (comment 7761989936). App Overwatch OBSERVED it in that transcript at about 2026-12-16T12:33Z.
+
+**Ruling:**
+- **A1:** drawn marks beside each Earned track name, and the track names darkened from 2.14:1 to at least 4.5:1.
+- **B1:** a brass ring and a short rule on empty states; the clinic, board and file rooms stay plain (OD-2026-10-08-010).
+- **C1:** no My Corner grain.
+No generated pictures and no outside service (follows OD-2026-12-16-002, xAI credit disregarded).
+
+**Status:** recorded 2026-12-16 by PR.
+
+---
+
+## OD-2026-12-16-002 -- "keep it going disregaurd grok credit, release as thingsbecome available"
+
+**Provenance: PRIMARY.** Jason typed this in App Overwatch (local_0eaa76e4) at 2026-12-16T06:13Z (and again at 12:30Z), after the xAI credit read $0.00 and Overwatch had put A/B/C to him (A check the gmail xAI login, B ask xAI support, C drop xAI).
+
+**Ruling, two parts:**
+- **xAI credit:** disregarded. Overwatch stops chasing the $0.00 balance; no lane spends on xAI. This sets aside the xAI part of OD-2026-12-15-004 (spending and the website's $25) until Jason raises it again. The keys stay as they are (two disabled, playground key on).
+- **Releases:** App Overwatch releases each batch once it is ready: two AI reviewers say SHIP (OD-2026-12-11-005), staging passes, and, for sign-in, minors' data or safety screens, Jason has done his signed-in staging check. Overwatch dispatches deploy-production and asks Jason to approve the gate. Under the 60-second rule it approves the run itself, quoting these words, after checking environment 19006343562 "production" and main at the staged commit. Small batches still apply ("remeber we release in smal batches").
+
+**Status:** recorded 2026-12-16 by PR.
+
+---
+
+## OD-2026-12-16-001 -- an athlete may watch their own tagged sparring clips when the coach plays them from the app ("Yes, with the coach")
+
+**Provenance: PRIMARY.** Jason typed "Yes, with the coach" in the session "Real workouts and coach floor mock-ups" (local_a0feb766), just before 2026-12-16T02:31Z. The build lane OBSERVED it in that transcript. App Overwatch confirmed by transcript search that the question was posted there as "QUESTION FOR Jason: may an athlete watch their own tagged sparring clips when the coach plays them from the app?". Option A (recommended) was "Yes, with the coach"; option B was "No, staff only".
+
+**Ruling:** this qualifies OD-2026-10-04-003 for an athlete's own clips when a coach plays them from the app with the athlete beside them. Access in the app does not change: athletes and parents still cannot open tagged clips themselves.
+
+**Covers:** First 90 Days (film day B), the Phase 1 film day, Block Templates page 14, and the Eight-week camp's Day 7 film page. No app code change.
+
+**Status:** recorded 2026-12-16 by PR.
+
+---
+
+## OD-2026-12-15-004 -- the $150 xAI API credit is spent on app UI/UX and visuals, and App Overwatch holds it
+
+**Provenance: PRIMARY.** Jason said this in the T0-D0-List session on 2026-12-15, around 21:30 US Eastern. App Overwatch confirmed both quotes by transcript search.
+
+**His words:**
+- "ok that is true but that was for simplicity on my part, i want to use this resource, what is the best fit for it'". This answered App Overwatch's recommendation A, which was to leave the credit unused under his November "only claude and chat gpt" line.
+- "make sure over watch knows it has that resource, i want to spend it on ui ux and visuals in the app"
+
+**Ruling:**
+- The xAI console credit (team "Punxsy Prominence", $150, auto top-up off) is for app UI/UX and visuals. His words count as the per-use spending yes within that scope; anything outside it needs his yes.
+- The November line ("i only want to keep claude and chat gpt as AIs ...") was for simplicity. It does not bar this credit.
+
+**Limits kept (hard floor):**
+- No athlete photos, video, voices or names go to xAI.
+- No AI image is shown as a real athlete or a real gym scene.
+
+**Open:** what happens to the two never-used console keys, which is put to Jason.
+- **Keys (2026-12-16, about 02:25Z).** Jason answered "b" to App Overwatch's question:
+  - (A) disable both old keys and use the website only;
+  - (B) keep one key so the design lane can run batches by script; Jason makes the key and puts it on this PC himself.
+  Overwatch's last framing was that, either way, the two old keys go off and B means a fresh key. Acting on that, App Overwatch disabled "Grok App Preview" (sQ88) and "PPFB" (50Rd) in the console; both now show the disabled mark and the page said "API key was disabled successfully". The console created a key named "xAI Image & Video Playground" (CZIs) when the design lane opened the playground after Jason's go in that lane; it is left on. The fresh batch key is Jason's to make.
+- **Website use (2026-12-16).** App Overwatch asked: "Let the website thread use up to $25 of the xAI credit for mock-up pictures?" Jason answered "A: Yes, up to $25". The website thread may spend up to $25 of the $150 on stand-in pictures for the mock-up. Each is labeled as a stand-in, none is passed off as the real gym, and none shows children's faces.
+
+**Status:** recorded 2026-12-16 by PR.
+
+---
+
+## OD-2026-12-15-003 -- "Hide behind a tap": on phones, the donation QR codes sit behind a tap
+
+**Provenance: PRIMARY.** Jason typed it in the session "Website and home page" on 2026-12-15 (confirmed by transcript search). He was answering: "Hide the QR codes on phones (A), or keep them everywhere (B)?", where the lane cited usability research that a QR code does nothing on the phone showing it.
+**Ruling:** on a phone, the Give button stands alone, with a small "Show the code to a friend" link that opens both codes and closes them again. Computers and the printed sign still show the codes. This narrows OD-2026-12-02-010 (QR codes by every Donate button) for phone screens only.
+**Acted on:** the mock home page in `Documents\PPBF-overwatch\website\mock-home\`. Nothing is built in the app yet.
+
+**Status:** recorded 2026-12-16 by PR.
+
+---
+
+## OD-2026-12-15-002 -- "lets open a lane to do what the website and hompage lane is doing only for inside the app"; "keep it going"
+
+**Provenance: PRIMARY**, typed in App Overwatch on 2026-12-15.
+1. *"lets open a lane to do what the website and hompage lane is doing only for inside the app"*: App Overwatch opened the session "App screens design lane (inside the app)". It reviews the signed-in screens, researches and checks with ChatGPT through the review lane, and shows him mocks before anything is built. Building follows his pick, in small PRs that the build lane reads and App Overwatch merges.
+2. *"keep it going"*: his answer to "Run the recount on your personal account now (A), or wait for Thursday (B)?". It assigned that one lane (MEASURE-3) to his personal account, which OD-2026-12-09's lane rule allows him to do lane by lane. It does not move other lanes off admin@ and neeko@.
+3. *"Yes, as mocked"*, typed in the session "App screens design lane (inside the app)" on 2026-12-15 (confirmed by transcript search). He was answering "Should I build athlete arrival as mocked, with the tablet arrival mode, or mock the Parent Hub first?". Ruling: build athlete arrival (ARRIVAL-1, #2809) as the mock shows, including the gym-tablet arrival mode. The arrival steps come before the menus on Today, which replaces Overwatch's own earlier Q2 A on #2020. On a marked tablet, Today shows only the arrival steps and a "Done, sign me out" bar.
+
+**Status:** recorded 2026-12-16 by PR.
+
+---
+
+## OD-2026-12-15-001 -- "w-013 it could be an avatar, AA-008 SHADOW is ok": a child may be shown by an avatar; SHADOW answering a parent with no one checking first is accepted
+
+**Provenance: PRIMARY.** Jason typed it in the session "MEASURE-3 recount, local (take over #2806)" on 2026-12-15, answering that lane's list of the 37 RULE rows of the recount. App Overwatch confirmed the words by a transcript search (OBSERVED). Exact words: *"w-013 it could be an avatar, AA-008 SHADOW is ok"*.
+
+**What he was answering (the lane's list, as written):**
+- CAP-W-013: "a child's photo and ring name show only to the child, coach and guardian; the wall defaults to initials".
+- CAP-AA-008: "nothing AI-written reaches a family unsent by a person. Not fully met: when a parent chats with SHADOW, the AI answers with nobody checking first."
+
+**Rulings (the plain reading; the words above govern):**
+1. CAP-W-013: an avatar is an allowed way to show a child. Who sees a child's photo and ring name is unchanged. The code has no avatar today (the lane searched for "avatar"; INFERRED new work), and building one needs its own lane and his go.
+2. CAP-AA-008: SHADOW answering a parent directly, with no person checking first, is accepted. The rule's gap closes for that path. A coach's AI draft to a family stays preview first, sent only by a person.
+
+**Acted on:** COMPLETION_MEASUREMENT_2026-12-15.md (#2806, merged 57cdafa9) still shows the old text on those two rows. The next recount updates them.
+
+**Status:** recorded 2026-12-16 by PR.
 
 ---
 
