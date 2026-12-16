@@ -815,8 +815,8 @@ and should not try to.
    - The athlete or a coach may correct an entry, and the original is kept.
 2. **Q2.** Linked parents see a youth's new recovery fields: sleep opportunity, fatigue and the after-training log.
    - They see them read-only, for youth only, in the Parent Hub next to body mass (option B, the plain reading of "see").
-   - This goes against the recommended A. The cost was stated once, in the same exchange: one more build PR (a parent route and card).
-   - It changes the line "PARENTS READ NONE OF IT" (`privacyTiers.ts:476-479`, Overwatch's QD2 call) for these fields only.
+   - This goes against the recommended A. The card did not state the cost; the review lane stated it to him right after his answer: one more build PR (a parent route and card).
+   - It changes the line "PARENTS READ NONE OF IT" (`apps/web/src/server/pilot/privacyTiers.ts:497` and `:520` at main `a8d14e80`, Overwatch's QD2 call) for these fields only.
    - Parents still do not read the older check-in answers (energy, sleep hours, mood).
 3. **Q3.** The goal is nutrition education and advice in the app; he leaves the how to the build. Overwatch applies it this way:
    - (a) **The coach note.** The day's food log gets the optional line "Note for the coach about body mass" (option B). Coaches see it as typed, with no flag or alert.
