@@ -801,7 +801,7 @@ and should not try to.
 
 ## OD-2026-12-16-004 -- "when things are ready release them, we can change it later if i dont like it"
 
-**Provenance: PRIMARY.** Jason typed this in App Overwatch (local_0eaa76e4) at about 2026-12-16T13:35Z. He was answering "Revert the door-tablet piece for now (A), or hold everything for your check (B)?", while away from the gym and checking in remotely.
+**Provenance: PRIMARY.** Jason typed this in App Overwatch (local_0eaa76e4) at 2026-12-16T13:30Z. He was answering "Revert the door-tablet piece for now (A), or hold everything for your check (B)?", while away from the gym and checking in remotely.
 
 **Ruling:** release each batch once it is ready (two AI reviewers SHIP, staging passes), including ARRIVAL-1 PR d (#2813), without waiting for his signed-in check on a real tablet. Any change he doesn't like is fixed afterwards. This waives, for #2813, the "Jason's signed-in check on staging" step for sign-in and minors' screens, and reaffirms OD-2026-12-16-002.
 
@@ -827,7 +827,7 @@ No generated pictures and no outside service (follows OD-2026-12-16-002, xAI cre
 
 ## OD-2026-12-16-002 -- "keep it going disregaurd grok credit, release as thingsbecome available"
 
-**Provenance: PRIMARY.** Jason typed this in App Overwatch (local_0eaa76e4) at about 2026-12-16T05:50Z, after the xAI credit read $0.00 and Overwatch had put A/B/C to him (A check the gmail xAI login, B ask xAI support, C drop xAI).
+**Provenance: PRIMARY.** Jason typed this in App Overwatch (local_0eaa76e4) at 2026-12-16T06:13Z (and again at 12:30Z), after the xAI credit read $0.00 and Overwatch had put A/B/C to him (A check the gmail xAI login, B ask xAI support, C drop xAI).
 
 **Ruling, two parts:**
 - **xAI credit:** disregarded. Overwatch stops chasing the $0.00 balance; no lane spends on xAI. This sets aside the xAI part of OD-2026-12-15-004 (spending and the website's $25) until Jason raises it again. The keys stay as they are (two disabled, playground key on).
