@@ -57,7 +57,8 @@ jest.mock('./db', () => ({
 }));
 
 import { resolveAssignmentDrillInstruction } from './assignmentDrillInstruction';
-import { readClosedCards, type ClosedCardWork } from './drillClosedCard';
+import { readClosedCards, readTemplateClosedCards, type ClosedCardWork } from './drillClosedCard';
+import { getDrillWithDetail } from './drillLibraryV3';
 
 jest.setTimeout(180_000);
 
@@ -285,6 +286,21 @@ async function seededDatabase(): Promise<Client> {
   await insertOperational(client, { organizationId: ORG_B, drillId: OP_LIVE, referenceDrillId: REF_LIVE });
   await insertAssignment(client, { organizationId: ORG_B, assignmentId: ASG_ORG_B, drillId: OP_LIVE, athleteId: 'ATH-RH1-B', coachId: 'acct-rh1-coach-b' });
 
+  // RH-1 PR b: the live drill's version is labelled, its stop rules a draft; Jab v1's has no label row.
+  await client.query(
+    `insert into pilot.content_record_labels
+       (organization_id, target_kind, target_lineage_id, target_version, field_labels, import_id, recorded_by_account_id, recorded_by_role)
+     values ($1, 'drill', $2, 1, $3::jsonb, 'imp-rh1', 'acct-rh1-author', 'platform_owner')`,
+    [ORG_A, REF_LIVE, JSON.stringify({ stop_rules: { draft: { by: 'model' } }, purpose: { status: 'checked' } })],
+  );
+  // A label row with evidence only: labelled, every field not checked (getDrillWithDetail's rule).
+  await client.query(
+    `insert into pilot.content_record_labels
+       (organization_id, target_kind, target_lineage_id, target_version, field_labels, evidence, import_id, recorded_by_account_id, recorded_by_role)
+     values ($1, 'drill', $2, 1, null, '{}'::jsonb, 'imp-rh1', 'acct-rh1-author', 'platform_owner')`,
+    [ORG_A, REF_WITHDRAWN],
+  );
+
   return client;
 }
 
@@ -448,6 +464,66 @@ describe('parity with the instruction the athlete opens (real database)', () => 
       expect([...card.stop_rules, ...top.before_contact.map((line) => line.text).filter((text) => own.includes(text))].sort()).toEqual([...own].sort());
       expect(card.readiness_at_top).toBe(instruction.drill.stop_rules.some((rule) => rule.rule_kind === 'warmup_decay' && rule.scope === 'universal'));
       expect(card.scale_levels.map((level) => level.level)).toEqual(instruction.drill.scale_levels.map((level) => level.scale_level));
+    }
+  });
+});
+
+// RH-1 PR b: the coach's workout page reads the lines of a template's items by the item's own drill_id, as the
+// coach's drill read (getDrillWithDetail) does: no active filter, claim tags kept, this gym only.
+describe('the coach template read (real database)', () => {
+  const ITEM_DRILLS = [REF_LIVE, REF_V1, REF_WITHDRAWN, REF_V1, 'drl-rh1-missing'];
+
+  test('one statement for the whole template, each drill once', async () => {
+    statements = 0;
+    const { cards } = await readTemplateClosedCards(ORG_A, ITEM_DRILLS);
+    expect(statements).toBe(1);
+    expect(Object.keys(cards).sort()).toEqual([REF_LIVE, REF_V1, REF_WITHDRAWN].sort());
+  });
+
+  test('the version the item names, a withdrawn one included, with claim tags as stored', async () => {
+    const { cards, top } = await readTemplateClosedCards(ORG_A, ITEM_DRILLS);
+    expect(cards[REF_V1].stop_rules).toEqual(['Jab v1 stop when the guard drops [A2-070].', 'Jab v1 stop the set when it stops sharpening.']);
+    expect(cards[REF_WITHDRAWN].stop_rules[0]).toBe('Withdrawn stop when the guard drops [A2-070].');
+    expect(cards[REF_LIVE]).toMatchObject({ contact_level: 'controlled_sparring', requires_coach_authorization: true, readiness_at_top: true });
+    expect(top.every_drill.map((rule) => rule.text)).toEqual(['Stop the drill for any injury [A2-070].', 'Stop sparring at a standing count.']);
+    expect(top.before_contact[0]).toEqual({ text: REWARM, contact_levels: null, from_gym: false });
+  });
+
+  test("the stop rules' AI-draft state as the coach's drill read gives it; no label row, no mark", async () => {
+    const { cards } = await readTemplateClosedCards(ORG_A, [REF_LIVE, REF_V1]);
+    const live = await getDrillWithDetail(ORG_A, REF_LIVE);
+    expect(live?.field_drafts?.labelled).toBe(true);
+    expect(cards[REF_LIVE].stop_rules_draft).toBe(live?.field_drafts?.stop_rules);
+    expect(cards[REF_LIVE].stop_rules_draft).toBe(true);
+    expect(cards[REF_V1]).not.toHaveProperty('stop_rules_draft');
+    // A row with no field labels: labelled, the stop rules not checked (null), as the coach's drill read says.
+    const withdrawn = await getDrillWithDetail(ORG_A, REF_WITHDRAWN);
+    expect(withdrawn?.field_drafts?.labelled).toBe(true);
+    const { cards: again } = await readTemplateClosedCards(ORG_A, [REF_WITHDRAWN]);
+    expect(again[REF_WITHDRAWN].stop_rules_draft).toBeNull();
+    expect(again[REF_WITHDRAWN].stop_rules_draft).toBe(withdrawn?.field_drafts?.stop_rules);
+  });
+
+  test("another gym's drill of the same id is never read, nor its rules", async () => {
+    const a = await readTemplateClosedCards(ORG_A, [REF_LIVE]);
+    const b = await readTemplateClosedCards(ORG_B, [REF_LIVE, REF_V1]);
+    expect(a.cards[REF_LIVE].stop_rules[0]).toBe('Live stop when the guard drops [A2-070].');
+    expect(b.cards[REF_LIVE].stop_rules[0]).toBe('Org B stop when the guard drops [A2-070].');
+    expect(Object.keys(b.cards)).toEqual([REF_LIVE]);
+    expect(b.top.every_drill.map((rule) => rule.text)).toEqual(['Org B rule never shown to A.']);
+    expect(JSON.stringify(a)).not.toContain('Org B');
+  });
+
+  test("parity with the coach's drill read: contact, sign-off and every own rule", async () => {
+    const { cards, top } = await readTemplateClosedCards(ORG_A, ITEM_DRILLS);
+    for (const drillId of Object.keys(cards)) {
+      const drill = await getDrillWithDetail(ORG_A, drillId);
+      expect(drill).not.toBeNull();
+      if (!drill) continue;
+      expect(cards[drillId].contact_level).toBe(drill.contact_level);
+      expect(cards[drillId].requires_coach_authorization).toBe(Boolean(drill.requires_coach_authorization));
+      const own = drill.stop_rules.map((rule) => rule.condition_text);
+      expect([...cards[drillId].stop_rules, ...top.before_contact.map((line) => line.text).filter((text) => own.includes(text))].sort()).toEqual([...own].sort());
     }
   });
 });
