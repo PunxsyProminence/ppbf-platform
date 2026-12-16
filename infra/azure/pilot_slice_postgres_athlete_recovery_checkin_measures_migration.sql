@@ -38,7 +38,9 @@ alter table pilot.athlete_check_ins
 -- The constraints are added separately from the columns, catalog-guarded, so
 -- a re-run over an environment that already has the columns still converges
 -- on having the checks. `add column ... check (...)` would skip the check
--- entirely whenever the column already existed.
+-- entirely whenever the column already existed. A same-named check that
+-- admits more, or was left NOT VALID, is not replaced here (that would take a
+-- drop); the runner's readiness refuses it and nothing commits.
 do $$
 begin
   if not exists (

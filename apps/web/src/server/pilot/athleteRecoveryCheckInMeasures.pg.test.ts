@@ -261,6 +261,11 @@ describe('athlete recovery check-in measures migration (NUTRI-1 PR 1)', () => {
         expect({ bad, refused: await refusal(checkIn(client, { sleep_opportunity_hours: bad })) })
           .toEqual({ bad, refused: { code: CHECK_VIOLATION, constraint: SLEEP_CHECK } });
       }
+      // numeric(3,1) rounds to one decimal before the check: 24.05 is 24.1 and refused.
+      expect(await refusal(checkIn(client, { sleep_opportunity_hours: 24.05 })))
+        .toEqual({ code: CHECK_VIOLATION, constraint: SLEEP_CHECK });
+      // 100 and above do not fit numeric(3,1) at all: refused as an overflow, before the check.
+      expect(await refusal(checkIn(client, { sleep_opportunity_hours: 100 }))).toEqual({ code: '22003', constraint: undefined });
       for (const good of [0, 0.5, 7.5, 24]) {
         const stored = await checkIn(client, { sleep_opportunity_hours: good });
         expect(Number(stored.rows[0].sleep_opportunity_hours)).toBe(good);
@@ -268,6 +273,8 @@ describe('athlete recovery check-in measures migration (NUTRI-1 PR 1)', () => {
       expect((await checkIn(client, { sleep_opportunity_hours: null })).rows[0].sleep_opportunity_hours).toBeNull();
       // Every refused insert stored nothing.
       expect((await client.query('select count(*)::int as n from pilot.athlete_check_ins')).rows[0].n).toBe(5);
+      // The stored value of 24.04 is 24.0: inside the range, so accepted as the rounded number.
+      expect((await checkIn(client, { sleep_opportunity_hours: 24.04 })).rows[0].sleep_opportunity_hours).toBe('24.0');
     } finally {
       await client.end();
     }
@@ -316,31 +323,50 @@ describe('athlete recovery check-in measures migration (NUTRI-1 PR 1)', () => {
     }
   });
 
-  test('the file holds nothing destructive and no transaction of its own', async () => {
-    // Line comments and the two `comment on column` statements (prose in string literals) removed.
-    const sql = migrationSql.toLowerCase().replace(/--.*$/gm, '').replace(/comment on column[^;]*;/g, '');
-    expect(migrationSql.toLowerCase().match(/comment on column [\w.]+/g)).toEqual([
-      'comment on column pilot.athlete_check_ins.sleep_opportunity_hours',
-      'comment on column pilot.athlete_check_ins.fatigue',
+  test('the file holds nothing destructive, changes no access and opens no transaction of its own', () => {
+    // One left-to-right pass: a string literal (prose, which may hold "--") becomes '', and a line
+    // comment (which may hold an apostrophe) is removed, whichever starts first.
+    const sql = migrationSql
+      .toLowerCase()
+      .replace(/'(?:[^']|'')*'|--[^\n]*/g, (token) => (token.startsWith("'") ? "''" : ''));
+    // No word that drops, rewrites, fills, renames or re-defaults anything, that changes who can
+    // read or write (grant, revoke, policy, owner, security, view, trigger, function), or that
+    // hides a statement from these checks (dynamic SQL, quoted identifiers).
+    for (const word of [
+      'drop', 'truncate', 'delete', 'update', 'insert', 'rename', 'default', 'grant', 'revoke', 'policy',
+      'owner', 'security', 'view', 'trigger', 'function', 'execute', 'perform', 'begin;', 'commit', 'rollback',
+      'alter column', 'not valid', 'comment on table',
+    ]) {
+      expect({ word, found: sql.includes(word) }).toEqual({ word, found: false });
+    }
+    expect(sql).not.toContain('"');
+
+    // Allow-list. Outside the do block: the two columns and the two column comments, nothing else.
+    const doStart = sql.indexOf('do $$');
+    const doEnd = sql.indexOf('$$;', doStart + 5);
+    expect(doStart).toBeGreaterThan(0);
+    expect(doEnd).toBeGreaterThan(doStart);
+    const topLevel = (sql.slice(0, doStart) + sql.slice(doEnd + 3))
+      .split(';')
+      .map((statement) => statement.replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+    expect(topLevel).toEqual([
+      'alter table pilot.athlete_check_ins add column if not exists sleep_opportunity_hours numeric(3,1) null',
+      'alter table pilot.athlete_check_ins add column if not exists fatigue integer null',
+      "comment on column pilot.athlete_check_ins.sleep_opportunity_hours is ''",
+      "comment on column pilot.athlete_check_ins.fatigue is ''",
     ]);
-    expect(sql).not.toMatch(/\bdrop\b/);
-    expect(sql).not.toMatch(/\btruncate\b/);
-    expect(sql).not.toMatch(/\bdelete\s+from\b/);
-    expect(sql).not.toMatch(/\bupdate\s+pilot\./);
-    expect(sql).not.toMatch(/\binsert\s+into\b/);
-    expect(sql).not.toMatch(/\balter\s+column\b/);
-    expect(sql).not.toMatch(/\bdefault\b/);
-    expect(sql).not.toMatch(/^\s*(begin|commit)\s*;/m);
-    // Only the two columns and their two checks are added, to this one table.
-    expect(sql.match(/\badd\s+column\s+if\s+not\s+exists\s+\w+/g)).toEqual([
-      'add column if not exists sleep_opportunity_hours',
-      'add column if not exists fatigue',
-    ]);
-    expect(sql.match(/\badd\s+constraint\s+\w+/g)).toEqual([
-      `add constraint ${SLEEP_CHECK}`,
-      `add constraint ${FATIGUE_CHECK}`,
-    ]);
-    expect(new Set(sql.match(/\balter\s+table\s+[\w.]+/g))).toEqual(new Set(['alter table pilot.athlete_check_ins']));
+    // Inside it: two catalog-guarded `add constraint ... check`, nothing else.
+    const body = sql.slice(doStart + 5, doEnd).replace(/\s+/g, ' ').trim();
+    const guarded = (name: string, check: string) =>
+      `if not exists ( select 1 from pg_constraint where conname = '' and conrelid = to_regclass('') ) then `
+      + `alter table pilot.athlete_check_ins add constraint ${name} check (${check}); end if;`;
+    expect(body).toBe([
+      'begin',
+      guarded(SLEEP_CHECK, 'sleep_opportunity_hours is null or sleep_opportunity_hours between 0 and 24'),
+      guarded(FATIGUE_CHECK, 'fatigue is null or fatigue between 1 and 5'),
+      'end',
+    ].join(' '));
   });
 
   // Each readiness probe, broken on its own, is the ONE probe named in the refusal. The runner
@@ -365,6 +391,19 @@ describe('athlete recovery check-in measures migration (NUTRI-1 PR 1)', () => {
       }
       // And the database those attempts rolled back from is still ready.
       await applyRunner(client, migrationSql);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a same-named check left NOT VALID is refused, not repaired: the file never drops a constraint', async () => {
+    const client = await freshDatabase('recovery_not_valid');
+    try {
+      await client.query(`alter table pilot.athlete_check_ins drop constraint ${FATIGUE_CHECK};
+        alter table pilot.athlete_check_ins add constraint ${FATIGUE_CHECK}
+          check (fatigue is null or fatigue between 1 and 5) not valid`);
+      await expect(applyRunner(client, migrationSql))
+        .rejects.toThrow('ATHLETE_RECOVERY_CHECKIN_MEASURES_NOT_READY: fatigue_check_ready');
     } finally {
       await client.end();
     }
