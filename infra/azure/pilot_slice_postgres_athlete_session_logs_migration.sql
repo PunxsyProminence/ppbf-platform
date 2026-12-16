@@ -52,7 +52,8 @@
 -- rule protects stored data, and there is none).
 --
 -- Idempotent: create table if not exists, if-not-exists indexes,
--- catalog-guarded constraints, no destructive alters. No
+-- catalog-guarded constraints, no destructive alters beyond the
+-- re-key drop above. No
 -- begin;/commit; here on purpose, matching this repo's
 -- runner-opens-the-transaction convention (the runner is
 -- apps/web/scripts/pilot-apply-athlete-session-logs-migration.mjs).
@@ -76,7 +77,8 @@ create index if not exists idx_athlete_session_logs_athlete
 -- Every key and check is added separately from the table, catalog-guarded,
 -- so a re-run over a table that already exists without one of them still
 -- converges on having it. A same-named constraint that differs, or was left
--- NOT VALID, is not replaced here (that would take a drop); the runner's
+-- NOT VALID, is not replaced here (that would take a drop), except #2822's
+-- two-column key on an empty table (the re-key, first below); the runner's
 -- readiness refuses it and nothing commits.
 do $$
 begin

@@ -229,6 +229,12 @@ catalog-guarded constraints, no drop, no alter of an existing value, no
 and a real-Postgres suite, the way `athlete-self-report-measures` is wired
 (`package.json:663`, `apply-migrations.yml:242`). I apply none.
 
+Exception, recorded after the fact (NUTRI-1 PR 3b, App Overwatch's answer on #2824):
+migration 2 first shipped with the key `(organization_id, session_id)`. PR 3b revises
+it in place to `(organization_id, session_id, athlete_id)`, one row per athlete per
+session as section 3 says. On a database with the old key it drops that one key only
+when the table is empty, and refuses (rolls back) if any row is stored.
+
 1. `infra/azure/pilot_slice_postgres_athlete_recovery_checkin_measures_migration.sql`,
    slug `athlete-recovery-checkin-measures`: `pilot.athlete_check_ins` gains
    `sleep_opportunity_hours numeric(3,1) null` (check `between 0 and 24`) and
