@@ -951,6 +951,45 @@ describe('athlete workspace honesty', () => {
     expect(tile.textContent).toMatch(/Youth Boxing/);
   });
 
+  test("a press in flight survives a move from How I feel today to the Dashboard: one press, one answer (ARRIVAL-1 PR b)", async () => {
+    const start = new Date(Date.now() + 60_000).toISOString();
+    const end = new Date(Date.now() + 3_660_000).toISOString();
+    schedulerRegistrations = [{ registration_id: 'reg_today', class_id: 'cls_today', athlete_id: 'ath_test', status: 'registered' }];
+    schedulerToday = {
+      classes: [{
+        class_id: 'cls_today', title: 'Youth Boxing', start_at: start, end_at: end,
+        location: 'Main ring', capacity: 10, status: 'open', registered_count: 3,
+      }],
+      attendance: [],
+    };
+    await renderAsOpened();
+    const base = global.fetch;
+    let release: () => void = () => {};
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (/\/api\/pilot\/scheduler(\?|$)/.test(String(input)) && init?.method === 'POST') {
+        return new Promise<Response>((resolve) => { release = () => resolve(base(input, init)); });
+      }
+      return base(input, init);
+    }) as unknown as typeof fetch;
+    const posts = () => fetchCalls.filter((call) => /\/api\/pilot\/scheduler(\?|$)/.test(call.url) && call.method === 'POST');
+
+    const corner = screen.getByRole('region', { name: 'My Corner' });
+    fireEvent.click(await within(corner).findByRole('button', { name: "I'm here" }));
+    expect(within(corner).getByRole('button', { name: 'Sending…' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dashboard' }));
+    // The same press, still out: no free I'm here to press a second time.
+    expect((screen.getByRole('button', { name: 'Sending…' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: "I'm here" })).toBeNull();
+
+    schedulerToday.attendance = [{ class_id: 'cls_today', athlete_id: 'ath_test', status: 'present' }];
+    await act(async () => {
+      release();
+    });
+    expect(await screen.findByText('You are marked here. Your coach can see it.')).toBeTruthy();
+    expect(posts()).toHaveLength(1);
+  });
+
   test('the Schedule tab no longer apologises for itself over the working link', async () => {
     await renderWorkspace();
     openTab('Schedule');

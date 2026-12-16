@@ -431,14 +431,11 @@ describe('todaysClassesFor', () => {
 describe('where it sits and what it is called', () => {
   const read = (rel: string) => fs.readFileSync(path.resolve(__dirname, '..', rel), 'utf8');
   test('on every Today tab of the athlete workspace', () => {
+    // One card state, from the workspace's one Today read. Where it is drawn on each Today tab
+    // (ARRIVAL-1 PR b) is pinned by the page itself in athleteWorkspace.test.tsx.
     expect(read('components/AthleteWorkspace.tsx')).toContain(
-      '<AthleteImHere athleteId={backendAthleteId} schedule={todaySchedule.read} onReload={reloadTodaySchedule} />',
+      'useImHere({ athleteId: backendAthleteId, schedule: todaySchedule.read, onReload: reloadTodaySchedule })',
     );
-    // ARRIVAL-1 PR b: in My Corner on How I feel today, before the rail on the Dashboard and the Floor.
-    const workspace = read('components/AthleteWorkspace.tsx');
-    expect(workspace).toContain("const arrivalOrder = activeTab === 'bio-checkin';");
-    expect(workspace).toContain('beforeTraining={arrivalOrder ? <>{imHere}{checkInPanel}</> : undefined}');
-    expect(workspace).toContain("{activeGroup === 'today' && !arrivalOrder && imHere}");
   });
   test('the same write /schedule makes for a family', () => {
     expect(read('app/schedule/page.tsx')).toContain(

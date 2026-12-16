@@ -218,15 +218,20 @@ function holdRefusalFrom(result: { athlete_explanation?: unknown; lift_condition
   };
 }
 
-export default function AthleteImHere({
-  athleteId,
-  schedule,
-  onReload,
-}: {
+type ImHereProps = {
   readonly athleteId: string | null;
   readonly schedule: TodaySchedulerRead;
   readonly onReload: () => Promise<void>;
-}) {
+};
+
+/**
+ * The card's own state: a press in flight and the answers it brought. Held
+ * by the caller when the card is drawn in more than one place (the athlete
+ * workspace: in My Corner on How I feel today, before the rail on the
+ * Dashboard and the Floor, ARRIVAL-1 PR b), so a tab change mid-press neither
+ * loses the answer nor frees the button for a second press.
+ */
+export function useImHere({ athleteId, schedule, onReload }: ImHereProps) {
   const [sendingClassId, setSendingClassId] = useState<string | null>(null);
   const [answers, setAnswers] = useState<Record<string, Answer | null>>({});
   // A waitlisted class is full, so it leaves the list: its answer is said under the list.
@@ -351,6 +356,17 @@ export default function AthleteImHere({
     );
   };
 
+  return { athleteId, read, sendingClassId, waitlistNotice, imHere, register, answerFor };
+}
+
+export type ImHere = ReturnType<typeof useImHere>;
+
+export default function AthleteImHere(props: ImHereProps) {
+  return <ImHereCard {...useImHere(props)} />;
+}
+
+/** The card, drawn from state the caller holds (useImHere). */
+export function ImHereCard({ athleteId, read, sendingClassId, waitlistNotice, imHere, register, answerFor }: ImHere) {
   if (!athleteId) return null;
 
   return (

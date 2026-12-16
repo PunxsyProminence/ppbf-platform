@@ -19,7 +19,7 @@ import SparringSymptomCheck from './SparringSymptomCheck';
 import Chalkboard from './Chalkboard';
 import GymWallModule from './GymWallModule';
 import WorkAxis from './WorkAxis';
-import OnTheFloorFamilyLine from './OnTheFloorFamilyLine';
+import { OnTheFloorLine, useOnTheFloorRead } from './OnTheFloorFamilyLine';
 import PersonalGoalBoard from './PersonalGoalBoard';
 import type { RabbitHoleLessonItem } from './RabbitHole';
 import { ANCHOR_KEY_OPTIONS, anchorLabel } from './rabbitHoleAnchorLabels';
@@ -65,7 +65,7 @@ import {
 import type { SessionRpeMethod } from '@/src/server/pilot/contracts';
 import type { AthleteDrillDetail } from '@/src/server/pilot/drillLibraryV3';
 import { NO_ATHLETE_NOTE_PLACEHOLDER, isSystemCheckInNote } from '@/src/shared/sessionNoteSemantics';
-import AthleteImHere, { todaysLimit, useTodaySchedulerRead, type TodaySchedulerRead } from './AthleteImHere';
+import { ImHereCard, todaysLimit, useImHere, useTodaySchedulerRead, type TodaySchedulerRead } from './AthleteImHere';
 import { ASK_SHADOW_HELP_LINE, ASK_SHADOW_SAFESPORT_LINE, ASK_SHADOW_SENT_LINE } from './askShadowWords';
 import { PAIN_REPORT_DID_NOT_SAVE_LINE, PAIN_REPORT_MAY_NOT_HAVE_SAVED_LINE, SaveRefusal, connectionDroppedLine, isConnectionDrop } from './saveFailureWords';
 import { useTabParam } from './useTabParam';
@@ -1607,6 +1607,8 @@ export default function AthleteWorkspace() {
   // kept as the athlete left it while the workspace is open.
   const [gymTodayOpen, setGymTodayOpen] = useState(false);
   const gymTodayId = React.useId();
+  // Who is on the floor: one read for the page, drawn beside I'm here or in Gym today.
+  const onTheFloorRead = useOnTheFloorRead('athlete', Boolean(backendAthleteId));
 
   /* ONE SESSION WRITE AT A TIME. A note publication and check-out both send
      the WHOLE session row to /api/pilot/sessions/update, and the server applies
@@ -1856,6 +1858,10 @@ export default function AthleteWorkspace() {
   const goalsActive = smartGoals.filter(g => g.status === 'Active').length + ownWordsActive;
   const todaySchedule = useTodaySchedulerRead(athleteIdentityState === 'resolved' && backendAthleteId !== null);
   const { reload: reloadTodaySchedule } = todaySchedule;
+  // I'm here's own state (a press in flight, its answer), held here: the card
+  // is drawn in My Corner on How I feel today and before the rail on the
+  // other Today tabs (ARRIVAL-1 PR b), and a tab change must not drop it.
+  const imHereState = useImHere({ athleteId: backendAthleteId, schedule: todaySchedule.read, onReload: reloadTodaySchedule });
   // Back on Today, the I'm here card reads afresh, as it did when it held its
   // own read; the first visit is the read above.
   const wasOnToday = useRef(activeGroup === 'today');
@@ -3781,9 +3787,7 @@ export default function AthleteWorkspace() {
      other group keep their order, except that on Today the rail comes after
      I'm here. */
   const arrivalOrder = activeTab === 'bio-checkin';
-  const imHere = (
-    <AthleteImHere athleteId={backendAthleteId} schedule={todaySchedule.read} onReload={reloadTodaySchedule} />
-  );
+  const imHere = <ImHereCard {...imHereState} />;
   /* CHECK IN -- the athlete's own arrival record.
 
      The ~70 lines of sliders that stood here wrote to local React state and
@@ -3906,11 +3910,10 @@ export default function AthleteWorkspace() {
         {activeGroup === 'today' && !arrivalOrder && imHere}
 
         {/* WHO IS ON THE FLOOR NOW (lane W4-3, FN-2; Jason Q3.4 A): the athlete's own status, beside I'm
-            here on Today. Mounted on every tab and drawn on Today only, so a tab change does not read it
-            again; not mounted without the athlete's own record (FN-0 check 8). On How I feel today it is
-            in "Gym today" below instead (ARRIVAL-1 PR b), so it is read again on a move to or from that
-            tab. */}
-        {backendAthleteId && !arrivalOrder ? <OnTheFloorFamilyLine reader="athlete" visible={activeGroup === 'today'} /> : null}
+            here on Today, drawn on Today only; not drawn or read without the athlete's own record (FN-0
+            check 8). On How I feel today it is in "Gym today" below instead (ARRIVAL-1 PR b). Read once,
+            by the workspace, so neither a tab change nor that move reads it again (FN0-Q2 A). */}
+        {backendAthleteId && !arrivalOrder ? <OnTheFloorLine reader="athlete" visible={activeGroup === 'today'} read={onTheFloorRead} /> : null}
 
         {/* GROUP NAVIGATION — floor-sized targets (Law 5), two levels. Under
             My Corner where it is drawn, else under the header and the hold and
@@ -4007,7 +4010,7 @@ export default function AthleteWorkspace() {
             hidden={arrivalOrder && !gymTodayOpen}
             className={cx('space-y-[var(--s6)]', arrivalOrder && 'mt-[var(--s4)]')}
           >
-            {backendAthleteId && arrivalOrder ? <OnTheFloorFamilyLine reader="athlete" visible /> : null}
+            {backendAthleteId && arrivalOrder ? <OnTheFloorLine reader="athlete" read={onTheFloorRead} /> : null}
 
             {/* Notices are posted paper on the leather wall. */}
             <AnnouncementBanner

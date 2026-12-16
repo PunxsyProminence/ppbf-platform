@@ -70,12 +70,21 @@ function athleteFetch(athleteId: string | null) {
   }) as unknown as typeof fetch;
 }
 
-test('athlete home: the line sits directly after I\'m here on Today, is drawn only there, and a tab change does not read it again', async () => {
+test('athlete home: in "Gym today" on How I feel today, directly after I\'m here on the other Today tabs, drawn only on Today, and read once', async () => {
   athleteFetch('ath_test');
   await act(async () => {
     render(<AthleteWorkspace />);
   });
 
+  // How I feel today, where the page opens: in "Gym today", folded (ARRIVAL-1 PR b, "Yes, as mocked").
+  const gymToday = screen.getByRole('button', { name: 'Gym today' });
+  const folded = document.getElementById(gymToday.getAttribute('aria-controls') as string) as HTMLElement;
+  expect(folded.contains(await screen.findByText("You're on the floor now."))).toBe(true);
+
+  // The Dashboard: directly after the I'm here card (Q3.4 A).
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Dashboard' }));
+  });
   const line = await screen.findByText("You're on the floor now.");
   const imHere = screen.getByRole('heading', { name: "Today's class" }).closest('section');
   expect(imHere).not.toBeNull();
