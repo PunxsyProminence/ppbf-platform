@@ -20,6 +20,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-16-005 | 2026-12-16 | NUTRI-1's three questions: a youth logs their own food and supplements, parents see the new recovery fields, and nutrition education and advice go into the app | PRIMARY |  | yes |
 | OD-2026-12-16-004 | 2026-12-16 | "when things are ready release them, we can change it later if i dont like it" | PRIMARY |  |  |
 | OD-2026-12-16-003 | 2026-12-16 | VIS-1 picks A1, B1, C1 ("go with your recomendations") | PRIMARY |  |  |
 | OD-2026-12-16-002 | 2026-12-16 | "keep it going disregaurd grok credit, release as thingsbecome available" | PRIMARY |  |  |
@@ -796,6 +797,39 @@ written to fix in two other files.
 What this file can shorten is only the first shape: a session about to assert a
 policy can now check whether one has been ruled. It cannot prevent the second,
 and should not try to.
+
+---
+
+## OD-2026-12-16-005 -- NUTRI-1's three questions: a youth logs their own food and supplements, parents see the new recovery fields, and nutrition education and advice go into the app
+
+**Provenance: PRIMARY.** Jason answered three question cards in the session "Third-party review lane" (local_c1b3064c). The cards were posted at 2026-12-16T14:02:55Z and he answered at 23:02:24Z. App Overwatch read the card and his answers in that transcript (OBSERVED). He typed all three answers in his own words; he did not pick an option label.
+
+**His words, with each question as posted:**
+- Q1: "may an athlete under 18 log their own supplements and food notes, and who reads them?" His answer: *"Yes"*. The options were A, like body mass (recommended); B, no parents; C, coach logs it.
+- Q2: "should a linked parent see a youth's new recovery fields (sleep opportunity, fatigue, the after-training log)?" His answer: *"Yes"*. The options were A, no parent view (recommended); B, read-only for parents; C, words only.
+- Q3: "what should 'PHYS-07 handoff' mean in the app's food log?" His answer: *"However we need to do it to get nutritional education and eadvise into the app"*. The options were A, nothing extra (recommended); B, one note line.
+
+**Rulings** (the plain reading; his words govern):
+1. **Q1.** An athlete under 18 may log their own supplements and their food, fluid and tolerance notes.
+   - Who reads is Overwatch's application of his "Yes" together with his Q2 "Yes": the body-mass pattern (option A). Any coach of the gym, linked parents and the org admin read the log.
+   - The athlete or a coach may correct an entry, and the original is kept.
+2. **Q2.** Linked parents see a youth's new recovery fields: sleep opportunity, fatigue and the after-training log.
+   - They see them read-only, for youth only, in the Parent Hub next to body mass (option B, the plain reading of "see").
+   - This goes against the recommended A. The cost was stated once, in the same exchange: one more build PR (a parent route and card).
+   - It changes the line "PARENTS READ NONE OF IT" (`privacyTiers.ts:476-479`, Overwatch's QD2 call) for these fields only.
+   - Parents still do not read the older check-in answers (energy, sleep hours, mood).
+3. **Q3.** The goal is nutrition education and advice in the app; he leaves the how to the build. Overwatch applies it this way:
+   - (a) **The coach note.** The day's food log gets the optional line "Note for the coach about body mass" (option B). Coaches see it as typed, with no flag or alert.
+   - (b) **The no-advice lines are lifted.** These lines in `docs/current/NUTRI1_PLAN.md` give way: the section 0 line that the plan adds no dose advice and does not read the LR-160 table, "no Long Road numbers on the screen" (4.3), and the dose field's "no prefill".
+     - The Food and supplements card carries nutrition education: the nutrition track's readings and the library's youth lines.
+     - Beside an entry it shows the Long Road dose, with its source named, as information and an overridable default. D-PK74-3 already allows this ("the Long Road table and doses stay as information and defaults, overridable").
+     - For an athlete under 18, the youth line shows with it.
+   - Still no gate, threshold, readiness band or alert (D-PK74-4).
+   - The exact screen goes in a revision of NUTRI1_PLAN.md, which two reviewers read before it is built.
+
+**Not ruled here:** the exact screens and wording; parents reading the older check-in answers; any AI-written nutrition advice (in-app AI still educates and drafts, and is never diagnostic).
+
+**Status:** recorded 2026-12-16 by PR.
 
 ---
 
