@@ -109,8 +109,10 @@ get the same plain lists or nothing.
 Adjacent, not in this plan: the ADD LATER queue (OD-2026-10-17-026 ruling 3)
 holds "5 bedtime/screen time" with "none built until ADD NOW is live". The
 sleep-opportunity field below is the owner's own D-PK74-4 field, ruled later
-(2026-11-02), and is not a bedtime or screen-time item. Overwatch to confirm at
-the GO that it does not collide with that queue.
+(2026-11-02), and is not a bedtime or screen-time item. It stays in hours: a
+bedtime or wake-time field would be ADD LATER item 5, so this plan does not
+add one, and with hours it does not collide with that queue (App Overwatch, GO
+comment on this PR).
 
 ## 2. Supplement entries
 
@@ -199,9 +201,9 @@ bare "I'm here" check-in is unchanged.
 
 | Field | Goes in | Type | Optional | Notes |
 |---|---|---|---|---|
-| Sleep opportunity | Morning check-in, extended section, beside "How many hours did you sleep?" (`AthleteCheckInPanel.tsx:745-752`) | `sleep_opportunity_hours numeric(3,1)`, 0-24, a quantity like `sleep_hours` | yes | Hours set aside for sleep (lights out to wake). Hours rather than clock times to match `sleep_hours` (INFERRED; PROPOSED alternative: bed and wake times). No anchors, no target, no default. Copy PROPOSED: "How many hours did you have set aside for sleep?" |
+| Sleep opportunity | Morning check-in, extended section, beside "How many hours did you sleep?" (`AthleteCheckInPanel.tsx:745-752`) | `sleep_opportunity_hours numeric(3,1)`, 0-24, a quantity like `sleep_hours` | yes | Hours set aside for sleep (lights out to wake). Hours, to match `sleep_hours`; a bedtime or wake-time field is not part of this plan (see the "Adjacent" note in section 1). No anchors, no target, no default. Copy PROPOSED: "How many hours did you have set aside for sleep?" |
 | Perceived fatigue | Morning check-in, extended section (it lands there automatically: `EXTENDED_SCALES` is "every scale not in `MINIMAL_CHECK_IN_KEYS`", `AthleteCheckInPanel.tsx:105-106`) | `fatigue integer`, 1-5, `higher_is_worse` | yes | A new `WellnessScale` entry. Anchors PROPOSED: "Not tired", "A little tired", "Tired", "Very tired", "Exhausted". Direction is recorded, never averaged against the higher-is-better scales (`wellnessScales.ts:19-23`). |
-| Mood / context (the context half) | Morning check-in note, as today | existing `note` | yes | No new column. PROPOSED: relabel the note "Anything about today your coach should know" only if Overwatch wants the wording closer to the owner's "context"; otherwise unchanged. |
+| Mood / context (the context half) | Morning check-in note, as today | existing `note` | yes | No new column and no copy change: the note keeps its current label. |
 | Session quality | After-training step, beside effort, minutes, tag and enjoyment (`AthleteWorkspace.tsx:1583-1589`) | `session_quality integer`, 1-5, `higher_is_better` | yes | Anchors PROPOSED in the PR. How well the technique held up, in the athlete's judgement; the owner's "tied to skill quality". |
 | First technical failure | After-training step | text, 0-300 chars | yes | The athlete's own words: what broke down first. |
 | Next training adjustment | After-training step | text, 0-300 chars | yes | The athlete's own words. A staff view of the session already has its own coach note (`pilot.session_staff_notes`), so the coach's side needs no new field. |
@@ -366,7 +368,7 @@ QUESTION FOR Jason: May an athlete under 18 log their own supplement use and foo
 
 Official form (supplement entries and the day's food, fluid and tolerance notes, D-PK74-3):
 - **A (Recommended): Same as body mass.** The youth logs their own. Any coach of the gym, linked parents and the organization admin read them. The athlete or a coach may correct an entry, and the original stays. No new limit, warning or gate for minors. Why first: it matches OD-2026-10-04-006, OD-2026-10-04-029 and OD-2026-10-12-016 and adds no restriction (the "no new warnings, gates or disclaimers" rule).
-- B: The youth logs their own. Coaches and the organization admin read; parents do not (as every check-in answer today).
+- B: The youth logs their own. Coaches and the organization admin read; parents do not (as every check-in answer today). Context, not a ruling: a coach-recorded skinfold result is shown to coaches and the organization admin only, today (decision D31 under OD-2026-12-14-003, PR #2712; an App Overwatch call, not Jason's).
 - C: A coach logs for the youth; the youth cannot enter.
 
 Plain English: Can a kid write down which supplements they take and what they ate around training, and who gets to see it? A is "treat it like their weight": the kid writes it, any coach in the gym, their parents and the gym admin can see it. B is the same without the parents. C is coaches write it, kids do not.
