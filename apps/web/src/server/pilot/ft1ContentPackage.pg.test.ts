@@ -313,6 +313,17 @@ const P1CONTENT_PAGES = [
   'wtp_b07ddcabcb0af1', 'wtp_c4ec35325a9042', 'wtp_ebc31b98ac5c5f', // part 2, new
   'wtp_000d2b85b29bbb', 'wtp_485b1e28f6cf9a', 'wtp_73621edf20014a', 'wtp_996aa8be552ed0', 'wtp_c4ce7036fc104d', // part 2, rewritten
 ].sort();
+/**
+ * The 48-session youth manual's 12 weekly pages (lane Y48-1; docs/content-review/y48/Y48_IDS.md): their lane W4-8 links
+ * are that lane's own choice, as the P1CONTENT-1 pages' are. Weeks 1, 5 and 9 are the TL-1b templates rewritten in
+ * place (they keep the lane's drill_id label, as provenance of version 1); the other nine are new. Stripped the same way.
+ */
+const Y48_DRAFT = 'AI draft, lane Y48-1';
+const Y48_PAGES = [
+  'wtp_43c793b8f90e77', 'wtp_ed57bea28de0f7', 'wtp_d861f584584788', // rewritten
+  'wtp_81f0ab5581a3b3', 'wtp_2b7c8ac59ea433', 'wtp_8bfa845493a84f', 'wtp_f217d6d136229b', 'wtp_bc55dbbcbf167d', // new
+  'wtp_b94816e33f8881', 'wtp_710a694c45709c', 'wtp_fa12736d4b250c', 'wtp_2c8a405f33ba20', // new
+].sort();
 const LANE_W48_CONTACT: Record<string, Record<number, string>> = { wtp_c2c4bec001a56b: { 1: 'none' } };
 const LANE_W48_LINE = /typed line of (?:wtp_[0-9a-f]{14} step \d+)(?:, wtp_[0-9a-f]{14} step \d+)*: '([^]*)'$/;
 function withoutLaneW48(files: Record<string, string>): Record<string, string> {
@@ -352,7 +363,8 @@ function withoutLaneW48(files: Record<string, string>): Record<string, string> {
   // is in: its linked steps are still the ones the lane drills name) is stripped the lane's way, below.
   const isRewrite = (labels: { items?: { draft?: unknown; drill_id?: unknown } }) => {
     const draft = String(labels.items?.draft ?? '');
-    return draft.startsWith(CONTENT1_DRAFT) || (draft.startsWith(P1CONTENT_DRAFT) && labels.items?.drill_id === undefined);
+    return draft.startsWith(CONTENT1_DRAFT) || (draft.startsWith(P1CONTENT_DRAFT) && labels.items?.drill_id === undefined)
+      || draft.startsWith(Y48_DRAFT);
   };
   const content1Templates = new Set(rowsOf(files[TEMPLATES_CSV])
     .filter((row) => isRewrite(JSON.parse(row.field_labels || '{}')))
@@ -360,6 +372,10 @@ function withoutLaneW48(files: Record<string, string>): Record<string, string> {
   const p1Matched = [...content1Templates].filter((id) => String(JSON.parse(rowsOf(files[TEMPLATES_CSV]).find((row) => row.template_id === id)!.field_labels).items?.draft ?? '').startsWith(P1CONTENT_DRAFT)).sort();
   if (JSON.stringify(p1Matched) !== JSON.stringify(P1CONTENT_PAGES)) {
     throw new Error(`P1CONTENT-1 pages stripped the lane's way: ${p1Matched.join(', ')}; expected ${P1CONTENT_PAGES.join(', ')}`);
+  }
+  const y48Matched = [...content1Templates].filter((id) => String(JSON.parse(rowsOf(files[TEMPLATES_CSV]).find((row) => row.template_id === id)!.field_labels).items?.draft ?? '').startsWith(Y48_DRAFT)).sort();
+  if (JSON.stringify(y48Matched) !== JSON.stringify(Y48_PAGES)) {
+    throw new Error(`Y48-1 pages stripped the lane's way: ${y48Matched.join(', ')}; expected ${Y48_PAGES.join(', ')}`);
   }
   const linkedTemplates = new Set(rowsOf(files[ITEMS_CSV]).filter((row) => laneDrills.has(row.drill_id)).map((row) => row.template_id));
   const unlabelled = (row: Row): Row => {
