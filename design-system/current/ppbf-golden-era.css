@@ -5975,3 +5975,16 @@
   background: radial-gradient(circle at 35% 30%, rgba(255,255,255,.6), rgba(107,79,42,.12) 72%);
   box-shadow: inset 0 0 0 4px rgba(255,255,255,.35), inset 0 0 0 5px rgba(107,79,42,.22), 0 1px 3px rgba(60,40,20,.3);
 }
+
+/* ===========================================================================
+   Earned card: the other three section headings in paper ink
+   ---------------------------------------------------------------------------
+   "What your coaches have said", the who-you-train-with heading and "What you
+   came here for" are .t-label (--bone-400, an ink made for leather, 2.14:1 on
+   the athlete's paper card). They take the same paper ink as the track names
+   above, #4A3B26. .t-label itself is not changed. The family view is already
+   dark through .mat-paper .t-label; the class does no harm there.
+   =========================================================================== */
+.t-label.ach-paper-label {
+  color: #4A3B26;
+}
