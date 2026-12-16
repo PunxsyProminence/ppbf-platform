@@ -136,24 +136,33 @@ export interface FieldTierEntry {
 }
 
 /**
- * The athlete's own after-training log, pilot.athlete_session_logs (NUTRI-1 PR 3). One entry,
- * shared by its three reported fields.
+ * The athlete's own after-training log, pilot.athlete_session_logs (NUTRI-1 PR 3 table, PR 4
+ * reader). One entry, shared by its three reported fields.
  */
 const ATHLETE_SESSION_LOG_TIER: FieldTierEntry = {
   tier: 'athlete_record',
-  enforcedBy: ['athleteSessionLogsNoReaderYet.test.ts#MAY_NAME_THE_TABLE'],
+  enforcedBy: [
+    '../../../app/api/pilot/athlete/session-log/route.ts#assertActorCanAccessAthlete',
+    '../../../app/api/pilot/coach/athlete-session-logs/route.ts#assertActorCanAccessAthlete',
+    'athleteSessionLogs.ts#saveOwnSessionLog',
+    'athleteSessionLogs.ts#listSessionLogs',
+    'athleteSessionLogsNoReaderYet.test.ts#MAY_NAME_THE_TABLE',
+  ],
   note:
-    'The athlete\'s own after-training log (docs/current/NUTRI1_PLAN.md sections 3 and 4.1, owner row '
+    'The athlete\'s own after-training log (docs/current/NUTRI1_PLAN.md sections 3 and 4.2, owner row '
     + 'W-PHYS-06-A): session quality 1-5 and two short texts in their own words. Training self-report '
     + 'of a possibly minor athlete, deleted with the athlete and with the session (ON DELETE CASCADE). '
-    + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its '
-    + 'runner, its suite and this registry names the table. The reader (plan PR 4) goes through '
-    + 'assertActorCanAccessAthlete (the athlete for their own, any coach of the gym, the organization '
-    + 'admin), checks in its write transaction that the session is that athlete\'s, shows a log only '
-    + 'while sessions.athlete_id still equals the log\'s athlete_id (App Overwatch on #2822), and must '
-    + 'name its gate here when it lands. No parent or family read path: the owner\'s question on a '
-    + 'parent view (plan section 6, question 2) is open, so the protective default holds. No board '
-    + 'or platform read (plan section 4.5). Never a band, threshold or readiness input (D-PK74-4).',
+    + 'Read and written only through athleteSessionLogs.ts, which only two routes import, each gated '
+    + 'before it is called. /api/pilot/athlete/session-log: requireRole(athlete), bound to the athlete '
+    + 'id on the athlete\'s own sign-in (never from the request), then assertActorCanAccessAthlete '
+    + '(live record). /api/pilot/coach/athlete-session-logs: requireRole(coach, organization_admin, '
+    + 'admin) then assertActorCanAccessAthlete (any live athlete of the caller\'s own gym), read only. '
+    + 'saveOwnSessionLog checks inside its write transaction that the session is that athlete\'s '
+    + '(share-locked), and listSessionLogs shows a log only while sessions.athlete_id still equals the '
+    + 'log\'s athlete_id (App Overwatch on #2822). The guard named here fails if any other file names '
+    + 'the table or imports the module. No parent or family read path: the owner\'s question on a '
+    + 'parent view (plan section 6, question 2) is open, so the protective default holds. No board, '
+    + 'platform or SHADOW read (plan section 4.5). Never a band, threshold or readiness input (D-PK74-4).',
 };
 
 /**

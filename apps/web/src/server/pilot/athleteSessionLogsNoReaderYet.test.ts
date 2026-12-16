@@ -1,13 +1,17 @@
 /**
- * pilot.athlete_session_logs HAS NO READER YET, and this file is what makes privacyTiers.ts's
- * athlete_record entry for it a true claim rather than a hope.
+ * WHO MAY NAME pilot.athlete_session_logs, AND WHO MAY IMPORT ITS MODULE. This file is what makes
+ * privacyTiers.ts's athlete_record entry for the table a true claim rather than a hope.
  *
- * NUTRI-1 PR 3 (docs/current/NUTRI1_PLAN.md, section 5) creates the table and nothing else. The
- * module and routes that read and write it are PR 4, which goes through assertActorCanAccessAthlete.
- * Until then the only files that may name the table are the ones listed below. A route, an export,
- * a research or SHADOW job, a board or wall query, a readiness or formula module, or another
- * migration (a view, a join) that names it fails here. PR 4 widens this list on purpose, in review,
- * and names its gate in privacyTiers.ts. Not caught: a table name assembled at run time.
+ * NUTRI-1 PR 3 (docs/current/NUTRI1_PLAN.md, section 5) created the table with no reader, and this
+ * guard said so. PR 4 widened the list on purpose, in review: the one module that reads and writes
+ * the table (athleteSessionLogs.ts) and its real-database suite now name it too, and the registry
+ * entry names the real gates. Only two routes may import the module, each gated before it calls
+ * it: the athlete's own /api/pilot/athlete/session-log and the staff read
+ * /api/pilot/coach/athlete-session-logs. A route, an export, a research or SHADOW job, a board or
+ * wall query, a readiness, hold or formula module (plan section 7), a parent read, or another
+ * migration (a view, a join) that names the table or imports the module fails here. The file
+ * keeps its PR 3 name so the registry reference stays stable. Not caught: a table name assembled
+ * at run time.
  */
 
 import fs from 'node:fs';
@@ -21,7 +25,7 @@ const SKIPPED_DIRS = new Set(['node_modules', '.next', 'coverage', 'dist', 'buil
 const SOURCE = /\.(?:[cm]?[jt]sx?|sql|ps1|py|sh|ya?ml)$/;
 const TABLE = /athlete_session_logs\b/;
 
-/** The list as this guard was written (NUTRI-1 PR 3). Widening it must also change the claim. */
+/** The list as this guard was first written (NUTRI-1 PR 3, no reader). Widening it must also change the claim. */
 const AS_WRITTEN = 7;
 
 /** The only files that may name the table. */
@@ -30,10 +34,21 @@ export const MAY_NAME_THE_TABLE = new Set([
   'apps/web/scripts/pilot-apply-athlete-session-logs-migration.mjs',
   'apps/web/src/server/pilot/athleteSessionLogs.pg.test.ts',
   'apps/web/src/server/pilot/athleteSessionLogsNoReaderYet.test.ts',
+  // NUTRI-1 PR 4: the one reader and writer, and its real-database suite.
+  'apps/web/src/server/pilot/athleteSessionLogs.ts',
+  'apps/web/src/server/pilot/athleteSessionLogRoutes.pg.test.ts',
   'apps/web/src/server/pilot/privacyTiers.ts',
   'apps/web/src/server/pilot/privacyTiers.test.ts',
   'apps/web/src/server/pilot/profileIdentity.privacy.test.ts',
 ]);
+
+/** The only files that may import athleteSessionLogs.ts (NUTRI-1 PR 4): the two gated routes and its unit test (the real-database suite goes through the routes). */
+export const MAY_IMPORT_THE_MODULE = new Set([
+  'apps/web/app/api/pilot/athlete/session-log/route.ts',
+  'apps/web/app/api/pilot/coach/athlete-session-logs/route.ts',
+  'apps/web/src/server/pilot/athleteSessionLogs.test.ts',
+]);
+const MODULE_IMPORT = /['"][^'"\n]*\/athleteSessionLogs['"]/;
 
 function sourceFiles(dir: string, out: string[] = []): string[] {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -46,7 +61,7 @@ function sourceFiles(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-describe('pilot.athlete_session_logs has no reader yet', () => {
+describe('pilot.athlete_session_logs is read only through its gated module', () => {
   const files = SCANNED_ROOTS
     .map((root) => path.join(REPO_ROOT, root))
     .filter((dir) => fs.existsSync(dir))
@@ -58,6 +73,12 @@ describe('pilot.athlete_session_logs has no reader yet', () => {
     expect(naming.filter((file) => !MAY_NAME_THE_TABLE.has(file))).toEqual([]);
     // Every listed file exists and names it, so the list cannot go stale and widen silently.
     expect([...MAY_NAME_THE_TABLE].filter((file) => !naming.includes(file))).toEqual([]);
+  });
+
+  it('its module is imported only by the two gated routes and the tests', () => {
+    const importing = files.filter((file) => MODULE_IMPORT.test(fs.readFileSync(path.join(REPO_ROOT, file), 'utf8')));
+    expect(importing.filter((file) => !MAY_IMPORT_THE_MODULE.has(file))).toEqual([]);
+    expect([...MAY_IMPORT_THE_MODULE].filter((file) => !importing.includes(file))).toEqual([]);
   });
 
   it('the privacy registry rests on this guard exactly while the list is as written', () => {

@@ -2783,6 +2783,62 @@
     }
   },
   {
+    "id": "app/api/pilot/athlete/session-log/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/athlete/session-log",
+    "gate": "requirePrincipal + requireRole(athlete) + assertActorCanAccessAthlete(principal.athleteId)",
+    "rolesAdmitted": [
+      "athlete"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "The athlete's own after-training logs (NUTRI-1 PR 4, pilot.athlete_session_logs): session quality 1-5 and two short texts, newest session first, only logs whose session is still that athlete's (sessions.athlete_id = the log's athlete_id). Self only: the athlete id comes from the sign-in, never the request (athleteSessionLogs.ts). Nothing derived; null where not reported.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "athlete"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/athlete/session-log/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/athlete/session-log",
+    "gate": "requirePrincipal + requireRole(athlete) + assertActorCanAccessAthlete(principal.athleteId)",
+    "rolesAdmitted": [
+      "athlete"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Saves the athlete's own after-training log for one of their own sessions (session_id in the body; athlete_id and organization_id never taken from it). The session must be the athlete's, checked inside the write transaction with the session row share-locked; otherwise 404. A hidden log left by an earlier athlete of a moved session is replaced without saying so. One audit row by ids only, shadow_mirror false.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "athlete"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/athlete/sparring-symptoms/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/athlete/sparring-symptoms",
@@ -5028,6 +5084,36 @@
     "looksWrong": "",
     "confidence": "high",
     "notes": "Reads today's athlete check-in (athlete-check-in/route.ts GET).",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/athlete-session-logs/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/athlete-session-logs",
+    "gate": "requirePrincipal + requireRole(coach, organization_admin, admin) + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Staff read of one athlete's after-training logs (NUTRI-1 PR 4), gated before any read like coach/athlete-check-in: any coach or organization admin of the athlete's own gym, live athletes only. Read only, newest session first, only logs whose session is still that athlete's; nothing derived. No parent, board or platform read.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
