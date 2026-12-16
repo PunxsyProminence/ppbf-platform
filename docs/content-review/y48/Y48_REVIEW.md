@@ -394,7 +394,25 @@ How to read it:
 - Week 5, step 5: does not name the exit side first.
 - Weeks 8 and 12, step 2: do not end each part in stance.
 
+## Second reviewer's read of weeks 1, 5 and 9 (each step against its drill's A, B and C text)
+
+A fresh reviewer who did not write the pages read weeks 1, 5 and 9 whole. Nothing was found blocking: every step and drill is at contact none, there is no load, no punishment and no equipment beyond a jump rope, every step's clock adds up to its minutes and every page to 60 in blocks of 8, 12, 15, 15 and 10, and the levels named in each week's notes match the steps. The wording is the drafts'; this lane changes none of it. The points below are questions for the owner, in the order the reviewer ranked them.
+
+1. **Week 5, step 3, slip line (`drl_1e5bca7ee0270c`), level B. Which way does the head go, and how high is the rope?** The step says the athlete "slips the head off its line by bending the knees, never ducking under it"; the Easier line says "move the head just past the rope". The drill's own text points both ways: its setup says "Athlete moves head under rope", its execution says "the head moves off the line with a small bend of the knees", and level A says "Slip only under the rope". The week's notes describe one sloped rope between two posts so short and tall children each find a height, with four or five children per rope, but no page or drill states the rope's height or what it is made of for 5 to 12 year olds, and no stop rule covers a child walking into it.
+2. **Week 9, step 5, combination layering (`drl_72ef6e618606cf`), level B.** Level B is "the layered combination held while fatigue builds", worked continuously. The step is 3 x 20 s sets with 10 s resets, "the last set done tired": shorter than B describes, between A and B. Less fatigue may be the safer choice at this age; the level label is the question.
+3. **Week 1, step 3, stance line inspection (`drl_79538b5ffad0d9`), level B: the Baseline Movement Assessment.** The step adds a quarter turn on the front foot and 3 slow jabs, and marks seven points (pivot, weight transfer, guard recovery and others). The drill covers stance, foot width, guard and a step forward or back, with no pivot and no punches, and the library has no assessment drill, so the screen rests on this note alone (listed above as an AI addition). Marking half a class on seven points in 4 minutes may not fit a full class.
+4. **Conditioning time no drill describes** (listed above as an AI addition): week 1 step 11's "3 x 1 min follow-my-hand rounds" (the drill is the 40 s footwork between bursts); weeks 5 and 9 step 10's "2 x 1 min shape rounds at half speed". All low-intensity, contact none.
+5. **Easier or Harder lines that match another level than the one they name:** week 9 step 12 (A) Harder "As designed: an athlete names a moment" is level C's athlete-led version; week 5 step 9 (A) Harder adds calls in the middle of a 1-2, which is C; week 1 step 9 (A) Harder "you call hands in the middle of a jab" is C; week 1 step 7 (A) Harder "they choose their own moment" is close to C.
+6. **Week 1, step 4, stationary jab, level B:** freezes with the arm out as well as at the cheek; the freeze at full extension is level A's constraint.
+7. **Additions to mobility and breathing:** week 1 step 2 Harder, standing on one foot for the hip circles (a balance question for 5 to 7 year olds); week 5 step 2 Easier, sitting cross-legged, and Harder, a slow slip each way; week 9 step 2 Harder, a slow slip and a pivot; week 5 step 12, breathing lying on the back, where the drill says standing or seated (week 10 step 13 the same).
+8. **Week 1 notes against step 6:** the notes keep the 1-2 "one punch at a time", while step 6 runs jab, straight, then a pivot, slowly, with no freeze between the punches.
+9. **Week 5 notes against step 3's clock:** the notes say the first two sessions spend "most of the slip time on slips only"; the clock gives 1 of 2 minutes, and does not say it changes by session.
+10. **Safeguarding wording:** week 5 step 13 says to keep the life-skill talk "general, away from anyone's real school report"; week 9 step 14 (Easier, "one short example from home or school") and week 1 step 14 (Harder, "which part of their home routine") carry no such line.
+
+Data note: the drills' `source_ref` (the drill library, not edited by this lane) still names week 5's version 1 step numbers; the page's `details.replaced_steps` and its `items.drill_id` label say where each step now is.
+
 ## Open points (listed, not settled)
 
 - Gloves or bare hands: the pages do not say. App Overwatch has put it to the owner. Nothing is added about it.
 - The five polish notes above.
+- The ten questions from the second reviewer's read above, first of all the slip rope in week 5 step 3.

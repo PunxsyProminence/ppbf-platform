@@ -104,6 +104,28 @@ const EVIDENCE_SHA256: Record<string, string> = {
   wtp_d861f584584788: '873a7cd6414c64a22b851853e1e8d1fbc8a33751d5f3cf0c9879cc573ea27a34',
 };
 
+/**
+ * sha256 of each page's content as the drafts give it (overwatch/phase1-content-drafts f2d64e29; a one-off script found
+ * all 1,412 fields equal to the drafts): JSON of [name, session_type, difficulty, age_band, duration_minutes, intent,
+ * coach_notes, steps], each step [ordinal, block, drill_id, free_text_drill, duration_minutes, rep_count, contact_level,
+ * scale_level, coach_note] in ordinal order. The drafts are not committed, so this is what holds a step's drill, level
+ * and words to them (reviewer A on #2818: a swapped drill at contact none passed every other check).
+ */
+const CONTENT_SHA256: Record<string, string> = {
+  wtp_43c793b8f90e77: '12ebfe7c9db733be4809cf68dc8c6c24ddaae420f9a7ebe0e5e2afe1356f72fb',
+  wtp_81f0ab5581a3b3: '5f1cc3c20fd688bd389a5d253ce4ca632ce853955e6db318f19993f4af7013b3',
+  wtp_2b7c8ac59ea433: '0c3e1cfe302857ee4f6a9e5fb1ad0e3e268396dcf2f76f1b7fe44427e5e81ddf',
+  wtp_8bfa845493a84f: '8e7be3a30124361bcfe9a71e4c2ea801c1338260f151f99f12e49c3b78defa73',
+  wtp_ed57bea28de0f7: '4f7d2a0e6ed62243ad6cd85957671be9354e64f3f8917b78efdec5cb5b3f025f',
+  wtp_f217d6d136229b: '93e324987df4b5299bdba215f4079487b2b0b4c8cbf18d6be2618cd03afbc6d8',
+  wtp_bc55dbbcbf167d: '0549bee5bd35a69908c74cee5974bfba5c69f5b0f4ba296fee328e1bbcebc64e',
+  wtp_b94816e33f8881: '99951159581501614276a2702c083f51cc3193db9b9ef2af5cb09b0a3e5ad82b',
+  wtp_d861f584584788: '53365fbcad8270d47de7e70a7118fa6438716698cd3cb7a5a39274eeb494e567',
+  wtp_710a694c45709c: '943eacc3cc1776057b118edb67dd6fd4e8d7d4875d5daf95228b75dd3c2e4cfd',
+  wtp_fa12736d4b250c: '7aa9289eea6f60db5530688e7f77161848a38aa3170f909168fb0171a3c95cce',
+  wtp_2c8a405f33ba20: 'e44146519fbba15ec2569515d3460e91d59bf79f3a5338582353000f3dd8deb6',
+};
+
 const MARK = 'AI draft, lane Y48-1, 2026-12-16 (OD-2026-12-11-004; OD-2026-12-11-005; OD-2026-11-15-011)';
 const REASON = ['ChatGPT', 'checked by script', 'nine fresh readers (REPORTED', 'end-of-build review list', 'not tested on the floor'];
 const DRAFTED_ON_REWRITES = ['name', 'intent', 'coach_notes', 'items'];
@@ -125,6 +147,16 @@ describe('the 48-session youth manual, one page per week (lane Y48-1, committed 
     }
     for (const id of NEW_PAGES) expect({ id, minted: MINT.template(page(id).name) }).toEqual({ id, minted: id });
     expect(new Set(templates.map((row) => row.template_id)).size).toBe(templates.length);
+  });
+
+  it('holds each page\'s words, steps, drills and levels to the drafts', () => {
+    for (const id of WEEKS) {
+      const row = page(id);
+      const steps = stepsOf(id).map((step) => [step.ordinal, step.block, step.drill_id, step.free_text_drill, step.duration_minutes,
+        step.rep_count, step.contact_level, step.scale_level, step.coach_note]);
+      const text = JSON.stringify([row.name, row.session_type, row.difficulty, row.age_band, row.duration_minutes, row.intent, row.coach_notes, steps]);
+      expect({ id, sha256: createHash('sha256').update(text, 'utf8').digest('hex') }).toEqual({ id, sha256: CONTENT_SHA256[id] });
+    }
   });
 
   it('names each page by its week, Monday to Thursday', () => {
