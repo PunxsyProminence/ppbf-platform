@@ -1,0 +1,56 @@
+/**
+ * pilot.athlete_session_logs HAS NO READER YET, and this file is what makes privacyTiers.ts's
+ * athlete_record entry for it a true claim rather than a hope.
+ *
+ * NUTRI-1 PR 3 (docs/current/NUTRI1_PLAN.md, section 5) creates the table and nothing else. The
+ * module and routes that read and write it are PR 4, which goes through assertActorCanAccessAthlete.
+ * Until then the only files that may name the table are the ones listed below. A route, an export,
+ * a research or SHADOW job, a board or wall query, a readiness or formula module, or another
+ * migration (a view, a join) that names it fails here. PR 4 widens this list on purpose, in review,
+ * and names its gate in privacyTiers.ts. Not caught: a table name assembled at run time.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+
+const REPO_ROOT = path.resolve(__dirname, '../../../../..');
+const SCANNED_ROOTS = ['apps', 'packages', 'scripts', 'infra', '.github'];
+const SKIPPED_DIRS = new Set(['node_modules', '.next', 'coverage', 'dist', 'build', 'out', 'test-results', 'playwright-report']);
+const SOURCE = /\.(?:[cm]?[jt]sx?|sql|ps1|py|sh|ya?ml)$/;
+const TABLE = /athlete_session_logs\b/;
+
+/** The only files that may name the table. */
+export const MAY_NAME_THE_TABLE = new Set([
+  'infra/azure/pilot_slice_postgres_athlete_session_logs_migration.sql',
+  'apps/web/scripts/pilot-apply-athlete-session-logs-migration.mjs',
+  'apps/web/src/server/pilot/athleteSessionLogs.pg.test.ts',
+  'apps/web/src/server/pilot/athleteSessionLogsNoReaderYet.test.ts',
+  'apps/web/src/server/pilot/privacyTiers.ts',
+  'apps/web/src/server/pilot/privacyTiers.test.ts',
+]);
+
+function sourceFiles(dir: string, out: string[] = []): string[] {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (!SKIPPED_DIRS.has(entry.name)) sourceFiles(path.join(dir, entry.name), out);
+    } else if (SOURCE.test(entry.name)) {
+      out.push(path.join(dir, entry.name));
+    }
+  }
+  return out;
+}
+
+describe('pilot.athlete_session_logs has no reader yet', () => {
+  const files = SCANNED_ROOTS
+    .map((root) => path.join(REPO_ROOT, root))
+    .filter((dir) => fs.existsSync(dir))
+    .flatMap((dir) => sourceFiles(dir))
+    .map((file) => path.relative(REPO_ROOT, file).split(path.sep).join('/'));
+
+  it('is named only by its migration, runner, suites and the privacy registry', () => {
+    const naming = files.filter((file) => TABLE.test(fs.readFileSync(path.join(REPO_ROOT, file), 'utf8')));
+    expect(naming.filter((file) => !MAY_NAME_THE_TABLE.has(file))).toEqual([]);
+    // Every listed file exists and names it, so the list cannot go stale and widen silently.
+    expect([...MAY_NAME_THE_TABLE].filter((file) => !naming.includes(file))).toEqual([]);
+  });
+});
