@@ -49,7 +49,8 @@ export type WellnessScaleKey =
   | 'hydration'
   | 'mental_clarity'
   | 'stress'
-  | 'nutrition_compliance';
+  | 'nutrition_compliance'
+  | 'fatigue';
 
 export const WELLNESS_SCALE_MIN = 1;
 export const WELLNESS_SCALE_MAX = 5;
@@ -110,6 +111,18 @@ export const WELLNESS_SCALES: readonly WellnessScale[] = [
     anchors: ['Barely ate', 'Not great', 'Okay', 'Good', 'Ate well'],
     direction: 'higher_is_better',
   },
+  {
+    // NUTRI-1 (docs/current/NUTRI1_PLAN.md, section 3): the owner's "perceived
+    // fatigue" from the recovery log (D-PK74-4). Its own field: energy above
+    // stays exactly as it is, and the owner lists the two separately. Higher
+    // is WORSE, like soreness and stress. Not in MINIMAL_CHECK_IN_KEYS, so it
+    // is asked only behind "+ Add more detail". Recorded, never judged: no
+    // band, target or warning reads it, and it does not feed the baseline.
+    key: 'fatigue',
+    question: 'How tired do you feel?',
+    anchors: ['Not tired', 'A little tired', 'Tired', 'Very tired', 'Exhausted'],
+    direction: 'higher_is_worse',
+  },
 ];
 
 export const WELLNESS_SCALE_KEYS: readonly WellnessScaleKey[] = WELLNESS_SCALES.map((scale) => scale.key);
@@ -152,3 +165,12 @@ export const SLEEP_HOURS_MAX = 24;
  * only what the slider offers, and it is not a validation bound. */
 export const SLEEP_HOURS_TYPICAL_MIN = 4;
 export const SLEEP_HOURS_TYPICAL_MAX = 12;
+
+// Sleep opportunity (NUTRI-1; D-PK74-4, the owner's recovery-log field): the
+// hours the athlete had SET ASIDE for sleep, lights out to wake, beside the
+// hours they slept. A quantity like sleep_hours, stored numeric(3,1), so one
+// decimal at most. No anchors, no target, no default (evidence registry
+// A5-057: "Do not put a sleep-hours target in the app as if validated"). Hours
+// only: a bedtime or wake-time field is the ADD LATER queue's item 5, not this.
+export const SLEEP_OPPORTUNITY_HOURS_MIN = 0;
+export const SLEEP_OPPORTUNITY_HOURS_MAX = 24;

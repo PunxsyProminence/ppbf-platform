@@ -47,23 +47,23 @@ const checkIns = [
   {
     organization_id: 'org-1', athlete_id: 'ath-1', check_in_id: 'c2', checked_in_on: '2026-09-22',
     energy: 4, soreness: 2, focus: 4, sleep_hours: 7.5, hydration: null, motivation: 5, mental_clarity: 3,
-    stress: 4, nutrition_compliance: null, mood: 3, note: 'private note', created_at: '2026-09-22T12:00:00Z',
+    stress: 4, nutrition_compliance: null, mood: 3, fatigue: 2, sleep_opportunity_hours: 8, note: 'private note', created_at: '2026-09-22T12:00:00Z',
   },
   {
     organization_id: 'org-1', athlete_id: 'ath-1', check_in_id: 'c0', checked_in_on: '2026-09-08',
     energy: 1, soreness: 1, focus: 1, sleep_hours: 4, hydration: 1, motivation: 1, mental_clarity: 1,
-    stress: 1, nutrition_compliance: 1, mood: 1, note: 'old note', created_at: '2026-09-08T12:00:00Z',
+    stress: 1, nutrition_compliance: 1, mood: 1, fatigue: 1, sleep_opportunity_hours: 1, note: 'old note', created_at: '2026-09-08T12:00:00Z',
   },
   {
     organization_id: 'org-1', athlete_id: 'ath-deleted', check_in_id: 'c9', checked_in_on: '2026-09-22',
     energy: 1, soreness: 1, focus: 1, sleep_hours: 3, hydration: 1, motivation: 1, mental_clarity: 1,
-    stress: 1, nutrition_compliance: 1, mood: 1, note: 'deleted athlete note', created_at: '2026-09-22T12:00:00Z',
+    stress: 1, nutrition_compliance: 1, mood: 1, fatigue: 1, sleep_opportunity_hours: 1, note: 'deleted athlete note', created_at: '2026-09-22T12:00:00Z',
   },
   // The same athlete id in another gym: a reader that dropped its gym scope would return it.
   {
     organization_id: 'org-2', athlete_id: 'ath-1', check_in_id: 'cx', checked_in_on: '2026-09-21',
     energy: 1, soreness: 1, focus: 1, sleep_hours: 2, hydration: 1, motivation: 1, mental_clarity: 1,
-    stress: 1, nutrition_compliance: 1, mood: 1, note: 'other gym note', created_at: '2026-09-21T12:00:00Z',
+    stress: 1, nutrition_compliance: 1, mood: 1, fatigue: 1, sleep_opportunity_hours: 1, note: 'other gym note', created_at: '2026-09-21T12:00:00Z',
   },
 ];
 

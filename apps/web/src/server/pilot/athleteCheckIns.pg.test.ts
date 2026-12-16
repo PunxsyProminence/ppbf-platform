@@ -106,6 +106,9 @@ let serverProcess: ChildProcessByStdio<null, Readable, Readable>;
 let migrationSql: string;
 let measuresMigrationSql: string;
 let selfReportMigrationSql: string;
+// sleep_opportunity_hours and fatigue (NUTRI-1 PR 1), which checkIn writes
+// and CHECK_IN_COLUMNS reads.
+let recoveryMigrationSql: string;
 let baseSchemaSql: string;
 
 function connectionStringFor(database: string): string {
@@ -206,6 +209,10 @@ beforeAll(async () => {
   measuresMigrationSql = await fs.readFile(path.join(INFRA_DIR, MEASURES_MIGRATION_FILE), 'utf8');
   selfReportMigrationSql = await fs.readFile(
     path.join(INFRA_DIR, 'pilot_slice_postgres_athlete_self_report_measures_migration.sql'),
+    'utf8',
+  );
+  recoveryMigrationSql = await fs.readFile(
+    path.join(INFRA_DIR, 'pilot_slice_postgres_athlete_recovery_checkin_measures_migration.sql'),
     'utf8',
   );
 });
@@ -353,6 +360,8 @@ async function applyModuleSchema(client: Client): Promise<void> {
   await client.query(measuresMigrationSql);
   // ...and mood, from the self-report measures migration.
   await client.query(selfReportMigrationSql);
+  // ...and sleep opportunity and fatigue, from the recovery measures migration.
+  await client.query(recoveryMigrationSql);
 }
 
 // The tests above prove the migration's schema. These prove the module:

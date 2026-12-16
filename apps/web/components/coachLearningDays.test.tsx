@@ -16,7 +16,7 @@ const PAYLOAD = {
   to: '2026-09-22',
   check_ins: [{
     checked_in_on: '2026-09-22', sleep_hours: 7.5, energy: null, soreness: null, focus: 4, motivation: null,
-    mood: 2, hydration: null, mental_clarity: null, stress: 4, nutrition_compliance: null,
+    mood: 2, hydration: null, mental_clarity: null, stress: 4, nutrition_compliance: null, fatigue: null,
   }],
   attempts: [{
     attempted_at: '2026-09-22T22:42:00.000Z', metric_kind: 'reps', direction: 'at_least', context_type: 'open_floor',

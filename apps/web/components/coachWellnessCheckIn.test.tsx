@@ -100,6 +100,7 @@ const MEASURE_LABELS: Readonly<Record<WellnessScaleKey, string>> = {
   stress: 'Stress',
   nutrition_compliance: 'Nutrition compliance',
   mood: 'Mood',
+  fatigue: 'Fatigue',
 };
 
 const JORDAN_NOTE = 'Left knee is "tight" after sparring.\nStill want to work pads.';
@@ -121,6 +122,8 @@ function checkInRow(athleteId: string, overrides: Record<string, unknown> = {}):
     stress: 5,
     nutrition_compliance: 4,
     mood: 3,
+    sleep_opportunity_hours: 8.5,
+    fatigue: 4,
     note: JORDAN_NOTE,
     created_at: '2026-09-22T21:05:00.000Z',
     ...overrides,
@@ -140,6 +143,8 @@ function bareRow(athleteId: string): Record<string, unknown> {
     stress: null,
     nutrition_compliance: null,
     mood: null,
+    sleep_opportunity_hours: null,
+    fatigue: null,
     note: '',
   });
 }
@@ -456,6 +461,10 @@ describe('a check-in that exists is read back exactly as stored', () => {
     expect(measure('Stress')).toBe('5 — Very stressed');
     expect(measure('Soreness')).toBe('2 — A little stiff');
     expect(measure('Mood')).toBe('3 — Okay');
+    // NUTRI-1: hours set aside for sleep read back as hours; fatigue in the
+    // athlete's own words, higher is worse.
+    expect(measure('Set aside for sleep')).toBe('8.5 hours');
+    expect(measure('Fatigue')).toBe('4 — Very tired');
 
     const noteLabel = within(panel()).getByText("Athlete's note");
     expect(noteLabel.nextElementSibling?.textContent).toBe(JORDAN_NOTE);
@@ -466,7 +475,7 @@ describe('a check-in that exists is read back exactly as stored', () => {
     await pickAthlete('Jordan P.');
 
     const terms = within(panel()).getAllByRole('term').map((term) => term.textContent);
-    expect(terms).toEqual(['Sleep', ...WELLNESS_SCALES.map((scale) => MEASURE_LABELS[scale.key])]);
+    expect(terms).toEqual(['Sleep', 'Set aside for sleep', ...WELLNESS_SCALES.map((scale) => MEASURE_LABELS[scale.key])]);
   });
 
   it('shows a stored null as "Not reported" -- never 0, never 3', async () => {
@@ -474,6 +483,8 @@ describe('a check-in that exists is read back exactly as stored', () => {
     await pickAthlete('Jordan P.');
 
     expect(measure('Sleep')).toBe(NOT_REPORTED);
+    expect(measure('Set aside for sleep')).toBe(NOT_REPORTED);
+    expect(measure('Fatigue')).toBe(NOT_REPORTED);
     for (const scale of WELLNESS_SCALES) {
       expect({ key: scale.key, shown: measure(MEASURE_LABELS[scale.key]) })
         .toEqual({ key: scale.key, shown: NOT_REPORTED });
@@ -495,7 +506,7 @@ describe('a check-in that exists is read back exactly as stored', () => {
     await pickAthlete('Jordan P.');
 
     expect(within(panel()).queryByText(NO_CHECK_IN_TODAY)).toBeNull();
-    expect(within(panel()).getAllByText(NOT_REPORTED).length).toBe(WELLNESS_SCALES.length + 1);
+    expect(within(panel()).getAllByText(NOT_REPORTED).length).toBe(WELLNESS_SCALES.length + 2);
     expect(within(panel()).getByText('No note written.')).not.toBeNull();
     // The wording the owner ruled against, in case it comes back by habit.
     expect(panel().textContent).not.toMatch(/Not answered/);
@@ -514,10 +525,12 @@ describe('a check-in that exists is read back exactly as stored', () => {
 
   it('shows a partly answered check-in with each answer in its own place', async () => {
     await renderWorkspace(() => jsonResponse({
-      today: checkInRow('ath_1', { focus: null, sleep_hours: 9, stress: null }),
+      today: checkInRow('ath_1', { focus: null, sleep_hours: 9, stress: null, sleep_opportunity_hours: null, fatigue: null }),
     }));
     await pickAthlete('Jordan P.');
 
+    expect(measure('Set aside for sleep')).toBe(NOT_REPORTED);
+    expect(measure('Fatigue')).toBe(NOT_REPORTED);
     expect(measure('Focus')).toBe(NOT_REPORTED);
     expect(measure('Stress')).toBe(NOT_REPORTED);
     expect(measure('Energy')).toBe(`4 — ${wellnessAnchor('energy', 4)}`);
@@ -578,6 +591,9 @@ describe('an empty day, a failed read and a refusal are three different answers'
     ['a body with no `today` at all', {}],
     ['a row with a measure missing', { today: (() => { const row = checkInRow('ath_1'); delete row.stress; return row; })() }],
     ['a row with sleep sent as text', { today: checkInRow('ath_1', { sleep_hours: '7.5' }) }],
+    ['a row with no sleep opportunity key', { today: (() => { const row = checkInRow('ath_1'); delete row.sleep_opportunity_hours; return row; })() }],
+    ['a row with sleep opportunity sent as text', { today: checkInRow('ath_1', { sleep_opportunity_hours: '8' }) }],
+    ['a row with no fatigue key', { today: (() => { const row = checkInRow('ath_1'); delete row.fatigue; return row; })() }],
     ['a row for a different athlete', { today: checkInRow('ath_2') }],
   ])('%s is an unreadable response, never "no check-in" or "Not reported"', async (_label, body) => {
     await renderWorkspace(() => jsonResponse(body));
