@@ -76,6 +76,17 @@ describe.each([
     }
   });
 
+  it('centres the row that holds each track name, not baseline', async () => {
+    const { container } = await renderPanel(audience);
+    const headings = [...container.querySelectorAll('h4.ach-track-name')];
+    expect(headings).toHaveLength(5);
+    for (const heading of headings) {
+      const row = heading.parentElement as HTMLElement;
+      expect(row.classList.contains('items-center')).toBe(true);
+      expect(row.classList.contains('items-baseline')).toBe(false);
+    }
+  });
+
   it('draws a different mark for each track', async () => {
     const { container } = await renderPanel(audience);
     const drawings = [...container.querySelectorAll('.ach-track-mark svg')].map((svg) => svg.innerHTML);

@@ -834,7 +834,7 @@ function TrackPanel({
 
   return (
     <section aria-label={isFamily ? track.meta.family : track.meta.label}>
-      <div className="flex flex-wrap items-baseline justify-between gap-[var(--s3)]">
+      <div className="flex flex-wrap items-center justify-between gap-[var(--s3)]">
         <h4 className="t-label ach-track-name inline-flex items-center gap-[var(--s3)]">
           <span aria-hidden="true" className="ach-track-mark">
             <svg
