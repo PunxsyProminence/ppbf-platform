@@ -39,7 +39,9 @@ export default function AthleteArrivalSteps({ done }: { readonly done: ArrivalSt
       role="list"
       aria-label="Arrival steps"
       data-section="arrival-steps"
-      className="grid grid-cols-3 gap-[var(--s3)] list-none m-0 p-0">
+      /* Its own dark ground, as the cards beside it bring theirs: My Corner's
+         canvas is light, and bone type straight on it read at 1.9:1. */
+      className="mat-leather rounded-[var(--r-lg)] grid grid-cols-3 gap-[var(--s3)] list-none m-0 px-[var(--s3)] pt-[var(--s3)] pb-[var(--s2)]">
       {STEPS.map(({ key, label }) => (
         <li
           key={key}

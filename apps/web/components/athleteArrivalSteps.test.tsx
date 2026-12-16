@@ -36,6 +36,11 @@ test('a finished step is underlined in brass, never in the safety ladder\'s gree
   for (const step of steps()) expect(step.getAttribute('style')).not.toMatch(/cleared/);
 });
 
+test('it brings its own dark ground: My Corner\'s canvas is light, and bone type straight on it does not read', () => {
+  render(<AthleteArrivalSteps done={NONE} />);
+  expect(screen.getByRole('list', { name: 'Arrival steps' }).className).toMatch(/\bmat-leather\b/);
+});
+
 test('it is a progress strip, not buttons: nothing in it can be pressed', () => {
   const { container } = render(<AthleteArrivalSteps done={{ here: true, feel: true, training: true }} />);
   expect(container.querySelectorAll('button, a, [role="button"], [tabindex]')).toHaveLength(0);
