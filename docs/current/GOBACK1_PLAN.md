@@ -5,7 +5,13 @@ rest has its GO ("OVERWATCH: GO for the rest", #2799, 2026-12-14), in two
 more PRs: PR b, the comparison of the two database trees, alone; PR c, the
 workflow. The rulings of the first GO are in section 7, those of the second
 in section 8. Section 8 overrides section 7 and everything above it where
-they differ; section 7 overrides everything above it.
+they differ; section 7 overrides everything above it. PR a and PR b are
+merged (PR b by method A); section 9 is PR c's plan after that, and
+overrides section 8 where they differ. Its GO ("OVERWATCH:" on #2805,
+2026-12-15) took answer A to questions 6 to 9: PR c is split in two. PR c1
+(guard, release-one-approval refusing YES, go-back-check.yml, the tests) is
+built on #2805; YES is still refused at the start of build-and-deploy until
+PR c2.
 
 Brief: section "GOBACK-1" of `docs/lane-briefs/WAVE9_2026-12-14.md` on branch
 `overwatch/lane-briefs`, with "Every lane" (WAVE3), "Every lane, added"
@@ -667,3 +673,80 @@ changes:
    refusal.
 8. The delivery doc changes here, and the sentence added in PR a goes.
 
+
+## 9. PR c, after method A and the ruling on the read-only mode
+
+PR b was rebuilt by method A ("OVERWATCH: GO for PR b again, by a new method:
+A", 7722212429 on #2800) and merged as `0c55d9a0`
+(`apps/web/scripts/schema-catalog-compare.mjs`). App Overwatch then ruled the
+read-only mode in (7722609186 on #2801). This section says what that changes
+in PR c and asks what is not yet ruled. Section 8's PR c list stands where
+this section does not change it. Facts read at origin/main `0c55d9a0`.
+
+### What PR c gains from the two rulings
+
+**In `guard`, for YES only, before the approval** (`guard` runs on
+`ubuntu-latest`, `deploy-production.yml:86`, and gets `actions: read`, answer 1
+of section 7):
+- A Postgres 16 service container. The engine comes from the caller (method
+  A, condition 1). `guard` holds no secret and no Azure session, so a
+  migration file of either tree runs with nothing to reach.
+- `npm ci`, then `node apps/web/scripts/schema-catalog-compare.mjs --pg
+  <the service> --older Y --newer <github.sha> --save-older <file> --json`.
+  A stop refuses the run, names the table, the rule and the file, and names
+  the way by hand with a person reading the files (section 8, PR c point 4).
+  Exit 2 (refused) refuses the run too.
+- The summary prints the compare's summary lines: each new trigger, new or
+  changed check rule and foreign key, and narrowed enum on a table Y has
+  (section 8, PR c point 6).
+- Y's catalog file: its SHA-256 goes in the run summary the approver reads
+  and in a job output, and the file is uploaded as an artifact with a
+  one-day retention, named `go-back-catalog-<run id>-<run attempt>`
+  (7722609186 point 3). `actions/upload-artifact@v7` is already used by three
+  workflows (`deploy-staging.yml:265`); it needs no new permission.
+
+**In `build-and-deploy`, for YES only, after the approval and before anything
+is written:**
+- Download the artifact by that exact name from this run, compute its
+  SHA-256 and refuse if it is not `guard`'s output (7722609186 point 3).
+- `node apps/web/scripts/schema-catalog-compare.mjs --check <file> --db
+  "$CONN"`, with the connection string the schema step already reads
+  (`deploy-production.yml:229-233`). Read only by construction (PR b). A stop
+  says: "production differs from the migration files (drift); tell App
+  Overwatch; the way by hand stays". No switch turns it off (7722609186
+  point 4).
+- The step "Verify Production Schema Matches This Commit" stays, text and
+  script unchanged, for NO and YES (7722609186 point 6). With YES it checks
+  that production holds what main's newest expects, which a go-back does not
+  undo.
+
+### What this replaces in section 3, point 4
+
+The changes to `pilot-verify-schema.mjs` planned there (`PPBF_SCHEMA_SOURCE_DIR`
+and the list excusing definitions) are dropped: the compare judges Y's tree,
+and the script stays as it is. The reviewed list stays as ruled in the brief:
+`guard` compares `git diff --name-only Y <github.sha> -- infra/azure` with
+`reviewed_schema_files`, exactly, sorted; any other case refuses and prints
+the names. What a person signs for by listing the files is what the compare
+puts in its summary (section 8, PR c point 4).
+
+### Questions
+
+QUESTION FOR App Overwatch 6: the compare does not read functions, and reads triggers only for the summary. Section 8, PR c point 4 says a missing function or trigger stops.
+- A (recommended): PR c adds to `schema-catalog-compare.mjs` a function Y has (schema, name and argument types) that main lacks, and a trigger Y has on a table Y has that main lacks, as stops; a changed body or definition stays in the summary. About 25 lines and their tests, with break-it proofs. `pilot-verify-schema.mjs` stays as it is.
+- B: keep section 3, point 4: `pilot-verify-schema.mjs` reads Y's tree for YES, which sees functions and triggers by name. This changes that script, against 7722609186 point 6 as I read it.
+
+QUESTION FOR App Overwatch 7: the service container's image.
+- A (recommended): `postgres:16` pinned by digest, with a test that the workflow names major 16 and a digest. A minor version other than production's may print a definition differently; in `--check` that is a false stop, which fails safe and is listed by the staging dry run (7722609186 point 5).
+- B: `postgres:16` by tag, which moves with each minor release.
+
+QUESTION FOR App Overwatch 8: the staging dry run (7722609186 point 5) needs a workflow that runs the compare and the check against staging. `deploy-production.yml` reaches only production, and the brief lets PR c touch `deploy-staging.yml` for the label and the wait only.
+- A (recommended): a new dispatch-only workflow, `go-back-check.yml`, for staging only: the `guard` half (service container, compare, catalog file) and the read-only `--check` against staging's database, reading the connection string as `apply-migrations.yml` does for staging. It deploys nothing. It is a new file, so it needs your word; no new secret or environment (the `staging` environment and its credential exist for `apply-migrations.yml`). You run it; this lane does not.
+- B: an input on `deploy-staging.yml` that runs the same and stops before deploying.
+- C: you name another way.
+
+QUESTION FOR App Overwatch 9: size. Section 2 put the old "PR b" at about 350 lines outside tests. Section 8 added run titles, the image check by the version list, "X is the last wait that passed", the AI configuration rule, more summary and the 90 days. Method A adds the service container, the catalog file, its hash and the check. My estimate is about 650 lines outside tests, so:
+- A (recommended): two PRs. PR c1: everything in `guard` (refusals, run titles, the summary, the compare, the catalog file and its hash), `release-one-approval` refusing YES, and the tests. YES is still refused at the start of `build-and-deploy`, so nothing a run can do changes. PR c2: `build-and-deploy` (the hash, `--check`, the image by the version list, the AI configuration, the probes, the go-back path of the rollback guard), the docs, and YES let through. Each about 300 to 350 lines, each with two fresh reviewers and the review lane.
+- B: one PR c of about 650 lines, saying so.
+
+Checked, not answered in: comments 7718041421 (#2799), 7722212429 (#2800), 7722592526 and 7722609186 (#2801); sections 1 to 8 of this file; the GOBACK-1 brief (WAVE9).

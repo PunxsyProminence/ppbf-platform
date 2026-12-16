@@ -8,6 +8,7 @@
 // are read from git.
 
 import { type ChildProcessByStdio, execFile, spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -205,6 +206,60 @@ describe('the rules, on made-up trees', () => {
       expect(summary).toContain(word);
     }
   });
+
+  // GOBACK-1 PR c, question 6 (OVERWATCH 7749264932 on #2805): a function or trigger Y has and main lacks stops.
+  const FN = `${BASE}create function pilot.score(a int, b text) returns int language sql as $f$ select a $f$;
+create function pilot.guard() returns trigger language plpgsql as $f$ begin return new; end $f$;
+create trigger t_guard before insert on pilot.t for each row execute function pilot.guard();\n`;
+
+  test('a function Y has that main dropped, or whose arguments changed, is a stop naming the file', async () => {
+    const dropped = await compare(tree(FN), tree(FN, [['drop_score', 'drop function pilot.score(int, text);']]));
+    expect(stopsOf(dropped).map((s) => [s.id, s.file])).toEqual([['function:pilot.score(a integer, b text)', file('drop_score')]]);
+    const args = await compare(tree(FN), tree(FN, [['score_args', `drop function pilot.score(int, text);
+      create function pilot.score(a int, b text, c int) returns int language sql as $f$ select a $f$;`]]));
+    expect(ids(args)).toEqual(['function:pilot.score(a integer, b text)']);
+  });
+
+  test('a function body changed, a function main adds, the same functions: no stop; a changed body goes to the summary', async () => {
+    const body = await compare(tree(FN), tree(FN, [['score_body', 'create or replace function pilot.score(a int, b text) returns int language sql as $f$ select a + 1 $f$;']]));
+    expect([body.code, ids(body)]).toEqual([0, []]);
+    expect(body.out.results?.[0]?.summary.join('\n')).toContain('function pilot.score(a integer, b text) changed');
+    const added = await compare(tree(FN), tree(FN, [['more', 'create function pilot.extra() returns int language sql as $f$ select 1 $f$;']]));
+    expect([added.code, ids(added)]).toEqual([0, []]);
+  });
+
+  test('a trigger Y has on a table Y has that main dropped or renamed is a stop; a changed trigger or one on a table main dropped is not a trigger stop', async () => {
+    const dropped = await compare(tree(FN), tree(FN, [['drop_guard', 'drop trigger t_guard on pilot.t;']]));
+    expect(stopsOf(dropped).map((s) => [s.id, s.file])).toEqual([['trigger:pilot.t.t_guard', file('drop_guard')]]);
+    const renamed = await compare(tree(FN), tree(FN, [['rename_guard', 'alter trigger t_guard on pilot.t rename to t_guard2;']]));
+    expect(ids(renamed)).toEqual(['trigger:pilot.t.t_guard']);
+    const changed = await compare(tree(FN), tree(FN, [['guard_update', `drop trigger t_guard on pilot.t;
+      create trigger t_guard before insert or update on pilot.t for each row execute function pilot.guard();`]]));
+    expect([changed.code, ids(changed)]).toEqual([0, []]);
+    expect(changed.out.results?.[0]?.summary.join('\n')).toContain('trigger t_guard changed');
+    const table = await compare(tree(FN), tree(FN, [['drop_t', 'drop table pilot.t;']]));
+    expect(ids(table).filter((id) => id.startsWith('trigger:'))).toEqual([]);
+  });
+
+  test('an extension Y has and main drops is a stop: its functions go with it', async () => {
+    const ext = 'create extension if not exists pgcrypto;\n';
+    const r = await compare(tree(`${ext}${FN}`), tree(`${ext}${FN}`, [['drop_ext', 'drop extension pgcrypto;']]));
+    expect(stopsOf(r).map((s) => [s.id, s.file])).toEqual([['extension:pgcrypto', file('drop_ext')]]);
+    const same = await compare(tree(`${ext}${FN}`), tree(`${ext}${FN}`));
+    expect([same.code, ids(same)]).toEqual([0, []]);
+  });
+
+  test('a trigger main replaced by a check rule of the same name is still a stop; one main disabled is a change in the summary', async () => {
+    const replaced = await compare(tree(FN), tree(FN, [['guard_to_check', 'drop trigger t_guard on pilot.t; alter table pilot.t add constraint t_guard check (a > 0);']]));
+    expect(ids(replaced)).toEqual(['trigger:pilot.t.t_guard']);
+    const disabled = await compare(tree(FN), tree(FN, [['guard_off', 'alter table pilot.t disable trigger t_guard;']]));
+    expect([disabled.code, ids(disabled)]).toEqual([0, []]);
+    expect(disabled.out.results?.[0]?.summary.join('\n')).toMatch(/trigger t_guard changed: .* in Y; .* \(disabled\) in main/);
+    const replica = await compare(tree(FN), tree(FN, [['guard_replica', 'alter table pilot.t enable replica trigger t_guard;']]));
+    expect(replica.out.results?.[0]?.summary.join('\n')).toMatch(/trigger t_guard changed: .* in Y; .* \(replica only: off in normal sessions\) in main/);
+    const always = await compare(tree(FN), tree(FN, [['guard_always', 'alter table pilot.t enable always trigger t_guard;']]));
+    expect(always.out.results?.[0]?.summary.join('\n')).toMatch(/trigger t_guard changed: .* in Y; .* \(always\) in main/);
+  });
 });
 
 describe('views, and the column fields Overwatch round 52 asked for', () => {
@@ -401,7 +456,48 @@ create domain pilot.ds as text check (pilot.slow(value)); alter table pilot.t ad
     doc.version -= 1;
     fs.writeFileSync(saved, JSON.stringify(doc));
     const old = await check(saved, 'drift_version');
-    expect([old.code, old.out.refused]).toEqual([2, expect.stringContaining('format 2')]);
+    expect([old.code, old.out.refused]).toEqual([2, expect.stringContaining('format 3')]);
+    // A format 2 file (saved before functions and triggers were recorded) is refused (OVERWATCH 7749423188, Q6).
+    fs.writeFileSync(saved, JSON.stringify({ ...doc, format: 2, version: doc.version + 1 }));
+    const two = await check(saved, 'drift_version');
+    expect([two.code, two.out.refused]).toEqual([2, expect.stringContaining('the file is not one this script writes (format 3)')]);
+  });
+
+  test('a function or a trigger the file has and the database lacks is a stop; a changed body or definition goes to the summary', async () => {
+    const YF = `${Y}create function pilot.score(a int, b text) returns int language sql as $f$ select a $f$;
+create function pilot.guard() returns trigger language plpgsql as $f$ begin return new; end $f$;
+create trigger t_guard before insert on pilot.t for each row execute function pilot.guard();\n`;
+    const saved = path.join(tmp, 'y-catalog-fn.json');
+    expect((await run(['--pg', adminUrl(), '--older', tree(YF), '--newer', tree(YF), '--save-older', saved])).code).toBe(0);
+    const doc = JSON.parse(fs.readFileSync(saved, 'utf8'));
+    expect([doc.format, doc.functions.map(([sig]: [string]) => sig).sort(), doc.triggers.map(([k]: [string]) => k), doc.extensions])
+      .toEqual([3, ['pilot.guard()', 'pilot.score(a integer, b text)'], ['pilot.t.t_guard'], []]);
+    const base = `create function pilot.score(a int, b text) returns int language sql as $f$ select a $f$;
+create function pilot.guard() returns trigger language plpgsql as $f$ begin return new; end $f$;
+create trigger t_guard before insert on pilot.t for each row execute function pilot.guard();`;
+    await scratch('drift_fn_same', base);
+    const same = await check(saved, 'drift_fn_same');
+    expect([same.code, ids(same)]).toEqual([0, []]);
+    await scratch('drift_fn_off', `${base}\ndrop trigger t_guard on pilot.t; drop function pilot.score(int, text);`);
+    const off = await check(saved, 'drift_fn_off');
+    expect([off.code, ids(off)]).toEqual([1, ['function:pilot.score(a integer, b text)', 'trigger:pilot.t.t_guard']]);
+    expect(stopsOf(off).every((s) => s.file.startsWith('pilot_slice_postgres.sql in Y ('))).toBe(true);
+    await scratch('drift_fn_changed', `${base}\ncreate or replace function pilot.score(a int, b text) returns int language sql as $f$ select a + 1 $f$;
+drop trigger t_guard on pilot.t; create trigger t_guard before insert or update on pilot.t for each row execute function pilot.guard();
+alter table pilot.t add constraint t_guard2 check (a > 0);`);
+    const changed = await check(saved, 'drift_fn_changed');
+    expect([changed.code, ids(changed)]).toEqual([0, []]);
+    const summary = changed.out.results?.[0]?.summary.join('\n') ?? '';
+    expect(summary).toContain('function pilot.score(a integer, b text) differs');
+    expect(summary).toContain('pilot.t: trigger t_guard differs');
+    // An extension the file has and the database lacks.
+    const withExt = { ...doc, extensions: ['pgcrypto'] };
+    const extFile = path.join(tmp, 'y-catalog-ext.json');
+    fs.writeFileSync(extFile, JSON.stringify(withExt));
+    expect(ids(await check(extFile, 'drift_fn_same'))).toEqual(['extension:pgcrypto']);
+    // A trigger replaced by a check rule of the same name is still missing.
+    await scratch('drift_fn_check', `${base}\ndrop trigger t_guard on pilot.t; alter table pilot.t add constraint t_guard check (a > 0);`);
+    expect(ids(await check(saved, 'drift_fn_check'))).toEqual(['trigger:pilot.t.t_guard']);
   });
 });
 
@@ -463,9 +559,203 @@ describe('refusals (exit 2), never a guess', () => {
     await admin.end();
   });
 
+  test('a Postgres that cannot be reached refuses (exit 2), never "no stop": the compare and the check', async () => {
+    const dead = await findFreePort();
+    const r = await run(['--pg', `postgres://postgres:postgres@localhost:${dead}/postgres`, '--older', tree(BASE), '--newer', tree(BASE)]);
+    expect([r.code, r.out.refused]).toEqual([2, expect.stringContaining('ECONNREFUSED')]);
+    const saved = path.join(tmp, 'y-catalog-dead.json');
+    fs.writeFileSync(saved, JSON.stringify({ format: 3, version: 18, ref: 'x', rels: [], parents: [], columns: [], keys: [], functions: [], extensions: [], triggers: [], files: [] }));
+    const c = await run(['--check', saved, '--db', `postgres://postgres:postgres@localhost:${dead}/postgres`]);
+    expect([c.code, c.out.refused]).toEqual([2, expect.stringContaining('ECONNREFUSED')]);
+  });
+
+  test('a host every address of which refuses (an error with an empty message) refuses (exit 2), never "no stop"', async () => {
+    // Node tries each address a name resolves to; when all refuse, pg rejects with an AggregateError whose message is ''.
+    const preload = path.join(tmp, 'two-addresses.cjs');
+    fs.writeFileSync(preload, `const dns = require('dns'); const lookup = dns.lookup;
+dns.lookup = function (host, opts, cb) {
+  if (typeof opts === 'function') { cb = opts; opts = {}; }
+  if (host !== 'two.test' && host !== 'localhost') return lookup.call(dns, host, opts, cb);
+  const all = [{ address: '127.0.0.1', family: 4 }, { address: '::1', family: 6 }];
+  process.nextTick(() => (opts && opts.all ? cb(null, all) : cb(null, '127.0.0.1', 4)));
+};`);
+    const dead = await findFreePort();
+    const saved = path.join(tmp, 'y-catalog-two.json');
+    fs.writeFileSync(saved, JSON.stringify({ format: 3, version: 18, ref: 'x', rels: [], parents: [], columns: [], keys: [], functions: [], extensions: [], triggers: [], files: [] }));
+    for (const args of [['--check', saved, '--db', `postgres://postgres:postgres@two.test:${dead}/postgres`],
+      ['--pg', `postgres://postgres:postgres@localhost:${dead}/postgres`, '--older', tree(BASE), '--newer', tree(BASE)]]) {
+      const r = await new Promise<Run>((resolve) => {
+        execFile(process.execPath, ['--require', preload, SCRIPT, ...args, '--json'], (error, stdout, stderr) => {
+          let out = {};
+          try { out = JSON.parse(stdout.trim().split('\n').pop() ?? '{}'); } catch { out = {}; }
+          resolve({ code: error ? (typeof error.code === 'number' ? error.code : 99) : 0, out, stderr });
+        });
+      });
+      expect([r.code, r.out.refused]).toEqual([2, expect.stringMatching(/ECONNREFUSED|EAFNOSUPPORT|EADDRNOTAVAIL/)]);
+    }
+  });
+
   test('a commit that does not exist refuses', async () => {
     const r = await compare('0000000000000000000000000000000000000000', tree(BASE));
     expect(r.code).toBe(2);
     expect(r.out.refused).toContain('cannot read the tree');
+  });
+});
+
+// Lane GOBACK-1, PR c1: scripts/release-go-back.mjs compare and check, the halves the workflows run, on this
+// suite's Postgres. A stand-in `docker` answers for the container: `run` sets this server's postgres password to
+// the one the script made up (and `rm -f` sets it back), `port` names this server, `exec` answers pg_isready and
+// `postgres --version`. Everything else is real: git, the compare script, the catalog file and the database.
+describe('release-go-back.mjs compare and check, with a stand-in docker', () => {
+  const REPO = path.resolve(__dirname, '../../..');
+  const GO_BACK = path.join(REPO, 'scripts/release-go-back.mjs');
+  const IMAGE = `public.ecr.aws/docker/library/postgres:16@sha256:${'c'.repeat(64)}`;
+  const bin = path.join(tmp, 'docker-bin');
+  const state = path.join(tmp, 'docker-password');
+  const asEnv = (e: Record<string, string | undefined>): NodeJS.ProcessEnv => e as unknown as NodeJS.ProcessEnv;
+  const DOCKER = `#!/usr/bin/env node
+const fs = require('fs');
+const { Client } = require(process.env.PG_MODULE);
+const a = process.argv.slice(2);
+fs.appendFileSync(process.env.DOCKER_LOG, JSON.stringify(a) + '\\n');
+const url = (pw) => 'postgres://postgres:' + pw + '@localhost:' + process.env.STAND_IN_PORT + '/postgres';
+const setPassword = async (from, to) => { const c = new Client({ connectionString: url(from) }); await c.connect(); await c.query("alter role postgres password '" + to + "'"); await c.end(); };
+(async () => {
+  const mode = process.env.DOCKER_MODE || '';
+  if (a[0] === 'run') {
+    if (mode === 'run-fails') { process.stderr.write('Unable to find image (stand-in)\\n'); process.exit(125); }
+    const pw = /^POSTGRES_PASSWORD=([0-9a-f]{36})$/.exec(a[a.indexOf('-e') + 1])[1];
+    await setPassword(fs.readFileSync(process.env.DOCKER_STATE, 'utf8'), pw);
+    fs.writeFileSync(process.env.DOCKER_STATE, pw);
+    process.stdout.write('stand-in-container\\n');
+  } else if (a[0] === 'port') process.stdout.write('127.0.0.1:' + process.env.STAND_IN_PORT + '\\n');
+  else if (a[0] === 'exec' && a[2] === 'pg_isready') process.exit(mode === 'never-ready' ? 2 : 0);
+  else if (a[0] === 'exec' && a[2] === 'postgres') process.stdout.write('postgres (PostgreSQL) 16.99 (stand-in)\\n');
+  else if (a[0] === 'rm') { await setPassword(fs.readFileSync(process.env.DOCKER_STATE, 'utf8'), 'postgres'); fs.writeFileSync(process.env.DOCKER_STATE, 'postgres'); }
+  else { process.stderr.write('docker stand-in: unexpected ' + a.join(' ') + '\\n'); process.exit(97); }
+})().catch((e) => { process.stderr.write(String(e) + '\\n'); process.exit(96); });
+`;
+  beforeAll(() => {
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(bin, 'docker'), DOCKER, { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, 'sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    fs.writeFileSync(state, 'postgres');
+  });
+  afterAll(async () => {
+    // Leave the server's password as the rest of this suite expects it, whatever a test did.
+    const pw = fs.readFileSync(state, 'utf8');
+    if (pw !== 'postgres') {
+      const c = new Client({ connectionString: `postgres://postgres:${pw}@localhost:${PG_PORT}/postgres` });
+      await c.connect();
+      await c.query("alter role postgres password 'postgres'");
+      await c.end();
+    }
+  });
+
+  let k = 0;
+  type GoBack = { code: number | null; out: string; output: string; docker: string[][] };
+  function goBack(command: string, env: Record<string, string>): Promise<GoBack> {
+    k += 1;
+    const log = path.join(tmp, `docker${k}.log`);
+    const output = path.join(tmp, `output${k}.txt`);
+    fs.writeFileSync(log, '');
+    return new Promise((resolve) => {
+      execFile(process.execPath, [GO_BACK, command], {
+        cwd: REPO,
+        maxBuffer: 64 * 1024 * 1024,
+        env: asEnv({
+          PATH: `${bin}:${process.env.PATH}`, GITHUB_WORKSPACE: REPO, GITHUB_OUTPUT: output, DOCKER_LOG: log, DOCKER_STATE: state,
+          STAND_IN_PORT: String(PG_PORT), PG_MODULE: require.resolve('pg'), PG_IMAGE: IMAGE, ...env,
+        }),
+      }, (error, stdout, stderr) => {
+        const readOr = (f: string) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '');
+        resolve({
+          code: error ? (typeof error.code === 'number' ? error.code : 99) : 0, out: `${stdout}${stderr}`, output: readOr(output),
+          docker: readOr(log).split('\n').filter(Boolean).map((l) => JSON.parse(l) as string[]),
+        });
+      });
+    });
+  }
+  const sha256 = (f: string): string => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+
+  test('compare, two releases with no stop: exit 0, the catalog file and its SHA-256 as the step output, the container removed', async () => {
+    const file = path.join(tmp, 'go-back-no-stop.json');
+    const r = await goBack('compare', { CONFIRM_SHA: '794bd80bb7fe6e2d45a5d1d522abb211aa3cb127', MAIN_SHA: 'c9b102a5cba39d7f8af847011dad340807e090e5', CATALOG_FILE: file });
+    expect([r.code, r.out]).toEqual([0, expect.stringContaining('compared on postgres (PostgreSQL) 16.99 (stand-in)')]);
+    expect(r.output).toBe(`catalog_sha256=${sha256(file)}\n`);
+    expect(r.out).toContain(`Catalog file of 794bd80bb7fe6e2d45a5d1d522abb211aa3cb127: SHA-256 ${sha256(file)}`);
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(expect.objectContaining({ format: 3, ref: '794bd80bb7fe6e2d45a5d1d522abb211aa3cb127', serverVersion: expect.any(String) }));
+    const run = r.docker[0];
+    expect(run.slice(0, 3)).toEqual(['run', '-d', '--rm']);
+    expect(run.slice(-3)).toEqual(['-p', '127.0.0.1::5432', IMAGE]);
+    expect(r.docker[r.docker.length - 1]).toEqual(['rm', '-f', 'stand-in-container']);
+    expect(fs.readFileSync(state, 'utf8')).toBe('postgres');
+  });
+
+  test('compare, a pair with a stop: refused, the stop and its file in the summary, no step output, the container removed', async () => {
+    const r = await goBack('compare', { CONFIRM_SHA: '221115957ae43f53d339c782ca1254fd61c35f7b', MAIN_SHA: '08dcf06b7339fc59bec8b41121e1e8eaa49576b9', CATALOG_FILE: path.join(tmp, 'go-back-stop.json') });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('**STOP** table pilot.drill_library: unique index changed under the same name');
+    expect(r.out).toContain('File: pilot_slice_postgres_content_import_migration.sql.');
+    expect(r.out).toContain('::error::going back would leave 221115957ae43f53d339c782ca1254fd61c35f7b without what it relies on (1 stop(s), above)');
+    expect(r.output).toBe('');
+    expect(r.docker[r.docker.length - 1]).toEqual(['rm', '-f', 'stand-in-container']);
+  });
+
+  test('compare: a container that never answers, or docker that cannot start it, refuses; one that started is removed', async () => {
+    const env = { CONFIRM_SHA: '794bd80bb7fe6e2d45a5d1d522abb211aa3cb127', MAIN_SHA: 'c9b102a5cba39d7f8af847011dad340807e090e5', CATALOG_FILE: path.join(tmp, 'never.json') };
+    const never = await goBack('compare', { ...env, DOCKER_MODE: 'never-ready' });
+    expect([never.code, never.out]).toEqual([1, expect.stringContaining('::error::the Postgres container did not become ready')]);
+    expect(never.docker.filter((c) => c[0] === 'exec')).toHaveLength(90);
+    expect(never.docker[never.docker.length - 1]).toEqual(['rm', '-f', 'stand-in-container']);
+    const fails = await goBack('compare', { ...env, DOCKER_MODE: 'run-fails' });
+    expect([fails.code, fails.out]).toEqual([1, expect.stringContaining('::error::docker run failed: Unable to find image (stand-in)')]);
+    expect(fails.docker.map((c) => c[0])).toEqual(['run']);
+    expect([never.output, fails.output, fs.existsSync(env.CATALOG_FILE)]).toEqual(['', '', false]);
+  });
+
+  describe('check', () => {
+    const Y = `${BASE}alter table pilot.t add column k text not null default 'x';\n`;
+    const file = path.join(tmp, 'go-back-check.json');
+    const dbUrl = (db: string) => `postgres://postgres:postgres@localhost:${PG_PORT}/${db}`;
+    beforeAll(async () => {
+      expect((await run(['--pg', adminUrl(), '--older', tree(Y), '--newer', tree(Y), '--save-older', file])).code).toBe(0);
+      const admin = new Client({ connectionString: adminUrl() });
+      await admin.connect();
+      for (const [db, extra] of [['release_check_same', ''], ['release_check_off', 'alter table pilot.t drop column k;']]) {
+        await admin.query(`create database ${db}`);
+        const c = new Client({ connectionString: dbUrl(db) });
+        await c.connect();
+        await c.query(`create schema pilot;\n${Y}${extra}`);
+        await c.end();
+      }
+      await admin.end();
+    });
+
+    test('the same schema: no drift, and both Postgres versions printed next to each other', async () => {
+      const r = await goBack('check', { CATALOG_FILE: file, CATALOG_SHA256: sha256(file), DATABASE_URL: dbUrl('release_check_same') });
+      expect([r.code, r.out]).toEqual([0, expect.stringContaining('No drift: the database has everything the catalog file has')]);
+      expect(r.out).toMatch(/- Postgres: the catalog file was made on \d+\.\d+[^;]*; the database runs \d+\.\d+/);
+      expect(r.docker).toEqual([]);
+    });
+
+    test('a column the catalog has and the database lacks is drift, said in the plan\'s words', async () => {
+      const r = await goBack('check', { CATALOG_FILE: file, CATALOG_SHA256: sha256(file), DATABASE_URL: dbUrl('release_check_off') });
+      expect(r.code).toBe(1);
+      expect(r.out).toContain('**STOP** table pilot.t: column missing: k');
+      expect(r.out).toContain('::error::the database differs from the migration files (drift); tell App Overwatch; the way by hand stays');
+    });
+
+    test('a file whose SHA-256 is not the compare\'s, or no SHA-256, is refused before the database is read', async () => {
+      const dead = `postgres://postgres:postgres@localhost:${await findFreePort()}/postgres`;
+      const wrong = await goBack('check', { CATALOG_FILE: file, CATALOG_SHA256: 'a'.repeat(64), DATABASE_URL: dead });
+      expect([wrong.code, wrong.out]).toEqual([1, expect.stringContaining(`the catalog file's SHA-256 is ${sha256(file)}, not the ${'a'.repeat(64)} the compare wrote`)]);
+      expect((await goBack('check', { CATALOG_FILE: file, CATALOG_SHA256: '', DATABASE_URL: dead })).out).toContain('not the (none) the compare wrote');
+      expect((await goBack('check', { CATALOG_FILE: path.join(tmp, 'absent.json'), CATALOG_SHA256: 'a'.repeat(64), DATABASE_URL: dead })).out).toContain('the catalog file is missing');
+      const unreachable = await goBack('check', { CATALOG_FILE: file, CATALOG_SHA256: sha256(file), DATABASE_URL: dead });
+      expect([unreachable.code, unreachable.out]).toEqual([1, expect.stringContaining('::error::the check refused: ')]);
+      expect(unreachable.out).toContain('ECONNREFUSED');
+      expect(unreachable.out).not.toContain('No drift');
+    });
   });
 });

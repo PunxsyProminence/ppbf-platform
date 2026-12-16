@@ -352,6 +352,59 @@ describe('the rollback guard reads the version that serves', () => {
   });
 });
 
+// OVERWATCH 7750522400 on #2805 (review ROUND-55, 55-N1): a git error in the
+// last ancestry check (incoming against running) refused nothing: a bare `if`
+// read exit 128 as "not older" and the run went on. release-one-approval now
+// refuses it; deploy-production keeps the bare `if` until PR c2, so its run
+// still goes on, which shows the old line is what this test catches.
+describe('a git error in the incoming-against-running check refuses (release-one-approval; deploy-production in c2)', () => {
+  const failBin = path.join(tmp, 'git-fails');
+  const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  fs.mkdirSync(failBin, { recursive: true });
+  // Exit 128 for `merge-base --is-ancestor <any> <GIT_FAILS_FOR>` only; every other call is the real git.
+  fs.writeFileSync(path.join(failBin, 'git'), `#!/bin/sh
+if [ "$1" = merge-base ] && [ "$2" = --is-ancestor ] && [ "$4" = "$GIT_FAILS_FOR" ]; then
+  echo "fatal: stand-in git error" >&2; exit 128
+fi
+exec ${realGit} "$@"
+`, { mode: 0o755 });
+  const list = [v('r1', 1, ...STOPPED, C.c2, D.c2), v('r2', 2, ...SERVING, C.c3, D.c3)];
+  const failing = (g: typeof guards[number], incoming: string, allow = 'NO'): Run => run(runOf(g.file, g.job, GUARD), {
+    PATH: `${failBin}:${binDir}:${process.env.PATH ?? ''}`, GIT_FAILS_FOR: C.c3,
+    INCOMING_SHA: incoming, INCOMING_DIGEST: D.x, ALLOW_ROLLBACK: allow,
+    FIXED_AFTER_GO_BACK: '', GITHUB_WORKFLOW: g.workflow,
+  }, { list: JSON.stringify(list), latest: 'r2' });
+
+  test('release-one-approval: exit 128 refuses and names the two commits, with or without YES', () => {
+    for (const allow of ['NO', 'YES']) {
+      const r = failing(roa, C.c4, allow);
+      expect(r.out).toContain(`git could not say whether ${C.c4} is older than ${C.c3} (exit 128). Refusing.`);
+      expect(r.status).toBe(1);
+    }
+  });
+
+  test('release-one-approval: without the stand-in, the same release goes on (the refusal above comes from the stand-in)', () => {
+    const r = run(runOf(ROA, 'production', GUARD), {
+      INCOMING_SHA: C.c4, INCOMING_DIGEST: D.x, ALLOW_ROLLBACK: 'NO', FIXED_AFTER_GO_BACK: '', GITHUB_WORKFLOW: 'release-one-approval',
+    }, { list: JSON.stringify(list), latest: 'r2' });
+    expect(r.out).toMatch(/not an ancestor of what is running\. Proceeding/);
+    expect(r.status).toBe(0);
+  });
+
+  test('release-one-approval: 0 and 1 still mean older and not older', () => {
+    expect(guard(roa, list, 'r2', C.c2, D.x).out).toMatch(/REFUSING A SILENT ROLLBACK/);
+    expect(guard(roa, list, 'r2', C.c2, D.x).status).toBe(1);
+    expect(guard(roa, list, 'r2', C.c2, D.x, { allow: 'YES' }).out).toMatch(/ROLLBACK: .* Proceeding because allow_rollback=YES/);
+    expect(guard(roa, list, 'r2', C.c5, D.x).status).toBe(0);
+  });
+
+  test('deploy-production, unchanged in c1: the same git error still reads as "not older" and goes on (fixed in c2)', () => {
+    const r = failing(dp, C.c4);
+    expect(r.out).toMatch(/not an ancestor of what is running\. Proceeding/);
+    expect(r.status).toBe(0);
+  });
+});
+
 describe('after a go-back, the same fault does not go out again by itself', () => {
   // Gone back by hand from Y = c4 to X = c3: a copy of c3 serves, made after c4.
   const wentBack = [

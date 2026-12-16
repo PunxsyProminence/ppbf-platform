@@ -118,7 +118,13 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
           CONFIRM_SHA: ${{ inputs.confirm_sha }}
           CONFIRM_PRODUCTION: ${{ inputs.confirm_production }}
+          ALLOW_ROLLBACK: ${{ inputs.allow_rollback }}
         run: |
+          # GOBACK-1: this workflow builds and migrates main's newest commit itself, so it cannot go back.
+          if [ "$ALLOW_ROLLBACK" = "YES" ]; then
+            echo "::error::release-one-approval cannot go back to an older commit: it builds and migrates main's newest. To go back, dispatch deploy-production with allow_rollback=YES. Nothing was changed."
+            exit 1
+          fi
           if [ "$RUN_ATTEMPT" != "1" ]; then
             echo "::error::This is attempt $RUN_ATTEMPT of the run. release-one-approval does not support re-runs: a re-run would reuse an earlier attempt's staging result and approval. Nothing was changed. Dispatch a fresh run."
             exit 1
@@ -798,7 +804,13 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
           CONFIRM_SHA: ${{ inputs.confirm_sha }}
           CONFIRM_PRODUCTION: ${{ inputs.confirm_production }}
+          ALLOW_ROLLBACK: ${{ inputs.allow_rollback }}
         run: |
+          # GOBACK-1: this workflow builds and migrates main's newest commit itself, so it cannot go back.
+          if [ "$ALLOW_ROLLBACK" = "YES" ]; then
+            echo "::error::release-one-approval cannot go back to an older commit: it builds and migrates main's newest. To go back, dispatch deploy-production with allow_rollback=YES. Nothing was changed."
+            exit 1
+          fi
           if [ "$RUN_ATTEMPT" != "1" ]; then
             echo "::error::This is attempt $RUN_ATTEMPT of the run. release-one-approval does not support re-runs: a re-run would reuse an earlier attempt's staging result and approval. Nothing was changed. Dispatch a fresh run."
             exit 1
@@ -1070,20 +1082,31 @@ jobs:
             exit 0
           fi
 
-          if git merge-base --is-ancestor "$INCOMING_SHA" "$RUNNING_SHA"; then
-            if [ "$ALLOW_ROLLBACK" = "YES" ]; then
-              echo "::warning::ROLLBACK: ${INCOMING_SHA} is an ancestor of the running" \
-                   "${RUNNING_SHA}. Proceeding because allow_rollback=YES."
-              exit 0
-            fi
-            echo "::error::REFUSING A SILENT ROLLBACK."
-            echo "::error::Production runs ${RUNNING_SHA}. This run would deploy ${INCOMING_SHA}," \
-                 "which is an ANCESTOR of it -- every change between the two would be reverted."
-            echo "::error::If that is what you want, dispatch again with allow_rollback=YES."
-            echo "::error::If it is not, this is probably a stale dispatch that has been sitting" \
-                 "at the approval gate while newer work shipped. Cancel it."
-            exit 1
-          fi
+          # 0 is older, 1 is not; any other code is git failing, which refuses
+          # rather than reading as "not older" (review ROUND-55, 55-N1).
+          RUNNING_OLDER=0
+          git merge-base --is-ancestor "$INCOMING_SHA" "$RUNNING_SHA" || RUNNING_OLDER=$?
+          case "$RUNNING_OLDER" in
+            0)
+              if [ "$ALLOW_ROLLBACK" = "YES" ]; then
+                echo "::warning::ROLLBACK: ${INCOMING_SHA} is an ancestor of the running" \
+                     "${RUNNING_SHA}. Proceeding because allow_rollback=YES."
+                exit 0
+              fi
+              echo "::error::REFUSING A SILENT ROLLBACK."
+              echo "::error::Production runs ${RUNNING_SHA}. This run would deploy ${INCOMING_SHA}," \
+                   "which is an ANCESTOR of it -- every change between the two would be reverted."
+              echo "::error::If that is what you want, dispatch again with allow_rollback=YES."
+              echo "::error::If it is not, this is probably a stale dispatch that has been sitting" \
+                   "at the approval gate while newer work shipped. Cancel it."
+              exit 1
+              ;;
+            1) ;;
+            *)
+              echo "::error::git could not say whether ${INCOMING_SHA} is older than ${RUNNING_SHA} (exit ${RUNNING_OLDER}). Refusing."
+              exit 1
+              ;;
+          esac
 
           echo "Incoming commit is not an ancestor of what is running. Proceeding."
 

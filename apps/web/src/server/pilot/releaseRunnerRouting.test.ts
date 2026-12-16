@@ -335,7 +335,11 @@ describe('unchanged: SHA checks, digest steps and environment lines', () => {
     { label: 'deploy-staging: Build and Push Container Image to ACR', read: () => step(STAGING, 'build', 'Build and Push Container Image to ACR').text, sha: '0dbc1887187cd616f9166b5cb2dcdd846c3c9e1f8f707d44c34671460beebd5e' },
     { label: 'deploy-staging: Capture Staging Image Digest', read: () => step(STAGING, 'build', 'Capture Staging Image Digest').text, sha: 'ecd1637ef2e3eed3506bb1247d84ee9c4256ecc311621755e48b76fad5b834c4' },
     { label: 'deploy-staging: Upload Staging Digest Artifact', read: () => step(STAGING, 'build', 'Upload Staging Digest Artifact').text, sha: 'a7bcb48bb78c6a8771924ee6aaa2c9838bf5c8b2e866af14950ed4d5d479fdb4' },
-    { label: 'deploy-production: the guard job', read: () => jobText(text[PRODUCTION], 'guard'), sha: 'ee6e8439bcbac639078f9e3256521ab6110067c20e96ec95e096f4f6b28bb670' },
+    // Lane GOBACK-1, PR c1 (OVERWATCH GO 7749264932): was ee6e8439...; the job's own permissions (contents and
+    // actions read, no id-token) and an output; confirm_sha may differ from the head only with allow_rollback=YES;
+    // reviewed_schema_files is refused without YES; six steps that run only with YES. releaseGoBack.test.ts runs
+    // these steps' shell and shows a run without YES ends as it did on main.
+    { label: 'deploy-production: the guard job', read: () => jobText(text[PRODUCTION], 'guard'), sha: '3757d4f8e61e07dce20784dd766e167d63444f196890fbf233fab14b2d6285b8' },
     { label: 'deploy-production: Verify release digest exists in ACR and was built from this commit', read: () => step(PRODUCTION, 'build-and-deploy', 'Verify release digest exists in ACR and was built from this commit').text, sha: 'b6c988a4ca431927ed3fcbb20e9ea98596123de64f643ba9c82f37f5758ecbb1' },
     // Lane GOBACK-1, PR a (OVERWATCH GO on #2799): was 2c1972ad...; reads the serving version from the
     // version list and refuses a release after a go-back, and still refuses a release older than the
@@ -360,7 +364,8 @@ describe('unchanged: SHA checks, digest steps and environment lines', () => {
     // concurrency and permissions are pinned; the two deploys' whole preambles are.
     expect(sha256(preamble(STAGING))).toBe('d08248ae1a6b77380662e6ef2cbf9cda297f58e85bad09d701c697813fa0958e');
     // Lane GOBACK-1, PR a: was 2996f9c1...; one input added, fixed_after_go_back (optional, default empty).
-    expect(sha256(preamble(PRODUCTION))).toBe('66249fe9375ca596eb67959f774c4bd654c1ec53faa3ad57bb20316baf2d83f5');
+    // Lane GOBACK-1, PR c1: was 66249fe9...; one input added, reviewed_schema_files (optional, default empty).
+    expect(sha256(preamble(PRODUCTION))).toBe('876aa0eb00d786ef130f242066b7afd31f8a8278d75ddf8ec3a458c4e37d2156');
     const migrations = text[MIGRATIONS];
     expect(sha256(migrations.slice(migrations.indexOf('\npermissions:\n') + 1, migrations.indexOf('\njobs:\n') + 1)))
       .toBe('9474c02db7ba7c04838c16311c9f809aa3088af7cd3025681eedf257bcd4784b');

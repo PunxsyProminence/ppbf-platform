@@ -18,6 +18,7 @@ deploy-production.yml:build-and-deploy
 deploy-staging.yml:deploy-and-gate
 deploy-staging.yml:schema-check
 duplicate-reference-drills.yml:duplicates
+go-back-check.yml:check
 import-shadow-research.yml:import
 load-licensed-excerpts.yml:load
 move-policy-shelf.yml:move
