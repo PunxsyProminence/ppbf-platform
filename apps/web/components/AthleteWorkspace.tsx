@@ -37,6 +37,7 @@ import {
 import ShadowChatButton from './ShadowChatButton';
 import { observationsForAthlete, reviewStateLine } from './shadowObservationsForAthlete';
 import AthleteCorner from './AthleteCorner';
+import AthleteArrivalSteps, { type ArrivalStepsDone } from './AthleteArrivalSteps';
 import ThenAndNow from './ThenAndNow';
 import FromYourCoach from './FromYourCoach';
 import TrainingCard, { type TrainingCardSummary, type TrainingSession } from './TrainingCard';
@@ -3771,13 +3772,34 @@ export default function AthleteWorkspace() {
 
   /* ARRIVAL ORDER (ARRIVAL-1 PR b; owner, 2026-12-15, "Yes, as mocked"). On
      How I feel today, where the workspace opens, the page reads in the order
-     an athlete comes through the door: Report pain (and any hold), I'm here,
+     an athlete comes through the door: Report pain (and any hold), the
+     arrival steps (PR c), I'm here,
      How I feel today, Start training, then the rest of My Corner, the rail,
      the fight card, and "Gym today" folded. The Dashboard, the Floor and every
      other group keep their order, except that on Today the rail comes after
      I'm here. */
   const arrivalOrder = activeTab === 'bio-checkin';
   const imHere = <ImHereCard {...imHereState} />;
+  /* The arrival steps' marks (ARRIVAL-1 PR c), each from a read this page
+     already makes, and only from a record in hand: a read still loading or
+     failed marks nothing. I'm here: marked present for one of today's classes
+     that is not cancelled (what the card says "You are marked here" for).
+     How I feel: today's check-in is on record. Training: the session read
+     has landed and training started today, open now or ended (what the
+     corner's line says).
+     TODAY ONLY (ROUND-61, 61-N1): a page left open past gym midnight keeps
+     yesterday's reads, so I'm here and How I feel count only a read and a
+     check-in from today's gym day, judged on the page's 15-second clock. */
+  const hereRead = imHereState.read;
+  const scheduleRead = todaySchedule.read;
+  const stripDay = gymDayIso(tileClockMs);
+  const arrivalDone: ArrivalStepsDone = {
+    here: hereRead.state === 'read'
+      && scheduleRead.state === 'read' && gymDayIso(scheduleRead.readAt) === stripDay
+      && hereRead.classes.some((klass) => klass.status !== 'cancelled' && hereRead.marks.get(klass.class_id) === 'present'),
+    feel: todayCheckIn !== null && todayCheckIn.checked_in_on === stripDay,
+    training: athleteIdentityState === 'resolved' && storedSessionLoad === 'loaded' && (Boolean(checkInTime) || checkedOutToday),
+  };
   /* CHECK IN -- the athlete's own arrival record.
 
      The ~70 lines of sliders that stood here wrote to local React state and
@@ -3885,7 +3907,7 @@ export default function AthleteWorkspace() {
             checkedOutToday={checkedOutToday}
             checkInFailed={checkInFailed}
             afterPain={<><TrainingHoldBanner onRead={setHoldRead} /><MedicalRestrictionNotice hold={holdRead} /></>}
-            beforeTraining={arrivalOrder ? <>{imHere}{checkInPanel}</> : undefined}
+            beforeTraining={arrivalOrder ? <><AthleteArrivalSteps done={arrivalDone} />{imHere}{checkInPanel}</> : undefined}
             endTraining={endTraining}
             afterEnd={afterSparring}
             checkInLineRef={cornerLineRef}
