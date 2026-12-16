@@ -98,16 +98,12 @@ test('while the answer is out, both are held and a second press sends nothing', 
 });
 
 test('one press at a time, even when two land before the page draws again', () => {
-  let leave: () => void = () => {};
-  function HookProbe() {
-    leave = useTabletLeave().leave;
-    return null;
+  function DoublePress() {
+    const { leave } = useTabletLeave();
+    return <button type="button" onClick={() => { leave(); leave(); }}>Twice</button>;
   }
-  render(<HookProbe />);
-  act(() => {
-    leave();
-    leave();
-  });
+  render(<DoublePress />);
+  fireEvent.click(screen.getByRole('button', { name: 'Twice' }));
   expect(mockEnd).toHaveBeenCalledTimes(1);
 });
 
