@@ -15,8 +15,9 @@
 //   * the pairing rule: a write for a session that is not the athlete's is the same 404 as a missing
 //     session and writes nothing; every reader shows a log only while the session is still the
 //     log's athlete's;
-//   * a moved session: the new owner's first save answers exactly as any first save, never revealing
-//     the earlier athlete's hidden words, and they are never shown to anyone;
+//   * a moved session: the new owner's save writes only their own row and answers as any first
+//     save; the first athlete's words stay, shown to no one while the session is not theirs, and
+//     shown to them again when it is moved back;
 //   * absent stays absent, and nothing derived goes out.
 // It never connects to production or staging.
 
@@ -581,7 +582,7 @@ describe('a session that moves to another athlete', () => {
     expect(sessionIds(await callAthleteGet(AS_A))).toEqual([SESSION_A]);
   });
 
-  test("the new owner's first save answers exactly as any first save and never shows the earlier words", async () => {
+  test("the new owner's save writes only their own row; both logs stand, each seen only by its owner", async () => {
     const client = await useFreshDatabase('log_routes_moved_save');
     // Control: a first save on a session that never had a log.
     const control = await callAthletePost(AS_B, { session_id: SESSION_B, session_quality: 3 });
@@ -590,36 +591,44 @@ describe('a session that moves to another athlete', () => {
     await moveSession(client, SESSION_A, ATHLETE_B);
     const moved = await callAthletePost(AS_B, { session_id: SESSION_A, session_quality: 3 });
 
+    // Answered exactly as any first save: nothing says another log is there.
     expect(moved.status).toBe(control.status);
     expect(moved.status).toBe(200);
     expect(Object.keys(moved.body)).toEqual(Object.keys(control.body));
     const log = moved.body.log as Record<string, unknown>;
     expect(Object.keys(log).sort()).toEqual(LOG_KEYS);
     expect(log).toMatchObject({ session_id: SESSION_A, session_quality: 3, first_technical_failure: null, next_training_adjustment: null });
-    // A fresh log: its created_at is this save's, not the earlier athlete's.
     expect(log.created_at).toBe(log.updated_at);
-    expect(log.created_at).not.toBe('2026-12-10T20:00:00.000Z');
     expect(JSON.stringify(moved.body)).not.toMatch(/feet crossed|slow down/);
 
-    // The earlier words are gone from the table, and nobody reads them.
-    expect((await storedLogs(client)).filter((row) => row.session_id === SESSION_A)).toEqual([{
-      organization_id: ORG, session_id: SESSION_A, athlete_id: ATHLETE_B,
-      session_quality: 3, first_technical_failure: null, next_training_adjustment: null,
-    }]);
-    expect(sessionIds(await callAthleteGet(AS_B))).toEqual([SESSION_A, SESSION_B]);
+    // Both logs stand, each under its own author: the first athlete's words are untouched.
+    expect((await storedLogs(client)).filter((row) => row.session_id === SESSION_A)).toEqual([
+      { organization_id: ORG, session_id: SESSION_A, athlete_id: ATHLETE_A,
+        session_quality: 1, first_technical_failure: 'feet crossed', next_training_adjustment: 'slow down' },
+      { organization_id: ORG, session_id: SESSION_A, athlete_id: ATHLETE_B,
+        session_quality: 3, first_technical_failure: null, next_training_adjustment: null },
+    ]);
+    // While the session is B's: B and staff see B's log under B; nobody sees A's.
+    const asB = await callAthleteGet(AS_B);
+    expect(sessionIds(asB)).toEqual([SESSION_A, SESSION_B]);
+    expect(JSON.stringify(asB.body)).not.toMatch(/feet crossed|slow down/);
     expect(sessionIds(await callAthleteGet(AS_A))).toEqual([]);
     expect(sessionIds(await callCoachGet(COACH, ATHLETE_A))).toEqual([]);
     expect(sessionIds(await callCoachGet(COACH, ATHLETE_B))).toEqual([SESSION_A, SESSION_B]);
-
-    // Audit: the hidden log's removal by ids only, then the new owner's create.
-    const audit = (await auditRows(client)).filter((row) => row.entity_id === SESSION_A);
-    expect(audit).toEqual([
-      { event_type: 'update', actor_role: 'athlete', entity_type: 'athlete_session_log', entity_id: SESSION_A,
-        details: { session_id: SESSION_A, athlete_id: ATHLETE_A, removed: true, reason: 'session_moved_to_another_athlete' } },
+    // Audit: only the saver's own create; nothing about A's log.
+    expect((await auditRows(client)).filter((row) => row.entity_id === SESSION_A)).toEqual([
       { event_type: 'create', actor_role: 'athlete', entity_type: 'athlete_session_log', entity_id: SESSION_A,
         details: { session_id: SESSION_A, athlete_id: ATHLETE_B } },
     ]);
-    expect(JSON.stringify(audit)).not.toMatch(/feet crossed|slow down/);
+
+    // Moved back: A sees their own log again, as written; B no longer sees theirs.
+    await moveSession(client, SESSION_A, ATHLETE_A);
+    const asA = await callAthleteGet(AS_A);
+    expect(asA.body.logs).toEqual([expect.objectContaining({
+      session_id: SESSION_A, session_quality: 1, first_technical_failure: 'feet crossed', next_training_adjustment: 'slow down',
+    })]);
+    expect(sessionIds(await callAthleteGet(AS_B))).toEqual([SESSION_B]);
+    expect(sessionIds(await callCoachGet(ORG_ADMIN, ATHLETE_A))).toEqual([SESSION_A]);
   });
 
   test('nothing is changed when the new owner sends a bad body after a move', async () => {

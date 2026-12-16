@@ -32,19 +32,13 @@ import { NotFoundError } from './errors';
  * share-locked so it cannot move to another athlete until the write commits. A session that is not
  * the athlete's is refused exactly as a session that does not exist.
  *
- * A MOVED SESSION. A session can be moved to another athlete (entities.ts writeSessionRow). Every
- * reader here shows a log only while sessions.athlete_id still equals the log's athlete_id, so the
- * first athlete's words never show under the second, as session_staff_notes and
- * independent_executions do. The one-log-per-session key would then refuse the new owner's log while
- * the old one stands. A refusal would itself tell the new owner that someone else's words sit on
- * their session, so it is not refused: inside the same transaction the hidden log of the earlier
- * athlete is deleted and the new owner's log is written, and the answer is the same as for any first
- * save. The deleted log could not be read by anyone while the session stayed moved; deleting it is
- * the same outcome the keys already give when the new owner is purged (#2822's pairing note). Its
- * removal is recorded in the audit log by ids only: an admin reading the audit log can see that
- * the earlier athlete's log on that session was removed, never its words. Whether to delete it or
- * to re-key the table so both logs stand is asked of App Overwatch on this PR (plan section 3 says
- * one row per athlete per session; #2822's key gives one per session).
+ * A MOVED SESSION. A session can be moved to another athlete (entities.ts writeSessionRow). The table
+ * holds one log per athlete per session (key (organization_id, session_id, athlete_id), re-keyed by
+ * NUTRI-1 PR 3b on App Overwatch's answer on #2824), so a save writes only the saver's own row and
+ * never touches another athlete's words. Every reader here shows a log only while
+ * sessions.athlete_id still equals the log's athlete_id, as session_staff_notes and
+ * independent_executions do: after a move, each athlete sees nothing of the other's log, and
+ * moving the session back shows the first athlete's log again.
  *
  * The athlete's deleted_at check and the FOR SHARE locks below cover the race with a soft delete or
  * a move that lands between the route's gate and this write; the route gate refuses a deleted
@@ -192,44 +186,24 @@ export async function saveOwnSessionLog(
     );
     if (!session.rows[0]) throw noSuchSession();
 
-    const existing = await client.query<{ athlete_id: string }>(
-      `select athlete_id from pilot.athlete_session_logs
-        where organization_id = $1 and session_id = $2
+    // Only this athlete's own row on this session; FOR UPDATE so a racing save waits.
+    const existing = await client.query<{ created_at: Date }>(
+      `select created_at from pilot.athlete_session_logs
+        where organization_id = $1 and session_id = $2 and athlete_id = $3
           for update`,
-      [organizationId, sessionId],
+      [organizationId, sessionId, athleteId],
     );
-    const earlier = existing.rows[0];
-    if (earlier && earlier.athlete_id !== athleteId) {
-      // The hidden log of the athlete this session belonged to before it moved (see the header).
-      await client.query(
-        `delete from pilot.athlete_session_logs
-          where organization_id = $1 and session_id = $2 and athlete_id = $3`,
-        [organizationId, sessionId, earlier.athlete_id],
-      );
-      await writePilotAuditEvent({
-        // The audit vocabulary has no 'delete'; a staff note's removal is recorded as 'update' too.
-        event_type: 'update',
-        actor_account_id: actor.accountId,
-        actor_role: actor.role,
-        organization_id: organizationId,
-        entity_type: AUDIT_ENTITY,
-        entity_id: sessionId,
-        details: { session_id: sessionId, athlete_id: earlier.athlete_id, removed: true, reason: 'session_moved_to_another_athlete' },
-        shadow_mirror: false,
-      }, client);
-    }
 
     const saved = await client.query<Omit<SessionLog, 'session_date'>>(
       `insert into pilot.athlete_session_logs as l
          (organization_id, session_id, athlete_id, session_quality, first_technical_failure,
           next_training_adjustment, created_at, updated_at)
        values ($1, $2, $3, $4, $5, $6, $7, $7)
-       on conflict (organization_id, session_id) do update
+       on conflict (organization_id, session_id, athlete_id) do update
          set session_quality = excluded.session_quality,
              first_technical_failure = excluded.first_technical_failure,
              next_training_adjustment = excluded.next_training_adjustment,
              updated_at = excluded.updated_at
-         where l.athlete_id = excluded.athlete_id
        returning l.session_id, l.session_quality, l.first_technical_failure, l.next_training_adjustment,
                  l.created_at, l.updated_at`,
       [
@@ -241,7 +215,7 @@ export async function saveOwnSessionLog(
     if (!row) throw new Error('Athlete session log upsert returned no row');
 
     await writePilotAuditEvent({
-      event_type: earlier && earlier.athlete_id === athleteId ? 'update' : 'create',
+      event_type: existing.rows[0] ? 'update' : 'create',
       actor_account_id: actor.accountId,
       actor_role: actor.role,
       organization_id: organizationId,

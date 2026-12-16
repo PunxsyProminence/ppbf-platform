@@ -2824,7 +2824,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Saves the athlete's own after-training log for one of their own sessions (session_id in the body; athlete_id and organization_id never taken from it). The session must be the athlete's, checked inside the write transaction with the session row share-locked; otherwise 404. A hidden log left by an earlier athlete of a moved session is replaced without saying so. One audit row by ids only, shadow_mirror false.",
+    "notes": "Saves the athlete's own after-training log for one of their own sessions (session_id in the body; athlete_id and organization_id never taken from it). The session must be the athlete's, checked inside the write transaction with the session row share-locked; otherwise 404. A save writes only the saver's own row (one log per athlete per session); another athlete's log on a moved session is never touched or shown. One audit row by ids only, shadow_mirror false.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
