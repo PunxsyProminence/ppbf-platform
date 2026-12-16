@@ -13,11 +13,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { FIELD_TIERS } from './privacyTiers';
+
 const REPO_ROOT = path.resolve(__dirname, '../../../../..');
 const SCANNED_ROOTS = ['apps', 'packages', 'scripts', 'infra', '.github'];
 const SKIPPED_DIRS = new Set(['node_modules', '.next', 'coverage', 'dist', 'build', 'out', 'test-results', 'playwright-report']);
 const SOURCE = /\.(?:[cm]?[jt]sx?|sql|ps1|py|sh|ya?ml)$/;
 const TABLE = /athlete_session_logs\b/;
+
+/** The list as this guard was written (NUTRI-1 PR 3). Widening it must also change the claim. */
+const AS_WRITTEN = 7;
 
 /** The only files that may name the table. */
 export const MAY_NAME_THE_TABLE = new Set([
@@ -27,6 +32,7 @@ export const MAY_NAME_THE_TABLE = new Set([
   'apps/web/src/server/pilot/athleteSessionLogsNoReaderYet.test.ts',
   'apps/web/src/server/pilot/privacyTiers.ts',
   'apps/web/src/server/pilot/privacyTiers.test.ts',
+  'apps/web/src/server/pilot/profileIdentity.privacy.test.ts',
 ]);
 
 function sourceFiles(dir: string, out: string[] = []): string[] {
@@ -52,5 +58,27 @@ describe('pilot.athlete_session_logs has no reader yet', () => {
     expect(naming.filter((file) => !MAY_NAME_THE_TABLE.has(file))).toEqual([]);
     // Every listed file exists and names it, so the list cannot go stale and widen silently.
     expect([...MAY_NAME_THE_TABLE].filter((file) => !naming.includes(file))).toEqual([]);
+  });
+
+  it('the privacy registry rests on this guard exactly while the list is as written', () => {
+    // When a reader is added (plan PR 4), MAY_NAME_THE_TABLE grows. Then the registry must stop
+    // saying nothing reads the table and name the reader's own gate, or this fails.
+    const entries = Object.entries(FIELD_TIERS).filter(([field]) => field.startsWith('athlete_session_logs.'));
+    expect(entries.map(([field]) => field).sort()).toEqual([
+      'athlete_session_logs.first_technical_failure',
+      'athlete_session_logs.next_training_adjustment',
+      'athlete_session_logs.session_quality',
+    ]);
+    for (const [field, entry] of entries) {
+      expect({ field, tier: entry.tier }).toEqual({ field, tier: 'athlete_record' });
+      if (MAY_NAME_THE_TABLE.size === AS_WRITTEN) {
+        expect({ field, enforcedBy: entry.enforcedBy })
+          .toEqual({ field, enforcedBy: ['athleteSessionLogsNoReaderYet.test.ts#MAY_NAME_THE_TABLE'] });
+      } else {
+        expect({ field, saysUnread: (entry.note ?? '').includes('NO CODE READS IT YET') })
+          .toEqual({ field, saysUnread: false });
+        expect({ field, onlyThisGuard: entry.enforcedBy.length === 1 }).toEqual({ field, onlyThisGuard: false });
+      }
+    }
   });
 });

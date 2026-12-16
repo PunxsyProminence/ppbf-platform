@@ -32,8 +32,9 @@ function constraintIs(name, contype, definition) {
     )`;
 }
 
-// A column of exactly this type and nullability, with no default: the migration invents no value
-// for a row that did not report one, and no time for a row the writer did not stamp.
+// A column of exactly this type and nullability, with no default and the type's own collation: the
+// migration invents no value for a row that did not report one, and no time for a row the writer
+// did not stamp.
 function columnIs(column, type, notNull) {
   return `exists (
       select 1 from pg_attribute a
@@ -41,11 +42,12 @@ function columnIs(column, type, notNull) {
          and a.attname = '${column}' and a.attnum > 0 and not a.attisdropped
          and format_type(a.atttypid, a.atttypmod) = '${type}'
          and a.attnotnull = ${notNull ? 'true' : 'false'} and not a.atthasdef
+         and a.attcollation = (select t.typcollation from pg_type t where t.oid = a.atttypid)
     )`;
 }
 
-// An index by name on its table, over exactly these columns in this order, unique or not, valid,
-// and not partial or on expressions.
+// An index by name on its table: a plain btree over exactly these columns in this order, every
+// column ascending with nulls last, unique or not, valid, and not partial or on expressions.
 function indexIs(name, table, unique, columns) {
   return `exists (
       select 1 from pg_index i
@@ -54,6 +56,8 @@ function indexIs(name, table, unique, columns) {
          and i.indrelid = to_regclass('${table}')
          and i.indisunique = ${unique ? 'true' : 'false'} and i.indisvalid
          and i.indpred is null and i.indexprs is null
+         and c.relam = (select am.oid from pg_am am where am.amname = 'btree')
+         and not exists (select 1 from unnest(i.indoption::int2[]) o(flag) where o.flag <> 0)
          and array(select a.attname::text from unnest(i.indkey) with ordinality k(attnum, n)
                      join pg_attribute a on a.attrelid = i.indrelid and a.attnum = k.attnum
                     order by k.n)
@@ -103,21 +107,28 @@ const READINESS_QUERY = `
     ${indexIs('idx_athlete_session_logs_athlete', TABLE, false,
       ['organization_id', 'athlete_id'])} as athlete_index_ready,
     (
-      -- This file must not disturb pilot.sessions' own key.
+      -- This file must not disturb pilot.sessions' own key, on its own two columns.
       select count(*) = 1 from pg_constraint
        where conrelid = to_regclass('pilot.sessions') and conname = 'pilot_sessions_pk' and contype = 'p'
+         and pg_get_constraintdef(oid) = 'PRIMARY KEY (organization_id, session_id)'
     ) as sessions_key_intact
 `;
 
 export async function applyMigrationTransaction(client, sql) {
   await client.query('BEGIN');
   try {
-    // The unique index on pilot.sessions takes a lock that holds session writes while it builds.
-    // Rather than queue behind a long transaction (and hold up every check-out behind this one),
-    // give up and let the operator re-run in a quieter moment. Nothing is half-applied: it is one
-    // transaction.
+    // The unique index on pilot.sessions takes a SHARE lock that holds session writes while it
+    // builds, and `create unique index if not exists` takes that lock before it finds the index
+    // already there, so every re-run in a release asks for it too. Rather than queue behind a long
+    // transaction (and hold up every check-out behind this one), give up and let the operator
+    // re-run in a quieter moment. Nothing is half-applied: it is one transaction.
     await client.query("set local lock_timeout = '10s'");
     await client.query(sql);
+    // pg_get_constraintdef leaves out `pilot.` on a foreign key's target when pilot is on the
+    // search_path, as it is on the deployed databases. Read the definitions with only the catalog
+    // on the path, so the printed text is the same everywhere. `set local` ends with the
+    // transaction: the caller's search_path is left as it was.
+    await client.query('set local search_path to pg_catalog');
     const readiness = await client.query(READINESS_QUERY);
     const row = readiness.rows[0];
     const missing = row ? Object.entries(row).filter(([, value]) => value !== true).map(([key]) => key) : ['readiness'];

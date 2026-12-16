@@ -489,7 +489,8 @@ describe('athlete session logs migration (NUTRI-1 PR 3)', () => {
     for (const word of [
       'drop', 'truncate', 'delete', 'update', 'insert', 'rename', 'default', 'grant', 'revoke', 'policy',
       'owner', 'security', 'view', 'trigger', 'function', 'execute', 'perform', 'begin;', 'commit', 'rollback',
-      'alter column', 'not valid', 'comment on table', 'set null', 'restrict', 'concurrently',
+      'alter column', 'not valid', 'comment on table', 'set null', 'restrict', 'concurrently', 'cascade',
+      'add column',
     ]) {
       // Whole words only: updated_at is a column name, not an update.
       const found = new RegExp(`(^|[^a-z_])${word.replace(/[$;]/g, '\\$&')}($|[^a-z_])`).test(scanned);
@@ -564,8 +565,14 @@ describe('athlete session logs migration (NUTRI-1 PR 3)', () => {
       alter table ${T} add constraint ${SESSION_FK} foreign key (organization_id, session_id, athlete_id)
         references pilot.sessions (organization_id, session_id, athlete_id) on delete cascade`],
     ['athlete_index_ready', `drop index pilot.${ATHLETE_INDEX}; create index ${ATHLETE_INDEX} on ${T} (athlete_id)`],
+    // The right columns under the right name, but not a plain ascending btree.
+    ['athlete_index_ready', `drop index pilot.${ATHLETE_INDEX}; create index ${ATHLETE_INDEX} on ${T} using brin (organization_id, athlete_id)`],
+    ['athlete_index_ready', `drop index pilot.${ATHLETE_INDEX}; create index ${ATHLETE_INDEX} on ${T} (organization_id desc, athlete_id)`],
+    ['first_technical_failure_column_ready', `alter table ${T} alter column first_technical_failure type text collate "C"`],
     ['sessions_key_intact', `alter table pilot.sessions drop constraint pilot_sessions_pk cascade;
       alter table pilot.sessions add constraint pilot_sessions_pk unique (organization_id, session_id)`],
+    ['sessions_key_intact', `alter table pilot.sessions drop constraint pilot_sessions_pk cascade;
+      alter table pilot.sessions add constraint pilot_sessions_pk primary key (organization_id, session_id, date)`],
   ];
 
   test('each readiness probe refuses its own object when it alone is wrong', async () => {
@@ -577,6 +584,21 @@ describe('athlete session logs migration (NUTRI-1 PR 3)', () => {
       }
       // And the database those attempts rolled back from is still ready.
       await applyRunner(client, migrationSql);
+    } finally {
+      await client.end();
+    }
+  });
+
+  // Review finding: pg_get_constraintdef leaves out `pilot.` on a foreign key's target while pilot
+  // is on the search_path, as on the deployed databases (coachDoctrine.pg.test.ts, Codex on #2480).
+  test("the runner applies and re-applies when the connection's search_path holds pilot", async () => {
+    const client = await freshDatabase('logs_search_path');
+    try {
+      await client.query('set search_path = pilot, public');
+      await expect(applyRunner(client, migrationSql)).resolves.toBeUndefined();
+      await expect(applyRunner(client, migrationSql)).resolves.toBeUndefined();
+      // set local ends with the transaction: the caller's search_path is left as it was.
+      expect((await client.query('show search_path')).rows[0].search_path).toBe('pilot, public');
     } finally {
       await client.end();
     }
