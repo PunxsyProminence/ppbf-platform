@@ -29,6 +29,7 @@ import { clearRoleSession } from './roleSession';
 import { setGymTabletMark } from '@/src/lib/gymTabletMark';
 import { leaveForLogin } from '@/src/lib/signOut';
 import { resetTabletSignOutForTests } from './TabletIdleSignOut';
+import { useArrivalShown } from './TabletArrival';
 import type { FightCardPayload } from './profileClient';
 import { SPARRING_SYMPTOM_QUESTION } from '@/src/shared/sparringSymptoms';
 
@@ -7989,6 +7990,29 @@ describe('arrival mode on a gym tablet (ARRIVAL-1 PR d)', () => {
     act(() => { setGymTabletMark(false); });
     expectWholePage();
     expect(profileReads()).toBe(1);
+  });
+
+  /* The shell's "OPEN SHADOW CHAT" (RoleStandaloneView) reads this: left out
+     while arrival mode is on screen, there on every other tab and device. */
+  function ShellButton() {
+    return <p data-testid="shell-shadow">{useArrivalShown() ? 'left out' : 'shown'}</p>;
+  }
+  const shellButton = () => screen.getByTestId('shell-shadow').textContent;
+
+  test('the shell\'s SHADOW chat button is left out in arrival mode only', async () => {
+    setGymTabletMark(true);
+    render(<ShellButton />);
+    await renderAsOpened();
+    expect(shellButton()).toBe('left out');
+    fireEvent.click(screen.getByRole('button', { name: 'Report pain or soreness' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Dashboard' }).getAttribute('aria-current')).toBe('page'));
+    expect(shellButton()).toBe('shown');
+  });
+
+  test('an unmarked device keeps the shell\'s SHADOW chat button', async () => {
+    render(<ShellButton />);
+    await renderAsOpened();
+    expect(shellButton()).toBe('shown');
   });
 
   test('Report pain opens the whole Dashboard, and the name, "Not you?" and Done stay on screen', async () => {

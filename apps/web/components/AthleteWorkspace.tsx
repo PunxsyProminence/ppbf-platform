@@ -38,7 +38,7 @@ import ShadowChatButton from './ShadowChatButton';
 import { observationsForAthlete, reviewStateLine } from './shadowObservationsForAthlete';
 import AthleteCorner from './AthleteCorner';
 import AthleteArrivalSteps, { type ArrivalStepsDone } from './AthleteArrivalSteps';
-import { TabletDoneBar, TabletWho, useGymTabletMarked } from './TabletArrival';
+import { TabletDoneBar, TabletWho, useGymTabletMarked, useShowArrival } from './TabletArrival';
 import type { FightCardPayload } from './profileClient';
 import ThenAndNow from './ThenAndNow';
 import FromYourCoach from './FromYourCoach';
@@ -3804,6 +3804,8 @@ export default function AthleteWorkspace() {
      the Dashboard -- never leaves this athlete's page without a way out. Every
      other tab is otherwise unchanged, and an unmarked device entirely. */
   const tabletArrival = tabletMarked && arrivalOrder;
+  // The shell's "OPEN SHADOW CHAT" is left out while arrival mode is on screen.
+  useShowArrival(tabletArrival);
   const imHere = <ImHereCard {...imHereState} />;
   /* The arrival steps' marks (ARRIVAL-1 PR c), each from a read this page
      already makes, and only from a record in hand: a read still loading or

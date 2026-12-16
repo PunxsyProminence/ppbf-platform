@@ -1,6 +1,6 @@
 'use client';
 
-import { useSyncExternalStore } from 'react';
+import { useLayoutEffect, useSyncExternalStore } from 'react';
 
 import { startTabletSignOut } from './TabletIdleSignOut';
 import { isGymTabletMarked, subscribeGymTabletMark } from '@/src/lib/gymTabletMark';
@@ -34,6 +34,33 @@ import { isGymTabletMarked, subscribeGymTabletMark } from '@/src/lib/gymTabletMa
 
 export function useGymTabletMarked(): boolean {
   return useSyncExternalStore(subscribeGymTabletMark, isGymTabletMarked, () => false);
+}
+
+/* ARRIVAL MODE, TOLD TO THE SHELL (App Overwatch, answer A on #2813).
+   RoleStandaloneView draws "OPEN SHADOW CHAT" above every role's page. On a
+   gym tablet's arrival screen it is left out. The workspace says when arrival
+   mode is on screen (useShowArrival), and the shell reads it (useArrivalShown).
+   Everywhere else the button stays where it is, as it is. Set before paint,
+   and cleared when the workspace leaves. */
+let arrivalShown = false;
+const arrivalListeners = new Set<() => void>();
+function setArrivalShown(next: boolean): void {
+  if (arrivalShown === next) return;
+  arrivalShown = next;
+  for (const listener of arrivalListeners) listener();
+}
+function subscribeArrivalShown(listener: () => void): () => void {
+  arrivalListeners.add(listener);
+  return () => arrivalListeners.delete(listener);
+}
+export function useArrivalShown(): boolean {
+  return useSyncExternalStore(subscribeArrivalShown, () => arrivalShown, () => false);
+}
+export function useShowArrival(shown: boolean): void {
+  useLayoutEffect(() => {
+    setArrivalShown(shown);
+    return () => setArrivalShown(false);
+  }, [shown]);
 }
 
 /** The athlete's name, from the fight card's read, and "Not you?". */

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useSyncExternalStore, type ReactNode } from 'react';
 import RoleSessionGate from './RoleSessionGate';
 import ShadowChatButton from './ShadowChatButton';
+import { useArrivalShown } from './TabletArrival';
 import { BUILDING } from './buildingMap';
 import { canUseOperationsHub } from './operationsAccess';
 import { getRoleSessionSnapshot, subscribeRoleSession } from './roleSession';
@@ -191,6 +192,8 @@ export default function RoleStandaloneView({
   const viewerRole = session?.role ?? null;
   // The page's name for SHADOW's context. A door that is a card (the /profile
   // door) shows the gym's name, which its page passes as roleLabel (lane W4-9, RN-3).
+  // Not on a gym tablet's arrival screen (ARRIVAL-1 PR d, TabletArrival.tsx).
+  const arrivalShown = useArrivalShown();
   const shadowContext = DOOR_LABEL_KEY[routeLabel]
     ? roleLabel
     : BUILDING.find((door) => door.href === routeLabel)?.label ?? roleLabel;
@@ -321,9 +324,11 @@ export default function RoleStandaloneView({
         )}
 
         <section className="mx-auto w-full max-w-[1600px] p-[var(--s4)] sm:p-[var(--s5)] md:p-[var(--s6)]">
-          <div className="mb-[var(--s4)] flex justify-end sm:mb-[var(--s5)]">
-            <ShadowChatButton context={shadowContext} />
-          </div>
+          {arrivalShown ? null : (
+            <div className="mb-[var(--s4)] flex justify-end sm:mb-[var(--s5)]">
+              <ShadowChatButton context={shadowContext} />
+            </div>
+          )}
           {children}
         </section>
       </main>
