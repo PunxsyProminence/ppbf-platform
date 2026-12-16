@@ -16,6 +16,7 @@ import '@testing-library/jest-dom';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import CoachWorkoutTemplatesPage from './page';
+import { AI_DRAFT_MARK } from '@/src/lib/sessionScriptWords';
 import type { ClubRole } from '@/components/roleRoutes';
 
 const capturedRoles: ClubRole[][] = [];
@@ -145,8 +146,12 @@ describe('coach workout templates page', () => {
     fireEvent.click(await screen.findByRole('button', { name: /open template/i }));
 
     expect(await screen.findByText('Rope intervals')).toBeInTheDocument();
-    expect(screen.getByText('warmup')).toBeInTheDocument();
+    // The block is named where it changes (RH-1 PR b, a named UI change: it was a plaque on each step).
+    expect(screen.getByRole('heading', { level: 4, name: 'Warm-up' })).toBeInTheDocument();
     expect(screen.getByText('10 min')).toBeInTheDocument();
+    // The scale and the step note are under "Do it" (RH-1 PR b): the step starts closed.
+    expect(screen.queryByText('Scale B')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Do it: Step 1, Rope intervals' }));
     expect(screen.getByText('Scale B')).toBeInTheDocument();
     expect(screen.getByText(/Feet quiet, breathing loud/)).toBeInTheDocument();
     // The step note is labelled for who reads it: coaches (STEPNOTE-1, 31E-F1).
@@ -186,6 +191,9 @@ describe('coach workout templates page', () => {
     fireEvent.click(await screen.findByRole('button', { name: /open template/i }));
 
     const spar = (await screen.findByText('Technical sparring')).closest('li') as HTMLElement;
+    // Under "Fix it, scale it" (RH-1 PR b): the step starts closed.
+    expect(spar).not.toHaveTextContent('Sheet says');
+    fireEvent.click(within(spar).getByRole('button', { name: /^Fix it, scale it:/ }));
     expect(spar).toHaveTextContent('Sheet says 20 min (information; not timed or issued)');
     // Not shown as the item's own minutes, and not as an alert.
     expect(spar).not.toHaveTextContent(/(^|[^s] )20 min,/);
@@ -214,9 +222,12 @@ describe('coach workout templates page', () => {
     fireEvent.click(await screen.findByRole('button', { name: /open template/i }));
 
     const sheet = (await screen.findByRole('heading', { name: '4:00–4:05 Jump Rope / Boxer Bounce' })).closest('li') as HTMLElement;
+    // The sheet's fields are under "Fix it, scale it", the drill's text under "Do it" (RH-1 PR b).
+    fireEvent.click(within(sheet).getByRole('button', { name: /^Fix it, scale it:/ }));
     expect(within(sheet).getByText('From the sheet')).toBeInTheDocument();
     expect(sheet).toHaveTextContent('Jump rope or boxer bounce.');
     const both = screen.getByRole('heading', { name: 'Sprint Interval Drill' }).closest('li') as HTMLElement;
+    fireEvent.click(within(both).getByRole('button', { name: /^Do it:/ }));
     expect(both).toHaveTextContent('4–6 × 30 s maximal');
     // Nothing to name it by: still shown, never dropped.
     expect(screen.getByRole('heading', { name: 'Unnamed drill' })).toBeInTheDocument();
@@ -241,7 +252,7 @@ describe('coach workout templates page', () => {
     await screen.findByRole('heading', { name: 'Main set' });
 
     const list = screen.getByRole('heading', { name: 'Warm-up rounds' }).closest('ol') as HTMLElement;
-    expect(within(list).getAllByRole('heading', { level: 4 }).map((heading) => heading.textContent))
+    expect(within(list).getAllByRole('heading', { level: 5 }).map((heading) => heading.textContent))
       .toEqual(['Warm-up rounds', 'Fresh technical check', 'Main set']);
     // Each card keeps the template's own step number, the number a refused step and the edit form use.
     expect(within(list).getAllByText(/^Step \d+$/).map((label) => label.textContent)).toEqual(['Step 1', 'Step 3', 'Step 2']);
@@ -2955,5 +2966,160 @@ describe('Looks right on the opened template (lane ED-UI PR4)', () => {
     await open();
     fireEvent.click(pressFor('Intent')!);
     expect(await screen.findByText(/It is not known whether this change was saved\./)).toBeInTheDocument();
+  });
+});
+
+// Lane RH-1 PR b: each step starts closed and opens in place, level by level, as on the Floor. The closed
+// lines come with the detail read (closed_cards, coach and organization admin only); "Do it" reads the item's
+// own drill version once, from the coach's drill read.
+describe('RH-1 PR b: the steps open level by level', () => {
+  const JAB = {
+    organization_id: 'org-1', drill_id: 'dl-jab-v1', lineage_id: 'lin-jab', version: 1, supersedes_drill_id: null, superseded_at: null,
+    name: 'Jab return v1', discipline: 'boxing', category: 'striking', difficulty: 'fundamentals', skill_id: 'SK-JAB-01',
+    target_behavior: '', purpose: 'Return the hand to guard.', standard_setup: 'Partners at technical distance.',
+    execution: 'Jab at the mitt.\n\nReturn the hand to the chin.', what_good_looks_like: 'Hand back before the next beat',
+    what_bad_looks_like: 'Hand drops on the way back', common_errors: 'Pawing the jab', corrections: '', transfer: '',
+    exit_condition: '', correction_path: '', contact_level: 'light_technical', equipment_needed: 'focus mitts',
+    requires_coach_authorization: true, content_class: 'COACHING CRAFT', source_ref: null, grounding_claim_ids: [],
+    field_provenance: 'PPBF source manual v3', active: true, created_by_account_id: null, created_by_role: null,
+    created_at: '2026-09-16T00:00:00.000Z', updated_at: '2026-09-16T00:00:00.000Z',
+    scale_levels: [], cues: [], secondary_skills: [],
+    universal_stop_rules: [{ organization_id: 'org-1', universal_rule_id: 'u-1', lineage_id: 'u-1', version: 1, ordinal: 1, condition_text: 'Gym re-warm before sparring.', rule_kind: 'warmup_decay', applies_to_contact_levels: null, origin: 'universal' }],
+    stop_rules: [
+      { organization_id: 'org-1', stop_rule_id: 'st-1', drill_id: 'dl-jab-v1', ordinal: 1, condition_text: '[A2-070] Stop when the hand stops coming home.', scope: 'drill_specific', rule_kind: 'technique_degradation', origin: 'drill' },
+      { organization_id: 'org-1', stop_rule_id: 'st-2', drill_id: 'dl-jab-v1', ordinal: 2, condition_text: 'Stop the set when the jab stops sharpening.', scope: 'drill_specific', rule_kind: 'warmup_decay', origin: 'drill' },
+    ],
+    field_drafts: { purpose: true, stop_rules: true, labelled: true, scale_levels: {} },
+  };
+  const DRILL_ITEM = item({
+    item_id: 'wti-jab', ordinal: 1, block: 'skill_work', drill_id: 'dl-jab-v1', head_drill_id: 'dl-jab-v2', head_drill_name: 'Jab return',
+    drill_name: 'Jab return v1', uses_older_drill_version: true, free_text_drill: '3 x 2 min', scale_level: null,
+    duration_minutes: 6, contact_level: 'light_technical', coach_note: 'Call the return.', details: { duration_minutes: 8 },
+  });
+  const TYPED_ITEM = item({ item_id: 'wti-rope', ordinal: 2, block: 'skill_work', contact_level: 'none', coach_note: null, scale_level: null, details: {} });
+  const CLOSED = {
+    cards: { 'dl-jab-v1': { contact_level: 'light_technical', requires_coach_authorization: true, stop_rules: ['[A2-070] Stop when the hand stops coming home.'], readiness_at_top: false, scale_levels: [], level_three_text: true, stop_rules_draft: true } },
+    top: { every_drill: [{ text: 'Stop on any sign of a head injury.', contact_levels: null }], before_contact: [] },
+  };
+
+  function serve(options: { closed?: unknown; drill?: () => Response } = {}) {
+    return mockFetch((url) => {
+      if (url.includes('/api/pilot/drill-library')) return options.drill ? options.drill() : jsonResponse({ drill: JAB });
+      if (url.includes('template_id=wt-2')) return jsonResponse({ template: CONDITIONING_ADV, items: [], closed_cards: CLOSED });
+      if (url.includes('template_id')) {
+        return jsonResponse({ template: BOXING_FUNDAMENTALS, items: [DRILL_ITEM, TYPED_ITEM], closed_cards: 'closed' in options ? options.closed : CLOSED });
+      }
+      if (url.includes('/api/pilot/coach/athletes')) return jsonResponse({ ok: true, items: [] });
+      return jsonResponse({ templates: [BOXING_FUNDAMENTALS, CONDITIONING_ADV] });
+    });
+  }
+  const drillReads = (fetchMock: jest.Mock) => fetchMock.mock.calls.filter(([url]) => String(url).includes('/api/pilot/drill-library'));
+  async function openTemplate() {
+    render(<CoachWorkoutTemplatesPage />);
+    fireEvent.click((await screen.findAllByRole('button', { name: /open template/i }))[0]);
+    return (await screen.findByRole('heading', { level: 5, name: 'Jab return' })).closest('li') as HTMLElement;
+  }
+
+  it('starts closed: the closed lines, the gym rules once above the list, and nothing read', async () => {
+    const fetchMock = serve();
+    const jab = await openTemplate();
+
+    expect(jab).toHaveTextContent('Step 1');
+    expect(jab).toHaveTextContent('6 min');
+    expect(jab).toHaveTextContent('Contact: Light technical');
+    expect(jab).toHaveTextContent('Uses an older drill version.');
+    expect(within(jab).getByText('Coach authorization required')).toBeInTheDocument();
+    // As the coach's drill read gives them: claim tags kept (Overwatch answer 1), with the AI-draft mark.
+    expect(jab).toHaveTextContent('[A2-070] Stop when the hand stops coming home.');
+    expect(jab).toHaveTextContent(`Stop rules◉${AI_DRAFT_MARK}`);
+    // Level 2 and 3 lines are not on the card face.
+    expect(jab).not.toHaveTextContent('3 x 2 min');
+    expect(jab).not.toHaveTextContent('Call the return.');
+    expect(jab).not.toHaveTextContent('Sheet says');
+    expect(screen.getAllByText('Stop on any sign of a head injury.')).toHaveLength(1);
+    expect(screen.getByRole('heading', { level: 4, name: 'Skill work' })).toBeInTheDocument();
+    expect(drillReads(fetchMock)).toHaveLength(0);
+  });
+
+  it('a typed step says "Contact level: not set", not its stored level', async () => {
+    serve();
+    await openTemplate();
+    const rope = screen.getByRole('heading', { level: 5, name: 'Rope intervals' }).closest('li') as HTMLElement;
+    expect(rope).toHaveTextContent('Contact level: not set');
+    expect(rope).not.toHaveTextContent('Contact: None');
+  });
+
+  it('"Do it" reads the item\'s own drill version once and says which version the step opens', async () => {
+    const fetchMock = serve();
+    const jab = await openTemplate();
+
+    fireEvent.click(within(jab).getByRole('button', { name: 'Do it: Step 1, Jab return' }));
+    expect(await within(jab).findByText('Jab at the mitt.')).toBeInTheDocument();
+    expect(String(drillReads(fetchMock)[0][0])).toContain('drill_id=dl-jab-v1');
+    expect(jab).toHaveTextContent('6 min: 3 x 2 min');
+    expect(jab).toHaveTextContent('Note for coaches: Call the return.');
+    expect(jab).toHaveTextContent('This step opens Jab return v1, the version it was written against. '
+      + 'Issuing gives the newest version when the gym runs it or can adopt it, and the workout is not issued, with this step named, when the gym retired it. '
+      + 'If the newest version is withdrawn or not ready, issuing gives an older version of it that the gym runs and this workout names, '
+      + 'and the workout is not issued, with this step named, when there is none.');
+    // The coach's draft marks ride along in level 2: the drill's own readiness line has one, the gym's none (as DrillDetail).
+    expect(within(jab).getAllByText(AI_DRAFT_MARK).length).toBeGreaterThan(1);
+    expect(within(jab).getByText('Stop the set when the jab stops sharpening.').closest('li')).toHaveTextContent(AI_DRAFT_MARK);
+    expect(within(jab).getByText('Gym re-warm before sparring.').closest('li')).not.toHaveTextContent(AI_DRAFT_MARK);
+
+    fireEvent.click(within(jab).getByRole('button', { name: 'Do it: Step 1, Jab return' }));
+    fireEvent.click(within(jab).getByRole('button', { name: 'Do it: Step 1, Jab return' }));
+    expect(drillReads(fetchMock)).toHaveLength(1);
+  });
+
+  it('a read that fails says so, and "Try again" reads again', async () => {
+    let fail = true;
+    const fetchMock = serve({ drill: () => (fail ? jsonResponse({}, false) : jsonResponse({ drill: JAB })) });
+    const jab = await openTemplate();
+
+    fireEvent.click(within(jab).getByRole('button', { name: 'Do it: Step 1, Jab return' }));
+    expect(await within(jab).findByText(/The drill did not load/)).toBeInTheDocument();
+    fail = false;
+    fireEvent.click(within(jab).getByRole('button', { name: 'Try again' }));
+    expect(await within(jab).findByText('Jab at the mitt.')).toBeInTheDocument();
+    expect(drillReads(fetchMock)).toHaveLength(2);
+  });
+
+  it('"Fix it, scale it" opens the drill\'s errors and the sheet\'s fields', async () => {
+    serve();
+    const jab = await openTemplate();
+
+    fireEvent.click(within(jab).getByRole('button', { name: 'Fix it, scale it: Step 1, Jab return' }));
+    expect(await within(jab).findByText('Pawing the jab')).toBeInTheDocument();
+    expect(jab).toHaveTextContent('Sheet says 8 min (information; not timed or issued)');
+  });
+
+  it('closed lines not read: each drill step and the top say so', async () => {
+    serve({ closed: null });
+    const jab = await openTemplate();
+    expect(jab).toHaveTextContent('The stop rules for this drill, and whether it needs coach authorization, could not be read.');
+    expect(jab).not.toHaveTextContent('Ask your coach');
+    expect(screen.getByText('The stop rules for every drill could not be read.')).toBeInTheDocument();
+  });
+
+  it('an open step stays open across a re-open of the same template and an edit\'s Cancel', async () => {
+    const fetchMock = serve();
+    let jab = await openTemplate();
+    fireEvent.click(within(jab).getByRole('button', { name: 'Do it: Step 1, Jab return' }));
+    await within(jab).findByText('Jab at the mitt.');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit: Boxing Fundamentals 60' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    jab = (await screen.findByRole('heading', { level: 5, name: 'Jab return' })).closest('li') as HTMLElement;
+    expect(within(jab).getByText('Jab at the mitt.')).toBeInTheDocument();
+
+    // Another template, then this one again: the list unmounts in between.
+    fireEvent.click(screen.getByRole('button', { name: 'Open template' }));
+    await screen.findByText('This template has no items yet.');
+    expect(screen.queryByText('Jab at the mitt.')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Open template' }));
+    jab = (await screen.findByRole('heading', { level: 5, name: 'Jab return' })).closest('li') as HTMLElement;
+    expect(within(jab).getByText('Jab at the mitt.')).toBeInTheDocument();
+    expect(drillReads(fetchMock)).toHaveLength(1);
   });
 });

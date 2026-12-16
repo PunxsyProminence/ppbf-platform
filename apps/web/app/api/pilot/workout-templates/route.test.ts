@@ -8,6 +8,7 @@ import { COACHING_CONTENT_READER_ROLES } from '@/src/server/pilot/coachingConten
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { NotFoundError } from '@/src/server/pilot/errors';
 import { editWorkoutTemplate } from '@/src/server/pilot/workoutTemplateEdit';
+import { readTemplateClosedCards } from '@/src/server/pilot/drillClosedCard';
 import {
   getWorkoutTemplateWithItems,
   listUntestedTemplateDrills,
@@ -46,6 +47,9 @@ jest.mock('@/src/server/pilot/workoutTemplateEdit', () => {
   return { ...actual, editWorkoutTemplate: jest.fn() };
 });
 
+// Lane RH-1 PR b: each step's closed lines, read beside the plan for the full branch only.
+jest.mock('@/src/server/pilot/drillClosedCard', () => ({ readTemplateClosedCards: jest.fn() }));
+
 jest.mock('@/src/server/pilot/workoutTemplates', () => {
   const actual = jest.requireActual('@/src/server/pilot/workoutTemplates');
   return {
@@ -64,11 +68,14 @@ const mockDetail = getWorkoutTemplateWithItems as jest.Mock;
 const mockUntested = listUntestedTemplateDrills as jest.Mock;
 const mockPlan = planTemplateIssue as jest.Mock;
 const mockDrafts = readWorkoutTemplateFieldDrafts as jest.Mock;
+const mockClosed = readTemplateClosedCards as jest.Mock;
+const CLOSED_CARDS = { cards: {}, top: { every_drill: [{ text: 'Stop on any head injury.', contact_levels: null }], before_contact: [] } };
 // Lane ED-UI PR3: which shown fields are still AI drafts, for the staff mark (OW25-57: coaches and admins only).
 const FIELD_DRAFTS = { name: false, session_type: true, difficulty: null, age_band: false, duration_minutes: true, intent: true, requires_coach_authorization: false, coach_notes: null, items: true, labelled: true };
 beforeEach(() => {
   mockDrafts.mockResolvedValue(FIELD_DRAFTS);
   mockPlan.mockResolvedValue({ refused: [], untested: [] });
+  mockClosed.mockResolvedValue(CLOSED_CARDS);
 });
 
 afterEach(() => {
@@ -155,10 +162,38 @@ describe('the detail branch', () => {
       untested_drills: [],
       refused_drills: [],
       field_drafts: FIELD_DRAFTS,
+      closed_cards: CLOSED_CARDS,
     });
     expect(mockDetail).toHaveBeenCalledWith('org-1', 'tpl-1');
     expect(mockDrafts).toHaveBeenCalledWith('org-1', TEMPLATE);
     expect(mockList).not.toHaveBeenCalled();
+  });
+
+  // Lane RH-1 PR b: the closed lines are read for the items' own drill versions; typed items name none.
+  test('reads the closed lines of the drills the items name, once', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal());
+    mockDetail.mockResolvedValue({ template: TEMPLATE, items: [{ item_id: 'a', drill_id: 'dl-1' }, { item_id: 'b', drill_id: null }, { item_id: 'c', drill_id: 'dl-2' }] });
+
+    await GET(getRequest('template_id=tpl-1'));
+
+    expect(mockClosed).toHaveBeenCalledTimes(1);
+    expect(mockClosed).toHaveBeenCalledWith('org-1', ['dl-1', 'dl-2']);
+  });
+
+  test('a closed-line read that fails answers closed_cards null, and the rest of the detail stands', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal());
+    mockDetail.mockResolvedValue({ template: TEMPLATE, items: [{ item_id: 'item-1' }] });
+    mockClosed.mockRejectedValue(new Error('boom'));
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    const response = await GET(getRequest('template_id=tpl-1'));
+
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.closed_cards).toBeNull();
+    expect(body.field_drafts).toEqual(FIELD_DRAFTS);
+    expect(error).toHaveBeenCalledWith(expect.objectContaining({ event: 'workout-template-closed-cards-unreadable' }));
+    error.mockRestore();
   });
 
   test('a template that does not exist is a named 404, not an empty 200', async () => {
@@ -581,6 +616,9 @@ describe('what each reader receives', () => {
       expect(keysAtAnyDepth(body).has('field_drafts')).toBe(false);
       expect(text).not.toContain('field_drafts');
       expect(mockDrafts).not.toHaveBeenCalled();
+      // Nor the closed lines (lane RH-1 PR b): only those who issue get them, and they are not even read.
+      expect(text).not.toContain('closed_cards');
+      expect(mockClosed).not.toHaveBeenCalled();
     });
   });
 
@@ -601,8 +639,8 @@ describe('what each reader receives', () => {
 
       expect(response.status).toBe(200);
       const body = await response.json();
-      expect(body).toEqual({ ...STORED_DETAIL, untested_drills: UNTESTED, refused_drills: [], field_drafts: FIELD_DRAFTS });
-      expect(Object.keys(body)).toEqual(['template', 'items', 'coach_only_extra', 'untested_drills', 'refused_drills', 'field_drafts']);
+      expect(body).toEqual({ ...STORED_DETAIL, untested_drills: UNTESTED, refused_drills: [], field_drafts: FIELD_DRAFTS, closed_cards: CLOSED_CARDS });
+      expect(Object.keys(body)).toEqual(['template', 'items', 'coach_only_extra', 'untested_drills', 'refused_drills', 'field_drafts', 'closed_cards']);
       expect(mockDrafts).toHaveBeenCalledWith('org-1', STORED_DETAIL.template);
       // Read for the session gym, from the items this read returned, by the
       // one plan that answers both lists (lane TPLSPEED-1).

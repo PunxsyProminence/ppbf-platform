@@ -312,7 +312,7 @@ const FIELD_LABEL: Record<DrillMarkedField, string | null> = {
 };
 
 /** The 6e mark and words (sessionScriptWords.ts), beside one field: a draft, or not checked; nothing when not a draft. */
-function DraftMark({ state }: { state: boolean | null | undefined }) {
+export function DraftMark({ state }: { state: boolean | null | undefined }) {
   if (state === false) return null;
   if (state === true) return <span className="badge badge--filed ml-[var(--s2)]"><i aria-hidden="true">◉</i>{AI_DRAFT_MARK}</span>;
   // As 6e shows it: sentence case, the body face, weight and size (with the kiosk rise), also inside a label or
