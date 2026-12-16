@@ -1,21 +1,23 @@
 /** @jest-environment jsdom */
 /* Arrival mode on a gym tablet (ARRIVAL-1 PR d): the mark's reading and the
-   way out. What the workspace hides is pinned in athleteWorkspace.test.tsx. */
+   way out (the tablet's own sign-out, ROUND-62 F1). What the workspace hides
+   is pinned in athleteWorkspace.test.tsx. */
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import fs from 'fs';
 import path from 'path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-import { TabletDoneBar, TabletWho, useGymTabletMarked, useTabletLeave } from './TabletArrival';
+import { TabletDoneBar, TabletWho, useGymTabletMarked } from './TabletArrival';
+import { resetTabletSignOutForTests } from './TabletIdleSignOut';
 import { clearRoleSession } from './roleSession';
 import { markSessionBoundary, setGymTabletMark } from '@/src/lib/gymTabletMark';
-import { endThisSessionWithOutcome, leaveForLogin, SIGN_OUT_WORDS, type SignOutOutcome } from '@/src/lib/signOut';
+import { endThisSession, leaveForLogin } from '@/src/lib/signOut';
 
 const mockOrder: string[] = [];
 jest.mock('@/src/lib/signOut', () => ({
   ...jest.requireActual('@/src/lib/signOut'),
-  endThisSessionWithOutcome: jest.fn(),
+  endThisSession: jest.fn(),
   leaveForLogin: jest.fn(() => mockOrder.push('leave')),
 }));
 jest.mock('./roleSession', () => ({
@@ -29,94 +31,101 @@ jest.mock('@/src/lib/gymTabletMark', () => ({
 const mockRouter = { push: jest.fn(), replace: jest.fn(), refresh: jest.fn(), back: jest.fn() };
 jest.mock('next/navigation', () => ({ useRouter: () => mockRouter }));
 
-const mockEnd = endThisSessionWithOutcome as jest.Mock;
-let answer: (outcome: SignOutOutcome) => void = () => {};
+// The tablet's own sign-out cover (TabletIdleSignOut.tsx), and its words.
+const SIGNING_OUT = 'Signing out…';
+const KEEPS_TRYING = 'This tablet could not finish signing out. It keeps trying.';
+const cover = () => document.getElementById('gym-tablet-leaving');
+
+const mockEnd = endThisSession as jest.Mock;
+let answer: (done: boolean) => void = () => {};
 
 beforeEach(() => {
+  jest.useFakeTimers();
   mockOrder.length = 0;
   jest.clearAllMocks();
   mockEnd.mockImplementation(() => {
     mockOrder.push('end');
-    return new Promise<SignOutOutcome>((resolve) => { answer = resolve; });
+    return new Promise<boolean>((resolve) => { answer = resolve; });
   });
 });
 afterEach(() => {
   cleanup();
+  resetTabletSignOutForTests();
+  jest.clearAllTimers();
+  jest.useRealTimers();
   window.localStorage.clear();
 });
 
-function Probe({ name = 'Sam Example' }: { readonly name?: string | null }) {
-  const leave = useTabletLeave();
+function Page({ name = 'Sam Example' }: { readonly name?: string | null }) {
   return (
     <>
-      <TabletWho name={name} {...leave} />
-      <TabletDoneBar {...leave} />
+      <TabletWho name={name} />
+      <p>This athlete&apos;s page</p>
+      <TabletDoneBar />
     </>
   );
 }
 
-async function settle(outcome: SignOutOutcome) {
+async function settle(done: boolean) {
   await act(async () => {
-    answer(outcome);
-    await Promise.resolve();
+    answer(done);
+    for (let i = 0; i < 5; i += 1) await Promise.resolve();
   });
 }
 
 describe.each(['Done, sign me out', 'Not you?'])('%s', (label) => {
-  test('ends the session, waits for the answer, then marks the boundary, clears the role and loads /login in full', async () => {
-    render(<Probe />);
+  test('covers the page at once, ends the session, and only on the server\'s yes marks the boundary, clears the role and loads /login in full', async () => {
+    const { container } = render(<Page />);
     fireEvent.click(screen.getByRole('button', { name: label }));
+    expect(cover()?.textContent).toBe(SIGNING_OUT);
+    expect(cover()?.getAttribute('role')).toBe('alert');
+    expect(container.hasAttribute('inert')).toBe(true);
     expect(mockOrder).toEqual(['end']);
-    await settle('done');
+    await settle(true);
     expect(mockOrder).toEqual(['end', 'boundary', 'clear', 'leave']);
     for (const move of Object.values(mockRouter)) expect(move).not.toHaveBeenCalled();
   });
 
-  test.each(['refused', 'unanswered'] as const)('a %s sign-out keeps the athlete signed in and says so in the session bar\'s words', async (outcome) => {
-    render(<Probe />);
+  /* ROUND-62 F1: refused and unanswered both come back not done (the
+     workspace tests send each through the real signOut.ts, and a hung one).
+     The page stays covered for the next child at the door, and the tablet
+     keeps trying. */
+  test('a sign-out that does not land keeps the page covered and inert, ends nothing here, and tries again every 15 seconds', async () => {
+    const { container } = render(<Page />);
     fireEvent.click(screen.getByRole('button', { name: label }));
-    await settle(outcome);
-    expect(screen.getByRole('alert').textContent).toBe(`▲ ${SIGN_OUT_WORDS[outcome]}`);
-    expect(mockOrder).toEqual(['end']);
+    await settle(false);
+    expect(cover()?.textContent).toBe(KEEPS_TRYING);
+    expect(container.hasAttribute('inert')).toBe(true);
     expect(markSessionBoundary).not.toHaveBeenCalled();
     expect(clearRoleSession).not.toHaveBeenCalled();
     expect(leaveForLogin).not.toHaveBeenCalled();
-    // It can be pressed again.
-    fireEvent.click(screen.getByRole('button', { name: label }));
+    act(() => { jest.advanceTimersByTime(14_999); });
+    expect(mockEnd).toHaveBeenCalledTimes(1);
+    act(() => { jest.advanceTimersByTime(1); });
     expect(mockEnd).toHaveBeenCalledTimes(2);
+    await settle(true);
+    expect(mockOrder).toEqual(['end', 'end', 'boundary', 'clear', 'leave']);
   });
 });
 
-test('while the answer is out, both are held and a second press sends nothing', () => {
-  render(<Probe />);
+test('one sign-out per page: further presses, on either, send nothing', () => {
+  render(<Page />);
   fireEvent.click(screen.getByRole('button', { name: 'Done, sign me out' }));
-  expect((screen.getByRole('button', { name: 'Signing out…' }) as HTMLButtonElement).disabled).toBe(true);
-  expect((screen.getByRole('button', { name: 'Not you?' }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'Not you?' }));
-  expect(mockEnd).toHaveBeenCalledTimes(1);
-  expect(screen.queryByRole('alert')).toBeNull();
-});
-
-test('one press at a time, even when two land before the page draws again', () => {
-  function DoublePress() {
-    const { leave } = useTabletLeave();
-    return <button type="button" onClick={() => { leave(); leave(); }}>Twice</button>;
-  }
-  render(<DoublePress />);
-  fireEvent.click(screen.getByRole('button', { name: 'Twice' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Done, sign me out' }));
   expect(mockEnd).toHaveBeenCalledTimes(1);
 });
 
 test('the name is shown beside "Not you?", and "Not you?" stands alone when the name was not read', () => {
-  render(<Probe />);
+  render(<Page />);
   expect(screen.getByText('Sam Example')).toBeTruthy();
   cleanup();
-  const { container } = render(<Probe name={null} />);
+  const { container } = render(<Page name={null} />);
   expect(container.querySelector('[data-section="tablet-who"]')?.textContent).toBe('Not you?');
 });
 
 test('Done is pinned to the bottom of the screen', () => {
-  const { container } = render(<Probe />);
+  const { container } = render(<Page />);
   expect(container.querySelector('[data-section="tablet-done"]')?.className).toMatch(/\bsticky\b.*\bbottom-0\b/);
 });
 

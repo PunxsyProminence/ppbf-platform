@@ -28,6 +28,7 @@ import { IssuedWorkoutsUnreadableError } from '@/src/lib/issuedWorkouts';
 import { clearRoleSession } from './roleSession';
 import { setGymTabletMark } from '@/src/lib/gymTabletMark';
 import { leaveForLogin } from '@/src/lib/signOut';
+import { resetTabletSignOutForTests } from './TabletIdleSignOut';
 import type { FightCardPayload } from './profileClient';
 import { SPARRING_SYMPTOM_QUESTION } from '@/src/shared/sparringSymptoms';
 
@@ -102,6 +103,8 @@ let mediaConsentIsAdult: boolean | null = false;
 let profileCard: FightCardPayload | null = null;
 let sparringNextDayDue = false;
 let logoutHangs = false;
+// ROUND-62 F1: the logout's answer, when it is not the default OK.
+let logoutAnswer: number | 'throw' | null = null;
 let goalUpdateFails = false;
 // ATHWORK-1: when set, goals/update waits for this to resolve.
 let goalUpdateGate: Promise<void> | null = null;
@@ -344,6 +347,7 @@ beforeEach(() => {
   profileCard = null;
   sparringNextDayDue = false;
   logoutHangs = false;
+  logoutAnswer = null;
 
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -423,6 +427,10 @@ beforeEach(() => {
       });
     }
     if (url.includes('/api/pilot/auth/logout') && logoutHangs) return new Promise<Response>(() => {});
+    if (url.includes('/api/pilot/auth/logout') && logoutAnswer !== null) {
+      if (logoutAnswer === 'throw') throw new TypeError('Failed to fetch');
+      return { ok: false, status: logoutAnswer, json: async () => ({}) } as unknown as Response;
+    }
     if (url.includes('/api/pilot/profile/me')) {
       return jsonResponse({ card: profileCard });
     }
@@ -7876,6 +7884,7 @@ describe('End training on a session the app already closed says so', () => {
 describe('arrival mode on a gym tablet (ARRIVAL-1 PR d)', () => {
   afterEach(() => {
     act(() => { setGymTabletMark(false); });
+    resetTabletSignOutForTests();
   });
 
   function zzCard(): FightCardPayload {
@@ -7947,6 +7956,14 @@ describe('arrival mode on a gym tablet (ARRIVAL-1 PR d)', () => {
     // The hold read sits right after Report pain (here it could not be read, and says so).
     await waitFor(() => expect(document.querySelector('section[aria-label="My Corner"] [data-hold-read="unavailable"]')).not.toBeNull());
     await waitFor(() => expect(corner().getByRole('heading', { name: SPARRING_SYMPTOM_QUESTION.after_sparring })).toBeTruthy());
+    // ROUND-62 F2: without its Sparring Log link, a page with no Done.
+    expect(screen.queryByRole('link', { name: 'Sparring Log' })).toBeNull();
+  });
+
+  test('an unmarked device keeps the after-sparring check\'s Sparring Log link', async () => {
+    sparringAfterDue = true;
+    await renderAsOpened();
+    await waitFor(() => expect(corner().getByRole('link', { name: 'Sparring Log' })).toBeTruthy());
   });
 
   test('Start training keeps the athlete on How I feel today, with End training and Done on screen', async () => {
@@ -7956,6 +7973,9 @@ describe('arrival mode on a gym tablet (ARRIVAL-1 PR d)', () => {
     await waitFor(() => expect(corner().getByRole('button', { name: 'End training' })).toBeTruthy());
     expect(openSurface()).toBe('How I feel today');
     expectArrivalOnly();
+    // ROUND-62 N1: no "Your coach's work is on your floor" where the floor is not shown.
+    expect(screen.getByText('Training started.')).toBeTruthy();
+    expect(screen.queryByText("Training started. Your coach's work is on your floor.")).toBeNull();
   });
 
   test('marking and unmarking the device takes effect without a reload, and the name is not read again', async () => {
@@ -7983,14 +8003,51 @@ describe('arrival mode on a gym tablet (ARRIVAL-1 PR d)', () => {
     expect(screen.getByRole('button', { name: 'Done, sign me out' })).toBeTruthy();
   });
 
-  test('"Not you?" and Done are one way out: while one is answered, both are held', async () => {
+  /* ROUND-62 F1: on a marked tablet the press covers the page and makes it
+     inert at once, before any answer (startTabletSignOut). A refused or
+     unanswered sign-out keeps the cover up and is tried again every 15
+     seconds; a hung one keeps it up as the idle sign-out does. Nothing of the
+     athlete's comes back for the next child at the door. */
+  const coverText = () => document.getElementById('gym-tablet-leaving')?.textContent;
+  const pageInert = () => document.querySelector('[data-section="tablet-done"]')?.closest('[inert]') != null;
+
+  test.each<[string, number | 'throw']>([
+    ['refused (the server said no)', 500],
+    ['unanswered (a gateway answered)', 503],
+    ['unanswered (no connection)', 'throw'],
+  ])('a %s sign-out keeps the page covered and inert, and is tried again', async (_name, answer) => {
+    setGymTabletMark(true);
+    logoutAnswer = answer;
+    await renderAsOpened();
+    jest.useFakeTimers({ advanceTimers: true });
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Done, sign me out' }));
+      expect(pageInert()).toBe(true);
+      await waitFor(() => expect(coverText()).toBe('This tablet could not finish signing out. It keeps trying.'));
+      expect(pageInert()).toBe(true);
+      expect(leaveForLogin).not.toHaveBeenCalled();
+      expect(postedTo('/api/pilot/auth/logout')).toHaveLength(1);
+      await act(async () => { await jest.advanceTimersByTimeAsync(15_000); });
+      expect(postedTo('/api/pilot/auth/logout')).toHaveLength(2);
+      expect(pageInert()).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('"Not you?" and Done are one way out: a hung sign-out keeps the page covered and inert, and a second press sends nothing', async () => {
     setGymTabletMark(true);
     logoutHangs = true;
     await renderAsOpened();
     fireEvent.click(screen.getByRole('button', { name: 'Not you?' }));
-    expect((screen.getByRole('button', { name: 'Signing out…' }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole('button', { name: 'Not you?' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(coverText()).toBe('Signing out…');
+    expect(pageInert()).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Done, sign me out' }));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(coverText()).toBe('Signing out…');
+    expect(pageInert()).toBe(true);
     expect(postedTo('/api/pilot/auth/logout')).toHaveLength(1);
+    expect(leaveForLogin).not.toHaveBeenCalled();
   });
 
   test('Done ends the session with the server, then loads /login in full', async () => {

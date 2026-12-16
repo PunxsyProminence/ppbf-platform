@@ -1,10 +1,9 @@
 'use client';
 
-import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from 'react';
 
-import { clearRoleSession } from './roleSession';
-import { isGymTabletMarked, markSessionBoundary, subscribeGymTabletMark } from '@/src/lib/gymTabletMark';
-import { endThisSessionWithOutcome, leaveForLogin, SIGN_OUT_WORDS, type SignOutOutcome } from '@/src/lib/signOut';
+import { startTabletSignOut } from './TabletIdleSignOut';
+import { isGymTabletMarked, subscribeGymTabletMark } from '@/src/lib/gymTabletMark';
 
 /**
  * ARRIVAL MODE ON A GYM TABLET (ARRIVAL-1 PR d; owner, 2026-12-15, "Yes, as
@@ -20,56 +19,32 @@ import { endThisSessionWithOutcome, leaveForLogin, SIGN_OUT_WORDS, type SignOutO
  * page mounts only after the browser's role check, so its first render
  * already has the mark, which is then followed as it changes.
  *
- * THE WAY OUT IS THE ONE THE TABLET ALREADY TAKES (TabletIdleSignOut,
- * Shadow's Logout): end the session and wait for the server's answer; only on
- * "done" mark a session boundary (so this athlete's other pages on this device
- * leave too, as after the idle sign-out), clear the role session, and load
- * /login in full, so nothing of this page stays in memory. Any other answer
- * keeps the athlete signed in and says why, in the session bar's own words.
+ * THE WAY OUT IS THE TABLET'S OWN IDLE SIGN-OUT (startTabletSignOut,
+ * ROUND-62 F1), started by the press. A plain cover goes over the page at
+ * once and the page under it is made inert, so nothing of this athlete's is
+ * usable while the server answers. Only on its "done" does the device mark a
+ * session boundary (this athlete's other pages on it leave too), clear the
+ * role session and load /login in full. A refusal or no answer leaves the
+ * cover up saying it could not finish, and it retries every 15 seconds; a
+ * request that hangs leaves it up as it is, as for the idle sign-out (no
+ * clock on a sign-out: SIGNOUT-3 Q1 A, signOut.ts). The next child at the door
+ * never gets this athlete's page back. One per page load: a second press
+ * starts nothing.
  */
 
 export function useGymTabletMarked(): boolean {
   return useSyncExternalStore(subscribeGymTabletMark, isGymTabletMarked, () => false);
 }
 
-export type TabletLeaveState = null | 'pending' | Exclude<SignOutOutcome, 'done'>;
-
-export function useTabletLeave(): { readonly state: TabletLeaveState; readonly leave: () => void } {
-  const [state, setState] = useState<TabletLeaveState>(null);
-  const inFlight = useRef(false);
-  const leave = useCallback(() => {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    setState('pending');
-    void endThisSessionWithOutcome().then((outcome) => {
-      if (outcome !== 'done') {
-        inFlight.current = false;
-        setState(outcome);
-        return;
-      }
-      markSessionBoundary();
-      clearRoleSession();
-      leaveForLogin();
-    });
-  }, []);
-  return { state, leave };
-}
-
-interface LeaveProps {
-  readonly state: TabletLeaveState;
-  readonly leave: () => void;
-}
-
 /** The athlete's name, from the fight card's read, and "Not you?". */
-export function TabletWho({ name, state, leave }: LeaveProps & { readonly name: string | null }) {
+export function TabletWho({ name }: { readonly name: string | null }) {
   return (
     <div data-section="tablet-who" className="flex flex-wrap items-center justify-end gap-x-[var(--s3)]">
       {name ? <p className="text-[length:var(--t-md)] text-[color:var(--bone-200)]">{name}</p> : null}
       <button
         type="button"
-        onClick={leave}
-        disabled={state === 'pending'}
-        className="btn btn--ghost min-h-[var(--tap)] text-[length:var(--t-md)] disabled:opacity-50"
+        onClick={startTabletSignOut}
+        className="btn btn--ghost min-h-[var(--tap)] text-[length:var(--t-md)]"
       >
         Not you?
       </button>
@@ -78,26 +53,15 @@ export function TabletWho({ name, state, leave }: LeaveProps & { readonly name: 
 }
 
 /** "Done, sign me out", pinned to the bottom of the screen. */
-export function TabletDoneBar({ state, leave }: LeaveProps) {
+export function TabletDoneBar() {
   return (
     <div
       data-section="tablet-done"
       className="sticky bottom-0 z-20 -mx-[var(--s4)] border-t border-[color:var(--brass-700)] bg-[var(--hide-950)] px-[var(--s4)] py-[var(--s3)]"
     >
-      <button
-        type="button"
-        onClick={leave}
-        disabled={state === 'pending'}
-        className="btn btn--kiosk w-full disabled:opacity-50"
-      >
-        {state === 'pending' ? 'Signing out…' : 'Done, sign me out'}
+      <button type="button" onClick={startTabletSignOut} className="btn btn--kiosk w-full">
+        Done, sign me out
       </button>
-      {state === 'refused' || state === 'unanswered' ? (
-        <p role="alert" className="mt-[var(--s2)] text-[length:var(--t-md)] text-[color:var(--bone-100)]">
-          <span aria-hidden="true">▲ </span>
-          {SIGN_OUT_WORDS[state]}
-        </p>
-      ) : null}
     </div>
   );
 }

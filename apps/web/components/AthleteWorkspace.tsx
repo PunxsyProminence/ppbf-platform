@@ -38,7 +38,7 @@ import ShadowChatButton from './ShadowChatButton';
 import { observationsForAthlete, reviewStateLine } from './shadowObservationsForAthlete';
 import AthleteCorner from './AthleteCorner';
 import AthleteArrivalSteps, { type ArrivalStepsDone } from './AthleteArrivalSteps';
-import { TabletDoneBar, TabletWho, useGymTabletMarked, useTabletLeave } from './TabletArrival';
+import { TabletDoneBar, TabletWho, useGymTabletMarked } from './TabletArrival';
 import type { FightCardPayload } from './profileClient';
 import ThenAndNow from './ThenAndNow';
 import FromYourCoach from './FromYourCoach';
@@ -520,6 +520,9 @@ function FloorWorkCard({ work, step, closed, levels }: {
 // line once wellness lands (F-042).
 const CHECKED_IN_WELLNESS_NEXT = 'Training started. Say how you feel today next -- it opens your floor.';
 const CHECKED_IN_FLOOR_OPEN = "Training started. Your coach's work is on your floor.";
+// On a gym tablet's arrival screen the floor is not shown (ARRIVAL-1 PR d,
+// ROUND-62 N1), so the line says only what happened.
+const CHECKED_IN_ARRIVAL = 'Training started.';
 
 const DRILL_WITHDRAWN = "This drill is no longer in your gym's library.";
 
@@ -1321,7 +1324,6 @@ export default function AthleteWorkspace() {
   const [activeTab, setActiveTabRaw] = useTabParam<TabID>(addressable, 'bio-checkin');
   /* A gym tablet (ARRIVAL-1 PR d): see ARRIVAL MODE below. */
   const tabletMarked = useGymTabletMarked();
-  const tabletLeave = useTabletLeave();
   const [fightCard, setFightCard] = useState<FightCardPayload | null>(null);
   const [backendAthleteId, setBackendAthleteId] = useState<string | null>(null);
   const [athleteIdentityState, setAthleteIdentityState] = useState<AthleteIdentityState>('loading');
@@ -3614,7 +3616,7 @@ export default function AthleteWorkspace() {
      today (the answer, and "Something else now?", stay for the gym day). One
      mount per tab, so its read moves rather than doubles. */
   const afterSparring = athleteIdentityState === 'resolved' && storedSessionLoad === 'loaded' && !activeSessionRecord
-    ? <SparringSymptomCheck context="after_sparring" justCheckedOut={afterSparringCheck} />
+    ? <SparringSymptomCheck context="after_sparring" justCheckedOut={afterSparringCheck} showLogLink={!tabletMarked} />
     : null;
   const endTraining = athleteIdentityState === 'resolved' && storedSessionLoad === 'loaded' && activeSessionRecord ? (
     <EndTrainingControl failure={shownCheckOutFailure ?? shownCheckOutHold} note={heldClosedByApp ? CLOSED_BY_APP_LINE : null}>
@@ -3861,7 +3863,7 @@ export default function AthleteWorkspace() {
       <div className="max-w-7xl mx-auto p-[var(--s4)] space-y-[var(--s6)]">
         {/* HEADER */}
         <div className="border-b-2 border-[color:var(--brass-700)] pb-[var(--s5)] space-y-[var(--s4)]">
-          {tabletMarked && <TabletWho name={fightCard?.displayName ?? null} {...tabletLeave} />}
+          {tabletMarked && <TabletWho name={fightCard?.displayName ?? null} />}
           <div>
             {/* Coach in the corner, not a product manager. "Athlete
                 Development Workspace" and "execute daily work... achieve SMART
@@ -5417,7 +5419,9 @@ export default function AthleteWorkspace() {
             standing up on the floor (Law 5). */}
         {shownSyncMessage ? (
           <div className={PANEL}>
-            <p className="text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-200)]" role="status">{shownSyncMessage}</p>
+            <p className="text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-200)]" role="status">
+              {tabletArrival && shownSyncMessage === CHECKED_IN_FLOOR_OPEN ? CHECKED_IN_ARRIVAL : shownSyncMessage}
+            </p>
           </div>
         ) : null}
 
@@ -5615,7 +5619,7 @@ export default function AthleteWorkspace() {
         <WorkAxis />
         </>)}
 
-        {tabletMarked && <TabletDoneBar {...tabletLeave} />}
+        {tabletMarked && <TabletDoneBar />}
       </div>
     </div>
   );
