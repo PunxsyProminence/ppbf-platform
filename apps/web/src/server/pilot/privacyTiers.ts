@@ -506,12 +506,14 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
     enforcedBy: [
       '../../../app/api/pilot/athlete/check-in/route.ts#requireOwnAthleteId',
       '../../../app/api/pilot/coach/athlete-check-in/route.ts#ATHLETE_CHECK_IN_READ_ROLES',
+      '../../../app/api/pilot/coach/learning-days/route.ts#LEARNING_DAYS_READ_ROLES',
       'access.ts#assertActorCanAccessAthlete',
       'nutriRecoveryCheckInGuard.test.ts',
     ],
     note:
       'Perceived fatigue, 1-5, higher is worse (D-PK74-4). Same readers as the sleep opportunity hours above: '
-      + 'the athlete (their own) and the gym\'s staff through assertActorCanAccessAthlete. NO PARENT OR FAMILY '
+      + 'the athlete (their own) and the gym\'s staff through assertActorCanAccessAthlete, on today\'s check-in '
+      + 'and, as one of the swept 1-5 answers, the 14-day learning-days history (same roles, same gate). NO PARENT OR FAMILY '
       + 'READ PATH: open question 2 in NUTRI1_PLAN.md, protective default. Not one of the five MVP-09 baseline '
       + 'items, and never shown on a band or blended with readiness.',
   },

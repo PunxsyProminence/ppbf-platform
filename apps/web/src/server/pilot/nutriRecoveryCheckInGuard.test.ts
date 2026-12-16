@@ -16,7 +16,11 @@
  *      check-in module or the shared scales, except the readiness board's one ids-only reader.
  *      So nothing new can reach a baseline, a hold, a limit or a prompt through a sweep of the
  *      scale list either.
- *   4. The personal baseline (MVP-09) is still exactly its five items, and the "load up, wellness
+ *   4. ALLOWLISTS, so a reader whose path says nothing (a passbook, an export, a family feed)
+ *      is caught too: only the listed files import the check-in module (which returns whole
+ *      rows, both new answers included), and only the listed files name the table at all. A
+ *      `select *` or `to_jsonb(c)` from it in a new file fails here even without the column names.
+ *   5. The personal baseline (MVP-09) is still exactly its five items, and the "load up, wellness
  *      down" prompt still reads only energy and soreness.
  *
  * Widening a list here is a change somebody makes on purpose, in review. A parent read of either
@@ -70,6 +74,45 @@ const CHECK_IN_IMPORT = new RegExp(String.raw`from\s+['"]${MODULE}|import\(\s*['
 /** The readiness board counts who checked in today, by id, and reads no answer. */
 const READINESS_BOARD = 'apps/web/app/api/pilot/coach/readiness-board/route.ts';
 const IDS_ONLY_IMPORT = /import\s*\{\s*listAthleteIdsCheckedInToday\s*\}\s*from\s*'@\/src\/server\/pilot\/athleteCheckIns';/;
+
+/** The only non-test files that import the check-in module: the athlete's own route and the gym
+ *  staff's reads, each behind requireRole and assertActorCanAccessAthlete. */
+const MAY_IMPORT_CHECK_IN_MODULE = new Set([
+  'apps/web/app/api/pilot/athlete/check-in/route.ts',
+  'apps/web/app/api/pilot/coach/athlete-check-in/route.ts',
+  'apps/web/app/api/pilot/coach/athlete-sleep-trend/route.ts',
+  'apps/web/app/api/pilot/coach/learning-days/route.ts',
+  READINESS_BOARD,
+]);
+const CHECK_IN_MODULE_IMPORT = /from\s+['"][^'"]*\/athleteCheckIns['"]|import\(\s*['"][^'"]*\/athleteCheckIns['"]\s*\)|require\(\s*['"][^'"]*\/athleteCheckIns['"]\s*\)/;
+
+/** The only non-test files that name pilot.athlete_check_ins (code, comments, migrations). */
+const MAY_NAME_THE_TABLE = new Set([
+  // The migrations that build the table or point at it, and their runners.
+  'infra/azure/pilot_slice_postgres_athlete_check_ins_migration.sql',
+  'infra/azure/pilot_slice_postgres_athlete_check_in_measures_migration.sql',
+  'infra/azure/pilot_slice_postgres_athlete_self_report_measures_migration.sql',
+  'infra/azure/pilot_slice_postgres_athlete_recovery_checkin_measures_migration.sql',
+  'infra/azure/pilot_slice_postgres_calibration_projects_migration.sql',
+  'infra/azure/pilot_slice_postgres_session_run_athletes_migration.sql',
+  'infra/azure/pilot_slice_postgres_confidence_entries_migration.sql',
+  'apps/web/scripts/pilot-apply-athlete-check-ins-migration.mjs',
+  'apps/web/scripts/pilot-apply-athlete-check-in-measures-migration.mjs',
+  'apps/web/scripts/pilot-apply-athlete-self-report-measures-migration.mjs',
+  'apps/web/scripts/pilot-apply-athlete-recovery-checkin-measures-migration.mjs',
+  // The module itself, and the readers that select only named columns other than the new two:
+  // energy and soreness for the wellness prompt, created_at for session auto-close.
+  'apps/web/src/server/pilot/athleteCheckIns.ts',
+  'apps/web/src/server/pilot/wellnessTrend.ts',
+  'apps/web/src/server/pilot/sessionAutoClose.ts',
+  // Named in comments only.
+  'apps/web/src/shared/wellnessScales.ts',
+  'apps/web/src/server/pilot/sessionRunAthletes.ts',
+  'apps/web/src/server/pilot/formulas/checkInBaseline.ts',
+  'apps/web/src/server/pilot/privacyTiers.ts',
+  'apps/web/components/SessionScriptLiveDelivery.tsx',
+  READINESS_BOARD,
+]);
 
 function sourcesUnder(dir: string): string[] {
   const out: string[] = [];
@@ -141,6 +184,31 @@ describe('the recovery fields reach only the check-in and its readers', () => {
       .filter((file) => /sleep_opportunity/.test(read(file)) || /athlete_check_ins[\s\S]*\bfatigue\b|\bfatigue\b[\s\S]*athlete_check_ins/.test(read(file)))
       .map((file) => file.relative);
     expect(naming).toEqual([]);
+  });
+
+  test('only the listed files import the check-in module, whatever their path says', () => {
+    const importing = files
+      .filter((file) => CHECK_IN_MODULE_IMPORT.test(read(file)))
+      .map((file) => file.relative)
+      .sort();
+    expect(importing).toEqual([...MAY_IMPORT_CHECK_IN_MODULE].sort());
+  });
+
+  test('only the listed files name the check-in table at all', () => {
+    const naming = files
+      .filter((file) => /athlete_check_ins/.test(read(file)))
+      .map((file) => file.relative)
+      .sort();
+    expect(naming).toEqual([...MAY_NAME_THE_TABLE].sort());
+  });
+
+  test('the readers that name the table select none of the new answers', () => {
+    for (const relative of ['apps/web/src/server/pilot/wellnessTrend.ts', 'apps/web/src/server/pilot/sessionAutoClose.ts']) {
+      const source = fs.readFileSync(path.join(REPO_ROOT, relative), 'utf8');
+      expect({ relative, star: /select\s+(?:\w+\.)?\*|to_jsonb\(|row_to_json\(/i.test(source) })
+        .toEqual({ relative, star: false });
+      expect({ relative, names: /sleep_opportunity|\bfatigue\b/.test(source) }).toEqual({ relative, names: false });
+    }
   });
 
   test('the readiness board takes only the ids-only reader from the check-in module', () => {
