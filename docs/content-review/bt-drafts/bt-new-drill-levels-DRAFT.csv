@@ -1,0 +1,37 @@
+organization_id,scale_id,drill_id,scale_level,is_starting_point,demand_description,constraint_applied,contact_level,coach_watch_point,authoring_state
+{{PPBF_ORG_ID}},,new:drl-block-a-acquisition-one-new-item,A,false,"The item walked on the tape with no punches, then its punches added at a controlled pace; the cue on a steady count.",Walked; steady cue.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-block-a-acquisition-one-new-item,B,true,"The line as written: shadow on the tape at the mirror, then pads with an unpredictable cue.",,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-block-a-acquisition-one-new-item,C,false,"As written, the cue fed later and from a new angle each round.",Late cue from a new angle.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-block-b-variability-moving-pad-lead-hand,A,false,"The holder only circles, at walking pace.","Circling only, slow.",light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-block-b-variability-moving-pad-lead-hand,B,true,The line as written: the holder moves the pad freely; lead hand only.,,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-block-b-variability-moving-pad-lead-hand,C,false,"As written, the holder flashes the pad for a moment only, and the boxer hits it inside that moment.",Pad flashed for a moment.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-strength-warm-up-bike-hips-jumps-neck,A,false,"Squats without the jump; the rest as written, at an easy pace.",No jump.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-strength-warm-up-bike-hips-jumps-neck,B,true,"The warm-up as written, in its order.",,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-strength-warm-up-bike-hips-jumps-neck,C,false,"As written, each jump squat landed and held still for two seconds.",Landing held.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-cool-down-hip-stretch-breathing-log,A,false,"One stretch held longer on each side; the log stays, with your prompts.",One stretch; prompted log.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-cool-down-hip-stretch-breathing-log,B,true,"The cool-down as written: stretches, breathing, log.",,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-cool-down-hip-stretch-breathing-log,C,false,"As written, the log written without prompts, naming the lift that was hardest to keep at the planned effort.",Unprompted log.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-block-a-hard-skill-item-again,A,false,"The cue on a steady count, so the timing is known.",Steady count.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-block-a-hard-skill-item-again,B,true,"The line as written: shadow on the tape, then pads with the cue at random moments.",,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-block-a-hard-skill-item-again,C,false,"As written, two cues: the item, or a different answer named before the round.",Two cues.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-warm-up-standard-with-cervical,A,false,The general part at an easy pace throughout; activation at low intensity only.,Easy; low-intensity activation.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-warm-up-standard-with-cervical,B,true,"The standard warm-up as written, with the cervical part.",,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-warm-up-standard-with-cervical,C,false,"As written, the activation building to full speed in its last reps.",Full-speed activation.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-robustness-cervical-shoulder-thoracic,A,false,"Shorter holds and the lightest band, the same three parts.",Light band; short holds.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-robustness-cervical-shoulder-thoracic,B,true,"The circuit as written: cervical, shoulder, thoracic.",,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-robustness-cervical-shoulder-thoracic,C,false,"As written, longer neck holds and a firmer band.",Longer holds; firmer band.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-block-a-acquisition-archetype-item,A,false,"The item walked on the tape, then its punches added slowly.",Walked.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-block-a-acquisition-archetype-item,B,true,"The line as written: shadow on the tape, then pads with an unpredictable cue.",,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-block-a-acquisition-archetype-item,C,false,"As written, the cue fed from a partner playing one or two of the archetype's habits.",Archetype feeder.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-block-b-refinement-moving-pad-lead-hand,A,false,The holder circles slowly and never retreats.,Slow circles; no retreat.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-block-b-refinement-moving-pad-lead-hand,B,true,"The line as written: the holder pressures, retreats and circles; lead hand only.",,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-block-b-refinement-moving-pad-lead-hand,C,false,"As written, the holder pressures forward the way a named opponent would.",Opponent-style pressure.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-buffering-warm-up-builds-to-target,A,false,"The builds stay below target; each target effort cut short, the rest of it easy.",Below target.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-buffering-warm-up-builds-to-target,B,true,The warm-up as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-buffering-warm-up-builds-to-target,C,false,"As written, the target efforts at the top of today's setting.",Top of the setting.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-log-and-review,A,false,You prompt each line; the readiness lines and the session line stay.,Prompted.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-log-and-review,B,true,The log and the review as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-log-and-review,C,false,"As written, plus one written line on what the record says about the next session.",One written line.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-block-a-hard-skill-item-refined,A,false,The cue on a steady count the boxer can predict.,Steady count.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-block-a-hard-skill-item-refined,B,true,"The line as written: shadow on the tape, then pads with the cue at random moments.",,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-block-a-hard-skill-item-refined,C,false,"As written, two possible cues, each with its own answer, named before the round.",Two cues.,light_technical,,scaffold_needs_coach_review

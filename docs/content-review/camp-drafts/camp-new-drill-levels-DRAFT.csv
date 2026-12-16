@@ -1,0 +1,85 @@
+organization_id,scale_id,drill_id,scale_level,is_starting_point,demand_description,constraint_applied,contact_level,coach_watch_point,authoring_state
+{{PPBF_ORG_ID}},,new:drl-hiit-warm-up-builds-to-target-pace,A,false,The builds held below the target; fewer target efforts.,Below target; fewer efforts.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-hiit-warm-up-builds-to-target-pace,B,true,The warm-up as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-hiit-warm-up-builds-to-target-pace,C,false,"As written, the target efforts at the top of today's setting.",Top of the setting.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-warm-up-robustness-circuit-cervical-shoulder-thoracic,A,false,Activation kept to fast feet in stance; robustness with the lightest band.,No throws; light band.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-warm-up-robustness-circuit-cervical-shoulder-thoracic,B,true,"The warm-up as written, with the robustness circuit.",,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-warm-up-robustness-circuit-cervical-shoulder-thoracic,C,false,"As written, the flurries building to full speed in their last reps.",Full-speed last flurries.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-signature-sequences-speed-pads-bag,A,false,"Fewer sequences, at a controlled pace.",Controlled pace.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-signature-sequences-speed-pads-bag,B,true,"The line as written: the sequences at speed, pads then bag.",,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-signature-sequences-speed-pads-bag,C,false,"As written, the sequences called in random order.",Random order.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-bag-rounds-scored-constraint,A,false,The same single constraint in every round.,One constraint.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-bag-rounds-scored-constraint,B,true,The line as written: a scored constraint each round.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-bag-rounds-scored-constraint,C,false,"As written, a second constraint scored in the later rounds.",Two constraints.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-speed-endurance-warm-up-builds-to-full-speed,A,false,Fewer full-speed efforts; the builds as written.,Fewer efforts.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-speed-endurance-warm-up-builds-to-full-speed,B,true,The warm-up as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-speed-endurance-warm-up-builds-to-full-speed,C,false,"As written, the builds held a little above test speed before the full-speed efforts.",Builds above test speed.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-speed-endurance-maximal-short-efforts,A,false,The recovery walked at the slow end; the efforts stay maximal.,Slow walk.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-speed-endurance-maximal-short-efforts,B,true,The set as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-speed-endurance-maximal-short-efforts,C,false,"Nothing harder inside the dose, the efforts being maximal already: on the air bike, peak power recorded early and late in each effort.",Peak power recorded.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-speed-endurance-efforts-above-test-speed,A,false,The recoveries walked; the speed stays as set.,Walked recoveries.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-speed-endurance-efforts-above-test-speed,B,true,The set as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-speed-endurance-efforts-above-test-speed,C,false,Nothing harder inside the dose: a marked course puts the target distance in view.,Marked course.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-isolated-solutions-low-intensity,A,false,The partner walks slowly on one line.,"Slow, one line.",light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-isolated-solutions-low-intensity,B,true,The line as written: one solution at a time at low intensity.,,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-isolated-solutions-low-intensity,C,false,"As written, the partner changes pace and angle within the block.",Pace and angle vary.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-low-intensity-refinement-shadow-pads,A,false,"Shadow only, at the mirror.",Shadow only.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-low-intensity-refinement-shadow-pads,B,true,"The line as written: shadow, then easy pads.",,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-low-intensity-refinement-shadow-pads,C,false,"As written, the pads moved between reps so the item starts from a new spot.",Moving pads.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-warm-up-standard-shoulder-cervical,A,false,"Bands only, no practice jumps.",No jumps.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-warm-up-standard-shoulder-cervical,B,true,The warm-up as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-warm-up-standard-shoulder-cervical,C,false,"As written, the practice jumps from the working box.",Working box.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-robustness-cuff-scapular-thoracic-cervical-grip,A,false,"Fewer sets of each, lightest band.",Lightest band.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-robustness-cuff-scapular-thoracic-cervical-grip,B,true,The circuit as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-robustness-cuff-scapular-thoracic-cervical-grip,C,false,"As written, longer holds and a firmer band.",Firmer band.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-competition-warm-up-rehearsal-wraps-movement-joint-prep,A,false,The brace on the cue with no push.,No push.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-competition-warm-up-rehearsal-wraps-movement-joint-prep,B,true,The rows as written.,,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-competition-warm-up-rehearsal-wraps-movement-joint-prep,C,false,"As written, the cue types mixed at random.",Random cues.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-competition-warm-up-rehearsal-gloves-activation-routine,A,false,You prompt each part of the routine.,Prompted.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-competition-warm-up-rehearsal-gloves-activation-routine,B,true,The rows as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-competition-warm-up-rehearsal-gloves-activation-routine,C,false,"As written, no prompt: the routine runs on its own.",No prompt.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-structured-debrief-at-the-break,A,false,"You ask, they answer; one change only.",Coach-led.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-structured-debrief-at-the-break,B,true,The four questions as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-structured-debrief-at-the-break,C,false,"As written, they answer all four before you speak.",Athlete first.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-live-rounds-new-partner-bout-scenario,A,false,A simpler scenario named before the round: one tactical goal.,One goal.,open_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-live-rounds-new-partner-bout-scenario,B,true,The line as written: a new partner and an imposed scenario.,,open_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-live-rounds-new-partner-bout-scenario,C,false,"As written, the scenario changed between rounds without warning.",Scenario changes.,open_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-technical-rounds-on-what-failed,A,false,"Fewer rounds, or none if you do not prescribe them.",Fewer rounds.,controlled_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-technical-rounds-on-what-failed,B,true,The line as written.,,controlled_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-technical-rounds-on-what-failed,C,false,"As written, the partner recreates the failing situation every exchange.",Recreated situation.,controlled_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-cool-down-recovery-nutrition-screen-log,A,false,You prompt each part; the screen and the log stay.,Prompted.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-cool-down-recovery-nutrition-screen-log,B,true,The cool-down as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-cool-down-recovery-nutrition-screen-log,C,false,"As written, the log written without prompts, with one technical note on the hardest round.",Unprompted log.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-weekly-review-sheet,A,false,You fill the sheet from the log; the athlete reads it back.,Coach fills.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-weekly-review-sheet,B,true,The review as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-weekly-review-sheet,C,false,"As written, the athlete fills it first and you check it.",Athlete first.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-movement-rounds-technical-sparring,A,false,One boxer moves while the other only follows.,One-way.,controlled_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-movement-rounds-technical-sparring,B,true,The line as written.,,controlled_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-movement-rounds-technical-sparring,C,false,"As written, the partner cuts the ring so the exits must be earned.",Ring-cutting partner.,controlled_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-skipping-shadow-footwork,A,false,Skipping and shadow only.,No patterns.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-skipping-shadow-footwork,B,true,The line as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-skipping-shadow-footwork,C,false,"As written, the footwork patterns on your calls.",On calls.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-wraps-checked-light-general-movement,A,false,Walking only.,Walking.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-wraps-checked-light-general-movement,B,true,The row as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-wraps-checked-light-general-movement,C,false,"As written, light skipping in place of walking.",Light skipping.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-joint-prep-mobility-cervical-pre-activation,A,false,The brace on the cue with no push.,No push.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-joint-prep-mobility-cervical-pre-activation,B,true,The row as written.,,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-joint-prep-mobility-cervical-pre-activation,C,false,"As written, cue types mixed at random.",Random cues.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-rest-breathe-gloves-on,A,false,You put the gloves on while they breathe.,Coach gloves.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-rest-breathe-gloves-on,B,true,The row as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-rest-breathe-gloves-on,C,false,"As written, they lead their own breathing count.",Own count.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-short-sharp-activation-hands-feet,A,false,Fewer bursts.,Fewer.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-short-sharp-activation-hands-feet,B,true,The row as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-short-sharp-activation-hands-feet,C,false,"As written, the bursts on your call.",On call.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-pre-performance-routine,A,false,You prompt each part.,Prompted.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-pre-performance-routine,B,true,The routine as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-pre-performance-routine,C,false,"As written, with no prompt.",No prompt.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-physical-activation-then-vaseline-mouthguard,A,false,Light bouncing in stance.,Bouncing.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-physical-activation-then-vaseline-mouthguard,B,true,The row as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-physical-activation-then-vaseline-mouthguard,C,false,"As written, a few sharp punches in the air on your count.",Sharp punches.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-ring-walk,A,false,You walk beside them.,Coach beside.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-ring-walk,B,true,The walk as rehearsed.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-ring-walk,C,false,"As written, they lead the walk.",Athlete leads.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-weigh-in-fight-week-food-rehearsal,A,false,"The weigh-in routine only; the food rehearsed at the next meal, noted the same way.",Routine only.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-weigh-in-fight-week-food-rehearsal,B,true,The rehearsal as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},,new:drl-weigh-in-fight-week-food-rehearsal,C,false,"As written, timed to the bout-day weigh-in clock.",Bout-day clock.,none,,scaffold_needs_coach_review
