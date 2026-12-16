@@ -139,7 +139,10 @@ function ScaleQuestion({
               aria-label={`${scale.question} ${choice}: ${anchor}`}
               aria-pressed={selected}
               onClick={() => onPick(choice)}
-              className={`btn btn--kiosk ${selected ? '' : 'btn--ghost'} text-left${stacked ? ' w-full justify-start gap-[var(--s3)]' : ''}`}
+              className={`btn btn--kiosk ${selected ? '' : 'btn--ghost'} text-left${stacked ? ' w-full gap-[var(--s3)]' : ''}`}
+              // Inline: the unlayered .btn centres its content and would
+              // outrank a utility class. Number then word, from the left.
+              style={stacked ? { justifyContent: 'flex-start' } : undefined}
             >
               <span className="t-data block" style={{ fontSize: 'var(--t-md)' }}>{choice}</span>
               <span className="block" style={{ fontSize: 'var(--t-md)' }}>{anchor}</span>
@@ -662,10 +665,10 @@ export default function AthleteCheckInPanel({
                 const value = answers[scale.key];
                 const anchor = value === undefined ? null : wellnessAnchor(scale.key, value);
                 return (
-                  <li key={scale.key} className="flex flex-wrap items-center justify-between gap-[var(--s2)]">
+                  <li key={scale.key} className="flex items-center justify-between gap-[var(--s3)]">
                     <p style={{ fontSize: 'var(--t-md)' }}>
                       {scale.question}{' '}
-                      <span className="t-data" style={{ fontSize: 'var(--t-md)' }}>
+                      <span className="font-semibold text-[color:var(--bone-100)]">
                         {anchor === null ? 'Not answered' : `${value} · ${anchor}`}
                       </span>
                     </p>
@@ -677,7 +680,10 @@ export default function AthleteCheckInPanel({
                         movedRef.current = true;
                         setStep(index);
                       }}
-                      className="btn btn--kiosk btn--ghost"
+                      className="btn btn--kiosk btn--ghost shrink-0"
+                      // Beside its answer, not a full-width bar under it (the
+                      // legacy .btn--kiosk is width: 100%).
+                      style={{ width: 'auto' }}
                     >
                       Change
                     </button>
