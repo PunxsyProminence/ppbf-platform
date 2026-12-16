@@ -21,10 +21,12 @@
 -- (a later PR) sets them, as it does on pilot.sessions. This file sets no
 -- warning, band, target or default (D-PK74-4).
 --
--- THE KEYS (App Overwatch, answer on PR #2822: the staff-notes pattern).
---   * Primary key (organization_id, session_id): one log per session. A
---     session has exactly one athlete, so this is also one per athlete per
---     session.
+-- THE KEYS (App Overwatch, answer on PR #2822: the staff-notes pattern; re-keyed by NUTRI-1 PR 3b,
+-- App Overwatch's answer on PR #2824).
+--   * Primary key (organization_id, session_id, athlete_id): one log per athlete per session
+--     (docs/current/NUTRI1_PLAN.md section 3). A session can move to another athlete; each athlete's
+--     own log on it then stands, and readers show each only while the session is that athlete's.
+--     Another athlete's save never deletes or overwrites one athlete's own words.
 --   * (organization_id, session_id) -> pilot.sessions, on delete cascade:
 --     the log goes with its session, and cannot name a session that does
 --     not exist or is another gym's.
@@ -41,8 +43,16 @@
 -- module and routes are the plan's PR 4, after this is applied. Nothing
 -- already stored is touched.
 --
+-- THE RE-KEY (PR 3b). #2822 first shipped the primary key as (organization_id, session_id), and that
+-- was applied in production before any code wrote the table. On a database that holds that key, this
+-- file locks the table, REFUSES (raises, so the runner rolls back) if it holds any row, and otherwise
+-- drops that one key and adds the three-column key in its place. It never re-keys stored logs: a
+-- table with rows is left exactly as it was, for a person to decide. That one guarded drop of an empty
+-- table's key is the only exception to this repo's "no drops" rule here (App Overwatch on #2824: the
+-- rule protects stored data, and there is none).
+--
 -- Idempotent: create table if not exists, if-not-exists indexes,
--- catalog-guarded constraints, no drops, no destructive alters. No
+-- catalog-guarded constraints, no destructive alters. No
 -- begin;/commit; here on purpose, matching this repo's
 -- runner-opens-the-transaction convention (the runner is
 -- apps/web/scripts/pilot-apply-athlete-session-logs-migration.mjs).
@@ -70,6 +80,20 @@ create index if not exists idx_athlete_session_logs_athlete
 -- readiness refuses it and nothing commits.
 do $$
 begin
+  if exists (
+    select 1 from pg_constraint
+    where conname = 'pilot_athlete_session_logs_pk'
+      and conrelid = to_regclass('pilot.athlete_session_logs')
+      and pg_get_constraintdef(oid) = 'PRIMARY KEY (organization_id, session_id)'
+  ) then
+    lock table pilot.athlete_session_logs in access exclusive mode;
+    if exists (select 1 from pilot.athlete_session_logs) then
+      raise exception 'ATHLETE_SESSION_LOGS_REKEY_REFUSED: the table holds rows; stored logs are not re-keyed here';
+    end if;
+    alter table pilot.athlete_session_logs
+      drop constraint pilot_athlete_session_logs_pk;
+  end if;
+
   if not exists (
     select 1 from pg_constraint
     where conname = 'pilot_athlete_session_logs_pk'
@@ -77,7 +101,7 @@ begin
   ) then
     alter table pilot.athlete_session_logs
       add constraint pilot_athlete_session_logs_pk
-      primary key (organization_id, session_id);
+      primary key (organization_id, session_id, athlete_id);
   end if;
 
   if not exists (
