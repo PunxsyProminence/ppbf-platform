@@ -914,8 +914,9 @@ function TemplateStepCard({ templateId, item, closed, levels }: {
     <div className="t-body space-y-[var(--s2)]">
       {minutes !== null && <p>{`Sheet says ${minutes} min (information; not timed or issued)`}</p>}
       {sheet.length > 0 && (
-        <div>
-          <p className="t-label">From the sheet</p>
+        // The same expander as before (lane YR), now inside level 3.
+        <details>
+          <summary className="t-label min-h-[var(--tap)] cursor-pointer py-[var(--s3)]">From the sheet</summary>
           <dl className="mt-[var(--s1)]">
             {sheet.map(([field, value]) => (
               <div key={field} className="mt-[var(--s1)]">
@@ -924,7 +925,7 @@ function TemplateStepCard({ templateId, item, closed, levels }: {
               </div>
             ))}
           </dl>
-        </div>
+        </details>
       )}
     </div>
   ) : null;
