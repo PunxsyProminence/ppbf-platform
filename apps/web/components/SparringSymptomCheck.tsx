@@ -62,10 +62,13 @@ const UNREAD_LINE = 'Today\u2019s check could not be read.';
 export default function SparringSymptomCheck({
   context,
   justCheckedOut = false,
+  showLogLink = true,
 }: {
   context: SparringSymptomContext;
   /** Set by the check-out that just closed a session tagged Sparring. */
   justCheckedOut?: boolean;
+  /** False on a marked gym tablet (ROUND-62 F2): the Sparring Log page has no "Done, sign me out". The check itself stays. */
+  showLogLink?: boolean;
 }) {
   const headingId = useId();
   const [today, setToday] = useState<TodayView | null>(null);
@@ -229,7 +232,7 @@ export default function SparringSymptomCheck({
 
       {error !== '' && <p className="t-data" role="alert">{error}</p>}
 
-      {context === 'after_sparring' && (
+      {context === 'after_sparring' && showLogLink && (
         <Link href="/athlete/dashboard/sparring" className="btn btn--ghost">
           Sparring Log
         </Link>

@@ -90,6 +90,11 @@ export interface AthleteCornerProps {
   readonly afterEnd?: React.ReactNode;
   /** The "Training started / ended" line, for the workspace to bring into view after an end. */
   readonly checkInLineRef?: React.Ref<HTMLParagraphElement>;
+  /**
+   * Arrival mode on a gym tablet (ARRIVAL-1 PR d): only the arrival steps, so
+   * coach's work, goals, Schedule and Ask SHADOW are not drawn.
+   */
+  readonly tabletArrival?: boolean;
 }
 
 function countLine(read: CornerCountRead, none: string, some: (count: number) => string): string {
@@ -119,6 +124,7 @@ export default function AthleteCorner({
   endTraining,
   afterEnd,
   checkInLineRef,
+  tabletArrival = false,
 }: AthleteCornerProps) {
   // "My Corner" in the gym's own words (lane W4-9, RN-3; OW27-40 A).
   const names = useRoomNames();
@@ -209,6 +215,7 @@ export default function AthleteCorner({
           </div>
         ) : null}
 
+        {tabletArrival ? null : (<>
         <div className="athlete-corner__panel" data-section="coach-work">
           <p className="athlete-corner__label">Your coach&apos;s work</p>
           <p>{countLine(coachWork, 'No assigned work recorded.', (count) => `${count} still to do.`)}</p>
@@ -224,8 +231,10 @@ export default function AthleteCorner({
             Open goals
           </button>
         </div>
+        </>)}
       </div>
 
+      {tabletArrival ? null : (
       <div className="athlete-corner__row">
         <Link href="/schedule" className="btn btn--ghost athlete-corner__btn">
           Open Schedule
@@ -234,6 +243,7 @@ export default function AthleteCorner({
           Ask SHADOW
         </button>
       </div>
+      )}
     </section>
   );
 }

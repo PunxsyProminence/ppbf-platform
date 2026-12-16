@@ -164,6 +164,19 @@ describe('the Sparring Log link', () => {
     await renderCheck('after_sparring');
     expect(screen.queryByRole('link', { name: 'Sparring Log' })).toBeNull();
   });
+
+  /* ROUND-62 F2: on a marked gym tablet the link is left out (that page has
+     no "Done, sign me out"); the check itself is unchanged. */
+  test('without its link, the after-sparring check still asks, and still sends', async () => {
+    installFetch(today());
+    await act(async () => {
+      render(<SparringSymptomCheck context="after_sparring" justCheckedOut showLogLink={false} />);
+    });
+    fireEvent.click(await screen.findByRole('button', { name: `${AFTER_Q} Headache` }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); });
+    await screen.findByText('You said: Headache.');
+    expect(screen.queryByRole('link', { name: 'Sparring Log' })).toBeNull();
+  });
 });
 
 // ---- REREAD-4: the screen comes back into view ----

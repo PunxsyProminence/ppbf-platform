@@ -18,8 +18,17 @@ import { apiBase } from '@/lib/apiBase';
  * graphical object rather than a colour on any text, and the one large area of
  * the dye on the screen. Everything below it is the workspace as it was.
  */
-export default function ProfileHeader({ className = '' }: { readonly className?: string }) {
+export default function ProfileHeader({ className = '', hidden = false, onCard }: {
+  readonly className?: string;
+  /** Read, but not drawn (a gym tablet's arrival mode, ARRIVAL-1 PR d). */
+  readonly hidden?: boolean;
+  /** Hands the card up when it is read, so the page can name the athlete without a second read. */
+  readonly onCard?: (card: FightCardPayload | null) => void;
+}) {
   const [card, setCard] = useState<FightCardPayload | null>(null);
+  useEffect(() => {
+    onCard?.(card);
+  }, [card, onCard]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -39,7 +48,7 @@ export default function ProfileHeader({ className = '' }: { readonly className?:
     return () => controller.abort();
   }, []);
 
-  if (!card) return null;
+  if (!card || hidden) return null;
 
   return (
     <div className={`corner-scope space-y-[var(--s4)] ${className}`} data-corner={card.corner}>

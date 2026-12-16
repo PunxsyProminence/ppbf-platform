@@ -26,6 +26,18 @@ import { ASK_SHADOW_HELP_LINE, ASK_SHADOW_SAFESPORT_LINE, ASK_SHADOW_SENT_LINE }
 import { formatGymStamp, gymDayIso } from '@/src/lib/gymTime';
 import { IssuedWorkoutsUnreadableError } from '@/src/lib/issuedWorkouts';
 import { clearRoleSession } from './roleSession';
+import { setGymTabletMark } from '@/src/lib/gymTabletMark';
+import { leaveForLogin } from '@/src/lib/signOut';
+import { resetTabletSignOutForTests } from './TabletIdleSignOut';
+import { useArrivalShown } from './TabletArrival';
+import type { FightCardPayload } from './profileClient';
+import { SPARRING_SYMPTOM_QUESTION } from '@/src/shared/sparringSymptoms';
+
+// The tablet's way out loads /login in full, which jsdom cannot (ARRIVAL-1 PR d).
+jest.mock('@/src/lib/signOut', () => ({
+  ...jest.requireActual('@/src/lib/signOut'),
+  leaveForLogin: jest.fn(),
+}));
 import { openMoreDetail, skipToAnswers } from '@/src/testing/checkInSteps';
 
 /* How I feel today asks its short questions one at a time (ARRIVAL-1 PR a).
@@ -88,6 +100,12 @@ let heldDraftSavesRefused = false;
 let storedGoals: Array<Record<string, unknown>> = [];
 // The athlete's own media-consent read (is_adult feeds the weight-goal hint): null = fails.
 let mediaConsentIsAdult: boolean | null = false;
+/* The fight card's read, and whether the next-day sparring check is due (ARRIVAL-1 PR d). */
+let profileCard: FightCardPayload | null = null;
+let sparringNextDayDue = false;
+let logoutHangs = false;
+// ROUND-62 F1: the logout's answer, when it is not the default OK.
+let logoutAnswer: number | 'throw' | null = null;
 let goalUpdateFails = false;
 // ATHWORK-1: when set, goals/update waits for this to resolve.
 let goalUpdateGate: Promise<void> | null = null;
@@ -327,6 +345,10 @@ beforeEach(() => {
   storedTracks = [];
   tracksReadStatus = 'ok';
   mediaConsentIsAdult = false;
+  profileCard = null;
+  sparringNextDayDue = false;
+  logoutHangs = false;
+  logoutAnswer = null;
 
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -340,7 +362,7 @@ beforeEach(() => {
     }
     // The sparring symptom check (L58 PR-3): nothing saved, not due, unless a test says otherwise.
     if (url.includes('/api/pilot/athlete/sparring-symptoms')) {
-      return jsonResponse({ after_sparring: null, next_day: null, after_sparring_due: sparringAfterDue, next_day_due: false, protocol_text: '', recipient_role: 'coach' });
+      return jsonResponse({ after_sparring: null, next_day: null, after_sparring_due: sparringAfterDue, next_day_due: sparringNextDayDue, protocol_text: '', recipient_role: 'coach' });
     }
     // "From your coach" on the Dashboard (#1542, FC-06): none unless a test gives some.
     if (url.includes('/api/pilot/athlete/coach-messages')) {
@@ -404,6 +426,14 @@ beforeEach(() => {
         registrations: schedulerRegistrations,
         ...(schedulerToday ? { attendance: schedulerToday.attendance } : {}),
       });
+    }
+    if (url.includes('/api/pilot/auth/logout') && logoutHangs) return new Promise<Response>(() => {});
+    if (url.includes('/api/pilot/auth/logout') && logoutAnswer !== null) {
+      if (logoutAnswer === 'throw') throw new TypeError('Failed to fetch');
+      return { ok: false, status: logoutAnswer, json: async () => ({}) } as unknown as Response;
+    }
+    if (url.includes('/api/pilot/profile/me')) {
+      return jsonResponse({ card: profileCard });
     }
     if (url.includes('/api/pilot/auth/session')) {
       return jsonResponse(authenticated ? { authenticated: true, athlete_id: 'ath_test' } : { authenticated: false });
@@ -7846,5 +7876,209 @@ describe('End training on a session the app already closed says so', () => {
     fireEvent.click(screen.getByRole('button', { name: 'End training' }));
     expect(await screen.findByText(`Training ended ${formatGymStamp(endedAt)}`)).toBeTruthy();
     expect(screen.queryByText(/closed by the app/)).toBeNull();
+  });
+});
+
+/* ARRIVAL-1 PR d: arrival mode on a gym tablet (owner, 2026-12-15, "Yes, as
+   mocked": the mock's "Shared door tablet"). The way out itself is pinned in
+   tabletArrival.test.tsx; here, what the page draws and hides. */
+describe('arrival mode on a gym tablet (ARRIVAL-1 PR d)', () => {
+  afterEach(() => {
+    act(() => { setGymTabletMark(false); });
+    resetTabletSignOutForTests();
+  });
+
+  function zzCard(): FightCardPayload {
+    return {
+      accountId: null, displayName: 'ZZ-AUDIT Athlete', initials: 'ZA', ringName: null,
+      corner: 'none', cornerLabel: 'No corner', program: 'youth_mentorship', programLabel: 'Youth Mentorship Program',
+      coachName: null, coachAccountId: null, coachPhotoAvailable: false, coachInitials: null, timeAtGym: null,
+      photoAvailable: false, portraitPath: null, coachPortraitPath: null,
+    };
+  }
+  const profileReads = () => fetchCalls.filter((call) => call.url.includes('/api/pilot/profile/me')).length;
+  const read = (route: string) => fetchCalls.some((call) => call.url.includes(route));
+
+  function expectWholePage() {
+    expect(screen.getByRole('button', { name: 'Dashboard' })).toBeTruthy();
+    expect(document.querySelector('[data-section="coach-work"]')).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'Done, sign me out' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Not you?' })).toBeNull();
+  }
+  function expectArrivalOnly() {
+    expect(screen.queryByRole('button', { name: 'Dashboard' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Today' })).toBeNull();
+    expect(document.querySelector('[data-section="coach-work"]')).toBeNull();
+    expect(document.querySelector('[data-section="goals"]')).toBeNull();
+    // The corner's Open Schedule and Ask SHADOW row. (I'm here keeps its own
+    // "Open Schedule" for another class, as the mock's "Other classes today".)
+    expect(document.querySelector('.athlete-corner__row')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Ask SHADOW' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Gym today/ })).toBeNull();
+    expect(screen.queryByText('Off the screen')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Done, sign me out' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Not you?' })).toBeTruthy();
+  }
+
+  test('an unmarked device keeps the whole page', async () => {
+    profileCard = zzCard();
+    await renderAsOpened();
+    await waitFor(() => expect(screen.getByLabelText('Fight card for ZZ-AUDIT Athlete')).toBeTruthy());
+    expectWholePage();
+    expect(screen.getByRole('button', { name: 'My cycle (private)' })).toBeTruthy();
+  });
+
+  test('on a marked tablet, How I feel today is the arrival steps, the name with "Not you?", and Done', async () => {
+    setGymTabletMark(true);
+    profileCard = zzCard();
+    sparringNextDayDue = true;
+    await renderAsOpened();
+    await waitFor(() => expect(screen.getByText('ZZ-AUDIT Athlete')).toBeTruthy());
+    expectArrivalOnly();
+    // Shown: Report pain, the steps, I'm here, How I feel today, Start training, the next-day check.
+    expect(screen.getByRole('button', { name: 'Report pain or soreness' })).toBeTruthy();
+    expect(document.querySelector('[data-section="arrival-steps"]')).not.toBeNull();
+    // How I feel today (this athlete has saved it today).
+    expect(document.querySelector('[data-section="arrival"]')?.textContent).toMatch(/Saved for today/);
+    expect(document.querySelector('[data-section="check-in"]')?.textContent).toMatch(/Start training/);
+    await waitFor(() => expect(screen.getByRole('heading', { name: SPARRING_SYMPTOM_QUESTION.next_day })).toBeTruthy());
+    // Hidden: the fight card (read once, for the name), injuries and the cycle card (not read).
+    expect(screen.queryByLabelText('Fight card for ZZ-AUDIT Athlete')).toBeNull();
+    expect(profileReads()).toBe(1);
+    expect(read('/api/pilot/athlete/injuries')).toBe(false);
+    expect(screen.queryByRole('button', { name: 'My cycle (private)' })).toBeNull();
+  });
+
+  test('every safety step on How I feel today stays: the hold and restriction read, and the after-sparring check', async () => {
+    setGymTabletMark(true);
+    sparringAfterDue = true;
+    await renderAsOpened();
+    expectArrivalOnly();
+    // The hold read sits right after Report pain (here it could not be read, and says so).
+    await waitFor(() => expect(document.querySelector('section[aria-label="My Corner"] [data-hold-read="unavailable"]')).not.toBeNull());
+    await waitFor(() => expect(corner().getByRole('heading', { name: SPARRING_SYMPTOM_QUESTION.after_sparring })).toBeTruthy());
+    // ROUND-62 F2: without its Sparring Log link, a page with no Done.
+    expect(screen.queryByRole('link', { name: 'Sparring Log' })).toBeNull();
+  });
+
+  test('an unmarked device keeps the after-sparring check\'s Sparring Log link', async () => {
+    sparringAfterDue = true;
+    await renderAsOpened();
+    await waitFor(() => expect(corner().getByRole('link', { name: 'Sparring Log' })).toBeTruthy());
+  });
+
+  test('Start training keeps the athlete on How I feel today, with End training and Done on screen', async () => {
+    setGymTabletMark(true);
+    await renderAsOpened();
+    fireEvent.click(await startTrainingButton());
+    await waitFor(() => expect(corner().getByRole('button', { name: 'End training' })).toBeTruthy());
+    expect(openSurface()).toBe('How I feel today');
+    expectArrivalOnly();
+    // ROUND-62 N1: no "Your coach's work is on your floor" where the floor is not shown.
+    expect(screen.getByText('Training started.')).toBeTruthy();
+    expect(screen.queryByText("Training started. Your coach's work is on your floor.")).toBeNull();
+  });
+
+  test('marking and unmarking the device takes effect without a reload, and the name is not read again', async () => {
+    profileCard = zzCard();
+    await renderAsOpened();
+    await waitFor(() => expect(screen.getByLabelText('Fight card for ZZ-AUDIT Athlete')).toBeTruthy());
+    expectWholePage();
+    act(() => { setGymTabletMark(true); });
+    expectArrivalOnly();
+    expect(screen.getByText('ZZ-AUDIT Athlete')).toBeTruthy();
+    act(() => { setGymTabletMark(false); });
+    expectWholePage();
+    expect(profileReads()).toBe(1);
+  });
+
+  /* The shell's "OPEN SHADOW CHAT" (RoleStandaloneView) reads this: left out
+     while arrival mode is on screen, there on every other tab and device. */
+  function ShellButton() {
+    return <p data-testid="shell-shadow">{useArrivalShown() ? 'left out' : 'shown'}</p>;
+  }
+  const shellButton = () => screen.getByTestId('shell-shadow').textContent;
+
+  test('the shell\'s SHADOW chat button is left out in arrival mode only', async () => {
+    setGymTabletMark(true);
+    render(<ShellButton />);
+    await renderAsOpened();
+    expect(shellButton()).toBe('left out');
+    fireEvent.click(screen.getByRole('button', { name: 'Report pain or soreness' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Dashboard' }).getAttribute('aria-current')).toBe('page'));
+    expect(shellButton()).toBe('shown');
+  });
+
+  test('an unmarked device keeps the shell\'s SHADOW chat button', async () => {
+    render(<ShellButton />);
+    await renderAsOpened();
+    expect(shellButton()).toBe('shown');
+  });
+
+  test('Report pain opens the whole Dashboard, and the name, "Not you?" and Done stay on screen', async () => {
+    setGymTabletMark(true);
+    profileCard = zzCard();
+    await renderAsOpened();
+    fireEvent.click(screen.getByRole('button', { name: 'Report pain or soreness' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Dashboard' }).getAttribute('aria-current')).toBe('page'));
+    expect(document.querySelector('[data-section="coach-work"]')).not.toBeNull();
+    expect(screen.getByLabelText('Fight card for ZZ-AUDIT Athlete')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Not you?' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Done, sign me out' })).toBeTruthy();
+  });
+
+  /* ROUND-62 F1: on a marked tablet the press covers the page and makes it
+     inert at once, before any answer (startTabletSignOut). A refused or
+     unanswered sign-out keeps the cover up and is tried again every 15
+     seconds; a hung one keeps it up as the idle sign-out does. Nothing of the
+     athlete's comes back for the next child at the door. */
+  const coverText = () => document.getElementById('gym-tablet-leaving')?.textContent;
+  const pageInert = () => document.querySelector('[data-section="tablet-done"]')?.closest('[inert]') != null;
+
+  test.each<[string, number | 'throw']>([
+    ['refused (the server said no)', 500],
+    ['unanswered (a gateway answered)', 503],
+    ['unanswered (no connection)', 'throw'],
+  ])('a %s sign-out keeps the page covered and inert, and is tried again', async (_name, answer) => {
+    setGymTabletMark(true);
+    logoutAnswer = answer;
+    await renderAsOpened();
+    jest.useFakeTimers({ advanceTimers: true });
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Done, sign me out' }));
+      expect(pageInert()).toBe(true);
+      await waitFor(() => expect(coverText()).toBe('This tablet could not finish signing out. It keeps trying.'));
+      expect(pageInert()).toBe(true);
+      expect(leaveForLogin).not.toHaveBeenCalled();
+      expect(postedTo('/api/pilot/auth/logout')).toHaveLength(1);
+      await act(async () => { await jest.advanceTimersByTimeAsync(15_000); });
+      expect(postedTo('/api/pilot/auth/logout')).toHaveLength(2);
+      expect(pageInert()).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('"Not you?" and Done are one way out: a hung sign-out keeps the page covered and inert, and a second press sends nothing', async () => {
+    setGymTabletMark(true);
+    logoutHangs = true;
+    await renderAsOpened();
+    fireEvent.click(screen.getByRole('button', { name: 'Not you?' }));
+    expect(coverText()).toBe('Signing out…');
+    expect(pageInert()).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Done, sign me out' }));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(coverText()).toBe('Signing out…');
+    expect(pageInert()).toBe(true);
+    expect(postedTo('/api/pilot/auth/logout')).toHaveLength(1);
+    expect(leaveForLogin).not.toHaveBeenCalled();
+  });
+
+  test('Done ends the session with the server, then loads /login in full', async () => {
+    setGymTabletMark(true);
+    await renderAsOpened();
+    fireEvent.click(screen.getByRole('button', { name: 'Done, sign me out' }));
+    await waitFor(() => expect(leaveForLogin).toHaveBeenCalledTimes(1));
+    expect(postedTo('/api/pilot/auth/logout')).toHaveLength(1);
   });
 });
