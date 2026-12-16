@@ -36,7 +36,7 @@
 --   while the session is still that athlete's, as session_staff_notes and
 --   independent_executions do: a session can be moved to another athlete
 --   (entities.ts writeSessionRow), and pilot.sessions is not altered here.
-
+--
 -- WHAT THIS DOES NOT DO. No app code reads or writes this table yet: the
 -- module and routes are the plan's PR 4, after this is applied. Nothing
 -- already stored is touched.

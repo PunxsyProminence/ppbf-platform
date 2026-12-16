@@ -4,8 +4,8 @@
 // What needs a real database to prove: the quality scale and the text lengths, absent staying
 // absent with no default invented; one log per session; the log going with its athlete and with
 // its session; a log refused, by key, on a session or athlete that is not there or is another
-// gym's, while pilot.sessions itself is left exactly as it was; a re-run that converges, including over a table that already exists without its
-// keys; rows already stored untouched; nothing destructive in the file; and the runner's readiness
+// gym's, while pilot.sessions itself is left exactly as it was; a re-run that converges,
+// including over a table that already exists without its keys; rows already stored untouched; nothing destructive in the file; and the runner's readiness
 // refusing each object it did not produce. Spins up the disposable local embedded Postgres the
 // other migration suites use. It never connects to production or staging.
 
@@ -41,6 +41,8 @@ const ATHLETE = 'ATH-SESSION-LOGS-1';
 const OTHER_ATHLETE = 'ATH-SESSION-LOGS-2';
 const SESSION = 'sess-logs-1';
 const OTHER_SESSION = 'sess-logs-2';
+// An athlete who exists only in the other gym.
+const OTHER_GYM_ONLY_ATHLETE = 'ATH-SESSION-LOGS-3';
 const OTHER_GYM_SESSION = 'sess-logs-other-gym';
 
 const PK = 'pilot_athlete_session_logs_pk';
@@ -130,6 +132,12 @@ async function freshDatabase(name: string, schema: 'full' | 'none' = 'full'): Pr
        emergency_contact, active_flag, coach_id, created_at, updated_at)
      values ($1, $2, 'Other Athlete', '2011-05-06', 'fly', 'active', 'contact', true, $3, now(), now())`,
     [ORG, OTHER_ATHLETE, COACH],
+  );
+  await client.query(
+    `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status,
+       emergency_contact, active_flag, coach_id, created_at, updated_at)
+     values ($1, $2, 'Other Gym Athlete', '2010-07-08', 'fly', 'active', 'contact', true, $3, now(), now())`,
+    [OTHER_ORG, OTHER_GYM_ONLY_ATHLETE, OTHER_COACH],
   );
   await addSession(client, ORG, SESSION, ATHLETE);
   await addSession(client, ORG, OTHER_SESSION, OTHER_ATHLETE);
@@ -389,8 +397,11 @@ describe('athlete session logs migration (NUTRI-1 PR 3)', () => {
       expect(await refusal(addLog(client, { session: OTHER_GYM_SESSION, athlete: ATHLETE })))
         .toEqual({ code: FK_VIOLATION, constraint: SESSION_FK });
       // This gym's session, filed under the other gym.
-      expect((await refusal(addLog(client, { org: OTHER_ORG, session: SESSION, athlete: ATHLETE })))?.code)
-        .toBe(FK_VIOLATION);
+      expect(await refusal(addLog(client, { org: OTHER_ORG, session: SESSION, athlete: ATHLETE })))
+        .toEqual({ code: FK_VIOLATION, constraint: SESSION_FK });
+      // An athlete who exists only in the other gym, on this gym's session.
+      expect(await refusal(addLog(client, { session: SESSION, athlete: OTHER_GYM_ONLY_ATHLETE })))
+        .toEqual({ code: FK_VIOLATION, constraint: ATHLETE_FK });
       // A session that does not exist.
       expect(await refusal(addLog(client, { session: 'sess-none', athlete: ATHLETE })))
         .toEqual({ code: FK_VIOLATION, constraint: SESSION_FK });
@@ -418,7 +429,11 @@ describe('athlete session logs migration (NUTRI-1 PR 3)', () => {
     // same gym, and a session that has a log still moves to another athlete. PR 4's module refuses
     // the first inside the write transaction; every reader shows a log only while
     // sessions.athlete_id still equals the log's athlete_id, so the second never shows one
-    // athlete's words under another. Pinned here so that rule is not forgotten.
+    // athlete's words under another. Pinned here so that rule is not forgotten. Two more things PR 4
+    // inherits from these keys (reviewer finding): after a move, one-log-per-session refuses the new
+    // owner's log while the old one stands, and PR 4 must decide that without revealing the old
+    // words exist; and purging the new owner cascades through the session and deletes the old
+    // author's log too, as for session_staff_notes.
     const client = await freshDatabase('logs_pairing');
     try {
       await addLog(client, { session: OTHER_SESSION, athlete: ATHLETE, session_quality: 2 });
@@ -456,6 +471,23 @@ describe('athlete session logs migration (NUTRI-1 PR 3)', () => {
       await client.query('delete from pilot.sessions where organization_id = $1 and session_id = $2', [ORG, OTHER_SESSION]);
       expect((await client.query('select organization_id from pilot.athlete_session_logs')).rows)
         .toEqual([{ organization_id: OTHER_ORG }]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test("the log goes with its athlete by the athlete key alone, after its session has moved on", async () => {
+    // A moved session no longer cascades from its first athlete, so the retention purge of that
+    // athlete rests on the athlete key: the log goes, the session (now another athlete's) stays.
+    const client = await freshDatabase('logs_cascade_moved');
+    try {
+      await addLog(client, { first_technical_failure: 'guard low' });
+      await client.query(`update pilot.sessions set athlete_id = $1 where organization_id = $2 and session_id = $3`,
+        [OTHER_ATHLETE, ORG, SESSION]);
+      await client.query('delete from pilot.athletes where organization_id = $1 and athlete_id = $2', [ORG, ATHLETE]);
+      expect(await logCount(client)).toBe(0);
+      expect((await client.query('select athlete_id from pilot.sessions where organization_id = $1 and session_id = $2',
+        [ORG, SESSION])).rows).toEqual([{ athlete_id: OTHER_ATHLETE }]);
     } finally {
       await client.end();
     }
