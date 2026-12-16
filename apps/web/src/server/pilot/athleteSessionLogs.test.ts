@@ -60,6 +60,12 @@ describe('parseSessionLogBody', () => {
       .toEqual({ ok: false, error: 'first_technical_failure must be text, or left out.' });
   });
 
+  it('refuses a null character, which Postgres text cannot hold', () => {
+    expect(parseSessionLogBody({ session_id: 's', first_technical_failure: 'a\u0000b' }))
+      .toEqual({ ok: false, error: 'first_technical_failure must not contain a null character.' });
+    expect(parseSessionLogBody({ session_id: 's\u0000' })).toEqual({ ok: false, error: 'session_id is not a session id.' });
+  });
+
   it('needs a session id and an object body', () => {
     for (const body of [null, undefined, 'x', 3, [], ['s']]) {
       expect(parseSessionLogBody(body)).toEqual({ ok: false, error: 'Send the log as a JSON object.' });

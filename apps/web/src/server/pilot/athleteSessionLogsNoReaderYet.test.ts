@@ -42,13 +42,15 @@ export const MAY_NAME_THE_TABLE = new Set([
   'apps/web/src/server/pilot/profileIdentity.privacy.test.ts',
 ]);
 
-/** The only files that may import athleteSessionLogs.ts (NUTRI-1 PR 4): the two gated routes and its unit test (the real-database suite goes through the routes). */
+/** The only files that may import athleteSessionLogs.ts (NUTRI-1 PR 4): the two gated routes and the module's own tests. */
 export const MAY_IMPORT_THE_MODULE = new Set([
   'apps/web/app/api/pilot/athlete/session-log/route.ts',
   'apps/web/app/api/pilot/coach/athlete-session-logs/route.ts',
   'apps/web/src/server/pilot/athleteSessionLogs.test.ts',
+  'apps/web/src/server/pilot/athleteSessionLogRoutes.pg.test.ts',
 ]);
-const MODULE_IMPORT = /['"][^'"\n]*\/athleteSessionLogs['"]/;
+// Any quote style, an optional source extension: relative, the @/ alias, require, jest.mock, import().
+const MODULE_IMPORT = /['"`][^'"`\n]*\/athleteSessionLogs(?:\.[cm]?[jt]sx?)?['"`]/;
 
 function sourceFiles(dir: string, out: string[] = []): string[] {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -76,7 +78,10 @@ describe('pilot.athlete_session_logs is read only through its gated module', () 
   });
 
   it('its module is imported only by the two gated routes and the tests', () => {
-    const importing = files.filter((file) => MODULE_IMPORT.test(fs.readFileSync(path.join(REPO_ROOT, file), 'utf8')));
+    // This file names the module's path in its own lists; it imports nothing from it.
+    const importing = files
+      .filter((file) => file !== 'apps/web/src/server/pilot/athleteSessionLogsNoReaderYet.test.ts')
+      .filter((file) => MODULE_IMPORT.test(fs.readFileSync(path.join(REPO_ROOT, file), 'utf8')));
     expect(importing.filter((file) => !MAY_IMPORT_THE_MODULE.has(file))).toEqual([]);
     expect([...MAY_IMPORT_THE_MODULE].filter((file) => !importing.includes(file))).toEqual([]);
   });

@@ -41,7 +41,14 @@ import { NotFoundError } from './errors';
  * athlete is deleted and the new owner's log is written, and the answer is the same as for any first
  * save. The deleted log could not be read by anyone while the session stayed moved; deleting it is
  * the same outcome the keys already give when the new owner is purged (#2822's pairing note). Its
- * removal is recorded in the audit log by ids only.
+ * removal is recorded in the audit log by ids only: an admin reading the audit log can see that
+ * the earlier athlete's log on that session was removed, never its words. Whether to delete it or
+ * to re-key the table so both logs stand is asked of App Overwatch on this PR (plan section 3 says
+ * one row per athlete per session; #2822's key gives one per session).
+ *
+ * The athlete's deleted_at check and the FOR SHARE locks below cover the race with a soft delete or
+ * a move that lands between the route's gate and this write; the route gate refuses a deleted
+ * athlete before this module runs.
  *
  * AUDIT. Each save writes one audit row on entity 'athlete_session_log' in the same transaction,
  * with the session and athlete ids only (the words stay in the table, as for staff notes and the
@@ -63,8 +70,9 @@ export interface SessionLog extends SessionLogValues {
   session_id: string;
   /** The session's own date (YYYY-MM-DD). */
   session_date: string;
-  created_at: string;
-  updated_at: string;
+  /** A Date from pg; an ISO string once serialised. */
+  created_at: Date | string;
+  updated_at: Date | string;
 }
 
 export interface SessionLogList {
@@ -95,6 +103,8 @@ export function parseSessionLogBody(
 
   const sessionId = typeof input.session_id === 'string' ? input.session_id.trim() : '';
   if (!sessionId) return { ok: false, error: 'session_id is required.' };
+  // Postgres text cannot hold U+0000; refused here so it is a 400, not a 500.
+  if (sessionId.includes('\u0000')) return { ok: false, error: 'session_id is not a session id.' };
 
   const quality = input.session_quality;
   let sessionQuality: number | null = null;
@@ -113,6 +123,7 @@ export function parseSessionLogBody(
     const value = input[field];
     if (value === undefined || value === null) continue;
     if (typeof value !== 'string') return { ok: false, error: `${field} must be text, or left out.` };
+    if (value.includes('\u0000')) return { ok: false, error: `${field} must not contain a null character.` };
     const trimmed = value.trim();
     if (characterCount(trimmed) > SESSION_LOG_TEXT_MAX) {
       return { ok: false, error: `${field} must be ${SESSION_LOG_TEXT_MAX} characters or fewer.` };

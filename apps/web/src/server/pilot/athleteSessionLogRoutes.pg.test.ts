@@ -65,6 +65,7 @@ jest.mock('./http', () => {
 
 import { GET as athleteGet, POST as athletePost } from '../../../app/api/pilot/athlete/session-log/route';
 import { GET as coachGet } from '../../../app/api/pilot/coach/athlete-session-logs/route';
+import { saveOwnSessionLog } from './athleteSessionLogs';
 import type { PilotPrincipal } from './auth';
 import type { PilotRole } from './contracts';
 import { requirePrincipal } from './http';
@@ -116,6 +117,7 @@ const PARENT = principal('parent', 'acct-log-parent');
 const PLATFORM_OWNER = principal('platform_owner', 'acct-log-owner');
 const BOARD = principal('board', 'acct-log-board');
 const VOLUNTEER = principal('volunteer', 'acct-log-volunteer');
+const STAFF = principal('staff', 'acct-log-staff');
 const OTHER_GYM_COACH = principal('coach', 'acct-log-other-coach', OTHER_ORG);
 const OTHER_GYM_ADMIN = principal('organization_admin', 'acct-log-other-admin', OTHER_ORG);
 
@@ -186,6 +188,21 @@ async function useFreshDatabase(name: string): Promise<Client> {
   await addAthlete(client, ORG, ATHLETE_B);
   await addAthlete(client, ORG, DELETED_ATHLETE);
   await addAthlete(client, OTHER_ORG, ATHLETE_A);
+  // PARENT is ATHLETE_A's linked guardian, so assertActorCanAccessAthlete alone would admit them:
+  // the refusals below are requireRole's.
+  await client.query(
+    `insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, 'parent', $2, 'microsoft')`,
+    [PARENT.accountId, ORG],
+  );
+  await client.query(
+    `insert into pilot.parents (organization_id, parent_id, account_id, full_name) values ($1, 'parent-log-1', $2, 'Linked Guardian')`,
+    [ORG, PARENT.accountId],
+  );
+  await client.query(
+    `insert into pilot.guardian_links (organization_id, parent_id, athlete_id, relationship_to_athlete)
+     values ($1, 'parent-log-1', $2, 'parent')`,
+    [ORG, ATHLETE_A],
+  );
   await addSession(client, ORG, SESSION_A, ATHLETE_A, '2026-12-10');
   await addSession(client, ORG, SESSION_A2, ATHLETE_A, '2026-12-03');
   await addSession(client, ORG, SESSION_B, ATHLETE_B, '2026-12-09');
@@ -353,6 +370,10 @@ describe('POST /api/pilot/athlete/session-log', () => {
       session_quality: null, first_technical_failure: null, next_training_adjustment: 'hands up',
     }]);
     // Ids only in the audit row; the words stay in the table.
+    // shadow_mirror: false -- nothing reaches the SHADOW event feed.
+    expect((await client.query(
+      `select count(*)::int as n from pilot.shadow_events where entity_type = 'athlete_session_log'`,
+    )).rows[0].n).toBe(0);
     expect(await auditRows(client)).toEqual([
       { event_type: 'create', actor_role: 'athlete', entity_type: 'athlete_session_log', entity_id: SESSION_A,
         details: { session_id: SESSION_A, athlete_id: ATHLETE_A } },
@@ -384,7 +405,8 @@ describe('POST /api/pilot/athlete/session-log', () => {
   test('a bad body is a 400 with nothing written', async () => {
     const client = await useFreshDatabase('log_routes_bad_body');
     for (const body of [{ session_id: SESSION_A, session_quality: 6 }, { session_quality: 3 },
-      { session_id: SESSION_A, next_training_adjustment: 'x'.repeat(301) }]) {
+      { session_id: SESSION_A, next_training_adjustment: 'x'.repeat(301) },
+      { session_id: SESSION_A, first_technical_failure: 'a\u0000b' }, { session_id: 'sess\u0000' }]) {
       const result = await callAthletePost(AS_A, body);
       expect(result.status).toBe(400);
       expect(result.body.code).toBe('ATHLETE_SESSION_LOG_INVALID');
@@ -394,7 +416,7 @@ describe('POST /api/pilot/athlete/session-log', () => {
 
   test.each([
     ['coach', COACH], ['organization_admin', ORG_ADMIN], ['admin', ADMIN], ['parent', PARENT],
-    ['platform_owner', PLATFORM_OWNER], ['board', BOARD], ['volunteer', VOLUNTEER],
+    ['platform_owner', PLATFORM_OWNER], ['board', BOARD], ['volunteer', VOLUNTEER], ['staff', STAFF],
   ])('%s may not write, even naming the athlete', async (_role, as) => {
     const client = await useFreshDatabase('log_routes_write_roles');
     const result = await callAthletePost(as, { session_id: SESSION_A, athlete_id: ATHLETE_A, session_quality: 3 });
@@ -436,8 +458,8 @@ describe('GET /api/pilot/athlete/session-log', () => {
   });
 
   test.each([
-    ['coach', COACH], ['organization_admin', ORG_ADMIN], ['admin', ADMIN], ['parent', PARENT],
-    ['platform_owner', PLATFORM_OWNER], ['board', BOARD],
+    ['coach', COACH], ['organization_admin', ORG_ADMIN], ['admin', ADMIN], ['linked parent', PARENT],
+    ['platform_owner', PLATFORM_OWNER], ['board', BOARD], ['staff', STAFF],
   ])('%s is refused', async (_role, as) => {
     const client = await useFreshDatabase('log_routes_athlete_read_roles');
     await seedLog(client, ORG, SESSION_A, ATHLETE_A, { quality: 3 });
@@ -496,15 +518,18 @@ describe('GET /api/pilot/coach/athlete-session-logs', () => {
   });
 
   test.each([
-    ['the athlete, even for their own', AS_A], ['a linked or unlinked parent', PARENT],
-    ['the platform owner', PLATFORM_OWNER], ['the board', BOARD], ['a volunteer', VOLUNTEER],
-    ["another gym's coach", OTHER_GYM_COACH], ["another gym's organization admin", OTHER_GYM_ADMIN],
-  ])('%s is refused', async (_who, as) => {
+    // These two would pass assertActorCanAccessAthlete for ATHLETE_A: requireRole is what refuses them.
+    ['the athlete, for their own', AS_A, ATHLETE_A],
+    ["the athlete's linked parent", PARENT, ATHLETE_A],
+    ['the platform owner', PLATFORM_OWNER, ATHLETE_A], ['the board', BOARD, ATHLETE_A],
+    ['a volunteer', VOLUNTEER, ATHLETE_A], ['staff', STAFF, ATHLETE_A],
+    // ATHLETE_B exists only here, so another gym's staff cannot reach them through their own gym.
+    ["another gym's coach", OTHER_GYM_COACH, ATHLETE_B], ["another gym's organization admin", OTHER_GYM_ADMIN, ATHLETE_B],
+  ])('%s is refused', async (_who, as, athleteId) => {
     const client = await useFreshDatabase('log_routes_staff_refused');
     await seedLog(client, ORG, SESSION_A, ATHLETE_A, { quality: 4 });
-    // ATHLETE_B exists only here, so another gym's staff cannot reach them through their own copy of A.
     await seedLog(client, ORG, SESSION_B, ATHLETE_B, { quality: 2 });
-    const result = await callCoachGet(as, ATHLETE_B);
+    const result = await callCoachGet(as, athleteId);
     expect(result.status).toBe(403);
     expect(result.body.logs).toBeUndefined();
   });
@@ -604,5 +629,29 @@ describe('a session that moves to another athlete', () => {
     expect((await callAthletePost(AS_B, { session_id: SESSION_A, session_quality: 9 })).status).toBe(400);
     expect(await storedLogs(client)).toEqual([expect.objectContaining({ athlete_id: ATHLETE_A, first_technical_failure: 'feet crossed' })]);
     expect(await auditRows(client)).toEqual([]);
+  });
+});
+
+describe('saveOwnSessionLog, called past the route gate', () => {
+  // The route gate refuses a deleted athlete first; these pin the module's own checks, which cover a
+  // soft delete or a move that lands between the gate and the write.
+  test('a soft-deleted athlete gets the 404 and nothing is written', async () => {
+    const client = await useFreshDatabase('log_module_deleted');
+    await client.query(`update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2`,
+      [ORG, DELETED_ATHLETE]);
+    await expect(saveOwnSessionLog(AS_DELETED, DELETED_ATHLETE, SESSION_DELETED,
+      { session_quality: 2, first_technical_failure: null, next_training_adjustment: null }))
+      .rejects.toMatchObject({ status: 404, code: 'ATHLETE_SESSION_LOG_SESSION_NOT_FOUND' });
+    expect(await storedLogs(client)).toEqual([]);
+    expect(await auditRows(client)).toEqual([]);
+  });
+
+  test("a session moved away before the write is the 404, and the mover's change stands", async () => {
+    const client = await useFreshDatabase('log_module_moved_first');
+    await moveSession(client, SESSION_A, ATHLETE_B);
+    await expect(saveOwnSessionLog(AS_A, ATHLETE_A, SESSION_A,
+      { session_quality: 2, first_technical_failure: null, next_training_adjustment: null }))
+      .rejects.toMatchObject({ status: 404 });
+    expect(await storedLogs(client)).toEqual([]);
   });
 });
