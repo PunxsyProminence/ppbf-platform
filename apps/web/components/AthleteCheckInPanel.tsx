@@ -8,6 +8,8 @@ import {
   MINIMAL_CHECK_IN_KEYS,
   SLEEP_HOURS_TYPICAL_MAX,
   SLEEP_HOURS_TYPICAL_MIN,
+  SLEEP_OPPORTUNITY_HOURS_MAX,
+  SLEEP_OPPORTUNITY_HOURS_MIN,
   WELLNESS_SCALES,
   type WellnessScale,
   type WellnessScaleKey,
@@ -63,6 +65,12 @@ export interface AthleteCheckInRecord {
   stress: number | null;
   nutrition_compliance: number | null;
   mood: number | null;
+  /** Hours set aside for sleep (NUTRI-1). Absent on a row read before the
+      column existed, so read with `?? null`, never as a stand-in number. */
+  sleep_opportunity_hours?: number | null;
+  /** 1-5, higher is worse (NUTRI-1); swept with the other scales. Optional
+      for the same reason; a missing value is shown as not answered. */
+  fatigue?: number | null;
   note: string;
 }
 
@@ -91,6 +99,9 @@ interface Props {
 export interface AthleteCheckInDraft {
   answers: Partial<Record<WellnessScaleKey, number>>;
   sleepHours: string;
+  /** Hours set aside for sleep, as typed. Optional so a draft held from
+      before this field existed still restores. */
+  sleepOpportunityHours?: string;
   bodyMass: string;
   bodyMassUnit: 'lb' | 'kg';
   note: string;
@@ -171,6 +182,7 @@ function StoredAnswers({ record }: { record: AthleteCheckInRecord }) {
   const reported = WELLNESS_SCALES
     .map((scale) => ({ scale, anchor: wellnessAnchor(scale.key, record[scale.key]) }))
     .filter((entry) => entry.anchor !== null);
+  const opportunity = record.sleep_opportunity_hours ?? null;
 
   return (
     <div className="space-y-[var(--s3)]">
@@ -179,12 +191,17 @@ function StoredAnswers({ record }: { record: AthleteCheckInRecord }) {
           Sleep: {record.sleep_hours} hours
         </p>
       )}
+      {opportunity !== null && (
+        <p className="t-data" style={{ fontSize: 'var(--t-md)' }}>
+          Set aside for sleep: {opportunity} hours
+        </p>
+      )}
       {reported.map(({ scale, anchor }) => (
         <p key={scale.key} className="t-data" style={{ fontSize: 'var(--t-md)' }}>
           {scale.question} {anchor}
         </p>
       ))}
-      {reported.length === 0 && record.sleep_hours === null && (
+      {reported.length === 0 && record.sleep_hours === null && opportunity === null && (
         // A bare check-in is a real check-in. "I'm here" on its own is the
         // whole point of every field being optional.
         <p style={{ fontSize: 'var(--t-md)', color: 'var(--bone-400)' }}>
@@ -208,6 +225,7 @@ export default function AthleteCheckInPanel({
     const stale = raw !== null && raw.day !== undefined && raw.day !== gymDayIso(new Date());
     const typed = raw !== null && (
       Object.keys(raw.answers).length > 0 || raw.sleepHours.trim() !== ''
+      || (raw.sleepOpportunityHours ?? '').trim() !== ''
       || raw.bodyMass.trim() !== '' || raw.note.trim() !== ''
     );
     return { draft: stale ? null : raw, staleDraft: stale && typed };
@@ -219,6 +237,7 @@ export default function AthleteCheckInPanel({
   // the keys present here are sent -- this object IS rule 1 above.
   const [answers, setAnswers] = useState<Partial<Record<WellnessScaleKey, number>>>(draft?.answers ?? {});
   const [sleepHours, setSleepHours] = useState(draft?.sleepHours ?? '');
+  const [sleepOpportunityHours, setSleepOpportunityHours] = useState(draft?.sleepOpportunityHours ?? '');
   const [bodyMass, setBodyMass] = useState(draft?.bodyMass ?? '');
   const [bodyMassUnit, setBodyMassUnit] = useState<'lb' | 'kg'>(draft?.bodyMassUnit ?? 'lb');
   // What happened to the weight just entered, shown once the check-in view
@@ -258,6 +277,7 @@ export default function AthleteCheckInPanel({
   const [step, setStep] = useState(() => (
     draft !== null && (
       Object.keys(draft.answers).length > 0 || draft.sleepHours.trim() !== ''
+      || (draft.sleepOpportunityHours ?? '').trim() !== ''
       || draft.bodyMass.trim() !== '' || draft.note.trim() !== '' || draft.showExtended
     ) ? SUMMARY_STEP : 0
   ));
@@ -296,8 +316,10 @@ export default function AthleteCheckInPanel({
     // add-weight control edits the same fields and must not put it back, or the
     // next day's form would open with yesterday's answers (CHECKIN-1 review).
     if (today) return;
-    onDraftChange?.({ answers, sleepHours, bodyMass, bodyMassUnit, note, showExtended, day: formDayRef.current });
-  }, [today, answers, sleepHours, bodyMass, bodyMassUnit, note, showExtended, onDraftChange]);
+    onDraftChange?.({
+      answers, sleepHours, sleepOpportunityHours, bodyMass, bodyMassUnit, note, showExtended, day: formDayRef.current,
+    });
+  }, [today, answers, sleepHours, sleepOpportunityHours, bodyMass, bodyMassUnit, note, showExtended, onDraftChange]);
   const [saving, setSaving] = useState(false);
   // One save per press (#1529): a ref, because two presses in one tick both
   // read the same `saving` and both got through.
@@ -312,6 +334,7 @@ export default function AthleteCheckInPanel({
   const clearForm = (keepBodyMass: boolean) => {
     setAnswers({});
     setSleepHours('');
+    setSleepOpportunityHours('');
     if (!keepBodyMass) setBodyMass('');
     setNote('');
     setShowExtended(false);
@@ -339,6 +362,7 @@ export default function AthleteCheckInPanel({
     return true;
   };
   const typedNow = Object.keys(answers).length > 0 || sleepHours.trim() !== ''
+    || sleepOpportunityHours.trim() !== ''
     || bodyMass.trim() !== '' || note.trim() !== '';
   const rollRef = useRef(roll);
   const typedRef = useRef(typedNow);
@@ -384,6 +408,17 @@ export default function AthleteCheckInPanel({
           return;
         }
         body.sleep_hours = parsed;
+      }
+      // Hours set aside for sleep: blank is not answered and is not sent. The
+      // server refuses more than one decimal with its reason, as it says.
+      const trimmedOpportunity = sleepOpportunityHours.trim();
+      if (trimmedOpportunity !== '') {
+        const parsed = Number(trimmedOpportunity);
+        if (!Number.isFinite(parsed)) {
+          setSaveError('Hours set aside for sleep must be a number, or left blank.');
+          return;
+        }
+        body.sleep_opportunity_hours = parsed;
       }
       const trimmedBodyMass = bodyMass.trim();
       if (trimmedBodyMass !== '') {
@@ -758,6 +793,28 @@ export default function AthleteCheckInPanel({
                     value={sleepHours}
                     placeholder="Leave blank to skip"
                     onChange={(event) => setSleepHours(event.target.value)}
+                    className="input input--kiosk"
+                  />
+                </div>
+
+                <div className="space-y-[var(--s2)]">
+                  <label className="t-label block" htmlFor="check-in-sleep-opportunity">
+                    How many hours did you have set aside for sleep?
+                  </label>
+                  {/* NUTRI-1 (D-PK74-4): the time set aside, lights out to
+                      wake, beside the hours slept. Hours only, no bedtime. A
+                      quantity, like sleep: no anchors, no target, no default.
+                      Blank means not answered. */}
+                  <input
+                    id="check-in-sleep-opportunity"
+                    type="number"
+                    inputMode="decimal"
+                    step="0.1"
+                    min={SLEEP_OPPORTUNITY_HOURS_MIN}
+                    max={SLEEP_OPPORTUNITY_HOURS_MAX}
+                    value={sleepOpportunityHours}
+                    placeholder="Leave blank to skip"
+                    onChange={(event) => setSleepOpportunityHours(event.target.value)}
                     className="input input--kiosk"
                   />
                 </div>

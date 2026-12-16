@@ -33,7 +33,8 @@ Response `200`:
              "energy": 4, "soreness": null, "focus": 3,
              "sleep_hours": 7.5, "hydration": 4, "motivation": null,
              "mental_clarity": 3, "stress": 2, "nutrition_compliance": 4,
-             "mood": 4, "note": "", "created_at": "…" } | null,
+             "mood": 4, "sleep_opportunity_hours": 8.5, "fatigue": null,
+             "note": "", "created_at": "…" } | null,
   "recent": [ /* same shape, newest first, up to 14 days — the athlete's OWN history */ ]
 }
 ```
@@ -43,16 +44,27 @@ Body (ALL fields optional — a bare `{}` is a valid check-in):
 ```json
 { "energy": 1-5, "soreness": 1-5, "focus": 1-5,
   "hydration": 1-5, "motivation": 1-5, "mental_clarity": 1-5,
-  "stress": 1-5, "nutrition_compliance": 1-5, "mood": 1-5,
-  "sleep_hours": 0-24, "note": "string",
+  "stress": 1-5, "nutrition_compliance": 1-5, "mood": 1-5, "fatigue": 1-5,
+  "sleep_hours": 0-24, "sleep_opportunity_hours": 0-24, "note": "string",
   "body_mass": number, "body_mass_unit": "lb" | "kg" }
 ```
-- The nine wellness values must be whole numbers 1–5 when present; anything else
+- The ten wellness values must be whole numbers 1–5 when present; anything else
   is a `400` with the reason. **Omitted means omitted** — the UI must not default a
   skipped slider to a value, and must render stored `null` as "not reported",
   never as 0 or 3.
 - `sleep_hours` is a **quantity, not a rating**: any number 0–24, fractional
   allowed (the control steps in half hours). It does not take the 1–5 rule.
+- NUTRI-1 (D-PK74-4, the owner's recovery-log fields; `docs/current/NUTRI1_PLAN.md`):
+  `fatigue` is a 1–5 self-report, **higher is worse** ("Not tired" … "Exhausted"),
+  its own field beside `energy`, asked only behind "+ Add more detail".
+  `sleep_opportunity_hours` is the hours set aside for sleep (lights out to
+  wake): a quantity like `sleep_hours`, 0–24, **at most one decimal** (the
+  column is `numeric(3,1)`; more decimals are a `400` with the reason rather
+  than a silent round). Hours only, no bedtime. Both optional, null when
+  skipped, no default, no band, target or warning, and neither is one of the
+  five personal-baseline (MVP-09) items. Coaches read both on the staff
+  check-in read; parents have no read of either (no parent surface for any
+  check-in answer; the owner's question on a parent view is open).
 - Response `200`: `{ "item": <row>, "already_checked_in": boolean }`.
   One check-in per day is enforced by the database; a repeat POST returns the
   existing row with `already_checked_in: true` — render as friendly acknowledgment

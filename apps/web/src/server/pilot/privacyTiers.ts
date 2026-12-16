@@ -482,6 +482,39 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
       + 'the check-ins are. Any new reader of pilot.shadow_formula_results that a parent can reach must apply '
       + 'the same exclusion.',
   },
+  // NUTRI-1 PR 2 (docs/current/NUTRI1_PLAN.md, sections 4.5 and 7). Two
+  // check-in answers, stored on the row like the rest and read by the same
+  // people: the athlete (their own) and the gym's staff through the gate.
+  'athlete_check_ins.sleep_opportunity_hours': {
+    tier: 'athlete_record',
+    enforcedBy: [
+      '../../../app/api/pilot/athlete/check-in/route.ts#requireOwnAthleteId',
+      '../../../app/api/pilot/coach/athlete-check-in/route.ts#ATHLETE_CHECK_IN_READ_ROLES',
+      'access.ts#assertActorCanAccessAthlete',
+      'nutriRecoveryCheckInGuard.test.ts',
+    ],
+    note:
+      'Hours the athlete set aside for sleep (D-PK74-4, the owner\'s recovery-log field). The athlete writes and '
+      + 'reads their own; coach / organization admin / admin read it through assertActorCanAccessAthlete. '
+      + 'PARENTS READ NONE OF IT: no parent or family read path exists for any check-in answer (the check_in_answers '
+      + 'entry above, Overwatch QD2), and whether a parent may see these new fields is the owner\'s open question 2 in '
+      + 'NUTRI1_PLAN.md, so the protective default holds until he rules. Recorded, never judged: no band, target, '
+      + 'warning or baseline reads it (the guard test pins that).',
+  },
+  'athlete_check_ins.fatigue': {
+    tier: 'athlete_record',
+    enforcedBy: [
+      '../../../app/api/pilot/athlete/check-in/route.ts#requireOwnAthleteId',
+      '../../../app/api/pilot/coach/athlete-check-in/route.ts#ATHLETE_CHECK_IN_READ_ROLES',
+      'access.ts#assertActorCanAccessAthlete',
+      'nutriRecoveryCheckInGuard.test.ts',
+    ],
+    note:
+      'Perceived fatigue, 1-5, higher is worse (D-PK74-4). Same readers as the sleep opportunity hours above: '
+      + 'the athlete (their own) and the gym\'s staff through assertActorCanAccessAthlete. NO PARENT OR FAMILY '
+      + 'READ PATH: open question 2 in NUTRI1_PLAN.md, protective default. Not one of the five MVP-09 baseline '
+      + 'items, and never shown on a band or blended with readiness.',
+  },
   'shadow_formula_observations.body_weight': {
     tier: 'athlete_record',
     enforcedBy: [

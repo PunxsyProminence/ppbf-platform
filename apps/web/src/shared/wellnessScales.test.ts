@@ -1,10 +1,13 @@
 import { WELLNESS_COLUMNS } from '@/src/server/pilot/athleteCheckIns';
 
 import {
+  MINIMAL_CHECK_IN_KEYS,
   SLEEP_HOURS_MAX,
   SLEEP_HOURS_MIN,
   SLEEP_HOURS_TYPICAL_MAX,
   SLEEP_HOURS_TYPICAL_MIN,
+  SLEEP_OPPORTUNITY_HOURS_MAX,
+  SLEEP_OPPORTUNITY_HOURS_MIN,
   WELLNESS_SCALES,
   WELLNESS_SCALE_KEYS,
   WELLNESS_SCALE_MAX,
@@ -44,7 +47,7 @@ describe('every scale describes all five of its numbers', () => {
     const reversed = WELLNESS_SCALES.filter((scale) => scale.direction === 'higher_is_worse')
       .map((scale) => scale.key)
       .sort();
-    expect(reversed).toEqual(['soreness', 'stress']);
+    expect(reversed).toEqual(['fatigue', 'soreness', 'stress']);
   });
 
   it('names each scale once', () => {
@@ -101,5 +104,37 @@ describe('sleep is a quantity, not a rating', () => {
     // only produce a 400.
     expect(SLEEP_HOURS_TYPICAL_MIN).toBeGreaterThanOrEqual(SLEEP_HOURS_MIN);
     expect(SLEEP_HOURS_TYPICAL_MAX).toBeLessThanOrEqual(SLEEP_HOURS_MAX);
+  });
+});
+
+describe('fatigue (NUTRI-1): its own field, detail only, higher is worse', () => {
+  const fatigue = WELLNESS_SCALES.find((scale) => scale.key === 'fatigue');
+
+  it('has five anchors, in order, and runs higher-is-worse', () => {
+    expect(fatigue?.anchors).toEqual(['Not tired', 'A little tired', 'Tired', 'Very tired', 'Exhausted']);
+    expect(fatigue?.direction).toBe('higher_is_worse');
+  });
+
+  it('is not on the short check-in: it is asked only behind "+ Add more detail"', () => {
+    expect(MINIMAL_CHECK_IN_KEYS).not.toContain('fatigue');
+    // The short form is unchanged by this measure (OD-2026-10-17-023, -035).
+    expect([...MINIMAL_CHECK_IN_KEYS]).toEqual(['energy', 'soreness', 'mood', 'stress']);
+  });
+
+  it('leaves energy exactly as it was: fatigue does not stand in for it', () => {
+    const energy = WELLNESS_SCALES.find((scale) => scale.key === 'energy');
+    expect(energy).toEqual({
+      key: 'energy',
+      question: 'How much energy do you have?',
+      anchors: ['Running on empty', 'Low', 'Enough to train', 'Good', 'Full tank'],
+      direction: 'higher_is_better',
+    });
+  });
+});
+
+describe('sleep opportunity (NUTRI-1) is hours, like sleep, not a rating', () => {
+  it('has the column\'s 0-24 bounds and no scale, anchors, target or default', () => {
+    expect(WELLNESS_SCALE_KEYS).not.toContain('sleep_opportunity_hours' as never);
+    expect([SLEEP_OPPORTUNITY_HOURS_MIN, SLEEP_OPPORTUNITY_HOURS_MAX]).toEqual([0, 24]);
   });
 });

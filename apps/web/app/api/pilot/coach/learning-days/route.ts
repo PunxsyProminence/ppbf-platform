@@ -20,7 +20,7 @@ export const runtime = 'nodejs';
 // requireRole, then assertActorCanAccessAthlete (another gym, soft-deleted and
 // unknown ids all refused alike) before any record is read; the organization
 // is the session's. GET only. Existing readers only, projected: a check-in is
-// exactly its day, sleep hours and the nine 1-5 items (never the note); an
+// exactly its day, sleep hours and the 1-5 items of WELLNESS_SCALE_KEYS (never the note); an
 // attempt and a mark carry no id, name, note, reason or partly-done text.
 // Nothing is derived from a check-in value (wellnessScales.ts).
 

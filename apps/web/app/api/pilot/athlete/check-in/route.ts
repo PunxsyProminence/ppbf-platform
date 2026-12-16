@@ -18,6 +18,7 @@ import {
   getTodayCheckIn,
   listRecentCheckIns,
   sleepHoursError,
+  sleepOpportunityHoursError,
   wellnessValueError,
   type AthleteCheckInRow,
 } from '@/src/server/pilot/athleteCheckIns';
@@ -48,6 +49,9 @@ async function requireOwnAthleteId(principal: { organizationId: string; athleteI
 // this runs, so a failure is never a 500 the athlete would read as "check-in
 // failed". It is logged and answered as baseline_failed, and the screen offers
 // a retry that writes only this (WEIGH-1, 19A-F3). Returns whether it failed.
+// EXACTLY THESE FIVE. fatigue and sleep_opportunity_hours (NUTRI-1) are stored
+// on the row and never passed here: D-PK74-4 says those numbers never become
+// readiness thresholds, so they get no baseline (NUTRI1_PLAN.md section 7).
 async function writeBaselines(
   principal: { organizationId: string; accountId: string },
   athleteId: string,
@@ -183,6 +187,8 @@ export async function POST(request: NextRequest) {
     }
     const sleepProblem = sleepHoursError(body.sleep_hours);
     if (sleepProblem) throw new ValidationError(sleepProblem);
+    const opportunityProblem = sleepOpportunityHoursError(body.sleep_opportunity_hours);
+    if (opportunityProblem) throw new ValidationError(opportunityProblem);
     // Optional body mass (elite-boxing item 5). Validated before the check-in
     // is written, so a refused weight refuses the whole check-in with its
     // reason instead of leaving a check-in whose weight silently went missing.
@@ -202,6 +208,8 @@ export async function POST(request: NextRequest) {
       stress: body.stress as number | undefined,
       nutritionCompliance: body.nutrition_compliance as number | undefined,
       mood: body.mood as number | undefined,
+      sleepOpportunityHours: body.sleep_opportunity_hours as number | undefined,
+      fatigue: body.fatigue as number | undefined,
       note: typeof body.note === 'string' ? body.note : '',
     });
     if (!result) return hiddenNotFound();

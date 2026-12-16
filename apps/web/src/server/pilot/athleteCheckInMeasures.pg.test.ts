@@ -49,7 +49,7 @@ jest.mock('./db', () => ({
   }),
 }));
 
-import { WELLNESS_COLUMNS, checkIn, getTodayCheckIn } from './athleteCheckIns';
+import { WELLNESS_COLUMNS, checkIn, getTodayCheckIn, sleepOpportunityHoursError } from './athleteCheckIns';
 
 jest.setTimeout(180_000);
 
@@ -76,6 +76,9 @@ let baseSchemaSql: string;
 let baseMigrationSql: string;
 let measuresMigrationSql: string;
 let selfReportMigrationSql: string;
+// sleep_opportunity_hours and fatigue (NUTRI-1 PR 1), which checkIn writes
+// and CHECK_IN_COLUMNS reads.
+let recoveryMigrationSql: string;
 
 function connectionStringFor(database: string): string {
   return `postgres://${PG_USER}:${PG_PASSWORD}@localhost:${PG_PORT}/${database}`;
@@ -144,6 +147,8 @@ async function applyBoth(client: Client): Promise<void> {
   // mood (self-report measures migration), which checkIn writes and
   // WELLNESS_COLUMNS names.
   await client.query(selfReportMigrationSql);
+  // ...and sleep opportunity and fatigue, from the recovery measures migration.
+  await client.query(recoveryMigrationSql);
 }
 
 function insertRaw(client: Client, checkInId: string, values: Record<string, number | string | null> = {}) {
@@ -195,6 +200,10 @@ beforeAll(async () => {
   measuresMigrationSql = await fs.readFile(path.join(INFRA_DIR, MEASURES_MIGRATION_FILE), 'utf8');
   selfReportMigrationSql = await fs.readFile(
     path.join(INFRA_DIR, 'pilot_slice_postgres_athlete_self_report_measures_migration.sql'),
+    'utf8',
+  );
+  recoveryMigrationSql = await fs.readFile(
+    path.join(INFRA_DIR, 'pilot_slice_postgres_athlete_recovery_checkin_measures_migration.sql'),
     'utf8',
   );
 });
@@ -558,6 +567,76 @@ describe('the module round-trips every measure', () => {
           note: '',
         },
       });
+    } finally {
+      await client.end();
+    }
+  });
+});
+
+describe('NUTRI-1: sleep opportunity hours and fatigue round-trip, and absent stays absent', () => {
+  test('both are stored and read back as numbers, exactly as sent', async () => {
+    const client = await freshDatabase('recovery_roundtrip');
+    activeClient = client;
+    try {
+      await applyBoth(client);
+      const result = await checkIn({
+        organizationId: ORG_ID, athleteId: ATHLETE_ID, sleepHours: 7, sleepOpportunityHours: 8.5, fatigue: 4,
+      });
+      expect(result).toMatchObject({ created: true, row: { sleep_hours: 7, sleep_opportunity_hours: 8.5, fatigue: 4 } });
+      const readBack = await getTodayCheckIn(ORG_ID, ATHLETE_ID);
+      // The float8 cast, asserted as a type: numeric comes back as a string otherwise.
+      expect(typeof readBack!.sleep_opportunity_hours).toBe('number');
+      expect(readBack!.sleep_opportunity_hours).toBe(8.5);
+      expect(readBack!.fatigue).toBe(4);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a check-in that skips both stores null for both, never a default', async () => {
+    const client = await freshDatabase('recovery_absent');
+    activeClient = client;
+    try {
+      await applyBoth(client);
+      const result = await checkIn({ organizationId: ORG_ID, athleteId: ATHLETE_ID, energy: 3 });
+      expect(result!.row.sleep_opportunity_hours).toBeNull();
+      expect(result!.row.fatigue).toBeNull();
+      const { rows } = await client.query(
+        'select sleep_opportunity_hours, fatigue from pilot.athlete_check_ins where athlete_id = $1',
+        [ATHLETE_ID],
+      );
+      expect(rows).toEqual([{ sleep_opportunity_hours: null, fatigue: null }]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('every value the validator accepts is stored unchanged by the numeric(3,1) column', async () => {
+    // The validator refuses more than one decimal so that Postgres never
+    // rounds a number the athlete gave. This pins the two together: each
+    // accepted edge value comes back exactly, and the column's own check
+    // still refuses what the validator refuses for range.
+    const client = await freshDatabase('recovery_bounds_agree');
+    activeClient = client;
+    try {
+      await applyBoth(client);
+      const accepted = [0, 0.1, 7.3, 9.9, 23.9, 24];
+      for (const [index, value] of accepted.entries()) {
+        expect({ value, error: sleepOpportunityHoursError(value) }).toEqual({ value, error: null });
+        await insertRaw(client, `opp-${index}`, { sleep_opportunity_hours: value });
+        const { rows } = await client.query(
+          'select sleep_opportunity_hours::float8 as v from pilot.athlete_check_ins where check_in_id = $1',
+          [`opp-${index}`],
+        );
+        expect({ value, stored: rows[0].v }).toEqual({ value, stored: value });
+        await client.query('delete from pilot.athlete_check_ins where check_in_id = $1', [`opp-${index}`]);
+      }
+      expect(sleepOpportunityHoursError(24.1)).not.toBeNull();
+      await expect(insertRaw(client, 'opp-over', { sleep_opportunity_hours: 24.1 })).rejects.toThrow(/check constraint/);
+      expect(sleepOpportunityHoursError(-0.1)).not.toBeNull();
+      await expect(insertRaw(client, 'opp-under', { sleep_opportunity_hours: -0.1 })).rejects.toThrow(/check constraint/);
+      expect(sleepOpportunityHoursError(7.25)).not.toBeNull();
+      await expect(insertRaw(client, 'fat-6', { fatigue: 6 })).rejects.toThrow(/check constraint/);
     } finally {
       await client.end();
     }

@@ -18,7 +18,7 @@ import {
 function checkIn(overrides: Partial<LearningCheckIn> = {}): LearningCheckIn {
   return {
     checked_in_on: '2026-09-22', sleep_hours: null, energy: null, soreness: null, focus: null, motivation: null,
-    mood: null, hydration: null, mental_clarity: null, stress: null, nutrition_compliance: null, ...overrides,
+    mood: null, hydration: null, mental_clarity: null, stress: null, nutrition_compliance: null, fatigue: null, ...overrides,
   };
 }
 
@@ -88,14 +88,14 @@ describe('checkInWords', () => {
 
   test('a skipped item is "Not reported", never a middle value', () => {
     const words = checkInWords(checkIn({ focus: 4 }));
-    expect(words.notReported).toEqual(['Sleep', 'Energy', 'Soreness', 'Motivation', 'Mood', 'Hydration', 'Mental clarity', 'Stress', 'Nutrition compliance']);
+    expect(words.notReported).toEqual(['Sleep', 'Energy', 'Soreness', 'Motivation', 'Mood', 'Hydration', 'Mental clarity', 'Stress', 'Nutrition compliance', 'Fatigue']);
   });
 
   test('a check-in with no answers names every item as not reported, never what the athlete did', () => {
     const words = checkInWords(checkIn());
     expect(words.answered).toEqual([]);
     expect(words.sleep).toBeNull();
-    expect(words.notReported).toHaveLength(10);
+    expect(words.notReported).toHaveLength(11);
   });
 
   test('an out-of-scale value is the number alone, never another number\'s words', () => {

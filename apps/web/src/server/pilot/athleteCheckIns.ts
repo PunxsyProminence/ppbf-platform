@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import {
   SLEEP_HOURS_MAX,
   SLEEP_HOURS_MIN,
+  SLEEP_OPPORTUNITY_HOURS_MAX,
+  SLEEP_OPPORTUNITY_HOURS_MIN,
   WELLNESS_SCALE_MAX,
   WELLNESS_SCALE_MIN,
 } from '@/src/shared/wellnessScales';
@@ -29,7 +31,8 @@ import { query, queryOne } from './db';
 //
 // Wellness self-reports are optional -- skipping them is legal and stored as
 // null, never defaulted. The set grew from three (energy / soreness / focus)
-// to nine by owner decision 2026-08-28 and ten with mood (Jason 2026-10-18),
+// to nine by owner decision 2026-08-28, ten with mood (Jason 2026-10-18) and
+// eleven with fatigue plus sleep opportunity hours (NUTRI-1, D-PK74-4),
 // one migration per measure decided;
 // what each 1-5 number MEANS lives in src/shared/wellnessScales.ts, which the
 // athlete's screen labels from and this module validates against.
@@ -53,6 +56,11 @@ export interface AthleteCheckInRow {
   nutrition_compliance: number | null;
   // Jason 2026-10-18, "Mood + stress (Rec.)" (stress was already stored).
   mood: number | null;
+  // NUTRI-1 (D-PK74-4, the owner's recovery-log fields). sleep_opportunity_hours
+  // is hours set aside for sleep, a quantity like sleep_hours; fatigue is 1-5,
+  // higher is worse. Both optional; null is "not reported", never a default.
+  sleep_opportunity_hours: number | null;
+  fatigue: number | null;
   note: string;
   created_at: string;
 }
@@ -78,6 +86,7 @@ export const WELLNESS_COLUMNS = [
   'stress',
   'nutrition_compliance',
   'mood',
+  'fatigue',
 ] as const;
 
 export type WellnessColumn = (typeof WELLNESS_COLUMNS)[number];
@@ -113,6 +122,24 @@ export function sleepHoursError(value: unknown): string | null {
     || value > SLEEP_HOURS_MAX
   ) {
     return `sleep_hours must be a number from ${SLEEP_HOURS_MIN} to ${SLEEP_HOURS_MAX}, or omitted.`;
+  }
+  return null;
+}
+
+/** Sleep opportunity is hours too, with the column's own shape: numeric(3,1)
+ * between 0 and 24, so at most one decimal. A value with more decimals is
+ * REFUSED rather than left to Postgres, which would round 7.25 to 7.3 and
+ * store a number the athlete never gave. Absence is legal. */
+export function sleepOpportunityHoursError(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (
+    typeof value !== 'number'
+    || !Number.isFinite(value)
+    || value < SLEEP_OPPORTUNITY_HOURS_MIN
+    || value > SLEEP_OPPORTUNITY_HOURS_MAX
+    || Math.abs(Math.round(value * 10) - value * 10) > 1e-9
+  ) {
+    return `sleep_opportunity_hours must be a number of hours from ${SLEEP_OPPORTUNITY_HOURS_MIN} to ${SLEEP_OPPORTUNITY_HOURS_MAX}, with at most one decimal, or omitted.`;
   }
   return null;
 }
@@ -197,6 +224,8 @@ export async function checkIn(input: {
   stress?: number | null;
   nutritionCompliance?: number | null;
   mood?: number | null;
+  sleepOpportunityHours?: number | null;
+  fatigue?: number | null;
   note?: string;
   /**
    * The instant the gym day is read off, defaulting to now.
@@ -231,8 +260,9 @@ export async function checkIn(input: {
     `insert into pilot.athlete_check_ins
        (organization_id, check_in_id, athlete_id, checked_in_on,
         energy, soreness, focus, sleep_hours, hydration, motivation,
-        mental_clarity, stress, nutrition_compliance, mood, note)
-     values ($1, $2, $3, $4::date, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+        mental_clarity, stress, nutrition_compliance, mood, note,
+        sleep_opportunity_hours, fatigue)
+     values ($1, $2, $3, $4::date, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
      on conflict (organization_id, athlete_id, checked_in_on) do nothing
      returning check_in_id`,
     [
@@ -251,6 +281,8 @@ export async function checkIn(input: {
       input.nutritionCompliance ?? null,
       input.mood ?? null,
       input.note ?? '',
+      input.sleepOpportunityHours ?? null,
+      input.fatigue ?? null,
     ],
   );
 
@@ -270,7 +302,8 @@ export async function checkIn(input: {
  * this module's own interface declares as `number | null`, and every consumer
  * would be entitled to believe it. float8 (OID 701) is parsed as a number, and
  * hours-of-sleep to one decimal is nowhere near the precision where that
- * matters. The date gets ::text for the same class of reason: a JS Date here
+ * matters. sleep_opportunity_hours is the same numeric(3,1) and takes the
+ * same cast for the same reason. The date gets ::text for the same class of reason: a JS Date here
  * would carry a timezone the column does not have.
  */
 const CHECK_IN_COLUMNS = `
@@ -278,6 +311,8 @@ const CHECK_IN_COLUMNS = `
   energy, soreness, focus,
   sleep_hours::float8 as sleep_hours,
   hydration, motivation, mental_clarity, stress, nutrition_compliance, mood,
+  sleep_opportunity_hours::float8 as sleep_opportunity_hours,
+  fatigue,
   note, created_at
 `;
 

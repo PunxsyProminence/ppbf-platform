@@ -784,8 +784,9 @@ function normalizeSessionReview(row: unknown): SessionReview | null {
  * "Not reported" and not "Not answered" (owner wording, 2026-09-22): it says
  * what the record holds -- no value for this measure -- without asserting what
  * the athlete did with the question.
- * sleepHours is hours -- a quantity, not a rating -- and the nine 1-5
- * measures take their meaning from src/shared/wellnessScales.ts.
+ * sleepHours and sleepOpportunityHours (hours set aside for sleep, NUTRI-1)
+ * are hours -- quantities, not ratings -- and the 1-5 measures, fatigue
+ * included, take their meaning from src/shared/wellnessScales.ts.
  *
  * NOTHING IS DERIVED FROM THESE. No band, no average, no "ready" -- the shared
  * scales module says in terms that these self-reports are not a readiness
@@ -796,6 +797,7 @@ interface CoachAthleteCheckIn {
   readonly athleteId: string;
   readonly checkedInOn: string;
   readonly sleepHours: number | null;
+  readonly sleepOpportunityHours: number | null;
   readonly note: string;
   readonly measures: Readonly<Record<WellnessScaleKey, number | null>>;
 }
@@ -956,7 +958,11 @@ function parseCoachCheckIn(value: unknown, athleteId: string): CoachAthleteCheck
   const checkedInOn = record.checked_in_on;
   const note = record.note;
   const sleepHours = record.sleep_hours;
-  if (typeof checkedInOn !== 'string' || typeof note !== 'string' || !isStoredAnswer(sleepHours)) {
+  const sleepOpportunityHours = record.sleep_opportunity_hours;
+  if (
+    typeof checkedInOn !== 'string' || typeof note !== 'string'
+    || !isStoredAnswer(sleepHours) || !isStoredAnswer(sleepOpportunityHours)
+  ) {
     return 'unreadable';
   }
   const measures = {} as Record<WellnessScaleKey, number | null>;
@@ -969,7 +975,7 @@ function parseCoachCheckIn(value: unknown, athleteId: string): CoachAthleteCheck
     }
     measures[key] = answer;
   }
-  return { athleteId, checkedInOn, sleepHours, note, measures };
+  return { athleteId, checkedInOn, sleepHours, sleepOpportunityHours, note, measures };
 }
 
 /** "mental_clarity" -> "Mental clarity". Derived from the shared key rather
@@ -4846,6 +4852,16 @@ export default function CoachWorkspace() {
                               : 't-data'}
                           >
                             {sleepHoursText(wellnessShown.today.sleepHours)}
+                          </dd>
+                        </div>
+                        <div className="rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s3)]">
+                          <dt className="t-label">Set aside for sleep</dt>
+                          <dd
+                            className={wellnessShown.today.sleepOpportunityHours === null
+                              ? 't-data text-[color:var(--bone-400)]'
+                              : 't-data'}
+                          >
+                            {sleepHoursText(wellnessShown.today.sleepOpportunityHours)}
                           </dd>
                         </div>
                         {WELLNESS_SCALES.map((scale) => {
