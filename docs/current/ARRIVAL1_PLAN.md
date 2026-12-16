@@ -28,6 +28,7 @@ Only `components/AthleteCheckInPanel.tsx` and its tests.
 - After question 4: a list of the four answers in the words picked ("Not answered" where skipped), each with **Change**, then "+ Add more detail", then "Save how I feel".
 - **Moved (named):** "How many hours did you sleep?" and "Body mass (optional)" move from the always-shown block into "+ Add more detail", with the five extra questions and the note, as the mock says.
 - A restored draft with any answer opens on the list.
+- The draft stays in page memory, as today (`checkInDraftRef`, `AthleteWorkspace.tsx:1375-1379`): no sessionStorage or localStorage, so it never outlives a sign-out on a shared tablet (build lane's GO, comment 7755076029, change 3).
 - When the question changes, focus moves to the new question so a keyboard or screen reader follows it.
 - Not changed: what is saved, the route, the saved view, the yesterday line, the baseline line, the sleep trend, "This is not your attendance."
 - New words: "1 of 4" (and 2, 3, 4), "Back", "Skip", "Change".
@@ -49,6 +50,8 @@ On the Today group's opening tab, How I feel today (`bio-checkin`, `AthleteWorks
 AthleteCorner gets one slot between its pain panel and Start training, for 3 and 4. The panel is no longer drawn a second time as tab content. The Dashboard, the Floor and every other group keep today's order, except that on the Today group the rail comes after the steps (Floor: hold notices, I'm here, rail, content).
 - **Moved (named):** I'm here, the check-in panel, the rail, the on-the-floor line, Gym Notices, the chalkboard.
 - **Ruling this changes:** Overwatch Q2 A on #2020 put the rail under My Corner with I'm here after it, both above the fight card, notices and chalkboard. On Today the steps now come before the rail. Q-PHONE A on #2036 (Report pain on a phone's first screen) is kept.
+  - The comment at `AthleteWorkspace.tsx:3855-3860` is rewritten to say that on Today, Q2 A yields to the owner's "Yes, as mocked", so the next reader does not restore the old order.
+  - PR b asks App Overwatch on its PR before it starts, after #2807 merges.
 - New words: "Gym today".
 - About 150 to 220 lines outside tests.
 
@@ -66,24 +69,35 @@ Files: `components/AthleteWorkspace.tsx`, one new small component, and tests.
 ### PR d: arrival mode on a gym tablet
 Files: `components/AthleteWorkspace.tsx`, `components/AthleteCorner.tsx`, one new small component, and tests.
 - Applies when this device is marked a gym tablet (`gymTabletMark.ts`) and an athlete is signed in, on How I feel today.
+- The mark is read through `subscribeGymTabletMark` (`useSyncExternalStore`, server snapshot false), so marking or unmarking takes effect without a reload.
+  - Tests cover both directions, and the first render before the mark is read.
+  - A test shows the athlete cannot set the mark. Only the gym admin's `GymTabletSettings.tsx:89` calls `setGymTabletMark`.
 - **Shown:** Report pain with the hold and restriction notices, the steps strip, I'm here, How I feel today, Start training / End training, and the athlete's name with **Not you?**.
 - **Pinned to the bottom of the screen:** **Done, sign me out**.
 - **Hidden on that device only:** coach's work, goals, Schedule and SHADOW links, the rail, the fight card, Gym today. The header bar stays as it is, with its Logout and "Gym tablet" plate.
-- **Done, sign me out** and **Not you?** take the steps the header's Logout takes (`GlobalRoleHeader.tsx:279-296`):
+- **Done, sign me out** and **Not you?** take the full-load sign-out steps that `app/shadow/page.tsx:1281-1288` and `components/TabletIdleSignOut.tsx:138-139` take:
   1. End the session and wait for the server's answer (`endThisSessionWithOutcome`, `src/lib/signOut.ts:89`).
-  2. Clear the role session.
-  3. Load `/login` in full (`leaveForLogin`, `signOut.ts:109`), so nothing of this athlete's page stays in memory.
+  2. Clear the role session (`clearRoleSession`).
+  3. Load `/login` in full (`leaveForLogin`, `signOut.ts:109`, `window.location.replace('/login')`), so nothing of this athlete's page stays in memory.
+  - The header's Logout is not the model here. It uses `router.replace('/login')` unless the page needs a document load (`GlobalRoleHeader.tsx:294-295`). A full load is the right choice for a shared tablet (build lane's GO, change 1).
+  - Tests: Done and Not you? call `leaveForLogin` and never the router.
+  - The idle sign-out also calls `markSessionBoundary()` before clearing (`TabletIdleSignOut.tsx:137`); Shadow's Logout does not. PR d settles whether it belongs here and names the choice on its PR.
   - If the server does not answer, the existing words (`SIGN_OUT_WORDS`) show under the button and the athlete stays signed in. Nothing says "signed out" when it is not.
   - No new sign-out code.
 - **Not as mocked (named):** the mock's "Who's next?" screen. Done lands on `/login` as it is; the sign-in page's look belongs to the Website lane.
 - **Where the name comes from:** UNVERIFIED. It will be the name the page already reads (the fight card's or the session's), checked at build time. No new read.
 - New words: "Done, sign me out", "Not you?".
 - About 150 to 220 lines outside tests.
-- **Risk class:** it puts a sign-out on a shared tablet that minors use. Built as high risk: two fresh adversarial reviewers before READY-FOR-MERGE-CHECK.
+- **Risk class:** it puts a sign-out on a shared tablet that minors use. Built as high risk, on Opus with high effort:
+  - two fresh adversarial reviewers before READY-FOR-MERGE-CHECK;
+  - the review lane's ChatGPT read before merge;
+  - the owner's signed-in check on staging with a ZZ-AUDIT athlete before release.
 
 ## 3. Costs said once (built as mocked)
 - **Gym Notices fold away:** they move into the closed "Gym today" fold-out, so a notice is seen only when someone opens it.
-- **Fewer sleep and body-mass entries likely:** sleep and body mass move behind "+ Add more detail", one tap away. Lower burden is the point: Saw, Main & Gastin 2015 (JSSM 14:732-739) is REPORTED from a search summary.
+- **Fewer sleep and body-mass entries likely:** sleep and body mass move behind "+ Add more detail", one tap away. Lower burden is the point. Both papers below were checked on jssm.org on 2026-12-16:
+  - A well-designed self-report measure should get quality data "with minimal burden on athletes and staff". Source: Saw, Main & Gastin 2015, "Monitoring Athletes Through Self-Report: Factors Influencing Implementation", J Sports Sci Med 14:137-146, Key Points.
+  - Self-directed athletes rated minimal burden a key factor for keeping up with a self-report measure. Source: Saw, Main & Gastin 2015, "Impact of Sport Context and Support on the Use of a Self-Report Measure for Athlete Monitoring", J Sports Sci Med 14:732-739, abstract.
 - **No menus in arrival mode:** on a marked gym tablet, Progress, Learn, Schedule and SHADOW are not reachable from Today. The athlete reaches them on their own phone or an unmarked device.
   - This is a device mode, not a gate on a daily action.
   - It does not touch the "not a lock" rule at `AthleteWorkspace.tsx:3896-3904`, which is about gating a minor's own data behind check-in.
@@ -106,5 +120,8 @@ Files: `components/AthleteWorkspace.tsx`, `components/AthleteCorner.tsx`, one ne
 
 ## 6. Order and overlap
 - a, then b, then c, then d. Each is its own PR from main after the one before merges.
+- Models and checks (build lane's GO, change 6):
+  - PRs a to c: Sonnet, medium effort, one reviewer.
+  - PR d: as its risk class above.
 - PR a touches no shared file.
 - #2807 (RH-1 PR b, open) changes `AthleteWorkspace.tsx` at hunks around lines 44, 304, 422 and 2167. PRs b to d change it around 3778-3960 and 4870-4900. No line is shared; App Overwatch's go-ahead is asked before PR b.
