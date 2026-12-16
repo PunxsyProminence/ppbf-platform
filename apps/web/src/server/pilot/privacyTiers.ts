@@ -159,7 +159,12 @@ const ATHLETE_SESSION_LOG_TIER: FieldTierEntry = {
     + 'admin) then assertActorCanAccessAthlete (any live athlete of the caller\'s own gym), read only. '
     + 'saveOwnSessionLog checks inside its write transaction that the session is that athlete\'s '
     + '(share-locked), and listSessionLogs shows a log only while sessions.athlete_id still equals the '
-    + 'log\'s athlete_id (App Overwatch on #2822). The guard named here fails if any other file names '
+    + 'log\'s athlete_id (App Overwatch on #2822). One log per athlete per session (key re-keyed by '
+    + 'NUTRI-1 PR 3b, App Overwatch on #2824): when a session moves to another athlete, the first '
+    + 'athlete\'s log is KEPT, hidden from everyone while the session is not theirs, and shown to them '
+    + '(and staff) again if it moves back; purging the session or either athlete deletes it. The '
+    + 'write-transaction ownership check is the only thing that stops a log on a session that is not '
+    + 'the writer\'s. The guard named here fails if any other file names '
     + 'the table or imports the module. No parent or family read path: the owner\'s question on a '
     + 'parent view (plan section 6, question 2) is open, so the protective default holds. No board, '
     + 'platform or SHADOW read (plan section 4.5). Never a band, threshold or readiness input (D-PK74-4).',
