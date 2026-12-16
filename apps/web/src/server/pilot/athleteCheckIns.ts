@@ -137,7 +137,9 @@ export function sleepOpportunityHoursError(value: unknown): string | null {
     || !Number.isFinite(value)
     || value < SLEEP_OPPORTUNITY_HOURS_MIN
     || value > SLEEP_OPPORTUNITY_HOURS_MAX
-    || Math.abs(Math.round(value * 10) - value * 10) > 1e-9
+    // Exact: the value must BE a one-decimal number (7.3 is Math.round(73)/10),
+    // so 7.25 and 7.30000000001 are both refused, never rounded by the column.
+    || Math.round(value * 10) / 10 !== value
   ) {
     return `sleep_opportunity_hours must be a number of hours from ${SLEEP_OPPORTUNITY_HOURS_MIN} to ${SLEEP_OPPORTUNITY_HOURS_MAX}, with at most one decimal, or omitted.`;
   }

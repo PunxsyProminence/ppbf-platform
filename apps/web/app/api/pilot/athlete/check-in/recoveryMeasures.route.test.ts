@@ -7,7 +7,7 @@ import { NextRequest } from 'next/server';
 
 import { POST } from './route';
 import { assertAthleteBelongsToOrganization } from '@/src/server/pilot/access';
-import { checkIn } from '@/src/server/pilot/athleteCheckIns';
+import { checkIn, sleepOpportunityHoursError } from '@/src/server/pilot/athleteCheckIns';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import { recordCheckInBaselines } from '@/src/server/pilot/formulas/checkInBaseline';
 import { requirePrincipal } from '@/src/server/pilot/http';
@@ -84,6 +84,11 @@ test('skipping either is legal, and absent stays absent: nothing defaults', asyn
 });
 
 test('the edges of the range and one decimal are accepted', async () => {
+  // Every one-decimal value 0.0-24.0, built as JSON would send it.
+  for (let tenths = 0; tenths <= 240; tenths += 1) {
+    const hours = Number((tenths / 10).toFixed(1));
+    expect({ hours, error: sleepOpportunityHoursError(hours) }).toEqual({ hours, error: null });
+  }
   for (const hours of [0, 0.5, 7.3, 24]) {
     expect({ hours, status: (await post({ sleep_opportunity_hours: hours })).status }).toEqual({ hours, status: 200 });
   }
@@ -93,7 +98,7 @@ test('the edges of the range and one decimal are accepted', async () => {
 });
 
 test('sleep opportunity outside 0-24, with two decimals, or not a number is refused with the reason', async () => {
-  for (const bad of [-0.1, 24.1, 7.25, 'eight', true, '8']) {
+  for (const bad of [-0.1, 24.1, 7.25, 7.30000000001, 'eight', true, '8']) {
     const response = await post({ sleep_opportunity_hours: bad });
     expect({ bad, status: response.status }).toEqual({ bad, status: 400 });
     expect((await response.json()).error).toBe(

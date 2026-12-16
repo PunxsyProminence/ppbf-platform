@@ -5,7 +5,7 @@
 import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
-import AthleteCheckInPanel, { type AthleteCheckInRecord } from './AthleteCheckInPanel';
+import AthleteCheckInPanel, { CHECK_IN_YESTERDAY_LINE, type AthleteCheckInDraft, type AthleteCheckInRecord } from './AthleteCheckInPanel';
 import { openMoreDetail, showShortQuestion, skipToAnswers } from '@/src/testing/checkInSteps';
 
 // NUTRI-1 PR 2 (docs/current/NUTRI1_PLAN.md, sections 3 and 4.3): fatigue and
@@ -49,7 +49,10 @@ const BARE: AthleteCheckInRecord = {
   nutrition_compliance: null, mood: null, sleep_opportunity_hours: null, fatigue: null, note: '',
 };
 
-afterEach(() => jest.restoreAllMocks());
+afterEach(() => {
+  jest.useRealTimers();
+  jest.restoreAllMocks();
+});
 
 test('neither is on the short form; both are behind "+ Add more detail"', async () => {
   await renderPanel();
@@ -113,4 +116,59 @@ test('a row read before the columns existed is shown without them, never as a nu
   await renderPanel(older);
   expect(screen.queryByText(/Set aside for sleep/)).toBeNull();
   expect(screen.queryByText(new RegExp(FATIGUE_Q))).toBeNull();
+});
+
+describe('the hours box keeps to the form\'s draft and day rules', () => {
+  const draft = (over: Partial<AthleteCheckInDraft>): AthleteCheckInDraft => ({
+    answers: {}, sleepHours: '', bodyMass: '', bodyMassUnit: 'lb', note: '', showExtended: true, ...over,
+  });
+
+  test('hours typed alone are a typed form: past the gym midnight they are cleared, said to be for yesterday, and not sent', async () => {
+    jest.useFakeTimers({ now: new Date('2026-12-10T17:00:00.000Z') });
+    const fetchMock = installFetch();
+    await renderPanel();
+    openMoreDetail();
+    fireEvent.change(screen.getByLabelText(OPPORTUNITY_LABEL), { target: { value: '9' } });
+    jest.setSystemTime(new Date('2026-12-11T17:00:00.000Z'));
+    await save();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.getByText(CHECK_IN_YESTERDAY_LINE)).toBeInTheDocument();
+    openMoreDetail();
+    expect(screen.getByLabelText(OPPORTUNITY_LABEL)).toHaveValue(null);
+  });
+
+  test('a held draft with only these hours comes back on the answers, with the hours, and is handed on', async () => {
+    const onDraftChange = jest.fn();
+    await act(async () => {
+      render(
+        <AthleteCheckInPanel
+          today={null} recent={[]} loading={false} loadError="" onSaved={() => undefined}
+          readDraft={() => draft({ sleepOpportunityHours: '8.5' })} onDraftChange={onDraftChange}
+        />,
+      );
+    });
+    expect(screen.queryAllByText(/of 4$/)).toHaveLength(0);
+    expect(screen.getByLabelText(OPPORTUNITY_LABEL)).toHaveValue(8.5);
+    expect(onDraftChange).toHaveBeenLastCalledWith(expect.objectContaining({ sleepOpportunityHours: '8.5' }));
+  });
+
+  test('a draft held from before this box existed still restores, with the box blank', async () => {
+    const older = draft({ sleepHours: '7' });
+    delete older.sleepOpportunityHours;
+    await act(async () => {
+      render(<AthleteCheckInPanel today={null} recent={[]} loading={false} loadError="" onSaved={() => undefined} readDraft={() => older} />);
+    });
+    expect(screen.getByLabelText('How many hours did you sleep?')).toHaveValue(7);
+    expect(screen.getByLabelText(OPPORTUNITY_LABEL)).toHaveValue(null);
+  });
+
+  test('after a save the box is empty again', async () => {
+    installFetch();
+    await renderPanel();
+    openMoreDetail();
+    fireEvent.change(screen.getByLabelText(OPPORTUNITY_LABEL), { target: { value: '8' } });
+    await save();
+    openMoreDetail();
+    expect(screen.getByLabelText(OPPORTUNITY_LABEL)).toHaveValue(null);
+  });
 });
