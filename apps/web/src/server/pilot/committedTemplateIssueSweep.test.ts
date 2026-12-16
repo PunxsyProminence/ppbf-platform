@@ -399,6 +399,31 @@ describe('committed workout templates against the issue plan (fresh load)', () =
     }
   });
 
+  // Lane Y48-1 (2026-12-16): the 48-session youth manual's 12 weekly pages (docs/content-review/y48/Y48_IDS.md) are
+  // on no list above, so each issues on a fresh load; named here so a later refusal names the page. The one drill
+  // they use with no cue, Strict 1-Minute Rest Intervals (drl_7c236b9eb91129, weeks 9 to 12 step 11), is a
+  // conditioning drill, which the cue rule does not ask a cue of (OD-2026-10-06-026 ruling 2).
+  const Y48_PAGES = [
+    'wtp_43c793b8f90e77', 'wtp_81f0ab5581a3b3', 'wtp_2b7c8ac59ea433', 'wtp_8bfa845493a84f',
+    'wtp_ed57bea28de0f7', 'wtp_f217d6d136229b', 'wtp_bc55dbbcbf167d', 'wtp_b94816e33f8881',
+    'wtp_d861f584584788', 'wtp_710a694c45709c', 'wtp_fa12736d4b250c', 'wtp_2c8a405f33ba20',
+  ];
+
+  it('issues each of the 48-session youth manual\'s 12 weekly pages, every step a library drill', async () => {
+    const { refusals } = await sweep();
+    for (const id of Y48_PAGES) {
+      const steps = itemsByTemplate.get(id) ?? [];
+      expect({ id, steps: steps.length > 0, typed: steps.filter((item) => !item.drill_id).length, refused: refusals.filter((refusal) => refusal.template_id === id) })
+        .toEqual({ id, steps: true, typed: 0, refused: [] });
+    }
+    expect(isConditioningLabel(library.get('drl_7c236b9eb91129')?.discipline)).toBe(true);
+    // Its negative control: the same page refuses once one of its steps is typed text.
+    const broken = await sweep((id, items) => (id === Y48_PAGES[1]
+      ? items.map((item, index) => (index === 0 ? { ...item, drill_id: '', free_text_drill: 'Typed by the sweep' } : item))
+      : items));
+    expect(broken.refusals).toContainEqual(expect.objectContaining({ template_id: Y48_PAGES[1], key: 'typed:1' }));
+  });
+
   // NEGATIVE CONTROLS: the sweep has to be able to see a refusal in a template
   // that issues today, or a green run above would prove nothing.
   describe('sees a new refusal in a template that issues today', () => {

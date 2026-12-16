@@ -135,8 +135,31 @@ const PHASE1_PAGES_D = new Set([
   'wtp_f56ec03e8566f4',
 ]);
 const PHASE1_PAGES_D_REUSE_COUNT = 66;
+/**
+ * The 12 weekly pages of the 48-session youth manual (lane Y48-1, wave 12 brief of 2026-12-15; OD-2026-12-11-004,
+ * OD-2026-12-11-005; ids in docs/content-review/y48/Y48_IDS.md). Weeks 1, 5 and 9 are the three TL-1b templates,
+ * rewritten in place; the other nine are new. Every week reuses lane W4-8 drills on steps those drills do not name, so
+ * the same checks leave the pages out; the exception is pinned below: 92 steps, each at the drill's own contact level.
+ * The three rewrites keep their TL-1b pins: the quoted lines are read from the steps the drills name (the drills are
+ * not edited), and a step a drill names is either still linked on that page or listed in the page's
+ * details.replaced_steps with the page that now does its work (now_on), which links that drill.
+ */
+const Y48_REWRITES = new Set(['wtp_43c793b8f90e77', 'wtp_ed57bea28de0f7', 'wtp_d861f584584788']);
+const Y48_PAGES = new Set([
+  ...Y48_REWRITES,
+  'wtp_81f0ab5581a3b3', // week 2
+  'wtp_2b7c8ac59ea433', // week 3
+  'wtp_8bfa845493a84f', // week 4
+  'wtp_f217d6d136229b', // week 6
+  'wtp_bc55dbbcbf167d', // week 7
+  'wtp_b94816e33f8881', // week 8
+  'wtp_710a694c45709c', // week 10
+  'wtp_fa12736d4b250c', // week 11
+  'wtp_2c8a405f33ba20', // week 12
+]);
+const Y48_REUSE_COUNT = 92;
 const isPilotReuse = (item: Row) => PILOT_REWRITE_REUSE[`${item.template_id} ${item.ordinal}`] === item.drill_id
-  || PHASE1_PAGES_D.has(item.template_id);
+  || PHASE1_PAGES_D.has(item.template_id) || Y48_PAGES.has(item.template_id);
 
 type Row = Record<string, string>;
 
@@ -158,6 +181,7 @@ const scales = childRows(SCALES);
 const stops = childRows(STOPS);
 const cues = childRows(CUES);
 const items = rows(ITEMS);
+const templateRows = rows('workout-templates/seed_workout_templates.csv');
 const itemAt = new Map(items.map((item) => [`${item.template_id} ${item.ordinal}`, item]));
 
 /** The typed text of a step: its free_text_drill, or, for a scripted class step holding none, its block title. */
@@ -265,6 +289,20 @@ describe('lane W4-8 drills for the typed steps of the mixed templates (committed
       const { steps, line } = namedSteps(drill);
       expect(steps.length).toBeGreaterThan(0);
       for (const step of steps) {
+        const [templateId, ordinal] = step.split(' ');
+        if (Y48_REWRITES.has(templateId) && itemAt.get(step)?.drill_id !== drill.drill_id) {
+          // Rewritten in place by lane Y48-1: the step's work is on this page under another number, or on the page
+          // its replaced_steps entry names; either way at the drill's own contact level.
+          const onPage = items.filter((item) => item.template_id === templateId && item.drill_id === drill.drill_id);
+          const replaced = (JSON.parse(templateRows.find((row) => row.template_id === templateId)?.details ?? '{}').replaced_steps ?? [])
+            .filter((entry: { ordinal: number; drill_id: string }) => String(entry.ordinal) === ordinal && entry.drill_id === drill.drill_id);
+          const nowOn = replaced.length === 1 ? items.filter((item) => item.template_id === replaced[0].now_on && item.drill_id === drill.drill_id) : [];
+          const homes = onPage.length > 0 ? onPage : nowOn;
+          expect({ step, placed: homes.length > 0, onPageOrMoved: (onPage.length > 0) !== (replaced.length === 1) })
+            .toEqual({ step, placed: true, onPageOrMoved: true });
+          for (const home of homes) expect({ step, contact: home.contact_level }).toEqual({ step, contact: drill.contact_level });
+          continue;
+        }
         const item = itemAt.get(step);
         if (!item) throw new Error(`${drill.drill_id}: no committed step ${step}`);
         if (item.drill_id === '') expect({ step, text: typedText(item) }).toEqual({ step, text: line });
@@ -302,11 +340,14 @@ describe('lane W4-8 drills for the typed steps of the mixed templates (committed
   it('quote, for every template whose steps they link, exactly the typed lines it held before, and label that template', () => {
     const laneById = new Map(laneDrills.map((drill) => [drill.drill_id, drill]));
     const linkedTemplates = new Set(items.filter((item) => laneById.has(item.drill_id) && !isPilotReuse(item)).map((item) => item.template_id));
-    expect([...linkedTemplates].sort()).toEqual(Object.keys(LINKED_LINES_SHA256).sort());
-    const templateRows = rows('workout-templates/seed_workout_templates.csv');
+    expect([...linkedTemplates, ...Y48_REWRITES].sort()).toEqual(Object.keys(LINKED_LINES_SHA256).sort());
     for (const [templateId, expected] of Object.entries(LINKED_LINES_SHA256)) {
-      const linked = items.filter((item) => item.template_id === templateId && laneById.has(item.drill_id))
-        .sort((a, b) => Number(a.ordinal) - Number(b.ordinal));
+      // A Y48-1 rewrite's lines are read from the steps the drills name (its TL-1b numbering), not from its new steps.
+      const linked = Y48_REWRITES.has(templateId)
+        ? laneDrills.flatMap((drill) => namedSteps(drill).steps.filter((step) => step.split(' ')[0] === templateId)
+          .map((step) => ({ ordinal: step.split(' ')[1], drill_id: drill.drill_id })))
+        : items.filter((item) => item.template_id === templateId && laneById.has(item.drill_id));
+      linked.sort((a, b) => Number(a.ordinal) - Number(b.ordinal));
       const text = linked.map((item) => `${item.ordinal}\t${namedSteps(laneById.get(item.drill_id) as Row).line}\n`).join('');
       expect({ templateId, sha256: createHash('sha256').update(text, 'utf8').digest('hex') }).toEqual({ templateId, sha256: expected });
       // The lane's label is a part of the template's own 'items' label, so the template screen marks the steps as drafts.
@@ -370,7 +411,13 @@ describe('lane W4-8 drills for the typed steps of the mixed templates (committed
       expect({ step: `${item.template_id} ${item.ordinal}`, contact: item.contact_level })
         .toEqual({ step: `${item.template_id} ${item.ordinal}`, contact: laneById().get(item.drill_id)?.contact_level });
     }
-    const reused = all.filter((item) => !PHASE1_PAGES_D.has(item.template_id));
+    const y48 = all.filter((item) => Y48_PAGES.has(item.template_id));
+    expect(y48).toHaveLength(Y48_REUSE_COUNT);
+    for (const item of y48) {
+      expect({ step: `${item.template_id} ${item.ordinal}`, contact: item.contact_level })
+        .toEqual({ step: `${item.template_id} ${item.ordinal}`, contact: laneById().get(item.drill_id)?.contact_level });
+    }
+    const reused = all.filter((item) => !PHASE1_PAGES_D.has(item.template_id) && !Y48_PAGES.has(item.template_id));
     expect(reused.map((item) => `${item.template_id} ${item.ordinal}`).sort()).toEqual(Object.keys(PILOT_REWRITE_REUSE).sort());
     for (const item of reused) {
       expect({ step: `${item.template_id} ${item.ordinal}`, drill: item.drill_id, contact: item.contact_level || 'none' })

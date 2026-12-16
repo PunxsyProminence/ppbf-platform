@@ -304,11 +304,12 @@ describe('the youth and recreational content added to a gym that has everything 
   });
 
   it('plans only lane YR as new, the Week 2 Monday script as its next version, and everything else unchanged', async () => {
-    // 27: the 6 DOC-136 templates are held out (OD-2026-10-02-013 2A; Overwatch, option B).
-    expect([yrTemplateIds.size, yrTrackIds.size]).toEqual([27, 53]);
+    // 27: the 6 DOC-136 templates are held out (OD-2026-10-02-013 2A; Overwatch, option B). 36 since lane Y48-1 added
+    // nine Y1|Y2 weekly pages of the 48-session youth manual (backbone-export-youth-recreational.test.ts).
+    expect([yrTemplateIds.size, yrTrackIds.size]).toEqual([36, 53]);
     const result = await plan(ORG, admin, committed);
     expect(result.blocking).toEqual([]);
-    expect(result.counts['workout-templates']).toEqual({ new: 27, new_version: 0, unchanged: otherTemplates.length, absent: 0, reject: 0 });
+    expect(result.counts['workout-templates']).toEqual({ new: 36, new_version: 0, unchanged: otherTemplates.length, absent: 0, reject: 0 });
     expect(result.counts['training-tracks']).toEqual({ new: 53, new_version: 0, unchanged: otherTracks.length, absent: 0, reject: 0 });
     expect(result.counts['session-scripts']).toEqual({ new: 0, new_version: 1, unchanged: otherScripts.length, absent: 0, reject: 0 });
     expect(result.counts['drill-library']).toEqual(expect.objectContaining({ new: 0, new_version: 0, reject: 0 }));
@@ -324,8 +325,9 @@ describe('the youth and recreational content added to a gym that has everything 
               (select count(*) from pilot.workout_template_items where organization_id = $1 and template_id = any($3::text[])) as items`,
       [ORG, [...yrTrackIds], [...yrTemplateIds]],
     );
-    // 250 items since P1CONTENT-1 PR a rewrote four of these templates step by step (backbone-export-youth-recreational.test.ts).
-    expect(counts.rows[0]).toEqual({ tracks: '53', blocks: '3', sessions: '48', templates: '27', items: '250' });
+    // 250 items since P1CONTENT-1 PR a rewrote four of these templates step by step (backbone-export-youth-recreational.test.ts);
+    // 36 templates and 374 items since lane Y48-1: weeks 1, 5 and 9 rewritten (42 steps -> 41) and nine new pages (125 steps).
+    expect(counts.rows[0]).toEqual({ tracks: '53', blocks: '3', sessions: '48', templates: '36', items: '374' });
 
     // Every Backbone field: a JSON cell is stored as the file has it.
     const files = new Map(rowsOf(committed[TRACKS_CSV]).filter(ofYrTrack).map((row) => [row.track_id, JSON.parse(row.details || '{}')]));
