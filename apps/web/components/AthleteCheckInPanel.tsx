@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useId, useRef, useState, type Ref } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type MouseEvent, type Ref } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
@@ -106,6 +106,8 @@ const MINIMAL_SCALES = WELLNESS_SCALES.filter((scale) => MINIMAL_CHECK_IN_KEYS.i
 const EXTENDED_SCALES = WELLNESS_SCALES.filter((scale) => !MINIMAL_CHECK_IN_KEYS.includes(scale.key));
 /** The step after the last short question: the athlete's answers, with Save. */
 const SUMMARY_STEP = MINIMAL_SCALES.length;
+/** How long after a move a pointer click on the new step is taken as the same tap. */
+const SETTLE_MS = 400;
 
 /** One 1-5 question, rendered as five described choices. Stacked: one full-width
     answer per row on every screen (the short questions, asked one at a time). */
@@ -115,16 +117,19 @@ function ScaleQuestion({
   onPick,
   stacked = false,
   legendRef,
+  describedBy,
 }: {
   scale: WellnessScale;
   value: number | undefined;
-  onPick: (value: number) => void;
+  onPick: (value: number, event: MouseEvent<HTMLButtonElement>) => void;
   stacked?: boolean;
   legendRef?: Ref<HTMLLegendElement>;
+  /** The id of the "2 of 4" line, read with the question when focus lands on it. */
+  describedBy?: string;
 }) {
   return (
     <fieldset className="space-y-[var(--s2)]">
-      <legend ref={legendRef} tabIndex={legendRef ? -1 : undefined} className="t-label mb-[var(--s2)]">{scale.question}</legend>
+      <legend ref={legendRef} tabIndex={legendRef ? -1 : undefined} aria-describedby={describedBy} className="t-label mb-[var(--s2)]">{scale.question}</legend>
       <div className={`grid grid-cols-1 ${stacked ? '' : 'sm:grid-cols-5 '}gap-[var(--s2)]`}>
         {scale.anchors.map((anchor, index) => {
           const choice = index + 1;
@@ -138,7 +143,7 @@ function ScaleQuestion({
               // the whole defect the owner asked to fix.
               aria-label={`${scale.question} ${choice}: ${anchor}`}
               aria-pressed={selected}
-              onClick={() => onPick(choice)}
+              onClick={(event) => onPick(choice, event)}
               className={`btn btn--kiosk ${selected ? '' : 'btn--ghost'} text-left${stacked ? ' w-full gap-[var(--s3)]' : ''}`}
               // Inline: the unlayered .btn centres its content and would
               // outrank a utility class. Number then word, from the left.
@@ -262,6 +267,16 @@ export default function AthleteCheckInPanel({
   const legendRef = useRef<HTMLLegendElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const movedRef = useRef(false);
+  /* A QUICK DOUBLE TAP IS ONE TAP (review of PR a). The next question's
+     answers stand where the finger just was, so the second tap of a double
+     tap would answer a question nobody read. A pointer click within SETTLE_MS
+     of a move is ignored. A keyboard press (click detail 0) never is: focus
+     has already moved off the buttons to the new question. */
+  const lastMoveRef = useRef(0);
+  const settled = (event: MouseEvent<HTMLButtonElement>) => (
+    event.detail === 0 || Date.now() - lastMoveRef.current >= SETTLE_MS
+  );
+  const countId = useId();
   useEffect(() => {
     if (!movedRef.current) return;
     movedRef.current = false;
@@ -269,6 +284,7 @@ export default function AthleteCheckInPanel({
   }, [step]);
   const goTo = (next: number) => {
     movedRef.current = true;
+    lastMoveRef.current = Date.now();
     if (next >= SUMMARY_STEP) setChanging(false);
     setStep(Math.max(0, Math.min(next, SUMMARY_STEP)));
   };
@@ -346,7 +362,12 @@ export default function AthleteCheckInPanel({
   const handleSubmit = async () => {
     if (savingRef.current) return;
     // The day is checked at the moment of sending, not only on the timer.
-    if (roll(typedNow)) return;
+    if (roll(typedNow)) {
+      // The form went back to its first question: focus goes with it, not to
+      // the page, since the pressed Save is gone.
+      movedRef.current = true;
+      return;
+    }
     savingRef.current = true;
     setSaving(true);
     setSaveError('');
@@ -633,25 +654,37 @@ export default function AthleteCheckInPanel({
 
         {step < SUMMARY_STEP ? (
           <div className="space-y-[var(--s3)]" data-check-in-step={step + 1}>
-            <p style={{ fontSize: 'var(--t-md)', color: 'var(--bone-400)' }}>{step + 1} of {SUMMARY_STEP}</p>
+            <p id={countId} style={{ fontSize: 'var(--t-md)', color: 'var(--bone-400)' }}>{step + 1} of {SUMMARY_STEP}</p>
             <ScaleQuestion
               key={MINIMAL_SCALES[step].key}
               scale={MINIMAL_SCALES[step]}
               value={answers[MINIMAL_SCALES[step].key]}
-              onPick={(value) => {
+              onPick={(value, event) => {
+                if (!settled(event)) return;
                 pick(MINIMAL_SCALES[step].key)(value);
                 goTo(afterThisQuestion());
               }}
               stacked
               legendRef={legendRef}
+              describedBy={countId}
             />
             <div className="grid grid-cols-2 gap-[var(--s2)]">
-              {step > 0 ? (
-                <button type="button" onClick={() => goTo(step - 1)} className="btn btn--kiosk btn--ghost">
+              {/* Back goes where the athlete came from: the answers, when
+                  this question was opened by Change. */}
+              {step > 0 || changing ? (
+                <button
+                  type="button"
+                  onClick={(event) => { if (settled(event)) goTo(changing ? SUMMARY_STEP : step - 1); }}
+                  className="btn btn--kiosk btn--ghost"
+                >
                   Back
                 </button>
               ) : <span />}
-              <button type="button" onClick={() => goTo(afterThisQuestion())} className="btn btn--kiosk btn--ghost">
+              <button
+                type="button"
+                onClick={(event) => { if (settled(event)) goTo(afterThisQuestion()); }}
+                className="btn btn--kiosk btn--ghost"
+              >
                 Skip
               </button>
             </div>
@@ -678,6 +711,7 @@ export default function AthleteCheckInPanel({
                       onClick={() => {
                         setChanging(true);
                         movedRef.current = true;
+                        lastMoveRef.current = Date.now();
                         setStep(index);
                       }}
                       className="btn btn--kiosk btn--ghost shrink-0"

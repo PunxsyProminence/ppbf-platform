@@ -152,3 +152,63 @@ test('answers typed and left past the gym midnight are cleared back to question 
   expect(answer(ENERGY.question, 4)).toHaveAttribute('aria-pressed', 'false');
   expect(global.fetch).not.toHaveBeenCalled();
 });
+
+test('the second tap of a quick double tap does not answer the next question', () => {
+  const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+  renderPanel();
+  fireEvent.click(answer(ENERGY.question, 4), { detail: 1 });
+  expect(onScreen()).toEqual([SORENESS.question]);
+  // Same place, a moment later: the finger's second tap.
+  fireEvent.click(answer(SORENESS.question, 4), { detail: 2 });
+  fireEvent.click(screen.getByRole('button', { name: 'Skip' }), { detail: 1 });
+  expect(onScreen()).toEqual([SORENESS.question]);
+  expect(answer(SORENESS.question, 4)).toHaveAttribute('aria-pressed', 'false');
+  // A tap after the question has settled counts.
+  now.mockReturnValue(1_000_500);
+  fireEvent.click(answer(SORENESS.question, 4), { detail: 1 });
+  expect(onScreen()).toEqual([MOOD.question]);
+});
+
+test('Back from a question opened by Change goes back to the answers, even from question 1', () => {
+  renderPanel();
+  for (let step = 0; step < 4; step += 1) fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
+  fireEvent.click(screen.getByRole('button', { name: `Change: ${ENERGY.question}` }));
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  expect(screen.getByRole('button', { name: 'Save how I feel' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: `Change: ${STRESS.question}` }));
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  expect(screen.getByRole('button', { name: 'Save how I feel' })).toBeInTheDocument();
+});
+
+test('the question carries its place, "2 of 4", for a screen reader that lands on it', () => {
+  renderPanel();
+  fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
+  expect(document.activeElement).toHaveAccessibleDescription('2 of 4');
+});
+
+test('after a save the form is back on question 1', async () => {
+  global.fetch = jest.fn(async () => ({
+    ok: true, status: 200, json: async () => ({ item: { check_in_id: 'ci-1' }, already_checked_in: false }),
+  }) as unknown as Response) as unknown as typeof fetch;
+  renderPanel();
+  fireEvent.click(answer(ENERGY.question, 3));
+  for (let step = 0; step < 3; step += 1) fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
+  fireEvent.click(screen.getByRole('button', { name: `Change: ${MOOD.question}` }));
+  fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save how I feel' })); });
+  expect(screen.getByText('1 of 4')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+});
+
+test('Save pressed after the gym midnight sends nothing and puts focus on question 1', async () => {
+  jest.useFakeTimers({ now: new Date('2026-12-10T17:00:00.000Z') });
+  global.fetch = jest.fn() as unknown as typeof fetch;
+  renderPanel();
+  fireEvent.click(answer(ENERGY.question, 4));
+  for (let step = 0; step < 3; step += 1) fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
+  jest.setSystemTime(new Date('2026-12-11T17:00:00.000Z')); // a hidden page's timers were paused
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save how I feel' })); });
+  expect(global.fetch).not.toHaveBeenCalled();
+  expect(screen.getByText(CHECK_IN_YESTERDAY_LINE)).toBeInTheDocument();
+  expect(document.activeElement?.textContent).toBe(ENERGY.question);
+});
