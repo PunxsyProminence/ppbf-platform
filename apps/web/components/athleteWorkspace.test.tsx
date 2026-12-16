@@ -746,6 +746,105 @@ describe('the opening screen (lane AS-8)', () => {
     expect(folded.hidden).toBe(true);
   });
 
+  /* ARRIVAL-1 PR c: the arrival steps strip, under Report pain and the hold,
+     before I'm here, on How I feel today only. Each "✓ Done" comes from a
+     record in hand; a read still out or failed marks nothing. */
+  describe('the arrival steps (ARRIVAL-1 PR c)', () => {
+    const strip = () => screen.getByRole('list', { name: 'Arrival steps' });
+    const marks = () => within(strip()).getAllByRole('listitem').map((step) => step.textContent);
+    const todaysClass = (status: string, mark: string | null) => {
+      const start = new Date(Date.now() + 60_000).toISOString();
+      const end = new Date(Date.now() + 3_660_000).toISOString();
+      schedulerRegistrations = [{ registration_id: 'reg_today', class_id: 'cls_today', athlete_id: 'ath_test', status: 'registered' }];
+      schedulerToday = {
+        classes: [{
+          class_id: 'cls_today', title: 'Youth Boxing', start_at: start, end_at: end,
+          location: 'Main ring', capacity: 10, status, registered_count: 3,
+        }],
+        attendance: mark ? [{ class_id: 'cls_today', athlete_id: 'ath_test', status: mark }] : [],
+      };
+    };
+
+    test("drawn in My Corner after Report pain and the hold, before I'm here; not on the Dashboard", async () => {
+      await renderAsOpened();
+      const myCorner = screen.getByRole('region', { name: 'My Corner' });
+      const reportPain = within(myCorner).getByRole('button', { name: 'Report pain or soreness' });
+      const imHere = within(myCorner).getByRole('region', { name: "Today's class" });
+      expect(myCorner.contains(strip())).toBe(true);
+      expect(precedes(reportPain, strip())).toBe(true);
+      expect(precedes(strip(), imHere)).toBe(true);
+      expect(screen.getAllByRole('list', { name: 'Arrival steps' })).toHaveLength(1);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Dashboard' }));
+      expect(screen.queryByRole('list', { name: 'Arrival steps' })).toBeNull();
+    });
+
+    test('each step is marked Done from its own record: present at a class, today\'s check-in, training started', async () => {
+      todaysClass('open', 'present');
+      storedSessions = [openSessionRow()];
+      await renderAsOpened();
+      await waitFor(() => expect(marks()).toEqual(["I'm here✓ Done", 'How I feel✓ Done', 'Training✓ Done']));
+    });
+
+    test('nothing done yet: no class marked, no check-in, no session', async () => {
+      todaysClass('open', null);
+      storedCheckIn = null;
+      await renderAsOpened();
+      await screen.findByRole('button', { name: "I'm here" });
+      await within(screen.getByRole('region', { name: 'My Corner' })).findByRole('button', { name: 'Start training' });
+      expect(marks()).toEqual(["I'm here", 'How I feel', 'Training']);
+    });
+
+    test('training ended today counts as started: Done', async () => {
+      const checkedOut = new Date();
+      storedSessions = [openSessionRow({ completed_flag: true, checked_out_at: checkedOut.toISOString(), updated_at: checkedOut.toISOString() })];
+      await renderAsOpened();
+      await waitFor(() => expect(marks()[2]).toBe('Training✓ Done'));
+    });
+
+    test('marked absent or excused is not "I\'m here"; a cancelled class never counts', async () => {
+      for (const [status, mark] of [['open', 'absent'], ['open', 'excused'], ['cancelled', 'present']] as const) {
+        todaysClass(status, mark);
+        const { unmount } = render(<AthleteWorkspace />);
+        await screen.findByRole('region', { name: "Today's class" });
+        await waitFor(() => expect(fetchCalls.some((call) => /\/api\/pilot\/scheduler(\?|$)/.test(call.url))).toBe(true));
+        await act(async () => {
+          await Promise.resolve();
+        });
+        expect(marks()[0]).toBe("I'm here");
+        unmount();
+      }
+    });
+
+    test('a read still out or failed marks nothing, and never says "not done"', async () => {
+      checkInReadPending = true;
+      sessionListHangs = true;
+      await renderAsOpened();
+      expect(marks()).toEqual(["I'm here", 'How I feel', 'Training']);
+      expect(strip().textContent).not.toMatch(/not/i);
+    });
+
+    test('a failed check-in read or a failed session read marks nothing', async () => {
+      checkInReadFails = true;
+      sessionListFails = true;
+      await renderAsOpened();
+      await waitFor(() => expect(within(screen.getByRole('region', { name: 'My Corner' })).getByText(/Could not tell whether your training has started/)).toBeTruthy());
+      expect(marks()).toEqual(["I'm here", 'How I feel', 'Training']);
+    });
+
+    test('marking I\'m here ticks the step once the re-read brings the mark', async () => {
+      todaysClass('open', null);
+      await renderAsOpened();
+      const button = await screen.findByRole('button', { name: "I'm here" });
+      expect(marks()[0]).toBe("I'm here");
+      schedulerToday!.attendance = [{ class_id: 'cls_today', athlete_id: 'ath_test', status: 'present' }];
+      await act(async () => {
+        fireEvent.click(button);
+      });
+      await waitFor(() => expect(marks()[0]).toBe("I'm here✓ Done"));
+    });
+  });
+
   test.each([['Dashboard'], ['Floor']])(
     'on %s: I\'m here before the group nav, the floor line beside it, and nothing folded',
     async (tab) => {
