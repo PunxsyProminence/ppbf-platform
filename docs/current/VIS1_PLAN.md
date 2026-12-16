@@ -1,183 +1,125 @@
-# VIS-1: pictures for the signed-in app (plan)
+# VIS-1: a better look for the signed-in app, without pictures (plan)
 
-**Status:** this is a plan only. No picture goes into the app until App Overwatch says GO here and Jason has picked from mocks.
+**Status:** plan and mocks only. No app code changes until Jason picks from the mocks.
 
 **Lane:** App screens design lane (inside the app).
 
-**Money:** the xAI console credit.
-- Jason's words (OD-2026-12-15-004, App Overwatch's records draft):
-  - "i want to use this resource"
-  - "make sure over watch knows it has that resource, i want to spend it on ui ux and visuals in the app"
-- In this lane he answered "Yes, use it" to: one test image now, then up to $50 after Overwatch's GO, stopping there to report.
+## What changed, and what this plan is now
 
-## Spend
+- **No generated pictures.** Jason: "disregaurd grok credit" (relayed by App Overwatch, 2026-12-16). The xAI credit is not used again.
+- **Option A, GO up to the mocks** (App Overwatch, 2026-12-16). The same three spots as the first plan, done with:
+  - the app's own CSS;
+  - simple marks drawn in code (inline SVG).
+- **No image files, no outside service, $0.** The one xAI test image from the first plan ($0.04) stays outside the repo and is not used.
+- **Canva stays off** unless Jason asks for it.
+- **The first plan's two questions are withdrawn.** They were about room plates and converting image files to WebP. With no image files, neither applies.
 
-| | Images | Spend | Running total |
-|---|---|---|---|
-| Test image (leather texture, 1:1, 1k) | 1 | $0.04 | $0.04 |
+## Rules every change follows
 
-- The console's Usage page showed $0.04 and 1 request after the test (OBSERVED, 2026-12-16 02:31Z).
-- **Rule:** I stop and post on the PR when the running total reaches $50.
-- Every STEP line on the PR gives the running total.
+1. **No people.** No faces, hands or bodies, drawn or otherwise. The marks are objects: a door, a rope, a wrap, a ring post, a bell.
+2. **No words in a drawing.** Every word stays live text in the app, as it is today.
+3. **Decoration only.** Every mark is `aria-hidden`. The words beside it say what it means, so nothing is carried by a shape or a colour alone (Law 3).
+4. **Floors held.** On the gym tablet, text stays at 19.1 px or larger and taps at 55 px or larger (`design-system/README.md:89-91`). Text keeps 4.5:1 against what is behind it; I measure each placement in the mocks.
+5. **The clinic, board and file rooms stay plain** (OD-2026-10-08-010, ruling 3).
+   - The empty-state change is scoped off `.room--clinic`, `.room--board` and `.room--file`.
+   - 7 pages that use `.empty-title` sit in those rooms (counted on main, 65e9cf462).
+6. **Nothing softens a stop.** A safety or medical empty state keeps its words exactly. This change adds no picture and no new words anywhere.
+7. **The same for everyone.** A mark never compares two athletes. The Earned panel's "no streak, no rank, no gap" rule stands (`AthleteAchievements.tsx:53-57`).
 
-## What the tool can do here
+## The three spots
 
-| Step | Answer | Evidence |
-|---|---|---|
-| Make an image in the console playground | CAN | One image made, 9.1 s, model `grok-imagine-image-2.0` (OBSERVED) |
-| Save its bytes to disk | CAN | (see notes below the table) |
-| Fetch the full-size picture from inside the page | CAN'T | The picture's own host refused the page's request ("Failed to fetch"). The Download button is the way. |
-| Output format | 1024 x 1024 JPEG, 4:2:0 colour | Read from the file's frame header: Y 2x2, Cb 1x1, Cr 1x1 (OBSERVED) |
-| Other shapes (16:9, 9:16) and their pixel sizes | NOT SURE | The first step after GO makes one of each ($0.08) |
-| Batch runs by script | Waits | Waits for the fresh key Jason makes and stores himself (OD-2026-12-15-004, keys answer B). Until then, the playground only. |
+### A. The Earned path marks
 
-**How the test image was saved:**
-- The viewer's Download button saved the original: 1024 x 1024 JPEG, 518,733 bytes, sha256 `ef557e143126205813f96f5035a802b9f51f4367d9ee7ed371c2f47bf2dbf0a2`.
-- I moved it out of Downloads into the lane's scratch folder.
+**Where:** `AthleteAchievements.tsx`, `TrackPanel`, beside each track's name. The same panel shows on the athlete's page and the family's (`ParentHub.tsx`).
 
-**What the format means:**
-- A room plate must be 1280 x 720 or 810 x 1440 at 4:4:4 (`design-system/plate-contract.json:3-6`; `AGENT_KERNEL.md:160-168`).
-- So this tool's pictures cannot be plates as they come.
-- The pictures this plan uses are not plates (see "Rules" 8).
+**Correction to the first plan:** there are five tracks, not four (`src/shared/achievementPaths.ts:83-113`). An athlete sees only the tracks their program includes.
 
-## Rules every picture follows
-
-1. **Hard floor** (OD-2026-12-15-004):
-   - No athlete photos, video, voices or names go to xAI.
-   - No AI picture is shown as a real athlete or a real gym scene.
-   - So no prompt names a member, and no reference photo of a person is ever sent.
-2. **No people, not even drawn.** The photo slots' rule (`apps/web/src/shared/gymPhotos.ts:55-56`) and the reference lock's ban on fictional athletes (`docs/REAL-GYM-REFERENCE-LOCK.md:88`) are applied to every VIS-1 picture.
-   - VIS-1 pictures are objects and materials: leather, brass, chalk, canvas, tape, wood, a bell, a glove on a hook. No faces, hands or bodies.
-3. **No words in a picture.**
-   - Every word stays live text in the app, as on the class board (`apps/web/public/class-board/README.md:6-7`).
-   - Invented or garbled lettering is refused (OD-2026-10-02-001).
-4. **Not passed off as the gym.** No picture is a photoreal scene shown as Jason's gym. A still life of an object reads as art, not as a place.
-5. **Readable on top.**
-   - Text over or beside a picture meets the 19.1 px text floor and the 55 px tap floor (`design-system/README.md:89-91`).
-   - It must read against what is behind it (`AGENT_KERNEL.md:110-113`); I measure 4.5:1 at each placement.
-   - A picture never sits behind body text unless that measure passes.
-6. **Looked at before it is kept.**
-   - Every picture is opened at full size and checked for lettering, faces, hands, logos, crests and anything that reads as a real place.
-   - This is because the plate byte gate once passed chalk scrawl and an invented crest (`apps/web/public/plates/README.md:149-150` holds the same rule for plates).
-   - A rejected picture is never committed.
-7. **Every prompt in the repo.**
-   - Each kept picture's exact prompt, settings, date and sha256 go in `apps/web/public/art/README.md`, so it can be remade.
-   - The original files are kept outside the repo, in `Documents\PPBF-overwatch\app-design\vis1\originals\`.
-8. **Not plates.** These are pictures and textures in the class board's sense: "They are not room plates" (`apps/web/public/class-board/README.md:9-11`).
-   - Each is named once as a CSS custom property, so a swap is one edit.
-   - The plate rules, the reference lock and the plate folder are untouched.
-9. **Rooms that stay plain.** The clinic, board and file rooms get no new art (OD-2026-10-08-010, ruling 3).
-10. **Small on a phone.**
-    - Each picture is converted to WebP at the size it is shown, with a byte budget per file, and the conversion is declared in the README table.
-    - This is the format-only conversion the kernel allows for plates (`AGENT_KERNEL.md:183-193`), applied here by choice: the original is kept, and nothing is cropped or retouched.
-
-## Which screens get what, and why (round 1)
-
-The pictures go where a screen is plain text today, and where a picture says the meaning faster to a child or a parent than the words do.
-
-### A. The athlete's "Earned" path: four path marks
-
-**Where:** `AthleteAchievements.tsx`, the four paths: showing up, conditioning (Engine), craft, the room.
-
-**What:** one brass or leather mark per path, with no words. The app writes the path name beside it. The earned seal stays the existing one (`--e-stamp`).
-
-**Why:**
-- Today the panel is rows of text ("0 of 10"), all the same weight.
-- A mark per path lets a young athlete find "craft" without reading.
-
-**Rules kept:** the panel's own "no streak, no rank, no gap" (`AthleteAchievements.tsx:53-57`). A mark is the same for everyone and never compares two athletes.
-
-**Spend:** about 4 marks x 6 tries = 24 images, about $0.96.
-
-### B. Empty states: one small still life per kind of empty
-
-**Where:** the shared empty-state pattern.
-- `.empty-title`, about 80 distinct titles across the app (counted on main, 77c57af76).
-- Also the athlete lines "No injuries on record." (`MyInjuries.tsx:147`) and "You're not counted on the floor right now." (`OnTheFloorFamilyLine.tsx:49`).
-
-**What:** six to eight object pictures, one per kind of empty.
-
-| Kind of empty | Picture |
+| Track (athlete / family words) | Mark |
 |---|---|
-| Nothing posted | a clean chalk slate |
-| Nothing logged | an empty hook |
-| Nothing waiting | a quiet bell |
-| Nothing booked | a folded towel on a bench |
-| Records clear | a closed ledger |
-| Not here right now | a hung-up pair of gloves |
+| Showing Up / Showing up | an open door |
+| Engine / Getting stronger | a jump rope |
+| Craft / Learning the craft | a rolled hand wrap |
+| The Room / Helping people | a ring corner post with its ropes |
+| Competition / Competing | a bell |
 
-**Why:**
-- An empty screen with one grey line reads as broken.
-- A calm picture reads as "nothing here yet, and that's fine".
-- One class serves every screen, so a few pictures cover about 80 places.
+**How:**
+- One small component of five inline SVG line drawings.
+- Brass on leather; dark ink on the family view's paper.
+- No image file. The mark scales with the text.
 
-**Rules kept:**
-- No picture is added to the clinic, board or file rooms' screens.
-- A safety or medical empty state (for example a hold) keeps its words only. No picture may soften a stop.
+**Why:** today every track is a row of text at the same weight. A mark lets a young athlete find "craft" without reading.
 
-**Spend:** about 8 pictures x 5 tries = 40 images, about $1.60.
+### B. Empty states
 
-### C. Materials for the athlete's corner (only if the mock beats the CSS)
+**Where:** the shared empty state in `design-system/legacy/ppbf-leather-brass.css:2351-2375`:
+- `.empty-title`: 96 uses in 47 files;
+- `.empty-glyph`: 56 uses, each holding a character such as 🥊 or ◌.
 
-**Where:** My Corner's leather panel, brass rail and chalk board.
-- Today they are drawn in CSS; I found no texture images in `ppbf-golden-era.css`.
+Counted on main, 65e9cf462.
 
-**What:** leather, brass and chalk textures, like the test image, tried in a mock against the CSS.
+**How:** one CSS change in one sheet.
+- `.empty-glyph` becomes a brass-ringed medallion around the character that is already there.
+- `.empty-title` gets a short brass rule beneath it.
+- Nothing changes in the 47 files.
 
-**Why:** a real material can make the corner read as a gym's leather and brass rather than a brown box. That is only worth it if the mock shows it reads better and the text still passes rule 5.
+**Dropped:** the first plan's one picture per kind of empty (slate, hook, bell and so on). Telling them apart would mean tagging about 90 call sites, and with no pictures there is nothing to choose between. App Overwatch agreed to drop it.
 
-**Spend:** about 6 x 4 = 24 images, about $0.96.
+**Why:** an empty screen with one grey line reads as broken. A framed mark and a ruled title read as "nothing here yet".
 
-### Not in round 1
+### C. My Corner's materials
 
-- **Room plates and the gym TV wall** (the wall uses floor plates, `app/wall/layout.tsx:22`).
-  - New plate work waits "unless a current variation opening exists in the app" (OD-2026-10-08-010, ruling 7).
-  - The output also needs a declared conversion to reach 4:4:4.
-  - See question 1.
-- **Avatars** (CAP-W-013).
-  - Jason's "w-013 it could be an avatar" (OD-2026-12-15-001) allows an avatar to show a child.
-  - The same record says building one needs its own lane and his go.
-  - An avatar that draws a person would also meet rule 2.
-  - Not asked now; it is a separate item for Jason with mocks.
-- **Anything outside the app**, such as promo video or Facebook graphics. This needs Jason's own yes.
+**Where:** `.athlete-corner` and its panels (`design-system/current/ppbf-golden-era.css:3645-3811`). Today these are canvas and leather drawn with CSS gradients.
 
-## Steps after GO
+**How:**
+- Lay the grain the app already defines (`--grain` and `--grain-fine`, `design-system/legacy/ppbf-leather-brass.css:302-303`) over the canvas and the leather.
+- Darken the stitching a little so it reads as thread.
+- No new colours, and no change to text or controls.
 
-Each step gets a STEP line with the running spend before it starts.
+**Why:** smooth gradients read as a brown box. A grain makes canvas and leather read as material. It is only worth it if the mock shows it reads better and the text still passes rule 4.
 
-1. **Shapes.** One image at 16:9 and one at 9:16, to learn their pixel sizes. About $0.08.
-2. **Make round 1.** A, then B, then C, in the playground, or by script once Jason's key is in place.
-   - Each kept picture is looked at full size (rule 6) and its prompt recorded (rule 7).
-   - Round 1 should total about $3.50 and is capped at $10.
-3. **Mocks.**
-   - The chosen pictures are placed into pictures of the real screens at 390 x 844 and 820 x 1180, in `Documents\PPBF-overwatch\app-design\vis1\`.
-   - Jason picks: "Yes, as mocked" or changes.
-4. **Build after his pick,** in small PRs of about 400 lines or fewer outside tests, each with:
-   - a test that every named picture exists on disk and stays under its byte budget;
-   - alt text, or `alt=""` for decoration;
-   - before and after pictures.
-   - VIS-1 a: the path marks. VIS-1 b: the empty states. VIS-1 c: the materials, if picked.
+## Mocks (now)
 
-## Questions
+- **Made from the real app** running locally, with the proposed CSS and marks applied to a local copy that is never committed.
+- **Before and after** at 390 x 844 and 820 x 1180, of:
+  - the athlete's Earned panel (A);
+  - an empty state on leather and one on paper (B);
+  - My Corner (C).
+- **Posted on this PR** for Jason. Each spot is a separate pick: he can take A, B and C, any of them, or none.
 
-**QUESTION FOR App Overwatch: does Jason's credit ruling (OD-2026-12-15-004) count as the "current variation opening" for new plates (OD-2026-10-08-010, ruling 7)?**
-- **A (recommended):** No, not for round 1. Plates stay out, and the question goes to Jason after round 1 with a sample.
-- **B:** Yes. Add plate variations for the floor and office rooms through a declared 4:4:4 conversion.
+**Screens and synthetic test accounts:**
 
-*Plain English:* an old ruling said no new room backgrounds unless there's a reason in the app. I'd leave the backgrounds alone for now and use the credit on the smaller pictures first.
+| Spot | Screen | Test account |
+|---|---|---|
+| A, B on paper, C | the athlete's dashboard | `offline-athlete-2` |
+| B on leather, with a mark | My Progression | `offline-athlete` |
+| B on leather, title only | Stopped Coming | `offline-coach` |
 
-Checked, not answered in: `docs/current/OWNER_DECISIONS.md` (OD-2026-10-08-010, OD-2026-10-02-001) and App Overwatch's records draft (OD-2026-12-15-001, -004).
+**What the mocks showed (measured on the local copy, 2026-12-16):**
+- **Text is unchanged everywhere:** 19.1 px, and the same contrast before and after (empty titles 13.45:1 on paper and 10.41:1 on leather; My Corner's labels 8.69:1). No sideways scroll at either size.
+- **A:** the marks read at 44 px beside the track name. The page grows about 85 px.
+  - **Found, older than this plan:** the track name itself ("SHOWING UP", "ENGINE") measures 2.14:1 on the paper, below 4.5:1.
+  - Recommended: VIS-1 a darkens it, as part of the same heading.
+- **B:** the medallion and the rule show on paper and leather. A title-only empty state gets the rule alone.
+- **C:** the grain is faint at both sizes; the difference is hard to see. Recommended: drop C, or ask for a stronger grain and mock again.
+- **Measure's limit:** contrast is measured against each element's base colour; the grain over it is not counted.
 
-**QUESTION FOR App Overwatch: may non-plate pictures be converted to WebP at their shown size, declared in the folder's README with the original kept outside the repo?**
-- **A (recommended):** Yes, declared as rule 10 says.
-- **B:** No. Commit the 1024 px JPEG as received, about 500 KB each.
+## After Jason picks
 
-*Plain English:* the pictures come out about half a megabyte each. Shrinking them to the size the screen shows makes the app load faster on a phone. Nothing in the picture changes.
+Small build PRs, each about 400 lines or fewer outside tests, each with before and after pictures:
 
-Checked, not answered in: `AGENT_KERNEL.md` "Binary assets (plates)" (covers plates only) and `apps/web/public/class-board/README.md` (copied byte for byte).
+- **VIS-1 a, the path marks.** Tests:
+  - every track has a mark;
+  - each mark is `aria-hidden`;
+  - each track's name stays as text;
+  - the family view uses the ink colour.
+- **VIS-1 b, the empty states.** Tests:
+  - the clinic, board and file rooms are untouched;
+  - the gym tablet's type floor (`kioskTypeFloor.test.ts`) still holds.
+- **VIS-1 c, My Corner's grain.** Tests: text contrast on canvas and leather, measured.
 
-## Test-image log
+## History
 
-| # | Date (UTC) | Model, shape, size | Prompt | Result |
-|---|---|---|---|---|
-| 1 | 2026-12-16 02:30 | Image 2.0, 1:1, 1k, 1 image | "Close-up texture of worn dark brown leather, like an old boxing heavy bag, soft warm light from the side, even and calm, no text, no letters, no logos, no people." | Looked at full size: plain leather, no lettering, faces or logos. Kept outside the repo; not for the app. |
+The first plan (commit 2d016fe1d) was to spend the xAI console credit on generated pictures:
+- **Spend:** one test image was made, for $0.04.
+- **What it showed:** pictures could be saved from the console, at 1024 x 1024 JPEG with 4:2:0 colour.
+- **Why it stopped:** Jason's "disregaurd grok credit" ended that route.
