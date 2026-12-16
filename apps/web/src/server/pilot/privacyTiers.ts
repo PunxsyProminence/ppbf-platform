@@ -136,6 +136,27 @@ export interface FieldTierEntry {
 }
 
 /**
+ * The athlete's own after-training log, pilot.athlete_session_logs (NUTRI-1 PR 3). One entry,
+ * shared by its three reported fields.
+ */
+const ATHLETE_SESSION_LOG_TIER: FieldTierEntry = {
+  tier: 'athlete_record',
+  enforcedBy: ['athleteSessionLogsNoReaderYet.test.ts#MAY_NAME_THE_TABLE'],
+  note:
+    'The athlete\'s own after-training log (docs/current/NUTRI1_PLAN.md sections 3 and 4.1, owner row '
+    + 'W-PHYS-06-A): session quality 1-5 and two short texts in their own words. Training self-report '
+    + 'of a possibly minor athlete, deleted with the athlete and with the session (ON DELETE CASCADE). '
+    + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its '
+    + 'runner, its suite and this registry names the table. The reader (plan PR 4) goes through '
+    + 'assertActorCanAccessAthlete (the athlete for their own, any coach of the gym, the organization '
+    + 'admin), checks in its write transaction that the session is that athlete\'s, shows a log only '
+    + 'while sessions.athlete_id still equals the log\'s athlete_id (App Overwatch on #2822), and must '
+    + 'name its gate here when it lands. No parent or family read path: the owner\'s question on a '
+    + 'parent view (plan section 6, question 2) is open, so the protective default holds. No board '
+    + 'or platform read (plan section 4.5). Never a band, threshold or readiness input (D-PK74-4).',
+};
+
+/**
  * Field-level sensitivity -- the registry that did not exist anywhere until
  * #200. Before this map, the platform's only field-level statements were
  * two denylists inside wall test files, scoped to the wall. A guardian
@@ -701,6 +722,10 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
       + 'platform_owner are refused. At the purge the child\'s names are scrubbed from it and it is kept '
       + '(Jason 2026-10-07, "Scrub the child\'s name, keep").',
   },
+  // The athlete's own after-training log (NUTRI-1 PR 3). Three fields, one rule.
+  'athlete_session_logs.session_quality': ATHLETE_SESSION_LOG_TIER,
+  'athlete_session_logs.first_technical_failure': ATHLETE_SESSION_LOG_TIER,
+  'athlete_session_logs.next_training_adjustment': ATHLETE_SESSION_LOG_TIER,
   'session_staff_notes.note': {
     tier: 'organization',
     enforcedBy: ['sessionStaffNotes.ts#assertStaffNoteAccess'],
@@ -883,6 +908,8 @@ export const PUBLIC_SURFACE_FORBIDDEN_TABLES: readonly string[] = [
   'pilot.athlete_heights',
   // A coach's own note on a child's session, in the coach's name.
   'pilot.session_staff_notes',
+  // An athlete's own after-training log: quality and their own words (NUTRI-1 PR 3).
+  'pilot.athlete_session_logs',
   // Which children a coach marked present in one session run (F-067). Staff only.
   'pilot.session_run_athletes',
   // A coach's plain-text capacity notes for one athlete (module 013 slice).
