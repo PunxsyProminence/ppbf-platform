@@ -1007,9 +1007,9 @@ describe('a refusal writes nothing', () => {
     test("the coach page's older-version words match the fallback and the refusal", async () => {
       const words = olderVersionWords('Jab Drill');
       expect(words).toBe('This step opens Jab Drill, the version it was written against. '
-        + 'Issuing gives the newest version when the gym runs it or can adopt it, and refuses the step when the gym retired it. '
+        + 'Issuing gives the newest version when the gym runs it or can adopt it, and the workout is not issued, with this step named, when the gym retired it. '
         + 'If the newest version is withdrawn or not ready, issuing gives an older version of it that the gym runs and this workout names, '
-        + 'and refuses the step when there is none.');
+        + 'and the workout is not issued, with this step named, when there is none.');
 
       const runs = await newGym('rh1-words-fallback');
       await insertReference(runs, 'ref-v1', 'Jab Drill', { lineageId: 'lin-ft1', version: 1 });
@@ -1020,11 +1020,22 @@ describe('a refusal writes nothing', () => {
       const fellBack = await issue(runs);
       expect(fellBack.outcome === 'issued' && fellBack.steps[0].assignment.drill_id).toBe(oldId);
 
+      // Control: the second step below issues on its own.
+      const alone = await newGym('rh1-words-alone');
+      await insertReference(alone, 'ref-ok', 'Ready Drill');
+      await insertTemplate(alone, ['ref-ok']);
+      expect((await issue(alone)).outcome).toBe('issued');
+
+      // No runnable version: the WHOLE workout is refused, this step named, though step 2 would issue on its own.
       const none = await newGym('rh1-words-refused');
       await insertReference(none, 'ref-v1', 'Jab Drill', { lineageId: 'lin-ft1', version: 1, superseded: true });
       await insertReference(none, 'ref-v2', 'Jab Drill II', { lineageId: 'lin-ft1', version: 2, active: false });
-      await insertTemplate(none, ['ref-v1']);
-      expect((await issue(none)).outcome).toBe('refused');
+      await insertReference(none, 'ref-ok', 'Ready Drill');
+      await insertTemplate(none, ['ref-v1', 'ref-ok']);
+      const noneResult = await issue(none);
+      expect(noneResult.outcome).toBe('refused');
+      if (noneResult.outcome === 'refused') expect(noneResult.drills.map((drill) => drill.steps)).toEqual([[1]]);
+      expect(await written(none)).toEqual(NOTHING);
 
       // The gym runs the newest version: the gym's drill, even with its reference withdrawn.
       const runsHead = await newGym('rh1-words-runs-head');
@@ -1042,8 +1053,15 @@ describe('a refusal writes nothing', () => {
       await insertReference(retired, 'ref-v2', 'Jab Drill II', { lineageId: 'lin-ft1', version: 2 });
       const retiredDrill = await adopt(retired, 'ref-v2', 'Jab Drill II');
       await updateDrill({ organizationId: retired.organizationId, drillId: retiredDrill, active: false });
-      await insertTemplate(retired, ['ref-v1']);
-      expect((await issue(retired)).outcome).toBe('refused');
+      await insertReference(retired, 'ref-ok', 'Ready Drill');
+      await insertTemplate(retired, ['ref-v1', 'ref-ok']);
+      const before = await written(retired);
+      const retiredResult = await issue(retired);
+      expect(retiredResult.outcome).toBe('refused');
+      if (retiredResult.outcome === 'refused') expect(retiredResult.drills.map((drill) => drill.steps)).toEqual([[1]]);
+      // The whole workout: no assignment, no issue, nothing adopted for step 2.
+      expect(await written(retired)).toEqual(before);
+      expect(before).toMatchObject({ assignments: 0, issues: 0, issueSteps: 0 });
     });
 
     test('class-plan readiness (planTemplateIssue on the detail read) is ready for a template pinned to v1 when v2 is ready', async () => {

@@ -3059,9 +3059,9 @@ describe('RH-1 PR b: the steps open level by level', () => {
     expect(jab).toHaveTextContent('6 min: 3 x 2 min');
     expect(jab).toHaveTextContent('Note for coaches: Call the return.');
     expect(jab).toHaveTextContent('This step opens Jab return v1, the version it was written against. '
-      + 'Issuing gives the newest version when the gym runs it or can adopt it, and refuses the step when the gym retired it. '
+      + 'Issuing gives the newest version when the gym runs it or can adopt it, and the workout is not issued, with this step named, when the gym retired it. '
       + 'If the newest version is withdrawn or not ready, issuing gives an older version of it that the gym runs and this workout names, '
-      + 'and refuses the step when there is none.');
+      + 'and the workout is not issued, with this step named, when there is none.');
     // The coach's draft marks ride along in level 2: the drill's own readiness line has one, the gym's none (as DrillDetail).
     expect(within(jab).getAllByText(AI_DRAFT_MARK).length).toBeGreaterThan(1);
     expect(within(jab).getByText('Stop the set when the jab stops sharpening.').closest('li')).toHaveTextContent(AI_DRAFT_MARK);
