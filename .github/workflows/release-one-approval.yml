@@ -237,8 +237,11 @@ jobs:
             exit 1
           fi
 
+      # Docker Hub pull of the buildkit image failed on hosted runners on 2026-12-16; mirror.gcr.io serves the same image.
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Log in to Azure Container Registry
         run: |
