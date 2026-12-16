@@ -165,6 +165,8 @@ describe('the promoted denylists are pinned exactly', () => {
       'pilot.athlete_reached_out_marks',
       // Days a coach marked a child as resting or away (lane R6-b1). Staff only.
       'pilot.athlete_rest_marks',
+      // An athlete's own after-training log: quality and their own words (NUTRI-1 PR 3).
+      'pilot.athlete_session_logs',
       // Who marked a family's barrier report handled, and when (COACHNEED-1, 23B-F5). Staff only.
       'pilot.barrier_report_handled_marks',
       // A coach's report of what a child did in a drill, and why (lane L49). Staff only.
