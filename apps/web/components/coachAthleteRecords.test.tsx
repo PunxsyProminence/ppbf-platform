@@ -10,6 +10,7 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 
 import { CoachAthleteHistory, CoachBoutHistory, CoachSleepTrend, boutOutcomeText, type BoutHistoryItem } from './CoachAthleteRecords';
 import AthleteCheckInPanel from './AthleteCheckInPanel';
+import { skipToAnswers } from '@/src/testing/checkInSteps';
 import SleepTrend, { sleepBarPercent } from './SleepTrend';
 
 const fetchMock = jest.fn();
@@ -181,8 +182,9 @@ describe('AthleteCheckInPanel sleep trend', () => {
         onSaved={() => {}}
       />,
     );
-    expect(screen.getByRole('button', { name: 'Save how I feel' })).toBeTruthy();
     expect(screen.getByText('Your sleep on recent days')).toBeTruthy();
+    skipToAnswers();
+    expect(screen.getByRole('button', { name: 'Save how I feel' })).toBeTruthy();
     expect(screen.getByText('6.5 hours')).toBeTruthy();
     expect(screen.getByText('not answered')).toBeTruthy();
   });

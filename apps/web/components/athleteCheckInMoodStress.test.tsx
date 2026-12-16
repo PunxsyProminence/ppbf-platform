@@ -6,10 +6,13 @@ import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import AthleteCheckInPanel, { type AthleteCheckInRecord } from './AthleteCheckInPanel';
+import { answerShortQuestion, openMoreDetail, showShortQuestion, skipToAnswers } from '@/src/testing/checkInSteps';
 
 // Mood and stress on the short "How I feel today" form (Jason 2026-10-18,
 // "Mood + stress (Rec.)"): asked without pressing "+ Add more detail", sent
-// only when picked, and read back in the words the athlete picked.
+// only when picked, and read back in the words the athlete picked. Since
+// ARRIVAL-1 PR a the short questions come one at a time, and sleep moved
+// behind "+ Add more detail" (the owner's "Yes, as mocked", 2026-12-15).
 
 const MOOD_Q = 'How is your mood?';
 const STRESS_Q = 'How stressed do you feel?';
@@ -36,6 +39,7 @@ async function renderPanel(today: AthleteCheckInRecord | null = null) {
 }
 
 async function submit() {
+  skipToAnswers();
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: /save how i feel/i }));
   });
@@ -45,34 +49,44 @@ afterEach(() => jest.restoreAllMocks());
 
 test('mood and stress are on the short form, before "+ Add more detail"', async () => {
   await renderPanel();
-  expect(screen.getByRole('button', { name: '+ Add more detail' })).toHaveAttribute('aria-expanded', 'false');
   for (const [question, anchors] of [
     [MOOD_Q, ['Really down', 'Low', 'Okay', 'Good', 'Great']],
     [STRESS_Q, ['Not stressed', 'A little', 'Some', 'Stressed', 'Very stressed']],
   ] as const) {
+    showShortQuestion(question);
     anchors.forEach((anchor, index) => {
       expect(screen.getByRole('button', { name: `${question} ${index + 1}: ${anchor}` })).toHaveAttribute('aria-pressed', 'false');
     });
   }
+  skipToAnswers();
+  expect(screen.getByRole('button', { name: '+ Add more detail' })).toHaveAttribute('aria-expanded', 'false');
   // Still behind "+ Add more detail".
   expect(screen.queryByText('How focused do you feel?')).toBeNull();
 });
 
-test('motivation is behind "+ Add more detail": the short form is sleep, energy, soreness, mood, stress', async () => {
+test('the short form is energy, soreness, mood, stress, one at a time; sleep and motivation are behind "+ Add more detail"', async () => {
   await renderPanel();
-  const shortForm = screen.getAllByRole('group').map((group) => group.querySelector('legend')?.textContent);
+  const shortForm: (string | null | undefined)[] = [];
+  for (let step = 1; step <= 4; step += 1) {
+    const groups = screen.getAllByRole('group');
+    expect(groups).toHaveLength(1);
+    expect(screen.getByText(`${step} of 4`)).toBeInTheDocument();
+    shortForm.push(groups[0].querySelector('legend')?.textContent);
+    fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
+  }
   expect(shortForm).toEqual(['How much energy do you have?', 'How sore are you?', MOOD_Q, STRESS_Q]);
-  expect(screen.getByLabelText('How many hours did you sleep?')).toBeInTheDocument();
+  expect(screen.queryByLabelText('How many hours did you sleep?')).toBeNull();
   expect(screen.queryByText('How much do you want to train today?')).toBeNull();
 
   fireEvent.click(screen.getByRole('button', { name: '+ Add more detail' }));
+  expect(screen.getByLabelText('How many hours did you sleep?')).toBeInTheDocument();
   expect(screen.getByText('How much do you want to train today?')).toBeInTheDocument();
 });
 
 test('a motivation answer given in the detail is still sent under its own name', async () => {
   const fetchMock = installFetch();
   await renderPanel();
-  fireEvent.click(screen.getByRole('button', { name: '+ Add more detail' }));
+  openMoreDetail();
   fireEvent.click(screen.getByRole('button', { name: 'How much do you want to train today? 4: Want to' }));
   await submit();
   expect(sentBody(fetchMock)).toEqual({ motivation: 4 });
@@ -81,12 +95,12 @@ test('a motivation answer given in the detail is still sent under its own name',
 test('picked answers are sent under their own names; skipped ones are not sent at all', async () => {
   const fetchMock = installFetch();
   await renderPanel();
-  fireEvent.click(screen.getByRole('button', { name: `${MOOD_Q} 4: Good` }));
+  answerShortQuestion(MOOD_Q, 4);
   await submit();
   expect(sentBody(fetchMock)).toEqual({ mood: 4 });
 
   fetchMock.mockClear();
-  fireEvent.click(screen.getByRole('button', { name: `${STRESS_Q} 2: A little` }));
+  answerShortQuestion(STRESS_Q, 2);
   await submit();
   // The form is empty after a save (ATHWS-1, 3B-F4): the earlier mood answer
   // is not sent again with the next save.
