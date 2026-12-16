@@ -535,7 +535,7 @@ export default function AthleteAchievements({
       {/* THE WALL — what a coach said. First, because a person said it.      */}
       {/* ------------------------------------------------------------------ */}
       <div className="mt-[var(--s5)]">
-        <h4 className={isFamily ? 't-label' : 't-label'}>
+        <h4 className={isFamily ? 't-label ach-paper-label' : 't-label ach-paper-label'}>
           {isFamily ? 'What the coaches have said' : 'What your coaches have said'}
         </h4>
 
@@ -621,7 +621,7 @@ export default function AthleteAchievements({
       {/* ------------------------------------------------------------------ */}
       {(mentorships.length > 0 || mentorshipFailed) && (
         <div className="mt-[var(--s5)]">
-          <h4 className="t-label">{isFamily ? names.name('card:who-they-train-with') : names.name('card:who-you-train-with')}</h4>
+          <h4 className="t-label ach-paper-label">{isFamily ? names.name('card:who-they-train-with') : names.name('card:who-you-train-with')}</h4>
           {mentorshipFailed && (
             <p
               className={`mt-[var(--s3)] ${isFamily ? 't-muted' : 'text-[length:var(--t-md)] text-[color:var(--card-ink-muted)]'}`}
@@ -694,7 +694,7 @@ export default function AthleteAchievements({
           and changing it changes which tracks are shown and nothing else. */}
       {allowProgramChange && !isFamily && (
         <div className="mt-[var(--s5)] border-t border-[color:rgb(var(--brass-400-rgb)_/_.22)] pt-[var(--s4)]">
-          <h4 className="t-label">What you came here for</h4>
+          <h4 className="t-label ach-paper-label">What you came here for</h4>
           <p className="tcard-sub mt-[var(--s2)]">
             This only changes which parts of the path you see. None of them is above another.
           </p>
