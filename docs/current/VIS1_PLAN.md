@@ -1,6 +1,6 @@
 # VIS-1: a better look for the signed-in app, without pictures (plan)
 
-**Status:** plan and mocks only. No app code changes until Jason picks from the mocks.
+**Status:** picked. Jason, 2026-12-16: "go with your recomendations", meaning A1, B1 and C1 (below). A cloud build lane builds VIS-1 a and VIS-1 b from the briefs on PR #2811; C is dropped.
 
 **Lane:** App screens design lane (inside the app).
 
@@ -105,6 +105,14 @@ Counted on main, 65e9cf462.
 
 ## After Jason picks
 
+**Picked (2026-12-16):**
+
+- **A1:** the marks, and the track names darkened from 2.14:1 to at least 4.5:1.
+- **B1:** the empty states as mocked.
+- **C1:** the grain is dropped, so there is no VIS-1 c.
+
+These are built on the cloud accounts, not the design lane's. Correction from writing the brief: the five track keys are `consistency`, `conditioning`, `craft`, `community` and `competition`. The mock keyed The Room as `room`, so its mark never drew in the mocks.
+
 Small build PRs, each about 400 lines or fewer outside tests, each with before and after pictures:
 
 - **VIS-1 a, the path marks.** Tests:
@@ -115,7 +123,7 @@ Small build PRs, each about 400 lines or fewer outside tests, each with before a
 - **VIS-1 b, the empty states.** Tests:
   - the clinic, board and file rooms are untouched;
   - the gym tablet's type floor (`kioskTypeFloor.test.ts`) still holds.
-- **VIS-1 c, My Corner's grain.** Tests: text contrast on canvas and leather, measured.
+- ~~**VIS-1 c, My Corner's grain.**~~ Dropped (C1).
 
 ## History
 
