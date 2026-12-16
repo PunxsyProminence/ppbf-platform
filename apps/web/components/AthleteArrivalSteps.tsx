@@ -34,7 +34,12 @@ const STEPS = [
 
 export default function AthleteArrivalSteps({ done }: { readonly done: ArrivalStepsDone }) {
   return (
-    <ol aria-label="Arrival steps" data-section="arrival-steps" className="grid grid-cols-3 gap-[var(--s3)] list-none m-0 p-0">
+    <ol
+      /* role="list": Safari drops a list's semantics under list-style: none. */
+      role="list"
+      aria-label="Arrival steps"
+      data-section="arrival-steps"
+      className="grid grid-cols-3 gap-[var(--s3)] list-none m-0 p-0">
       {STEPS.map(({ key, label }) => (
         <li
           key={key}

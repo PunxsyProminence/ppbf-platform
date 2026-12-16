@@ -803,20 +803,28 @@ describe('the opening screen (lane AS-8)', () => {
     });
 
     test('marked absent or excused is not "I\'m here"; a cancelled class never counts', async () => {
-      for (const [status, mark] of [['open', 'absent'], ['open', 'excused'], ['cancelled', 'present']] as const) {
+      for (const [status, mark, cardSays] of [
+        ['open', 'absent', 'Your coach marked you absent for this class.'],
+        ['open', 'excused', 'Your coach marked you excused for this class.'],
+        ['cancelled', 'present', 'This class is cancelled.'],
+      ] as const) {
         todaysClass(status, mark);
         const { unmount } = render(<AthleteWorkspace />);
-        await screen.findByRole('region', { name: "Today's class" });
-        await waitFor(() => expect(fetchCalls.some((call) => /\/api\/pilot\/scheduler(\?|$)/.test(call.url))).toBe(true));
-        await act(async () => {
-          await Promise.resolve();
-        });
+        // The read has landed: the card says what it found.
+        expect(await screen.findByText(cardSays)).toBeTruthy();
         expect(marks()[0]).toBe("I'm here");
         unmount();
       }
     });
 
-    test('a read still out or failed marks nothing, and never says "not done"', async () => {
+    test('a session the app closed still counts as started: Done, as the corner says "Training started ..., closed by the app"', async () => {
+      const closed = new Date();
+      storedSessions = [openSessionRow({ completed_flag: true, close_method: 'auto_inactivity', checked_out_at: closed.toISOString(), updated_at: closed.toISOString() })];
+      await renderAsOpened();
+      await waitFor(() => expect(marks()[2]).toBe('Training✓ Done'));
+    });
+
+    test('a check-in or session read still out marks nothing, and never says "not done"', async () => {
       checkInReadPending = true;
       sessionListHangs = true;
       await renderAsOpened();
