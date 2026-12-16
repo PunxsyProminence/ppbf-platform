@@ -3786,12 +3786,18 @@ export default function AthleteWorkspace() {
      that is not cancelled (what the card says "You are marked here" for).
      How I feel: today's check-in is on record. Training: the session read
      has landed and training started today, open now or ended (what the
-     corner's line says). */
+     corner's line says).
+     TODAY ONLY (ROUND-61, 61-N1): a page left open past gym midnight keeps
+     yesterday's reads, so I'm here and How I feel count only a read and a
+     check-in from today's gym day, judged on the page's 15-second clock. */
   const hereRead = imHereState.read;
+  const scheduleRead = todaySchedule.read;
+  const stripDay = gymDayIso(tileClockMs);
   const arrivalDone: ArrivalStepsDone = {
     here: hereRead.state === 'read'
+      && scheduleRead.state === 'read' && gymDayIso(scheduleRead.readAt) === stripDay
       && hereRead.classes.some((klass) => klass.status !== 'cancelled' && hereRead.marks.get(klass.class_id) === 'present'),
-    feel: todayCheckIn !== null,
+    feel: todayCheckIn !== null && todayCheckIn.checked_in_on === stripDay,
     training: athleteIdentityState === 'resolved' && storedSessionLoad === 'loaded' && (Boolean(checkInTime) || checkedOutToday),
   };
   /* CHECK IN -- the athlete's own arrival record.
