@@ -444,8 +444,10 @@ describe('the committed youth + recreational rows', () => {
     const templateIds = new Set(templates.map((row) => row.template_id));
     const trackIds = new Set(tracks.map((row) => row.track_id));
     // 240 as exported; 250 since lane P1CONTENT-1 (2026-12-14) rewrote four Phase 1 RC1 workouts as new versions
-    // (Conditioning 4 -> 5 steps, Strength 6 -> 12, Sparring 5 -> 8; Boxing skill stays at 7).
-    expect([templates.length, rows(ITEMS).filter((row) => templateIds.has(row.template_id)).length]).toEqual([27, 250]);
+    // (Conditioning 4 -> 5 steps, Strength 6 -> 12, Sparring 5 -> 8; Boxing skill stays at 7). 36 and 374 since lane
+    // Y48-1 (2026-12-16) gave the 48-session youth manual one page per week: weeks 1, 5 and 9 rewritten in place
+    // (14 steps each -> 14, 13 and 14) and nine new Y1|Y2 pages (125 steps), so 250 - 42 + 166.
+    expect([templates.length, rows(ITEMS).filter((row) => templateIds.has(row.template_id)).length]).toEqual([36, 374]);
     const held = ['wtp_0f42c41a78dea4', 'wtp_35c593e3b96cdf', 'wtp_40b6956ea37245', 'wtp_b965c8174bd41a', 'wtp_f20745471ef7c4', 'wtp_fb399b5d31e70d'];
     for (const name of [TEMPLATES, ITEMS]) expect(rows(name).filter((row) => held.includes(row.template_id))).toEqual([]);
     expect([tracks.length, rows(BLOCKS).filter((row) => trackIds.has(row.track_id)).length, rows(SESSIONS).filter((row) => trackIds.has(row.track_id)).length]).toEqual([53, 3, 48]);
@@ -518,6 +520,17 @@ describe('the committed youth + recreational rows', () => {
     expect(drafted.filter(({ label }) => label.draft?.startsWith(P1CONTENT)).map(({ row, field }) => `${row.template_id} ${field}`).sort())
       .toEqual(['wtp_040289603033b6 intent', 'wtp_363e43d4f3f870 intent', 'wtp_6de6cb7607bb2b intent', 'wtp_c2c4bec001a56b intent']);
     drafted.splice(0, drafted.length, ...drafted.filter(({ label }) => !label.draft?.startsWith(P1CONTENT)));
+    // Lane Y48-1 (2026-12-16) drafted the youth manual's weekly pages under its own mark: the intent of the three
+    // rewritten pages, and all four fields of the nine new ones. Not this lane's drafts of blank cells either.
+    const Y48 = 'AI draft, lane Y48-1, 2026-12-16';
+    const Y48_NEW = ['wtp_81f0ab5581a3b3', 'wtp_2b7c8ac59ea433', 'wtp_8bfa845493a84f', 'wtp_f217d6d136229b', 'wtp_bc55dbbcbf167d',
+      'wtp_b94816e33f8881', 'wtp_710a694c45709c', 'wtp_fa12736d4b250c', 'wtp_2c8a405f33ba20'];
+    expect(drafted.filter(({ label }) => label.draft?.startsWith(Y48)).map(({ row, field }) => `${row.template_id} ${field}`).sort())
+      .toEqual([
+        ...['wtp_43c793b8f90e77', 'wtp_ed57bea28de0f7', 'wtp_d861f584584788'].map((id) => `${id} intent`),
+        ...Y48_NEW.flatMap((id) => DRAFTED.map((field) => `${id} ${field}`)),
+      ].sort());
+    drafted.splice(0, drafted.length, ...drafted.filter(({ label }) => !label.draft?.startsWith(Y48)));
     const byField = (field: string) => drafted.filter((entry) => entry.field === field).length;
     expect([drafted.length, byField('session_type'), byField('difficulty'), byField('duration_minutes'), byField('intent')]).toEqual([43, 17, 17, 7, 2]);
     // A duration from the same document's matching sheet, not the template's own content, is UNVERIFIED.
