@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { forgetCelebrated, useAchievementCeremony } from './achievementCeremony';
 import useGymSound from './useGymSound';
@@ -27,6 +27,7 @@ import {
   recognitionPhrase,
   type Milestone,
   type Program,
+  type Track,
   type TrackProgress,
 } from '@/src/shared/achievementPaths';
 
@@ -765,6 +766,53 @@ function NOTE_CARD(isFamily: boolean): string {
     : 'rounded-[var(--r-md)] border-2 border-[color:var(--brass-700)] bg-[var(--paper)] p-[var(--s4)]';
 }
 
+/* A small drawing beside each track's name. Decoration only: the name beside it
+   says everything, so the mark is aria-hidden and never the only signal (Law 3).
+   No people and no words in a drawing. Typed Record<Track, ...> so a track added
+   to the path without a mark fails tsc. */
+const TRACK_MARK: Readonly<Record<Track, ReactNode>> = {
+  consistency: (
+    <>
+      <path d="M6 28h20" />
+      <path d="M9 28V4h14v24" />
+      <path d="M9 4l8 3v23l-8-2z" />
+      <circle cx="14.5" cy="18" r="1" fill="currentColor" />
+    </>
+  ),
+  conditioning: (
+    <>
+      <path d="M7 4v8" strokeWidth={4} />
+      <path d="M25 4v8" strokeWidth={4} />
+      <path d="M7 12c0 20 18 20 18 0" />
+    </>
+  ),
+  craft: (
+    <>
+      <circle cx="11" cy="18" r="7" />
+      <circle cx="11" cy="18" r="2.5" />
+      <path d="M11 11h16v4h-9" />
+    </>
+  ),
+  community: (
+    <>
+      <path d="M4 28h24" />
+      <path d="M8 28V5" strokeWidth={3.5} />
+      <path d="M8 10q10 2.5 20 1" />
+      <path d="M8 16q10 2.5 20 1" />
+      <path d="M8 22q10 2.5 20 1" />
+    </>
+  ),
+  competition: (
+    <>
+      <path d="M16 6v5" />
+      <path d="M12 6h8" />
+      <path d="M6 23a10 10 0 0 1 20 0z" />
+      <path d="M3 26h26" />
+      <circle cx="16" cy="23" r="1.6" fill="currentColor" />
+    </>
+  ),
+};
+
 function TrackPanel({
   track,
   isFamily,
@@ -787,7 +835,22 @@ function TrackPanel({
   return (
     <section aria-label={isFamily ? track.meta.family : track.meta.label}>
       <div className="flex flex-wrap items-baseline justify-between gap-[var(--s3)]">
-        <h4 className={isFamily ? 't-label' : 't-label'}>
+        <h4 className="t-label ach-track-name inline-flex items-center gap-[var(--s3)]">
+          <span aria-hidden="true" className="ach-track-mark">
+            <svg
+              viewBox="0 0 32 32"
+              width="26"
+              height="26"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              focusable="false"
+            >
+              {TRACK_MARK[track.track]}
+            </svg>
+          </span>
           {isFamily ? track.meta.family : track.meta.label}
         </h4>
         {/* A total of this athlete's own things, never a position among others.

@@ -5905,3 +5905,31 @@
 .ge-wallboard .ge-strip-tile[data-state="done"] {
   opacity: .45;
 }
+
+/* ===========================================================================
+   VIS-1 a: a mark beside each Earned track, and darker track names
+   ---------------------------------------------------------------------------
+   Scope: the track heading inside the Earned panel only (AthleteAchievements
+   TrackPanel). Both views are paper: the athlete on .pap--card, the family on
+   .mat-paper. .t-label is --bone-400 (a light ink written for leather), which
+   measured 2.14:1 on the athlete's card; it is NOT changed globally. The track
+   name takes the sheet's own paper label ink, #4A3B26 (5.6:1 on parchment, see
+   the .t-label note above). The mark is a small medallion in ink on paper:
+   decoration only, aria-hidden in the markup, never the only signal. Text size
+   and tap sizes are untouched.
+   =========================================================================== */
+.t-label.ach-track-name {
+  color: #4A3B26;
+}
+.ach-track-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  color: #5a4122;
+  border-radius: 50%;
+  border: 2px solid rgba(107,79,42,.6);
+  background: radial-gradient(circle at 35% 30%, rgba(255,255,255,.6), rgba(107,79,42,.12) 72%);
+  box-shadow: inset 0 0 0 4px rgba(255,255,255,.35), inset 0 0 0 5px rgba(107,79,42,.22), 0 1px 3px rgba(60,40,20,.3);
+}
