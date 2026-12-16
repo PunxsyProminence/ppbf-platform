@@ -5946,6 +5946,7 @@
 }
 .pap .empty-title:not(:is(.room--clinic, .room--board, .room--file) *)::after {
   background: linear-gradient(90deg, rgba(0, 0, 0, 0), #8a6a3a, rgba(0, 0, 0, 0));
+}
 
 /* ===========================================================================
    VIS-1 a: a mark beside each Earned track, and darker track names
