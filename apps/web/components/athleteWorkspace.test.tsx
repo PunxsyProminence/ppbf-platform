@@ -72,6 +72,8 @@ let sparringAfterDue = false;
 let schedulerRegistrations: Array<Record<string, unknown>> = [];
 /* Today's class and the attendance rows, when a test needs the I'm here card live (F-127). */
 let schedulerToday: { classes: Array<Record<string, unknown>>; attendance: Array<Record<string, unknown>> } | null = null;
+/* The scheduler's GET held open or failing (ROUND-61, 61-N2). */
+let schedulerRead: 'answers' | 'hangs' | 'fails' = 'answers';
 
 /* One Start training (lane AS-8, scrub ATH-24, Overwatch Q3 A on #2020): My
    Corner's. The Session Log keeps its pre-check-in note box, and the note still
@@ -300,6 +302,7 @@ beforeEach(() => {
   sparringAfterDue = false;
   schedulerRegistrations = [];
   schedulerToday = null;
+  schedulerRead = 'answers';
   sessionListHangs = false;
   sessionUpdateFails = false;
   persistSessionUpdates = false;
@@ -407,6 +410,8 @@ beforeEach(() => {
     }
     if (/\/api\/pilot\/scheduler(\?|$)/.test(url)) {
       if ((init?.method ?? 'GET') === 'POST') return jsonResponse({ ok: true, recorded: true });
+      if (schedulerRead === 'hangs') return new Promise<Response>(() => {});
+      if (schedulerRead === 'fails') return jsonResponse({ ok: false }, false);
       return jsonResponse({
         ok: true,
         classes: [{
@@ -773,6 +778,10 @@ describe('the opening screen (lane AS-8)', () => {
   describe('the arrival steps (ARRIVAL-1 PR c)', () => {
     const strip = () => screen.getByRole('list', { name: 'Arrival steps' });
     const marks = () => within(strip()).getAllByRole('listitem').map((step) => step.textContent);
+    // Today's check-in is from today's gym day (the shared default is a fixed date).
+    beforeEach(() => {
+      storedCheckIn = { ...checkedInRecord(), checked_in_on: gymDayIso() };
+    });
     const todaysClass = (status: string, mark: string | null) => {
       const start = new Date(Date.now() + 60_000).toISOString();
       const end = new Date(Date.now() + 3_660_000).toISOString();
@@ -805,6 +814,37 @@ describe('the opening screen (lane AS-8)', () => {
       storedSessions = [openSessionRow()];
       await renderAsOpened();
       await waitFor(() => expect(marks()).toEqual(["I'm here✓ Done", 'How I feel✓ Done', 'Training✓ Done']));
+    });
+
+    test('past gym midnight, yesterday\'s marks clear: the class read and the check-in are from the day before', async () => {
+      jest.useFakeTimers({ now: new Date('2026-09-26T03:50:00Z'), advanceTimers: true });
+      try {
+        storedCheckIn = { ...checkedInRecord(), checked_in_on: gymDayIso() };
+        todaysClass('open', 'present');
+        await renderAsOpened();
+        await waitFor(() => expect(marks()).toEqual(["I'm here✓ Done", 'How I feel✓ Done', 'Training']));
+
+        // Gym midnight passes with the page left open; nothing is read again.
+        act(() => {
+          jest.setSystemTime(new Date('2026-09-26T04:30:00Z'));
+          jest.advanceTimersByTime(15_000);
+        });
+        await waitFor(() => expect(marks()).toEqual(["I'm here", 'How I feel', 'Training']));
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    test.each([
+      ['still loading', 'hangs', "Looking for today's class…"],
+      ['failed', 'fails', "Today's class could not be read."],
+    ] as const)('a class read %s marks nothing for I\'m here', async (_name, how, cardSays) => {
+      todaysClass('open', 'present');
+      schedulerRead = how;
+      await renderAsOpened();
+      await screen.findByText(cardSays, { exact: false });
+      await waitFor(() => expect(marks()[1]).toBe('How I feel✓ Done'));
+      expect(marks()[0]).toBe("I'm here");
     });
 
     test('nothing done yet: no class marked, no check-in, no session', async () => {
