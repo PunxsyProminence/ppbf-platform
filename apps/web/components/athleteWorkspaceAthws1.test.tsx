@@ -20,6 +20,7 @@ jest.mock('next/link', () => ({
 }));
 
 import AthleteCheckInPanel, { CHECK_IN_YESTERDAY_LINE } from './AthleteCheckInPanel';
+import { openMoreDetail } from '@/src/testing/checkInSteps';
 import AthleteWorkspace, { AthleteScheduleView, CLOSED_BY_APP_LINE, scheduleLists } from './AthleteWorkspace';
 
 jest.setTimeout(30000);
@@ -77,7 +78,12 @@ describe('3B-F4: the check-in form and the gym day', () => {
     );
     return { onSaved, onDraftChange };
   }
-  const sleep = () => screen.getByLabelText(/How many hours did you sleep/) as HTMLInputElement;
+  // Sleep sits behind "+ Add more detail" (ARRIVAL-1 PR a), and a cleared
+  // form goes back to its first question: open the detail to read the field.
+  const sleep = () => {
+    if (!screen.queryByLabelText(/How many hours did you sleep/)) openMoreDetail();
+    return screen.getByLabelText(/How many hours did you sleep/) as HTMLInputElement;
+  };
 
   test('a save empties the form', async () => {
     global.fetch = jest.fn(async () => jsonResponse({ item: { check_in_id: 'ci1', checked_in_on: '2026-12-10' } })) as unknown as typeof fetch;
@@ -94,6 +100,7 @@ describe('3B-F4: the check-in form and the gym day', () => {
       item: { check_in_id: 'ci1', checked_in_on: '2026-12-10' }, body_mass_failed: true,
     })) as unknown as typeof fetch;
     panel();
+    openMoreDetail();
     fireEvent.change(screen.getByLabelText(/Body mass|weigh/i, { selector: '#check-in-body-mass' }), { target: { value: '150' } });
     fireEvent.change(sleep(), { target: { value: '8' } });
     fireEvent.click(screen.getByRole('button', { name: /save how i feel/i }));

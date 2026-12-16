@@ -26,6 +26,20 @@ import { ASK_SHADOW_HELP_LINE, ASK_SHADOW_SAFESPORT_LINE, ASK_SHADOW_SENT_LINE }
 import { formatGymStamp, gymDayIso } from '@/src/lib/gymTime';
 import { IssuedWorkoutsUnreadableError } from '@/src/lib/issuedWorkouts';
 import { clearRoleSession } from './roleSession';
+import { openMoreDetail, skipToAnswers } from '@/src/testing/checkInSteps';
+
+/* How I feel today asks its short questions one at a time (ARRIVAL-1 PR a).
+   Tests about what is saved go straight to the answers, where Save is; sleep
+   is behind "+ Add more detail". */
+async function formAtSave(): Promise<HTMLElement> {
+  await waitFor(() => expect(document.querySelector('[data-check-in-step], [data-check-in-answers]')).not.toBeNull());
+  skipToAnswers();
+  return screen.getByRole('button', { name: 'Save how I feel' });
+}
+function sleepField(): HTMLElement {
+  if (!screen.queryByLabelText('How many hours did you sleep?')) openMoreDetail();
+  return screen.getByLabelText('How many hours did you sleep?');
+}
 
 type FetchCall = { url: string; method: string; body: Record<string, unknown> };
 
@@ -3933,7 +3947,7 @@ describe('a session check-in goes where the day actually is', () => {
     fireEvent.click(await startTrainingButton());
     await waitFor(() => expect(openSurface()).toBe('How I feel today'));
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Save how I feel' }));
+    fireEvent.click(await formAtSave());
     await waitFor(() => expect(postedTo('/api/pilot/athlete/check-in').length).toBe(1));
 
     expect(await screen.findByText("Training started. Your coach's work is on your floor.")).toBeTruthy();
@@ -6217,7 +6231,7 @@ describe('the summary says whether today\'s wellness is on record, never a score
 
     fireEvent.click(screen.getByRole('button', { name: 'Today' }));
     const alert = (await screen.findByText('check-in offline')).closest('[role="alert"]') as HTMLElement;
-    expect(screen.getByRole('button', { name: 'Save how I feel' })).toBeTruthy();
+    expect((await formAtSave())).toBeTruthy();
     const before = reads();
 
     checkInReadFails = false;
@@ -6226,7 +6240,7 @@ describe('the summary says whether today\'s wellness is on record, never a score
 
     await waitFor(() => expect(reads()).toBe(before + 1));
     await waitFor(() => expect(screen.queryByText('check-in offline')).toBeNull());
-    expect(screen.getByRole('button', { name: 'Save how I feel' })).toBeTruthy();
+    expect((await formAtSave())).toBeTruthy();
   });
 
   test('a check-in saved from the kept form clears the failed read: no alert, and the tile says recorded', async () => {
@@ -6237,7 +6251,7 @@ describe('the summary says whether today\'s wellness is on record, never a score
     await screen.findByText('check-in offline');
 
     checkInReadFails = false;
-    fireEvent.click(screen.getByRole('button', { name: 'Save how I feel' }));
+    fireEvent.click((await formAtSave()));
 
     await waitFor(() => expect(screen.queryByText('check-in offline')).toBeNull());
     await waitFor(() => expect(within(wellnessTile()).getByText('Recorded today')).toBeTruthy());
@@ -6248,14 +6262,14 @@ describe('the summary says whether today\'s wellness is on record, never a score
     await renderWorkspace();
     fireEvent.click(screen.getByRole('button', { name: 'Today' }));
     const alert = (await screen.findByText('check-in offline')).closest('[role="alert"]') as HTMLElement;
-    fireEvent.change(screen.getByLabelText('How many hours did you sleep?'), { target: { value: '7' } });
+    fireEvent.change(sleepField(), { target: { value: '7' } });
 
     checkInReadFails = false;
     storedCheckIn = null;
     fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(screen.queryByText('check-in offline')).toBeNull());
 
-    expect((screen.getByLabelText('How many hours did you sleep?') as HTMLInputElement).value).toBe('7');
+    expect((sleepField() as HTMLInputElement).value).toBe('7');
   });
 
   test('an account with no athlete record is Unavailable, not "not recorded"', async () => {
@@ -6272,7 +6286,7 @@ describe('the summary says whether today\'s wellness is on record, never a score
     await waitFor(() => expect(within(wellnessTile()).getByText('Not recorded today')).toBeTruthy());
 
     fireEvent.click(screen.getByRole('button', { name: 'Today' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Save how I feel' }));
+    fireEvent.click(await formAtSave());
 
     await waitFor(() => expect(within(wellnessTile()).getByText('Recorded today')).toBeTruthy());
     expect(postedTo('/api/pilot/athlete/check-in')).toHaveLength(1);
@@ -6376,7 +6390,7 @@ describe('the wellness check-in', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Today' }));
 
-    expect(await screen.findByRole('button', { name: 'Save how I feel' })).toBeTruthy();
+    expect(await formAtSave()).toBeTruthy();
   });
 
   test('a skipped question is ABSENT from the request, never defaulted into it', async () => {
@@ -6391,7 +6405,7 @@ describe('the wellness check-in', () => {
     await renderWorkspace();
 
     fireEvent.click(screen.getByRole('button', { name: 'Today' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Save how I feel' }));
+    fireEvent.click(await formAtSave());
 
     await waitFor(() => expect(postedTo('/api/pilot/athlete/check-in').length).toBe(1));
     const body = postedTo('/api/pilot/athlete/check-in')[0].body as Record<string, unknown>;
@@ -6412,7 +6426,7 @@ describe('the wellness check-in', () => {
     // requirement ("they need a description on what each number represents")
     // asserted as behaviour rather than as the presence of some text.
     fireEvent.click(await screen.findByRole('button', { name: /How much energy do you have\? 4: Good/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save how I feel' }));
+    fireEvent.click((await formAtSave()));
 
     await waitFor(() => expect(postedTo('/api/pilot/athlete/check-in').length).toBe(1));
     expect(postedTo('/api/pilot/athlete/check-in')[0].body).toEqual({ energy: 4 });

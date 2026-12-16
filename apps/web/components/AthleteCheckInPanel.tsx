@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type MouseEvent, type Ref } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
@@ -104,21 +104,33 @@ export const CHECK_IN_YESTERDAY_LINE = 'What you typed was for yesterday, so it 
 
 const MINIMAL_SCALES = WELLNESS_SCALES.filter((scale) => MINIMAL_CHECK_IN_KEYS.includes(scale.key));
 const EXTENDED_SCALES = WELLNESS_SCALES.filter((scale) => !MINIMAL_CHECK_IN_KEYS.includes(scale.key));
+/** The step after the last short question: the athlete's answers, with Save. */
+const SUMMARY_STEP = MINIMAL_SCALES.length;
+/** How long after a move a pointer click on the new step is taken as the same tap. */
+const SETTLE_MS = 400;
 
-/** One 1-5 question, rendered as five described choices. */
+/** One 1-5 question, rendered as five described choices. Stacked: one full-width
+    answer per row on every screen (the short questions, asked one at a time). */
 function ScaleQuestion({
   scale,
   value,
   onPick,
+  stacked = false,
+  legendRef,
+  describedBy,
 }: {
   scale: WellnessScale;
   value: number | undefined;
-  onPick: (value: number) => void;
+  onPick: (value: number, event: MouseEvent<HTMLButtonElement>) => void;
+  stacked?: boolean;
+  legendRef?: Ref<HTMLLegendElement>;
+  /** The id of the "2 of 4" line, read with the question when focus lands on it. */
+  describedBy?: string;
 }) {
   return (
     <fieldset className="space-y-[var(--s2)]">
-      <legend className="t-label mb-[var(--s2)]">{scale.question}</legend>
-      <div className="grid grid-cols-1 sm:grid-cols-5 gap-[var(--s2)]">
+      <legend ref={legendRef} tabIndex={legendRef ? -1 : undefined} aria-describedby={describedBy} className="t-label mb-[var(--s2)]">{scale.question}</legend>
+      <div className={`grid grid-cols-1 ${stacked ? '' : 'sm:grid-cols-5 '}gap-[var(--s2)]`}>
         {scale.anchors.map((anchor, index) => {
           const choice = index + 1;
           const selected = value === choice;
@@ -131,8 +143,11 @@ function ScaleQuestion({
               // the whole defect the owner asked to fix.
               aria-label={`${scale.question} ${choice}: ${anchor}`}
               aria-pressed={selected}
-              onClick={() => onPick(choice)}
-              className={`btn btn--kiosk ${selected ? '' : 'btn--ghost'} text-left`}
+              onClick={(event) => onPick(choice, event)}
+              className={`btn btn--kiosk ${selected ? '' : 'btn--ghost'} text-left${stacked ? ' w-full gap-[var(--s3)]' : ''}`}
+              // Inline: the unlayered .btn centres its content and would
+              // outrank a utility class. Number then word, from the left.
+              style={stacked ? { justifyContent: 'flex-start' } : undefined}
             >
               <span className="t-data block" style={{ fontSize: 'var(--t-md)' }}>{choice}</span>
               <span className="block" style={{ fontSize: 'var(--t-md)' }}>{anchor}</span>
@@ -234,6 +249,48 @@ export default function AthleteCheckInPanel({
   const baselineRef = useRef(false);
   const [note, setNote] = useState(draft?.note ?? '');
   const [showExtended, setShowExtended] = useState(draft?.showExtended ?? false);
+  /* ONE SHORT QUESTION AT A TIME (ARRIVAL-1 PR a; the owner's "Yes, as
+     mocked", 2026-12-15). Four questions of five stacked answers each were
+     twenty big buttons in a column on a phone. `step` is the short question on
+     screen, or SUMMARY_STEP for the answers with Change and Save. A form that
+     comes back with anything typed opens on the answers. `changing`: opened
+     from the answers by Change, so an answer or Skip goes back to them. */
+  const [step, setStep] = useState(() => (
+    draft !== null && (
+      Object.keys(draft.answers).length > 0 || draft.sleepHours.trim() !== ''
+      || draft.bodyMass.trim() !== '' || draft.note.trim() !== '' || draft.showExtended
+    ) ? SUMMARY_STEP : 0
+  ));
+  const [changing, setChanging] = useState(false);
+  // Focus follows the step the athlete moved to (never on the first draw), so
+  // a keyboard or a screen reader is on the new question, not a removed one.
+  const legendRef = useRef<HTMLLegendElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const movedRef = useRef(false);
+  /* A QUICK DOUBLE TAP IS ONE TAP (review of PR a). The next question's
+     answers stand where the finger just was, so the second tap of a double
+     tap would answer a question nobody read. A pointer click on an answer
+     within SETTLE_MS of a move is ignored. A keyboard press (click detail 0)
+     never is: focus has already moved off the buttons to the new question.
+     Back and Skip are not held: a doubled one records nothing, and a quick
+     run of Skips is how an athlete gets to Save. */
+  const lastMoveRef = useRef(0);
+  const settled = (event: MouseEvent<HTMLButtonElement>) => (
+    event.detail === 0 || Date.now() - lastMoveRef.current >= SETTLE_MS
+  );
+  const countId = useId();
+  useEffect(() => {
+    if (!movedRef.current) return;
+    movedRef.current = false;
+    (step < SUMMARY_STEP ? legendRef.current : headingRef.current)?.focus();
+  }, [step]);
+  const goTo = (next: number) => {
+    movedRef.current = true;
+    lastMoveRef.current = Date.now();
+    if (next >= SUMMARY_STEP) setChanging(false);
+    setStep(Math.max(0, Math.min(next, SUMMARY_STEP)));
+  };
+  const afterThisQuestion = () => (changing ? SUMMARY_STEP : step + 1);
   useEffect(() => {
     // Once today's check-in is stored the workspace has cleared the draft; the
     // add-weight control edits the same fields and must not put it back, or the
@@ -258,6 +315,8 @@ export default function AthleteCheckInPanel({
     if (!keepBodyMass) setBodyMass('');
     setNote('');
     setShowExtended(false);
+    setStep(0);
+    setChanging(false);
   };
 
   /* THE GYM DAY ENDS UNDER AN OPEN FORM (3B-F4). Checked on a timer, when the
@@ -305,7 +364,12 @@ export default function AthleteCheckInPanel({
   const handleSubmit = async () => {
     if (savingRef.current) return;
     // The day is checked at the moment of sending, not only on the timer.
-    if (roll(typedNow)) return;
+    if (roll(typedNow)) {
+      // The form went back to its first question: focus goes with it, not to
+      // the page, since the pressed Save is gone.
+      movedRef.current = true;
+      return;
+    }
     savingRef.current = true;
     setSaving(true);
     setSaveError('');
@@ -581,7 +645,7 @@ export default function AthleteCheckInPanel({
     <div className="space-y-6 panel-settle">
       {readFailed}
       <div className={`${PANEL_RAISED_CLASS} space-y-[var(--s5)]`}>
-        <h3 className="t-label">How I feel today</h3>
+        <h3 ref={headingRef} tabIndex={-1} className="t-label">How I feel today</h3>
         <p style={{ fontSize: 'var(--t-md)', color: 'var(--bone-300)' }}>
           Tell your coach how you feel. Every question is optional — you can save without
           answering any of them.
@@ -590,112 +654,181 @@ export default function AthleteCheckInPanel({
           <p className="t-data" style={{ fontSize: 'var(--t-md)' }} role="status">{yesterdayLine}</p>
         )}
 
-        {MINIMAL_SCALES.map((scale) => (
-          <ScaleQuestion
-            key={scale.key}
-            scale={scale}
-            value={answers[scale.key]}
-            onPick={pick(scale.key)}
-          />
-        ))}
-
-        <div className="space-y-[var(--s2)]">
-          <label className="t-label block" htmlFor="check-in-sleep">
-            How many hours did you sleep?
-          </label>
-          {/* Hours are a QUANTITY, so this is a number and not a 1-5 rating:
-              giving sleep anchor text would turn something measured into
-              something judged. Blank means not answered. */}
-          <input
-            id="check-in-sleep"
-            type="number"
-            inputMode="decimal"
-            step="0.5"
-            min={SLEEP_HOURS_TYPICAL_MIN}
-            max={SLEEP_HOURS_TYPICAL_MAX}
-            value={sleepHours}
-            placeholder="Leave blank to skip"
-            onChange={(event) => setSleepHours(event.target.value)}
-            className="input input--kiosk"
-          />
-        </div>
-
-        <div className="space-y-[var(--s2)]">
-          <label className="t-label block" htmlFor="check-in-body-mass">
-            Body mass (optional)
-          </label>
-          {/* Stored as the same body_weight record the sparring form writes,
-              so both feed the seven-day weight change. Blank means not
-              answered. */}
-          <div className="flex gap-[var(--s2)]">
-            <input
-              id="check-in-body-mass"
-              type="number"
-              inputMode="decimal"
-              step="0.1"
-              value={bodyMass}
-              placeholder="Leave blank to skip"
-              onChange={(event) => setBodyMass(event.target.value)}
-              className="input input--kiosk"
+        {step < SUMMARY_STEP ? (
+          <div className="space-y-[var(--s3)]" data-check-in-step={step + 1}>
+            <p id={countId} style={{ fontSize: 'var(--t-md)', color: 'var(--bone-400)' }}>{step + 1} of {SUMMARY_STEP}</p>
+            <ScaleQuestion
+              key={MINIMAL_SCALES[step].key}
+              scale={MINIMAL_SCALES[step]}
+              value={answers[MINIMAL_SCALES[step].key]}
+              onPick={(value, event) => {
+                if (!settled(event)) return;
+                pick(MINIMAL_SCALES[step].key)(value);
+                goTo(afterThisQuestion());
+              }}
+              stacked
+              legendRef={legendRef}
+              describedBy={countId}
             />
-            <select
-              aria-label="Body mass unit"
-              value={bodyMassUnit}
-              onChange={(event) => setBodyMassUnit(event.target.value === 'kg' ? 'kg' : 'lb')}
-              className="input input--kiosk"
-              style={{ width: 'auto' }}
-            >
-              <option value="lb">lb</option>
-              <option value="kg">kg</option>
-            </select>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setShowExtended((current) => !current)}
-          className="btn btn--kiosk btn--ghost"
-          aria-expanded={showExtended}
-        >
-          {showExtended ? '− Fewer questions' : '+ Add more detail'}
-        </button>
-
-        {showExtended && (
-          <div className="space-y-[var(--s5)] pt-[var(--s4)] border-t-2 border-[color:var(--brass-700)]">
-            {EXTENDED_SCALES.map((scale) => (
-              <ScaleQuestion
-                key={scale.key}
-                scale={scale}
-                value={answers[scale.key]}
-                onPick={pick(scale.key)}
-              />
-            ))}
-
-            <div className="space-y-[var(--s2)]">
-              <label className="t-label block" htmlFor="check-in-note">
-                Anything else you want your coach to know?
-              </label>
-              <textarea
-                id="check-in-note"
-                value={note}
-                onChange={(event) => setNote(event.target.value)}
-                rows={3}
-                className="input input--kiosk"
-              />
+            <div className="grid grid-cols-2 gap-[var(--s2)]">
+              {/* Back goes where the athlete came from: the answers, when
+                  this question was opened by Change. */}
+              {step > 0 || changing ? (
+                <button
+                  type="button"
+                  onClick={() => goTo(changing ? SUMMARY_STEP : step - 1)}
+                  className="btn btn--kiosk btn--ghost"
+                >
+                  Back
+                </button>
+              ) : <span />}
+              <button
+                type="button"
+                onClick={() => goTo(afterThisQuestion())}
+                className="btn btn--kiosk btn--ghost"
+              >
+                Skip
+              </button>
             </div>
           </div>
+        ) : (
+          <>
+            {/* The short answers in the words picked, each with a way back to
+                its question. Nothing here is sent until Save. */}
+            <ul className="space-y-[var(--s3)]" data-check-in-answers="">
+              {MINIMAL_SCALES.map((scale, index) => {
+                const value = answers[scale.key];
+                const anchor = value === undefined ? null : wellnessAnchor(scale.key, value);
+                return (
+                  <li key={scale.key} className="flex items-center justify-between gap-[var(--s3)]">
+                    <p style={{ fontSize: 'var(--t-md)' }}>
+                      {scale.question}{' '}
+                      <span className="font-semibold text-[color:var(--bone-100)]">
+                        {anchor === null ? 'Not answered' : `${value} · ${anchor}`}
+                      </span>
+                    </p>
+                    <button
+                      type="button"
+                      aria-label={`Change: ${scale.question}`}
+                      onClick={() => {
+                        setChanging(true);
+                        movedRef.current = true;
+                        lastMoveRef.current = Date.now();
+                        setStep(index);
+                      }}
+                      className="btn btn--kiosk btn--ghost shrink-0"
+                      // Beside its answer, not a full-width bar under it (the
+                      // legacy .btn--kiosk is width: 100%).
+                      style={{ width: 'auto' }}
+                    >
+                      Change
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+
+            <button
+              type="button"
+              onClick={() => setShowExtended((current) => !current)}
+              className="btn btn--kiosk btn--ghost"
+              aria-expanded={showExtended}
+            >
+              {showExtended ? '− Fewer questions' : '+ Add more detail'}
+            </button>
+
+            {/* Sleep and body mass sit here with the five longer questions and
+                the note, one tap away (ARRIVAL-1 PR a, as mocked). */}
+            {showExtended && (
+              <div className="space-y-[var(--s5)] pt-[var(--s4)] border-t-2 border-[color:var(--brass-700)]">
+                <div className="space-y-[var(--s2)]">
+                  <label className="t-label block" htmlFor="check-in-sleep">
+                    How many hours did you sleep?
+                  </label>
+                  {/* Hours are a QUANTITY, so this is a number and not a 1-5 rating:
+                      giving sleep anchor text would turn something measured into
+                      something judged. Blank means not answered. */}
+                  <input
+                    id="check-in-sleep"
+                    type="number"
+                    inputMode="decimal"
+                    step="0.5"
+                    min={SLEEP_HOURS_TYPICAL_MIN}
+                    max={SLEEP_HOURS_TYPICAL_MAX}
+                    value={sleepHours}
+                    placeholder="Leave blank to skip"
+                    onChange={(event) => setSleepHours(event.target.value)}
+                    className="input input--kiosk"
+                  />
+                </div>
+
+                <div className="space-y-[var(--s2)]">
+                  <label className="t-label block" htmlFor="check-in-body-mass">
+                    Body mass (optional)
+                  </label>
+                  {/* Stored as the same body_weight record the sparring form writes,
+                      so both feed the seven-day weight change. Blank means not
+                      answered. */}
+                  <div className="flex gap-[var(--s2)]">
+                    <input
+                      id="check-in-body-mass"
+                      type="number"
+                      inputMode="decimal"
+                      step="0.1"
+                      value={bodyMass}
+                      placeholder="Leave blank to skip"
+                      onChange={(event) => setBodyMass(event.target.value)}
+                      className="input input--kiosk"
+                    />
+                    <select
+                      aria-label="Body mass unit"
+                      value={bodyMassUnit}
+                      onChange={(event) => setBodyMassUnit(event.target.value === 'kg' ? 'kg' : 'lb')}
+                      className="input input--kiosk"
+                      style={{ width: 'auto' }}
+                    >
+                      <option value="lb">lb</option>
+                      <option value="kg">kg</option>
+                    </select>
+                  </div>
+                </div>
+
+                {EXTENDED_SCALES.map((scale) => (
+                  <ScaleQuestion
+                    key={scale.key}
+                    scale={scale}
+                    value={answers[scale.key]}
+                    onPick={pick(scale.key)}
+                  />
+                ))}
+
+                <div className="space-y-[var(--s2)]">
+                  <label className="t-label block" htmlFor="check-in-note">
+                    Anything else you want your coach to know?
+                  </label>
+                  <textarea
+                    id="check-in-note"
+                    value={note}
+                    onChange={(event) => setNote(event.target.value)}
+                    rows={3}
+                    className="input input--kiosk"
+                  />
+                </div>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handleSubmit}
+              disabled={saving}
+              className="btn btn--kiosk disabled:opacity-50 disabled:grayscale"
+            >
+              {saving ? 'Saving…' : 'Save how I feel'}
+            </button>
+
+            {saveError !== '' && <p className="t-data" role="alert">{saveError}</p>}
+          </>
         )}
-
-        <button
-          type="button"
-          onClick={handleSubmit}
-          disabled={saving}
-          className="btn btn--kiosk disabled:opacity-50 disabled:grayscale"
-        >
-          {saving ? 'Saving…' : 'Save how I feel'}
-        </button>
-
-        {saveError !== '' && <p className="t-data" role="alert">{saveError}</p>}
 
         <p style={{ fontSize: 'var(--t-md)', color: 'var(--bone-400)' }}>
           {/* Said plainly, because the contract forbids presenting this as
