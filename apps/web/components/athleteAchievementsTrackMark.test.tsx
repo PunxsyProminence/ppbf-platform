@@ -76,6 +76,12 @@ describe.each([
     }
   });
 
+  it('draws a different mark for each track', async () => {
+    const { container } = await renderPanel(audience);
+    const drawings = [...container.querySelectorAll('.ach-track-mark svg')].map((svg) => svg.innerHTML);
+    expect(new Set(drawings).size).toBe(5);
+  });
+
   it('keeps the heading name to the track name alone', async () => {
     await renderPanel(audience);
     const expected = TRACKS.map((t) => (audience === 'family' ? TRACK_META[t].family : TRACK_META[t].label));
