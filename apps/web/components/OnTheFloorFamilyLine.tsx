@@ -36,7 +36,7 @@ type Props =
   | { readonly reader: 'parent'; readonly childList: readonly FloorChild[] }
   | { readonly reader: 'athlete'; readonly visible?: boolean };
 
-type ReadState =
+export type OnTheFloorRead =
   | { readonly state: 'loading' }
   | { readonly state: 'failed' }
   | { readonly state: 'read'; readonly onTheFloor: readonly string[] | boolean };
@@ -56,11 +56,18 @@ function answerFits(reader: Props['reader'], value: unknown): value is readonly 
   return Array.isArray(value) && value.every((id) => typeof id === 'string');
 }
 
-export default function OnTheFloorFamilyLine(props: Props) {
-  const { reader } = props;
-  const [read, setRead] = useState<ReadState>({ state: 'loading' });
+/**
+ * The read alone, once, for a page that draws the line in more than one place
+ * (the athlete workspace: beside I'm here, or in "Gym today" on How I feel
+ * today, ARRIVAL-1 PR b). Not asked while `enabled` is false (no athlete
+ * record: FN-0 check 8). Moving the line between places does not read it
+ * again; only a page open or refresh does (FN0-Q2 A).
+ */
+export function useOnTheFloorRead(reader: Props['reader'], enabled = true): OnTheFloorRead {
+  const [read, setRead] = useState<OnTheFloorRead>({ state: 'loading' });
 
   useEffect(() => {
+    if (!enabled) return undefined;
     const controller = new AbortController();
     void (async () => {
       try {
@@ -83,8 +90,19 @@ export default function OnTheFloorFamilyLine(props: Props) {
       }
     })();
     return () => controller.abort();
-  }, [reader]);
+  }, [reader, enabled]);
 
+  return read;
+}
+
+export default function OnTheFloorFamilyLine(props: Props) {
+  const read = useOnTheFloorRead(props.reader);
+  return <OnTheFloorLine {...props} read={read} />;
+}
+
+/** The line, drawn from a read the caller holds (useOnTheFloorRead). */
+export function OnTheFloorLine(props: Props & { readonly read: OnTheFloorRead }) {
+  const { read } = props;
   let lines: string[];
   if (props.reader === 'athlete') {
     if (props.visible === false) return null;

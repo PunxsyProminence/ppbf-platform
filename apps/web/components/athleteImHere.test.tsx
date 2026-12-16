@@ -431,10 +431,11 @@ describe('todaysClassesFor', () => {
 describe('where it sits and what it is called', () => {
   const read = (rel: string) => fs.readFileSync(path.resolve(__dirname, '..', rel), 'utf8');
   test('on every Today tab of the athlete workspace', () => {
+    // One card state, from the workspace's one Today read. Where it is drawn on each Today tab
+    // (ARRIVAL-1 PR b) is pinned by the page itself in athleteWorkspace.test.tsx.
     expect(read('components/AthleteWorkspace.tsx')).toContain(
-      '<AthleteImHere athleteId={backendAthleteId} schedule={todaySchedule.read} onReload={reloadTodaySchedule} />',
+      'useImHere({ athleteId: backendAthleteId, schedule: todaySchedule.read, onReload: reloadTodaySchedule })',
     );
-    expect(read('components/AthleteWorkspace.tsx')).toMatch(/\{activeGroup === 'today' && \(\s*<AthleteImHere /);
   });
   test('the same write /schedule makes for a family', () => {
     expect(read('app/schedule/page.tsx')).toContain(
