@@ -369,6 +369,8 @@ const strip = () => document.querySelector('.cb-strip') as HTMLElement | null;
 const tries = () => screen.queryAllByRole('button', { name: /^Try(ing)? again/ });
 
 describe('the answer: an old or failed schedule is said by the strip and on "Not here yet"', () => {
+  beforeEach(() => jest.useFakeTimers({ now: Date.parse('2026-12-14T15:00:00Z') }));
+  afterEach(() => jest.useRealTimers());
   it('a failed re-read: the strip names today\'s classes, its Try again reads again, and "Not here yet" is last known', () => {
     const onRetryReads = jest.fn();
     render(<CoachFloorFocus {...props({ classBoard: boardOf([klass('c1', 12, 57)], { mayBeOld: true }), onRetryReads })} />);
@@ -398,15 +400,20 @@ describe('the answer: an old or failed schedule is said by the strip and on "Not
 });
 
 describe('fix 1: "No class today" only when the gym has none', () => {
+  beforeEach(() => jest.useFakeTimers({ now: Date.parse('2026-12-14T15:00:00Z') }));
+  afterEach(() => jest.useRealTimers());
   const clockSays = () => screen.getAllByRole('timer')[0].getAttribute('aria-label');
+  // The table is read when the file loads, before the clock is pinned: it holds offsets, and the classes are built in the test body.
+  type Row = [id: string, from: number, to: number, coach?: string];
   it.each([
     ['the gym has no class', [], /No class today/],
-    ['the coach\'s class has ended', [klass('c1', -90, -30)], /No more classes today/],
-    ['the coach\'s class has ended, another coach\'s is still to come', [klass('c1', -90, -30), klass('c2', 30, 90, 'other')], /You have no more classes today/],
-    ['only another coach\'s class, and it has ended', [klass('c2', -90, -30, 'other')], /No class is scheduled for you today/],
-    ['only another coach\'s class, still to come', [klass('c2', 30, 90, 'other')], /No class for you today/],
-  ])('%s', (_case, classes, said) => {
-    render(<CoachFloorFocus {...props({ shownClass: null, stepsBoard: null, stepsPlan: null, classBoard: boardOf(classes as BoardClassInput[]) })} />);
+    ['the coach\'s class has ended', [['c1', -90, -30]], /No more classes today/],
+    ['the coach\'s class has ended, another coach\'s is still to come', [['c1', -90, -30], ['c2', 30, 90, 'other']], /You have no more classes today/],
+    ['only another coach\'s class, and it has ended', [['c2', -90, -30, 'other']], /No class is scheduled for you today/],
+    ['only another coach\'s class, still to come', [['c2', 30, 90, 'other']], /No class for you today/],
+  ] as [string, Row[], RegExp][])('%s', (_case, rows, said) => {
+    const classes = rows.map(([id, from, to, coach]) => klass(id, from, to, coach));
+    render(<CoachFloorFocus {...props({ shownClass: null, stepsBoard: null, stepsPlan: null, classBoard: boardOf(classes) })} />);
     expect(clockSays()).toMatch(said);
     if (classes.length > 0) expect(clockSays()).not.toMatch(/No class today/);
   });
@@ -487,6 +494,8 @@ describe('the small points', () => {
 
 /* The fresh reviewer on this push (Overwatch: "anything main's floor panel says today that the board no longer says"). */
 describe('what the floor panel said, still said', () => {
+  beforeEach(() => jest.useFakeTimers({ now: Date.parse('2026-12-14T15:00:00Z') }));
+  afterEach(() => jest.useRealTimers());
   it('while a session runs, the whole workout stays under the running step: its heading and every step', () => {
     render(<CoachFloorFocus {...live()} />);
     expect(screen.getByRole('heading', { level: 3, name: 'High guard' })).toBeInTheDocument();
@@ -511,6 +520,8 @@ describe('what the floor panel said, still said', () => {
 
 /* Overwatch on #2765 at a0f67e5: the class's workout line must not contradict the line under it. */
 describe('the class\'s own workout line: only before it, only while its steps cannot name it', () => {
+  beforeEach(() => jest.useFakeTimers({ now: Date.parse('2026-12-14T15:00:00Z') }));
+  afterEach(() => jest.useRealTimers());
   const withPlan = (plan: string | null) => boardOf([{ ...klass('c1', 12, 57), plan_name: plan }]);
   const group = () => screen.getByRole('group', { name: "The workout's steps" });
 
