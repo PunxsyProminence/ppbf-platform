@@ -114,7 +114,9 @@ const READINESS_QUERY = `
 `;
 
 export async function applyMigrationTransaction(client, sql) {
-  await client.query('BEGIN');
+  // READ COMMITTED on purpose: the re-key's row check (PR 3b) runs after its table lock, and must see
+  // rows committed before that lock, whatever the server's default isolation is.
+  await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');
   try {
     // Adding a foreign key takes a SHARE ROW EXCLUSIVE lock on the table it points at
     // (pilot.sessions, pilot.athletes), which holds their writes for a moment on the first apply.
