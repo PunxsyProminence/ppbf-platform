@@ -36,7 +36,7 @@ import { NotFoundError } from './errors';
  * holds one log per athlete per session (key (organization_id, session_id, athlete_id), re-keyed by
  * NUTRI-1 PR 3b on App Overwatch's answer on #2824), so a save writes only the saver's own row and
  * never touches another athlete's words. Every reader here shows a log only while
- * sessions.athlete_id still equals the log's athlete_id, as session_staff_notes and
+ * sessions.athlete_id still equals the log's athlete_id, as the staff notes on a run and
  * independent_executions do: after a move, each athlete sees nothing of the other's log, and
  * moving the session back shows the first athlete's log again.
  *
