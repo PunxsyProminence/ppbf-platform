@@ -67,7 +67,7 @@ function indexIs(name, table, unique, columns) {
 
 // Readiness asserts the result, not the attempt. Each name says which object failed. The table is
 // created without its keys and checks, which are added in separate guarded statements: an
-// environment that gained the table without them would take another athlete's session or a
+// environment that gained the table without them would take a session that does not exist or a
 // quality of 47, so each is asserted on its own.
 const READINESS_QUERY = `
   select
@@ -89,7 +89,7 @@ const READINESS_QUERY = `
     ${constraintIs('pilot_athlete_session_logs_athlete_fk', 'f',
       'FOREIGN KEY (organization_id, athlete_id) REFERENCES pilot.athletes(organization_id, athlete_id) ON DELETE CASCADE')} as athlete_fk_ready,
     ${constraintIs('pilot_athlete_session_logs_session_fk', 'f',
-      'FOREIGN KEY (organization_id, session_id, athlete_id) REFERENCES pilot.sessions(organization_id, session_id, athlete_id) ON DELETE CASCADE')} as session_fk_ready,
+      'FOREIGN KEY (organization_id, session_id) REFERENCES pilot.sessions(organization_id, session_id) ON DELETE CASCADE')} as session_fk_ready,
     ${constraintIs('pilot_athlete_session_logs_session_quality_check', 'c',
       'CHECK (((session_quality IS NULL) OR ((session_quality >= 1) AND (session_quality <= 5))))')} as session_quality_check_ready,
     ${constraintIs('pilot_athlete_session_logs_first_technical_failure_check', 'c',
@@ -102,12 +102,11 @@ const READINESS_QUERY = `
       select count(*) = 6 from pg_constraint
        where conrelid = to_regclass('${TABLE}') and contype in ('p', 'u', 'f', 'c', 'x', 't')
     ) as constraint_set_ready,
-    ${indexIs('idx_pilot_sessions_org_session_athlete', 'pilot.sessions', true,
-      ['organization_id', 'session_id', 'athlete_id'])} as sessions_wide_key_ready,
     ${indexIs('idx_athlete_session_logs_athlete', TABLE, false,
       ['organization_id', 'athlete_id'])} as athlete_index_ready,
     (
-      -- This file must not disturb pilot.sessions' own key, on its own two columns.
+      -- This file must not disturb pilot.sessions' own key, on its own two columns: it is what the
+      -- session key points at.
       select count(*) = 1 from pg_constraint
        where conrelid = to_regclass('pilot.sessions') and conname = 'pilot_sessions_pk' and contype = 'p'
          and pg_get_constraintdef(oid) = 'PRIMARY KEY (organization_id, session_id)'
@@ -117,11 +116,11 @@ const READINESS_QUERY = `
 export async function applyMigrationTransaction(client, sql) {
   await client.query('BEGIN');
   try {
-    // The unique index on pilot.sessions takes a SHARE lock that holds session writes while it
-    // builds, and `create unique index if not exists` takes that lock before it finds the index
-    // already there, so every re-run in a release asks for it too. Rather than queue behind a long
-    // transaction (and hold up every check-out behind this one), give up and let the operator
-    // re-run in a quieter moment. Nothing is half-applied: it is one transaction.
+    // Adding a foreign key takes a SHARE ROW EXCLUSIVE lock on the table it points at
+    // (pilot.sessions, pilot.athletes), which holds their writes for a moment on the first apply.
+    // Rather than queue behind a long transaction (and hold up every check-out behind this one),
+    // give up and let the operator re-run in a quieter moment. Nothing is half-applied: it is one
+    // transaction. A re-run finds every constraint by name and adds none.
     await client.query("set local lock_timeout = '10s'");
     await client.query(sql);
     // pg_get_constraintdef leaves out `pilot.` on a foreign key's target when pilot is on the

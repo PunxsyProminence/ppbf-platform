@@ -21,22 +21,22 @@
 -- (a later PR) sets them, as it does on pilot.sessions. This file sets no
 -- warning, band, target or default (D-PK74-4).
 --
--- THE KEYS.
+-- THE KEYS (App Overwatch, answer on PR #2822: the staff-notes pattern).
 --   * Primary key (organization_id, session_id): one log per session. A
 --     session has exactly one athlete, so this is also one per athlete per
 --     session.
+--   * (organization_id, session_id) -> pilot.sessions, on delete cascade:
+--     the log goes with its session, and cannot name a session that does
+--     not exist or is another gym's.
 --   * (organization_id, athlete_id) -> pilot.athletes, on delete cascade:
---     the log goes with the athlete at the retention purge.
---   * (organization_id, session_id, athlete_id) -> pilot.sessions, on delete
---     cascade: the log goes with its session, and a log naming one athlete
---     cannot point at another athlete's session. On update it is NO ACTION:
---     a session that has a log cannot be moved to another athlete while the
---     log is there, so one athlete's words never come to read as another's.
---     That key needs the unique index on pilot.sessions below. It cannot fail
---     on existing data: (organization_id, session_id) is already the primary
---     key, so every row is already unique on the wider set. It changes no
---     row and no column of pilot.sessions.
---
+--     the log goes with the athlete at the retention purge, and cannot name
+--     another gym's athlete.
+--   That the session BELONGS TO that athlete is checked by the module inside
+--   the write transaction (plan PR 4), and every reader shows a log only
+--   while the session is still that athlete's, as session_staff_notes and
+--   independent_executions do: a session can be moved to another athlete
+--   (entities.ts writeSessionRow), and pilot.sessions is not altered here.
+
 -- WHAT THIS DOES NOT DO. No app code reads or writes this table yet: the
 -- module and routes are the plan's PR 4, after this is applied. Nothing
 -- already stored is touched.
@@ -57,11 +57,6 @@ create table if not exists pilot.athlete_session_logs (
   created_at timestamptz not null,
   updated_at timestamptz not null
 );
-
--- The wider key the session foreign key points at. Unique on its own,
--- because (organization_id, session_id) is pilot.sessions' primary key.
-create unique index if not exists idx_pilot_sessions_org_session_athlete
-  on pilot.sessions (organization_id, session_id, athlete_id);
 
 -- The read path a later PR adds (one athlete's logs), and the athlete
 -- cascade's own lookup.
@@ -104,8 +99,8 @@ begin
   ) then
     alter table pilot.athlete_session_logs
       add constraint pilot_athlete_session_logs_session_fk
-      foreign key (organization_id, session_id, athlete_id)
-      references pilot.sessions (organization_id, session_id, athlete_id)
+      foreign key (organization_id, session_id)
+      references pilot.sessions (organization_id, session_id)
       on delete cascade;
   end if;
 

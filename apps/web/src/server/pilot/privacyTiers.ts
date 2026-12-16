@@ -149,8 +149,11 @@ const ATHLETE_SESSION_LOG_TIER: FieldTierEntry = {
     + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its '
     + 'runner, its suite and this registry names the table. The reader (plan PR 4) goes through '
     + 'assertActorCanAccessAthlete (the athlete for their own, any coach of the gym, the organization '
-    + 'admin) and must name its gate here when it lands. No parent, board or platform read (plan '
-    + 'section 4.5). Never a band, threshold or readiness input (D-PK74-4).',
+    + 'admin), checks in its write transaction that the session is that athlete\'s, shows a log only '
+    + 'while sessions.athlete_id still equals the log\'s athlete_id (App Overwatch on #2822), and must '
+    + 'name its gate here when it lands. No parent or family read path: the owner\'s question on a '
+    + 'parent view (plan section 6, question 2) is open, so the protective default holds. No board '
+    + 'or platform read (plan section 4.5). Never a band, threshold or readiness input (D-PK74-4).',
 };
 
 /**

@@ -3,8 +3,8 @@
 //
 // What needs a real database to prove: the quality scale and the text lengths, absent staying
 // absent with no default invented; one log per session; the log going with its athlete and with
-// its session; a log that names one athlete refused, by key, on another athlete's session (or
-// another gym's); a re-run that converges, including over a table that already exists without its
+// its session; a log refused, by key, on a session or athlete that is not there or is another
+// gym's, while pilot.sessions itself is left exactly as it was; a re-run that converges, including over a table that already exists without its
 // keys; rows already stored untouched; nothing destructive in the file; and the runner's readiness
 // refusing each object it did not produce. Spins up the disposable local embedded Postgres the
 // other migration suites use. It never connects to production or staging.
@@ -49,7 +49,6 @@ const SESSION_FK = 'pilot_athlete_session_logs_session_fk';
 const QUALITY_CHECK = 'pilot_athlete_session_logs_session_quality_check';
 const FAILURE_CHECK = 'pilot_athlete_session_logs_first_technical_failure_check';
 const ADJUSTMENT_CHECK = 'pilot_athlete_session_logs_next_training_adjustment_check';
-const WIDE_KEY = 'idx_pilot_sessions_org_session_athlete';
 const ATHLETE_INDEX = 'idx_athlete_session_logs_athlete';
 const CHECK_VIOLATION = '23514';
 const FK_VIOLATION = '23503';
@@ -138,9 +137,9 @@ async function freshDatabase(name: string, schema: 'full' | 'none' = 'full'): Pr
   return client;
 }
 
-// Stand the database where production is today: no table, no wide key on pilot.sessions.
+// Stand the database where production is today: no table.
 async function dropThisMigration(client: Client): Promise<void> {
-  await client.query(`drop table pilot.athlete_session_logs; drop index pilot.${WIDE_KEY}`);
+  await client.query('drop table pilot.athlete_session_logs');
 }
 
 interface LogValues {
@@ -251,9 +250,9 @@ describe('athlete session logs migration (NUTRI-1 PR 3)', () => {
       );
       const indexes = await client.query(
         `select indexname from pg_indexes where schemaname = 'pilot' and indexname = any ($1::text[]) order by indexname`,
-        [[WIDE_KEY, ATHLETE_INDEX]],
+        [[ATHLETE_INDEX]],
       );
-      expect(indexes.rows.map((row) => row.indexname)).toEqual([ATHLETE_INDEX, WIDE_KEY]);
+      expect(indexes.rows.map((row) => row.indexname)).toEqual([ATHLETE_INDEX]);
     } finally {
       await client.end();
     }
@@ -269,6 +268,14 @@ describe('athlete session logs migration (NUTRI-1 PR 3)', () => {
         `select column_name, data_type, is_nullable, column_default from information_schema.columns
           where table_schema = 'pilot' and table_name = 'sessions' order by column_name`,
       );
+      // pilot.sessions is not altered here (App Overwatch on #2822): same indexes, same constraints.
+      const SESSIONS_SHAPE = `select 'index' as kind, indexdef as definition from pg_indexes
+          where schemaname = 'pilot' and tablename = 'sessions'
+        union all
+        select 'constraint', conname || ' ' || pg_get_constraintdef(oid) from pg_constraint
+          where conrelid = 'pilot.sessions'::regclass
+        order by 1, 2`;
+      const shapeBefore = await client.query(SESSIONS_SHAPE);
 
       await applyRunner(client, migrationSql);
 
@@ -280,6 +287,7 @@ describe('athlete session logs migration (NUTRI-1 PR 3)', () => {
         `select column_name, data_type, is_nullable, column_default from information_schema.columns
           where table_schema = 'pilot' and table_name = 'sessions' order by column_name`,
       )).rows).toEqual(columnsBefore.rows);
+      expect((await client.query(SESSIONS_SHAPE)).rows).toEqual(shapeBefore.rows);
       expect(await logCount(client)).toBe(0);
     } finally {
       await client.end();
@@ -374,28 +382,29 @@ describe('athlete session logs migration (NUTRI-1 PR 3)', () => {
     }
   });
 
-  test("another athlete's session, another gym's session or no session is refused by key", async () => {
+  test("another gym's session or athlete, or no session, is refused by key", async () => {
     const client = await freshDatabase('logs_other_session');
     try {
-      // ATHLETE naming OTHER_ATHLETE's session, in the same gym.
-      expect(await refusal(addLog(client, { session: OTHER_SESSION, athlete: ATHLETE })))
-        .toEqual({ code: FK_VIOLATION, constraint: SESSION_FK });
       // The right athlete id, but the session is in the other gym.
       expect(await refusal(addLog(client, { session: OTHER_GYM_SESSION, athlete: ATHLETE })))
         .toEqual({ code: FK_VIOLATION, constraint: SESSION_FK });
+      // This gym's session, filed under the other gym.
+      expect((await refusal(addLog(client, { org: OTHER_ORG, session: SESSION, athlete: ATHLETE })))?.code)
+        .toBe(FK_VIOLATION);
       // A session that does not exist.
       expect(await refusal(addLog(client, { session: 'sess-none', athlete: ATHLETE })))
         .toEqual({ code: FK_VIOLATION, constraint: SESSION_FK });
-      // An athlete that does not exist in this gym (checked before the session key).
-      expect((await refusal(addLog(client, { session: SESSION, athlete: 'ATH-NONE' })))?.code).toBe(FK_VIOLATION);
-      // A log cannot be re-pointed at someone else afterwards either.
+      // An athlete that is not in this gym.
+      expect(await refusal(addLog(client, { session: SESSION, athlete: 'ATH-NONE' })))
+        .toEqual({ code: FK_VIOLATION, constraint: ATHLETE_FK });
+      // A stored log cannot be re-pointed at a session or athlete that is not there either.
       await addLog(client, { session_quality: 4 });
       expect(await refusal(client.query(
-        `update pilot.athlete_session_logs set athlete_id = $1 where session_id = $2`, [OTHER_ATHLETE, SESSION],
+        `update pilot.athlete_session_logs set session_id = 'sess-none' where session_id = $1`, [SESSION],
       ))).toEqual({ code: FK_VIOLATION, constraint: SESSION_FK });
       expect(await refusal(client.query(
-        `update pilot.athlete_session_logs set session_id = $1 where session_id = $2`, [OTHER_SESSION, SESSION],
-      ))).toEqual({ code: FK_VIOLATION, constraint: SESSION_FK });
+        `update pilot.athlete_session_logs set athlete_id = 'ATH-NONE' where session_id = $1`, [SESSION],
+      ))).toEqual({ code: FK_VIOLATION, constraint: ATHLETE_FK });
       expect((await client.query('select organization_id, session_id, athlete_id from pilot.athlete_session_logs')).rows)
         .toEqual([{ organization_id: ORG, session_id: SESSION, athlete_id: ATHLETE }]);
     } finally {
@@ -403,20 +412,27 @@ describe('athlete session logs migration (NUTRI-1 PR 3)', () => {
     }
   });
 
-  test('a session with a log is not moved to another athlete; a write that keeps its athlete still works', async () => {
-    const client = await freshDatabase('logs_session_move');
+  test("pairing a session with its athlete is PR 4's write check, not a key; session writes are unchanged", async () => {
+    // App Overwatch on #2822: pilot.sessions is not altered, as for session_staff_notes and
+    // independent_executions. So the keys alone take a log naming another athlete's session in the
+    // same gym, and a session that has a log still moves to another athlete. PR 4's module refuses
+    // the first inside the write transaction; every reader shows a log only while
+    // sessions.athlete_id still equals the log's athlete_id, so the second never shows one
+    // athlete's words under another. Pinned here so that rule is not forgotten.
+    const client = await freshDatabase('logs_pairing');
     try {
+      await addLog(client, { session: OTHER_SESSION, athlete: ATHLETE, session_quality: 2 });
+      await client.query('delete from pilot.athlete_session_logs');
+
       await addLog(client, { first_technical_failure: 'feet crossed' });
-      // upsertSession sets athlete_id on every write: the same athlete is not a change of key.
       await client.query(`update pilot.sessions set athlete_id = $1, rpe = 6 where session_id = $2`, [ATHLETE, SESSION]);
-      expect(await refusal(client.query(
-        `update pilot.sessions set athlete_id = $1 where organization_id = $2 and session_id = $3`,
-        [OTHER_ATHLETE, ORG, SESSION],
-      ))).toEqual({ code: FK_VIOLATION, constraint: SESSION_FK });
-      expect((await client.query('select athlete_id from pilot.sessions where session_id = $1', [SESSION])).rows)
-        .toEqual([{ athlete_id: ATHLETE }]);
-      // A session with no log moves as before.
-      await client.query(`update pilot.sessions set athlete_id = $1 where session_id = $2`, [ATHLETE, OTHER_SESSION]);
+      await client.query(`update pilot.sessions set athlete_id = $1 where organization_id = $2 and session_id = $3`,
+        [OTHER_ATHLETE, ORG, SESSION]);
+      // The log stays as written, under the athlete who wrote it; the reader's pairing check hides it.
+      expect((await client.query(
+        `select l.athlete_id, s.athlete_id as session_athlete_id from pilot.athlete_session_logs l
+           join pilot.sessions s using (organization_id, session_id)`,
+      )).rows).toEqual([{ athlete_id: ATHLETE, session_athlete_id: OTHER_ATHLETE }]);
     } finally {
       await client.end();
     }
@@ -456,14 +472,16 @@ describe('athlete session logs migration (NUTRI-1 PR 3)', () => {
         session_quality integer null, first_technical_failure text null, next_training_adjustment text null,
         created_at timestamptz not null, updated_at timestamptz not null)`);
       // Without the keys, the database takes what it should not (the control for this test).
-      await addLog(client, { session: OTHER_SESSION, athlete: ATHLETE, session_quality: 47 });
+      await addLog(client, { session: 'sess-none', athlete: 'ATH-NONE', session_quality: 47 });
       await client.query('delete from pilot.athlete_session_logs');
       await addLog(client, { session_quality: 3 });
 
       await applyRunner(client, migrationSql);
 
-      expect(await refusal(addLog(client, { session: OTHER_SESSION, athlete: ATHLETE })))
+      expect(await refusal(addLog(client, { session: 'sess-none', athlete: ATHLETE })))
         .toEqual({ code: FK_VIOLATION, constraint: SESSION_FK });
+      expect(await refusal(addLog(client, { session: OTHER_SESSION, athlete: 'ATH-NONE', session_quality: 3 })))
+        .toEqual({ code: FK_VIOLATION, constraint: ATHLETE_FK });
       expect(await refusal(addLog(client, { session: OTHER_SESSION, athlete: OTHER_ATHLETE, session_quality: 6 })))
         .toEqual({ code: CHECK_VIOLATION, constraint: QUALITY_CHECK });
       expect(await refusal(addLog(client))).toEqual({ code: UNIQUE_VIOLATION, constraint: PK });
@@ -498,7 +516,7 @@ describe('athlete session logs migration (NUTRI-1 PR 3)', () => {
     }
     expect(sql).not.toContain('"');
 
-    // Allow-list. Outside the do block: the table, the two indexes and the three column comments.
+    // Allow-list. Outside the do block: the table, its index and the three column comments.
     const doStart = sql.indexOf('do $$');
     const doEnd = sql.indexOf('$$;', doStart + 5);
     expect(doStart).toBeGreaterThan(0);
@@ -511,7 +529,6 @@ describe('athlete session logs migration (NUTRI-1 PR 3)', () => {
       'create table if not exists pilot.athlete_session_logs ( organization_id text not null, session_id text not null, '
         + 'athlete_id text not null, session_quality integer null, first_technical_failure text null, '
         + 'next_training_adjustment text null, created_at timestamptz not null, updated_at timestamptz not null )',
-      `create unique index if not exists ${WIDE_KEY} on pilot.sessions (organization_id, session_id, athlete_id)`,
       `create index if not exists ${ATHLETE_INDEX} on pilot.athlete_session_logs (organization_id, athlete_id)`,
       "comment on column pilot.athlete_session_logs.session_quality is ''",
       "comment on column pilot.athlete_session_logs.first_technical_failure is ''",
@@ -526,7 +543,7 @@ describe('athlete session logs migration (NUTRI-1 PR 3)', () => {
       'begin',
       guarded(PK, 'primary key (organization_id, session_id)'),
       guarded(ATHLETE_FK, 'foreign key (organization_id, athlete_id) references pilot.athletes (organization_id, athlete_id) on delete cascade'),
-      guarded(SESSION_FK, 'foreign key (organization_id, session_id, athlete_id) references pilot.sessions (organization_id, session_id, athlete_id) on delete cascade'),
+      guarded(SESSION_FK, 'foreign key (organization_id, session_id) references pilot.sessions (organization_id, session_id) on delete cascade'),
       guarded(QUALITY_CHECK, 'check (session_quality is null or session_quality between 1 and 5)'),
       guarded(FAILURE_CHECK, 'check (first_technical_failure is null or char_length(first_technical_failure) <= 300)'),
       guarded(ADJUSTMENT_CHECK, 'check (next_training_adjustment is null or char_length(next_training_adjustment) <= 300)'),
@@ -553,26 +570,29 @@ describe('athlete session logs migration (NUTRI-1 PR 3)', () => {
     ['athlete_fk_ready', replaceConstraint(ATHLETE_FK,
       'foreign key (organization_id, athlete_id) references pilot.athletes (organization_id, athlete_id)')],
     ['session_fk_ready', replaceConstraint(SESSION_FK,
-      'foreign key (organization_id, session_id, athlete_id) references pilot.sessions (organization_id, session_id, athlete_id) on delete cascade on update cascade')],
+      'foreign key (organization_id, session_id) references pilot.sessions (organization_id, session_id) on delete cascade on update cascade')],
     ['session_quality_check_ready', replaceConstraint(QUALITY_CHECK, 'check (session_quality is null or session_quality between 0 and 10)')],
     ['first_technical_failure_check_ready', replaceConstraint(FAILURE_CHECK,
       'check (first_technical_failure is null or char_length(first_technical_failure) <= 3000)')],
     ['next_training_adjustment_check_ready', replaceConstraint(ADJUSTMENT_CHECK,
       'check (next_training_adjustment is null or length(next_training_adjustment) <= 300)')],
     ['constraint_set_ready', `alter table ${T} add constraint extra_check check (session_quality <> 2)`],
-    ['sessions_wide_key_ready', `drop index pilot.${WIDE_KEY} cascade; create unique index ${WIDE_KEY} on pilot.sessions (organization_id, athlete_id, session_id);
-      alter table ${T} drop constraint if exists ${SESSION_FK};
-      alter table ${T} add constraint ${SESSION_FK} foreign key (organization_id, session_id, athlete_id)
-        references pilot.sessions (organization_id, session_id, athlete_id) on delete cascade`],
     ['athlete_index_ready', `drop index pilot.${ATHLETE_INDEX}; create index ${ATHLETE_INDEX} on ${T} (athlete_id)`],
     // The right columns under the right name, but not a plain ascending btree.
     ['athlete_index_ready', `drop index pilot.${ATHLETE_INDEX}; create index ${ATHLETE_INDEX} on ${T} using brin (organization_id, athlete_id)`],
     ['athlete_index_ready', `drop index pilot.${ATHLETE_INDEX}; create index ${ATHLETE_INDEX} on ${T} (organization_id desc, athlete_id)`],
     ['first_technical_failure_column_ready', `alter table ${T} alter column first_technical_failure type text collate "C"`],
+    // Dropping the sessions key takes this file's session key with it (cascade), so each case puts
+    // that key back on a unique index that still covers (organization_id, session_id).
     ['sessions_key_intact', `alter table pilot.sessions drop constraint pilot_sessions_pk cascade;
-      alter table pilot.sessions add constraint pilot_sessions_pk unique (organization_id, session_id)`],
+      alter table pilot.sessions add constraint pilot_sessions_pk unique (organization_id, session_id);
+      alter table ${T} add constraint ${SESSION_FK} foreign key (organization_id, session_id)
+        references pilot.sessions (organization_id, session_id) on delete cascade`],
     ['sessions_key_intact', `alter table pilot.sessions drop constraint pilot_sessions_pk cascade;
-      alter table pilot.sessions add constraint pilot_sessions_pk primary key (organization_id, session_id, date)`],
+      create unique index sessions_probe_key on pilot.sessions (organization_id, session_id);
+      alter table pilot.sessions add constraint pilot_sessions_pk primary key (organization_id, session_id, date);
+      alter table ${T} add constraint ${SESSION_FK} foreign key (organization_id, session_id)
+        references pilot.sessions (organization_id, session_id) on delete cascade`],
   ];
 
   test('each readiness probe refuses its own object when it alone is wrong', async () => {
@@ -612,7 +632,7 @@ describe('athlete session logs migration (NUTRI-1 PR 3)', () => {
         .rejects.toThrow('ATHLETE_SESSION_LOGS_NOT_READY: session_quality_check_ready');
       await client.query(replaceConstraint(QUALITY_CHECK, 'check (session_quality is null or session_quality between 1 and 5)'));
       await client.query(replaceConstraint(SESSION_FK,
-        'foreign key (organization_id, session_id, athlete_id) references pilot.sessions (organization_id, session_id, athlete_id) on delete cascade not valid'));
+        'foreign key (organization_id, session_id) references pilot.sessions (organization_id, session_id) on delete cascade not valid'));
       await expect(applyRunner(client, migrationSql))
         .rejects.toThrow('ATHLETE_SESSION_LOGS_NOT_READY: session_fk_ready');
     } finally {
@@ -629,7 +649,7 @@ describe('athlete session logs migration (NUTRI-1 PR 3)', () => {
     ]);
     expect([...expected.tables]).toEqual(['athlete_session_logs']);
     expect([...expected.columns]).toEqual([]);
-    expect([...expected.indexes].sort()).toEqual([ATHLETE_INDEX, WIDE_KEY]);
+    expect([...expected.indexes]).toEqual([ATHLETE_INDEX]);
     expect([...expected.constraints].sort()).toEqual(
       [ADJUSTMENT_CHECK, ATHLETE_FK, FAILURE_CHECK, PK, QUALITY_CHECK, SESSION_FK].sort(),
     );
