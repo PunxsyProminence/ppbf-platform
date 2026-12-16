@@ -11,12 +11,14 @@ import { endThisSessionWithOutcome, leaveForLogin, SIGN_OUT_WORDS, type SignOutO
  * mocked"). On a device the gym admin marked a gym tablet, How I feel today
  * shows only the arrival steps, the athlete's name with "Not you?", and
  * "Done, sign me out" pinned to the bottom, so the next athlete at the door
- * does not land on this one's screen. AthleteWorkspace decides what is hidden;
- * this file holds the mark's reading and the way out.
+ * does not land on this one's screen. The name, "Not you?" and Done stay on
+ * every tab of a marked tablet ("always on screen"). AthleteWorkspace decides
+ * what is hidden; this file holds the mark's reading and the way out.
  *
  * READS THE MARK, NEVER SETS IT. Only the gym admin's GymTabletSettings sets
- * it. Server snapshot false: the first paint is the ordinary page, and the
- * mark is read once the page runs in the browser, then followed as it changes.
+ * it. Server snapshot false, so a server render never reads it; the athlete
+ * page mounts only after the browser's role check, so its first render
+ * already has the mark, which is then followed as it changes.
  *
  * THE WAY OUT IS THE ONE THE TABLET ALREADY TAKES (TabletIdleSignOut,
  * Shadow's Logout): end the session and wait for the server's answer; only on

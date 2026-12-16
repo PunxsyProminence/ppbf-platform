@@ -97,6 +97,20 @@ test('while the answer is out, both are held and a second press sends nothing', 
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
+test('one press at a time, even when two land before the page draws again', () => {
+  let leave: () => void = () => {};
+  function HookProbe() {
+    leave = useTabletLeave().leave;
+    return null;
+  }
+  render(<HookProbe />);
+  act(() => {
+    leave();
+    leave();
+  });
+  expect(mockEnd).toHaveBeenCalledTimes(1);
+});
+
 test('the name is shown beside "Not you?", and "Not you?" stands alone when the name was not read', () => {
   render(<Probe />);
   expect(screen.getByText('Sam Example')).toBeTruthy();

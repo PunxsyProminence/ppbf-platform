@@ -1319,6 +1319,10 @@ export default function AthleteWorkspace() {
   const tabGroups = React.useMemo(() => athleteTabGroups<TabID, TabGroup>(TAB_GROUPS, assessmentsRead), [assessmentsRead]);
   const addressable = React.useMemo(() => addressableTabs(tabGroups), [tabGroups]);
   const [activeTab, setActiveTabRaw] = useTabParam<TabID>(addressable, 'bio-checkin');
+  /* A gym tablet (ARRIVAL-1 PR d): see ARRIVAL MODE below. */
+  const tabletMarked = useGymTabletMarked();
+  const tabletLeave = useTabletLeave();
+  const [fightCard, setFightCard] = useState<FightCardPayload | null>(null);
   const [backendAthleteId, setBackendAthleteId] = useState<string | null>(null);
   const [athleteIdentityState, setAthleteIdentityState] = useState<AthleteIdentityState>('loading');
   /* The last word from the backend about what just saved. A goal's message
@@ -2996,7 +3000,10 @@ export default function AthleteWorkspace() {
         // which is what opens that work. A check-in that did not store goes
         // nowhere -- the message is the whole answer, and moving the athlete
         // off the screen they pressed it on would bury it.
-        setActiveTab(floorLockedPendingCheckIn ? 'bio-checkin' : 'athlete-floor');
+        // On a gym tablet's How I feel today the athlete stays there (ARRIVAL-1
+        // PR d): arrival mode does not draw the Floor's menus, and Done stays.
+        const stayForArrival = tabletMarked && currentTabRef.current === 'bio-checkin';
+        setActiveTab(floorLockedPendingCheckIn || stayForArrival ? 'bio-checkin' : 'athlete-floor');
         setBackendSyncMessage(floorLockedPendingCheckIn ? CHECKED_IN_WELLNESS_NEXT : CHECKED_IN_FLOOR_OPEN);
         // Accepted — two notes rising a fifth. It confirms the line above; it
         // never carries anything that line does not.
@@ -3789,10 +3796,12 @@ export default function AthleteWorkspace() {
      and "Done, sign me out" pinned to the bottom. Not drawn on that device:
      coach's work, goals, Schedule and Ask SHADOW, the rail, the fight card
      (still read, for the name), Gym today, injuries, the cycle card and the
-     page foot. Every other tab, and every unmarked device, is unchanged. */
-  const tabletArrival = useGymTabletMarked() && arrivalOrder;
-  const tabletLeave = useTabletLeave();
-  const [fightCard, setFightCard] = useState<FightCardPayload | null>(null);
+     page foot. Start training keeps the athlete here (handleCheckIn).
+     "ALWAYS ON SCREEN" (the mock's words): the name with "Not you?" and Done
+     stay on every tab of a marked tablet, so a tab change -- Report pain opens
+     the Dashboard -- never leaves this athlete's page without a way out. Every
+     other tab is otherwise unchanged, and an unmarked device entirely. */
+  const tabletArrival = tabletMarked && arrivalOrder;
   const imHere = <ImHereCard {...imHereState} />;
   /* The arrival steps' marks (ARRIVAL-1 PR c), each from a read this page
      already makes, and only from a record in hand: a read still loading or
@@ -3846,7 +3855,7 @@ export default function AthleteWorkspace() {
       <div className="max-w-7xl mx-auto p-[var(--s4)] space-y-[var(--s6)]">
         {/* HEADER */}
         <div className="border-b-2 border-[color:var(--brass-700)] pb-[var(--s5)] space-y-[var(--s4)]">
-          {tabletArrival && <TabletWho name={fightCard?.displayName ?? null} {...tabletLeave} />}
+          {tabletMarked && <TabletWho name={fightCard?.displayName ?? null} {...tabletLeave} />}
           <div>
             {/* Coach in the corner, not a product manager. "Athlete
                 Development Workspace" and "execute daily work... achieve SMART
@@ -3861,7 +3870,7 @@ export default function AthleteWorkspace() {
             {/* The standing description of the workspace, kept on Today only.
                 Under "SHADOW" or "Schedule" it would be describing a screen
                 the athlete is not looking at. */}
-            {activeGroup === 'today' && (
+            {activeGroup === 'today' && !tabletArrival && (
               <p className="mt-[var(--s3)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">Say how you feel, do today&apos;s work, and keep your goals where you can see them.</p>
             )}
             {/* The motto strip is gone from here, from the coach workspace, from
@@ -5600,7 +5609,7 @@ export default function AthleteWorkspace() {
         <WorkAxis />
         </>)}
 
-        {tabletArrival && <TabletDoneBar {...tabletLeave} />}
+        {tabletMarked && <TabletDoneBar {...tabletLeave} />}
       </div>
     </div>
   );

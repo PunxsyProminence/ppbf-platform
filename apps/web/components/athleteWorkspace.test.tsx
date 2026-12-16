@@ -99,6 +99,7 @@ let mediaConsentIsAdult: boolean | null = false;
 /* The fight card's read, and whether the next-day sparring check is due (ARRIVAL-1 PR d). */
 let profileCard: FightCardPayload | null = null;
 let sparringNextDayDue = false;
+let logoutHangs = false;
 let goalUpdateFails = false;
 // ATHWORK-1: when set, goals/update waits for this to resolve.
 let goalUpdateGate: Promise<void> | null = null;
@@ -339,6 +340,7 @@ beforeEach(() => {
   mediaConsentIsAdult = false;
   profileCard = null;
   sparringNextDayDue = false;
+  logoutHangs = false;
 
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -415,6 +417,7 @@ beforeEach(() => {
         ...(schedulerToday ? { attendance: schedulerToday.attendance } : {}),
       });
     }
+    if (url.includes('/api/pilot/auth/logout') && logoutHangs) return new Promise<Response>(() => {});
     if (url.includes('/api/pilot/profile/me')) {
       return jsonResponse({ card: profileCard });
     }
@@ -7872,6 +7875,7 @@ describe('arrival mode on a gym tablet (ARRIVAL-1 PR d)', () => {
     await renderAsOpened();
     await waitFor(() => expect(screen.getByLabelText('Fight card for ZZ-AUDIT Athlete')).toBeTruthy());
     expectWholePage();
+    expect(screen.getByRole('button', { name: 'My cycle (private)' })).toBeTruthy();
   });
 
   test('on a marked tablet, How I feel today is the arrival steps, the name with "Not you?", and Done', async () => {
@@ -7892,7 +7896,26 @@ describe('arrival mode on a gym tablet (ARRIVAL-1 PR d)', () => {
     expect(screen.queryByLabelText('Fight card for ZZ-AUDIT Athlete')).toBeNull();
     expect(profileReads()).toBe(1);
     expect(read('/api/pilot/athlete/injuries')).toBe(false);
-    expect(read('/api/pilot/athlete/cycle')).toBe(false);
+    expect(screen.queryByRole('button', { name: 'My cycle (private)' })).toBeNull();
+  });
+
+  test('every safety step on How I feel today stays: the hold and restriction read, and the after-sparring check', async () => {
+    setGymTabletMark(true);
+    sparringAfterDue = true;
+    await renderAsOpened();
+    expectArrivalOnly();
+    // The hold read sits right after Report pain (here it could not be read, and says so).
+    await waitFor(() => expect(document.querySelector('section[aria-label="My Corner"] [data-hold-read="unavailable"]')).not.toBeNull());
+    await waitFor(() => expect(corner().getByRole('heading', { name: SPARRING_SYMPTOM_QUESTION.after_sparring })).toBeTruthy());
+  });
+
+  test('Start training keeps the athlete on How I feel today, with End training and Done on screen', async () => {
+    setGymTabletMark(true);
+    await renderAsOpened();
+    fireEvent.click(await startTrainingButton());
+    await waitFor(() => expect(corner().getByRole('button', { name: 'End training' })).toBeTruthy());
+    expect(openSurface()).toBe('How I feel today');
+    expectArrivalOnly();
   });
 
   test('marking and unmarking the device takes effect without a reload, and the name is not read again', async () => {
@@ -7908,12 +7931,26 @@ describe('arrival mode on a gym tablet (ARRIVAL-1 PR d)', () => {
     expect(profileReads()).toBe(1);
   });
 
-  test('every other tab is unchanged on a marked tablet: Report pain opens the whole Dashboard', async () => {
+  test('Report pain opens the whole Dashboard, and the name, "Not you?" and Done stay on screen', async () => {
     setGymTabletMark(true);
+    profileCard = zzCard();
     await renderAsOpened();
     fireEvent.click(screen.getByRole('button', { name: 'Report pain or soreness' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Dashboard' }).getAttribute('aria-current')).toBe('page'));
-    expectWholePage();
+    expect(document.querySelector('[data-section="coach-work"]')).not.toBeNull();
+    expect(screen.getByLabelText('Fight card for ZZ-AUDIT Athlete')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Not you?' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Done, sign me out' })).toBeTruthy();
+  });
+
+  test('"Not you?" and Done are one way out: while one is answered, both are held', async () => {
+    setGymTabletMark(true);
+    logoutHangs = true;
+    await renderAsOpened();
+    fireEvent.click(screen.getByRole('button', { name: 'Not you?' }));
+    expect((screen.getByRole('button', { name: 'Signing out…' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Not you?' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(postedTo('/api/pilot/auth/logout')).toHaveLength(1);
   });
 
   test('Done ends the session with the server, then loads /login in full', async () => {
