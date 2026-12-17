@@ -1896,17 +1896,19 @@ function ofTemplate(templateId: string) {
 }
 
 describe('a step an owner placed inside another is issued straight after it (TL-ORD)', () => {
-  test('Conditioning session A, as committed, issues as warm-up, fresh check, main set, after check, cool-down, record', () => {
+  test('Conditioning session A, as committed, issues as warm-up, fresh check, main set, record, after check, cool-down', () => {
     const items = ofTemplate(CONDITIONING_A);
     // The owner's placement, as the seed holds it.
     const byOrdinal = new Map(items.map((row) => [row.ordinal, row]));
     expect(byOrdinal.get(5)?.details.within_item_id).toBe(byOrdinal.get(1)?.item_id);
     expect(byOrdinal.get(6)?.details.within_item_id).toBe(byOrdinal.get(2)?.item_id);
+    // Lane N72 batch 3 (2026-12-17): the page records step 4 inside step 2.
+    expect(byOrdinal.get(4)?.details.within_item_id).toBe(byOrdinal.get(2)?.item_id);
 
     const ordered = issueOrder(items);
 
-    expect(ordered.map((row) => row.ordinal)).toEqual([1, 5, 2, 6, 3, 4]);
-    expect(ordered.map((row) => row.block)).toEqual(['warmup', 'warmup', 'conditioning', 'conditioning', 'cooldown', 'cooldown']);
+    expect(ordered.map((row) => row.ordinal)).toEqual([1, 5, 2, 4, 6, 3]);
+    expect(ordered.map((row) => row.block)).toEqual(['warmup', 'warmup', 'conditioning', 'conditioning', 'conditioning', 'cooldown']);
   });
 
   test("the Phase 1 skill session, as committed, keeps its order: step 7 sits inside step 6 and already follows it", () => {

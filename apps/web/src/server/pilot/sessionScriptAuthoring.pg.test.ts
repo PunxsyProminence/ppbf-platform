@@ -537,6 +537,8 @@ describe('making a session script from a workout template', () => {
     // The owner's placement, as the seed holds it: ordinal 5 inside 1 (the warm-up), 6 inside 2 (the main set).
     expect(JSON.parse(byOrdinal.get(5)!.details).within_item_id).toBe(byOrdinal.get(1)!.item_id);
     expect(JSON.parse(byOrdinal.get(6)!.details).within_item_id).toBe(byOrdinal.get(2)!.item_id);
+    // Lane N72 batch 3 (2026-12-17): the page places the record, ordinal 4, inside the main set.
+    expect(JSON.parse(byOrdinal.get(4)!.details).within_item_id).toBe(byOrdinal.get(2)!.item_id);
     const gym = await newGym('conditioning-a');
     await insertTemplateRows(gym, template, items, names);
 
@@ -553,16 +555,17 @@ describe('making a session script from a workout template', () => {
       { order: 1, ordinal: 1, window: [0, 15], label: names.get(byOrdinal.get(1)!.drill_id) },
       // "at the end of the warm-up": inside the warm-up's 15 minutes.
       { order: 2, ordinal: 5, window: [0, 15], label: names.get(byOrdinal.get(5)!.drill_id) },
-      // The main set states no minutes, so it has the 5 any such step has.
-      { order: 3, ordinal: 2, window: [15, 20], label: names.get(byOrdinal.get(2)!.drill_id) },
+      // The main set states 22 minutes, from the page's 20-24 (lane N72 batch 3).
+      { order: 3, ordinal: 2, window: [15, 37], label: names.get(byOrdinal.get(2)!.drill_id) },
+      // The record: inside the main set's minutes.
+      { order: 4, ordinal: 4, window: [15, 37], label: names.get(byOrdinal.get(4)!.drill_id) },
       // "straight after the main set": inside the main set's minutes.
-      { order: 4, ordinal: 6, window: [15, 20], label: names.get(byOrdinal.get(6)!.drill_id) },
-      { order: 5, ordinal: 3, window: [20, 28], label: names.get(byOrdinal.get(3)!.drill_id) },
-      { order: 6, ordinal: 4, window: [28, 33], label: names.get(byOrdinal.get(4)!.drill_id) },
+      { order: 5, ordinal: 6, window: [15, 37], label: names.get(byOrdinal.get(6)!.drill_id) },
+      { order: 6, ordinal: 3, window: [37, 45], label: names.get(byOrdinal.get(3)!.drill_id) },
     ]);
-    // The template's 45 minutes; the checks add none, so the blocks run to minute 33, not 43.
+    // The template's 45 minutes; the nested steps add none, so the blocks end at minute 45.
     expect(detail).toMatchObject({ total_minutes: 45, contact_structure: 'non_contact' });
-    expect(Math.max(...detail!.blocks.map((block) => block.end_offset_min))).toBe(33);
+    expect(Math.max(...detail!.blocks.map((block) => block.end_offset_min))).toBe(45);
   });
 
   test("a plan made from the Phase 1 skill session, as committed, is the template's 90 minutes: its nested step adds none", async () => {
