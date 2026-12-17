@@ -2254,22 +2254,22 @@ organization_id,scale_id,drill_id,scale_level,is_starting_point,demand_descripti
 {{PPBF_ORG_ID}},scl_943608655fefe1,drl_ccd7e2b04e7743,C,false,"As written, longer holds and a firmer band.",Firmer band.,none,,scaffold_needs_coach_review
 {{PPBF_ORG_ID}},scl_119d8af8f60e80,drl_6a0330c66453e7,A,false,The brace on the cue with no push.,No push.,light_technical,,scaffold_needs_coach_review
 {{PPBF_ORG_ID}},scl_50cd34cd1d353d,drl_6a0330c66453e7,B,true,The rows as written.,,light_technical,,scaffold_needs_coach_review
-{{PPBF_ORG_ID}},scl_951d6306a29112,drl_6a0330c66453e7,C,false,"As written, the cue types mixed at random.",Random cues.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_951d6306a29112,drl_6a0330c66453e7,C,false,"As written, the clock run from a call time, as an official would.",Official clock.,light_technical,,scaffold_needs_coach_review
 {{PPBF_ORG_ID}},scl_c9be7640fda6a1,drl_0241c0c5b4dcdc,A,false,You prompt each part of the routine.,Prompted.,none,,scaffold_needs_coach_review
 {{PPBF_ORG_ID}},scl_824385d6590c26,drl_0241c0c5b4dcdc,B,true,The rows as written.,,none,,scaffold_needs_coach_review
 {{PPBF_ORG_ID}},scl_84e1633092b5d9,drl_0241c0c5b4dcdc,C,false,"As written, no prompt: the routine runs on its own.",No prompt.,none,,scaffold_needs_coach_review
 {{PPBF_ORG_ID}},scl_c017f2f2c1cafd,drl_a5db6a80e4690e,A,false,"You ask, they answer; one change only.",Coach-led.,none,,scaffold_needs_coach_review
 {{PPBF_ORG_ID}},scl_d9e98414c2296e,drl_a5db6a80e4690e,B,true,The four questions as written.,,none,,scaffold_needs_coach_review
 {{PPBF_ORG_ID}},scl_1da1725959fa99,drl_a5db6a80e4690e,C,false,"As written, they answer all four before you speak.",Athlete first.,none,,scaffold_needs_coach_review
-{{PPBF_ORG_ID}},scl_c27e94eae16e91,drl_8f398ebafd4d12,A,false,A simpler scenario named before the round: one tactical goal.,One goal.,open_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_c27e94eae16e91,drl_8f398ebafd4d12,A,false,A scenario they have trained before.,A trained scenario.,open_sparring,,scaffold_needs_coach_review
 {{PPBF_ORG_ID}},scl_bae6a2e07ea9b9,drl_8f398ebafd4d12,B,true,The line as written: a new partner and an imposed scenario.,,open_sparring,,scaffold_needs_coach_review
-{{PPBF_ORG_ID}},scl_a539b84938e71e,drl_8f398ebafd4d12,C,false,"As written, the scenario changed between rounds without warning.",Scenario changes.,open_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_a539b84938e71e,drl_8f398ebafd4d12,C,false,"As written, the scenario announced only at the bell before the round.",Announced at the bell.,open_sparring,,scaffold_needs_coach_review
 {{PPBF_ORG_ID}},scl_a93d0f8699c636,drl_74a68492b7bf0a,A,false,"Fewer rounds, or none if you do not prescribe them.",Fewer rounds.,controlled_sparring,,scaffold_needs_coach_review
 {{PPBF_ORG_ID}},scl_b026a456ffc3ff,drl_74a68492b7bf0a,B,true,The line as written.,,controlled_sparring,,scaffold_needs_coach_review
 {{PPBF_ORG_ID}},scl_95aea6ae64a52e,drl_74a68492b7bf0a,C,false,"As written, the partner recreates the failing situation every exchange.",Recreated situation.,controlled_sparring,,scaffold_needs_coach_review
-{{PPBF_ORG_ID}},scl_27ced951c2bc53,drl_5146fb0b88c856,A,false,You prompt each part; the screen and the log stay.,Prompted.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_27ced951c2bc53,drl_5146fb0b88c856,A,false,Shorter mobility; the screen and the log stay.,Shorter mobility.,none,,scaffold_needs_coach_review
 {{PPBF_ORG_ID}},scl_64a5fb244bebda,drl_5146fb0b88c856,B,true,The cool-down as written.,,none,,scaffold_needs_coach_review
-{{PPBF_ORG_ID}},scl_76551a47fc0900,drl_5146fb0b88c856,C,false,"As written, the log written without prompts, with one technical note on the hardest round.",Unprompted log.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_76551a47fc0900,drl_5146fb0b88c856,C,false,"As written, they log first, without prompts.",Logs first.,none,,scaffold_needs_coach_review
 {{PPBF_ORG_ID}},scl_98beb561d25a39,drl_5a4c1a9ba01995,A,false,You fill the sheet from the log; the athlete reads it back.,Coach fills.,none,,scaffold_needs_coach_review
 {{PPBF_ORG_ID}},scl_716631e9c71a8f,drl_5a4c1a9ba01995,B,true,The review as written.,,none,,scaffold_needs_coach_review
 {{PPBF_ORG_ID}},scl_e0859ce271d2ae,drl_5a4c1a9ba01995,C,false,"As written, the athlete fills it first and you check it.",Athlete first.,none,,scaffold_needs_coach_review

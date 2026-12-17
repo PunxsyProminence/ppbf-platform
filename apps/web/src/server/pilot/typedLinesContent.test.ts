@@ -173,7 +173,8 @@ const BT_REUSE_COUNT = 39;
 /**
  * The 19 eight-week camp pages of lane CAMP-1 (2026-12-17; App Overwatch's answer A on CAMP-1): the bout-day page rewritten
  * in place and 18 new pages (docs/content-review/camp/CAMP1_IDS.md). As with BT-1, the exception for reuse of lane W4-8
- * drills on steps they do not name is pinned below: exactly 48 steps on 16 of these pages, each at the drill's own contact level.
+ * drills on steps they do not name is pinned below: exactly 48 steps on 16 of these pages, each at the drill's own contact level
+ * or, for the weigh-in step, at its own scale level's (App Overwatch, 2026-12-17, CAMP-1).
  */
 const CAMP_PAGES = new Set([
   'wtp_00341d6779d8a3', 'wtp_04a930e185b4b4', 'wtp_138c9303388f12', 'wtp_139e12d5ddd3c4',
