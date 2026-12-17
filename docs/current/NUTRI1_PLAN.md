@@ -8,6 +8,10 @@ PROPOSED (copy or a name for Overwatch to confirm at the GO).
 
 This PR adds this one file. No code, no migration, no tests.
 
+Revised by lane NUTRI-R after the owner answered the three questions in
+section 6 (OD-2026-12-16-005). New citations in the revision were read at
+origin/main `216a2543`; the rest stand as checked at `cd02e535`.
+
 ## 0. Why, and the rules this plan is built to
 
 The gap: Jason's rule D-PK74-3 (`docs/backbone/DECISION_REGISTER.json:3510`)
@@ -37,10 +41,13 @@ Binding rules this plan applies (none is reversed; CONFLICT: none found):
   (`app/api/pilot/athlete/check-in/route.ts:63-69` lists exactly five items and
   stays five), the readiness board, a training hold or any limit. A guard test
   per PR enforces it (section 7).
-- **Long Road doses stay information and defaults.** The plan adds no dose
-  advice: the dose box is blank and holds what the person typed. It stores no
-  number a threshold could be built on (the dose is text). It does not read the
-  LR-160 table. The library text is untouched.
+- **Long Road doses stay information and defaults.** OD-2026-12-16-005 ruling 3b
+  lifts this plan's earlier lines that it adds no dose advice and does not read
+  the LR-160 table. The Long Road dose is shown beside an entry, with its source
+  named, as information and an overridable default (D-PK74-3). The stored dose
+  stays text, so no number a threshold could be built on is stored. The library
+  text is untouched. D-PK74-4 still applies: no gate, threshold, readiness band
+  or alert.
 - **The owner's own rows set what is logged, and what is not.** The nutrition
   log row (`W-PHYS-05-A`, csv line 12) has Stop_Rules "Stop/regress when generic
   diet rules, macros, calories, supplement prescriptions, or weight-class tactics
@@ -94,7 +101,7 @@ app does today at origin/main `cd02e535`.
 | 10 | Hydration note | PARTIAL | `hydration` 1-5 (`wellnessScales.ts:90`); no note text. |
 | 11 | Tolerance | MISSING | No field. |
 | 12 | Body-mass context if relevant | HAVE | Optional weight at check-in, stored as a `body_weight` observation (`src/server/pilot/athleteBodyMass.ts:108-141`; field `AthleteCheckInPanel.tsx:778`). |
-| 13 | PHYS-07 handoff | UNVERIFIED | "PHYS-07" is named only on csv line 12 ("PHYS-07 handoff if body-mass decision appears"). It is defined nowhere else in the repo (searched `docs/`, `apps/web/seed-data/`, `OWNER_DECISIONS.md`, `DECISION_REGISTER.json`). Question 3. |
+| 13 | PHYS-07 handoff | MISSING | "PHYS-07" is named only on csv line 12 ("PHYS-07 handoff if body-mass decision appears"). OD-2026-12-16-005 ruling 3a: the day's food log gets the optional line "Note for the coach about body mass"; coaches see it as typed, with no flag or alert (section 3). |
 | 14 | Supplement: product | MISSING | See the grep in section 0. |
 | 15 | Supplement: batch number | MISSING | Same. |
 | 16 | Supplement: date or dates | MISSING | Same. |
@@ -130,7 +137,7 @@ design reading of D-PK74-3; Overwatch to confirm at the GO.
 | `batch_number` | text, 0-80 chars | no | Blank is legal and stored as blank. The owner text says retain it; the app asks for it and never blocks without it. |
 | `started_on` | date | yes | Defaults to today at the gym (`gymDayIso`, as the check-in does, `athleteCheckIns.ts:179-183`). |
 | `ended_on` | date, null | no | Null means still taking. A single day is `ended_on = started_on`. Must be on or after `started_on`. |
-| `dose_text` | text, 0-120 chars | no | As entered, any words ("as on the label"). Never parsed, never numeric, never compared with the Long Road table. Starts blank: no prefill, because a prefilled dose is the app suggesting one. |
+| `dose_text` | text, 0-120 chars | no | As entered, any words ("as on the label"). Never parsed, never numeric, never compared with the Long Road table. The box starts blank. The Long Road dose is shown beside it, with its source named, as information and an overridable default: it fills the box only when the person chooses it, and they may change or clear it (OD-2026-12-16-005 ruling 3b). |
 | `timing` | one of `before`, `during`, `after`, `other`; null | no | The owner's pre / during / post. |
 | `note` | text, 0-300 chars | no | Anything the person wants kept with it. |
 | `supersedes_use_id` | text, null | system | A correction points at the entry it replaces (the body-mass pattern, section 2.2). |
@@ -152,15 +159,16 @@ health entry an athlete logs: OD-2026-10-04-006 (everyone may log; the
 organization admin keeps access), OD-2026-10-04-029 (the athlete or their coach
 may correct; the original stays on record) and OD-2026-10-12-016 (any coach of
 the gym reads, adult or youth: "Any coach all coaches coach all athletes"). Those
-rulings name body mass. They do not name supplements, so the table applies them
-to adults and leaves minors to Question 1.
+rulings name body mass. They do not name supplements. OD-2026-12-16-005 ruling 1
+applies the same pattern to supplement entries and the day's food, fluid and
+tolerance notes, for adults and for athletes under 18.
 
 | Role | Adult athlete's entries | Youth athlete's entries (under 18, or no date of birth: OD-2026-10-04-010) |
 |---|---|---|
-| Athlete | writes and reads own; corrects own | **Question 1** |
-| Coach (any coach of the athlete's gym, `access.ts:398-402`, issue #1480) | reads; corrects (athlete or their coach, OD-2026-10-04-029); does not create | **Question 1** |
-| Parent | no read (no parent surface for an adult's record; the body-mass parent route is youth-only: `app/api/pilot/parent/body-mass/route.ts:26-37`) | **Question 1** |
-| Organization admin (`organization_admin`, `admin`) | reads; does not correct (as body mass, `athleteBodyMass.ts:18-30` and `:418-422`) | **Question 1** |
+| Athlete | writes and reads own; corrects own | writes and reads own; corrects own (OD-2026-12-16-005 ruling 1) |
+| Coach (any coach of the athlete's gym, `access.ts:398-402`, issue #1480) | reads; corrects (athlete or their coach, OD-2026-10-04-029); does not create | reads; corrects; does not create (ruling 1) |
+| Parent | no read (no parent surface for an adult's record; the body-mass parent route is youth-only: `app/api/pilot/parent/body-mass/route.ts:26-37`) | linked parent reads; no write or correction (ruling 1) |
+| Organization admin (`organization_admin`, `admin`) | reads; does not correct (as body mass, `athleteBodyMass.ts:18-30` and `:418-422`) | reads; does not correct (ruling 1) |
 | Platform owner | none. `assertActorCanAccessAthlete` refuses the platform owner outright (`src/server/pilot/access.ts:385-386`), and the tier is `athlete_record` (`privacyTiers.ts:95-102`; the `deidentified_platform` tier carries no athlete ids, `:64-72`). The plan adds no platform read, no aggregate, no export. | none |
 | Board | none (no `board_aggregate` read is added) | none |
 
@@ -182,10 +190,9 @@ data on the family feed is undecided). Cycle tracking writes no audit row
 
 ### 2.3 Youth entries
 
-Decided by Jason, not here. Question 1 below. Until he answers, the supplement
-and intake-note PRs (section 5, PR 6 to 10) are not started, which is
-`AGENT_KERNEL.md`'s "OWNER DECISION REQUIRED: say so and stop". The daily-log
-PRs (1 to 5) do not depend on it. DOB-unknown counts as a minor
+Question 1 is answered: "Yes" (OD-2026-12-16-005 ruling 1). An athlete under 18
+logs their own supplements and their food, fluid and tolerance notes. Readers and
+corrections are as section 2.2. PRs 6 to 10 no longer wait on Question 1. DOB-unknown counts as a minor
 (OD-2026-10-04-010) everywhere in the code the plan adds, through `isMinor`
 (`src/lib/minorAge`, re-exported at `wallDisplay.ts:5-7`).
 
@@ -210,6 +217,7 @@ bare "I'm here" check-in is unchanged.
 | Pre / during / post intake, hydration note, tolerance | Food and supplements card (section 4), one row per athlete per gym day | five text fields, 0-200 chars each: `intake_before`, `intake_during`, `intake_after`, `hydration_note`, `tolerance_note` | yes | Words only. No calories, macros or meal plan (the owner's Stop_Rules, section 0). Table `pilot.athlete_intake_logs`, one row per athlete per gym day, so food and fluids logged across the day do not need the morning check-in's write-once-per-day shape (`athleteCheckIns.ts:185-227`). |
 | Soreness, energy, mood | already stored | | | Not asked a second time after training. A second reading would be a second meaning stored under the same column name, the defect the measures migration header names (`pilot_slice_postgres_athlete_check_in_measures_migration.sql:28-33`). |
 | Body-mass context | already stored | | | Read back beside the intake notes for the coach by date; no new column. |
+| Note for the coach about body mass | Food and supplements card, on the day's intake log | `body_mass_coach_note` text, 0-300 chars (PROPOSED name and length), on `pilot.athlete_intake_logs` | yes | The athlete's words, shown to coaches as typed. No flag or alert. OD-2026-12-16-005 ruling 3a. |
 
 After-training fields live in `pilot.athlete_session_logs` (PROPOSED), one row per
 athlete per session, keyed to `pilot.sessions (organization_id, session_id)`
@@ -245,7 +253,8 @@ when the table is empty, and refuses (rolls back) if any row is stored.
    `athlete-session-logs`: `pilot.athlete_session_logs`.
 3. `infra/azure/pilot_slice_postgres_athlete_nutrition_logs_migration.sql`, slug
    `athlete-nutrition-logs`: `pilot.athlete_supplement_uses` and
-   `pilot.athlete_intake_logs`. Blocked on Question 1.
+   `pilot.athlete_intake_logs`, with the optional coach-note column (section 3).
+   Question 1 is answered (OD-2026-12-16-005).
 
 Each new table is also added to the registries a new athlete table must join:
 the tier entry in `privacyTiers.ts` (`FIELD_TIERS`, tier `athlete_record`, as
@@ -267,7 +276,8 @@ about five changes (OD-2026-12-14-013).
 | `GET`, `POST /api/pilot/athlete/supplements` (new) | athlete, self only | list own current entries; add; correct (new row with `supersedes_use_id`). |
 | `GET /api/pilot/coach/athlete-session-logs`, `.../athlete-intake-logs`, `.../athlete-supplements` (new) | `coach`, `organization_admin`, `admin` through `assertActorCanAccessAthlete` (the gate of the coach check-in route, `coach/athlete-check-in/route.ts:55-64`) | read only, newest first, nothing derived. |
 | `POST /api/pilot/coach/athlete-supplements` (new, action `correct`) | `coach` only | corrects an entry; organization admin cannot (the body-mass split). |
-| `GET /api/pilot/parent/athlete-supplements` (new) | `parent`, linked child, youth only | **built only if Jason rules it** (Questions 1 and 2). |
+| `GET /api/pilot/parent/athlete-supplements` (new) | `parent`, linked child, youth only | read only: supplement entries and the day's food, fluid and tolerance notes (OD-2026-12-16-005 ruling 1). |
+| Parent recovery read (new; path PROPOSED in PR 11) | `parent`, linked child, youth only | read only: sleep opportunity, fatigue and the after-training log. No older check-in answer (OD-2026-12-16-005 ruling 2). |
 
 The coach check-in route needs no change: it returns the row as the reader
 returns it (`coach/athlete-check-in/route.ts:46-50`), so the two new columns go
@@ -288,9 +298,16 @@ take `athlete_id` and run the gate before any read).
   already holds effort, minutes, tag and enjoyment): a quality tap and two short
   text boxes, all optional, after the existing questions.
 - **Food and supplements** (new `components/AthleteNutritionLog.tsx`, PROPOSED
-  name, mounted beside the check-in): today's five intake boxes, and a list of
-  supplement entries with "Add" and "Fix". Blank dose box, blank batch box, no
-  suggestion list, no Long Road numbers on the screen.
+  name, mounted beside the check-in): today's five intake boxes, the optional
+  "Note for the coach about body mass", and a list of supplement entries with
+  "Add" and "Fix". The dose and batch boxes start blank. The card carries
+  nutrition education: the nutrition track's readings (`trk_2df60b2c5aec82`) and
+  the library's youth lines. Beside an entry it shows the Long Road dose, with
+  its source named, as information and an overridable default (section 2.1). For
+  an athlete under 18 the youth line shows with it. Every Long Road number on the
+  screen is labelled as the Long Road's information. OD-2026-12-16-005 rulings 3a
+  and 3b. The exact layout, wording and how the dose is chosen are PROPOSED in
+  PR 9.
 - None of these screens carries a warning, disclaimer, limit or colour for a
   value (the red mark is for a medical stop only, `CLOUD_LANE_RULES.md`).
 
@@ -306,14 +323,27 @@ band, average, "ready", comparison with a Long Road dose, count or alert, as
 `CoachWorkspace.tsx:790-794` already requires of the check-in. The existing hold
 warning behaviour is unchanged (OD-2026-10-06-024 ruling 1).
 The organization admin reads the same lists through the same gate, without "Fix".
+The day's food log also shows "Note for the coach about body mass" to coaches as
+typed, beside the intake notes and body mass, with no flag or alert
+(OD-2026-12-16-005 ruling 3a).
 
 ### 4.5 What the parent sees
 
-Nothing new, until Jason rules. Today a parent reads no check-in answer
-(`privacyTiers.ts:476-479`, "PARENTS READ NONE OF IT ... a parent view needs its
-own ruling from Jason"; `coach/athlete-check-in/route.ts:42-44`). The parent's
-existing youth-only body-mass card (`components/ParentHub.tsx:1106-1122`) is the
-place a supplement card would go if he says yes.
+OD-2026-12-16-005 answered Questions 1 and 2. A linked parent of a youth reads,
+read-only, in the Parent Hub next to the existing youth-only body-mass card
+(`components/ParentHub.tsx:1106-1122`, `/api/pilot/parent/body-mass`):
+
+- the youth's supplement entries and food, fluid and tolerance notes (ruling 1;
+  PR 10);
+- the youth's sleep opportunity, fatigue and after-training log (ruling 2;
+  PR 11).
+
+This changes "PARENTS READ NONE OF IT" (`src/server/pilot/privacyTiers.ts:511`
+and `:534` at `216a2543`; `:497` and `:520` at `a8d14e80`, as the ruling cites
+them) and the session-log tier entry (`:139-160` at `216a2543`) for these fields
+only. Parents still do not read energy, sleep hours or mood, or any other older
+check-in answer. Neither card adds a parent write or correction. An adult
+child's records give the parent nothing.
 
 ## 5. Split into build PRs
 
@@ -333,14 +363,15 @@ them.
 | 3 | Migration 2 + runner + registrations + tier and forbidden-table entries | ~290 | Opus | `athleteSessionLogs.pg.test.ts` (scale, text lengths, one row per session, cascade with the athlete, session of another athlete refused by key); `privacyTiers.test.ts` | none |
 | 4 | Server module, athlete and coach session-log routes, inventory entries | ~330 | Opus | module tests; role matrix per route (athlete, coach reaches the whole gym, org admin reads, parent 403, platform owner 403, board 403, other gym 403, deleted athlete); `apiRouteInventory.convention.test.ts` | PR 3 applied |
 | 5 | After-training card and coach "After training" list | ~170 | Opus | component tests, including "Not reported", skipping, no derived text | PR 4 |
-| 6 | Migration 3 + runner + registrations + tier entries | ~370 | Opus | `athleteNutritionLogs.pg.test.ts` (product required, batch blank legal, `ended_on >= started_on`, one successor per entry, lengths, cascade) | **Question 1** |
-| 7 | Server module and athlete routes: add, correct, read own; intake log | ~340 | Opus | module and route tests; correction keeps the original; no time window; youth path exactly as ruled; guard test that the module imports no library or dose text | PR 6 applied, Question 1 |
-| 8 | Coach and organization-admin read routes, coach correct, coach panel list | ~290 | Opus | role matrix; coach may correct, org admin may not; "Not reported"; nothing derived | PR 7 |
-| 9 | Athlete "Food and supplements" card | ~230 | Opus | component tests: blank dose, blank batch, no suggestions, no warning text | PR 7 |
-| 10 | Parent card and route | ~180 | Opus | role matrix (linked parent, youth only; adult child gets null; unlinked parent 403) | **Questions 1 and 2**; skipped if he says no |
+| 6 | Migration 3 + runner + registrations + tier entries, with the optional coach-note column | ~380 | Opus | `athleteNutritionLogs.pg.test.ts` (product required, batch blank legal, `ended_on >= started_on`, one successor per entry, lengths, cascade, coach note optional and stored as typed) | none |
+| 7 | Server module and athlete routes: add, correct, read own; intake log with the coach note | ~350 | Opus | module and route tests; correction keeps the original; no time window; youth path as OD-2026-12-16-005 ruling 1; coach note round trip; guard test that the module imports no library or dose text | PR 6 applied |
+| 8 | Coach and organization-admin read routes, coach correct, coach panel list with the coach note | ~300 | Opus | role matrix; coach may correct, org admin may not; "Not reported"; coach note shown as typed; nothing derived | PR 7 |
+| 9 | Athlete "Food and supplements" card: coach-note box; nutrition education (track readings, library youth lines); the Long Road dose beside an entry as information and an overridable default | ~390 | Opus | component tests: blank dose, blank batch, optional coach note, source named, youth line with the dose for an athlete under 18, default fills only when chosen and can be changed or cleared, no comparison or warning text; the section 7 guards | PR 7 |
+| 10 | Parent supplement and food-notes card and route, read only | ~180 | Opus | role matrix (linked parent, youth only; adult child gets null; unlinked parent 403); no parent write | PR 7 |
+| 11 | Parent recovery card and route: sleep opportunity, fatigue, after-training log; `privacyTiers.ts` for these fields only | ~250 | Opus | role matrix as PR 10; energy, sleep hours and mood absent from the response; nothing derived; "Owner's staging check" steps | PRs 2 and 4 (both on main) |
 
-Release grouping follows OD-2026-12-14-013: PRs 1-2, then 3-5, then 6-9 (and 10
-if ruled) go out as separate small releases, each migration applied to
+Release grouping follows OD-2026-12-14-013: PRs 1-2, then 3-5, then 6-10, with
+11 whenever it is ready (it waits only on PRs 2 and 4), go out as separate small releases, each migration applied to
 production before the code that reads it, by App Overwatch.
 
 Collisions: at origin/main `cd02e535` none of the nine open non-bot PRs lists
@@ -350,7 +381,7 @@ a file this plan names (checked the first 100 files of each against
 files take one line each from every migration or route PR; each PR merges
 origin/main in before READY-FOR-MERGE-CHECK and keeps both sides.
 
-## 6. Questions for Jason
+## 6. Questions for Jason (answered 2026-12-16, OD-2026-12-16-005)
 
 Searched by subject and by other wordings before writing: in
 `docs/current/OWNER_DECISIONS.md` and `docs/backbone/DECISION_REGISTER.json`,
@@ -366,46 +397,20 @@ detail" (OD-2026-10-17-023, -035); that the platform owner reads nothing
 The nearest rulings on youth nutrition (`OWNER_DECISIONS.md:8113`, "youth content
 and nutrition are all IN scope, as evidence-tiered information and overridable
 defaults. Coaches, parents and leadership decide") say what the library may
-contain, not who may log or read a youth's supplement entry.
+contain, not who may log or read a youth's supplement entry. All three
+questions below are answered; the answers are applied in sections 0 to 5.
 
 ---
 
-QUESTION FOR Jason: May an athlete under 18 log their own supplement use and food notes, and who reads those entries?
-
-Official form (supplement entries and the day's food, fluid and tolerance notes, D-PK74-3):
-- **A (Recommended): Same as body mass.** The youth logs their own. Any coach of the gym, linked parents and the organization admin read them. The athlete or a coach may correct an entry, and the original stays. No new limit, warning or gate for minors. Why first: it matches OD-2026-10-04-006, OD-2026-10-04-029 and OD-2026-10-12-016 and adds no restriction (the "no new warnings, gates or disclaimers" rule).
-- B: The youth logs their own. Coaches and the organization admin read; parents do not (as every check-in answer today). Context, not a ruling: a coach-recorded skinfold result is shown to coaches and the organization admin only, today (decision D31 under OD-2026-12-14-003, PR #2712; an App Overwatch call, not Jason's).
-- C: A coach logs for the youth; the youth cannot enter.
-
-Plain English: Can a kid write down which supplements they take and what they ate around training, and who gets to see it? A is "treat it like their weight": the kid writes it, any coach in the gym, their parents and the gym admin can see it. B is the same without the parents. C is coaches write it, kids do not.
-
-Checked, not answered in: `docs/current/OWNER_DECISIONS.md` (searched supplement, nutrition, youth, minor, body mass; OD-2026-10-04-006, -016, -029, OD-2026-10-12-016 rule on body mass only; OD-2026-10-06-023 on deletion; B7 sign-offs at `:8624-8632` rule the log fields, not who reads), `docs/backbone/DECISION_REGISTER.json` (D-PK74-3, D-PK74-4), `docs/current/CLOUD_LANE_RULES.md`, `src/server/pilot/privacyTiers.ts`, `src/server/pilot/athleteMinorLimits.ts`, my brief.
+**Q1, answered.** May an athlete under 18 log their own supplement use and food notes, and who reads those entries? Answer: "Yes" (OD-2026-12-16-005 ruling 1; option A, like body mass, was recommended). Applied in sections 2.2, 2.3 and 4.5.
 
 ---
 
-QUESTION FOR Jason: Should a linked parent be able to see a youth's new recovery fields (sleep opportunity, fatigue, and the after-training log)?
-
-Official form:
-- **A (Recommended): No parent view for now.** The same as every check-in answer today. The new fields are read by the athlete, any coach of the gym and the organization admin.
-- B: Yes, read-only, for a youth only, in the Parent Hub next to body mass.
-- C: Parents see only the athlete's own words from the after-training log, not the numbers.
-
-Plain English: Parents cannot see their child's daily check-in answers today. Keep it that way for the new questions, or open a parent window?
-
-Checked, not answered in: `OWNER_DECISIONS.md` (parent with check-in, wellness, sleep: OD-2026-10-12-007 is what a parent types about their own child, not what they read; OD-2026-10-17-023 and -035 rule the check-in items, not a parent read), `privacyTiers.ts:476-479` ("Overwatch QD2, 2026-10-17 ... a parent view needs its own ruling from Jason": Overwatch's call, not Jason's ruling), `coach/athlete-check-in/route.ts:42-44`, `DECISION_REGISTER.json` (D-PK74-4), my brief.
+**Q2, answered.** Should a linked parent be able to see a youth's new recovery fields (sleep opportunity, fatigue, and the after-training log)? Answer: "Yes" (OD-2026-12-16-005 ruling 2: read-only, youth only, in the Parent Hub next to body mass; this went against the recommended A, at the cost of one more build PR, PR 11). Applied in sections 4.2, 4.5 and 5.
 
 ---
 
-QUESTION FOR Jason: What should "PHYS-07 handoff" mean inside the app's nutrition log?
-
-Official form:
-- **A (Recommended): Nothing extra.** The log already shows the athlete's body mass beside the intake notes, and a coach reads both. No handoff field.
-- B: One optional line, "Note for the coach about body mass", on the day's intake log, shown to coaches as typed. No flag, no alert.
-- C: Something else (say in Other).
-
-Plain English: The owner's food log ends with "PHYS-07 handoff if body-mass decision appears". I cannot find what PHYS-07 is in the repo. Should the app just show weight next to the food notes, or give the athlete a line to leave the coach a note about weight?
-
-Checked, not answered in: `seed_training_tracks.csv:12` (the only place "PHYS-07" appears), `docs/` and `apps/web/seed-data/` (no definition), `OWNER_DECISIONS.md` and `DECISION_REGISTER.json` (no PHYS-07 or handoff ruling), `OD-2026-10-10-005` ruling 3 (no new flags), my brief. UNVERIFIED: whether PHYS-07 is a weight-cut skill family, a coach-review step or something else.
+**Q3, answered.** What should "PHYS-07 handoff" mean inside the app's nutrition log? Answer: "However we need to do it to get nutritional education and eadvise into the app" (OD-2026-12-16-005 rulings 3a and 3b: the optional coach-note line, and nutrition education with the Long Road dose as information and an overridable default). Applied in sections 0, 1, 2.1, 3 and 4.3.
 
 ## 7. Guards that keep the log from judging
 
@@ -419,7 +424,13 @@ Each build PR ships the guard that applies, modelled on `cycleTrackingAthleteOnl
 - No response from a new route has a band, score, average, count of entries, flag
   or "ready" key (asserted on the JSON keys).
 - The supplement and intake modules import nothing from the shadow library or the
-  Long Road text, so a dose is never compared with anything.
+  Long Road text, so a dose is never compared with anything. The card's Long Road
+  information (PR 9) reaches the screen by its own read-only path, not through
+  those modules.
+- Every Long Road dose shown on a screen is labelled as information, with its
+  source named, and is never compared with the dose entered: no "over", "under",
+  colour, threshold, gate, readiness band or alert. The default stays
+  overridable (OD-2026-12-16-005 ruling 3b).
 - Role matrix tests per route (section 5).
 
 Existing readers of the old columns are not touched: MVP-09 reads sleep, energy,
