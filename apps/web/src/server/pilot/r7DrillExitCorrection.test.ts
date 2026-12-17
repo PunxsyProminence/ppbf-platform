@@ -17,11 +17,11 @@ import { readCsv } from './contentImport/csv';
 //   5. Row count, names, contact levels and requires_coach_authorization are as on main.
 
 const DRAFT_MARK = 'AI draft, lane R7, 2026-11-30 (OD-2026-11-29-002 R7 Q1; OD-2026-11-15-011)';
-// Lane N72 batch 3 (2026-12-17; App Overwatch's answer A on #2833): its 68 drills meet R7's shape in full and carry
-// N72's own draft mark instead of R7's. They are found by that mark and pinned by count and an id fingerprint.
+// Lane N72 batches 3 and 2 (2026-12-17; App Overwatch's answer A on #2833): its 68 + 77 drills meet R7's shape in full
+// and carry N72's own draft mark instead of R7's. They are found by that mark and pinned by count and an id fingerprint.
 const N72_DRILL_MARK = 'AI draft, lane N72 (written by ChatGPT, applied and checked by Claude), 2026-12-16 (OD-2026-11-19-030; OD-2026-11-20-001 OW27-09; OD-2026-11-15-011)';
-const N72_COUNT = 68;
-const N72_IDS_SHA = 'b98a3f5025112e2d';
+const N72_COUNT = 68 + 77;
+const N72_IDS_SHA = '15d22da4ad191bf9';
 const APPROVAL = /^Jason \d{4}-\d{2}-\d{2} \(OD-/;
 const LIBRARY = path.resolve(__dirname, '../../../seed-data/drill-library/seed_drill_library.csv');
 const COACH_SENTENCE = "The count is a suggestion for the coach to change.";

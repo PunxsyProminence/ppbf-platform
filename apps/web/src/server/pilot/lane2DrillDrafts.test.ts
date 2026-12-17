@@ -28,8 +28,8 @@ import { readCsv } from './contentImport/csv';
 
 const DRAFT_MARK = 'AI draft, lane L2b, 2026-11-16 (OD-2026-11-15-002 ruling 2)';
 const R7_DRAFT_MARK = 'AI draft, lane R7, 2026-11-30 (OD-2026-11-29-002 R7 Q1; OD-2026-11-15-011)';
-// Lane N72 batch 3 (2026-12-17; App Overwatch's answer A on #2833): 68 new drills with stage keys, so they are lane-2
-// drills here and meet every L2b shape rule in full. They carry N72's own draft mark on every drafted field.
+// Lane N72 batches 3 and 2 (2026-12-17; App Overwatch's answer A on #2833): 68 + 77 new drills with stage keys, so
+// they are lane-2 drills here and meet every L2b shape rule in full. They carry N72's own draft mark on every drafted field.
 const N72_DRILL_MARK = 'AI draft, lane N72 (written by ChatGPT, applied and checked by Claude), 2026-12-16 (OD-2026-11-19-030; OD-2026-11-20-001 OW27-09; OD-2026-11-15-011)';
 const N72_PROVENANCE = 'COACHING-CRAFT DRAFT — no directly relevant research retrieved; REQUIRES FLOOR VALIDATION';
 const APPROVAL = /^Jason \d{4}-\d{2}-\d{2} \(OD-/;
@@ -80,8 +80,8 @@ function checkLabel(where: string, label: Label | undefined, problems: string[])
 }
 
 describe('lane-2 drill drafts (lane L2b)', () => {
-  it('finds the 256 frozen lane-2 drills with their contact levels as frozen, lane N72\'s 68 as drafted, and no coach-authorization flag', () => {
-    expect(lane2).toHaveLength(256 + 68);
+  it('finds the 256 frozen lane-2 drills with their contact levels as frozen, lane N72\'s 145 as drafted, and no coach-authorization flag', () => {
+    expect(lane2).toHaveLength(256 + 68 + 77);
     const tally = (list: Row[]) => {
       const contact: Record<string, number> = {};
       for (const row of list) contact[row.contact_level] = (contact[row.contact_level] ?? 0) + 1;
@@ -93,9 +93,9 @@ describe('lane-2 drill drafts (lane L2b)', () => {
     expect(new Set(frozen.map((row) => row.field_provenance))).toEqual(new Set(['Long Road practice', 'PPBF owner-authored']));
     const n72 = lane2.filter((row) => n72Ids.has(row.drill_id));
     expect(n72).toHaveLength(n72Ids.size);
-    expect(n72).toHaveLength(68);
-    expect(crypto.createHash('sha256').update(n72.map((row) => row.drill_id).sort().join('\n')).digest('hex').slice(0, 16)).toBe('b98a3f5025112e2d');
-    expect(tally(n72)).toEqual({ none: 47, light_technical: 18, controlled_sparring: 2, open_sparring: 1 });
+    expect(n72).toHaveLength(68 + 77);
+    expect(crypto.createHash('sha256').update(n72.map((row) => row.drill_id).sort().join('\n')).digest('hex').slice(0, 16)).toBe('15d22da4ad191bf9');
+    expect(tally(n72)).toEqual({ none: 117, light_technical: 20, controlled_sparring: 6, open_sparring: 2 });
     expect(new Set(n72.map((row) => row.field_provenance))).toEqual(new Set([N72_PROVENANCE]));
     expect(lane2.filter((row) => row.requires_coach_authorization !== 'false')).toEqual([]);
   });
@@ -199,11 +199,11 @@ describe('lane-2 drill drafts (lane L2b)', () => {
       purpose: 173, target_behavior: 167, difficulty: 222, category: 1, standard_setup: 125, execution: 158, what_good_looks_like: 231,
       scale_levels: 256, stop_rules: 244, 'stop_rules.rule_kind': 12, cues: 152,
     });
-    // Lane N72 batch 3 drafted every field of its 68 drills.
+    // Lane N72 batches 3 and 2 drafted every field of their 68 + 77 drills.
     const N72_FIELDS = [
       'name', 'category', 'contact_level', 'difficulty', 'equipment_needed', 'purpose', 'target_behavior', 'standard_setup', 'execution',
       'what_good_looks_like', 'exit_condition', 'correction_path', 'scale_levels', 'stop_rules', 'cues',
     ];
-    expect(n72Drafted).toEqual(Object.fromEntries(N72_FIELDS.map((field) => [field, 68])));
+    expect(n72Drafted).toEqual(Object.fromEntries(N72_FIELDS.map((field) => [field, 68 + 77])));
   });
 });

@@ -509,7 +509,7 @@ describe('the committed youth + recreational rows', () => {
   const DRAFT = 'AI draft, lane YR, 2026-11-17 (OD-2026-11-17-001)';
   const DRAFTED = ['session_type', 'difficulty', 'duration_minutes', 'intent'];
 
-  it('carry 43 drafted cells, each filled and labelled with the draft marker: 41 INFERRED, 2 durations UNVERIFIED (order of basis 2)', () => {
+  it('carry 38 drafted cells, each filled and labelled with the draft marker: 37 INFERRED, 1 duration UNVERIFIED (order of basis 2)', () => {
     const drafted = templates.flatMap((row) => {
       const labels = JSON.parse(row.field_labels) as Record<string, { status?: string; draft?: string; basis?: string; sources?: string[] }>;
       return DRAFTED.filter((field) => labels[field]?.draft).map((field) => ({ row, field, label: labels[field] }));
@@ -531,38 +531,57 @@ describe('the committed youth + recreational rows', () => {
         ...Y48_NEW.flatMap((id) => DRAFTED.map((field) => `${id} ${field}`)),
       ].sort());
     drafted.splice(0, drafted.length, ...drafted.filter(({ label }) => !label.draft?.startsWith(Y48)));
-    // Lane N72 (2026-12-17, batch 3) rewrote the intent of four written pages and the length of two owner sessions
-    // under its own mark; not this lane's drafts of blank cells either, and exactly these six.
+    // Lane N72 (2026-12-17, batches 3 and 2) rewrote written pages' intents and session lengths under its own mark;
+    // not this lane's drafts of blank cells either, and exactly these 20.
     const N72 = 'AI draft, lane N72';
     const N72_D = 'AI draft, lane N72 (written by ChatGPT, applied and checked by Claude), 2026-12-16 (OD-2026-11-20-001 OW27-09; OD-2026-11-15-011)';
     const n72Drafted = drafted.filter(({ label }) => label.draft?.startsWith(N72));
     expect(n72Drafted.map(({ row, field }) => `${row.template_id} ${field}`).sort()).toEqual([
+      'wtp_0053dde5c924db duration_minutes',
+      'wtp_0053dde5c924db intent',
       'wtp_01de3f48606d4c intent',
       'wtp_080c41583b3757 duration_minutes',
       'wtp_080c41583b3757 intent',
+      'wtp_151338565aea69 intent',
+      'wtp_1696a57348cd45 intent',
       'wtp_7069f515b9b84e intent',
+      'wtp_840621865a088d duration_minutes',
+      'wtp_9e9710b7ff5736 duration_minutes',
+      'wtp_9e9710b7ff5736 intent',
+      'wtp_9fbf7f8edf5016 intent',
+      'wtp_b314d9a0582d20 duration_minutes',
+      'wtp_b314d9a0582d20 intent',
+      'wtp_c5d6897640434c duration_minutes',
+      'wtp_c5d6897640434c intent',
       'wtp_da83ce464ffa96 duration_minutes',
       'wtp_da83ce464ffa96 intent',
+      'wtp_f2488df4fa331a duration_minutes',
+      'wtp_f2488df4fa331a intent',
     ]);
     expect(n72Drafted.every(({ label }) => label.draft === N72_D)).toBe(true);
     drafted.splice(0, drafted.length, ...drafted.filter(({ label }) => !label.draft?.startsWith(N72)));
     const byField = (field: string) => drafted.filter((entry) => entry.field === field).length;
-    expect([drafted.length, byField('session_type'), byField('difficulty'), byField('duration_minutes'), byField('intent')]).toEqual([43, 17, 17, 7, 2]);
+    expect([drafted.length, byField('session_type'), byField('difficulty'), byField('duration_minutes'), byField('intent')]).toEqual([38, 17, 17, 3, 1]);
     // A duration from the same document's matching sheet, not the template's own content, is UNVERIFIED.
-    const UNVERIFIED = new Map([['wtp_4b192f174699bc', '60'], ['wtp_c5d6897640434c', '120']]);
+    // The duration of wtp_c5d6897640434c is now lane N72's.
+    const UNVERIFIED = new Map([['wtp_4b192f174699bc', '60']]);
     for (const { row, field, label } of drafted) {
       const fromSheet = field === 'duration_minutes' && UNVERIFIED.has(row.template_id);
       expect({ id: row.template_id, field, value: row[field] !== '', status: label.status, draft: label.draft, basis: Boolean(label.basis), sources: (label.sources ?? []).length > 0 })
         .toEqual({ id: row.template_id, field, value: true, status: fromSheet ? 'UNVERIFIED' : 'INFERRED', draft: DRAFT, basis: true, sources: true });
       if (fromSheet) expect(row[field]).toBe(UNVERIFIED.get(row.template_id));
     }
-    expect(drafted.filter(({ label }) => label.status === 'UNVERIFIED')).toHaveLength(2);
+    expect(drafted.filter(({ label }) => label.status === 'UNVERIFIED')).toHaveLength(1);
     // Its own record's DOC-027 owner passage, "Base 60 Minute Session Template", is its basis (Overwatch, Q2).
     expect(templates.find((row) => row.template_id === 'wtp_151338565aea69')?.duration_minutes).toBe('60');
     // Difficulty goes by the lowest stage served, not by a template's name.
     for (const id of ['wtp_1696a57348cd45', 'wtp_16acacbeaa1eeb']) expect(templates.find((row) => row.template_id === id)?.difficulty).toBe('intermediate');
-    // A written value is never drafted over: the ~10-minute circuit keeps its 10.
-    expect(templates.find((row) => row.template_id === 'wtp_b314d9a0582d20')?.duration_minutes).toBe('10');
+    // Lane YR never drafts over a written value; lane N72 batch 2 rewrote the circuit's duration, keeping the owner's 10 in its basis.
+    const circuit = templates.find((row) => row.template_id === 'wtp_b314d9a0582d20');
+    expect(circuit?.duration_minutes).toBe('14');
+    const circuitLabel = JSON.parse(circuit?.field_labels ?? '{}').duration_minutes;
+    expect(circuitLabel?.draft).toBe(N72_D);
+    expect(circuitLabel?.basis).toContain("the owner's value was '10'");
   });
 
   const HW_TRACK = 'trk_55480ac4429113';
