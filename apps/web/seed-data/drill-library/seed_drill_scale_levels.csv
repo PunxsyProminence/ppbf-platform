@@ -1925,7 +1925,7 @@ organization_id,scale_id,drill_id,scale_level,is_starting_point,demand_descripti
 {{PPBF_ORG_ID}},scl_d46fe9a5528ad6,drl_683b8d0b43ce8f,A,false,Coach-led preparation at reduced pace,One instruction at a time,none,,scaffold_needs_coach_review
 {{PPBF_ORG_ID}},scl_e4e430339cb047,drl_683b8d0b43ce8f,B,true,Complete the established preparation routine,Maintain consistent movement quality,none,,scaffold_needs_coach_review
 {{PPBF_ORG_ID}},scl_cf696b011f7310,drl_683b8d0b43ce8f,C,false,Complete the routine independently,No reminders during the mental rehearsal,none,,scaffold_needs_coach_review
-{{PPBF_ORG_ID}},scl_8318fd726b0dab,drl_f3adb26212e665,A,false,Non-contact competition routine rehearsal,Coach prompts the athlete through each stage,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_8318fd726b0dab,drl_f3adb26212e665,A,false,"Shortened competition routine at reduced pace, coach-led at each stage",Coach prompts the athlete through each stage,open_sparring,,scaffold_needs_coach_review
 {{PPBF_ORG_ID}},scl_d00ac0040aa2fd,drl_f3adb26212e665,B,true,Coach-directed competition routine,Follow the assigned role and corner procedure,open_sparring,,scaffold_needs_coach_review
 {{PPBF_ORG_ID}},scl_af3bf9fd6c0a91,drl_f3adb26212e665,C,false,Independent routine and structured self-review,Athlete identifies observations before receiving coach feedback,open_sparring,,scaffold_needs_coach_review
 {{PPBF_ORG_ID}},scl_1d854d4463f5d6,drl_cf182106c323fd,A,false,Unloaded stationary rehearsal,Reset after every repetition,none,,scaffold_needs_coach_review
