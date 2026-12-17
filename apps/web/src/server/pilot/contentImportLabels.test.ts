@@ -170,7 +170,7 @@ describe('a package without the label columns hashes exactly as before they exis
     const committed = datasetUnits(dataset, baseline);
     const units = [...committed.values()].filter(isUnlabelled);
     // Lane R7 labelled every drill's exit and correction cells, so no drill is unlabelled any more.
-    // Lane N72 batch 1 labelled the last twelve unlabelled templates, so check them as they stood before it.
+    // Lane N72 batch 1 labelled the last twelve unlabelled templates, so check them with their three label cells blanked.
     if (name === 'workout-templates') {
       const n72Units = [...committed.entries()]
         .filter(([key]) => LANE_N72_PAGES.includes(key))
