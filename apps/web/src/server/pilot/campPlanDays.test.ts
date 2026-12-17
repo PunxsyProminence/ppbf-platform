@@ -111,7 +111,7 @@ describe('the Eight-week camp (lane CAMP-1, committed rows)', () => {
     }
   });
 
-  it('links every step to a current drill of the track\'s stages, at no less contact, a live step without volume', () => {
+  it('links every step to a current drill of the track\'s stages, below its drill only at its own level\'s contact, a live step without volume', () => {
     const steps = [...NEW_PAGES, BOUT].flatMap((id) => stepsOf(id));
     expect(steps).toHaveLength(161);
     for (const step of steps) {

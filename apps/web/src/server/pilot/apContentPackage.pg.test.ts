@@ -4,8 +4,8 @@
 // lane YR's youth and recreational rows.
 //
 // What this pins, each a way adding the 66 templates, 14 tracks, 16 blocks and
-// 498 block sessions could have gone wrong (lane P1CONTENT-1 has since made them
-// 81 templates and 745 block sessions; the counts are pinned below):
+// 498 block sessions could have gone wrong (lanes P1CONTENT-1 and CAMP-1 have since made
+// them 99 templates and 800 block sessions; the counts are pinned below):
 //   - lane AP's rows are the only new ones (counted from the files); every
 //     template, track, script and drill from before stays unchanged;
 //   - a Backbone JSON cell is stored as written, the block weeks the Backbone
@@ -268,10 +268,11 @@ describe('the amateur and pro content added to a gym that has everything before 
 
   it('plans only lane AP as new, and every template, track, script and drill from before unchanged', async () => {
     // 81 since P1CONTENT-1 PR d and its follow-up added 15 Phase 1 pages to this track's templates (backbone-export-amateur-pro.test.ts).
-    expect([apTemplateIds.size, apTrackIds.size]).toEqual([81, 14]);
+    // 99 since lane CAMP-1 (2026-12-17; App Overwatch's answer A on CAMP-1) added the eight-week camp's 18 new pages.
+    expect([apTemplateIds.size, apTrackIds.size]).toEqual([99, 14]);
     const result = await plan(ORG, admin, committed);
     expect(result.blocking).toEqual([]);
-    expect(result.counts['workout-templates']).toEqual({ new: 81, new_version: 0, unchanged: otherTemplates.length, absent: 0, reject: 0 });
+    expect(result.counts['workout-templates']).toEqual({ new: 99, new_version: 0, unchanged: otherTemplates.length, absent: 0, reject: 0 });
     expect(result.counts['training-tracks']).toEqual({ new: 14, new_version: 0, unchanged: otherTracks.length, absent: 0, reject: 0 });
     expect(result.counts['session-scripts']).toEqual(expect.objectContaining({ new: 0, new_version: 0, absent: 0, reject: 0 }));
     expect(result.counts['session-scripts']?.unchanged).toBe(rowsOf(committed[SCRIPTS_CSV]).length);
@@ -312,7 +313,10 @@ describe('the amateur and pro content added to a gym that has everything before 
       `select day from pilot.track_block_sessions where organization_id = $1 and track_id = 'trk_a5e16184502c0f'`,
       [ORG],
     );
-    expect(boutDay.rows).toEqual([{ day: '1 (bout day)' }]);
+    // Lane CAMP-1 (2026-12-17; App Overwatch's answer A on CAMP-1) replaced the track's one plan row with 56 (8 weeks of 7 days);
+    // its bout day is still the one row kept as written.
+    expect(boutDay.rows).toHaveLength(56);
+    expect(boutDay.rows.filter((row) => row.day === '1 (bout day)')).toEqual([{ day: '1 (bout day)' }]);
 
     const again = await plan(ORG, admin, committed);
     expect(again.blocking).toEqual([]);
