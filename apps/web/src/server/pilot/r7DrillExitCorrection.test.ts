@@ -22,6 +22,11 @@ const DRAFT_MARK = 'AI draft, lane R7, 2026-11-30 (OD-2026-11-29-002 R7 Q1; OD-2
 const N72_DRILL_MARK = 'AI draft, lane N72 (written by ChatGPT, applied and checked by Claude), 2026-12-16 (OD-2026-11-19-030; OD-2026-11-20-001 OW27-09; OD-2026-11-15-011)';
 const N72_COUNT = 68 + 77;
 const N72_IDS_SHA = '15d22da4ad191bf9';
+// Lane BT-1 (2026-12-17; App Overwatch's answer A on BT-1 and #2833): its 12 drills meet R7's shape in full.
+// Only the row count and the draft mark change; the new ids are pinned by count and fingerprint.
+const BT_DRILL_MARK = 'AI draft, lane BT, 2026-12-16 (OD-2026-11-19-030; OD-2026-11-20-001 OW27-09; OD-2026-09-18-001; BT-RULINGS-1 R12; OD-2026-11-15-011)';
+const BT_COUNT = 12;
+const BT_IDS_SHA = '5c9683a3fb7f074f';
 const APPROVAL = /^Jason \d{4}-\d{2}-\d{2} \(OD-/;
 const LIBRARY = path.resolve(__dirname, '../../../seed-data/drill-library/seed_drill_library.csv');
 const COACH_SENTENCE = "The count is a suggestion for the coach to change.";
@@ -105,6 +110,12 @@ type Label = { status?: unknown; sources?: unknown; draft?: unknown };
 const table = readCsv(fs.readFileSync(LIBRARY, 'utf8'));
 expect(table.problems).toEqual([]);
 const rows: Row[] = table.records.map(({ cells }) => Object.fromEntries(table.header.map((name, i) => [name, cells[i] ?? ''])));
+const btIds = new Set(
+  rows
+    .filter((row) => row.field_labels !== '')
+    .filter((row) => Object.values(JSON.parse(row.field_labels) as Record<string, Label>).some((label) => label?.draft === BT_DRILL_MARK))
+    .map((row) => row.drill_id),
+);
 const n72Ids = new Set(
   rows
     .filter((row) => row.field_labels !== '')
@@ -166,11 +177,13 @@ describe('R7 drafted exit conditions and correction paths', () => {
     expect(checked).toBe(24);
   });
 
-  it('leaves the row count, names, contact levels and coach-authorization flags of the 583 drills before lane N72 as on main', () => {
-    expect(rows).toHaveLength(583 + N72_COUNT);
+  it('leaves the row count, names, contact levels and coach-authorization flags of the 583 drills before lanes N72 and BT-1 as on main, and pins both new sets of ids', () => {
+    expect(rows).toHaveLength(583 + N72_COUNT + BT_COUNT);
     expect(n72Ids.size).toBe(N72_COUNT);
     expect(sha([...n72Ids].sort().join('\n'))).toBe(N72_IDS_SHA);
-    const identity = rows.filter((row) => !n72Ids.has(row.drill_id)).map((row) => `${row.drill_id}|${row.name}|${row.contact_level}|${row.requires_coach_authorization}`).join('\n');
+    expect(btIds.size).toBe(BT_COUNT);
+    expect(sha([...btIds].sort().join('\n'))).toBe(BT_IDS_SHA);
+    const identity = rows.filter((row) => !n72Ids.has(row.drill_id) && !btIds.has(row.drill_id)).map((row) => `${row.drill_id}|${row.name}|${row.contact_level}|${row.requires_coach_authorization}`).join('\n');
     expect(sha(identity)).toBe(IDENTITY_HASH);
   });
 
@@ -189,7 +202,7 @@ describe('R7 drafted exit conditions and correction paths', () => {
         if (!drafted(row, column)) continue;
         const label = labels[column];
         expect({ id: row.drill_id, column, has: label !== undefined }).toEqual({ id: row.drill_id, column, has: true });
-        expect(label.draft).toBe(n72Ids.has(row.drill_id) ? N72_DRILL_MARK : DRAFT_MARK);
+        expect(label.draft).toBe(btIds.has(row.drill_id) ? BT_DRILL_MARK : n72Ids.has(row.drill_id) ? N72_DRILL_MARK : DRAFT_MARK);
         expect(['INFERRED', 'UNVERIFIED']).toContain(label.status);
         const sources = label.sources as string[];
         if (label.status === 'INFERRED') expect(sources.length).toBeGreaterThan(0);

@@ -352,6 +352,23 @@ function withoutLaneN72(files: Record<string, string>): Record<string, string> {
 const CONTENT1_DRAFT = 'AI draft, lane CONTENT-1';
 const P1CONTENT_DRAFT = 'AI draft, lane P1CONTENT-1';
 /**
+ * Lane BT-1 (2026-12-17; App Overwatch's answer A on BT-1) rewrote these 14 Block Templates pages in place.
+ * Nine reuse lane W4-8 drills as the lane's own choice. Their items labels carry BT's mark and no drill_id label.
+ * Strip them as for Y48-1, pinning the nine linked pages apart from the full set of rewritten pages.
+ */
+const BT_DRAFT = 'AI draft, lane BT';
+const BT_PAGES = [
+  'wtp_4d509fa48087ab', 'wtp_52f7e4342df818', 'wtp_53b2fb2632b55b', 'wtp_66e85b0fc287ea',
+  'wtp_7db7ce1a5c11d8', 'wtp_9cd67911f6c526', 'wtp_a6af9b142437ca', 'wtp_a7b1f9ac59530e',
+  'wtp_b368e0355b3bbb', 'wtp_bdb23cdf150b86', 'wtp_ca384cb3b5581a', 'wtp_d6eb362e8eca13',
+  'wtp_f581f36db0076e', 'wtp_fe550473f8a412',
+];
+const BT_REUSE_PAGES = [
+  'wtp_4d509fa48087ab', 'wtp_52f7e4342df818', 'wtp_53b2fb2632b55b', 'wtp_a6af9b142437ca',
+  'wtp_b368e0355b3bbb', 'wtp_bdb23cdf150b86', 'wtp_d6eb362e8eca13', 'wtp_f581f36db0076e',
+  'wtp_fe550473f8a412',
+];
+/**
  * The P1CONTENT-1 pages whose lane W4-8 (and lane HW) links are the lane's own choice, new pages and rewrites alike:
  * exactly PR a's four rewrites (#2748) joined with the 24 of PR d and its part 2 (the new ones mapped in
  * docs/content-review/phase1/PHASE1_PAGES_D_IDS.md; NEW_PAGES and REWRITTEN in phase1PagesD.test.ts).
@@ -419,7 +436,7 @@ function withoutLaneW48(files: Record<string, string>): Record<string, string> {
   const isRewrite = (labels: { items?: { draft?: unknown; drill_id?: unknown } }) => {
     const draft = String(labels.items?.draft ?? '');
     return draft.startsWith(CONTENT1_DRAFT) || (draft.startsWith(P1CONTENT_DRAFT) && labels.items?.drill_id === undefined)
-      || draft.startsWith(Y48_DRAFT);
+      || draft.startsWith(Y48_DRAFT) || draft.startsWith(BT_DRAFT);
   };
   const content1Templates = new Set(rowsOf(files[TEMPLATES_CSV])
     .filter((row) => isRewrite(JSON.parse(row.field_labels || '{}')))
@@ -433,6 +450,15 @@ function withoutLaneW48(files: Record<string, string>): Record<string, string> {
     throw new Error(`Y48-1 pages stripped the lane's way: ${y48Matched.join(', ')}; expected ${Y48_PAGES.join(', ')}`);
   }
   const linkedTemplates = new Set(rowsOf(files[ITEMS_CSV]).filter((row) => laneDrills.has(row.drill_id)).map((row) => row.template_id));
+  const btMarked = [...content1Templates].filter((id) => String(JSON.parse(rowsOf(files[TEMPLATES_CSV]).find((row) => row.template_id === id)!.field_labels).items?.draft ?? '').startsWith(BT_DRAFT)).sort();
+  if (JSON.stringify(btMarked) !== JSON.stringify(BT_PAGES)) {
+    throw new Error(`BT-1 marked pages: ${btMarked.join(', ')}; expected ${BT_PAGES.join(', ')}`);
+  }
+  // Five of the rewritten pages do not reuse the lane's drills; only the nine linked pages belong in this pin.
+  const btMatched = btMarked.filter((id) => linkedTemplates.has(id));
+  if (JSON.stringify(btMatched) !== JSON.stringify(BT_REUSE_PAGES)) {
+    throw new Error(`BT-1 pages stripped the lane's way: ${btMatched.join(', ')}; expected ${BT_REUSE_PAGES.join(', ')}`);
+  }
   const unlabelled = (row: Row): Row => {
     if (!linkedTemplates.has(row.template_id)) return row;
     const labels = JSON.parse(row.field_labels);
@@ -520,9 +546,10 @@ describe('FT1 content added to a loaded library', () => {
     // in its labels, which the "before" files leave out, so it plans as a new version (App Overwatch's answer A on #2295). Counted from the CSV.
     // + 68: lane N72 batch 3's drills (2026-12-17), new library rows with stage keys.
     // + 77: lane N72 batch 2's drills (2026-12-17), new library rows with stage keys.
-    expect(result.counts['drill-library']).toEqual({ new: 387 + 68 + 77, new_version: R7_EXISTING_DRILLS.length, unchanged: 119 - R7_EXISTING_DRILLS.length, absent: 0, reject: 0 });
+    // + 12: lane BT-1's drills (2026-12-17; App Overwatch's answer A on BT-1), new library rows with stage keys.
+    expect(result.counts['drill-library']).toEqual({ new: 387 + 68 + 77 + 12, new_version: R7_EXISTING_DRILLS.length, unchanged: 119 - R7_EXISTING_DRILLS.length, absent: 0, reject: 0 });
     expect(result.units.filter((unit) => unit.dataset === 'drill-library' && unit.outcome === 'new_version').map((unit) => unit.key).sort()).toEqual(R7_EXISTING_DRILLS);
-    expect(backboneDrillIds.size).toBe(387 + 68 + 77);
+    expect(backboneDrillIds.size).toBe(387 + 68 + 77 + 12);
     expect(existingDrills).toHaveLength(119);
     // Lane N72 (2026-12-17, batch 1) rewrote twelve pre-Backbone pages, each carrying N72's mark in its labels.
     // The "before" files leave those labels out, so these pages plan as new versions, as for lane R7's drills.
@@ -537,7 +564,7 @@ describe('FT1 content added to a loaded library', () => {
     // With lane RS's rows on top, its three drills, and only they, plan as new versions of drills already loaded.
     const withLaneRs = await plan(ORG, admin, committedWithLaneRs);
     const withRsExpected = [...new Set([...LANE_RS_DRILLS, ...R7_EXISTING_DRILLS])].sort();
-    expect(withLaneRs.counts['drill-library']).toEqual({ new: 387 + 68 + 77, new_version: withRsExpected.length, unchanged: 119 - withRsExpected.length, absent: 0, reject: 0 });
+    expect(withLaneRs.counts['drill-library']).toEqual({ new: 387 + 68 + 77 + 12, new_version: withRsExpected.length, unchanged: 119 - withRsExpected.length, absent: 0, reject: 0 });
     expect(withLaneRs.units.filter((unit) => unit.dataset === 'drill-library' && unit.outcome === 'new_version').map((unit) => unit.key).sort())
       .toEqual(withRsExpected);
     expect(withLaneRs.blocking).toEqual([]);

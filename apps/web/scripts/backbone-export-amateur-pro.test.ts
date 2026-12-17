@@ -358,11 +358,12 @@ describe('the committed amateur + pro rows', () => {
   const trackIds = new Set(tracks.map((row) => row.track_id));
   const items = rows(ITEMS).filter((row) => templateIds.has(row.template_id));
 
-  it('are 81 templates, 320 items, 14 tracks, 16 blocks and 745 block sessions, with blocks 8, 3, 3 and 2 per track', () => {
+  it('are 81 templates, 407 items, 14 tracks, 16 blocks and 745 block sessions, with blocks 8, 3, 3 and 2 per track', () => {
     // 81 templates since P1CONTENT-1 PR d and its batch 4 and 5 follow-up (15 new Phase 1 pages, 9 one-line pages rewritten);
     // 162 items as exported, 170 after PR a rewrote the Scenario B Friday (1 -> 9 steps), 320 with PR d's pages.
+    // 407 after lane BT-1 replaced the 14 Block Templates pages' 20 typed steps with 107 linked steps (2026-12-17; App Overwatch's answer A on BT-1).
     // 498 block sessions as exported, 745 after PR b rebuilt blocks 2 and 3 of trk_eaa2ecb5091bff from the day map (455 rows -> 702).
-    expect([templates.length, items.length, tracks.length]).toEqual([81, 320, 14]);
+    expect([templates.length, items.length, tracks.length]).toEqual([81, 407, 14]);
     const blocks = rows(BLOCKS).filter((row) => trackIds.has(row.track_id));
     expect([blocks.length, rows(SESSIONS).filter((row) => trackIds.has(row.track_id)).length]).toEqual([16, 745]);
     const perTrack: Record<string, number> = {};
@@ -386,7 +387,31 @@ describe('the committed amateur + pro rows', () => {
   // lane's drafts of blank cells either, so left out here and pinned in the test below.
   const N72 = 'AI draft, lane N72';
   const N72_D = 'AI draft, lane N72 (written by ChatGPT, applied and checked by Claude), 2026-12-16 (OD-2026-11-20-001 OW27-09; OD-2026-11-15-011)';
-  const drafted = allDrafted.filter(({ label }) => !label.draft?.startsWith(P1CONTENT) && !label.draft?.startsWith(N72));
+  // Lane BT-1 (2026-12-17; App Overwatch's answer A on BT-1) rewrote the 14 Block Templates pages.
+  // Its 14 intents and 14 durations carry BT's own mark, so they are left out here and pinned apart below.
+  const BT = 'AI draft, lane BT';
+  const BT_PAGE_MARK = 'AI draft, lane BT, 2026-12-16 (OD-2026-12-11-004; OD-2026-12-11-005; OD-2026-11-15-011)';
+  const drafted = allDrafted.filter(({ label }) => !label.draft?.startsWith(P1CONTENT) && !label.draft?.startsWith(N72) && !label.draft?.startsWith(BT));
+
+  it('hold lane BT-1 drafts on exactly these 14 intents and 14 durations, each INFERRED with the full mark', () => {
+    const btDrafted = allDrafted.filter(({ label }) => label.draft?.startsWith(BT));
+    const intents = [
+      'wtp_4d509fa48087ab', 'wtp_52f7e4342df818', 'wtp_53b2fb2632b55b', 'wtp_66e85b0fc287ea',
+      'wtp_7db7ce1a5c11d8', 'wtp_9cd67911f6c526', 'wtp_a6af9b142437ca', 'wtp_a7b1f9ac59530e',
+      'wtp_b368e0355b3bbb', 'wtp_bdb23cdf150b86', 'wtp_ca384cb3b5581a', 'wtp_d6eb362e8eca13',
+      'wtp_f581f36db0076e', 'wtp_fe550473f8a412',
+    ];
+    // Every page's length now comes from its own steps, so all 14 carry BT's label, the two that stay at 90 included.
+    const durations = intents;
+    expect(btDrafted.map(({ row, field }) => `${row.template_id} ${field}`).sort()).toEqual([
+      ...intents.map((id) => `${id} intent`),
+      ...durations.map((id) => `${id} duration_minutes`),
+    ].sort());
+    for (const { label } of btDrafted) {
+      expect(label.draft).toBe(BT_PAGE_MARK);
+      expect(label.status).toBe('INFERRED');
+    }
+  });
 
   it('hold lane N72 drafts (batch 3) on exactly these 8 intents, each with the full mark', () => {
     const n72Drafted = allDrafted.filter(({ label }) => label.draft?.startsWith(N72));
@@ -421,15 +446,17 @@ describe('the committed amateur + pro rows', () => {
     ]);
   });
 
-  it('fill all four fields on every template, 64 of them drafted: 40 INFERRED, 24 UNVERIFIED, each with the marker, basis and the review sheet', () => {
+  it('fill all four fields on every template, 50 of them drafted by lane AP: 39 INFERRED, 11 UNVERIFIED, each with the marker, basis and the review sheet', () => {
     for (const row of templates) for (const field of DRAFTED) expect({ id: row.template_id, field, blank: row[field] === '' }).toEqual({ id: row.template_id, field, blank: false });
     const byField = (field: string) => drafted.filter((entry) => entry.field === field).length;
-    expect([drafted.length, byField('session_type'), byField('difficulty'), byField('duration_minutes'), byField('intent')]).toEqual([64, 10, 5, 46, 3]); // 68 and 7 until P1CONTENT-1 PR d (three) and its follow-up (one) rewrote four of the drafted intents
+    // 68 drafts and 7 drafted intents until P1CONTENT-1 PR d (three) and its follow-up (one) rewrote four of the drafted intents.
+    // Lane BT-1 (2026-12-17; App Overwatch's answer A on BT-1) replaced 14 of lane AP's drafted durations, one INFERRED and 13 UNVERIFIED.
+    expect([drafted.length, byField('session_type'), byField('difficulty'), byField('duration_minutes'), byField('intent')]).toEqual([50, 10, 5, 32, 3]);
     for (const { row, field, label } of drafted) {
       expect({ id: row.template_id, field, draft: label.draft, basis: Boolean(label.basis), sheet: label.sources?.at(-1) })
         .toEqual({ id: row.template_id, field, draft: MARK, basis: true, sheet: SHEET });
     }
-    expect([drafted.filter(({ label }) => label.status === 'INFERRED').length, drafted.filter(({ label }) => label.status === 'UNVERIFIED').length]).toEqual([40, 24]);
+    expect([drafted.filter(({ label }) => label.status === 'INFERRED').length, drafted.filter(({ label }) => label.status === 'UNVERIFIED').length]).toEqual([39, 11]); // [40, 24] until lane BT-1 (2026-12-17) replaced one INFERRED and 13 UNVERIFIED drafted durations
     // Every UNVERIFIED draft names a sheet beyond the template's own sources.
     for (const { row, label } of drafted.filter((entry) => entry.label.status === 'UNVERIFIED')) {
       expect({ id: row.template_id, sheets: (label.sources ?? []).some((source) => /\((wtp|trk)_[0-9a-f]{14}/.test(source)) }).toEqual({ id: row.template_id, sheets: true });
@@ -462,10 +489,12 @@ describe('the committed amateur + pro rows', () => {
     expect(types.sort()).toEqual([...Array(9).fill('rest'), 'warmup']);
   });
 
-  it('keep the three sparring minutes in item details, the column blank (OD-2026-11-17-002)', () => {
+  it('keep the four sparring minutes in item details, the column blank (OD-2026-11-17-002)', () => {
     const sparring = items.filter((row) => !['none', 'light_technical'].includes(row.contact_level) && row.details.includes('"duration_minutes"'));
     expect(sparring.map((row) => [row.template_id, row.ordinal, row.duration_minutes, json(row.details).duration_minutes])).toEqual([
-      ['wtp_25a003f73a472c', '2', '', 55], ['wtp_a2d9f97418ec52', '4', '', 30], ['wtp_bc964fe230d8f3', '6', '', 30],
+      ['wtp_25a003f73a472c', '2', '', 55], ['wtp_a2d9f97418ec52', '4', '', 30],
+      ['wtp_b368e0355b3bbb', '4', '', 30], // Lane BT-1, 2026-12-17, Block Templates page 13.
+      ['wtp_bc964fe230d8f3', '6', '', 30],
     ]);
     expect(items.filter((row) => !['none', 'light_technical'].includes(row.contact_level) && row.duration_minutes !== '')).toEqual([]);
   });
