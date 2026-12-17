@@ -392,13 +392,32 @@ describe('lane W4-8 drills for the typed steps of the mixed templates (committed
     for (const item of timed) (byTemplate[item.template_id] ??= []).push(Number(item.ordinal));
     expect(byTemplate).toEqual(TIMED_STEPS);
     const templateRows = rows('workout-templates/seed_workout_templates.csv');
+    // Lane N72 batch 2 (2026-12-17): App Overwatch approved a named-step exception for Defense Day's Clock totals.
+    const N72_CLOCK_STEPS: Partial<Record<string, { steps: number[]; minutes: number }>> = {
+      wtp_3557c34e022c31: { steps: [6, 7, 8], minutes: 5 },
+    };
+    const N72_PAGE_MARK = 'AI draft, lane N72 (written by ChatGPT, applied and checked by Claude), 2026-12-16 (OD-2026-11-20-001 OW27-09; OD-2026-11-15-011)';
+    for (const [templateId, clock] of Object.entries(N72_CLOCK_STEPS)) {
+      if (!clock) throw new Error(`Lane N72: missing Clock exception for ${templateId}`);
+      for (const ordinal of clock.steps) {
+        expect(timed.filter((item) => item.template_id === templateId && Number(item.ordinal) === ordinal)).toHaveLength(1);
+      }
+    }
     for (const item of timed) {
       const step = `${item.template_id} ${item.ordinal}`;
       const { text, minutes } = statedTime(item) as { text: string; minutes: number };
-      expect({ step, duration: item.duration_minutes }).toEqual({ step, duration: String(minutes) });
+      const clock = N72_CLOCK_STEPS[item.template_id];
+      const clockStep = clock !== undefined && clock.steps.includes(Number(item.ordinal));
+      expect({ step, duration: item.duration_minutes }).toEqual({ step, duration: String(clockStep ? clock.minutes : minutes) });
       const label = JSON.parse(templateRows.find((row) => row.template_id === item.template_id)?.field_labels ?? '{}').items?.duration_minutes;
       const basis = String(label?.basis ?? '');
-      expect({ step, status: label?.status, lane: basis.startsWith('lane W4-8'), named: basis.includes(`${item.ordinal} ('${text}' → ${minutes})`) })
+      const lane = clock !== undefined
+        ? label?.draft === N72_PAGE_MARK && basis.includes('as lane W4-8 set them')
+        : basis.startsWith('lane W4-8');
+      const named = clockStep
+        ? basis.includes("Steps 6, 7 and 8 now take lane N72's Clock totals: 1 min rehearsal + 3 min round + 1 min recovery = 5 each")
+        : basis.includes(`${item.ordinal} ('${text}' → ${minutes})`);
+      expect({ step, status: label?.status, lane, named })
         .toEqual({ step, status: 'INFERRED', lane: true, named: true });
     }
   });

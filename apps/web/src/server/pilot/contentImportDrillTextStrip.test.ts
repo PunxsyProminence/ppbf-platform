@@ -50,7 +50,8 @@ describe('the copied generic drill text is stripped (DRILLTEXT)', () => {
     expect(library.filter((drill) => drill.common_errors === SHARED_COMMON_ERRORS).map((drill) => drill.name)).toEqual([]);
     expect(library.filter((drill) => drill.corrections === SHARED_CORRECTIONS).map((drill) => drill.name)).toEqual([]);
     // + 68: lane N72 batch 3's drills (2026-12-17).
-    expect(library).toHaveLength(583 + 68);
+    // + 77: lane N72 batch 2's drills (2026-12-17).
+    expect(library).toHaveLength(583 + 68 + 77);
   });
 
   it('each drill\'s stop rule ordinals are 1..n', () => {
@@ -78,7 +79,8 @@ describe('the copied generic drill text is stripped (DRILLTEXT)', () => {
   it('a cited number belongs to the rule whose words precede it, and the row counts are what the strip leaves', () => {
     // + 1: lane DRILLCUES-5's stop rule 2 on Technique Hold Under Volume (OD-2026-12-03-019 ruling 3).
     // + 68: lane N72 batch 3 (2026-12-17), one stop rule for each of its 68 drills.
-    expect(stops).toHaveLength(1680 - 595 + 1 + 68);
+    // + 77: lane N72 batch 2 (2026-12-17), one stop rule for each of its 77 drills.
+    expect(stops).toHaveLength(1680 - 595 + 1 + 68 + 77);
     for (const drill of library) {
       const own = stopsOf.get(drill.drill_id) ?? [];
       for (const [, text, number] of drill.correction_path.matchAll(/(?:^|[:.] )([^.\n]*?) \(stop rule (\d+)\)\./g)) {

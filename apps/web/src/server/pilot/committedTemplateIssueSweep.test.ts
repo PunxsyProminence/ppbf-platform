@@ -234,24 +234,20 @@ async function sweep(
  */
 const COACH_RUN: Record<string, number[]> = {
   // Lane N72 batch 3 (2026-12-17) linked every typed step of 12 owner pages to library drills, so they left this list.
-  wtp_0053dde5c924db: [1, 2, 3, 4, 5, 6, 7], // The Cool-Down — Standard Protocol
+  // Lane N72 batch 2 (2026-12-17) did the same for 9 more, which left this list too.
   wtp_010bb6fbf7c731: [1, 2, 3, 4, 5, 6], // The First 90 Days — A Concrete Start — Weeks 1–4 Thursday
   wtp_060d401d23d474: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Tuesday
   wtp_06679961df65bb: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Friday
   wtp_08589f20aec776: [1], // Phase 1 — Foundation / Novice — Scenario A Saturday
   wtp_08e72f7394aefe: [1], // The First 90 Days — A Concrete Start — Weeks 1–4 Tuesday
   wtp_10c6082f9d5089: [1, 2, 3], // Phase 3 — Advanced — Peak-specific week Wednesday
-  wtp_151338565aea69: [1, 2, 3, 4, 5], // Youth Boxing Curriculum System — Class Structure
   wtp_15fd46693aae7e: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Saturday
-  wtp_1696a57348cd45: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22], // Advanced Non-Contact Trial Session (60 Minutes)
-  wtp_16acacbeaa1eeb: [1, 2, 3, 4, 5, 6, 7, 8, 9], // Advanced Contact Sparring Simulation
   wtp_1745f8a78ac098: [1], // The First 90 Days — A Concrete Start — Weeks 1–4 Saturday
   wtp_1881d8b08576e5: [1, 2], // Phase 3 — Advanced — Peak-specific week Sunday
   wtp_1e77dabdfa54f8: [1], // Phase 1 — Foundation / Novice — Scenario A Wednesday
   wtp_23849b29f8592f: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Sunday
   wtp_2759a2e4865091: [1, 2, 3], // Phase 3 — Advanced — Peak-specific week Monday
   wtp_305c9d8653ae3c: [1], // Phase 1 — Foundation / Novice — Scenario A Friday
-  wtp_4b192f174699bc: [1, 2, 3, 4, 5], // VERTICAL LINE & HOOK PLANE AWARENESS SESSION
   wtp_4d509fa48087ab: [1], // Block Templates — Copy and Adapt — Anatomical adaptation block Saturda
   wtp_4d5eb0ed94d617: [1, 2], // Phase 1 — Foundation / Novice — Scenario C Friday
   wtp_52f7e4342df818: [1, 2], // Block Templates — Copy and Adapt — Buffering block Thursday
@@ -267,14 +263,11 @@ const COACH_RUN: Record<string, number[]> = {
   wtp_70dc2415bd2c93: [1, 2], // Phase 3 — Advanced — Peak-specific week Saturday
   wtp_7db7ce1a5c11d8: [1], // Block Templates — Copy and Adapt — Anatomical adaptation block Sunday
   wtp_7e4b1fcacf2a9b: [1, 2, 3], // Phase 3 — Advanced — Peak-specific week Tuesday
-  wtp_840621865a088d: [1, 2, 3, 4, 5, 6, 7, 8], // FULL ACTIVE RECOVERY BOXING SESSION
   wtp_84cb2cf887a94a: [1], // Phase 1 — Foundation / Novice — Scenario A Sunday
   wtp_9cd67911f6c526: [1, 2], // Block Templates — Copy and Adapt — Buffering block Sunday
-  wtp_9e9710b7ff5736: [1, 2, 3, 4, 5, 6, 7], // The Warm-Up — Standard Protocol
   wtp_a6af9b142437ca: [1, 2], // Block Templates — Copy and Adapt — Buffering block Tuesday
   wtp_a7b1f9ac59530e: [1], // Block Templates — Copy and Adapt — Anatomical adaptation block Friday
   wtp_aa6e79d35d0ec7: [1], // The First 90 Days — A Concrete Start — Weeks 1–4 Wednesday
-  wtp_b314d9a0582d20: [1, 2, 3, 4, 5, 6, 7], // The permanent circuit — every warm-up, forever, ~10 min
   wtp_b368e0355b3bbb: [1], // Block Templates — Copy and Adapt — Buffering block Saturday
   wtp_b52e6a56afea4b: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Wednesday
   wtp_b604cd74564a8c: [1, 2], // Phase 1 — Foundation / Novice — Scenario B Tuesday
@@ -286,7 +279,6 @@ const COACH_RUN: Record<string, number[]> = {
   wtp_d6eb362e8eca13: [1, 2], // Block Templates — Copy and Adapt — Buffering block Wednesday
   wtp_e33a4f20bca215: [1, 2, 3, 4, 5, 6], // The First 90 Days — A Concrete Start — Weeks 1–4 Monday
   wtp_e3aa9cda9f1675: [1, 2], // Phase 1 — Foundation / Novice — Scenario C Monday
-  wtp_f2488df4fa331a: [1, 2, 3, 4, 5, 6, 7], // Session structure for skill development
   wtp_f3d74ccca9cc85: [1, 2, 3], // 8-Week Non-Contact Boxing Pilot Program — Friday Protocol
   wtp_f448464103ec0a: [1, 2, 3], // Phase 3 — Advanced — Peak-specific week Friday
   wtp_f581f36db0076e: [1, 2], // Block Templates — Copy and Adapt — Buffering block Friday

@@ -392,6 +392,7 @@ describe('the committed seed_drill_library.csv (lane NW-b)', () => {
     // the Phase 1 boxing skill session (TL-5a) and the 4 of the Phase 2 archetype session vs. a pressure fighter (TL-5b),
     // all with blank exit conditions and correction paths. Then the 68 lane N72 wrote for batch 3's owner pro sessions and
     // mitt templates (2026-12-17), with exit conditions and correction paths drafted to R7's shape.
-    expect(rows).toHaveLength(583 + 68);
+    // Then the 77 lane N72 wrote for batch 2's owner pages (2026-12-17), drafted the same way.
+    expect(rows).toHaveLength(583 + 68 + 77);
   });
 });
