@@ -26,34 +26,44 @@ import { parsePackage } from './validate';
  * (Jason, "rais caps, otherwise all the back bone work was for nothing";
  * lane BB-1c, PR #1895).
  *
- *   files         the contract knows FILE_SPECS.length files (19 today), each
- *                 once (validate.ts 'duplicate_file'), so a whole package fits
- *                 with room for stray files the core then ignores.
- *   rows          data rows across every CSV. Everything committed today
- *                 outside research is 4,770 rows (the pathway catalog's
- *                 defaults are 2,918 of them, the 119-drill library 1,409),
- *                 so this is about five times that.
- *   packageBytes  UTF-8 bytes of every file's text. Everything committed today
- *                 outside research is 16,164,657 bytes (after lane R7's drill
- *                 drafts of 2026-11-30); the drill library file alone is 5,866,994.
+ *   files         the contract knows FILE_SPECS.length files (31 today), each
+ *                 once (validate.ts 'duplicate_file'). Everything committed
+ *                 outside research is those 31 files, so 32 leaves one spare.
+ *   rows          data rows across every CSV. Everything committed outside
+ *                 research is 10,869 rows with lane N72 batches 2 and 3
+ *                 (measured 2026-12-17; the pathway catalog's stage defaults
+ *                 are 2,918 of them, the drill scale levels 2,184), so the cap
+ *                 is about 2.3 times that. No raise.
+ *   packageBytes  UTF-8 bytes of every file's text. After lane R7's drill
+ *                 drafts of 2026-11-30, everything committed outside research
+ *                 was 16,164,657 bytes; the drill library file alone was
+ *                 5,866,994.
  *                 Raised from 16,000,000 to 18,000,000 (App Overwatch, #2298: the
  *                 committed files passed 16 million with R7-4) to leave room for
  *                 the last R7 batch and a Backbone that is still growing.
+ *                 Raised again 2026-12-17 from 18,000,000 to 24,000,000
+ *                 (App Overwatch, lane N72; OD-2026-11-09-002): with N72
+ *                 batches 2 and 3 of the owner's "All 72" pages (145 new
+ *                 drills) the committed files outside research measure
+ *                 18,822,806 bytes; the drill library file alone 7,709,599.
+ *                 Room for N72 batch 5, the camp and BT drills.
  *   bodyBytes     the request body as sent. JSON writes a quote or a line
  *                 break inside a CSV as two characters, so twice the package
- *                 plus room for the envelope. It is enforced WHILE the body is
- *                 read (readUploadBody), so an oversized body is refused
- *                 without first being held in memory whole.
+ *                 plus room for the envelope. Raised with the package to
+ *                 50,000,000 (twice 24,000,000 plus the envelope).
+ *                 It is enforced WHILE the body is read (readUploadBody), so
+ *                 an oversized body is refused without first being held in
+ *                 memory whole.
  *
  * NOT VERIFIED: whether Azure Container Apps ingress admits a body this size.
  * The route's own reading is measured in contentImportUpload.pg.test.ts; that
- * ingress admits a body up to 38 MB is only shown by a signed-in POST to staging.
+ * ingress admits a body up to 50 MB is only shown by a signed-in POST to staging.
  */
 export const UPLOAD_LIMITS = {
   files: 32,
   rows: 25_000,
-  packageBytes: 18_000_000,
-  bodyBytes: 38_000_000,
+  packageBytes: 24_000_000,
+  bodyBytes: 50_000_000,
 } as const;
 
 export interface UploadFile {
