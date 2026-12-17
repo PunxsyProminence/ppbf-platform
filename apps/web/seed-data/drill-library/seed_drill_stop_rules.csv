@@ -1085,3 +1085,71 @@ organization_id,stop_rule_id,drill_id,ordinal,condition_text,scope,rule_kind
 {{PPBF_ORG_ID}},stp_0259680fcee994,drl_0adc2ed7fb91aa,6,"If chaos rises above the educational value of the round, intensity is reduced or the round is stopped.",drill_specific,intent_drift
 {{PPBF_ORG_ID}},stp_54541b7b631b1a,drl_d50b21c5fba8cb,1,The debrief drifts from the session's one problem or runs past the 10 minutes: close it on one thing to drill next session.,drill_specific,intent_drift
 {{PPBF_ORG_ID}},stp_b96b87223da7b6,drl_d50b21c5fba8cb,2,Dizziness or light-headedness: stop; the coach checks before the athlete goes on.,drill_specific,safety
+{{PPBF_ORG_ID}},stp_6ec8509607341c,drl_ec0b01bdcf5a60,1,Step down when repeated feeds produce inconsistent alignment despite correction,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_0cd3980dbc54b3,drl_00f930d2d6874f,1,Reduce feed complexity when the athlete cannot reproduce the correction at controlled speed,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_b930147664d2fe,drl_5d153940b99a08,1,Return to fixed intervals when recovery becomes incomplete or rushed,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_069e91bd66f945,drl_e5a0edb1354d0c,1,Return to the fixed sequence when anticipation disrupts the original punch mechanics,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_14ba8acad9666e,drl_b791ec607bf5d5,1,Return to one exit position when movement repeatedly disrupts punch mechanics or balance,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_cbb1faff8824b2,drl_a33d1cdfc3a115,1,Reduce cue variation when the athlete begins guessing or repeatedly loses the selected correction,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_460af41be001fa,drl_85801e46148875,1,Step down when recovery becomes inconsistent across consecutive repetitions,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_e922af8894a0ac,drl_b1b428df73e6b7,1,Step down when the athlete begins replying automatically regardless of the presentation,drill_specific,intent_drift
+{{PPBF_ORG_ID}},stp_036130e303a739,drl_8a53a7fe52bfd9,1,Step down when the athlete repeatedly loses structure at the end of an exchange,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_55ec0c9df313d6,drl_139d7c29037bf2,1,Step down when guessing replaces recognition across consecutive repetitions,drill_specific,intent_drift
+{{PPBF_ORG_ID}},stp_25cb6b62a1fb2d,drl_42952c5463c94f,1,Reduce the cue variety when the athlete stops recognizing presentations consistently,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_c89170d12c8081,drl_2bb0239b1feb98,1,Reduce presentation complexity when defensive actions repeatedly finish without purposeful recovery,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_b7d7b412f9fa5e,drl_06b0b1bb557d3f,1,Break the sequence down when stance recovery becomes inconsistent.,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_1f6241674fec68,drl_ef759090412963,1,Return to marked rehearsal when the athlete repeatedly loses balance.,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_db0da51c81f36a,drl_49b9f4551cf147,1,Return to stationary presentation when posture deteriorates.,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_e389544b6a8f8f,drl_bc80093c4d2b0c,1,Separate the actions again when the sequence becomes rushed or scrambled.,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_dc74d7e8fddb3d,drl_3e6e7bb1bac937,1,Simplify the boundary picture when the athlete repeatedly loses spatial awareness.,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_b5264e80038fc6,drl_a5146634bf6ada,1,Return to announced exercises when the athlete begins rushing or scrambling.,drill_specific,intent_drift
+{{PPBF_ORG_ID}},stp_9916300744cc53,drl_f1d3d0341858b9,1,Step down when the athlete repeatedly starts the follow-up before the holder reacts,drill_specific,intent_drift
+{{PPBF_ORG_ID}},stp_3030c42a8f2519,drl_4a54d4bd66a67c,1,Step down when the athlete exaggerates the level change and cannot recover stance cleanly,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_c9a9ed740252bf,drl_cdf4a0da01fbe6,1,Step down when the athlete repeatedly guesses instead of responding to the displayed reaction,drill_specific,intent_drift
+{{PPBF_ORG_ID}},stp_766059dd52ea43,drl_ea6069c6667eeb,1,Step down when repeated feints replace clear decisions,drill_specific,intent_drift
+{{PPBF_ORG_ID}},stp_268cafd4a83ed1,drl_a0b7be41edc96c,1,Step down when the athlete punches without a presented target or begins chasing missed presentations,drill_specific,intent_drift
+{{PPBF_ORG_ID}},stp_a678e13471fcfe,drl_3dc78e96160ee8,1,Step down when the athlete loses the connection between the feint and the next decision during movement,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_d1bfd44fc54372,drl_10fa3a5f473079,1,Step down when the same mechanical fault returns on two consecutive corrected repetitions,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_52805ca0f1512e,drl_e47db65727d16a,1,Step down when the athlete repeatedly starts before the mitt presentation,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_58a69629801231,drl_4d2890f04a7e97,1,Step down when incomplete resets repeatedly disrupt the next repetition,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_6c87ef52d3cfd5,drl_b1a9293ee9b68a,1,Step down when the round becomes unrelated combination work,drill_specific,intent_drift
+{{PPBF_ORG_ID}},stp_6d9d38b20547d8,drl_89f61b02c6f395,1,Return to separate rehearsal when the athlete repeatedly confuses the two sequences,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_3007b50b68c57f,drl_cd32f3dc72a875,1,Reduce presentation frequency when fatigue repeatedly prevents complete sequences or balanced resets,drill_specific,fatigue
+{{PPBF_ORG_ID}},stp_c033db40c71188,drl_87a3132c3cbaae,1,Reduce the movement demand when preparation creates fatigue or movement quality worsens,drill_specific,warmup_decay
+{{PPBF_ORG_ID}},stp_40a20c4dbb5f89,drl_684a6fd2ca432b,1,"End the set when landings become heavy, rebound speed falls or balance is lost",drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_68a2905728180f,drl_472bca2c8d1142,1,"End the set when speed falls, loading becomes exaggerated or the athlete cannot control the finish",drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_2ae09daf6cf392,drl_84f1d6c2d322c0,1,"End or regress the set when the athlete twists, swings, grinds or loses trunk position",drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_750a32ca37ac29,drl_bdce9e2636fe76,1,"Reduce resistance when shrugging, trunk leaning or loss of neck position appears",drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_f2488cc4850a3a,drl_c63034ff7f284f,1,Reduce the movement range if the athlete begins bracing or forcing the movement,drill_specific,intent_drift
+{{PPBF_ORG_ID}},stp_ab382530b1db60,drl_8c820919ee6452,1,"Regress the check when stance, guard recovery, foot speed or reset quality deteriorates",drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_889506805d6ae1,drl_800fafe7e6f360,1,Step down when the athlete repeatedly loses the intended movement position,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_d2a69cf2c0e05f,drl_fd49bfa464b097,1,Return to the previous practice stage when the selected skill disappears from the work,drill_specific,intent_drift
+{{PPBF_ORG_ID}},stp_e08c7bbf7cb0ab,drl_2b613fdea8df14,1,End or step down the exercise when athletes repeatedly abandon the agreed constraint,drill_specific,intent_drift
+{{PPBF_ORG_ID}},stp_e40e519d804c8f,drl_9c5a84c20c5752,1,Reduce the practice demand when repeated execution errors replace the established sequence,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_699ad8b9666dfc,drl_61fc81ef298faa,1,Step down when the athlete begins chasing repetitions instead of the scored behaviour,drill_specific,intent_drift
+{{PPBF_ORG_ID}},stp_5fe8df6fd71b00,drl_74c99820cec5f3,1,Simplify the mobility when the athlete turns recovery into additional training work,drill_specific,intent_drift
+{{PPBF_ORG_ID}},stp_fe59b520ccc034,drl_3946fb8c051668,1,Redirect the evaluation when it becomes unsupported self-criticism or general praise rather than useful observation,drill_specific,intent_drift
+{{PPBF_ORG_ID}},stp_ccce5741dc4816,drl_bef1753c31a43e,1,Step down the preparation drill when movement quality declines instead of improving,drill_specific,warmup_decay
+{{PPBF_ORG_ID}},stp_830898670da2bc,drl_fac4dd68f61b0d,1,"End the set when jump height, bar acceleration or landing quality visibly declines",drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_b98afe6a5ab55c,drl_29d941286a43d1,1,End the set when bar velocity visibly drops or technique breaks,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_914d90657d53dd,drl_a85798648184bb,1,Reduce resistance when the athlete loses pelvic control or can no longer control the lowering phase,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_bee317f64e756e,drl_e540e128432631,1,"Reduce resistance when trunk position, carry posture or cervical control deteriorates",drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_35a1d0f447073f,drl_fe3eac811583da,1,Reduce stretch range when the athlete cannot maintain a relaxed position,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_58862bef706d92,drl_a2067879597b51,1,End the progressive builds if movement quality declines or the warm-up becomes a hard conditioning effort,drill_specific,warmup_decay
+{{PPBF_ORG_ID}},stp_cf98a4c0599977,drl_6e6ba9d19333f2,1,End the hard set when recorded output falls more than 15% below the first effort,drill_specific,fatigue
+{{PPBF_ORG_ID}},stp_be0dc92b60414e,drl_77aeadb3a26ad7,1,Replace mobility with easy continuous movement if breathing or heart rate has not settled sufficiently,drill_specific,coach_judgment
+{{PPBF_ORG_ID}},stp_563babc838e830,drl_b9ab1066c1e1a0,1,Reduce the preparation demand if movement becomes slower or less controlled,drill_specific,warmup_decay
+{{PPBF_ORG_ID}},stp_e979cafe547762,drl_f9541a6e39afc5,1,End the set when jump height or throw speed clearly declines,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_fbb1e9ae4ed6df,drl_29ce93875cd02f,1,Stop the set on any velocity loss,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_174597a5ac8919,drl_c50fd1b72ac1a7,1,"End the set if balance, movement range or rep speed deteriorates",drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_dcfe0ea0c61cd6,drl_ff874031bf948d,1,Step down the resistance or end the movement if muscular fatigue begins to accumulate,drill_specific,fatigue
+{{PPBF_ORG_ID}},stp_8fbc151bd257e8,drl_683b8d0b43ce8f,1,Step down when movement becomes increasingly careless or the athlete cannot follow a familiar cue,drill_specific,coach_judgment
+{{PPBF_ORG_ID}},stp_7c250ebb5c5888,drl_f3adb26212e665,1,Reduce the demand or end the round when chaos exceeds educational value or the assigned role is abandoned,drill_specific,intent_drift
+{{PPBF_ORG_ID}},stp_958ffac9978c65,drl_cf182106c323fd,1,Return to unloaded rehearsal when the original error repeatedly returns,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_3273390289fe7d,drl_c8914faba75ca8,1,Reduce active recovery pace when heart rate remains above the prescribed target,drill_specific,fatigue
+{{PPBF_ORG_ID}},stp_42464088b540eb,drl_ef2aac952af1af,1,Reduce movement speed when balance or foot placement becomes inconsistent,drill_specific,warmup_decay
+{{PPBF_ORG_ID}},stp_6663f3eabe9777,drl_930912572f4f19,1,Repeat the briefing when the athlete confuses the purpose of two responses,drill_specific,coach_judgment
+{{PPBF_ORG_ID}},stp_b073b1880821d8,drl_aa76f51cee40bf,1,Return to slower repetitions when the previous correction repeatedly disappears,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_53f1288e6ed726,drl_cdee27c3f1305d,1,End or downgrade the role when the round no longer serves its assigned learning purpose,drill_specific,intent_drift
+{{PPBF_ORG_ID}},stp_287a850662723e,drl_cc80fdff371d36,1,Return to isolated shadow practice when the athlete cannot retain the assigned movement,drill_specific,technique_degradation
+{{PPBF_ORG_ID}},stp_ec711d1e27b0de,drl_666501c9ea3b86,1,End the review when discussion becomes repetitive or moves away from observable behaviour,drill_specific,intent_drift
