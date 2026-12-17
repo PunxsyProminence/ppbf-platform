@@ -382,7 +382,26 @@ describe('the committed amateur + pro rows', () => {
     return DRAFTED.filter((field) => labelsOf[field]?.draft).map((field) => ({ row, field, label: labelsOf[field] }));
   });
   const P1CONTENT_D = 'AI draft, lane P1CONTENT-1, 2026-12-14 (OD-2026-12-11-004; OD-2026-12-14-001; OD-2026-12-11-005; OD-2026-11-15-011)';
-  const drafted = allDrafted.filter(({ label }) => !label.draft?.startsWith(P1CONTENT));
+  // Lane N72 (2026-12-17, batch 3) rewrote the intent of eight written pro and mitt pages under its own mark; not this
+  // lane's drafts of blank cells either, so left out here and pinned in the test below.
+  const N72 = 'AI draft, lane N72';
+  const N72_D = 'AI draft, lane N72 (written by ChatGPT, applied and checked by Claude), 2026-12-16 (OD-2026-11-20-001 OW27-09; OD-2026-11-15-011)';
+  const drafted = allDrafted.filter(({ label }) => !label.draft?.startsWith(P1CONTENT) && !label.draft?.startsWith(N72));
+
+  it('hold lane N72 drafts (batch 3) on exactly these 8 intents, each with the full mark', () => {
+    const n72Drafted = allDrafted.filter(({ label }) => label.draft?.startsWith(N72));
+    expect(n72Drafted.map(({ row, field }) => `${row.template_id} ${field}`).sort()).toEqual([
+      'wtp_0b2bb48d17e3be intent',
+      'wtp_25a003f73a472c intent',
+      'wtp_3ba3110f2428d2 intent',
+      'wtp_a2d9f97418ec52 intent',
+      'wtp_a97e05c665c596 intent',
+      'wtp_bc964fe230d8f3 intent',
+      'wtp_c49ef523671d1d intent',
+      'wtp_d2f730ec22b7fb intent',
+    ]);
+    expect(n72Drafted.every(({ label }) => label.draft === N72_D)).toBe(true);
+  });
 
   it('leave out of the drafted cells exactly the one PR a rewrite beside PR d\'s pages (lane P1CONTENT-1)', () => {
     expect(allDrafted.filter(({ label }) => label.draft?.startsWith(P1CONTENT) && label.draft !== P1CONTENT_D).map(({ row, field }) => `${row.template_id} ${field}`))

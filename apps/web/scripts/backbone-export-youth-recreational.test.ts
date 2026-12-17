@@ -531,6 +531,21 @@ describe('the committed youth + recreational rows', () => {
         ...Y48_NEW.flatMap((id) => DRAFTED.map((field) => `${id} ${field}`)),
       ].sort());
     drafted.splice(0, drafted.length, ...drafted.filter(({ label }) => !label.draft?.startsWith(Y48)));
+    // Lane N72 (2026-12-17, batch 3) rewrote the intent of four written pages and the length of two owner sessions
+    // under its own mark; not this lane's drafts of blank cells either, and exactly these six.
+    const N72 = 'AI draft, lane N72';
+    const N72_D = 'AI draft, lane N72 (written by ChatGPT, applied and checked by Claude), 2026-12-16 (OD-2026-11-20-001 OW27-09; OD-2026-11-15-011)';
+    const n72Drafted = drafted.filter(({ label }) => label.draft?.startsWith(N72));
+    expect(n72Drafted.map(({ row, field }) => `${row.template_id} ${field}`).sort()).toEqual([
+      'wtp_01de3f48606d4c intent',
+      'wtp_080c41583b3757 duration_minutes',
+      'wtp_080c41583b3757 intent',
+      'wtp_7069f515b9b84e intent',
+      'wtp_da83ce464ffa96 duration_minutes',
+      'wtp_da83ce464ffa96 intent',
+    ]);
+    expect(n72Drafted.every(({ label }) => label.draft === N72_D)).toBe(true);
+    drafted.splice(0, drafted.length, ...drafted.filter(({ label }) => !label.draft?.startsWith(N72)));
     const byField = (field: string) => drafted.filter((entry) => entry.field === field).length;
     expect([drafted.length, byField('session_type'), byField('difficulty'), byField('duration_minutes'), byField('intent')]).toEqual([43, 17, 17, 7, 2]);
     // A duration from the same document's matching sheet, not the template's own content, is UNVERIFIED.

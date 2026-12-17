@@ -233,14 +233,13 @@ async function sweep(
  * id -> its typed steps (ordinals).
  */
 const COACH_RUN: Record<string, number[]> = {
+  // Lane N72 batch 3 (2026-12-17) linked every typed step of 12 owner pages to library drills, so they left this list.
   wtp_0053dde5c924db: [1, 2, 3, 4, 5, 6, 7], // The Cool-Down — Standard Protocol
   wtp_010bb6fbf7c731: [1, 2, 3, 4, 5, 6], // The First 90 Days — A Concrete Start — Weeks 1–4 Thursday
   wtp_060d401d23d474: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Tuesday
   wtp_06679961df65bb: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Friday
-  wtp_080c41583b3757: [1, 2, 3, 4, 5, 6, 7], // Phase 2 — Competitive Amateur — Boxing skill session, 90 min (Phase 2–
   wtp_08589f20aec776: [1], // Phase 1 — Foundation / Novice — Scenario A Saturday
   wtp_08e72f7394aefe: [1], // The First 90 Days — A Concrete Start — Weeks 1–4 Tuesday
-  wtp_0b2bb48d17e3be: [1, 2, 3, 4, 5], // Phase 3 — Advanced — Strength session — Phase 3 maintenance, 55 min
   wtp_10c6082f9d5089: [1, 2, 3], // Phase 3 — Advanced — Peak-specific week Wednesday
   wtp_151338565aea69: [1, 2, 3, 4, 5], // Youth Boxing Curriculum System — Class Structure
   wtp_15fd46693aae7e: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Saturday
@@ -250,11 +249,8 @@ const COACH_RUN: Record<string, number[]> = {
   wtp_1881d8b08576e5: [1, 2], // Phase 3 — Advanced — Peak-specific week Sunday
   wtp_1e77dabdfa54f8: [1], // Phase 1 — Foundation / Novice — Scenario A Wednesday
   wtp_23849b29f8592f: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Sunday
-  wtp_25a003f73a472c: [1, 2, 3, 4], // Phase 3 — Advanced — Competition-simulation sparring session, 100 min
   wtp_2759a2e4865091: [1, 2, 3], // Phase 3 — Advanced — Peak-specific week Monday
   wtp_305c9d8653ae3c: [1], // Phase 1 — Foundation / Novice — Scenario A Friday
-  wtp_3ba3110f2428d2: [1, 2, 3, 4, 5, 6], // Template D - Feint and Read Mitts
-  wtp_4346e280d811e3: [1, 2, 3, 4, 5, 6, 7], // Strength session B — upper explosive + power, 70 min
   wtp_4b192f174699bc: [1, 2, 3, 4, 5], // VERTICAL LINE & HOOK PLANE AWARENESS SESSION
   wtp_4d509fa48087ab: [1], // Block Templates — Copy and Adapt — Anatomical adaptation block Saturda
   wtp_4d5eb0ed94d617: [1, 2], // Phase 1 — Foundation / Novice — Scenario C Friday
@@ -268,7 +264,6 @@ const COACH_RUN: Record<string, number[]> = {
   wtp_66e85b0fc287ea: [1], // Block Templates — Copy and Adapt — Anatomical adaptation block Tuesday
   wtp_6bd117a9ae1263: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Thursday
   wtp_6bdab8e5169726: [1], // Phase 1 — Foundation / Novice — Scenario B Monday
-  wtp_7069f515b9b84e: [1, 2, 3, 4, 5, 6], // Phase 2 — Competitive Amateur — Strength session — lower-body emphasis
   wtp_70dc2415bd2c93: [1, 2], // Phase 3 — Advanced — Peak-specific week Saturday
   wtp_7db7ce1a5c11d8: [1], // Block Templates — Copy and Adapt — Anatomical adaptation block Sunday
   wtp_7e4b1fcacf2a9b: [1, 2, 3], // Phase 3 — Advanced — Peak-specific week Tuesday
@@ -276,10 +271,8 @@ const COACH_RUN: Record<string, number[]> = {
   wtp_84cb2cf887a94a: [1], // Phase 1 — Foundation / Novice — Scenario A Sunday
   wtp_9cd67911f6c526: [1, 2], // Block Templates — Copy and Adapt — Buffering block Sunday
   wtp_9e9710b7ff5736: [1, 2, 3, 4, 5, 6, 7], // The Warm-Up — Standard Protocol
-  wtp_a2d9f97418ec52: [1, 2, 3, 4, 5, 6], // Tactical session, 90 min (archetype focus)
   wtp_a6af9b142437ca: [1, 2], // Block Templates — Copy and Adapt — Buffering block Tuesday
   wtp_a7b1f9ac59530e: [1], // Block Templates — Copy and Adapt — Anatomical adaptation block Friday
-  wtp_a97e05c665c596: [1, 2, 3, 4, 5, 6], // Template C - Pressure Control Mitts
   wtp_aa6e79d35d0ec7: [1], // The First 90 Days — A Concrete Start — Weeks 1–4 Wednesday
   wtp_b314d9a0582d20: [1, 2, 3, 4, 5, 6, 7], // The permanent circuit — every warm-up, forever, ~10 min
   wtp_b368e0355b3bbb: [1], // Block Templates — Copy and Adapt — Buffering block Saturday
@@ -287,14 +280,10 @@ const COACH_RUN: Record<string, number[]> = {
   wtp_b604cd74564a8c: [1, 2], // Phase 1 — Foundation / Novice — Scenario B Tuesday
   wtp_bdb23cdf150b86: [1, 2], // Block Templates — Copy and Adapt — Buffering block Monday
   wtp_c0c9286e8bc870: [1, 2, 3, 4, 5, 6, 7, 8, 9], // Eight-week camp — Competition-day warm-up, 35–40 min
-  wtp_c49ef523671d1d: [1, 2, 3, 4, 5, 6], // Template B - Defense-to-Counter Mitts
   wtp_c90799996823b7: [1], // The First 90 Days — A Concrete Start — Weeks 1–4 Friday
   wtp_ca384cb3b5581a: [1], // Block Templates — Copy and Adapt — Anatomical adaptation block Wednesd
   wtp_cfa42f86002f98: [1, 2, 3], // Phase 3 — Advanced — Peak-specific week Thursday
-  wtp_d2f730ec22b7fb: [1, 2, 3, 4, 5, 6], // Template A - Mechanics Mitts
   wtp_d6eb362e8eca13: [1, 2], // Block Templates — Copy and Adapt — Buffering block Wednesday
-  wtp_da83ce464ffa96: [1, 2, 3], // Phase 2 — Competitive Amateur — Buffering conditioning session, 50 min
-  wtp_e2302f73a5d19a: [1, 2, 3, 4, 5, 6], // Template E - Fight-Plan Mitts
   wtp_e33a4f20bca215: [1, 2, 3, 4, 5, 6], // The First 90 Days — A Concrete Start — Weeks 1–4 Monday
   wtp_e3aa9cda9f1675: [1, 2], // Phase 1 — Foundation / Novice — Scenario C Monday
   wtp_f2488df4fa331a: [1, 2, 3, 4, 5, 6, 7], // Session structure for skill development

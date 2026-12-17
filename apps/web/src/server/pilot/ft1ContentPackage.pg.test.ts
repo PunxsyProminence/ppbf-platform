@@ -518,9 +518,10 @@ describe('FT1 content added to a loaded library', () => {
     const result = await plan(ORG, admin, committed);
     // Lane R7 (OD-2026-11-29-002) drafts exit_condition and correction_path on pre-Backbone drills too; each such drill carries the R7 marker
     // in its labels, which the "before" files leave out, so it plans as a new version (App Overwatch's answer A on #2295). Counted from the CSV.
-    expect(result.counts['drill-library']).toEqual({ new: 387, new_version: R7_EXISTING_DRILLS.length, unchanged: 119 - R7_EXISTING_DRILLS.length, absent: 0, reject: 0 });
+    // + 68: lane N72 batch 3's drills (2026-12-17), new library rows with stage keys.
+    expect(result.counts['drill-library']).toEqual({ new: 387 + 68, new_version: R7_EXISTING_DRILLS.length, unchanged: 119 - R7_EXISTING_DRILLS.length, absent: 0, reject: 0 });
     expect(result.units.filter((unit) => unit.dataset === 'drill-library' && unit.outcome === 'new_version').map((unit) => unit.key).sort()).toEqual(R7_EXISTING_DRILLS);
-    expect(backboneDrillIds.size).toBe(387);
+    expect(backboneDrillIds.size).toBe(387 + 68);
     expect(existingDrills).toHaveLength(119);
     // Lane N72 (2026-12-17, batch 1) rewrote twelve pre-Backbone pages, each carrying N72's mark in its labels.
     // The "before" files leave those labels out, so these pages plan as new versions, as for lane R7's drills.
@@ -535,7 +536,7 @@ describe('FT1 content added to a loaded library', () => {
     // With lane RS's rows on top, its three drills, and only they, plan as new versions of drills already loaded.
     const withLaneRs = await plan(ORG, admin, committedWithLaneRs);
     const withRsExpected = [...new Set([...LANE_RS_DRILLS, ...R7_EXISTING_DRILLS])].sort();
-    expect(withLaneRs.counts['drill-library']).toEqual({ new: 387, new_version: withRsExpected.length, unchanged: 119 - withRsExpected.length, absent: 0, reject: 0 });
+    expect(withLaneRs.counts['drill-library']).toEqual({ new: 387 + 68, new_version: withRsExpected.length, unchanged: 119 - withRsExpected.length, absent: 0, reject: 0 });
     expect(withLaneRs.units.filter((unit) => unit.dataset === 'drill-library' && unit.outcome === 'new_version').map((unit) => unit.key).sort())
       .toEqual(withRsExpected);
     expect(withLaneRs.blocking).toEqual([]);

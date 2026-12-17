@@ -308,22 +308,24 @@ describe('the committed templates as plans (TL-ORD-2)', () => {
     const byOrdinal = new Map(steps.map((row) => [row.ordinal, row]));
     expect(byOrdinal.get(5)).toMatchObject({ duration_minutes: null, details: { within_item_id: byOrdinal.get(1)?.item_id } });
     expect(byOrdinal.get(6)).toMatchObject({ duration_minutes: null, details: { within_item_id: byOrdinal.get(2)?.item_id } });
-    expect([1, 2, 3, 4].map((ordinal) => byOrdinal.get(ordinal)?.duration_minutes)).toEqual([15, null, 8, null]);
+    // Lane N72 batch 3 (2026-12-17): the record sits inside the main set, with no minutes of its own, and the main set
+    // states 22 minutes (the page's 20-24).
+    expect(byOrdinal.get(4)).toMatchObject({ duration_minutes: null, details: { within_item_id: byOrdinal.get(2)?.item_id } });
+    expect([1, 2, 3, 4].map((ordinal) => byOrdinal.get(ordinal)?.duration_minutes)).toEqual([15, 22, 8, null]);
 
     const ordinalOf = new Map(steps.map((row) => [row.drill_id, row.ordinal]));
     const blocks = blocksFromTemplateSteps('Conditioning session A', steps);
 
-    const D = DEFAULT_STEP_MINUTES;
     expect(blocks.map((block) => [ordinalOf.get(block.drill_id), block.start_offset_min, block.end_offset_min])).toEqual([
       [1, 0, 15], // warm-up
       [5, 0, 15], // fresh technical check, "at the end of the warm-up"
-      [2, 15, 15 + D], // main set
-      [6, 15, 15 + D], // same technical check, "straight after the main set"
-      [3, 15 + D, 23 + D], // cool-down
-      [4, 23 + D, 23 + 2 * D], // record
+      [2, 15, 37], // main set
+      [4, 15, 37], // record, inside the main set
+      [6, 15, 37], // same technical check, "straight after the main set"
+      [3, 37, 45], // cool-down
     ]);
-    // The checks add no minutes: the plan runs as long as its four other steps.
-    expect(Math.max(...blocks.map((block) => block.end_offset_min))).toBe(15 + D + 8 + D);
+    // The nested steps add no minutes: the plan runs as long as its three other steps, the template's 45 minutes.
+    expect(Math.max(...blocks.map((block) => block.end_offset_min))).toBe(15 + 22 + 8);
   });
 
   it('every committed template with no nested step builds as before: ordinal order, each block on from the one before', () => {

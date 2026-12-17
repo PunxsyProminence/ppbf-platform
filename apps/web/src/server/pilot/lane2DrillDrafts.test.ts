@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -27,6 +28,10 @@ import { readCsv } from './contentImport/csv';
 
 const DRAFT_MARK = 'AI draft, lane L2b, 2026-11-16 (OD-2026-11-15-002 ruling 2)';
 const R7_DRAFT_MARK = 'AI draft, lane R7, 2026-11-30 (OD-2026-11-29-002 R7 Q1; OD-2026-11-15-011)';
+// Lane N72 batch 3 (2026-12-17; App Overwatch's answer A on #2833): 68 new drills with stage keys, so they are lane-2
+// drills here and meet every L2b shape rule in full. They carry N72's own draft mark on every drafted field.
+const N72_DRILL_MARK = 'AI draft, lane N72 (written by ChatGPT, applied and checked by Claude), 2026-12-16 (OD-2026-11-19-030; OD-2026-11-20-001 OW27-09; OD-2026-11-15-011)';
+const N72_PROVENANCE = 'COACHING-CRAFT DRAFT — no directly relevant research retrieved; REQUIRES FLOOR VALIDATION';
 const APPROVAL = /^Jason \d{4}-\d{2}-\d{2} \(OD-/;
 const LIBRARY_DIR = path.resolve(__dirname, '../../../seed-data/drill-library');
 const PER_PART = new Set(['scale_levels', 'stop_rules', 'stop_rules.rule_kind', 'cues']);
@@ -48,6 +53,11 @@ const cues = rows('seed_drill_cues.csv');
 const lane2 = library.filter((row) => row.stage_keys !== '' && row.stage_keys !== 'FT1');
 const childrenOf = (table: Row[], drillId: string) => table.filter((row) => row.drill_id === drillId);
 const labelsOf = (row: Row) => JSON.parse(row.field_labels) as Record<string, Label>;
+const n72Ids = new Set(
+  library
+    .filter((row) => row.field_labels !== '' && Object.values(labelsOf(row)).some((label) => label?.draft === N72_DRILL_MARK))
+    .map((row) => row.drill_id),
+);
 
 function checkLabel(where: string, label: Label | undefined, problems: string[]): void {
   if (!label || typeof label !== 'object') {
@@ -70,13 +80,24 @@ function checkLabel(where: string, label: Label | undefined, problems: string[])
 }
 
 describe('lane-2 drill drafts (lane L2b)', () => {
-  it('finds the 256 lane-2 drills with their contact levels as frozen, and no coach-authorization flag', () => {
-    expect(lane2).toHaveLength(256);
-    const contact: Record<string, number> = {};
-    for (const row of lane2) contact[row.contact_level] = (contact[row.contact_level] ?? 0) + 1;
-    expect(contact).toEqual({ none: 150, light_technical: 33, controlled_sparring: 68, open_sparring: 5 });
+  it('finds the 256 frozen lane-2 drills with their contact levels as frozen, lane N72\'s 68 as drafted, and no coach-authorization flag', () => {
+    expect(lane2).toHaveLength(256 + 68);
+    const tally = (list: Row[]) => {
+      const contact: Record<string, number> = {};
+      for (const row of list) contact[row.contact_level] = (contact[row.contact_level] ?? 0) + 1;
+      return contact;
+    };
+    const frozen = lane2.filter((row) => !n72Ids.has(row.drill_id));
+    expect(frozen).toHaveLength(256);
+    expect(tally(frozen)).toEqual({ none: 150, light_technical: 33, controlled_sparring: 68, open_sparring: 5 });
+    expect(new Set(frozen.map((row) => row.field_provenance))).toEqual(new Set(['Long Road practice', 'PPBF owner-authored']));
+    const n72 = lane2.filter((row) => n72Ids.has(row.drill_id));
+    expect(n72).toHaveLength(n72Ids.size);
+    expect(n72).toHaveLength(68);
+    expect(crypto.createHash('sha256').update(n72.map((row) => row.drill_id).sort().join('\n')).digest('hex').slice(0, 16)).toBe('b98a3f5025112e2d');
+    expect(tally(n72)).toEqual({ none: 47, light_technical: 18, controlled_sparring: 2, open_sparring: 1 });
+    expect(new Set(n72.map((row) => row.field_provenance))).toEqual(new Set([N72_PROVENANCE]));
     expect(lane2.filter((row) => row.requires_coach_authorization !== 'false')).toEqual([]);
-    expect(new Set(lane2.map((row) => row.field_provenance))).toEqual(new Set(['Long Road practice', 'PPBF owner-authored']));
   });
 
   it('every lane-2 drill passes adoption readiness with the floor test taken as met', () => {
@@ -126,18 +147,23 @@ describe('lane-2 drill drafts (lane L2b)', () => {
   it('every drafted field has a field_labels entry marking it an AI draft, INFERRED with sources or UNVERIFIED without, and no approval source', () => {
     const problems: string[] = [];
     const drafted: Record<string, number> = {};
+    const n72Drafted: Record<string, number> = {};
     for (const row of lane2) {
+      const laneN72 = n72Ids.has(row.drill_id);
       const labels = labelsOf(row);
       for (const [field, label] of Object.entries(labels)) {
         if (!label || typeof label !== 'object' || label.draft === undefined) continue;
         // Lane R7 (OD-2026-11-29-002) drafts exit_condition and correction_path on these drills with its own marker
         // (App Overwatch's answer A on #2293); r7DrillExitCorrection.test.ts pins those cells. Every other field needs the L2b marker.
-        if ((field === 'exit_condition' || field === 'correction_path') && label.draft === R7_DRAFT_MARK) {
+        // Lane N72's drills carry N72's mark on every drafted field, exit and correction included, and are tallied apart.
+        if (!laneN72 && (field === 'exit_condition' || field === 'correction_path') && label.draft === R7_DRAFT_MARK) {
           checkLabel(`${row.drill_id} ${field}`, label, problems);
           continue;
         }
-        if (label.draft !== DRAFT_MARK) problems.push(`${row.drill_id} ${field}: draft marker ${JSON.stringify(label.draft)}`);
-        drafted[field] = (drafted[field] ?? 0) + 1;
+        const mark = laneN72 ? N72_DRILL_MARK : DRAFT_MARK;
+        if (label.draft !== mark) problems.push(`${row.drill_id} ${field}: draft marker ${JSON.stringify(label.draft)}`);
+        const counts = laneN72 ? n72Drafted : drafted;
+        counts[field] = (counts[field] ?? 0) + 1;
         checkLabel(`${row.drill_id} ${field}`, label, problems);
         if (field === 'scale_levels') {
           for (const level of ['A', 'B', 'C']) checkLabel(`${row.drill_id} scale ${level}`, label[level] as Label | undefined, problems);
@@ -173,5 +199,11 @@ describe('lane-2 drill drafts (lane L2b)', () => {
       purpose: 173, target_behavior: 167, difficulty: 222, category: 1, standard_setup: 125, execution: 158, what_good_looks_like: 231,
       scale_levels: 256, stop_rules: 244, 'stop_rules.rule_kind': 12, cues: 152,
     });
+    // Lane N72 batch 3 drafted every field of its 68 drills.
+    const N72_FIELDS = [
+      'name', 'category', 'contact_level', 'difficulty', 'equipment_needed', 'purpose', 'target_behavior', 'standard_setup', 'execution',
+      'what_good_looks_like', 'exit_condition', 'correction_path', 'scale_levels', 'stop_rules', 'cues',
+    ];
+    expect(n72Drafted).toEqual(Object.fromEntries(N72_FIELDS.map((field) => [field, 68])));
   });
 });

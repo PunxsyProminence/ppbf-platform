@@ -1748,3 +1748,207 @@ organization_id,scale_id,drill_id,scale_level,is_starting_point,demand_descripti
 {{PPBF_ORG_ID}},scl_3d5ba61582341c,drl_d50b21c5fba8cb,A,false,"The coach gives what worked, what failed and the one thing to drill, using one exchange on film.",Coach-led; one exchange.,none,,scaffold_needs_coach_review
 {{PPBF_ORG_ID}},scl_813da739a5d80f,drl_d50b21c5fba8cb,B,true,"The debrief and cool-down as written, with film review of two exchanges.",,none,,scaffold_needs_coach_review
 {{PPBF_ORG_ID}},scl_ec70b2d65ef361,drl_d50b21c5fba8cb,C,false,"As written, each athlete giving their own worked / failed / next before the coach adds to it.",Athlete-led.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_bd514ef4301525,drl_ec0b01bdcf5a60,A,false,Single punch from a fixed stance,Target position remains unchanged.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_a76e820212861a,drl_ec0b01bdcf5a60,B,true,Repeated punches with full stance resets,One mechanical correction throughout.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_bb571a6f16d377,drl_ec0b01bdcf5a60,C,false,Repeat the corrected movement at different target distances,Alignment and balance remain consistent.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_79ebc66c9162b0,drl_00f930d2d6874f,A,false,Repeat one slow punch,Fixed target and complete pause between repetitions.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_91b022693f27e3,drl_00f930d2d6874f,B,true,Repeat corrected punches at half speed,Full reset before each feed.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_ceee204a1f068f,drl_00f930d2d6874f,C,false,Alternate established punches within the selected family,Both punches must retain the selected mechanical standard.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_704bfe452284fa,drl_5d153940b99a08,A,false,Punch and hold the recovered position,Holder allows a deliberate pause.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_66f73d358aac8a,drl_5d153940b99a08,B,true,Punch and recover between regular feeds,No new feed before recovery is complete.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_2510d0d708b65f,drl_5d153940b99a08,C,false,Recover between irregular feeds,Athlete maintains readiness without anticipating the next presentation.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_c9e45929e8f031,drl_e5a0edb1354d0c,A,false,Rehearse a known punch and defense sequence,Holder announces the cue before each repetition.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_d446f5e33bfff4,drl_e5a0edb1354d0c,B,true,Complete the sequence on a fixed visual cue,One punch family and one defensive movement.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_237ce415b63543,drl_e5a0edb1354d0c,C,false,Respond to variable cue timing,The defensive movement remains unchanged.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_ec4c1dd46241d7,drl_b791ec607bf5d5,A,false,Repeat one exit direction,One fixed floor marker.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_51f92d100d91d5,drl_b791ec607bf5d5,B,true,Complete the punch and exit sequence,Full recovery before movement.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_3ce7e770533849,drl_b791ec607bf5d5,C,false,Alternate between two exit positions,The punch standard remains unchanged.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_fbebb25670e125,drl_a33d1cdfc3a115,A,false,Respond to irregular timing,One unchanged target.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_4678dd886a86b7,drl_a33d1cdfc3a115,B,true,Respond to variable timing and established target presentations,One punch family throughout.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_18fc41e942bd76,drl_a33d1cdfc3a115,C,false,Respond to a wider range of established presentations,Every feed must test the same mechanical lesson.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_0133afd6f22a8b,drl_85801e46148875,A,false,Known cue at a steady rhythm,Full reset between repetitions,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_aaacb169009e26,drl_85801e46148875,B,true,Known cue at changing intervals,Recover before the next feed,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_23356f974340e6,drl_85801e46148875,C,false,Known cue with irregular pauses,Maintain readiness throughout each pause,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_8cf05cd7bc6162,drl_b1b428df73e6b7,A,false,Clear mitt presentation,Allow extra decision time,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_ee7d934089c363,drl_b1b428df73e6b7,B,true,Alternating available and unavailable mitt presentations,No compulsory reply,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_bfd971fa5ad5b9,drl_b1b428df73e6b7,C,false,Changing presentation duration,Maintain the same quality of recovery,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_af17d9e051af8b,drl_8a53a7fe52bfd9,A,false,Separate repetitions with clear pauses,Establish position before restarting,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_fc9058dc28011f,drl_8a53a7fe52bfd9,B,true,Continuous sequence of short exchanges,Every exchange has a deliberate finish,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_d4b18ef13f12fc,drl_8a53a7fe52bfd9,C,false,Changing starting distance,Maintain the same quality of finish,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_15c61cd64a0567,drl_139d7c29037bf2,A,false,Announced cue,Coach identifies each cue before presenting it,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_704248a7521e3d,drl_139d7c29037bf2,B,true,Unannounced choice between two cues,Only the agreed cues are used,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_c7af2bc5366f5a,drl_139d7c29037bf2,C,false,Irregular cue order and timing,No predictable alternation,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_fa91b848b6e575,drl_42952c5463c94f,A,false,Small selection of familiar cues,Clear pauses between exchanges,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_5adacd8dd33771,drl_42952c5463c94f,B,true,Mixed familiar cues,No fixed sequence,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_069d612612ea0d,drl_42952c5463c94f,C,false,Mixed cues with changing presentation rhythm,Preserve decision quality throughout,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_bbc213df6aba24,drl_2bb0239b1feb98,A,false,One consistent presentation rhythm,Clear separation between exchanges,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_45fe0f732be465,drl_2bb0239b1feb98,B,true,One simulated style with natural rhythm changes,No compulsory reply,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_d94b8566f0830a,drl_2bb0239b1feb98,C,false,Changing presentation rhythms within the selected style,Maintain usable position after every defense,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_356ea91ab0e012,drl_06b0b1bb557d3f,A,false,Stationary rehearsal,Pause between actions.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_397ba03e0a937e,drl_06b0b1bb557d3f,B,true,Continuous mitt sequence,Full reset between repetitions.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_dc03a1df4962e2,drl_06b0b1bb557d3f,C,false,Variable presentation timing,No increase in contact.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_71e312f4b58651,drl_ef759090412963,A,false,Marked finishing position,Fixed starting position.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_d541efc7b0638c,drl_ef759090412963,B,true,Repeated controlled mitt exercise,Recover stance after every attempt.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_714c11ef1de2c6,drl_ef759090412963,C,false,Unmarked finishing position,Athlete establishes their own balanced finish.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_843c944b2197f9,drl_49b9f4551cf147,A,false,Stationary mitt presentation,Full pause between repetitions.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_0be4cd15c6ab38,drl_49b9f4551cf147,B,true,Repeated body-level mitt presentation,One repetition per presentation.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_249510e8287ffa,drl_49b9f4551cf147,C,false,Variable presentation timing,Maintain the same controlled output.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_451bf395306a71,drl_bc80093c4d2b0c,A,false,Segmented rehearsal,Pause after each action.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_7b3f888c08e74c,drl_bc80093c4d2b0c,B,true,Joined sequence,Full stance reset after each repetition.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_12c73e48b3bad3,drl_bc80093c4d2b0c,C,false,Continuous sequence,No pauses within the repetition and no increase in contact.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_b45116c7563bb1,drl_3e6e7bb1bac937,A,false,Straight boundary,Fixed starting position.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_1f793ea490c3c5,drl_3e6e7bb1bac937,B,true,Straight boundary and corner,Coach assigns the starting position.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_24a5bcdcf3564c,drl_3e6e7bb1bac937,C,false,Changing boundary pictures,Athlete identifies available space independently.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_b0b8ab691e880b,drl_a5146634bf6ada,A,false,Announced exercises,Full preparation time before each presentation.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_a04242f4b5d0eb,drl_a5146634bf6ada,B,true,Changing exercises,One presentation followed by a complete reset.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_096193ddf4d161,drl_a5146634bf6ada,C,false,Unannounced exercises,Contact and movement speed remain controlled.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_b11db7bdf04196,drl_f1d3d0341858b9,A,false,"Large, slow holder reaction",Target remains available until the athlete responds.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_580ca7d7d0d8a1,drl_f1d3d0341858b9,B,true,Natural-sized fixed reaction,Athlete responds only after the mitt changes position.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_75b34677e05e4d,drl_f1d3d0341858b9,C,false,Fixed reaction with variable delay,Athlete cannot use a repeating rhythm to predict the presentation.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_f38f4d88421c33,drl_4a54d4bd66a67c,A,false,Clear downward mitt reaction,Holder keeps the upper target available.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_8260197819c448,drl_4a54d4bd66a67c,B,true,Natural-sized downward reaction,Athlete maintains stance throughout the exchange.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_1204013bacdfc0,drl_4a54d4bd66a67c,C,false,Smaller downward reaction with variable delay,Athlete must identify the change without anticipating it.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_cbeea2ac712adb,drl_cdf4a0da01fbe6,A,false,Two exaggerated reactions,Holder maintains each reaction for two seconds.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_ba88542a8ebff3,drl_cdf4a0da01fbe6,B,true,Two natural reactions in mixed order,No verbal prompts.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_171019b3cc95a0,drl_cdf4a0da01fbe6,C,false,Two reactions with variable timing,Athlete cannot predict the reaction from the holder's rhythm.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_f90f68f82c2946,drl_ea6069c6667eeb,A,false,Three clearly displayed reactions,Holder removes withdrawal from the choices.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_ee580f55959e5f,drl_ea6069c6667eeb,B,true,Four reactions in mixed order,One feint family at a time.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_9b095593af59d2,drl_ea6069c6667eeb,C,false,Four reactions with changing rhythm,Holder shortens presentations without making them unreadable.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_a406c9bd005ba6,drl_a0b7be41edc96c,A,false,Clear target and no-target presentations,Targets remain available until recognized.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_6a1d36c265a0e2,drl_a0b7be41edc96c,B,true,"Mixed target, closure and neutral reactions",No punch without a presented target.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_9119e8f91fd712,drl_a0b7be41edc96c,C,false,Brief targets mixed with extended neutral reactions,No predictable presentation sequence.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_25abd0f431e4c7,drl_3dc78e96160ee8,A,false,Slow moving holder with clear reactions,Holder establishes range before each exchange.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_417cdf5b4de10a,drl_3dc78e96160ee8,B,true,Continuous movement with mixed reactions,Athlete makes one purposeful feint before reading.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_1ef6584bc64e21,drl_3dc78e96160ee8,C,false,"Changing range, rhythm and reaction delay",Holder gives no predictable sequence or verbal prompts.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_ed3a8c72280347,drl_10fa3a5f473079,A,false,Repeat at a steady rhythm,full reset between repetitions,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_57fdce71cf189a,drl_10fa3a5f473079,B,true,Maintain mechanics through repeated presentations,one established strategy,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_d12d10658c17b1,drl_10fa3a5f473079,C,false,Maintain mechanics through changing presentation intervals,no additional combinations,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_7309f8a3593423,drl_e47db65727d16a,A,false,Rehearse with announced presentations,consistent rhythm,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_3076a7145a6f89,drl_e47db65727d16a,B,true,Rehearse with normal mitt presentation,complete the established sequence,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_39a1f93fea5bf4,drl_e47db65727d16a,C,false,Rehearse with irregular presentation intervals,no advance announcement,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_6e6b6202ee3063,drl_4d2890f04a7e97,A,false,Repeat from a fixed starting position,steady presentation rhythm,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_7eaa36fb346b59,drl_4d2890f04a7e97,B,true,Repeat with normal movement between presentations,complete each reset,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_d739ada75ac125,drl_4d2890f04a7e97,C,false,Repeat from varied starting positions,preserve the established sequence,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_9ef4055dc02162,drl_b1a9293ee9b68a,A,false,Repeat the selected sequence slowly,fixed presentation rhythm,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_eb72cce58f5832,drl_b1a9293ee9b68a,B,true,Repeat at normal technical pace,one selected tactic,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_5ba904ce5e25b7,drl_b1a9293ee9b68a,C,false,Repeat with irregular presentation intervals,no additional sequences,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_30bc9bbfc54252,drl_89f61b02c6f395,A,false,Rehearse both in a known order,announce the order beforehand,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_a13c94290dc140,drl_89f61b02c6f395,B,true,Alternate on verbal calls,complete each sequence before the next call,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_e8d85216a9598f,drl_89f61b02c6f395,C,false,Rehearse in an irregular order,no advance notice of the next call,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_86e5fb846b7267,drl_cd32f3dc72a875,A,false,Maintain quality with longer intervals,fewer presentations,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_c2900f7ea5e2a1,drl_cd32f3dc72a875,B,true,Maintain quality throughout continuous rehearsal,established sequences only,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_74e04e748268b8,drl_cd32f3dc72a875,C,false,Maintain quality with reduced verbal prompting,unchanged contact and technical pace,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_815e944fc8d6ec,drl_87a3132c3cbaae,A,false,Slow unloaded movements,Use comfortable ranges only.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_73f08f17ebe0b9,drl_87a3132c3cbaae,B,true,Complete the full preparation sequence,Maintain easy effort throughout.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_46f347c4a9b3f1,drl_87a3132c3cbaae,C,false,Add light resistance and quicker rehearsals,Finish without fatigue.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_3a0249d2ee06ca,drl_684a6fd2ca432b,A,false,Two low box jumps per set,Establish balance before stepping down.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_bcdfe56f479723,drl_684a6fd2ca432b,B,true,Four box jumps or low drop jumps per set,Reset fully between reps.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_0264bd2bf24643,drl_684a6fd2ca432b,C,false,Four consistent reactive drop jumps,Shorten ground contact without increasing drop height or losing landing control.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_dfbc823b343ff1,drl_472bca2c8d1142,A,false,"Fast incline push-ups when no throw apparatus is available, light ball throws and elevated explosive push-ups",Reduce each set to two or three clean reps.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_abff0de3e6fa05,drl_472bca2c8d1142,B,true,Complete the recorded three-movement prescription,Reset fully between individual efforts.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_5b2f41b2a4bf1a,drl_472bca2c8d1142,C,false,Produce greater movement speed across the same prescription,Do not add reps or shorten recovery.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_afe89b7d76353e,drl_84f1d6c2d322c0,A,false,Assisted chin-ups and light supported rows and presses,Reduce reps if control deteriorates.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_dd907ebd769df0,drl_84f1d6c2d322c0,B,true,Complete the recorded sets and reps at an individually selected load,Every rep must remain controlled.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_a8a352c445d0a8,drl_84f1d6c2d322c0,C,false,Increase resistance by the smallest available increment,Preserve the same rep quality and recovery periods.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_484d12759119a3,drl_bdce9e2636fe76,A,false,Unloaded movements and short holds,Rest for the remainder of each station when needed.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_b80866c915891d,drl_bdce9e2636fe76,B,true,Complete both circuits with light resistance,Maintain steady posture throughout.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_1521aee6499d51,drl_bdce9e2636fe76,C,false,Slightly increase resistance or controlled hold duration,Keep the same station times and movement quality.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_03153d724c0fe7,drl_c63034ff7f284f,A,false,Slow walking with small shoulder movements,Keep movement comfortable.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_e227920d6d3aa6,drl_c63034ff7f284f,B,true,Complete the full two-minute sequence,Do not force movement range.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_701070fb192850,drl_c63034ff7f284f,C,false,Use a fuller comfortable shoulder and thoracic range,Maintain relaxed breathing and posture.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_377be800953931,drl_8c820919ee6452,A,false,Stationary stance and guard reset,Remove the step or punch.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_248a45639d0755,drl_8c820919ee6452,B,true,Repeat the selected SKILL-01 or SKILL-02 check,Complete each reset before repeating.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_78a48a2cb968c1,drl_8c820919ee6452,C,false,Add one controlled movement before the selected reset,Preserve stance and guard recovery without increasing effort.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_14445844d59365,drl_800fafe7e6f360,A,false,Supported movements and brief holds,Use a comfortable range throughout.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_ecb14a3bfbb91f,drl_800fafe7e6f360,B,true,Complete the standard circuit,Maintain controlled movement for each work period.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_13fd6aff671d48,drl_800fafe7e6f360,C,false,Slower repetitions and sustained holds,Do not compensate to complete the work.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_0c2caf8eb5cfe8,drl_fd49bfa464b097,A,false,Stable and known presentation,One agreed task.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_7dc7e7fc719ba5,drl_fd49bfa464b097,B,true,Progressive variation in presentation,One learning outcome throughout.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_4231ddab9ddfed,drl_fd49bfa464b097,C,false,Less predictable presentation,Technical quality must remain visible.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_f0db795c499fc4,drl_2b613fdea8df14,A,false,Reduced coach-assigned task demand,Retain the original learning objective.,controlled_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_7c044d9de6ab73,drl_2b613fdea8df14,B,true,Standard coach-assigned live exercise,One agreed constraint throughout.,controlled_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_678624e37937eb,drl_2b613fdea8df14,C,false,Greater coach-assigned task complexity,Retain the existing contact level.,controlled_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_83c484b3558a83,drl_9c5a84c20c5752,A,false,Rehearse one sequence at a time,Known order and reduced pace.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_92e59fe4bd3021,drl_9c5a84c20c5752,B,true,Rotate through the established repertoire,Preserve technical form at speed.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_6bc8866fd815c8,drl_9c5a84c20c5752,C,false,Recall sequences in a changing order at speed,No loss of established movement quality.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_b10053d30504c0,drl_61fc81ef298faa,A,false,Reduced repetition rate,Meet the same scoring standard.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_bfe7cd47c39e51,drl_61fc81ef298faa,B,true,Standard working practice,One scored behaviour per round.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_fe52a02e0066cd,drl_61fc81ef298faa,C,false,Same 2 min rounds at a faster working pace,Each round's original scoring standard must still be met.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_96f7463d95602d,drl_74c99820cec5f3,A,false,Guided walking and supported mobility,Coach assists with logging.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_0c8edab5180711,drl_74c99820cec5f3,B,true,Independent recovery and logging,Record actual completed work.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_4b2a7041478fbc,drl_74c99820cec5f3,C,false,Independent recovery with precise technical observations,Separate observations from impressions.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_97c8d79fe83282,drl_3946fb8c051668,A,false,Coach-guided evaluation,Answer one question at a time.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_62d5998e54e4f4,drl_3946fb8c051668,B,true,Athlete evaluation followed by coach feedback,Support conclusions with session evidence.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_16e13179c9047a,drl_3946fb8c051668,C,false,Athlete-led evaluation and proposed next target,Coach verifies the proposed target against observations.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_0a91359a873894,drl_bef1753c31a43e,A,false,Reduced movement range and low jumps,Maintain balance throughout.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_dcbc3e349dbebd,drl_bef1753c31a43e,B,true,Full preparation sequence,Finish every movement without accumulating fatigue.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_8a1ef33a5bb6ea,drl_bef1753c31a43e,C,false,Faster jump takeoff and sharper lift rehearsal,Landing and lifting positions remain unchanged.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_e039ddb9561588,drl_fac4dd68f61b0d,A,false,Low box jumps or lighter pulls,Reset completely between repetitions.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_e9557723a17910,drl_fac4dd68f61b0d,B,true,Four sets of three at the assigned demand,Full recovery between sets.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_b9dd8e3065611e,drl_fac4dd68f61b0d,C,false,Greater takeoff speed or bar acceleration,No additional repetitions or reduced recovery.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_3cb846ba699362,drl_29d941286a43d1,A,false,Reduced load and fewer working sets,Retain at least three repetitions in reserve.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_c5aec7acb1484c,drl_29d941286a43d1,B,true,Assigned weekly progression,RPE 8 maximum and three-minute recovery.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_bd875af4545119,drl_29d941286a43d1,C,false,Advance to the next scheduled loading week,Previous working sets must meet the movement and effort standards.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_66e696bb249d11,drl_a85798648184bb,A,false,Low rear-foot support and assisted Nordic curls or light Romanian deadlifts,Use a controlled movement range.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_c0bbe64c6b40aa,drl_a85798648184bb,B,true,Assigned split squat and hamstring repetitions,Split squats remain within RPE 8.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_ff450cbfb7bed4,drl_a85798648184bb,C,false,Increased split squat load and reduced Nordic assistance or heavier Romanian deadlifts,Maintain the same lowering control and repetition quality.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_3eb84f80328312,drl_e540e128432631,A,false,Lighter resistance at every station,Maintain the assigned movement positions.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_550b9d2b37ecd8,drl_e540e128432631,B,true,Assigned circuit volume and resistance,Maximum landmine press intent without uncontrolled movement.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_94b862f8c6628d,drl_e540e128432631,C,false,Increased resistance at stations that meet the movement standard,No additional repetitions or faster cervical work.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_8617cb6f7b7fab,drl_fe3eac811583da,A,false,Supported stretches with reduced range,Maintain relaxed breathing.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_7c8209a3974e76,drl_fe3eac811583da,B,true,"Assigned stretches, breathing and training log",Complete every required log field.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_544440d39b06fa,drl_fe3eac811583da,C,false,Greater controlled stretch range and comparison with the previous session,No forced stretching.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_6144769708f87f,drl_a2067879597b51,A,false,Build toward a reduced main-set target,Keep every build below the original target,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_0d346032a25925,drl_a2067879597b51,B,true,Complete all builds and both target efforts,Do not exceed assigned main-set output,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_90fedc69d02ed6,drl_a2067879597b51,C,false,Reach the assigned output promptly during both target efforts,Hold steady output without an initial spike,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_dac669a4d1b0f3,drl_6e6ba9d19333f2,A,false,Complete four efforts at an individually reduced target,Use remaining block time for easy movement,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_3ff2831c451808,drl_6e6ba9d19333f2,B,true,Complete six efforts at the established target,Output must not fall more than 15% below effort one,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_3f1b375fd0e56f,drl_6e6ba9d19333f2,C,false,Complete six efforts at a slightly higher target established from previous successful results,Keep the same recovery periods and output cutoff,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_c0601ba33c4435,drl_77aeadb3a26ad7,A,false,Use minimal resistance and comfortable mobility ranges,Keep movement continuous and easy,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_8534e56759abd0,drl_77aeadb3a26ad7,B,true,Complete six minutes of easy movement and four minutes of mobility,Keep exertion low throughout,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_55346dd2594f87,drl_77aeadb3a26ad7,C,false,Complete slower mobility repetitions through a fuller controlled range,Do not increase conditioning demand,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_02d99328a9793a,drl_b9ab1066c1e1a0,A,false,Supported mobility and unloaded lifting patterns,No external load,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_982751579fe4ed,drl_b9ab1066c1e1a0,B,true,Progressive movement and light lifting preparation,Finish without fatigue,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_901ad89d92b576,drl_b9ab1066c1e1a0,C,false,Faster final preparation reps,Same preparation volume,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_785069c4867b50,drl_f9541a6e39afc5,A,false,Lighter jump squats and lighter medicine ball,Maintain maximum movement intent,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_e74e0f1f56e841,drl_f9541a6e39afc5,B,true,Prescribed jump-squat load and established medicine ball load,Full recovery between sets,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_7e8e8009d512da,drl_f9541a6e39afc5,C,false,Greater jump height and throw speed at the same loads,No additional reps or sets,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_2096653e9b59cc,drl_29ce93875cd02f,A,false,Reduced working load with fewer reps per set,Every rep remains crisp,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_b4c188be0ec010,drl_29ce93875cd02f,B,true,Four sets of three at 87–90% 1RM,Three-minute recovery and no velocity loss,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_0751bb28c44823,drl_29ce93875cd02f,C,false,Working load toward the upper end of the prescribed range,No additional volume or velocity loss,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_449a72e982db12,drl_c50fd1b72ac1a7,A,false,Lighter split squats and bodyweight or assisted chin-ups,Maintain the established movement range,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_3f096f6f1afee1,drl_c50fd1b72ac1a7,B,true,Split squats at RPE 7 and established weighted chin-ups,Prescribed sets and reps only,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_98ebbc116b02c9,drl_c50fd1b72ac1a7,C,false,Small load progression where movement quality permits,No increase in split-squat RPE or total volume,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_cc239fd13c5f96,drl_ff874031bf948d,A,false,Reduced resistance and supported movement,Comfortable controlled range,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_4f5e3bc57dc0e0,drl_ff874031bf948d,B,true,One abbreviated pass through the permanent circuit,Five-minute total,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_0bf455629923b5,drl_ff874031bf948d,C,false,Greater control through the established movement range,"No additional resistance, sets or fatigue",none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_d46fe9a5528ad6,drl_683b8d0b43ce8f,A,false,Coach-led preparation at reduced pace,One instruction at a time,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_e4e430339cb047,drl_683b8d0b43ce8f,B,true,Complete the established preparation routine,Maintain consistent movement quality,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_cf696b011f7310,drl_683b8d0b43ce8f,C,false,Complete the routine independently,No reminders during the mental rehearsal,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_8318fd726b0dab,drl_f3adb26212e665,A,false,"Shortened competition routine at reduced pace, coach-led at each stage",Coach prompts the athlete through each stage,open_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_d00ac0040aa2fd,drl_f3adb26212e665,B,true,Coach-directed competition routine,Follow the assigned role and corner procedure,open_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_af3bf9fd6c0a91,drl_f3adb26212e665,C,false,Independent routine and structured self-review,Athlete identifies observations before receiving coach feedback,open_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_1d854d4463f5d6,drl_cf182106c323fd,A,false,Unloaded stationary rehearsal,Reset after every repetition,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_16e1c1e1903241,drl_cf182106c323fd,B,true,Low-volume precision bag or pad work,Work on one correction only,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_b356a1aa0e2c54,drl_cf182106c323fd,C,false,Alternate unloaded and bag or pad repetitions,Athlete independently identifies incorrect repetitions,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_10e0fd793705fe,drl_c8914faba75ca8,A,false,Coach-led recovery and verbal reporting,Coach records the athlete's responses,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_38bca41add962c,drl_c8914faba75ca8,B,true,Complete the prescribed recovery sequence,Coach verifies the session record,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_da05c4226a1302,drl_c8914faba75ca8,C,false,Independently manage recovery and reporting,Include a clear technical learning priority,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_1abeea88bddfe4,drl_ef2aac952af1af,A,false,Rehearse one direction at a time,Fixed starting position,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_40f33e75973d67,drl_ef2aac952af1af,B,true,Link two movement directions,Return to balanced stance between repetitions,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_00164d968ab267,drl_ef2aac952af1af,C,false,Respond to changing movement signals,Maintain the same movement quality,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_e41a3df1b61d50,drl_930912572f4f19,A,false,Recall responses with coach assistance,Coaching card remains visible,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_3324f550f73fa8,drl_930912572f4f19,B,true,Explain each response independently,Coach provides response names only,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_4acdcebb821462,drl_930912572f4f19,C,false,Explain the differences between responses,No demonstration or written prompts,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_b4e558c67f7c0f,drl_aa76f51cee40bf,A,false,Rehearse the movement in separate parts,Coach cues each part,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_ead0c625f66ab5,drl_aa76f51cee40bf,B,true,Complete the entire assigned movement,One response per block,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_18e2c8ecbb5e87,drl_aa76f51cee40bf,C,false,Demonstrate independent recall,No verbal prompts during work,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_c167e9d6a2d74f,drl_cdee27c3f1305d,A,false,Coach-selected reduced role demand,One learning priority,controlled_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_54500f83ceb030,drl_cdee27c3f1305d,B,true,Assigned role practice,Coach-defined round conditions,controlled_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_672c037235063a,drl_cdee27c3f1305d,C,false,Coach-selected progression,Contact level remains unchanged,controlled_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_d8b57125481401,drl_cc80fdff371d36,A,false,Rehearse from a fixed position,Coach demonstrates before each interval,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_00c696b1333e95,drl_cc80fdff371d36,B,true,Rehearse all three assigned situations,One response per situation,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_2b23deb218d2fc,drl_cc80fdff371d36,C,false,Recall responses independently,Coach names the situation without demonstrating,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_3de3b387b5de91,drl_666501c9ea3b86,A,false,Identify the correction with coach assistance,Coach selects the relevant observation,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_dc959f7fcadea2,drl_666501c9ea3b86,B,true,Explain what worked and what failed,Select one next-session priority,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_7b658cdded66ab,drl_666501c9ea3b86,C,false,Independently assess the observed movement,Support the assessment with a specific observation,none,,scaffold_needs_coach_review
