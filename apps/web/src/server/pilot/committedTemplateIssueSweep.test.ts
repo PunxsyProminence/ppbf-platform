@@ -235,6 +235,7 @@ async function sweep(
 const COACH_RUN: Record<string, number[]> = {
   // Lane N72 batch 3 (2026-12-17) linked every typed step of 12 owner pages to library drills, so they left this list.
   // Lane N72 batch 2 (2026-12-17) did the same for 9 more, which left this list too.
+  // Lane BT-1 (2026-12-17) linked every step of the 14 Block Templates pages to library drills, so they left this list.
   wtp_010bb6fbf7c731: [1, 2, 3, 4, 5, 6], // The First 90 Days — A Concrete Start — Weeks 1–4 Thursday
   wtp_060d401d23d474: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Tuesday
   wtp_06679961df65bb: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Friday
@@ -248,41 +249,27 @@ const COACH_RUN: Record<string, number[]> = {
   wtp_23849b29f8592f: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Sunday
   wtp_2759a2e4865091: [1, 2, 3], // Phase 3 — Advanced — Peak-specific week Monday
   wtp_305c9d8653ae3c: [1], // Phase 1 — Foundation / Novice — Scenario A Friday
-  wtp_4d509fa48087ab: [1], // Block Templates — Copy and Adapt — Anatomical adaptation block Saturda
   wtp_4d5eb0ed94d617: [1, 2], // Phase 1 — Foundation / Novice — Scenario C Friday
-  wtp_52f7e4342df818: [1, 2], // Block Templates — Copy and Adapt — Buffering block Thursday
-  wtp_53b2fb2632b55b: [1], // Block Templates — Copy and Adapt — Anatomical adaptation block Monday
   wtp_588adc80b308df: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Monday
   wtp_58f38298573058: [1], // Phase 1 — Foundation / Novice — Scenario A Thursday
   wtp_5df3589b9085d2: [1], // The First 90 Days — A Concrete Start — Weeks 1–4 Sunday
   wtp_650f015252583e: [1], // Phase 1 — Foundation / Novice — Scenario A Monday
   wtp_66bc4949709320: [1], // Phase 1 — Foundation / Novice — Scenario A Tuesday
-  wtp_66e85b0fc287ea: [1], // Block Templates — Copy and Adapt — Anatomical adaptation block Tuesday
   wtp_6bd117a9ae1263: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Thursday
   wtp_6bdab8e5169726: [1], // Phase 1 — Foundation / Novice — Scenario B Monday
   wtp_70dc2415bd2c93: [1, 2], // Phase 3 — Advanced — Peak-specific week Saturday
-  wtp_7db7ce1a5c11d8: [1], // Block Templates — Copy and Adapt — Anatomical adaptation block Sunday
   wtp_7e4b1fcacf2a9b: [1, 2, 3], // Phase 3 — Advanced — Peak-specific week Tuesday
   wtp_84cb2cf887a94a: [1], // Phase 1 — Foundation / Novice — Scenario A Sunday
-  wtp_9cd67911f6c526: [1, 2], // Block Templates — Copy and Adapt — Buffering block Sunday
-  wtp_a6af9b142437ca: [1, 2], // Block Templates — Copy and Adapt — Buffering block Tuesday
-  wtp_a7b1f9ac59530e: [1], // Block Templates — Copy and Adapt — Anatomical adaptation block Friday
   wtp_aa6e79d35d0ec7: [1], // The First 90 Days — A Concrete Start — Weeks 1–4 Wednesday
-  wtp_b368e0355b3bbb: [1], // Block Templates — Copy and Adapt — Buffering block Saturday
   wtp_b52e6a56afea4b: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Wednesday
   wtp_b604cd74564a8c: [1, 2], // Phase 1 — Foundation / Novice — Scenario B Tuesday
-  wtp_bdb23cdf150b86: [1, 2], // Block Templates — Copy and Adapt — Buffering block Monday
   wtp_c0c9286e8bc870: [1, 2, 3, 4, 5, 6, 7, 8, 9], // Eight-week camp — Competition-day warm-up, 35–40 min
   wtp_c90799996823b7: [1], // The First 90 Days — A Concrete Start — Weeks 1–4 Friday
-  wtp_ca384cb3b5581a: [1], // Block Templates — Copy and Adapt — Anatomical adaptation block Wednesd
   wtp_cfa42f86002f98: [1, 2, 3], // Phase 3 — Advanced — Peak-specific week Thursday
-  wtp_d6eb362e8eca13: [1, 2], // Block Templates — Copy and Adapt — Buffering block Wednesday
   wtp_e33a4f20bca215: [1, 2, 3, 4, 5, 6], // The First 90 Days — A Concrete Start — Weeks 1–4 Monday
   wtp_e3aa9cda9f1675: [1, 2], // Phase 1 — Foundation / Novice — Scenario C Monday
   wtp_f3d74ccca9cc85: [1, 2, 3], // 8-Week Non-Contact Boxing Pilot Program — Friday Protocol
   wtp_f448464103ec0a: [1, 2, 3], // Phase 3 — Advanced — Peak-specific week Friday
-  wtp_f581f36db0076e: [1, 2], // Block Templates — Copy and Adapt — Buffering block Friday
-  wtp_fe550473f8a412: [1], // Block Templates — Copy and Adapt — Anatomical adaptation block Thursda
 };
 
 /**

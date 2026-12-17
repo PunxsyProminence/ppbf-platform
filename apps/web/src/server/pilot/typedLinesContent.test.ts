@@ -158,8 +158,20 @@ const Y48_PAGES = new Set([
   'wtp_2c8a405f33ba20', // week 12
 ]);
 const Y48_REUSE_COUNT = 92;
+/**
+ * The 14 Block Templates pages rewritten in place by lane BT-1 (2026-12-17; App Overwatch's answer A on BT-1).
+ * As with Y48-1, the exception for reuse of lane W4-8 drills on steps they do not name is pinned below:
+ * exactly 39 steps on nine of these pages, each at the drill's own contact level.
+ */
+const BT_PAGES = new Set([
+  'wtp_4d509fa48087ab', 'wtp_52f7e4342df818', 'wtp_53b2fb2632b55b', 'wtp_66e85b0fc287ea',
+  'wtp_7db7ce1a5c11d8', 'wtp_9cd67911f6c526', 'wtp_a6af9b142437ca', 'wtp_a7b1f9ac59530e',
+  'wtp_b368e0355b3bbb', 'wtp_bdb23cdf150b86', 'wtp_ca384cb3b5581a', 'wtp_d6eb362e8eca13',
+  'wtp_f581f36db0076e', 'wtp_fe550473f8a412',
+]);
+const BT_REUSE_COUNT = 39;
 const isPilotReuse = (item: Row) => PILOT_REWRITE_REUSE[`${item.template_id} ${item.ordinal}`] === item.drill_id
-  || PHASE1_PAGES_D.has(item.template_id) || Y48_PAGES.has(item.template_id);
+  || PHASE1_PAGES_D.has(item.template_id) || Y48_PAGES.has(item.template_id) || BT_PAGES.has(item.template_id);
 
 type Row = Record<string, string>;
 
@@ -436,7 +448,18 @@ describe('lane W4-8 drills for the typed steps of the mixed templates (committed
       expect({ step: `${item.template_id} ${item.ordinal}`, contact: item.contact_level })
         .toEqual({ step: `${item.template_id} ${item.ordinal}`, contact: laneById().get(item.drill_id)?.contact_level });
     }
-    const reused = all.filter((item) => !PHASE1_PAGES_D.has(item.template_id) && !Y48_PAGES.has(item.template_id));
+    const bt = all.filter((item) => BT_PAGES.has(item.template_id));
+    expect(bt).toHaveLength(BT_REUSE_COUNT);
+    expect([...new Set(bt.map((item) => item.template_id))].sort()).toEqual([
+      'wtp_4d509fa48087ab', 'wtp_52f7e4342df818', 'wtp_53b2fb2632b55b', 'wtp_a6af9b142437ca',
+      'wtp_b368e0355b3bbb', 'wtp_bdb23cdf150b86', 'wtp_d6eb362e8eca13', 'wtp_f581f36db0076e',
+      'wtp_fe550473f8a412',
+    ]);
+    for (const item of bt) {
+      expect({ step: `${item.template_id} ${item.ordinal}`, contact: item.contact_level })
+        .toEqual({ step: `${item.template_id} ${item.ordinal}`, contact: laneById().get(item.drill_id)?.contact_level });
+    }
+    const reused = all.filter((item) => !PHASE1_PAGES_D.has(item.template_id) && !Y48_PAGES.has(item.template_id) && !BT_PAGES.has(item.template_id));
     expect(reused.map((item) => `${item.template_id} ${item.ordinal}`).sort()).toEqual(Object.keys(PILOT_REWRITE_REUSE).sort());
     for (const item of reused) {
       expect({ step: `${item.template_id} ${item.ordinal}`, drill: item.drill_id, contact: item.contact_level || 'none' })

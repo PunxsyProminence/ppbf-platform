@@ -393,6 +393,7 @@ describe('the committed seed_drill_library.csv (lane NW-b)', () => {
     // all with blank exit conditions and correction paths. Then the 68 lane N72 wrote for batch 3's owner pro sessions and
     // mitt templates (2026-12-17), with exit conditions and correction paths drafted to R7's shape.
     // Then the 77 lane N72 wrote for batch 2's owner pages (2026-12-17), drafted the same way.
-    expect(rows).toHaveLength(583 + 68 + 77);
+    // Then the 12 lane BT-1 wrote for the Block Templates pages (2026-12-17; App Overwatch's answer A on BT-1).
+    expect(rows).toHaveLength(583 + 68 + 77 + 12);
   });
 });
