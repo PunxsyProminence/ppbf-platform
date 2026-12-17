@@ -274,6 +274,61 @@ function withoutLaneRs(files: Record<string, string>): Record<string, string> {
   };
 }
 /**
+ * Lane N72 (2026-12-17, the owner's "All 72" pages, batch 1) rewrote 12
+ * existing class pages after this lane. These four steps are N72's own
+ * links to Backbone drills (a youth drill, a Long Road drill and two FT1
+ * drills), which a library loaded before this lane did not hold, so the
+ * stripped files drop them, as for CONTENT-1. The lane's PR carries its
+ * own content proof.
+ */
+const LANE_N72_ITEMS: Record<string, string> = {
+  wti_80871fcbdacf7a: 'wtp_b35f1273aa79bd', // step 7
+  wti_fed770855af0c4: 'wtp_f35ff87b3529ab', // step 7
+  wti_6045605db77dcb: 'wtp_46173e84b09d7c', // step 6
+  wti_0f45d1e7ddb402: 'wtp_46173e84b09d7c', // step 8
+};
+// Lane N72 (2026-12-17, batch 1) rewrote exactly these twelve pre-Backbone pages.
+const LANE_N72_PAGES = [
+  'wtp_1123d6411a2e60',
+  'wtp_216dfa4227233d',
+  'wtp_46173e84b09d7c',
+  'wtp_7d4394c5d4fe32',
+  'wtp_98af8ee68020d0',
+  'wtp_b35f1273aa79bd',
+  'wtp_cfb86f25abfa16',
+  'wtp_d15fb20ba517cf',
+  'wtp_e3c1f50475379b',
+  'wtp_f35ff87b3529ab',
+  'wtp_f4f4d54c39a219',
+  'wtp_ff74bd014f77b2',
+];
+
+function withoutLaneN72(files: Record<string, string>): Record<string, string> {
+  const rewrite = (text: string, keep: (row: Row) => boolean, edit: (row: Row) => Row = (row) => row) => {
+    const header = readCsv(text).header;
+    return writeCsv(header, rowsOf(text).filter(keep).map(edit).map((row) => header.map((name) => row[name] ?? '')));
+  };
+  const items = rowsOf(files[ITEMS_CSV]);
+  const drills = rowsOf(files[DRILLS_CSV]);
+
+  for (const [itemId, templateId] of Object.entries(LANE_N72_ITEMS)) {
+    const matches = items.filter((row) => row.item_id === itemId);
+    const step = matches[0];
+    if (matches.length !== 1 || !step || step.template_id !== templateId) {
+      throw new Error(`Lane N72: expected exactly one item ${itemId} on template ${templateId}`);
+    }
+    const drillId = step.drill_id;
+    if (!drillId?.trim() || !drills.some((row) => row.drill_id === drillId && (row.stage_keys ?? '').trim() !== '')) {
+      throw new Error(`Lane N72: expected item ${itemId} on template ${templateId} to link an existing Backbone drill with non-blank stage_keys`);
+    }
+  }
+
+  return {
+    ...files,
+    [ITEMS_CSV]: rewrite(files[ITEMS_CSV], (row) => !Object.prototype.hasOwnProperty.call(LANE_N72_ITEMS, row.item_id)),
+  };
+}
+/**
  * Lane W4-8 (OD-2026-11-19-030; #2162) came after this lane too: AI-drafted library drills for the typed steps
  * of the mixed templates, with their child rows, and the steps it linked to them. Left out the same way: the drills
  * go, each linked step gets its typed line back (each drill quotes its line word for word in its source_ref; a
@@ -400,7 +455,7 @@ function withoutLaneW48(files: Record<string, string>): Record<string, string> {
   out[TEMPLATES_CSV] = rewrite(files[TEMPLATES_CSV], () => true, unlabelled);
   return out;
 }
-const committedWithLaneRs = withoutLaneHw(withoutLaneW48(readDatasetFiles(SEED_DATA_DIR, FT1_PACKAGES)));
+const committedWithLaneRs = withoutLaneN72(withoutLaneHw(withoutLaneW48(readDatasetFiles(SEED_DATA_DIR, FT1_PACKAGES))));
 const committed = withoutLaneRs(committedWithLaneRs);
 const ft1DrillIds = new Set(rowsOf(committed[DRILLS_CSV]).filter((row) => row.stage_keys === 'FT1').map((row) => row.drill_id));
 const ft1TemplateIds = new Set(rowsOf(committed[TEMPLATES_CSV]).filter((row) => row.stage_keys === 'FT1').map((row) => row.template_id));
@@ -467,7 +522,11 @@ describe('FT1 content added to a loaded library', () => {
     expect(result.units.filter((unit) => unit.dataset === 'drill-library' && unit.outcome === 'new_version').map((unit) => unit.key).sort()).toEqual(R7_EXISTING_DRILLS);
     expect(backboneDrillIds.size).toBe(387);
     expect(existingDrills).toHaveLength(119);
-    expect(result.counts['workout-templates']).toEqual({ new: backboneTemplateIds.size, new_version: 0, unchanged: existingTemplates.length, absent: 0, reject: 0 });
+    // Lane N72 (2026-12-17, batch 1) rewrote twelve pre-Backbone pages, each carrying N72's mark in its labels.
+    // The "before" files leave those labels out, so these pages plan as new versions, as for lane R7's drills.
+    expect(result.counts['workout-templates']).toEqual({ new: backboneTemplateIds.size, new_version: LANE_N72_PAGES.length, unchanged: existingTemplates.length - LANE_N72_PAGES.length, absent: 0, reject: 0 });
+    expect(result.units.filter((unit) => unit.dataset === 'workout-templates' && unit.outcome === 'new_version').map((unit) => unit.key).sort()).toEqual(LANE_N72_PAGES);
+    expect(LANE_N72_PAGES.every((id) => existingTemplates.some((row) => row.template_id === id))).toBe(true);
     expect(result.counts['training-tracks']).toEqual({ new: committedTracks.length, new_version: 0, unchanged: 0, absent: 0, reject: 0 });
     expect(committedTracks.filter((row) => row.stage_keys === 'FT1')).toHaveLength(1);
     expect(ft1DrillIds.size).toBe(131);
