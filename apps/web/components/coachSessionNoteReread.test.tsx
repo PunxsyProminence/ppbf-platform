@@ -64,6 +64,7 @@ function installFetch(): jest.Mock {
     if (url.includes('/api/pilot/escalations')) return jsonResponse({ ok: true, escalations: [] });
     if (url.includes('/api/pilot/coach/athlete-sleep-trend')) return jsonResponse({ items: [] });
     if (url.includes('/api/pilot/coach/athlete-competition-history')) return jsonResponse({ items: [] });
+    if (url.includes('/api/pilot/coach/athlete-session-logs')) return jsonResponse({ logs: [], more: false });
     if (url.includes('/api/pilot/coach/learning-days')) {
       return jsonResponse({ from: '2026-10-05', to: '2026-10-18', check_ins: [], attempts: [], attempts_truncated: false, independent: [] });
     }
