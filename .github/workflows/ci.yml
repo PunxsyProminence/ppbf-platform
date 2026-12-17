@@ -648,15 +648,18 @@ jobs:
 
   # Not sharded: the jest suite-attendance check reads one whole run, and
   # sharding it needs a change to the web app's jest setup.
-  # timeout-minutes 45 (was 30, 2026-12-11): the whole job took 22.5 min on run
-  # 48719197723; on run 48719862710 (#2578) the "Run all fast regression tests"
-  # step alone took 28.6 min and the job was cancelled at 30 min with all 1528
-  # suites passed, so validate went red.
+  # timeout-minutes 60 (was 45, 2026-12-17): PR #2836 took 41 of 45 min
+  # with 14 workout pages, 107 steps and 12 drills (run 50047706630).
+  # The next content PR adds 28 drills and 161 steps. Main's unit jobs took
+  # 22.8, 24.8 and 29.8 min that day. 60 min leaves room for content PRs
+  # without hiding a real hang.
+  # Raised from 30 to 45 on 2026-12-11: run 48719862710 (#2578) was
+  # cancelled at 30 min despite all 1528 suites passing, so validate went red.
   unit:
     needs: classify
     if: needs.classify.outputs.superseded_by == 'none' && needs.classify.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       CI: true
 
