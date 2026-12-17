@@ -129,7 +129,62 @@ organization_id,block_session_id,track_id,block_order,ordinal,week,day,template_
 {{PPBF_ORG_ID}},,trk_89c3ba325a7e0d,2,5,1,Friday,wtp_f581f36db0076e
 {{PPBF_ORG_ID}},,trk_89c3ba325a7e0d,2,6,1,Saturday,wtp_b368e0355b3bbb
 {{PPBF_ORG_ID}},,trk_89c3ba325a7e0d,2,7,1,Sunday,wtp_9cd67911f6c526
-{{PPBF_ORG_ID}},,trk_a5e16184502c0f,8,1,1,1 (bout day),wtp_c0c9286e8bc870
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,1,1,1,Day 1,wtp_d965c3e8b300a5
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,1,2,1,Day 2,wtp_bc317f14c880d9
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,1,3,1,Day 3,wtp_a17754a392a3b2
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,1,4,1,Day 4,wtp_583ad018ccd5a5
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,1,5,1,Day 5,wtp_e4f283a353a62f
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,1,6,1,Day 6,wtp_00341d6779d8a3
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,1,7,1,Day 7,wtp_139e12d5ddd3c4
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,2,1,2,Day 1,wtp_48cc724a1f156c
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,2,2,2,Day 2,wtp_bc317f14c880d9
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,2,3,2,Day 3,wtp_a17754a392a3b2
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,2,4,2,Day 4,wtp_583ad018ccd5a5
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,2,5,2,Day 5,wtp_e4f283a353a62f
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,2,6,2,Day 6,wtp_00341d6779d8a3
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,2,7,2,Day 7,wtp_139e12d5ddd3c4
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,3,1,3,Day 1,wtp_138c9303388f12
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,3,2,3,Day 2,wtp_8ba57eef012922
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,3,3,3,Day 3,wtp_a17754a392a3b2
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,3,4,3,Day 4,wtp_583ad018ccd5a5
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,3,5,3,Day 5,wtp_e4f283a353a62f
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,3,6,3,Day 6,wtp_00341d6779d8a3
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,3,7,3,Day 7,wtp_139e12d5ddd3c4
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,4,1,4,Day 1,wtp_cab1866257f7c6
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,4,2,4,Day 2,wtp_8ba57eef012922
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,4,3,4,Day 3,wtp_a17754a392a3b2
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,4,4,4,Day 4,wtp_583ad018ccd5a5
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,4,5,4,Day 5,wtp_e4f283a353a62f
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,4,6,4,Day 6,wtp_00341d6779d8a3
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,4,7,4,Day 7,wtp_139e12d5ddd3c4
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,5,1,5,Day 1,wtp_cab1866257f7c6
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,5,2,5,Day 2,wtp_8ba57eef012922
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,5,3,5,Day 3,wtp_a17754a392a3b2
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,5,4,5,Day 4,wtp_99da235b7b650d
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,5,5,5,Day 5,wtp_e4f283a353a62f
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,5,6,5,Day 6,wtp_f84dd525569400
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,5,7,5,Day 7,wtp_139e12d5ddd3c4
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,6,1,6,Day 1,wtp_138c9303388f12
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,6,2,6,Day 2,wtp_8ba57eef012922
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,6,3,6,Day 3,wtp_a17754a392a3b2
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,6,4,6,Day 4,wtp_99da235b7b650d
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,6,5,6,Day 5,wtp_e4f283a353a62f
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,6,6,6,Day 6,wtp_f84dd525569400
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,6,7,6,Day 7,wtp_139e12d5ddd3c4
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,7,1,7,Day 1,wtp_cab1866257f7c6
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,7,2,7,Day 2,wtp_8ba57eef012922
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,7,3,7,Day 3,wtp_a17754a392a3b2
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,7,4,7,Day 4,wtp_d73185e2f7d8b8
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,7,5,7,Day 5,wtp_e4f283a353a62f
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,7,6,7,Day 6,wtp_00341d6779d8a3
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,7,7,7,Day 7,wtp_139e12d5ddd3c4
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,8,1,8,7 days out,wtp_6ac2062d547071
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,8,2,8,6 days out,wtp_04a930e185b4b4
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,8,3,8,5 days out,wtp_139e12d5ddd3c4
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,8,4,8,4 days out,wtp_aa7a1b3eb97990
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,8,5,8,3 days out,wtp_aa7a1b3eb97990
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,8,6,8,2 days out,wtp_b60f8ac7591265
+{{PPBF_ORG_ID}},,trk_a5e16184502c0f,8,7,8,1 (bout day),wtp_c0c9286e8bc870
 {{PPBF_ORG_ID}},,trk_eaa2ecb5091bff,2,1,1,Monday,wtp_2a46bb0b7f2b98
 {{PPBF_ORG_ID}},,trk_eaa2ecb5091bff,2,2,1,Tuesday morning,wtp_f56ec03e8566f4
 {{PPBF_ORG_ID}},,trk_eaa2ecb5091bff,2,3,1,Tuesday evening,wtp_363e43d4f3f870
