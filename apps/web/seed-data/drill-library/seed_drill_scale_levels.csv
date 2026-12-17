@@ -2183,3 +2183,39 @@ organization_id,scale_id,drill_id,scale_level,is_starting_point,demand_descripti
 {{PPBF_ORG_ID}},scl_4f25b1b3c826e1,drl_ecdd8127dc1549,A,false,Name one helpful action,Specific example,none,,scaffold_needs_coach_review
 {{PPBF_ORG_ID}},scl_a504cc16411665,drl_ecdd8127dc1549,B,true,Explain why the action represented the gym well,Connect conduct to gym standards,none,,scaffold_needs_coach_review
 {{PPBF_ORG_ID}},scl_f7a7afd4be9120,drl_ecdd8127dc1549,C,false,Commit to repeating the behavior,Identify a practical next-session action,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_eee050f5fdb9d2,drl_408f3d03aa64d9,A,false,"The item walked on the tape with no punches, then its punches added at a controlled pace; the cue on a steady count.",Walked; steady cue.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_aa0f7285dcfc3d,drl_408f3d03aa64d9,B,true,"The line as written: shadow on the tape at the mirror, then pads with an unpredictable cue.",,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_6b6aa570e056c8,drl_408f3d03aa64d9,C,false,"As written, the cue fed later and from a new angle each round.",Late cue from a new angle.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_d91c1bdac9db8e,drl_ddf04b03dfd01d,A,false,"The holder only circles, at walking pace.","Circling only, slow.",light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_af36d263249e2b,drl_ddf04b03dfd01d,B,true,The line as written: the holder moves the pad freely; lead hand only.,,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_0fc43f979f6984,drl_ddf04b03dfd01d,C,false,"As written, the holder flashes the pad for a moment only, and the boxer hits it inside that moment.",Pad flashed for a moment.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_95f764cc993276,drl_5eebf2c0868b35,A,false,"Squats without the jump; the rest as written, at an easy pace.",No jump.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_34d3b07f60d265,drl_5eebf2c0868b35,B,true,"The warm-up as written, in its order.",,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_027e606f710879,drl_5eebf2c0868b35,C,false,"As written, each jump squat landed and held still for two seconds.",Landing held.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_e9e81c6b6aaa31,drl_e205bba6a7b59b,A,false,"One stretch held longer on each side; the log stays, with your prompts.",One stretch; prompted log.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_890427f6bffeb2,drl_e205bba6a7b59b,B,true,"The cool-down as written: stretches, breathing, log.",,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_08b00c0a2f0af1,drl_e205bba6a7b59b,C,false,"As written, the log written without prompts, naming the lift that was hardest to keep at the planned effort.",Unprompted log.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_75b09703a36ddb,drl_40c93158cecfe6,A,false,"The cue on a steady count, so the timing is known.",Steady count.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_61b7266b760d31,drl_40c93158cecfe6,B,true,"The line as written: shadow on the tape, then pads with the cue at random moments.",,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_665869f75f6c29,drl_40c93158cecfe6,C,false,"As written, two cues: the item, or a different answer named before the round.",Two cues.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_43b5cc85111947,drl_d09e5ee3ccf948,A,false,The general part at an easy pace throughout; activation at low intensity only.,Easy; low-intensity activation.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_386c84eac58ee4,drl_d09e5ee3ccf948,B,true,"The standard warm-up as written, with the cervical part.",,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_5d38f77fe119e1,drl_d09e5ee3ccf948,C,false,"As written, the activation building to full speed in its last reps.",Full-speed activation.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_b70f399d66048b,drl_b88470c1caa36b,A,false,"Shorter holds and the lightest band, the same three parts.",Light band; short holds.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_dd81ef38f44243,drl_b88470c1caa36b,B,true,"The circuit as written: cervical, shoulder, thoracic.",,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_7033aa0b4c2969,drl_b88470c1caa36b,C,false,"As written, longer neck holds and a firmer band.",Longer holds; firmer band.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_042e9692dbc5c9,drl_2a8abfdd27e2d8,A,false,"The item walked on the tape, then its punches added slowly.",Walked.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_fd5b49cb859454,drl_2a8abfdd27e2d8,B,true,"The line as written: shadow on the tape, then pads with an unpredictable cue.",,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_95d86b1b4d706f,drl_2a8abfdd27e2d8,C,false,"As written, the cue fed from a partner playing one or two of the archetype's habits.",Archetype feeder.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_1f2c7747394a0f,drl_f8a6e3395e0e51,A,false,The holder circles slowly and never retreats.,Slow circles; no retreat.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_4ebde7747c9e7f,drl_f8a6e3395e0e51,B,true,"The line as written: the holder pressures, retreats and circles; lead hand only.",,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_97b09e80d1c1b7,drl_f8a6e3395e0e51,C,false,"As written, the holder pressures forward the way a named opponent would.",Opponent-style pressure.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_778f0a78020ddb,drl_def93d4f91bf72,A,false,"The builds stay below target; each target effort cut short, the rest of it easy.",Below target.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_0f5326aeb39e43,drl_def93d4f91bf72,B,true,The warm-up as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_27fc726b99ad07,drl_def93d4f91bf72,C,false,"As written, the target efforts at the top of today's setting.",Top of the setting.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_ad4c49efb6bdbb,drl_bced4f4097a90f,A,false,You prompt each line; the readiness lines and the session line stay.,Prompted.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_b6d0e55eb39058,drl_bced4f4097a90f,B,true,The log and the review as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_6f346aceacd320,drl_bced4f4097a90f,C,false,"As written, plus one written line on what the record says about the next session.",One written line.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_9863966d2430dc,drl_bca185cddd1aab,A,false,The cue on a steady count the boxer can predict.,Steady count.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_22ea04a828623b,drl_bca185cddd1aab,B,true,"The line as written: shadow on the tape, then pads with the cue at random moments.",,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_75bb97623a1acf,drl_bca185cddd1aab,C,false,"As written, two possible cues, each with its own answer, named before the round.",Two cues.,light_technical,,scaffold_needs_coach_review
