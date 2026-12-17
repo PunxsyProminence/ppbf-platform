@@ -10,6 +10,11 @@
 //    careful way round (App Overwatch on #2753, 2026-12-14). The exception list
 //    is exact: a second step below its drill fails, and so does an exception
 //    that is no longer needed.
+//    App Overwatch, 2026-12-17, CAMP-1, refined #2753's rule: a step that names
+//    a scale level and states that level's own contact_level (read from
+//    seed_drill_scale_levels.csv) states the truth, so it may sit below its
+//    drill. A step with no scale level is held to its drill's contact, and
+//    the owner-ruled list stays the corner escape alone.
 // 2. "not create more of it": every drill holding it notes in its label that
 //    the source reads "not create more it".
 // 3. drl_f9bd51a246ea63 what_good_looks_like is no longer marked as read word
@@ -40,6 +45,11 @@ const templates = committedFile('workout-templates', 'seed_workout_templates.csv
 const items = committedFile('workout-templates', 'seed_workout_template_items.csv').rows.map(({ values }) => values);
 const drillById = new Map(drills.map((drill) => [drill.drill_id, drill]));
 const LADDER: readonly string[] = VOCABULARIES.contact_level.values;
+const scaleLevels = committedFile('drill-library', 'seed_drill_scale_levels.csv').rows.map(({ values }) => values);
+/** Each drill's scale level -> that level's own contact_level. */
+const levelContact = new Map(scaleLevels.map((level) => [`${level.drill_id} ${level.scale_level}`, level.contact_level]));
+/** A step that names a scale level and states that level's own contact (App Overwatch, 2026-12-17, CAMP-1). */
+const statesItsLevel = (step: Record<string, string>) => step.scale_level !== '' && levelContact.get(`${step.drill_id} ${step.scale_level}`) === step.contact_level;
 
 type Label = { basis?: string; draft?: string; sources?: string[]; status?: string };
 const labels = (raw: string): Record<string, Label> => (raw ? JSON.parse(raw) : {});
@@ -53,6 +63,7 @@ function belowDrill(steps: readonly Record<string, string>[]) {
   return steps
     .filter((step) => step.drill_id)
     .filter((step) => LADDER.indexOf(step.contact_level) < LADDER.indexOf(drillById.get(step.drill_id)!.contact_level))
+    .filter((step) => !statesItsLevel(step))
     .map((step) => step.item_id);
 }
 
@@ -81,11 +92,28 @@ describe('no committed step states less contact than its drill', () => {
   it('would name a second step put below its drill, and an exception no longer needed (negative controls)', () => {
     const other = items.find((step) => step.item_id !== 'wti_8c6000f09b2bae' && step.drill_id && step.contact_level !== 'none'
       && step.contact_level === drillById.get(step.drill_id)!.contact_level)!;
-    const lowered = items.map((step) => (step.item_id === other.item_id ? { ...step, contact_level: 'none' } : step));
+    // With no scale level, so the level rule cannot excuse it (App Overwatch's condition 3c, 2026-12-17).
+    const lowered = items.map((step) => (step.item_id === other.item_id ? { ...step, contact_level: 'none', scale_level: '' } : step));
     expect(belowDrill(lowered)).not.toEqual(Object.keys(BELOW_DRILL_BY_RULING));
     expect(belowDrill(lowered)).toContain(other.item_id);
     const raised = items.map((step) => (step.item_id === 'wti_8c6000f09b2bae' ? { ...step, contact_level: 'light_technical' } : step));
     expect(belowDrill(raised)).toEqual([]);
+  });
+
+  it('lets a step sit below its drill only at its own scale level\'s contact, and names it once that no longer holds (App Overwatch, 2026-12-17, CAMP-1)', () => {
+    // Lane CAMP-1's weigh-in day, 2 days out: step 1 runs the Phase 1 warm-up at level A, whose own row is contact none
+    // (levels B and C are light_technical, the drill's own level).
+    const weighIn = items.find((step) => step.template_id === 'wtp_b60f8ac7591265' && step.ordinal === '1')!;
+    expect({ drill: weighIn.drill_id, level: weighIn.scale_level, contact: weighIn.contact_level, drillContact: drillById.get(weighIn.drill_id)!.contact_level })
+      .toEqual({ drill: 'drl_6d21ac893974ec', level: 'A', contact: 'none', drillContact: 'light_technical' });
+    expect(['A', 'B', 'C'].map((level) => levelContact.get(`drl_6d21ac893974ec ${level}`))).toEqual(['none', 'light_technical', 'light_technical']);
+    expect(belowDrill(items)).not.toContain(weighIn.item_id);
+    // Negative controls (App Overwatch's conditions 3a and 3b): the same step claiming level B at none, and the same step
+    // with no scale level, are each named below their drill.
+    const asLevelB = items.map((step) => (step.item_id === weighIn.item_id ? { ...step, scale_level: 'B' } : step));
+    expect(belowDrill(asLevelB)).toEqual([...Object.keys(BELOW_DRILL_BY_RULING), weighIn.item_id]);
+    const noLevel = items.map((step) => (step.item_id === weighIn.item_id ? { ...step, scale_level: '' } : step));
+    expect(belowDrill(noLevel)).toEqual([...Object.keys(BELOW_DRILL_BY_RULING), weighIn.item_id]);
   });
 });
 

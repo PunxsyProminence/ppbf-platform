@@ -236,6 +236,7 @@ const COACH_RUN: Record<string, number[]> = {
   // Lane N72 batch 3 (2026-12-17) linked every typed step of 12 owner pages to library drills, so they left this list.
   // Lane N72 batch 2 (2026-12-17) did the same for 9 more, which left this list too.
   // Lane BT-1 (2026-12-17) linked every step of the 14 Block Templates pages to library drills, so they left this list.
+  // Lane CAMP-1 (2026-12-17) linked every step of the eight-week camp's bout-day page to library drills, so it left this list.
   wtp_010bb6fbf7c731: [1, 2, 3, 4, 5, 6], // The First 90 Days — A Concrete Start — Weeks 1–4 Thursday
   wtp_060d401d23d474: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Tuesday
   wtp_06679961df65bb: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Friday
@@ -263,7 +264,6 @@ const COACH_RUN: Record<string, number[]> = {
   wtp_aa6e79d35d0ec7: [1], // The First 90 Days — A Concrete Start — Weeks 1–4 Wednesday
   wtp_b52e6a56afea4b: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Wednesday
   wtp_b604cd74564a8c: [1, 2], // Phase 1 — Foundation / Novice — Scenario B Tuesday
-  wtp_c0c9286e8bc870: [1, 2, 3, 4, 5, 6, 7, 8, 9], // Eight-week camp — Competition-day warm-up, 35–40 min
   wtp_c90799996823b7: [1], // The First 90 Days — A Concrete Start — Weeks 1–4 Friday
   wtp_cfa42f86002f98: [1, 2, 3], // Phase 3 — Advanced — Peak-specific week Thursday
   wtp_e33a4f20bca215: [1, 2, 3, 4, 5, 6], // The First 90 Days — A Concrete Start — Weeks 1–4 Monday
@@ -390,6 +390,45 @@ describe('committed workout templates against the issue plan (fresh load)', () =
       ? items.map((item, index) => (index === 0 ? { ...item, drill_id: '', free_text_drill: 'Typed by the sweep' } : item))
       : items));
     expect(broken.refusals).toContainEqual(expect.objectContaining({ template_id: Y48_PAGES[1], key: 'typed:1' }));
+  });
+
+  // Lane CAMP-1 (2026-12-17; App Overwatch's answer A on CAMP-1): the eight-week camp's 19 pages (docs/content-review/camp/CAMP1_IDS.md),
+  // the bout-day page rewritten in place and 18 new, are on no list above, so each issues on a fresh load; named here so a later
+  // refusal names the page.
+  const CAMP_PAGES = [
+    'wtp_00341d6779d8a3', // new:camp-d6-sparring: Eight-week camp — Day 6 — Sparring (weeks 1 to 4 and 7)
+    'wtp_04a930e185b4b4', // new:camp-6-days-out: Eight-week camp — 6 days out — Strength / Pads (week 8, 6 days out)
+    'wtp_138c9303388f12', // new:camp-d1-wk3-6: Eight-week camp — Day 1 — HIIT / Skill sharpening (weeks 3 and 6)
+    'wtp_139e12d5ddd3c4', // new:camp-d7: Eight-week camp — Day 7 — Rest / Film review and weekly review (weeks 
+    'wtp_48cc724a1f156c', // new:camp-d1-wk2: Eight-week camp — Day 1 — Buffering / Skill acquisition (week 2)
+    'wtp_583ad018ccd5a5', // new:camp-d4-wk1-4: Eight-week camp — Day 4 — Buffering / Strength B (weeks 1 to 4)
+    'wtp_6ac2062d547071', // new:camp-7-days-out: Eight-week camp — 7 days out — Movement rounds / Pads (week 8, 7 days 
+    'wtp_8ba57eef012922', // new:camp-d2-wk3-7: Eight-week camp — Day 2 — Strength A / Tactical live (weeks 3 to 7)
+    'wtp_99da235b7b650d', // new:camp-d4-wk5-6: Eight-week camp — Day 4 — Speed endurance / Strength B (weeks 5 and 6)
+    'wtp_a17754a392a3b2', // new:camp-d3: Eight-week camp — Day 3 — Recovery / Light skill (weeks 1 to 7)
+    'wtp_aa7a1b3eb97990', // new:camp-4-and-3-days-out: Eight-week camp — 4 and 3 days out — Very short, very sharp (week 8, 4
+    'wtp_b60f8ac7591265', // new:camp-2-days-out: Eight-week camp — 2 days out — Weigh-in day: light movement (week 8, 2
+    'wtp_bc317f14c880d9', // new:camp-d2-wk1-2: Eight-week camp — Day 2 — Strength A / Constrained live (weeks 1 and 2
+    'wtp_c0c9286e8bc870', // bout day: Eight-week camp — Competition-day warm-up, 35–40 min
+    'wtp_cab1866257f7c6', // new:camp-d1-wk4-5-7: Eight-week camp — Day 1 — Speed endurance / Skill sharpening (weeks 4,
+    'wtp_d73185e2f7d8b8', // new:camp-11-days-out: Eight-week camp — 11 days out — Short intense conditioning / Strength 
+    'wtp_d965c3e8b300a5', // new:camp-d1-wk1: Eight-week camp — Day 1 — Aerobic base / Skill acquisition (week 1)
+    'wtp_e4f283a353a62f', // new:camp-d5: Eight-week camp — Day 5 — Primer: sharp skill (weeks 1 to 7)
+    'wtp_f84dd525569400', // new:camp-d6-compsim: Eight-week camp — Day 6 — Competition simulation (weeks 5 and 6)
+  ];
+
+  it('issues each of the eight-week camp\'s 19 pages, every step a library drill', async () => {
+    const { refusals } = await sweep();
+    for (const id of CAMP_PAGES) {
+      const steps = itemsByTemplate.get(id) ?? [];
+      expect({ id, steps: steps.length > 0, typed: steps.filter((item) => !item.drill_id).length, refused: refusals.filter((refusal) => refusal.template_id === id) })
+        .toEqual({ id, steps: true, typed: 0, refused: [] });
+    }
+    // Its negative control: the same page refuses once one of its steps is typed text.
+    const broken = await sweep((id, items) => (id === CAMP_PAGES[0]
+      ? items.map((item, index) => (index === 0 ? { ...item, drill_id: '', free_text_drill: 'Typed by the sweep' } : item))
+      : items));
+    expect(broken.refusals).toContainEqual(expect.objectContaining({ template_id: CAMP_PAGES[0], key: 'typed:1' }));
   });
 
   // NEGATIVE CONTROLS: the sweep has to be able to see a refusal in a template

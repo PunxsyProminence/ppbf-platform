@@ -358,14 +358,16 @@ describe('the committed amateur + pro rows', () => {
   const trackIds = new Set(tracks.map((row) => row.track_id));
   const items = rows(ITEMS).filter((row) => templateIds.has(row.template_id));
 
-  it('are 81 templates, 407 items, 14 tracks, 16 blocks and 745 block sessions, with blocks 8, 3, 3 and 2 per track', () => {
+  it('are 99 templates, 559 items, 14 tracks, 16 blocks and 800 block sessions, with blocks 8, 3, 3 and 2 per track', () => {
     // 81 templates since P1CONTENT-1 PR d and its batch 4 and 5 follow-up (15 new Phase 1 pages, 9 one-line pages rewritten);
     // 162 items as exported, 170 after PR a rewrote the Scenario B Friday (1 -> 9 steps), 320 with PR d's pages.
     // 407 after lane BT-1 replaced the 14 Block Templates pages' 20 typed steps with 107 linked steps (2026-12-17; App Overwatch's answer A on BT-1).
+    // 99 templates and 559 items after lane CAMP-1 added 18 eight-week camp pages (152 steps) and rewrote the bout-day page's 9 steps in place;
+    // 800 block sessions after it replaced trk_a5e16184502c0f's one plan row with 56 (2026-12-17; App Overwatch's answer A on CAMP-1).
     // 498 block sessions as exported, 745 after PR b rebuilt blocks 2 and 3 of trk_eaa2ecb5091bff from the day map (455 rows -> 702).
-    expect([templates.length, items.length, tracks.length]).toEqual([81, 407, 14]);
+    expect([templates.length, items.length, tracks.length]).toEqual([99, 559, 14]);
     const blocks = rows(BLOCKS).filter((row) => trackIds.has(row.track_id));
-    expect([blocks.length, rows(SESSIONS).filter((row) => trackIds.has(row.track_id)).length]).toEqual([16, 745]);
+    expect([blocks.length, rows(SESSIONS).filter((row) => trackIds.has(row.track_id)).length]).toEqual([16, 800]);
     const perTrack: Record<string, number> = {};
     for (const row of blocks) perTrack[row.track_id] = (perTrack[row.track_id] ?? 0) + 1;
     expect(perTrack).toEqual({ trk_2e224d9fc9f63c: 3, trk_89c3ba325a7e0d: 2, trk_a5e16184502c0f: 8, trk_eaa2ecb5091bff: 3 });
@@ -391,7 +393,31 @@ describe('the committed amateur + pro rows', () => {
   // Its 14 intents and 14 durations carry BT's own mark, so they are left out here and pinned apart below.
   const BT = 'AI draft, lane BT';
   const BT_PAGE_MARK = 'AI draft, lane BT, 2026-12-16 (OD-2026-12-11-004; OD-2026-12-11-005; OD-2026-11-15-011)';
-  const drafted = allDrafted.filter(({ label }) => !label.draft?.startsWith(P1CONTENT) && !label.draft?.startsWith(N72) && !label.draft?.startsWith(BT));
+  // Lane CAMP-1 (2026-12-17; App Overwatch's answer A on CAMP-1) added 18 eight-week camp pages and rewrote the bout-day page.
+  // Its drafts carry the lane's own mark, so they are left out here and pinned apart below.
+  const CAMP = 'AI draft, lane CAMP';
+  const CAMP_PAGE_MARK = 'AI draft, lane CAMP, 2026-12-16 (OD-2026-12-11-004; OD-2026-12-11-005; OD-2026-11-15-011)';
+  const drafted = allDrafted.filter(({ label }) => !label.draft?.startsWith(P1CONTENT) && !label.draft?.startsWith(N72) && !label.draft?.startsWith(BT) && !label.draft?.startsWith(CAMP));
+
+  it('hold lane CAMP-1 drafts on all four fields of its 18 new pages and the bout-day page\'s intent, each INFERRED with the full mark', () => {
+    const campDrafted = allDrafted.filter(({ label }) => label.draft?.startsWith(CAMP));
+    const added = [
+      'wtp_00341d6779d8a3', 'wtp_04a930e185b4b4', 'wtp_138c9303388f12', 'wtp_139e12d5ddd3c4',
+      'wtp_48cc724a1f156c', 'wtp_583ad018ccd5a5', 'wtp_6ac2062d547071', 'wtp_8ba57eef012922',
+      'wtp_99da235b7b650d', 'wtp_a17754a392a3b2', 'wtp_aa7a1b3eb97990', 'wtp_b60f8ac7591265',
+      'wtp_bc317f14c880d9', 'wtp_cab1866257f7c6', 'wtp_d73185e2f7d8b8', 'wtp_d965c3e8b300a5',
+      'wtp_e4f283a353a62f', 'wtp_f84dd525569400',
+    ];
+    // The bout-day page keeps lane AP's drafted duration (40, its steps' sum) and session type; only its intent is the lane's.
+    expect(campDrafted.map(({ row, field }) => `${row.template_id} ${field}`).sort()).toEqual([
+      ...added.flatMap((id) => DRAFTED.map((field) => `${id} ${field}`)),
+      'wtp_c0c9286e8bc870 intent',
+    ].sort());
+    for (const { label } of campDrafted) {
+      expect(label.draft).toBe(CAMP_PAGE_MARK);
+      expect(label.status).toBe('INFERRED');
+    }
+  });
 
   it('hold lane BT-1 drafts on exactly these 14 intents and 14 durations, each INFERRED with the full mark', () => {
     const btDrafted = allDrafted.filter(({ label }) => label.draft?.startsWith(BT));
@@ -489,12 +515,19 @@ describe('the committed amateur + pro rows', () => {
     expect(types.sort()).toEqual([...Array(9).fill('rest'), 'warmup']);
   });
 
-  it('keep the four sparring minutes in item details, the column blank (OD-2026-11-17-002)', () => {
+  it('keep the 11 sparring minutes in item details, the column blank (OD-2026-11-17-002)', () => {
     const sparring = items.filter((row) => !['none', 'light_technical'].includes(row.contact_level) && row.details.includes('"duration_minutes"'));
     expect(sparring.map((row) => [row.template_id, row.ordinal, row.duration_minutes, json(row.details).duration_minutes])).toEqual([
       ['wtp_25a003f73a472c', '2', '', 55], ['wtp_a2d9f97418ec52', '4', '', 30],
       ['wtp_b368e0355b3bbb', '4', '', 30], // Lane BT-1, 2026-12-17, Block Templates page 13.
       ['wtp_bc964fe230d8f3', '6', '', 30],
+      ['wtp_bc317f14c880d9', '12', '', 12], // Lane CAMP-1, 2026-12-17, new:camp-d2-wk1-2.
+      ['wtp_8ba57eef012922', '12', '', 30], // Lane CAMP-1, 2026-12-17, new:camp-d2-wk3-7.
+      ['wtp_00341d6779d8a3', '4', '', 30], // Lane CAMP-1, 2026-12-17, new:camp-d6-sparring.
+      ['wtp_f84dd525569400', '6', '', 15], // Lane CAMP-1, 2026-12-17, new:camp-d6-compsim.
+      ['wtp_f84dd525569400', '8', '', 16], // Lane CAMP-1, 2026-12-17, new:camp-d6-compsim.
+      ['wtp_f84dd525569400', '9', '', 17], // Lane CAMP-1, 2026-12-17, new:camp-d6-compsim.
+      ['wtp_6ac2062d547071', '4', '', 12], // Lane CAMP-1, 2026-12-17, new:camp-7-days-out.
     ]);
     expect(items.filter((row) => !['none', 'light_technical'].includes(row.contact_level) && row.duration_minutes !== '')).toEqual([]);
   });

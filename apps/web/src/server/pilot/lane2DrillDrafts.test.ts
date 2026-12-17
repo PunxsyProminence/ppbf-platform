@@ -35,6 +35,9 @@ const N72_PROVENANCE = 'COACHING-CRAFT DRAFT — no directly relevant research r
 // Lane BT-1 (2026-12-17; App Overwatch's answer A on BT-1 and #2833): 12 new lane-2 drills meeting every L2b shape rule.
 // Their own draft mark and drafted field counts are pinned apart from the frozen drills and lane N72.
 const BT_DRILL_MARK = 'AI draft, lane BT, 2026-12-16 (OD-2026-11-19-030; OD-2026-11-20-001 OW27-09; OD-2026-09-18-001; BT-RULINGS-1 R12; OD-2026-11-15-011)';
+// Lane CAMP-1 (2026-12-17; App Overwatch's answer A on CAMP-1 and #2833): 28 new lane-2 drills meeting every L2b shape rule,
+// pinned apart in the same way as lane BT-1's.
+const CAMP_DRILL_MARK = 'AI draft, camp lane, 2026-12-16 (OD-2026-11-19-030; OD-2026-11-20-001 OW27-09; OD-2026-09-18-001; BT-RULINGS-1 R12; CAMP-RULINGS-1 round 3)';
 const APPROVAL = /^Jason \d{4}-\d{2}-\d{2} \(OD-/;
 const LIBRARY_DIR = path.resolve(__dirname, '../../../seed-data/drill-library');
 const PER_PART = new Set(['scale_levels', 'stop_rules', 'stop_rules.rule_kind', 'cues']);
@@ -66,6 +69,11 @@ const btIds = new Set(
     .filter((row) => row.field_labels !== '' && Object.values(labelsOf(row)).some((label) => label?.draft === BT_DRILL_MARK))
     .map((row) => row.drill_id),
 );
+const campIds = new Set(
+  library
+    .filter((row) => row.field_labels !== '' && Object.values(labelsOf(row)).some((label) => label?.draft === CAMP_DRILL_MARK))
+    .map((row) => row.drill_id),
+);
 
 function checkLabel(where: string, label: Label | undefined, problems: string[]): void {
   if (!label || typeof label !== 'object') {
@@ -88,14 +96,14 @@ function checkLabel(where: string, label: Label | undefined, problems: string[])
 }
 
 describe('lane-2 drill drafts (lane L2b)', () => {
-  it('finds the 256 frozen lane-2 drills with their contact levels as frozen, lane N72\'s 145 and lane BT-1\'s 12 as drafted, and no coach-authorization flag', () => {
-    expect(lane2).toHaveLength(256 + 68 + 77 + 12);
+  it('finds the 256 frozen lane-2 drills with their contact levels as frozen, lane N72\'s 145, lane BT-1\'s 12 and lane CAMP-1\'s 28 as drafted, and no coach-authorization flag', () => {
+    expect(lane2).toHaveLength(256 + 68 + 77 + 12 + 28);
     const tally = (list: Row[]) => {
       const contact: Record<string, number> = {};
       for (const row of list) contact[row.contact_level] = (contact[row.contact_level] ?? 0) + 1;
       return contact;
     };
-    const frozen = lane2.filter((row) => !n72Ids.has(row.drill_id) && !btIds.has(row.drill_id));
+    const frozen = lane2.filter((row) => !n72Ids.has(row.drill_id) && !btIds.has(row.drill_id) && !campIds.has(row.drill_id));
     expect(frozen).toHaveLength(256);
     expect(tally(frozen)).toEqual({ none: 150, light_technical: 33, controlled_sparring: 68, open_sparring: 5 });
     expect(new Set(frozen.map((row) => row.field_provenance))).toEqual(new Set(['Long Road practice', 'PPBF owner-authored']));
@@ -111,6 +119,12 @@ describe('lane-2 drill drafts (lane L2b)', () => {
     expect(crypto.createHash('sha256').update(bt.map((row) => row.drill_id).sort().join('\n')).digest('hex').slice(0, 16)).toBe('5c9683a3fb7f074f');
     expect(tally(bt)).toEqual({ none: 6, light_technical: 6 });
     expect(new Set(bt.map((row) => row.field_provenance))).toEqual(new Set(['COACHING-CRAFT DRAFT — no directly relevant research retrieved; REQUIRES FLOOR VALIDATION']));
+    const camp = lane2.filter((row) => campIds.has(row.drill_id));
+    expect(campIds.size).toBe(28);
+    expect(camp).toHaveLength(campIds.size);
+    expect(crypto.createHash('sha256').update(camp.map((row) => row.drill_id).sort().join('\n')).digest('hex').slice(0, 16)).toBe('c5e395182e9b908e');
+    expect(tally(camp)).toEqual({ none: 20, light_technical: 5, controlled_sparring: 2, open_sparring: 1 });
+    expect(new Set(camp.map((row) => row.field_provenance))).toEqual(new Set(['COACHING-CRAFT DRAFT — no directly relevant research retrieved; REQUIRES FLOOR VALIDATION']));
     expect(lane2.filter((row) => row.requires_coach_authorization !== 'false')).toEqual([]);
   });
 
@@ -163,23 +177,25 @@ describe('lane-2 drill drafts (lane L2b)', () => {
     const drafted: Record<string, number> = {};
     const n72Drafted: Record<string, number> = {};
     const btDrafted: Record<string, number> = {};
+    const campDrafted: Record<string, number> = {};
     for (const row of lane2) {
       const laneN72 = n72Ids.has(row.drill_id);
       const laneBT = btIds.has(row.drill_id);
+      const laneCAMP = campIds.has(row.drill_id);
       const labels = labelsOf(row);
       for (const [field, label] of Object.entries(labels)) {
         if (!label || typeof label !== 'object' || label.draft === undefined) continue;
         // Lane R7 (OD-2026-11-29-002) drafts exit_condition and correction_path on these drills with its own marker
         // (App Overwatch's answer A on #2293); r7DrillExitCorrection.test.ts pins those cells. Every other field needs the L2b marker.
         // Lane N72's drills carry N72's mark on every drafted field, exit and correction included, and are tallied apart.
-        // Lane BT-1's drills carry BT's mark on every drafted field and are tallied apart in the same way.
-        if (!laneN72 && !laneBT && (field === 'exit_condition' || field === 'correction_path') && label.draft === R7_DRAFT_MARK) {
+        // Lane BT-1's drills carry BT's mark on every drafted field and are tallied apart in the same way; so do lane CAMP-1's.
+        if (!laneN72 && !laneBT && !laneCAMP && (field === 'exit_condition' || field === 'correction_path') && label.draft === R7_DRAFT_MARK) {
           checkLabel(`${row.drill_id} ${field}`, label, problems);
           continue;
         }
-        const mark = laneBT ? BT_DRILL_MARK : laneN72 ? N72_DRILL_MARK : DRAFT_MARK;
+        const mark = laneCAMP ? CAMP_DRILL_MARK : laneBT ? BT_DRILL_MARK : laneN72 ? N72_DRILL_MARK : DRAFT_MARK;
         if (label.draft !== mark) problems.push(`${row.drill_id} ${field}: draft marker ${JSON.stringify(label.draft)}`);
-        const counts = laneBT ? btDrafted : laneN72 ? n72Drafted : drafted;
+        const counts = laneCAMP ? campDrafted : laneBT ? btDrafted : laneN72 ? n72Drafted : drafted;
         counts[field] = (counts[field] ?? 0) + 1;
         checkLabel(`${row.drill_id} ${field}`, label, problems);
         if (field === 'scale_levels') {
@@ -225,5 +241,8 @@ describe('lane-2 drill drafts (lane L2b)', () => {
     // Lane BT-1 drafted the same fields and discipline on each of its 12 drills.
     const BT_FIELDS = [...N72_FIELDS, 'discipline'];
     expect(btDrafted).toEqual(Object.fromEntries(BT_FIELDS.map((field) => [field, 12])));
+    // Lane CAMP-1 drafted the same fields and requires_coach_authorization on each of its 28 drills.
+    const CAMP_FIELDS = [...BT_FIELDS, 'requires_coach_authorization'];
+    expect(campDrafted).toEqual(Object.fromEntries(CAMP_FIELDS.map((field) => [field, 28])));
   });
 });

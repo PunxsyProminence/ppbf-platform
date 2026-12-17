@@ -279,7 +279,7 @@ describe('the amateur and pro content added to a gym that has everything before 
     expect(result.counts['drill-library']?.unchanged).toBe(rowsOf(committed['drill-library/seed_drill_library.csv']).length);
   });
 
-  it('loads it: 14 tracks, 16 blocks, 745 block sessions, 81 templates, 407 items, every Backbone field kept, and plans nothing more', async () => {
+  it('loads it: 14 tracks, 16 blocks, 800 block sessions, 99 templates, 559 items, every Backbone field kept, and plans nothing more', async () => {
     await applyCommitted(ORG, admin, committed);
     const counts = await observer.query<{ tracks: string; blocks: string; sessions: string; templates: string; items: string }>(
       `select (select count(*) from pilot.training_tracks where organization_id = $1 and track_id = any($2::text[])) as tracks,
@@ -292,7 +292,9 @@ describe('the amateur and pro content added to a gym that has everything before 
     // 170 items after P1CONTENT-1 PR a (the Scenario B Friday, 1 -> 9 steps); 81 templates and 320 items with PR d's pages.
     // 407 items after lane BT-1 (2026-12-17; App Overwatch's answer A on BT-1) replaced 20 typed steps with 107 linked steps.
     // 745 block sessions after PR b rebuilt blocks 2 and 3 of trk_eaa2ecb5091bff from the day map (455 rows -> 702).
-    expect(counts.rows[0]).toEqual({ tracks: '14', blocks: '16', sessions: '745', templates: '81', items: '407' });
+    // 99 templates, 559 items and 800 block sessions after lane CAMP-1 (2026-12-17; App Overwatch's answer A on CAMP-1): 18 new camp pages
+    // (152 steps), the bout-day page's 9 steps rewritten, and trk_a5e16184502c0f's one plan row replaced with 56.
+    expect(counts.rows[0]).toEqual({ tracks: '14', blocks: '16', sessions: '800', templates: '99', items: '559' });
 
     const files = new Map(rowsOf(committed[TRACKS_CSV]).filter(ofApTrack).map((row) => [row.track_id, JSON.parse(row.details || '{}')]));
     const stored = await observer.query<{ track_id: string; details: unknown }>(
@@ -341,7 +343,7 @@ describe('the amateur and pro content added to a gym that has everything before 
     expect(labels.rows[0].n).toBe('50');
   });
 
-  it('keeps the four sparring minutes in item details with the column blank, and links a pro track to PR1-PR5', async () => {
+  it('keeps the 11 sparring minutes in item details with the column blank, and links a pro track to PR1-PR5', async () => {
     const { rows } = await observer.query<{ template_id: string; ordinal: number; duration_minutes: number | null; minutes: number }>(
       `select template_id, ordinal, duration_minutes, (details->>'duration_minutes')::int as minutes from pilot.workout_template_items
         where organization_id = $1 and template_id = any($2::text[]) and contact_level not in ('none', 'light_technical') and details ? 'duration_minutes'
@@ -349,9 +351,17 @@ describe('the amateur and pro content added to a gym that has everything before 
       [ORG, [...apTemplateIds]],
     );
     expect(rows.map((row) => [row.template_id, row.ordinal, row.duration_minutes, row.minutes])).toEqual([
-      ['wtp_25a003f73a472c', 2, null, 55], ['wtp_a2d9f97418ec52', 4, null, 30],
+      ['wtp_00341d6779d8a3', 4, null, 30], // Lane CAMP-1, 2026-12-17, new:camp-d6-sparring.
+      ['wtp_25a003f73a472c', 2, null, 55],
+      ['wtp_6ac2062d547071', 4, null, 12], // Lane CAMP-1, 2026-12-17, new:camp-7-days-out.
+      ['wtp_8ba57eef012922', 12, null, 30], // Lane CAMP-1, 2026-12-17, new:camp-d2-wk3-7.
+      ['wtp_a2d9f97418ec52', 4, null, 30],
       ['wtp_b368e0355b3bbb', 4, null, 30], // Lane BT-1, 2026-12-17, Block Templates page 13.
+      ['wtp_bc317f14c880d9', 12, null, 12], // Lane CAMP-1, 2026-12-17, new:camp-d2-wk1-2.
       ['wtp_bc964fe230d8f3', 6, null, 30],
+      ['wtp_f84dd525569400', 6, null, 15], // Lane CAMP-1, 2026-12-17, new:camp-d6-compsim.
+      ['wtp_f84dd525569400', 8, null, 16], // Lane CAMP-1, 2026-12-17, new:camp-d6-compsim.
+      ['wtp_f84dd525569400', 9, null, 17], // Lane CAMP-1, 2026-12-17, new:camp-d6-compsim.
     ]);
     const links = await observer.query<{ stage_key: string }>(
       `select stage_key from pilot.content_stage_links
