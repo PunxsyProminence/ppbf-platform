@@ -23,8 +23,8 @@ import { NotFoundError } from './errors';
  *     athlete's own sign-in (never an id from the request), through assertActorCanAccessAthlete.
  *   - app/api/pilot/coach/athlete-session-logs: requireRole(coach, organization_admin, admin) and
  *     assertActorCanAccessAthlete, before any read (the gate of coach/athlete-check-in).
- * No parent, family, board, platform-owner or SHADOW path reads it (the owner's question 2 in the
- * plan is open, so the protective default holds).
+ * No parent, family, board, platform-owner or SHADOW path reads it yet. OD-2026-12-16-005 ruling 2
+ * gives a linked parent of a youth a read-only view; that route comes in NUTRI-1 PR 11 (plan 4.5).
  *
  * THE SESSION MUST BE THAT ATHLETE'S (App Overwatch on #2822: the staff-notes pattern; pilot.sessions
  * is not altered). The table's keys pin the session and the athlete to the gym separately. That the

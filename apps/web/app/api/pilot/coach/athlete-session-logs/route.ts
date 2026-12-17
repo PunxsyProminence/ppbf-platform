@@ -15,8 +15,8 @@ export const runtime = 'nodejs';
 // member may read logs; assertActorCanAccessAthlete says whose: any live athlete of the caller's own
 // gym (issue #1480 for a coach; the organization arm for an admin). A deleted athlete, another gym's
 // athlete and an id that names no one get the same refusal. Athlete, parent, board, platform owner
-// and every other role stop at the first gate: no family, board or platform read (the owner's
-// question 2 in the plan is open).
+// and every other role stop at the first gate: no family, board or platform read here. A linked
+// parent of a youth gets its own route in NUTRI-1 PR 11 (OD-2026-12-16-005 ruling 2; plan 4.5).
 //
 // READ ONLY, AND NOTHING DERIVED. GET is the only export. Newest session first, only logs whose
 // session is still that athlete's, each value as stored and null where not reported: no band,
