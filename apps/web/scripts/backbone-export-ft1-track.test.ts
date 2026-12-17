@@ -408,6 +408,23 @@ describe('the committed FT1 rows', () => {
     const LANE_RS_CUE_DRILLS = ['drl_146f4afdc88839', 'drl_39ed71de8c14cd', 'drl_af8541eacc70e5'];
     const DC5 = '"draft":"AI draft, lane DRILLCUES-5, 2026-12-14';
     const LANE_DC5_CUE_DRILLS = ['drl_0ffe13585e6bdc', 'drl_111f0a8ae15fc3', 'drl_3c2aad1eb8baa9', 'drl_b755caac79e37e', 'drl_c11293701ebdec'];
+    // Lane N72 (2026-12-17, the owner's "All 72" pages, batch 1) rewrote 12 pre-Backbone pages.
+    // Their coach_notes and intent labels carry its mark; evidence and stage_keys stay blank. Its PR carries the content proof.
+    const N72_D = 'AI draft, lane N72 (written by ChatGPT, applied and checked by Claude), 2026-12-16 (OD-2026-11-20-001 OW27-09; OD-2026-11-15-011)';
+    const LANE_N72_PAGES = [
+      'wtp_1123d6411a2e60',
+      'wtp_216dfa4227233d',
+      'wtp_46173e84b09d7c',
+      'wtp_7d4394c5d4fe32',
+      'wtp_98af8ee68020d0',
+      'wtp_b35f1273aa79bd',
+      'wtp_cfb86f25abfa16',
+      'wtp_d15fb20ba517cf',
+      'wtp_e3c1f50475379b',
+      'wtp_f35ff87b3529ab',
+      'wtp_f4f4d54c39a219',
+      'wtp_ff74bd014f77b2',
+    ];
     const laneHw = (row: Record<string, string>) => (row.name ?? '').startsWith('PPBF Home Day ') || (row.content_class ?? '').startsWith('AI DRAFT - lane HW');
     const laneW48 = (row: Record<string, string>) => (row.content_class ?? '').startsWith('AI DRAFT - lane W4-8');
     for (const [name, key] of [[DRILLS, 'drill_id'], [TEMPLATES, 'template_id']] as const) {
@@ -427,7 +444,10 @@ describe('the committed FT1 rows', () => {
         const leftFields = left.map(([field]) => field).join();
         // Lane DRILLCUES-5: the cues label, and on Technique Hold Under Volume alone the label of its new stop rule.
         const dc5Fields = row.drill_id === 'drl_b755caac79e37e' ? 'cues,stop_rules' : 'cues';
-        const labels = left.length === 0 || (laneCue && leftFields === 'cues') || (laneDc5 && leftFields === dc5Fields) ? '' : row.field_labels;
+        const laneN72 = LANE_N72_PAGES.includes(row.template_id ?? '')
+          && leftFields === 'coach_notes,intent'
+          && left.every(([, label]) => label?.draft === N72_D);
+        const labels = left.length === 0 || (laneCue && leftFields === 'cues') || (laneDc5 && leftFields === dc5Fields) || laneN72 ? '' : row.field_labels;
         expect([key, labels, row.evidence, row.stage_keys]).toEqual([key, '', '', '']);
       }
     }
@@ -437,6 +457,9 @@ describe('the committed FT1 rows', () => {
     // The lane DRILLCUES-5 exception covers exactly its five drills.
     const dc5Rows = rowsOf(fs.readFileSync(path.join(SEED_DATA_DIR, DRILLS), 'utf8')).filter((row) => row.field_labels.includes(DC5));
     expect(dc5Rows.map((row) => row.drill_id).sort()).toEqual(LANE_DC5_CUE_DRILLS);
+    // The lane N72 exception covers exactly its twelve pre-Backbone pages.
+    const n72Rows = rowsOf(fs.readFileSync(path.join(SEED_DATA_DIR, TEMPLATES), 'utf8')).filter((row) => row.stage_keys === '' && row.field_labels.includes('AI draft, lane N72'));
+    expect(n72Rows.map((row) => row.template_id).sort()).toEqual(LANE_N72_PAGES);
   });
   it('are 131 drills, 131 cues, 235 stop rules, 33 templates, 209 items (131 before the 2026-12-11 pilot rewrite: Weeks 1-8 Monday to Thursday are now 206 steps, the Friday Protocol still 3), 1 track, 8 blocks and 40 block sessions', () => {
     expect(count(DRILLS, (row) => row.stage_keys === 'FT1')).toBe(131);
