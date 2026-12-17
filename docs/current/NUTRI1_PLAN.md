@@ -142,6 +142,7 @@ design reading of D-PK74-3; Overwatch to confirm at the GO.
 | `timing` | one of `before`, `during`, `after`, `other`; null | no | The owner's pre / during / post. |
 | `note` | text, 0-300 chars | no | Anything the person wants kept with it. |
 | `supersedes_use_id` | text, null | system | A correction points at the entry it replaces (the body-mass pattern, section 2.2). |
+| `long_road_pick` | text, 0-120 chars, null | no | PROPOSED. The Supplement name of the Long Road row the person picked (section 4.3); null for a typed product. Used only to show that row's dose and source beside the entry; never compared with `dose_text`. If the name is no longer in the Long Road table, nothing is shown. |
 | `created_by_account_id`, `created_at` | | system | |
 
 Tenancy and deletion follow the existing tables: `organization_id` plus
@@ -220,7 +221,7 @@ bare "I'm here" check-in is unchanged.
 | Pre / during / post intake, hydration note, tolerance | Food and supplements card (section 4), one row per athlete per gym day | five text fields, 0-200 chars each: `intake_before`, `intake_during`, `intake_after`, `hydration_note`, `tolerance_note` | yes | Words only. No calories, macros or meal plan (the owner's Stop_Rules, section 0). Table `pilot.athlete_intake_logs`, one current row per athlete per gym day, so food and fluids logged across the day do not need the morning check-in's write-once-per-day shape (`athleteCheckIns.ts:185-227`). A correction is a new row for the same athlete and gym day that points at the row it replaces (`supersedes_intake_id`, PROPOSED name); the original stays, a row has at most one successor, and the current row is the one nothing replaces. The athlete or any coach of the gym may correct any day, with no time window; the organization admin reads only (OD-2026-12-16-005 ruling 1: "The athlete or a coach may correct an entry, and the original is kept"). |
 | Soreness, energy, mood | already stored | | | Not asked a second time after training. A second reading would be a second meaning stored under the same column name, the defect the measures migration header names (`pilot_slice_postgres_athlete_check_in_measures_migration.sql:28-33`). |
 | Body-mass context | already stored | | | Read back beside the intake notes for the coach by date; no new column. |
-| Note for the coach about body mass | Food and supplements card, on the day's intake log | `body_mass_coach_note` text, 0-300 chars (PROPOSED name and length), on `pilot.athlete_intake_logs` | yes | The athlete's words, shown to coaches as typed. No flag or alert. OD-2026-12-16-005 ruling 3a. Same readers and corrections as the other intake notes (PROPOSED, App Overwatch to confirm: question on #2828). |
+| Note for the coach about body mass | Food and supplements card, on the day's intake log | `body_mass_coach_note` text, 0-300 chars (PROPOSED name and length), on `pilot.athlete_intake_logs` | yes | The athlete's words, shown to coaches as typed. No flag or alert. OD-2026-12-16-005 ruling 3a. Same readers and corrections as the other intake notes (App Overwatch's answer on #2828, comment 7794202166). |
 
 After-training fields live in `pilot.athlete_session_logs` (PROPOSED), one row per
 athlete per session, keyed to `pilot.sessions (organization_id, session_id)`
@@ -281,7 +282,7 @@ about five changes (OD-2026-12-14-013).
 | `POST /api/pilot/coach/athlete-supplements` (new, action `correct`) | `coach` only | corrects an entry; organization admin cannot (the body-mass split). |
 | `POST /api/pilot/coach/athlete-intake-logs` (new, action `correct`) | `coach` only | corrects a day's current intake row with a new row; the original stays; never creates a first row; organization admin cannot. |
 | `GET /api/pilot/nutrition-information` (new; PROPOSED path) | athlete, `coach`, `organization_admin`, `admin` of the caller's own organization | read only: the two Long Road rows below, one copy each, with the source. No athlete data in the request or the response; no write. |
-| `GET /api/pilot/parent/athlete-supplements` (new) | `parent`, linked child, youth only | read only: supplement entries and the day's food, fluid and tolerance notes (OD-2026-12-16-005 ruling 1). |
+| `GET /api/pilot/parent/athlete-supplements` (new) | `parent`, linked child, youth only | read only: supplement entries and the day's food, fluid and tolerance notes, with the coach note (OD-2026-12-16-005 ruling 1; the coach note per App Overwatch's answer on #2828, comment 7794202166). |
 | Parent recovery read (new; path PROPOSED in PR 11) | `parent`, linked child, youth only | read only: sleep opportunity, fatigue and the after-training log. No older check-in answer (OD-2026-12-16-005 ruling 2). |
 
 The Long Road information (OBSERVED at `216a2543`): the importer loads
@@ -327,7 +328,10 @@ take `athlete_id` and run the gate before any read).
   - **Supplements.** The saved entries, newest first, each with "Fix"; with none,
     "No supplements logged". "Add" opens a form with, in order:
     1. "Choose from the Long Road list (optional)": the Supplement column of the
-       Long Road table (section 4.2). Choosing one fills "Product".
+       Long Road table (section 4.2), only the rows with a dose: the last row,
+       "Everything else ...", has "—" for its dose and a name longer than
+       "Product" allows, so it is not offered (it still shows under "Learn
+       more"). Choosing one fills "Product".
     2. "Product": required free text, 1-120 characters. Editing it after a pick
        clears the pick and the dose information shown beside "Dose", but never
        what the person typed in "Dose".
@@ -344,13 +348,24 @@ take `athlete_id` and run the gate before any read).
     8. "Save" and "Cancel".
     A saved entry shows what was stored, "Not reported" for a blank optional
     field, and "Fix", which saves a new row and keeps the original (section 2.2).
+    When the entry was picked from the Long Road list (`long_road_pick`, section
+    2.1), that row's dose and source show beside the saved entry and on "Fix",
+    as ruling 3b says ("Beside an entry it shows the Long Road dose").
   - **Learn more.** The nutrition track's readings (`trk_2df60b2c5aec82`), then
     the Long Road supplement table with all five columns and its source named,
     then the Long Road anti-doping text, shown once, with its source named. It is
     source text, not an assessment of the athlete or their entries.
-  - **Youth line:** waits on App Overwatch's answer on #2828 (no youth-specific
-    supplement line is found in the Long Road rows or the nutrition track at
-    `216a2543`).
+  - **Youth line: pending content.** No youth-specific supplement line exists:
+    the two Long Road rows carry one identical text at all 18 stages, Y1 to Y5
+    included, and the nutrition track has no youth wording (OBSERVED at
+    `216a2543`; App Overwatch's answer on #2828, comment 7794202166). Every athlete sees the same Long
+    Road text and dose. A youth line is a separate content item; once written and
+    approved, it is shown with the dose for an athlete under 18. A lead for that
+    content (the review lane's, not ruled): the evidence registry claim A7-027,
+    "Supplements - creatine in youth", rated INSUFFICIENT EVIDENCE
+    (`seed-data/research-evidence/2026-08-07/evidence_registry_boxing_learning.csv:663`),
+    and a SHADOW library passage on the supplement consensus not endorsing youth
+    use (`seed-data/shadow-research/2026-08-07/seed_shadow_library_chunks.csv:5271`).
 - None of these screens carries a warning, disclaimer, limit or colour for a
   value (the red mark is for a medical stop only, `CLOUD_LANE_RULES.md`).
 
@@ -369,7 +384,7 @@ The organization admin reads the same lists through the same gate, without "Fix"
 The day's food log also shows "Note for the coach about body mass" to coaches as
 typed, beside the intake notes and body mass, with no flag or alert
 (OD-2026-12-16-005 ruling 3a). It has the same readers and corrections as the
-other intake notes (PROPOSED, App Overwatch to confirm: question on #2828).
+other intake notes (App Overwatch's answer on #2828, comment 7794202166).
 
 ### 4.5 What the parent sees
 
@@ -379,7 +394,7 @@ read-only, in the Parent Hub next to the existing youth-only body-mass card
 `:1106-1122` from `/api/pilot/parent/body-mass`):
 
 - the youth's supplement entries and food, fluid and tolerance notes, with the
-  coach note (ruling 1; the coach note PROPOSED, question on #2828; PR 10);
+  coach note (ruling 1; the coach note per App Overwatch's answer on #2828, comment 7794202166; PR 10);
 - the youth's sleep opportunity, fatigue and after-training log (ruling 2;
   PR 11).
 
@@ -412,12 +427,12 @@ them.
 | 3 | Migration 2 + runner + registrations + tier and forbidden-table entries | ~290 | Opus | `athleteSessionLogs.pg.test.ts` (scale, text lengths, one row per session, cascade with the athlete, session of another athlete refused by key); `privacyTiers.test.ts` | none |
 | 4 | Server module, athlete and coach session-log routes, inventory entries | ~330 | Opus | module tests; role matrix per route (athlete, coach reaches the whole gym, org admin reads, parent 403, platform owner 403, board 403, other gym 403, deleted athlete); `apiRouteInventory.convention.test.ts` | PR 3 applied |
 | 5 | After-training card and coach "After training" list | ~170 | Opus | component tests, including "Not reported", skipping, no derived text | PR 4 |
-| 6 | Migration 3 + runner + registrations + tier entries, with the optional coach-note column and the intake correction column | ~400 | Opus | `athleteNutritionLogs.pg.test.ts` (product required, batch blank legal, `ended_on >= started_on`, one successor per entry or intake row, a correction keeps the same athlete and gym day, one current intake row per day, lengths, cascade, coach note optional and stored as typed) | none |
+| 6 | Migration 3 + runner + registrations + tier entries, with the optional coach-note column, the intake correction column and `long_road_pick` | ~400 | Opus | `athleteNutritionLogs.pg.test.ts` (product required, batch blank legal, `ended_on >= started_on`, one successor per entry or intake row, a correction keeps the same athlete and gym day, one current intake row per day, lengths, cascade, coach note optional and stored as typed) | none |
 | 7 | Server module and athlete routes: add, correct, read own; intake log with the coach note, first row and corrections | ~380 | Opus | module and route tests; supplement and intake corrections keep the original; any day, no time window; a stale correction is refused; youth path as OD-2026-12-16-005 ruling 1; coach note round trip; guard test that the log modules import or read no library or dose text | PR 6 applied |
 | 8 | Coach and organization-admin read routes, coach correct (supplements and intake), coach panel list with the coach note | ~340 | Opus | role matrix; coach may correct any day, org admin may not, a coach never creates a first intake row; other gym 403; "Not reported"; coach note shown as typed; nothing derived | PR 7 |
-| 9 | The Long Road information route and the athlete "Food and supplements" card exactly as section 4.3 | ~420 (INFERRED; split the route into its own PR first if it runs over) | Opus | route tests: own organization only, the roles in 4.2, the two LR-160 keys only, one copy each, source returned, no athlete data, no write; component tests: typed product shows no dose, list pick fills product and shows its dose with the source, "Use this dose" copies and the dose can be changed or cleared, per-kilogram text unchanged, nothing calculated, anti-doping text once, empty and saved states, intake fix, the youth line once App Overwatch answers; the section 7 guards | PR 7 |
+| 9 | The Long Road information route and the athlete "Food and supplements" card exactly as section 4.3 | ~420 (INFERRED; split the route into its own PR first if it runs over) | Opus | route tests: own organization only, the roles in 4.2, the two LR-160 keys only, one copy each, source returned, no athlete data, no write; component tests: typed product shows no dose, list pick fills product and shows its dose with the source, "Use this dose" copies and the dose can be changed or cleared, per-kilogram text unchanged, nothing calculated, anti-doping text once, empty and saved states, intake fix, no youth line until its content is approved; the section 7 guards | PR 7 |
 | 10 | Parent supplement and food-notes card and route, read only | ~180 | Opus | role matrix (linked parent, youth only; adult child gets null; unlinked parent 403); no parent write | PR 7 |
-| 11 | Parent recovery card and route: sleep opportunity, fatigue, after-training log; `privacyTiers.ts` for these fields only | ~250 | Opus | role matrix as PR 10; energy, sleep hours and mood absent from the response; nothing derived; "Owner's staging check" steps | PRs 2 and 4 (both on main) |
+| 11 | Parent recovery card and route: sleep opportunity, fatigue, after-training log; `privacyTiers.ts` for these fields only | ~250 | Opus | role matrix as PR 10; energy, sleep hours and mood absent from the response; a parent gets no MVP-09 result; nothing derived; "Owner's staging check" steps | PRs 2 and 4 (both on main) |
 
 Release grouping follows OD-2026-12-14-013: PRs 1-2, then 3-5, then 6-10, with
 11 whenever it is ready (it waits only on PRs 2 and 4), go out as separate small releases, each migration applied to
@@ -497,7 +512,8 @@ extends nor removes either.
 - Nothing for supplement scanning, outside product databases, anti-doping list
   checks or batch certification checks: the Long Road text names them as
   information (csv line 12, group 2.7), and a check would be a gate. The optional
-  pick from the Long Road table (section 4.3) is in scope: it chooses education
-  text, not a product, and never checks one.
+  pick from the Long Road table (section 4.3) is in scope: it fills the Product
+  box with the Long Road name, which the person may edit, and shows that row's
+  dose; it never looks up or checks a product.
 - No change to the library records or to `docs/current/ACTIVE_WORK.md`
   (Overwatch writes the row at merge).
