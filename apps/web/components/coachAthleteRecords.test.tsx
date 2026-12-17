@@ -8,7 +8,7 @@
 
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 
-import { CoachAthleteHistory, CoachBoutHistory, CoachSleepTrend, boutOutcomeText, type BoutHistoryItem } from './CoachAthleteRecords';
+import { CoachAfterTraining, CoachAthleteHistory, CoachBoutHistory, CoachSleepTrend, boutOutcomeText, type BoutHistoryItem } from './CoachAthleteRecords';
 import AthleteCheckInPanel from './AthleteCheckInPanel';
 import { skipToAnswers } from '@/src/testing/checkInSteps';
 import SleepTrend, { sleepBarPercent } from './SleepTrend';
@@ -128,14 +128,153 @@ describe('CoachBoutHistory', () => {
   });
 });
 
+describe('CoachAfterTraining', () => {
+  const ROUTE = '/api/pilot/coach/athlete-session-logs?athlete_id=';
+  const EMPTY = 'No after-training entries recorded for this athlete.';
+  const MORE = 'Older entries are not shown here.';
+  const SESSION = {
+    session_id: 'session-1',
+    session_date: '2026-09-22',
+    session_quality: 3,
+    first_technical_failure: '  Lost balance\non exit  ',
+    next_training_adjustment: 'Reset stance\nbetween rounds',
+    created_at: '2026-09-22T18:00:00Z',
+    updated_at: '2026-09-22T18:00:00Z',
+  };
+
+  function queueResponse(status: number, body: unknown) {
+    fetchMock.mockImplementationOnce((url: string) => {
+      if (!url.includes(ROUTE)) throw new Error(`Unexpected URL: ${url}`);
+      return respond(status, body);
+    });
+  }
+
+  test('lists entries in route order, preserves stored text and reports nulls and blanks', async () => {
+    queueResponse(200, {
+      logs: [
+        SESSION,
+        {
+          ...SESSION,
+          session_id: 'session-2',
+          session_date: '2026-09-21',
+          session_quality: null,
+          first_technical_failure: null,
+          next_training_adjustment: null,
+        },
+        {
+          ...SESSION,
+          session_id: 'session-3',
+          session_date: '2026-09-20',
+          session_quality: 5,
+          first_technical_failure: '',
+          next_training_adjustment: ' \t\n ',
+        },
+      ],
+      more: false,
+    });
+
+    const { container } = render(<CoachAfterTraining athleteId="ath 1" athleteName="Marisol" />);
+    expect(await screen.findByText('Session quality: 3 of 5')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'After Training: Marisol' })).toBeTruthy();
+
+    const rows = screen.getAllByRole('listitem');
+    expect(rows.map((row) => row.textContent)).toEqual([
+      'Sep 22, 2026Session quality: 3 of 5First technical failure:   Lost balance\non exit  Next training adjustment: Reset stance\nbetween rounds',
+      'Sep 21, 2026Session quality: Not reportedFirst technical failure: Not reportedNext training adjustment: Not reported',
+      'Sep 20, 2026Session quality: 5 of 5First technical failure: Not reportedNext training adjustment: Not reported',
+    ]);
+
+    expect(rows[0].querySelectorAll('.whitespace-pre-wrap')).toHaveLength(2);
+    expect(screen.queryByText(MORE)).toBeNull();
+    expect(container.textContent).not.toMatch(/average|mean|trend|good|poor|should|recommend|ready/i);
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining(`${ROUTE}ath%201`),
+      expect.objectContaining({ method: 'GET', credentials: 'include' }),
+    );
+  });
+
+  test('an empty log says no entries are recorded', async () => {
+    queueResponse(200, { logs: [], more: false });
+    render(<CoachAfterTraining athleteId="ath-1" athleteName="Marisol" />);
+    expect(await screen.findByText(EMPTY)).toBeTruthy();
+    expect(screen.queryByRole('list')).toBeNull();
+    expect(screen.queryByText(MORE)).toBeNull();
+  });
+
+  test('shows the older-entries note after the list when more is true', async () => {
+    queueResponse(200, { logs: [SESSION], more: true });
+    render(<CoachAfterTraining athleteId="ath-1" athleteName="Marisol" />);
+    const note = await screen.findByText(MORE);
+    expect(screen.getByRole('list').nextElementSibling).toBe(note);
+  });
+
+  test('a 403 shows the no-access sentence, never an empty log', async () => {
+    queueResponse(403, { error: 'Forbidden' });
+    render(<CoachAfterTraining athleteId="ath-1" athleteName="Marisol" />);
+    expect(await screen.findByText(
+      'You don’t have access to this athlete’s records. They are shown to the coaches and organization admins of the athlete’s own gym.',
+    )).toBeTruthy();
+    expect(screen.queryByText(EMPTY)).toBeNull();
+    expect(screen.queryByRole('list')).toBeNull();
+  });
+
+  test('a failed read shows the retry and retry refetches the same athlete', async () => {
+    queueResponse(500, {});
+    queueResponse(200, { logs: [SESSION], more: false });
+    render(<CoachAfterTraining athleteId="ath-1" athleteName="Marisol" />);
+
+    expect(await screen.findByText(/could not be loaded/)).toBeTruthy();
+    expect(screen.queryByText(EMPTY)).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try loading the after-training log again' }));
+    expect(await screen.findByText('Session quality: 3 of 5')).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+      expect.stringContaining(`${ROUTE}ath-1`),
+      expect.stringContaining(`${ROUTE}ath-1`),
+    ]);
+    expect(screen.queryByText(/could not be loaded/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Try loading the after-training log again' })).toBeNull();
+  });
+
+  test('switching athletes hides the previous log and aborts its request', async () => {
+    fetchMock.mockImplementation((url: string) => {
+      if (url.endsWith(`${ROUTE}ath-1`)) return respond(200, { logs: [SESSION], more: false });
+      if (url.endsWith(`${ROUTE}ath-2`)) return new Promise(() => {});
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    const { rerender } = render(<CoachAfterTraining athleteId="ath-1" athleteName="Marisol" />);
+    expect(await screen.findByText('Session quality: 3 of 5')).toBeTruthy();
+
+    const firstSignal = fetchMock.mock.calls[0][1].signal as AbortSignal;
+    rerender(<CoachAfterTraining athleteId="ath-2" athleteName="Dev" />);
+
+    expect(firstSignal.aborted).toBe(true);
+    expect(screen.getByRole('heading', { name: 'After Training: Dev' })).toBeTruthy();
+    expect(screen.getByText('Loading the after-training log...')).toBeTruthy();
+    expect(screen.queryByText('Session quality: 3 of 5')).toBeNull();
+    expect(screen.queryByRole('list')).toBeNull();
+    expect(fetchMock.mock.calls[1][0]).toContain(`${ROUTE}ath-2`);
+  });
+});
+
 describe('CoachAthleteHistory', () => {
   test('draws the sleep trend, the bout history and the bout records for the one athlete', async () => {
-    fetchMock.mockImplementation((url: string) => respond(200, url.includes('bout-records') ? { ok: true, bouts: [] } : {
+    fetchMock.mockImplementation((url: string) => respond(200,
+      url.includes('athlete-session-logs') ? { logs: [], more: false } :
+      url.includes('bout-records') ? { ok: true, bouts: [] } : {
       items: url.includes('athlete-sleep-trend') ? [{ checked_in_on: '2026-09-22', sleep_hours: 6 }] : [LOSS],
     }));
     render(<CoachAthleteHistory athleteId="ath-1" athleteName="Marisol" />);
 
     expect(await screen.findByText('6 hours')).toBeTruthy();
+    expect(await screen.findByText('No after-training entries recorded for this athlete.')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'After Training: Marisol' })).toBeTruthy();
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toContainEqual(
+      expect.stringContaining('/api/pilot/coach/athlete-session-logs?athlete_id=ath-1'),
+    );
     expect(await screen.findByText('Lost')).toBeTruthy();
     expect(await screen.findByText('No bout recorded for this athlete.')).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Sleep Trend' })).toBeTruthy();
@@ -144,7 +283,10 @@ describe('CoachAthleteHistory', () => {
   });
 
   test('mounts the bout records for the same athlete (P8, BB2-9a)', async () => {
-    fetchMock.mockImplementation((url: string) => respond(200, url.includes('bout-records') ? { ok: true, bouts: [] } : { items: [] }));
+    fetchMock.mockImplementation((url: string) => respond(200,
+      url.includes('athlete-session-logs') ? { logs: [], more: false } :
+      url.includes('bout-records') ? { ok: true, bouts: [] } : { items: [] },
+    ));
     render(<CoachAthleteHistory athleteId="ath-1" athleteName="Marisol" />);
     expect(await screen.findByText('No bout recorded for this athlete.')).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Bout Records: Marisol' })).toBeTruthy();
@@ -155,6 +297,7 @@ describe('CoachAthleteHistory', () => {
     fetchMock.mockImplementation((url: string) => {
       if (url.includes('bout-records?athlete_id=ath-2')) return new Promise(() => {});
       if (url.includes('bout-records')) return respond(403, { error: 'Forbidden' });
+      if (url.includes('athlete-session-logs')) return respond(200, { logs: [], more: false });
       return respond(200, { items: [] });
     });
     const { rerender } = render(<CoachAthleteHistory athleteId="ath-1" athleteName="Marisol" />);

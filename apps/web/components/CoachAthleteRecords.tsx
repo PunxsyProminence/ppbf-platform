@@ -150,6 +150,100 @@ export function CoachBoutHistory({ athleteId, athleteName }: { athleteId: string
   );
 }
 
+type SessionLog = {
+  session_id: string;
+  session_date: string;
+  session_quality: number | null;
+  first_technical_failure: string | null;
+  next_training_adjustment: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+type SessionLogRead =
+  | Exclude<Read<SessionLog>, { status: 'loaded' }>
+  | { status: 'loaded'; logs: SessionLog[]; more: boolean };
+
+function useAthleteSessionLogs(athleteId: string, attempt: number): SessionLogRead {
+  const path = '/api/pilot/coach/athlete-session-logs';
+  const requestKey = `${path}|${athleteId}|${attempt}`;
+  const [answer, setAnswer] = useState<{ key: string; read: SessionLogRead } | null>(null);
+  const read: SessionLogRead = answer && answer.key === requestKey ? answer.read : { status: 'loading' };
+  useEffect(() => {
+    const controller = new AbortController();
+    const setRead = (value: SessionLogRead) => setAnswer({ key: requestKey, read: value });
+    (async () => {
+      try {
+        const response = await fetch(
+          `${apiBase()}${path}?athlete_id=${encodeURIComponent(athleteId)}`,
+          { method: 'GET', credentials: 'include', signal: controller.signal },
+        );
+        if (controller.signal.aborted) return;
+        if (response.status === 403) {
+          setRead({ status: 'no_access' });
+          return;
+        }
+        if (!response.ok) throw new Error(`read failed: ${response.status}`);
+        const payload = (await response.json()) as { logs?: unknown; more?: unknown };
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(payload?.logs) || typeof payload.more !== 'boolean') {
+          throw new Error('response unreadable');
+        }
+        setRead({ status: 'loaded', logs: payload.logs as SessionLog[], more: payload.more });
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        console.error({ event: 'coach-athlete-record-load-failed', path, error });
+        setRead({ status: 'unavailable' });
+      }
+    })();
+    return () => controller.abort();
+  }, [path, athleteId, requestKey]);
+  return read;
+}
+
+export function CoachAfterTraining({ athleteId, athleteName }: { athleteId: string; athleteName: string }) {
+  const [attempt, setAttempt] = useState(0);
+  const read = useAthleteSessionLogs(athleteId, attempt);
+  return (
+    <section
+      aria-labelledby="coach-after-training-heading"
+      className="md:col-span-2 mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s3)]"
+    >
+      <h3 id="coach-after-training-heading" className="t-eyebrow">After Training: {athleteName}</h3>
+      {read.status !== 'loaded' ? (
+        <ReadState read={read} onRetry={() => setAttempt((n) => n + 1)} label="the after-training log" />
+      ) : (
+        <>
+          {read.logs.length === 0 ? (
+            <p className="t-muted">No after-training entries recorded for this athlete.</p>
+          ) : (
+            <ul className="space-y-[var(--s3)]">
+              {read.logs.map((item) => (
+                <li
+                  key={item.session_id}
+                  className="rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s3)] space-y-[var(--s1)]"
+                >
+                  <p className="t-data">{formatCalendarDay(item.session_date.slice(0, 10))}</p>
+                  <p className="t-body">
+                    Session quality: {item.session_quality === null ? 'Not reported' : `${item.session_quality} of 5`}
+                  </p>
+                  <p className="t-body whitespace-pre-wrap">
+                    First technical failure: {item.first_technical_failure?.trim() ? item.first_technical_failure : 'Not reported'}
+                  </p>
+                  <p className="t-body whitespace-pre-wrap">
+                    Next training adjustment: {item.next_training_adjustment?.trim() ? item.next_training_adjustment : 'Not reported'}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+          {read.more && <p className="t-muted">Older entries are not shown here.</p>}
+        </>
+      )}
+    </section>
+  );
+}
+
 /** The views for the athlete the coach selected, outside the wellness panel; bout records (P8, BB2-9) are written, the others read only. */
 export function CoachAthleteHistory({ athleteId, athleteName }: { athleteId: string; athleteName: string }) {
   return (
@@ -163,6 +257,7 @@ export function CoachAthleteHistory({ athleteId, athleteName }: { athleteId: str
       </section>
       {/* READY-1 (CAP-J-013): each day's check-in answers beside what was recorded for learning. */}
       <CoachLearningDays athleteId={athleteId} athleteName={athleteName} />
+      <CoachAfterTraining athleteId={athleteId} athleteName={athleteName} />
       <CoachBoutHistory athleteId={athleteId} athleteName={athleteName} />
       <BoutRecordsPanel key={athleteId} athleteId={athleteId} athleteName={athleteName} />
     </>
