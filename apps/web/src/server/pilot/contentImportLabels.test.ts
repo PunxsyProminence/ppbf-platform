@@ -150,10 +150,42 @@ describe('a package without the label columns hashes exactly as before they exis
   // Only the items that predate labels: the committed drill and template files also hold the FT1 items (lane FT1b),
   // which carry labels, so a unit counts here only when its three label cells are all blank.
   const isUnlabelled = (unit: UnitContent) => unit.root !== null && ['field_labels', 'evidence', 'stage_keys'].every((column) => !unit.root?.[column]);
+  // Lane N72 (2026-12-17, batch 1) labelled these twelve pre-Backbone pages.
+  const LANE_N72_PAGES = [
+    'wtp_1123d6411a2e60',
+    'wtp_216dfa4227233d',
+    'wtp_46173e84b09d7c',
+    'wtp_7d4394c5d4fe32',
+    'wtp_98af8ee68020d0',
+    'wtp_b35f1273aa79bd',
+    'wtp_cfb86f25abfa16',
+    'wtp_d15fb20ba517cf',
+    'wtp_e3c1f50475379b',
+    'wtp_f35ff87b3529ab',
+    'wtp_f4f4d54c39a219',
+    'wtp_ff74bd014f77b2',
+  ];
+
   it.each(predatingLabels.map((dataset) => [dataset.name, dataset] as const))('%s: every committed unit that predates labels', (name, dataset) => {
-    const units = [...datasetUnits(dataset, baseline).values()].filter(isUnlabelled);
-    // Lane R7 labelled every drill's exit and correction cells, so no drill is unlabelled any more; only the templates still are.
-    if (['workout-templates'].includes(name)) expect(units.length).toBeGreaterThan(0);
+    const committed = datasetUnits(dataset, baseline);
+    const units = [...committed.values()].filter(isUnlabelled);
+    // Lane R7 labelled every drill's exit and correction cells, so no drill is unlabelled any more.
+    // Lane N72 batch 1 labelled the last twelve unlabelled templates, so check them as they stood before it.
+    if (name === 'workout-templates') {
+      const n72Units = [...committed.entries()]
+        .filter(([key]) => LANE_N72_PAGES.includes(key))
+        .map(([, unit]) => {
+          const labels = unit.root?.field_labels;
+          expect(typeof labels === 'string' && labels.trim() !== '').toBe(true);
+          return {
+            ...unit,
+            root: { ...unit.root, field_labels: '', evidence: '', stage_keys: '' },
+          };
+        });
+      expect(n72Units).toHaveLength(12);
+      expect(n72Units.every(isUnlabelled)).toBe(true);
+      units.push(...n72Units);
+    }
     for (const unit of units) {
       expect(unitContentHash(dataset, unit)).toBe(unitContentHash(withoutLabels(dataset), unit));
     }
