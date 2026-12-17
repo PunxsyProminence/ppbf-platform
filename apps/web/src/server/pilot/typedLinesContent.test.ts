@@ -170,8 +170,22 @@ const BT_PAGES = new Set([
   'wtp_f581f36db0076e', 'wtp_fe550473f8a412',
 ]);
 const BT_REUSE_COUNT = 39;
+/**
+ * The 19 eight-week camp pages of lane CAMP-1 (2026-12-17; App Overwatch's answer A on CAMP-1): the bout-day page rewritten
+ * in place and 18 new pages (docs/content-review/camp/CAMP1_IDS.md). As with BT-1, the exception for reuse of lane W4-8
+ * drills on steps they do not name is pinned below: exactly 48 steps on 16 of these pages, each at the drill's own contact level
+ * or, for the weigh-in step, at its own scale level's (App Overwatch, 2026-12-17, CAMP-1).
+ */
+const CAMP_PAGES = new Set([
+  'wtp_00341d6779d8a3', 'wtp_04a930e185b4b4', 'wtp_138c9303388f12', 'wtp_139e12d5ddd3c4',
+  'wtp_48cc724a1f156c', 'wtp_583ad018ccd5a5', 'wtp_6ac2062d547071', 'wtp_8ba57eef012922',
+  'wtp_99da235b7b650d', 'wtp_a17754a392a3b2', 'wtp_aa7a1b3eb97990', 'wtp_b60f8ac7591265',
+  'wtp_bc317f14c880d9', 'wtp_c0c9286e8bc870', 'wtp_cab1866257f7c6', 'wtp_d73185e2f7d8b8',
+  'wtp_d965c3e8b300a5', 'wtp_e4f283a353a62f', 'wtp_f84dd525569400',
+]);
+const CAMP_REUSE_COUNT = 48;
 const isPilotReuse = (item: Row) => PILOT_REWRITE_REUSE[`${item.template_id} ${item.ordinal}`] === item.drill_id
-  || PHASE1_PAGES_D.has(item.template_id) || Y48_PAGES.has(item.template_id) || BT_PAGES.has(item.template_id);
+  || PHASE1_PAGES_D.has(item.template_id) || Y48_PAGES.has(item.template_id) || BT_PAGES.has(item.template_id) || CAMP_PAGES.has(item.template_id);
 
 type Row = Record<string, string>;
 
@@ -459,7 +473,25 @@ describe('lane W4-8 drills for the typed steps of the mixed templates (committed
       expect({ step: `${item.template_id} ${item.ordinal}`, contact: item.contact_level })
         .toEqual({ step: `${item.template_id} ${item.ordinal}`, contact: laneById().get(item.drill_id)?.contact_level });
     }
-    const reused = all.filter((item) => !PHASE1_PAGES_D.has(item.template_id) && !Y48_PAGES.has(item.template_id) && !BT_PAGES.has(item.template_id));
+    const camp = all.filter((item) => CAMP_PAGES.has(item.template_id));
+    expect(camp).toHaveLength(CAMP_REUSE_COUNT);
+    expect([...new Set(camp.map((item) => item.template_id))].sort()).toEqual([
+      'wtp_00341d6779d8a3', 'wtp_04a930e185b4b4', 'wtp_138c9303388f12',
+      'wtp_48cc724a1f156c', 'wtp_583ad018ccd5a5', 'wtp_6ac2062d547071',
+      'wtp_8ba57eef012922', 'wtp_99da235b7b650d', 'wtp_a17754a392a3b2',
+      'wtp_aa7a1b3eb97990', 'wtp_b60f8ac7591265', 'wtp_bc317f14c880d9',
+      'wtp_cab1866257f7c6', 'wtp_d73185e2f7d8b8', 'wtp_d965c3e8b300a5',
+      'wtp_e4f283a353a62f',
+    ]);
+    // A camp step may sit below its drill only when it names a scale level and states that level's own contact
+    // (App Overwatch, 2026-12-17, CAMP-1, refining #2753's rule; seedNotesContact.test.ts): the weigh-in day's warm-up at level A.
+    const levelContact = new Map(rows('drill-library/seed_drill_scale_levels.csv').map((level) => [`${level.drill_id} ${level.scale_level}`, level.contact_level]));
+    for (const item of camp) {
+      const atOwnLevel = item.scale_level !== '' && levelContact.get(`${item.drill_id} ${item.scale_level}`) === item.contact_level;
+      expect({ step: `${item.template_id} ${item.ordinal}`, contact: item.contact_level })
+        .toEqual({ step: `${item.template_id} ${item.ordinal}`, contact: atOwnLevel ? item.contact_level : laneById().get(item.drill_id)?.contact_level });
+    }
+    const reused = all.filter((item) => !PHASE1_PAGES_D.has(item.template_id) && !Y48_PAGES.has(item.template_id) && !BT_PAGES.has(item.template_id) && !CAMP_PAGES.has(item.template_id));
     expect(reused.map((item) => `${item.template_id} ${item.ordinal}`).sort()).toEqual(Object.keys(PILOT_REWRITE_REUSE).sort());
     for (const item of reused) {
       expect({ step: `${item.template_id} ${item.ordinal}`, drill: item.drill_id, contact: item.contact_level || 'none' })

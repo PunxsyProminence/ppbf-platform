@@ -2219,3 +2219,87 @@ organization_id,scale_id,drill_id,scale_level,is_starting_point,demand_descripti
 {{PPBF_ORG_ID}},scl_9863966d2430dc,drl_bca185cddd1aab,A,false,The cue on a steady count the boxer can predict.,Steady count.,light_technical,,scaffold_needs_coach_review
 {{PPBF_ORG_ID}},scl_22ea04a828623b,drl_bca185cddd1aab,B,true,"The line as written: shadow on the tape, then pads with the cue at random moments.",,light_technical,,scaffold_needs_coach_review
 {{PPBF_ORG_ID}},scl_75bb97623a1acf,drl_bca185cddd1aab,C,false,"As written, two possible cues, each with its own answer, named before the round.",Two cues.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_1b06f59fac70fb,drl_324c0817a5dc04,A,false,The builds held below the target; fewer target efforts.,Below target; fewer efforts.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_4b944470f1063e,drl_324c0817a5dc04,B,true,The warm-up as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_df14157b1f115a,drl_324c0817a5dc04,C,false,"As written, the target efforts at the top of today's setting.",Top of the setting.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_1f1ea3bbe0b739,drl_a5e4111f7751a7,A,false,Activation kept to fast feet in stance; robustness with the lightest band.,No throws; light band.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_e3fc7de60171ed,drl_a5e4111f7751a7,B,true,"The warm-up as written, with the robustness circuit.",,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_25fa8382b7e054,drl_a5e4111f7751a7,C,false,"As written, the flurries building to full speed in their last reps.",Full-speed last flurries.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_26c80f556c6a82,drl_97a8551d02514a,A,false,"Fewer sequences, at a controlled pace.",Controlled pace.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_9f9544a1cf049f,drl_97a8551d02514a,B,true,"The line as written: the sequences at speed, pads then bag.",,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_7ab7388431c75c,drl_97a8551d02514a,C,false,"As written, the sequences called in random order.",Random order.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_a77fcae4f5ad6d,drl_fe0d7a5fcbb5c2,A,false,The same single constraint in every round.,One constraint.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_a2b112b41a4f22,drl_fe0d7a5fcbb5c2,B,true,The line as written: a scored constraint each round.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_90091336b5c21e,drl_fe0d7a5fcbb5c2,C,false,"As written, a second constraint scored in the later rounds.",Two constraints.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_3abf232df93b0e,drl_9d68fb48b16cec,A,false,Fewer full-speed efforts; the builds as written.,Fewer efforts.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_a56d5fb5f05177,drl_9d68fb48b16cec,B,true,The warm-up as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_5ea154a2f87f70,drl_9d68fb48b16cec,C,false,"As written, the builds held a little above test speed before the full-speed efforts.",Builds above test speed.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_604ee3903314f7,drl_8b4b85973b9c41,A,false,The recovery walked at the slow end; the efforts stay maximal.,Slow walk.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_0bc527d0f243f9,drl_8b4b85973b9c41,B,true,The set as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_efc658cfe237be,drl_8b4b85973b9c41,C,false,"Nothing harder inside the dose, the efforts being maximal already: on the air bike, peak power recorded early and late in each effort.",Peak power recorded.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_3113ed8ac75673,drl_b9870b306de67f,A,false,The recoveries walked; the speed stays as set.,Walked recoveries.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_022667e44bcbf4,drl_b9870b306de67f,B,true,The set as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_67f2727a809dd1,drl_b9870b306de67f,C,false,Nothing harder inside the dose: a marked course puts the target distance in view.,Marked course.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_232db2be0e4a2b,drl_ed23bc43895ed8,A,false,The partner walks slowly on one line.,"Slow, one line.",light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_e6fdafdc32af4a,drl_ed23bc43895ed8,B,true,The line as written: one solution at a time at low intensity.,,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_b3dc0cae8df271,drl_ed23bc43895ed8,C,false,"As written, the partner changes pace and angle within the block.",Pace and angle vary.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_48b14bf68952c6,drl_a0a401c1a1f9b0,A,false,"Shadow only, at the mirror.",Shadow only.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_de8cabf2c4b1d3,drl_a0a401c1a1f9b0,B,true,"The line as written: shadow, then easy pads.",,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_efe350c7317836,drl_a0a401c1a1f9b0,C,false,"As written, the pads moved between reps so the item starts from a new spot.",Moving pads.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_66f527cb7f4e2c,drl_943bd2ab36b53f,A,false,"Bands only, no practice jumps.",No jumps.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_cb0b79d6d95ed0,drl_943bd2ab36b53f,B,true,The warm-up as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_044c50f65016bb,drl_943bd2ab36b53f,C,false,"As written, the practice jumps from the working box.",Working box.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_a7b9862b93303d,drl_ccd7e2b04e7743,A,false,"Fewer sets of each, lightest band.",Lightest band.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_6052b611db4093,drl_ccd7e2b04e7743,B,true,The circuit as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_943608655fefe1,drl_ccd7e2b04e7743,C,false,"As written, longer holds and a firmer band.",Firmer band.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_119d8af8f60e80,drl_6a0330c66453e7,A,false,The brace on the cue with no push.,No push.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_50cd34cd1d353d,drl_6a0330c66453e7,B,true,The rows as written.,,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_951d6306a29112,drl_6a0330c66453e7,C,false,"As written, the clock run from a call time, as an official would.",Official clock.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_c9be7640fda6a1,drl_0241c0c5b4dcdc,A,false,You prompt each part of the routine.,Prompted.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_824385d6590c26,drl_0241c0c5b4dcdc,B,true,The rows as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_84e1633092b5d9,drl_0241c0c5b4dcdc,C,false,"As written, no prompt: the routine runs on its own.",No prompt.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_c017f2f2c1cafd,drl_a5db6a80e4690e,A,false,"You ask, they answer; one change only.",Coach-led.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_d9e98414c2296e,drl_a5db6a80e4690e,B,true,The four questions as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_1da1725959fa99,drl_a5db6a80e4690e,C,false,"As written, they answer all four before you speak.",Athlete first.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_c27e94eae16e91,drl_8f398ebafd4d12,A,false,A scenario they have trained before.,A trained scenario.,open_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_bae6a2e07ea9b9,drl_8f398ebafd4d12,B,true,The line as written: a new partner and an imposed scenario.,,open_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_a539b84938e71e,drl_8f398ebafd4d12,C,false,"As written, the scenario announced only at the bell before the round.",Announced at the bell.,open_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_a93d0f8699c636,drl_74a68492b7bf0a,A,false,"Fewer rounds, or none if you do not prescribe them.",Fewer rounds.,controlled_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_b026a456ffc3ff,drl_74a68492b7bf0a,B,true,The line as written.,,controlled_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_95aea6ae64a52e,drl_74a68492b7bf0a,C,false,"As written, the partner recreates the failing situation every exchange.",Recreated situation.,controlled_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_27ced951c2bc53,drl_5146fb0b88c856,A,false,Shorter mobility; the screen and the log stay.,Shorter mobility.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_64a5fb244bebda,drl_5146fb0b88c856,B,true,The cool-down as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_76551a47fc0900,drl_5146fb0b88c856,C,false,"As written, they log first, without prompts.",Logs first.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_98beb561d25a39,drl_5a4c1a9ba01995,A,false,You fill the sheet from the log; the athlete reads it back.,Coach fills.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_716631e9c71a8f,drl_5a4c1a9ba01995,B,true,The review as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_e0859ce271d2ae,drl_5a4c1a9ba01995,C,false,"As written, the athlete fills it first and you check it.",Athlete first.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_c839035f889151,drl_a0e03a5e15e78a,A,false,One boxer moves while the other only follows.,One-way.,controlled_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_83f3ba36416294,drl_a0e03a5e15e78a,B,true,The line as written.,,controlled_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_248be89ef11963,drl_a0e03a5e15e78a,C,false,"As written, the partner cuts the ring so the exits must be earned.",Ring-cutting partner.,controlled_sparring,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_cf81b8747924a7,drl_a9ff103e1c4043,A,false,Skipping and shadow only.,No patterns.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_97bc2bb7c7724d,drl_a9ff103e1c4043,B,true,The line as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_ee396d08e0a4af,drl_a9ff103e1c4043,C,false,"As written, the footwork patterns on your calls.",On calls.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_f3b93393da8242,drl_eeac123517a684,A,false,Walking only.,Walking.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_1c268167019685,drl_eeac123517a684,B,true,The row as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_b1d76ff3a8a4a5,drl_eeac123517a684,C,false,"As written, light skipping in place of walking.",Light skipping.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_0d3cac0c056dbd,drl_e8c9827199d786,A,false,The brace on the cue with no push.,No push.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_c32939f97c7c6c,drl_e8c9827199d786,B,true,The row as written.,,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_f1ed34b7c48d57,drl_e8c9827199d786,C,false,"As written, cue types mixed at random.",Random cues.,light_technical,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_df497aac4062b2,drl_8fd6aaa8793cdc,A,false,You put the gloves on while they breathe.,Coach gloves.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_56dcceb03af5df,drl_8fd6aaa8793cdc,B,true,The row as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_f4248eb91fa48a,drl_8fd6aaa8793cdc,C,false,"As written, they lead their own breathing count.",Own count.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_cad50744b65771,drl_b973b99ecca62f,A,false,Fewer bursts.,Fewer.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_51dbc9d30e3ff7,drl_b973b99ecca62f,B,true,The row as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_b161604c79cd46,drl_b973b99ecca62f,C,false,"As written, the bursts on your call.",On call.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_720a7000d854f1,drl_85f6341c624a21,A,false,You prompt each part.,Prompted.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_d295e4c8793a47,drl_85f6341c624a21,B,true,The routine as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_af1663423eece3,drl_85f6341c624a21,C,false,"As written, with no prompt.",No prompt.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_79435691effb71,drl_190554e0eba627,A,false,Light bouncing in stance.,Bouncing.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_c60f2588a08f4c,drl_190554e0eba627,B,true,The row as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_b5347dfcca4eca,drl_190554e0eba627,C,false,"As written, a few sharp punches in the air on your count.",Sharp punches.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_e23b0a0f153f15,drl_0011ad94ece33f,A,false,You walk beside them.,Coach beside.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_c460f73beff1f7,drl_0011ad94ece33f,B,true,The walk as rehearsed.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_a1e90a6f19f59c,drl_0011ad94ece33f,C,false,"As written, they lead the walk.",Athlete leads.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_371509dcefd324,drl_874a49f4131634,A,false,"The weigh-in routine only; the food rehearsed at the next meal, noted the same way.",Routine only.,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_d135cc3f741e00,drl_874a49f4131634,B,true,The rehearsal as written.,,none,,scaffold_needs_coach_review
+{{PPBF_ORG_ID}},scl_8bc0757eca5f86,drl_874a49f4131634,C,false,"As written, timed to the bout-day weigh-in clock.",Bout-day clock.,none,,scaffold_needs_coach_review
