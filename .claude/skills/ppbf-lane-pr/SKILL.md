@@ -17,8 +17,8 @@ If this skill and a repository source disagree, the source wins.
 10. Check the first MIGRATIONS line. Only bare NONE means none; NONE. fails. See apps/web/scripts/check-migration-declaration.mjs:84-90,98.
 11. Check every other declared slug against the pilot:apply-<slug> scripts in apps/web/package.json. See apps/web/scripts/check-migration-declaration.mjs:100-106,151-158; .github/workflows/migration-declaration.yml:71-78.
 12. Copy the evidence applicability block from .github/pull_request_template.md:54-66. Put each field's text on its own field line. See docs/current/CLOUD_LANE_RULES.md:15.
-13. Use one bare EVIDENCE LEVEL and one bare VERDICT from apps/web/scripts/check-evidence-applicability.mjs:86-98,141.
+13. Use one bare EVIDENCE LEVEL and one bare VERDICT from apps/web/scripts/check-evidence-applicability.mjs:86-98,141. LOCAL_RUNTIME, STAGING or PRODUCTION also needs SUBJECT to name the environment (:108, :342-347).
 14. Never pair APPLICABLE with NONE. See apps/web/scripts/check-evidence-applicability.mjs:357-359.
 15. Set SUBJECT to the full output of git rev-parse HEAD. Never pad a short SHA. See docs/current/CLOUD_LANE_RULES.md:15; .github/pull_request_template.md:59.
-16. Before marking done, check CI green, reviewers clean, declaration block present and STATUS: READY-FOR-MERGE-CHECK. See docs/current/CLOUD_LANE_RULES.md:13.
+16. Before marking done, check CI green, reviewers clean (two adversarial reviewers for anything touching migrations, minors' data, sign-in, permissions or safety; one otherwise), declaration block present and STATUS: READY-FOR-MERGE-CHECK. See docs/current/CLOUD_LANE_RULES.md:13.
 17. Optionally mark ready by a comment starting "READY-FOR-MERGE-CHECK <full head SHA>". The SHA must match the PR's current head. See docs/current/CLOUD_LANE_RULES.md:14.
