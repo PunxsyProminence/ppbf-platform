@@ -509,7 +509,7 @@ describe('the committed youth + recreational rows', () => {
   const DRAFT = 'AI draft, lane YR, 2026-11-17 (OD-2026-11-17-001)';
   const DRAFTED = ['session_type', 'difficulty', 'duration_minutes', 'intent'];
 
-  it('carry 37 drafted cells, each filled and labelled with the draft marker: 36 INFERRED, 1 duration UNVERIFIED (order of basis 2)', () => {
+  it('carry 38 drafted cells, each filled and labelled with the draft marker: 37 INFERRED, 1 duration UNVERIFIED (order of basis 2)', () => {
     const drafted = templates.flatMap((row) => {
       const labels = JSON.parse(row.field_labels) as Record<string, { status?: string; draft?: string; basis?: string; sources?: string[] }>;
       return DRAFTED.filter((field) => labels[field]?.draft).map((field) => ({ row, field, label: labels[field] }));
@@ -532,7 +532,7 @@ describe('the committed youth + recreational rows', () => {
       ].sort());
     drafted.splice(0, drafted.length, ...drafted.filter(({ label }) => !label.draft?.startsWith(Y48)));
     // Lane N72 (2026-12-17, batches 3 and 2) rewrote written pages' intents and session lengths under its own mark;
-    // not this lane's drafts of blank cells either, and exactly these 22.
+    // not this lane's drafts of blank cells either, and exactly these 20.
     const N72 = 'AI draft, lane N72';
     const N72_D = 'AI draft, lane N72 (written by ChatGPT, applied and checked by Claude), 2026-12-16 (OD-2026-11-20-001 OW27-09; OD-2026-11-15-011)';
     const n72Drafted = drafted.filter(({ label }) => label.draft?.startsWith(N72));
@@ -546,10 +546,8 @@ describe('the committed youth + recreational rows', () => {
       'wtp_1696a57348cd45 intent',
       'wtp_7069f515b9b84e intent',
       'wtp_840621865a088d duration_minutes',
-      'wtp_900c0a3fd4422a duration_minutes',
       'wtp_9e9710b7ff5736 duration_minutes',
       'wtp_9e9710b7ff5736 intent',
-      'wtp_9fbf7f8edf5016 duration_minutes',
       'wtp_9fbf7f8edf5016 intent',
       'wtp_b314d9a0582d20 duration_minutes',
       'wtp_b314d9a0582d20 intent',
@@ -563,7 +561,7 @@ describe('the committed youth + recreational rows', () => {
     expect(n72Drafted.every(({ label }) => label.draft === N72_D)).toBe(true);
     drafted.splice(0, drafted.length, ...drafted.filter(({ label }) => !label.draft?.startsWith(N72)));
     const byField = (field: string) => drafted.filter((entry) => entry.field === field).length;
-    expect([drafted.length, byField('session_type'), byField('difficulty'), byField('duration_minutes'), byField('intent')]).toEqual([37, 17, 17, 2, 1]);
+    expect([drafted.length, byField('session_type'), byField('difficulty'), byField('duration_minutes'), byField('intent')]).toEqual([38, 17, 17, 3, 1]);
     // A duration from the same document's matching sheet, not the template's own content, is UNVERIFIED.
     // The duration of wtp_c5d6897640434c is now lane N72's.
     const UNVERIFIED = new Map([['wtp_4b192f174699bc', '60']]);
