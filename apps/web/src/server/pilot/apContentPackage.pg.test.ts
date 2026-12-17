@@ -317,7 +317,7 @@ describe('the amateur and pro content added to a gym that has everything before 
     expect(again.changes).toBe(0);
   });
 
-  it('stores the four template fields as the files fill them, and the 52 fields drafted by lane AP with their draft marker', async () => {
+  it('stores the four template fields as the files fill them, and the 50 fields drafted by lane AP with their draft marker', async () => {
     const { rows } = await observer.query<{ template_id: string; session_type: string; difficulty: string; duration_minutes: number; intent: string }>(
       `select template_id, session_type, difficulty, duration_minutes, intent from pilot.workout_templates
         where organization_id = $1 and template_id = any($2::text[]) and superseded_at is null`,
@@ -337,8 +337,8 @@ describe('the amateur and pro content added to a gym that has everything before 
       [ORG, labelTargetKind('workout-templates'), [...apTemplateIds], MARK],
     );
     // 64 since P1CONTENT-1 PR d (three) and its follow-up (one) rewrote four of these drafted intents under its own mark.
-    // 52 since lane BT-1 (2026-12-17; App Overwatch's answer A on BT-1) replaced 12 drafted durations under BT's mark.
-    expect(labels.rows[0].n).toBe('52');
+    // 50 since lane BT-1 (2026-12-17; App Overwatch's answer A on BT-1) replaced 14 drafted durations under BT's mark.
+    expect(labels.rows[0].n).toBe('50');
   });
 
   it('keeps the four sparring minutes in item details with the column blank, and links a pro track to PR1-PR5', async () => {

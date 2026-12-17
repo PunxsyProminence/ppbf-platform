@@ -388,12 +388,12 @@ describe('the committed amateur + pro rows', () => {
   const N72 = 'AI draft, lane N72';
   const N72_D = 'AI draft, lane N72 (written by ChatGPT, applied and checked by Claude), 2026-12-16 (OD-2026-11-20-001 OW27-09; OD-2026-11-15-011)';
   // Lane BT-1 (2026-12-17; App Overwatch's answer A on BT-1) rewrote the 14 Block Templates pages.
-  // Its 14 intents and 12 changed durations carry BT's own mark, so they are left out here and pinned apart below.
+  // Its 14 intents and 14 durations carry BT's own mark, so they are left out here and pinned apart below.
   const BT = 'AI draft, lane BT';
   const BT_PAGE_MARK = 'AI draft, lane BT, 2026-12-16 (OD-2026-12-11-004; OD-2026-12-11-005; OD-2026-11-15-011)';
   const drafted = allDrafted.filter(({ label }) => !label.draft?.startsWith(P1CONTENT) && !label.draft?.startsWith(N72) && !label.draft?.startsWith(BT));
 
-  it('hold lane BT-1 drafts on exactly these 14 intents and 12 durations, each INFERRED with the full mark', () => {
+  it('hold lane BT-1 drafts on exactly these 14 intents and 14 durations, each INFERRED with the full mark', () => {
     const btDrafted = allDrafted.filter(({ label }) => label.draft?.startsWith(BT));
     const intents = [
       'wtp_4d509fa48087ab', 'wtp_52f7e4342df818', 'wtp_53b2fb2632b55b', 'wtp_66e85b0fc287ea',
@@ -401,12 +401,8 @@ describe('the committed amateur + pro rows', () => {
       'wtp_b368e0355b3bbb', 'wtp_bdb23cdf150b86', 'wtp_ca384cb3b5581a', 'wtp_d6eb362e8eca13',
       'wtp_f581f36db0076e', 'wtp_fe550473f8a412',
     ];
-    // The other two durations remain 90 minutes and keep lane AP's draft labels.
-    const durations = [
-      'wtp_4d509fa48087ab', 'wtp_52f7e4342df818', 'wtp_66e85b0fc287ea', 'wtp_7db7ce1a5c11d8',
-      'wtp_9cd67911f6c526', 'wtp_a6af9b142437ca', 'wtp_a7b1f9ac59530e', 'wtp_b368e0355b3bbb',
-      'wtp_bdb23cdf150b86', 'wtp_ca384cb3b5581a', 'wtp_d6eb362e8eca13', 'wtp_f581f36db0076e',
-    ];
+    // Every page's length now comes from its own steps, so all 14 carry BT's label, the two that stay at 90 included.
+    const durations = intents;
     expect(btDrafted.map(({ row, field }) => `${row.template_id} ${field}`).sort()).toEqual([
       ...intents.map((id) => `${id} intent`),
       ...durations.map((id) => `${id} duration_minutes`),
@@ -450,17 +446,17 @@ describe('the committed amateur + pro rows', () => {
     ]);
   });
 
-  it('fill all four fields on every template, 52 of them drafted by lane AP: 39 INFERRED, 13 UNVERIFIED, each with the marker, basis and the review sheet', () => {
+  it('fill all four fields on every template, 50 of them drafted by lane AP: 39 INFERRED, 11 UNVERIFIED, each with the marker, basis and the review sheet', () => {
     for (const row of templates) for (const field of DRAFTED) expect({ id: row.template_id, field, blank: row[field] === '' }).toEqual({ id: row.template_id, field, blank: false });
     const byField = (field: string) => drafted.filter((entry) => entry.field === field).length;
     // 68 drafts and 7 drafted intents until P1CONTENT-1 PR d (three) and its follow-up (one) rewrote four of the drafted intents.
-    // Lane BT-1 (2026-12-17; App Overwatch's answer A on BT-1) replaced 12 of lane AP's drafted durations, one INFERRED and 11 UNVERIFIED.
-    expect([drafted.length, byField('session_type'), byField('difficulty'), byField('duration_minutes'), byField('intent')]).toEqual([52, 10, 5, 34, 3]);
+    // Lane BT-1 (2026-12-17; App Overwatch's answer A on BT-1) replaced 14 of lane AP's drafted durations, one INFERRED and 13 UNVERIFIED.
+    expect([drafted.length, byField('session_type'), byField('difficulty'), byField('duration_minutes'), byField('intent')]).toEqual([50, 10, 5, 32, 3]);
     for (const { row, field, label } of drafted) {
       expect({ id: row.template_id, field, draft: label.draft, basis: Boolean(label.basis), sheet: label.sources?.at(-1) })
         .toEqual({ id: row.template_id, field, draft: MARK, basis: true, sheet: SHEET });
     }
-    expect([drafted.filter(({ label }) => label.status === 'INFERRED').length, drafted.filter(({ label }) => label.status === 'UNVERIFIED').length]).toEqual([39, 13]); // [40, 24] until lane BT-1 (2026-12-17) replaced one INFERRED and 11 UNVERIFIED drafted durations
+    expect([drafted.filter(({ label }) => label.status === 'INFERRED').length, drafted.filter(({ label }) => label.status === 'UNVERIFIED').length]).toEqual([39, 11]); // [40, 24] until lane BT-1 (2026-12-17) replaced one INFERRED and 13 UNVERIFIED drafted durations
     // Every UNVERIFIED draft names a sheet beyond the template's own sources.
     for (const { row, label } of drafted.filter((entry) => entry.label.status === 'UNVERIFIED')) {
       expect({ id: row.template_id, sheets: (label.sources ?? []).some((source) => /\((wtp|trk)_[0-9a-f]{14}/.test(source)) }).toEqual({ id: row.template_id, sheets: true });

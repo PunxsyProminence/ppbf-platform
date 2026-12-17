@@ -4,7 +4,7 @@ Track `trk_89c3ba325a7e0d`, stages T2, AM1–AM3, PR1–PR5. Lane BT-1, App buil
 
 **AI wrote these.** The workouts session wrote the pages and drills; checkers and fresh readers found 0 faults (REPORTED: BT-CHECK-20, BT-CHECK-22-DELTA, BT-CHECK-22-LEDGER, BT-CHECK-23-DELTA). They are on the owner's end-review list and have not been tested on the floor. Change anything you like.
 
-Source: branch `overwatch/phase1-content-drafts`, commit `4cf06d9fcd70777bba5465f65397aba407059ad0`, `docs/content-review/bt-drafts/`, except the drill file (see "Exit conditions and correction paths" below). The sheet below is `BT-SHEET.md` (sha256 `161601376aa98a080f7e8b196be10f8bd98a58e358753803596bd200b1e407ca`) word for word. Its page sections are in this order: page 13 (sparring) first, then pages 2 and 5 (strength), then the rest.
+Source: branch `overwatch/phase1-content-drafts`, commit `4cf06d9fcd70777bba5465f65397aba407059ad0`, `docs/content-review/bt-drafts/`, except the drill file (see "Exit conditions and correction paths" below). The sheet below is `BT-SHEET.md` (sha256 `161601376aa98a080f7e8b196be10f8bd98a58e358753803596bd200b1e407ca`) word for word, except the page lengths of the six two-slot days, corrected under App Overwatch's answer A on PR #2836 (marked CORRECTED below). Its page sections are in this order: page 13 (sparring) first, then pages 2 and 5 (strength), then the rest.
 
 ## Open points for the owner's end review (not settled here)
 
@@ -52,20 +52,20 @@ Labels: SOURCE = the Long Road (corrected 2026-12-14) says it; OWNER = a ruling 
 | 5 | AA Friday | optional support | Strength B | 60 | 9 | 9 |
 | 6 | AA Saturday | reinforcement | Boxing + aerobic | 92 | 6 | 6 |
 | 7 | AA Sunday | off day | Rest | 11 | 1 | 1 |
-| 8 | Buffering Monday | hard skill | Strength (reduced) / Boxing skill | 137 | 13 | 13 |
-| 9 | Buffering Tuesday | reinforcement | Buffering / Boxing tactical | 139 | 11 | 11 |
-| 10 | Buffering Wednesday | recovery | Recovery / Boxing skill | 122 | 10 | 10 |
-| 11 | Buffering Thursday | reinforcement | Buffering / Boxing skill + fatigued technique | 145 | 9 | 9 |
-| 12 | Buffering Friday | primer | Strength (reduced) / Boxing skill + fatigued technique | 132 | 13 | 13 |
+| 8 | Buffering Monday | hard skill | Strength (reduced) / Boxing skill | 82 | 13 | 13 |
+| 9 | Buffering Tuesday | reinforcement | Buffering / Boxing tactical | 76 | 11 | 11 |
+| 10 | Buffering Wednesday | recovery | Recovery / Boxing skill | 82 | 10 | 10 |
+| 11 | Buffering Thursday | reinforcement | Buffering / Boxing skill + fatigued technique | 82 | 9 | 9 |
+| 12 | Buffering Friday | primer | Strength (reduced) / Boxing skill + fatigued technique | 77 | 13 | 13 |
 | 13 | Buffering Saturday | sparring anchor | Sparring | 80 | 8 | 8 |
-| 14 | Buffering Sunday | off day | Rest / Film | 41 | 2 | 2 |
+| 14 | Buffering Sunday | off day | Rest / Film | 30 | 2 | 2 |
 
 Applies to every page:
 - SOURCE: the block lines of 10.1 and 10.4 are carried word for word in each page's notes, and the seed's Long Road line stays as the first words of each intent (OWNER: D-PK62).
 - OWNER: the seed's details (day role, contact structure) and evidence are carried unchanged, and nothing is deleted (D-PK62; PK-67 day roles, D-PK67-6, as D-PK63-2 and Q-54). The library's one injury rule is not copied into steps (OD-2026-12-02-017). Templates are hidden for minors by default; the coach ticks the box per athlete (OD-2026-10-04-014).
 - AI DECISION: step notes are coach-only (D29 of OD-2026-12-14-003, recorded for review by Jason; PR #2706).
 - SET BY THIS BUILD: each step note runs Clock, Athlete, Watch, Easier, Harder; every notes field starts "AI draft — coach to edit."; no medical, legal or safety warnings are added; library drill names are used as they are; no day names in step text; no athlete is named as fastest, first or best.
-- SET BY THIS BUILD: a page's minutes are the sum of all its steps, AM and PM together (the seed booked the longest single slot); the seed's field_labels and stage_keys are not repeated in the draft and stay as they are on the seed.
+- CORRECTED (App Overwatch's answer A on PR #2836, under lane AP's Q1 A, docs/backbone/AMATEUR_PRO_PROVENANCE.md:93): a one-slot page's minutes are the sum of its steps; a two-slot page books its longest slot, as the Long Road's own two-slot day does, and its steps keep their own minutes, so the day's total stays visible step by step. The draft had booked both slots together (pages 8 to 12 and 14: 137, 139, 122, 145, 132 and 41). The seed's field_labels and stage_keys are not repeated in the draft and stay as they are on the seed.
 - OWNER: every step links a library drill: each typed line became its own new AI-draft drill in PPBF words, even where the library holds a similar drill (OD-2026-11-19-030, Jason 2026-11-19, 'B: Turn typed lines into library drills'; OW27-09 in OD-2026-11-20-001, 'B: A new drill for every line'; under OD-2026-09-18-001, every new assignment is built from an active drill; BT-RULINGS-1 R12; exercises live in the drill library, Q-19, Jason 2026-10-25). The 17 steps that were typed (pages 1, 2, 4, 5, 8, 9, 10, 11, 12) link 12 new drills, one per distinct line. They are drafts in bt-new-drills-DRAFT.csv, with their levels, cues and stop rules in bt-new-drill-levels-DRAFT.csv, bt-new-drill-cues-DRAFT.csv and bt-new-drill-stop-rules-DRAFT.csv; their new: ids resolve only when they load in the same package as these pages.
 - SET BY THIS BUILD: a linked library drill must be current and list one of this track's stages (or none), so the library's T1/RC1-only drills are not linked. The new drills are real content worded for their line, not boilerplate (OD-2026-12-11-004) and not for a page, so another sheet can link the same drill for the same line: the step keeps its session dose (clock, sets, rounds, rests) and links level B, the drill holds the method, and its levels A and C are the step's Easier and Harder in general form. Cues from the owner's families (D-PK82-1): 'Better spot' on the technical block A drills, 'Feet first' on the technical block B drills; the conditioning drills have none (OD-2026-10-06-026 ruling 2: a cue is required except on conditioning drills). Each technical drill has one stop rule from its line's own watch point. Each conditioning drill (the warm-ups, the robustness circuit, the cool-downs) carries the owner's check, a stop-or-regress line and the log in its own record, the stop a technique or intent stop, in the words of the seed's matching drill where one exists (the Phase 1 Warm-Up, drl_6d21ac893974ec; for the robustness circuit, Thoracic spine mobility, drl_09e85ad8df9c95, W-PHYS-04-A); the steps do not repeat them (D-PK72-3, PK-72; BT-RULINGS-1 R14). No generic stop or safety rule is added (OD-2026-12-02-017).
 - SET BY THIS BUILD: the bag block of the pages that follow 1.8.1 (1, 4, 6, 8 and 10) links Bag Rounds on the Session Focus as the library writes it: the coach ties 1.8.1's five round themes, each kept to its KPI, to the session's item, and a theme may repeat; 1.8.1 runs the five themes in order.
@@ -297,7 +297,7 @@ Choices:
 
 ## 8. Buffering — Monday — Strength (reduced) | Boxing skill (wtp_bdb23cdf150b86)
 
-Total 137 min (AM 55 min, PM 82 min). Day role: hard skill. Contact structure: non_contact.
+Total 137 min (AM 55 min, PM 82 min); the page books 82, its longest slot (CORRECTED, Q1 A). Day role: hard skill. Contact structure: non_contact.
 
 | Step | Slot | Block | Drill or typed step | Level | Contact | Min |
 |---|---|---|---|---|---|---|
@@ -330,7 +330,7 @@ Choices:
 
 ## 9. Buffering — Tuesday — Buffering | Boxing tactical (wtp_a6af9b142437ca)
 
-Total 139 min (AM 63 min, PM 76 min). Day role: reinforcement. Contact structure: non_contact.
+Total 139 min (AM 63 min, PM 76 min); the page books 76, its longest slot (CORRECTED, Q1 A). Day role: reinforcement. Contact structure: non_contact.
 
 Minutes by week (BT-RULINGS-1 R3): week 1 129 min; week 2 134 min; week 3 139 min; week 4 119 min.
 
@@ -367,7 +367,7 @@ Choices:
 
 ## 10. Buffering — Wednesday — Recovery | Boxing skill (wtp_d6eb362e8eca13)
 
-Total 122 min (AM 40 min, PM 82 min). Day role: recovery. Contact structure: non_contact.
+Total 122 min (AM 40 min, PM 82 min); the page books 82, its longest slot (CORRECTED, Q1 A). Day role: recovery. Contact structure: non_contact.
 
 | Step | Slot | Block | Drill or typed step | Level | Contact | Min |
 |---|---|---|---|---|---|---|
@@ -392,7 +392,7 @@ Choices:
 
 ## 11. Buffering — Thursday — Buffering | Boxing skill + fatigued technique (wtp_52f7e4342df818)
 
-Total 145 min (AM 63 min, PM 82 min). Day role: reinforcement. Contact structure: non_contact.
+Total 145 min (AM 63 min, PM 82 min); the page books 82, its longest slot (CORRECTED, Q1 A). Day role: reinforcement. Contact structure: non_contact.
 
 Minutes by week (BT-RULINGS-1 R3): week 1 135 min; week 2 140 min; week 3 145 min; week 4 125 min.
 
@@ -425,7 +425,7 @@ Choices:
 
 ## 12. Buffering — Friday — Strength (reduced) | Boxing skill + fatigued technique (wtp_f581f36db0076e)
 
-Total 132 min (AM 55 min, PM 77 min). Day role: primer. Contact structure: non_contact.
+Total 132 min (AM 55 min, PM 77 min); the page books 77, its longest slot (CORRECTED, Q1 A). Day role: primer. Contact structure: non_contact.
 
 | Step | Slot | Block | Drill or typed step | Level | Contact | Min |
 |---|---|---|---|---|---|---|
@@ -457,7 +457,7 @@ Choices:
 
 ## 14. Buffering — Sunday — Rest | Film (wtp_9cd67911f6c526)
 
-Total 41 min (AM 11 min, PM 30 min). Day role: off day. Contact structure: non_contact.
+Total 41 min (AM 11 min, PM 30 min); the page books 30, its longest slot (CORRECTED, Q1 A). Day role: off day. Contact structure: non_contact.
 
 | Step | Slot | Block | Drill or typed step | Level | Contact | Min |
 |---|---|---|---|---|---|---|
