@@ -460,8 +460,8 @@ const FROZEN: Record<string, string> = {
   'production: Verify The Staged Digest Was Handed On': 'be2771b43627ff52c12b39f1da879377162e582852816d7f12ad8550751c0caf',
   'production: Verify The Checkout Is The Frozen Commit': '7d97d51267ee66fb7109f05a7c20457250d0ca82647ca3b315e617b564b5d7a8',
   'production: Apply Production Migrations': '09d034ab01c0a7d64cc0e670b73c6d19bf6758e6c56f5dc6581c8466aa52a519',
-  // HEALTH-1 PR 2: was 4d497618...; adds the startup-check step's outcome (env, one line, one branch ahead of the deploy branch).
-  'production: Report What Production Now Runs': '554ddee938630ff2e6900ee6c4181603a509b400d3ab70715f4f06c5a2ba56fd',
+  // HEALTH-1 PR 2: was 4d497618...; adds the startup-check step's outcome (env, one line, one branch ahead of the deploy branch, saying the schema may be ahead because migrations ran earlier in the same run).
+  'production: Report What Production Now Runs': 'a1adc4168cabff70f7151e296291ca6332233e429cf3fe8a46e0254725e09451',
 };
 
 const GUARD = 'Refuse A Re-Run, A Wrong Ref Or A Wrong Commit';
@@ -938,6 +938,8 @@ describe('release-one-approval: production refuses before it writes', () => {
     expect(startupBranch).toBeLessThan(report.indexOf('Nothing was written to production'));
     expect(report).toContain('a version of the SAME image with the startup check may have been made');
     expect(report).toContain('compare the latest and the latest ready version');
+    // A stop here comes AFTER the migrations ran in the same run, so the schema-ahead warning must not be hidden by this branch.
+    expect(report).toContain('Production migrations ran in this run if the migrations line above says success: the database may now be AHEAD of the running app');
   });
 });
 
