@@ -469,9 +469,18 @@ jobs:
       # defender_index_tags only after confirming Defender for Storage
       # malware scanning is on for the account behind
       # AZURE_STORAGE_CONNECTION_STRING.
-      # HEALTH-1 PR 1 (docs/current/HEALTH1_PLAN.md, #2845). STAGING ONLY until proof 6
-      # passes (App Overwatch's GO on #2845, condition 2): deploy-production and
-      # release-one-approval are not touched and send no startup check.
+      # The schema check's node setup is in another job now, and the Azure
+      # runner image carries no node of its own (infra/gh-runner/Dockerfile).
+      - name: Set up Node For The Gate
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      # HEALTH-1 PR 1 (docs/current/HEALTH1_PLAN.md, #2845).
+      #
+      # Until proof 6 passes, only this workflow sends the startup check (App Overwatch's GO on
+      # #2845, condition 2): deploy-production and release-one-approval are not touched.
       #
       # `az containerapp update --image` copies the running version's container and changes
       # only the image and the variables (custom.py, update_containerapp_logic: no probe
@@ -480,11 +489,7 @@ jobs:
       # NOW, before the new image goes out: when the check is already exactly the repo's it
       # does nothing; otherwise one version of the same image carries it, and the deploy
       # stops here if that version does not become healthy (the serving one keeps serving).
-      - name: Set up Node For The Startup Check
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-
+      # Node is set up by the step above.
       - name: Put The Startup Check On The Serving Version
         run: |
           set -euo pipefail
@@ -764,14 +769,6 @@ jobs:
           FQDN="$(az containerapp show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" --query properties.configuration.ingress.fqdn -o tsv)"
           test -n "$FQDN"
           echo "PILOT_GATE_BASE_URL=https://$FQDN" >> "$GITHUB_ENV"
-
-      # The schema check's node setup is in another job now, and the Azure
-      # runner image carries no node of its own (infra/gh-runner/Dockerfile).
-      - name: Set up Node For The Gate
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
 
       - name: Install Web Dependencies For Gate
         run: |
