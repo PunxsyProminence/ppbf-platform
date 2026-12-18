@@ -136,6 +136,19 @@ describe('what a return shows', () => {
     expect(holdCalls.length).toBe(first + 2);
   });
 
+  it('a row that fails every time is tried at most once a minute, not on every quick return', async () => {
+    holds.set('a01', 'throw');
+    await open();
+    holdCalls = [];
+    await comeBack(61_000);
+    expect(holdCalls.filter((id) => id === 'a01')).toHaveLength(1);
+    await comeBack(10_000);
+    await comeBack(10_000);
+    expect(holdCalls.filter((id) => id === 'a01')).toHaveLength(1);
+    await comeBack(45_000);
+    expect(holdCalls.filter((id) => id === 'a01')).toHaveLength(2);
+  });
+
   it('is one pass for visibilitychange and focus on one return', async () => {
     await open();
     const first = holdCalls.length;
