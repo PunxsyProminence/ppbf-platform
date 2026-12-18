@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { findAddedRow, useFocusAfterOlder } from '@/src/lib/showOlderFocus';
+import { useRereadOnReturn } from './useRereadOnReturn';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDay, gymDayIso } from '@/src/lib/gymTime';
@@ -95,13 +96,28 @@ export default function ResetEntries({ athleteId }: { athleteId: string }) {
     return { state: 'loaded', words: { setback, reset_how: resetHow, back_on_task: backOnTask }, textMax, entries: listed, more: payload.more === true, cursor: listed[listed.length - 1] ?? null };
   }
 
-  useEffect(() => {
-    let live = true;
-    page().then((next) => { if (live) setHeld({ athleteId, read: next }); }, () => { if (live) setHeld({ athleteId, read: { state: 'unavailable' } }); });
-    return () => { live = false; };
+  // The first read, and the read again when the coach comes back to this screen (REREAD pattern: on
+  // visible or focus, at most once per return, no timer). It uses this panel's own route, so the server
+  // pays only when a person returns. A write or an older page in flight owns the list (its own answer
+  // refreshes it); a failed read never replaces what is shown ("unavailable" is not "none"); an answer
+  // for an athlete the coach has left is dropped (the hook aborts it); a refusal (403/404) does replace
+  // it, so access that was taken away does not stay on screen.
+  // Returning replaces the list with the first page again: older pages read since stay behind "Show older".
+  const reread = useCallback(async (signal: AbortSignal) => {
+    let next: Read;
+    try {
+      next = await page();
+    } catch {
+      next = { state: 'unavailable' };
+    }
+    if (signal.aborted || inFlight.current) return;
+    setHeld((now) => (now && now.athleteId === athleteId && now.read.state === 'loaded' && next.state === 'unavailable'
+      ? now
+      : { athleteId, read: next }));
     // page reads only athleteId and the fixed base.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [athleteId]);
+  useRereadOnReturn(reread);
 
   async function hold<T>(kind: 'save' | 'remove' | 'older', work: () => Promise<T>): Promise<T | undefined> {
     if (inFlight.current) return undefined;
