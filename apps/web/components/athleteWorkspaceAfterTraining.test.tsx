@@ -40,6 +40,7 @@ let calls: Array<{ url: string; body: Record<string, unknown> }>;
 let updateAnswer: () => Response;
 let logAnswer: () => Response | Promise<Response>;
 let listThrowsAfterUpdate: boolean;
+let mediaConsentAdult: boolean | 'unread';
 let updated: boolean;
 
 const openRow = () => ({
@@ -60,6 +61,7 @@ beforeEach(() => {
   calls = [];
   updated = false;
   listThrowsAfterUpdate = false;
+  mediaConsentAdult = 'unread';
   updateAnswer = () => json({ ok: true });
   logAnswer = () => json({ log: { session_id: 's1' } });
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -75,6 +77,7 @@ beforeEach(() => {
       return answer;
     }
     if (url.includes('/api/pilot/athlete/session-log')) return logAnswer();
+    if (url.includes('/api/pilot/athlete/media-consent')) return mediaConsentAdult === 'unread' ? json({ error: 'x' }, false, 500) : json({ is_adult: mediaConsentAdult, consent: null });
     if (url.includes('/api/pilot/auth/session')) return json({ authenticated: true, athlete_id: 'ath_test' });
     if (url.includes('/api/pilot/sessions/list')) {
       if (listThrowsAfterUpdate && updated) throw new TypeError('Failed to fetch');
@@ -216,5 +219,37 @@ describe('the hand-over', () => {
     const stored = [window.localStorage, window.sessionStorage].flatMap((store) => Object.keys(store).map((key) => `${key}=${store.getItem(key)}`));
     expect(stored.join('\n')).not.toContain('footwork');
     expect(JSON.stringify(window.history.state)).not.toContain('footwork');
+  });
+});
+
+// NUTRI-1 PR 11a: the "who can see this" line, tied to the same adult/minor read the server pairs with.
+describe('the who-can-see line on the athlete\'s own screens', () => {
+  const seenBy = () => Array.from(document.querySelectorAll('[data-seen-by-line]')).map((el) => `${el.getAttribute('data-seen-by-line')}: ${el.textContent}`);
+
+  it('shows at check-out and on the card for an athlete whose adult read is unread or failed (counts as a minor)', async () => {
+    mediaConsentAdult = 'unread';
+    logAnswer = () => json({ error: 'x' }, false, 500);
+    await openEndForm();
+    expect(seenBy()).toEqual(['check_out: Your coaches and gym staff, and a parent linked to your account, can see what you save here.']);
+    fireEvent.change(firstSlipBox(), { target: { value: 'footwork' } });
+    await press();
+    expect(seenBy()).toEqual(['after_training: Your coaches and gym staff, and a parent linked to your account, can see what you save here.']);
+  });
+
+  it('shows for a minor, and never for an adult, at check-out and on the card', async () => {
+    mediaConsentAdult = false;
+    await openEndForm();
+    await flush();
+    expect(seenBy()).toHaveLength(1);
+    cleanup();
+    mediaConsentAdult = true;
+    logAnswer = () => json({ error: 'x' }, false, 500);
+    await openEndForm();
+    await flush();
+    expect(seenBy()).toHaveLength(0);
+    fireEvent.change(firstSlipBox(), { target: { value: 'footwork' } });
+    await press();
+    expect(document.querySelector('[data-after-training-log]')).not.toBeNull();
+    expect(seenBy()).toHaveLength(0);
   });
 });

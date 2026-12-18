@@ -21,6 +21,7 @@ import {
   SESSION_QUALITY_QUESTION,
 } from '@/src/shared/sessionLogScale';
 import AfterTrainingLog from './AfterTrainingLog';
+import { RECOVERY_SEEN_BY_CARD_LINE, recoverySeenByLineShows } from '@/src/shared/recoverySeenByLines';
 import { useEndedSessionLogs } from './useEndedSessionLogs';
 import { PAIN_NOTE_MAX } from '@/src/shared/painNote';
 import { SESSION_TYPES, SESSION_TYPE_QUESTION, type SessionType } from '@/src/shared/sessionTypes';
@@ -3665,6 +3666,7 @@ export default function AthleteWorkspace() {
           onEdit={endedLogs.edit}
           onSend={endedLogs.send}
           onClose={endedLogs.close}
+          showSeenByLine={recoverySeenByLineShows(isAdultAthlete)}
         />
       ))}
     </div>
@@ -3779,6 +3781,7 @@ export default function AthleteWorkspace() {
           })}
         </div>
       </fieldset>
+      {recoverySeenByLineShows(isAdultAthlete) ? <p className="t-data" data-seen-by-line="check_out">{RECOVERY_SEEN_BY_CARD_LINE}</p> : null}
       <label className="field block">
         <span className="t-label">{FIRST_SLIP_QUESTION}</span>
         <textarea
@@ -3936,6 +3939,7 @@ export default function AthleteWorkspace() {
       loading={checkInLoading}
       loadError={checkInLoadError}
       onRetry={backendAthleteId ? () => void loadCheckIn() : undefined}
+      showSeenByLine={recoverySeenByLineShows(isAdultAthlete)}
       readDraft={readCheckInDraft}
       onDraftChange={rememberCheckInDraft}
       onSaved={(row) => {
