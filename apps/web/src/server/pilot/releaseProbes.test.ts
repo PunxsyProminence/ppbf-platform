@@ -130,20 +130,33 @@ const stepNamed = (name: string) => {
 describe('deploy-staging: the startup check goes out before the image and is verified after', () => {
   const NAME = 'Put The Startup Check On The Serving Version';
 
-  // A stand-in az: logs every call; `show` answers from LIVE_FILE; `revision show` answers from REVISION_READ.
-  function stage(opts: { live: unknown; revisionRead: string }) {
+  // A stand-in az: logs every call. `show` answers from LIVE_FILE; latestRevisionName is the OLD name for the first
+  // STALE_READS reads (counting the read before the PATCH), then the NEW one; `revision show` answers the health
+  // from REVISION_READ and the containers from what the PATCH sent (or STALE_CONTAINERS when set).
+  function stage(opts: { live: unknown; revisionRead: string; staleReads?: number; newVersionContainers?: unknown }) {
     const bin = fs.mkdtempSync(path.join(tmp, 'bin-'));
     const log = path.join(bin, 'calls.log');
     const bodyCopy = path.join(bin, 'sent-body.json');
     fs.writeFileSync(path.join(bin, 'live.json'), JSON.stringify(opts.live));
+    if (opts.newVersionContainers !== undefined) fs.writeFileSync(path.join(bin, 'new-containers.json'), JSON.stringify(opts.newVersionContainers));
     const az = [
       '#!/bin/bash',
       `echo "az $*" >> "${log}"`,
       'case "$1 $2" in',
-      '  "containerapp show") case "$*" in *latestRevisionName*) echo app--0000001 ;; *) cat "$LIVE_FILE" ;; esac ;;',
-      '  "containerapp revision") echo "$REVISION_READ" | tr " " "\\n" ;;',
+      '  "containerapp show")',
+      '    case "$*" in',
+      '      *latestRevisionName*)',
+      `        N=$(cat "${bin}/reads" 2>/dev/null || echo 0); N=$((N+1)); echo $N > "${bin}/reads"`,
+      '        if [ "$N" -le "$STALE_READS" ]; then echo app--0000000; else echo app--0000001; fi ;;',
+      '      *) cat "$LIVE_FILE" ;;',
+      '    esac ;;',
+      '  "containerapp revision")',
+      '    case "$*" in',
+      '      *properties.template.containers*)',
+      `        if [ -f "${bin}/new-containers.json" ]; then cat "${bin}/new-containers.json"; else node -e "const b=JSON.parse(require('fs').readFileSync('${bodyCopy.replace(/\\/g, '/')}','utf8'));console.log(JSON.stringify(b.properties.template.containers))"; fi ;;`,
+      '      *) echo "$REVISION_READ" | tr " " "\\n" ;;',
+      '    esac ;;',
       '  "account show") echo sub-1 ;;',
-      '  "rest ") ;;',
       'esac',
       'if [ "$1" = rest ]; then for a in "$@"; do case "$a" in @*) cp "${a#@}" "' + bodyCopy + '" ;; esac; done; fi',
       'exit 0',
@@ -153,7 +166,7 @@ describe('deploy-staging: the startup check goes out before the image and is ver
     const r = spawnSync('bash', ['-e', '-c', stepNamed(NAME)], {
       cwd: REPO,
       encoding: 'utf8',
-      env: { PATH: `${bin}${path.delimiter}${process.env.PATH}`, RESOURCE_GROUP: 'rg-test', RUNNER_TEMP: bin, LIVE_FILE: path.join(bin, 'live.json'), REVISION_READ: opts.revisionRead } as unknown as NodeJS.ProcessEnv,
+      env: { PATH: `${bin}${path.delimiter}${process.env.PATH}`, RESOURCE_GROUP: 'rg-test', RUNNER_TEMP: bin, LIVE_FILE: path.join(bin, 'live.json'), REVISION_READ: opts.revisionRead, STALE_READS: String(opts.staleReads ?? 1) } as unknown as NodeJS.ProcessEnv,
     });
     const calls = fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '';
     return { r, calls, sent: fs.existsSync(bodyCopy) ? JSON.parse(fs.readFileSync(bodyCopy, 'utf8')) : null };
@@ -173,7 +186,28 @@ describe('deploy-staging: the startup check goes out before the image and is ver
     expect(calls.match(/az rest --method PATCH/g)).toHaveLength(1);
     expect(calls).toContain('Microsoft.App/containerApps/app-ppbf-staging');
     expect(sent).toEqual({ properties: { template: { containers: [{ ...live[0], probes: wanted }] } } });
-    expect(r.stdout).toContain('Waiting on revision app--0000001');
+    expect(r.stdout).toContain('Waiting for a new revision after app--0000000');
+    expect(r.stdout).toContain('app--0000001 Running 100 Healthy');
+  });
+
+  it('does not take the OLD revision for the new one: it waits while latestRevisionName has not changed (az rest returns before Azure is done)', () => {
+    const { r } = stage({ live: [container({ probes: [] })], revisionRead: 'Running 100 Healthy', staleReads: 4 });
+    expect(r.status).toBe(0);
+    expect(r.stdout.match(/no new revision yet \(latest is app--0000000\)/g)).toHaveLength(3);
+    expect(r.stdout).toContain('app--0000001 Running 100 Healthy');
+  });
+
+  it('fails, not exits 0, when no new revision ever appears', () => {
+    const { r } = stage({ live: [container({ probes: [] })], revisionRead: 'Running 100 Healthy', staleReads: 100000 });
+    expect(r.status).toBe(1);
+    expect(r.stdout + r.stderr).toContain('No new revision of the serving image with the startup check became');
+    expect(r.stdout + r.stderr).toContain('nothing new was deployed');
+  });
+
+  it('fails when the new revision is healthy but does not carry exactly the repo\'s check', () => {
+    const { r } = stage({ live: [container({ probes: [] })], revisionRead: 'Running 100 Healthy', newVersionContainers: [container({ probes: [] })] });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('::error::startup check differs');
   });
 
   it('stops the deploy, naming the serving version, when the version with the check never becomes healthy', () => {

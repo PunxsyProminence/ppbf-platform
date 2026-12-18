@@ -497,25 +497,38 @@ jobs:
           fi
           BODY="$RUNNER_TEMP/probes-body.json"
           node scripts/release-probes.mjs body "$LIVE" deploy/containerapp-probes.json > "$BODY"
+          # `az rest` does not wait for Azure to finish the change, so the new version may not exist
+          # yet when it returns. Remember the version that serves now, and wait for a DIFFERENT one.
+          OLD="$(az containerapp show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
+            --query properties.latestRevisionName -o tsv)"
+          test -n "$OLD"
           SUBSCRIPTION="$(az account show --query id -o tsv)"
           az rest --method PATCH \
             --url "https://management.azure.com/subscriptions/$SUBSCRIPTION/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.App/containerApps/app-ppbf-staging?api-version=2024-03-01" \
             --body "@$BODY" --output none
-          LATEST="$(az containerapp show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
-            --query properties.latestRevisionName -o tsv)"
-          test -n "$LATEST"
-          echo "Waiting on revision $LATEST (same image, with the startup check)"
+          echo "Waiting for a new revision after $OLD (same image, with the startup check)"
           for i in $(seq 1 60); do
+            LATEST="$(az containerapp show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
+              --query properties.latestRevisionName -o tsv)"
+            if [ -z "$LATEST" ] || [ "$LATEST" = "$OLD" ]; then
+              echo "  $i: no new revision yet (latest is ${LATEST:-<unread>})"
+              sleep 5
+              continue
+            fi
             READ="$(az containerapp revision show --name app-ppbf-staging \
               --resource-group "$RESOURCE_GROUP" --revision "$LATEST" \
               --query "[properties.runningState, properties.trafficWeight, properties.healthState]" -o tsv | tr '\n' ' ')"
-            echo "  $i: $READ"
+            echo "  $i: $LATEST $READ"
             case "$READ" in
-              "Running 100 Healthy"*) exit 0 ;;
+              "Running 100 Healthy"*)
+                az containerapp revision show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
+                  --revision "$LATEST" --query properties.template.containers -o json > "$RUNNER_TEMP/probe-revision-containers.json"
+                node scripts/release-probes.mjs check "$RUNNER_TEMP/probe-revision-containers.json" deploy/containerapp-probes.json
+                exit 0 ;;
             esac
             sleep 5
           done
-          echo "::error::Revision $LATEST, the serving image with the startup check, did not become Running/100% traffic and Healthy within 5 minutes. The version that served before keeps serving; nothing new was deployed."
+          echo "::error::No new revision of the serving image with the startup check became Running/100% traffic and Healthy within 5 minutes (it was $OLD before; latest now ${LATEST:-<unread>}). The version that served before keeps serving; nothing new was deployed."
           exit 1
 
       - name: Deploy to Azure Container App
