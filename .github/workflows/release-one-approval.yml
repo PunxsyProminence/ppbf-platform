@@ -328,6 +328,13 @@ jobs:
             echo "::error::The latest version ($OLD) is not the latest ready one (${READY:-<unread>}): a deploy failed after it. Read back what serves and put it right before this step runs; nothing was changed."
             exit 1
           fi
+          # `body` replaces the WHOLE set of probes. A health check on the serving version that this release
+          # does not send (set by hand: a liveness or readiness check) would be dropped without a word, so a
+          # person decides first. Nothing has been changed when this stops.
+          if ! node scripts/release-probes.mjs foreign "$LIVE" deploy/containerapp-probes.json; then
+            echo "::error::The serving version carries health checks this release does not send (listed above). Putting the repo's startup check on it would drop them. Nothing was changed; a person decides first."
+            exit 1
+          fi
           SUBSCRIPTION="$(az account show --query id -o tsv)"
           az rest --method PATCH \
             --url "https://management.azure.com/subscriptions/$SUBSCRIPTION/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.App/containerApps/app-ppbf-staging?api-version=2024-03-01" \
@@ -1305,6 +1312,7 @@ jobs:
           fi
 
       - name: Put The Startup Check On The Serving Version
+        id: startup-check-production
         run: |
           set -euo pipefail
           LIVE="$RUNNER_TEMP/live-containers.json"
@@ -1328,6 +1336,13 @@ jobs:
             --query properties.latestReadyRevisionName -o tsv)"
           if [ "$READY" != "$OLD" ]; then
             echo "::error::The latest version ($OLD) is not the latest ready one (${READY:-<unread>}): a deploy failed after it. Read back what serves and put it right before this step runs; nothing was changed. The steps in docs/AI_DELIVERY_PIPELINE.md, section Startup check recovery, are written for staging; this app needs the same steps with its own app and resource group names, run by App Overwatch, before any release goes out."
+            exit 1
+          fi
+          # `body` replaces the WHOLE set of probes. A health check on the serving version that this release
+          # does not send (set by hand: a liveness or readiness check) would be dropped without a word, so a
+          # person decides first. Nothing has been changed when this stops.
+          if ! node scripts/release-probes.mjs foreign "$LIVE" deploy/containerapp-probes.json; then
+            echo "::error::The serving version carries health checks this release does not send (listed above). Putting the repo's startup check on it would drop them. Nothing was changed; a person decides first."
             exit 1
           fi
           # The PATCH below makes a new version, and the app restarting cuts off a SHADOW job it is running.
@@ -1670,6 +1685,7 @@ jobs:
         env:
           RELEASE_DIGEST: ${{ needs.staging.outputs.digest }}
           MIGRATE_OUTCOME: ${{ steps.migrate-production.outcome }}
+          STARTUP_CHECK_OUTCOME: ${{ steps.startup-check-production.outcome }}
           DEPLOY_OUTCOME: ${{ steps.deploy-production.outcome }}
           SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
         run: |
@@ -1680,6 +1696,7 @@ jobs:
             echo "- commit: \`$GITHUB_SHA\`"
             echo "- digest: \`$RELEASE_DIGEST\`"
             echo "- production migrations: \`${MIGRATE_OUTCOME:-not reached}\`"
+            echo "- startup check: \`${STARTUP_CHECK_OUTCOME:-not reached}\`"
             echo "- production deploy: \`${DEPLOY_OUTCOME:-not reached}\`"
             echo "- smoke checks: \`${SMOKE_OUTCOME:-not reached}\`"
             echo ''
@@ -1687,6 +1704,8 @@ jobs:
               echo 'Production runs this commit and this digest.'
             elif [ "$DEPLOY_OUTCOME" = "success" ]; then
               echo '**The image was updated but the run did not finish green.** Read the failed step before calling this deployed.'
+            elif [ "$STARTUP_CHECK_OUTCOME" = "failure" ] || [ "$STARTUP_CHECK_OUTCOME" = "cancelled" ]; then
+              echo '**The startup-check step stopped before the deploy.** If it stopped at a refusal, nothing was changed. If it had sent its change, a version of the SAME image with the startup check may have been made and production may be left with its latest version not ready: compare the latest and the latest ready version before anything else, and do not release again until a person has put it right.'
             elif [ "$DEPLOY_OUTCOME" = "failure" ] || [ "$DEPLOY_OUTCOME" = "cancelled" ]; then
               echo '**The deploy step did not finish, and whether production changed is NOT known from this run.** If it stopped before the update command, nothing changed; if the update was sent, Azure may still roll the new revision out. Production migrations were applied. Read back the running image digest and PPBF_RELEASE_SHA before doing anything else.'
             elif [ -n "$MIGRATE_OUTCOME" ] && [ "$MIGRATE_OUTCOME" != "skipped" ]; then

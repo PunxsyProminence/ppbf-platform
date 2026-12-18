@@ -363,7 +363,7 @@ A release operator does not repair product code as part of the release.
 
 ## Startup check (HEALTH-1; staging only until proof 6 passes)
 
-`deploy/containerapp-probes.json` is the startup check a release puts on the app: an HTTP GET of `/login` on port 3000, so a version whose app does not answer never takes traffic and the version that served before keeps serving. Only `deploy-staging` sends it for now (`scripts/release-probes.mjs`; plan: `docs/current/HEALTH1_PLAN.md`); production and `release-one-approval` do not until App Overwatch's staging proof passes.
+`deploy/containerapp-probes.json` is the startup check a release puts on the app: an HTTP GET of `/login` on port 3000, so a version whose app does not answer never takes traffic and the version that served before keeps serving. `deploy-staging`, `deploy-production` and `release-one-approval` (its staging half and its production job) all send it (`scripts/release-probes.mjs`; plan: `docs/current/HEALTH1_PLAN.md`; staging proof passed 2026-12-18). On production the step first refuses while SHADOW jobs are waiting (the PATCH restarts the app) and stops for a person if the serving version carries a health check the repo's file does not name. The first production release carrying it goes out on its own with the go-back path ready.
 
 `/login` is the check's address, so it is a contract: a GET with no cookie answers 200 and never 3xx. No middleware or proxy in front of it, no redirect in `next.config.ts`, no redirect or cookie read in `app/login/page.tsx` or the root layout (`releaseProbes.test.ts` pins this). A change to that page that needs one of these changes the check first.
 

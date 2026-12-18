@@ -843,6 +843,13 @@ jobs:
             echo "::error::The latest version ($OLD) is not the latest ready one (${READY:-<unread>}): a deploy failed after it. Read back what serves and put it right before this step runs; nothing was changed. The steps in docs/AI_DELIVERY_PIPELINE.md, section Startup check recovery, are written for staging; this app needs the same steps with its own app and resource group names, run by App Overwatch, before any release goes out."
             exit 1
           fi
+          # `body` replaces the WHOLE set of probes. A health check on the serving version that this release
+          # does not send (set by hand: a liveness or readiness check) would be dropped without a word, so a
+          # person decides first. Nothing has been changed when this stops.
+          if ! node scripts/release-probes.mjs foreign "$LIVE" deploy/containerapp-probes.json; then
+            echo "::error::The serving version carries health checks this release does not send (listed above). Putting the repo's startup check on it would drop them. Nothing was changed; a person decides first."
+            exit 1
+          fi
           # The PATCH below makes a new version, and the app restarting cuts off a SHADOW job it is running.
           # Same refusal as "Refuse To Deploy While SHADOW Jobs Are Waiting" (owner ruling 2026-09-26: nothing
           # is real if anything is waiting), asked here because this step restarts the app BEFORE that one runs

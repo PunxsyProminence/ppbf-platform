@@ -85,6 +85,25 @@ describe('scripts/release-probes.mjs', () => {
     expect(r.stdout).toContain('exactly the repo');
   });
 
+  it.each([
+    ['none', [container({ probes: [] })], 0],
+    ['no probes field', [container()], 0],
+    ['only the repo\'s own check (Azure adds fields)', [container({ probes: livePrefixed })], 0],
+    ['the repo\'s type with other timings (the repo owns them)', [container({ probes: [{ ...wanted[0], timeoutSeconds: 1 }] })], 0],
+    ['a hand-set liveness check', [container({ probes: [wanted[0], { type: 'Liveness', httpGet: { path: '/up', port: 3000 } }] })], 1],
+    ['a startup check on another path', [container({ probes: [{ ...wanted[0], httpGet: { ...wanted[0].httpGet, path: '/health' } }] })], 1],
+    ['a startup check of another kind', [container({ probes: [{ type: 'Startup', tcpSocket: { port: 3000 } }] })], 1],
+  ])('foreign: %s -> exit %i', (_label, live, code) => {
+    expect(run('foreign', live).status).toBe(code);
+  });
+
+  it('foreign names each probe it would drop (type path port) on stderr', () => {
+    const r = run('foreign', [container({ probes: [wanted[0], { type: 'Readiness', httpGet: { path: '/ready', port: 8080 } }, { type: 'Liveness', tcpSocket: { port: 3000 } }] })]);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('Readiness /ready 8080');
+    expect(r.stderr).toContain('Liveness - 3000');
+  });
+
   it('refuses a missing, unreadable or empty input (exit 2), never "same"', () => {
     expect(run('same', 'not json').status).toBe(2);
     expect(run('same', [container()], write('empty.json', '[]')).status).toBe(2);
@@ -262,6 +281,16 @@ describe.each(PLACES)('$label: the startup check goes out before the image and i
       expect(waiting.r.status).toBe(0); // staging has no SHADOW refusal of its own to mirror
       expect(waiting.calls).not.toContain('pilot-check-shadow-job-queue');
     }
+  });
+
+  it('stops for a person, changing nothing, when the serving version carries a health check the repo does not send', () => {
+    const live = [container({ probes: [{ type: 'Liveness', httpGet: { path: '/up', port: 3000 } }] })];
+    const { r, calls } = stage({ live, revisionRead: 'Running 100 Healthy' });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('Liveness /up 3000');
+    expect(r.stdout + r.stderr).toContain('Nothing was changed; a person decides first');
+    expect(calls).not.toContain('az rest');
+    expect(calls).not.toContain('pilot-check-shadow-job-queue');
   });
 
   it('does not ask the SHADOW queue when the serving version already carries the check (no restart, nothing to cut off)', () => {

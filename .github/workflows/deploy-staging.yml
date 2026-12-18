@@ -516,6 +516,13 @@ jobs:
             echo "::error::The latest version ($OLD) is not the latest ready one (${READY:-<unread>}): a deploy failed after it. Read back what serves and put it right before this step runs; nothing was changed."
             exit 1
           fi
+          # `body` replaces the WHOLE set of probes. A health check on the serving version that this release
+          # does not send (set by hand: a liveness or readiness check) would be dropped without a word, so a
+          # person decides first. Nothing has been changed when this stops.
+          if ! node scripts/release-probes.mjs foreign "$LIVE" deploy/containerapp-probes.json; then
+            echo "::error::The serving version carries health checks this release does not send (listed above). Putting the repo's startup check on it would drop them. Nothing was changed; a person decides first."
+            exit 1
+          fi
           SUBSCRIPTION="$(az account show --query id -o tsv)"
           az rest --method PATCH \
             --url "https://management.azure.com/subscriptions/$SUBSCRIPTION/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.App/containerApps/app-ppbf-staging?api-version=2024-03-01" \

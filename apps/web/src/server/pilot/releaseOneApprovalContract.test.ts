@@ -460,7 +460,8 @@ const FROZEN: Record<string, string> = {
   'production: Verify The Staged Digest Was Handed On': 'be2771b43627ff52c12b39f1da879377162e582852816d7f12ad8550751c0caf',
   'production: Verify The Checkout Is The Frozen Commit': '7d97d51267ee66fb7109f05a7c20457250d0ca82647ca3b315e617b564b5d7a8',
   'production: Apply Production Migrations': '09d034ab01c0a7d64cc0e670b73c6d19bf6758e6c56f5dc6581c8466aa52a519',
-  'production: Report What Production Now Runs': '4d4976186939a489a093009064c1c5b7bbd7f11e014cb5997eb237a225905744',
+  // HEALTH-1 PR 2: was 4d497618...; adds the startup-check step's outcome (env, one line, one branch ahead of the deploy branch).
+  'production: Report What Production Now Runs': '554ddee938630ff2e6900ee6c4181603a509b400d3ab70715f4f06c5a2ba56fd',
 };
 
 const GUARD = 'Refuse A Re-Run, A Wrong Ref Or A Wrong Commit';
@@ -925,6 +926,19 @@ describe('release-one-approval: production refuses before it writes', () => {
     expect(step(production, DEPLOY).text).toMatch(/^ {8}id: deploy-production$/m);
     expect(step(production, 'Pilot API Smoke Checks').text).toMatch(/^ {8}id: smoke$/m);
   });
+
+  test('the final report knows the startup-check step: a PATCH that was sent and then stopped is not called "nothing was written"', () => {
+    const report = production[production.length - 1].text;
+    expect(step(production, 'Put The Startup Check On The Serving Version').text).toMatch(/^ {8}id: startup-check-production$/m);
+    expect(report).toMatch(/STARTUP_CHECK_OUTCOME: \$\{\{ steps\.startup-check-production\.outcome \}\}/);
+    // Its branch comes before the deploy branch and before the read-only-refusal line.
+    const startupBranch = report.indexOf('"$STARTUP_CHECK_OUTCOME" = "failure"');
+    expect(startupBranch).toBeGreaterThan(-1);
+    expect(startupBranch).toBeLessThan(report.indexOf('"$DEPLOY_OUTCOME" = "failure"'));
+    expect(startupBranch).toBeLessThan(report.indexOf('Nothing was written to production'));
+    expect(report).toContain('a version of the SAME image with the startup check may have been made');
+    expect(report).toContain('compare the latest and the latest ready version');
+  });
 });
 
 describe('release-one-approval: migrations come from the one reader', () => {
@@ -1064,6 +1078,7 @@ describe('release-one-approval: every copied step equals its source', () => {
       'Deploy Tested Digest to Azure Container App (Production) | id: deploy-production',
       'Mint Ephemeral Gate Athlete PIN | id: mint-gate-pin',
       'Pilot API Smoke Checks | id: smoke',
+      'Put The Startup Check On The Serving Version | id: startup-check-production',
     ]);
   });
 });
