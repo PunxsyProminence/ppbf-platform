@@ -6,7 +6,7 @@ import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { apiBase } from '@/lib/apiBase';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
 import { TRAINING_HOLD_GLYPH, TRAINING_HOLD_LABEL } from '@/components/RefusalStamp';
-import { formatGymDateNumeric } from '@/src/lib/gymTime';
+import { formatGymDateNumeric, formatGymTimeOfDay } from '@/src/lib/gymTime';
 import { isMinor } from '@/src/lib/minorAge';
 import WorkAxis from '@/components/WorkAxis';
 import PastTrainingHolds from '@/components/PastTrainingHolds';
@@ -14,6 +14,15 @@ import ArmedButton from '@/components/ArmedButton';
 import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleSession';
 import { SaveRefusal, connectionDroppedLine, isConnectionDrop } from '@/components/saveFailureWords';
 import ClusterNav from '@/components/ClusterNav';
+import {
+  HOLD_REREAD_CAP,
+  HOLD_REREAD_CONCURRENCY,
+  chooseRowsToReread,
+  holdIsOldEnoughToMark,
+  runLimited,
+  useClockNow,
+} from '@/components/holdReread';
+import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 import {
   clearanceBadge,
   isActiveHold,
@@ -78,6 +87,11 @@ interface ClearanceRow extends ClearanceReading {
   // Whether `hold` was actually read. 'unavailable' = the hold read itself
   // failed, so `hold: null` is NOT "no active hold" -- nobody could look.
   hold_read: HoldRead;
+  // HOLDREAD-1: when this row's hold was last read SUCCESSFULLY, and last TRIED (success or failure), epoch ms.
+  hold_read_at?: number;
+  hold_tried_at?: number;
+  // A re-read of a HELD row failed: the hold shown is the last one known, and the row says so.
+  hold_stale?: boolean;
 }
 
 type HoldRead = 'loaded' | 'unavailable';
@@ -226,14 +240,30 @@ export default function SportsMedicinePage() {
   // was still out, and a second click sent a second write or a second read
   // whose stale answer could land last.
   const [busyAthletes, setBusyAthletes] = useState<ReadonlySet<string>>(new Set());
+  // HOLDREAD-1: a per-athlete sequence number and the busy set as a ref. The number moves when a write STARTS and
+  // when it ENDS (setBusy), when a hold is settled, and when a re-read starts. A re-read's answer is applied only
+  // if its athlete's number has not moved and the athlete is not busy at ANSWER time: one that began before a
+  // write and answers after it holds a snapshot from before it.
+  const holdSeq = useRef(new Map<string, number>());
+  const bumpHoldSeq = useCallback((athleteId: string): number => {
+    const next = (holdSeq.current.get(athleteId) ?? 0) + 1;
+    holdSeq.current.set(athleteId, next);
+    return next;
+  }, []);
+  const busyRef = useRef<ReadonlySet<string>>(new Set());
   const setBusy = useCallback((athleteId: string, busy: boolean) => {
+    bumpHoldSeq(athleteId);
+    const after = new Set(busyRef.current);
+    if (busy) after.add(athleteId);
+    else after.delete(athleteId);
+    busyRef.current = after;
     setBusyAthletes((current) => {
       const next = new Set(current);
       if (busy) next.add(athleteId);
       else next.delete(athleteId);
       return next;
     });
-  }, []);
+  }, [bumpHoldSeq]);
   // One refusal per athlete. With a single slot for the board, pressing a
   // button on one row erased the "Hold Not Placed" stamp on another: a child
   // who is NOT held, and whose row no longer said so.
@@ -279,6 +309,7 @@ export default function SportsMedicinePage() {
               ends_at: null,
               hold: null,
               hold_read: 'unavailable',
+              hold_tried_at: Date.now(),
             };
             try {
               const [clearance, holdResult] = await Promise.all([
@@ -296,6 +327,7 @@ export default function SportsMedicinePage() {
               // take a hold that WAS read off the row.
               base.hold = holdResult.hold;
               base.hold_read = holdResult.hold_read;
+              if (holdResult.hold_read === 'loaded') base.hold_read_at = Date.now();
               Object.assign(base, clearance);
             } catch {
               // Leave the fail-closed defaults: clearance unavailable.
@@ -371,6 +403,37 @@ export default function SportsMedicinePage() {
    * row exactly as it was. Returns what the row was settled to, or null if it
    * was kept.
    */
+  // What a successful read of one athlete's hold does to the board (the part of refreshHold that follows the read,
+  // shared with the re-read on return). `readAt` is when the read was made.
+  const settleHold = useCallback(
+    (athleteId: string, settled: { hold: ActiveHold | null; hold_read: HoldRead }, readAt: number) => {
+      bumpHoldSeq(athleteId);
+      // A read that finds this athlete's hold carrying the kept sentences
+      // means they saved: they are not offered again once it is lifted.
+      const keptDraft = keptDraftsRef.current.get(athleteId);
+      if (settled.hold && keptDraft && isTheHoldSent(settled.hold, keptDraft)) keptDraftsRef.current.delete(athleteId);
+      // A row that turns out to be held has no place form. Left in `placing`,
+      // the form came back by itself, old sentence and all, when the hold was
+      // later lifted. HOLDREAD-1: words typed but not yet sent are kept first (the board's rule: nothing the
+      // coach wrote is thrown away on a guess), unless they are the hold that was just found.
+      if (settled.hold) {
+        const hold = settled.hold;
+        setPlacing((current) => {
+          if (current?.athleteId !== athleteId) return current;
+          const typed = current.form;
+          const hasWords = typed.athlete_explanation.trim() !== '' || typed.lift_condition_text.trim() !== '' || typed.reason_text.trim() !== '';
+          if (hasWords && !isTheHoldSent(hold, typed)) keptDraftsRef.current.set(athleteId, typed);
+          return null;
+        });
+      }
+      const marks = settled.hold_read === 'loaded'
+        ? { hold_read_at: readAt, hold_tried_at: readAt, hold_stale: false }
+        : { hold_tried_at: readAt, hold_stale: false };
+      setRows((current) => current.map((row) => (row.athlete_id === athleteId ? { ...row, ...settled, ...marks } : row)));
+    },
+    [bumpHoldSeq],
+  );
+
   const refreshHold = useCallback(
     async (
       athleteId: string,
@@ -389,19 +452,69 @@ export default function SportsMedicinePage() {
       }
       if (!next) return null;
       const settled = next;
-      // A read that finds this athlete's hold carrying the kept sentences
-      // means they saved: they are not offered again once it is lifted.
-      const keptDraft = keptDraftsRef.current.get(athleteId);
-      if (settled.hold && keptDraft && isTheHoldSent(settled.hold, keptDraft)) keptDraftsRef.current.delete(athleteId);
-      // A row that turns out to be held has no place form. Left in `placing`,
-      // the form came back by itself, old sentence and all, when the hold was
-      // later lifted.
-      if (settled.hold) setPlacing((current) => (current?.athleteId === athleteId ? null : current));
-      setRows((current) => current.map((row) => (row.athlete_id === athleteId ? { ...row, ...settled } : row)));
+      settleHold(athleteId, settled, Date.now());
       return settled;
     },
-    [],
+    [settleHold],
   );
+
+  /* HOLDREAD-1 (6A-F1): the holds of the athletes on screen, read again when the coach comes back to the board.
+     One GET of the per-athlete route each (a coach has no org-wide hold list, by design). The answer is applied
+     only if nothing wrote to or refreshed that athlete meanwhile and the athlete is not busy NOW. A failed read
+     NEVER makes a row look clear: a row that showed a hold keeps it and says the re-check failed; a row that
+     showed no hold becomes "could not be read". Another failure never touches another row. */
+  const rereadHold = useCallback(
+    async (athleteId: string, signal: AbortSignal) => {
+      const mine = bumpHoldSeq(athleteId);
+      const triedAt = Date.now();
+      let hold: ActiveHold | null = null;
+      let failed = false;
+      try {
+        hold = await readActiveHold(athleteId);
+      } catch {
+        failed = true;
+      }
+      if (signal.aborted || holdSeq.current.get(athleteId) !== mine || busyRef.current.has(athleteId)) return;
+      if (!failed) {
+        settleHold(athleteId, { hold, hold_read: 'loaded' }, triedAt);
+        return;
+      }
+      bumpHoldSeq(athleteId);
+      setRows((current) => current.map((row) => {
+        if (row.athlete_id !== athleteId) return row;
+        return row.hold
+          ? { ...row, hold_tried_at: triedAt, hold_stale: true }
+          : { ...row, hold_tried_at: triedAt, hold_read: 'unavailable' as const, hold_stale: false };
+      }));
+    },
+    [bumpHoldSeq, settleHold],
+  );
+
+  // The state the pass reads, through refs, so the pass can be ONE stable callback: useRereadOnReturn runs its
+  // read on mount and again whenever the read's identity changes, so a pass that closed over rows or the Find box
+  // would start another pass on every keystroke and on its own row updates.
+  const rowsRef = useRef<ClearanceRow[]>([]);
+  const findRef = useRef('');
+  const loadingRef = useRef(true);
+  useEffect(() => {
+    rowsRef.current = rows;
+    findRef.current = findText;
+    loadingRef.current = loading;
+  }, [rows, findText, loading]);
+  const rereadPass = useCallback(
+    async (signal: AbortSignal) => {
+      // The mount run, and any run before the first load has finished, do nothing.
+      if (loadingRef.current || rowsRef.current.length === 0) return;
+      const query = findRef.current.trim().toLowerCase();
+      const shown = query ? rowsRef.current.filter((row) => row.full_name.toLowerCase().includes(query)) : rowsRef.current;
+      const chosen = chooseRowsToReread(shown, busyRef.current, Date.now());
+      await runLimited(chosen, HOLD_REREAD_CONCURRENCY, signal, (athleteId) => rereadHold(athleteId, signal));
+    },
+    [rereadHold],
+  );
+  useRereadOnReturn(rereadPass);
+  // For the age marks only: re-renders, reads nothing (App Overwatch: not polling).
+  const clockNow = useClockNow();
 
   // The way back from 'unavailable' without reloading the whole board: one
   // more read of this athlete's hold, through the same refreshHold.
@@ -409,6 +522,17 @@ export default function SportsMedicinePage() {
     setBusy(athleteId, true);
     try {
       await refreshHold(athleteId, { hold: null, hold_read: 'unavailable' });
+    } finally {
+      setBusy(athleteId, false);
+    }
+  };
+
+  // The way back for a row whose hold was shown but whose re-check failed: read it again, and if that fails too
+  // the row stays exactly as it was (still the last known hold, still marked), never "no hold".
+  const recheckStaleHold = async (athleteId: string) => {
+    setBusy(athleteId, true);
+    try {
+      await refreshHold(athleteId, 'keep');
     } finally {
       setBusy(athleteId, false);
     }
@@ -929,6 +1053,11 @@ export default function SportsMedicinePage() {
                 {`No athlete matches "${findText.trim()}". Clear the box to see them all.`}
               </p>
             ) : null}
+            {shownRows.length > HOLD_REREAD_CAP ? (
+              <p className="t-label mb-[var(--s3)] text-[color:var(--bone-300)]">
+                {`Holds for up to ${HOLD_REREAD_CAP} of these athletes are re-checked each time you come back to this board, the least recently checked first. A row older than 2 minutes says how old it is.`}
+              </p>
+            ) : null}
             <ul className="space-y-[var(--s3)]">
               {shownRows.map((row) => {
                 const badge = clearanceBadge(row);
@@ -1089,6 +1218,28 @@ export default function SportsMedicinePage() {
                         ) : null}
                       </div>
                     )}
+                    {row.hold_stale || (row.hold_read === 'loaded' && holdIsOldEnoughToMark(row.hold_read_at, clockNow)) ? (
+                      <p
+                        role="status"
+                        data-hold-age={row.athlete_id}
+                        className="t-label mt-[var(--s2)] text-[color:var(--bone-300)]"
+                      >
+                        {row.hold_stale
+                          ? `Last checked ${formatGymTimeOfDay(row.hold_read_at ?? clockNow) ?? 'earlier'}; the re-check failed, so this hold may have changed. `
+                          : `${row.hold ? 'Hold' : 'No hold'} as of ${formatGymTimeOfDay(row.hold_read_at ?? clockNow) ?? 'earlier'}. `}
+                        {row.hold_stale ? (
+                          <button
+                            type="button"
+                            className="btn btn--ghost"
+                            disabled={busy}
+                            aria-busy={busy}
+                            onClick={() => void recheckStaleHold(row.athlete_id)}
+                          >
+                            {busy ? 'Checking…' : 'Check again'}
+                          </button>
+                        ) : null}
+                      </p>
+                    ) : null}
                     {row.hold ? (
                       <div data-refusal-stamp="training_hold" className="mt-[var(--s3)]">
                         {/* Same brass, non-punitive mark as the floor room's
