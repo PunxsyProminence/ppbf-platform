@@ -469,6 +469,55 @@ jobs:
       # defender_index_tags only after confirming Defender for Storage
       # malware scanning is on for the account behind
       # AZURE_STORAGE_CONNECTION_STRING.
+      # HEALTH-1 PR 1 (docs/current/HEALTH1_PLAN.md, #2845). STAGING ONLY until proof 6
+      # passes (App Overwatch's GO on #2845, condition 2): deploy-production and
+      # release-one-approval are not touched and send no startup check.
+      #
+      # `az containerapp update --image` copies the running version's container and changes
+      # only the image and the variables (custom.py, update_containerapp_logic: no probe
+      # field exists), so a check already on the app rides into the new version. This step
+      # puts the repo's check (deploy/containerapp-probes.json) on the version that serves
+      # NOW, before the new image goes out: when the check is already exactly the repo's it
+      # does nothing; otherwise one version of the same image carries it, and the deploy
+      # stops here if that version does not become healthy (the serving one keeps serving).
+      - name: Set up Node For The Startup Check
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Put The Startup Check On The Serving Version
+        run: |
+          set -euo pipefail
+          LIVE="$RUNNER_TEMP/live-containers.json"
+          az containerapp show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
+            --query properties.template.containers -o json > "$LIVE"
+          if node scripts/release-probes.mjs same "$LIVE" deploy/containerapp-probes.json; then
+            echo "The serving version already carries the repo's startup check."
+            exit 0
+          fi
+          BODY="$RUNNER_TEMP/probes-body.json"
+          node scripts/release-probes.mjs body "$LIVE" deploy/containerapp-probes.json > "$BODY"
+          SUBSCRIPTION="$(az account show --query id -o tsv)"
+          az rest --method PATCH \
+            --url "https://management.azure.com/subscriptions/$SUBSCRIPTION/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.App/containerApps/app-ppbf-staging?api-version=2024-03-01" \
+            --body "@$BODY" --output none
+          LATEST="$(az containerapp show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
+            --query properties.latestRevisionName -o tsv)"
+          test -n "$LATEST"
+          echo "Waiting on revision $LATEST (same image, with the startup check)"
+          for i in $(seq 1 60); do
+            READ="$(az containerapp revision show --name app-ppbf-staging \
+              --resource-group "$RESOURCE_GROUP" --revision "$LATEST" \
+              --query "[properties.runningState, properties.trafficWeight, properties.healthState]" -o tsv | tr '\n' ' ')"
+            echo "  $i: $READ"
+            case "$READ" in
+              "Running 100 Healthy"*) exit 0 ;;
+            esac
+            sleep 5
+          done
+          echo "::error::Revision $LATEST, the serving image with the startup check, did not become Running/100% traffic and Healthy within 5 minutes. The version that served before keeps serving; nothing new was deployed."
+          exit 1
+
       - name: Deploy to Azure Container App
         env:
           # The release label and this run's own mark (lane GOBACK-1, PR a).
@@ -671,6 +720,16 @@ jobs:
           done
           echo "::error::Revision $LATEST did not reach Running/100% traffic and Healthy within 5 minutes."
           exit 1
+
+      - name: Verify The Startup Check On The New Version
+        run: |
+          set -euo pipefail
+          LATEST="$(az containerapp show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
+            --query properties.latestRevisionName -o tsv)"
+          test -n "$LATEST"
+          az containerapp revision show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
+            --revision "$LATEST" --query properties.template.containers -o json > "$RUNNER_TEMP/new-containers.json"
+          node scripts/release-probes.mjs check "$RUNNER_TEMP/new-containers.json" deploy/containerapp-probes.json
 
       - name: Resolve Staging API Base URL
         run: |
