@@ -513,7 +513,7 @@ jobs:
           READY="$(az containerapp show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
             --query properties.latestReadyRevisionName -o tsv)"
           if [ "$READY" != "$OLD" ]; then
-            echo "::error::The latest version ($OLD) is not the latest ready one (${READY:-<unread>}): a deploy failed after it. Read back what serves and put it right before this step runs; nothing was changed."
+            echo "::error::The latest version ($OLD) is not the latest ready one (${READY:-<unread>}): a deploy failed after it. Read back what serves and put it right before this step runs; nothing was changed. The steps are in docs/AI_DELIVERY_PIPELINE.md, section Startup check recovery."
             exit 1
           fi
           SUBSCRIPTION="$(az account show --query id -o tsv)"
