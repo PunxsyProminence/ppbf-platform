@@ -502,6 +502,15 @@ jobs:
           OLD="$(az containerapp show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
             --query properties.latestRevisionName -o tsv)"
           test -n "$OLD"
+          # The check is put on a copy of the LATEST template. That is the serving one only when the
+          # latest version is also the latest READY one; after a failed deploy it is not, and the copy
+          # would carry the failed version's image.
+          READY="$(az containerapp show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
+            --query properties.latestReadyRevisionName -o tsv)"
+          if [ "$READY" != "$OLD" ]; then
+            echo "::error::The latest version ($OLD) is not the latest ready one (${READY:-<unread>}): a deploy failed after it. Read back what serves and put it right before this step runs; nothing was changed."
+            exit 1
+          fi
           SUBSCRIPTION="$(az account show --query id -o tsv)"
           az rest --method PATCH \
             --url "https://management.azure.com/subscriptions/$SUBSCRIPTION/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.App/containerApps/app-ppbf-staging?api-version=2024-03-01" \
@@ -521,10 +530,16 @@ jobs:
             echo "  $i: $LATEST $READ"
             case "$READ" in
               "Running 100 Healthy"*)
-                az containerapp revision show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
-                  --revision "$LATEST" --query properties.template.containers -o json > "$RUNNER_TEMP/probe-revision-containers.json"
-                node scripts/release-probes.mjs check "$RUNNER_TEMP/probe-revision-containers.json" deploy/containerapp-probes.json
-                exit 0 ;;
+                # Azure must also be done with the change, or the deploy step could meet it half-made.
+                PROVISIONING="$(az containerapp show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
+                  --query properties.provisioningState -o tsv)"
+                if [ "$PROVISIONING" = "Succeeded" ]; then
+                  az containerapp revision show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
+                    --revision "$LATEST" --query properties.template.containers -o json > "$RUNNER_TEMP/probe-revision-containers.json"
+                  node scripts/release-probes.mjs check "$RUNNER_TEMP/probe-revision-containers.json" deploy/containerapp-probes.json
+                  exit 0
+                fi
+                echo "  $i: healthy, but the app is still '$PROVISIONING', not Succeeded" ;;
             esac
             sleep 5
           done
