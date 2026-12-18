@@ -1,0 +1,10 @@
+[
+  {
+    "type": "Startup",
+    "httpGet": { "path": "/login", "port": 3000, "scheme": "HTTP" },
+    "initialDelaySeconds": 10,
+    "periodSeconds": 10,
+    "timeoutSeconds": 5,
+    "failureThreshold": 10
+  }
+]

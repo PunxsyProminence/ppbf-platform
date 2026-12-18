@@ -361,6 +361,12 @@ A release operator does not repair product code as part of the release.
 - After deployment: read the actual running SHA/digest, preserve failure evidence, and prepare either a retry or rollback packet.
 - A rollback requires Jason's explicit authorization and a known prior SHA/digest. Dispatch with `allow_rollback: YES` only when the rollback is deliberate. `allow_rollback: YES` cannot take an older commit yet, see GOBACK-1 (`docs/current/GOBACK1_PLAN.md`).
 
+## Startup check (HEALTH-1; staging only until proof 6 passes)
+
+`deploy/containerapp-probes.json` is the startup check a release puts on the app: an HTTP GET of `/login` on port 3000, so a version whose app does not answer never takes traffic and the version that served before keeps serving. Only `deploy-staging` sends it for now (`scripts/release-probes.mjs`; plan: `docs/current/HEALTH1_PLAN.md`); production and `release-one-approval` do not until App Overwatch's staging proof passes.
+
+`/login` is the check's address, so it is a contract: a GET with no cookie answers 200 and never 3xx. No middleware or proxy in front of it, no redirect in `next.config.ts`, no redirect or cookie read in `app/login/page.tsx` or the root layout (`releaseProbes.test.ts` pins this). A change to that page that needs one of these changes the check first.
+
 ## Production-state records
 
 Live Azure state and current GitHub workflow evidence outrank `docs/current/PRODUCTION_STATE.json`. That JSON file is an audit snapshot, not a controller and not bot-owned. It was last updated 2026-08-28 and did not record the September releases (checked 2026-09-21).

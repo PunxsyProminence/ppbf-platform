@@ -469,6 +469,88 @@ jobs:
       # defender_index_tags only after confirming Defender for Storage
       # malware scanning is on for the account behind
       # AZURE_STORAGE_CONNECTION_STRING.
+      # The schema check's node setup is in another job now, and the Azure
+      # runner image carries no node of its own (infra/gh-runner/Dockerfile).
+      - name: Set up Node For The Gate
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      # HEALTH-1 PR 1 (docs/current/HEALTH1_PLAN.md, #2845).
+      #
+      # Until proof 6 passes, only this workflow sends the startup check (App Overwatch's GO on
+      # #2845, condition 2): deploy-production and release-one-approval are not touched.
+      #
+      # `az containerapp update --image` copies the running version's container and changes
+      # only the image and the variables (custom.py, update_containerapp_logic: no probe
+      # field exists), so a check already on the app rides into the new version. This step
+      # puts the repo's check (deploy/containerapp-probes.json) on the version that serves
+      # NOW, before the new image goes out: when the check is already exactly the repo's it
+      # does nothing; otherwise one version of the same image carries it, and the deploy
+      # stops here if that version does not become healthy (the serving one keeps serving).
+      # Node is set up by the step above.
+      - name: Put The Startup Check On The Serving Version
+        run: |
+          set -euo pipefail
+          LIVE="$RUNNER_TEMP/live-containers.json"
+          az containerapp show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
+            --query properties.template.containers -o json > "$LIVE"
+          if node scripts/release-probes.mjs same "$LIVE" deploy/containerapp-probes.json; then
+            echo "The serving version already carries the repo's startup check."
+            exit 0
+          fi
+          BODY="$RUNNER_TEMP/probes-body.json"
+          node scripts/release-probes.mjs body "$LIVE" deploy/containerapp-probes.json > "$BODY"
+          # `az rest` does not wait for Azure to finish the change, so the new version may not exist
+          # yet when it returns. Remember the version that serves now, and wait for a DIFFERENT one.
+          OLD="$(az containerapp show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
+            --query properties.latestRevisionName -o tsv)"
+          test -n "$OLD"
+          # The check is put on a copy of the LATEST template. That is the serving one only when the
+          # latest version is also the latest READY one; after a failed deploy it is not, and the copy
+          # would carry the failed version's image.
+          READY="$(az containerapp show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
+            --query properties.latestReadyRevisionName -o tsv)"
+          if [ "$READY" != "$OLD" ]; then
+            echo "::error::The latest version ($OLD) is not the latest ready one (${READY:-<unread>}): a deploy failed after it. Read back what serves and put it right before this step runs; nothing was changed."
+            exit 1
+          fi
+          SUBSCRIPTION="$(az account show --query id -o tsv)"
+          az rest --method PATCH \
+            --url "https://management.azure.com/subscriptions/$SUBSCRIPTION/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.App/containerApps/app-ppbf-staging?api-version=2024-03-01" \
+            --body "@$BODY" --output none
+          echo "Waiting for a new revision after $OLD (same image, with the startup check)"
+          for i in $(seq 1 60); do
+            LATEST="$(az containerapp show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
+              --query properties.latestRevisionName -o tsv)"
+            if [ -z "$LATEST" ] || [ "$LATEST" = "$OLD" ]; then
+              echo "  $i: no new revision yet (latest is ${LATEST:-<unread>})"
+              sleep 5
+              continue
+            fi
+            READ="$(az containerapp revision show --name app-ppbf-staging \
+              --resource-group "$RESOURCE_GROUP" --revision "$LATEST" \
+              --query "[properties.runningState, properties.trafficWeight, properties.healthState]" -o tsv | tr '\n' ' ')"
+            echo "  $i: $LATEST $READ"
+            case "$READ" in
+              "Running 100 Healthy"*)
+                # Azure must also be done with the change, or the deploy step could meet it half-made.
+                PROVISIONING="$(az containerapp show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
+                  --query properties.provisioningState -o tsv)"
+                if [ "$PROVISIONING" = "Succeeded" ]; then
+                  az containerapp revision show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
+                    --revision "$LATEST" --query properties.template.containers -o json > "$RUNNER_TEMP/probe-revision-containers.json"
+                  node scripts/release-probes.mjs check "$RUNNER_TEMP/probe-revision-containers.json" deploy/containerapp-probes.json
+                  exit 0
+                fi
+                echo "  $i: healthy, but the app is still '$PROVISIONING', not Succeeded" ;;
+            esac
+            sleep 5
+          done
+          echo "::error::No new revision of the serving image with the startup check became Running/100% traffic and Healthy within 5 minutes (it was $OLD before; latest now ${LATEST:-<unread>}). The version that served before keeps serving; nothing new was deployed."
+          exit 1
+
       - name: Deploy to Azure Container App
         env:
           # The release label and this run's own mark (lane GOBACK-1, PR a).
@@ -672,19 +754,21 @@ jobs:
           echo "::error::Revision $LATEST did not reach Running/100% traffic and Healthy within 5 minutes."
           exit 1
 
+      - name: Verify The Startup Check On The New Version
+        run: |
+          set -euo pipefail
+          LATEST="$(az containerapp show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
+            --query properties.latestRevisionName -o tsv)"
+          test -n "$LATEST"
+          az containerapp revision show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
+            --revision "$LATEST" --query properties.template.containers -o json > "$RUNNER_TEMP/new-containers.json"
+          node scripts/release-probes.mjs check "$RUNNER_TEMP/new-containers.json" deploy/containerapp-probes.json
+
       - name: Resolve Staging API Base URL
         run: |
           FQDN="$(az containerapp show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" --query properties.configuration.ingress.fqdn -o tsv)"
           test -n "$FQDN"
           echo "PILOT_GATE_BASE_URL=https://$FQDN" >> "$GITHUB_ENV"
-
-      # The schema check's node setup is in another job now, and the Azure
-      # runner image carries no node of its own (infra/gh-runner/Dockerfile).
-      - name: Set up Node For The Gate
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
 
       - name: Install Web Dependencies For Gate
         run: |

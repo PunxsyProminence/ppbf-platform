@@ -354,6 +354,13 @@ const OMITTED: Record<SourceFile, Record<string, string>> = {
     'Report Gate Athlete Fixture Still Live':
       'Replaced by "Refuse Promotion While The Gate Athlete Fixture May Be Live", which fails the job '
       + 'instead of reporting, so production is never offered while a gate credential may be live.',
+    // HEALTH-1 PR 1 (#2846; App Overwatch's GO on #2845, condition 2): the startup check goes to staging first.
+    'Put The Startup Check On The Serving Version':
+      'HEALTH-1 PR 1 puts the repo\'s startup check on staging only, until the staging proof (proof 6) has passed. '
+      + 'PR 2 brings it here; until then this workflow sends no check, and releaseProbes.test.ts pins that.',
+    'Verify The Startup Check On The New Version':
+      'The check on the new version is read back only where the step above sent it: staging, until proof 6 has passed '
+      + '(HEALTH-1 PR 2 copies both steps here).',
   },
   'deploy-production.yml': {
     // Lane GOBACK-1, PR c1 (OVERWATCH GO 7749264932, point 9).
