@@ -224,6 +224,9 @@ describe('deploy-staging: the startup check goes out before the image and is ver
     const { r, calls } = stage({ live: [container({ probes: [] })], revisionRead: 'Running 100 Healthy', readyIsOld: false });
     expect(r.status).toBe(1);
     expect(r.stdout + r.stderr).toContain('is not the latest ready one');
+    // The stop names the public section that says what to do, and that section exists.
+    expect(r.stdout + r.stderr).toContain('docs/AI_DELIVERY_PIPELINE.md, section Startup check recovery');
+    expect(fs.readFileSync(path.join(REPO, 'docs/AI_DELIVERY_PIPELINE.md'), 'utf8')).toContain('## Startup check recovery');
     expect(calls).not.toContain('az rest');
   });
 
