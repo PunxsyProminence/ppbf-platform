@@ -72,6 +72,9 @@ export default function ConfidenceEntries({ athleteId }: { athleteId: string }) 
   const [busy, setBusy] = useState<'save' | 'remove' | 'older' | null>(null);
   // The state above re-renders after a tap; this ref refuses a second tap landing before that.
   const inFlight = useRef(false);
+  // Bumped when a write or an older page starts and again when it ends: a re-read that began before one
+  // holds a snapshot from before it, and is dropped (it could bring back a removed entry or lose a saved one).
+  const writes = useRef(0);
   // Counts the times the athlete changed: a page read for a list that has since been left (even if the
   // coach came back to it) never moves focus.
   const athleteEpoch = useRef(0);
@@ -114,13 +117,14 @@ export default function ConfidenceEntries({ athleteId }: { athleteId: string }) 
   // it, so access that was taken away does not stay on screen.
   // Returning replaces the list with the first page again: older pages read since stay behind "Show older".
   const reread = useCallback(async (signal: AbortSignal) => {
+    const stamp = writes.current;
     let next: Read;
     try {
       next = await page();
     } catch {
       next = { state: 'unavailable' };
     }
-    if (signal.aborted || inFlight.current) return;
+    if (signal.aborted || inFlight.current || writes.current !== stamp) return;
     setHeld((now) => (now && now.athleteId === athleteId && now.read.state === 'loaded' && next.state === 'unavailable'
       ? now
       : { athleteId, read: next }));
@@ -140,6 +144,7 @@ export default function ConfidenceEntries({ athleteId }: { athleteId: string }) 
   async function hold<T>(kind: 'save' | 'remove' | 'older', work: () => Promise<T>): Promise<T | undefined> {
     if (inFlight.current) return undefined;
     inFlight.current = true;
+    writes.current += 1;
     setBusy(kind);
     setRefusal(null);
     try {
@@ -149,6 +154,7 @@ export default function ConfidenceEntries({ athleteId }: { athleteId: string }) 
       return undefined;
     } finally {
       inFlight.current = false;
+      writes.current += 1;
       setBusy(null);
     }
   }

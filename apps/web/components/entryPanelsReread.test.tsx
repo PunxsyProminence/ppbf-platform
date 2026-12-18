@@ -84,6 +84,8 @@ let answers: Answer[];
 let calls: Array<{ url: string; method: string }>;
 let gate: Promise<void> | null;
 let openGate: (() => void) | null;
+let getHold: Promise<void> | null;
+let openGetHold: (() => void) | null;
 
 beforeEach(() => {
   jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'] });
@@ -93,9 +95,12 @@ beforeEach(() => {
   calls = [];
   gate = null;
   openGate = null;
+  getHold = null;
+  openGetHold = null;
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     calls.push({ url: String(input), method: init?.method ?? 'GET' });
     if ((init?.method === 'POST' || init?.method === 'DELETE') && gate) await gate;
+    if (!init?.method && getHold) { const held = getHold; getHold = null; await held; }
     const next = answers.shift() ?? { status: 500, body: {} };
     return { ok: next.status < 400, status: next.status, json: async () => next.body } as Response;
   }) as unknown as typeof fetch;
@@ -175,6 +180,20 @@ describe.each(PANELS)('$name re-reads when the coach comes back', (panel) => {
     expect(document.body.textContent).not.toContain('Should not land during the remove');
     await act(async () => { openGate?.(); });
     expect(document.body.textContent).not.toContain('Should not land during the remove');
+    expect(document.body.textContent).not.toContain('Own note');
+  });
+
+  it('drops a re-read that began before a write and answers after it (a stale snapshot must not undo it)', async () => {
+    await show(list([{ ...panel.entry(ID_A, 'Own note'), own: true }]));
+    // The return's GET is held; the coach removes the entry meanwhile; then the GET answers with the old list.
+    getHold = new Promise<void>((resolve) => { openGetHold = resolve; });
+    await comeBack();
+    fireEvent.click(screen.getByRole('button', { name: /Remove your/ }));
+    answers.push({ status: 200, body: { ok: true } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Yes, remove this/ })); });
+    expect(document.body.textContent).not.toContain('Own note');
+    answers.push(list([{ ...panel.entry(ID_A, 'Own note'), own: true }]));
+    await act(async () => { openGetHold?.(); });
     expect(document.body.textContent).not.toContain('Own note');
   });
 });
