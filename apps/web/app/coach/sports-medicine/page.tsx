@@ -1055,7 +1055,7 @@ export default function SportsMedicinePage() {
             ) : null}
             {shownRows.length > HOLD_REREAD_CAP ? (
               <p className="t-label mb-[var(--s3)] text-[color:var(--bone-300)]">
-                {`Holds for up to ${HOLD_REREAD_CAP} of these athletes are re-checked each time you come back to this board, the least recently checked first. Every row says how old its hold information is.`}
+                {`Holds for up to ${HOLD_REREAD_CAP} of these athletes are re-checked each time you come back to this board, the least recently checked first. A row older than 2 minutes says how old it is.`}
               </p>
             ) : null}
             <ul className="space-y-[var(--s3)]">
