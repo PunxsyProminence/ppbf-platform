@@ -1,7 +1,7 @@
 [
   {
     "type": "Startup",
-    "httpGet": { "path": "/login", "port": 3000, "scheme": "HTTP" },
+    "httpGet": { "path": "/health1-proof-6b-not-a-page", "port": 3000, "scheme": "HTTP" },
     "initialDelaySeconds": 10,
     "periodSeconds": 10,
     "timeoutSeconds": 5,
