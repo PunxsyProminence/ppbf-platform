@@ -346,10 +346,10 @@ describe('the production copies are the staging step with only the app name (and
     expect(stepNamed(name, 'release-one-approval.yml', 'staging')).toBe(stagingText(name));
   });
 
-  it('the production copy points a stop at a person who runs the production steps, not at the staging script', () => {
+  it('the production copy points a stop at the recovery section, run with the production names by a person', () => {
     const text = stepNamed('Put The Startup Check On The Serving Version', 'deploy-production.yml', 'build-and-deploy');
-    expect(text).toContain('written for staging');
-    expect(text).toContain('run by App Overwatch');
+    expect(text).toContain('cover this app');
+    expect(text).toContain('by App Overwatch');
   });
 });
 

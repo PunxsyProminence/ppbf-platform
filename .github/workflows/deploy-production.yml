@@ -840,7 +840,7 @@ jobs:
           READY="$(az containerapp show --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" \
             --query properties.latestReadyRevisionName -o tsv)"
           if [ "$READY" != "$OLD" ]; then
-            echo "::error::The latest version ($OLD) is not the latest ready one (${READY:-<unread>}): a deploy failed after it. Read back what serves and put it right before this step runs; nothing was changed. The steps in docs/AI_DELIVERY_PIPELINE.md, section Startup check recovery, are written for staging; this app needs the same steps with its own app and resource group names, run by App Overwatch, before any release goes out."
+            echo "::error::The latest version ($OLD) is not the latest ready one (${READY:-<unread>}): a deploy failed after it. Read back what serves and put it right before this step runs; nothing was changed. The steps in docs/AI_DELIVERY_PIPELINE.md, section Startup check recovery, cover this app: they are run with the production names (RG and APP) by App Overwatch, before any release goes out."
             exit 1
           fi
           # `body` replaces the WHOLE set of probes. A health check on the serving version that this release
