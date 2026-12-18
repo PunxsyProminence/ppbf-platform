@@ -361,7 +361,7 @@ A release operator does not repair product code as part of the release.
 - After deployment: read the actual running SHA/digest, preserve failure evidence, and prepare either a retry or rollback packet.
 - A rollback requires Jason's explicit authorization and a known prior SHA/digest. Dispatch with `allow_rollback: YES` only when the rollback is deliberate. `allow_rollback: YES` cannot take an older commit yet, see GOBACK-1 (`docs/current/GOBACK1_PLAN.md`).
 
-## Startup check (HEALTH-1; staging only until proof 6 passes)
+## Startup check (HEALTH-1)
 
 `deploy/containerapp-probes.json` is the startup check a release puts on the app: an HTTP GET of `/login` on port 3000, so a version whose app does not answer never takes traffic and the version that served before keeps serving. `deploy-staging`, `deploy-production` and `release-one-approval` (its staging half and its production job) all send it (`scripts/release-probes.mjs`; plan: `docs/current/HEALTH1_PLAN.md`; staging proof passed 2026-12-18). On production the step first refuses while SHADOW jobs are waiting (the PATCH restarts the app) and stops for a person if the serving version carries a health check the repo's file does not name. The first production release carrying it goes out on its own with the go-back path ready.
 
