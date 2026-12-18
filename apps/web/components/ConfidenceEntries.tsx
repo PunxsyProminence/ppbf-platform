@@ -66,6 +66,8 @@ export default function ConfidenceEntries({ athleteId }: { athleteId: string }) 
   const [held, setHeld] = useState<{ athleteId: string; read: Read } | null>(null);
   const read: Read = held !== null && held.athleteId === athleteId ? held.read : { state: 'loading' };
   const [draft, setDraft] = useState(() => ({ ...EMPTY_DRAFT, observedOn: gymDayIso() ?? '' }));
+  // A day the coach has not picked follows the gym's clock, so a passbook left open past midnight saves today.
+  const [dayPicked, setDayPicked] = useState(false);
   const [busy, setBusy] = useState<'save' | 'remove' | 'older' | null>(null);
   // The state above re-renders after a tap; this ref refuses a second tap landing before that.
   const inFlight = useRef(false);
@@ -111,6 +113,14 @@ export default function ConfidenceEntries({ athleteId }: { athleteId: string }) 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [athleteId]);
 
+  // Reads the first page again after a failed read; only the athlete still open takes the answer.
+  const reload = () => {
+    const epoch = athleteEpoch.current;
+    setHeld({ athleteId, read: { state: 'loading' } });
+    page().then((next) => { if (athleteEpoch.current === epoch) setHeld({ athleteId, read: next }); },
+      () => { if (athleteEpoch.current === epoch) setHeld({ athleteId, read: { state: 'unavailable' } }); });
+  };
+
   async function hold<T>(kind: 'save' | 'remove' | 'older', work: () => Promise<T>): Promise<T | undefined> {
     if (inFlight.current) return undefined;
     inFlight.current = true;
@@ -140,7 +150,7 @@ export default function ConfidenceEntries({ athleteId }: { athleteId: string }) 
         method: 'POST',
         credentials: 'include',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ athleteId, ...draft }),
+        body: JSON.stringify({ athleteId, ...draft, observedOn: dayPicked ? draft.observedOn : (gymDayIso() ?? draft.observedOn) }),
       });
       // A refusal (400, 403, 404) is answered before anything is written; a 5xx may come after.
       if (!response.ok && response.status < 500) return refusedWith(response);
@@ -159,6 +169,7 @@ export default function ConfidenceEntries({ athleteId }: { athleteId: string }) 
       ? { athleteId, read: { ...now.read, entries: [entry, ...now.read.entries].sort((a, b) => b.observed_on.localeCompare(a.observed_on)) } }
       : now));
     setDraft({ ...EMPTY_DRAFT, observedOn: gymDayIso() ?? '' });
+    setDayPicked(false);
   });
 
   const remove = (entryId: string) => hold('remove', async () => {
@@ -224,7 +235,12 @@ export default function ConfidenceEntries({ athleteId }: { athleteId: string }) 
   let body: React.ReactNode;
   if (read.state === 'loading') body = <p className="t-body" role="status">Loading confidence entries…</p>;
   else if (read.state === 'not_shown') body = <p role="alert" className="t-body text-[color:var(--restricted-ink)]">Confidence entries could not be shown for this athlete.</p>;
-  else if (read.state === 'unavailable') body = <p role="alert" className="t-body text-[color:var(--restricted-ink)]">Confidence entries could not be loaded. Unknown is not “none”; try again.</p>;
+  else if (read.state === 'unavailable') body = (
+    <div>
+      <p role="alert" className="t-body text-[color:var(--restricted-ink)]">Confidence entries could not be loaded. Unknown is not “none”; try again.</p>
+      <button type="button" className="btn min-h-[var(--tap)] mt-[var(--s2)]" onClick={reload}>Try again</button>
+    </div>
+  );
   else {
     const { words, textMax, entries, more, cursor } = read;
     const ready = draft.moment !== '' && draft.looked !== '';
@@ -233,7 +249,9 @@ export default function ConfidenceEntries({ athleteId }: { athleteId: string }) 
         <div className="space-y-[var(--s3)]">
           <div className="field">
             <label className="t-label" htmlFor="confidence-day">Day you saw it</label>
-            <input id="confidence-day" type="date" className="input input--kiosk" {...field('observedOn')} />
+            <input id="confidence-day" type="date" className="input input--kiosk" {...field('observedOn')}
+              value={dayPicked ? draft.observedOn : (gymDayIso() ?? draft.observedOn)}
+              onChange={(event) => { setDayPicked(true); setDraft((now) => ({ ...now, observedOn: event.target.value })); }} />
           </div>
           {choose('When', 'moment', words.moment)}
           {choose('How sure of themselves they looked', 'looked', words.looked)}

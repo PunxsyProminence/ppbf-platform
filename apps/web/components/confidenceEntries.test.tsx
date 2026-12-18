@@ -340,3 +340,48 @@ it('removing the only entry with nothing older reads nothing more and shows no e
   expect(document.body.textContent).toContain('No confidence entries recorded yet.');
   expect(screen.queryByRole('alert')).toBeNull();
 });
+
+it('a failed first read offers Try again, which reads the list again for the same athlete', async () => {
+  await show({ status: 500, body: {} });
+  expect(screen.getByRole('alert').textContent).toContain('could not be loaded');
+  answers.push(listAnswer([entry()]));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
+  expect(calls.map((call) => call.method)).toEqual(['GET', 'GET']);
+  expect(calls[1].url).toContain('athleteId=ath-1');
+  expect(screen.getAllByRole('listitem')).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+});
+
+it('a failed Try again stays unavailable and offers Try again once more, never "no entries"', async () => {
+  await show({ status: 500, body: {} });
+  answers.push({ status: 500, body: {} });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
+  expect(screen.getByRole('alert').textContent).toContain('could not be loaded');
+  expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+  expect(document.body.textContent).not.toContain('No confidence entries recorded yet');
+});
+
+describe('the day a passbook left open past midnight saves', () => {
+  afterEach(() => { jest.useRealTimers(); });
+
+  async function openThenSave(pickDay: string | null) {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'setTimeout', 'clearTimeout'] });
+    jest.setSystemTime(new Date('2026-12-10T17:00:00Z')); // noon in the gym's zone
+    await show(listAnswer([]));
+    jest.setSystemTime(new Date('2026-12-11T17:00:00Z')); // the next gym day, same open panel
+    if (pickDay) fireEvent.change(screen.getByLabelText('Day you saw it'), { target: { value: pickDay } });
+    pick('In training', 'Looked settled');
+    answers.push({ status: 201, body: { ok: true, entry: entry({ entry_id: '00000000-0000-4000-8000-0000000000bb', own: true }) } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save confidence entry' })); });
+    await act(async () => { release?.(); });
+    return calls.find((call) => call.method === 'POST')?.body as { observedOn: string };
+  }
+
+  it('is today when the coach never picked a day', async () => {
+    expect((await openThenSave(null)).observedOn).toBe('2026-12-11');
+  });
+
+  it('is the picked day when the coach picked one', async () => {
+    expect((await openThenSave('2026-12-09')).observedOn).toBe('2026-12-09');
+  });
+});
