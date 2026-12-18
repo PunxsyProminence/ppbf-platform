@@ -13,6 +13,14 @@
 export const RECOVERY_SEEN_BY_CARD_LINE =
   'Your coaches and gym staff, and a parent linked to your account, can see what you save here.';
 
+/**
+ * At check-out, directly ABOVE the first of the three after-training questions and naming them. The same block holds
+ * effort, minutes, the session note, the session type and enjoyment, which a parent does not read (enjoyment is
+ * explicitly withheld from family reads), so the line must not sit among them or over them.
+ */
+export const RECOVERY_SEEN_BY_CHECKOUT_LINE =
+  'Your coaches and gym staff, and a parent linked to your account, can see your answers to the next three questions.';
+
 /** Directly beside one of the two check-in answers a parent can read (sleep opportunity, fatigue). */
 export const RECOVERY_SEEN_BY_FIELD_LINE =
   'Your coaches and gym staff, and a parent linked to your account, can see this answer.';

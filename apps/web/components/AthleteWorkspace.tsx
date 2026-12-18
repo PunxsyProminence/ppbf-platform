@@ -21,7 +21,7 @@ import {
   SESSION_QUALITY_QUESTION,
 } from '@/src/shared/sessionLogScale';
 import AfterTrainingLog from './AfterTrainingLog';
-import { RECOVERY_SEEN_BY_CARD_LINE, recoverySeenByLineShows } from '@/src/shared/recoverySeenByLines';
+import { RECOVERY_SEEN_BY_CHECKOUT_LINE, recoverySeenByLineShows } from '@/src/shared/recoverySeenByLines';
 import { useEndedSessionLogs } from './useEndedSessionLogs';
 import { PAIN_NOTE_MAX } from '@/src/shared/painNote';
 import { SESSION_TYPES, SESSION_TYPE_QUESTION, type SessionType } from '@/src/shared/sessionTypes';
@@ -3760,6 +3760,7 @@ export default function AthleteWorkspace() {
       {/* AFTER-TRAINING NOTES (NUTRI-1 PR 5b; docs/current/NUTRI1_PR5B_PLAN.md). One 1-5 tap and two short texts, all
           optional. Only the answers are here: Check Out saves first, then hands them over, and they are sent after it
           (useEndedSessionLogs). Nothing scores or judges an answer. Copy PROPOSED. */}
+      {recoverySeenByLineShows(isAdultAthlete) ? <p className="t-data" data-seen-by-line="check_out">{RECOVERY_SEEN_BY_CHECKOUT_LINE}</p> : null}
       <fieldset className="space-y-[var(--s2)]">
         <legend className="t-label mb-[var(--s2)]">{SESSION_QUALITY_QUESTION}</legend>
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-[var(--s2)]">
@@ -3781,7 +3782,6 @@ export default function AthleteWorkspace() {
           })}
         </div>
       </fieldset>
-      {recoverySeenByLineShows(isAdultAthlete) ? <p className="t-data" data-seen-by-line="check_out">{RECOVERY_SEEN_BY_CARD_LINE}</p> : null}
       <label className="field block">
         <span className="t-label">{FIRST_SLIP_QUESTION}</span>
         <textarea

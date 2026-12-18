@@ -230,10 +230,31 @@ describe('the who-can-see line on the athlete\'s own screens', () => {
     mediaConsentAdult = 'unread';
     logAnswer = () => json({ error: 'x' }, false, 500);
     await openEndForm();
-    expect(seenBy()).toEqual(['check_out: Your coaches and gym staff, and a parent linked to your account, can see what you save here.']);
+    expect(seenBy()).toEqual(['check_out: Your coaches and gym staff, and a parent linked to your account, can see your answers to the next three questions.']);
     fireEvent.change(firstSlipBox(), { target: { value: 'footwork' } });
     await press();
     expect(seenBy()).toEqual(['after_training: Your coaches and gym staff, and a parent linked to your account, can see what you save here.']);
+  });
+
+  it('sits directly above the first of the three after-training questions and not among the other check-out questions', async () => {
+    mediaConsentAdult = false;
+    await openEndForm();
+    await flush();
+    const line = document.querySelector('[data-seen-by-line="check_out"]') as HTMLElement;
+    expect(line).not.toBeNull();
+    // directly followed by the technique question's fieldset ...
+    const next = line.nextElementSibling as HTMLElement;
+    expect(next.tagName).toBe('FIELDSET');
+    expect(next.textContent).toContain('How did your technique hold up?');
+    // ... and the question before it is NOT one of the three (it is the session-type tag's fieldset or another block a parent does not read)
+    const before = line.previousElementSibling as HTMLElement | null;
+    expect(before?.textContent ?? '').not.toContain('How did your technique hold up?');
+    expect(before?.textContent ?? '').not.toContain('slipped first');
+    // the line is not inside the effort, minutes, tag or enjoyment blocks
+    for (const text of ['How hard was the session you just finished?', 'How much did you enjoy it?']) {
+      const block = Array.from(document.querySelectorAll('fieldset')).find((el) => el.textContent?.includes(text));
+      if (block) expect(block.contains(line)).toBe(false);
+    }
   });
 
   it('shows for a minor, and never for an adult, at check-out and on the card', async () => {
