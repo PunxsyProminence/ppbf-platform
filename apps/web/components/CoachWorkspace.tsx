@@ -21,6 +21,7 @@ import PainReportsPanel, {
   painSeverityTone,
 } from './PainReportsPanel';
 import { COACH_TILES_REFRESH_MS } from './CoachLiveTiles';
+import { useCardsToVerify } from './useCardsToVerify';
 import { PAIN_READ_FAILED, usePainReports } from './usePainReports';
 import { useCoachBoardSteps } from './useCoachBoardSteps';
 import { useCoachFloorRead } from './useCoachFloorRead';
@@ -1318,10 +1319,7 @@ export default function CoachWorkspace() {
      Cards. One read of the route Cards itself uses (GET /api/pilot/coach/cards:
      a coach gets the cards they issued, inside their own gym). A failed or
      refused read is "error", shown as "?" and "not checked", never as 0. */
-  const [cardsToVerify, setCardsToVerify] = useState<{ state: 'loading' | 'error' | 'loaded'; count: number }>({
-    state: 'loading',
-    count: 0,
-  });
+  const cardsToVerify = useCardsToVerify();
   const [barrierReportsLoading, setBarrierReportsLoading] = useState(true);
   const [barrierReportsError, setBarrierReportsError] = useState('');
   /* 32B-F5: when the last good read of the family barrier reports was, kept while a later read fails
@@ -1668,29 +1666,6 @@ export default function CoachWorkspace() {
   // Guardian barrier reports. The parent form's copy is "Sent to your
   // child's coach" -- this panel is what makes that true. The server filters
   // to the athletes this coach is authorized for.
-  const loadCardsToVerify = useCallback(async () => {
-    setCardsToVerify({ state: 'loading', count: 0 });
-    try {
-      const response = await fetch(`${apiBase()}/api/pilot/coach/cards`, { method: 'GET', credentials: 'include' });
-      if (!response.ok) throw new Error('cards');
-      const payload = (await response.json()) as {
-        items?: Array<{ cards?: Array<{ completions?: Array<{ verification_status?: unknown }> }> }>;
-      };
-      // A body without the list is not "nothing to verify".
-      if (!Array.isArray(payload.items)) throw new Error('cards');
-      let count = 0;
-      for (const group of payload.items) {
-        for (const card of group.cards ?? []) {
-          for (const completion of card.completions ?? []) {
-            if (completion.verification_status === 'pending') count += 1;
-          }
-        }
-      }
-      setCardsToVerify({ state: 'loaded', count });
-    } catch {
-      setCardsToVerify({ state: 'error', count: 0 });
-    }
-  }, []);
 
   /* Numbered reads (COACHNEED-1 PR c): a Refresh pressed while a "handled" write's re-read is out,
      or the other way round, must not let the older answer land last and show a report as open
@@ -2259,10 +2234,9 @@ export default function CoachWorkspace() {
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    void loadCardsToVerify();
     void loadCredentials();
     void loadDevelopment();
-  }, [loadCardsToVerify, loadCredentials, loadDevelopment]);
+  }, [loadCredentials, loadDevelopment]);
 
   /* The coach board's clock (BOARDCLASS-1). One timeout, for the next class end or midnight at the
      gym, redrawn then; after midnight the schedule is read again. Cleared on unmount. */
