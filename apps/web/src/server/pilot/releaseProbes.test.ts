@@ -133,7 +133,7 @@ describe('deploy-staging: the startup check goes out before the image and is ver
   // A stand-in az: logs every call. `show` answers from LIVE_FILE; latestRevisionName is the OLD name for the first
   // STALE_READS reads (counting the read before the PATCH), then the NEW one; `revision show` answers the health
   // from REVISION_READ and the containers from what the PATCH sent (or STALE_CONTAINERS when set).
-  function stage(opts: { live: unknown; revisionRead: string; staleReads?: number; newVersionContainers?: unknown }) {
+  function stage(opts: { live: unknown; revisionRead: string; staleReads?: number; newVersionContainers?: unknown; readyIsOld?: boolean; provisioningStale?: number }) {
     const bin = fs.mkdtempSync(path.join(tmp, 'bin-'));
     const log = path.join(bin, 'calls.log');
     const bodyCopy = path.join(bin, 'sent-body.json');
@@ -145,6 +145,10 @@ describe('deploy-staging: the startup check goes out before the image and is ver
       'case "$1 $2" in',
       '  "containerapp show")',
       '    case "$*" in',
+      '      *latestReadyRevisionName*) if [ "$READY_IS_OLD" = no ]; then echo app--0000009; else echo app--0000000; fi ;;',
+      '      *provisioningState*)',
+      `        P=$(cat "${bin}/prov" 2>/dev/null || echo 0); P=$((P+1)); echo $P > "${bin}/prov"`,
+      '        if [ "$P" -le "$PROV_STALE" ]; then echo Updating; else echo Succeeded; fi ;;',
       '      *latestRevisionName*)',
       `        N=$(cat "${bin}/reads" 2>/dev/null || echo 0); N=$((N+1)); echo $N > "${bin}/reads"`,
       '        if [ "$N" -le "$STALE_READS" ]; then echo app--0000000; else echo app--0000001; fi ;;',
@@ -166,7 +170,7 @@ describe('deploy-staging: the startup check goes out before the image and is ver
     const r = spawnSync('bash', ['-e', '-c', stepNamed(NAME)], {
       cwd: REPO,
       encoding: 'utf8',
-      env: { PATH: `${bin}${path.delimiter}${process.env.PATH}`, RESOURCE_GROUP: 'rg-test', RUNNER_TEMP: bin, LIVE_FILE: path.join(bin, 'live.json'), REVISION_READ: opts.revisionRead, STALE_READS: String(opts.staleReads ?? 1) } as unknown as NodeJS.ProcessEnv,
+      env: { PATH: `${bin}${path.delimiter}${process.env.PATH}`, RESOURCE_GROUP: 'rg-test', RUNNER_TEMP: bin, LIVE_FILE: path.join(bin, 'live.json'), REVISION_READ: opts.revisionRead, STALE_READS: String(opts.staleReads ?? 1), READY_IS_OLD: opts.readyIsOld === false ? 'no' : 'yes', PROV_STALE: String(opts.provisioningStale ?? 0) } as unknown as NodeJS.ProcessEnv,
     });
     const calls = fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '';
     return { r, calls, sent: fs.existsSync(bodyCopy) ? JSON.parse(fs.readFileSync(bodyCopy, 'utf8')) : null };
@@ -208,6 +212,19 @@ describe('deploy-staging: the startup check goes out before the image and is ver
     const { r } = stage({ live: [container({ probes: [] })], revisionRead: 'Running 100 Healthy', newVersionContainers: [container({ probes: [] })] });
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('::error::startup check differs');
+  });
+
+  it('waits while the app is still being changed, even when the new revision already reads healthy', () => {
+    const { r } = stage({ live: [container({ probes: [] })], revisionRead: 'Running 100 Healthy', provisioningStale: 2 });
+    expect(r.status).toBe(0);
+    expect(r.stdout.match(/healthy, but the app is still 'Updating'/g)).toHaveLength(2);
+  });
+
+  it('refuses to copy the latest template when the latest version is not the latest ready one (a failed deploy), and changes nothing', () => {
+    const { r, calls } = stage({ live: [container({ probes: [] })], revisionRead: 'Running 100 Healthy', readyIsOld: false });
+    expect(r.status).toBe(1);
+    expect(r.stdout + r.stderr).toContain('is not the latest ready one');
+    expect(calls).not.toContain('az rest');
   });
 
   it('stops the deploy, naming the serving version, when the version with the check never becomes healthy', () => {
