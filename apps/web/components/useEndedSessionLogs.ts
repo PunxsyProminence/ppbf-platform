@@ -114,6 +114,13 @@ export function useEndedSessionLogs() {
         return;
       }
       if (response.ok) {
+        // A 2xx is a save only when the answer is the route's own: { log: { session_id } } for THIS session. A captive
+        // portal or proxy answering 200 with a page (or an empty 204) is not a save: not known, words kept.
+        const answer = (await response.json().catch(() => null)) as { log?: { session_id?: unknown } } | null;
+        if (answer?.log?.session_id !== sessionId) {
+          patch(sessionId, epoch, { status: 'unknown', line: UNKNOWN_LINE, retryable: true });
+          return;
+        }
         patch(sessionId, epoch, { status: 'saved', line: 'Saved.', retryable: false });
         if (epoch === epochRef.current && latestRef.current.has(sessionId)) {
           const earlier = timersRef.current.get(sessionId);
@@ -128,7 +135,8 @@ export function useEndedSessionLogs() {
         }
         return;
       }
-      if (response.status >= 500) {
+      // 408 (the server may have read it before timing out) is not known, like a 5xx.
+      if (response.status >= 500 || response.status === 408) {
         patch(sessionId, epoch, { status: 'unknown', line: UNKNOWN_LINE, retryable: true });
         return;
       }
@@ -145,7 +153,8 @@ export function useEndedSessionLogs() {
       patch(sessionId, epoch, {
         status: 'refused',
         line: payload.error ? `These notes did not save: ${payload.error}` : 'These notes did not save.',
-        retryable: response.status === 400,
+        // 400: the words can be changed. 425 and 429: the request was not processed, so sending it again is right.
+        retryable: response.status === 400 || response.status === 425 || response.status === 429,
       });
     } finally {
       sendingRef.current.delete(sessionId);

@@ -61,7 +61,7 @@ beforeEach(() => {
   updated = false;
   listThrowsAfterUpdate = false;
   updateAnswer = () => json({ ok: true });
-  logAnswer = () => json({ log: {} });
+  logAnswer = () => json({ log: { session_id: 's1' } });
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {};

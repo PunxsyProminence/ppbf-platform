@@ -73,7 +73,7 @@ beforeEach(() => {
   global.fetch = jest.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
     posts.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
     if (holdFirst && posts.length === 1) await holdFirst;
-    const next = answers.shift() ?? { status: 200, body: { log: {} } };
+    const next = answers.shift() ?? { status: 200, body: { log: { session_id: String(posts[posts.length - 1]?.session_id) } } };
     if (next === 'throw') throw new TypeError('Failed to fetch');
     return { ok: next.status < 400, status: next.status, json: async () => next.body ?? {} } as Response;
   }) as unknown as typeof fetch;
@@ -146,6 +146,36 @@ describe('failure words and retries', () => {
     expect(screen.getByRole('button', { name: /Leave without sending \(it is not known whether they saved\)/ })).toBeTruthy();
   });
 
+  it.each([
+    ['200 with an HTML page (a captive portal)', { status: 200, body: undefined, html: true }],
+    ['200 with {}', { status: 200, body: {} }],
+    ['200 with another session\'s log', { status: 200, body: { log: { session_id: 'someone-else' } } }],
+    ['408', { status: 408, body: { error: 'timeout' } }],
+  ])('%s is not a save: not known whether, the words stay, Try again is offered', async (_label, answer) => {
+    if ((answer as { html?: boolean }).html) {
+      (global.fetch as jest.Mock).mockImplementationOnce(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        posts.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+        return { ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected token <'); } } as unknown as Response;
+      });
+    } else {
+      answers = [answer as Answer];
+    }
+    await mountWith(WORDS);
+    expect(line()).toContain('It is not known whether these notes saved');
+    expect(screen.queryByText('Saved.')).toBeNull();
+    expect((screen.getByLabelText(/slipped first/) as HTMLTextAreaElement).value).toBe(WORDS.firstSlip);
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    await act(async () => { jest.advanceTimersByTime(SAVED_CARD_MS * 2); });
+    expect(document.querySelector('[data-after-training-log]')).not.toBeNull();
+  });
+
+  it.each([425, 429])('a %i was not processed: "did not save" and Try again is offered', async (status) => {
+    answers = [{ status, body: { error: 'Slow down.' } }];
+    await mountWith(WORDS);
+    expect(line()).toContain('These notes did not save');
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+  });
+
   it('a 400 is the only "did not save", with the route\'s own words, and can be sent again', async () => {
     answers = [{ status: 400, body: { error: 'first_technical_failure must be 300 characters or fewer.' } }];
     await mountWith(WORDS);
@@ -172,7 +202,7 @@ describe('failure words and retries', () => {
     (global.fetch as jest.Mock).mockImplementationOnce(async (_input: RequestInfo | URL, init?: RequestInit) => {
       posts.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
       await held;
-      return { ok: true, status: 200, json: async () => ({}) } as Response;
+      return { ok: true, status: 200, json: async () => ({ log: { session_id: 's-1' } }) } as Response;
     });
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
