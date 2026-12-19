@@ -38,6 +38,7 @@ import { type LongRoadRules, type LongRoadTableUnavailable, readLongRoadRules } 
 export type DoseReference = 'long_road' | 'coach_range';
 
 export type DoseNotChecked =
+  | 'check_failed'
   | 'typed_for_earlier_entry'
   | 'no_pick'
   | 'no_dose_range_set'
@@ -50,7 +51,7 @@ export type DoseNotChecked =
   | 'bad_amount';
 
 export interface DoseCheckView {
-  status: 'inside' | 'outside' | 'not_checked';
+  status: 'inside' | 'outside' | 'not_checked' | 'unavailable';
   direction: 'below' | 'above' | null;
   reference: DoseReference | null;
   /** Why nothing was compared; null when something was. */
@@ -67,8 +68,8 @@ export interface CheckedDose extends DoseAmountRow {
 
 export interface LongRoadReading {
   available: boolean;
-  /** Why the Long Road table could not be read; no content. Null when it was read, or when nothing needed it. */
-  reason: LongRoadTableUnavailable | null;
+  /** Why the Long Road table could not be read; no content. 'check_failed' when the check itself broke. Null when it was read, or when nothing needed it. */
+  reason: LongRoadTableUnavailable | 'check_failed' | null;
 }
 
 const UNIT_WORDS: Record<string, string> = { g: 'g', mg: 'mg', mmol: 'mmol', g_per_kg: 'g/kg', mg_per_kg: 'mg/kg' };
@@ -81,6 +82,7 @@ function rangeWords(range: DoseRange): string {
 const REFERENCE_WORDS: Record<DoseReference, string> = { long_road: 'Long Road range', coach_range: 'range your coach set' };
 
 const NOT_CHECKED_LINES: Record<DoseNotChecked, string> = {
+  check_failed: 'The check could not run just now. Your dose is saved. Ask the coach.',
   typed_for_earlier_entry: 'Typed for an earlier version of this entry: enter the dose again to check it.',
   no_pick: 'Not checked: this entry is not matched to a Long Road supplement.',
   no_dose_range_set: NO_DOSE_RANGE_SET_LINE,
@@ -204,4 +206,27 @@ export async function withDoseChecks(
     };
   });
   return { doses: checked, long_road: longRoad.available ? { available: true, reason: null } : { available: false, reason: longRoad.reason } };
+}
+
+/**
+ * `withDoseChecks` that cannot fail the request. A dose is already SAVED when its check runs, so a failure in the check must never come back as an error: the
+ * client would think the save failed and send it again, making a second row. On any failure the saved doses are returned with a check of
+ * { status: 'unavailable', reason: 'check_failed' } and the reading says { available: false, reason: 'check_failed' }. The failure is logged server-side with ids
+ * only (the error's name, never its message or any number, which may carry content).
+ */
+export async function withDoseChecksSoft(
+  organizationId: string,
+  athleteId: string,
+  doses: readonly DoseAmountRow[],
+  now: Date = new Date(),
+): Promise<{ doses: CheckedDose[]; long_road: LongRoadReading | null }> {
+  try {
+    return await withDoseChecks(organizationId, athleteId, doses, now);
+  } catch (error) {
+    console.error('dose check failed', { organization_id: organizationId, athlete_id: athleteId, dose_ids: doses.map((dose) => dose.dose_id), error: error instanceof Error ? error.name : 'unknown' });
+    return {
+      doses: doses.map((dose): CheckedDose => ({ ...dose, check: { ...notChecked('check_failed'), status: 'unavailable' } })),
+      long_road: { available: false, reason: 'check_failed' },
+    };
+  }
 }

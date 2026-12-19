@@ -44,6 +44,8 @@ export const MAY_IMPORT_THE_DOSE_AMOUNTS_MODULE = new Set([
   'apps/web/src/server/pilot/athleteDoseAmounts.test.ts',
   // N2-7 part c2: the dose check takes the dose row's type from here (a type-only import).
   'apps/web/src/server/pilot/athleteDoseCheck.ts',
+  // Its fail-soft unit test builds a dose row, a type taken from the module.
+  'apps/web/src/server/pilot/athleteDoseCheckSoft.test.ts',
   // Names the module's path as a string in its list of files that may import the targets module; imports nothing from it.
   'apps/web/src/server/pilot/nutritionTargetsNoReaderYet.test.ts',
   // Names the module's path as a string in its list of files that may name the supplement-uses table; imports nothing from it.

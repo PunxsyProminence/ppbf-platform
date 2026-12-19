@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { requireRole } from '@/src/server/pilot/access';
 import { correctDoseAmountAsCoach, listDoseAmountsAsStaff, parseDoseAmountBody } from '@/src/server/pilot/athleteDoseAmounts';
-import { withDoseChecks } from '@/src/server/pilot/athleteDoseCheck';
+import { withDoseChecksSoft } from '@/src/server/pilot/athleteDoseCheck';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 
@@ -36,7 +36,7 @@ export async function GET(request: NextRequest) {
     if (!athleteId) throw new ValidationError('Missing athlete_id.');
 
     const list = await listDoseAmountsAsStaff(principal, athleteId);
-    const checked = await withDoseChecks(principal.organizationId, athleteId, list.doses);
+    const checked = await withDoseChecksSoft(principal.organizationId, athleteId, list.doses);
     return NextResponse.json({ doses: checked.doses, long_road: checked.long_road, more: list.more }, { headers: NO_STORE });
   } catch (error) {
     return jsonError(error);
@@ -58,7 +58,7 @@ export async function POST(request: NextRequest) {
     const parsed = parseDoseAmountBody(body);
     if (!parsed.ok) throw new ValidationError(parsed.error, 'ATHLETE_SUPPLEMENT_DOSE_INVALID');
     const row = await correctDoseAmountAsCoach(principal, athleteId, parsed.useId, parsed.values);
-    const checked = await withDoseChecks(principal.organizationId, athleteId, [row]);
+    const checked = await withDoseChecksSoft(principal.organizationId, athleteId, [row]);
     return NextResponse.json({ dose: checked.doses[0], long_road: checked.long_road }, { headers: NO_STORE });
   } catch (error) {
     return jsonError(error);

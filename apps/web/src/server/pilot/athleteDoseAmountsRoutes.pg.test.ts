@@ -488,6 +488,28 @@ describe('athlete supplement dose amounts, through the athlete route and the coa
     expect((await ownGetAs(AS_A)).body.long_road).toBeNull();
   });
 
+  test('a failure in the check never fails a save that was made: the dose comes back saved with an unavailable check (and no duplicate is made)', async () => {
+    const client = await useFreshDatabase('da_check_soft');
+    await addUse(client, 'use-b', ATHLETE_B);
+    await ownPostAs(AS_B, { use_id: 'use-b', amount: 4, unit: 'g', per: 'day', split: false });
+    // Break the check's own read (the Long Road reader's table), not the save's.
+    await client.query('alter table pilot.training_tracks rename to training_tracks_gone');
+    const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const saved = await ownPostAs(AS_B, { use_id: 'use-b', amount: 6, unit: 'g', per: 'day', split: false });
+    expect(saved.status).toBe(200);
+    expect(saved.body.dose).toMatchObject({ amount: 6, check: { status: 'unavailable', reason: 'check_failed' } });
+    expect(saved.body.long_road).toEqual({ available: false, reason: 'check_failed' });
+    expect(await count()).toBe(2);
+    const read = await ownGetAs(AS_B);
+    expect(read.status).toBe(200);
+    expect((read.body.doses as Array<{ amount: number; check: { status: string } }>)[0]).toMatchObject({ amount: 6, check: { status: 'unavailable' } });
+    expect((await staffGetAs(COACH, ATHLETE_B)).status).toBe(200);
+    expect((await staffPostAs(COACH, { athlete_id: ATHLETE_B, use_id: 'use-b', amount: 5, unit: 'g', per: 'day', split: false })).status).toBe(200);
+    expect(await count()).toBe(3);
+    expect(log).toHaveBeenCalled();
+    log.mockRestore();
+  });
+
   test('a dose carried to a corrected entry is not checked against the new words', async () => {
     const client = await useFreshDatabase('da_check_carried');
     await addTrack(client);
