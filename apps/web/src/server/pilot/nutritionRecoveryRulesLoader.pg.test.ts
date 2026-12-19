@@ -172,6 +172,18 @@ async function weighIn(client: Client, athleteId: string, daysAgo: number, kg: n
   );
 }
 
+let nextTrack = 1;
+/** The gym's Long Road supplement track (citing LR-160), so an adult's dose can be compared. */
+async function addTrack(client: Client): Promise<void> {
+  const trackId = `trk_${String(nextTrack).padStart(14, '0')}`.replace(/0/g, 'a').slice(0, 18);
+  nextTrack += 1;
+  await client.query(
+    `insert into pilot.training_tracks (organization_id, track_id, lineage_id, version, name, lane, status, sources, details, active)
+     values ($1, $2, $2, 1, 'Nutrition', 'standard', 'REPORTED', array['LR-160'], $3::jsonb, true)`,
+    [ORG, trackId, JSON.stringify({ groups: [{ blocks: [{ type: 'table', rows: [{ Supplement: 'Creatine monohydrate', Dosing: '3–5 g/day continuously; optional 20 g/day loading × 5–7 days' }] }] }] })],
+  );
+}
+
 async function useFreshDatabase(name: string): Promise<Client> {
   const admin = new Client({ connectionString: connectionStringFor('postgres') });
   await admin.connect();
@@ -380,6 +392,45 @@ describe('loadRecoveryInputs', () => {
     await dose('d-creatine', 'u-creatine');
     // An adult, a pick, but no Long Road table: long_road_unavailable is UNKNOWN, never clear.
     expect((await loadRecoveryInputs(ORG, [A], NOW)).get(A)!.facts.dosesOutsideRange).toBeNull();
+  });
+
+  test('only OPEN supplement entries count: one ended before the window and one starting in the future are excluded, one ending inside the window and one open are counted, an unreadable date is unknown', async () => {
+    const client = await useFreshDatabase('rl_open_doses');
+    await addTrack(client);
+    const entry = async (useId: string, startedOn: string, endedOn: string | null, pick: string | null) => client.query(
+      `insert into pilot.athlete_supplement_uses (organization_id, use_id, athlete_id, product, started_on, ended_on, long_road_pick, created_by_account_id, created_at)
+       values ($1, $2, $3, 'Creatine', $4, $5, $6, 'acct', now())`,
+      [ORG, useId, A, startedOn, endedOn, pick],
+    );
+    const dose = async (doseId: string, useId: string, amount: number) => client.query(
+      `insert into pilot.athlete_supplement_dose_amounts (organization_id, dose_id, athlete_id, use_id, amount, unit, per, split, created_by_account_id, created_at)
+       values ($1, $2, $3, $4, $5, 'g', 'day', false, 'acct', now())`,
+      [ORG, doseId, A, useId, amount],
+    );
+    const dosesFact = async () => (await loadRecoveryInputs(ORG, [A], NOW)).get(A)!.facts.dosesOutsideRange;
+    const before = windowDays(NOW)[0];
+    const earlier = (n: number) => new Date(Date.parse(`${before}T00:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10);
+    const later = (n: number) => new Date(Date.parse(`${windowDays(NOW)[6]}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+    // An out-of-range dose (40 g of creatine a day) on an entry that ENDED before the window: excluded, so the fact is 0 (no open entries).
+    await entry('u-ended', earlier(30), earlier(1), 'Creatine monohydrate');
+    await dose('d-ended', 'u-ended', 40);
+    expect(await dosesFact()).toBe(0);
+    // The same out-of-range dose on an entry that STARTS in the future: excluded.
+    await entry('u-future', later(2), null, 'Creatine monohydrate');
+    await dose('d-future', 'u-future', 40);
+    expect(await dosesFact()).toBe(0);
+    // An entry that ends ON the window's first day is counted (ended_on >= first day): 40 g is outside the 3 to 5 g range.
+    await entry('u-inside', earlier(10), before, 'Creatine monohydrate');
+    await dose('d-inside', 'u-inside', 40);
+    expect(await dosesFact()).toBe(1);
+    // An open entry (no end date) is counted too.
+    await entry('u-open', earlier(5), null, 'Creatine monohydrate');
+    await dose('d-open', 'u-open', 40);
+    expect(await dosesFact()).toBe(2);
+    // An entry that starts today is counted (started on or before the gym's today).
+    await entry('u-today', windowDays(NOW)[6], null, 'Creatine monohydrate');
+    await dose('d-today', 'u-today', 4);
+    expect(await dosesFact()).toBe(2);
   });
 
   test('a read that fails is UNKNOWN, never clear: its facts are empty or null and its name is in failedReads; the other reads are unaffected', async () => {

@@ -12,7 +12,7 @@ import {
   type EffectiveRuleSetting,
   type RuleFacts,
 } from './nutritionRecoveryRuleEngine';
-import { PLAN_FACTS_UNKNOWN, dosesOutsideRangeFrom, sleepTargetLowFrom, weeklyLossPercentFrom } from './nutritionRecoveryFacts';
+import { PLAN_FACTS_UNKNOWN, dosesOutsideRangeFrom, entryWindowState, sleepTargetLowFrom, weeklyLossPercentFrom } from './nutritionRecoveryFacts';
 import { readEffectiveSettingsForRules } from './nutritionRecoverySettings';
 
 /**
@@ -29,7 +29,7 @@ import { readEffectiveSettingsForRules } from './nutritionRecoverySettings';
  *
  * THE CHECK-IN READER names exactly the columns it needs: sleep_hours, fatigue, soreness and energy, with the athlete and the day. It does not read
  * the sleep-opportunity answer (the sleep rule compares the hours slept, plan 2.4), a note, or any other answer, and never a wildcard select. Session quality comes from the athlete's
- * after-training log (its own column); intake from the amounts module; doses from the dose module and its check; the body mass from the body-mass summary.
+ * after-training log (its own column); intake from the amounts module; doses from the dose module and its check (only OPEN supplement entries: started by today and not ended before the window, reading the entry's two dates only); the body mass from the body-mass summary.
  *
  * DAYS. The window is the last RULE_WINDOW_DAYS gym days ending today, OLDEST FIRST, by calendar arithmetic on the gym's day (never 24-hour steps). A day with no answer is
  * null. Session quality is the mean of the day's logs (a day can have several sessions).
@@ -187,8 +187,25 @@ export async function loadRecoveryInputs(
 
     const doseChecks = await attempt('doses', mine, async () => {
       const list = await listDoseAmounts(organizationId, id);
-      const checked = await withDoseChecksSoft(organizationId, id, list.doses, now);
-      return checked.doses.map((dose) => dose.check);
+      if (list.doses.length === 0) return [];
+      // Only OPEN entries count (App Overwatch, 2026-12-19): started on or before the gym's today, and not ended before the window's first day. An entry that ended
+      // before the window, or starts in the future, is excluded; an entry whose dates cannot be read is UNKNOWN (counted as an unavailable check), never excluded.
+      const dates = await query<{ use_id: string; started_on: string | null; ended_on: string | null }>(
+        `select use_id, started_on::text as started_on, ended_on::text as ended_on
+           from pilot.athlete_supplement_uses
+          where organization_id = $1 and athlete_id = $2 and use_id = any($3::text[])`,
+        [organizationId, id, [...new Set(list.doses.map((dose) => dose.use_id))]],
+      );
+      const byUse = new Map(dates.map((row) => [row.use_id, row]));
+      const open: typeof list.doses = [];
+      let unreadable = 0;
+      for (const dose of list.doses) {
+        const state = entryWindowState(byUse.get(dose.use_id), { first, today: last });
+        if (state === 'unknown') unreadable += 1;
+        else if (state === 'open') open.push(dose);
+      }
+      const checked = await withDoseChecksSoft(organizationId, id, open, now);
+      return [...checked.doses.map((dose) => dose.check), ...Array.from({ length: unreadable }, (): { status: 'unavailable'; reason: null } => ({ status: 'unavailable', reason: null }))];
     }, null);
 
     const target = targets?.get(id) ?? null;
