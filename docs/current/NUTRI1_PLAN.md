@@ -297,6 +297,13 @@ for the caller's organization and returns the table as rows of those five
 columns, plus the anti-doping text and the source. It is its own module: it reads
 no athlete record, no body mass, and calculates nothing.
 
+BUILT (lane S1, App Overwatch's ruling of 2026-12-19): the route is `GET /api/pilot/nutrition-information` and reads the table from the TRAINING-TRACK row
+(the track citing LR-160) through the same reader the dose check uses (`longRoadSupplementTable.ts`), NOT from the `supplement_evidence_information` text above.
+Why: the table exists twice in the seed data (as pipe text in the stage defaults and as a structured table in the training track), two copies drift, and the dose check
+compares against the track's copy: the screen must show the rows the check uses. The table is available only when the check's own reading is available, otherwise a
+reason code and no table. The evidence NOTE (the paragraph before the pipe table) and the anti-doping text still come from the two stage-defaults rows, one copy each.
+A test reads both seed files and fails if their tables ever differ row for row.
+
 The coach check-in route needs no change: it returns the row as the reader
 returns it (`coach/athlete-check-in/route.ts:46-50`), so the two new columns go
 out with it once the shared `CHECK_IN_COLUMNS` string (`athleteCheckIns.ts:276-282`)
