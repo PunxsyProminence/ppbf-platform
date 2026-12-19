@@ -143,6 +143,28 @@ test('409 on a FIRST row (started on another device): the server\'s words and th
   expect(posts()[1]).toEqual({ protein_g: 90, corrects_amount_id: 'other' });
 });
 
+test('a first-row form that was started before numbers arrived (a coach or another device, found by a plain re-read) keeps posting a FIRST row: no corrects_amount_id, so nothing is silently overwritten', async () => {
+  let current: Row[] = [];
+  fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') return respond(409, { error: 'This day already has numbers. Correct them instead.' });
+    return respond(200, { days: current, more: false });
+  });
+  await ready(<AthleteIntakeNumbers loggedOn={TODAY} isToday />);
+  fireEvent.change(box('protein_g'), { target: { value: '90' } });
+  current = [row('other', TODAY, { energy_kcal: 1000 })];
+  // A return event brings the row in WITHOUT any refused save.
+  const realNow = Date.now();
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(realNow + 10_000);
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  clock.mockRestore();
+  await act(async () => { await Promise.resolve(); });
+  expect(box('protein_g').value).toBe('90');
+  await act(async () => { fireEvent.click(save()); });
+  expect(posts()).toHaveLength(1);
+  expect(posts()[0]).toEqual({ protein_g: 90 });
+  expect((await screen.findByRole('alert')).textContent).toMatch(/already has numbers/);
+});
+
 test('409 on a FIX of a row since replaced: the next Save corrects the NEWEST row with the typing kept', async () => {
   let current: Row[] = [row('a-1', TODAY, { energy_kcal: 2000 })];
   fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {

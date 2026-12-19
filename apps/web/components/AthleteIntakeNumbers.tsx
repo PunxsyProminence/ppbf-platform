@@ -135,7 +135,9 @@ export default function AthleteIntakeNumbers({ loggedOn, isToday }: { loggedOn: 
   // The form shows for today's first row (nothing saved yet, today only), or while a Fix is open.
   const formOpen = fields !== null || (current === null && isToday);
   const shownFields = fields ?? BLANK;
-  const target = fixing ?? (fields !== null ? current : null);
+  // A Save corrects ONLY the row a Fix was opened on (or that a 409 re-pointed at). A first-row form keeps posting a first row even if numbers have arrived since: the server
+  // then answers 409 with its words, and only then is the form re-pointed. It never silently becomes a correction of a row the athlete has not seen (lane B).
+  const target = fixing;
 
   const openFix = (amount: Amount) => {
     conflict.current = false;
