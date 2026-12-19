@@ -14,6 +14,9 @@
 -- TWO TABLES, ON PURPOSE (lane B's note on the plan): a gym's setting has no athlete, and one table with a null athlete_id could
 -- not carry the composite key to pilot.athletes or a key that is unique per athlete. So no key or index here runs over a null.
 -- An athlete's row in force for a rule wins over the gym's row in force for it; that is the module's rule (N2-6b), not this file's.
+-- AN ATHLETE'S OVERRIDE CAN BE REMOVED (lane B): a row whose enabled, threshold, min_days and drafts_hold are ALL null means "no override: follow
+-- the gym's setting". Without it the only way back would be to copy the gym's values into an athlete row, which then stops following later gym changes.
+-- (The gym table's enabled and drafts_hold stay required: a gym default is always a real setting.)
 --
 -- THE ROW IN FORCE for a (gym or athlete) and rule_key is the newest by the identity column setting_seq (the limit_seq pattern of
 -- pilot.athlete_minor_limits), never a timestamp: two rows written in one instant still have one order. Nothing is updated or
@@ -56,10 +59,10 @@ create table if not exists pilot.nutrition_recovery_athlete_rule_settings (
   setting_id text not null,
   athlete_id text not null,
   rule_key text not null,
-  enabled boolean not null,
+  enabled boolean null,
   threshold numeric(9,3) null,
   min_days integer null,
-  drafts_hold boolean not null,
+  drafts_hold boolean null,
   source_key text not null,
   reason text null,
   set_by_account_id text not null,
@@ -248,6 +251,19 @@ begin
       add constraint pilot_nutrition_recovery_athlete_rule_settings_role_check
       check (set_by_role in ('coach', 'organization_admin', 'admin'));
   end if;
+
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'pilot_nutrition_recovery_athlete_rule_settings_inherit_check'
+      and conrelid = to_regclass('pilot.nutrition_recovery_athlete_rule_settings')
+  ) then
+    alter table pilot.nutrition_recovery_athlete_rule_settings
+      add constraint pilot_nutrition_recovery_athlete_rule_settings_inherit_check
+      check (
+        (enabled is null and threshold is null and min_days is null and drafts_hold is null)
+        or (enabled is not null and drafts_hold is not null)
+      );
+  end if;
 end
 $$;
 
@@ -263,4 +279,4 @@ comment on table pilot.nutrition_recovery_gym_rule_settings is
   'A gym''s default for one nutrition and recovery rule, append-only; the newest row per rule (setting_seq) is in force (NUTRI-2 N2-2a).';
 
 comment on table pilot.nutrition_recovery_athlete_rule_settings is
-  'One athlete''s override of a nutrition and recovery rule, append-only; the newest row per athlete and rule (setting_seq) is in force and wins over the gym''s (NUTRI-2 N2-2a).';
+  'One athlete''s override of a nutrition and recovery rule, append-only; the newest row per athlete and rule (setting_seq) is in force and wins over the gym''s; a row whose enabled, threshold, min_days and drafts_hold are all null removes the override, so the athlete follows the gym''s setting again (NUTRI-2 N2-2a).';

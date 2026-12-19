@@ -212,7 +212,7 @@ describe('nutrition recovery rule settings migration (NUTRI-2 N2-2a)', () => {
           where c.relnamespace = to_regnamespace('pilot') and c.relname in ('${GYM}', '${ATH}') and k.contype in ('p', 'u', 'f', 'c', 'x', 't')
           group by c.relname order by c.relname`,
       );
-      expect(counts.rows).toEqual([{ relname: ATH, n: 9 }, { relname: GYM, n: 8 }]);
+      expect(counts.rows).toEqual([{ relname: ATH, n: 10 }, { relname: GYM, n: 8 }]);
     } finally {
       await client.end();
     }
@@ -256,10 +256,19 @@ describe('nutrition recovery rule settings migration (NUTRI-2 N2-2a)', () => {
         expect({ label, ...(await refusal(addSetting(client, table, { id: `bad-${label}`, ...values }))) })
           .toEqual({ label, code: CHECK_VIOLATION, constraint: ck(check) });
       }
-      // The two booleans are required, and the source is required.
-      expect((await refusal(addSetting(client, table, { id: 'n1', enabled: null })))?.code).toBe('23502');
-      expect((await refusal(addSetting(client, table, { id: 'n2', hold: null })))?.code).toBe('23502');
+      // The source is required on both. A gym default is always a real setting (both booleans required); an athlete row may instead
+      // remove the override (all four null), and a half-null athlete row is refused by the inherit check.
       expect((await refusal(addSetting(client, table, { id: 'n3', source: null })))?.code).toBe('23502');
+      if (table === GYM) {
+        expect((await refusal(addSetting(client, table, { id: 'n1', enabled: null })))?.code).toBe('23502');
+        expect((await refusal(addSetting(client, table, { id: 'n2', hold: null })))?.code).toBe('23502');
+      } else {
+        expect(await refusal(addSetting(client, table, { id: 'n1', enabled: null, threshold: 5 }))).toEqual({ code: CHECK_VIOLATION, constraint: ck('inherit_check') });
+        expect(await refusal(addSetting(client, table, { id: 'n2', hold: null }))).toEqual({ code: CHECK_VIOLATION, constraint: ck('inherit_check') });
+        expect(await refusal(addSetting(client, table, { id: 'n4', enabled: null, threshold: null, days: 3, hold: null }))).toEqual({ code: CHECK_VIOLATION, constraint: ck('inherit_check') });
+        // Remove the override: all four null (the rule key and the source stay as the row's own words).
+        await addSetting(client, table, { id: 'inherit', enabled: null, threshold: null, days: null, hold: null, reason: 'back to the gym default' });
+      }
     } finally {
       await client.end();
     }

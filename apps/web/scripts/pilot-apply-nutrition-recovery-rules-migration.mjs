@@ -107,10 +107,10 @@ const READINESS_QUERY = `
     ${columnIs('pilot.nutrition_recovery_athlete_rule_settings', 'setting_id', 'text', true)} as t1_setting_id_column_ready,
     ${columnIs('pilot.nutrition_recovery_athlete_rule_settings', 'athlete_id', 'text', true)} as t1_athlete_id_column_ready,
     ${columnIs('pilot.nutrition_recovery_athlete_rule_settings', 'rule_key', 'text', true)} as t1_rule_key_column_ready,
-    ${columnIs('pilot.nutrition_recovery_athlete_rule_settings', 'enabled', 'boolean', true)} as t1_enabled_column_ready,
+    ${columnIs('pilot.nutrition_recovery_athlete_rule_settings', 'enabled', 'boolean', false)} as t1_enabled_column_ready,
     ${columnIs('pilot.nutrition_recovery_athlete_rule_settings', 'threshold', 'numeric(9,3)', false)} as t1_threshold_column_ready,
     ${columnIs('pilot.nutrition_recovery_athlete_rule_settings', 'min_days', 'integer', false)} as t1_min_days_column_ready,
-    ${columnIs('pilot.nutrition_recovery_athlete_rule_settings', 'drafts_hold', 'boolean', true)} as t1_drafts_hold_column_ready,
+    ${columnIs('pilot.nutrition_recovery_athlete_rule_settings', 'drafts_hold', 'boolean', false)} as t1_drafts_hold_column_ready,
     ${columnIs('pilot.nutrition_recovery_athlete_rule_settings', 'source_key', 'text', true)} as t1_source_key_column_ready,
     ${columnIs('pilot.nutrition_recovery_athlete_rule_settings', 'reason', 'text', false)} as t1_reason_column_ready,
     ${columnIs('pilot.nutrition_recovery_athlete_rule_settings', 'set_by_account_id', 'text', true)} as t1_set_by_account_id_column_ready,
@@ -135,7 +135,9 @@ const READINESS_QUERY = `
       "CHECK (((reason IS NULL) OR (char_length(reason) <= 500)))")} as t1_reason_check_ready,
     ${constraintIs('pilot.nutrition_recovery_athlete_rule_settings', 'pilot_nutrition_recovery_athlete_rule_settings_role_check', 'c',
       "CHECK ((set_by_role = ANY (ARRAY['coach'::text, 'organization_admin'::text, 'admin'::text])))")} as t1_role_check_ready,
-    (select count(*) = 9 from pg_constraint where conrelid = to_regclass('pilot.nutrition_recovery_athlete_rule_settings') and contype in ('p', 'u', 'f', 'c', 'x', 't')) as t1_constraint_set_ready,
+    ${constraintIs('pilot.nutrition_recovery_athlete_rule_settings', 'pilot_nutrition_recovery_athlete_rule_settings_inherit_check', 'c',
+      "CHECK ((((enabled IS NULL) AND (threshold IS NULL) AND (min_days IS NULL) AND (drafts_hold IS NULL)) OR ((enabled IS NOT NULL) AND (drafts_hold IS NOT NULL))))")} as t1_inherit_check_ready,
+    (select count(*) = 10 from pg_constraint where conrelid = to_regclass('pilot.nutrition_recovery_athlete_rule_settings') and contype in ('p', 'u', 'f', 'c', 'x', 't')) as t1_constraint_set_ready,
     ${indexIs('pilot.nutrition_recovery_athlete_rule_settings', 'idx_nutrition_recovery_athlete_rule_settings_seq', false, ['organization_id', 'athlete_id', 'rule_key', 'setting_seq desc'], null)} as t1_idx_nutrition_recovery_athlete_rule_settings_seq_ready,
     (select count(*) = 1 from pg_constraint where conrelid = to_regclass('pilot.athletes') and contype = 'p' and pg_get_constraintdef(oid) = 'PRIMARY KEY (organization_id, athlete_id)') as athletes_key_intact
 `;

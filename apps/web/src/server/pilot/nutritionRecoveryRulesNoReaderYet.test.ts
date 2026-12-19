@@ -20,7 +20,7 @@ const SKIPPED_DIRS = new Set(['node_modules', '.next', 'coverage', 'dist', 'buil
 const SOURCE = /\.(?:[cm]?[jt]sx?|sql|ps1|py|sh|ya?ml)$/;
 const TABLE = /nutrition_recovery_(?:gym|athlete)_rule_settings\b/;
 
-/** The list as this guard was first written (NUTRI-2 N2-1, no reader). Widening it must also change the claim. */
+/** The list as this guard was first written (NUTRI-2 N2-2a, no reader). Widening it must also change the claim. */
 const AS_WRITTEN = 7;
 
 /** The only files that may name the tables. */
