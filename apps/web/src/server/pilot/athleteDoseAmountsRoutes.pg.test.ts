@@ -397,6 +397,31 @@ describe('athlete supplement dose amounts, through the athlete route and the coa
     expect(old).toEqual({ amount: 5 });
   });
 
+  test('an entry corrected twice: the dose follows the chain to the nearest version that has one, and a dose typed on the middle version wins over the oldest', async () => {
+    const client = await useFreshDatabase('da_two_step');
+    await addUse(client, 'use-1', ATHLETE_A);
+    const oldest = (await ownPostAs(AS_A, { use_id: 'use-1', ...DOSE })).body.dose as Dose;
+    await addUse(client, 'use-2', ATHLETE_A, 'use-1');
+    await addUse(client, 'use-3', ATHLETE_A, 'use-2');
+    // Two corrections later the oldest dose still applies, to the newest entry only (one row, not three).
+    const carried = doses(await ownGetAs(AS_A));
+    expect(carried).toHaveLength(1);
+    expect(carried[0]).toMatchObject({ dose_id: oldest.dose_id, use_id: 'use-3', typed_for_use_id: 'use-1' });
+    // Neither replaced entry can take a dose.
+    expect((await ownPostAs(AS_A, { use_id: 'use-1', ...DOSE })).status).toBe(409);
+    expect((await ownPostAs(AS_A, { use_id: 'use-2', ...DOSE })).status).toBe(409);
+    // A fresh chain: a dose typed on the middle version, then the entry corrected again.
+    await addUse(client, 'chain-1', ATHLETE_B);
+    expect((await ownPostAs(AS_B, { use_id: 'chain-1', amount: 1, unit: 'g', per: 'day', split: false })).status).toBe(200);
+    await addUse(client, 'chain-2', ATHLETE_B, 'chain-1');
+    expect((await ownPostAs(AS_B, { use_id: 'chain-2', amount: 2, unit: 'g', per: 'day', split: false })).status).toBe(200);
+    await addUse(client, 'chain-3', ATHLETE_B, 'chain-2');
+    const middle = doses(await ownGetAs(AS_B));
+    expect(middle).toHaveLength(1);
+    expect(middle[0]).toMatchObject({ use_id: 'chain-3', typed_for_use_id: 'chain-2', amount: 2 });
+    expect(await count()).toBe(3);
+  });
+
   test('amount, unit, per and split are all required, typed and bounded; a refused body writes nothing', async () => {
     const client = await useFreshDatabase('da_validation');
     await addUse(client, 'use-a', ATHLETE_A);
