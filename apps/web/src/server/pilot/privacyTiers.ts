@@ -195,6 +195,48 @@ const ATHLETE_SUPPLEMENT_USE_TIER: FieldTierEntry = {
 };
 
 /**
+ * An athlete's own numbers for one gym day, pilot.athlete_intake_amounts (NUTRI-2 N2-3, M3). One entry, shared by its fields.
+ */
+const ATHLETE_INTAKE_AMOUNT_TIER: FieldTierEntry = {
+  tier: 'athlete_record',
+  enforcedBy: ['athleteNutritionAmountsNoReaderYet.test.ts#MAY_NAME_THE_TABLES'],
+  note:
+    'An athlete\'s own typed numbers for one gym day: energy, protein, carbohydrate, fat and fluid, each optional. '
+    + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its runner, its suite and this registry '
+    + 'names the table. The reader and writer (plan PRs N2-6b and N2-7) go through requireRole and assertActorCanAccessAthlete and must name their gate here '
+    + 'when they land. Append-only. Deleted with the athlete (ON DELETE CASCADE). OD-2026-12-19-001 (the owner built calories, macros and the Long Road dose into the app). '
+    + 'A typed fact: nothing here scores, compares or alerts by itself. A parent reads none of it here: a parent sees an athlete\'s own amounts only through the later parent reader (NUTRI-2 section 3).'
+};
+
+/**
+ * The amount an athlete typed for one supplement use, pilot.athlete_supplement_dose_amounts (NUTRI-2 N2-3, M4). One entry, shared by its fields.
+ */
+const ATHLETE_SUPPLEMENT_DOSE_TIER: FieldTierEntry = {
+  tier: 'athlete_record',
+  enforcedBy: ['athleteNutritionAmountsNoReaderYet.test.ts#MAY_NAME_THE_TABLES'],
+  note:
+    'The amount an athlete typed for one of their supplement uses: amount, unit, per dose or day, and whether it is split. '
+    + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its runner, its suite and this registry '
+    + 'names the table. The reader and writer (plan PRs N2-6b and N2-7) go through requireRole and assertActorCanAccessAthlete and must name their gate here '
+    + 'when they land. Append-only. Deleted with the athlete (ON DELETE CASCADE). OD-2026-12-19-001 (the owner built calories, macros and the Long Road dose into the app). '
+    + 'A typed fact: nothing here scores, compares or alerts by itself. A parent reads none of it here: a parent sees an athlete\'s own amounts only through the later parent reader (NUTRI-2 section 3).'
+};
+
+/**
+ * The range a coach sets for one athlete and one Long Road row, pilot.athlete_supplement_dose_ranges (NUTRI-2 N2-3, M4). One entry, shared by its fields.
+ */
+const ATHLETE_SUPPLEMENT_DOSE_RANGE_TIER: FieldTierEntry = {
+  tier: 'athlete_record',
+  enforcedBy: ['athleteNutritionAmountsNoReaderYet.test.ts#MAY_NAME_THE_TABLES'],
+  note:
+    'A coach-set range for one athlete and one Long Road row, with a reason: low, high, unit and per; for a minor it is the only range checked. '
+    + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its runner, its suite and this registry '
+    + 'names the table. The reader and writer (plan PRs N2-6b and N2-7) go through requireRole and assertActorCanAccessAthlete and must name their gate here '
+    + 'when they land. Append-only. Deleted with the athlete (ON DELETE CASCADE). OD-2026-12-19-001 (the owner built calories, macros and the Long Road dose into the app). '
+    + 'A typed fact: nothing here scores, compares or alerts by itself. A parent reads none of it here: a parent sees an athlete\'s own amounts only through the later parent reader (NUTRI-2 section 3).'
+};
+
+/**
  * The athlete's own food, fluid and tolerance notes for a gym day, pilot.athlete_intake_logs
  * (NUTRI-1 PR 6b). One entry, shared by its fields.
  */
@@ -847,6 +889,26 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
   'athlete_intake_logs.tolerance_note': ATHLETE_INTAKE_LOG_TIER,
   'athlete_intake_logs.body_mass_coach_note': ATHLETE_INTAKE_LOG_TIER,
   'athlete_intake_logs.supersedes_intake_id': ATHLETE_INTAKE_LOG_TIER,
+  // Athlete intake amounts and supplement doses (NUTRI-2 N2-3). One rule per table.
+  'athlete_intake_amounts.logged_on': ATHLETE_INTAKE_AMOUNT_TIER,
+  'athlete_intake_amounts.energy_kcal': ATHLETE_INTAKE_AMOUNT_TIER,
+  'athlete_intake_amounts.protein_g': ATHLETE_INTAKE_AMOUNT_TIER,
+  'athlete_intake_amounts.carbohydrate_g': ATHLETE_INTAKE_AMOUNT_TIER,
+  'athlete_intake_amounts.fat_g': ATHLETE_INTAKE_AMOUNT_TIER,
+  'athlete_intake_amounts.fluid_ml': ATHLETE_INTAKE_AMOUNT_TIER,
+  'athlete_intake_amounts.supersedes_amount_id': ATHLETE_INTAKE_AMOUNT_TIER,
+  'athlete_supplement_dose_amounts.use_id': ATHLETE_SUPPLEMENT_DOSE_TIER,
+  'athlete_supplement_dose_amounts.amount': ATHLETE_SUPPLEMENT_DOSE_TIER,
+  'athlete_supplement_dose_amounts.unit': ATHLETE_SUPPLEMENT_DOSE_TIER,
+  'athlete_supplement_dose_amounts.per': ATHLETE_SUPPLEMENT_DOSE_TIER,
+  'athlete_supplement_dose_amounts.split': ATHLETE_SUPPLEMENT_DOSE_TIER,
+  'athlete_supplement_dose_amounts.supersedes_dose_id': ATHLETE_SUPPLEMENT_DOSE_TIER,
+  'athlete_supplement_dose_ranges.long_road_pick': ATHLETE_SUPPLEMENT_DOSE_RANGE_TIER,
+  'athlete_supplement_dose_ranges.range_low': ATHLETE_SUPPLEMENT_DOSE_RANGE_TIER,
+  'athlete_supplement_dose_ranges.range_high': ATHLETE_SUPPLEMENT_DOSE_RANGE_TIER,
+  'athlete_supplement_dose_ranges.unit': ATHLETE_SUPPLEMENT_DOSE_RANGE_TIER,
+  'athlete_supplement_dose_ranges.per': ATHLETE_SUPPLEMENT_DOSE_RANGE_TIER,
+  'athlete_supplement_dose_ranges.reason': ATHLETE_SUPPLEMENT_DOSE_RANGE_TIER,
   'session_staff_notes.note': {
     tier: 'organization',
     enforcedBy: ['sessionStaffNotes.ts#assertStaffNoteAccess'],
@@ -1035,6 +1097,10 @@ export const PUBLIC_SURFACE_FORBIDDEN_TABLES: readonly string[] = [
   'pilot.athlete_supplement_uses',
   // An athlete's own food, fluid and tolerance notes for a gym day (NUTRI-1 PR 6b).
   'pilot.athlete_intake_logs',
+  // Athlete intake amounts, supplement doses and coach dose ranges (NUTRI-2 N2-3).
+  'pilot.athlete_intake_amounts',
+  'pilot.athlete_supplement_dose_amounts',
+  'pilot.athlete_supplement_dose_ranges',
   // Which children a coach marked present in one session run (F-067). Staff only.
   'pilot.session_run_athletes',
   // A coach's plain-text capacity notes for one athlete (module 013 slice).

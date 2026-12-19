@@ -23,7 +23,7 @@ const SOURCE = /\.(?:[cm]?[jt]sx?|sql|ps1|py|sh|ya?ml)$/;
 const TABLE = /athlete_(?:supplement_uses|intake_logs)\b/;
 
 /** The list as this guard was first written (NUTRI-1 PR 6a and 6b, no reader). Widening it must also change the claim. */
-const AS_WRITTEN = 10;
+const AS_WRITTEN = 13;
 
 /** The only files that may name the tables. */
 export const MAY_NAME_THE_TABLES = new Set([
@@ -33,6 +33,10 @@ export const MAY_NAME_THE_TABLES = new Set([
   'infra/azure/pilot_slice_postgres_athlete_nutrition_intake_migration.sql',
   'apps/web/scripts/pilot-apply-athlete-nutrition-intake-migration.mjs',
   'apps/web/src/server/pilot/athleteNutritionIntake.pg.test.ts',
+  // NUTRI-2 N2-3 (M4): the dose amounts table keys to athlete_supplement_uses, so its migration, runner and suite name it. No reader.
+  'infra/azure/pilot_slice_postgres_athlete_supplement_doses_migration.sql',
+  'apps/web/scripts/pilot-apply-athlete-supplement-doses-migration.mjs',
+  'apps/web/src/server/pilot/athleteSupplementDoses.pg.test.ts',
   'apps/web/src/server/pilot/athleteNutritionLogsNoReaderYet.test.ts',
   'apps/web/src/server/pilot/privacyTiers.ts',
   'apps/web/src/server/pilot/privacyTiers.test.ts',
