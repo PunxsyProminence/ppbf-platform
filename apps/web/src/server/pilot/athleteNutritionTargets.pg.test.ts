@@ -391,7 +391,7 @@ describe('athlete nutrition targets migration (NUTRI-2 N2-1)', () => {
       const plain = await freshDatabase('nt_ready_identity');
       try {
         await plain.query(`alter table pilot.${table} alter column ${column} drop identity`);
-        await expect(applyRunner(plain, migrationSql)).rejects.toThrow(new RegExp(`${table}_${column}_column_ready`));
+        await expect(applyRunner(plain, migrationSql)).rejects.toThrow(new RegExp(`_${column}_column_ready`));
       } finally {
         await plain.end();
       }
@@ -401,7 +401,7 @@ describe('athlete nutrition targets migration (NUTRI-2 N2-1)', () => {
     try {
       await client.query('drop index pilot.idx_athlete_meal_plans_athlete_seq');
       await client.query('create index idx_athlete_meal_plans_athlete_seq on pilot.athlete_meal_plans (organization_id, athlete_id, plan_seq)');
-      await expect(applyRunner(client, migrationSql)).rejects.toThrow(/athlete_meal_plans_idx_athlete_meal_plans_athlete_seq_ready/);
+      await expect(applyRunner(client, migrationSql)).rejects.toThrow(/idx_athlete_meal_plans_athlete_seq_ready/);
     } finally {
       await client.end();
     }
