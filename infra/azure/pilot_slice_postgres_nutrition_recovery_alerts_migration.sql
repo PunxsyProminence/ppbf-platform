@@ -23,6 +23,10 @@
 -- rule_key is checked for SHAPE only, as in the settings tables.
 --
 -- TENANCY AND DELETION. (organization_id, athlete_id) -> pilot.athletes ON DELETE CASCADE on alerts and rule runs; an action cascades with its alert.
+-- The alerts' two setting keys are DEFERRABLE INITIALLY DEFERRED for the same reason (lane B): deleting an athlete cascades to that athlete's settings (N2-2a)
+-- and to that athlete's alerts, and which cascade runs first depends on trigger order; a deferred check is made at commit, when both are gone, so
+-- the purge does not depend on that order. (A cascade test that has an alert citing its own athlete's setting passes either way on PostgreSQL 18, so
+-- this is a guard against an order that test cannot show, not a fix for an observed failure.)
 -- An action's hold_id points at pilot.training_holds (organization_id, hold_id), DEFERRABLE INITIALLY DEFERRED: holds are never deleted except with
 -- their athlete, and in that cascade the athlete's alerts, their actions and their holds all go in one transaction. A plain NO ACTION check fired
 -- when the hold was deleted, before the cascade had removed the action, and made deleting an athlete (the retention purge) fail; a deferred check
@@ -113,7 +117,8 @@ begin
     alter table pilot.nutrition_recovery_alerts
       add constraint pilot_nutrition_recovery_alerts_gym_setting_fk
       foreign key (organization_id, gym_setting_id)
-      references pilot.nutrition_recovery_gym_rule_settings (organization_id, setting_id);
+      references pilot.nutrition_recovery_gym_rule_settings (organization_id, setting_id)
+      deferrable initially deferred;
   end if;
 
   if not exists (
@@ -124,7 +129,8 @@ begin
     alter table pilot.nutrition_recovery_alerts
       add constraint pilot_nutrition_recovery_alerts_athlete_setting_fk
       foreign key (organization_id, athlete_setting_id)
-      references pilot.nutrition_recovery_athlete_rule_settings (organization_id, setting_id);
+      references pilot.nutrition_recovery_athlete_rule_settings (organization_id, setting_id)
+      deferrable initially deferred;
   end if;
 
   if not exists (

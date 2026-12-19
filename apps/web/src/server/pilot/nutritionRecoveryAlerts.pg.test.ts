@@ -391,6 +391,25 @@ describe('nutrition recovery alerts migration (NUTRI-2 N2-2b)', () => {
     }
   });
 
+  test('deleting an athlete whose alerts cite their own settings and a gym setting removes everything in one statement (the settings keys are deferred too)', async () => {
+    const client = await freshDatabase('na_cascade_settings');
+    try {
+      await addGymSetting(client, 'gs1'); await addAthleteSetting(client, 'as1'); await addAthleteSetting(client, 'as2', OTHER_ATHLETE);
+      await addAlert(client, { id: 'by-athlete-setting', ath: 'as1' });
+      await addAlert(client, { id: 'by-gym-setting', rule: 'other_rule', gym: 'gs1' });
+      await addAlert(client, { id: 'other', athlete: OTHER_ATHLETE, ath: 'as2' });
+      await addAction(client, { id: 'a1', alert: 'by-athlete-setting' });
+      await client.query('delete from pilot.athletes where organization_id = $1 and athlete_id = $2', [ORG, ATHLETE]);
+      expect((await client.query(`select alert_id from pilot.${ALERTS} where organization_id = $1 order by 1`, [ORG])).rows).toEqual([{ alert_id: 'other' }]);
+      expect((await client.query('select setting_id from pilot.nutrition_recovery_athlete_rule_settings where organization_id = $1 order by 1', [ORG])).rows).toEqual([{ setting_id: 'as2' }]);
+      // The gym setting stays: it is the gym's, not the athlete's.
+      expect((await client.query('select setting_id from pilot.nutrition_recovery_gym_rule_settings where organization_id = $1', [ORG])).rows).toEqual([{ setting_id: 'gs1' }]);
+      expect((await client.query(`select count(*)::int as n from pilot.${ACTIONS}`)).rows[0].n).toBe(0);
+    } finally {
+      await client.end();
+    }
+  });
+
   test('the runner refuses an object it did not produce', async () => {
     const weakened: Array<[string, string, string, string]> = [
       ['an override check that admits no reason', ACTIONS, ck(ACTIONS, 'override_reason_check'), "check (action in ('acknowledged', 'overridden', 'hold_placed'))"],
