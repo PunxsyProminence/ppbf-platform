@@ -21,5 +21,10 @@ export const SESSION_QUALITY_LEVELS = [
 
 export type SessionQualityLevel = (typeof SESSION_QUALITY_LEVELS)[number]['value'];
 
+/** Which way is worse on the session-quality scale (1 to 5): a higher number is better. The one place this is recorded, as the wellness scales record theirs (wellnessScales.ts). */
+export const SESSION_QUALITY_DIRECTION = 'higher_is_better' as const;
+export const SESSION_QUALITY_MIN = SESSION_QUALITY_LEVELS[0].value;
+export const SESSION_QUALITY_MAX = SESSION_QUALITY_LEVELS[SESSION_QUALITY_LEVELS.length - 1].value;
+
 export const FIRST_SLIP_QUESTION = 'Was there a part of your technique that slipped first? (optional)';
 export const NEXT_TIME_QUESTION = 'Anything you would like to do differently next time? (optional)';

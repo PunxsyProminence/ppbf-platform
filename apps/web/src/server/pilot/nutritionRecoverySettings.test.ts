@@ -57,7 +57,7 @@ describe('a gym default is checked before anything is written', () => {
     }
     for (const ruleKey of ['checkin_fatigue_band', 'checkin_soreness_band', 'checkin_energy_scale_band', 'session_quality_band'] as const) {
       expect(gymRuleShapeError(input({ ruleKey, threshold: null }))).toMatch(/needs a threshold/);
-      expect(gymRuleShapeError(input({ ruleKey, threshold: 7 }))).toBeNull();
+      expect(gymRuleShapeError(input({ ruleKey, threshold: 4 }))).toBeNull();
       expect(gymRuleShapeError(input({ ruleKey, enabled: false, threshold: null }))).toBeNull();
     }
     // The rules whose limit is the plan's, the target's or the Long Road range need neither.
@@ -115,5 +115,26 @@ describe('what wins for one rule', () => {
     expect(effectiveRule('sleep_below_target', gym, null)).toMatchObject({ origin: 'gym', setting: gym });
     expect(effectiveRule('sleep_below_target', null, removal)).toEqual({ rule_key: 'sleep_below_target', origin: 'none', setting: null });
     expect(effectiveRule('sleep_below_target', null, null)).toEqual({ rule_key: 'sleep_below_target', origin: 'none', setting: null });
+  });
+});
+
+describe('a band rule\'s threshold is inside the answer\'s own scale (1 to 5)', () => {
+  const band = (over: Partial<RuleSettingInput> = {}): RuleSettingInput => ({
+    ruleKey: 'checkin_fatigue_band', enabled: true, threshold: 3, minDays: null, draftsHold: false, reason: 'Camp starts Monday', ...over,
+  });
+
+  it('accepts 1 to 5 and refuses anything outside, on or off', () => {
+    for (const threshold of [1, 2.5, 5]) expect(gymRuleShapeError(band({ threshold }))).toBeNull();
+    for (const ruleKey of ['checkin_fatigue_band', 'checkin_soreness_band', 'checkin_energy_scale_band', 'session_quality_band'] as const) {
+      for (const threshold of [0, 0.9, 5.1, 6, 100]) {
+        expect({ ruleKey, threshold, error: typeof gymRuleShapeError(band({ ruleKey, threshold })) }).toEqual({ ruleKey, threshold, error: 'string' });
+        expect(typeof gymRuleShapeError(band({ ruleKey, threshold, enabled: false }))).toBe('string');
+      }
+    }
+    expect(String(gymRuleShapeError(band({ threshold: 6 })))).toMatch(/1 to 5/);
+  });
+
+  it('leaves the other rules\' thresholds alone (their typing-slip bounds only)', () => {
+    expect(gymRuleShapeError({ ruleKey: 'body_mass_unplanned_loss', enabled: true, threshold: 100, minDays: null, draftsHold: false, reason: 'x' })).toBeNull();
   });
 });
