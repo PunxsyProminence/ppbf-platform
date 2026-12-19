@@ -238,12 +238,17 @@ const ATHLETE_SUPPLEMENT_DOSE_TIER: FieldTierEntry = {
  */
 const ATHLETE_SUPPLEMENT_DOSE_RANGE_TIER: FieldTierEntry = {
   tier: 'athlete_record',
-  enforcedBy: ['athleteNutritionAmountsNoReaderYet.test.ts#MAY_NAME_THE_TABLES'],
+  enforcedBy: [
+    'athleteNutritionAmountsNoReaderYet.test.ts#MAY_NAME_THE_RANGE_TABLE',
+    'athleteNutritionTargets.ts#assertTargetAccess',
+  ],
   note:
     'A coach-set range for one athlete and one Long Road row, with a reason: low, high, unit and per; for a minor it is the only range checked. '
-    + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its runner, its suite and this registry '
-    + 'names the table. The reader and writer (plan PRs N2-6b and N2-7) go through requireRole and assertActorCanAccessAthlete and must name their gate here '
-    + 'when they land. Append-only. Deleted with the athlete (ON DELETE CASCADE). OD-2026-12-19-001 (the owner built calories, macros and the Long Road dose into the app). '
+    + 'READ AND WRITTEN ONLY BY athleteDoseRanges.ts (NUTRI-2 N2-6b): the guard named here fails if any other file names the table. '
+    + 'Its gate is assertTargetAccess (athleteNutritionTargets.ts): an active coach, organization_admin or admin membership in this organization plus assertActorCanAccessAthlete; '
+    + 'only a coach may SET a range, and one refusal message covers the rest. Reached only through /api/pilot/coach/athlete-dose-ranges (requireRole first). '
+    + 'Athletes, guardians, volunteers, board and platform owner get nothing from it. The dose check that reads a range is the dose module (plan PR N2-7), which must go through this module. '
+    + 'Append-only. Deleted with the athlete (ON DELETE CASCADE). OD-2026-12-19-001 (the owner built calories, macros and the Long Road dose into the app). '
     + 'A typed fact: nothing here scores, compares or alerts by itself. A parent reads none of it here: a parent sees an athlete\'s own amounts only through the later parent reader (NUTRI-2 section 3).'
 };
 

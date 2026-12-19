@@ -513,6 +513,7 @@ lands, `PG_SUITE_DEPENDENCIES` for any new shared file.
 | `GET/POST /api/pilot/athlete/supplement-doses` | athlete, own | a numeric dose for one of their own entries; returns the dose check |
 | `POST /api/pilot/coach/athlete-intake-amounts` | coach only (PR 8's rule) | correct a day's numbers: a new row, the original kept, shown as "Corrected by your coach" (2.7) |
 | `POST /api/pilot/coach/athlete-supplement-doses` | coach only (PR 8's rule) | correct a dose amount: a new row, the original kept, shown as in 2.7 |
+| `GET/POST /api/pilot/coach/athlete-dose-ranges` | read: coach, org admin; SET: coach only | BUILT (N2-6b part 3): the range a coach sets for one athlete and one Long Road row (all four values or all null to clear; reason required; append-only). The pick is free text here and is matched whole-name, case- and space-insensitively, by the dose check (N2-7); the N2-10 coach screen offers only Long Road names so a range cannot be stored under a name that matches no row |
 | `GET /api/pilot/athlete/nutrition-plan` | athlete, own | targets, meal plan, sleep target, weight-cut plan, own alerts |
 | `GET/POST /api/pilot/coach/athlete-weight-cut-plan` | coach, org admin | build, change, end; a minor's limits read from `athleteMinorLimits` |
 | `GET/POST /api/pilot/coach/nutrition-recovery-alerts` | coach, org admin | list; acknowledge or override with a reason; "Place a hold" goes to the existing hold route |
