@@ -61,6 +61,33 @@ describe('the check-in panel', () => {
   });
 });
 
+describe('each line is tied to its own answer by a wrapper that excludes the next question', () => {
+  it('the fatigue line and the fatigue question share one wrapper, and the next question is outside it', () => {
+    panel(true);
+    openMore();
+    const line = document.querySelector('[data-seen-by-line="fatigue"]') as HTMLElement;
+    const wrapper = line.parentElement as HTMLElement;
+    expect(wrapper.getAttribute('data-seen-by-group')).toBe('fatigue');
+    expect(wrapper.textContent).toContain('How tired do you feel?');
+    // the wrapper holds exactly the fatigue question and its line: no other scale question is inside it
+    for (const other of ['How much energy do you have?', 'How sore are you?', 'How stressed do you feel?', 'How is your mood?', 'Anything else you want your coach to know?']) {
+      expect(wrapper.textContent).not.toContain(other);
+    }
+    // the wrapper's next sibling (what follows) is not inside it
+    expect(wrapper.nextElementSibling === null || !wrapper.contains(wrapper.nextElementSibling)).toBe(true);
+  });
+
+  it('the sleep-opportunity line sits inside that question\'s own block, away from hours slept and body mass', () => {
+    panel(true);
+    openMore();
+    const line = document.querySelector('[data-seen-by-line="sleep_opportunity"]') as HTMLElement;
+    const block = line.parentElement as HTMLElement;
+    expect(block.querySelector('#check-in-sleep-opportunity')).not.toBeNull();
+    expect(block.querySelector('#check-in-sleep')).toBeNull();
+    expect(block.querySelector('#check-in-body-mass')).toBeNull();
+  });
+});
+
 describe('the after-training card', () => {
   const entry = {
     sessionId: 's1', quality: null, firstSlip: '', nextTime: '', status: 'unknown' as const, line: 'It is not known whether these notes saved.', retryable: true,

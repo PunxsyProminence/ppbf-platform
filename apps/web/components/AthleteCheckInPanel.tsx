@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useCallback, useEffect, useId, useRef, useState, type MouseEvent, type Ref } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type MouseEvent, type Ref } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
@@ -855,16 +855,25 @@ export default function AthleteCheckInPanel({
                 </div>
 
                 {EXTENDED_SCALES.map((scale) => (
-                  <Fragment key={scale.key}>
+                  scale.key === 'fatigue' && showSeenByLine ? (
+                    // The line belongs to THIS answer only: one wrapper holds the question and its line, with a
+                    // small gap between them, so it cannot read as belonging to the question that follows.
+                    <div key={scale.key} className="space-y-[var(--s2)]" data-seen-by-group="fatigue">
+                      <ScaleQuestion
+                        scale={scale}
+                        value={answers[scale.key]}
+                        onPick={pick(scale.key)}
+                      />
+                      <p className="t-data" data-seen-by-line="fatigue">{RECOVERY_SEEN_BY_FIELD_LINE}</p>
+                    </div>
+                  ) : (
                     <ScaleQuestion
+                      key={scale.key}
                       scale={scale}
                       value={answers[scale.key]}
                       onPick={pick(scale.key)}
                     />
-                    {showSeenByLine && scale.key === 'fatigue'
-                      ? <p className="t-data" data-seen-by-line="fatigue">{RECOVERY_SEEN_BY_FIELD_LINE}</p>
-                      : null}
-                  </Fragment>
+                  )
                 ))}
 
                 <div className="space-y-[var(--s2)]">

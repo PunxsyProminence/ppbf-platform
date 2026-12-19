@@ -242,6 +242,17 @@ describe('the who-can-see line on the athlete\'s own screens', () => {
     await flush();
     const line = document.querySelector('[data-seen-by-line="check_out"]') as HTMLElement;
     expect(line).not.toBeNull();
+    // the line is at the TOP of one wrapper that holds exactly the three after-training questions ...
+    const group = line.parentElement as HTMLElement;
+    expect(group.hasAttribute('data-after-training-group')).toBe(true);
+    expect(group.firstElementChild).toBe(line);
+    expect(group.textContent).toContain('How did your technique hold up?');
+    expect(group.textContent).toContain('slipped first');
+    expect(group.textContent).toContain('differently next time');
+    // ... and effort, minutes, the session note, the session type and enjoyment are all outside it
+    for (const other of ['How hard was the session you just finished?', 'How much did you enjoy it?']) {
+      expect(group.textContent).not.toContain(other);
+    }
     // directly followed by the technique question's fieldset ...
     const next = line.nextElementSibling as HTMLElement;
     expect(next.tagName).toBe('FIELDSET');

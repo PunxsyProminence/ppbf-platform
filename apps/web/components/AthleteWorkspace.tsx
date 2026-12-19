@@ -3760,48 +3760,50 @@ export default function AthleteWorkspace() {
       {/* AFTER-TRAINING NOTES (NUTRI-1 PR 5b; docs/current/NUTRI1_PR5B_PLAN.md). One 1-5 tap and two short texts, all
           optional. Only the answers are here: Check Out saves first, then hands them over, and they are sent after it
           (useEndedSessionLogs). Nothing scores or judges an answer. Copy PROPOSED. */}
-      {recoverySeenByLineShows(isAdultAthlete) ? <p className="t-data" data-seen-by-line="check_out">{RECOVERY_SEEN_BY_CHECKOUT_LINE}</p> : null}
-      <fieldset className="space-y-[var(--s2)]">
-        <legend className="t-label mb-[var(--s2)]">{SESSION_QUALITY_QUESTION}</legend>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-[var(--s2)]">
-          {SESSION_QUALITY_LEVELS.map((level) => {
-            const selected = answeredQuality === level.value;
-            return (
-              <button
-                key={level.value}
-                type="button"
-                aria-label={`${SESSION_QUALITY_QUESTION} ${level.value}, ${level.label}`}
-                aria-pressed={selected}
-                disabled={isCheckingOut}
-                onClick={() => setPostSessionQuality(selected ? null : { sessionId: activeSessionRecord.sessionId, value: level.value })}
-                className={`btn btn--kiosk ${selected ? '' : 'btn--ghost'}`}
-              >
-                <span className="t-data">{level.value}</span> {level.label}
-              </button>
-            );
-          })}
-        </div>
-      </fieldset>
-      <label className="field block">
-        <span className="t-label">{FIRST_SLIP_QUESTION}</span>
-        <textarea
-          className="input"
-          value={answeredFirstSlip}
-          maxLength={SESSION_LOG_TEXT_MAX}
-          disabled={isCheckingOut}
-          onChange={(event) => setPostSessionFirstSlip({ sessionId: activeSessionRecord.sessionId, value: event.target.value })}
-        />
-      </label>
-      <label className="field block">
-        <span className="t-label">{NEXT_TIME_QUESTION}</span>
-        <textarea
-          className="input"
-          value={answeredNextTime}
-          maxLength={SESSION_LOG_TEXT_MAX}
-          disabled={isCheckingOut}
-          onChange={(event) => setPostSessionNextTime({ sessionId: activeSessionRecord.sessionId, value: event.target.value })}
-        />
-      </label>
+      <div className="space-y-[var(--s2)]" data-after-training-group>
+        {recoverySeenByLineShows(isAdultAthlete) ? <p className="t-data" data-seen-by-line="check_out">{RECOVERY_SEEN_BY_CHECKOUT_LINE}</p> : null}
+        <fieldset className="space-y-[var(--s2)]">
+          <legend className="t-label mb-[var(--s2)]">{SESSION_QUALITY_QUESTION}</legend>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-[var(--s2)]">
+            {SESSION_QUALITY_LEVELS.map((level) => {
+              const selected = answeredQuality === level.value;
+              return (
+                <button
+                  key={level.value}
+                  type="button"
+                  aria-label={`${SESSION_QUALITY_QUESTION} ${level.value}, ${level.label}`}
+                  aria-pressed={selected}
+                  disabled={isCheckingOut}
+                  onClick={() => setPostSessionQuality(selected ? null : { sessionId: activeSessionRecord.sessionId, value: level.value })}
+                  className={`btn btn--kiosk ${selected ? '' : 'btn--ghost'}`}
+                >
+                  <span className="t-data">{level.value}</span> {level.label}
+                </button>
+              );
+            })}
+          </div>
+        </fieldset>
+        <label className="field block">
+          <span className="t-label">{FIRST_SLIP_QUESTION}</span>
+          <textarea
+            className="input"
+            value={answeredFirstSlip}
+            maxLength={SESSION_LOG_TEXT_MAX}
+            disabled={isCheckingOut}
+            onChange={(event) => setPostSessionFirstSlip({ sessionId: activeSessionRecord.sessionId, value: event.target.value })}
+          />
+        </label>
+        <label className="field block">
+          <span className="t-label">{NEXT_TIME_QUESTION}</span>
+          <textarea
+            className="input"
+            value={answeredNextTime}
+            maxLength={SESSION_LOG_TEXT_MAX}
+            disabled={isCheckingOut}
+            onChange={(event) => setPostSessionNextTime({ sessionId: activeSessionRecord.sessionId, value: event.target.value })}
+          />
+        </label>
+      </div>
       {/* SESSION TYPE (Jason 2026-10-18). Optional, nothing
           selected until the athlete picks; only Check Out
           writes it. Copy PROPOSED. */}
