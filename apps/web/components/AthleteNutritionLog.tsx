@@ -91,7 +91,8 @@ function asIntakeDay(value: unknown): IntakeDay | null {
     if (row[key] !== undefined && !isText(row[key])) return null;
   }
   if (row.written_by !== 'athlete' && row.written_by !== 'staff') return null;
-  if (typeof row.written_at !== 'string' && !(row.written_at instanceof Date)) return null;
+  // A time that cannot be read would print "Corrected by your coach on " with no date: refuse the row instead.
+  if (typeof row.written_at !== 'string' || Number.isNaN(Date.parse(row.written_at))) return null;
   const wordsOf = (source: Record<string, unknown>): IntakeWords => {
     const text = (key: string): string | null => (typeof source[key] === 'string' ? (source[key] as string) : null);
     return {
@@ -301,6 +302,15 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
         setViewing(null);
         setFields(BLANK);
         setSavedLine(SAVED_LINE);
+      } else if (response.ok) {
+        // The server SAVED it but the answer cannot be read here (an older server, or a changed shape): say saved and read the days again, never "couldn't save",
+        // which would invite a retry that writes a second correction.
+        setFixing(null);
+        setOpening(false);
+        setViewing(null);
+        setFields(BLANK);
+        setSavedLine(SAVED_LINE);
+        readNow();
       } else {
         // The server's own words when it gave them (a refusal is written for the reader); else the generic line. What was typed stays.
         setSaveError(typeof payload?.error === 'string' && payload.error !== '' ? payload.error : SAVE_FAILED_LINE);
@@ -371,7 +381,7 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
         {saveError !== '' && <p className="t-data" role="alert">{saveError}</p>}
         {todayFormOpen ? form : todayRow ? (
           <div className="space-y-[var(--s3)]">
-            <SavedDay day={todayRow} />
+            <SavedDay key={todayRow.intake_id} day={todayRow} />
             <button type="button" className="btn btn--kiosk btn--ghost" onClick={() => openFix(todayRow)}>{FIX_LABEL}</button>
           </div>
         ) : null}
@@ -403,7 +413,7 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
             </div>
           ) : viewedRow ? (
             <div className="space-y-[var(--s3)]">
-              <SavedDay day={viewedRow} />
+              <SavedDay key={viewedRow.intake_id} day={viewedRow} />
               <button type="button" className="btn btn--kiosk btn--ghost" onClick={() => openFix(viewedRow)}>{FIX_LABEL}</button>
             </div>
           ) : null}

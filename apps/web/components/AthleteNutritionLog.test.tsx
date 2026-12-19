@@ -226,6 +226,42 @@ test('a day a COACH wrote says "Corrected by your coach on <date>", and "See wha
   expect(screen.queryByTestId('what-you-wrote')).toBeNull();
 });
 
+test('"See what you wrote" does not stay open on a different day: opening another earlier day shows it closed', async () => {
+  const own = { intake_before: 'My words', intake_during: null, intake_after: null, hydration_note: null, tolerance_note: null, body_mass_coach_note: null };
+  routes([
+    row('s-1', dayBefore(1), { intake_before: 'Coach A', written_by: 'staff', athlete_version: own }),
+    row('s-2', dayBefore(2), { intake_before: 'Coach B', written_by: 'staff', athlete_version: own }),
+  ]);
+  await ready(<AthleteNutritionLog isAdult />);
+  const days = () => within(screen.getByText('Earlier days').parentElement as HTMLElement).getAllByRole('button');
+  fireEvent.click(days()[0]);
+  fireEvent.click(screen.getByRole('button', { name: 'See what you wrote' }));
+  expect(screen.getByTestId('what-you-wrote')).toBeTruthy();
+  fireEvent.click(days()[1]);
+  expect(screen.queryByTestId('what-you-wrote')).toBeNull();
+  expect(screen.getByRole('button', { name: 'See what you wrote' })).toBeTruthy();
+});
+
+test('a save the server accepted but whose answer cannot be read says Saved and reads again, never "Couldn\'t save"', async () => {
+  let gets = 0;
+  fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') return respond(200, { day: { intake_id: 'i-1' } });
+    gets += 1;
+    return respond(200, { days: gets === 1 ? [] : [row('i-1', TODAY, { intake_before: 'Toast' })], more: false });
+  });
+  await ready(<AthleteNutritionLog isAdult />);
+  fireEvent.change(box('intake_before'), { target: { value: 'Toast' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: SAVE_LABEL })); });
+  expect(await screen.findByText(`${INTAKE_BOX_LABELS.intake_before}: Toast`)).toBeTruthy();
+  expect(screen.queryByText('Couldn\'t save. Try again.')).toBeNull();
+});
+
+test('a day whose written time cannot be read is refused, never shown with an empty date', async () => {
+  fetchMock.mockImplementation(async () => respond(200, { days: [row('b-1', TODAY, { written_by: 'staff', written_at: 'soon' })], more: false }));
+  render(<AthleteNutritionLog isAdult />);
+  expect(await screen.findByText('Couldn\'t load your food and fluid log.')).toBeTruthy();
+});
+
 test('a coach-written day with nothing of the athlete\'s before it says so but offers no "See what you wrote"; an athlete-written day never says "Corrected"', async () => {
   routes([row('c-1', TODAY, { intake_before: 'Coach first', written_by: 'staff' }), row('a-1', dayBefore(1), { intake_during: 'Mine' })]);
   await ready(<AthleteNutritionLog isAdult />);
