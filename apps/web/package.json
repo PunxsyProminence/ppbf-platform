@@ -779,6 +779,7 @@
     "test:migrations:athlete-nutrition-log-routes": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/athleteNutritionLogRoutes.pg.test.ts --testTimeout=180000",
     "test:migrations:coach-nutrition-log-routes": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/coachNutritionLogRoutes.pg.test.ts --testTimeout=180000",
     "test:migrations:athlete-session-log-routes": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/athleteSessionLogRoutes.pg.test.ts --testTimeout=180000",
+    "test:migrations:athlete-recovery-parent-read": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/athleteRecoveryParentRead.pg.test.ts --testTimeout=180000",
     "test:migrations:video-sessions": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/videoSessionsMigration.pg.test.ts --testTimeout=180000",
     "test:migrations:video-scan": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/videoScanPromotion.pg.test.ts --testTimeout=180000",
     "test:migrations:video-archive": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/videoArchive.pg.test.ts --testTimeout=180000",

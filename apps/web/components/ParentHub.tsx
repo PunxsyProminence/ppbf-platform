@@ -10,6 +10,7 @@ import ParentProgressSummary, { type SupportTasks } from './ParentProgressSummar
 import ParentAssignmentList from './ParentAssignmentList';
 import ParentFamilyThreads, { useParentFamilyThreads } from './ParentFamilyThreads';
 import ParentObservations from './ParentObservations';
+import ParentRecoveryCard from './ParentRecoveryCard';
 import Chalkboard from './Chalkboard';
 import FightCard from './FightCard';
 import OnTheFloorFamilyLine from './OnTheFloorFamilyLine';
@@ -1732,6 +1733,10 @@ export default function ParentHub() {
                   )}
                 </div>
               )}
+
+              {/* A youth's sleep and recovery notes, read only (NUTRI-1 PR 11b; OD-2026-12-16-005 ruling 2). Keyed by
+                  the child, draws nothing for an adult child or when there is nothing to show. */}
+              {activeChildId && <ParentRecoveryCard athleteId={activeChildId} />}
 
               {/* The paper version. Scoped to the child currently selected, and
                   the print route re-checks the guardian link server-side before

@@ -27,6 +27,8 @@
 // board." Nothing here feeds getReadinessLevel, and the anchors are written as
 // plain descriptions rather than as verdicts for that reason.
 
+import { FATIGUE_ANCHORS } from './fatigueAnchors';
+
 /** Which end of a scale is the good end. Recorded, never inferred. */
 export type WellnessDirection = 'higher_is_better' | 'higher_is_worse';
 
@@ -120,7 +122,7 @@ export const WELLNESS_SCALES: readonly WellnessScale[] = [
     // band, target or warning reads it, and it does not feed the baseline.
     key: 'fatigue',
     question: 'How tired do you feel?',
-    anchors: ['Not tired', 'A little tired', 'Tired', 'Very tired', 'Exhausted'],
+    anchors: FATIGUE_ANCHORS,
     direction: 'higher_is_worse',
   },
 ];

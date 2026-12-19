@@ -121,6 +121,8 @@ export const PG_SUITE_DEPENDENCIES = [
   // Who may have an email alert switch; emailAlertSwitches.pg.test.ts reaches it through emailAlertSwitches.ts (lane W4-1, EM-1b).
   'apps/web/src/shared/emailAlerts.ts',
   'apps/web/src/shared/enjoyment.ts',
+  // The fatigue words; wellnessScales.ts imports it, so the check-in pg suites reach it (NUTRI-1 PR 11b).
+  'apps/web/src/shared/fatigueAnchors.ts',
   // The food and supplements log's limits; athleteNutritionLogs.ts imports it, so its pg suite reaches it (NUTRI-1 PR 7).
   'apps/web/src/shared/nutritionLogLimits.ts',
   'apps/web/src/shared/organizationProfile.ts',
