@@ -213,10 +213,10 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
       loadedOnce.current = true;
       setRead({ state: 'ready', days: days as IntakeDay[], more: payload.more === true });
       if (conflictDay.current !== null) {
-        const newest = (days as IntakeDay[]).find((day) => day.logged_on === conflictDay.current) ?? null;
+        const winner = (days as IntakeDay[]).find((day) => day.logged_on === conflictDay.current) ?? null;
         conflictDay.current = null;
-        if (newest) {
-          setFixing(newest);
+        if (winner) {
+          setFixing(winner);
           setOpening(true);
         }
       }
@@ -254,6 +254,7 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
   const todayFormOpen = !fixingEarlier && (opening || todayRow === null);
 
   const openFix = (day: IntakeDay) => {
+    conflictDay.current = null;
     setFixing(day);
     setOpening(true);
     setFields(fieldsOf(day));
@@ -261,6 +262,8 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
     setSavedLine('');
   };
   const closeForm = () => {
+    // A re-point still waiting for a read must not pop the form open again, empty, after Cancel.
+    conflictDay.current = null;
     setFixing(null);
     setOpening(false);
     setFields(BLANK);

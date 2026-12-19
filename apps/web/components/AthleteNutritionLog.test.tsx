@@ -331,6 +331,28 @@ test('409 on a FIX of a row since replaced (a coach or another device): the next
   expect(posts[1]).toEqual({ intake_before: 'Porridge and eggs', corrects_intake_id: 'i-2' });
 });
 
+test('Cancel after a 409 whose re-read failed: a later read does not pop the form open again, empty', async () => {
+  let failReads = false;
+  fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') { failReads = true; return respond(409, { error: 'This day was already corrected. Reload it and correct the newest one.' }); }
+    return failReads ? respond(500, {}) : respond(200, { days: [row('i-1', TODAY, { intake_before: 'Porridge' })], more: false });
+  });
+  await ready(<AthleteNutritionLog isAdult />);
+  fireEvent.click(screen.getByRole('button', { name: FIX_LABEL }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: SAVE_LABEL })); });
+  await screen.findByRole('alert');
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  failReads = false;
+  // Past the hook's one-second return gap, so the return event starts a real read.
+  const realNow = Date.now();
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(realNow + 10_000);
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  clock.mockRestore();
+  await act(async () => { await Promise.resolve(); });
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(screen.getByRole('button', { name: FIX_LABEL })).toBeTruthy();
+});
+
 test('two taps on Save in one moment send ONE request', async () => {
   const posts: unknown[] = [];
   fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
