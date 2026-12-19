@@ -189,7 +189,7 @@ export function mealPlanShapeError(input: MealPlanInput): string | null {
 }
 
 /** The actor's role HERE, from its active membership in this organization (not the account's home role). */
-async function targetRoleInOrganization(actor: ActorIdentity): Promise<NutritionTargetRole | null> {
+export async function targetRoleInOrganization(actor: ActorIdentity): Promise<NutritionTargetRole | null> {
   if (!(NUTRITION_TARGET_ROLES as readonly string[]).includes(actor.role)) return null;
   const membership = await queryOne<{ role: NutritionTargetRole }>(
     `select om.role
@@ -206,7 +206,7 @@ async function targetRoleInOrganization(actor: ActorIdentity): Promise<Nutrition
  * refusals ("Forbidden: ...") become this refusal; any other failure (the database down, a timeout) is rethrown, so an outage is never
  * reported to a coach as "you may not see this child's plan".
  */
-async function assertTargetAccess(actor: ActorIdentity, athleteId: string): Promise<NutritionTargetRole> {
+export async function assertTargetAccess(actor: ActorIdentity, athleteId: string): Promise<NutritionTargetRole> {
   const role = await targetRoleInOrganization(actor);
   if (role) {
     try {
