@@ -43,10 +43,12 @@ export const MAY_NAME_THE_TARGET_AND_PLAN_TABLES = new Set([
   'apps/web/src/server/pilot/athleteNutritionTargetRoutes.pg.test.ts',
 ]);
 
-/** The only files that may import athleteNutritionTargets.ts (NUTRI-2 N2-6a): the one gated coach route and the module's own unit test. N2-8a and N2-10 widen it on purpose. */
+/** The only files that may import athleteNutritionTargets.ts (NUTRI-2 N2-6a): the one gated coach route, the module's own unit test and the role-check guard that names its path. N2-8a and N2-10 widen it on purpose. */
 export const MAY_IMPORT_THE_TARGETS_MODULE = new Set([
   'apps/web/app/api/pilot/coach/athlete-nutrition-targets/route.ts',
   'apps/web/src/server/pilot/athleteNutritionTargets.test.ts',
+  // Names the module's path as a string in its list of exact role checks; imports nothing from it.
+  'apps/web/src/server/pilot/requireRoleAlias.test.ts',
 ]);
 // Any quote style, an optional source extension: relative, the @/ alias, require, jest.mock, import().
 const MODULE_IMPORT = /['"`][^'"`\n]*\/athleteNutritionTargets(?:\.[cm]?[jt]sx?)?['"`]/;
