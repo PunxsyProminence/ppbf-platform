@@ -19537,5 +19537,35 @@
         "coach"
       ]
     }
+  },
+  {
+    "id": "app/api/pilot/nutrition-information/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/nutrition-information",
+    "gate": "requirePrincipal + requireRole(athlete, coach, organization_admin, admin)",
+    "rolesAdmitted": [
+      "athlete",
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": false,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "The Long Road nutrition information (NUTRI-1 PR 9 route, lane S1): the supplement table (five columns, from the same training-track row the dose check reads, so the two cannot disagree; a code and no table when that reading is unavailable), the evidence note (the lines before the stored pipe table) and the anti-doping text, one copy each with source LR-160. Read-only content for the caller's own organization (the organization comes from the sign-in, the request names nothing); no athlete data, no body mass, nothing calculated. A missing or unrecognised text is a code, never a guess; each part fails alone.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,athlete,coach,organization_admin"
+      ]
+    }
   }
 ]
