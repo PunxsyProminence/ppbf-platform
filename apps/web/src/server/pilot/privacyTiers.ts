@@ -369,12 +369,16 @@ const ATHLETE_MEAL_PLAN_TIER: FieldTierEntry = {
  */
 const ATHLETE_SLEEP_TARGET_TIER: FieldTierEntry = {
   tier: 'athlete_record',
-  enforcedBy: ['nutritionTargetsNoReaderYet.test.ts#MAY_NAME_THE_SLEEP_TABLE'],
+  enforcedBy: [
+    'nutritionTargetsNoReaderYet.test.ts#MAY_NAME_THE_TARGET_AND_PLAN_TABLES',
+    'athleteNutritionTargets.ts#assertTargetAccess',
+  ],
   note:
     'A coach-set sleep target for one athlete as hours a night (min and max), with its source and reason. Health data of a possibly minor athlete. '
-    + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its runner, its suite and this registry '
-    + 'names the table. The reader and writer (plan PRs N2-6a and N2-6b) go through requireRole and assertActorCanAccessAthlete and must '
-    + 'name their gate here when they land; NO PARENT READ PATH: parents do not read a sleep target or sleep alerts (NUTRI-2 section 3; they do not read sleep hours, OD-2026-12-16-005 ruling 2). '
+    + 'READ AND WRITTEN ONLY BY athleteNutritionTargets.ts (NUTRI-2 N2-6b): the guard named here fails if any other file names the sleep-target table. '
+    + 'Its gate is assertTargetAccess: an active coach, organization_admin or admin membership in this organization plus assertActorCanAccessAthlete, one refusal message '
+    + 'for every refusal; reached only through /api/pilot/coach/athlete-nutrition-targets (requireRole first). Athletes, guardians, volunteers, board and platform owner get nothing from it. '
+    + 'NO PARENT READ PATH: parents do not read a sleep target or sleep alerts (NUTRI-2 section 3; they do not read sleep hours, OD-2026-12-16-005 ruling 2). '
     + 'Append-only: the newest row (the *_seq column) is in force; a change or a clear is a new row. Deleted with the athlete (ON DELETE CASCADE). '
     + 'Coach-set (OD-2026-12-19-001: the owner built targets into the app); typing-slip bounds only, not policy.'
 };

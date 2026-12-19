@@ -1,12 +1,17 @@
 import {
+  isSleepTargetSet,
   isTargetSet,
   mealPlanTiming,
   mealPlanShapeError,
   NUTRITION_TARGET_KINDS,
   nutritionTargetShapeError,
+  SLEEP_SOURCE_KEY,
+  sleepTargetShapeError,
   TARGET_SOURCE_KEY,
   type NutritionTargetInput,
   type NutritionTargetRow,
+  type SleepTargetInput,
+  type SleepTargetRow,
 } from './athleteNutritionTargets';
 
 const target = (over: Partial<NutritionTargetInput> = {}): NutritionTargetInput => ({
@@ -97,5 +102,41 @@ describe('a plan reads as ended or not started by the gym\'s day, not the UTC da
   it('an open-ended plan never ends, and no plan has neither flag', () => {
     expect(mealPlanTiming(plan('2020-01-01', null), new Date('2030-01-01T12:00:00Z'))).toEqual({ ended: false, notStarted: false });
     expect(mealPlanTiming(null, new Date())).toEqual({ ended: false, notStarted: false });
+  });
+});
+
+describe('a coach\'s sleep target is checked before anything is written', () => {
+  const sleep = (over: Partial<SleepTargetInput> = {}): SleepTargetInput => ({ minHours: 8, maxHours: 10, reason: 'Off-season', ...over });
+  it('accepts a band, its edges, one decimal place and a clear (both null), each with a reason', () => {
+    expect(sleepTargetShapeError(sleep())).toBeNull();
+    expect(sleepTargetShapeError(sleep({ minHours: 0, maxHours: 24 }))).toBeNull();
+    expect(sleepTargetShapeError(sleep({ minHours: 7.5, maxHours: 7.5 }))).toBeNull();
+    expect(sleepTargetShapeError(sleep({ minHours: null, maxHours: null, reason: 'Season over' }))).toBeNull();
+  });
+  it('refuses one hour without the other, typing slips, a low above the high, and a missing reason', () => {
+    const bad: Array<[string, Partial<SleepTargetInput>]> = [
+      ['only a low', { maxHours: null }],
+      ['only a high', { minHours: null }],
+      ['negative', { minHours: -1 }],
+      ['over 24', { maxHours: 24.5 }],
+      ['two decimals', { minHours: 7.25 }],
+      ['NaN', { minHours: Number.NaN }],
+      ['infinite', { maxHours: Number.POSITIVE_INFINITY }],
+      ['low above high', { minHours: 10, maxHours: 8 }],
+      ['no reason', { reason: '' }],
+      ['blank reason', { reason: '   ' }],
+      ['reason too long', { reason: 'r'.repeat(501) }],
+    ];
+    for (const [label, over] of bad) expect({ label, error: sleepTargetShapeError(sleep(over)) }).toEqual({ label, error: expect.any(String) });
+    expect(sleepTargetShapeError(sleep({ minHours: null, maxHours: null, reason: '' }))).toBe('a reason is required');
+  });
+  it('a cleared row sets nothing, and the source key is always the coach', () => {
+    const row = (min: number | null, max: number | null): SleepTargetRow => ({
+      target_id: 't', athlete_id: 'a', min_hours: min, max_hours: max, source_key: 'coach', reason: 'r', set_by_account_id: 'c', set_by_role: 'coach', set_at: '2026-12-19T00:00:00Z',
+    });
+    expect(isSleepTargetSet(row(8, 10))).toBe(true);
+    expect(isSleepTargetSet(row(null, null))).toBe(false);
+    expect(isSleepTargetSet(null)).toBe(false);
+    expect(SLEEP_SOURCE_KEY).toBe('coach');
   });
 });
