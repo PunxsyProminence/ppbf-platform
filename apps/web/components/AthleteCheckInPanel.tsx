@@ -19,6 +19,7 @@ import {
 import { formatGymDateNumeric, gymDayIso } from '@/src/lib/gymTime';
 
 import { BodyMassEntryList, parseBodyMassEntries, postBodyMassCorrection, type BodyMassEntryView } from './BodyMassCorrection';
+import { RECOVERY_SEEN_BY_FIELD_LINE } from '@/src/shared/recoverySeenByLines';
 import SleepTrend from './SleepTrend';
 import { useRereadOnReturn } from './useRereadOnReturn';
 
@@ -86,6 +87,8 @@ interface Props {
       without it, loadError is a fact (no athlete record), not a failure. */
   onRetry?: () => void;
   onSaved: (row: AthleteCheckInRecord) => void;
+  /** Shows the "who can see this" line beside the two answers a parent can read (sleep opportunity, fatigue). */
+  showSeenByLine?: boolean;
   /** What was entered and not yet saved, from the last time this form was on
       screen; read once, when the form mounts. The workspace holds it: Report
       pain on this tab opens the Dashboard, which unmounts the form, and the
@@ -216,7 +219,7 @@ function StoredAnswers({ record }: { record: AthleteCheckInRecord }) {
 }
 
 export default function AthleteCheckInPanel({
-  today, recent, loading, loadError, onRetry, onSaved, readDraft, onDraftChange,
+  today, recent, loading, loadError, onRetry, onSaved, readDraft, onDraftChange, showSeenByLine = false,
 }: Props) {
   // An unsent draft from an earlier gym day is not today's (3B-F4): it is not
   // put back, and the athlete is told it was for yesterday.
@@ -817,6 +820,7 @@ export default function AthleteCheckInPanel({
                     onChange={(event) => setSleepOpportunityHours(event.target.value)}
                     className="input input--kiosk"
                   />
+                  {showSeenByLine ? <p className="t-data" data-seen-by-line="sleep_opportunity">{RECOVERY_SEEN_BY_FIELD_LINE}</p> : null}
                 </div>
 
                 <div className="space-y-[var(--s2)]">
@@ -851,12 +855,25 @@ export default function AthleteCheckInPanel({
                 </div>
 
                 {EXTENDED_SCALES.map((scale) => (
-                  <ScaleQuestion
-                    key={scale.key}
-                    scale={scale}
-                    value={answers[scale.key]}
-                    onPick={pick(scale.key)}
-                  />
+                  scale.key === 'fatigue' && showSeenByLine ? (
+                    // The line belongs to THIS answer only: one wrapper holds the question and its line, with a
+                    // small gap between them, so it cannot read as belonging to the question that follows.
+                    <div key={scale.key} className="space-y-[var(--s2)]" data-seen-by-group="fatigue">
+                      <ScaleQuestion
+                        scale={scale}
+                        value={answers[scale.key]}
+                        onPick={pick(scale.key)}
+                      />
+                      <p className="t-data" data-seen-by-line="fatigue">{RECOVERY_SEEN_BY_FIELD_LINE}</p>
+                    </div>
+                  ) : (
+                    <ScaleQuestion
+                      key={scale.key}
+                      scale={scale}
+                      value={answers[scale.key]}
+                      onPick={pick(scale.key)}
+                    />
+                  )
                 ))}
 
                 <div className="space-y-[var(--s2)]">

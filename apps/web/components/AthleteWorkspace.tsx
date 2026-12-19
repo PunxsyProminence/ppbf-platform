@@ -13,6 +13,16 @@ import AthleteCheckInPanel, { type AthleteCheckInDraft, type AthleteCheckInRecor
 import AthleteCyclePanel from './AthleteCyclePanel';
 import AthleteMediaConsentPanel from './AthleteMediaConsentPanel';
 import { ENJOYMENT_LEVELS, ENJOYMENT_QUESTION, type EnjoymentLevel, enjoymentLabel } from '@/src/shared/enjoyment';
+import {
+  FIRST_SLIP_QUESTION,
+  NEXT_TIME_QUESTION,
+  SESSION_LOG_TEXT_MAX,
+  SESSION_QUALITY_LEVELS,
+  SESSION_QUALITY_QUESTION,
+} from '@/src/shared/sessionLogScale';
+import AfterTrainingLog from './AfterTrainingLog';
+import { RECOVERY_SEEN_BY_CHECKOUT_LINE, recoverySeenByLineShows } from '@/src/shared/recoverySeenByLines';
+import { useEndedSessionLogs } from './useEndedSessionLogs';
 import { PAIN_NOTE_MAX } from '@/src/shared/painNote';
 import { SESSION_TYPES, SESSION_TYPE_QUESTION, type SessionType } from '@/src/shared/sessionTypes';
 import SparringSymptomCheck from './SparringSymptomCheck';
@@ -1588,6 +1598,12 @@ export default function AthleteWorkspace() {
   const [postSessionType, setPostSessionType] = useState<{ sessionId: string; value: SessionType } | null>(null);
   // The enjoyment tap (OD-2026-10-17-026 (a)), keyed to the session the same way.
   const [postSessionEnjoyment, setPostSessionEnjoyment] = useState<{ sessionId: string; value: EnjoymentLevel } | null>(null);
+  // The after-training notes (NUTRI-1 PR 5b): a 1-5 tap and two short texts, all optional, keyed to the session the same way.
+  // They are only ANSWERS here; the check-out hands them over after it has saved and useEndedSessionLogs sends them.
+  const [postSessionQuality, setPostSessionQuality] = useState<{ sessionId: string; value: number } | null>(null);
+  const [postSessionFirstSlip, setPostSessionFirstSlip] = useState<{ sessionId: string; value: string } | null>(null);
+  const [postSessionNextTime, setPostSessionNextTime] = useState<{ sessionId: string; value: string } | null>(null);
+  const endedLogs = useEndedSessionLogs();
   // A refused End training, said under the button too (lane U3 B4, Q2 A):
   // it sits far from the foot-of-page message now. Keyed the same way.
   const [checkOutFailure, setCheckOutFailure] = useState<{ sessionId: string; text: string } | null>(null);
@@ -1788,6 +1804,18 @@ export default function AthleteWorkspace() {
     && postSessionEnjoyment.sessionId === activeSessionRecord.sessionId
     ? postSessionEnjoyment.value
     : null;
+  const answeredQuality = postSessionQuality !== null && activeSessionRecord !== null
+    && postSessionQuality.sessionId === activeSessionRecord.sessionId
+    ? postSessionQuality.value
+    : null;
+  const answeredFirstSlip = postSessionFirstSlip !== null && activeSessionRecord !== null
+    && postSessionFirstSlip.sessionId === activeSessionRecord.sessionId
+    ? postSessionFirstSlip.value
+    : '';
+  const answeredNextTime = postSessionNextTime !== null && activeSessionRecord !== null
+    && postSessionNextTime.sessionId === activeSessionRecord.sessionId
+    ? postSessionNextTime.value
+    : '';
   const minutesDraft = postSessionMinutesDraft !== null && activeSessionRecord !== null
     && postSessionMinutesDraft.sessionId === activeSessionRecord.sessionId
     ? postSessionMinutesDraft.draft
@@ -3074,6 +3102,8 @@ export default function AthleteWorkspace() {
     const rpe = answeredEffort;
     const sessionType = answeredSessionType;
     const enjoyment = answeredEnjoyment;
+    // The after-training notes are captured at the press too, like the answers above, never read from state after the awaits.
+    const afterTrainingAnswers = { quality: answeredQuality, firstSlip: answeredFirstSlip, nextTime: answeredNextTime };
     // An invalid minutes entry holds check-out (the button is disabled too);
     // a typed answer is never thrown away in favour of "not recorded".
     if (parsedMinutes.status === 'invalid') {
@@ -3161,6 +3191,10 @@ export default function AthleteWorkspace() {
         throw new SaveRefusal(payload.error || '');
       }
 
+      // NUTRI-1 PR 5b: the check-out has saved. Hand the after-training notes over, FIRST and synchronously (nothing
+      // awaited, nothing that can throw): the re-reads below sit in the same try as the "did not take" catch, and a
+      // throw there must neither skip the notes nor make a saved check-out look unsaved. The hook sends them.
+      endedLogs.handOver(record.sessionId, afterTrainingAnswers);
       setActiveSessionRecord(null);
       setCheckInNotes('');
       setNotesSaveState('idle');
@@ -3169,6 +3203,9 @@ export default function AthleteWorkspace() {
       setPostSessionEffort(null);
       setPostSessionType(null);
       setPostSessionEnjoyment(null);
+      setPostSessionQuality(null);
+      setPostSessionFirstSlip(null);
+      setPostSessionNextTime(null);
       setAfterSparringCheck(sessionType === 'sparring');
       setPostSessionMinutesDraft(null);
       const effortLine = rpe === null ? '' : ` Your effort, ${rpe} of 10, is on it too.`;
@@ -3618,6 +3655,22 @@ export default function AthleteWorkspace() {
   const afterSparring = athleteIdentityState === 'resolved' && storedSessionLoad === 'loaded' && !activeSessionRecord
     ? <SparringSymptomCheck context="after_sparring" justCheckedOut={afterSparringCheck} showLogLink={!tabletMarked} />
     : null;
+  // The after-training notes of sessions already ended (NUTRI-1 PR 5b). Rendered from the hook's entries, so a tab
+  // switch or a new check-in never loses a card or its words; the cards are only views.
+  const afterTrainingCards = endedLogs.entries.length > 0 ? (
+    <div className="space-y-[var(--s4)]">
+      {endedLogs.entries.map((entry) => (
+        <AfterTrainingLog
+          key={entry.sessionId}
+          entry={entry}
+          onEdit={endedLogs.edit}
+          onSend={endedLogs.send}
+          onClose={endedLogs.close}
+          showSeenByLine={recoverySeenByLineShows(isAdultAthlete)}
+        />
+      ))}
+    </div>
+  ) : null;
   const endTraining = athleteIdentityState === 'resolved' && storedSessionLoad === 'loaded' && activeSessionRecord ? (
     <EndTrainingControl failure={shownCheckOutFailure ?? shownCheckOutHold} note={heldClosedByApp ? CLOSED_BY_APP_LINE : null}>
       {/* POST-SESSION EFFORT (A-FIN-05). Eleven choices, 0 to 10,
@@ -3704,6 +3757,53 @@ export default function AthleteWorkspace() {
           </button>
         )}
       </fieldset>
+      {/* AFTER-TRAINING NOTES (NUTRI-1 PR 5b; docs/current/NUTRI1_PR5B_PLAN.md). One 1-5 tap and two short texts, all
+          optional. Only the answers are here: Check Out saves first, then hands them over, and they are sent after it
+          (useEndedSessionLogs). Nothing scores or judges an answer. Copy PROPOSED. */}
+      <div className="space-y-[var(--s2)]" data-after-training-group>
+        {recoverySeenByLineShows(isAdultAthlete) ? <p className="t-data" data-seen-by-line="check_out">{RECOVERY_SEEN_BY_CHECKOUT_LINE}</p> : null}
+        <fieldset className="space-y-[var(--s2)]">
+          <legend className="t-label mb-[var(--s2)]">{SESSION_QUALITY_QUESTION}</legend>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-[var(--s2)]">
+            {SESSION_QUALITY_LEVELS.map((level) => {
+              const selected = answeredQuality === level.value;
+              return (
+                <button
+                  key={level.value}
+                  type="button"
+                  aria-label={`${SESSION_QUALITY_QUESTION} ${level.value}, ${level.label}`}
+                  aria-pressed={selected}
+                  disabled={isCheckingOut}
+                  onClick={() => setPostSessionQuality(selected ? null : { sessionId: activeSessionRecord.sessionId, value: level.value })}
+                  className={`btn btn--kiosk ${selected ? '' : 'btn--ghost'}`}
+                >
+                  <span className="t-data">{level.value}</span> {level.label}
+                </button>
+              );
+            })}
+          </div>
+        </fieldset>
+        <label className="field block">
+          <span className="t-label">{FIRST_SLIP_QUESTION}</span>
+          <textarea
+            className="input"
+            value={answeredFirstSlip}
+            maxLength={SESSION_LOG_TEXT_MAX}
+            disabled={isCheckingOut}
+            onChange={(event) => setPostSessionFirstSlip({ sessionId: activeSessionRecord.sessionId, value: event.target.value })}
+          />
+        </label>
+        <label className="field block">
+          <span className="t-label">{NEXT_TIME_QUESTION}</span>
+          <textarea
+            className="input"
+            value={answeredNextTime}
+            maxLength={SESSION_LOG_TEXT_MAX}
+            disabled={isCheckingOut}
+            onChange={(event) => setPostSessionNextTime({ sessionId: activeSessionRecord.sessionId, value: event.target.value })}
+          />
+        </label>
+      </div>
       {/* SESSION TYPE (Jason 2026-10-18). Optional, nothing
           selected until the athlete picks; only Check Out
           writes it. Copy PROPOSED. */}
@@ -3841,6 +3941,7 @@ export default function AthleteWorkspace() {
       loading={checkInLoading}
       loadError={checkInLoadError}
       onRetry={backendAthleteId ? () => void loadCheckIn() : undefined}
+      showSeenByLine={recoverySeenByLineShows(isAdultAthlete)}
       readDraft={readCheckInDraft}
       onDraftChange={rememberCheckInDraft}
       onSaved={(row) => {
@@ -3937,7 +4038,7 @@ export default function AthleteWorkspace() {
             afterPain={<><TrainingHoldBanner onRead={setHoldRead} /><MedicalRestrictionNotice hold={holdRead} /></>}
             beforeTraining={arrivalOrder ? <><AthleteArrivalSteps done={arrivalDone} />{imHere}{checkInPanel}</> : undefined}
             endTraining={endTraining}
-            afterEnd={afterSparring}
+            afterEnd={afterTrainingCards ? <>{afterSparring}{afterTrainingCards}</> : afterSparring}
             checkInLineRef={cornerLineRef}
             tabletArrival={tabletArrival}
           />
@@ -4602,6 +4703,11 @@ export default function AthleteWorkspace() {
           {activeTab === 'athlete-floor' && afterSparring ? (
             <div className={`${PANEL_RAISED} panel-settle empty:hidden`} data-section="after-sparring">
               {afterSparring}
+            </div>
+          ) : null}
+          {activeTab === 'athlete-floor' && afterTrainingCards ? (
+            <div className={`${PANEL_RAISED} panel-settle`} data-section="after-training">
+              {afterTrainingCards}
             </div>
           ) : null}
 
