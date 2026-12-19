@@ -779,6 +779,7 @@
     "test:migrations:athlete-nutrition-intake": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/athleteNutritionIntake.pg.test.ts --testTimeout=180000",
     "test:migrations:athlete-nutrition-targets": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/athleteNutritionTargets.pg.test.ts --testTimeout=180000",
     "test:migrations:athlete-nutrition-target-routes": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/athleteNutritionTargetRoutes.pg.test.ts --testTimeout=180000",
+    "test:migrations:long-road-supplement-table": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/longRoadSupplementTable.pg.test.ts --testTimeout=180000",
     "test:migrations:athlete-dose-amount-routes": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/athleteDoseAmountsRoutes.pg.test.ts --testTimeout=180000",
     "test:migrations:athlete-intake-amount-routes": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/athleteIntakeAmountsRoutes.pg.test.ts --testTimeout=180000",
     "test:migrations:athlete-dose-range-routes": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/athleteDoseRangesRoutes.pg.test.ts --testTimeout=180000",
