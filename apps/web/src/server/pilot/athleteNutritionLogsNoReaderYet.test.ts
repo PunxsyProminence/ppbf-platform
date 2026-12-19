@@ -5,7 +5,7 @@
  * NUTRI-1 PRs 6a and 6b (docs/current/NUTRI1_PR6_10_PLAN.md) created pilot.athlete_supplement_uses and
  * pilot.athlete_intake_logs with no reader, and this guard said so. PR 7 widened the lists on
  * purpose, in review: the one module that reads and writes both tables (athleteNutritionLogs.ts) and
- * its real-database suite now name them, only the two athlete routes may import the module, and the
+ * its real-database suite now name them, only the four gated routes may import the module, and the
  * registry entries name the real gates. Any other file that names a table or imports the module
  * fails here: a route, an export, a research or SHADOW job, a board or wall query, a readiness, hold
  * or formula module (plan section 7), the Long Road information (PR 9 has its own route), a parent
@@ -37,17 +37,22 @@ export const MAY_NAME_THE_TABLES = new Set([
   // NUTRI-1 PR 7: the one reader and writer of both tables, and its real-database suite.
   'apps/web/src/server/pilot/athleteNutritionLogs.ts',
   'apps/web/src/server/pilot/athleteNutritionLogRoutes.pg.test.ts',
+  'apps/web/src/server/pilot/coachNutritionLogRoutes.pg.test.ts',
   'apps/web/src/server/pilot/athleteNutritionLogsNoReaderYet.test.ts',
   'apps/web/src/server/pilot/privacyTiers.ts',
   'apps/web/src/server/pilot/privacyTiers.test.ts',
   'apps/web/src/server/pilot/profileIdentity.privacy.test.ts',
 ]);
 
-/** The only files that may import athleteNutritionLogs.ts (NUTRI-1 PR 7): the two gated athlete routes and the module's own tests. */
+/** The only files that may import athleteNutritionLogs.ts (NUTRI-1 PRs 7 and 8): the two athlete routes, the two staff routes and the module's own tests. */
 export const MAY_IMPORT_THE_MODULE = new Set([
   'apps/web/app/api/pilot/athlete/supplements/route.ts',
   'apps/web/app/api/pilot/athlete/intake-log/route.ts',
+  // NUTRI-1 PR 8: the staff read and the coach's correction.
+  'apps/web/app/api/pilot/coach/athlete-supplements/route.ts',
+  'apps/web/app/api/pilot/coach/athlete-intake-logs/route.ts',
   'apps/web/src/server/pilot/athleteNutritionLogs.test.ts',
+  'apps/web/src/server/pilot/coachNutritionLogRoutes.pg.test.ts',
 ]);
 // Any quote style, an optional source extension: relative, the @/ alias, require, jest.mock, import().
 const MODULE_IMPORT = /['"`][^'"`\n]*\/athleteNutritionLogs(?:\.[cm]?[jt]sx?)?['"`]/;
@@ -77,7 +82,7 @@ describe('the food and supplements log tables have no reader yet', () => {
     expect([...MAY_NAME_THE_TABLES].filter((file) => !naming.includes(file))).toEqual([]);
   });
 
-  it('the module is imported only by the two gated athlete routes and the tests', () => {
+  it('the module is imported only by the four gated routes and the tests', () => {
     // This file names the module's path in its own lists; it imports nothing from it.
     const importing = files
       .filter((file) => file !== 'apps/web/src/server/pilot/athleteNutritionLogsNoReaderYet.test.ts')
