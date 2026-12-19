@@ -44,6 +44,8 @@ export const MAY_IMPORT_THE_DOSE_AMOUNTS_MODULE = new Set([
   'apps/web/src/server/pilot/athleteDoseAmounts.test.ts',
   // Names the module's path as a string in its list of files that may import the targets module; imports nothing from it.
   'apps/web/src/server/pilot/nutritionTargetsNoReaderYet.test.ts',
+  // Names the module's path as a string in its list of files that may name the supplement-uses table; imports nothing from it.
+  'apps/web/src/server/pilot/athleteNutritionLogsNoReaderYet.test.ts',
 ]);
 const DOSE_MODULE_IMPORT = /['"`][^'"`\n]*\/athleteDoseAmounts(?:\.[cm]?[jt]sx?)?['"`]/;
 
