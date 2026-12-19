@@ -30,7 +30,7 @@ import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '.
  * APPEND ONLY. A correction is a NEW row that points at the one it replaces (supersedes_amount_id) and the original stays. There is no UPDATE and no
  * DELETE of the table in this file. Readers show only rows nothing replaces. No time window. A correction of a row already corrected is a 409.
  *
- * BLANK IS NOT GIVEN. A missing, null or empty value is stored as NULL. A first row for a day with nothing in it is refused (400); a correction may clear
+ * BLANK IS NOT GIVEN. A missing or null value is stored as NULL; an empty string or any other non-number is refused (400). A first row for a day with nothing in it is refused (400); a correction may clear
  * every field. A grams value with more than one decimal is refused, not rounded in silence.
  *
  * THE DAY. The gym's day (gymDayIso). A first row is for today only; a correction keeps the day of the row it replaces. A second first row for a day is a
