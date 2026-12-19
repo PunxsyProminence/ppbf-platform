@@ -19,6 +19,10 @@ import { type DosePer, type DoseUnit, normaliseLongRoadPick } from './longRoadDo
  * null to CLEAR the range (the table's own checks). Low and high 0 to 100000 with at most three decimals, low not above high; unit g, mg, mmol, g_per_kg or
  * mg_per_kg; per dose or day. Bounds are typing-slip bounds, not policy. A reason (1 to 500 characters after trimming) is required to set or to clear.
  *
+ * THE PICK IS NOT CHECKED AGAINST THE LONG ROAD HERE: this module has no library access (the library is read through the PR 9a information route's module), so a
+ * pick that matches no Long Road row is stored as typed and can never apply. The coach screen (N2-10) must offer only Long Road names; the dose check (N2-7) matches
+ * a pick to a row by whole name and says "No dose range set: ask the coach" when none matches.
+ *
  * THE RANGE IN FORCE for one athlete and pick is the newest row by range_seq (never a timestamp) unless it is a clear (then none). Two picks are the SAME
  * pick when they match after normaliseLongRoadPick (Unicode-normalised, trimmed, inner spaces collapsed, lower-cased), the same way the dose check matches a pick to a
  * Long Road row (matchLongRoadPick); so "Creatine" and " creatine " cannot hold two ranges in force. Append-only: no UPDATE, no DELETE. Each write records an
@@ -129,6 +133,7 @@ export function rangesInForce(newestFirst: readonly DoseRangeRow[]): DoseRangeRo
 /** The ranges a coach has set for one athlete: the range in force per pick, and the recent history. Staff only. */
 export async function readDoseRanges(actor: ActorIdentity, athleteId: string): Promise<DoseRangesReading> {
   await assertTargetAccess(actor, athleteId);
+  // Every row of this athlete is read (no SQL limit) because the row in force is the newest PER PICK; the history is cut to 40 in memory. Bounded by write volume.
   const rows = await query<DoseRangeRow>(
     `select ${FIELDS} from pilot.athlete_supplement_dose_ranges
       where organization_id = $1 and athlete_id = $2
