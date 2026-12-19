@@ -123,7 +123,7 @@ export function longRoadTableFrom(detailsList: readonly unknown[]): LongRoadTabl
   return { available: true, columns: LONG_ROAD_TABLE_COLUMNS, rows };
 }
 
-async function readTrackDetails(organizationId: string): Promise<unknown[]> {
+export async function readTrackDetails(organizationId: string): Promise<unknown[]> {
   const rows = await query<{ details: unknown }>(
     `select details from pilot.training_tracks
       where organization_id = $1 and active = true and superseded_at is null and $2 = any(sources)`,

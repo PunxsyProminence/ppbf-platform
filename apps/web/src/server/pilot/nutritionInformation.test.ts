@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { readCsv } from './contentImport/csv';
-import { ANTI_DOPING_KEY, EVIDENCE_KEY, evidenceNoteLines, textLines } from './nutritionInformation';
+import { ANTI_DOPING_KEY, EVIDENCE_KEY, evidenceNoteLines, nutritionReadingsFrom, textLines } from './nutritionInformation';
 import { LONG_ROAD_TABLE_COLUMNS, longRoadTableFrom, supplementRowsIn } from './longRoadSupplementTable';
 
 // The pure parts of the nutrition information read (NUTRI-1 PR 9 route, lane S1) and the AGREEMENT of the two seed copies of the Long Road table. The database and route are
@@ -15,6 +15,69 @@ const GOOD = [
   row(['Vitamin D', 'Strong if deficient', 'Correct deficiency', 'Per blood results', 'notes']),
 ];
 const table = (rows: unknown[]) => ({ groups: [{ blocks: [{ type: 'table', rows }] }] });
+
+const group = (order: number, section: string, heading: string, blocks: unknown[]) => ({ order, section, heading, source: `${section} (The Long Road)`, blocks });
+const track = (...groups: unknown[]) => ({ groups });
+
+describe('nutritionReadingsFrom: the nutrition track\'s own text, group by group', () => {
+  it('returns each group\'s heading, source and blocks in the record\'s order, word for word', () => {
+    const read = nutritionReadingsFrom([track(
+      group(2, 'LR-157', '2.4 Hydration', [{ type: 'bullet', text: 'Monitor urine colour' }]),
+      group(1, 'LR-154', '2.1 Energy availability', [{ type: 'text', text: 'Are you eating enough?' }, { type: 'subheading', text: 'A sub' }]),
+    )]);
+    expect(read).toEqual({
+      available: true,
+      sections: [
+        { heading: '2.1 Energy availability', source: 'LR-154 (The Long Road)', blocks: [{ kind: 'text', text: 'Are you eating enough?' }, { kind: 'subheading', text: 'A sub' }] },
+        { heading: '2.4 Hydration', source: 'LR-157 (The Long Road)', blocks: [{ kind: 'bullet', text: 'Monitor urine colour' }] },
+      ],
+    });
+  });
+
+  it('leaves out the group that carries the table (section LR-160): the table, evidence note and anti-doping text are shown once, from their own places', () => {
+    const read = nutritionReadingsFrom([track(
+      group(1, 'LR-154', 'Energy', [{ type: 'text', text: 'kept' }]),
+      group(3, 'LR-160', '2.7 Supplementation', [{ type: 'text', text: 'intro' }, { type: 'table', rows: [] }, { type: 'subheading', text: '2.7.1 Contamination' }, { type: 'text', text: 'anti-doping words' }]),
+    )]);
+    expect(read).toEqual({ available: true, sections: [{ heading: 'Energy', source: 'LR-154 (The Long Road)', blocks: [{ kind: 'text', text: 'kept' }] }] });
+    expect(JSON.stringify(read)).not.toMatch(/intro|anti-doping|Contamination/);
+  });
+
+  it('a table block inside another group is skipped, and blank blocks are dropped', () => {
+    const read = nutritionReadingsFrom([track(group(1, 'LR-154', 'Energy', [{ type: 'table', rows: [] }, { type: 'text', text: '   ' }, { type: 'text', text: 'kept' }]))]);
+    expect(read).toMatchObject({ available: true, sections: [{ blocks: [{ kind: 'text', text: 'kept' }] }] });
+  });
+
+  it('says why there is nothing, and never shows part of a track: none, several, an unknown block type, a group without heading or source, or nothing left', () => {
+    expect(nutritionReadingsFrom([])).toEqual({ available: false, reason: 'no_current_track' });
+    expect(nutritionReadingsFrom([track(), track()])).toEqual({ available: false, reason: 'ambiguous_track' });
+    expect(nutritionReadingsFrom([track(group(1, 'LR-154', 'Energy', [{ type: 'text', text: 'ok' }, { type: 'image', text: 'x' }]))])).toEqual({ available: false, reason: 'unrecognised' });
+    expect(nutritionReadingsFrom([track({ order: 1, section: 'LR-154', blocks: [{ type: 'text', text: 'x' }] })])).toEqual({ available: false, reason: 'unrecognised' });
+    expect(nutritionReadingsFrom([track(group(1, 'LR-154', 'Energy', [{ type: 'text', text: 3 }]))])).toEqual({ available: false, reason: 'unrecognised' });
+    expect(nutritionReadingsFrom([track(group(1, 'LR-160', 'only the table group', [{ type: 'table', rows: [] }]))])).toEqual({ available: false, reason: 'unrecognised' });
+    expect(nutritionReadingsFrom(['not an object'])).toEqual({ available: false, reason: 'unrecognised' });
+  });
+
+  it('the seed track gives its four reading groups verbatim and none of the supplement group\'s text', () => {
+    const seed = (...parts: string[]) => path.resolve(__dirname, '../../../seed-data', ...parts);
+    const tracks = readCsv(fs.readFileSync(seed('training-tracks', 'seed_training_tracks.csv'), 'utf8'));
+    const idAt = tracks.header.indexOf('track_id');
+    const detailsAt = tracks.header.indexOf('details');
+    const record = tracks.records.find((candidate) => candidate.cells[idAt] === 'trk_2df60b2c5aec82');
+    expect(record).toBeDefined();
+    const raw = JSON.parse(record!.cells[detailsAt]) as { groups: Array<{ section: string; heading: string; blocks: Array<{ type: string; text?: string }> }> };
+    const read = nutritionReadingsFrom([raw]);
+    expect(read.available).toBe(true);
+    if (!read.available) return;
+    const expected = raw.groups.filter((candidate) => candidate.section !== 'LR-160');
+    expect(read.sections.map((section) => section.heading)).toEqual(expected.map((candidate) => candidate.heading));
+    expect(read.sections).toHaveLength(4);
+    for (const [i, section] of read.sections.entries()) {
+      expect(section.blocks.map((block) => block.text)).toEqual(expected[i].blocks.filter((block) => block.type !== 'table').map((block) => block.text));
+    }
+    expect(JSON.stringify(read)).not.toMatch(/Informed Sport|2\.7\.1/);
+  });
+});
 
 describe('textLines and evidenceNoteLines', () => {
   it('split on " / " or a newline, trimmed, dropping blanks', () => {

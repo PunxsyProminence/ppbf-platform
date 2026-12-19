@@ -1,5 +1,5 @@
 import { query } from './db';
-import { type LongRoadTable, type LongRoadTableUnavailable, readLongRoadTable } from './longRoadSupplementTable';
+import { LONG_ROAD_SUPPLEMENT_SOURCE, type LongRoadTable, type LongRoadTableUnavailable, readLongRoadTable, readTrackDetails } from './longRoadSupplementTable';
 
 /**
  * The nutrition information screen's read (lane NUTRI-1, PR 9 route; docs/current/NUTRI1_PLAN.md 4.2 and 4.3; App Overwatch's ruling of 2026-12-19). READ-ONLY CONTENT for the
@@ -9,6 +9,11 @@ import { type LongRoadTable, type LongRoadTableUnavailable, readLongRoadTable } 
  * ONE SOURCE FOR THE NUMBERS. The table comes from the training-track row, through the SAME reader the dose check uses (longRoadSupplementTable.ts), so what the screen shows
  * is what the check compares with. This differs from NUTRI1_PLAN 4.2, which has the route read the table as text from pilot.pathway_stage_defaults: that text is the same table
  * a second time, and two copies drift. The table is available only when the check's own reading is available; otherwise the response says why (a code, no table).
+ *
+ * THE TRACK'S READINGS ("Learn more", NUTRI1_PLAN 4.3; App Overwatch's ruling of 2026-12-19): the nutrition track's own text, group by group (heading, source, blocks of text, bullet or
+ * subheading), read from the SAME current track row as the table. The group that carries the table (its section is LR-160) is left out whole: its introduction is the evidence
+ * note, its table is the table, and its "2.7.1 Contamination and anti-doping" part is the anti-doping text, each shown once from its own place. Nothing is rewritten or summarised.
+ * Unavailable with a code when there is not exactly one current track row, or when a block's type is not one this reader knows (it never shows part of a track).
  *
  * THE TWO TEXTS come from the pathway stage defaults rows the plan names (keys supplement_evidence_information and supplement_anti_doping_practice, source LR-160). Each is
  * stored once per stage with identical text; ONE AGREED copy is returned. If the stages' texts are not all the same (a gym edited one stage) the answer is `ambiguous`, never the first by scope. The evidence row also carries the table as pipe text: only the paragraph BEFORE it
@@ -25,8 +30,26 @@ export type InformationText =
   | { readonly available: true; readonly lines: readonly string[]; readonly source: string }
   | { readonly available: false; readonly reason: InformationUnavailable };
 
+export type ReadingsUnavailable = 'no_current_track' | 'ambiguous_track' | 'unrecognised';
+
+export interface ReadingBlock {
+  readonly kind: 'text' | 'bullet' | 'subheading';
+  readonly text: string;
+}
+
+export interface ReadingSection {
+  readonly heading: string;
+  readonly source: string;
+  readonly blocks: readonly ReadingBlock[];
+}
+
+export type NutritionReadings =
+  | { readonly available: true; readonly sections: readonly ReadingSection[] }
+  | { readonly available: false; readonly reason: ReadingsUnavailable };
+
 export interface NutritionInformation {
   readonly supplement_table: LongRoadTable & { readonly source?: string };
+  readonly nutrition_readings: NutritionReadings;
   readonly evidence_note: InformationText;
   readonly anti_doping: InformationText;
 }
@@ -45,6 +68,39 @@ export function evidenceNoteLines(displayText: string): string[] | null {
   const at = lines.findIndex((line) => /^\|\s*Supplement\s*\|/i.test(line));
   if (at <= 0) return null;
   return lines.slice(0, at);
+}
+
+const READING_KINDS = new Set(['text', 'bullet', 'subheading']);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * The nutrition track's readings from the current track row(s) that cite LR-160. Pure. Exactly one row, else a code; the table-carrying group is left out (see the header);
+ * the groups come in the record's own order; a table block inside another group is skipped (the table is shown once), any other unknown block type refuses the whole reading.
+ */
+export function nutritionReadingsFrom(detailsList: readonly unknown[]): NutritionReadings {
+  if (detailsList.length === 0) return { available: false, reason: 'no_current_track' };
+  if (detailsList.length > 1) return { available: false, reason: 'ambiguous_track' };
+  const details = detailsList[0];
+  if (!isRecord(details) || !Array.isArray(details.groups)) return { available: false, reason: 'unrecognised' };
+  const groups = details.groups.filter(isRecord).slice().sort((left, right) => Number(left.order ?? 0) - Number(right.order ?? 0));
+  const sections: ReadingSection[] = [];
+  for (const group of groups) {
+    if (group.section === LONG_ROAD_SUPPLEMENT_SOURCE) continue;
+    if (typeof group.heading !== 'string' || group.heading.trim() === '' || typeof group.source !== 'string' || !Array.isArray(group.blocks)) return { available: false, reason: 'unrecognised' };
+    const blocks: ReadingBlock[] = [];
+    for (const block of group.blocks) {
+      if (!isRecord(block) || typeof block.type !== 'string') return { available: false, reason: 'unrecognised' };
+      if (block.type === 'table') continue;
+      if (!READING_KINDS.has(block.type) || typeof block.text !== 'string') return { available: false, reason: 'unrecognised' };
+      if (block.text.trim() === '') continue;
+      blocks.push({ kind: block.type as ReadingBlock['kind'], text: block.text });
+    }
+    if (blocks.length > 0) sections.push({ heading: group.heading, source: group.source, blocks });
+  }
+  return sections.length > 0 ? { available: true, sections } : { available: false, reason: 'unrecognised' };
 }
 
 /** One agreed copy of a text, or why there is none: missing, or stored at several stages with DIFFERENT text (a gym edited one stage), which is never resolved by picking one. */
@@ -66,8 +122,9 @@ async function readText(organizationId: string, key: string): Promise<TextRead> 
 
 /** The nutrition information for the caller's organization. Each part fails on its own: a missing text does not hide the table. */
 export async function readNutritionInformation(organizationId: string): Promise<NutritionInformation> {
-  const [table, evidence, antiDoping] = await Promise.all([
+  const [table, details, evidence, antiDoping] = await Promise.all([
     readLongRoadTable(organizationId),
+    readTrackDetails(organizationId),
     readText(organizationId, EVIDENCE_KEY),
     readText(organizationId, ANTI_DOPING_KEY),
   ]);
@@ -83,6 +140,7 @@ export async function readNutritionInformation(organizationId: string): Promise<
   };
   return {
     supplement_table: table.available ? { ...table, source: NUTRITION_INFORMATION_SOURCE } : table,
+    nutrition_readings: nutritionReadingsFrom(details),
     evidence_note: evidenceNote(),
     anti_doping: antiDopingText(),
   };

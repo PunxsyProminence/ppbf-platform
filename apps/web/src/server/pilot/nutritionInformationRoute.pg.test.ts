@@ -336,14 +336,39 @@ describe('GET /api/pilot/nutrition-information', () => {
     expect(body.anti_doping).toEqual({ available: true, lines: ['Inadvertent ingestion is a real risk.', '1. Use only batch-certified products', '2. Retain records of every batch used'], source: 'LR-160' });
   });
 
-  test('it holds no athlete data: only the three content parts, whoever asks, and nothing in the request is read', async () => {
+  test('it holds no athlete data: only the four content parts, whoever asks, and nothing in the request is read', async () => {
     const client = await useFreshDatabase('ni_nodata');
     await addTrack(client, ORG);
     const read = await getAs(COACH);
-    expect(Object.keys(read.body).sort()).toEqual(['anti_doping', 'evidence_note', 'supplement_table']);
+    expect(Object.keys(read.body).sort()).toEqual(['anti_doping', 'evidence_note', 'nutrition_readings', 'supplement_table']);
     mockRequirePrincipal.mockResolvedValue(COACH);
     const withQuery = await answer(await infoGet(new NextRequest(`${INFO}?athlete_id=${ATHLETE_A}&organization_id=${OTHER_ORG}`)));
     expect(withQuery.body).toEqual(read.body);
+  });
+
+  test('the nutrition track\'s readings come from the same track row, the table group left out, and never from another gym', async () => {
+    const client = await useFreshDatabase('ni_readings');
+    const details = (heading: string, text: string) => JSON.stringify({ groups: [
+      { order: 2, section: 'LR-160', heading: '2.7 Supplementation', source: 'LR-160 (x)', blocks: [{ type: 'text', text: 'supplement intro' }, { type: 'table', header: COLUMNS, rows: tableRows() }] },
+      { order: 1, section: 'LR-157', heading, source: 'LR-157 (The Long Road)', blocks: [{ type: 'bullet', text }] },
+    ] });
+    await client.query(
+      `insert into pilot.training_tracks (organization_id, track_id, lineage_id, version, name, lane, status, sources, details, active)
+       values ($1, 'trk_aaaaaaaaaaaaa1', 'trk_aaaaaaaaaaaaa1', 1, 'Nutrition', 'standard', 'REPORTED', array['LR-160'], $2::jsonb, true),
+              ($3, 'trk_aaaaaaaaaaaaa2', 'trk_aaaaaaaaaaaaa2', 1, 'Nutrition', 'standard', 'REPORTED', array['LR-160'], $4::jsonb, true)`,
+      [ORG, details('2.4 Hydration', 'Monitor urine colour'), OTHER_ORG, details('Other gym heading', 'Other gym text')],
+    );
+    const mine = (await getAs(AS_A)).body as Record<string, unknown>;
+    expect(mine.nutrition_readings).toEqual({ available: true, sections: [{ heading: '2.4 Hydration', source: 'LR-157 (The Long Road)', blocks: [{ kind: 'bullet', text: 'Monitor urine colour' }] }] });
+    expect(JSON.stringify(mine.nutrition_readings)).not.toMatch(/supplement intro|Other gym/);
+    const theirs = (await getAs(OTHER_GYM_COACH)).body as Record<string, unknown>;
+    expect(JSON.stringify(theirs.nutrition_readings)).toContain('Other gym heading');
+    expect(JSON.stringify(theirs.nutrition_readings)).not.toContain('Hydration');
+  });
+
+  test('with no current track the readings say so, with a code', async () => {
+    await useFreshDatabase('ni_readings_none');
+    expect(((await getAs(AS_A)).body as Record<string, unknown>).nutrition_readings).toEqual({ available: false, reason: 'no_current_track' });
   });
 
   test('another gym\'s content is never returned: each organization reads its own', async () => {
