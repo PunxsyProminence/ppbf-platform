@@ -373,7 +373,7 @@ A release operator does not repair product code as part of the release.
 
 What the steps do: put the repo's GOOD check on a copy of the latest template (same image as the serving version; only the probe differs) and wait for that new version to become the ready one. Nothing else changes. The script stops (exit 1) before any write if the checkout, the image or the app's state is not what it expects.
 
-Run it **as a saved script** (`bash recover.sh`), never pasted line by line: the guards stop with `exit 1`, which only stops a script. Run it from a CLEAN checkout of main that contains the merge of #2846 (`7e0ab9148d9e6c3cfddd67223bad9daf1309b7ce`), on STAGING by default. Production sends the startup check too (HEALTH-1 PR 2), and a failed first release there leaves the same state; the same script recovers it with the production names, run by App Overwatch only, and before it writes it refuses while SHADOW jobs are waiting (the PATCH restarts the app). The deploy steps' production stop message points here.
+Needs: `bash`, `node` and `az` on the PATH, `az` signed in to the subscription that holds the app, and (production only) read access to the app's database connection secret and `npm ci` run in the checkout (the SHADOW queue script imports `pg`). Run it **as a saved script** (`bash recover.sh`), never pasted line by line: the guards stop with `exit 1`, which only stops a script. Run it from a CLEAN checkout of main that contains the merge of #2846 (`7e0ab9148d9e6c3cfddd67223bad9daf1309b7ce`), on STAGING by default. Production sends the startup check too (HEALTH-1 PR 2), and a failed first release there leaves the same state; the same script recovers it with the production names, run by App Overwatch only, and before it writes it refuses while SHADOW jobs are waiting (the PATCH restarts the app). The deploy steps' production stop message points here.
 
 ```bash
 set -euo pipefail
@@ -381,6 +381,9 @@ cd <checkout>                                           # the repo root of that 
 RG="${RG:-rg-ppbf-enterprise-staging}"; APP="${APP:-app-ppbf-staging}"   # staging unless the caller names others
 # Production (App Overwatch only): RG=<the production resource group> APP=app-ppbf-production bash recover.sh
 case "$APP" in app-ppbf-staging|app-ppbf-production) ;; *) echo "unknown app $APP"; exit 1;; esac
+# the resource group must belong to that app: staging's names go together, and production is never run with staging's group
+if [ "$APP" = app-ppbf-staging ]; then [ "$RG" = rg-ppbf-enterprise-staging ] || { echo "RG $RG is not staging's group"; exit 1; }
+else [ "$RG" != rg-ppbf-enterprise-staging ] || { echo "production app with staging's group"; exit 1; }; fi
 W=$(mktemp -d); command -v cygpath >/dev/null && W=$(cygpath -m "$W")   # node on Windows needs a C:/ path, not /tmp/...
 # 0. the checkout: right commit (or main with #2846), clean, and the good path
 [ -z "$(git status --porcelain)" ] || { echo "dirty checkout"; exit 1; }
@@ -400,13 +403,17 @@ B=$(az containerapp revision show -g $RG -n $APP --revision "$READY" --query "pr
 [ -n "$A" ] && [ "$A" = "$B" ] || { echo "latest image ($A) != serving image ($B): a failed NEW image, not a probe failure; stop and ask"; exit 1; }
 # 3. the PATCH body: the latest containers as read, with the repo's probes (only probes change)
 az containerapp show -g $RG -n $APP --query properties.template.containers -o json > $W/live.json
+# a health check on the app that the repo's file does not name would be dropped by the PATCH: stop for a person (same guard as the deploy steps).
+# It reads the SERVING version's template ($READY), not the latest: the latest is the failed version, which carries the very wrong-path check this script repairs.
+az containerapp revision show -g $RG -n $APP --revision "$READY" --query properties.template.containers -o json > $W/ready.json
+node scripts/release-probes.mjs foreign $W/ready.json deploy/containerapp-probes.json || { echo "the app carries a health check this repo's file does not name (listed above): nothing was changed; a person decides first"; exit 1; }
 node scripts/release-probes.mjs body $W/live.json deploy/containerapp-probes.json > $W/body.json
 [ -s $W/body.json ] || { echo "empty body (wrong directory?)"; exit 1; }
 # 4. nothing moved since step 1, then (production only) no SHADOW job may be waiting: the PATCH restarts the app
 if [ "$APP" = app-ppbf-production ]; then
   CONN="$(az containerapp secret show --name "$APP" --resource-group "$RG" --secret-name azure-postgres-connection-string --query value -o tsv)"
   test -n "$CONN"
-  AZURE_POSTGRES_CONNECTION_STRING="$CONN" node apps/web/scripts/pilot-check-shadow-job-queue.mjs || { echo "SHADOW jobs are waiting: let the worker drain and run again"; exit 1; }
+  AZURE_POSTGRES_CONNECTION_STRING="$CONN" node apps/web/scripts/pilot-check-shadow-job-queue.mjs || { echo "the SHADOW queue check did not pass (jobs are waiting, or the check could not run): nothing was changed; let the worker drain or fix the check, then run again"; exit 1; }
 fi
 # then send
 [ "$(az containerapp show -g $RG -n $APP --query properties.latestRevisionName -o tsv)" = "$OLD" ] || { echo "latest changed since step 1"; exit 1; }

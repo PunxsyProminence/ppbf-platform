@@ -131,6 +131,8 @@ export const PG_SUITE_DEPENDENCIES = [
   'apps/web/src/shared/researchQuestionKey.ts',
   // The renamable names and the name rule; roomNames.pg.test.ts reaches it through roomNames.ts (lane W4-9, RN-1b).
   'apps/web/src/shared/roomNames.ts',
+  // The session-log word limit and scale; athleteSessionLogs.ts imports it, so its pg suite reaches it (NUTRI-1 PR 5b).
+  'apps/web/src/shared/sessionLogScale.ts',
   'apps/web/src/shared/sessionNoteSemantics.ts',
   'apps/web/src/shared/sessionTypes.ts',
   'apps/web/src/shared/shadowChatLimits.ts',

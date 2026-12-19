@@ -3,8 +3,7 @@
  * athlete_record entries for them a true claim rather than a hope.
  *
  * NUTRI-1 PR 6a (docs/current/NUTRI1_PR6_10_PLAN.md) creates pilot.athlete_supplement_uses with no
- * reader, and this guard says so. PR 6b adds pilot.athlete_intake_logs to the same pattern and list
- * (both tables, ten files).
+ * reader, and this guard says so. PR 6b adds pilot.athlete_intake_logs to the same pattern and list.
  * When PR 7 adds the module and routes, the list widens on purpose, in review, and the registry
  * entries must stop saying nothing reads the table and name the reader's own gate, or the last test
  * here fails. Any other file that names a table fails here: a route, an export, a research or SHADOW
