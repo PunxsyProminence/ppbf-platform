@@ -2,13 +2,14 @@
  * WHO MAY NAME THE FOOD AND SUPPLEMENTS LOG TABLES. This file is what makes privacyTiers.ts's
  * athlete_record entries for them a true claim rather than a hope.
  *
- * NUTRI-1 PR 6a (docs/current/NUTRI1_PR6_10_PLAN.md) creates pilot.athlete_supplement_uses with no
- * reader, and this guard says so. PR 6b adds pilot.athlete_intake_logs to the same pattern and list.
- * When PR 7 adds the module and routes, the list widens on purpose, in review, and the registry
- * entries must stop saying nothing reads the table and name the reader's own gate, or the last test
- * here fails. Any other file that names a table fails here: a route, an export, a research or SHADOW
- * job, a board or wall query, a readiness, hold or formula module (plan section 7), a parent read,
- * or another migration (a view, a join). Not caught: a table name assembled at run time.
+ * NUTRI-1 PRs 6a and 6b (docs/current/NUTRI1_PR6_10_PLAN.md) created pilot.athlete_supplement_uses and
+ * pilot.athlete_intake_logs with no reader, and this guard said so. PR 7 widened the lists on
+ * purpose, in review: the one module that reads and writes both tables (athleteNutritionLogs.ts) and
+ * its real-database suite now name them, only the two athlete routes may import the module, and the
+ * registry entries name the real gates. Any other file that names a table or imports the module
+ * fails here: a route, an export, a research or SHADOW job, a board or wall query, a readiness, hold
+ * or formula module (plan section 7), the Long Road information (PR 9 has its own route), a parent
+ * read, or another migration (a view, a join). Not caught: a table name assembled at run time.
  */
 
 import fs from 'node:fs';
@@ -33,11 +34,23 @@ export const MAY_NAME_THE_TABLES = new Set([
   'infra/azure/pilot_slice_postgres_athlete_nutrition_intake_migration.sql',
   'apps/web/scripts/pilot-apply-athlete-nutrition-intake-migration.mjs',
   'apps/web/src/server/pilot/athleteNutritionIntake.pg.test.ts',
+  // NUTRI-1 PR 7: the one reader and writer of both tables, and its real-database suite.
+  'apps/web/src/server/pilot/athleteNutritionLogs.ts',
+  'apps/web/src/server/pilot/athleteNutritionLogRoutes.pg.test.ts',
   'apps/web/src/server/pilot/athleteNutritionLogsNoReaderYet.test.ts',
   'apps/web/src/server/pilot/privacyTiers.ts',
   'apps/web/src/server/pilot/privacyTiers.test.ts',
   'apps/web/src/server/pilot/profileIdentity.privacy.test.ts',
 ]);
+
+/** The only files that may import athleteNutritionLogs.ts (NUTRI-1 PR 7): the two gated athlete routes and the module's own tests. */
+export const MAY_IMPORT_THE_MODULE = new Set([
+  'apps/web/app/api/pilot/athlete/supplements/route.ts',
+  'apps/web/app/api/pilot/athlete/intake-log/route.ts',
+  'apps/web/src/server/pilot/athleteNutritionLogs.test.ts',
+]);
+// Any quote style, an optional source extension: relative, the @/ alias, require, jest.mock, import().
+const MODULE_IMPORT = /['"`][^'"`\n]*\/athleteNutritionLogs(?:\.[cm]?[jt]sx?)?['"`]/;
 
 function sourceFiles(dir: string, out: string[] = []): string[] {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -62,6 +75,15 @@ describe('the food and supplements log tables have no reader yet', () => {
     expect(naming.filter((file) => !MAY_NAME_THE_TABLES.has(file))).toEqual([]);
     // Every listed file exists and names a table, so the list cannot go stale and widen silently.
     expect([...MAY_NAME_THE_TABLES].filter((file) => !naming.includes(file))).toEqual([]);
+  });
+
+  it('the module is imported only by the two gated athlete routes and the tests', () => {
+    // This file names the module's path in its own lists; it imports nothing from it.
+    const importing = files
+      .filter((file) => file !== 'apps/web/src/server/pilot/athleteNutritionLogsNoReaderYet.test.ts')
+      .filter((file) => MODULE_IMPORT.test(fs.readFileSync(path.join(REPO_ROOT, file), 'utf8')));
+    expect(importing.filter((file) => !MAY_IMPORT_THE_MODULE.has(file))).toEqual([]);
+    expect([...MAY_IMPORT_THE_MODULE].filter((file) => !importing.includes(file))).toEqual([]);
   });
 
   it('the privacy registry rests on this guard exactly while the list is as written', () => {

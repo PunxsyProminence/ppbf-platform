@@ -181,17 +181,24 @@ const ATHLETE_SESSION_LOG_TIER: FieldTierEntry = {
  */
 const ATHLETE_SUPPLEMENT_USE_TIER: FieldTierEntry = {
   tier: 'athlete_record',
-  enforcedBy: ['athleteNutritionLogsNoReaderYet.test.ts#MAY_NAME_THE_TABLES'],
+  enforcedBy: [
+    '../../../app/api/pilot/athlete/supplements/route.ts#assertActorCanAccessAthlete',
+    'athleteNutritionLogs.ts#saveOwnSupplementEntry',
+    'athleteNutritionLogs.ts#listSupplementEntries',
+    'athleteNutritionLogsNoReaderYet.test.ts#MAY_NAME_THE_TABLES',
+  ],
   note:
-    'The athlete\'s own supplement entries (docs/current/NUTRI1_PLAN.md sections 2 and 4.1; '
+    'The athlete\'s own supplement entries (docs/current/NUTRI1_PLAN.md sections 2 and 4.2; '
     + 'docs/current/NUTRI1_PR6_10_PLAN.md): the product, batch number, dates, dose text, timing and '
     + 'note, all in their own words. Health self-report of a possibly minor athlete, deleted with the '
-    + 'athlete (ON DELETE CASCADE). NO CODE READS IT YET: the guard named here fails if any file '
-    + 'other than the migration, its runner, its suite and this registry names the table. The reader '
-    + '(plan PR 7) goes through the athlete\'s own session for their own entries and '
-    + 'assertActorCanAccessAthlete for staff, and must name its gate here when it lands. A linked parent '
-    + 'reads a youth\'s entries only through PR 10 (OD-2026-12-16-005 ruling 1). No board or platform '
-    + 'read. Words only: never a dose number, a calorie, a band or a readiness input.',
+    + 'athlete (ON DELETE CASCADE). Read and written only through athleteNutritionLogs.ts, which only '
+    + 'the athlete routes import, each gated before it is called: /api/pilot/athlete/supplements runs '
+    + 'requireRole(athlete), bound to the athlete id on the athlete\'s own sign-in (never from the '
+    + 'request), then assertActorCanAccessAthlete (live record). Append only: a correction is a new row '
+    + 'that points at the one it replaces and the original stays; no update or delete path exists. '
+    + 'Coach reads and corrections come in PR 8 and a linked parent\'s read of a youth\'s entries in '
+    + 'PR 10 (OD-2026-12-16-005 ruling 1), each to name its own gate here when it lands. No board, '
+    + 'platform or SHADOW read. Words only: never a dose number, a calorie, a band or a readiness input.',
 };
 
 /**
@@ -200,18 +207,25 @@ const ATHLETE_SUPPLEMENT_USE_TIER: FieldTierEntry = {
  */
 const ATHLETE_INTAKE_LOG_TIER: FieldTierEntry = {
   tier: 'athlete_record',
-  enforcedBy: ['athleteNutritionLogsNoReaderYet.test.ts#MAY_NAME_THE_TABLES'],
+  enforcedBy: [
+    '../../../app/api/pilot/athlete/intake-log/route.ts#assertActorCanAccessAthlete',
+    'athleteNutritionLogs.ts#saveOwnIntakeRow',
+    'athleteNutritionLogs.ts#listIntakeDays',
+    'athleteNutritionLogsNoReaderYet.test.ts#MAY_NAME_THE_TABLES',
+  ],
   note:
     'The athlete\'s own food, fluid and tolerance notes for one gym day, and the optional note for the '
-    + 'coach about body mass (docs/current/NUTRI1_PLAN.md sections 3 and 4.1; '
+    + 'coach about body mass (docs/current/NUTRI1_PLAN.md sections 3 and 4.2; '
     + 'docs/current/NUTRI1_PR6_10_PLAN.md), all in their own words. Health self-report of a possibly '
-    + 'minor athlete, deleted with the athlete (ON DELETE CASCADE). NO CODE READS IT YET: the guard '
-    + 'named here fails if any file other than the migration, its runner, its suite and this registry '
-    + 'names the table. The reader (plan PR 7) goes through the athlete\'s own session for their own '
-    + 'rows and assertActorCanAccessAthlete for staff, and must name its gate here when it lands. A '
-    + 'linked parent reads a youth\'s rows, the coach note included, only through PR 10 '
-    + '(OD-2026-12-16-005 ruling 1). No board or platform read. Words only: never a calorie, a macro, '
-    + 'a band or a readiness input.',
+    + 'minor athlete, deleted with the athlete (ON DELETE CASCADE). Read and written only through '
+    + 'athleteNutritionLogs.ts, which only the athlete routes import, each gated before it is called: '
+    + '/api/pilot/athlete/intake-log runs requireRole(athlete), bound to the athlete id on the '
+    + 'athlete\'s own sign-in (never from the request), then assertActorCanAccessAthlete (live record). '
+    + 'Append only: a correction is a new row for the same athlete and day that points at the one it '
+    + 'replaces and the original stays; no update or delete path exists. Coach reads and corrections '
+    + 'come in PR 8 and a linked parent\'s read of a youth\'s rows, the coach note included, in PR 10 '
+    + '(OD-2026-12-16-005 ruling 1), each to name its own gate here when it lands. No board, platform '
+    + 'or SHADOW read. Words only: never a calorie, a macro, a band or a readiness input.',
 };
 
 /**
