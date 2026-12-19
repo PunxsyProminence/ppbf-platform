@@ -7,7 +7,7 @@ import { readNutritionInformation } from '@/src/server/pilot/nutritionInformatio
 export const runtime = 'nodejs';
 
 // The Long Road nutrition information (NUTRI-1 PR 9 route; docs/current/NUTRI1_PLAN.md 4.2): the supplement table (five columns), the evidence note and the anti-doping text,
-// each with its source. READ ONLY CONTENT for the caller's own organization: the organization comes from the sign-in, the request names nothing, and the response holds no
+// each with its source, and (lane S2c) the nutrition track's own readings, group by group. READ ONLY CONTENT for the caller's own organization: the organization comes from the sign-in, the request names nothing, and the response holds no
 // athlete data, no body mass and nothing calculated. Who: an athlete, a coach, an organization admin or an admin; every other role is refused (a parent's reading of an
 // athlete's supplements is a different route).
 //
