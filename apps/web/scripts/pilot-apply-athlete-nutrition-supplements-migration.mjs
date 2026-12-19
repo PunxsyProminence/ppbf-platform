@@ -102,7 +102,7 @@ const READINESS_QUERY = `
     ${constraintIs('pilot_athlete_supplement_uses_supersedes_fk', 'f',
       'FOREIGN KEY (organization_id, athlete_id, supersedes_use_id) REFERENCES pilot.athlete_supplement_uses(organization_id, athlete_id, use_id)')} as supersedes_fk_ready,
     ${constraintIs('pilot_athlete_supplement_uses_product_check', 'c',
-      'CHECK (((char_length(product) >= 1) AND (char_length(product) <= 120)))')} as product_check_ready,
+      'CHECK (((char_length(btrim(product)) >= 1) AND (char_length(product) <= 120)))')} as product_check_ready,
     ${constraintIs('pilot_athlete_supplement_uses_batch_number_check', 'c',
       'CHECK (((batch_number IS NULL) OR (char_length(batch_number) <= 80)))')} as batch_number_check_ready,
     ${constraintIs('pilot_athlete_supplement_uses_dates_check', 'c',

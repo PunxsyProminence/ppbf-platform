@@ -7,7 +7,7 @@
 -- WHAT THIS ADDS. One new table, pilot.athlete_supplement_uses: one product used over one date or a run of
 -- dates, as the athlete wrote it. Every column is text, a date, a time or a key; there is no numeric column.
 --
---   product              what the person wrote, 1-120 characters (the one required field)
+--   product              what the person wrote, 1-120 characters, not only spaces (the one required field)
 --   batch_number         0-80 characters; blank is legal and is kept as written
 --   started_on           the date it began (a gym day; the writer sets it, no default is invented here)
 --   ended_on             null while still taking; never before started_on
@@ -118,7 +118,7 @@ begin
   ) then
     alter table pilot.athlete_supplement_uses
       add constraint pilot_athlete_supplement_uses_product_check
-      check (char_length(product) between 1 and 120);
+      check (char_length(btrim(product)) >= 1 and char_length(product) <= 120);
   end if;
 
   if not exists (

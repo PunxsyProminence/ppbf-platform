@@ -277,6 +277,7 @@ describe('athlete supplement uses migration (NUTRI-1 PR 6a)', () => {
       // Over the limits, and an empty product.
       const bad: Array<[string, Partial<UseValues>, string]> = [
         ['empty product', { product: '' }, 'product_check'],
+        ['a product of only spaces', { product: '   ' }, 'product_check'],
         ['product too long', { product: 'p'.repeat(121) }, 'product_check'],
         ['batch too long', { batch_number: 'b'.repeat(81) }, 'batch_number_check'],
         ['dose too long', { dose_text: 'd'.repeat(121) }, 'dose_text_check'],
