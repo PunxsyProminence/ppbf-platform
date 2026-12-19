@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
+import { gymDayIso } from '@/src/lib/gymTime';
+
 import { type ActorIdentity, assertActorCanAccessAthlete } from './access';
 import { writePilotAuditEvent } from './audit';
 import { query, queryOne, withTransaction } from './db';
@@ -116,9 +118,9 @@ export interface NutritionPlanReading {
   target_history: NutritionTargetRow[];
   /** The newest meal plan with text, or null when none was written or the newest row withdrew it. */
   meal_plan: MealPlanRow | null;
-  /** True when that plan's end date is before today (UTC date of `now`): shown with its dates, not hidden. A display convenience, not a gate. */
+  /** True when that plan's end date is before today (the gym's day): shown with its dates, not hidden. A display convenience, not a gate. */
   meal_plan_ended: boolean;
-  /** True when that plan's start date is after today (UTC date of `now`): the newest plan wins as soon as it is written, so a plan written ahead of time shows as not started. */
+  /** True when that plan's start date is after today (the gym's day): the newest plan wins as soon as it is written, so a plan written ahead of time shows as not started. */
   meal_plan_not_started: boolean;
   /** Newest first, the last 30 rows. */
   meal_plan_history: MealPlanRow[];
@@ -226,6 +228,16 @@ async function athleteIsMinorHere(organizationId: string, athleteId: string, now
   return row ? isMinor(row.dob, now) : true;
 }
 
+/**
+ * Whether a plan's end date has passed or its start date is still ahead, by the GYM's day (gymDayIso, America/New_York), not the UTC date: from about
+ * 7 pm Eastern the UTC date is already tomorrow, and a plan must not read as ended on its own last evening. A display convenience, not a gate.
+ */
+export function mealPlanTiming(plan: Pick<MealPlanRow, 'starts_on' | 'ends_on'> | null, now: Date): { ended: boolean; notStarted: boolean } {
+  if (plan === null) return { ended: false, notStarted: false };
+  const today = gymDayIso(now) ?? now.toISOString().slice(0, 10);
+  return { ended: plan.ends_on !== null && plan.ends_on < today, notStarted: plan.starts_on > today };
+}
+
 /** Everything a coach screen needs for one athlete: the target in force per kind (null = none set), the meal plan in force, and the recent history. */
 export async function readNutritionPlan(actor: ActorIdentity, athleteId: string, now: Date = new Date()): Promise<NutritionPlanReading> {
   await assertTargetAccess(actor, athleteId);
@@ -256,14 +268,14 @@ export async function readNutritionPlan(actor: ActorIdentity, athleteId: string,
   for (const row of current) targets[row.kind] = isTargetSet(row) ? row : null;
   const newest = plans[0] ?? null;
   const mealPlan = newest !== null && newest.plan_text !== null ? newest : null;
-  const today = now.toISOString().slice(0, 10);
+  const timing = mealPlanTiming(mealPlan, now);
   return {
     athlete_is_minor: minor,
     targets,
     target_history: history,
     meal_plan: mealPlan,
-    meal_plan_ended: mealPlan !== null && mealPlan.ends_on !== null && mealPlan.ends_on < today,
-    meal_plan_not_started: mealPlan !== null && mealPlan.starts_on > today,
+    meal_plan_ended: timing.ended,
+    meal_plan_not_started: timing.notStarted,
     meal_plan_history: plans,
   };
 }

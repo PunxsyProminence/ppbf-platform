@@ -1,5 +1,6 @@
 import {
   isTargetSet,
+  mealPlanTiming,
   mealPlanShapeError,
   NUTRITION_TARGET_KINDS,
   nutritionTargetShapeError,
@@ -78,5 +79,23 @@ describe('a coach\'s meal plan is checked before anything is written', () => {
     expect(mealPlanShapeError({ planText: 'x', startsOn: '2026-12-20', endsOn: '2026-13-01' })).toMatch(/ends_on/);
     expect(mealPlanShapeError({ planText: 'x', startsOn: '2026-12-20', endsOn: '2026-12-19' })).toMatch(/before/);
     expect(mealPlanShapeError({ planText: 5 as unknown as string, startsOn: '2026-12-20', endsOn: null })).toMatch(/plan_text/);
+  });
+});
+
+describe('a plan reads as ended or not started by the gym\'s day, not the UTC date', () => {
+  const plan = (starts_on: string, ends_on: string | null) => ({ starts_on, ends_on });
+  it('is not ended on its last evening in New York, when UTC is already tomorrow', () => {
+    // 2026-12-20T01:00Z is 8 pm on 2026-12-19 in New York.
+    expect(mealPlanTiming(plan('2026-12-01', '2026-12-19'), new Date('2026-12-20T01:00:00Z'))).toEqual({ ended: false, notStarted: false });
+    // Five hours later it is the 20th in New York: now it has ended.
+    expect(mealPlanTiming(plan('2026-12-01', '2026-12-19'), new Date('2026-12-20T06:00:00Z'))).toEqual({ ended: true, notStarted: false });
+  });
+  it('is not started until the gym day reaches its start date', () => {
+    expect(mealPlanTiming(plan('2026-12-20', null), new Date('2026-12-20T01:00:00Z'))).toEqual({ ended: false, notStarted: true });
+    expect(mealPlanTiming(plan('2026-12-20', null), new Date('2026-12-20T06:00:00Z'))).toEqual({ ended: false, notStarted: false });
+  });
+  it('an open-ended plan never ends, and no plan has neither flag', () => {
+    expect(mealPlanTiming(plan('2020-01-01', null), new Date('2030-01-01T12:00:00Z'))).toEqual({ ended: false, notStarted: false });
+    expect(mealPlanTiming(null, new Date())).toEqual({ ended: false, notStarted: false });
   });
 });
