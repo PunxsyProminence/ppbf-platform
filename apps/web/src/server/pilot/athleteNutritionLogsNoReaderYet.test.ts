@@ -64,6 +64,8 @@ export const MAY_IMPORT_THE_MODULE = new Set([
   'apps/web/app/api/pilot/coach/athlete-intake-logs/route.ts',
   'apps/web/src/server/pilot/athleteNutritionLogs.test.ts',
   'apps/web/src/server/pilot/coachNutritionLogRoutes.pg.test.ts',
+  // NUTRI-2 plan 2.7: the saved row's athlete-version read never fails a save.
+  'apps/web/src/server/pilot/athleteNutritionLogsVersionSoft.test.ts',
 ]);
 // Any quote style, an optional source extension: relative, the @/ alias, require, jest.mock, import().
 const MODULE_IMPORT = /['"`][^'"`\n]*\/athleteNutritionLogs(?:\.[cm]?[jt]sx?)?['"`]/;
