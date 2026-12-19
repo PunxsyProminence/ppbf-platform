@@ -37,3 +37,6 @@ export const RECOVERY_SEEN_BY_RULED_LINE = 'Your coach and your parent can see w
 export function recoverySeenByLineShows(isAdult: boolean): boolean {
   return !isAdult;
 }
+
+/** The line over the parent's read-only recovery card (NUTRI-1 PR 11b). PROPOSED copy, in one file for Jason's live review. */
+export const RECOVERY_PARENT_CARD_LINE = 'What your child saved, in their words. Read-only.';

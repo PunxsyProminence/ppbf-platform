@@ -146,6 +146,8 @@ const ATHLETE_SESSION_LOG_TIER: FieldTierEntry = {
     '../../../app/api/pilot/coach/athlete-session-logs/route.ts#assertActorCanAccessAthlete',
     'athleteSessionLogs.ts#saveOwnSessionLog',
     'athleteSessionLogs.ts#listSessionLogs',
+    '../../../app/api/pilot/parent/athlete-recovery/route.ts#assertActorCanAccessAthlete',
+    'youthRecoveryRead.ts#readYouthRecovery',
     'athleteSessionLogsNoReaderYet.test.ts#MAY_NAME_THE_TABLE',
   ],
   note:
@@ -165,9 +167,12 @@ const ATHLETE_SESSION_LOG_TIER: FieldTierEntry = {
     + '(and staff) again if it moves back; purging the session or either athlete deletes it. The '
     + 'write-transaction ownership check is the only thing that stops a log on a session that is not '
     + 'the writer\'s. The guard named here fails if any other file names '
-    + 'the table or imports the module. No parent or family read path: the owner\'s question on a '
-    + 'parent view (plan section 6, question 2) is open, so the protective default holds. No board, '
-    + 'platform or SHADOW read (plan section 4.5). Never a band, threshold or readiness input (D-PK74-4).',
+    + 'the table or imports the module. ONE parent read path, for a YOUTH only (OD-2026-12-16-005 ruling 2; '
+    + 'NUTRI-1 PR 11b): GET /api/pilot/parent/athlete-recovery (requireRole(parent), assertActorCanAccessAthlete, the '
+    + 'youth check) through youthRecoveryRead.ts, which keeps four keys, reads only logs first written on or after '
+    + 'the gym day after the athlete\'s own "who can see this" lines went live (PARENT_RECOVERY_FROM, fails closed), '
+    + 'the last 14 days, at most 14. No other family read path. No board, platform or SHADOW read (plan section '
+    + '4.5). Never a band, threshold or readiness input (D-PK74-4).',
 };
 
 /**
@@ -525,16 +530,21 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
     enforcedBy: [
       '../../../app/api/pilot/athlete/check-in/route.ts#requireOwnAthleteId',
       '../../../app/api/pilot/coach/athlete-check-in/route.ts#ATHLETE_CHECK_IN_READ_ROLES',
+      '../../../app/api/pilot/parent/athlete-recovery/route.ts#assertActorCanAccessAthlete',
+      'youthRecoveryRead.ts#readYouthRecovery',
       'access.ts#assertActorCanAccessAthlete',
       'nutriRecoveryCheckInGuard.test.ts',
     ],
     note:
       'Hours the athlete set aside for sleep (D-PK74-4, the owner\'s recovery-log field). The athlete writes and '
       + 'reads their own; coach / organization admin / admin read it through assertActorCanAccessAthlete. '
-      + 'PARENTS READ NONE OF IT: no parent or family read path exists for any check-in answer (the check_in_answers '
-      + 'entry above, Overwatch QD2), and whether a parent may see these new fields is the owner\'s open question 2 in '
-      + 'NUTRI1_PLAN.md, so the protective default holds until he rules. Recorded, never judged: no band, target, '
-      + 'warning or baseline reads it (the guard test pins that).',
+      + 'A PARENT READS THIS ONE FIELD AND FATIGUE, FOR A YOUTH ONLY (OD-2026-12-16-005 ruling 2; NUTRI-1 PR 11b): '
+      + 'GET /api/pilot/parent/athlete-recovery runs requireRole(parent), assertActorCanAccessAthlete (the guardian '
+      + 'link) and the youth check, then youthRecoveryRead.ts, which selects exactly these two columns and the date, '
+      + 'from the gym day after the athlete\'s own "who can see this" lines went live (PARENT_RECOVERY_FROM, fails '
+      + 'closed while unset), the last 14 days, at most 14 rows. No other check-in answer reaches a parent, and the '
+      + 'check_in_answers entry above is untouched. Recorded, never judged: no band, target, warning or baseline '
+      + 'reads it (the guard test pins that).',
   },
   'athlete_check_ins.fatigue': {
     tier: 'athlete_record',
@@ -542,15 +552,19 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
       '../../../app/api/pilot/athlete/check-in/route.ts#requireOwnAthleteId',
       '../../../app/api/pilot/coach/athlete-check-in/route.ts#ATHLETE_CHECK_IN_READ_ROLES',
       '../../../app/api/pilot/coach/learning-days/route.ts#LEARNING_DAYS_READ_ROLES',
+      '../../../app/api/pilot/parent/athlete-recovery/route.ts#assertActorCanAccessAthlete',
+      'youthRecoveryRead.ts#readYouthRecovery',
       'access.ts#assertActorCanAccessAthlete',
       'nutriRecoveryCheckInGuard.test.ts',
     ],
     note:
       'Perceived fatigue, 1-5, higher is worse (D-PK74-4). Same readers as the sleep opportunity hours above: '
       + 'the athlete (their own) and the gym\'s staff through assertActorCanAccessAthlete, on today\'s check-in '
-      + 'and, as one of the swept 1-5 answers, the 14-day learning-days history (same roles, same gate). NO PARENT OR FAMILY '
-      + 'READ PATH: open question 2 in NUTRI1_PLAN.md, protective default. Not one of the five MVP-09 baseline '
-      + 'items, and never shown on a band or blended with readiness.',
+      + 'and, as one of the swept 1-5 answers, the 14-day learning-days history (same roles, same gate). A linked parent '
+      + 'of a YOUTH reads it, read only, through GET /api/pilot/parent/athlete-recovery (OD-2026-12-16-005 ruling 2; '
+      + 'NUTRI-1 PR 11b): the same gate, window and floor as the sleep opportunity above, in the athlete\'s own words '
+      + 'for the number. No other family read path. Not one of the five MVP-09 baseline items, and never shown on a '
+      + 'band or blended with readiness.',
   },
   'shadow_formula_observations.body_weight': {
     tier: 'athlete_record',

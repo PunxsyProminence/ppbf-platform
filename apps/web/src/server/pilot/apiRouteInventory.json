@@ -18883,5 +18883,33 @@
         "admin,board,coach,organization_admin,parent,staff,volunteer"
       ]
     }
+  },
+  {
+    "id": "app/api/pilot/parent/athlete-recovery/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/parent/athlete-recovery",
+    "gate": "requirePrincipal + requireRole(parent) + assertActorCanAccessAthlete(athlete_id) + athleteIsYouth",
+    "rolesAdmitted": [
+      "parent"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "A linked parent's read of a YOUTH's recovery log (NUTRI-1 PR 11b; OD-2026-12-16-005 ruling 2): the sleep opportunity and fatigue from the morning check-in and the after-training log, as stored. Read only. The guardian link is checked in the parent's own organization (same 403 whether or not the athlete exists); an adult child, and the time before the athlete's own 'who can see this' lines went live (PARENT_RECOVERY_FROM, fails closed while unset), give { recovery: null } with no check-in or log read for an adult; no date of birth counts as a youth. Window: the last 14 gym days, at most 14 rows of each; nothing derived, and no other check-in answer. No audit event for a read (as body mass). Cache-Control private, no-store.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "parent"
+      ]
+    }
   }
 ]
