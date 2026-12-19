@@ -80,3 +80,6 @@ export const TIMING_LABELS = {
 /** PROPOSED (the food log's own states, reused). */
 export const SUPPLEMENTS_LOADING_LINE = 'Loading your supplements…';
 export const SUPPLEMENTS_LOAD_FAILED_LINE = 'Couldn\'t load your supplements.';
+
+/** PROPOSED (lane B finding): said when the entry being fixed was changed again and can no longer be found to correct: the typed words stay on screen, Save is off, and the athlete closes the form and presses Fix on the entry as it shows now. */
+export const ENTRY_CHANGED_AGAIN_LINE = 'This entry changed again. Close this and press Fix on it as it shows now. What you typed stays here until you close it.';

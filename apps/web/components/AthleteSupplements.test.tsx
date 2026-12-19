@@ -263,6 +263,43 @@ test('409 on a Fix of an entry since replaced: the form is re-pointed at the ent
   expect(posts()[1]).toMatchObject({ dose_text: '5 g', corrects_use_id: 'u-2' });
 });
 
+test('409 on a Fix when the entry was corrected TWICE (nothing in the list points at it): the athlete is told, the typed words stay, Save is off, and closing then pressing Fix on the entry as it shows works', async () => {
+  let current: Entry[] = [entry('u-1', { dose_text: '3 g' })];
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      current = [entry('u-3', { dose_text: '4 g', supersedes_use_id: 'u-2' })];
+      return respond(409, { error: 'This entry was already corrected. Reload it and correct the newest one.' });
+    }
+    return String(url).includes('/nutrition-information') ? respond(200, CHART) : respond(200, { entries: current, more: false });
+  });
+  await ready();
+  fireEvent.click(screen.getByRole('button', { name: 'Fix' }));
+  fireEvent.change(field(DOSE_LABEL), { target: { value: '5 g' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: SAVE_LABEL })); });
+  await screen.findByTestId('entry-changed-again');
+  expect(field(DOSE_LABEL).value).toBe('5 g');
+  expect((screen.getByRole('button', { name: SAVE_LABEL }) as HTMLButtonElement).disabled).toBe(true);
+  expect(posts()).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByTestId('entry-changed-again')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Fix' }));
+  expect(field(DOSE_LABEL).value).toBe('4 g');
+  expect((screen.getByRole('button', { name: SAVE_LABEL }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+test('"Use this dose" is never offered for a dose text longer than the Dose box holds (it would be cut): the text still shows whole', async () => {
+  const long = 'x'.repeat(130);
+  routes([], undefined, { supplement_table: { available: true, columns: [], rows: [{ supplement: 'Longone', evidence: '', boxing_relevance: '', dosing: long, practical_notes: '' }, { supplement: 'Shortone', evidence: '', boxing_relevance: '', dosing: '3 g', practical_notes: '' }] } });
+  await ready();
+  fireEvent.click(screen.getByRole('button', { name: ADD_LABEL }));
+  fireEvent.change(field(PICK_LABEL), { target: { value: 'Longone' } });
+  expect(screen.getByText(`${LONG_ROAD_DOSE_LINE}: ${long}`)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: USE_THIS_DOSE_LABEL })).toBeNull();
+  fireEvent.change(field(PICK_LABEL), { target: { value: 'Shortone' } });
+  fireEvent.click(screen.getByRole('button', { name: USE_THIS_DOSE_LABEL }));
+  expect(field(DOSE_LABEL).value).toBe('3 g');
+});
+
 test('a save the server accepted but whose answer cannot be read says Saved and reads again, never "Couldn\'t save"', async () => {
   let gets = 0;
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {

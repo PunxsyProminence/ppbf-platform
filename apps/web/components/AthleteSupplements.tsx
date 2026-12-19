@@ -19,6 +19,7 @@ import {
   CHART_UNAVAILABLE_LINE,
   DOSE_LABEL,
   ENDED_LABEL,
+  ENTRY_CHANGED_AGAIN_LINE,
   FIX_LABEL,
   HIDE_WHAT_YOU_WROTE_LABEL,
   LONG_ROAD_DOSE_LINE,
@@ -244,6 +245,8 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [savedLine, setSavedLine] = useState('');
+  // The entry being fixed was changed again and can no longer be found to correct (a 409 whose re-read shows nothing that replaced it directly).
+  const [staleFix, setStaleFix] = useState(false);
   const newest = useRef(0);
   const newestChart = useRef(0);
   const loadedOnce = useRef(false);
@@ -269,9 +272,11 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
       loadedOnce.current = true;
       setRead({ state: 'ready', entries: entries as Entry[], more: payload.more === true });
       if (conflictOn.current !== null) {
-        const successor = (entries as Entry[]).find((entry) => entry.supersedes_use_id === conflictOn.current) ?? null;
+        const fixingId = conflictOn.current;
+        const successor = (entries as Entry[]).find((entry) => entry.supersedes_use_id === fixingId) ?? null;
         conflictOn.current = null;
         if (successor) setFixing(successor);
+        else if (!(entries as Entry[]).some((entry) => entry.use_id === fixingId)) setStaleFix(true);
       }
     } catch {
       fail();
@@ -317,6 +322,7 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
 
   const openAdd = () => {
     conflictOn.current = null;
+    setStaleFix(false);
     setFixing(null);
     setFields({ pick: '', product: '', dose: '', timing: '', batch: '', startedOn: today, endedOn: '', note: '' });
     setSaveError('');
@@ -324,6 +330,7 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
   };
   const openFix = (entry: Entry) => {
     conflictOn.current = null;
+    setStaleFix(false);
     setFixing(entry);
     setFields(fieldsOf(entry));
     setSaveError('');
@@ -331,6 +338,7 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
   };
   const closeForm = () => {
     conflictOn.current = null;
+    setStaleFix(false);
     setFixing(null);
     setFields(null);
     setSaveError('');
@@ -348,7 +356,7 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
   };
 
   const save = async () => {
-    if (!fields || inFlight.current) return;
+    if (!fields || inFlight.current || staleFix) return;
     inFlight.current = true;
     setSaving(true);
     setSaveError('');
@@ -425,7 +433,10 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
         {pickedRow ? (
           <div className="space-y-[var(--s2)]" data-testid="long-road-dose">
             <p className="t-data">{LONG_ROAD_DOSE_LINE}: {pickedRow.dosing}</p>
-            <button type="button" className="btn btn--kiosk btn--ghost" onClick={() => set({ dose: pickedRow.dosing.slice(0, SUPPLEMENT_DOSE_TEXT_MAX) })}>{USE_THIS_DOSE_LABEL}</button>
+            {/* Never cut: a dose text longer than the Dose box holds is not offered for copying (a half-sentence would be saved as the athlete's dose). The text above is still shown whole. */}
+            {pickedRow.dosing.length <= SUPPLEMENT_DOSE_TEXT_MAX ? (
+              <button type="button" className="btn btn--kiosk btn--ghost" onClick={() => set({ dose: pickedRow.dosing })}>{USE_THIS_DOSE_LABEL}</button>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -453,7 +464,7 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
         <textarea id={`${idPrefix}-note`} value={fields.note} onChange={(event) => set({ note: event.target.value })} maxLength={SUPPLEMENT_NOTE_MAX} rows={2} className="input input--kiosk" />
       </div>
       <div className="flex gap-[var(--s3)]">
-        <button type="button" onClick={() => void save()} disabled={saving} className="btn btn--kiosk disabled:opacity-50 disabled:grayscale">
+        <button type="button" onClick={() => void save()} disabled={saving || staleFix} className="btn btn--kiosk disabled:opacity-50 disabled:grayscale">
           {saving ? SAVING_LABEL : SAVE_LABEL}
         </button>
         <button type="button" onClick={closeForm} disabled={saving} className="btn btn--kiosk btn--ghost disabled:opacity-50">{CANCEL_LABEL}</button>
@@ -470,6 +481,7 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
       {savedLine !== '' && <p className="t-data" role="status">{savedLine}</p>}
       {/* At the part's level, not inside the form: a refusal's words must stay readable when a re-read changes what shows. */}
       {saveError !== '' && <p className="t-data" role="alert">{saveError}</p>}
+      {staleFix ? <p className="t-data" role="alert" data-testid="entry-changed-again">{ENTRY_CHANGED_AGAIN_LINE}</p> : null}
       {read.entries.length === 0 && !form ? <p className="t-data">{NO_SUPPLEMENTS_LINE}</p> : null}
       {read.entries.length > 0 ? (
         <ul className="space-y-[var(--s4)]">
@@ -480,7 +492,8 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
           ))}
         </ul>
       ) : null}
-      {fields && !fixing ? form : null}
+      {/* The form shows here for a NEW entry, and also when the entry being fixed is no longer in the list (it changed again): the typing stays on screen with its Cancel. */}
+      {fields && (!fixing || !read.entries.some((entry) => entry.use_id === fixing.use_id)) ? form : null}
       {!fields ? <button type="button" className="btn btn--kiosk" onClick={openAdd}>{ADD_LABEL}</button> : null}
     </div>
   );
