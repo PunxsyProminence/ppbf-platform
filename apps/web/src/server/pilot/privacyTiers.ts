@@ -250,7 +250,7 @@ const ATHLETE_SLEEP_TARGET_TIER: FieldTierEntry = {
     'A coach-set sleep target for one athlete as hours a night (min and max), with its source and reason. Health data of a possibly minor athlete. '
     + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its runner, its suite and this registry '
     + 'names the table. The reader and writer (plan PRs N2-6a and N2-6b) go through requireRole and assertActorCanAccessAthlete and must '
-    + 'name their gate here when they land; a parent reads a youth\'s plan only through N2-13 (OD-2026-12-16-005, NUTRI-2 section 3). '
+    + 'name their gate here when they land; NO PARENT READ PATH: parents do not read a sleep target or sleep alerts (NUTRI-2 section 3; they do not read sleep hours, OD-2026-12-16-005 ruling 2). '
     + 'Append-only: the newest row (the *_seq column) is in force; a change or a clear is a new row. Deleted with the athlete (ON DELETE CASCADE). '
     + 'Coach-set (OD-2026-12-19-001: the owner built targets into the app); typing-slip bounds only, not policy.'
 };

@@ -10,7 +10,9 @@
 --                                    how it was set (coach_entered, or equation_helper: the coach used the helper and
 --                                    only the resulting number is stored), a source_key naming where the number's basis
 --                                    comes from, and the coach's reason.
---   pilot.athlete_meal_plans         a coach's meal plan as text for a date range. No AI drafting (OD-2026-12-16-005).
+--   pilot.athlete_meal_plans         a coach's meal plan as text for a date range. No AI drafting (OD-2026-12-16-005). plan_text null
+--                                    = the plan was withdrawn (cleared). The plan in force is the NEWEST row (plan_seq); its dates say
+--                                    when it applies and are shown with it: nothing here picks a plan by whether its range holds today.
 --   pilot.athlete_sleep_targets      a sleep target as min_hours and max_hours (both null = cleared), with its source and reason.
 --
 -- THE ROW IN FORCE is the newest by an identity column (target_seq, plan_seq: the limit_seq pattern of
@@ -53,7 +55,7 @@ create table if not exists pilot.athlete_meal_plans (
   organization_id text not null,
   plan_id text not null,
   athlete_id text not null,
-  plan_text text not null,
+  plan_text text null,
   starts_on date not null,
   ends_on date null,
   set_by_account_id text not null,
@@ -196,7 +198,7 @@ begin
   ) then
     alter table pilot.athlete_meal_plans
       add constraint pilot_athlete_meal_plans_text_check
-      check (char_length(btrim(plan_text)) >= 1 and char_length(plan_text) <= 4000);
+      check (plan_text is null or (char_length(btrim(plan_text)) >= 1 and char_length(plan_text) <= 4000));
   end if;
 
   if not exists (
@@ -302,7 +304,7 @@ comment on table pilot.athlete_nutrition_targets is
   'A coach-set nutrition target for one athlete and kind, append-only; the newest row per kind (target_seq) is in force; both values null clears it (NUTRI-2 N2-1, OD-2026-12-19-001).';
 
 comment on table pilot.athlete_meal_plans is
-  'A coach-written meal plan for one athlete and a date range, as text, append-only; the newest row (plan_seq) is the plan in force (NUTRI-2 N2-1). No AI drafting.';
+  'A coach-written meal plan for one athlete and a date range, as text, append-only; the newest row (plan_seq) is the plan in force and its dates are shown with it; plan_text null withdraws the plan (NUTRI-2 N2-1). No AI drafting.';
 
 comment on table pilot.athlete_sleep_targets is
   'A coach-set sleep target for one athlete as hours a night (min and max), append-only; the newest row (target_seq) is in force; both null clears it (NUTRI-2 N2-1).';

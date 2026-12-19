@@ -301,12 +301,14 @@ describe('athlete nutrition targets migration (NUTRI-2 N2-1)', () => {
     }
   });
 
-  test('meal plans: text is required and bounded, the end is not before the start, and the role is a setting role', async () => {
+  test('meal plans: text is bounded and not blank (null withdraws the plan), the end is not before the start, and the role is a setting role', async () => {
     const client = await freshDatabase('nt_plans');
     try {
       await addPlan(client, { id: 'ok' });
       await addPlan(client, { id: 'one-day', start: '2026-12-20', end: '2026-12-20' });
       await addPlan(client, { id: 'long', text: 'x'.repeat(4000) });
+      // A withdrawal: the newest row has no text (the plan was cleared); the older rows stay.
+      await addPlan(client, { id: 'withdrawn', text: null });
       const bad: Array<[string, Parameters<typeof addPlan>[1], string]> = [
         ['blank', { id: 'b1', text: '   ' }, 'text_check'],
         ['empty', { id: 'b2', text: '' }, 'text_check'],
@@ -382,6 +384,16 @@ describe('athlete nutrition targets migration (NUTRI-2 N2-1)', () => {
         expect({ label, rows: (await client.query(`select 1 from pilot.${table}`)).rowCount }).toEqual({ label, rows: 0 });
       } finally {
         await client.end();
+      }
+    }
+    // A *_seq column that is a plain bigint (an older table of the same name) is refused: the one-order claim needs the identity.
+    for (const [table, column] of [['athlete_nutrition_targets', 'target_seq'], ['athlete_meal_plans', 'plan_seq'], ['athlete_sleep_targets', 'target_seq']]) {
+      const plain = await freshDatabase('nt_ready_identity');
+      try {
+        await plain.query(`alter table pilot.${table} alter column ${column} drop identity`);
+        await expect(applyRunner(plain, migrationSql)).rejects.toThrow(new RegExp(`${table}_${column}_column_ready`));
+      } finally {
+        await plain.end();
       }
     }
     // An index created the other way round (ascending) is refused too.

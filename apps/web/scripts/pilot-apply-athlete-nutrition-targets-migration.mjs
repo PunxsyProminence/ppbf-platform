@@ -29,14 +29,16 @@ function constraintIs(table, name, contype, definition) {
     )`;
 }
 
-// A column of exactly this type and nullability, with no default and the type's own collation.
-function columnIs(table, column, type, notNull) {
+// A column of exactly this type and nullability, with no default and the type's own collation; an identity column (the
+// one-order column of an append-only table) must be GENERATED ALWAYS AS IDENTITY, not a plain bigint.
+function columnIs(table, column, type, notNull, identity = false) {
   return `exists (
       select 1 from pg_attribute a
        where a.attrelid = to_regclass('${table}')
          and a.attname = '${column}' and a.attnum > 0 and not a.attisdropped
          and format_type(a.atttypid, a.atttypmod) = '${type}'
          and a.attnotnull = ${notNull ? 'true' : 'false'} and not a.atthasdef
+         and a.attidentity = ${identity ? "'a'" : "''"}
          and a.attcollation = (select t.typcollation from pg_type t where t.oid = a.atttypid)
     )`;
 }
@@ -81,7 +83,7 @@ const READINESS_QUERY = `
     ${columnIs('pilot.athlete_nutrition_targets', 'set_by_account_id', 'text', true)} as athlete_nutrition_targets_set_by_account_id_column_ready,
     ${columnIs('pilot.athlete_nutrition_targets', 'set_by_role', 'text', true)} as athlete_nutrition_targets_set_by_role_column_ready,
     ${columnIs('pilot.athlete_nutrition_targets', 'set_at', 'timestamp with time zone', true)} as athlete_nutrition_targets_set_at_column_ready,
-    ${columnIs('pilot.athlete_nutrition_targets', 'target_seq', 'bigint', true)} as athlete_nutrition_targets_target_seq_column_ready,
+    ${columnIs('pilot.athlete_nutrition_targets', 'target_seq', 'bigint', true, true)} as athlete_nutrition_targets_target_seq_column_ready,
     ${constraintIs('pilot.athlete_nutrition_targets', 'pilot_athlete_nutrition_targets_pk', 'p',
       "PRIMARY KEY (organization_id, target_id)")} as athlete_nutrition_targets_pilot_athlete_nutrition_targets_pk_ready,
     ${constraintIs('pilot.athlete_nutrition_targets', 'pilot_athlete_nutrition_targets_athlete_fk', 'f',
@@ -104,19 +106,19 @@ const READINESS_QUERY = `
     ${columnIs('pilot.athlete_meal_plans', 'organization_id', 'text', true)} as athlete_meal_plans_organization_id_column_ready,
     ${columnIs('pilot.athlete_meal_plans', 'plan_id', 'text', true)} as athlete_meal_plans_plan_id_column_ready,
     ${columnIs('pilot.athlete_meal_plans', 'athlete_id', 'text', true)} as athlete_meal_plans_athlete_id_column_ready,
-    ${columnIs('pilot.athlete_meal_plans', 'plan_text', 'text', true)} as athlete_meal_plans_plan_text_column_ready,
+    ${columnIs('pilot.athlete_meal_plans', 'plan_text', 'text', false)} as athlete_meal_plans_plan_text_column_ready,
     ${columnIs('pilot.athlete_meal_plans', 'starts_on', 'date', true)} as athlete_meal_plans_starts_on_column_ready,
     ${columnIs('pilot.athlete_meal_plans', 'ends_on', 'date', false)} as athlete_meal_plans_ends_on_column_ready,
     ${columnIs('pilot.athlete_meal_plans', 'set_by_account_id', 'text', true)} as athlete_meal_plans_set_by_account_id_column_ready,
     ${columnIs('pilot.athlete_meal_plans', 'set_by_role', 'text', true)} as athlete_meal_plans_set_by_role_column_ready,
     ${columnIs('pilot.athlete_meal_plans', 'set_at', 'timestamp with time zone', true)} as athlete_meal_plans_set_at_column_ready,
-    ${columnIs('pilot.athlete_meal_plans', 'plan_seq', 'bigint', true)} as athlete_meal_plans_plan_seq_column_ready,
+    ${columnIs('pilot.athlete_meal_plans', 'plan_seq', 'bigint', true, true)} as athlete_meal_plans_plan_seq_column_ready,
     ${constraintIs('pilot.athlete_meal_plans', 'pilot_athlete_meal_plans_pk', 'p',
       "PRIMARY KEY (organization_id, plan_id)")} as athlete_meal_plans_pilot_athlete_meal_plans_pk_ready,
     ${constraintIs('pilot.athlete_meal_plans', 'pilot_athlete_meal_plans_athlete_fk', 'f',
       "FOREIGN KEY (organization_id, athlete_id) REFERENCES pilot.athletes(organization_id, athlete_id) ON DELETE CASCADE")} as athlete_meal_plans_pilot_athlete_meal_plans_athlete_fk_ready,
     ${constraintIs('pilot.athlete_meal_plans', 'pilot_athlete_meal_plans_text_check', 'c',
-      "CHECK (((char_length(btrim(plan_text)) >= 1) AND (char_length(plan_text) <= 4000)))")} as athlete_meal_plans_pilot_athlete_meal_plans_text_check_ready,
+      "CHECK (((plan_text IS NULL) OR ((char_length(btrim(plan_text)) >= 1) AND (char_length(plan_text) <= 4000))))")} as athlete_meal_plans_pilot_athlete_meal_plans_text_check_ready,
     ${constraintIs('pilot.athlete_meal_plans', 'pilot_athlete_meal_plans_dates_check', 'c',
       "CHECK (((ends_on IS NULL) OR (ends_on >= starts_on)))")} as athlete_meal_plans_pilot_athlete_meal_plans_dates_check_ready,
     ${constraintIs('pilot.athlete_meal_plans', 'pilot_athlete_meal_plans_role_check', 'c',
@@ -134,7 +136,7 @@ const READINESS_QUERY = `
     ${columnIs('pilot.athlete_sleep_targets', 'set_by_account_id', 'text', true)} as athlete_sleep_targets_set_by_account_id_column_ready,
     ${columnIs('pilot.athlete_sleep_targets', 'set_by_role', 'text', true)} as athlete_sleep_targets_set_by_role_column_ready,
     ${columnIs('pilot.athlete_sleep_targets', 'set_at', 'timestamp with time zone', true)} as athlete_sleep_targets_set_at_column_ready,
-    ${columnIs('pilot.athlete_sleep_targets', 'target_seq', 'bigint', true)} as athlete_sleep_targets_target_seq_column_ready,
+    ${columnIs('pilot.athlete_sleep_targets', 'target_seq', 'bigint', true, true)} as athlete_sleep_targets_target_seq_column_ready,
     ${constraintIs('pilot.athlete_sleep_targets', 'pilot_athlete_sleep_targets_pk', 'p',
       "PRIMARY KEY (organization_id, target_id)")} as athlete_sleep_targets_pilot_athlete_sleep_targets_pk_ready,
     ${constraintIs('pilot.athlete_sleep_targets', 'pilot_athlete_sleep_targets_athlete_fk', 'f',
