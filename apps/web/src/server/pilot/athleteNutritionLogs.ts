@@ -335,6 +335,28 @@ const INTAKE_VERSION = (organizationId: string, athleteId: string) => (rows: Arr
     }),
   }, organizationId, athleteId);
 
+/**
+ * For a row that was just SAVED: the same fields the readers give, but never an error. The save has committed; a failed derived read must not come back as a 500
+ * (the client would re-send it and write a second correction: the rule App Overwatch set for the dose check, withDoseChecksSoft). On failure the row comes back with
+ * athlete_version null and the failure is logged with ids only (the error's name, never its message).
+ */
+export async function withAthleteVersionSoft<T extends { athlete_version: unknown }>(
+  kind: 'intake' | 'supplement',
+  organizationId: string,
+  athleteId: string,
+  saved: Omit<T, 'athlete_version'> & { written_by: WrittenBy },
+): Promise<T> {
+  try {
+    const rows = kind === 'intake'
+      ? await INTAKE_VERSION(organizationId, athleteId)([saved as unknown as RowWithoutVersion<IntakeRow>])
+      : await SUPPLEMENT_VERSION(organizationId, athleteId)([saved as unknown as RowWithoutVersion<SupplementEntry>]);
+    return rows[0] as unknown as T;
+  } catch (error) {
+    console.error('athlete version read failed after a save', { kind, organization_id: organizationId, athlete_id: athleteId, error: error instanceof Error ? error.name : 'unknown' });
+    return { ...saved, athlete_version: null } as unknown as T;
+  }
+}
+
 const SUPPLEMENT_VERSION = (organizationId: string, athleteId: string) => (rows: Array<RowWithoutVersion<SupplementEntry>>) =>
   withAthleteVersions<SupplementEntry>(rows, {
     table: 'pilot.athlete_supplement_uses', id: 'use_id', supersedes: 'supersedes_use_id', alias: 'u', columns: SUPPLEMENT_COLUMNS,
@@ -477,7 +499,7 @@ async function writeSupplementEntry(
   });
   // Saved rows carry the same fields the readers give. A COACH's correction is a staff row, so it points to the athlete's own earlier version, as the list would.
   // Read after the commit: the chain it walks is append-only, so the answer is the one the next list read gives.
-  return (await SUPPLEMENT_VERSION(organizationId, athleteId)([written]))[0];
+  return withAthleteVersionSoft<SupplementEntry>('supplement', organizationId, athleteId, written);
 }
 
 /**
@@ -547,7 +569,7 @@ async function writeIntakeRow(
     }, client);
     return row;
   });
-  return (await INTAKE_VERSION(organizationId, athleteId)([written]))[0];
+  return withAthleteVersionSoft<IntakeRow>('intake', organizationId, athleteId, written);
 }
 
 /** The athlete's own save: adds an entry, or corrects one of their own current entries. */
