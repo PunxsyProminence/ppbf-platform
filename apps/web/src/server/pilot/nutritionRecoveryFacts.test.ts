@@ -2,10 +2,10 @@ import { DOSE_NOT_CHECKED_REASONS } from './athleteDoseCheck';
 import type { SleepTargetRow } from './athleteNutritionTargets';
 import {
   DOSE_REASON_READINGS,
+  PLAN_FACTS_UNKNOWN,
   type DoseCheckForRule,
   dosesOutsideRangeFrom,
   doseReasonReading,
-  planFactsFrom,
   sleepTargetLowFrom,
   weeklyLossPercentFrom,
 } from './nutritionRecoveryFacts';
@@ -104,25 +104,8 @@ describe('weeklyLossPercentFrom', () => {
   });
 });
 
-describe('planFactsFrom', () => {
-  const head = (over: Partial<Parameters<typeof planFactsFrom>[0] extends readonly (infer H)[] | null ? H : never> = {}) => ({
-    plan_id: 'p1', status: 'active', target_weight_kg: 60, descent_ceiling_pct_week: 1.5, minimum_weight_kg: 58, plan_seq: 1, ...over,
-  });
-
-  it('a read that did not succeed is all unknown', () => {
-    expect(planFactsFrom(null)).toEqual({ planActive: null, planCeilingPercent: null, planTargetKg: null, planMinimumKg: null });
-  });
-
-  it('no plan, or none active, is a KNOWN absence', () => {
-    for (const heads of [[], [head({ status: 'draft' })], [head({ status: 'ended' }), head({ plan_id: 'p2', status: 'cancelled' })]]) {
-      expect(planFactsFrom(heads)).toEqual({ planActive: false, planCeilingPercent: null, planTargetKg: null, planMinimumKg: null });
-    }
-  });
-
-  it('an active plan supplies its ceiling, target and minimum; the newest active head wins; a missing minimum stays null', () => {
-    expect(planFactsFrom([head()])).toEqual({ planActive: true, planCeilingPercent: 1.5, planTargetKg: 60, planMinimumKg: 58 });
-    expect(planFactsFrom([head({ plan_seq: 1, target_weight_kg: 60 }), head({ plan_id: 'p2', plan_seq: 5, target_weight_kg: 57 })]).planTargetKg).toBe(57);
-    expect(planFactsFrom([head({ minimum_weight_kg: null })]).planMinimumKg).toBeNull();
-    expect(planFactsFrom([head({ status: 'ended', plan_seq: 9 }), head({ plan_seq: 2 })]).planActive).toBe(true);
+describe('the plan facts while there is no plan module', () => {
+  it('are all unknown, so no plan rule can read clear', () => {
+    expect(PLAN_FACTS_UNKNOWN).toEqual({ planActive: null, planCeilingPercent: null, planTargetKg: null, planMinimumKg: null });
   });
 });

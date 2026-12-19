@@ -116,15 +116,6 @@ export function weeklyLossPercentFrom(change: { readonly percent: number } | nul
 
 // -- Weight-cut plan --------------------------------------------------------------------------------------------------------------------------------------
 
-export interface PlanHeadRow {
-  readonly plan_id: string;
-  readonly status: string;
-  readonly target_weight_kg: number;
-  readonly descent_ceiling_pct_week: number;
-  readonly minimum_weight_kg: number | null;
-  readonly plan_seq: number;
-}
-
 export interface PlanFacts {
   readonly planActive: boolean | null;
   readonly planCeilingPercent: number | null;
@@ -133,18 +124,8 @@ export interface PlanFacts {
 }
 
 /**
- * The plan facts from the chain HEADS of an athlete's weight-cut plans (the newest row of each chain; the loader selects them). null input = the read did not succeed:
- * everything unknown. No heads, or none with status 'active', is a KNOWN absence of a plan (planActive false, from a query that succeeded). With an active head, the newest by
- * plan_seq supplies the ceiling, target and minimum (the minimum is null when none was entered: unknown for the rule, never a made-up number).
+ * The plan facts while there is no plan module: ALL UNKNOWN. Nothing reads the weight-cut plans table until N2-9a's module, which owns the chain-head logic (one reader
+ * per table, no second copy to drift; App Overwatch, 2026-12-19). Until then every plan rule reads "not enough data", never clear. CARRY-FORWARD for N2-9a: switch the
+ * loader to that module's reader, which returns the facts (planActive false for a known absence, from a query that succeeded).
  */
-export function planFactsFrom(heads: readonly PlanHeadRow[] | null): PlanFacts {
-  if (heads === null) return { planActive: null, planCeilingPercent: null, planTargetKg: null, planMinimumKg: null };
-  const active = heads.filter((head) => head.status === 'active').sort((a, b) => b.plan_seq - a.plan_seq)[0];
-  if (!active) return { planActive: false, planCeilingPercent: null, planTargetKg: null, planMinimumKg: null };
-  return {
-    planActive: true,
-    planCeilingPercent: active.descent_ceiling_pct_week,
-    planTargetKg: active.target_weight_kg,
-    planMinimumKg: active.minimum_weight_kg,
-  };
-}
+export const PLAN_FACTS_UNKNOWN: PlanFacts = { planActive: null, planCeilingPercent: null, planTargetKg: null, planMinimumKg: null };
