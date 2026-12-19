@@ -210,6 +210,52 @@ const ATHLETE_INTAKE_LOG_TIER: FieldTierEntry = {
 };
 
 /**
+ * A coach-set nutrition target, pilot.athlete_nutrition_targets (NUTRI-2 N2-1). One entry, shared by its fields.
+ */
+const ATHLETE_NUTRITION_TARGET_TIER: FieldTierEntry = {
+  tier: 'athlete_record',
+  enforcedBy: ['nutritionTargetsNoReaderYet.test.ts#MAY_NAME_THE_TABLES'],
+  note:
+    'A coach-set target for one athlete: energy (kcal a day), protein, carbohydrate and fat (g per kg a day) and fluid (ml a day), a min and a max, '
+    + 'how it was set and its source and reason. Health data of a possibly minor athlete. '
+    + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its runner, its suite and this registry '
+    + 'names the table. The reader and writer (plan PRs N2-6a and N2-6b) go through requireRole and assertActorCanAccessAthlete and must '
+    + 'name their gate here when they land; a parent reads a youth\'s plan only through N2-13 (OD-2026-12-16-005, NUTRI-2 section 3). '
+    + 'Append-only: the newest row (the *_seq column) is in force; a change or a clear is a new row. Deleted with the athlete (ON DELETE CASCADE). '
+    + 'Coach-set (OD-2026-12-19-001: the owner built targets into the app); typing-slip bounds only, not policy.'
+};
+
+/**
+ * A coach-written meal plan, pilot.athlete_meal_plans (NUTRI-2 N2-1). One entry, shared by its fields.
+ */
+const ATHLETE_MEAL_PLAN_TIER: FieldTierEntry = {
+  tier: 'athlete_record',
+  enforcedBy: ['nutritionTargetsNoReaderYet.test.ts#MAY_NAME_THE_TABLES'],
+  note:
+    'A coach-written meal plan for one athlete as text with dates (no AI drafting, OD-2026-12-16-005). Health data of a possibly minor athlete. '
+    + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its runner, its suite and this registry '
+    + 'names the table. The reader and writer (plan PRs N2-6a and N2-6b) go through requireRole and assertActorCanAccessAthlete and must '
+    + 'name their gate here when they land; a parent reads a youth\'s plan only through N2-13 (OD-2026-12-16-005, NUTRI-2 section 3). '
+    + 'Append-only: the newest row (the *_seq column) is in force; a change or a clear is a new row. Deleted with the athlete (ON DELETE CASCADE). '
+    + 'Coach-set (OD-2026-12-19-001: the owner built targets into the app); typing-slip bounds only, not policy.'
+};
+
+/**
+ * A coach-set sleep target, pilot.athlete_sleep_targets (NUTRI-2 N2-1). One entry, shared by its fields.
+ */
+const ATHLETE_SLEEP_TARGET_TIER: FieldTierEntry = {
+  tier: 'athlete_record',
+  enforcedBy: ['nutritionTargetsNoReaderYet.test.ts#MAY_NAME_THE_TABLES'],
+  note:
+    'A coach-set sleep target for one athlete as hours a night (min and max), with its source and reason. Health data of a possibly minor athlete. '
+    + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its runner, its suite and this registry '
+    + 'names the table. The reader and writer (plan PRs N2-6a and N2-6b) go through requireRole and assertActorCanAccessAthlete and must '
+    + 'name their gate here when they land; a parent reads a youth\'s plan only through N2-13 (OD-2026-12-16-005, NUTRI-2 section 3). '
+    + 'Append-only: the newest row (the *_seq column) is in force; a change or a clear is a new row. Deleted with the athlete (ON DELETE CASCADE). '
+    + 'Coach-set (OD-2026-12-19-001: the owner built targets into the app); typing-slip bounds only, not policy.'
+};
+
+/**
  * Field-level sensitivity -- the registry that did not exist anywhere until
  * #200. Before this map, the platform's only field-level statements were
  * two denylists inside wall test files, scoped to the wall. A guardian
@@ -833,6 +879,20 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
   'athlete_intake_logs.tolerance_note': ATHLETE_INTAKE_LOG_TIER,
   'athlete_intake_logs.body_mass_coach_note': ATHLETE_INTAKE_LOG_TIER,
   'athlete_intake_logs.supersedes_intake_id': ATHLETE_INTAKE_LOG_TIER,
+  // Coach-set nutrition targets, meal plans and sleep targets (NUTRI-2 N2-1). One rule per table.
+  'athlete_nutrition_targets.kind': ATHLETE_NUTRITION_TARGET_TIER,
+  'athlete_nutrition_targets.value_min': ATHLETE_NUTRITION_TARGET_TIER,
+  'athlete_nutrition_targets.value_max': ATHLETE_NUTRITION_TARGET_TIER,
+  'athlete_nutrition_targets.method': ATHLETE_NUTRITION_TARGET_TIER,
+  'athlete_nutrition_targets.source_key': ATHLETE_NUTRITION_TARGET_TIER,
+  'athlete_nutrition_targets.reason': ATHLETE_NUTRITION_TARGET_TIER,
+  'athlete_meal_plans.plan_text': ATHLETE_MEAL_PLAN_TIER,
+  'athlete_meal_plans.starts_on': ATHLETE_MEAL_PLAN_TIER,
+  'athlete_meal_plans.ends_on': ATHLETE_MEAL_PLAN_TIER,
+  'athlete_sleep_targets.min_hours': ATHLETE_SLEEP_TARGET_TIER,
+  'athlete_sleep_targets.max_hours': ATHLETE_SLEEP_TARGET_TIER,
+  'athlete_sleep_targets.source_key': ATHLETE_SLEEP_TARGET_TIER,
+  'athlete_sleep_targets.reason': ATHLETE_SLEEP_TARGET_TIER,
   'session_staff_notes.note': {
     tier: 'organization',
     enforcedBy: ['sessionStaffNotes.ts#assertStaffNoteAccess'],
@@ -1019,6 +1079,10 @@ export const PUBLIC_SURFACE_FORBIDDEN_TABLES: readonly string[] = [
   'pilot.athlete_session_logs',
   // An athlete's own supplement entries, in their own words (NUTRI-1 PR 6a).
   'pilot.athlete_supplement_uses',
+  // Coach-set nutrition targets, meal plans and sleep targets (NUTRI-2 N2-1).
+  'pilot.athlete_nutrition_targets',
+  'pilot.athlete_meal_plans',
+  'pilot.athlete_sleep_targets',
   // An athlete's own food, fluid and tolerance notes for a gym day (NUTRI-1 PR 6b).
   'pilot.athlete_intake_logs',
   // Which children a coach marked present in one session run (F-067). Staff only.
