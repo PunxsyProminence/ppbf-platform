@@ -242,6 +242,72 @@ test('a day that does not say who wrote it is refused, never shown as the athlet
   expect(screen.queryByText(/Words/)).toBeNull();
 });
 
+test('409 on a FIRST row (the day was started on another device): the server\'s words stay on screen, the typed words stay in the form, and the next Save corrects the row that is there now', async () => {
+  let current: Row[] = [];
+  const posts: Array<Record<string, unknown>> = [];
+  fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      const body = JSON.parse(String(init.body));
+      posts.push(body);
+      if (body.corrects_intake_id === undefined) {
+        current = [row('other-device', TODAY, { intake_before: 'Toast' })];
+        return respond(409, { error: 'This day already has an entry. Reload it and correct it.' });
+      }
+      return respond(200, { day: row('i-2', TODAY, { intake_before: 'Toast', intake_after: 'Pasta', supersedes_intake_id: 'other-device' }) });
+    }
+    return respond(200, { days: current, more: false });
+  });
+  await ready(<AthleteNutritionLog isAdult />);
+  fireEvent.change(box('intake_after'), { target: { value: 'Pasta' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: SAVE_LABEL })); });
+  expect((await screen.findByRole('alert')).textContent).toBe('This day already has an entry. Reload it and correct it.');
+  await waitFor(() => expect(box('intake_after').value).toBe('Pasta'));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: SAVE_LABEL })); });
+  await waitFor(() => expect(posts).toHaveLength(2));
+  expect(posts[1]).toEqual({ intake_after: 'Pasta', corrects_intake_id: 'other-device' });
+  await waitFor(() => expect(screen.getByText(`${INTAKE_BOX_LABELS.intake_after}: Pasta`)).toBeTruthy());
+});
+
+test('409 on a FIX of a row since replaced (a coach or another device): the next Save corrects the NEWEST row with the typed words kept, not the old id again', async () => {
+  let current: Row[] = [row('i-1', TODAY, { intake_before: 'Porridge' })];
+  const posts: Array<Record<string, unknown>> = [];
+  fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      const body = JSON.parse(String(init.body));
+      posts.push(body);
+      if (body.corrects_intake_id === 'i-1') {
+        current = [row('i-2', TODAY, { intake_before: 'Porridge and honey', supersedes_intake_id: 'i-1' })];
+        return respond(409, { error: 'This day was already corrected. Reload it and correct the newest one.' });
+      }
+      return respond(200, { day: row('i-3', TODAY, { intake_before: 'Porridge and eggs', supersedes_intake_id: 'i-2' }) });
+    }
+    return respond(200, { days: current, more: false });
+  });
+  await ready(<AthleteNutritionLog isAdult />);
+  fireEvent.click(screen.getByRole('button', { name: FIX_LABEL }));
+  fireEvent.change(box('intake_before'), { target: { value: 'Porridge and eggs' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: SAVE_LABEL })); });
+  expect((await screen.findByRole('alert')).textContent).toMatch(/already corrected/);
+  await act(async () => { await Promise.resolve(); });
+  expect(box('intake_before').value).toBe('Porridge and eggs');
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: SAVE_LABEL })); });
+  await waitFor(() => expect(posts).toHaveLength(2));
+  expect(posts[1]).toEqual({ intake_before: 'Porridge and eggs', corrects_intake_id: 'i-2' });
+});
+
+test('two taps on Save in one moment send ONE request', async () => {
+  const posts: unknown[] = [];
+  fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') { posts.push(init.body); return respond(200, { day: row('i-1', TODAY, { intake_before: 'Toast' }) }); }
+    return respond(200, { days: [], more: false });
+  });
+  await ready(<AthleteNutritionLog isAdult />);
+  fireEvent.change(box('intake_before'), { target: { value: 'Toast' } });
+  const save = screen.getByRole('button', { name: SAVE_LABEL });
+  await act(async () => { fireEvent.click(save); fireEvent.click(save); });
+  expect(posts).toHaveLength(1);
+});
+
 test('it is words only: a saved day shows its labels and the athlete\'s own text, and no calorie, score, band or colour word', async () => {
   routes([row('i-1', TODAY, { intake_before: 'Rice', tolerance_note: 'Fine' })]);
   const view = await ready(<AthleteNutritionLog isAdult={false} />);

@@ -187,6 +187,10 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [savedLine, setSavedLine] = useState('');
+  // A refused save (409: the day was changed since this screen read it) re-reads, and when a read lands after that the form is re-pointed at the newest row of the
+  // same day, keeping what was typed, so the next Save is a correction of the newest row instead of the same refusal again.
+  const conflictDay = useRef<string | null>(null);
+  const inFlight = useRef(false);
   const newest = useRef(0);
   const loadedOnce = useRef(false);
   const idPrefix = useId();
@@ -207,6 +211,14 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
       if (days.some((day) => day === null)) return fail();
       loadedOnce.current = true;
       setRead({ state: 'ready', days: days as IntakeDay[], more: payload.more === true });
+      if (conflictDay.current !== null) {
+        const newest = (days as IntakeDay[]).find((day) => day.logged_on === conflictDay.current) ?? null;
+        conflictDay.current = null;
+        if (newest) {
+          setFixing(newest);
+          setOpening(true);
+        }
+      }
     } catch {
       fail();
     }
@@ -255,7 +267,8 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
   };
 
   const save = async () => {
-    if (saving) return;
+    if (inFlight.current) return;
+    inFlight.current = true;
     setSaving(true);
     setSaveError('');
     setSavedLine('');
@@ -291,11 +304,15 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
       } else {
         // The server's own words when it gave them (a refusal is written for the reader); else the generic line. What was typed stays.
         setSaveError(typeof payload?.error === 'string' && payload.error !== '' ? payload.error : SAVE_FAILED_LINE);
-        if (response.status === 409) readNow();
+        if (response.status === 409) {
+          conflictDay.current = target?.logged_on ?? today ?? null;
+          readNow();
+        }
       }
     } catch {
       setSaveError(SAVE_FAILED_LINE);
     } finally {
+      inFlight.current = false;
       setSaving(false);
     }
   };
@@ -340,7 +357,6 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
           </button>
         ) : null}
       </div>
-      {saveError !== '' && <p className="t-data" role="alert">{saveError}</p>}
     </div>
   );
 
@@ -351,6 +367,8 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
         <h4 className="t-label">{FOOD_LOG_HEADING}</h4>
         {!isAdult ? <p className="t-data" data-seen-by-line="food_log">{RECOVERY_SEEN_BY_CARD_LINE}</p> : null}
         {savedLine !== '' && <p className="t-data" role="status">{savedLine}</p>}
+        {/* At card level, not inside the form: a refusal's words must stay readable when the re-read changes which form (or saved day) shows. */}
+        {saveError !== '' && <p className="t-data" role="alert">{saveError}</p>}
         {todayFormOpen ? form : todayRow ? (
           <div className="space-y-[var(--s3)]">
             <SavedDay day={todayRow} />
