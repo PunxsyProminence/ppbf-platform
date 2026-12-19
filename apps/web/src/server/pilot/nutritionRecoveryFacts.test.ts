@@ -96,11 +96,24 @@ describe('sleepTargetLowFrom', () => {
 });
 
 describe('weeklyLossPercentFrom', () => {
-  it('turns the summary\'s change (negative for a loss) into a positive loss; a gain is a negative loss; no change is unknown', () => {
-    expect(weeklyLossPercentFrom({ percent: -2.5 })).toBe(2.5);
-    expect(weeklyLossPercentFrom({ percent: 1.2 })).toBe(-1.2);
+  const change = (prior: number, later: number) => ({ prior_kilograms: prior, later_kilograms: later });
+
+  it('is the positive loss as a percent of the earlier weight; a gain is a negative loss; no change or unusable weights are unknown', () => {
+    expect(weeklyLossPercentFrom(change(80, 78))).toBeCloseTo(2.5, 10);
+    expect(weeklyLossPercentFrom(change(80, 81))).toBeCloseTo(-1.25, 10);
+    expect(weeklyLossPercentFrom(change(80, 80))).toBe(0);
     expect(weeklyLossPercentFrom(null)).toBeNull();
-    expect(weeklyLossPercentFrom({ percent: Number.NaN })).toBeNull();
+    expect(weeklyLossPercentFrom(change(Number.NaN, 78))).toBeNull();
+    expect(weeklyLossPercentFrom(change(80, Number.POSITIVE_INFINITY))).toBeNull();
+    expect(weeklyLossPercentFrom(change(0, 78))).toBeNull();
+    expect(weeklyLossPercentFrom(change(-5, 78))).toBeNull();
+  });
+
+  it('keeps the precision a rounded percent would lose: 1.04% is not 1.0, so a loss just over a limit is over it', () => {
+    const loss = weeklyLossPercentFrom(change(100, 98.96));
+    expect(loss).toBeCloseTo(1.04, 10);
+    expect(loss as number).toBeGreaterThan(1); // the unplanned-loss rule tests > 1: a rounded 1.0 would read inside
+    expect(Math.round((loss as number) * 10) / 10).toBe(1); // the summary's own rounded percent
   });
 });
 

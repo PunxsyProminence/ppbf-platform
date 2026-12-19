@@ -106,12 +106,16 @@ export function sleepTargetLowFrom(input: { dob: string | null; override: SleepT
 // -- Body mass ------------------------------------------------------------------------------------------------------------------------------------------------
 
 /**
- * The weekly loss as a POSITIVE percent when weight is falling, from the change the body-mass summary gives (latest weigh-in against the one closest to 7 days
- * earlier; its percent is negative for a loss). null when there is no change (fewer than two weigh-ins in range). A gain is a negative loss, which no rule fires on.
+ * The weekly loss as a POSITIVE percent when weight is falling, computed from the UNROUNDED weigh-ins of the change the body-mass summary gives (latest against the one
+ * closest to 7 days earlier): (prior - later) / prior * 100. The summary's own `percent` is rounded to 0.1, which would read a real 1.04% as 1.0 and let a loss up to 0.05
+ * points over a limit read inside; the 5% flag uses the unrounded ratio for the same reason (athleteBodyMass.ts). null when there is no change (fewer than two weigh-ins in
+ * range) or a weigh-in is not a usable number. A gain is a negative loss, which no rule fires on.
  */
-export function weeklyLossPercentFrom(change: { readonly percent: number } | null): number | null {
-  if (change === null || !Number.isFinite(change.percent)) return null;
-  return -change.percent;
+export function weeklyLossPercentFrom(change: { readonly prior_kilograms: number; readonly later_kilograms: number } | null): number | null {
+  if (change === null) return null;
+  const { prior_kilograms: prior, later_kilograms: later } = change;
+  if (!Number.isFinite(prior) || !Number.isFinite(later) || prior <= 0) return null;
+  return ((prior - later) / prior) * 100;
 }
 
 // -- Weight-cut plan --------------------------------------------------------------------------------------------------------------------------------------
