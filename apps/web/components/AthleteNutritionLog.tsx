@@ -31,6 +31,7 @@ import {
 } from '@/src/shared/nutritionLogLines';
 import { RECOVERY_SEEN_BY_CARD_LINE } from '@/src/shared/recoverySeenByLines';
 
+import AthleteLearnMore from './AthleteLearnMore';
 import AthleteSupplements from './AthleteSupplements';
 import { useRereadOnReturn } from './useRereadOnReturn';
 
@@ -242,6 +243,7 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
           {TRY_AGAIN_LABEL}
         </button>
         <AthleteSupplements isAdult={isAdult} />
+        <AthleteLearnMore />
       </div>
     );
   }
@@ -426,6 +428,7 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
       )}
       {/* PART 2 of the card (NUTRI1_PLAN 4.3): its own file, its own reads. */}
       <AthleteSupplements isAdult={isAdult} />
+      <AthleteLearnMore />
     </div>
   );
 }
