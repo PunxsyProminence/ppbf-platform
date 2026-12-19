@@ -188,7 +188,9 @@ export async function withDoseChecks(
   ]);
   const rangeByPick = new Map(ranges.map((range) => [normaliseLongRoadPick(range.long_road_pick), range]));
   const latest = mass.latest;
-  const bodyMassKg = latest && now.getTime() - Date.parse(latest.observed_at) <= BODY_MASS_WINDOW_DAYS * DAY_MS ? latest.kilograms : null;
+  // Only a weigh-in that is not in the future and not older than the window counts.
+  const ageMs = latest ? now.getTime() - Date.parse(latest.observed_at) : null;
+  const bodyMassKg = latest && ageMs !== null && ageMs >= 0 && ageMs <= BODY_MASS_WINDOW_DAYS * DAY_MS ? latest.kilograms : null;
 
   const checked = doses.map((dose): CheckedDose => {
     const use = useById.get(dose.use_id) ?? null;
