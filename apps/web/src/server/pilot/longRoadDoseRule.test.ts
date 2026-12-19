@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import {
-  checkAgainstRange,
+  checkAgainstCoachRange,
   checkLongRoadDose,
   daysSpanInclusive,
   LONG_ROAD_INSIDE_LINE,
@@ -70,6 +70,7 @@ function seedCells(): LongRoadCell[] {
 }
 
 const rules = (): Map<string, LongRoadRule> => new Map(parseLongRoadTable(seedCells()).map((rule) => [rule.supplement, rule]));
+const ADULT = { isAdult: true } as const;
 const entry = (over: Partial<DoseEntry>): DoseEntry => ({ amount: 1, unit: 'g', per: 'day', split: false, ...over });
 
 describe('the Long Road dose rule is parsed from the seed text', () => {
@@ -126,67 +127,81 @@ describe('comparing an entry with the range', () => {
   const nitrate = r.get('Dietary nitrate (beetroot)');
 
   it('creatine: 3 to 5 g a day is inside; below 3 is below; above 5 needs a closed entry of 7 days or fewer, up to 20 g', () => {
-    expect(checkLongRoadDose(creatine, entry({ amount: 3 }), null).status).toBe('inside');
-    expect(checkLongRoadDose(creatine, entry({ amount: 5 }), null).status).toBe('inside');
-    expect(checkLongRoadDose(creatine, entry({ amount: 2.9 }), null)).toMatchObject({ status: 'outside', direction: 'below' });
+    expect(checkLongRoadDose(creatine, entry({ amount: 3 }), null, ADULT).status).toBe('inside');
+    expect(checkLongRoadDose(creatine, entry({ amount: 5 }), null, ADULT).status).toBe('inside');
+    expect(checkLongRoadDose(creatine, entry({ amount: 2.9 }), null, ADULT)).toMatchObject({ status: 'outside', direction: 'below' });
     // 20 g a day: inside only when started_on to ended_on spans 7 days or fewer, both ends counted.
-    expect(checkLongRoadDose(creatine, entry({ amount: 20, startedOn: '2026-12-01', endedOn: '2026-12-07' }), null).status).toBe('inside');
-    expect(checkLongRoadDose(creatine, entry({ amount: 20, startedOn: '2026-12-01', endedOn: '2026-12-08' }), null)).toMatchObject({ status: 'outside', direction: 'above' });
-    expect(checkLongRoadDose(creatine, entry({ amount: 20, startedOn: '2026-12-01', endedOn: null }), null)).toMatchObject({ status: 'outside', direction: 'above' });
-    expect(checkLongRoadDose(creatine, entry({ amount: 20 }), null)).toMatchObject({ status: 'outside', direction: 'above' });
-    expect(checkLongRoadDose(creatine, entry({ amount: 6, startedOn: '2026-12-01', endedOn: null }), null)).toMatchObject({ status: 'outside', direction: 'above' });
-    expect(checkLongRoadDose(creatine, entry({ amount: 20.1, startedOn: '2026-12-01', endedOn: '2026-12-03' }), null)).toMatchObject({ status: 'outside', direction: 'above' });
+    expect(checkLongRoadDose(creatine, entry({ amount: 20, startedOn: '2026-12-01', endedOn: '2026-12-07' }), null, ADULT).status).toBe('inside');
+    expect(checkLongRoadDose(creatine, entry({ amount: 20, startedOn: '2026-12-01', endedOn: '2026-12-08' }), null, ADULT)).toMatchObject({ status: 'outside', direction: 'above' });
+    expect(checkLongRoadDose(creatine, entry({ amount: 20, startedOn: '2026-12-01', endedOn: null }), null, ADULT)).toMatchObject({ status: 'outside', direction: 'above' });
+    expect(checkLongRoadDose(creatine, entry({ amount: 20 }), null, ADULT)).toMatchObject({ status: 'outside', direction: 'above' });
+    expect(checkLongRoadDose(creatine, entry({ amount: 6, startedOn: '2026-12-01', endedOn: null }), null, ADULT)).toMatchObject({ status: 'outside', direction: 'above' });
+    expect(checkLongRoadDose(creatine, entry({ amount: 20.1, startedOn: '2026-12-01', endedOn: '2026-12-03' }), null, ADULT)).toMatchObject({ status: 'outside', direction: 'above' });
     // Milligrams are converted: 4000 mg a day is 4 g.
-    expect(checkLongRoadDose(creatine, entry({ amount: 4000, unit: 'mg' }), null).status).toBe('inside');
+    expect(checkLongRoadDose(creatine, entry({ amount: 4000, unit: 'mg' }), null, ADULT).status).toBe('inside');
     // A per-dose amount cannot be compared with a daily range.
-    expect(checkLongRoadDose(creatine, entry({ amount: 4, per: 'dose' }), null)).toEqual({ status: 'not_checked', reason: 'per_not_comparable' });
+    expect(checkLongRoadDose(creatine, entry({ amount: 4, per: 'dose' }), null, ADULT)).toEqual({ status: 'not_checked', reason: 'per_not_comparable' });
   });
 
   it('caffeine: mg per kg per dose, and a per-kg entry needs no weigh-in; an absolute entry does', () => {
-    expect(checkLongRoadDose(caffeine, entry({ amount: 4, unit: 'mg_per_kg', per: 'dose' }), null).status).toBe('inside');
-    expect(checkLongRoadDose(caffeine, entry({ amount: 6.01, unit: 'mg_per_kg', per: 'dose' }), null)).toMatchObject({ status: 'outside', direction: 'above' });
-    expect(checkLongRoadDose(caffeine, entry({ amount: 300, unit: 'mg', per: 'dose' }), null)).toEqual({ status: 'not_checked', reason: 'no_recent_weighin' });
+    expect(checkLongRoadDose(caffeine, entry({ amount: 4, unit: 'mg_per_kg', per: 'dose' }), null, ADULT).status).toBe('inside');
+    expect(checkLongRoadDose(caffeine, entry({ amount: 6.01, unit: 'mg_per_kg', per: 'dose' }), null, ADULT)).toMatchObject({ status: 'outside', direction: 'above' });
+    expect(checkLongRoadDose(caffeine, entry({ amount: 300, unit: 'mg', per: 'dose' }), null, ADULT)).toEqual({ status: 'not_checked', reason: 'no_recent_weighin' });
     // 300 mg at 100 kg is 3 mg/kg: inside, at the bound. At 50 kg it is 6 mg/kg: inside, at the bound. At 49 kg it is above.
-    expect(checkLongRoadDose(caffeine, entry({ amount: 300, unit: 'mg', per: 'dose' }), 100)).toMatchObject({ status: 'inside', compared: { value: 3, bodyMassKg: 100 } });
-    expect(checkLongRoadDose(caffeine, entry({ amount: 300, unit: 'mg', per: 'dose' }), 50).status).toBe('inside');
-    expect(checkLongRoadDose(caffeine, entry({ amount: 300, unit: 'mg', per: 'dose' }), 49)).toMatchObject({ status: 'outside', direction: 'above' });
+    expect(checkLongRoadDose(caffeine, entry({ amount: 300, unit: 'mg', per: 'dose' }), 100, ADULT)).toMatchObject({ status: 'inside', compared: { value: 3, bodyMassKg: 100 } });
+    expect(checkLongRoadDose(caffeine, entry({ amount: 300, unit: 'mg', per: 'dose' }), 50, ADULT).status).toBe('inside');
+    expect(checkLongRoadDose(caffeine, entry({ amount: 300, unit: 'mg', per: 'dose' }), 49, ADULT)).toMatchObject({ status: 'outside', direction: 'above' });
     // Grams are converted before the per-kg switch.
-    expect(checkLongRoadDose(caffeine, entry({ amount: 0.3, unit: 'g', per: 'dose' }), 100).status).toBe('inside');
+    expect(checkLongRoadDose(caffeine, entry({ amount: 0.3, unit: 'g', per: 'dose' }), 100, ADULT).status).toBe('inside');
     for (const bad of [0, -5, Number.NaN]) {
-      expect(checkLongRoadDose(caffeine, entry({ amount: 300, unit: 'mg', per: 'dose' }), bad)).toEqual({ status: 'not_checked', reason: 'no_recent_weighin' });
+      expect(checkLongRoadDose(caffeine, entry({ amount: 300, unit: 'mg', per: 'dose' }), bad, ADULT)).toEqual({ status: 'not_checked', reason: 'no_recent_weighin' });
     }
   });
 
   it('bicarbonate: a single dose in g per kg is checked; a split entry is not', () => {
-    expect(checkLongRoadDose(bicarb, entry({ amount: 0.25, unit: 'g_per_kg', per: 'dose' }), null).status).toBe('inside');
-    expect(checkLongRoadDose(bicarb, entry({ amount: 0.4, unit: 'g_per_kg', per: 'dose' }), null)).toMatchObject({ status: 'outside', direction: 'above' });
-    expect(checkLongRoadDose(bicarb, entry({ amount: 0.4, unit: 'g_per_kg', per: 'dose', split: true }), null)).toEqual({ status: 'not_checked', reason: 'split_not_checked' });
+    expect(checkLongRoadDose(bicarb, entry({ amount: 0.25, unit: 'g_per_kg', per: 'dose' }), null, ADULT).status).toBe('inside');
+    expect(checkLongRoadDose(bicarb, entry({ amount: 0.4, unit: 'g_per_kg', per: 'dose' }), null, ADULT)).toMatchObject({ status: 'outside', direction: 'above' });
+    expect(checkLongRoadDose(bicarb, entry({ amount: 0.4, unit: 'g_per_kg', per: 'dose', split: true }), null, ADULT)).toEqual({ status: 'not_checked', reason: 'split_not_checked' });
   });
 
   it('beta-alanine: the daily total in g; a per-kg entry needs a weigh-in; "divided" is not checked', () => {
-    expect(checkLongRoadDose(beta, entry({ amount: 3.2 }), null).status).toBe('inside');
-    expect(checkLongRoadDose(beta, entry({ amount: 6.4, split: true }), null).status).toBe('inside');
-    expect(checkLongRoadDose(beta, entry({ amount: 6.5 }), null)).toMatchObject({ status: 'outside', direction: 'above' });
-    expect(checkLongRoadDose(beta, entry({ amount: 65, unit: 'mg_per_kg' }), null)).toEqual({ status: 'not_checked', reason: 'no_recent_weighin' });
-    expect(checkLongRoadDose(beta, entry({ amount: 65, unit: 'mg_per_kg' }), 80)).toMatchObject({ status: 'inside', compared: { unit: 'g', per: 'day', bodyMassKg: 80 } });
+    expect(checkLongRoadDose(beta, entry({ amount: 3.2 }), null, ADULT).status).toBe('inside');
+    expect(checkLongRoadDose(beta, entry({ amount: 6.4, split: true }), null, ADULT).status).toBe('inside');
+    expect(checkLongRoadDose(beta, entry({ amount: 6.5 }), null, ADULT)).toMatchObject({ status: 'outside', direction: 'above' });
+    expect(checkLongRoadDose(beta, entry({ amount: 65, unit: 'mg_per_kg' }), null, ADULT)).toEqual({ status: 'not_checked', reason: 'no_recent_weighin' });
+    expect(checkLongRoadDose(beta, entry({ amount: 65, unit: 'mg_per_kg' }), 80, ADULT)).toMatchObject({ status: 'inside', compared: { unit: 'g', per: 'day', bodyMassKg: 80 } });
   });
 
   it('nitrate: a single dose in mmol; another unit is not comparable', () => {
-    expect(checkLongRoadDose(nitrate, entry({ amount: 7, unit: 'mmol', per: 'dose' }), null).status).toBe('inside');
-    expect(checkLongRoadDose(nitrate, entry({ amount: 9, unit: 'mmol', per: 'dose' }), null)).toMatchObject({ status: 'outside', direction: 'above' });
-    expect(checkLongRoadDose(nitrate, entry({ amount: 500, unit: 'mg', per: 'dose' }), null)).toEqual({ status: 'not_checked', reason: 'unit_not_comparable' });
+    expect(checkLongRoadDose(nitrate, entry({ amount: 7, unit: 'mmol', per: 'dose' }), null, ADULT).status).toBe('inside');
+    expect(checkLongRoadDose(nitrate, entry({ amount: 9, unit: 'mmol', per: 'dose' }), null, ADULT)).toMatchObject({ status: 'outside', direction: 'above' });
+    expect(checkLongRoadDose(nitrate, entry({ amount: 500, unit: 'mg', per: 'dose' }), null, ADULT)).toEqual({ status: 'not_checked', reason: 'unit_not_comparable' });
   });
 
   it('refuses nonsense amounts, and a row with no rule is not checked', () => {
-    for (const amount of [-1, Number.NaN, Number.POSITIVE_INFINITY]) expect(checkLongRoadDose(creatine, entry({ amount }), null)).toEqual({ status: 'not_checked', reason: 'bad_amount' });
-    expect(checkLongRoadDose(undefined, entry({}), null)).toEqual({ status: 'not_checked', reason: 'no_rule_for_row' });
+    for (const amount of [-1, Number.NaN, Number.POSITIVE_INFINITY]) expect(checkLongRoadDose(creatine, entry({ amount }), null, ADULT)).toEqual({ status: 'not_checked', reason: 'bad_amount' });
+    expect(checkLongRoadDose(undefined, entry({}), null, ADULT)).toEqual({ status: 'not_checked', reason: 'no_rule_for_row' });
   });
 
-  it('a coach\'s range for a minor uses the same comparison, with no Long Road number and no loading', () => {
+  it('a coach\'s range for a minor is compared as set: no Long Road loading and no split exemption leak into it', () => {
     const coachRange = { low: 2, high: 3, unit: 'g' as const, per: 'day' as const };
-    expect(checkAgainstRange(entry({ amount: 2.5 }), coachRange, null).status).toBe('inside');
-    expect(checkAgainstRange(entry({ amount: 4 }), coachRange, null)).toMatchObject({ status: 'outside', direction: 'above' });
-    expect(checkAgainstRange(entry({ amount: 20, startedOn: '2026-12-01', endedOn: '2026-12-03' }), coachRange, null)).toMatchObject({ status: 'outside', direction: 'above' });
+    expect(checkAgainstCoachRange(entry({ amount: 2.5 }), coachRange, null).status).toBe('inside');
+    expect(checkAgainstCoachRange(entry({ amount: 4 }), coachRange, null)).toMatchObject({ status: 'outside', direction: 'above' });
+    // Creatine loading (20 g for a short closed entry) is the Long Road's, not the coach's range.
+    expect(checkAgainstCoachRange(entry({ amount: 20, startedOn: '2026-12-01', endedOn: '2026-12-03' }), coachRange, null)).toMatchObject({ status: 'outside', direction: 'above' });
+    // A split entry is checked against a coach's range (the bicarbonate exemption is the Long Road cell's).
+    const perKg = { low: 0.1, high: 0.2, unit: 'g_per_kg' as const, per: 'dose' as const };
+    expect(checkAgainstCoachRange(entry({ amount: 0.4, unit: 'g_per_kg', per: 'dose', split: true }), perKg, null)).toMatchObject({ status: 'outside', direction: 'above' });
+  });
+
+  it('a minor, or an athlete of unknown age, is never compared with a Long Road number', () => {
+    for (const audience of [{ isAdult: false }, { isAdult: undefined as unknown as boolean }, {} as unknown as { isAdult: boolean }]) {
+      for (const rule of [creatine, caffeine, bicarb, beta, nitrate, undefined]) {
+        expect(checkLongRoadDose(rule, entry({ amount: 4 }), 70, audience)).toEqual({ status: 'not_checked', reason: 'minor_no_long_road' });
+      }
+    }
+    // Only an explicit adult gets a result at all.
+    expect(checkLongRoadDose(creatine, entry({ amount: 4 }), null, ADULT).status).toBe('inside');
   });
 
   it('counts both end days of a span, and reads no bad date', () => {

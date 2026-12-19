@@ -109,6 +109,7 @@ export interface DoseEntry {
 
 export type NotCheckedReason =
   | 'no_rule_for_row'
+  | 'minor_no_long_road'
   | 'split_not_checked'
   | 'no_recent_weighin'
   | 'per_not_comparable'
@@ -169,10 +170,11 @@ function convert(entry: DoseEntry, target: DoseRange, bodyMassKg: number | null)
 }
 
 /**
- * Compare an entry with a range (a Long Road range for an adult, or the coach's range for a minor). `bodyMassKg` is the latest weigh-in
+ * The one comparison, NOT exported: the two public checks below are the only ways in, so the Long Road's loading and split rules can never be applied
+ * to a coach's range, and a coach's range can never stand in for the Long Road. `bodyMassKg` is the latest weigh-in
  * INSIDE the app's 7-day window, or null; the caller finds it (through athleteBodyMass), this function never looks anything up.
  */
-export function checkAgainstRange(entry: DoseEntry, range: DoseRange, bodyMassKg: number | null, rule?: LongRoadRule): DoseCheck {
+function compareWithRange(entry: DoseEntry, range: DoseRange, bodyMassKg: number | null, rule?: LongRoadRule): DoseCheck {
   if (!Number.isFinite(entry.amount) || entry.amount < 0) return { status: 'not_checked', reason: 'bad_amount' };
   if (rule?.splitNotChecked && entry.split) return { status: 'not_checked', reason: 'split_not_checked' };
   if (entry.per !== range.per) return { status: 'not_checked', reason: 'per_not_comparable' };
@@ -191,8 +193,25 @@ export function checkAgainstRange(entry: DoseEntry, range: DoseRange, bodyMassKg
   return { status: 'outside', direction: 'above', range, compared };
 }
 
-/** The adult check: the Long Road rule for the picked row. A pick that matches no numeric row has no rule. */
-export function checkLongRoadDose(rule: LongRoadRule | undefined, entry: DoseEntry, bodyMassKg: number | null): DoseCheck {
+/** Who the dose belongs to. The caller decides adult or not from the date of birth; an unknown date of birth is NOT adult. */
+export interface Audience {
+  readonly isAdult: boolean;
+}
+
+/**
+ * The adult check: the Long Road rule for the picked row. It refuses to compare anyone who is not explicitly an adult (under 18, or no date of birth:
+ * the plan's youth rule, section 2.5, since no source gives a youth dose), and a pick that matches no numeric row has no rule.
+ */
+export function checkLongRoadDose(rule: LongRoadRule | undefined, entry: DoseEntry, bodyMassKg: number | null, audience: Audience): DoseCheck {
+  if (audience.isAdult !== true) return { status: 'not_checked', reason: 'minor_no_long_road' };
   if (!rule) return { status: 'not_checked', reason: 'no_rule_for_row' };
-  return checkAgainstRange(entry, rule.range, bodyMassKg, rule);
+  return compareWithRange(entry, rule.range, bodyMassKg, rule);
+}
+
+/**
+ * The coach's range for one athlete and one Long Road row (a minor's only range; also an adult's override). It takes no Long Road rule, so no loading
+ * and no split exemption apply: the range is the coach's call and is compared as set.
+ */
+export function checkAgainstCoachRange(entry: DoseEntry, coachRange: DoseRange, bodyMassKg: number | null): DoseCheck {
+  return compareWithRange(entry, coachRange, bodyMassKg);
 }
