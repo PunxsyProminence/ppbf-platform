@@ -18883,5 +18883,117 @@
         "admin,board,coach,organization_admin,parent,staff,volunteer"
       ]
     }
+  },
+  {
+    "id": "app/api/pilot/athlete/intake-log/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/athlete/intake-log",
+    "gate": "requirePrincipal + requireRole(athlete) + assertActorCanAccessAthlete(principal.athleteId)",
+    "rolesAdmitted": [
+      "athlete"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "The athlete's own food, fluid and tolerance notes (NUTRI-1 PR 7, pilot.athlete_intake_logs): the current row for each gym day (nothing replaces it), newest day first, with the optional note for the coach about body mass. Self only: the athlete id comes from the sign-in, never the request (athleteNutritionLogs.ts). Words only; null where not reported; nothing derived.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "athlete"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/athlete/intake-log/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/athlete/intake-log",
+    "gate": "requirePrincipal + requireRole(athlete) + assertActorCanAccessAthlete(principal.athleteId)",
+    "rolesAdmitted": [
+      "athlete"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Saves today's first intake row for the gym day, or with corrects_intake_id corrects the current row of one of the athlete's own days with a new row for the same day (any day, no time window; the original stays). athlete_id and organization_id are never taken from the body. A second first row for a day is a 409; a correction of a row already corrected is a 409; a row that is not theirs is a 404. One audit row by ids only, shadow_mirror false.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "athlete"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/athlete/supplements/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/athlete/supplements",
+    "gate": "requirePrincipal + requireRole(athlete) + assertActorCanAccessAthlete(principal.athleteId)",
+    "rolesAdmitted": [
+      "athlete"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "The athlete's own supplement entries (NUTRI-1 PR 7, pilot.athlete_supplement_uses): the current entries (nothing replaces them), newest start first. Self only: the athlete id comes from the sign-in, never the request (athleteNutritionLogs.ts). Words and dates only; null where not given; nothing calculated or looked up.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "athlete"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/athlete/supplements/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/athlete/supplements",
+    "gate": "requirePrincipal + requireRole(athlete) + assertActorCanAccessAthlete(principal.athleteId)",
+    "rolesAdmitted": [
+      "athlete"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Adds a supplement entry, or with corrects_use_id corrects one of the athlete's own current entries with a new row (the original stays). athlete_id and organization_id are never taken from the body. A blank product is a 400; a correction of an entry already corrected is a 409; an entry that is not theirs is a 404. One audit row by ids only, shadow_mirror false.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "athlete"
+      ]
+    }
   }
 ]
