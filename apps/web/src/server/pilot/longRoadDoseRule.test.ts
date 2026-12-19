@@ -200,6 +200,8 @@ describe('comparing an entry with the range', () => {
         expect(checkLongRoadDose(rule, entry({ amount: 4 }), 70, audience)).toEqual({ status: 'not_checked', reason: 'minor_no_long_road' });
       }
     }
+    // A caller that omits the audience altogether (plain JS, or typed any) is treated as not adult, not as a crash.
+    expect(checkLongRoadDose(creatine, entry({ amount: 4 }), 70, undefined as unknown as { isAdult: boolean })).toEqual({ status: 'not_checked', reason: 'minor_no_long_road' });
     // Only an explicit adult gets a result at all.
     expect(checkLongRoadDose(creatine, entry({ amount: 4 }), null, ADULT).status).toBe('inside');
   });

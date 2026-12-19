@@ -203,7 +203,7 @@ export interface Audience {
  * the plan's youth rule, section 2.5, since no source gives a youth dose), and a pick that matches no numeric row has no rule.
  */
 export function checkLongRoadDose(rule: LongRoadRule | undefined, entry: DoseEntry, bodyMassKg: number | null, audience: Audience): DoseCheck {
-  if (audience.isAdult !== true) return { status: 'not_checked', reason: 'minor_no_long_road' };
+  if (audience?.isAdult !== true) return { status: 'not_checked', reason: 'minor_no_long_road' };
   if (!rule) return { status: 'not_checked', reason: 'no_rule_for_row' };
   return compareWithRange(entry, rule.range, bodyMassKg, rule);
 }
