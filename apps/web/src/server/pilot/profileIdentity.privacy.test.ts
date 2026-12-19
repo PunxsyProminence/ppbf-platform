@@ -50,6 +50,8 @@ const FORBIDDEN_TABLES = [
   'pilot.session_staff_notes',
   'pilot.athlete_session_logs',
   'pilot.athlete_supplement_uses',
+  'pilot.nutrition_recovery_gym_rule_settings',
+  'pilot.nutrition_recovery_athlete_rule_settings',
   'pilot.athlete_intake_logs',
   'pilot.athlete_capacity_notes',
   'pilot.athlete_rest_marks',

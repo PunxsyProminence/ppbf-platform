@@ -215,6 +215,37 @@ const ATHLETE_INTAKE_LOG_TIER: FieldTierEntry = {
 };
 
 /**
+ * A gym's default for one nutrition and recovery rule, pilot.nutrition_recovery_gym_rule_settings (NUTRI-2 N2-2a). Organization-level
+ * (no athlete), so the tier is 'organization'. One entry, shared by its fields.
+ */
+const NUTRITION_RECOVERY_GYM_RULE_TIER: FieldTierEntry = {
+  tier: 'organization',
+  enforcedBy: ['nutritionRecoveryRulesNoReaderYet.test.ts#MAY_NAME_THE_TABLES'],
+  note:
+    'A gym\'s default for one nutrition and recovery rule: enabled or not, a threshold, minimum days, whether the rule may draft a hold, its source and reason. '
+    + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its runner, its suite and this registry '
+    + 'names the table. The reader and writer (plan PR N2-6b) go through requireRole and assertActorCanAccessAthlete (or the caller\'s own organization) '
+    + 'and must name their gate here when they land. Append-only: the newest row (setting_seq) is in force; a change or switching a rule off is a new row. '
+    + 'Coach-set (OD-2026-12-19-001: the owner built bands, alerts and readiness and hold inputs into the app); typing-slip bounds only, not policy. '
+    + 'No parent read path: parents read none of a rule setting.'
+};
+
+/**
+ * One athlete's override of a nutrition and recovery rule, pilot.nutrition_recovery_athlete_rule_settings (NUTRI-2 N2-2a). One entry, shared by its fields.
+ */
+const NUTRITION_RECOVERY_ATHLETE_RULE_TIER: FieldTierEntry = {
+  tier: 'athlete_record',
+  enforcedBy: ['nutritionRecoveryRulesNoReaderYet.test.ts#MAY_NAME_THE_TABLES'],
+  note:
+    'One athlete\'s override of a nutrition and recovery rule (the gym default, for this athlete): enabled or not, a threshold, minimum days, whether the rule may draft a hold, its source and reason. Deleted with the athlete (ON DELETE CASCADE). '
+    + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its runner, its suite and this registry '
+    + 'names the table. The reader and writer (plan PR N2-6b) go through requireRole and assertActorCanAccessAthlete (or the caller\'s own organization) '
+    + 'and must name their gate here when they land. Append-only: the newest row (setting_seq) is in force; a change or switching a rule off is a new row. '
+    + 'Coach-set (OD-2026-12-19-001: the owner built bands, alerts and readiness and hold inputs into the app); typing-slip bounds only, not policy. '
+    + 'No parent read path: parents read none of a rule setting.'
+};
+
+/**
  * Field-level sensitivity -- the registry that did not exist anywhere until
  * #200. Before this map, the platform's only field-level statements were
  * two denylists inside wall test files, scoped to the wall. A guardian
@@ -847,6 +878,21 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
   'athlete_intake_logs.tolerance_note': ATHLETE_INTAKE_LOG_TIER,
   'athlete_intake_logs.body_mass_coach_note': ATHLETE_INTAKE_LOG_TIER,
   'athlete_intake_logs.supersedes_intake_id': ATHLETE_INTAKE_LOG_TIER,
+  // Coach-set nutrition and recovery rule settings (NUTRI-2 N2-2a). One rule per table.
+  'nutrition_recovery_gym_rule_settings.rule_key': NUTRITION_RECOVERY_GYM_RULE_TIER,
+  'nutrition_recovery_gym_rule_settings.enabled': NUTRITION_RECOVERY_GYM_RULE_TIER,
+  'nutrition_recovery_gym_rule_settings.threshold': NUTRITION_RECOVERY_GYM_RULE_TIER,
+  'nutrition_recovery_gym_rule_settings.min_days': NUTRITION_RECOVERY_GYM_RULE_TIER,
+  'nutrition_recovery_gym_rule_settings.drafts_hold': NUTRITION_RECOVERY_GYM_RULE_TIER,
+  'nutrition_recovery_gym_rule_settings.source_key': NUTRITION_RECOVERY_GYM_RULE_TIER,
+  'nutrition_recovery_gym_rule_settings.reason': NUTRITION_RECOVERY_GYM_RULE_TIER,
+  'nutrition_recovery_athlete_rule_settings.rule_key': NUTRITION_RECOVERY_ATHLETE_RULE_TIER,
+  'nutrition_recovery_athlete_rule_settings.enabled': NUTRITION_RECOVERY_ATHLETE_RULE_TIER,
+  'nutrition_recovery_athlete_rule_settings.threshold': NUTRITION_RECOVERY_ATHLETE_RULE_TIER,
+  'nutrition_recovery_athlete_rule_settings.min_days': NUTRITION_RECOVERY_ATHLETE_RULE_TIER,
+  'nutrition_recovery_athlete_rule_settings.drafts_hold': NUTRITION_RECOVERY_ATHLETE_RULE_TIER,
+  'nutrition_recovery_athlete_rule_settings.source_key': NUTRITION_RECOVERY_ATHLETE_RULE_TIER,
+  'nutrition_recovery_athlete_rule_settings.reason': NUTRITION_RECOVERY_ATHLETE_RULE_TIER,
   'session_staff_notes.note': {
     tier: 'organization',
     enforcedBy: ['sessionStaffNotes.ts#assertStaffNoteAccess'],
@@ -1033,6 +1079,9 @@ export const PUBLIC_SURFACE_FORBIDDEN_TABLES: readonly string[] = [
   'pilot.athlete_session_logs',
   // An athlete's own supplement entries, in their own words (NUTRI-1 PR 6a).
   'pilot.athlete_supplement_uses',
+  // Coach-set nutrition and recovery rule settings (NUTRI-2 N2-2a).
+  'pilot.nutrition_recovery_gym_rule_settings',
+  'pilot.nutrition_recovery_athlete_rule_settings',
   // An athlete's own food, fluid and tolerance notes for a gym day (NUTRI-1 PR 6b).
   'pilot.athlete_intake_logs',
   // Which children a coach marked present in one session run (F-067). Staff only.
