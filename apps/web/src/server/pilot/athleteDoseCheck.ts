@@ -95,6 +95,9 @@ const NOT_CHECKED_LINES: Record<DoseNotChecked, string> = {
   bad_amount: 'Not checked: the amount is not a usable number.',
 };
 
+/** Every reason a dose can be not checked, from the record above (so a reason added to the type and the lines is listed here with no further edit). */
+export const DOSE_NOT_CHECKED_REASONS = Object.keys(NOT_CHECKED_LINES) as DoseNotChecked[];
+
 function notChecked(reason: DoseNotChecked): DoseCheckView {
   return { status: 'not_checked', direction: null, reference: null, reason, range: null, compared: null, line: NOT_CHECKED_LINES[reason] };
 }
