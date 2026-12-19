@@ -231,14 +231,14 @@ const getIntake = (as: PilotPrincipal, athleteId: string | null) => getFrom(inta
 async function storedSupplements(client: Client) {
   return (await client.query(
     `select organization_id, athlete_id, product, supersedes_use_id is not null as is_correction, created_by_account_id
-       from pilot.athlete_supplement_uses order by created_at, supersedes_use_id is not null, use_id`,
+       from pilot.athlete_supplement_uses order by created_at, use_id`,
   )).rows;
 }
 async function storedIntake(client: Client) {
   return (await client.query(
     `select organization_id, athlete_id, logged_on::text as logged_on, intake_before, body_mass_coach_note,
             supersedes_intake_id is not null as is_correction, created_by_account_id
-       from pilot.athlete_intake_logs order by created_at, supersedes_intake_id is not null, intake_id`,
+       from pilot.athlete_intake_logs order by created_at, intake_id`,
   )).rows;
 }
 async function audit(client: Client, entity: string) {
@@ -435,7 +435,7 @@ describe('POST /api/pilot/coach/athlete-intake-logs', () => {
     const client = await useFreshDatabase('cn_int_fix');
     await client.query(
       `insert into pilot.athlete_intake_logs (organization_id, intake_id, athlete_id, logged_on, intake_before, created_by_account_id, created_at)
-       values ($1, 'old-day', $2, '2026-11-02', 'toast', 'acct-cn-ath-cn-a', now())`,
+       values ($1, 'old-day', $2, '2026-11-02', 'toast', 'acct-cn-ath-cn-a', now() - interval '1 minute')`,
       [ORG, ATHLETE_A],
     );
     const fixed = await postIntake(COACH, { athlete_id: ATHLETE_A, corrects_intake_id: 'old-day', intake_before: 'toast and jam', body_mass_coach_note: ' asked about making weight ' });
