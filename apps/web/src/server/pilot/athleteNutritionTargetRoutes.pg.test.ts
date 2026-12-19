@@ -1,5 +1,5 @@
 // Real PostgreSQL test for NUTRI-2 N2-6a: athleteNutritionTargets.ts and its coach route /api/pilot/coach/athlete-nutrition-targets (GET, POST),
-// on top of migration M1 (pilot.athlete_nutrition_targets and pilot.athlete_meal_plans).
+// on top of migration M1 (pilot.athlete_nutrition_targets, pilot.athlete_meal_plans and, from N2-6b, pilot.athlete_sleep_targets).
 //
 // WHAT IS REAL AND WHAT IS FAKED. requirePrincipal is faked (there is no session store), and './db' is routed into a disposable embedded
 // Postgres (the athleteSessionLogRoutes.pg.test.ts pattern). Everything between is the shipped code: the route handler, the real requireRole
@@ -219,6 +219,9 @@ async function get(as: PilotPrincipal, athleteId: string | null): Promise<Answer
 const setTarget = (as: PilotPrincipal, athleteId: string, over: Record<string, unknown> = {}) => post(as, {
   action: 'set_target', athlete_id: athleteId, kind: 'energy_kcal_day', value_min: 2400, value_max: 2800, method: 'coach_entered', reason: 'Camp starts Monday', ...over,
 });
+const setSleep = (as: PilotPrincipal, athleteId: string, over: Record<string, unknown> = {}) => post(as, {
+  action: 'set_sleep_target', athlete_id: athleteId, min_hours: 8, max_hours: 10, reason: 'Off-season', ...over,
+});
 const setPlan = (as: PilotPrincipal, athleteId: string, over: Record<string, unknown> = {}) => post(as, {
   action: 'set_meal_plan', athlete_id: athleteId, plan_text: 'Oats and eggs before training', starts_on: '2026-12-20', ends_on: null, ...over,
 });
@@ -279,7 +282,7 @@ afterAll(async () => {
   await fs.rm(DATA_DIR, { recursive: true, force: true }).catch(() => {});
 });
 
-describe('the coach route for nutrition targets and the meal plan', () => {
+describe('the coach route for nutrition targets, the meal plan and the sleep target', () => {
   test('the gym\'s coaches, the organization admin and admin read and write; a coach is not limited to their own athletes', async () => {
     await useFreshDatabase('nt_roles');
     for (const [label, who] of [['coach', COACH], ['another coach', OTHER_COACH], ['organization admin', ORG_ADMIN], ['admin', ADMIN]] as const) {
@@ -288,16 +291,18 @@ describe('the coach route for nutrition targets and the meal plan', () => {
       const read = await get(who, ATHLETE_A);
       expect({ label, status: read.status, cache: read.cacheControl }).toEqual({ label, status: 200, cache: 'no-store' });
       expect(await setPlan(who, ATHLETE_A, { plan_text: `plan by ${label}` })).toMatchObject({ status: 200 });
+      expect(await setSleep(who, ATHLETE_A)).toMatchObject({ status: 200 });
     }
     expect(await count('athlete_nutrition_targets')).toBe(4);
     expect(await count('athlete_meal_plans')).toBe(4);
+    expect(await count('athlete_sleep_targets')).toBe(4);
   });
 
   test('everyone else is refused before anything is read or written, with one message', async () => {
     await useFreshDatabase('nt_refusals');
     const messages = new Set<string>();
     for (const [label, who] of NO_ACCESS) {
-      for (const result of [await get(who, ATHLETE_A), await setTarget(who, ATHLETE_A), await setPlan(who, ATHLETE_A)]) {
+      for (const result of [await get(who, ATHLETE_A), await setTarget(who, ATHLETE_A), await setPlan(who, ATHLETE_A), await setSleep(who, ATHLETE_A)]) {
         expect({ label, status: result.status }).toEqual({ label, status: 403 });
         messages.add(String(result.body.error ?? result.body.message ?? JSON.stringify(result.body)));
       }
@@ -308,12 +313,13 @@ describe('the coach route for nutrition targets and the meal plan', () => {
       ['coach, deleted athlete', COACH, DELETED_ATHLETE], ['coach, unknown athlete', COACH, 'ath-nt-nobody'],
       ['organization admin, deleted athlete', ORG_ADMIN, DELETED_ATHLETE],
     ] as const) {
-      for (const result of [await get(who, athleteId), await setTarget(who, athleteId), await setPlan(who, athleteId)]) {
+      for (const result of [await get(who, athleteId), await setTarget(who, athleteId), await setPlan(who, athleteId), await setSleep(who, athleteId)]) {
         expect({ label, status: result.status }).toEqual({ label, status: 403 });
       }
     }
     expect(await count('athlete_nutrition_targets')).toBe(0);
     expect(await count('athlete_meal_plans')).toBe(0);
+    expect(await count('athlete_sleep_targets')).toBe(0);
     expect(await count('audit_events where entity_type like \'athlete_%\' and entity_type in (\'athlete_nutrition_target\', \'athlete_meal_plan\')')).toBe(0);
     expect(messages.size).toBeLessThanOrEqual(2); // requireRole's own message, and the module's one message
   });
@@ -423,29 +429,80 @@ describe('the coach route for nutrition targets and the meal plan', () => {
     expect(await count('athlete_meal_plans')).toBe(6);
   });
 
+  test('a sleep target is append-only: a change and a clear are new rows, the newest is in force, and a client cannot forge the source', async () => {
+    await useFreshDatabase('nt_sleep');
+    expect((await get(COACH, ATHLETE_A)).body).toMatchObject({ sleep_target: null, sleep_target_history: [] });
+    const first = await setSleep(COACH, ATHLETE_A, { source_key: 'S99' });
+    expect(first.body).toMatchObject({ ok: true, sleep_target: { min_hours: 8, max_hours: 10, source_key: 'coach', reason: 'Off-season', set_by_role: 'coach' } });
+    await setSleep(ORG_ADMIN, ATHLETE_A, { min_hours: 9.5, max_hours: 11, reason: 'Growth spurt' });
+    const mid = (await get(COACH, ATHLETE_A)).body as { sleep_target: { min_hours: number; max_hours: number; set_by_role: string }; sleep_target_history: unknown[] };
+    expect(mid.sleep_target).toMatchObject({ min_hours: 9.5, max_hours: 11, set_by_role: 'organization_admin' });
+    expect(mid.sleep_target_history).toHaveLength(2);
+    // Clearing is a new row with both hours null; the athlete then reads "no sleep target set" and the old rows stay in the history.
+    const cleared = await setSleep(COACH, ATHLETE_A, { min_hours: null, max_hours: null, reason: 'Season over' });
+    expect(cleared.body).toMatchObject({ ok: true, sleep_target: null, written: { min_hours: null, max_hours: null, reason: 'Season over' } });
+    expect((await get(COACH, ATHLETE_A)).body).toMatchObject({ sleep_target: null });
+    expect(((await get(COACH, ATHLETE_A)).body as { sleep_target_history: unknown[] }).sleep_target_history).toHaveLength(3);
+    expect(await count('athlete_sleep_targets')).toBe(3);
+    // Another athlete has none, and the sleep row is not a nutrition target or a meal plan.
+    expect((await get(COACH, ATHLETE_B)).body).toMatchObject({ sleep_target: null });
+    expect(await count('athlete_nutrition_targets')).toBe(0);
+    // The newest row wins even when two rows are written in one transaction instant: the identity column orders them.
+    await activeClient!.query(
+      `insert into pilot.athlete_sleep_targets (organization_id, target_id, athlete_id, min_hours, max_hours, source_key, reason, set_by_account_id, set_by_role, set_at)
+       select $1, 'tie-' || n, $2, n, n + 1, 'coach', 'tie', $3, 'coach', '2026-12-19T12:00:00Z' from generate_series(7, 8) as n order by n`,
+      [ORG, ATHLETE_B, COACH.accountId],
+    );
+    expect((await get(COACH, ATHLETE_B)).body).toMatchObject({ sleep_target: { min_hours: 8, max_hours: 9 } });
+  });
+
+  test('refuses a sleep body that is incomplete or wrong, and writes nothing', async () => {
+    await useFreshDatabase('nt_sleep_validation');
+    const bad: Array<[string, Record<string, unknown>]> = [
+      ['no reason', { reason: undefined }], ['blank reason', { reason: '   ' }], ['reason too long', { reason: 'r'.repeat(501) }], ['reason not text', { reason: 5 }],
+      ['min left out (a partial client must not clear)', { min_hours: undefined }], ['max left out', { max_hours: undefined }],
+      ['only a low', { max_hours: null }], ['only a high', { min_hours: null }],
+      ['hours as text', { min_hours: '8' }], ['negative', { min_hours: -1 }], ['over 24', { max_hours: 25 }], ['two decimals', { min_hours: 7.25 }],
+      ['low above high', { min_hours: 11, max_hours: 9 }], ['no athlete', { athlete_id: undefined }],
+    ];
+    for (const [label, over] of bad) {
+      const body: Record<string, unknown> = { action: 'set_sleep_target', athlete_id: ATHLETE_A, min_hours: 8, max_hours: 10, reason: 'ok', ...over };
+      for (const key of Object.keys(body)) if (body[key] === undefined) delete body[key];
+      expect({ label, status: (await post(COACH, body)).status }).toEqual({ label, status: 400 });
+    }
+    expect(await count('athlete_sleep_targets')).toBe(0);
+  });
+
   test('each write records an audit row naming the actor, in the same transaction, with ids only', async () => {
     const client = await useFreshDatabase('nt_audit');
     await setTarget(COACH, ATHLETE_A, { reason: 'private reason words' });
     await setTarget(ORG_ADMIN, ATHLETE_A, { value_min: null, value_max: null, reason: 'zzz-reason-two' });
     await setPlan(COACH, ATHLETE_A, { plan_text: 'private plan words' });
     await setPlan(COACH, ATHLETE_A, { plan_text: null });
+    await setSleep(COACH, ATHLETE_A, { min_hours: 8.5, max_hours: 10.5, reason: 'private sleep reason' });
+    await setSleep(ORG_ADMIN, ATHLETE_A, { min_hours: null, max_hours: null, reason: 'zzz-sleep-clear' });
     const rows = (await client.query(
       `select event_type, actor_account_id, actor_role, organization_id, entity_type, details
-         from pilot.audit_events where entity_type in ('athlete_nutrition_target', 'athlete_meal_plan') order by created_at, entity_type`,
+         from pilot.audit_events where entity_type in ('athlete_nutrition_target', 'athlete_meal_plan', 'athlete_sleep_target') order by created_at, entity_type`,
     )).rows;
-    expect(rows.map((r: { entity_type: string }) => r.entity_type).sort()).toEqual(['athlete_meal_plan', 'athlete_meal_plan', 'athlete_nutrition_target', 'athlete_nutrition_target']);
+    expect(rows.map((r: { entity_type: string }) => r.entity_type).sort()).toEqual([
+      'athlete_meal_plan', 'athlete_meal_plan', 'athlete_nutrition_target', 'athlete_nutrition_target', 'athlete_sleep_target', 'athlete_sleep_target',
+    ]);
     for (const row of rows) {
       expect(row).toMatchObject({ event_type: 'create', organization_id: ORG });
       const text = JSON.stringify(row.details);
-      expect(text).not.toMatch(/private|2400|2800|zzz|Oats/);
+      expect(text).not.toMatch(/private|2400|2800|zzz|Oats|8\.5|10\.5/);
       expect(Object.keys(row.details).sort()).toEqual(
-        row.entity_type === 'athlete_nutrition_target' ? ['athlete_id', 'cleared', 'kind', 'method'] : ['athlete_id', 'withdrawn'],
+        row.entity_type === 'athlete_nutrition_target' ? ['athlete_id', 'cleared', 'kind', 'method']
+          : row.entity_type === 'athlete_sleep_target' ? ['athlete_id', 'cleared'] : ['athlete_id', 'withdrawn'],
       );
     }
     expect(rows.filter((r: { entity_type: string; details: { cleared?: boolean } }) => r.entity_type === 'athlete_nutrition_target').map((r: { details: { cleared: boolean } }) => r.details.cleared).sort()).toEqual([false, true]);
-    expect(rows.filter((r: { actor_role: string }) => r.actor_role === 'organization_admin')).toHaveLength(1);
+    expect(rows.filter((r: { actor_role: string }) => r.actor_role === 'organization_admin')).toHaveLength(2);
     // The audit row rolls back with a failed write: nothing is audited for a refused body.
     expect((await setTarget(COACH, ATHLETE_A, { reason: '' })).status).toBe(400);
+    expect((await setSleep(COACH, ATHLETE_A, { reason: '' })).status).toBe(400);
+    expect((await client.query(`select count(*)::int as n from pilot.audit_events where entity_type = 'athlete_sleep_target'`)).rows[0].n).toBe(2);
     expect((await client.query(`select count(*)::int as n from pilot.audit_events where entity_type = 'athlete_nutrition_target'`)).rows[0].n).toBe(2);
   });
 });

@@ -8,12 +8,15 @@ import {
   NUTRITION_TARGET_ROLES,
   type MealPlanRow,
   type NutritionTargetRow,
+  type SleepTargetRow,
   isNutritionTargetKind,
   isNutritionTargetMethod,
+  isSleepTargetSet,
   isTargetSet,
   readNutritionPlan,
   setMealPlan,
   setNutritionTarget,
+  setSleepTarget,
 } from '@/src/server/pilot/athleteNutritionTargets';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
@@ -32,6 +35,9 @@ export const dynamic = 'force-dynamic';
  *   POST { action: 'set_meal_plan', athlete_id, plan_text, starts_on, ends_on }
  *                       records a meal plan; plan_text null withdraws it (starts_on is still required: the plan withdrawn). plan_text and
  *                       ends_on must be PRESENT (null for none).
+ *   POST { action: 'set_sleep_target', athlete_id, min_hours, max_hours, reason }
+ *                       records the athlete's sleep band in hours a night (N2-6b); both hours null clears it. Both must be PRESENT (null for none), and a reason
+ *                       is required either way. GET adds sleep_target (null = none set: "No sleep target set: ask the coach") and sleep_target_history.
  *
  * Coach-set data only: the route stores what a coach chose and reads it back. It proposes no number, calculates no target from body mass,
  * compares no intake and drafts no plan (see athleteNutritionTargets.ts). The source key is chosen from the method by the module, never
@@ -93,6 +99,8 @@ export async function GET(request: NextRequest) {
     }
     const planHistory = await withNames<MealPlanRow>(principal.organizationId, reading.meal_plan_history);
     const mealPlan = reading.meal_plan ? planHistory.find((row) => row.plan_id === reading.meal_plan?.plan_id) ?? null : null;
+    const sleepHistory = await withNames<SleepTargetRow>(principal.organizationId, reading.sleep_target_history);
+    const sleepTarget = reading.sleep_target ? sleepHistory.find((row) => row.target_id === reading.sleep_target?.target_id) ?? null : null;
 
     return NextResponse.json(
       {
@@ -106,6 +114,8 @@ export async function GET(request: NextRequest) {
         meal_plan_ended: reading.meal_plan_ended,
         meal_plan_not_started: reading.meal_plan_not_started,
         meal_plan_history: planHistory,
+        sleep_target: sleepTarget,
+        sleep_target_history: sleepHistory,
       },
       { headers: { 'Cache-Control': 'no-store' } },
     );
@@ -158,7 +168,20 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: true, meal_plan: row.plan_text === null ? null : named, written: named });
     }
 
-    throw new ValidationError('action must be set_target or set_meal_plan');
+    if (body.action === 'set_sleep_target') {
+      if (typeof body.reason !== 'string') throw new ValidationError('reason is required');
+      const row = await setSleepTarget({
+        actor: actorOf(principal),
+        athleteId,
+        minHours: numberOrNull(body, 'min_hours'),
+        maxHours: numberOrNull(body, 'max_hours'),
+        reason: body.reason,
+      });
+      const [named] = await withNames(principal.organizationId, [row]);
+      return NextResponse.json({ ok: true, sleep_target: isSleepTargetSet(row) ? named : null, written: named });
+    }
+
+    throw new ValidationError('action must be set_target, set_meal_plan or set_sleep_target');
   } catch (error) {
     return jsonError(error);
   }
