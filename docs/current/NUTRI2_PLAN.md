@@ -485,9 +485,9 @@ Official form. Under ruling "B" item 5 the Long Road dose becomes a rule. When a
 Long Road pick) is outside the Long Road range:
 - **A (recommended): warn and alert.** The entry is saved. The athlete sees a warning, coaches get an alert, and a
   coach can acknowledge it or set a per-athlete range with a reason. Reason: your hold rulings are warn-only
-  (OD-2026-10-06-024, OD-2026-11-29-001). And for 3 of the 5 numeric rows the IOC 2018 consensus range is wider than
-  the Long Road's (bicarbonate up to 0.4 vs 0.3 g/kg; beta-alanine and nitrate differ, section 1), so a refusal
-  would turn away doses a primary source supports.
+  (OD-2026-10-06-024, OD-2026-11-29-001). And for 2 of the 5 numeric rows the IOC 2018 consensus range is wider than
+  the Long Road's (bicarbonate 0.2-0.4 vs 0.2-0.3 g/kg; nitrate 5-9 vs 6-8 mmol), and beta-alanine is dosed by body
+  weight there (section 1), so a refusal would turn away doses a primary source supports.
 - **B: refuse to save** outside the range until a coach sets a per-athlete range with a reason.
 
 Plain English. If a boxer types more creatine than the Long Road says, should the app let them save it and tell
@@ -501,8 +501,8 @@ dose is off. B stops the entry, and the athlete may then not log what they actua
 Official form. The Long Road's sleep prescription is 8-10 hours a night during heavy training (LR-163). The American
 Academy of Sleep Medicine consensus, endorsed by the American Academy of Pediatrics, says children 6-12 should sleep
 9-12 hours per 24 hours (section 1, S1, S2). For 13-17 both say 8-10, and adults keep the Long Road default.
-- **A (recommended): 9-12 hours for 8-12.** Reason: it is the age-specific, AAP-endorsed number, and the Long Road
-  text does not speak to children.
+- **A (recommended): 9-12 hours for 8-12.** Reason: it is the age-specific, AAP-endorsed number. The Long Road gives
+  one number for every age, and its youth evidence is about adolescents aged 12-18 (mean 15), not children.
 - **B: 8-10 hours for everyone (the Long Road).**
 
 Either way a coach can change one athlete's target with a reason.
