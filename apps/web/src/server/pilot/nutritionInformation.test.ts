@@ -56,6 +56,8 @@ describe('nutritionReadingsFrom: the nutrition track\'s own text, group by group
     expect(nutritionReadingsFrom([track(group(1, 'LR-154', 'Energy', [{ type: 'text', text: 3 }]))])).toEqual({ available: false, reason: 'unrecognised' });
     expect(nutritionReadingsFrom([track(group(1, 'LR-160', 'only the table group', [{ type: 'table', rows: [] }]))])).toEqual({ available: false, reason: 'unrecognised' });
     expect(nutritionReadingsFrom(['not an object'])).toEqual({ available: false, reason: 'unrecognised' });
+    expect(nutritionReadingsFrom([track(group(1, 'LR-154', 'Energy', [{ type: 'text', text: 'ok' }]), 'not a group')])).toEqual({ available: false, reason: 'unrecognised' });
+    expect(nutritionReadingsFrom([track(group(1, 'LR-154', 'Energy', [{ type: 'text', text: 'ok' }]), null)])).toEqual({ available: false, reason: 'unrecognised' });
   });
 
   it('the seed track gives its four reading groups verbatim and none of the supplement group\'s text', () => {
@@ -93,6 +95,8 @@ describe('nutritionReadingsFrom: the nutrition track\'s own text, group by group
     const squash = (text: string) => text.replace(/\s+/g, ' ').trim();
     const shownElsewhere = [...(evidenceNoteLines(textOf(EVIDENCE_KEY)) ?? []), ...textLines(textOf(ANTI_DOPING_KEY))].map(squash);
     const inTheGroup = carrying[0].blocks.filter((block) => block.type === 'text').map((block) => squash(block.text ?? ''));
+    // Nothing else is in that group: its blocks are the intro, the table, ONE subheading (2.7.1) and the texts, so an added paragraph of any kind fails here instead of vanishing.
+    expect(carrying[0].blocks.filter((block) => block.type !== 'text' && block.type !== 'table').map((block) => block.type)).toEqual(['subheading']);
     expect(shownElsewhere.length).toBeGreaterThan(3);
     expect(inTheGroup).toEqual(shownElsewhere);
   });

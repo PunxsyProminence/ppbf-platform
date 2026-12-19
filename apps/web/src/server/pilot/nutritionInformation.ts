@@ -85,6 +85,8 @@ export function nutritionReadingsFrom(detailsList: readonly unknown[]): Nutritio
   if (detailsList.length > 1) return { available: false, reason: 'ambiguous_track' };
   const details = detailsList[0];
   if (!isRecord(details) || !Array.isArray(details.groups)) return { available: false, reason: 'unrecognised' };
+  // A group that is not an object refuses the whole reading: dropping it would show part of a track.
+  if (!details.groups.every(isRecord)) return { available: false, reason: 'unrecognised' };
   const groups = details.groups.filter(isRecord).slice().sort((left, right) => Number(left.order ?? 0) - Number(right.order ?? 0));
   const sections: ReadingSection[] = [];
   for (const group of groups) {
