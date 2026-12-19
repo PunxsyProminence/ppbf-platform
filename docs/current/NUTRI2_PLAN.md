@@ -58,7 +58,7 @@ direction, so it does not block them; it still binds everything else (OD-2026-10
   weight, supervision words).
 - Body mass: everyone may log it; a youth's body mass and its flag reach the coaches and linked parents; the flag is
   a change of more than 5% in 7 days, "a prompt to talk to the athlete, not a diagnosis" (OD-2026-10-04-006,
-  `:14072`; `athleteBodyMass.ts:29-34`; parent route `app/api/pilot/parent/body-mass/route.ts:18-36`).
+  `:14072`; `athleteBodyMass.ts:30-35`; parent route `app/api/pilot/parent/body-mass/route.ts:18-36`).
 - Who sees a minor's limits: "whether the athlete or family sees a child's limits is a separate decision nobody has
   made yet" (`athleteMinorLimits.ts:44-46`). B does not settle it, so athlete and parent screens in this plan show
   the coach's plan, never the limit rows themselves.
@@ -141,7 +141,12 @@ Common to all five (applies the rulings in section 0):
 - **Override.** Every source default can be overridden per athlete by a coach or org admin, with a reason; the
   override is a new row, the old one kept (RULES s1; the minor-limits pattern, `athleteMinorLimits.ts:33-38`).
 - **Warn, do not block.** Warnings and alerts never refuse a save, a check-in, a drill or a session (the hold
-  rulings). The only open question about blocking is the dose rule (Question 1).
+  rulings). Three blocks are open questions, and none is built before its answer:
+  - refusing an out-of-range dose (Question 1, option B only);
+  - under Question 3 option A only, refusing a minor's body-fat entry after a failed hydration test that day;
+  - under Question 3 option A only, refusing to activate a minor's plan without its sign-offs.
+  Until Question 3 is answered, the plan writer takes no plan for an athlete under 18 (N2-9a). That path is not
+  built yet; it is not a safety gate.
 - **Audit.** Every coach setting, target, plan, override and alert action writes an audit row in the same
   transaction, ids only, `shadow_mirror: false` (the pattern of `athleteMinorLimits.ts:33-38` and
   `athleteNutritionLogs.ts` on #2861).
@@ -190,8 +195,8 @@ What the sources say for this age (OBSERVED):
 test, a body-fat-based minimum weight and a weight-cut plan can only start through an exception record. The record
 holds three sign-offs, all stored as data and audited:
 - **Coach.** The coach's own account signs, with the reason.
-- **Health professional.** Name, credential and date of signing. A coach or org admin records it, with a reference
-  to the signed form. Who counts is Question 3's second part. The sources name an "athlete health and performance
+- **Health professional.** The professional's name, credential, date of signing and a reference to the signed form.
+  A coach or org admin records it. The writer refuses it from the account that gave the coach sign-off. Who counts is Question 3's second part. The sources name an "athlete health and performance
   team who are trained in the specific methods" (S19). AAP 2017 names "an experienced health care provider, such
   as an exercise physiologist, athletic trainer, registered dietitian nutritionist (RDN), or sports medicine
   physician" (S12). MSHSAA bars coaches from assessing (S9).
@@ -213,7 +218,7 @@ It ends at a date the coach sets. Under 18 uses `isMinor()`: an unknown date of 
 - **Hydration test before any body-fat test.** Urine specific gravity below 1.020 (NATA, which applies to every age,
   S7). NFHS and PIAA use 1.025 (S8); AAP 2017 says an optimally hydrated athlete has 1.010 (S12). After a failed
   test the retest waits 48 hours (MSHSAA, S9); PIAA, NATA and NCAA say 24 hours. The app records the result, the
-  method and the tester. It does not run the test. A failed result blocks only the body-fat entry that day.
+  method and the tester. It does not run the test. Under option A only, a failed result blocks the body-fat entry that day.
 - **Minimum body fat behind a minimum weight.** 7% for males. For females, 19%, the NFHS figure in PIAA's
   2026-27 manual (S8). Shown beside it: 12% (MSHSAA 2025-26, S9, and the NFHS figure AAP 2017 gave, S12) and 14%
   (NATA adolescents, S7). Also shown: AAP 2017 calls the NFHS minimums "well under the fifth percentile" for
@@ -285,8 +290,10 @@ session quality come only from a coach (no source read gives one; S21 and S22 gi
 bands come from 2.6.
 
 **Holds.** A coach may mark a rule as "drafts a hold". When that rule fires, the alert offers "Place a hold", which
-opens the existing hold form prefilled with the alert's facts in the reason text. The coach chooses scope and
-places it through the existing path, which files its escalation in the same transaction
+opens the existing hold form with the alert's facts prefilled in `reason_text`, which is staff-only.
+`athlete_explanation` stays empty for the coach to write. Athletes and parents read it
+(`app/api/pilot/parent/safety/route.ts:93-105`), so no check-in value is ever prefilled there. The coach chooses
+scope and places the hold through the existing path, which files its escalation in the same transaction
 (`trainingHolds.ts:28-38`). The app never places a hold itself, and a hold still warns and does not block
 (OD-2026-10-06-024; OD-2026-11-29-001).
 
@@ -304,12 +311,16 @@ places it through the existing path, which files its escalation in the same tran
 **What the app does.** Each athlete has a sleep target band in hours per 24 h, compared with the 7-day average of
 `sleep_hours` (hours slept, the existing check-in answer), not `sleep_opportunity_hours`.
 
-**Defaults by age (from the date of birth; no date of birth counts as a minor, OD-2026-10-04-010):**
+**Defaults by age (from the date of birth):**
+- No date of birth: "No sleep target set: ask the coach". It counts as a minor (OD-2026-10-04-010), but the minor
+  bands differ by age, so no band is picked.
+- Under 8: AASM's band for the age. Ages 6-7: 9-12 h (S1). Under 6: the S2 band for the age, naps included
+  (3-5 years: 10-13 h).
+- 8-12: "No sleep target set: ask the coach" until Question 2 is answered; then the band it picks.
 - 13-17: 8-10 h. AASM, endorsed by the AAP (S1, S2), and the Long Road (S4) agree.
 - 18-60: 8-10 h, the Long Road's training prescription. The owner kept it as the starting default (D-PK74-4's last
   clause, which B does not reverse); AASM/SRS's "7 or more" (S3) is shown beside it as the health floor.
 - Over 60: 8-10 h (Long Road). AASM/SRS covers 18 to 60 only (S3); the gap is stated.
-- 8-12: Question 2 (Long Road 8-10 h vs AASM 9-12 h).
 
 **Override.** A coach sets a per-athlete band with a reason (for example off-season), audited. The athlete sees the
 target and the comparison.
@@ -324,9 +335,27 @@ from `sleep_hours`, which parents do not read (OD-2026-12-16-005 ruling 2).
 - When an entry is picked from the Long Road list (`long_road_pick`), the athlete may enter the dose as a number and
   unit beside the words (a new table; `dose_text` stays words).
 - The app turns the Long Road dose into a range. A per-kilogram dose is calculated from the latest body mass, with
-  its weigh-in date shown. This lifts `NUTRI1_PLAN.md:341-343`.
-- It compares the entered amount and timing with the range. Outside it: a warning to the athlete and an alert to
-  coaches. What happens to the save is Question 1.
+  its weigh-in date shown, only when that weigh-in falls inside the app's existing 7-day body-mass window
+  (`BODY_MASS_WINDOW_DAYS`, `athleteBodyMass.ts:45`, the owner's window in OD-2026-10-04-006; reused here,
+  PROPOSED, and a coach may set another per gym). With no weigh-in in that window, no per-kg number is shown or
+  checked, and the screen says "No recent weigh-in: ask the coach". This lifts `NUTRI1_PLAN.md:341-343`.
+- It compares the entered amount with the range. Timing is shown in the Long Road's words and is not checked: the
+  log's timing field is before, during, after or other, not minutes. Outside the range: a warning to the athlete
+  and an alert to coaches. What happens to the save is Question 1. Under option B, the refusal binds only the
+  number. The `dose_text` words stay writable, so the athlete can still record what they took.
+- How each numeric LR-160 cell is checked (the cell text is from `seed_training_tracks.csv:12`):
+  - Creatine, "3–5 g/day continuously; optional 20 g/day loading × 5–7 days". A daily amount of 3-5 g is inside.
+    Above 5 g and up to 20 g a day is inside only on an entry whose `started_on` to `ended_on` spans 7 days or
+    fewer. An open-ended entry above 5 g a day, or any amount above 20 g a day, is outside.
+  - Caffeine, "3–6 mg/kg, 45–60 min pre-competition": one dose, in mg/kg.
+  - Sodium bicarbonate, "0.2–0.3 g/kg, 60–150 min pre-event, or split-dose protocols". A single dose in g/kg is
+    checked. An entry marked split is not checked, because the cell gives no split numbers; its words are shown.
+  - Beta-alanine, "3.2–6.4 g/day in divided doses for 4+ weeks": the daily total is checked. "Divided" and
+    "4+ weeks" are shown, not checked.
+  - Nitrate, "6–8 mmol nitrate, 2–3 h pre-event": one dose, in mmol.
+- Inside the range is a comparison, not approval. The screen says "Inside the Long Road range. This compares
+  numbers; it is not advice to take it." There is no tick, green or "OK" mark. For an athlete under 18 the youth
+  lines below show with it every time.
 - Where IOC 2018 (S14) gives a different range, it is shown beside the Long Road number, labelled. The rule uses the
   Long Road number, because the owner's word was "Long Road dose".
 - Rows with no number ("Per blood results", "To meet daily protein targets", "—") have no rule; their text shows as
@@ -349,7 +378,9 @@ outside lookup is made (unchanged from `NUTRI1_PLAN.md:512-517`).
 | Key (PROPOSED) | Value | Applies to | Source | Default or coach-set |
 |---|---|---|---|---|
 | `SLEEP_13_17` | 8-10 h/24 h | 13-17 | S1, S2, S4 | default |
-| `SLEEP_8_12` | per Question 2 | 8-12 | S1 vs S4 | default once ruled |
+| `SLEEP_8_12` | per Question 2; until then none (ask the coach) | 8-12 | S1 vs S4 | default once ruled |
+| `SLEEP_UNDER_8` | 6-7: 9-12 h; 3-5: 10-13 h with naps | under 8 | S1, S2 | default |
+| `SLEEP_NO_DOB` | none (ask the coach) | no date of birth | none | coach-set |
 | `SLEEP_ADULT` | 8-10 h (floor shown: 7 h) | 18+ | S4 (S3 beside) | default |
 | `DESCENT_CEILING` | 1.5% body weight/week, average | 18+ | S7, S10 | default |
 | `DESCENT_CEILING_YOUTH` | the lower of 1.5% body weight/week and 0.45 kg/week (growing) or 0.9 kg/week (mature, per the health sign-off) | under 18, exception path only | S8, S12 | default |
@@ -390,11 +421,11 @@ Decision for the screens:
 
 | | Athlete (own) | Coach (any of the gym) | Org admin | Parent of a youth (linked) | Parent of an adult | Platform owner, board |
 |---|---|---|---|---|---|---|
-| Numeric intake, targets, meal plan | read, log | read, set targets and plan, correct | read, set targets | read (the food-log readers of ruling 1) | none | none |
-| Dose amounts and dose check | read, log | read, override range | read | read (supplement readers of ruling 1) | none | none |
+| Numeric intake, targets, meal plan | read, log | read, set targets and plan, correct amounts (a new row, the original kept) | read, set targets | read (the food-log readers of ruling 1) | none | none |
+| Dose amounts and dose check | read, log | read, correct amounts (a new row, the original kept), override range | read | read (supplement readers of ruling 1) | none | none |
 | Weight-cut plan | read | read, build | read, build | read only (the youth body-mass pattern, OD-2026-10-04-006) | none | none |
-| Youth exception record (under 18) | read | read, sign, record the health sign-off and paper consent, withdraw | read, record the health sign-off and paper consent, withdraw | read, consent, withdraw | not applicable | none |
-| Nutrition and body-mass alerts | own | all, acknowledge or override | all, acknowledge or override | the youth's, read only | none | none |
+| Youth exception record (under 18; Question 3 option A only) | read | read, sign, record the health sign-off and paper consent, withdraw | read, record the health sign-off and paper consent, withdraw | read, consent, withdraw | not applicable | none |
+| Nutrition and body-mass alerts | own | all, acknowledge or override | all, acknowledge or override | the youth's alerts on the parent allowlist (4.3), read only | none | none |
 | Sleep target, sleep and fatigue alerts | own | all | all | none (built from `sleep_hours`; ruling 2 "for these fields only") | none | none |
 | Recovery inputs, "Ready" labels, hold drafts | none (a placed hold is already shown to the guardian and athlete, `trainingHolds.ts:65`) | all | all | none (the 11b guard keeps "readiness" out of parent code) | none | none |
 
@@ -420,20 +451,22 @@ New lines, PROPOSED, in the same file and under the same rule (shown when the at
 
 Every table is additive: `create table if not exists`, catalog-guarded constraints, no `drop`, no `begin;`/`commit;`,
 its own runner, `pilot:apply-<slug>`, a slug in `apply-migrations.yml` and a real-Postgres suite, like 6a and 6b
-(`NUTRI1_PR6_10_PLAN.md` section 2). Each has `organization_id` and `athlete_id` with a composite key to
-`pilot.athletes` and `on delete cascade` (body-mass and medical class, OD-2026-10-06-023 ruling 5). Each is
-append-only: newest row in force, history kept. Bounds are typing-slip bounds (the body-mass precedent,
-`athleteBodyMass.ts:49-52`), PROPOSED, not policy.
+(`NUTRI1_PR6_10_PLAN.md` section 2). Each athlete table has `organization_id` and `athlete_id` with a composite
+key to `pilot.athletes` and `on delete cascade` (body-mass and medical class, OD-2026-10-06-023 ruling 5); M2's gym
+table has no athlete column. Each is append-only, with history kept. The row in force is the newest by a `*_seq`
+identity column (the `limit_seq` pattern, `athleteMinorLimits.ts:232`), so two rows written in the same instant
+still have one order. Bounds are typing-slip bounds (the body-mass precedent,
+`athleteBodyMass.ts:51-54`), PROPOSED, not policy.
 
 | # | Slug (PROPOSED) | Tables and columns |
 |---|---|---|
 | M1 | `athlete-nutrition-targets` | `pilot.athlete_nutrition_targets` (`kind` in energy_kcal_day, protein_g_kg_day, carbohydrate_g_kg_day, fat_g_kg_day, fluid_ml_day; `value_min`, `value_max` numeric null; `method` coach_entered or equation_helper; `source_key`; `reason`; set_by, set_role, set_at); `pilot.athlete_meal_plans` (text, starts_on, ends_on, set_by, set_at); `pilot.athlete_sleep_targets` (min_hours, max_hours numeric(3,1), source_key, reason, set_by, set_at) |
-| M2 | `nutrition-recovery-rules` | `pilot.nutrition_recovery_rule_settings` (athlete_id null for the gym default; `rule_key`; `enabled`; `threshold` numeric null; `min_days` int null; `drafts_hold` boolean; `source_key`; reason; set_by, set_at) |
+| M2 | `nutrition-recovery-rules` | two tables, so no key or unique index runs over a null athlete: `pilot.nutrition_recovery_gym_rule_settings` (organization_id, `rule_key`, `enabled`, `threshold` numeric null, `min_days` int null, `drafts_hold` boolean, `source_key`, reason, set_by, set_at, `setting_seq`) and `pilot.nutrition_recovery_athlete_rule_settings` (the same columns plus `athlete_id` with the composite key). An athlete's row in force wins over the gym's |
 | M3 | `athlete-intake-amounts` | `pilot.athlete_intake_amounts` (`logged_on`; energy_kcal int, protein_g, carbohydrate_g, fat_g numeric(6,1), fluid_ml int, all null; the 6b chain shape: one root per day, one successor, same athlete and day) |
-| M4 | `athlete-supplement-doses` | `pilot.athlete_supplement_dose_amounts` (`use_id` with a composite key to `athlete_supplement_uses (organization_id, athlete_id, use_id)`; amount numeric(9,3); unit in g, mg, mmol, g_per_kg, mg_per_kg; per in dose, day; the chain shape) |
-| M5 | `athlete-weight-cut-plans` | `pilot.athlete_weight_cut_plans` (weigh_in_at, start_on, start_weight_kg, target_weight_kg, descent_ceiling_pct_week, acute_loss_pct null, acute_window_hours null, minimum_weight_kg null, minimum_weight_source text null, status in draft, active, ended, cancelled; supersedes_plan_id; set_by, set_at; `exception_id` null, required by the writer when the athlete is a minor) |
-| M7 | `athlete-youth-weight-exceptions` | `pilot.athlete_youth_weight_exceptions` (covers: any of body_composition_test, minimum_weight, weight_cut_plan; reason; ends_on; created_by); `pilot.athlete_youth_weight_exception_events` (event in coach_signed, health_signed, guardian_consented, hydration_result, body_composition_result, withdrawn; actor_account_id; for health_signed: professional_name, credential, signed_on, form_reference, maturity in growing, mature, not_recorded; for hydration_result: specific_gravity numeric(5,3), method, tester, tested_at; for body_composition_result: body_fat_pct, method, assessor, assessor_credential, minimum_weight_kg; at). Append-only. The exception is open only while it has the three sign-offs the owner's answer to Question 3 names, and no withdrawal |
-| M6 | `nutrition-recovery-alerts` | `pilot.nutrition_recovery_alerts` (rule_key, observed_value, threshold_value, unit, window_start, window_end, source_key, setting_id null, raised_at; unique (organization_id, athlete_id, rule_key, window_end)); `pilot.nutrition_recovery_alert_actions` (action in acknowledged, overridden, hold_placed; reason; hold_id null; acted_by, acted_at) |
+| M4 | `athlete-supplement-doses` | `pilot.athlete_supplement_dose_amounts` (`use_id` with a composite key to `athlete_supplement_uses (organization_id, athlete_id, use_id)`; amount numeric(9,3); unit in g, mg, mmol, g_per_kg, mg_per_kg; per in dose, day; `split` boolean; the chain shape) |
+| M5 | `athlete-weight-cut-plans` | `pilot.athlete_weight_cut_plans` (weigh_in_at, start_on, start_weight_kg, target_weight_kg, descent_ceiling_pct_week, acute_loss_pct null, acute_window_hours null, minimum_weight_kg null, minimum_weight_source text null, status in draft, active, ended, cancelled; supersedes_plan_id; set_by, set_at; `plan_seq`. No `exception_id`: its writer refuses every athlete under 18 or with no date of birth until N2-9b) |
+| M7 | `athlete-youth-weight-exceptions`, NOT in release A: N2-9b's own migration, only after Question 3 is answered A, which also adds M5's `exception_id` | `pilot.athlete_youth_weight_exceptions` (covers: any of body_composition_test, minimum_weight, weight_cut_plan; reason; ends_on; created_by); `pilot.athlete_youth_weight_exception_events` (event in coach_signed, health_signed, guardian_consented, hydration_result, body_composition_result, withdrawn; actor_account_id; for health_signed: professional_name, credential, signed_on, form_reference, maturity in growing, mature, not_recorded; for hydration_result: specific_gravity numeric(5,3), method, tester, tested_at; for body_composition_result: body_fat_pct, method, assessor, assessor_credential, minimum_weight_kg; at). Append-only. The exception is open only while it has the three sign-offs the owner's answer to Question 3 names, and no withdrawal |
+| M6 | `nutrition-recovery-alerts` | `pilot.nutrition_recovery_alerts` (rule_key, observed_value, threshold_value, unit, window_start, window_end, source_key, setting_id null, raised_at; unique (organization_id, athlete_id, rule_key, window_end)); `pilot.nutrition_recovery_alert_actions` (action in acknowledged, overridden, hold_placed; reason; hold_id null; acted_by, acted_at); `pilot.nutrition_recovery_rule_runs` (athlete_id, started_at, finished_at, status in ok, failed; error_class; the loud-failure log of 4.3) |
 
 The 6a and 6b tables are not altered. Their "no column of the table is numeric" pg tests
 (`athleteNutritionSupplements.pg.test.ts:254-262`; the same test in #2860) stay as they are and stay true. The
@@ -454,14 +487,16 @@ lands, `PG_SUITE_DEPENDENCIES` for any new shared file.
 | `GET/POST /api/pilot/coach/nutrition-recovery-rules` | coach, org admin | gym defaults and per-athlete settings |
 | `GET/POST /api/pilot/athlete/intake-amounts` | athlete, own | log and correct a day's numbers |
 | `GET/POST /api/pilot/athlete/supplement-doses` | athlete, own | a numeric dose for one of their own entries; returns the dose check |
+| `POST /api/pilot/coach/athlete-intake-amounts` | coach only (PR 8's rule) | correct a day's numbers: a new row, the original kept, shown as "Corrected by your coach" (2.7) |
+| `POST /api/pilot/coach/athlete-supplement-doses` | coach only (PR 8's rule) | correct a dose amount: a new row, the original kept, shown as in 2.7 |
 | `GET /api/pilot/athlete/nutrition-plan` | athlete, own | targets, meal plan, sleep target, weight-cut plan, own alerts |
 | `GET/POST /api/pilot/coach/athlete-weight-cut-plan` | coach, org admin | build, change, end; a minor's limits read from `athleteMinorLimits` |
 | `GET/POST /api/pilot/coach/nutrition-recovery-alerts` | coach, org admin | list; acknowledge or override with a reason; "Place a hold" goes to the existing hold route |
 | `GET /api/pilot/coach/readiness-board` (existing) | as now | adds `recovery_inputs` per athlete (labels and the inputs outside their bands) |
-| `GET /api/pilot/parent/athlete-supplements` (NUTRI-1 PR 10) | linked parent, youth | adds intake numbers, dose amounts and checks, and the youth's nutrition and body-mass alerts |
+| `GET /api/pilot/parent/athlete-supplements` (NUTRI-1 PR 10) | linked parent, youth | adds intake numbers, dose amounts and checks, and the youth's alerts through `parentNutritionAlerts.ts` only (4.3) |
 | `GET /api/pilot/parent/athlete-weight-cut-plan` | linked parent, youth | read only; an adult child gets null |
-| `GET/POST /api/pilot/coach/athlete-youth-weight-exception` | coach, org admin | open, sign, record the health sign-off, a guardian's paper consent, the hydration and body-composition results, withdraw |
-| `GET/POST /api/pilot/parent/youth-weight-consent` | linked parent, youth | read the exception and the plan summary; consent or withdraw from the parent's own account; an adult child or an unlinked parent gets 403 |
+| `GET/POST /api/pilot/coach/athlete-youth-weight-exception` (N2-9b, option A only) | coach, org admin | open, sign, record the health sign-off, a guardian's paper consent, the hydration and body-composition results, withdraw |
+| `GET/POST /api/pilot/parent/youth-weight-consent` (N2-9b, option A only) | linked parent, youth | read the exception and the plan summary; consent or withdraw from the parent's own account; an adult child or an unlinked parent gets 403 |
 
 The athletes' and the coaches' log routes from #2861 and PR 8 are reused unchanged. The new readers sit beside them.
 
@@ -474,11 +509,24 @@ The athletes' and the coaches' log routes from #2861 and PR 8 are reused unchang
   dose amounts, `long_road_pick`, body mass (through `athleteBodyMass`), the plan, minors' limits and settings. It
   writes alerts. It runs after each input save for that athlete (after the save commits; a failed run never fails
   the athlete's save), and again when a coach opens the alert list.
+- A failed run is loud. It writes a failed row to the run log (M6). The coach alert list shows "Alerts could not be
+  checked for <n> athletes since <time>". Opening the list re-runs every athlete whose latest run failed or is older
+  than their latest input.
+- Rule keys (PROPOSED), never the bare word `energy`:
+  - from logged amounts, plan and doses: `intake_kcal_below_target`, `intake_protein_below_target`,
+    `body_mass_descent_above_plan`, `body_mass_unplanned_loss`, `plan_target_below_minimum_weight`,
+    `dose_outside_long_road`;
+  - from check-in answers: `sleep_below_target`, `checkin_fatigue_band`, `checkin_soreness_band`,
+    `checkin_energy_scale_band`, `session_quality_band`.
+- `src/server/pilot/parentNutritionAlerts.ts`: the only parent reader of M6. Its SQL carries an explicit allowlist,
+  `rule_key in` the six amount, plan and dose keys above, and nothing else. It does not import
+  `nutritionRecoveryRules`. No sleep, fatigue, soreness, check-in energy or session-quality alert can reach a parent
+  (OD-2026-12-16-005 ruling 2).
 - `src/server/pilot/longRoadDoseRule.ts`: parses the LR-160 Dosing cells into ranges (by unit, per day or per dose),
   pinned by a test against the seed text. It reads through the PR 9a information route's module, not the library
   directly.
 - `src/server/pilot/weightCutPlans.ts`: builds the plan line and the fight-week steps.
-- `src/server/pilot/youthWeightExceptions.ts`: the exception record and its sign-offs. `weightCutPlans.ts` asks it
+- `src/server/pilot/youthWeightExceptions.ts` (N2-9b, Question 3 option A only): the exception record and its sign-offs. `weightCutPlans.ts` asks it
   whether a minor's plan may be active, in the same transaction as the plan write.
 
 ### 4.4 Screens
@@ -506,24 +554,24 @@ section 2.7 reader change in PR 9a. Their dose words come from one constant, so 
 |---|---|---|---|
 | N2-0 | Records: an OWNER_DECISIONS entry for the "B" ruling (Overwatch, quoting the owner); index regenerated | LOW (docs; one checker for the quotes) | none |
 | N2-1 | M1 + runner + registrations + no-reader guard | HIGH (migration, minors' data) | new `nutritionTargetsNoReaderYet.test.ts`: only the migration, runner, suite and registry name the three tables |
-| N2-2 | M2 + M6 | HIGH (migration) | new no-reader guard for the settings and alert tables |
-| N2-3 | M3 + M4 | HIGH (migration, minors' data) | new no-reader guard; `athleteNutritionSupplements.pg.test.ts:254-262` and #2860's twin UNCHANGED (asserted: still no numeric column on 6a/6b) |
-| N2-4 | M5 + M7 | HIGH (migration, minors' data) | new no-reader guard for both |
+| N2-2 | M2 (two tables) + M6 (alerts, actions, run log) | HIGH (migration) | new no-reader guard for the settings, alert and run tables; pg case: two rows written in one transaction resolve by `setting_seq` |
+| N2-3 | M3 + M4 | HIGH (migration, minors' data) | new no-reader guard; `athleteNutritionLogsNoReaderYet.test.ts`: every M4 file that names `athlete_supplement_uses` (the migration's composite key, its pg suite) joins `MAY_NAME_THE_TABLES`, and `AS_WRITTEN` rises by the same number (the #2860 pattern: 7 on main, 10 at #2863's head), so the reader claim does not change; `athleteNutritionSupplements.pg.test.ts:254-262` and #2860's twin UNCHANGED (asserted: still no numeric column on 6a/6b) |
+| N2-4 | M5 only (no `exception_id`, no M7) | HIGH (migration, minors' data) | new no-reader guard |
 | N2-5 | `nutritionRecoverySources.ts` + `longRoadDoseRule.ts` (pure) + tests pinning each value to its source text | HIGH (safety numbers) | new `nutritionRecoverySources.test.ts`: every value has a source key in section 1's list; the LR-160 parse equals the seed text's Dosing cells |
 | N2-6 | Coach targets, sleep-target and rule-settings module and routes; audit; role matrix | HIGH (permissions, minors' data) | N2-1 and N2-2 guards widen to name the module and its routes; `privacyTiers` notes name the gate |
-| N2-7 | Athlete intake-amount and dose-amount routes (own); the dose check | HIGH (minors' data) | N2-3 guard widens; `athleteNutritionLogs.test.ts` "imports no library, dose ... reads no Long Road table" (#2861, line 120) UNCHANGED for `athleteNutritionLogs.ts` (asserted: the new routes do not touch that module) |
-| N2-8 | `nutritionRecoveryRules.ts`; alert list, acknowledge and override routes | HIGH (safety, minors' data) | `nutriRecoveryCheckInGuard.test.ts`: the rules module joins `MAY_NAME_SLEEP_OPPORTUNITY`, `MAY_READ_CHECK_IN_FATIGUE`, `MAY_IMPORT_CHECK_IN_MODULE` and `MAY_NAME_THE_TABLE` as one named exemption; new assertion that its one check-in reader selects exactly the five named columns and no `select *`; the `PROTECTED` set still forbids formula, SHADOW, board and parent code; MVP-09 still exactly five items (`:222-225`); wellness prompt still energy and soreness (`:227-229`); header text rewritten from "never judge" to "judged only in nutritionRecoveryRules.ts". `athleteNutritionLogsNoReaderYet.test.ts` adds the rules module (reads `long_road_pick` and dates only). `athleteSessionLogsNoReaderYet.test.ts` adds it (session quality only). `cycleTrackingAthleteOnly.test.ts` UNCHANGED (asserted: the rules module reads no cycle data). `privacyTiers.ts` notes at `:170`, `:189`, `:551-555`, `:568-572` rewritten to the truth |
-| N2-9a | `weightCutPlans.ts` + coach routes + athlete read, adults only; a minor's plan is refused with "Needs the youth exception (not built yet)" | HIGH (safety) | N2-4 guard widens; new assertion: a plan write for an athlete under 18, or with no date of birth, is refused |
-| N2-9b | After Question 3 is answered: `youthWeightExceptions.ts`, the coach exception route and the parent consent route; the minor path through `athleteMinorLimits` and the youth values of 2.6 | HIGH (minors' data, permissions, a new parent write) | new assertions: a minor's plan cannot be active without every sign-off the answer names; consent needs every guardian on record (the media rule), and withdrawal by any guardian or the coach ends it; a body-fat entry needs a passing hydration result recorded that day; a minor's plan with no coach-set weight-cut % returns no acute-phase numbers and "ask the coach"; an adult child or an unlinked parent gets 403 on the consent route; the role matrix and `apiRouteInventory.json` name the parent write |
-| N2-10 | Readiness board `recovery_inputs`; "Place a hold" prefill; sparring and contact warning in an acute window | HIGH (safety) | `nutriRecoveryCheckInGuard.test.ts`: the readiness board may import `nutritionRecoveryRules` (its labels), still only the ids-only reader from the check-in module (`:214-218`); `readinessBoard.test.ts`: staff-score bands unchanged, recovery inputs never change a staff band, missing data is never "Ready"; hold tests: no hold is placed without a coach's POST |
+| N2-7 | Athlete intake-amount and dose-amount routes (own); the coach correction routes (coach only, a new row, the original kept); the dose check with the 7-day weigh-in cut and the cell rules of 2.5 | HIGH (minors' data) | N2-3 guard widens; `athleteNutritionLogs.test.ts` "imports no library, dose ... reads no Long Road table" (#2861, line 120) UNCHANGED for `athleteNutritionLogs.ts` (asserted: the new routes do not touch that module); new assertions: an org admin or athlete gets 403 on the coach correction routes; a per-kg check with no weigh-in in the window returns no number and "ask the coach"; creatine above 5 g a day on an open-ended entry is outside |
+| N2-8 | `nutritionRecoveryRules.ts`; alert list, acknowledge and override routes | HIGH (safety, minors' data) | `nutriRecoveryCheckInGuard.test.ts`: the rules module joins `MAY_NAME_SLEEP_OPPORTUNITY`, `MAY_READ_CHECK_IN_FATIGUE` and `MAY_NAME_THE_TABLE` as one named exemption, and NOT `MAY_IMPORT_CHECK_IN_MODULE` (it has its own select and imports neither the check-in module nor the scales, like 11b's reader); new assertion that its one check-in reader selects exactly the five named columns and no `select *`; the readers test at `:205-212` stays as written (the rules module is not one of its two files); a forced failure writes a failed run row and the alert list reports it; the `PROTECTED` set still forbids formula, SHADOW, board and parent code; MVP-09 still exactly five items (`:222-225`); wellness prompt still energy and soreness (`:227-229`); header text rewritten from "never judge" to "judged only in nutritionRecoveryRules.ts". `athleteNutritionLogsNoReaderYet.test.ts` adds the rules module (reads `long_road_pick` and dates only). `athleteSessionLogsNoReaderYet.test.ts` adds it (session quality only). `cycleTrackingAthleteOnly.test.ts` UNCHANGED (asserted: the rules module reads no cycle data). `privacyTiers.ts` notes at `:170`, `:189`, `:551-555`, `:568-572` rewritten to the truth |
+| N2-9a | `weightCutPlans.ts` + coach routes + athlete read, adults only; a minor's plan is refused with "Not available for athletes under 18." (true under every answer to Question 3) | HIGH (safety) | N2-4 guard widens; new assertion: a plan write for an athlete under 18, or with no date of birth, is refused |
+| N2-9b | Built only after Question 3. A: its own migration (M7 and M5's `exception_id`), `youthWeightExceptions.ts`, the coach exception route, the parent consent route, the minor path through `athleteMinorLimits` and the youth values of 2.6. B: the minor path and youth values only, no M7. C: not built; N2-9a's refusal stays | HIGH (migration, minors' data, permissions, a new parent write) | under A, new assertions: a minor's plan cannot be active without every sign-off the answer names; the health sign-off is refused from the account that gave the coach sign-off; consent needs every guardian on record (the media rule), and withdrawal by any guardian or the coach ends it; a body-fat entry needs a passing hydration result recorded that day; a minor's plan with no coach-set weight-cut % returns no acute-phase numbers and "ask the coach"; an adult child or an unlinked parent gets 403 on the consent route; the role matrix and `apiRouteInventory.json` name the parent write |
+| N2-10 | Readiness board `recovery_inputs`; "Place a hold" prefill; sparring and contact warning in an acute window | HIGH (safety) | `nutriRecoveryCheckInGuard.test.ts`: the readiness board may import `nutritionRecoveryRules` (its labels), still only the ids-only reader from the check-in module (`:214-218`); `readinessBoard.test.ts`: staff-score bands unchanged, recovery inputs never change a staff band, missing data is never "Ready"; hold tests: no hold is placed without a coach's POST; the prefill puts the alert's facts in `reason_text` only, leaves `athlete_explanation` empty, and no check-in value appears in it |
 | N2-11 | Athlete screens: numbers on the PR 9a card, dose rule display, sleep target, plan view, the PROPOSED lines | HIGH (minors' screens: the owner's signed-in staging look, OD-2026-12-16-002) | the PR 9 test "per-kilogram text unchanged, nothing calculated" (`NUTRI1_PLAN.md:433`) becomes "per-kilogram dose calculated from the latest weigh-in, its date shown"; `recoverySeenByLines` tests add the new lines and their placement |
 | N2-12 | Coach screens: targets, meal plan, plan builder, alert queue, rule settings, recovery inputs (split 12a/12b if over 400) | HIGH (minors' screens) | component tests: every alert shows value, band and source key; no condition names (a word-list test: dehydrated, REDs, eating disorder, overtrained) |
-| N2-13 | Parent (youth): numbers and dose checks on the PR 10 card; plan read only; a floor constant `PARENT_NUTRI2_FROM`, the gym day after N2-11's release, failing closed while unset (the PR 10 and 11b pattern) | HIGH (minors' data, parents) | the 11b `NEVER_A_PARENT_FIELD` set (`nutriRecoveryCheckInGuard.test.ts` on #2862) UNCHANGED (asserted: no parent file names `readiness`, `sleep_hours` or `baseline`); role matrix: adult child null, unlinked parent 403 |
+| N2-13 | Parent (youth): numbers and dose checks on the PR 10 card; alerts through `parentNutritionAlerts.ts` only; plan read only; a floor constant `PARENT_NUTRI2_FROM`, the gym day after N2-11's release, failing closed while unset (the PR 10 and 11b pattern) | HIGH (minors' data, parents) | the 11b `NEVER_A_PARENT_FIELD` set (`nutriRecoveryCheckInGuard.test.ts` on #2862) UNCHANGED (asserted: no parent file names `readiness`, `sleep_hours` or `baseline`); role matrix: adult child null, unlinked parent 403; new: a seeded `sleep_below_target` alert (and each check-in rule key) is NOT returned to a parent; a catalog test that no rule key equals `energy`; `parentNutritionAlerts.ts` does not import `nutritionRecoveryRules` |
 | N2-14 | Content and docs: an `owner_rules` entry on LR-160 and LR-163 and the W-PHYS-05-A and -06-A passages ("changed_by" the new OD, the owner's DOC-072 text kept verbatim); superseded notes on `NUTRI1_PLAN.md` sections 0, 4.3, 4.4, 7 and 8, and on the evidence row A5-057 | MEDIUM (library text users read; a seed reload by Overwatch) | `seed_training_tracks` tests for the owner_rules shape |
 
 Release order (small batches, OD-2026-12-14-013; each migration in production before its reader): A = N2-1 to N2-4
-(migrations only); B = N2-5 to N2-7; C = N2-8 to N2-10 (N2-9a only); D = N2-11 and N2-12 after the owner's signed-in staging
-look; E = N2-13 in a later release than D; F = N2-9b after Question 3, with the owner's signed-in staging look; N2-0 any time; N2-14 with D. Model: Opus, builder plus two adversarial
+(migrations only; no M7); B = N2-5 to N2-7; C = N2-8 to N2-10 (N2-9a only); D = N2-11 and N2-12 after the owner's signed-in staging
+look; E = N2-13 in a later release than D; F = N2-9b after Question 3, its migration first, then the owner's signed-in staging look; N2-0 any time; N2-14 with D. Model: Opus, builder plus two adversarial
 reviewers for every HIGH PR (the usage rule for minors' data, safety and migrations).
 
 ## 6. QUESTIONS FOR Jason
@@ -631,7 +679,7 @@ Checked, not answered in `OWNER_DECISIONS.md`:
 - No code, migration or test in this PR.
 - No AI-drafted meal plans or AI nutrition advice: OD-2026-12-16-005 left it "Not ruled here". SHADOW is unchanged.
 - No pre- and post-session weighing or fluid-replacement amounts (LR-157, S6 s5.2.4). A post-session weight would
-  enter the same body-weight observations MVP-12's 5%-in-7-days flag reads (`athleteBodyMass.ts:15-19`), so it
+  enter the same body-weight observations MVP-12's 5%-in-7-days flag reads (`athleteBodyMass.ts:16-20`), so it
   needs its own plan.
 - No body-fat or hydration measurement here. The app records only a coach-entered minimum weight from an outside
   assessment, with its source (S8 to S10 need trained assessors and a refractometer; S9 bars coaches from assessing).
