@@ -361,24 +361,26 @@ A release operator does not repair product code as part of the release.
 - After deployment: read the actual running SHA/digest, preserve failure evidence, and prepare either a retry or rollback packet.
 - A rollback requires Jason's explicit authorization and a known prior SHA/digest. Dispatch with `allow_rollback: YES` only when the rollback is deliberate. `allow_rollback: YES` cannot take an older commit yet, see GOBACK-1 (`docs/current/GOBACK1_PLAN.md`).
 
-## Startup check (HEALTH-1; staging only until proof 6 passes)
+## Startup check (HEALTH-1)
 
-`deploy/containerapp-probes.json` is the startup check a release puts on the app: an HTTP GET of `/login` on port 3000, so a version whose app does not answer never takes traffic and the version that served before keeps serving. Only `deploy-staging` sends it for now (`scripts/release-probes.mjs`; plan: `docs/current/HEALTH1_PLAN.md`); production and `release-one-approval` do not until App Overwatch's staging proof passes.
+`deploy/containerapp-probes.json` is the startup check a release puts on the app: an HTTP GET of `/login` on port 3000, so a version whose app does not answer never takes traffic and the version that served before keeps serving. `deploy-staging`, `deploy-production` and `release-one-approval` (its staging half and its production job) all send it (`scripts/release-probes.mjs`; plan: `docs/current/HEALTH1_PLAN.md`; staging proof passed 2026-12-18). On production the step first refuses while SHADOW jobs are waiting (the PATCH restarts the app) and stops for a person if the serving version carries a health check the repo's file does not name. The first production release carrying it goes out on its own with the go-back path ready.
 
 `/login` is the check's address, so it is a contract: a GET with no cookie answers 200 and never 3xx. No middleware or proxy in front of it, no redirect in `next.config.ts`, no redirect or cookie read in `app/login/page.tsx` or the root layout (`releaseProbes.test.ts` pins this). A change to that page that needs one of these changes the check first.
 
-## Startup check recovery (staging; HEALTH-1)
+## Startup check recovery (HEALTH-1)
 
 `deploy-staging` puts the repo's startup check (`deploy/containerapp-probes.json`) on the serving version before a new image goes out, and waits for that version to become healthy. If the check can never pass (a wrong path, as in proof 6b), the new version never takes traffic and the version that served before keeps serving, but the app is left with its **latest version not ready**: the latest version is `ActivationFailed` (Azure labels it weight 100 although it has no replica) and the latest READY version is the one serving. The next deploy then stops at "Put The Startup Check On The Serving Version" with "The latest version (...) is not the latest ready one", changing nothing. That stop is deliberate: a copy of the latest template could carry a failed new image. A person recovers it with the steps below. Nothing is automatic, because the latest template and the ready revision are shown differently by Azure, so an automatic "only the probe differs" guard would need exceptions that could let a failed image through.
 
 What the steps do: put the repo's GOOD check on a copy of the latest template (same image as the serving version; only the probe differs) and wait for that new version to become the ready one. Nothing else changes. The script stops (exit 1) before any write if the checkout, the image or the app's state is not what it expects.
 
-Run it **as a saved script** (`bash recover.sh`), never pasted line by line: the guards stop with `exit 1`, which only stops a script. Run it from a CLEAN checkout of main that contains the merge of #2846 (`7e0ab9148d9e6c3cfddd67223bad9daf1309b7ce`), on staging only. Production is not covered: it sends no startup check yet (HEALTH-1 PR 2).
+Run it **as a saved script** (`bash recover.sh`), never pasted line by line: the guards stop with `exit 1`, which only stops a script. Run it from a CLEAN checkout of main that contains the merge of #2846 (`7e0ab9148d9e6c3cfddd67223bad9daf1309b7ce`), on STAGING by default. Production sends the startup check too (HEALTH-1 PR 2), and a failed first release there leaves the same state; the same script recovers it with the production names, run by App Overwatch only, and before it writes it refuses while SHADOW jobs are waiting (the PATCH restarts the app). The deploy steps' production stop message points here.
 
 ```bash
 set -euo pipefail
 cd <checkout>                                           # the repo root of that checkout
-RG=rg-ppbf-enterprise-staging; APP=app-ppbf-staging   # staging only
+RG="${RG:-rg-ppbf-enterprise-staging}"; APP="${APP:-app-ppbf-staging}"   # staging unless the caller names others
+# Production (App Overwatch only): RG=<the production resource group> APP=app-ppbf-production bash recover.sh
+case "$APP" in app-ppbf-staging|app-ppbf-production) ;; *) echo "unknown app $APP"; exit 1;; esac
 W=$(mktemp -d); command -v cygpath >/dev/null && W=$(cygpath -m "$W")   # node on Windows needs a C:/ path, not /tmp/...
 # 0. the checkout: right commit (or main with #2846), clean, and the good path
 [ -z "$(git status --porcelain)" ] || { echo "dirty checkout"; exit 1; }
@@ -400,7 +402,13 @@ B=$(az containerapp revision show -g $RG -n $APP --revision "$READY" --query "pr
 az containerapp show -g $RG -n $APP --query properties.template.containers -o json > $W/live.json
 node scripts/release-probes.mjs body $W/live.json deploy/containerapp-probes.json > $W/body.json
 [ -s $W/body.json ] || { echo "empty body (wrong directory?)"; exit 1; }
-# 4. nothing moved since step 1, then send
+# 4. nothing moved since step 1, then (production only) no SHADOW job may be waiting: the PATCH restarts the app
+if [ "$APP" = app-ppbf-production ]; then
+  CONN="$(az containerapp secret show --name "$APP" --resource-group "$RG" --secret-name azure-postgres-connection-string --query value -o tsv)"
+  test -n "$CONN"
+  AZURE_POSTGRES_CONNECTION_STRING="$CONN" node apps/web/scripts/pilot-check-shadow-job-queue.mjs || { echo "SHADOW jobs are waiting: let the worker drain and run again"; exit 1; }
+fi
+# then send
 [ "$(az containerapp show -g $RG -n $APP --query properties.latestRevisionName -o tsv)" = "$OLD" ] || { echo "latest changed since step 1"; exit 1; }
 SUB=$(az account show --query id -o tsv)
 az rest --method PATCH --url "https://management.azure.com/subscriptions/$SUB/resourceGroups/$RG/providers/Microsoft.App/containerApps/$APP?api-version=2024-03-01" --body @$W/body.json --output none
