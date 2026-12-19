@@ -180,6 +180,8 @@ const ATHLETE_SUPPLEMENT_USE_TIER: FieldTierEntry = {
     '../../../app/api/pilot/athlete/supplements/route.ts#assertActorCanAccessAthlete',
     'athleteNutritionLogs.ts#saveOwnSupplementEntry',
     'athleteNutritionLogs.ts#listSupplementEntries',
+    '../../../app/api/pilot/coach/athlete-supplements/route.ts#assertActorCanAccessAthlete',
+    'athleteNutritionLogs.ts#correctSupplementEntryAsCoach',
     'athleteNutritionLogsNoReaderYet.test.ts#MAY_NAME_THE_TABLES',
   ],
   note:
@@ -191,9 +193,11 @@ const ATHLETE_SUPPLEMENT_USE_TIER: FieldTierEntry = {
     + 'requireRole(athlete), bound to the athlete id on the athlete\'s own sign-in (never from the '
     + 'request), then assertActorCanAccessAthlete (live record). Append only: a correction is a new row '
     + 'that points at the one it replaces and the original stays; no update or delete path exists. '
-    + 'Coach reads and corrections come in PR 8 and a linked parent\'s read of a youth\'s entries in '
-    + 'PR 10 (OD-2026-12-16-005 ruling 1), each to name its own gate here when it lands. No board, '
-    + 'platform or SHADOW read. Words only: never a dose number, a calorie, a band or a readiness input.',
+    + '/api/pilot/coach/athlete-supplements (NUTRI-1 PR 8): requireRole(coach, organization_admin, admin) '
+    + 'then assertActorCanAccessAthlete (any live athlete of the caller\'s own gym) to READ; only a COACH '
+    + 'corrects (never creates; the organization admin and admin do not), with a new row and the original '
+    + 'kept. A linked parent\'s read of a youth\'s entries comes in PR 10 (OD-2026-12-16-005 ruling 1), '
+    + 'to name its own gate here when it lands. No board, platform or SHADOW read. Words only: never a dose number, a calorie, a band or a readiness input.',
 };
 
 /**
@@ -206,6 +210,8 @@ const ATHLETE_INTAKE_LOG_TIER: FieldTierEntry = {
     '../../../app/api/pilot/athlete/intake-log/route.ts#assertActorCanAccessAthlete',
     'athleteNutritionLogs.ts#saveOwnIntakeRow',
     'athleteNutritionLogs.ts#listIntakeDays',
+    '../../../app/api/pilot/coach/athlete-intake-logs/route.ts#assertActorCanAccessAthlete',
+    'athleteNutritionLogs.ts#correctIntakeRowAsCoach',
     'athleteNutritionLogsNoReaderYet.test.ts#MAY_NAME_THE_TABLES',
   ],
   note:
@@ -217,10 +223,13 @@ const ATHLETE_INTAKE_LOG_TIER: FieldTierEntry = {
     + '/api/pilot/athlete/intake-log runs requireRole(athlete), bound to the athlete id on the '
     + 'athlete\'s own sign-in (never from the request), then assertActorCanAccessAthlete (live record). '
     + 'Append only: a correction is a new row for the same athlete and day that points at the one it '
-    + 'replaces and the original stays; no update or delete path exists. Coach reads and corrections '
-    + 'come in PR 8 and a linked parent\'s read of a youth\'s rows, the coach note included, in PR 10 '
-    + '(OD-2026-12-16-005 ruling 1), each to name its own gate here when it lands. No board, platform '
-    + 'or SHADOW read. Words only: never a calorie, a macro, a band or a readiness input.',
+    + 'replaces and the original stays; no update or delete path exists. '
+    + '/api/pilot/coach/athlete-intake-logs (NUTRI-1 PR 8): requireRole(coach, organization_admin, admin) '
+    + 'then assertActorCanAccessAthlete (any live athlete of the caller\'s own gym) to READ, the coach note '
+    + 'included, as typed; only a COACH corrects (never creates a day\'s first row; the organization admin '
+    + 'and admin do not), with a new row for the same day. A linked parent\'s read of a youth\'s rows, the '
+    + 'coach note included, comes in PR 10 (OD-2026-12-16-005 ruling 1), to name its own gate here when it '
+    + 'lands. No board, platform or SHADOW read. Words only: never a calorie, a macro, a band or a readiness input.',
 };
 
 /**

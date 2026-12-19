@@ -32,12 +32,14 @@ import { ConflictError, NotFoundError, ValidationError } from './errors';
  * information is a different route (PR 9) that this module neither imports nor reads
  * (athleteNutritionLogsNoReaderYet.test.ts).
  *
- * WHO. Only the two athlete routes import this module (app/api/pilot/athlete/supplements and
- * app/api/pilot/athlete/intake-log). Each binds the athlete id from the athlete's own sign-in and
- * runs assertActorCanAccessAthlete before calling here; nothing in a request names an athlete or an
- * organization. A youth logs their own (OD-2026-12-16-005 ruling 1; no date of birth counts as a
- * youth everywhere else in the app, and here makes no difference: the athlete's own writes are the
- * same). Coach reads and corrections are PR 8, the parent read is PR 10.
+ * WHO. Only four routes import this module, each gated before it calls here: the athlete's own
+ * (app/api/pilot/athlete/supplements and app/api/pilot/athlete/intake-log) bind the athlete id from
+ * the athlete's own sign-in; the staff routes (app/api/pilot/coach/athlete-supplements and
+ * app/api/pilot/coach/athlete-intake-logs, NUTRI-1 PR 8) run requireRole and
+ * assertActorCanAccessAthlete for the athlete they name. Nothing in a request names an organization.
+ * A youth logs their own (OD-2026-12-16-005 ruling 1). Staff READ (coach, organization admin, admin)
+ * and a COACH corrects (never creates, and the organization admin and admin do not correct: the
+ * body-mass split); the parent read is PR 10.
  *
  * APPEND ONLY. A correction is a NEW row that points at the one it replaces (supersedes_*), and
  * the original stays. There is no UPDATE and no DELETE of these tables in this file (a test reads
@@ -329,7 +331,7 @@ const dayAlreadyHasEntry = () =>
  * Adds a supplement entry, or (corrects_use_id) corrects one of the athlete's own current entries
  * with a new row. The athlete id is the one the route bound from the sign-in.
  */
-export async function saveOwnSupplementEntry(
+async function writeSupplementEntry(
   actor: ActorIdentity,
   athleteId: string,
   correctsUseId: string | null,
@@ -401,7 +403,7 @@ export async function saveOwnSupplementEntry(
  * Saves today's first intake row, or (corrects_intake_id) corrects the current row of one of the
  * athlete's own days with a new row for the same day.
  */
-export async function saveOwnIntakeRow(
+async function writeIntakeRow(
   actor: ActorIdentity,
   athleteId: string,
   correctsIntakeId: string | null,
@@ -464,4 +466,59 @@ export async function saveOwnIntakeRow(
     }, client);
     return row;
   });
+}
+
+/** The athlete's own save: adds an entry, or corrects one of their own current entries. */
+export function saveOwnSupplementEntry(
+  actor: ActorIdentity,
+  athleteId: string,
+  correctsUseId: string | null,
+  values: SupplementValues,
+  now: Date = new Date(),
+): Promise<SupplementEntry> {
+  return writeSupplementEntry(actor, athleteId, correctsUseId, values, now);
+}
+
+/** The athlete's own save: today's first intake row, or a correction of one of their own days. */
+export function saveOwnIntakeRow(
+  actor: ActorIdentity,
+  athleteId: string,
+  correctsIntakeId: string | null,
+  values: IntakeValues,
+  now: Date = new Date(),
+): Promise<IntakeRow> {
+  return writeIntakeRow(actor, athleteId, correctsIntakeId, values, now);
+}
+
+/**
+ * A COACH's correction of one of an athlete's current supplement entries (NUTRI-1 PR 8; OD-2026-12-04-029 and
+ * OD-2026-12-16-005 ruling 1: "the athlete or a coach may correct an entry, and the original is kept"). A coach
+ * only CORRECTS: there is no coach path that creates a first entry (the body-mass pattern), so a missing
+ * target is refused here as well as by the route. The route has already run requireRole(coach) and
+ * assertActorCanAccessAthlete for this athlete; the athlete id is the one it checked. Everything else is the
+ * athlete's own write: a new row pointing at the one it replaces, the original kept, no time window, a stale
+ * target is a 409, an entry that is not this athlete's is a 404, one audit row by ids only (the audit's actor
+ * is the coach).
+ */
+export function correctSupplementEntryAsCoach(
+  actor: ActorIdentity,
+  athleteId: string,
+  correctsUseId: string | null,
+  values: SupplementValues,
+  now: Date = new Date(),
+): Promise<SupplementEntry> {
+  if (correctsUseId === null) throw new ValidationError('A coach corrects an existing entry; name it with corrects_use_id.', 'ATHLETE_SUPPLEMENT_INVALID');
+  return writeSupplementEntry(actor, athleteId, correctsUseId, values, now);
+}
+
+/** A COACH's correction of the current intake row of one of an athlete's days (any day); never a first row. */
+export function correctIntakeRowAsCoach(
+  actor: ActorIdentity,
+  athleteId: string,
+  correctsIntakeId: string | null,
+  values: IntakeValues,
+  now: Date = new Date(),
+): Promise<IntakeRow> {
+  if (correctsIntakeId === null) throw new ValidationError('A coach corrects an existing day; name it with corrects_intake_id.', 'ATHLETE_INTAKE_INVALID');
+  return writeIntakeRow(actor, athleteId, correctsIntakeId, values, now);
 }
