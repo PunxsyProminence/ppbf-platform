@@ -39,6 +39,8 @@ export const MAY_NAME_THE_TABLE = new Set([
   'apps/web/src/server/pilot/athleteSessionLogRoutes.pg.test.ts',
   // NUTRI-1 PR 11b: the parent read's real-database suite seeds logs directly.
   'apps/web/src/server/pilot/athleteRecoveryParentRead.pg.test.ts',
+  // NUTRI-2 N2-1: its suite checks the migration alters no NUTRI-1 table, so it names this one.
+  'apps/web/src/server/pilot/athleteNutritionTargets.pg.test.ts',
   'apps/web/src/server/pilot/privacyTiers.ts',
   'apps/web/src/server/pilot/privacyTiers.test.ts',
   'apps/web/src/server/pilot/profileIdentity.privacy.test.ts',
