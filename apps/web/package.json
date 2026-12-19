@@ -796,6 +796,7 @@
     "pilot:apply-athlete-intake-amounts": "node scripts/pilot-apply-athlete-intake-amounts-migration.mjs",
     "pilot:apply-athlete-supplement-doses": "node scripts/pilot-apply-athlete-supplement-doses-migration.mjs",
     "pilot:apply-nutrition-recovery-rules": "node scripts/pilot-apply-nutrition-recovery-rules-migration.mjs",
+    "pilot:apply-nutrition-recovery-alerts": "node scripts/pilot-apply-nutrition-recovery-alerts-migration.mjs",
     "test:migrations:film-proposals": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/filmStudyProposals.pg.test.ts --testTimeout=180000",
     "test:migrations:compliance-rule-seeds": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/complianceRuleSeeds.pg.test.ts --testTimeout=180000",
     "test:migrations:board-seats": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/boardSeats.pg.test.ts --testTimeout=180000",
@@ -901,6 +902,7 @@
     "test:migrations:athlete-intake-amounts": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/athleteIntakeAmounts.pg.test.ts --testTimeout=180000",
     "test:migrations:athlete-supplement-doses": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/athleteSupplementDoses.pg.test.ts --testTimeout=180000",
     "test:migrations:nutrition-recovery-rules": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/nutritionRecoveryRules.pg.test.ts --testTimeout=180000",
+    "test:migrations:nutrition-recovery-alerts": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/nutritionRecoveryAlerts.pg.test.ts --testTimeout=180000",
     "test:migrations:pressure-contact-steps": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/pressureContactSteps.pg.test.ts --testTimeout=240000"
   },
   "dependencies": {
