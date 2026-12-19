@@ -157,8 +157,12 @@ describe('the promoted denylists are pinned exactly', () => {
       'pilot.athlete_injuries',
       // An athlete's own food, fluid and tolerance notes for a gym day (NUTRI-1 PR 6b).
       'pilot.athlete_intake_logs',
+      // A coach-written meal plan for one athlete (NUTRI-2 N2-1).
+      'pilot.athlete_meal_plans',
       // A coach's heat, weight-cut and supervision limits for one child (OD-2026-10-06-024 ruling 2).
       'pilot.athlete_minor_limits',
+      // Coach-set nutrition targets for one athlete (NUTRI-2 N2-1).
+      'pilot.athlete_nutrition_targets',
       // Why a coach let a minor onto the adult pathway (map item 17).
       'pilot.athlete_pathway_minor_allowances',
       // A coach's free-text note beside a stage placement (map item 17).
@@ -169,6 +173,8 @@ describe('the promoted denylists are pinned exactly', () => {
       'pilot.athlete_rest_marks',
       // An athlete's own after-training log: quality and their own words (NUTRI-1 PR 3).
       'pilot.athlete_session_logs',
+      // A coach-set sleep target for one athlete (NUTRI-2 N2-1).
+      'pilot.athlete_sleep_targets',
       // An athlete's own supplement entries, in their own words (NUTRI-1 PR 6a).
       'pilot.athlete_supplement_uses',
       // Who marked a family's barrier report handled, and when (COACHNEED-1, 23B-F5). Staff only.
