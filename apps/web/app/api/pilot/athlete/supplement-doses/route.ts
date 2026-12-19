@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { assertActorCanAccessAthlete, requireRole } from '@/src/server/pilot/access';
 import { listDoseAmounts, parseDoseAmountBody, saveOwnDoseAmount } from '@/src/server/pilot/athleteDoseAmounts';
+import { withDoseChecks } from '@/src/server/pilot/athleteDoseCheck';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 
@@ -14,7 +15,7 @@ export const runtime = 'nodejs';
 // organization_id from the request, every other role stopped at requireRole. The coach's correction is /api/pilot/coach/athlete-supplement-doses.
 //
 // GET: the dose in force for each of the athlete's current supplement entries (use_id), as stored, with who wrote it (written_by athlete or staff).
-// NO DOSE CHECK YET: nothing here compares the number with the Long Road or a coach's range (N2-7 part c), and a dose never blocks a log.
+// THE DOSE CHECK (N2-7 part c2, athleteDoseCheck.ts): each dose carries a `check` (words and numbers from a comparison with the coach's range, else the Long Road for an adult), and the response says whether the Long Road table could be read (`long_road`: available, or a reason code, no content). A check only WARNS: it never blocks or changes a save (Question 1 is open).
 // POST: { use_id, amount, unit, per, split } sets the dose for one of their own current entries: a first row, or a new row replacing the one in force (the
 // original stays). An entry that has since been corrected, or a racing write, is a 409. An entry that is not theirs is a 404. A youth logs their own
 // (OD-2026-12-16-005 ruling 1).
@@ -34,7 +35,8 @@ export async function GET(request: NextRequest) {
   try {
     const { principal, athleteId } = await ownAthleteId(request);
     const list = await listDoseAmounts(principal.organizationId, athleteId);
-    return NextResponse.json({ doses: list.doses, more: list.more }, { headers: NO_STORE });
+    const checked = await withDoseChecks(principal.organizationId, athleteId, list.doses);
+    return NextResponse.json({ doses: checked.doses, long_road: checked.long_road, more: list.more }, { headers: NO_STORE });
   } catch (error) {
     return jsonError(error);
   }
@@ -46,7 +48,8 @@ export async function POST(request: NextRequest) {
     const parsed = parseDoseAmountBody(await request.json().catch(() => null));
     if (!parsed.ok) throw new ValidationError(parsed.error, 'ATHLETE_SUPPLEMENT_DOSE_INVALID');
     const row = await saveOwnDoseAmount(principal, athleteId, parsed.useId, parsed.values);
-    return NextResponse.json({ dose: row }, { headers: NO_STORE });
+    const checked = await withDoseChecks(principal.organizationId, athleteId, [row]);
+    return NextResponse.json({ dose: checked.doses[0], long_road: checked.long_road }, { headers: NO_STORE });
   } catch (error) {
     return jsonError(error);
   }

@@ -201,13 +201,14 @@ async function writeDoseAmount(
     const row = saved.rows[0];
     if (!row) throw new Error('Athlete supplement dose insert returned no row');
     await writePilotAuditEvent({
-      event_type: supersedes === null ? 'create' : 'update',
+      // An update whenever a dose was already in force for this entry's chain, including one carried from an older version (carried_dose_id says which).
+      event_type: current === null ? 'create' : 'update',
       actor_account_id: actor.accountId,
       actor_role: actor.role,
       organization_id: organizationId,
       entity_type: AUDIT_ENTITY,
       entity_id: doseId,
-      details: { athlete_id: athleteId, dose_id: doseId, use_id: useId, supersedes_dose_id: supersedes },
+      details: { athlete_id: athleteId, dose_id: doseId, use_id: useId, supersedes_dose_id: supersedes, carried_dose_id: current && supersedes === null ? current.dose_id : null },
       shadow_mirror: false,
     }, client);
     return row;

@@ -248,10 +248,10 @@ const ATHLETE_SUPPLEMENT_DOSE_RANGE_TIER: FieldTierEntry = {
   ],
   note:
     'A coach-set range for one athlete and one Long Road row, with a reason: low, high, unit and per; for a minor it is the only range checked. '
-    + 'READ AND WRITTEN ONLY BY athleteDoseRanges.ts (NUTRI-2 N2-6b): the guard named here fails if any other file names the table. '
+    + 'READ AND WRITTEN ONLY BY athleteDoseRanges.ts (NUTRI-2 N2-6b): the guard named here fails if any other file names the table. The dose check (athleteDoseCheck.ts, N2-7 part c2) reaches it only through readDoseRangesInForce there. '
     + 'Its gate is assertTargetAccess (athleteNutritionTargets.ts): an active coach, organization_admin or admin membership in this organization plus assertActorCanAccessAthlete; '
     + 'only a coach may SET a range, and one refusal message covers the rest. Reached only through /api/pilot/coach/athlete-dose-ranges (requireRole first). '
-    + 'Athletes, guardians, volunteers, board and platform owner get nothing from it. The dose check that reads a range is the dose module (plan PR N2-7), which must go through this module. '
+    + 'Guardians, volunteers, board and platform owner get nothing from it, and no athlete route returns a range\'s reason or history. The one exception is the dose check: after its route\'s own gate (the athlete\'s own sign-in, or assertTargetAccess for staff) it reads the range IN FORCE for the entry\'s pick, and the dose response carries that range\'s low, high, unit and per as the numbers the dose was compared with, so the athlete sees the range their coach set for them (never the reason). '
     + 'Append-only. Deleted with the athlete (ON DELETE CASCADE). OD-2026-12-19-001 (the owner built calories, macros and the Long Road dose into the app). '
     + 'A typed fact: nothing here scores, compares or alerts by itself. A parent reads none of it here: a parent sees an athlete\'s own amounts only through the later parent reader (NUTRI-2 section 3).'
 };

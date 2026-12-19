@@ -233,6 +233,21 @@ const DOSE = { amount: 5, unit: 'g', per: 'day', split: false };
 async function count(): Promise<number> {
   return Number((await activeClient!.query('select count(*)::int as n from pilot.athlete_supplement_dose_amounts')).rows[0].n);
 }
+let nextTrack = 1;
+/** The gym's Long Road supplement track (the current head of its own lineage, citing LR-160). */
+async function addTrack(client: Client, over: { rows?: unknown[] } = {}): Promise<void> {
+  const id = `trk_${String(nextTrack).padStart(14, '0')}`.replace(/0/g, 'a').slice(0, 18);
+  nextTrack += 1;
+  const rows = over.rows ?? [
+    { Supplement: 'Creatine monohydrate', Dosing: '3–5 g/day continuously; optional 20 g/day loading × 5–7 days' },
+    { Supplement: 'Caffeine', Dosing: '3–6 mg/kg, 45–60 min pre-competition' },
+  ];
+  await client.query(
+    `insert into pilot.training_tracks (organization_id, track_id, lineage_id, version, name, lane, status, sources, details, active)
+     values ($1, $2, $2, 1, 'Nutrition', 'standard', 'REPORTED', array['LR-160'], $3::jsonb, true)`,
+    [ORG, id, JSON.stringify({ groups: [{ blocks: [{ type: 'table', rows }] }] })],
+  );
+}
 /** A supplement entry as the words module would have written it; supersedes makes it the correction of an older one. */
 async function addUse(client: Client, useId: string, athleteId: string, supersedes: string | null = null, org = ORG): Promise<void> {
   await client.query(
@@ -422,6 +437,68 @@ describe('athlete supplement dose amounts, through the athlete route and the coa
     expect(await count()).toBe(3);
   });
 
+  test('the dose check: an adult against the Long Road, a minor only against a coach range, and a dose outside a range still saves', async () => {
+    const client = await useFreshDatabase('da_check');
+    await addTrack(client);
+    // ATHLETE_B is an adult (born 2008-01-01); ATHLETE_A is a minor (born 2012-03-04).
+    await addUse(client, 'use-b', ATHLETE_B);
+    await client.query(`update pilot.athlete_supplement_uses set long_road_pick = 'Creatine monohydrate' where use_id = 'use-b'`);
+    const inside = await ownPostAs(AS_B, { use_id: 'use-b', amount: 4, unit: 'g', per: 'day', split: false });
+    expect(inside.status).toBe(200);
+    expect((inside.body.dose as Dose & { check: { status: string; reference: string; line: string } }).check).toMatchObject({ status: 'inside', reference: 'long_road' });
+    expect(inside.body.long_road).toEqual({ available: true, reason: null });
+    // Far outside the range: warned in words, and the number is SAVED (nothing is refused).
+    const above = await ownPostAs(AS_B, { use_id: 'use-b', amount: 40, unit: 'g', per: 'day', split: false });
+    expect(above.status).toBe(200);
+    expect((above.body.dose as { check: unknown }).check).toMatchObject({ status: 'outside', direction: 'above', reference: 'long_road' });
+    expect((await client.query(`select amount::float8 as amount from pilot.athlete_supplement_dose_amounts where athlete_id = $1 order by created_at desc limit 1`, [ATHLETE_B])).rows[0].amount).toBe(40);
+    // The staff read carries the same check.
+    expect(((await staffGetAs(COACH, ATHLETE_B)).body.doses as Array<{ check: { status: string } }>)[0].check.status).toBe('outside');
+
+    // A minor with no coach range: no Long Road number is ever used.
+    await addUse(client, 'use-a', ATHLETE_A);
+    await client.query(`update pilot.athlete_supplement_uses set long_road_pick = 'Creatine monohydrate' where use_id = 'use-a'`);
+    const minor = await ownPostAs(AS_A, { use_id: 'use-a', amount: 4, unit: 'g', per: 'day', split: false });
+    expect(minor.status).toBe(200);
+    expect((minor.body.dose as { check: unknown }).check).toMatchObject({ status: 'not_checked', reason: 'no_dose_range_set', line: 'No dose range set: ask the coach' });
+    // With a coach's range (the newest row for the pick is in force), the minor is compared with that and only that.
+    await client.query(
+      `insert into pilot.athlete_supplement_dose_ranges (organization_id, range_id, athlete_id, long_road_pick, range_low, range_high, unit, per, reason, set_by_account_id, set_by_role, set_at)
+       values ($1, 'rg-1', $2, 'creatine monohydrate', 1, 2, 'g', 'day', 'coach call', $3, 'coach', now())`,
+      [ORG, ATHLETE_A, COACH.accountId],
+    );
+    const ranged = await staffPostAs(COACH, { athlete_id: ATHLETE_A, use_id: 'use-a', amount: 4, unit: 'g', per: 'day', split: false });
+    expect(ranged.status).toBe(200);
+    expect((ranged.body.dose as { check: unknown }).check).toMatchObject({ status: 'outside', direction: 'above', reference: 'coach_range', range: { low: 1, high: 2, unit: 'g', per: 'day' } });
+  });
+
+  test('the Long Road table missing or unreadable: the response says why (a code, no content), nothing is compared, the save still works', async () => {
+    const client = await useFreshDatabase('da_check_nolr');
+    await addUse(client, 'use-b', ATHLETE_B);
+    await client.query(`update pilot.athlete_supplement_uses set long_road_pick = 'Creatine monohydrate' where use_id = 'use-b'`);
+    const none = await ownPostAs(AS_B, { use_id: 'use-b', amount: 4, unit: 'g', per: 'day', split: false });
+    expect(none.status).toBe(200);
+    expect(none.body.long_road).toEqual({ available: false, reason: 'no_current_track' });
+    expect((none.body.dose as { check: unknown }).check).toMatchObject({ status: 'not_checked', reason: 'long_road_unavailable', range: null, compared: null });
+    await addTrack(client, { rows: [{ Supplement: 'Creatine monohydrate', Dosing: 'Take 12 or so' }] });
+    const bad = await ownGetAs(AS_B);
+    expect(bad.body.long_road).toEqual({ available: false, reason: 'malformed_table' });
+    expect(JSON.stringify(bad.body.long_road)).not.toMatch(/Creatine|Take 12/);
+    // Nothing to check: no Long Road reading is made.
+    expect((await ownGetAs(AS_A)).body.long_road).toBeNull();
+  });
+
+  test('a dose carried to a corrected entry is not checked against the new words', async () => {
+    const client = await useFreshDatabase('da_check_carried');
+    await addTrack(client);
+    await addUse(client, 'use-1', ATHLETE_B);
+    await ownPostAs(AS_B, { use_id: 'use-1', amount: 4, unit: 'g', per: 'day', split: false });
+    await addUse(client, 'use-2', ATHLETE_B, 'use-1');
+    await client.query(`update pilot.athlete_supplement_uses set long_road_pick = 'Creatine monohydrate' where use_id = 'use-2'`);
+    const read = await ownGetAs(AS_B);
+    expect((read.body.doses as Array<{ typed_for_use_id: string; check: unknown }>)[0]).toMatchObject({ typed_for_use_id: 'use-1', check: { status: 'not_checked', reason: 'typed_for_earlier_entry' } });
+  });
+
   test('amount, unit, per and split are all required, typed and bounded; a refused body writes nothing', async () => {
     const client = await useFreshDatabase('da_validation');
     await addUse(client, 'use-a', ATHLETE_A);
@@ -453,9 +530,17 @@ describe('athlete supplement dose amounts, through the athlete route and the coa
     for (const row of rows) {
       expect(row.organization_id).toBe(ORG);
       expect(JSON.stringify(row.details)).not.toMatch(/4321|8765|\bmg\b/);
-      expect(Object.keys(row.details).sort()).toEqual(['athlete_id', 'dose_id', 'supersedes_dose_id', 'use_id']);
+      expect(Object.keys(row.details).sort()).toEqual(['athlete_id', 'carried_dose_id', 'dose_id', 'supersedes_dose_id', 'use_id']);
     }
     expect((await ownPostAs(AS_A, { use_id: 'use-a', amount: -5, unit: 'mg', per: 'day', split: false })).status).toBe(400);
     expect((await client.query(`select count(*)::int as n from pilot.audit_events where entity_type = 'athlete_supplement_dose'`)).rows[0].n).toBe(2);
+    // A correction of a dose carried from an older entry version is an update that names the carried dose.
+    await addUse(client, 'use-b', ATHLETE_A, 'use-a');
+    const carriedFix = await staffPostAs(COACH, { athlete_id: ATHLETE_A, use_id: 'use-b', amount: 9, unit: 'mg', per: 'day', split: false });
+    expect(carriedFix.status).toBe(200);
+    const last = (await client.query(`select event_type, details from pilot.audit_events where entity_type = 'athlete_supplement_dose' order by created_at desc limit 1`)).rows[0];
+    expect(last.event_type).toBe('update');
+    expect(last.details.supersedes_dose_id).toBeNull();
+    expect(typeof last.details.carried_dose_id).toBe('string');
   });
 });
