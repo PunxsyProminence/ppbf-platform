@@ -43,6 +43,8 @@ export const MAY_NAME_THE_TABLES = new Set([
   'apps/web/src/server/pilot/athleteNutritionLogRoutes.pg.test.ts',
   'apps/web/src/server/pilot/coachNutritionLogRoutes.pg.test.ts',
   'apps/web/src/server/pilot/athleteNutritionLogsNoReaderYet.test.ts',
+  // NUTRI-2 N2-1: its suite checks the migration alters no NUTRI-1 table, so it names these.
+  'apps/web/src/server/pilot/athleteNutritionTargets.pg.test.ts',
   'apps/web/src/server/pilot/privacyTiers.ts',
   'apps/web/src/server/pilot/privacyTiers.test.ts',
   'apps/web/src/server/pilot/profileIdentity.privacy.test.ts',
