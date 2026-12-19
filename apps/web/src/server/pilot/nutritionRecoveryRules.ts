@@ -41,7 +41,8 @@ import { readEffectiveSettingsForRules } from './nutritionRecoverySettings';
  */
 
 export interface RecoveryInputs {
-  readonly settings: Partial<Record<RuleKey, EffectiveRuleSetting>>;
+  /** The effective settings; null = UNKNOWN (the settings read failed, or the athlete is not a live athlete here): never read as "no rule is on". */
+  readonly settings: Partial<Record<RuleKey, EffectiveRuleSetting>> | null;
   readonly facts: RuleFacts;
   /** Names of the read families that failed (static names, never data); empty when everything was read. */
   readonly failedReads: readonly string[];
@@ -59,6 +60,14 @@ export function windowDays(now: Date): string[] {
   for (let back = RULE_WINDOW_DAYS - 1; back >= 0; back -= 1) days.push(new Date(end - back * DAY_MS).toISOString().slice(0, 10));
   return days;
 }
+
+const EMPTY_DAYS: DaySeries = [null, null, null, null, null, null, null];
+
+/** Every fact unknown: the facts of an athlete nothing was read for. */
+const NOTHING_KNOWN: RuleFacts = {
+  fatigue: EMPTY_DAYS, soreness: EMPTY_DAYS, energy: EMPTY_DAYS, sessionQuality: EMPTY_DAYS, sleepHours: EMPTY_DAYS, sleepTargetLow: null,
+  intakeKcal: EMPTY_DAYS, kcalTarget: null, intakeProteinG: EMPTY_DAYS, proteinTargetG: null, weeklyLossPercent: null, ...PLAN_FACTS_UNKNOWN, dosesOutsideRange: null,
+};
 
 const seriesOf = (days: readonly string[], byDay: ReadonlyMap<string, number>): DaySeries => days.map((day) => byDay.get(day) ?? null);
 
@@ -93,7 +102,8 @@ interface AthleteRow {
 
 /**
  * The settings and facts for each athlete passed. `athleteIds` are the roster the caller may reach; an id that is not a live athlete of this organization gets
- * settings and facts as if nothing is known (every series empty, every number null), never an error.
+ * no settings (null) and no facts (every series empty, every number null): nothing is read for it and nothing is known, never an error. If the liveness read itself fails,
+ * the same holds for every athlete passed.
  */
 export async function loadRecoveryInputs(
   organizationId: string,
@@ -109,29 +119,42 @@ export async function loadRecoveryInputs(
   const last = days[days.length - 1];
   const failed: string[] = [];
 
-  const [settings, checkIns, sessions, targets, athletes] = await Promise.all([
-    attempt('settings', failed, () => readEffectiveSettingsForRules(organizationId, ids), new Map<string, Partial<Record<RuleKey, EffectiveRuleSetting>>>()),
-    attempt('check_ins', failed, () => query<CheckInRow>(
-      `select athlete_id, checked_in_on::text as day, sleep_hours::float8 as sleep_hours, fatigue, soreness, energy
-         from pilot.athlete_check_ins
-        where organization_id = $1 and athlete_id = any($2::text[]) and checked_in_on between $3::date and $4::date`,
-      [organizationId, ids, first, last],
-    ), null as CheckInRow[] | null),
-    attempt('session_logs', failed, () => query<SessionRow>(
-      `select athlete_id, session_quality, created_at
-         from pilot.athlete_session_logs
-        where organization_id = $1 and athlete_id = any($2::text[]) and session_quality is not null and created_at >= $3::timestamptz`,
-      [organizationId, ids, new Date(Date.parse(`${first}T00:00:00Z`) - DAY_MS).toISOString()],
-    ), null as SessionRow[] | null),
-    attempt('targets', failed, () => readRuleTargetFacts(organizationId, ids), null as Map<string, RuleTargetFacts> | null),
-    attempt('athletes', failed, () => query<AthleteRow>(
-      `select athlete_id, to_char(dob, 'YYYY-MM-DD') as dob from pilot.athletes where organization_id = $1 and athlete_id = any($2::text[]) and deleted_at is null`,
-      [organizationId, ids],
-    ), null as AthleteRow[] | null),
-  ]);
+  // LIVENESS FIRST. Only athletes that are live in this organization are read at all: a soft-deleted athlete's rows are never read (deletion ends the athlete's
+  // sessions, OD-2026-09-29-002 item 10). If this read fails, liveness is unknown, so NOTHING is read for anyone (fail closed): every athlete reads as nothing known.
+  const athletes = await attempt('athletes', failed, () => query<AthleteRow>(
+    `select athlete_id, to_char(dob, 'YYYY-MM-DD') as dob from pilot.athletes where organization_id = $1 and athlete_id = any($2::text[]) and deleted_at is null`,
+    [organizationId, ids],
+  ), null as AthleteRow[] | null);
+  const live = (athletes ?? []).map((row) => row.athlete_id);
+  const readIds = live;
+
+  const [settings, checkIns, sessions, targets] = readIds.length === 0
+    ? [null, null, null, null] as [Map<string, Partial<Record<RuleKey, EffectiveRuleSetting>>> | null, CheckInRow[] | null, SessionRow[] | null, Map<string, RuleTargetFacts> | null]
+    : await Promise.all([
+      attempt('settings', failed, () => readEffectiveSettingsForRules(organizationId, readIds), null as Map<string, Partial<Record<RuleKey, EffectiveRuleSetting>>> | null),
+      attempt('check_ins', failed, () => query<CheckInRow>(
+        `select athlete_id, checked_in_on::text as day, sleep_hours::float8 as sleep_hours, fatigue, soreness, energy
+           from pilot.athlete_check_ins
+          where organization_id = $1 and athlete_id = any($2::text[]) and checked_in_on between $3::date and $4::date`,
+        [organizationId, readIds, first, last],
+      ), null as CheckInRow[] | null),
+      attempt('session_logs', failed, () => query<SessionRow>(
+        `select athlete_id, session_quality, created_at
+           from pilot.athlete_session_logs
+          where organization_id = $1 and athlete_id = any($2::text[]) and session_quality is not null and created_at >= $3::timestamptz`,
+        [organizationId, readIds, new Date(Date.parse(`${first}T00:00:00Z`) - DAY_MS).toISOString()],
+      ), null as SessionRow[] | null),
+      attempt('targets', failed, () => readRuleTargetFacts(organizationId, readIds), null as Map<string, RuleTargetFacts> | null),
+    ]);
   const dobById = new Map((athletes ?? []).map((row) => [row.athlete_id, row.dob]));
+  const liveSet = new Set(live);
 
   for (const id of ids) {
+    // Not a live athlete here (or liveness unknown): nothing is read for them, and nothing is known.
+    if (!liveSet.has(id)) {
+      out.set(id, { settings: null, facts: NOTHING_KNOWN, failedReads: [...new Set(failed)] });
+      continue;
+    }
     const mine: string[] = [...failed];
     const checkRows = (checkIns ?? []).filter((row) => row.athlete_id === id);
     const column = (field: 'sleep_hours' | 'fatigue' | 'soreness' | 'energy'): DaySeries =>
@@ -186,7 +209,7 @@ export async function loadRecoveryInputs(
       ...PLAN_FACTS_UNKNOWN,
       dosesOutsideRange: dosesOutsideRangeFrom(doseChecks),
     };
-    out.set(id, { settings: settings.get(id) ?? {}, facts, failedReads: [...new Set(mine)] });
+    out.set(id, { settings: settings ? (settings.get(id) ?? {}) : null, facts, failedReads: [...new Set(mine)] });
   }
   return out;
 }

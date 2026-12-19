@@ -311,10 +311,10 @@ describe('loadRecoveryInputs', () => {
     await athleteRule(client, A, 'checkin_fatigue_band', { enabled: true, threshold: 4, min_days: null, drafts_hold: false });
     await athleteRule(client, B, 'checkin_fatigue_band', { enabled: null, threshold: null, min_days: null, drafts_hold: null }); // a removal
     const read = await loadRecoveryInputs(ORG, [A, B], NOW);
-    expect(read.get(A)!.settings.checkin_fatigue_band).toEqual({ enabled: true, threshold: 4, min_days: null, drafts_hold: false });
-    expect(read.get(B)!.settings.checkin_fatigue_band).toEqual({ enabled: true, threshold: 3, min_days: null, drafts_hold: true });
-    expect(read.get(A)!.settings.sleep_below_target).toMatchObject({ enabled: false });
-    expect(read.get(A)!.settings.checkin_soreness_band).toBeUndefined();
+    expect(read.get(A)!.settings!.checkin_fatigue_band).toEqual({ enabled: true, threshold: 4, min_days: null, drafts_hold: false });
+    expect(read.get(B)!.settings!.checkin_fatigue_band).toEqual({ enabled: true, threshold: 3, min_days: null, drafts_hold: true });
+    expect(read.get(A)!.settings!.sleep_below_target).toMatchObject({ enabled: false });
+    expect(read.get(A)!.settings!.checkin_soreness_band).toBeUndefined();
   });
 
   test('the targets and the sleep band: the lower ends, the coach\'s sleep band over the age default, none for a young child', async () => {
@@ -401,14 +401,57 @@ describe('loadRecoveryInputs', () => {
     expect(second.facts.fatigue[6]).toBe(5);
   });
 
+  test('a failed settings read is UNKNOWN (null settings), never "no rule is on"; the other facts are still read', async () => {
+    const client = await useFreshDatabase('rl_fail_settings');
+    await gymRule(client, 'checkin_fatigue_band', true, 3, null);
+    await checkIn(client, A, day(0), { fatigue: 5 });
+    await client.query('alter table pilot.nutrition_recovery_gym_rule_settings rename to nutrition_recovery_gym_rule_settings_gone');
+    const read = (await loadRecoveryInputs(ORG, [A], NOW)).get(A)!;
+    expect(read.settings).toBeNull();
+    expect(read.failedReads).toEqual(['settings']);
+    expect(read.facts.fatigue[6]).toBe(5);
+    await client.query('alter table pilot.nutrition_recovery_gym_rule_settings_gone rename to nutrition_recovery_gym_rule_settings');
+    expect((await loadRecoveryInputs(ORG, [A], NOW)).get(A)!.settings).toEqual({ checkin_fatigue_band: { enabled: true, threshold: 3, min_days: null, drafts_hold: false } });
+    // A live athlete with no settings at all is {} (nothing switched on), which is different from unknown.
+    expect((await loadRecoveryInputs(ORG, [B], NOW)).get(B)!.settings).toEqual({ checkin_fatigue_band: { enabled: true, threshold: 3, min_days: null, drafts_hold: false } });
+  });
+
+  test('a soft-deleted athlete is never read: nothing known, no settings, while a live one beside them is read', async () => {
+    const client = await useFreshDatabase('rl_deleted');
+    await gymRule(client, 'checkin_fatigue_band', true, 3, null);
+    await checkIn(client, A, day(0), { fatigue: 5, sleep: 6 });
+    await checkIn(client, B, day(0), { fatigue: 4 });
+    await target(client, B, 'energy_kcal_day', 2500, null);
+    await client.query(`update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2`, [ORG, B]);
+    const read = await loadRecoveryInputs(ORG, [A, B], NOW);
+    expect(read.get(A)!.facts.fatigue[6]).toBe(5);
+    expect(read.get(B)!.settings).toBeNull();
+    expect(read.get(B)!.facts.fatigue).toEqual([null, null, null, null, null, null, null]);
+    expect(read.get(B)!.facts.kcalTarget).toBeNull();
+    expect(read.get(B)!.facts.dosesOutsideRange).toBeNull();
+    expect(read.get(B)!.facts.sleepTargetLow).toBeNull();
+  });
+
+  test('if liveness itself cannot be read, nothing is read for anyone (fail closed): every athlete reads as nothing known', async () => {
+    const client = await useFreshDatabase('rl_fail_live');
+    await checkIn(client, A, day(0), { fatigue: 5 });
+    await client.query('alter table pilot.athletes rename to athletes_gone');
+    const read = await loadRecoveryInputs(ORG, [A, B], NOW);
+    for (const id of [A, B]) {
+      expect(read.get(id)!.settings).toBeNull();
+      expect(read.get(id)!.facts.fatigue).toEqual([null, null, null, null, null, null, null]);
+      expect(read.get(id)!.failedReads).toEqual(['athletes']);
+    }
+  });
+
   test('end to end with the engine: a fatigued athlete reads "Check first", an unset one "Not set up"', async () => {
     const client = await useFreshDatabase('rl_engine');
     await gymRule(client, 'checkin_fatigue_band', true, 3, null);
     await checkIn(client, A, day(0), { fatigue: 5 });
     await checkIn(client, B, day(0), { fatigue: 1 });
     const read = await loadRecoveryInputs(ORG, [A, B], NOW);
-    expect(labelFor(evaluateRules(read.get(A)!.settings, read.get(A)!.facts)).text).toBe('Check first: tiredness');
-    expect(labelFor(evaluateRules(read.get(B)!.settings, read.get(B)!.facts)).text).toBe('Ready');
+    expect(labelFor(evaluateRules(read.get(A)!.settings!, read.get(A)!.facts)).text).toBe('Check first: tiredness');
+    expect(labelFor(evaluateRules(read.get(B)!.settings!, read.get(B)!.facts)).text).toBe('Ready');
     const none = await loadRecoveryInputs(ORG, [A], NOW);
     expect(labelFor(evaluateRules({}, none.get(A)!.facts)).text).toBe('Not set up');
   });

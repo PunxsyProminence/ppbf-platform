@@ -54,6 +54,8 @@ export const MAY_NAME_THE_TABLES = new Set([
 
 /** The only files that may import nutritionRecoverySettings.ts (NUTRI-2 N2-6b part 2): the one gated coach route and the module's own unit test. N2-8b widens it on purpose. */
 export const MAY_IMPORT_THE_SETTINGS_MODULE = new Set([
+  // Names the module's path as a string in its list of files that may name the batch readers; imports nothing from it.
+  'apps/web/src/server/pilot/nutritionRecoveryBatchReaders.convention.test.ts',
   // N2-8a part 2b: the rules loader reads the effective settings through readEffectiveSettingsForRules.
   'apps/web/src/server/pilot/nutritionRecoveryRules.ts',
   'apps/web/app/api/pilot/coach/nutrition-recovery-rules/route.ts',

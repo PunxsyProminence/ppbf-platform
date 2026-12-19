@@ -42,6 +42,8 @@ export const MAY_NAME_THE_TARGET_AND_PLAN_TABLES = new Set([
 
 /** The only files that may import athleteNutritionTargets.ts (NUTRI-2 N2-6a): the one gated coach route, the module's own unit test and the role-check guard that names its path. N2-8a and N2-10 widen it on purpose. */
 export const MAY_IMPORT_THE_TARGETS_MODULE = new Set([
+  // Names the module's path as a string in its list of files that may name the batch readers; imports nothing from it.
+  'apps/web/src/server/pilot/nutritionRecoveryBatchReaders.convention.test.ts',
   // N2-8a part 2b: the rules loader reads the targets through readRuleTargetFacts.
   'apps/web/src/server/pilot/nutritionRecoveryRules.ts',
   'apps/web/app/api/pilot/coach/athlete-nutrition-targets/route.ts',
