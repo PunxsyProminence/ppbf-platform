@@ -1,6 +1,6 @@
 # NUTRI-2 plan: calories and macros, targets and warnings, readiness and hold inputs, a sleep target, and the Long Road dose as a rule
 
-**DRAFT: pending cross-validation.** Independent research from other sessions is still coming in (section 9).
+Status: plan passed by both review lanes at 855c5845 (lane A ROUND-77, lane B B-ROUND-23); App Overwatch GO on merge. Questions 1-4 open; each 'until you answer' default applies.
 Nothing here is built until `OVERWATCH: GO`.
 
 Plan only: no code, no migration, no test. Checked at origin/main `a6c3eff1`. Paths are under `apps/web` unless
@@ -869,4 +869,38 @@ with a source and a coach's override, and records a minimum weight only when an 
 
 ## 9. Cross-validation
 
-(Left empty for App Overwatch to fill from the independent research of other sessions.)
+Paths below are in the App Overwatch records folder (`PPBF-overwatch`), not in this repo.
+
+**Research inputs.**
+- ChatGPT, through review lane A: `reviews/third-party/NUTRI-2-CHATGPT-RESEARCH-2026-12-19.md` and
+  `reviews/third-party/NUTRI-2-CHATGPT-DESIGN-RISKS-2026-12-19.md`.
+- Independent Sonnet and Haiku runs on the Overwatch account: `reviews/nutri-2/RESEARCH-sonnet-2026-12-19.md` and
+  `reviews/nutri-2/RESEARCH-haiku-2026-12-19.md`.
+- This plan's own reading (section 1).
+- Claude Science and neeko@ chats were not used: neeko@ was signed out in the browser pane, and Claude's sites cannot
+  be typed into. Jason, 2026-12-19: "Use this account if you dont have access to other neeko @" (REPORTED by App
+  Overwatch).
+
+All third-party research files are leads only. A number enters this plan only from a source opened at first hand
+(section 1).
+
+**Opened verbatim by App Overwatch** (`reviews/nutri-2/CROSSCHECK-2026-12-19.md`):
+- X1: IOC REDs consensus 2023, body composition under 18 (S19).
+- X2: ACSM expert consensus 2021, minors (S5).
+- X3: AAP 2017 (S12).
+
+**Opened by the review lanes** (as they reported them):
+- Lane A (`reviews/third-party/ROUND-77-2026-12-19.md`): NATA; IOC supplements; AASM/SRS adult; USA Boxing 2026; the
+  LR-160 dosing cells; AIS caffeine.
+- Lane B (`reviews/lane-b/B-ROUND-23-2026-12-18.md` and earlier rounds): AASM pediatric and adult; ACSM minors; NATA;
+  IOC supplement numbers; AIS caffeine.
+
+**Where all research runs agree.** No source gives a validated readiness formula, an automatic hold from nutrition
+or sleep, a youth supplement dose, or a boxing season-long descent rule. So those are coach-set, or "ask the coach".
+
+**Disagreements, and how this plan resolves them.**
+- Female minimum body fat: 12%, 14% or 19%. The plan uses 19% as a floor, not a goal, and shows the others beside it
+  (section 2.1).
+- Hydration test cut-off: urine specific gravity 1.020 or 1.025. The plan uses the strictest composite, labelled
+  PROPOSED (section 2.1).
+- Weekly loss: 1.5% of body weight or 1 lb. The plan uses the lower of the two, labelled transferred (section 2.1).
