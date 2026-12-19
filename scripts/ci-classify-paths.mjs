@@ -125,6 +125,8 @@ export const PG_SUITE_DEPENDENCIES = [
   'apps/web/src/shared/fatigueAnchors.ts',
   // The food and supplements log's limits; athleteNutritionLogs.ts imports it, so its pg suite reaches it (NUTRI-1 PR 7).
   'apps/web/src/shared/nutritionLogLimits.ts',
+  // The recovery-rule keys; nutritionRecoverySettings.ts imports it, so its pg suite reaches it (NUTRI-2 N2-6b).
+  'apps/web/src/shared/nutritionRecoveryRuleKeys.ts',
   'apps/web/src/shared/organizationProfile.ts',
   'apps/web/src/shared/painNote.ts',
   'apps/web/src/shared/painScoreLabel.ts',
