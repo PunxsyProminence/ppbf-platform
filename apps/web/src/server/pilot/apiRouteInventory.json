@@ -18885,6 +18885,64 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/athlete-nutrition-targets/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/athlete-nutrition-targets",
+    "gate": "requirePrincipal + requireRole(NUTRITION_TARGET_ROLES) + assertTargetAccess in readNutritionPlan",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Reads a coach's nutrition targets (energy, protein, carbohydrate, fat, fluid) and meal plan for one athlete, the athlete's minor flag by dob, and the histories; reach enforced in athleteNutritionTargets.ts assertTargetAccess via membership role + assertActorCanAccessAthlete. Coach-set data only: nothing is calculated or compared here. NUTRI-2 N2-6a, OD-2026-12-19-001.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "<[...NUTRITION_TARGET_ROLES]>"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/athlete-nutrition-targets/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/coach/athlete-nutrition-targets",
+    "gate": "requirePrincipal + requireRole(NUTRITION_TARGET_ROLES) + assertTargetAccess in setNutritionTarget and setMealPlan",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Sets or clears one target kind (reason required; both values present, null to clear) or records or withdraws a meal plan for an athlete (append-only, audit row in the same transaction, ids only); the module runs assertTargetAccess and chooses the source key from the method. NUTRI-2 N2-6a.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "<[...NUTRITION_TARGET_ROLES]>"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/parent/athlete-recovery/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/parent/athlete-recovery",

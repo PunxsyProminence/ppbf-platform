@@ -190,6 +190,13 @@ describe('role gates in source', () => {
       reason: "list names both 'organization_admin' and 'admin'",
     },
     {
+      // Coach-set nutrition targets and meal plans (NUTRI-2 N2-6a). The exact check only picks which membership
+      // role to look up; the membership row, then assertActorCanAccessAthlete, are the gate.
+      file: 'src/server/pilot/athleteNutritionTargets.ts',
+      expression: 'NUTRITION_TARGET_ROLES',
+      reason: "list names both 'organization_admin' and 'admin'; membership-role check before assertActorCanAccessAthlete",
+    },
+    {
       file: 'src/server/pilot/credentialPolicy.ts',
       expression: 'PASSWORD_ROLES',
       reason: 'credential choice, not a role gate: parent only',
