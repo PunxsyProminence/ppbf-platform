@@ -190,6 +190,26 @@ const ATHLETE_SUPPLEMENT_USE_TIER: FieldTierEntry = {
 };
 
 /**
+ * The athlete's own food, fluid and tolerance notes for a gym day, pilot.athlete_intake_logs
+ * (NUTRI-1 PR 6b). One entry, shared by its fields.
+ */
+const ATHLETE_INTAKE_LOG_TIER: FieldTierEntry = {
+  tier: 'athlete_record',
+  enforcedBy: ['athleteNutritionLogsNoReaderYet.test.ts#MAY_NAME_THE_TABLES'],
+  note:
+    'The athlete\'s own food, fluid and tolerance notes for one gym day, and the optional note for the '
+    + 'coach about body mass (docs/current/NUTRI1_PLAN.md sections 3 and 4.1; '
+    + 'docs/current/NUTRI1_PR6_10_PLAN.md), all in their own words. Health self-report of a possibly '
+    + 'minor athlete, deleted with the athlete (ON DELETE CASCADE). NO CODE READS IT YET: the guard '
+    + 'named here fails if any file other than the migration, its runner, its suite and this registry '
+    + 'names the table. The reader (plan PR 7) goes through the athlete\'s own session for their own '
+    + 'rows and assertActorCanAccessAthlete for staff, and must name its gate here when it lands. A '
+    + 'linked parent reads a youth\'s rows, the coach note included, only through PR 10 '
+    + '(OD-2026-12-16-005 ruling 1). No board or platform read. Words only: never a calorie, a macro, '
+    + 'a band or a readiness input.',
+};
+
+/**
  * Field-level sensitivity -- the registry that did not exist anywhere until
  * #200. Before this map, the platform's only field-level statements were
  * two denylists inside wall test files, scoped to the wall. A guardian
@@ -804,6 +824,15 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
   'athlete_supplement_uses.note': ATHLETE_SUPPLEMENT_USE_TIER,
   'athlete_supplement_uses.long_road_pick': ATHLETE_SUPPLEMENT_USE_TIER,
   'athlete_supplement_uses.supersedes_use_id': ATHLETE_SUPPLEMENT_USE_TIER,
+  // The athlete's own food, fluid and tolerance notes (NUTRI-1 PR 6b). One rule for every field.
+  'athlete_intake_logs.logged_on': ATHLETE_INTAKE_LOG_TIER,
+  'athlete_intake_logs.intake_before': ATHLETE_INTAKE_LOG_TIER,
+  'athlete_intake_logs.intake_during': ATHLETE_INTAKE_LOG_TIER,
+  'athlete_intake_logs.intake_after': ATHLETE_INTAKE_LOG_TIER,
+  'athlete_intake_logs.hydration_note': ATHLETE_INTAKE_LOG_TIER,
+  'athlete_intake_logs.tolerance_note': ATHLETE_INTAKE_LOG_TIER,
+  'athlete_intake_logs.body_mass_coach_note': ATHLETE_INTAKE_LOG_TIER,
+  'athlete_intake_logs.supersedes_intake_id': ATHLETE_INTAKE_LOG_TIER,
   'session_staff_notes.note': {
     tier: 'organization',
     enforcedBy: ['sessionStaffNotes.ts#assertStaffNoteAccess'],
@@ -990,6 +1019,8 @@ export const PUBLIC_SURFACE_FORBIDDEN_TABLES: readonly string[] = [
   'pilot.athlete_session_logs',
   // An athlete's own supplement entries, in their own words (NUTRI-1 PR 6a).
   'pilot.athlete_supplement_uses',
+  // An athlete's own food, fluid and tolerance notes for a gym day (NUTRI-1 PR 6b).
+  'pilot.athlete_intake_logs',
   // Which children a coach marked present in one session run (F-067). Staff only.
   'pilot.session_run_athletes',
   // A coach's plain-text capacity notes for one athlete (module 013 slice).

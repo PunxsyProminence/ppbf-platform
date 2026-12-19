@@ -155,6 +155,8 @@ describe('the promoted denylists are pinned exactly', () => {
       // A child's standing height, coach-entered, coach-only (OD-2026-10-17-026 (b)).
       'pilot.athlete_heights',
       'pilot.athlete_injuries',
+      // An athlete's own food, fluid and tolerance notes for a gym day (NUTRI-1 PR 6b).
+      'pilot.athlete_intake_logs',
       // A coach's heat, weight-cut and supervision limits for one child (OD-2026-10-06-024 ruling 2).
       'pilot.athlete_minor_limits',
       // Why a coach let a minor onto the adult pathway (map item 17).
