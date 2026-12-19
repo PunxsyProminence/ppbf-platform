@@ -10,6 +10,7 @@ import AthleteAttemptLog from './AthleteAttemptLog';
 import { useRereadOnReturn } from './useRereadOnReturn';
 import AthleteAssessmentResults, { athleteTabGroups, useOwnAssessmentResults } from './AthleteAssessmentResults';
 import AthleteCheckInPanel, { type AthleteCheckInDraft, type AthleteCheckInRecord } from './AthleteCheckInPanel';
+import AthleteNutritionLog from './AthleteNutritionLog';
 import AthleteCyclePanel from './AthleteCyclePanel';
 import AthleteMediaConsentPanel from './AthleteMediaConsentPanel';
 import { ENJOYMENT_LEVELS, ENJOYMENT_QUESTION, type EnjoymentLevel, enjoymentLabel } from '@/src/shared/enjoyment';
@@ -3958,6 +3959,10 @@ export default function AthleteWorkspace() {
     />
   );
 
+  /* FOOD AND SUPPLEMENTS (NUTRI-1 PR 9, docs/current/NUTRI1_PLAN.md 4.3): beside the check-in, in its own file. It reads and writes the athlete's own routes; the youth
+     "who can see this" line shows when the athlete is not known to be an adult, the same rule as the check-in's lines. */
+  const nutritionLogCard = <AthleteNutritionLog isAdult={isAdultAthlete} />;
+
   return (
     /* Gym-floor kiosk surface: ink ground with the floor room's brick wall
        (PAGE_MAP), the same room pattern /schedule uses. Law 5 applies to
@@ -4036,7 +4041,7 @@ export default function AthleteWorkspace() {
             checkedOutToday={checkedOutToday}
             checkInFailed={checkInFailed}
             afterPain={<><TrainingHoldBanner onRead={setHoldRead} /><MedicalRestrictionNotice hold={holdRead} /></>}
-            beforeTraining={arrivalOrder ? <><AthleteArrivalSteps done={arrivalDone} />{imHere}{checkInPanel}</> : undefined}
+            beforeTraining={arrivalOrder ? <><AthleteArrivalSteps done={arrivalDone} />{imHere}{checkInPanel}{nutritionLogCard}</> : undefined}
             endTraining={endTraining}
             afterEnd={afterTrainingCards ? <>{afterSparring}{afterTrainingCards}</> : afterSparring}
             checkInLineRef={cornerLineRef}
