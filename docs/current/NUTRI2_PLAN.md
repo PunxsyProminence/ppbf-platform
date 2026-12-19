@@ -336,13 +336,9 @@ scope and places the hold through the existing path, which files its escalation 
   band for the age is shown beside it (S1, S2).
 - 8-12: "No sleep target set: ask the coach" until Question 2 is answered; then the band it picks.
 - 13-17: 8-10 h. AASM, endorsed by the AAP (S1, S2), and the Long Road (S4) agree.
-- 18 and over: Question 2 part 2.
-  - (i), recommended: the alert floor is AASM/SRS's 7 hours (S3), and the Long Road's 8-10 h is a "heavy training"
-    band a coach switches on per athlete.
-  - (ii): 8-10 h for every adult, as D-PK74-4's starting default, with the alert worded "Long Road, during heavy
-    training".
-  - Until it is answered, (ii) holds, because it is the owner's existing default. AASM/SRS covers 18 to 60 only (S3);
-    for over 60 the gap is stated.
+- 18 and over: 8-10 h, D-PK74-4's starting default, applied (ruling B makes it raise alerts; it does not change
+  the number). The alert is worded "Long Road, during heavy training". AASM/SRS's "7 or more hours" (S3) is shown
+  beside it as information. AASM/SRS covers 18 to 60 only (S3); over 60 the gap is stated.
 
 **Override.** A coach sets a per-athlete band with a reason (for example off-season), audited. The athlete sees the
 target and the comparison.
@@ -410,7 +406,7 @@ outside lookup is made (unchanged from `NUTRI1_PLAN.md:512-517`).
 | `SLEEP_8_12` | per Question 2; until then none (ask the coach) | 8-12 | S1 vs S4 | default once ruled |
 | `SLEEP_UNDER_8` | none (ask the coach); AASM's age band shown | under 8 | S1, S2 shown | coach-set |
 | `SLEEP_NO_DOB` | none (ask the coach) | no date of birth | none | coach-set |
-| `SLEEP_ADULT` | per Question 2 part 2: (i) alert floor 7 h with a coach-switched 8-10 h heavy-training band, or (ii) 8-10 h | 18+ | S3, S4 | default once ruled |
+| `SLEEP_ADULT` | 8-10 h, alert worded "Long Road, during heavy training" (shown: AASM/SRS 7 or more hours) | 18+ | S4 (S3 beside) | default (D-PK74-4) |
 | `DESCENT_CEILING` | 1.5% body weight/week, average | 18+ | S7, S10 | default |
 | `DESCENT_CEILING_YOUTH` | the lower of 1.5% body weight/week and 0.45 kg/week (growing) or 0.9 kg/week (mature, per the health sign-off); labelled "from clinical weight-loss guidance, transferred" | under 18, exception path only | S8, S12 | default |
 | `HYDRATION_TEST_YOUTH` | specific gravity below 1.020; retest after 48 h (shown: 1.025 NFHS/PIAA, 1.010 AAP optimal, 24 h PIAA/NATA/NCAA); labelled "PPBF composite of the strictest cited values, PROPOSED" | under 18, before a body-fat entry | S7, S9 (S8, S12 beside) | default |
@@ -624,6 +620,9 @@ Settled by earlier rulings, so not asked:
   `OWNER_DECISIONS.md:8280-8281`), so the helper takes the coach's input until that assessment stores it;
 - how a guardian's consent is recorded: the media-consent rule (`guardianConsent.ts:235`) and OD-2026-10-07-009
   ruling 3 (paper consent against a guardian record with no sign-in);
+- the adult sleep target: 8-10 h, D-PK74-4's starting default (`DECISION_REGISTER.json:3518-3520`), with the alert
+  worded "Long Road, during heavy training". Ruling B makes the number raise alerts; it does not change the number.
+  AASM/SRS's "7 or more hours" for adults 18 to 60 (S3) is shown beside it as information;
 - what happens at 18: the guardian link goes dormant at 18 (OD-2026-10-07-008, `OWNER_DECISIONS.md:12042`) and
   guardian-era consent stops counting at 18 (OD-2026-10-08-015, `:11587`, for media). So a youth exception ends at
   18, the youth margins stop, and the parent's read ends (section 2.1).
@@ -652,32 +651,22 @@ sets the range either way.
 
 ---
 
-**QUESTION FOR Jason: what sleep target does the app use for athletes 8 to 12, and for adults?**
+**QUESTION FOR Jason: for athletes 8 to 12, is the sleep target 9-12 hours or 8-10 hours?**
 
 Official form. The Long Road's sleep prescription is 8-10 hours a night during heavy training (LR-163). The American
 Academy of Sleep Medicine consensus, endorsed by the American Academy of Pediatrics, says children 6-12 should sleep
-9-12 hours per 24 hours (section 1, S1, S2). For 13-17 both say 8-10. With no date of birth, or under 8, the app
+9-12 hours per 24 hours (section 1, S1, S2). For 13-17 both say 8-10. Adults use D-PK74-4's 8-10 h (settled above).
+With no date of birth, or under 8, the app
 sets no target and says "No sleep target set: ask the coach" (section 2.4).
 
-Part 1, ages 8 to 12:
-- **A (recommended): 9-12 hours.** Reason: it is the age-specific, AAP-endorsed number. The Long Road gives one
+- **A (recommended): 9-12 hours for 8-12.** Reason: it is the age-specific, AAP-endorsed number. The Long Road gives one
   number for every age, and its youth evidence is about adolescents aged 12-18 (mean 15), not children.
 - **B: 8-10 hours (the Long Road).**
 
-Part 2, adults (18 and over). D-PK74-4 kept the Long Road's 8-10 h as the starting default when the number was
-information only. Ruling "B" now makes the target raise alerts, which D-PK74-4 did not cover.
-- **(i) (recommended): alert below 7 hours,** the AASM/SRS adult consensus, "7 or more hours" for ages 18 to 60
-  (S3). The Long Road's 8-10 h is a "heavy training" band a coach switches on for one athlete. Reason: the 7-hour
-  figure is the health consensus for all adults, and the Long Road ties its 8-10 h to heavy training.
-- **(ii): 8-10 hours for every adult, as now,** with the alert worded "Long Road, during heavy training". This is
-  D-PK74-4's default unchanged.
-
-Until you answer, 8-12 gets no target, and adults stay on (ii). Either way a coach can change one athlete's target
-with a reason. Over 60, AASM/SRS gives no figure (S3); under (i) the coach sets one.
+Until you answer, 8-12 gets no target. Either way a coach can change one athlete's target with a reason.
 
 Plain English. For the youngest boxers, should the app aim for 9-12 hours of sleep, as the children's sleep doctors
-say (A), or the 8-10 hours in The Long Road (B)? For adults, should the app only warn below 7 hours, with 8-10 hours
-switched on by the coach during hard training (i), or warn below 8 hours for every adult all the time (ii)?
+say (A), or the 8-10 hours in The Long Road (B)?
 
 ---
 
