@@ -77,6 +77,26 @@ describe('ParentRecoveryCard', () => {
     }
   });
 
+  it('draws two sessions logged on the same date as two rows, without a duplicate-key warning', async () => {
+    const errors = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    fetchMock.mockReturnValue(answerWith(200, {
+      recovery: {
+        check_ins: [],
+        session_logs: [
+          { session_date: '2026-12-20', session_quality: 5, first_technical_failure: 'first session', next_training_adjustment: null },
+          { session_date: '2026-12-20', session_quality: 2, first_technical_failure: 'second session', next_training_adjustment: null },
+        ],
+      },
+    }));
+    render(<ParentRecoveryCard athleteId="child-1" />);
+    const card = await screen.findByTestId('parent-recovery');
+    expect(card.querySelectorAll('[data-parent-recovery-logs] li')).toHaveLength(2);
+    expect(card).toHaveTextContent('first session');
+    expect(card).toHaveTextContent('second session');
+    expect(errors.mock.calls.filter((call) => String(call[0]).includes('same key'))).toEqual([]);
+    errors.mockRestore();
+  });
+
   it('has no control that writes: no button, link, input or form', async () => {
     fetchMock.mockReturnValue(answerWith(200, RECOVERY));
     render(<ParentRecoveryCard athleteId="child-1" />);

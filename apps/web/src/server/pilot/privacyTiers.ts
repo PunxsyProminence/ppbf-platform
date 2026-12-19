@@ -171,7 +171,7 @@ const ATHLETE_SESSION_LOG_TIER: FieldTierEntry = {
     + 'NUTRI-1 PR 11b): GET /api/pilot/parent/athlete-recovery (requireRole(parent), assertActorCanAccessAthlete, the '
     + 'youth check) through youthRecoveryRead.ts, which keeps four keys, reads only logs first written on or after '
     + 'the gym day after the athlete\'s own "who can see this" lines went live (PARENT_RECOVERY_FROM, fails closed), '
-    + 'the last 14 days, at most 14. No other family read path. No board, platform or SHADOW read (plan section '
+    + 'today and the 14 gym days before it, at most 14. No other family read path. No board, platform or SHADOW read (plan section '
     + '4.5). Never a band, threshold or readiness input (D-PK74-4).',
 };
 
@@ -561,7 +561,7 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
       + 'GET /api/pilot/parent/athlete-recovery runs requireRole(parent), assertActorCanAccessAthlete (the guardian '
       + 'link) and the youth check, then youthRecoveryRead.ts, which selects exactly these two columns and the date, '
       + 'from the gym day after the athlete\'s own "who can see this" lines went live (PARENT_RECOVERY_FROM, fails '
-      + 'closed while unset), the last 14 days, at most 14 rows. No other check-in answer reaches a parent, and the '
+      + 'closed while unset), today and the 14 gym days before it, at most 14 rows. No other check-in answer reaches a parent, and the '
       + 'check_in_answers entry above is untouched. Recorded, never judged: no band, target, warning or baseline '
       + 'reads it (the guard test pins that).',
   },

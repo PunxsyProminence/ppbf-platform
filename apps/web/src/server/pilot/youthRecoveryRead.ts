@@ -23,8 +23,8 @@ import { query } from './db';
  * production release, 2026-12-19T02:44Z = 2026-12-18 21:44 US Eastern). A check-in carries only a
  * day, so it counts only from that day on; a log counts only if it was created on or after that gym
  * day. While the floor is unset or not a real gym date the reader returns null and the route answers
- * { recovery: null }: it fails closed. The window is then the later of the floor and the last
- * PARENT_RECOVERY_DAYS gym days, with at most PARENT_RECOVERY_ROWS rows of each kind.
+ * { recovery: null }: it fails closed. The window is then the later of the floor and today plus the
+ * PARENT_RECOVERY_DAYS gym days before it (the cutoff day is included), with at most PARENT_RECOVERY_ROWS rows of each kind.
  */
 
 /** The gym day (YYYY-MM-DD) the athlete's lines had been live for, set from NUTRI-1 PR 11a's release. null = not set: fail closed. */

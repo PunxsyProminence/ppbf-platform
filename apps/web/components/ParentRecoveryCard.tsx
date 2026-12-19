@@ -161,8 +161,8 @@ export default function ParentRecoveryCard({ athleteId }: { readonly athleteId: 
       )}
       {shown.logs.length > 0 && (
         <ul className="mt-[var(--s3)] space-y-[var(--s3)]" aria-label="After-training notes" data-parent-recovery-logs>
-          {shown.logs.map((log) => (
-            <li key={log.session_date} className="t-body space-y-[var(--s1)]">
+          {shown.logs.map((log, index) => (
+            <li key={`${log.session_date}-${index}`} className="t-body space-y-[var(--s1)]">
               <p className="font-semibold">{dayText(log.session_date)}: technique {qualityText(log.session_quality)}.</p>
               <p>{FIRST_SLIP_QUESTION.replace(' (optional)', '')} {log.first_technical_failure ?? NOT_REPORTED}</p>
               <p>{NEXT_TIME_QUESTION.replace(' (optional)', '')} {log.next_training_adjustment ?? NOT_REPORTED}</p>
