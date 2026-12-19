@@ -6,16 +6,14 @@ import { parseIntakeBody, parseSupplementBody } from './athleteNutritionLogs';
 // The pure parts of the food and supplements log (NUTRI-1 PR 7), and the source guards that keep it a
 // words-only, append-only log. The database behaviour is athleteNutritionLogRoutes.pg.test.ts.
 
-const TODAY = '2026-12-18';
-
 describe('parseSupplementBody', () => {
-  test('trims, turns blank optional text into null, and defaults the start to today', () => {
-    expect(parseSupplementBody({ product: '  creatine ', batch_number: '  ', dose_text: ' as on the label ', note: '' }, TODAY))
+  test('trims, turns blank optional text into null, and leaves an unsent start for the module to resolve', () => {
+    expect(parseSupplementBody({ product: '  creatine ', batch_number: '  ', dose_text: ' as on the label ', note: '' }))
       .toEqual({
         ok: true,
         correctsUseId: null,
         values: {
-          product: 'creatine', batch_number: null, started_on: TODAY, ended_on: null, dose_text: 'as on the label',
+          product: 'creatine', batch_number: null, started_on: null, ended_on: null, dose_text: 'as on the label',
           timing: null, note: null, long_road_pick: null,
         },
       });
@@ -23,49 +21,49 @@ describe('parseSupplementBody', () => {
 
   test('a blank or whitespace-only product is refused, as is a missing or non-text one', () => {
     for (const product of ['', '   ', '\n\t ', undefined, null, 5, {}]) {
-      expect(parseSupplementBody({ product }, TODAY).ok).toBe(false);
+      expect(parseSupplementBody({ product }).ok).toBe(false);
     }
   });
 
   test('counts characters, not UTF-16 units, at the limits', () => {
-    expect(parseSupplementBody({ product: '🏋'.repeat(120) }, TODAY).ok).toBe(true);
-    expect(parseSupplementBody({ product: '🏋'.repeat(121) }, TODAY).ok).toBe(false);
-    expect(parseSupplementBody({ product: 'a', batch_number: 'b'.repeat(80) }, TODAY).ok).toBe(true);
-    expect(parseSupplementBody({ product: 'a', batch_number: 'b'.repeat(81) }, TODAY).ok).toBe(false);
+    expect(parseSupplementBody({ product: '🏋'.repeat(120) }).ok).toBe(true);
+    expect(parseSupplementBody({ product: '🏋'.repeat(121) }).ok).toBe(false);
+    expect(parseSupplementBody({ product: 'a', batch_number: 'b'.repeat(80) }).ok).toBe(true);
+    expect(parseSupplementBody({ product: 'a', batch_number: 'b'.repeat(81) }).ok).toBe(false);
   });
 
   test('keeps a dose as the words it was written in: nothing is parsed, summed or compared', () => {
-    const parsed = parseSupplementBody({ product: 'a', dose_text: '5 g per kg, 3 x daily' }, TODAY);
+    const parsed = parseSupplementBody({ product: 'a', dose_text: '5 g per kg, 3 x daily' });
     expect(parsed.ok && parsed.values.dose_text).toBe('5 g per kg, 3 x daily');
-    expect(parseSupplementBody({ product: 'a', dose_text: 5 }, TODAY).ok).toBe(false);
+    expect(parseSupplementBody({ product: 'a', dose_text: 5 }).ok).toBe(false);
   });
 
   test('dates must be real days and the end may not be before the start; timing is one of four words', () => {
-    expect(parseSupplementBody({ product: 'a', started_on: '2026-02-30' }, TODAY).ok).toBe(false);
-    expect(parseSupplementBody({ product: 'a', started_on: '12/01/2026' }, TODAY).ok).toBe(false);
-    expect(parseSupplementBody({ product: 'a', started_on: '2026-12-05', ended_on: '2026-12-04' }, TODAY).ok).toBe(false);
-    expect(parseSupplementBody({ product: 'a', started_on: '2026-12-05', ended_on: '2026-12-05' }, TODAY).ok).toBe(true);
-    // Only an end is sent: it is checked against today's default start.
-    expect(parseSupplementBody({ product: 'a', ended_on: '2026-12-17' }, TODAY).ok).toBe(false);
+    expect(parseSupplementBody({ product: 'a', started_on: '2026-02-30' }).ok).toBe(false);
+    expect(parseSupplementBody({ product: 'a', started_on: '12/01/2026' }).ok).toBe(false);
+    expect(parseSupplementBody({ product: 'a', started_on: '2026-12-05', ended_on: '2026-12-04' }).ok).toBe(false);
+    expect(parseSupplementBody({ product: 'a', started_on: '2026-12-05', ended_on: '2026-12-05' }).ok).toBe(true);
+    // Only an end is sent: the module checks it against the start it resolves (today, or the original's).
+    expect(parseSupplementBody({ product: 'a', ended_on: '2026-12-17' }).ok).toBe(true);
     for (const timing of ['before', 'during', 'after', 'other']) {
-      expect(parseSupplementBody({ product: 'a', timing }, TODAY).ok).toBe(true);
+      expect(parseSupplementBody({ product: 'a', timing }).ok).toBe(true);
     }
-    expect(parseSupplementBody({ product: 'a', timing: 'with lunch' }, TODAY).ok).toBe(false);
+    expect(parseSupplementBody({ product: 'a', timing: 'with lunch' }).ok).toBe(false);
   });
 
   test('a correction names the entry it replaces; an id that is not text is refused; athlete and gym keys are ignored', () => {
-    const parsed = parseSupplementBody({ product: 'a', corrects_use_id: ' u1 ', athlete_id: 'x', organization_id: 'y' }, TODAY);
+    const parsed = parseSupplementBody({ product: 'a', corrects_use_id: ' u1 ', athlete_id: 'x', organization_id: 'y' });
     expect(parsed.ok && parsed.correctsUseId).toBe('u1');
     expect(parsed.ok && Object.keys(parsed.values).sort()).toEqual([
       'batch_number', 'dose_text', 'ended_on', 'long_road_pick', 'note', 'product', 'started_on', 'timing',
     ]);
-    expect(parseSupplementBody({ product: 'a', corrects_use_id: 7 }, TODAY).ok).toBe(false);
-    expect(parseSupplementBody({ product: 'a', corrects_use_id: '' }, TODAY).ok).toBe(false);
+    expect(parseSupplementBody({ product: 'a', corrects_use_id: 7 }).ok).toBe(false);
+    expect(parseSupplementBody({ product: 'a', corrects_use_id: '' }).ok).toBe(false);
   });
 
   test('refuses a body that is not an object, and a null character anywhere', () => {
-    for (const body of [null, [], 'text', 7, undefined]) expect(parseSupplementBody(body, TODAY).ok).toBe(false);
-    expect(parseSupplementBody({ product: 'a', note: 'x\u0000y' }, TODAY).ok).toBe(false);
+    for (const body of [null, [], 'text', 7, undefined]) expect(parseSupplementBody(body).ok).toBe(false);
+    expect(parseSupplementBody({ product: 'a', note: 'x\u0000y' }).ok).toBe(false);
   });
 });
 

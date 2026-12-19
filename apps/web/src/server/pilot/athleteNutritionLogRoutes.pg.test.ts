@@ -344,6 +344,20 @@ describe('POST /api/pilot/athlete/supplements', () => {
     expect((await postSupplement(AS_A, { corrects_use_id: second, product: 'creatine monohydrate', started_on: '2026-12-01' })).status).toBe(200);
   });
 
+  test('a correction that sends no start keeps the original start; an end before the resolved start is a 400', async () => {
+    const client = await useFreshDatabase('nut_sup_start');
+    const first = (await postSupplement(AS_A, { product: 'creatine', started_on: '2026-11-10' })).body.entry as { use_id: string };
+    const fixed = await postSupplement(AS_A, { corrects_use_id: first.use_id, product: 'creatine', dose_text: 'a scoop' });
+    expect(fixed.status).toBe(200);
+    expect(fixed.body.entry).toMatchObject({ started_on: '2026-11-10', dose_text: 'a scoop' });
+    // The end is checked against the original's start, not against today.
+    const early = await postSupplement(AS_A, { corrects_use_id: (fixed.body.entry as { use_id: string }).use_id, product: 'creatine', ended_on: '2026-11-09' });
+    expect({ status: early.status, code: early.body.code }).toEqual({ status: 400, code: 'ATHLETE_SUPPLEMENT_INVALID' });
+    // A new entry with no start starts today, so an end in the past is refused.
+    expect((await postSupplement(AS_A, { product: 'new', ended_on: '2020-01-01' })).status).toBe(400);
+    expect(await storedSupplements(client)).toHaveLength(2);
+  });
+
   test("a correction of an entry already corrected is a 409 and writes nothing; someone else's or a missing one is a 404", async () => {
     const client = await useFreshDatabase('nut_sup_stale');
     const first = (await postSupplement(AS_A, { product: 'one' })).body.entry as { use_id: string };

@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
-import { gymDayIso } from '@/src/lib/gymTime';
 import { assertActorCanAccessAthlete, requireRole } from '@/src/server/pilot/access';
 import { listSupplementEntries, parseSupplementBody, saveOwnSupplementEntry } from '@/src/server/pilot/athleteNutritionLogs';
 import { ValidationError } from '@/src/server/pilot/errors';
@@ -44,12 +43,9 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const { principal, athleteId } = await ownAthleteId(request);
-    const now = new Date();
-    const today = gymDayIso(now);
-    if (!today) throw new Error('Could not read the gym day');
-    const parsed = parseSupplementBody(await request.json().catch(() => null), today);
+    const parsed = parseSupplementBody(await request.json().catch(() => null));
     if (!parsed.ok) throw new ValidationError(parsed.error, 'ATHLETE_SUPPLEMENT_INVALID');
-    const entry = await saveOwnSupplementEntry(principal, athleteId, parsed.correctsUseId, parsed.values, now);
+    const entry = await saveOwnSupplementEntry(principal, athleteId, parsed.correctsUseId, parsed.values);
     return NextResponse.json({ entry }, { headers: NO_STORE });
   } catch (error) {
     return jsonError(error);

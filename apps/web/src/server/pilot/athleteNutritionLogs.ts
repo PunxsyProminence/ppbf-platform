@@ -18,7 +18,7 @@ import {
 import type { ActorIdentity } from './access';
 import { writePilotAuditEvent } from './audit';
 import { query, withTransaction } from './db';
-import { ConflictError, NotFoundError } from './errors';
+import { ConflictError, NotFoundError, ValidationError } from './errors';
 
 /**
  * The athlete's own food and supplements log (lane NUTRI-1, PR 7; docs/current/NUTRI1_PLAN.md
@@ -70,7 +70,8 @@ const UNIQUE_VIOLATION = '23505';
 export interface SupplementValues {
   product: string;
   batch_number: string | null;
-  started_on: string;
+  /** The day it began; null in a request means "not sent": today for a new entry, the original's day for a correction. */
+  started_on: string | null;
   ended_on: string | null;
   dose_text: string | null;
   timing: SupplementTiming | null;
@@ -79,6 +80,7 @@ export interface SupplementValues {
 }
 
 export interface SupplementEntry extends SupplementValues {
+  started_on: string;
   use_id: string;
   supersedes_use_id: string | null;
   created_at: Date | string;
@@ -155,7 +157,6 @@ function idField(input: Record<string, unknown>, field: string): Parsed<string |
  */
 export function parseSupplementBody(
   body: unknown,
-  today: string,
 ): { ok: true; correctsUseId: string | null; values: SupplementValues } | { ok: false; error: string } {
   if (!isRecord(body)) return { ok: false, error: 'Send the entry as a JSON object.' };
 
@@ -184,8 +185,11 @@ export function parseSupplementBody(
   if (!startedOn.ok) return startedOn;
   const endedOn = optionalDay(body, 'ended_on');
   if (!endedOn.ok) return endedOn;
-  const started = startedOn.value ?? today;
-  if (endedOn.value !== null && endedOn.value < started) {
+  // A new entry starts today when no start is sent; a correction that sends none keeps the original's start
+  // (the module resolves it). The end is checked against the start sent, or here against today's default for a
+  // new entry; saveOwnSupplementEntry checks it again against the resolved start.
+  const started = startedOn.value;
+  if (started !== null && endedOn.value !== null && endedOn.value < started) {
     return { ok: false, error: 'ended_on must be on or after started_on.' };
   }
 
@@ -336,19 +340,29 @@ export async function saveOwnSupplementEntry(
   const useId = randomUUID();
   return withTransaction(async (client: PoolClient) => {
     await assertLiveAthlete(client, organizationId, athleteId, noSuchEntry);
+    let originalStart: string | null = null;
     if (correctsUseId !== null) {
       // The target must be this athlete's own, and FOR UPDATE makes a racing correction wait.
-      const target = await client.query(
-        `select 1 from pilot.athlete_supplement_uses
+      const target = await client.query<{ started_on: string }>(
+        `select started_on::text as started_on from pilot.athlete_supplement_uses
           where organization_id = $1 and athlete_id = $2 and use_id = $3 for update`,
         [organizationId, athleteId, correctsUseId],
       );
       if (!target.rows[0]) throw noSuchEntry();
+      originalStart = target.rows[0].started_on;
       const replaced = await client.query(
         `select 1 from pilot.athlete_supplement_uses where organization_id = $1 and supersedes_use_id = $2`,
         [organizationId, correctsUseId],
       );
       if (replaced.rows[0]) throw staleEntry();
+    }
+    // No start sent: a new entry starts today at the gym, and a correction keeps the original's start (so
+    // correcting only the dose does not move it).
+    const today = gymDayIso(now);
+    const startedOn = values.started_on ?? originalStart ?? today;
+    if (!startedOn) throw new Error('Could not read the gym day');
+    if (values.ended_on !== null && values.ended_on < startedOn) {
+      throw new ValidationError('ended_on must be on or after started_on.', 'ATHLETE_SUPPLEMENT_INVALID');
     }
     let saved;
     try {
@@ -359,7 +373,7 @@ export async function saveOwnSupplementEntry(
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
          returning ${SUPPLEMENT_COLUMNS}`,
         [
-          organizationId, useId, athleteId, values.product, values.batch_number, values.started_on, values.ended_on,
+          organizationId, useId, athleteId, values.product, values.batch_number, startedOn, values.ended_on,
           values.dose_text, values.timing, values.note, values.long_road_pick, correctsUseId, actor.accountId, now,
         ],
       );
