@@ -83,3 +83,18 @@ export const SUPPLEMENTS_LOAD_FAILED_LINE = 'Couldn\'t load your supplements.';
 
 /** PROPOSED (lane B finding): said when the entry being fixed was changed again and can no longer be found to correct: the typed words stay on screen, Save is off, and the athlete closes the form and presses Fix on the entry as it shows now. */
 export const ENTRY_CHANGED_AGAIN_LINE = 'This entry changed again. Close this and press Fix on it as it shows now. What you typed stays here until you close it.';
+
+// ---- The "Numbers" under a food day (NUTRI-2 N2-11a, lane S3a; NUTRI2_PLAN 4.4). PROPOSED (App Overwatch 2026-12-19). The units are the units the route stores and validates:
+// athleteIntakeAmounts.ts IntakeAmountValues, energy_kcal (kcal), protein_g, carbohydrate_g, fat_g (g, one decimal) and fluid_ml (ml). ----
+
+export const NUMBERS_HEADING = 'Numbers (optional)';
+export const NUMBER_BOX_KEYS = ['energy_kcal', 'protein_g', 'carbohydrate_g', 'fat_g', 'fluid_ml'] as const;
+export type NumberBoxKey = (typeof NUMBER_BOX_KEYS)[number];
+export const NUMBER_BOX_LABELS: Record<NumberBoxKey, string> = {
+  energy_kcal: 'Energy (kcal)',
+  protein_g: 'Protein (g)',
+  carbohydrate_g: 'Carbohydrate (g)',
+  fat_g: 'Fat (g)',
+  fluid_ml: 'Fluid (ml)',
+};
+export const NUMBERS_LOAD_FAILED_LINE = 'Couldn\'t load your numbers.';

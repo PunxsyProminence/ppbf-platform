@@ -31,6 +31,7 @@ import {
 } from '@/src/shared/nutritionLogLines';
 import { RECOVERY_SEEN_BY_CARD_LINE } from '@/src/shared/recoverySeenByLines';
 
+import AthleteIntakeNumbers from './AthleteIntakeNumbers';
 import AthleteSupplements from './AthleteSupplements';
 import { useRereadOnReturn } from './useRereadOnReturn';
 
@@ -390,6 +391,8 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
             <button type="button" className="btn btn--kiosk btn--ghost" onClick={() => openFix(todayRow)}>{FIX_LABEL}</button>
           </div>
         ) : null}
+        {/* The day's numbers under its words (NUTRI-2 N2-11a, plan 4.4): their own file and reads. A first row is for today only. */}
+        {today ? <AthleteIntakeNumbers key={today} loggedOn={today} isToday /> : null}
       </div>
       {earlier.length > 0 && (
         <div className="space-y-[var(--s3)]">
@@ -420,6 +423,7 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
             <div className="space-y-[var(--s3)]">
               <SavedDay key={viewedRow.intake_id} day={viewedRow} />
               <button type="button" className="btn btn--kiosk btn--ghost" onClick={() => openFix(viewedRow)}>{FIX_LABEL}</button>
+              <AthleteIntakeNumbers key={viewedRow.logged_on} loggedOn={viewedRow.logged_on} isToday={false} />
             </div>
           ) : null}
         </div>
