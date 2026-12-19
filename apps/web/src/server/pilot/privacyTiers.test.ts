@@ -192,6 +192,9 @@ describe('the promoted denylists are pinned exactly', () => {
       'pilot.frustration_responses',
       'pilot.intake_cases',
       'pilot.medical_intake',
+      // Coach-set nutrition and recovery rule settings (NUTRI-2 N2-2a).
+      'pilot.nutrition_recovery_athlete_rule_settings',
+      'pilot.nutrition_recovery_gym_rule_settings',
       'pilot.readiness',
       // A coach's words on how a child reset after something went wrong (RESET-1). Staff only.
       'pilot.reset_entries',
