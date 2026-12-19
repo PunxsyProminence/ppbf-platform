@@ -231,14 +231,14 @@ const getIntake = (as: PilotPrincipal, athleteId: string | null) => getFrom(inta
 async function storedSupplements(client: Client) {
   return (await client.query(
     `select organization_id, athlete_id, product, supersedes_use_id is not null as is_correction, created_by_account_id
-       from pilot.athlete_supplement_uses order by created_at, use_id`,
+       from pilot.athlete_supplement_uses order by created_at, supersedes_use_id is not null, use_id`,
   )).rows;
 }
 async function storedIntake(client: Client) {
   return (await client.query(
     `select organization_id, athlete_id, logged_on::text as logged_on, intake_before, body_mass_coach_note,
             supersedes_intake_id is not null as is_correction, created_by_account_id
-       from pilot.athlete_intake_logs order by created_at, intake_id`,
+       from pilot.athlete_intake_logs order by created_at, supersedes_intake_id is not null, intake_id`,
   )).rows;
 }
 async function audit(client: Client, entity: string) {
