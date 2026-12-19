@@ -22,8 +22,9 @@ import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '.
  * WHO. Two routes import this module. The athlete's own (app/api/pilot/athlete/intake-amounts) runs requireRole(athlete), takes the athlete id from the
  * athlete's own sign-in and runs assertActorCanAccessAthlete before it calls here. The staff route (app/api/pilot/coach/athlete-intake-amounts) runs
  * requireRole, and the staff functions below then run assertTargetAccess (the targets module's gate: an ACTIVE membership as coach, organization admin or
- * admin in this gym, then assertActorCanAccessAthlete for the athlete named), because the plain access check alone lets a coach whose membership has
- * ended read a minor's numbers (OBSERVED in this PR's suite). Staff READ; only a COACH corrects, and never creates a first row (the body-mass split).
+ * admin in this gym, then assertActorCanAccessAthlete for the athlete named): a second, independent check of the active membership at the data, as the other
+ * NUTRI-2 routes do. The session already stops an ended membership (auth.ts readSession joins organization_memberships with active_flag = true), so this is
+ * defence in depth; assertActorCanAccessAthlete alone does not look at membership. Staff READ; only a COACH corrects, and never creates a first row (the body-mass split).
  * A parent reads none of it here. athleteNutritionAmountsNoReaderYet.test.ts holds the list of importers.
  *
  * APPEND ONLY. A correction is a NEW row that points at the one it replaces (supersedes_amount_id) and the original stays. There is no UPDATE and no
