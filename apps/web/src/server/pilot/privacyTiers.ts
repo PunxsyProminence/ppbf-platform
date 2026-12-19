@@ -172,7 +172,7 @@ const ATHLETE_SESSION_LOG_TIER: FieldTierEntry = {
     + 'youth check) through youthRecoveryRead.ts, which keeps four keys, reads only logs first written on or after '
     + 'the gym day after the athlete\'s own "who can see this" lines went live (PARENT_RECOVERY_FROM, fails closed), '
     + 'today and the 14 gym days before it, at most 14. No other family read path. No board, platform or SHADOW read (plan section '
-    + '4.5). Never a band, threshold or readiness input (D-PK74-4).',
+    + '4.5). Never a readiness input (D-PK74-4). Compared with a coach-set threshold in ONE place: nutritionRecoveryRules.ts (NUTRI-2 N2-8a part 2b) reads session_quality and the time of the log only, never the after-training words, after its caller\'s own gate, and the rules engine warns when a coach has switched that rule on; nothing else reads it for a band.',
 };
 
 /**
@@ -202,7 +202,7 @@ const ATHLETE_SUPPLEMENT_USE_TIER: FieldTierEntry = {
     + 'then assertActorCanAccessAthlete (any live athlete of the caller\'s own gym) to READ; only a COACH '
     + 'corrects (never creates; the organization admin and admin do not), with a new row and the original '
     + 'kept. A linked parent\'s read of a youth\'s entries comes in PR 10 (OD-2026-12-16-005 ruling 1), '
-    + 'to name its own gate here when it lands. The one other reader is athleteDoseAmounts.ts (NUTRI-2 N2-7 part b), which reads only an entry\'s id and its supersedes link, to find the current version of the entry a dose belongs to, never a words column; and athleteDoseCheck.ts (N2-7 part c2), which also reads the entry\'s long_road_pick, started_on and ended_on (the pick to find the range a dose is compared with, the dates for creatine loading) and no other words column, after its route\'s own gate. No board, platform or SHADOW read. Words only: never a dose number, a calorie, a band or a readiness input.',
+    + 'to name its own gate here when it lands. The other readers are athleteDoseAmounts.ts (NUTRI-2 N2-7 part b), which reads only an entry\'s id and its supersedes link, to find the current version of the entry a dose belongs to, never a words column; and athleteDoseCheck.ts (N2-7 part c2), which also reads the entry\'s long_road_pick, started_on and ended_on (the pick to find the range a dose is compared with, the dates for creatine loading) and no other words column, after its route\'s own gate. The rules loader, nutritionRecoveryRules.ts (NUTRI-2 N2-8a part 2b), also names the table: it reads started_on and ended_on ONLY, never a words column, to count only the supplement entries that are open in the 7-day window for the dose rule, for the athletes its caller passes and may reach, after its caller\'s own gate. No board, platform or SHADOW read. Words only: never a dose number, a calorie, a band or a readiness input.',
 };
 
 /**
@@ -320,6 +320,7 @@ const NUTRITION_RECOVERY_GYM_RULE_TIER: FieldTierEntry = {
     + 'Append-only: the newest row (setting_seq) is in force; a change or switching a rule off is a new row. '
     + 'Coach-set (OD-2026-12-19-001: the owner built bands, alerts and readiness and hold inputs into the app); typing-slip bounds only, not policy. '
     + 'No parent read path: parents read none of a rule setting.'
+    + ' The rules loader (nutritionRecoveryRules.ts, NUTRI-2 N2-8a part 2b) also reads the newest setting per rule through readEffectiveSettingsForRules in this module, after its caller\'s own gate, to hand the rules engine each athlete\'s effective setting.'
 };
 
 /**
@@ -338,6 +339,7 @@ const NUTRITION_RECOVERY_ATHLETE_RULE_TIER: FieldTierEntry = {
     + 'Append-only: the newest row (setting_seq) is in force; a change or switching a rule off is a new row. '
     + 'Coach-set (OD-2026-12-19-001: the owner built bands, alerts and readiness and hold inputs into the app); typing-slip bounds only, not policy. '
     + 'No parent read path: parents read none of a rule setting.'
+    + ' The rules loader (nutritionRecoveryRules.ts, NUTRI-2 N2-8a part 2b) also reads the newest override per rule through readEffectiveSettingsForRules in this module, after its caller\'s own gate, for the athletes the caller passes.'
 };
 
 /**
@@ -358,6 +360,7 @@ const ATHLETE_NUTRITION_TARGET_TIER: FieldTierEntry = {
     + 'a parent reads a youth\'s plan only through N2-13 (OD-2026-12-16-005, NUTRI-2 section 3). '
     + 'Append-only: the newest row (the *_seq column) is in force; a change or a clear is a new row. Deleted with the athlete (ON DELETE CASCADE). '
     + 'Coach-set (OD-2026-12-19-001: the owner built targets into the app); typing-slip bounds only, not policy.'
+    + ' The rules loader (nutritionRecoveryRules.ts, NUTRI-2 N2-8a part 2b) also reads the lower end of the energy and protein targets through readRuleTargetFacts in this module, after its caller\'s own gate, for the athletes the caller passes; never the history or the reasons.'
 };
 
 /**
@@ -396,6 +399,7 @@ const ATHLETE_SLEEP_TARGET_TIER: FieldTierEntry = {
     + 'NO PARENT READ PATH: parents do not read a sleep target or sleep alerts (NUTRI-2 section 3; they do not read sleep hours, OD-2026-12-16-005 ruling 2). '
     + 'Append-only: the newest row (the *_seq column) is in force; a change or a clear is a new row. Deleted with the athlete (ON DELETE CASCADE). '
     + 'Coach-set (OD-2026-12-19-001: the owner built targets into the app); typing-slip bounds only, not policy.'
+    + ' The rules loader (nutritionRecoveryRules.ts, NUTRI-2 N2-8a part 2b) also reads the newest row through readRuleTargetFacts in this module, after its caller\'s own gate, for the athletes the caller passes, to compare the 7-day sleep average with its lower end.'
 };
 
 /**
@@ -811,8 +815,8 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
       + 'link) and the youth check, then youthRecoveryRead.ts, which selects exactly these two columns and the date, '
       + 'from the gym day after the athlete\'s own "who can see this" lines went live (PARENT_RECOVERY_FROM, fails '
       + 'closed while unset), today and the 14 gym days before it, at most 14 rows. No other check-in answer reaches a parent, and the '
-      + 'check_in_answers entry above is untouched. Recorded, never judged: no band, target, warning or baseline '
-      + 'reads it (the guard test pins that).',
+      + 'check_in_answers entry above is untouched. The sleep-opportunity hours themselves are recorded, never judged: '
+      + 'nothing compares them with a band, target or warning, and no baseline reads them (the guard test pins that); the rules loader reads the hours slept, not this answer.',
   },
   'athlete_check_ins.fatigue': {
     tier: 'athlete_record',
@@ -831,8 +835,8 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
       + 'and, as one of the swept 1-5 answers, the 14-day learning-days history (same roles, same gate). A linked parent '
       + 'of a YOUTH reads it, read only, through GET /api/pilot/parent/athlete-recovery (OD-2026-12-16-005 ruling 2; '
       + 'NUTRI-1 PR 11b): the same gate, window and floor as the sleep opportunity above, in the athlete\'s own words '
-      + 'for the number. No other family read path. Not one of the five MVP-09 baseline items, and never shown on a '
-      + 'band or blended with readiness.',
+      + 'for the number. No other family read path. Not one of the five MVP-09 baseline items, and never blended with readiness. '
+      + 'Compared with a coach-set threshold in ONE place: nutritionRecoveryRules.ts (NUTRI-2 N2-8a part 2b) reads the check-in answers (the hours slept, fatigue, soreness and energy only) through its own four-column reader, after its caller\'s own gate, and the rules engine warns when a coach has switched that rule on (a warning, never a clearance or a hold by itself).',
   },
   'shadow_formula_observations.body_weight': {
     tier: 'athlete_record',

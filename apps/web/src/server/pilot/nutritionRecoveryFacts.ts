@@ -86,6 +86,26 @@ export function dosesOutsideRangeFrom(checks: readonly DoseCheckForRule[] | null
   return unknown ? null : 0;
 }
 
+// -- Open supplement entries -----------------------------------------------------------------------------------------------------------------------------------
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Whether a supplement entry counts for the dose rule (App Overwatch, 2026-12-19): 'open' when it started on or before the gym's TODAY and has no end date or ended on or after
+ * the window's FIRST day; 'excluded' when it ended before the window or starts in the future; 'unknown' when the entry or a date cannot be read (never excluded: an
+ * unreadable entry is not a finished one). Dates are YYYY-MM-DD gym days, compared as text.
+ */
+export function entryWindowState(
+  entry: { readonly started_on: string | null; readonly ended_on: string | null } | undefined,
+  window: { readonly first: string; readonly today: string },
+): 'open' | 'excluded' | 'unknown' {
+  if (!entry || entry.started_on === null || !ISO_DAY.test(entry.started_on)) return 'unknown';
+  if (entry.ended_on !== null && !ISO_DAY.test(entry.ended_on)) return 'unknown';
+  if (entry.started_on > window.today) return 'excluded';
+  if (entry.ended_on !== null && entry.ended_on < window.first) return 'excluded';
+  return 'open';
+}
+
 // -- Sleep target -----------------------------------------------------------------------------------------------------------------------------------------
 
 /**

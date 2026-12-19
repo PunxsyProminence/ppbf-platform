@@ -56,6 +56,8 @@ const MAY_NAME_SLEEP_OPPORTUNITY = new Set([
 
 /** The only non-test files that name both the check-in table and fatigue. */
 const MAY_READ_CHECK_IN_FATIGUE = new Set([
+  // N2-8a part 2b: the rules loader has its own check-in reader (four named columns, no wildcard select, no sleep-opportunity answer), as the plan's 8a row says.
+  'apps/web/src/server/pilot/nutritionRecoveryRules.ts',
   'infra/azure/pilot_slice_postgres_athlete_recovery_checkin_measures_migration.sql',
   'apps/web/scripts/pilot-apply-athlete-recovery-checkin-measures-migration.mjs',
   'apps/web/src/server/pilot/athleteCheckIns.ts',
@@ -108,6 +110,8 @@ const CHECK_IN_MODULE_IMPORT = /from\s+['"][^'"]*\/athleteCheckIns['"]|import\(\
 
 /** The only non-test files that name pilot.athlete_check_ins (code, comments, migrations). */
 const MAY_NAME_THE_TABLE = new Set([
+  // N2-8a part 2b: the same reader.
+  'apps/web/src/server/pilot/nutritionRecoveryRules.ts',
   // The migrations that build the table or point at it, and their runners.
   'infra/azure/pilot_slice_postgres_athlete_check_ins_migration.sql',
   'infra/azure/pilot_slice_postgres_athlete_check_in_measures_migration.sql',

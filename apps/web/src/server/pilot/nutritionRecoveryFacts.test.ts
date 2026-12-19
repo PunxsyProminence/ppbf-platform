@@ -6,6 +6,7 @@ import {
   type DoseCheckForRule,
   dosesOutsideRangeFrom,
   doseReasonReading,
+  entryWindowState,
   sleepTargetLowFrom,
   weeklyLossPercentFrom,
 } from './nutritionRecoveryFacts';
@@ -68,6 +69,32 @@ describe('dosesOutsideRangeFrom', () => {
 
   it('a real exceedance is never hidden by an unknown entry', () => {
     expect(dosesOutsideRangeFrom([check('outside'), check('unavailable', 'check_failed'), check('not_checked', 'split_not_checked')])).toBe(1);
+  });
+});
+
+describe('entryWindowState', () => {
+  const window = { first: '2026-12-13', today: '2026-12-19' };
+
+  it('open: started by today and not ended before the window (ended inside it, on its first day, or never)', () => {
+    expect(entryWindowState({ started_on: '2026-11-01', ended_on: null }, window)).toBe('open');
+    expect(entryWindowState({ started_on: '2026-11-01', ended_on: '2026-12-13' }, window)).toBe('open'); // ends ON the first day
+    expect(entryWindowState({ started_on: '2026-11-01', ended_on: '2026-12-15' }, window)).toBe('open');
+    expect(entryWindowState({ started_on: '2026-12-19', ended_on: null }, window)).toBe('open'); // starts today
+    expect(entryWindowState({ started_on: '2026-12-19', ended_on: '2026-12-19' }, window)).toBe('open');
+  });
+
+  it('excluded: ended before the window, or starts in the future', () => {
+    expect(entryWindowState({ started_on: '2026-10-01', ended_on: '2026-12-12' }, window)).toBe('excluded'); // the day before the window
+    expect(entryWindowState({ started_on: '2026-03-01', ended_on: '2026-04-01' }, window)).toBe('excluded');
+    expect(entryWindowState({ started_on: '2026-12-20', ended_on: null }, window)).toBe('excluded'); // tomorrow
+  });
+
+  it('unknown, never excluded: no entry, or a date that is not a day', () => {
+    expect(entryWindowState(undefined, window)).toBe('unknown');
+    expect(entryWindowState({ started_on: null, ended_on: null }, window)).toBe('unknown');
+    expect(entryWindowState({ started_on: 'soon', ended_on: null }, window)).toBe('unknown');
+    expect(entryWindowState({ started_on: '2026-12-01', ended_on: 'later' }, window)).toBe('unknown');
+    expect(entryWindowState({ started_on: '2026-12-01T00:00:00Z', ended_on: null }, window)).toBe('unknown');
   });
 });
 
