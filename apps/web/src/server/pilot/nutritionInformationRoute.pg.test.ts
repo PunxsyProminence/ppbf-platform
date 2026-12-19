@@ -377,6 +377,20 @@ describe('GET /api/pilot/nutrition-information', () => {
     expect(body.supplement_table).toEqual({ available: false, reason: 'ambiguous_table' });
   });
 
+  test('texts stored at several stages with DIFFERENT words are ambiguous, never the first by scope (a gym edited one stage); identical copies agree', async () => {
+    const client = await useFreshDatabase('ni_ambiguous');
+    await addTrack(client, ORG);
+    await addDefault(client, ORG, 'supplement_anti_doping_practice', ANTI_TEXT, 'AM1');
+    await addDefault(client, ORG, 'supplement_anti_doping_practice', `${ANTI_TEXT} / A line one stage added`, 'AM2');
+    await addDefault(client, ORG, 'supplement_evidence_information', EVIDENCE_TEXT, 'AM1');
+    await addDefault(client, ORG, 'supplement_evidence_information', `${EVIDENCE_TEXT} `, 'AM2'); // the same text with trailing space: trimmed, agrees
+    const body = (await getAs(AS_A)).body as unknown as Info;
+    expect(body.anti_doping).toEqual({ available: false, reason: 'ambiguous' });
+    expect(JSON.stringify(body.anti_doping)).not.toMatch(/Inadvertent|added/);
+    expect(body.evidence_note.available).toBe(true);
+    expect(body.supplement_table.available).toBe(true);
+  });
+
   test('a text stored without the LR-160 source, or inactive, is not returned', async () => {
     const client = await useFreshDatabase('ni_source');
     await addDefault(client, ORG, 'supplement_anti_doping_practice', ANTI_TEXT, 'AM1', ['LR-154']);

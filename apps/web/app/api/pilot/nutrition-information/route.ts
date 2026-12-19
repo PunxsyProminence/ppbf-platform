@@ -12,7 +12,7 @@ export const runtime = 'nodejs';
 // athlete's supplements is a different route).
 //
 // THE TABLE IS THE DOSE CHECK'S OWN TABLE (the training-track row, one reader), so the screen and the check cannot disagree; when that reading is unavailable the response says why
-// with a code and no table. A missing or unrecognised text is a code too, never a guess; each part fails on its own.
+// with a code and no table. A missing, unrecognised or disagreeing text (stored at several stages with different words) is a code too, never a guess; each part fails on its own, and a text is one AGREED copy.
 
 const NUTRITION_INFORMATION_ROLES = ['athlete', 'coach', 'organization_admin', 'admin'] as const;
 
