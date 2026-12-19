@@ -320,7 +320,7 @@ describe('the coach route for nutrition targets, the meal plan and the sleep tar
     expect(await count('athlete_nutrition_targets')).toBe(0);
     expect(await count('athlete_meal_plans')).toBe(0);
     expect(await count('athlete_sleep_targets')).toBe(0);
-    expect(await count('audit_events where entity_type like \'athlete_%\' and entity_type in (\'athlete_nutrition_target\', \'athlete_meal_plan\')')).toBe(0);
+    expect(await count('audit_events where entity_type in (\'athlete_nutrition_target\', \'athlete_meal_plan\', \'athlete_sleep_target\')')).toBe(0);
     expect(messages.size).toBeLessThanOrEqual(2); // requireRole's own message, and the module's one message
   });
 
