@@ -53,7 +53,8 @@ function hoursOf(key: string): Range {
  */
 export function defaultSleepBand(dob: string | null | undefined, now: Date): DefaultSleepBand {
   const age = ageInYears(dob, now);
-  if (age === null) return { status: 'ask_coach', reason: 'no_date_of_birth', shownBeside: [] };
+  // A date of birth in the future is not a date of birth anyone can use: ask the coach, and say it is the date that is unusable.
+  if (age === null || age < 0) return { status: 'ask_coach', reason: 'no_date_of_birth', shownBeside: [] };
   if (age < 8) return { status: 'ask_coach', reason: 'under_8', shownBeside: ['S1', 'S2'] };
   if (age <= 12) return { status: 'ask_coach', reason: 'age_8_to_12_waits_on_question_2', shownBeside: ['S1', 'S4'] };
   if (age <= 17) {
@@ -82,7 +83,10 @@ export type ResolvedSleepBand =
   | { readonly status: 'band'; readonly band: SleepBand; readonly gaps: readonly string[] }
   | { readonly status: 'ask_coach'; readonly reason: AskCoachReason; readonly shownBeside: readonly string[]; readonly line: typeof NO_SLEEP_TARGET_LINE };
 
-/** A coach's per-athlete band wins; with none, the age default; with neither, ask the coach. A coach band must be a real range (0 <= min <= max <= 24). */
+/**
+ * A coach's per-athlete band wins; with none, the age default; with neither, ask the coach. A coach band must be a real range (0 <= min <= max <= 24), so
+ * the CALLER maps a cleared sleep target (both hours null in the table) to `null` here; passing null hours inside a band throws, by design.
+ */
 export function resolveSleepBand(coach: CoachSleepBand | null, dob: string | null | undefined, now: Date): ResolvedSleepBand {
   if (coach !== null) {
     const ok = Number.isFinite(coach.min) && Number.isFinite(coach.max) && coach.min >= 0 && coach.max <= 24 && coach.min <= coach.max;
@@ -155,8 +159,10 @@ export type RecoveryLabelKind = 'not_set_up' | 'not_enough_data' | 'check_first'
 export interface RecoveryLabel {
   readonly kind: RecoveryLabelKind;
   readonly text: string;
-  /** The input names the text names (for "Check first" and "Not enough data"). */
+  /** The input names the text names: the ones outside for "Check first", the ones with no data for "Not enough data". */
   readonly inputs: readonly string[];
+  /** Inputs that are on and have no data, ALWAYS listed, so a known problem never hides an unknown ("Fatigue: no data" beside "Check first: Sleep"). */
+  readonly missing: readonly string[];
 }
 
 /**
@@ -170,10 +176,10 @@ export interface RecoveryLabel {
  */
 export function recoveryLabel(inputs: readonly RecoveryInput[]): RecoveryLabel {
   const on = inputs.filter((input) => input.on);
-  if (on.length === 0) return { kind: 'not_set_up', text: 'Not set up', inputs: [] };
+  if (on.length === 0) return { kind: 'not_set_up', text: 'Not set up', inputs: [], missing: [] };
   const outside = on.filter((input) => input.hasData && input.outside).map((input) => input.name);
-  if (outside.length > 0) return { kind: 'check_first', text: `Check first: ${outside.join(', ')}`, inputs: outside };
   const missing = on.filter((input) => !input.hasData).map((input) => input.name);
-  if (missing.length > 0) return { kind: 'not_enough_data', text: 'Not enough data', inputs: missing };
-  return { kind: 'ready', text: 'Ready', inputs: [] };
+  if (outside.length > 0) return { kind: 'check_first', text: `Check first: ${outside.join(', ')}`, inputs: outside, missing };
+  if (missing.length > 0) return { kind: 'not_enough_data', text: 'Not enough data', inputs: missing, missing };
+  return { kind: 'ready', text: 'Ready', inputs: [], missing: [] };
 }

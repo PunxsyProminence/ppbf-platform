@@ -34,6 +34,8 @@ describe('the default sleep band follows the plan by age on the gym day', () => 
   it('under 8, 8 to 12 and no date of birth ask the coach: no band is picked', () => {
     expect(defaultSleepBand(dobForAge(7), NOW)).toEqual({ status: 'ask_coach', reason: 'under_8', shownBeside: ['S1', 'S2'] });
     for (const age of [8, 10, 12]) expect(defaultSleepBand(dobForAge(age), NOW)).toMatchObject({ status: 'ask_coach', reason: 'age_8_to_12_waits_on_question_2' });
+    // A date of birth in the future is as unusable as none.
+    expect(defaultSleepBand('2027-01-01', NOW)).toEqual({ status: 'ask_coach', reason: 'no_date_of_birth', shownBeside: [] });
     for (const dob of [null, undefined, '', 'not a date', '2012-13-45']) expect(defaultSleepBand(dob, NOW)).toEqual({ status: 'ask_coach', reason: 'no_date_of_birth', shownBeside: [] });
   });
 
@@ -58,7 +60,8 @@ describe('a coach\'s band wins, then the default, then ask the coach', () => {
     expect(resolveSleepBand(null, dobForAge(10), NOW)).toMatchObject({ status: 'ask_coach', line: NO_SLEEP_TARGET_LINE });
     expect(resolveSleepBand(null, null, NOW)).toMatchObject({ status: 'ask_coach', reason: 'no_date_of_birth' });
   });
-  it('refuses a coach band that is not a real range', () => {
+  it('refuses a coach band that is not a real range, so the caller maps a cleared target to null', () => {
+    expect(() => resolveSleepBand({ min: null, max: null } as unknown as { min: number; max: number }, dobForAge(15), NOW)).toThrow(RangeError);
     for (const bad of [{ min: 10, max: 8 }, { min: -1, max: 8 }, { min: 8, max: 25 }, { min: Number.NaN, max: 9 }, { min: 8, max: Number.POSITIVE_INFINITY }]) {
       expect(() => resolveSleepBand(bad, dobForAge(15), NOW)).toThrow(RangeError);
     }
@@ -106,21 +109,25 @@ describe('the sleep warning is off until a coach sets a minimum, and only fires 
 describe('the recovery label never shows unknown as clear', () => {
   const input = (name: string, over: Partial<RecoveryInput> = {}): RecoveryInput => ({ name, on: true, hasData: true, outside: false, ...over });
   it('Not set up: no input is on (or there are none)', () => {
-    expect(recoveryLabel([])).toEqual({ kind: 'not_set_up', text: 'Not set up', inputs: [] });
+    expect(recoveryLabel([])).toEqual({ kind: 'not_set_up', text: 'Not set up', inputs: [], missing: [] });
     expect(recoveryLabel([input('Sleep', { on: false }), input('Fatigue', { on: false, outside: true })]).kind).toBe('not_set_up');
   });
   it('Not enough data: an input that is on has no data, and none known is outside', () => {
-    expect(recoveryLabel([input('Sleep'), input('Fatigue', { hasData: false })])).toEqual({ kind: 'not_enough_data', text: 'Not enough data', inputs: ['Fatigue'] });
+    expect(recoveryLabel([input('Sleep'), input('Fatigue', { hasData: false })])).toEqual({ kind: 'not_enough_data', text: 'Not enough data', inputs: ['Fatigue'], missing: ['Fatigue'] });
     // An "outside" flag without data is not trusted.
     expect(recoveryLabel([input('Sleep', { hasData: false, outside: true })]).kind).toBe('not_enough_data');
   });
   it('Check first names every input outside its band, even when another has no data yet', () => {
-    expect(recoveryLabel([input('Sleep', { outside: true }), input('Fatigue')])).toEqual({ kind: 'check_first', text: 'Check first: Sleep', inputs: ['Sleep'] });
+    expect(recoveryLabel([input('Sleep', { outside: true }), input('Fatigue')])).toEqual({ kind: 'check_first', text: 'Check first: Sleep', inputs: ['Sleep'], missing: [] });
     expect(recoveryLabel([input('Sleep', { outside: true }), input('Soreness', { outside: true }), input('Fatigue', { hasData: false })]))
-      .toEqual({ kind: 'check_first', text: 'Check first: Sleep, Soreness', inputs: ['Sleep', 'Soreness'] });
+      .toEqual({ kind: 'check_first', text: 'Check first: Sleep, Soreness', inputs: ['Sleep', 'Soreness'], missing: ['Fatigue'] });
+  });
+  it('a known problem never hides an unknown: Check first still lists the inputs with no data', () => {
+    const label = recoveryLabel([input('Sleep', { outside: true }), input('Fatigue', { hasData: false }), input('Soreness', { on: false, hasData: false })]);
+    expect(label).toMatchObject({ kind: 'check_first', missing: ['Fatigue'] });
   });
   it('Ready needs at least one input on, data for every input that is on, and all inside', () => {
-    expect(recoveryLabel([input('Sleep'), input('Fatigue'), input('Soreness', { on: false })])).toEqual({ kind: 'ready', text: 'Ready', inputs: [] });
+    expect(recoveryLabel([input('Sleep'), input('Fatigue'), input('Soreness', { on: false })])).toEqual({ kind: 'ready', text: 'Ready', inputs: [], missing: [] });
     expect(recoveryLabel([input('Sleep')]).kind).toBe('ready');
   });
   it('names no condition', () => {
