@@ -195,6 +195,21 @@ const ATHLETE_SUPPLEMENT_USE_TIER: FieldTierEntry = {
 };
 
 /**
+ * A coach's weight-cut plan for one athlete, pilot.athlete_weight_cut_plans (NUTRI-2 N2-4, M5). One entry, shared by its fields.
+ */
+const ATHLETE_WEIGHT_CUT_PLAN_TIER: FieldTierEntry = {
+  tier: 'athlete_record',
+  enforcedBy: ['athleteWeightCutPlansNoReaderYet.test.ts#MAY_NAME_THE_TABLE'],
+  note:
+    'A coach-set weight-cut plan for one athlete: weigh-in, start and target weight, the weekly descent ceiling, and optional acute-loss and minimum-weight terms. '
+    + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its runner, its suite and this registry '
+    + 'names the table. The module and routes (plan PR N2-9a) go through requireRole and assertActorCanAccessAthlete and must name their gate here when they land. '
+    + 'Append-only; a change is a new row. Deleted with the athlete (ON DELETE CASCADE). OD-2026-12-19-001 (the owner built weight-cut plans into the app, set by coaches). '
+    + 'No exception_id and no youth path: until the owner answers Question 3 (NUTRI-2 section 3) the writer refuses every athlete under 18 or with no date of birth. '
+    + 'A parent reads none of it here.'
+};
+
+/**
  * The athlete's own food, fluid and tolerance notes for a gym day, pilot.athlete_intake_logs
  * (NUTRI-1 PR 6b). One entry, shared by its fields.
  */
@@ -847,6 +862,18 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
   'athlete_intake_logs.tolerance_note': ATHLETE_INTAKE_LOG_TIER,
   'athlete_intake_logs.body_mass_coach_note': ATHLETE_INTAKE_LOG_TIER,
   'athlete_intake_logs.supersedes_intake_id': ATHLETE_INTAKE_LOG_TIER,
+  // Athlete weight-cut plans (NUTRI-2 N2-4). One rule per table.
+  'athlete_weight_cut_plans.weigh_in_at': ATHLETE_WEIGHT_CUT_PLAN_TIER,
+  'athlete_weight_cut_plans.start_on': ATHLETE_WEIGHT_CUT_PLAN_TIER,
+  'athlete_weight_cut_plans.start_weight_kg': ATHLETE_WEIGHT_CUT_PLAN_TIER,
+  'athlete_weight_cut_plans.target_weight_kg': ATHLETE_WEIGHT_CUT_PLAN_TIER,
+  'athlete_weight_cut_plans.descent_ceiling_pct_week': ATHLETE_WEIGHT_CUT_PLAN_TIER,
+  'athlete_weight_cut_plans.acute_loss_pct': ATHLETE_WEIGHT_CUT_PLAN_TIER,
+  'athlete_weight_cut_plans.acute_window_hours': ATHLETE_WEIGHT_CUT_PLAN_TIER,
+  'athlete_weight_cut_plans.minimum_weight_kg': ATHLETE_WEIGHT_CUT_PLAN_TIER,
+  'athlete_weight_cut_plans.minimum_weight_source': ATHLETE_WEIGHT_CUT_PLAN_TIER,
+  'athlete_weight_cut_plans.status': ATHLETE_WEIGHT_CUT_PLAN_TIER,
+  'athlete_weight_cut_plans.supersedes_plan_id': ATHLETE_WEIGHT_CUT_PLAN_TIER,
   'session_staff_notes.note': {
     tier: 'organization',
     enforcedBy: ['sessionStaffNotes.ts#assertStaffNoteAccess'],
@@ -1035,6 +1062,8 @@ export const PUBLIC_SURFACE_FORBIDDEN_TABLES: readonly string[] = [
   'pilot.athlete_supplement_uses',
   // An athlete's own food, fluid and tolerance notes for a gym day (NUTRI-1 PR 6b).
   'pilot.athlete_intake_logs',
+  // A coach's weight-cut plan for one athlete (NUTRI-2 N2-4).
+  'pilot.athlete_weight_cut_plans',
   // Which children a coach marked present in one session run (F-067). Staff only.
   'pilot.session_run_athletes',
   // A coach's plain-text capacity notes for one athlete (module 013 slice).
