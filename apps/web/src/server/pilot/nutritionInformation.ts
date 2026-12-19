@@ -1,5 +1,5 @@
 import { query } from './db';
-import { type LongRoadTable, type LongRoadTableUnavailable, readLongRoadTable, readTrackDetails } from './longRoadSupplementTable';
+import { isSupplementTableBlock, type LongRoadTable, type LongRoadTableUnavailable, readLongRoadTable, readTrackDetails } from './longRoadSupplementTable';
 
 /**
  * The nutrition information screen's read (lane NUTRI-1, PR 9 route; docs/current/NUTRI1_PLAN.md 4.2 and 4.3; App Overwatch's ruling of 2026-12-19). READ-ONLY CONTENT for the
@@ -11,7 +11,7 @@ import { type LongRoadTable, type LongRoadTableUnavailable, readLongRoadTable, r
  * a second time, and two copies drift. The table is available only when the check's own reading is available; otherwise the response says why (a code, no table).
  *
  * THE TRACK'S READINGS ("Learn more", NUTRI1_PLAN 4.3; App Overwatch's ruling of 2026-12-19): the nutrition track's own text, group by group (heading, source, blocks of text, bullet or
- * subheading), read from the SAME current track row as the table. The group that carries the table (the group holding a block of type "table", which is what the table reader finds) is left out whole: its introduction is the evidence
+ * subheading), read from the SAME current track row as the table. The group that carries the table (the group holding the supplement table block, by the table reader's own test) is left out whole: its introduction is the evidence
  * note, its table is the table, and its "2.7.1 Contamination and anti-doping" part is the anti-doping text, each shown once from its own place. Nothing is rewritten or summarised.
  * Unavailable with a code when there is not exactly one current track row, or when a block's type is not one this reader knows (it never shows part of a track).
  *
@@ -78,7 +78,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /**
  * The nutrition track's readings from the current track row(s) that cite LR-160. Pure. Exactly one row, else a code; the table-carrying group is left out (see the header);
- * the groups come in the record's own order; any unknown block type refuses the whole reading.
+ * the groups come in the record's own order; a table block that is NOT the supplement table is skipped (its group's text stays); any unknown block type refuses the whole reading.
  */
 export function nutritionReadingsFrom(detailsList: readonly unknown[]): NutritionReadings {
   if (detailsList.length === 0) return { available: false, reason: 'no_current_track' };
@@ -90,8 +90,8 @@ export function nutritionReadingsFrom(detailsList: readonly unknown[]): Nutritio
   const groups = details.groups.filter(isRecord).slice().sort((left, right) => Number(left.order ?? 0) - Number(right.order ?? 0));
   const sections: ReadingSection[] = [];
   for (const group of groups) {
-    // Structural, not by label: the group that holds the supplement table is shown by the table, the evidence note and the anti-doping text.
-    if (group.blocks && Array.isArray(group.blocks) && group.blocks.some((block) => isRecord(block) && block.type === 'table')) continue;
+    // Structural, not by label: the group that holds THE supplement table (the table reader's own test) is shown by the table, the evidence note and the anti-doping text.
+    if (Array.isArray(group.blocks) && group.blocks.some(isSupplementTableBlock)) continue;
     if (typeof group.heading !== 'string' || group.heading.trim() === '' || typeof group.source !== 'string' || !Array.isArray(group.blocks)) return { available: false, reason: 'unrecognised' };
     const blocks: ReadingBlock[] = [];
     for (const block of group.blocks) {

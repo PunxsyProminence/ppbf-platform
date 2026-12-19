@@ -49,6 +49,11 @@ export function supplementCellsIn(detailsList: readonly unknown[]): { cells: Lon
  * The rows of the one supplement table, as they are stored (every column), or the reason there is none. Pure. The ONE place the table is found, so the dose check and the
  * information screen can never read different tables: no table, or more than one, or a row that is not an object, is unavailable.
  */
+/** Whether a block is the supplement table: a table whose rows carry both a Supplement and a Dosing key. The ONE predicate for the dose check, the table and the readings' exclusion. */
+export function isSupplementTableBlock(block: unknown): block is { type: 'table'; rows: unknown[] } {
+  return isRecord(block) && block.type === 'table' && Array.isArray(block.rows) && block.rows.some((row) => isRecord(row) && 'Supplement' in row && 'Dosing' in row);
+}
+
 export function supplementRowsIn(detailsList: readonly unknown[]): { rows: Array<Record<string, unknown>> } | { unavailable: LongRoadTableUnavailable } {
   const tables: Array<readonly unknown[]> = [];
   for (const details of detailsList) {
@@ -56,8 +61,7 @@ export function supplementRowsIn(detailsList: readonly unknown[]): { rows: Array
     for (const group of details.groups) {
       if (!isRecord(group) || !Array.isArray(group.blocks)) continue;
       for (const block of group.blocks) {
-        if (!isRecord(block) || block.type !== 'table' || !Array.isArray(block.rows)) continue;
-        if (block.rows.some((row) => isRecord(row) && 'Supplement' in row && 'Dosing' in row)) tables.push(block.rows);
+        if (isSupplementTableBlock(block)) tables.push(block.rows);
       }
     }
   }

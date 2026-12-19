@@ -37,10 +37,15 @@ describe('nutritionReadingsFrom: the nutrition track\'s own text, group by group
   it('leaves out the group that carries the table (by structure, whatever its label): the table, evidence note and anti-doping text are shown once, from their own places', () => {
     const read = nutritionReadingsFrom([track(
       group(1, 'LR-154', 'Energy', [{ type: 'text', text: 'kept' }]),
-      group(3, 'LR-160', '2.7 Supplementation', [{ type: 'text', text: 'intro' }, { type: 'table', rows: [] }, { type: 'subheading', text: '2.7.1 Contamination' }, { type: 'text', text: 'anti-doping words' }]),
+      group(3, 'LR-160', '2.7 Supplementation', [{ type: 'text', text: 'intro' }, { type: 'table', rows: [{ Supplement: 'Creatine', Dosing: '3 g' }] }, { type: 'subheading', text: '2.7.1 Contamination' }, { type: 'text', text: 'anti-doping words' }]),
     )]);
     expect(read).toEqual({ available: true, sections: [{ heading: 'Energy', source: 'LR-154 (The Long Road)', blocks: [{ kind: 'text', text: 'kept' }] }] });
     expect(JSON.stringify(read)).not.toMatch(/intro|anti-doping|Contamination/);
+  });
+
+  it('a group with some OTHER table keeps its text and only that table block is skipped (only the supplement table marks a group as the left-out one)', () => {
+    const read = nutritionReadingsFrom([track(group(1, 'LR-157', 'Hydration', [{ type: 'text', text: 'before' }, { type: 'table', header: ['Food', 'Carbs'], rows: [{ Food: 'Rice', Carbs: '28 g' }] }, { type: 'text', text: 'after' }]))]);
+    expect(read).toEqual({ available: true, sections: [{ heading: 'Hydration', source: 'LR-157 (The Long Road)', blocks: [{ kind: 'text', text: 'before' }, { kind: 'text', text: 'after' }] }] });
   });
 
   it('a group labelled LR-160 that holds no table is NOT hidden (the rule is the table, not the label), and blank blocks are dropped', () => {
@@ -54,7 +59,7 @@ describe('nutritionReadingsFrom: the nutrition track\'s own text, group by group
     expect(nutritionReadingsFrom([track(group(1, 'LR-154', 'Energy', [{ type: 'text', text: 'ok' }, { type: 'image', text: 'x' }]))])).toEqual({ available: false, reason: 'unrecognised' });
     expect(nutritionReadingsFrom([track({ order: 1, section: 'LR-154', blocks: [{ type: 'text', text: 'x' }] })])).toEqual({ available: false, reason: 'unrecognised' });
     expect(nutritionReadingsFrom([track(group(1, 'LR-154', 'Energy', [{ type: 'text', text: 3 }]))])).toEqual({ available: false, reason: 'unrecognised' });
-    expect(nutritionReadingsFrom([track(group(1, 'LR-160', 'only the table group', [{ type: 'table', rows: [] }]))])).toEqual({ available: false, reason: 'unrecognised' });
+    expect(nutritionReadingsFrom([track(group(1, 'LR-160', 'only the table group', [{ type: 'table', rows: [{ Supplement: 'Creatine', Dosing: '3 g' }] }]))])).toEqual({ available: false, reason: 'unrecognised' });
     expect(nutritionReadingsFrom(['not an object'])).toEqual({ available: false, reason: 'unrecognised' });
     expect(nutritionReadingsFrom([track(group(1, 'LR-154', 'Energy', [{ type: 'text', text: 'ok' }]), 'not a group')])).toEqual({ available: false, reason: 'unrecognised' });
     expect(nutritionReadingsFrom([track(group(1, 'LR-154', 'Energy', [{ type: 'text', text: 'ok' }]), null)])).toEqual({ available: false, reason: 'unrecognised' });
