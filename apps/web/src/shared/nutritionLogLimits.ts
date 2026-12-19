@@ -16,3 +16,9 @@ export type SupplementTiming = (typeof SUPPLEMENT_TIMINGS)[number];
 
 export const INTAKE_NOTE_MAX = 200;
 export const INTAKE_COACH_NOTE_MAX = 300;
+
+// The typing-slip bounds of the intake AMOUNTS table (NUTRI-2 N2-3, M3), the database's own check constraints, PROPOSED, not policy:
+// they catch an extra zero; a coach decides what is a lot. Grams carry one decimal (numeric(6,1)).
+export const INTAKE_ENERGY_MAX_KCAL = 20000;
+export const INTAKE_GRAMS_MAX = 2000;
+export const INTAKE_FLUID_MAX_ML = 20000;

@@ -19143,6 +19143,62 @@
     }
   },
   {
+    "id": "app/api/pilot/athlete/intake-amounts/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/athlete/intake-amounts",
+    "gate": "requirePrincipal + requireRole(athlete) + assertActorCanAccessAthlete(principal.athleteId)",
+    "rolesAdmitted": [
+      "athlete"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "The athlete's own numbers for a gym day (NUTRI-2 N2-7 part a, pilot.athlete_intake_amounts): energy, protein, carbohydrate, fat and fluid, the current row for each day (nothing replaces it), newest day first, with who wrote it (athlete or staff). Self only: the athlete id comes from the sign-in, never the request (athleteIntakeAmounts.ts). Null where not reported; nothing derived.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "athlete"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/athlete/intake-amounts/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/athlete/intake-amounts",
+    "gate": "requirePrincipal + requireRole(athlete) + assertActorCanAccessAthlete(principal.athleteId)",
+    "rolesAdmitted": [
+      "athlete"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Saves today's first numbers row for the gym day, or with corrects_amount_id corrects the current row of one of the athlete's own days with a new row for the same day (any day, no time window; the original stays). Numbers are typing-slip bounded (energy 0-20000 kcal, grams 0-2000 with one decimal, fluid 0-20000 ml); more decimals are refused, not rounded. athlete_id and organization_id are never taken from the body. A second first row for a day is a 409; a correction of a row already corrected is a 409; a row that is not theirs is a 404. One audit row by ids only, shadow_mirror false.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "athlete"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/athlete/supplements/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/athlete/supplements",
@@ -19308,6 +19364,62 @@
       "authorizationGates": [
         "requireRole",
         "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "coach"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/athlete-intake-amounts/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/athlete-intake-amounts",
+    "gate": "requirePrincipal + requireRole(coach, organization_admin, admin) + assertTargetAccess in listIntakeAmountDaysAsStaff",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Staff read of one athlete's numbers for each gym day (NUTRI-2 N2-7 part a, pilot.athlete_intake_amounts), the current row of each day newest first, with who wrote it (athlete or staff, for \"Corrected by your coach\"); nothing derived. Same gate and refusals as athlete-intake-logs. The gate is assertTargetAccess (an active staff membership in the gym, then the athlete), not the plain access check, so a coach whose membership has ended is refused.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/athlete-intake-amounts/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/coach/athlete-intake-amounts",
+    "gate": "requirePrincipal + requireRole(coach) + assertTargetAccess and a coach-membership check in correctIntakeAmountsAsCoach",
+    "rolesAdmitted": [
+      "coach"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "A COACH corrects the current numbers row of one of the athlete's days with a new row for the same day (corrects_amount_id required; the original stays; any day). The organization admin and admin do not correct, and a coach never creates a day's first row. A stale target is a 409, a row that is not this athlete's a 404. One audit row by ids only, shadow_mirror false.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
       ],
       "roleLiterals": [
         "coach"
