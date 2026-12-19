@@ -4,6 +4,7 @@ import type { ActorIdentity } from './access';
 import { writePilotAuditEvent } from './audit';
 import { query, withTransaction } from './db';
 import { NotFoundError } from './errors';
+import { SESSION_LOG_TEXT_MAX } from '@/src/shared/sessionLogScale';
 
 /**
  * The athlete's own after-training log, pilot.athlete_session_logs (lane NUTRI-1, PR 4;
@@ -49,7 +50,7 @@ import { NotFoundError } from './errors';
  * check-in), shadow_mirror: false, so nothing reaches the SHADOW event feed.
  */
 
-export const SESSION_LOG_TEXT_MAX = 300;
+export { SESSION_LOG_TEXT_MAX };
 export const SESSION_LOG_LIST_LIMIT = 100;
 
 const AUDIT_ENTITY = 'athlete_session_log';
