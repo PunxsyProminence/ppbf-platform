@@ -81,11 +81,18 @@ export interface SupplementValues {
   long_road_pick: string | null;
 }
 
+/** Who wrote a row (NUTRI-2 plan 2.7): 'athlete' when the writer's account is the athlete's own, otherwise 'staff'. */
+export type WrittenBy = 'athlete' | 'staff';
+
 export interface SupplementEntry extends SupplementValues {
   started_on: string;
   use_id: string;
   supersedes_use_id: string | null;
   created_at: Date | string;
+  written_by: WrittenBy;
+  written_at: Date | string;
+  /** Set only when this row was written by staff: the athlete's own latest earlier version in the same chain (null when there is none). */
+  athlete_version: (SupplementValues & { use_id: string; written_at: Date | string }) | null;
 }
 
 export interface IntakeValues {
@@ -103,6 +110,10 @@ export interface IntakeRow extends IntakeValues {
   logged_on: string;
   supersedes_intake_id: string | null;
   created_at: Date | string;
+  written_by: WrittenBy;
+  written_at: Date | string;
+  /** Set only when this row was written by staff: the athlete's own latest earlier version of the day (null when there is none). */
+  athlete_version: (IntakeValues & { intake_id: string; written_at: Date | string }) | null;
 }
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -260,18 +271,85 @@ export function parseIntakeBody(
   return { ok: true, correctsIntakeId: corrects.value, values };
 }
 
+/**
+ * 'athlete' when the writer's account is this athlete's own, else 'staff' (plan 2.7). A scalar subquery rather than a join so the same column list works in a
+ * RETURNING clause. A row whose writer account cannot be found reads 'staff': the safe side, it never claims the athlete wrote what we cannot show they wrote.
+ */
+const writtenByColumn = (alias: string): string =>
+  `case when (select w.athlete_id from pilot.accounts w where w.organization_id = ${alias}.organization_id and w.account_id = ${alias}.created_by_account_id)
+        is not distinct from ${alias}.athlete_id then 'athlete' else 'staff' end`;
+
 const SUPPLEMENT_COLUMNS = `u.use_id, u.product, u.batch_number, u.started_on::text as started_on, u.ended_on::text as ended_on,
-       u.dose_text, u.timing, u.note, u.long_road_pick, u.supersedes_use_id, u.created_at`;
+       u.dose_text, u.timing, u.note, u.long_road_pick, u.supersedes_use_id, u.created_at,
+       ${writtenByColumn('u')} as written_by, u.created_at as written_at`;
 
 const INTAKE_COLUMNS = `i.intake_id, i.logged_on::text as logged_on, i.intake_before, i.intake_during, i.intake_after,
-       i.hydration_note, i.tolerance_note, i.body_mass_coach_note, i.supersedes_intake_id, i.created_at`;
+       i.hydration_note, i.tolerance_note, i.body_mass_coach_note, i.supersedes_intake_id, i.created_at,
+       ${writtenByColumn('i')} as written_by, i.created_at as written_at`;
+
+type RowWithoutVersion<T> = Omit<T, 'athlete_version'>;
+
+/**
+ * For each row a staff member wrote, the athlete's own latest earlier version in its chain (plan 2.7: "See what you wrote"); null when staff wrote the first
+ * row too. Rows the athlete wrote get null. One query per list, however many rows.
+ */
+async function withAthleteVersions<T extends { written_by: WrittenBy; created_at: Date | string }>(
+  rows: Array<RowWithoutVersion<T> & { written_by: WrittenBy }>,
+  spec: { table: string; id: string; supersedes: string; alias: string; columns: string; pick: (row: Record<string, unknown>) => unknown },
+  organizationId: string,
+  athleteId: string,
+): Promise<T[]> {
+  const idOf = (row: RowWithoutVersion<T>): string => (row as unknown as Record<string, string>)[spec.id];
+  const staffIds = rows.filter((row) => row.written_by === 'staff').map(idOf);
+  const versions = new Map<string, unknown>();
+  if (staffIds.length > 0) {
+    const { id, supersedes, table, alias, columns } = spec;
+    const found = await query<Record<string, unknown> & { start_id: string }>(
+      `with recursive chain(start_id, cur_id, depth) as (
+         select ${alias}.${id}, ${alias}.${supersedes}, 1
+           from ${table} ${alias}
+          where ${alias}.organization_id = $1 and ${alias}.athlete_id = $2 and ${alias}.${id} = any($3::text[])
+         union all
+         select c.start_id, p.${supersedes}, c.depth + 1
+           from chain c
+           join ${table} p on p.organization_id = $1 and p.athlete_id = $2 and p.${id} = c.cur_id
+       )
+       select distinct on (c.start_id) c.start_id, ${columns}
+         from chain c
+         join ${table} ${alias} on ${alias}.organization_id = $1 and ${alias}.athlete_id = $2 and ${alias}.${id} = c.cur_id
+        where ${writtenByColumn(alias)} = 'athlete'
+        order by c.start_id, c.depth`,
+      [organizationId, athleteId, staffIds],
+    );
+    for (const row of found) versions.set(row.start_id, spec.pick(row));
+  }
+  return rows.map((row) => ({ ...row, athlete_version: row.written_by === 'staff' ? versions.get(idOf(row)) ?? null : null }) as unknown as T);
+}
+
+const INTAKE_VERSION = (organizationId: string, athleteId: string) => (rows: Array<RowWithoutVersion<IntakeRow>>) =>
+  withAthleteVersions<IntakeRow>(rows, {
+    table: 'pilot.athlete_intake_logs', id: 'intake_id', supersedes: 'supersedes_intake_id', alias: 'i', columns: INTAKE_COLUMNS,
+    pick: (row) => ({
+      intake_id: row.intake_id, intake_before: row.intake_before, intake_during: row.intake_during, intake_after: row.intake_after,
+      hydration_note: row.hydration_note, tolerance_note: row.tolerance_note, body_mass_coach_note: row.body_mass_coach_note, written_at: row.written_at,
+    }),
+  }, organizationId, athleteId);
+
+const SUPPLEMENT_VERSION = (organizationId: string, athleteId: string) => (rows: Array<RowWithoutVersion<SupplementEntry>>) =>
+  withAthleteVersions<SupplementEntry>(rows, {
+    table: 'pilot.athlete_supplement_uses', id: 'use_id', supersedes: 'supersedes_use_id', alias: 'u', columns: SUPPLEMENT_COLUMNS,
+    pick: (row) => ({
+      use_id: row.use_id, product: row.product, batch_number: row.batch_number, started_on: row.started_on, ended_on: row.ended_on,
+      dose_text: row.dose_text, timing: row.timing, note: row.note, long_road_pick: row.long_road_pick, written_at: row.written_at,
+    }),
+  }, organizationId, athleteId);
 
 /** One athlete's current supplement entries (nothing replaces them), newest start first. The caller has run the route's gate. */
 export async function listSupplementEntries(
   organizationId: string,
   athleteId: string,
 ): Promise<{ entries: SupplementEntry[]; more: boolean }> {
-  const rows = await query<SupplementEntry>(
+  const rows = await query<RowWithoutVersion<SupplementEntry>>(
     `select ${SUPPLEMENT_COLUMNS}
        from pilot.athlete_supplement_uses u
       where u.organization_id = $1 and u.athlete_id = $2
@@ -282,7 +360,7 @@ export async function listSupplementEntries(
       limit ${NUTRITION_LIST_LIMIT + 1}`,
     [organizationId, athleteId],
   );
-  return { entries: rows.slice(0, NUTRITION_LIST_LIMIT), more: rows.length > NUTRITION_LIST_LIMIT };
+  return { entries: await SUPPLEMENT_VERSION(organizationId, athleteId)(rows.slice(0, NUTRITION_LIST_LIMIT)), more: rows.length > NUTRITION_LIST_LIMIT };
 }
 
 /** One athlete's current intake row for each day (nothing replaces it), newest day first. */
@@ -290,7 +368,7 @@ export async function listIntakeDays(
   organizationId: string,
   athleteId: string,
 ): Promise<{ days: IntakeRow[]; more: boolean }> {
-  const rows = await query<IntakeRow>(
+  const rows = await query<RowWithoutVersion<IntakeRow>>(
     `select ${INTAKE_COLUMNS}
        from pilot.athlete_intake_logs i
       where i.organization_id = $1 and i.athlete_id = $2
@@ -301,7 +379,7 @@ export async function listIntakeDays(
       limit ${NUTRITION_LIST_LIMIT + 1}`,
     [organizationId, athleteId],
   );
-  return { days: rows.slice(0, NUTRITION_LIST_LIMIT), more: rows.length > NUTRITION_LIST_LIMIT };
+  return { days: await INTAKE_VERSION(organizationId, athleteId)(rows.slice(0, NUTRITION_LIST_LIMIT)), more: rows.length > NUTRITION_LIST_LIMIT };
 }
 
 function isUniqueViolation(error: unknown, index: string): boolean {
@@ -368,7 +446,7 @@ async function writeSupplementEntry(
     }
     let saved;
     try {
-      saved = await client.query<SupplementEntry>(
+      saved = await client.query<RowWithoutVersion<SupplementEntry>>(
         `insert into pilot.athlete_supplement_uses as u
            (organization_id, use_id, athlete_id, product, batch_number, started_on, ended_on, dose_text, timing,
             note, long_road_pick, supersedes_use_id, created_by_account_id, created_at)
@@ -395,7 +473,8 @@ async function writeSupplementEntry(
       details: { athlete_id: athleteId, use_id: useId, supersedes_use_id: correctsUseId },
       shadow_mirror: false,
     }, client);
-    return row;
+    // Only the athlete saves here (saveOwn...), so the row is theirs and has no earlier version of theirs to point to.
+    return { ...row, athlete_version: null };
   });
 }
 
@@ -435,7 +514,7 @@ async function writeIntakeRow(
     }
     let saved;
     try {
-      saved = await client.query<IntakeRow>(
+      saved = await client.query<RowWithoutVersion<IntakeRow>>(
         `insert into pilot.athlete_intake_logs as i
            (organization_id, intake_id, athlete_id, logged_on, intake_before, intake_during, intake_after,
             hydration_note, tolerance_note, body_mass_coach_note, supersedes_intake_id, created_by_account_id, created_at)
@@ -464,7 +543,8 @@ async function writeIntakeRow(
       details: { athlete_id: athleteId, intake_id: intakeId, supersedes_intake_id: correctsIntakeId },
       shadow_mirror: false,
     }, client);
-    return row;
+    // Only the athlete saves here (saveOwn...), so the row is theirs and has no earlier version of theirs to point to.
+    return { ...row, athlete_version: null };
   });
 }
 

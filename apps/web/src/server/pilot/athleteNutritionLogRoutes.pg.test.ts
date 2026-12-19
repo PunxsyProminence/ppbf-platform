@@ -414,8 +414,8 @@ describe('GET /api/pilot/athlete/supplements', () => {
     const list = await getSupplements(AS_A);
     expect((list.body.entries as Array<{ product: string }>).map((entry) => entry.product)).toEqual(['newer', 'older']);
     expect(Object.keys((list.body.entries as Array<Record<string, unknown>>)[0]).sort()).toEqual([
-      'batch_number', 'created_at', 'dose_text', 'ended_on', 'long_road_pick', 'note', 'product', 'started_on', 'supersedes_use_id',
-      'timing', 'use_id',
+      'athlete_version', 'batch_number', 'created_at', 'dose_text', 'ended_on', 'long_road_pick', 'note', 'product', 'started_on', 'supersedes_use_id',
+      'timing', 'use_id', 'written_at', 'written_by',
     ]);
     expect(list.cacheControl).toBe('private, no-store');
     expect(await storedSupplements(client)).toHaveLength(4);
@@ -533,9 +533,61 @@ describe('GET /api/pilot/athlete/intake-log', () => {
     const list = await getIntake(AS_A);
     expect((list.body.days as Array<{ intake_before: string }>).map((day) => day.intake_before)).toEqual(['newer', 'older']);
     expect(Object.keys((list.body.days as Array<Record<string, unknown>>)[0]).sort()).toEqual([
-      'body_mass_coach_note', 'created_at', 'hydration_note', 'intake_after', 'intake_before', 'intake_during', 'intake_id',
-      'logged_on', 'supersedes_intake_id', 'tolerance_note',
+      'athlete_version', 'body_mass_coach_note', 'created_at', 'hydration_note', 'intake_after', 'intake_before', 'intake_during', 'intake_id',
+      'logged_on', 'supersedes_intake_id', 'tolerance_note', 'written_at', 'written_by',
     ]);
     expect(list.cacheControl).toBe('private, no-store');
+  });
+
+  test('who wrote the current row (plan 2.7): the athlete\'s own row reads athlete with no earlier version; a staff row reads staff and carries the athlete\'s own LATEST earlier version; a row with no findable writer reads staff', async () => {
+    const client = await useFreshDatabase('nut_int_writer');
+    await client.query(
+      `insert into pilot.accounts (account_id, role, organization_id, auth_provider, athlete_id)
+       values ('acct-nut-a', 'athlete', $1, 'microsoft', $2), ('acct-nut-coach', 'coach', $1, 'microsoft', null)
+       on conflict (account_id) do update set athlete_id = excluded.athlete_id`,
+      [ORG, ATHLETE_A],
+    );
+    await client.query(
+      `insert into pilot.athlete_intake_logs
+         (organization_id, intake_id, athlete_id, logged_on, intake_before, body_mass_coach_note, supersedes_intake_id, created_by_account_id, created_at)
+       values
+         ($1, 'w1', $2, '2026-11-01', 'first words', 'my own note', null, 'acct-nut-a', '2026-11-01 08:00+00'),
+         ($1, 'w2', $2, '2026-11-01', 'second words', 'my own note 2', 'w1', 'acct-nut-a', '2026-11-01 09:00+00'),
+         ($1, 'w3', $2, '2026-11-01', 'coach words', 'coach note', 'w2', 'acct-nut-coach', '2026-11-01 10:00+00'),
+         ($1, 'x1', $2, '2026-11-02', 'mine only', null, null, 'acct-nut-a', '2026-11-02 08:00+00'),
+         ($1, 's1', $2, '2026-11-03', 'staff first', null, null, 'acct-nut-coach', '2026-11-03 08:00+00'),
+         ($1, 'g1', $2, '2026-11-04', 'writer gone', null, null, 'acct-nobody', '2026-11-04 08:00+00')`,
+      [ORG, ATHLETE_A],
+    );
+    const days = (await getIntake(AS_A)).body.days as Array<Record<string, unknown> & { intake_id?: string; athlete_version?: Record<string, unknown> | null; written_at?: string }>;
+    const byId = Object.fromEntries(days.map((day) => [day.intake_id, day]));
+    expect(Object.keys(byId).sort()).toEqual(['g1', 's1', 'w3', 'x1']);
+    expect(byId.x1).toMatchObject({ written_by: 'athlete', athlete_version: null });
+    expect(byId.w3).toMatchObject({ written_by: 'staff', intake_before: 'coach words' });
+    expect(byId.w3.athlete_version).toMatchObject({ intake_id: 'w2', intake_before: 'second words', body_mass_coach_note: 'my own note 2' });
+    expect(new Date(byId.w3.written_at).toISOString()).toBe('2026-11-01T10:00:00.000Z');
+    expect(byId.s1).toMatchObject({ written_by: 'staff', athlete_version: null });
+    expect(byId.g1).toMatchObject({ written_by: 'staff', athlete_version: null });
+  });
+
+  test('the same for supplement entries: a staff row carries the athlete\'s own latest earlier version', async () => {
+    const client = await useFreshDatabase('nut_sup_writer');
+    await client.query(
+      `insert into pilot.accounts (account_id, role, organization_id, auth_provider, athlete_id)
+       values ('acct-nut-a', 'athlete', $1, 'microsoft', $2), ('acct-nut-coach', 'coach', $1, 'microsoft', null)
+       on conflict (account_id) do update set athlete_id = excluded.athlete_id`,
+      [ORG, ATHLETE_A],
+    );
+    await client.query(
+      `insert into pilot.athlete_supplement_uses
+         (organization_id, use_id, athlete_id, product, started_on, supersedes_use_id, created_by_account_id, created_at)
+       values
+         ($1, 'u1', $2, 'creatine', '2026-11-01', null, 'acct-nut-a', '2026-11-01 08:00+00'),
+         ($1, 'u2', $2, 'creatine fixed', '2026-11-01', 'u1', 'acct-nut-coach', '2026-11-01 09:00+00')`,
+      [ORG, ATHLETE_A],
+    );
+    const entries = (await getSupplements(AS_A)).body.entries as Array<Record<string, unknown> & { intake_id?: string; athlete_version?: Record<string, unknown> | null; written_at?: string }>;
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ use_id: 'u2', written_by: 'staff', athlete_version: { use_id: 'u1', product: 'creatine' } });
   });
 });
