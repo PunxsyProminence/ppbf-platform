@@ -210,12 +210,14 @@ const ATHLETE_SUPPLEMENT_USE_TIER: FieldTierEntry = {
  */
 const ATHLETE_INTAKE_AMOUNT_TIER: FieldTierEntry = {
   tier: 'athlete_record',
-  enforcedBy: ['athleteNutritionAmountsNoReaderYet.test.ts#MAY_NAME_THE_TABLES'],
+  enforcedBy: ['athleteNutritionAmountsNoReaderYet.test.ts#MAY_NAME_THE_INTAKE_TABLE', 'access.ts#assertActorCanAccessAthlete', 'athleteNutritionTargets.ts#assertTargetAccess'],
   note:
     'An athlete\'s own typed numbers for one gym day: energy, protein, carbohydrate, fat and fluid, each optional. '
-    + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its runner, its suite and this registry '
-    + 'names the table. The reader and writer (plan PRs N2-6b and N2-7) go through requireRole and assertActorCanAccessAthlete and must name their gate here '
-    + 'when they land. Append-only. Deleted with the athlete (ON DELETE CASCADE). OD-2026-12-19-001 (the owner built calories, macros and the Long Road dose into the app). '
+    + 'Read and written only through athleteIntakeAmounts.ts, which only two routes import (the guard named here fails for any other file that names the table or the module), each gated before it is called: '
+    + '/api/pilot/athlete/intake-amounts runs requireRole(athlete), bound to the athlete id on the athlete\'s own sign-in (never from the request), then assertActorCanAccessAthlete (live record); '
+    + '/api/pilot/coach/athlete-intake-amounts (NUTRI-2 N2-7 part a) runs requireRole(coach, organization_admin, admin) then, inside the module, assertTargetAccess (an active staff membership in the caller\'s gym, then any live athlete of that gym) to READ, and only a COACH corrects '
+    + '(never creates; the organization admin and admin do not), with a new row and the original kept. Append-only: no update or delete path exists. Each row says who wrote it (athlete or staff). '
+    + 'Deleted with the athlete (ON DELETE CASCADE). OD-2026-12-19-001 (the owner built calories, macros and the Long Road dose into the app). '
     + 'A typed fact: nothing here scores, compares or alerts by itself. A parent reads none of it here: a parent sees an athlete\'s own amounts only through the later parent reader (NUTRI-2 section 3).'
 };
 
