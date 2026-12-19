@@ -119,7 +119,8 @@ export function bandThresholdRange(key: RuleKey): { min: number; max: number } |
   return scale ? { min: scale.min, max: scale.max } : null;
 }
 
-const answered = (series: DaySeries): number[] => series.filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
+/** The answered values of the last RULE_WINDOW_DAYS days of a series: a longer series is cut to its newest days, so no rule counts more than the window. */
+const answered = (series: DaySeries): number[] => series.slice(-RULE_WINDOW_DAYS).filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
 const mean = (values: readonly number[]): number => values.reduce((sum, value) => sum + value, 0) / values.length;
 const result = (key: RuleKey, setting: EffectiveRuleSetting, state: RuleState, observed: number | null, limit: number | null): RuleResult =>
   ({ key, state, observed, limit, drafts_hold: setting.drafts_hold });

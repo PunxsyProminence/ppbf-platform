@@ -123,6 +123,19 @@ describe('the day-count rules', () => {
   });
 });
 
+describe('a series longer than the window is cut to its newest days', () => {
+  it('counts at most RULE_WINDOW_DAYS days, so an old day never counts and the unlogged count cannot go negative', () => {
+    const setting = on({ min_days: 3 });
+    // Ten days, the newest seven all above target; the three old low days are outside the window.
+    const tenDays = [1000, 1000, 1000, 2600, 2700, 2800, 2900, 3000, 3100, 3200];
+    expect(state('intake_kcal_below_target', setting, facts({ kcalTarget: 2500, intakeKcal: tenDays }))).toBe('inside');
+    // Newest seven all logged and three below: outside, whatever came before.
+    expect(evaluateRule('intake_kcal_below_target', setting, facts({ kcalTarget: 2500, intakeKcal: [3000, 3000, 3000, 3000, 2000, 2000, 2000, 2600, 2700, 2800] }))).toMatchObject({ state: 'outside', observed: 3 });
+    // A band average also reads only the newest seven.
+    expect(evaluateRule('checkin_fatigue_band', on({ threshold: 3 }), facts({ fatigue: [5, 5, 5, 1, 1, 1, 1, 1, 1, 1] }))).toMatchObject({ state: 'inside', observed: 1 });
+  });
+});
+
 describe('the fact rules', () => {
   it('weight coming off faster than the plan ceiling; no plan or no weigh-ins is not enough data', () => {
     const setting = on();
