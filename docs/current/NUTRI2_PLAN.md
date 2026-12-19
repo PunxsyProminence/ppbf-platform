@@ -94,31 +94,35 @@ only the PubMed abstract was read; numbers that live only in the full text are U
 | S9 | 2025-26: minimum 7% male / 12% female; "average weight loss not to exceed 1.5%"; not allowed at minimum weight until the OPC plan date; specific gravity not greater than 1.025, 48-hour retest; "Coaches are not permitted to be Certified Weight Management Assessors"; one appeal per wrestler per season | MSHSAA Wrestling Weight Management Program 2025-2026, https://www.mshsaa.org/resources/activities/wrestling/weight%20management%20program%20manual.pdf | OBSERVED (a different state and season from S8; shows the female minimum differs by program) |
 | S10 | NCAA 2024-25: lowest allowable weight at 5% body fat; LAW2 "1.5 percent of body weight lost per week", formula `BW - (.015/7) * days * BW`; witnessed urine sample, specific gravity above 1.020 returns "not earlier than 24 hours"; gold-standard re-analysis is "the final determination"; "Wrestlers with a body weight loss of 1-2 percent within a given day ... should return to normal hydration status before returning to practice"; "discuss all supplement use with their athletics healthcare staff" | NCAA Wrestling Weight Management Program packet 2024-25, https://ncaaorg.s3.amazonaws.com/championships/sports/wrestling/rules/2024-25PRMWR_WeightManagementProgramPacket.pdf | OBSERVED (adult college wrestling) |
 | S11 | "Rate of weight loss may not exceed 1.5% of body weight/week"; "minimum of 7% body fat for high school males and 12% body fat for high school females"; "In1998, the NFHS disallowed any means of achieving rapid weight loss" (page last updated 12/6/2013) | AAP, HealthyChildren.org, Cutting Weight: A Major Problem in Wrestling, https://www.healthychildren.org/English/healthy-living/sports/Pages/Cutting-Weight-A-Major-Problem-in-Wrestling.aspx | OBSERVED (AAP parent site, dated) |
-| S12 | AAP clinical report on weight control in young athletes: describes unhealthy methods, policies, healthy strategies | AAP, Pediatrics 2017;140(3):e20171871, PMID 28827381, https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&id=28827381&rettype=abstract&retmode=text (full text https://publications.aap.org/pediatrics/article/140/3/e20171871/38275 refused 403) | OBSERVED (abstract only; its numbers UNVERIFIED) |
+| S12 | "Skeletally immature athletes should not be encouraged to lose weight to improve athletic performance"; healthy loss "no more than 1 lb per week" for growing athletes with excess body fat, "up to 2 lb per week" if mature; Table 4: "6-10 g/kg per d of carbohydrates, 0.85-1.7 g/kg per d of protein, and 1 g/kg per d of fat"; specific gravity 1.020 and 1.025 "do not correspond with ideal hydration status", optimal 1.010; NFHS 7%/12% "well under the fifth percentile"; body composition by "an experienced health care provider"; "Acute weight loss through dehydration ... should be strongly discouraged" | AAP clinical report, Promotion of Healthy Weight-Control Practices in Young Athletes, Pediatrics 2017;140(3):e20171871, PMID 28827381. Full text extracted and searched, in the publisher's PDF hosted at https://ncys.org/wp-content/uploads/2022/10/Promotion-of-Healthy-Weight-Control-Practices-in-Youth_AAP.pdf (HTTP 200 for this session on 2026-12-19; App Overwatch got 404 there). https://publications.aap.org/pediatrics/article/140/3/e20171871/38275 refused with 403 | OBSERVED (X3 in App Overwatch's cross-check) |
 | S13 | USA Boxing 2026: Rule 11.1(2) "All boxers must weigh in on the day they box"; (3) "zero tolerance for any overweight"; (4) disqualified if over; (5) at least 3 hours from the end of the weigh-in to the first bout; 11.2 regional and club events set their own daily weigh-in; Rule 6.1 conforms to USADA; age groups Rule 7.1 (Junior 15-16, Youth 17-18, Prep 8-14). Searched the text for "dehydrat", "weight loss", "sauna", "diuretic": none | USA Boxing National Rule Book, effective 1 Jan 2026, https://assets.contentstack.io/v3/assets/blteb7d012fc7ebef7f/blt5ff28f6e78e9624d/695ed2d8b45570d8a64b74b9/USA_Boxing_Rule_Book_Revisions_-_1.1.2026.pdf (linked from https://www.usaboxing.org/usa-boxing-rulebook) | OBSERVED |
 | S14 | Doses: caffeine "3–6 mg/kg"; creatine loading "~20 g/day ... for 5–7 days", maintenance "3–5 g/day"; nitrate "5–9 mmol (310–560 mg)" 2-3 h before; bicarbonate "0.2–0.4 g/kg BM, consumed 60–150 min prior"; beta-alanine "~65 mg/kg BM ... split-dose" for 10-12 weeks; supplements "appropriate to the athlete's age and maturation"; "expert professional opinion and assistance is strongly advised" | IOC consensus, dietary supplements and the high-performance athlete, Br J Sports Med 2018;52(7):439-455, https://pmc.ncbi.nlm.nih.gov/articles/PMC5867441/ | OBSERVED |
 | S15 | Creatine in "children and adolescent athletes is acceptable" with "proper precautions and supervision", only for younger athletes who are in serious supervised training, eat a well-balanced diet, know appropriate use and "do not exceed recommended dosages" | ISSN position stand, creatine, J Int Soc Sports Nutr 2017;14:18, https://pmc.ncbi.nlm.nih.gov/articles/PMC5469049/ | OBSERVED |
 | S16 | Concerns with legal performance-enhancing substances in youth: "high rates of product contamination, correlation with future use of anabolic androgenic steroids"; for most young athletes no significant gains beyond puberty and training | AAP clinical report, Use of Performance-Enhancing Substances, Pediatrics 2016;138(1):e20161300, PMID 27354458, https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&id=27354458&rettype=abstract&retmode=text | OBSERVED (abstract only) |
 | S17 | Protein "1.4–2.0 g protein/kg body weight/day" for most exercising individuals; 2.3-3.1 g/kg/d may be needed in hypocaloric periods (resistance-trained) | ISSN position stand, protein and exercise, J Int Soc Sports Nutr 2017;14:20, https://pmc.ncbi.nlm.nih.gov/articles/PMC5477153/ | OBSERVED |
 | S18 | "Athletes should be referred to a registered dietitian/nutritionist for a personalized nutrition plan"; the CSSD credential | AND/DC/ACSM joint position, Nutrition and Athletic Performance, Med Sci Sports Exerc 2016;48(3):543-568, PMID 26891166, https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&id=26891166&rettype=abstract&retmode=text (full text https://www.jandonline.org/article/S2212-2672(15)01802-X/fulltext refused 403) | OBSERVED (abstract only; its g/kg and energy-availability numbers UNVERIFIED, not used) |
-| S19 | REDs: syndrome from low energy availability; a "REDs Clinical Assessment Tool-Version 2 is introduced to facilitate the detection and clinical diagnosis of REDs" | IOC consensus on REDs, Br J Sports Med 2023;57(17):1073-1097, PMID 37752011, https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&id=37752011&rettype=abstract&retmode=text (https://bjsm.bmj.com/content/57/17/1073 refused 403) | OBSERVED (abstract only; thresholds UNVERIFIED, not used) |
+| S19 | "body composition assessment is recommended only for medical purposes under 18 years of age"; exceptions warrant "careful consideration and consensus among the athletes' health and performance team and requires guardian consent"; done "by the athlete health and performance team who are trained in the specific methods"; figure 4 lists "height, weight, anthropometrics, skinfolds" as body-composition assessments; REDs CAT2 is "to facilitate the detection and clinical diagnosis of REDs" | IOC consensus on REDs, Br J Sports Med 2023;57(17):1073-1097, doi 10.1136/bjsports-2023-106994, PMID 37752011. Body-composition section and figure 4 read in the copy at https://forening.sls.se/media/a4cl4crj/idrottsnutrition_2023-ioc-consenses-on-red-s-1.pdf (its footer names the journal, pages 1073-1098). Abstract via https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&id=37752011&rettype=abstract&retmode=text; https://bjsm.bmj.com/content/57/17/1073 refused with 403 | OBSERVED (X1 in App Overwatch's cross-check); energy-availability thresholds not used |
 | S20 | 17 elite male boxers: usual intake 33 ± 8 kcal/kg, 3.7 ± 1.1 g/kg carbohydrate, 1.5 ± 0.4 g/kg protein; in the pre-competition week of the weight-loss group 18 ± 7 kcal/kg | J Sports Sci 2015;33(5):437-448, PMID 25259507, https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&id=25259507&rettype=abstract&retmode=text | OBSERVED (abstract; descriptive, not a target) |
 | S21 | "Subjective measures reflected acute and chronic training loads with superior sensitivity and consistency than objective measures" | Systematic review, Br J Sports Med 2016, PMC4789708, https://pmc.ncbi.nlm.nih.gov/articles/PMC4789708/ | OBSERVED |
 | S22 | Monitoring with questionnaires; sleep hygiene and napping; coaches schedule recovery "including nutrition and hydration, sleep and rest" | IOC consensus on load in sport, Part 2, Br J Sports Med 2016, PMC5013087, https://pmc.ncbi.nlm.nih.gov/articles/PMC5013087/ | OBSERVED |
 | S23 | NSF Certified for Sport: product search by name or lot number, and an app; "the only independent third-party certification program recognized by Major League Baseball, the National Hockey League, and the Canadian Football League" | https://www.nsfsport.com/ | OBSERVED |
 | S24 | Informed Sport: "we test every single sports supplements batch for banned substances before being released to market"; search by brand, name or batch number | https://sport.wetestyoutrust.com/ | OBSERVED |
 | S25 | Long Road LR-154 ("If body mass is falling unintentionally by more than ~1% per week, something is wrong"), LR-157 (each kg lost about 1 litre; "Replace with 1.25–1.5 litres containing sodium"), LR-160 (the supplement table and its doses), LR-162 (disordered eating) | `seed_training_tracks.csv:12` | OBSERVED (repo; Long Road text, untiered unless the evidence pass labelled it) |
-| S26 | ChatGPT research file (leads only; I used a number only where I opened its primary source above: S2, S8, S20) | `Documents\PPBF-overwatch\reviews\third-party\NUTRI-2-CHATGPT-RESEARCH-2026-12-19.md` (local, not in the repo) | REPORTED |
+| S26 | Leads only: the ChatGPT research file (`Documents\PPBF-overwatch\reviews\third-party\NUTRI-2-CHATGPT-RESEARCH-2026-12-19.md`), the Sonnet and Haiku research files and App Overwatch's cross-check (`reviews\nutri-2\`; local, not in the repo). A number is used only where its primary source was opened in this session: S2, S8, S12, S19, S20 | REPORTED |
 
 Not found or not read (UNVERIFIED, not used): the NFHS Wrestling Rules book itself (I read it only as PIAA
 reproduces it, S8); a USA Boxing weight-loss, hydration-test or minimum-weight rule (none in S13's text); any youth
-calorie or macro target (none in S6, S7, S14, S17; S12 and S18 abstracts only); any validated readiness cut-off
+calorie target (S12 gives none; S18 abstract only); any validated readiness cut-off
 (none in S21 or S22).
 
 Where the sources disagree, the plan shows both and does not pick silently (RULES s3):
 
 - Girls' minimum body fat: 19% (NFHS as reproduced by PIAA 2026-27, S8), 12% (MSHSAA 2025-26, S9; AAP 2013 page,
-  S11), 14% lowest adolescent reference (NATA 2011, S7).
+  S11; AAP 2017 naming NFHS, S12), 14% lowest adolescent reference (NATA 2011, S7). When NFHS moved from 12% to 19%
+  is UNVERIFIED (the NFHS rule book was not read).
+- Youth weekly loss: 1.5% of body weight (S8, S9, S11) vs 1 lb for growing and 2 lb for mature athletes (S12).
+- Hydration test: below 1.020 (NATA, S7; NCAA, S10) vs not above 1.025 (NFHS/PIAA, S8; MSHSAA, S9); 1.010 optimal
+  (S12). Retest wait: 24 h (S7, S8, S10) vs 48 h (S9).
 - Acute loss: ACSM 2-3% "few disadvantages", over 3% "substantial negative implications" (S5); ISSN ~2-4% within
   24 h supervised, and 4.4-6.7% over 24-72 h (S6).
 - Supplement doses: Long Road vs IOC for bicarbonate (0.2-0.3 vs 0.2-0.4 g/kg), beta-alanine (3.2-6.4 g/day vs
@@ -169,23 +173,71 @@ height and age, and "do not drop below the athlete's RMR" (S6 s5.2.5). The app s
 and only the resulting target is stored. When the intake assessment records sex, as the owner ruled for placement
 (2026-10-23, `OWNER_DECISIONS.md:8280-8281`), the helper can read it. INFERRED application; no question needed.
 
-**Method, under 18 (age-tuned).**
-- Amounts: the descent ceiling defaults to 1.5% of body weight a week on average (NFHS Rule 1-5 as PIAA reproduces
-  it for 2026-27, S8; same number in S9, S10, S11, and in NATA for everyone, S7). Wrestling rules, applied to boxing
-  as the nearest governing-body analogy; labelled so.
-- Acute phase: the plan builder allows it only up to the minor's coach-set `weight_cut_max_percent_body_weight`.
-  If none is set, the coach's builder shows "No weight-cut limit set: ask the coach" and lays out no acute-phase
-  numbers (the minors-limit rule, not a dropped step). The athlete's and parent's view then reads "No fight-week
-  cut in this plan: ask your coach".
-- Sauna or hot-water steps in a minor's plan are capped in the builder by the coach-set
-  `heat_exposure_minutes_per_session`; missing means "ask the coach" on the coach's screen.
-- Supervision: the builder shows the minor's coach-set `supervision` words beside every fight-week step, and the
-  coach writes who supervises into the step. Missing means "ask the coach". Athlete and parent screens show the
-  coach's step, not the limit row (section 0, `athleteMinorLimits.ts:44-46`).
-- Shown beside the plan: the ACSM minors line (S5 Table 6; D-PN18), the NFHS lines (S8), and the USA Boxing day-of
-  weigh-in rule (S13), as OD-2026-11-16-004 does for the sheets. Never a block.
-- Macro targets for a minor are coach-set. No source read gives youth g/kg numbers (S6 has no youth content; S12 and
-  S18 abstracts only), so the adult ISSN values are shown as information and are not a minor's default.
+**Method, under 18 (age-tuned), as App Overwatch directed on 2026-12-19 from X1 and X2 of its cross-check
+(`reviews\nutri-2\CROSSCHECK-2026-12-19.md`, local). The owner
+decides it in Question 3; N2-9b waits for that answer.**
+
+What the sources say for this age (OBSERVED):
+- IOC REDs 2023 (S19): "body composition assessment is recommended only for medical purposes under 18 years of age".
+  Exceptions warrant "careful consideration and consensus among the athletes' health and performance team and
+  requires guardian consent".
+- ACSM 2021 (S5, Table 6): "Strategies should discourage any weight making among the minors and the youngest of
+  participants and fully inform adult competitors of safety and health risks."
+- AAP 2017 (S12): "Skeletally immature athletes should not be encouraged to lose weight to improve athletic
+  performance."
+
+**The exception path (PROPOSED design, option A of Question 3).** For an athlete under 18, a body-composition
+test, a body-fat-based minimum weight and a weight-cut plan can only start through an exception record. The record
+holds three sign-offs, all stored as data and audited:
+- **Coach.** The coach's own account signs, with the reason.
+- **Health professional.** Name, credential and date of signing. A coach or org admin records it, with a reference
+  to the signed form. Who counts is Question 3's second part. The sources name an "athlete health and performance
+  team who are trained in the specific methods" (S19). AAP 2017 names "an experienced health care provider, such
+  as an exercise physiologist, athletic trainer, registered dietitian nutritionist (RDN), or sports medicine
+  physician" (S12). MSHSAA bars coaches from assessing (S9).
+- **Guardian consent.** This follows the gym's media-consent rule, "Every guardian must have a current, signed"
+  consent (`guardianConsent.ts:235`). Each linked guardian consents in the Parent Hub from their own account, or
+  staff record a paper consent against that guardian's record. A guardian record with no sign-in may carry paper
+  consent (OD-2026-10-07-009 ruling 3). With no guardian on record, the screen says "Add a guardian first". Any
+  guardian or the coach may withdraw the exception; withdrawing ends the plan, and the history is kept.
+
+The record names what it covers: a body-composition test, a minimum weight, a weight-cut plan, or more than one.
+It ends at a date the coach sets. Under 18 uses `isMinor()`: an unknown date of birth counts as a minor
+(`athleteMinorLimits.ts:28-29`).
+
+**Inside the exception path: the strictest cited margin for each number (OBSERVED rows only).**
+- **Weekly loss.** The lower of 1.5% of body weight a week on average (NFHS Rule 1-5 as PIAA reproduces it,
+  S8; also S9, S11, S7) and AAP 2017's "no more than 1 lb per week" for growing athletes. AAP gives "up to 2 lb per
+  week" for athletes who are mature (S12). The health professional's sign-off records which applies; with no
+  record, the app uses 1 lb (0.45 kg).
+- **Hydration test before any body-fat test.** Urine specific gravity below 1.020 (NATA, which applies to every age,
+  S7). NFHS and PIAA use 1.025 (S8); AAP 2017 says an optimally hydrated athlete has 1.010 (S12). After a failed
+  test the retest waits 48 hours (MSHSAA, S9); PIAA, NATA and NCAA say 24 hours. The app records the result, the
+  method and the tester. It does not run the test. A failed result blocks only the body-fat entry that day.
+- **Minimum body fat behind a minimum weight.** 7% for males. For females, 19%, the NFHS figure in PIAA's
+  2026-27 manual (S8). Shown beside it: 12% (MSHSAA 2025-26, S9, and the NFHS figure AAP 2017 gave, S12) and 14%
+  (NATA adolescents, S7). Also shown: AAP 2017 calls the NFHS minimums "well under the fifth percentile" for
+  adolescents and prefers "a range of values that is realistic and appropriate" (S12). The app stores the minimum
+  weight from the outside assessment, with the assessor and the method. A plan's target below it warns.
+- **Acute phase.** Still capped by the minor's coach-set `weight_cut_max_percent_body_weight` (OD-2026-10-06-024),
+  heat minutes and supervision, as before. If none is set, the coach's builder shows "No weight-cut limit set: ask
+  the coach" and lays out no acute-phase numbers. The athlete's and parent's view reads "No fight-week cut in this
+  plan: ask your coach". Shown beside it: AAP 2017, "Acute weight loss through dehydration ... should be strongly
+  discouraged" (S12), and the NFHS 1998 line (S11).
+- **Supervision.** The builder shows the minor's coach-set `supervision` words beside every fight-week step, and
+  the coach writes who supervises into the step. Athlete and parent screens show the coach's step, not the limit
+  row (section 0, `athleteMinorLimits.ts:44-46`).
+- **Shown beside every youth plan:** the ACSM minors line (S5; D-PN18), the NFHS lines (S8) and the USA Boxing
+  day-of weigh-in rule (S13), as OD-2026-11-16-004 does for the sheets.
+
+**Unchanged by the exception path.** Logging body mass (OD-2026-10-04-006), the 5%-in-7-days flag and the
+coach-entered height (OD-2026-10-17-026 ruling 1b) stay as ruled. The REDs figure 4 caption lists "height, weight"
+among body-composition assessments, but the owner's earlier rulings govern those two.
+
+**Macros for a minor.** Targets are coach-set. AAP 2017's healthy weight-loss table gives "6-10 g/kg per d of
+carbohydrates, 0.85-1.7 g/kg per d of protein, and 1 g/kg per d of fat" and "Caloric intake meets the energy
+costs of living, growth, and sport activities" (S12). These are the youth reference shown beside the target. The
+adult ISSN floors (S6) are not shown to a minor.
 
 **Numbers.** Source: descent ceiling 1.5%/week (S7, S8, S10); adult descent 0.5-1 kg/week (S6); adult macro floors
 (S6 point 6); protein 1.4-2.0 g/kg/d general (S17); acute-loss figures (S5, S6) shown beside the coach's entry.
@@ -299,7 +351,11 @@ outside lookup is made (unchanged from `NUTRI1_PLAN.md:512-517`).
 | `SLEEP_13_17` | 8-10 h/24 h | 13-17 | S1, S2, S4 | default |
 | `SLEEP_8_12` | per Question 2 | 8-12 | S1 vs S4 | default once ruled |
 | `SLEEP_ADULT` | 8-10 h (floor shown: 7 h) | 18+ | S4 (S3 beside) | default |
-| `DESCENT_CEILING` | 1.5% body weight/week, average | all | S7, S8, S10 | default |
+| `DESCENT_CEILING` | 1.5% body weight/week, average | 18+ | S7, S10 | default |
+| `DESCENT_CEILING_YOUTH` | the lower of 1.5% body weight/week and 0.45 kg/week (growing) or 0.9 kg/week (mature, per the health sign-off) | under 18, exception path only | S8, S12 | default |
+| `HYDRATION_TEST_YOUTH` | specific gravity below 1.020; retest after 48 h (shown: 1.025 NFHS/PIAA, 1.010 AAP optimal, 24 h PIAA/NATA/NCAA) | under 18, before a body-fat entry | S7, S9 (S8, S12 beside) | default |
+| `BODY_FAT_FLOOR_YOUTH` | 7% male, 19% female (shown: 12%, 14%) | under 18, minimum weight | S8 (S9, S12, S7 beside) | default |
+| `MACRO_REF_YOUTH` | CHO 6-10, protein 0.85-1.7, fat 1 g/kg/day | under 18 | S12 | information; target coach-set |
 | `DESCENT_ADULT_RANGE` | 0.5-1 kg/week | 18+ | S6 | information |
 | `UNPLANNED_LOSS` | ~1%/week | all | S25 (LR-154) | default |
 | `BODY_MASS_FLAG` | >5% in 7 days | all | OD-2026-10-04-006 | unchanged |
@@ -337,6 +393,7 @@ Decision for the screens:
 | Numeric intake, targets, meal plan | read, log | read, set targets and plan, correct | read, set targets | read (the food-log readers of ruling 1) | none | none |
 | Dose amounts and dose check | read, log | read, override range | read | read (supplement readers of ruling 1) | none | none |
 | Weight-cut plan | read | read, build | read, build | read only (the youth body-mass pattern, OD-2026-10-04-006) | none | none |
+| Youth exception record (under 18) | read | read, sign, record the health sign-off and paper consent, withdraw | read, record the health sign-off and paper consent, withdraw | read, consent, withdraw | not applicable | none |
 | Nutrition and body-mass alerts | own | all, acknowledge or override | all, acknowledge or override | the youth's, read only | none | none |
 | Sleep target, sleep and fatigue alerts | own | all | all | none (built from `sleep_hours`; ruling 2 "for these fields only") | none | none |
 | Recovery inputs, "Ready" labels, hold drafts | none (a placed hold is already shown to the guardian and athlete, `trainingHolds.ts:65`) | all | all | none (the 11b guard keeps "readiness" out of parent code) | none | none |
@@ -374,7 +431,8 @@ append-only: newest row in force, history kept. Bounds are typing-slip bounds (t
 | M2 | `nutrition-recovery-rules` | `pilot.nutrition_recovery_rule_settings` (athlete_id null for the gym default; `rule_key`; `enabled`; `threshold` numeric null; `min_days` int null; `drafts_hold` boolean; `source_key`; reason; set_by, set_at) |
 | M3 | `athlete-intake-amounts` | `pilot.athlete_intake_amounts` (`logged_on`; energy_kcal int, protein_g, carbohydrate_g, fat_g numeric(6,1), fluid_ml int, all null; the 6b chain shape: one root per day, one successor, same athlete and day) |
 | M4 | `athlete-supplement-doses` | `pilot.athlete_supplement_dose_amounts` (`use_id` with a composite key to `athlete_supplement_uses (organization_id, athlete_id, use_id)`; amount numeric(9,3); unit in g, mg, mmol, g_per_kg, mg_per_kg; per in dose, day; the chain shape) |
-| M5 | `athlete-weight-cut-plans` | `pilot.athlete_weight_cut_plans` (weigh_in_at, start_on, start_weight_kg, target_weight_kg, descent_ceiling_pct_week, acute_loss_pct null, acute_window_hours null, minimum_weight_kg null, minimum_weight_source text null, status in draft, active, ended, cancelled; supersedes_plan_id; set_by, set_at) |
+| M5 | `athlete-weight-cut-plans` | `pilot.athlete_weight_cut_plans` (weigh_in_at, start_on, start_weight_kg, target_weight_kg, descent_ceiling_pct_week, acute_loss_pct null, acute_window_hours null, minimum_weight_kg null, minimum_weight_source text null, status in draft, active, ended, cancelled; supersedes_plan_id; set_by, set_at; `exception_id` null, required by the writer when the athlete is a minor) |
+| M7 | `athlete-youth-weight-exceptions` | `pilot.athlete_youth_weight_exceptions` (covers: any of body_composition_test, minimum_weight, weight_cut_plan; reason; ends_on; created_by); `pilot.athlete_youth_weight_exception_events` (event in coach_signed, health_signed, guardian_consented, hydration_result, body_composition_result, withdrawn; actor_account_id; for health_signed: professional_name, credential, signed_on, form_reference, maturity in growing, mature, not_recorded; for hydration_result: specific_gravity numeric(5,3), method, tester, tested_at; for body_composition_result: body_fat_pct, method, assessor, assessor_credential, minimum_weight_kg; at). Append-only. The exception is open only while it has the three sign-offs the owner's answer to Question 3 names, and no withdrawal |
 | M6 | `nutrition-recovery-alerts` | `pilot.nutrition_recovery_alerts` (rule_key, observed_value, threshold_value, unit, window_start, window_end, source_key, setting_id null, raised_at; unique (organization_id, athlete_id, rule_key, window_end)); `pilot.nutrition_recovery_alert_actions` (action in acknowledged, overridden, hold_placed; reason; hold_id null; acted_by, acted_at) |
 
 The 6a and 6b tables are not altered. Their "no column of the table is numeric" pg tests
@@ -402,6 +460,8 @@ lands, `PG_SUITE_DEPENDENCIES` for any new shared file.
 | `GET /api/pilot/coach/readiness-board` (existing) | as now | adds `recovery_inputs` per athlete (labels and the inputs outside their bands) |
 | `GET /api/pilot/parent/athlete-supplements` (NUTRI-1 PR 10) | linked parent, youth | adds intake numbers, dose amounts and checks, and the youth's nutrition and body-mass alerts |
 | `GET /api/pilot/parent/athlete-weight-cut-plan` | linked parent, youth | read only; an adult child gets null |
+| `GET/POST /api/pilot/coach/athlete-youth-weight-exception` | coach, org admin | open, sign, record the health sign-off, a guardian's paper consent, the hydration and body-composition results, withdraw |
+| `GET/POST /api/pilot/parent/youth-weight-consent` | linked parent, youth | read the exception and the plan summary; consent or withdraw from the parent's own account; an adult child or an unlinked parent gets 403 |
 
 The athletes' and the coaches' log routes from #2861 and PR 8 are reused unchanged. The new readers sit beside them.
 
@@ -418,6 +478,8 @@ The athletes' and the coaches' log routes from #2861 and PR 8 are reused unchang
   pinned by a test against the seed text. It reads through the PR 9a information route's module, not the library
   directly.
 - `src/server/pilot/weightCutPlans.ts`: builds the plan line and the fight-week steps.
+- `src/server/pilot/youthWeightExceptions.ts`: the exception record and its sign-offs. `weightCutPlans.ts` asks it
+  whether a minor's plan may be active, in the same transaction as the plan write.
 
 ### 4.4 Screens
 
@@ -429,7 +491,9 @@ The athletes' and the coaches' log routes from #2861 and PR 8 are reused unchang
   limit rows, section 0); the ACSM minors, NFHS and USA Boxing lines for a youth.
 - **Coach**: per-athlete targets and meal plan; the plan builder; an alert queue with acknowledge, override and
   "Place a hold"; rule settings; recovery inputs on the readiness board.
-- **Parent Hub (youth)**: numbers and dose checks on the PR 10 card; the plan, read only.
+- **Parent Hub (youth)**: numbers and dose checks on the PR 10 card; the plan, read only; the consent card for a
+  youth exception (what it covers, the coach's reason, the health professional's name and credential, the ACSM,
+  REDs and AAP lines of 2.1), with Consent and Withdraw.
 - Red stays for medical stops only (`CLOUD_LANE_RULES.md`); an alert outside its band is amber, PROPOSED.
 
 ## 5. Build PRs (each about 400 changed lines or fewer outside tests; all HIGH unless marked)
@@ -444,12 +508,13 @@ section 2.7 reader change in PR 9a. Their dose words come from one constant, so 
 | N2-1 | M1 + runner + registrations + no-reader guard | HIGH (migration, minors' data) | new `nutritionTargetsNoReaderYet.test.ts`: only the migration, runner, suite and registry name the three tables |
 | N2-2 | M2 + M6 | HIGH (migration) | new no-reader guard for the settings and alert tables |
 | N2-3 | M3 + M4 | HIGH (migration, minors' data) | new no-reader guard; `athleteNutritionSupplements.pg.test.ts:254-262` and #2860's twin UNCHANGED (asserted: still no numeric column on 6a/6b) |
-| N2-4 | M5 | HIGH (migration, minors' data) | new no-reader guard |
+| N2-4 | M5 + M7 | HIGH (migration, minors' data) | new no-reader guard for both |
 | N2-5 | `nutritionRecoverySources.ts` + `longRoadDoseRule.ts` (pure) + tests pinning each value to its source text | HIGH (safety numbers) | new `nutritionRecoverySources.test.ts`: every value has a source key in section 1's list; the LR-160 parse equals the seed text's Dosing cells |
 | N2-6 | Coach targets, sleep-target and rule-settings module and routes; audit; role matrix | HIGH (permissions, minors' data) | N2-1 and N2-2 guards widen to name the module and its routes; `privacyTiers` notes name the gate |
 | N2-7 | Athlete intake-amount and dose-amount routes (own); the dose check | HIGH (minors' data) | N2-3 guard widens; `athleteNutritionLogs.test.ts` "imports no library, dose ... reads no Long Road table" (#2861, line 120) UNCHANGED for `athleteNutritionLogs.ts` (asserted: the new routes do not touch that module) |
 | N2-8 | `nutritionRecoveryRules.ts`; alert list, acknowledge and override routes | HIGH (safety, minors' data) | `nutriRecoveryCheckInGuard.test.ts`: the rules module joins `MAY_NAME_SLEEP_OPPORTUNITY`, `MAY_READ_CHECK_IN_FATIGUE`, `MAY_IMPORT_CHECK_IN_MODULE` and `MAY_NAME_THE_TABLE` as one named exemption; new assertion that its one check-in reader selects exactly the five named columns and no `select *`; the `PROTECTED` set still forbids formula, SHADOW, board and parent code; MVP-09 still exactly five items (`:222-225`); wellness prompt still energy and soreness (`:227-229`); header text rewritten from "never judge" to "judged only in nutritionRecoveryRules.ts". `athleteNutritionLogsNoReaderYet.test.ts` adds the rules module (reads `long_road_pick` and dates only). `athleteSessionLogsNoReaderYet.test.ts` adds it (session quality only). `cycleTrackingAthleteOnly.test.ts` UNCHANGED (asserted: the rules module reads no cycle data). `privacyTiers.ts` notes at `:170`, `:189`, `:551-555`, `:568-572` rewritten to the truth |
-| N2-9 | `weightCutPlans.ts` + coach routes + athlete read; the minor path through `athleteMinorLimits` | HIGH (safety, minors' data) | N2-4 guard widens; new assertion that a minor's plan with no coach-set weight-cut % returns no acute-phase numbers and "ask the coach" |
+| N2-9a | `weightCutPlans.ts` + coach routes + athlete read, adults only; a minor's plan is refused with "Needs the youth exception (not built yet)" | HIGH (safety) | N2-4 guard widens; new assertion: a plan write for an athlete under 18, or with no date of birth, is refused |
+| N2-9b | After Question 3 is answered: `youthWeightExceptions.ts`, the coach exception route and the parent consent route; the minor path through `athleteMinorLimits` and the youth values of 2.6 | HIGH (minors' data, permissions, a new parent write) | new assertions: a minor's plan cannot be active without every sign-off the answer names; consent needs every guardian on record (the media rule), and withdrawal by any guardian or the coach ends it; a body-fat entry needs a passing hydration result recorded that day; a minor's plan with no coach-set weight-cut % returns no acute-phase numbers and "ask the coach"; an adult child or an unlinked parent gets 403 on the consent route; the role matrix and `apiRouteInventory.json` name the parent write |
 | N2-10 | Readiness board `recovery_inputs`; "Place a hold" prefill; sparring and contact warning in an acute window | HIGH (safety) | `nutriRecoveryCheckInGuard.test.ts`: the readiness board may import `nutritionRecoveryRules` (its labels), still only the ids-only reader from the check-in module (`:214-218`); `readinessBoard.test.ts`: staff-score bands unchanged, recovery inputs never change a staff band, missing data is never "Ready"; hold tests: no hold is placed without a coach's POST |
 | N2-11 | Athlete screens: numbers on the PR 9a card, dose rule display, sleep target, plan view, the PROPOSED lines | HIGH (minors' screens: the owner's signed-in staging look, OD-2026-12-16-002) | the PR 9 test "per-kilogram text unchanged, nothing calculated" (`NUTRI1_PLAN.md:433`) becomes "per-kilogram dose calculated from the latest weigh-in, its date shown"; `recoverySeenByLines` tests add the new lines and their placement |
 | N2-12 | Coach screens: targets, meal plan, plan builder, alert queue, rule settings, recovery inputs (split 12a/12b if over 400) | HIGH (minors' screens) | component tests: every alert shows value, band and source key; no condition names (a word-list test: dehydrated, REDs, eating disorder, overtrained) |
@@ -457,8 +522,8 @@ section 2.7 reader change in PR 9a. Their dose words come from one constant, so 
 | N2-14 | Content and docs: an `owner_rules` entry on LR-160 and LR-163 and the W-PHYS-05-A and -06-A passages ("changed_by" the new OD, the owner's DOC-072 text kept verbatim); superseded notes on `NUTRI1_PLAN.md` sections 0, 4.3, 4.4, 7 and 8, and on the evidence row A5-057 | MEDIUM (library text users read; a seed reload by Overwatch) | `seed_training_tracks` tests for the owner_rules shape |
 
 Release order (small batches, OD-2026-12-14-013; each migration in production before its reader): A = N2-1 to N2-4
-(migrations only); B = N2-5 to N2-7; C = N2-8 to N2-10; D = N2-11 and N2-12 after the owner's signed-in staging
-look; E = N2-13 in a later release than D; N2-0 any time; N2-14 with D. Model: Opus, builder plus two adversarial
+(migrations only); B = N2-5 to N2-7; C = N2-8 to N2-10 (N2-9a only); D = N2-11 and N2-12 after the owner's signed-in staging
+look; E = N2-13 in a later release than D; F = N2-9b after Question 3, with the owner's signed-in staging look; N2-0 any time; N2-14 with D. Model: Opus, builder plus two adversarial
 reviewers for every HIGH PR (the usage rule for minors' data, safety and migrations).
 
 ## 6. QUESTIONS FOR Jason
@@ -475,7 +540,9 @@ Settled by earlier rulings, so not asked:
 - holds warn only (OD-2026-11-29-001);
 - the energy equation's sex term: sex is weighed through the intake assessment (2026-10-23,
   `OWNER_DECISIONS.md:8280-8281`), so the helper takes the coach's input until that assessment stores it;
-- the adult sleep default (D-PK74-4's starting-default clause, which B does not reverse).
+- the adult sleep default (D-PK74-4's starting-default clause, which B does not reverse);
+- how a guardian's consent is recorded: the media-consent rule (`guardianConsent.ts:235`) and OD-2026-10-07-009
+  ruling 3 (paper consent against a guardian record with no sign-in).
 
 ---
 
@@ -509,6 +576,55 @@ Either way a coach can change one athlete's target with a reason.
 
 Plain English. For the youngest boxers, should the app aim for 9-12 hours of sleep, as the children's sleep doctors
 say (A), or the 8-10 hours in The Long Road (B)?
+
+---
+
+**QUESTION FOR Jason: for athletes under 18, how do weight-cut plans and body-fat targets work, and who signs off?**
+
+Official form. Ruling "B" item 1 builds weight-cut tactics into the app. Three sources speak directly to athletes
+under 18 (section 1, all opened and read):
+- IOC REDs consensus 2023 (S19): "body composition assessment is recommended only for medical purposes under 18
+  years of age". An exception warrants "careful consideration and consensus among the athletes' health and
+  performance team and requires guardian consent".
+- ACSM expert consensus 2021 (S5): "Strategies should discourage any weight making among the minors and the
+  youngest of participants and fully inform adult competitors of safety and health risks."
+- AAP 2017 (S12): "Skeletally immature athletes should not be encouraged to lose weight to improve athletic
+  performance."
+
+Part 1. For an athlete under 18 (no date of birth counts as under 18), weight-cut plans and body-fat-based weight
+targets are:
+- **A (recommended): available only through an exception record.** The coach and the health and performance team
+  sign off, and every guardian consents. All of it is stored as data and audited. Inside it the app uses the
+  strictest cited margins (section 2.1). Reason: it is the path the IOC REDs consensus names, and it keeps youth
+  plans in the app rather than off.
+- **B: available as for adults,** with the age-tuned margins of section 2.1 and the coach-set minors' limits, and
+  no sign-offs or consent.
+- **C: off for under-18s.** No youth weight-cut plan or body-fat target in the app.
+
+Cost, stated once:
+- A adds a gate, which RULES s1 leaves to you, and a youth plan cannot start until a health professional and every
+  guardian have signed.
+- C leaves youth weight making outside the app.
+
+Until you answer, the youth path (N2-9b) is not built; adult plans go ahead.
+
+Part 2, if A. Who is the "health and performance team" at PPBF?
+- **(i) (recommended): the coach plus a named health professional,** recorded by name and credential. Reason:
+  REDs describes a team "trained in the specific methods"; AAP 2017 names an exercise physiologist, athletic
+  trainer, registered dietitian nutritionist or sports medicine physician; Missouri's program bars coaches from
+  assessing (S9).
+- **(ii): the coach only.**
+- **(iii): other** (name who).
+
+Plain English. For kids, should the app let a coach set up a weight cut or a body-fat target only after a trained
+health person and the parents sign off (A), the same way as for adults but with tighter kid numbers (B), or not at
+all (C)? If A: is the coach's signature enough, or does a health person such as an athletic trainer, dietitian or
+sports doctor have to sign too? The recommendation is the coach plus a health person.
+
+Checked, not answered in `OWNER_DECISIONS.md`:
+- "body composition", "body fat", "skinfold": OD-2026-10-17-026 ruling 4 keeps skinfolds in the app's scope; it does not say how under-18s use them.
+- "guardian consent": OD-2026-10-07-009 covers how consent is recorded, not weight plans.
+- "health professional", "athletic trainer", "dietitian": no hits.
 
 ## 7. Not done here
 
@@ -562,6 +678,13 @@ Each line is from the program's own document (section 1), labelled.
 - **USA Boxing 2026.** Weigh-in on the day of the bout, zero tolerance, disqualified if over, at least 3 hours
   before the first bout. No descent rate, hydration test or minimum weight in the rule book (S13, OBSERVED).
   Enforcement is the scale alone.
+- **Under 18, the medical bodies.**
+  - IOC REDs 2023 limits body-composition assessment under 18 to medical purposes. An exception needs team
+    consensus and guardian consent, and the work is done by a health and performance team trained in the methods
+    (S19, OBSERVED).
+  - AAP 2017 names who measures: an exercise physiologist, athletic trainer, registered dietitian nutritionist or
+    sports medicine physician. It sets healthy loss at no more than 1 lb a week for growing athletes, and
+    prefers losing weight in the off-season (S12, OBSERVED).
 
 **Item 2 (averages, targets, warnings).**
 - The OPC turns the 1.5% rate into a date for each wrestler, and eligibility follows the date (S9, OBSERVED).
