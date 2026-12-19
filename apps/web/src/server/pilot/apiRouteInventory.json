@@ -18900,7 +18900,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Reads a coach's nutrition targets (energy, protein, carbohydrate, fat, fluid) and meal plan for one athlete, the athlete's minor flag by dob, and the histories; reach enforced in athleteNutritionTargets.ts assertTargetAccess via membership role + assertActorCanAccessAthlete. Coach-set data only: nothing is calculated or compared here. NUTRI-2 N2-6a, OD-2026-12-19-001.",
+    "notes": "Reads a coach's nutrition targets (energy, protein, carbohydrate, fat, fluid) and meal plan and sleep target for one athlete, the athlete's minor flag by dob, and the histories; reach enforced in athleteNutritionTargets.ts assertTargetAccess via membership role + assertActorCanAccessAthlete. Coach-set data only: nothing is calculated or compared here. NUTRI-2 N2-6a and N2-6b, OD-2026-12-19-001.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -18929,7 +18929,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Sets or clears one target kind (reason required; both values present, null to clear) or records or withdraws a meal plan for an athlete (append-only, audit row in the same transaction, ids only); the module runs assertTargetAccess and chooses the source key from the method. NUTRI-2 N2-6a.",
+    "notes": "Sets or clears one target kind (reason required; both values present, null to clear) or records or withdraws a meal plan, or sets or clears the sleep band in hours a night (both hours present, null to clear), for an athlete (append-only, audit row in the same transaction, ids only); the module runs assertTargetAccess and chooses the source key from the method. NUTRI-2 N2-6a and N2-6b.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -18997,6 +18997,64 @@
       ],
       "roleLiterals": [
         "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/nutrition-recovery-rules/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/nutrition-recovery-rules",
+    "gate": "requirePrincipal + requireRole(RULE_SETTING_ROLES) + assertGymRole (gym defaults) or assertTargetAccess (with athlete_id) in readRuleSettings",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Reads the gym's defaults for the nutrition and recovery rules and, with athlete_id, that athlete's overrides and which setting wins per rule, with the histories; the gym default needs an active staff membership, an athlete's also assertActorCanAccessAthlete (nutritionRecoverySettings.ts). Coach-set data only: no rule is run and no alert raised here. NUTRI-2 N2-6b, OD-2026-12-19-001.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "<[...RULE_SETTING_ROLES]>"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/nutrition-recovery-rules/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/coach/nutrition-recovery-rules",
+    "gate": "requirePrincipal + requireRole(RULE_SETTING_ROLES) + assertGymRole (set_gym_rule) or assertTargetAccess (set_athlete_rule) in setGymRule and setAthleteRule",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Sets the gym's default for one rule, or one athlete's override of it (the override replaces the whole setting; all four values null removes it). Append-only, a reason required, rule key from a closed list, audit row in the same transaction with ids and flags only; the module chooses the source key. NUTRI-2 N2-6b.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "<[...RULE_SETTING_ROLES]>"
       ]
     }
   },

@@ -253,6 +253,21 @@ const ATHLETE_SUPPLEMENT_DOSE_RANGE_TIER: FieldTierEntry = {
 };
 
 /**
+ * A coach's weight-cut plan for one athlete, pilot.athlete_weight_cut_plans (NUTRI-2 N2-4, M5). One entry, shared by its fields.
+ */
+const ATHLETE_WEIGHT_CUT_PLAN_TIER: FieldTierEntry = {
+  tier: 'athlete_record',
+  enforcedBy: ['athleteWeightCutPlansNoReaderYet.test.ts#MAY_NAME_THE_TABLE'],
+  note:
+    'A coach-set weight-cut plan for one athlete: weigh-in, start and target weight, the weekly descent ceiling, and optional acute-loss and minimum-weight terms. '
+    + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its runner, its suite and this registry '
+    + 'names the table. The module and routes (plan PR N2-9a) go through requireRole and assertActorCanAccessAthlete and must name their gate here when they land. '
+    + 'Append-only; a change is a new row. Deleted with the athlete (ON DELETE CASCADE). OD-2026-12-19-001 (the owner built weight-cut plans into the app, set by coaches). '
+    + 'No exception_id and no youth path: until the owner answers Question 3 (NUTRI-2 section 3) the writer refuses every athlete under 18 or with no date of birth. '
+    + 'A parent reads none of it here.'
+};
+
+/**
  * The athlete's own food, fluid and tolerance notes for a gym day, pilot.athlete_intake_logs
  * (NUTRI-1 PR 6b). One entry, shared by its fields.
  */
@@ -290,12 +305,15 @@ const ATHLETE_INTAKE_LOG_TIER: FieldTierEntry = {
  */
 const NUTRITION_RECOVERY_GYM_RULE_TIER: FieldTierEntry = {
   tier: 'organization',
-  enforcedBy: ['nutritionRecoveryRulesNoReaderYet.test.ts#MAY_NAME_THE_TABLES'],
+  enforcedBy: [
+    'nutritionRecoveryRulesNoReaderYet.test.ts#MAY_NAME_THE_TABLES',
+    'nutritionRecoverySettings.ts#assertGymRole',
+  ],
   note:
     'A gym\'s default for one nutrition and recovery rule: enabled or not, a threshold, minimum days, whether the rule may draft a hold, its source and reason. '
-    + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its runner, its suite and this registry '
-    + 'names the table. The reader and writer (plan PR N2-6b) go through requireRole and assertActorCanAccessAthlete (or the caller\'s own organization) '
-    + 'and must name their gate here when they land. Append-only: the newest row (setting_seq) is in force; a change or switching a rule off is a new row. '
+    + 'READ AND WRITTEN ONLY BY nutritionRecoverySettings.ts (NUTRI-2 N2-6b): the guard named here fails if any other file names the table, except the alerts\' migration, runner and suite, which point a foreign key at it and read nothing. '
+    + 'Its gate is assertGymRole: an active coach, organization_admin or admin membership in this organization (a gym default has no athlete). One refusal message for every refusal; reached only through /api/pilot/coach/nutrition-recovery-rules (requireRole first). Athletes, guardians, volunteers, board and platform owner get nothing from it. '
+    + 'Append-only: the newest row (setting_seq) is in force; a change or switching a rule off is a new row. '
     + 'Coach-set (OD-2026-12-19-001: the owner built bands, alerts and readiness and hold inputs into the app); typing-slip bounds only, not policy. '
     + 'No parent read path: parents read none of a rule setting.'
 };
@@ -305,12 +323,15 @@ const NUTRITION_RECOVERY_GYM_RULE_TIER: FieldTierEntry = {
  */
 const NUTRITION_RECOVERY_ATHLETE_RULE_TIER: FieldTierEntry = {
   tier: 'athlete_record',
-  enforcedBy: ['nutritionRecoveryRulesNoReaderYet.test.ts#MAY_NAME_THE_TABLES'],
+  enforcedBy: [
+    'nutritionRecoveryRulesNoReaderYet.test.ts#MAY_NAME_THE_TABLES',
+    'athleteNutritionTargets.ts#assertTargetAccess',
+  ],
   note:
     'One athlete\'s override of a nutrition and recovery rule (the gym default, for this athlete): enabled or not, a threshold, minimum days, whether the rule may draft a hold, its source and reason. Deleted with the athlete (ON DELETE CASCADE). '
-    + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its runner, its suite and this registry '
-    + 'names the table. The reader and writer (plan PR N2-6b) go through requireRole and assertActorCanAccessAthlete (or the caller\'s own organization) '
-    + 'and must name their gate here when they land. Append-only: the newest row (setting_seq) is in force; a change or switching a rule off is a new row. '
+    + 'READ AND WRITTEN ONLY BY nutritionRecoverySettings.ts (NUTRI-2 N2-6b): the guard named here fails if any other file names the table, except the alerts\' migration, runner and suite, which point a foreign key at it and read nothing. '
+    + 'Its gate is assertTargetAccess (athleteNutritionTargets.ts): an active coach, organization_admin or admin membership in this organization plus assertActorCanAccessAthlete. One refusal message for every refusal; reached only through /api/pilot/coach/nutrition-recovery-rules (requireRole first). Athletes, guardians, volunteers, board and platform owner get nothing from it. '
+    + 'Append-only: the newest row (setting_seq) is in force; a change or switching a rule off is a new row. '
     + 'Coach-set (OD-2026-12-19-001: the owner built bands, alerts and readiness and hold inputs into the app); typing-slip bounds only, not policy. '
     + 'No parent read path: parents read none of a rule setting.'
 };
@@ -359,12 +380,16 @@ const ATHLETE_MEAL_PLAN_TIER: FieldTierEntry = {
  */
 const ATHLETE_SLEEP_TARGET_TIER: FieldTierEntry = {
   tier: 'athlete_record',
-  enforcedBy: ['nutritionTargetsNoReaderYet.test.ts#MAY_NAME_THE_SLEEP_TABLE'],
+  enforcedBy: [
+    'nutritionTargetsNoReaderYet.test.ts#MAY_NAME_THE_TARGET_AND_PLAN_TABLES',
+    'athleteNutritionTargets.ts#assertTargetAccess',
+  ],
   note:
     'A coach-set sleep target for one athlete as hours a night (min and max), with its source and reason. Health data of a possibly minor athlete. '
-    + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its runner, its suite and this registry '
-    + 'names the table. The reader and writer (plan PRs N2-6a and N2-6b) go through requireRole and assertActorCanAccessAthlete and must '
-    + 'name their gate here when they land; NO PARENT READ PATH: parents do not read a sleep target or sleep alerts (NUTRI-2 section 3; they do not read sleep hours, OD-2026-12-16-005 ruling 2). '
+    + 'READ AND WRITTEN ONLY BY athleteNutritionTargets.ts (NUTRI-2 N2-6b): the guard named here fails if any other file names the sleep-target table. '
+    + 'Its gate is assertTargetAccess: an active coach, organization_admin or admin membership in this organization plus assertActorCanAccessAthlete, one refusal message '
+    + 'for every refusal; reached only through /api/pilot/coach/athlete-nutrition-targets (requireRole first). Athletes, guardians, volunteers, board and platform owner get nothing from it. '
+    + 'NO PARENT READ PATH: parents do not read a sleep target or sleep alerts (NUTRI-2 section 3; they do not read sleep hours, OD-2026-12-16-005 ruling 2). '
     + 'Append-only: the newest row (the *_seq column) is in force; a change or a clear is a new row. Deleted with the athlete (ON DELETE CASCADE). '
     + 'Coach-set (OD-2026-12-19-001: the owner built targets into the app); typing-slip bounds only, not policy.'
 };
@@ -1047,6 +1072,18 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
   'athlete_intake_logs.tolerance_note': ATHLETE_INTAKE_LOG_TIER,
   'athlete_intake_logs.body_mass_coach_note': ATHLETE_INTAKE_LOG_TIER,
   'athlete_intake_logs.supersedes_intake_id': ATHLETE_INTAKE_LOG_TIER,
+  // Athlete weight-cut plans (NUTRI-2 N2-4). One rule per table.
+  'athlete_weight_cut_plans.weigh_in_at': ATHLETE_WEIGHT_CUT_PLAN_TIER,
+  'athlete_weight_cut_plans.start_on': ATHLETE_WEIGHT_CUT_PLAN_TIER,
+  'athlete_weight_cut_plans.start_weight_kg': ATHLETE_WEIGHT_CUT_PLAN_TIER,
+  'athlete_weight_cut_plans.target_weight_kg': ATHLETE_WEIGHT_CUT_PLAN_TIER,
+  'athlete_weight_cut_plans.descent_ceiling_pct_week': ATHLETE_WEIGHT_CUT_PLAN_TIER,
+  'athlete_weight_cut_plans.acute_loss_pct': ATHLETE_WEIGHT_CUT_PLAN_TIER,
+  'athlete_weight_cut_plans.acute_window_hours': ATHLETE_WEIGHT_CUT_PLAN_TIER,
+  'athlete_weight_cut_plans.minimum_weight_kg': ATHLETE_WEIGHT_CUT_PLAN_TIER,
+  'athlete_weight_cut_plans.minimum_weight_source': ATHLETE_WEIGHT_CUT_PLAN_TIER,
+  'athlete_weight_cut_plans.status': ATHLETE_WEIGHT_CUT_PLAN_TIER,
+  'athlete_weight_cut_plans.supersedes_plan_id': ATHLETE_WEIGHT_CUT_PLAN_TIER,
   // Athlete intake amounts and supplement doses (NUTRI-2 N2-3). One rule per table.
   'athlete_intake_amounts.logged_on': ATHLETE_INTAKE_AMOUNT_TIER,
   'athlete_intake_amounts.energy_kcal': ATHLETE_INTAKE_AMOUNT_TIER,
@@ -1311,6 +1348,8 @@ export const PUBLIC_SURFACE_FORBIDDEN_TABLES: readonly string[] = [
   'pilot.nutrition_recovery_rule_runs',
   // An athlete's own food, fluid and tolerance notes for a gym day (NUTRI-1 PR 6b).
   'pilot.athlete_intake_logs',
+  // A coach's weight-cut plan for one athlete (NUTRI-2 N2-4).
+  'pilot.athlete_weight_cut_plans',
   // Athlete intake amounts, supplement doses and coach dose ranges (NUTRI-2 N2-3).
   'pilot.athlete_intake_amounts',
   'pilot.athlete_supplement_dose_amounts',

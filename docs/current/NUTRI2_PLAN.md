@@ -507,7 +507,7 @@ lands, `PG_SUITE_DEPENDENCIES` for any new shared file.
 | Route (PROPOSED) | Who | What |
 |---|---|---|
 | `GET/POST /api/pilot/coach/athlete-nutrition-targets` | coach, org admin | read, set or clear targets and the meal plan; reason required |
-| `GET/POST /api/pilot/coach/athlete-sleep-target` | coach, org admin | read or set a per-athlete band |
+| `GET/POST /api/pilot/coach/athlete-sleep-target` | coach, org admin | read or set a per-athlete band. BUILT (N2-6b part 1) on the targets route instead: GET `/api/pilot/coach/athlete-nutrition-targets` also returns `sleep_target` (null = none set) and `sleep_target_history` (up to 30 rows, like the other histories); POST action `set_sleep_target`. Same gate and role list; no separate route |
 | `GET/POST /api/pilot/coach/nutrition-recovery-rules` | coach, org admin | gym defaults and per-athlete settings |
 | `GET/POST /api/pilot/athlete/intake-amounts` | athlete, own | log and correct a day's numbers |
 | `GET/POST /api/pilot/athlete/supplement-doses` | athlete, own | a numeric dose for one of their own entries; returns the dose check |

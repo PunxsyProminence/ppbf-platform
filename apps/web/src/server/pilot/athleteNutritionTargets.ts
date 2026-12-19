@@ -32,6 +32,11 @@ import { isMinor } from './wallDisplay';
  * rows before it are the record of who set what. No UPDATE, no DELETE. Each write records an audit event in the SAME transaction, ids only
  * (the value and the text stay in the tables), shadow_mirror false: whether a family sees a child's targets is not decided.
  *
+ * SLEEP TARGET (N2-6b, pilot.athlete_sleep_targets). A coach's band for one athlete in hours a night: BOTH min and max, or both null to clear (the table's own
+ * check). Each is 0 to 24 with at most one decimal place (numeric(3,1) would round a second one), min not above max, and a reason is required either way.
+ * The source key is always "coach". The row in force is the newest by target_seq unless it is a clear (then none). The module compares nothing with it: the
+ * age default, the 7-day average and any warning are the bands module's and the rules module's (N2-8a, N2-8b). Parents have no path to it (plan section 3).
+ *
  * WHO. Staff only: coach, organization_admin or admin, with an ACTIVE membership in this organization in one of those roles (not the
  * account's home role), for an athlete assertActorCanAccessAthlete lets them reach. Athletes, guardians, volunteers, board and platform
  * owner get nothing from this module (plan section 3: an athlete reads their own plan through the later athlete reader, a parent through
@@ -109,6 +114,25 @@ export interface MealPlanInput {
   endsOn: string | null;
 }
 
+export interface SleepTargetRow {
+  target_id: string;
+  athlete_id: string;
+  /** numeric(3,1) read back as a number; both null = cleared. */
+  min_hours: number | null;
+  max_hours: number | null;
+  source_key: string;
+  reason: string | null;
+  set_by_account_id: string;
+  set_by_role: NutritionTargetRole;
+  set_at: string;
+}
+
+export interface SleepTargetInput {
+  minHours: number | null;
+  maxHours: number | null;
+  reason: string;
+}
+
 export interface NutritionPlanReading {
   /** From pilot.athletes.dob at read time; an unknown date of birth reads as a minor. */
   athlete_is_minor: boolean;
@@ -124,12 +148,21 @@ export interface NutritionPlanReading {
   meal_plan_not_started: boolean;
   /** Newest first, the last 30 rows. */
   meal_plan_history: MealPlanRow[];
+  /** The newest sleep target, or null when none was written or the newest row cleared it ("No sleep target set: ask the coach"). */
+  sleep_target: SleepTargetRow | null;
+  /** Newest first, the last 30 rows. */
+  sleep_target_history: SleepTargetRow[];
 }
 
 const TARGET_FIELDS = `target_id, athlete_id, kind, value_min::float8 as value_min, value_max::float8 as value_max, method, source_key, reason,
   set_by_account_id, set_by_role, set_at`;
 const PLAN_FIELDS = `plan_id, athlete_id, plan_text, to_char(starts_on, 'YYYY-MM-DD') as starts_on, to_char(ends_on, 'YYYY-MM-DD') as ends_on,
   set_by_account_id, set_by_role, set_at`;
+
+const SLEEP_FIELDS = `target_id, athlete_id, min_hours::float8 as min_hours, max_hours::float8 as max_hours, source_key, reason,
+  set_by_account_id, set_by_role, set_at`;
+/** The source key stored for every sleep target (chosen here, never taken from the request). */
+export const SLEEP_SOURCE_KEY = 'coach';
 
 export function isNutritionTargetKind(value: unknown): value is NutritionTargetKind {
   return typeof value === 'string' && (NUTRITION_TARGET_KINDS as readonly string[]).includes(value);
@@ -168,6 +201,30 @@ export function nutritionTargetShapeError(input: NutritionTargetInput): string |
   return null;
 }
 
+/** True when this row actually sets a band; a cleared row does not. */
+export function isSleepTargetSet(row: SleepTargetRow | null): row is SleepTargetRow {
+  return row !== null && row.min_hours !== null && row.max_hours !== null;
+}
+
+/** The reason a sleep target input is refused, or null. Pure. Bounds are typing-slip bounds, never policy. */
+export function sleepTargetShapeError(input: SleepTargetInput): string | null {
+  const { minHours, maxHours } = input;
+  const bothNull = minHours === null && maxHours === null;
+  if (!bothNull) {
+    if (minHours === null || maxHours === null) return 'send both min_hours and max_hours, or both null to clear the sleep target';
+    for (const [label, value] of [['min_hours', minHours], ['max_hours', maxHours]] as const) {
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 24) return `${label} must be a number from 0 to 24`;
+      // numeric(3,1) would ROUND a second decimal place: a band the coach never typed. Refuse it instead.
+      if (Math.round(value * 10) / 10 !== value) return `${label} may have at most one decimal place`;
+    }
+    if (minHours > maxHours) return 'min_hours cannot be more than max_hours';
+  }
+  const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
+  if (reason.length === 0) return 'a reason is required';
+  if (reason.length > TARGET_REASON_MAX) return `reason must be ${TARGET_REASON_MAX} characters or fewer`;
+  return null;
+}
+
 function validIsoDate(text: unknown): text is string {
   if (typeof text !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
   const parsed = new Date(`${text}T00:00:00Z`);
@@ -189,7 +246,7 @@ export function mealPlanShapeError(input: MealPlanInput): string | null {
 }
 
 /** The actor's role HERE, from its active membership in this organization (not the account's home role). */
-async function targetRoleInOrganization(actor: ActorIdentity): Promise<NutritionTargetRole | null> {
+export async function targetRoleInOrganization(actor: ActorIdentity): Promise<NutritionTargetRole | null> {
   if (!(NUTRITION_TARGET_ROLES as readonly string[]).includes(actor.role)) return null;
   const membership = await queryOne<{ role: NutritionTargetRole }>(
     `select om.role
@@ -238,10 +295,10 @@ export function mealPlanTiming(plan: Pick<MealPlanRow, 'starts_on' | 'ends_on'> 
   return { ended: plan.ends_on !== null && plan.ends_on < today, notStarted: plan.starts_on > today };
 }
 
-/** Everything a coach screen needs for one athlete: the target in force per kind (null = none set), the meal plan in force, and the recent history. */
+/** Everything a coach screen needs for one athlete: the target in force per kind (null = none set), the meal plan and sleep target in force, and the recent history. */
 export async function readNutritionPlan(actor: ActorIdentity, athleteId: string, now: Date = new Date()): Promise<NutritionPlanReading> {
   await assertTargetAccess(actor, athleteId);
-  const [minor, current, history, plans] = await Promise.all([
+  const [minor, current, history, plans, sleep] = await Promise.all([
     athleteIsMinorHere(actor.organizationId, athleteId, now),
     query<NutritionTargetRow>(
       `select distinct on (kind) ${TARGET_FIELDS} from pilot.athlete_nutrition_targets
@@ -263,6 +320,13 @@ export async function readNutritionPlan(actor: ActorIdentity, athleteId: string,
         limit ${HISTORY_LIMIT}`,
       [actor.organizationId, athleteId],
     ),
+    query<SleepTargetRow>(
+      `select ${SLEEP_FIELDS} from pilot.athlete_sleep_targets
+        where organization_id = $1 and athlete_id = $2
+        order by target_seq desc
+        limit ${HISTORY_LIMIT}`,
+      [actor.organizationId, athleteId],
+    ),
   ]);
   const targets = Object.fromEntries(NUTRITION_TARGET_KINDS.map((kind) => [kind, null])) as Record<NutritionTargetKind, NutritionTargetRow | null>;
   for (const row of current) targets[row.kind] = isTargetSet(row) ? row : null;
@@ -277,6 +341,8 @@ export async function readNutritionPlan(actor: ActorIdentity, athleteId: string,
     meal_plan_ended: timing.ended,
     meal_plan_not_started: timing.notStarted,
     meal_plan_history: plans,
+    sleep_target: isSleepTargetSet(sleep[0] ?? null) ? sleep[0] : null,
+    sleep_target_history: sleep,
   };
 }
 
@@ -343,6 +409,37 @@ export async function setMealPlan(input: MealPlanInput & { actor: ActorIdentity;
       entity_type: 'athlete_meal_plan',
       entity_id: planId,
       details: { athlete_id: input.athleteId, withdrawn: text === null },
+      shadow_mirror: false,
+    }, client);
+    return row;
+  });
+}
+
+/** Records a sleep target for one athlete (or clears it: both hours null). Appends; the audit row is written on the same transaction. */
+export async function setSleepTarget(input: SleepTargetInput & { actor: ActorIdentity; athleteId: string }): Promise<SleepTargetRow> {
+  const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
+  const shapeError = sleepTargetShapeError({ ...input, reason });
+  if (shapeError) throw new ValidationError(shapeError, 'SLEEP_TARGET_INVALID');
+  const role = await assertTargetAccess(input.actor, input.athleteId);
+  const targetId = randomUUID();
+  return withTransaction(async (client) => {
+    const inserted = await client.query<SleepTargetRow>(
+      `insert into pilot.athlete_sleep_targets
+         (organization_id, target_id, athlete_id, min_hours, max_hours, source_key, reason, set_by_account_id, set_by_role, set_at)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
+       returning ${SLEEP_FIELDS}`,
+      [input.actor.organizationId, targetId, input.athleteId, input.minHours, input.maxHours, SLEEP_SOURCE_KEY, reason, input.actor.accountId, role],
+    );
+    const row = inserted.rows[0];
+    if (!row) throw new Error('Sleep target insert returned no row');
+    await writePilotAuditEvent({
+      event_type: 'create',
+      actor_account_id: input.actor.accountId,
+      actor_role: role,
+      organization_id: input.actor.organizationId,
+      entity_type: 'athlete_sleep_target',
+      entity_id: targetId,
+      details: { athlete_id: input.athleteId, cleared: input.minHours === null && input.maxHours === null },
       shadow_mirror: false,
     }, client);
     return row;
