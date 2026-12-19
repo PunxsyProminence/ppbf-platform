@@ -144,6 +144,20 @@ export async function readDoseRanges(actor: ActorIdentity, athleteId: string): P
 }
 
 /**
+ * The ranges in force for one athlete, for the dose check (NUTRI-2 N2-7 part c2). NO gate of its own: the caller has already run its route's gate
+ * (the athlete's own sign-in for the athlete route, assertTargetAccess for staff). Only the range in force per pick, never the history or the reasons.
+ */
+export async function readDoseRangesInForce(organizationId: string, athleteId: string): Promise<DoseRangeRow[]> {
+  const rows = await query<DoseRangeRow>(
+    `select ${FIELDS} from pilot.athlete_supplement_dose_ranges
+      where organization_id = $1 and athlete_id = $2
+      order by range_seq desc`,
+    [organizationId, athleteId],
+  );
+  return rangesInForce(rows);
+}
+
+/**
  * Records a range for one athlete and one pick (or clears it: all four values null). A COACH only. Appends; never edits a past row. The audit row is
  * written on the same transaction. Returns the row written.
  */

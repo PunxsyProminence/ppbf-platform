@@ -2,13 +2,14 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { requireRole } from '@/src/server/pilot/access';
 import { correctDoseAmountAsCoach, listDoseAmountsAsStaff, parseDoseAmountBody } from '@/src/server/pilot/athleteDoseAmounts';
+import { withDoseChecksSoft } from '@/src/server/pilot/athleteDoseCheck';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 
 export const runtime = 'nodejs';
 
 // Staff read and coach correction of ONE athlete's supplement dose amounts (NUTRI-2 N2-7 part b; docs/current/NUTRI2_PLAN.md sections 3 and 4.2).
-// The athlete's own route (/api/pilot/athlete/supplement-doses) is self only; this is the separate staff surface. No dose check yet (part c).
+// The athlete's own route (/api/pilot/athlete/supplement-doses) is self only; this is the separate staff surface. Each dose carries the same `check` (athleteDoseCheck.ts); it only warns.
 //
 // TWO GATES, IN ORDER, BEFORE ANY READ OR WRITE: requireRole here, then assertTargetAccess inside the module's staff functions (an ACTIVE
 // membership as coach, organization admin or admin in the caller's gym, then any live athlete of that gym; another gym, a deleted athlete, an
@@ -35,7 +36,8 @@ export async function GET(request: NextRequest) {
     if (!athleteId) throw new ValidationError('Missing athlete_id.');
 
     const list = await listDoseAmountsAsStaff(principal, athleteId);
-    return NextResponse.json({ doses: list.doses, more: list.more }, { headers: NO_STORE });
+    const checked = await withDoseChecksSoft(principal.organizationId, athleteId, list.doses);
+    return NextResponse.json({ doses: checked.doses, long_road: checked.long_road, more: list.more }, { headers: NO_STORE });
   } catch (error) {
     return jsonError(error);
   }
@@ -56,7 +58,8 @@ export async function POST(request: NextRequest) {
     const parsed = parseDoseAmountBody(body);
     if (!parsed.ok) throw new ValidationError(parsed.error, 'ATHLETE_SUPPLEMENT_DOSE_INVALID');
     const row = await correctDoseAmountAsCoach(principal, athleteId, parsed.useId, parsed.values);
-    return NextResponse.json({ dose: row }, { headers: NO_STORE });
+    const checked = await withDoseChecksSoft(principal.organizationId, athleteId, [row]);
+    return NextResponse.json({ dose: checked.doses[0], long_road: checked.long_road }, { headers: NO_STORE });
   } catch (error) {
     return jsonError(error);
   }

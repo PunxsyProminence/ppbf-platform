@@ -19212,7 +19212,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "The dose in force for each of the athlete's current supplement entries (NUTRI-2 N2-7 part b, pilot.athlete_supplement_dose_amounts): amount, unit, per dose or day, split, with who wrote it (athlete or staff). A dose typed for an older version of an entry still applies to the corrected entry. Self only: the athlete id comes from the sign-in, never the request (athleteDoseAmounts.ts). As stored; nothing compared or derived (the dose check is part c).",
+    "notes": "The dose in force for each of the athlete's current supplement entries (NUTRI-2 N2-7 part b, pilot.athlete_supplement_dose_amounts): amount, unit, per dose or day, split, with who wrote it (athlete or staff). A dose typed for an older version of an entry still applies to the corrected entry. Self only: the athlete id comes from the sign-in, never the request (athleteDoseAmounts.ts). Each dose carries a `check` (athleteDoseCheck.ts: the coach's range in force, else the Long Road for an adult; never a Long Road number for a minor) and the response carries `long_road` (available, or a reason code, no content); a check only warns.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -19240,7 +19240,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Sets the dose for one of the athlete's own current supplement entries ({use_id, amount, unit, per, split}, all required): a first row, or a new row replacing the one in force (the original stays). Amount is typing-slip bounded (0 to 100000, three decimals); unit and per are the table's closed lists. athlete_id and organization_id are never taken from the body. An entry that is not theirs is a 404; an entry already corrected, or a racing write, is a 409. One audit row by ids only, shadow_mirror false. Never blocks a log: nothing is compared.",
+    "notes": "Sets the dose for one of the athlete's own current supplement entries ({use_id, amount, unit, per, split}, all required): a first row, or a new row replacing the one in force (the original stays). Amount is typing-slip bounded (0 to 100000, three decimals); unit and per are the table's closed lists. athlete_id and organization_id are never taken from the body. An entry that is not theirs is a 404; an entry already corrected, or a racing write, is a 409. One audit row by ids only, shadow_mirror false. Never blocks a log: the response carries the dose's check, a warning in words if outside a range. The response carries each dose's `check` (athleteDoseCheck.ts) and `long_road` (available, or a reason code); a check only warns.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -19498,7 +19498,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Staff read of the doses in force for one athlete's current supplement entries (NUTRI-2 N2-7 part b, pilot.athlete_supplement_dose_amounts), with who wrote each (athlete or staff, for \"Corrected by your coach\"); nothing derived. The data gate is assertTargetAccess (an active staff membership checked again at the data, then the athlete); the session already drops an ended membership.",
+    "notes": "Staff read of the doses in force for one athlete's current supplement entries (NUTRI-2 N2-7 part b, pilot.athlete_supplement_dose_amounts), with who wrote each (athlete or staff, for \"Corrected by your coach\"); nothing derived. The data gate is assertTargetAccess (an active staff membership checked again at the data, then the athlete); the session already drops an ended membership. The response carries each dose's `check` (athleteDoseCheck.ts) and `long_road` (available, or a reason code); a check only warns.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -19525,7 +19525,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "A COACH corrects the dose in force for one of the athlete's current supplement entries with a new row, the original kept (use_id plus the whole dose). The organization admin and admin do not correct, and a coach never creates an entry's first dose (400). A replaced entry is a 409, an entry that is not this athlete's a 404. One audit row by ids only, shadow_mirror false.",
+    "notes": "A COACH corrects the dose in force for one of the athlete's current supplement entries with a new row, the original kept (use_id plus the whole dose). The organization admin and admin do not correct, and a coach never creates an entry's first dose (400). A replaced entry is a 409, an entry that is not this athlete's a 404. One audit row by ids only, shadow_mirror false. The response carries each dose's `check` (athleteDoseCheck.ts) and `long_road` (available, or a reason code); a check only warns.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

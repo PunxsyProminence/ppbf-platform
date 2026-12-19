@@ -24,7 +24,7 @@ const SOURCE = /\.(?:[cm]?[jt]sx?|sql|ps1|py|sh|ya?ml)$/;
 const TABLE = /athlete_(?:supplement_uses|intake_logs)\b/;
 
 /** The list as this guard was first written (NUTRI-1 PR 6a and 6b, no reader). Widening it must also change the claim. */
-const AS_WRITTEN = 15;
+const AS_WRITTEN = 16;
 
 /** The only files that may name the tables. */
 export const MAY_NAME_THE_TABLES = new Set([
@@ -41,6 +41,8 @@ export const MAY_NAME_THE_TABLES = new Set([
   // NUTRI-2 N2-7 part b: the dose-amounts module reads athlete_supplement_uses to find an entry's current version and its chain; it reads no words column, and its suite drives it.
   'apps/web/src/server/pilot/athleteDoseAmounts.ts',
   'apps/web/src/server/pilot/athleteDoseAmountsRoutes.pg.test.ts',
+  // N2-7 part c2: the dose check reads an entry's long_road_pick and dates (never its words) to find the range it is compared with.
+  'apps/web/src/server/pilot/athleteDoseCheck.ts',
   // NUTRI-1 PR 7: the one reader and writer of both tables, and its real-database suite.
   'apps/web/src/server/pilot/athleteNutritionLogs.ts',
   'apps/web/src/server/pilot/athleteNutritionLogRoutes.pg.test.ts',

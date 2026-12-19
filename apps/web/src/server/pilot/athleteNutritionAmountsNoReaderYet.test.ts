@@ -42,6 +42,10 @@ export const MAY_IMPORT_THE_DOSE_AMOUNTS_MODULE = new Set([
   'apps/web/app/api/pilot/athlete/supplement-doses/route.ts',
   'apps/web/app/api/pilot/coach/athlete-supplement-doses/route.ts',
   'apps/web/src/server/pilot/athleteDoseAmounts.test.ts',
+  // N2-7 part c2: the dose check takes the dose row's type from here (a type-only import).
+  'apps/web/src/server/pilot/athleteDoseCheck.ts',
+  // Its fail-soft unit test builds a dose row, a type taken from the module.
+  'apps/web/src/server/pilot/athleteDoseCheckSoft.test.ts',
   // Names the module's path as a string in its list of files that may import the targets module; imports nothing from it.
   'apps/web/src/server/pilot/nutritionTargetsNoReaderYet.test.ts',
   // Names the module's path as a string in its list of files that may name the supplement-uses table; imports nothing from it.
@@ -83,12 +87,18 @@ export const MAY_NAME_THE_RANGE_TABLE = new Set([
   'apps/web/src/server/pilot/profileIdentity.privacy.test.ts',
   'apps/web/src/server/pilot/athleteDoseRanges.ts',
   'apps/web/src/server/pilot/athleteDoseRangesRoutes.pg.test.ts',
+  // N2-7 part c2: this suite seeds a coach range directly to prove the dose check reads it.
+  'apps/web/src/server/pilot/athleteDoseAmountsRoutes.pg.test.ts',
 ]);
 
 /** The only files that may import athleteDoseRanges.ts (NUTRI-2 N2-6b part 3): the one gated coach route and the module's own unit test. N2-7 widens it on purpose. */
 export const MAY_IMPORT_THE_RANGES_MODULE = new Set([
   'apps/web/app/api/pilot/coach/athlete-dose-ranges/route.ts',
   'apps/web/src/server/pilot/athleteDoseRanges.test.ts',
+  // N2-7 part c2: the dose check reads the ranges in force through readDoseRangesInForce, after its caller's own gate.
+  'apps/web/src/server/pilot/athleteDoseCheck.ts',
+  // Its unit test builds a range row, a type taken from the module.
+  'apps/web/src/server/pilot/athleteDoseCheck.test.ts',
   // Names the module's path as a string in its importer list; imports nothing from it.
   'apps/web/src/server/pilot/nutritionTargetsNoReaderYet.test.ts',
 ]);
