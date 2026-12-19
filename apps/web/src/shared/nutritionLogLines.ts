@@ -44,3 +44,42 @@ export const correctedByCoachLine = (date: string): string => `Corrected by your
 export const SEE_WHAT_YOU_WROTE_LABEL = 'See what you wrote';
 export const HIDE_WHAT_YOU_WROTE_LABEL = 'Hide what you wrote';
 export const WHAT_YOU_WROTE_HEADING = 'What you wrote';
+
+// ---- The Supplements part of the card (NUTRI-1 PR 9, lane S2b; NUTRI1_PLAN 4.3). PLAN = the plan's own words; PROPOSED = approved by App Overwatch 2026-12-19 as PROPOSED. ----
+
+/** PLAN (4.3, "Supplements"): the part's heading, its empty state and the buttons. */
+export const SUPPLEMENTS_HEADING = 'Supplements';
+export const NO_SUPPLEMENTS_LINE = 'No supplements logged';
+export const ADD_LABEL = 'Add';
+
+/** PLAN (4.3): the form's labels, in the plan's order. */
+export const PICK_LABEL = 'Choose from the Long Road list (optional)';
+export const PRODUCT_LABEL = 'Product';
+export const DOSE_LABEL = 'Dose';
+export const WHEN_LABEL = 'When';
+export const BATCH_LABEL = 'Batch number';
+export const STARTED_LABEL = 'Started on';
+export const ENDED_LABEL = 'Ended on';
+export const SUPPLEMENT_NOTE_LABEL = 'Note';
+
+/** PLAN (4.3): the Long Road dose beside the box, with its source named, and the one-tap copy. Shown for every athlete the same way (App Overwatch 2026-12-19: OD-2026-12-16-005 Q3(b), OD-2026-12-19-001). */
+export const LONG_ROAD_DOSE_LINE = 'Long Road dose (information). Source: LR-160';
+export const USE_THIS_DOSE_LABEL = 'Use this dose';
+
+/** PROPOSED (App Overwatch 2026-12-19, S1): said for every reason the chart cannot be read; the reason code is never shown to the athlete. */
+export const CHART_UNAVAILABLE_LINE = 'The Long Road supplement chart isn\'t available right now. Ask your coach.';
+
+/** PLAN (4.3 item 4: "before, during, after training, or other"): the four choices. A blank choice reads "Not reported". */
+export const TIMING_LABELS = {
+  before: 'Before training',
+  during: 'During training',
+  after: 'After training',
+  other: 'Other',
+} as const;
+
+/** PROPOSED (the food log's own states, reused). */
+export const SUPPLEMENTS_LOADING_LINE = 'Loading your supplements…';
+export const SUPPLEMENTS_LOAD_FAILED_LINE = 'Couldn\'t load your supplements.';
+
+/** PROPOSED (lane B finding): said when the entry being fixed was changed again and can no longer be found to correct: the typed words stay on screen, Save is off, and the athlete closes the form and presses Fix on the entry as it shows now. */
+export const ENTRY_CHANGED_AGAIN_LINE = 'This entry changed again. Close this and press Fix on it as it shows now. What you typed stays here until you close it.';

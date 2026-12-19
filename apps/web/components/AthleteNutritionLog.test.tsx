@@ -93,17 +93,23 @@ test('with nothing saved today: the log shows, the five boxes then the note then
   expect(screen.queryByRole('button', { name: FIX_LABEL })).toBeNull();
 });
 
-test('the "who can see this" line: for an athlete not known to be an adult, once above the log and once directly under the body-mass note; never for an adult', async () => {
-  routes([]);
+test('the "who can see this" line: for an athlete not known to be an adult, once above the log, once directly under the body-mass note and once above the Supplements part; never for an adult', async () => {
+  fetchMock.mockImplementation(async (url: string) => {
+    if (String(url).includes('/supplements')) return respond(200, { entries: [], more: false });
+    if (String(url).includes('/nutrition-information')) return respond(500, {});
+    return respond(200, { days: [], more: false });
+  });
   const youth = await ready(<AthleteNutritionLog isAdult={false} />);
+  await screen.findByTestId('supplements-part');
   const lines = youth.container.querySelectorAll('[data-seen-by-line]');
-  expect([...lines].map((line) => line.getAttribute('data-seen-by-line'))).toEqual(['food_log', 'body_mass_note']);
+  expect([...lines].map((line) => line.getAttribute('data-seen-by-line'))).toEqual(['food_log', 'body_mass_note', 'supplements']);
   for (const line of lines) expect(line.textContent).toBe(RECOVERY_SEEN_BY_CARD_LINE);
   // The second sits in the same block as the body-mass note's box, right after it.
   const noteBlock = screen.getByLabelText(BODY_MASS_NOTE_LABEL).closest('div') as HTMLElement;
   expect(within(noteBlock).getByText(RECOVERY_SEEN_BY_CARD_LINE)).toBeTruthy();
   youth.unmount();
   const adult = await ready(<AthleteNutritionLog isAdult />);
+  await screen.findByTestId('supplements-part');
   expect(adult.container.querySelectorAll('[data-seen-by-line]')).toHaveLength(0);
 });
 
