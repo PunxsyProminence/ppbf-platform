@@ -41,6 +41,7 @@ export const MAY_USE_THE_LOADER = new Set([
 const HOLD_THE_LOADER_PATH = new Set([
   ...MAY_USE_THE_LOADER,
   'apps/web/src/server/pilot/athleteNutritionAmountsNoReaderYet.test.ts',
+  'apps/web/src/server/pilot/athleteNutritionLogsNoReaderYet.test.ts',
   'apps/web/src/server/pilot/athleteSessionLogsNoReaderYet.test.ts',
   'apps/web/src/server/pilot/nutriRecoveryCheckInGuard.test.ts',
   'apps/web/src/server/pilot/nutritionRecoveryRulesNoReaderYet.test.ts',
