@@ -175,11 +175,11 @@ describe('the promoted denylists are pinned exactly', () => {
       'pilot.athlete_rest_marks',
       // An athlete's own after-training log: quality and their own words (NUTRI-1 PR 3).
       'pilot.athlete_session_logs',
+      // A coach-set sleep target for one athlete (NUTRI-2 N2-1).
+      'pilot.athlete_sleep_targets',
       // The amount an athlete typed for a supplement use, and a coach's dose range for one athlete (NUTRI-2 N2-3).
       'pilot.athlete_supplement_dose_amounts',
       'pilot.athlete_supplement_dose_ranges',
-      // A coach-set sleep target for one athlete (NUTRI-2 N2-1).
-      'pilot.athlete_sleep_targets',
       // An athlete's own supplement entries, in their own words (NUTRI-1 PR 6a).
       'pilot.athlete_supplement_uses',
       // Who marked a family's barrier report handled, and when (COACHNEED-1, 23B-F5). Staff only.
