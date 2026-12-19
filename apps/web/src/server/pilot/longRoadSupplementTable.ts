@@ -1,5 +1,5 @@
 import { query } from './db';
-import { type LongRoadCell, type LongRoadRule, parseLongRoadTable } from './longRoadDoseRule';
+import { type LongRoadCell, type LongRoadRule, normaliseLongRoadPick, parseLongRoadTable } from './longRoadDoseRule';
 
 /**
  * The Long Road's supplement table, read at run time for the dose check (lane NUTRI-2, N2-7 part c1; docs/current/NUTRI2_PLAN.md section 2.5).
@@ -71,6 +71,8 @@ export function longRoadRulesFrom(detailsList: readonly unknown[]): LongRoadRule
     return { available: false, reason: 'malformed_table' };
   }
   if (rules.length === 0) return { available: false, reason: 'no_numeric_rows' };
+  // Two numeric rows for the same supplement: matchLongRoadPick takes the first, so the dose check would use a number nobody can vouch for. Ambiguous, not guessed.
+  if (new Set(rules.map((rule) => normaliseLongRoadPick(rule.supplement))).size !== rules.length) return { available: false, reason: 'ambiguous_table' };
   return { available: true, rules };
 }
 

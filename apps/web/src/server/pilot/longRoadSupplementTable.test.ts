@@ -39,6 +39,9 @@ describe('longRoadRulesFrom fails closed', () => {
     // A Dosing cell with a number the parser cannot read poisons the whole table, not just its row (the parser throws).
     expect(reason([table([...GOOD, { Supplement: 'New thing', Dosing: 'Take 12 or so' }])])).toBe('malformed_table');
     expect(reason([table([...GOOD, { Supplement: 'Odd', Dosing: '6–3 g/day' }])])).toBe('malformed_table');
+    // The same supplement twice (any spelling that matches as a pick) with different numbers: the first would win silently, so none is used.
+    expect(reason([table([...GOOD, { Supplement: 'caffeine ', Dosing: '1–2 mg/kg, 45–60 min pre-competition' }])])).toBe('ambiguous_table');
+    expect(reason([table([...GOOD, { Supplement: 'CAFFEINE', Dosing: '3–6 mg/kg, 45–60 min pre-competition' }])])).toBe('ambiguous_table');
     // A table that parses to no numeric row gives nothing to check against.
     expect(reason([table([{ Supplement: 'Vitamin D', Dosing: 'Per blood results' }])])).toBe('no_numeric_rows');
     expect(reason([table([])])).toBe('no_supplement_table');
