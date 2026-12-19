@@ -43,6 +43,14 @@ export const MAY_NAME_THE_TARGET_AND_PLAN_TABLES = new Set([
   'apps/web/src/server/pilot/athleteNutritionTargetRoutes.pg.test.ts',
 ]);
 
+/** The only files that may import athleteNutritionTargets.ts (NUTRI-2 N2-6a): the one gated coach route and the module's own unit test. N2-8a and N2-10 widen it on purpose. */
+export const MAY_IMPORT_THE_TARGETS_MODULE = new Set([
+  'apps/web/app/api/pilot/coach/athlete-nutrition-targets/route.ts',
+  'apps/web/src/server/pilot/athleteNutritionTargets.test.ts',
+]);
+// Any quote style, an optional source extension: relative, the @/ alias, require, jest.mock, import().
+const MODULE_IMPORT = /['"`][^'"`\n]*\/athleteNutritionTargets(?:\.[cm]?[jt]sx?)?['"`]/;
+
 function sourceFiles(dir: string, out: string[] = []): string[] {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (entry.isDirectory()) {
@@ -75,6 +83,14 @@ describe('the NUTRI-2 target tables have only the readers the registry names', (
     expect([...MAY_NAME_THE_TARGET_AND_PLAN_TABLES].filter((file) => !found.includes(file))).toEqual([]);
     // The route and every other reader reach the tables only through the module: no route, board, export or job names them.
     expect(found.filter((file) => file.includes('/app/') || file.startsWith('apps/web/app/'))).toEqual([]);
+  });
+
+  it('the module is imported only by the one coach route and its own unit test', () => {
+    const importing = files
+      .filter((file) => file !== 'apps/web/src/server/pilot/nutritionTargetsNoReaderYet.test.ts')
+      .filter((file) => MODULE_IMPORT.test(fs.readFileSync(path.join(REPO_ROOT, file), 'utf8')));
+    expect(importing.filter((file) => !MAY_IMPORT_THE_TARGETS_MODULE.has(file))).toEqual([]);
+    expect([...MAY_IMPORT_THE_TARGETS_MODULE].filter((file) => !importing.includes(file))).toEqual([]);
   });
 
   it('the registry rests on the right guard for each table', () => {

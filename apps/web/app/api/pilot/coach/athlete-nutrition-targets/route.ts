@@ -25,7 +25,7 @@ export const dynamic = 'force-dynamic';
  * A coach's nutrition targets and meal plan for one athlete (NUTRI-2 N2-6a, OD-2026-12-19-001).
  *
  *   GET  ?athlete_id=   whether the athlete is a minor (dob rule), the target in force per kind (null = no target set), the target history,
- *                       the meal plan in force (null = none or withdrawn) with whether its end date has passed, and the plan history
+ *                       the meal plan in force (null = none or withdrawn) with whether its end date has passed or its start date is still ahead, and the plan history
  *   POST { action: 'set_target', athlete_id, kind, value_min, value_max, method, reason }
  *                       records a new target of ONE kind; both values null clears it. Both values must be PRESENT (null for none), so a
  *                       partial or stale client can never clear a target by accident; a reason is required either way.
@@ -104,6 +104,7 @@ export async function GET(request: NextRequest) {
         target_history: targetHistory,
         meal_plan: mealPlan,
         meal_plan_ended: reading.meal_plan_ended,
+        meal_plan_not_started: reading.meal_plan_not_started,
         meal_plan_history: planHistory,
       },
       { headers: { 'Cache-Control': 'no-store' } },

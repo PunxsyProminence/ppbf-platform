@@ -22,8 +22,9 @@ import { isMinor } from './wallDisplay';
  * request: coach_entered stores "coach", equation_helper stores "S6".
  *
  * MEAL PLAN. Text a coach wrote (1 to 4000 characters), with a start date and an optional end date. A null text withdraws the plan (the row
- * keeps the dates of the plan it withdraws). The plan in force is the newest row by plan_seq with text; a plan whose end date has passed
- * is reported as ended, with its dates, and is not hidden. The table has no reason column, so a plan carries none.
+ * keeps the dates of the plan it withdraws). The plan in force is the newest row by plan_seq, unless that row is a withdrawal (then none); a plan whose end date has
+ * passed is reported as ended, and one whose start date is still ahead as not started, each with its dates, and neither is hidden (the newest row wins
+ * the moment it is written: a coach who wants the next plan to begin later writes it then). The table has no reason column, so a plan carries none.
  *
  * APPEND-ONLY. Every set, change, clear or withdrawal inserts a row; the newest row per (athlete, kind) or per athlete is in force and the
  * rows before it are the record of who set what. No UPDATE, no DELETE. Each write records an audit event in the SAME transaction, ids only
@@ -117,6 +118,8 @@ export interface NutritionPlanReading {
   meal_plan: MealPlanRow | null;
   /** True when that plan's end date is before today (UTC date of `now`): shown with its dates, not hidden. A display convenience, not a gate. */
   meal_plan_ended: boolean;
+  /** True when that plan's start date is after today (UTC date of `now`): the newest plan wins as soon as it is written, so a plan written ahead of time shows as not started. */
+  meal_plan_not_started: boolean;
   /** Newest first, the last 30 rows. */
   meal_plan_history: MealPlanRow[];
 }
@@ -260,6 +263,7 @@ export async function readNutritionPlan(actor: ActorIdentity, athleteId: string,
     target_history: history,
     meal_plan: mealPlan,
     meal_plan_ended: mealPlan !== null && mealPlan.ends_on !== null && mealPlan.ends_on < today,
+    meal_plan_not_started: mealPlan !== null && mealPlan.starts_on > today,
     meal_plan_history: plans,
   };
 }

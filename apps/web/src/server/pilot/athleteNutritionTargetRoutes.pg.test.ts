@@ -401,11 +401,15 @@ describe('the coach route for nutrition targets and the meal plan', () => {
     // A plan whose end date has passed is still shown, with its dates, and flagged as ended.
     await setPlan(COACH, ATHLETE_A, { plan_text: 'Old camp plan', starts_on: '2020-01-01', ends_on: '2020-02-01' });
     expect((await get(COACH, ATHLETE_A)).body).toMatchObject({ meal_plan: { plan_text: 'Old camp plan', ends_on: '2020-02-01' }, meal_plan_ended: true });
+    // A plan written ahead of time is the newest, so it is reported as not started (with its dates), not hidden.
+    await setPlan(COACH, ATHLETE_A, { plan_text: 'Next camp plan', starts_on: '2099-06-01', ends_on: null });
+    expect((await get(COACH, ATHLETE_A)).body).toMatchObject({ meal_plan: { plan_text: 'Next camp plan', starts_on: '2099-06-01' }, meal_plan_not_started: true, meal_plan_ended: false });
+    await setPlan(COACH, ATHLETE_A, { plan_text: 'Old camp plan', starts_on: '2020-01-01', ends_on: '2020-02-01' });
     // Withdrawing writes a row with no text and the withdrawn plan's dates; nothing is then in force.
     const withdrawn = await setPlan(COACH, ATHLETE_A, { plan_text: null, starts_on: '2020-01-01', ends_on: '2020-02-01' });
     expect(withdrawn.body).toMatchObject({ ok: true, meal_plan: null, written: { plan_text: null, starts_on: '2020-01-01' } });
     expect((await get(COACH, ATHLETE_A)).body).toMatchObject({ meal_plan: null, meal_plan_ended: false });
-    expect(await count('athlete_meal_plans')).toBe(4);
+    expect(await count('athlete_meal_plans')).toBe(6);
     // Refusals.
     const bad: Array<[string, Record<string, unknown>]> = [
       ['no start', { starts_on: undefined }], ['bad start', { starts_on: '2026-02-30' }], ['end before start', { ends_on: '2026-12-01' }], ['empty text', { plan_text: '  ' }],
@@ -416,7 +420,7 @@ describe('the coach route for nutrition targets and the meal plan', () => {
       for (const key of Object.keys(body)) if (body[key] === undefined) delete body[key];
       expect({ label, status: (await post(COACH, body)).status }).toEqual({ label, status: 400 });
     }
-    expect(await count('athlete_meal_plans')).toBe(4);
+    expect(await count('athlete_meal_plans')).toBe(6);
   });
 
   test('each write records an audit row naming the actor, in the same transaction, with ids only', async () => {
