@@ -11,6 +11,7 @@ import {
   EARLIER_DAYS_HEADING,
   FIX_LABEL,
   FOOD_LOG_HEADING,
+  HIDE_WHAT_YOU_WROTE_LABEL,
   INTAKE_BOX_KEYS,
   INTAKE_BOX_LABELS,
   LOADING_LINE,
@@ -22,7 +23,10 @@ import {
   SAVE_FAILED_LINE,
   SAVE_LABEL,
   SAVING_LABEL,
+  SEE_WHAT_YOU_WROTE_LABEL,
   TRY_AGAIN_LABEL,
+  WHAT_YOU_WROTE_HEADING,
+  correctedByCoachLine,
   type IntakeBoxKey,
 } from '@/src/shared/nutritionLogLines';
 import { RECOVERY_SEEN_BY_CARD_LINE } from '@/src/shared/recoverySeenByLines';
@@ -44,15 +48,23 @@ import { useRereadOnReturn } from './useRereadOnReturn';
 // NOTHING IS SHOWN AS SAVED UNTIL THE SERVER SAYS SO. A late answer for an older read is dropped (useRereadOnReturn aborts the one before it and the panel checks the
 // signal), a failed first read says so with "Try again" and no form that could save over unseen data, and a failed save keeps what was typed.
 
-interface IntakeDay {
-  intake_id: string;
-  logged_on: string;
+interface IntakeWords {
   intake_before: string | null;
   intake_during: string | null;
   intake_after: string | null;
   hydration_note: string | null;
   tolerance_note: string | null;
   body_mass_coach_note: string | null;
+}
+
+interface IntakeDay extends IntakeWords {
+  intake_id: string;
+  logged_on: string;
+  /** Who wrote the current row (NUTRI-2 plan 2.7). The server always says; a row that does not say is refused, never guessed as the athlete's own. */
+  written_by: 'athlete' | 'staff';
+  written_at: string;
+  /** For a staff-written row: the athlete's own latest earlier words, when there are any. */
+  athlete_version: IntakeWords | null;
 }
 
 type Fields = Record<IntakeBoxKey | 'body_mass_coach_note', string>;
@@ -78,16 +90,35 @@ function asIntakeDay(value: unknown): IntakeDay | null {
   for (const key of [...INTAKE_BOX_KEYS, 'body_mass_coach_note']) {
     if (row[key] !== undefined && !isText(row[key])) return null;
   }
-  const text = (key: string): string | null => (typeof row[key] === 'string' ? (row[key] as string) : null);
+  if (row.written_by !== 'athlete' && row.written_by !== 'staff') return null;
+  if (typeof row.written_at !== 'string' && !(row.written_at instanceof Date)) return null;
+  const wordsOf = (source: Record<string, unknown>): IntakeWords => {
+    const text = (key: string): string | null => (typeof source[key] === 'string' ? (source[key] as string) : null);
+    return {
+      intake_before: text('intake_before'),
+      intake_during: text('intake_during'),
+      intake_after: text('intake_after'),
+      hydration_note: text('hydration_note'),
+      tolerance_note: text('tolerance_note'),
+      body_mass_coach_note: text('body_mass_coach_note'),
+    };
+  };
+  let athleteVersion: IntakeWords | null = null;
+  if (row.athlete_version !== null && row.athlete_version !== undefined) {
+    if (typeof row.athlete_version !== 'object') return null;
+    const version = row.athlete_version as Record<string, unknown>;
+    for (const key of [...INTAKE_BOX_KEYS, 'body_mass_coach_note']) {
+      if (version[key] !== undefined && !isText(version[key])) return null;
+    }
+    athleteVersion = wordsOf(version);
+  }
   return {
     intake_id: row.intake_id,
     logged_on: row.logged_on,
-    intake_before: text('intake_before'),
-    intake_during: text('intake_during'),
-    intake_after: text('intake_after'),
-    hydration_note: text('hydration_note'),
-    tolerance_note: text('tolerance_note'),
-    body_mass_coach_note: text('body_mass_coach_note'),
+    ...wordsOf(row),
+    written_by: row.written_by,
+    written_at: String(row.written_at),
+    athlete_version: row.written_by === 'staff' ? athleteVersion : null,
   };
 }
 
@@ -102,17 +133,46 @@ function fieldsOf(day: IntakeDay): Fields {
   };
 }
 
-function SavedDay({ day }: { day: IntakeDay }) {
+function Words({ words }: { words: IntakeWords }) {
   return (
     <div className="space-y-[var(--s2)]">
       {INTAKE_BOX_KEYS.map((key) => (
         <p key={key} className="t-data" style={{ fontSize: 'var(--t-md)' }}>
-          {INTAKE_BOX_LABELS[key]}: {day[key] ?? NOT_REPORTED}
+          {INTAKE_BOX_LABELS[key]}: {words[key] ?? NOT_REPORTED}
         </p>
       ))}
       <p className="t-data" style={{ fontSize: 'var(--t-md)' }}>
-        {BODY_MASS_NOTE_LABEL}: {day.body_mass_coach_note ?? NOT_REPORTED}
+        {BODY_MASS_NOTE_LABEL}: {words.body_mass_coach_note ?? NOT_REPORTED}
       </p>
+    </div>
+  );
+}
+
+/** A saved day. When a coach wrote the current row it says so (plan 2.7), and "See what you wrote" opens the athlete's own earlier words when there are any. */
+function SavedDay({ day }: { day: IntakeDay }) {
+  const [showOwn, setShowOwn] = useState(false);
+  const wroteOn = day.written_by === 'staff' ? gymDayIso(new Date(day.written_at)) : null;
+  return (
+    <div className="space-y-[var(--s2)]">
+      {day.written_by === 'staff' ? (
+        <p className="t-label" data-testid="corrected-by-coach">
+          {correctedByCoachLine(formatGymDateNumeric(wroteOn ?? '') ?? wroteOn ?? '')}
+        </p>
+      ) : null}
+      <Words words={day} />
+      {day.written_by === 'staff' && day.athlete_version ? (
+        <div className="space-y-[var(--s2)]">
+          <button type="button" className="btn btn--kiosk btn--ghost" aria-expanded={showOwn} onClick={() => setShowOwn((shown) => !shown)}>
+            {showOwn ? HIDE_WHAT_YOU_WROTE_LABEL : SEE_WHAT_YOU_WROTE_LABEL}
+          </button>
+          {showOwn ? (
+            <div className="space-y-[var(--s2)]" data-testid="what-you-wrote">
+              <h4 className="t-label">{WHAT_YOU_WROTE_HEADING}</h4>
+              <Words words={day.athlete_version} />
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

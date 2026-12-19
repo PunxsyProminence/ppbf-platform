@@ -38,3 +38,9 @@ export const LOAD_FAILED_LINE = 'Couldn\'t load your food and fluid log.';
 export const TRY_AGAIN_LABEL = 'Try again';
 export const SAVE_FAILED_LINE = 'Couldn\'t save. Try again.';
 export const MORE_DAYS_LINE = 'Older days are not listed here.';
+
+/** PROPOSED (NUTRI-2 plan 2.7, athlete screen): a day a coach corrected says so, and the athlete can see their own earlier words. */
+export const correctedByCoachLine = (date: string): string => `Corrected by your coach on ${date}`;
+export const SEE_WHAT_YOU_WROTE_LABEL = 'See what you wrote';
+export const HIDE_WHAT_YOU_WROTE_LABEL = 'Hide what you wrote';
+export const WHAT_YOU_WROTE_HEADING = 'What you wrote';

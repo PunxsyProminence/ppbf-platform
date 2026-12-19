@@ -39,9 +39,13 @@ type Row = {
   tolerance_note: string | null;
   body_mass_coach_note: string | null;
   supersedes_intake_id?: string | null;
+  written_by?: 'athlete' | 'staff';
+  written_at?: string;
+  athlete_version?: Record<string, string | null> | null;
 };
 const row = (id: string, loggedOn: string, over: Partial<Row> = {}): Row => ({
-  intake_id: id, logged_on: loggedOn, intake_before: null, intake_during: null, intake_after: null, hydration_note: null, tolerance_note: null, body_mass_coach_note: null, ...over,
+  intake_id: id, logged_on: loggedOn, intake_before: null, intake_during: null, intake_after: null, hydration_note: null, tolerance_note: null, body_mass_coach_note: null,
+  written_by: 'athlete', written_at: `${loggedOn}T15:00:00.000Z`, athlete_version: null, ...over,
 });
 
 function respond(status: number, body: unknown): Response {
@@ -201,6 +205,41 @@ test('a day the screen cannot show honestly (a number where words belong) fails 
   fetchMock.mockImplementation(async () => respond(200, { days: [{ intake_id: 'x', logged_on: TODAY, intake_before: 5 }], more: false }));
   render(<AthleteNutritionLog isAdult />);
   expect(await screen.findByText('Couldn\'t load your food and fluid log.')).toBeTruthy();
+});
+
+test('a day a COACH wrote says "Corrected by your coach on <date>", and "See what you wrote" opens the athlete\'s own earlier words (hidden again on a second press)', async () => {
+  routes([row('c-1', TODAY, {
+    intake_before: 'Coach words', body_mass_coach_note: 'Coach note', written_by: 'staff', written_at: `${TODAY}T15:00:00.000Z`,
+    athlete_version: { intake_before: 'My words', intake_during: null, intake_after: null, hydration_note: null, tolerance_note: null, body_mass_coach_note: 'My own note' },
+  })]);
+  await ready(<AthleteNutritionLog isAdult />);
+  const line = screen.getByTestId('corrected-by-coach').textContent as string;
+  expect(line).toMatch(/^Corrected by your coach on \S+/);
+  expect(screen.getByText(`${INTAKE_BOX_LABELS.intake_before}: Coach words`)).toBeTruthy();
+  expect(screen.queryByTestId('what-you-wrote')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'See what you wrote' }));
+  const own = within(screen.getByTestId('what-you-wrote'));
+  expect(own.getByText('What you wrote')).toBeTruthy();
+  expect(own.getByText(`${INTAKE_BOX_LABELS.intake_before}: My words`)).toBeTruthy();
+  expect(own.getByText(`${BODY_MASS_NOTE_LABEL}: My own note`)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Hide what you wrote' }));
+  expect(screen.queryByTestId('what-you-wrote')).toBeNull();
+});
+
+test('a coach-written day with nothing of the athlete\'s before it says so but offers no "See what you wrote"; an athlete-written day never says "Corrected"', async () => {
+  routes([row('c-1', TODAY, { intake_before: 'Coach first', written_by: 'staff' }), row('a-1', dayBefore(1), { intake_during: 'Mine' })]);
+  await ready(<AthleteNutritionLog isAdult />);
+  expect(screen.getAllByTestId('corrected-by-coach')).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: 'See what you wrote' })).toBeNull();
+  fireEvent.click(within(screen.getByText('Earlier days').parentElement as HTMLElement).getAllByRole('button')[0]);
+  expect(screen.getAllByTestId('corrected-by-coach')).toHaveLength(1);
+});
+
+test('a day that does not say who wrote it is refused, never shown as the athlete\'s own words', async () => {
+  fetchMock.mockImplementation(async () => respond(200, { days: [{ intake_id: 'x', logged_on: TODAY, intake_before: 'Words' }], more: false }));
+  render(<AthleteNutritionLog isAdult />);
+  expect(await screen.findByText('Couldn\'t load your food and fluid log.')).toBeTruthy();
+  expect(screen.queryByText(/Words/)).toBeNull();
 });
 
 test('it is words only: a saved day shows its labels and the athlete\'s own text, and no calorie, score, band or colour word', async () => {
