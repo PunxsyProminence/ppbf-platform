@@ -47,6 +47,8 @@ export const MAY_NAME_THE_TARGET_AND_PLAN_TABLES = new Set([
 export const MAY_IMPORT_THE_TARGETS_MODULE = new Set([
   'apps/web/app/api/pilot/coach/athlete-nutrition-targets/route.ts',
   'apps/web/src/server/pilot/athleteNutritionTargets.test.ts',
+  // N2-6b part 2: the rule-settings module reuses the staff gate (assertTargetAccess and the membership role) from here.
+  'apps/web/src/server/pilot/nutritionRecoverySettings.ts',
   // Names the module's path as a string in its list of exact role checks; imports nothing from it.
   'apps/web/src/server/pilot/requireRoleAlias.test.ts',
 ]);

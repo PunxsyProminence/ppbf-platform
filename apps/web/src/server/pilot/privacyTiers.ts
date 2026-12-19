@@ -285,12 +285,15 @@ const ATHLETE_INTAKE_LOG_TIER: FieldTierEntry = {
  */
 const NUTRITION_RECOVERY_GYM_RULE_TIER: FieldTierEntry = {
   tier: 'organization',
-  enforcedBy: ['nutritionRecoveryRulesNoReaderYet.test.ts#MAY_NAME_THE_TABLES'],
+  enforcedBy: [
+    'nutritionRecoveryRulesNoReaderYet.test.ts#MAY_NAME_THE_TABLES',
+    'nutritionRecoverySettings.ts#assertGymRole',
+  ],
   note:
     'A gym\'s default for one nutrition and recovery rule: enabled or not, a threshold, minimum days, whether the rule may draft a hold, its source and reason. '
-    + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its runner, its suite and this registry '
-    + 'names the table. The reader and writer (plan PR N2-6b) go through requireRole and assertActorCanAccessAthlete (or the caller\'s own organization) '
-    + 'and must name their gate here when they land. Append-only: the newest row (setting_seq) is in force; a change or switching a rule off is a new row. '
+    + 'READ AND WRITTEN ONLY BY nutritionRecoverySettings.ts (NUTRI-2 N2-6b): the guard named here fails if any other file names the table, except the alerts\' migration, runner and suite, which point a foreign key at it and read nothing. '
+    + 'Its gate is assertGymRole: an active coach, organization_admin or admin membership in this organization (a gym default has no athlete). One refusal message for every refusal; reached only through /api/pilot/coach/nutrition-recovery-rules (requireRole first). Athletes, guardians, volunteers, board and platform owner get nothing from it. '
+    + 'Append-only: the newest row (setting_seq) is in force; a change or switching a rule off is a new row. '
     + 'Coach-set (OD-2026-12-19-001: the owner built bands, alerts and readiness and hold inputs into the app); typing-slip bounds only, not policy. '
     + 'No parent read path: parents read none of a rule setting.'
 };
@@ -300,12 +303,15 @@ const NUTRITION_RECOVERY_GYM_RULE_TIER: FieldTierEntry = {
  */
 const NUTRITION_RECOVERY_ATHLETE_RULE_TIER: FieldTierEntry = {
   tier: 'athlete_record',
-  enforcedBy: ['nutritionRecoveryRulesNoReaderYet.test.ts#MAY_NAME_THE_TABLES'],
+  enforcedBy: [
+    'nutritionRecoveryRulesNoReaderYet.test.ts#MAY_NAME_THE_TABLES',
+    'athleteNutritionTargets.ts#assertTargetAccess',
+  ],
   note:
     'One athlete\'s override of a nutrition and recovery rule (the gym default, for this athlete): enabled or not, a threshold, minimum days, whether the rule may draft a hold, its source and reason. Deleted with the athlete (ON DELETE CASCADE). '
-    + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its runner, its suite and this registry '
-    + 'names the table. The reader and writer (plan PR N2-6b) go through requireRole and assertActorCanAccessAthlete (or the caller\'s own organization) '
-    + 'and must name their gate here when they land. Append-only: the newest row (setting_seq) is in force; a change or switching a rule off is a new row. '
+    + 'READ AND WRITTEN ONLY BY nutritionRecoverySettings.ts (NUTRI-2 N2-6b): the guard named here fails if any other file names the table, except the alerts\' migration, runner and suite, which point a foreign key at it and read nothing. '
+    + 'Its gate is assertTargetAccess (athleteNutritionTargets.ts): an active coach, organization_admin or admin membership in this organization plus assertActorCanAccessAthlete. One refusal message for every refusal; reached only through /api/pilot/coach/nutrition-recovery-rules (requireRole first). Athletes, guardians, volunteers, board and platform owner get nothing from it. '
+    + 'Append-only: the newest row (setting_seq) is in force; a change or switching a rule off is a new row. '
     + 'Coach-set (OD-2026-12-19-001: the owner built bands, alerts and readiness and hold inputs into the app); typing-slip bounds only, not policy. '
     + 'No parent read path: parents read none of a rule setting.'
 };
