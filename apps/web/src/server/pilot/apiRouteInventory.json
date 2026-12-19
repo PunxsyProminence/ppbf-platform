@@ -18941,5 +18941,261 @@
         "<[...NUTRITION_TARGET_ROLES]>"
       ]
     }
+  },
+  {
+    "id": "app/api/pilot/parent/athlete-recovery/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/parent/athlete-recovery",
+    "gate": "requirePrincipal + requireRole(parent) + assertActorCanAccessAthlete(athlete_id) + athleteIsYouth",
+    "rolesAdmitted": [
+      "parent"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "A linked parent's read of a YOUTH's recovery log (NUTRI-1 PR 11b; OD-2026-12-16-005 ruling 2): the sleep opportunity and fatigue from the morning check-in and the after-training log, as stored. Read only. The guardian link is checked in the parent's own organization (same 403 whether or not the athlete exists); an adult child, and the time before the athlete's own 'who can see this' lines went live (PARENT_RECOVERY_FROM, fails closed while unset), give { recovery: null } with no check-in or log read for an adult; no date of birth counts as a youth. Window: today and the 14 gym days before it, at most 14 rows of each; nothing derived, and no other check-in answer. No audit event for a read (as body mass). Cache-Control private, no-store.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "parent"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/athlete/intake-log/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/athlete/intake-log",
+    "gate": "requirePrincipal + requireRole(athlete) + assertActorCanAccessAthlete(principal.athleteId)",
+    "rolesAdmitted": [
+      "athlete"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "The athlete's own food, fluid and tolerance notes (NUTRI-1 PR 7, pilot.athlete_intake_logs): the current row for each gym day (nothing replaces it), newest day first, with the optional note for the coach about body mass. Self only: the athlete id comes from the sign-in, never the request (athleteNutritionLogs.ts). Words only; null where not reported; nothing derived.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "athlete"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/athlete/intake-log/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/athlete/intake-log",
+    "gate": "requirePrincipal + requireRole(athlete) + assertActorCanAccessAthlete(principal.athleteId)",
+    "rolesAdmitted": [
+      "athlete"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Saves today's first intake row for the gym day, or with corrects_intake_id corrects the current row of one of the athlete's own days with a new row for the same day (any day, no time window; the original stays). athlete_id and organization_id are never taken from the body. A second first row for a day is a 409; a correction of a row already corrected is a 409; a row that is not theirs is a 404. One audit row by ids only, shadow_mirror false.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "athlete"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/athlete/supplements/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/athlete/supplements",
+    "gate": "requirePrincipal + requireRole(athlete) + assertActorCanAccessAthlete(principal.athleteId)",
+    "rolesAdmitted": [
+      "athlete"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "The athlete's own supplement entries (NUTRI-1 PR 7, pilot.athlete_supplement_uses): the current entries (nothing replaces them), newest start first. Self only: the athlete id comes from the sign-in, never the request (athleteNutritionLogs.ts). Words and dates only; null where not given; nothing calculated or looked up.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "athlete"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/athlete/supplements/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/athlete/supplements",
+    "gate": "requirePrincipal + requireRole(athlete) + assertActorCanAccessAthlete(principal.athleteId)",
+    "rolesAdmitted": [
+      "athlete"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Adds a supplement entry, or with corrects_use_id corrects one of the athlete's own current entries with a new row (the original stays). athlete_id and organization_id are never taken from the body. A blank product is a 400; a correction of an entry already corrected is a 409; an entry that is not theirs is a 404. One audit row by ids only, shadow_mirror false.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "athlete"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/athlete-supplements/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/athlete-supplements",
+    "gate": "requirePrincipal + requireRole(coach, organization_admin, admin) + assertActorCanAccessAthlete(athlete_id)",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Staff read of one athlete's current supplement entries (NUTRI-1 PR 8, pilot.athlete_supplement_uses): newest start first, as stored, null where not given; nothing derived or looked up. Any live athlete of the caller's own gym; another gym, a deleted athlete and a missing id get the same refusal. The organization comes from the session.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/athlete-supplements/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/coach/athlete-supplements",
+    "gate": "requirePrincipal + requireRole(coach) + assertActorCanAccessAthlete(athlete_id)",
+    "rolesAdmitted": [
+      "coach"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "A COACH corrects one of the athlete's current supplement entries with a new row (corrects_use_id required; the original stays; no time window). The organization admin and admin read but do not correct, and no one creates a first entry here. A stale target is a 409, an entry that is not this athlete's a 404, a blank product a 400. One audit row by ids only, shadow_mirror false.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "coach"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/athlete-intake-logs/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/athlete-intake-logs",
+    "gate": "requirePrincipal + requireRole(coach, organization_admin, admin) + assertActorCanAccessAthlete(athlete_id)",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Staff read of one athlete's food, fluid and tolerance notes (NUTRI-1 PR 8, pilot.athlete_intake_logs), the current row of each day newest first, with the athlete's note for the coach about body mass as typed; nothing derived. Same gate and refusals as athlete-supplements.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/athlete-intake-logs/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/coach/athlete-intake-logs",
+    "gate": "requirePrincipal + requireRole(coach) + assertActorCanAccessAthlete(athlete_id)",
+    "rolesAdmitted": [
+      "coach"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "A COACH corrects the current row of one of the athlete's days with a new row for the same day (corrects_intake_id required; the original stays; any day). The organization admin and admin do not correct, and a coach never creates a day's first row. A stale target is a 409, a row that is not this athlete's a 404. One audit row by ids only, shadow_mirror false.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "coach"
+      ]
+    }
   }
 ]

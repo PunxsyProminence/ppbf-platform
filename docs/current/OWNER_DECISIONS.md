@@ -20,6 +20,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-19-001 | 2026-12-19 | NUTRI-2: the nutrition and recovery log is built into the app (calories and macros, targets and warnings, readiness and hold inputs, a sleep target, the Long Road dose as a rule), "B" | RECONSTRUCTED |  | yes |
 | OD-2026-12-16-005 | 2026-12-16 | NUTRI-1's three questions: a youth logs their own food and supplements, parents see the new recovery fields, and nutrition education and advice go into the app | PRIMARY |  | yes |
 | OD-2026-12-16-004 | 2026-12-16 | "when things are ready release them, we can change it later if i dont like it" | PRIMARY |  |  |
 | OD-2026-12-16-003 | 2026-12-16 | VIS-1 picks A1, B1, C1 ("go with your recomendations") | PRIMARY |  |  |
@@ -797,6 +798,34 @@ written to fix in two other files.
 What this file can shorten is only the first shape: a session about to assert a
 policy can now check whether one has been ruled. It cannot prevent the second,
 and should not try to.
+
+---
+
+## OD-2026-12-19-001 -- NUTRI-2: the nutrition and recovery log is built into the app (calories and macros, targets and warnings, readiness and hold inputs, a sleep target, the Long Road dose as a rule), "B"
+
+**Provenance: RECONSTRUCTED.** Jason typed both messages in App Overwatch's own session on 2026-12-19, about 03:05 to 03:12 UTC; App Overwatch received them directly (OBSERVED by App Overwatch). This session did not receive them: the words below are App Overwatch's character-for-character record of them, kept with their line breaks in `STATUS.md` (OneDrive `PPBF-overwatch`, the block headed "2026-12-19 JASON VERBATIM", OBSERVED when read for this entry), and its earlier one-line summary of the ruling in the same file (line stamped `Sat, 19 Dec 2026 03:12:03 GMT`, "JASON RULING (NUTRI-2)"). New; edits no earlier entry.
+
+**His words, with the question as posted** (message 1 verbatim, with its five lines; the bullet is his "•"):
+
+```text
+I d o want these in there • no calories, macros, meal plans, diet rules or weight-cut tactics;
+• no averages, scores, targets, bands, "ready" labels, warnings or alerts;
+• none of it feeds readiness, training holds or limits;
+• no sleep target;
+• the Long Road dose stays information and a default, never a rule
+```
+
+- App Overwatch then asked: A, keep these as rules; B, build these into the app (reversing D-PK74-3 and D-PK74-4 and the tracking-only rows); C, some of them.
+- Message 2, verbatim: *"B"*.
+
+**Ruling** (the plain reading; his words govern): the app builds in what the five rules forbade, for the nutrition and recovery log: calories, macros, meal plans, diet rules and weight-cut tactics; averages, scores, targets, bands, ready labels, warnings and alerts; nutrition and recovery data feeding readiness, training holds and limits; a sleep target; and the Long Road dose as a rule rather than only information and a default.
+- This reverses, for the nutrition and recovery log, and so also the NUTRI-1 doctrine, screens and evidence row A5-057 that restate them (their superseded notes come in plan PR N2-14): D-PK74-3 and D-PK74-4 (`docs/backbone/DECISION_REGISTER.json`), and the tracking-only lines of seed rows W-PHYS-05-A and W-PHYS-06-A (`apps/web/seed-data/training-tracks/seed_training_tracks.csv`), as `docs/current/NUTRI2_PLAN.md` section 0 states.
+- The cost was stated to him once, before he answered (App Overwatch, `STATUS.md` same line), and is not re-argued here.
+- How it is built is `docs/current/NUTRI2_PLAN.md` (merged as 2e8d5ecd; both review lanes passed it; App Overwatch gave GO to build). Its questions 1 to 4 to Jason are still open, and each "until you answer" default in that plan applies.
+
+**Not ruled here:** anything on a youth's weight cut (plan PR N2-9b, Question 3); alerts a parent could see (Question 4: they stay off until answered); whether a dose outside its range is refused or only warned (Question 1); the sleep target for ages 8 to 12 (Question 2); the exact screens, words, thresholds and sources of any number; parents reading the older check-in answers; any change to who reads the log (OD-2026-12-16-005 still binds who reads and corrects).
+
+**Status:** recorded 2026-12-19 by PR (N2-0), a records-only change.
 
 ---
 

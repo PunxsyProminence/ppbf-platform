@@ -37,6 +37,10 @@ export const MAY_NAME_THE_TABLE = new Set([
   // NUTRI-1 PR 4: the one reader and writer, and its real-database suite.
   'apps/web/src/server/pilot/athleteSessionLogs.ts',
   'apps/web/src/server/pilot/athleteSessionLogRoutes.pg.test.ts',
+  // NUTRI-1 PR 11b: the parent read's real-database suite seeds logs directly.
+  'apps/web/src/server/pilot/athleteRecoveryParentRead.pg.test.ts',
+  // NUTRI-2 N2-1: its suite checks the migration alters no NUTRI-1 table, so it names this one.
+  'apps/web/src/server/pilot/athleteNutritionTargets.pg.test.ts',
   'apps/web/src/server/pilot/privacyTiers.ts',
   'apps/web/src/server/pilot/privacyTiers.test.ts',
   'apps/web/src/server/pilot/profileIdentity.privacy.test.ts',
@@ -46,6 +50,8 @@ export const MAY_NAME_THE_TABLE = new Set([
 export const MAY_IMPORT_THE_MODULE = new Set([
   'apps/web/app/api/pilot/athlete/session-log/route.ts',
   'apps/web/app/api/pilot/coach/athlete-session-logs/route.ts',
+  // NUTRI-1 PR 11b (OD-2026-12-16-005 ruling 2): the parent's narrow reader keeps four keys, youth only, from the floor day.
+  'apps/web/src/server/pilot/youthRecoveryRead.ts',
   'apps/web/src/server/pilot/athleteSessionLogs.test.ts',
   'apps/web/src/server/pilot/athleteSessionLogRoutes.pg.test.ts',
 ]);
