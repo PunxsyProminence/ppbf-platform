@@ -7,6 +7,7 @@ import { assertTargetAccess, NUTRITION_TARGET_ROLES, targetRoleInOrganization, t
 import { writePilotAuditEvent } from './audit';
 import { query, withTransaction } from './db';
 import { ForbiddenError, ValidationError } from './errors';
+import { bandThresholdRange } from './nutritionRecoveryRuleEngine';
 
 /**
  * A gym's defaults and one athlete's overrides for the nutrition and recovery rules (NUTRI-2 N2-6b part 2, docs/current/NUTRI2_PLAN.md sections 2.2, 2.3
@@ -112,6 +113,11 @@ function shapeCommon(input: RuleSettingInput): string | null {
 }
 
 function needsError(input: RuleSettingInput): string | null {
+  // A band rule's threshold is in the answer's own scale (1 to 5): a number outside it could never be compared, on or off. The rules engine reads that same range.
+  const bandRange = bandThresholdRange(input.ruleKey);
+  if (bandRange && input.threshold !== null && (input.threshold < bandRange.min || input.threshold > bandRange.max)) {
+    return `${input.ruleKey} compares with an answer from ${bandRange.min} to ${bandRange.max}, so threshold must be inside that range`;
+  }
   // A day count above the window the rule looks at could never fire, whether the rule is on now or later.
   if (RULE_NEEDS[input.ruleKey].minDays && input.minDays !== null && input.minDays > RULE_WINDOW_DAYS) {
     return `${input.ruleKey} looks at the last ${RULE_WINDOW_DAYS} days, so min_days cannot be more than ${RULE_WINDOW_DAYS}`;

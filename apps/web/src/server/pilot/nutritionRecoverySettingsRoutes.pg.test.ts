@@ -328,10 +328,10 @@ describe('the coach route for the nutrition and recovery rule settings', () => {
     const first = await setGym(COACH, { source_key: 'S99' });
     expect(first.body).toMatchObject({ ok: true, setting: { rule_key: 'sleep_below_target', enabled: true, min_days: 3, drafts_hold: false, source_key: 'coach', reason: 'Gym default for camp', set_by_role: 'coach' } });
     await setGym(ORG_ADMIN, { min_days: 5, drafts_hold: true, reason: 'Moved up a class' });
-    await setGym(COACH, { rule_key: 'checkin_fatigue_band', threshold: 6.5, min_days: null, reason: 'Fatigue band' });
+    await setGym(COACH, { rule_key: 'checkin_fatigue_band', threshold: 3.5, min_days: null, reason: 'Fatigue band' });
     const mid = (await get(COACH, null)).body as unknown as Reading;
     expect(mid.gym.sleep_below_target).toMatchObject({ min_days: 5, drafts_hold: true, reason: 'Moved up a class', set_by_role: 'organization_admin' });
-    expect(mid.gym.checkin_fatigue_band).toMatchObject({ threshold: 6.5, enabled: true });
+    expect(mid.gym.checkin_fatigue_band).toMatchObject({ threshold: 3.5, enabled: true });
     expect(mid.gym.dose_outside_range).toBeNull();
     expect(mid.gym_history).toHaveLength(3);
     // Switching a rule off is a new row, not an update or a delete.
@@ -395,6 +395,8 @@ describe('the coach route for the nutrition and recovery rule settings', () => {
       ['a day-count rule switched on with no day count', { min_days: null }],
       ['a day count above the 7-day window', { min_days: 8 }],
       ['a coach-band rule switched on with no threshold', { rule_key: 'checkin_soreness_band', threshold: null, min_days: null }],
+      ['a band threshold above the 1 to 5 scale', { rule_key: 'checkin_soreness_band', threshold: 6, min_days: null }],
+      ['a band threshold below the 1 to 5 scale', { rule_key: 'session_quality_band', threshold: 0.5, min_days: null }],
       ['unknown action', { action: 'delete' }], ['no action', { action: undefined }],
     ];
     for (const [label, over] of gymBad) {
