@@ -46,6 +46,8 @@ export const MAY_IMPORT_THE_TARGETS_MODULE = new Set([
   'apps/web/src/server/pilot/athleteDoseRanges.ts',
   // N2-7 part a: the intake-amounts module reuses the staff gate (assertTargetAccess) from here.
   'apps/web/src/server/pilot/athleteIntakeAmounts.ts',
+  // N2-7 part b: the dose-amounts module reuses the staff gate (assertTargetAccess) from here.
+  'apps/web/src/server/pilot/athleteDoseAmounts.ts',
   // N2-6b part 2: the rule-settings module reuses the staff gate (assertTargetAccess and the membership role) from here.
   'apps/web/src/server/pilot/nutritionRecoverySettings.ts',
   // Names the module's path as a string in its list of exact role checks; imports nothing from it.
