@@ -241,7 +241,7 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
         <button type="button" className="btn btn--kiosk" aria-label={`${TRY_AGAIN_LABEL}: ${NUTRITION_CARD_TITLE}`} onClick={() => { setRead({ state: 'loading' }); readNow(); }}>
           {TRY_AGAIN_LABEL}
         </button>
-        <AthleteSupplements />
+        <AthleteSupplements isAdult={isAdult} />
       </div>
     );
   }
@@ -425,7 +425,7 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
         </div>
       )}
       {/* PART 2 of the card (NUTRI1_PLAN 4.3): its own file, its own reads. */}
-      <AthleteSupplements />
+      <AthleteSupplements isAdult={isAdult} />
     </div>
   );
 }

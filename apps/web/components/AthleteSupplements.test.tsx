@@ -32,6 +32,8 @@ import {
   WHEN_LABEL,
 } from '@/src/shared/nutritionLogLines';
 
+import { RECOVERY_SEEN_BY_CARD_LINE } from '@/src/shared/recoverySeenByLines';
+
 import AthleteSupplements from './AthleteSupplements';
 
 const TODAY = gymDayIso(new Date()) as string;
@@ -70,7 +72,7 @@ function routes(entries: Entry[], onPost: (body: Record<string, unknown>) => Res
   });
 }
 async function ready() {
-  const view = render(<AthleteSupplements />);
+  const view = render(<AthleteSupplements isAdult />);
   await screen.findByTestId('supplements-part');
   // The chart read lands on its own.
   await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/nutrition-information'))).toBe(true));
@@ -79,6 +81,20 @@ async function ready() {
 }
 const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
 const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST').map(([, init]) => JSON.parse(String(init.body)) as Record<string, unknown>);
+
+test('the "who can see this" line: once above the part for an athlete not known to be an adult, unchanged; never for an adult', async () => {
+  routes([]);
+  const youth = render(<AthleteSupplements isAdult={false} />);
+  await screen.findByTestId('supplements-part');
+  const lines = youth.container.querySelectorAll('[data-seen-by-line]');
+  expect(lines).toHaveLength(1);
+  expect(lines[0].textContent).toBe(RECOVERY_SEEN_BY_CARD_LINE);
+  expect(lines[0].compareDocumentPosition(screen.getByText(NO_SUPPLEMENTS_LINE)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  youth.unmount();
+  const adult = render(<AthleteSupplements isAdult />);
+  await screen.findByTestId('supplements-part');
+  expect(adult.container.querySelectorAll('[data-seen-by-line]')).toHaveLength(0);
+});
 
 test('with nothing saved: "No supplements logged" and "Add", no form', async () => {
   routes([]);
@@ -181,7 +197,7 @@ test('when the chart cannot be read: one line says so, there is no picker and no
 
 test('a first read that fails says so with "Try again: Supplements" and NO form; trying again loads it', async () => {
   fetchMock.mockImplementation(async (url: string) => (String(url).includes('/nutrition-information') ? respond(200, CHART) : respond(500, {})));
-  render(<AthleteSupplements />);
+  render(<AthleteSupplements isAdult />);
   expect(await screen.findByText('Couldn\'t load your supplements.')).toBeTruthy();
   expect(screen.queryByRole('button', { name: ADD_LABEL })).toBeNull();
   routes([entry('u-1', { product: 'Zinc' })]);
@@ -207,7 +223,7 @@ test('an entry that does not say who wrote it, or says something unreadable, fai
   const { written_by: _drop, ...noWriter } = entry('x-1');
   void _drop;
   fetchMock.mockImplementation(async (url: string) => (String(url).includes('/nutrition-information') ? respond(200, CHART) : respond(200, { entries: [noWriter], more: false })));
-  render(<AthleteSupplements />);
+  render(<AthleteSupplements isAdult />);
   expect(await screen.findByText('Couldn\'t load your supplements.')).toBeTruthy();
   expect(screen.queryByText(/Creatine/)).toBeNull();
 });

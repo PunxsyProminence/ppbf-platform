@@ -44,6 +44,8 @@ import {
   correctedByCoachLine,
 } from '@/src/shared/nutritionLogLines';
 
+import { RECOVERY_SEEN_BY_CARD_LINE } from '@/src/shared/recoverySeenByLines';
+
 import { useRereadOnReturn } from './useRereadOnReturn';
 
 // The athlete's "Supplements" part of the Food and supplements card (NUTRI-1 PR 9, lane S2b; docs/current/NUTRI1_PLAN.md 4.3), over the live routes GET and POST
@@ -58,6 +60,7 @@ import { useRereadOnReturn } from './useRereadOnReturn';
 //   * When the chart cannot be read the picker and the dose line are replaced by one line saying so; the athlete can still log by typing.
 //   * A day or entry a coach wrote reads "Corrected by your coach on <date>" with "See what you wrote" (NUTRI-2 plan 2.7), and an entry that does not say who wrote
 //     it is refused, never shown as the athlete's own.
+//   * The "who can see this" line (RECOVERY_SEEN_BY_CARD_LINE, unchanged) shows once above the part for an athlete not known to be an adult.
 // Nothing is shown as saved until the server says so; a failed first read says so with no form; a refused save keeps what was typed.
 
 type Timing = SupplementTiming;
@@ -232,7 +235,7 @@ function SavedEntry({ entry, chart, onFix }: { entry: Entry; chart: ChartState; 
   );
 }
 
-export default function AthleteSupplements() {
+export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
   const [read, setRead] = useState<ReadState>({ state: 'loading' });
   const [chart, setChart] = useState<ChartState>({ state: 'loading' });
   const [fields, setFields] = useState<Fields | null>(null);
@@ -461,6 +464,9 @@ export default function AthleteSupplements() {
   return (
     <div className="space-y-[var(--s4)]" data-testid="supplements-part">
       <h4 className="t-label">{SUPPLEMENTS_HEADING}</h4>
+      {/* The same "who can see this" line as the food log, once above this part, for an athlete not known to be an adult (App Overwatch 2026-12-19: NUTRI1_PLAN's role table gives a
+          linked parent read access to a youth's entries, supplements included). The parent route (PR 10) is not built yet, so today it names more readers than can see: the safe side. */}
+      {!isAdult ? <p className="t-data" data-seen-by-line="supplements">{RECOVERY_SEEN_BY_CARD_LINE}</p> : null}
       {savedLine !== '' && <p className="t-data" role="status">{savedLine}</p>}
       {/* At the part's level, not inside the form: a refusal's words must stay readable when a re-read changes what shows. */}
       {saveError !== '' && <p className="t-data" role="alert">{saveError}</p>}
