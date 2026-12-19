@@ -31,6 +31,7 @@ import {
 } from '@/src/shared/nutritionLogLines';
 import { RECOVERY_SEEN_BY_CARD_LINE } from '@/src/shared/recoverySeenByLines';
 
+import AthleteSupplements from './AthleteSupplements';
 import { useRereadOnReturn } from './useRereadOnReturn';
 
 // The athlete's "Food and supplements" card, part 1: TODAY'S FOOD AND FLUID LOG (NUTRI-1 PR 9, lane S2a; docs/current/NUTRI1_PLAN.md 4.3). Over the routes that are
@@ -240,6 +241,7 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
         <button type="button" className="btn btn--kiosk" aria-label={`${TRY_AGAIN_LABEL}: ${NUTRITION_CARD_TITLE}`} onClick={() => { setRead({ state: 'loading' }); readNow(); }}>
           {TRY_AGAIN_LABEL}
         </button>
+        <AthleteSupplements />
       </div>
     );
   }
@@ -422,6 +424,8 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
           ) : null}
         </div>
       )}
+      {/* PART 2 of the card (NUTRI1_PLAN 4.3): its own file, its own reads. */}
+      <AthleteSupplements />
     </div>
   );
 }

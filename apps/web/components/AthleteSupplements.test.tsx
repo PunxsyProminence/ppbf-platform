@@ -1,0 +1,281 @@
+/**
+ * @jest-environment jsdom
+ */
+
+/*
+ * The athlete's "Supplements" part of the Food and supplements card (NUTRI-1 PR 9, lane S2b; docs/current/NUTRI1_PLAN.md 4.3). Pinned: the empty state, the form in the plan's
+ * order, the Long Road list offering only rows with a dose, a pick filling Product and showing the Long Road dose (information, source named) with "Use this dose", editing
+ * Product clearing the pick but never the typed Dose, a typed product never matched to a row, what is sent and shown after Save ("Not reported" for blanks, the Long Road dose
+ * beside a picked entry), Fix saving a NEW row through corrects_use_id in place, the chart-unavailable line, the failed first read with no form, a coach-written entry's
+ * "Corrected by your coach" and "See what you wrote", an entry that does not say who wrote it refused, a 409 re-pointing the form at the successor with the typing kept, a
+ * refusal keeping the typing, a saved-but-unreadable answer saying Saved, and one POST per double tap.
+ */
+
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+
+import { gymDayIso } from '@/src/lib/gymTime';
+import {
+  ADD_LABEL,
+  BATCH_LABEL,
+  CHART_UNAVAILABLE_LINE,
+  DOSE_LABEL,
+  ENDED_LABEL,
+  LONG_ROAD_DOSE_LINE,
+  NOT_REPORTED,
+  NO_SUPPLEMENTS_LINE,
+  PICK_LABEL,
+  PRODUCT_LABEL,
+  SAVE_LABEL,
+  STARTED_LABEL,
+  SUPPLEMENT_NOTE_LABEL,
+  USE_THIS_DOSE_LABEL,
+  WHEN_LABEL,
+} from '@/src/shared/nutritionLogLines';
+
+import AthleteSupplements from './AthleteSupplements';
+
+const TODAY = gymDayIso(new Date()) as string;
+
+type Entry = Record<string, unknown>;
+const entry = (id: string, over: Entry = {}): Entry => ({
+  use_id: id, product: 'Creatine monohydrate', batch_number: null, started_on: '2026-11-01', ended_on: null, dose_text: null, timing: null, note: null, long_road_pick: null,
+  supersedes_use_id: null, written_by: 'athlete', written_at: '2026-11-01T15:00:00.000Z', athlete_version: null, ...over,
+});
+
+const CHART = {
+  supplement_table: {
+    available: true,
+    columns: ['Supplement', 'Evidence', 'Boxing relevance', 'Dosing', 'Practical notes'],
+    rows: [
+      { supplement: 'Creatine monohydrate', evidence: 'Strong', boxing_relevance: 'High', dosing: '3–5 g/day', practical_notes: 'x' },
+      { supplement: 'Caffeine', evidence: 'Strong', boxing_relevance: 'High', dosing: '3–6 mg/kg, 45–60 min pre-competition', practical_notes: 'x' },
+      { supplement: 'Everything else, check with your coach first, please read this', evidence: '', boxing_relevance: '', dosing: '—', practical_notes: '' },
+    ],
+  },
+};
+
+const respond = (status: number, body: unknown): Response => ({ ok: status >= 200 && status < 300, status, json: async () => body }) as Response;
+const fetchMock = jest.fn();
+beforeEach(() => {
+  fetchMock.mockReset();
+  global.fetch = fetchMock as unknown as typeof fetch;
+});
+
+/** GET supplements -> entries; GET nutrition-information -> `chart` (or a failure); POST -> onPost. */
+function routes(entries: Entry[], onPost: (body: Record<string, unknown>) => Response | Promise<Response> = () => respond(500, {}), chart: unknown | null = CHART) {
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') return onPost(JSON.parse(String(init.body)));
+    if (String(url).includes('/nutrition-information')) return chart === null ? respond(500, {}) : respond(200, chart);
+    return respond(200, { entries, more: false });
+  });
+}
+async function ready() {
+  const view = render(<AthleteSupplements />);
+  await screen.findByTestId('supplements-part');
+  // The chart read lands on its own.
+  await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/nutrition-information'))).toBe(true));
+  await act(async () => { await Promise.resolve(); });
+  return view;
+}
+const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
+const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST').map(([, init]) => JSON.parse(String(init.body)) as Record<string, unknown>);
+
+test('with nothing saved: "No supplements logged" and "Add", no form', async () => {
+  routes([]);
+  await ready();
+  expect(screen.getByText(NO_SUPPLEMENTS_LINE)).toBeTruthy();
+  expect(screen.getByRole('button', { name: ADD_LABEL })).toBeTruthy();
+  expect(screen.queryByTestId('supplement-form')).toBeNull();
+});
+
+test('"Add" opens the form in the plan\'s order; only today is filled in; the list offers the rows WITH a dose, not "Everything else"', async () => {
+  routes([]);
+  await ready();
+  fireEvent.click(screen.getByRole('button', { name: ADD_LABEL }));
+  const form = within(screen.getByTestId('supplement-form'));
+  const labels = [...screen.getByTestId('supplement-form').querySelectorAll('label')].map((label) => label.textContent);
+  expect(labels).toEqual([PICK_LABEL, PRODUCT_LABEL, DOSE_LABEL, WHEN_LABEL, BATCH_LABEL, STARTED_LABEL, ENDED_LABEL, SUPPLEMENT_NOTE_LABEL]);
+  const options = [...(field(PICK_LABEL) as unknown as HTMLSelectElement).options].map((option) => option.value);
+  expect(options).toEqual(['', 'Creatine monohydrate', 'Caffeine']);
+  expect(field(PRODUCT_LABEL).value).toBe('');
+  expect(field(DOSE_LABEL).value).toBe('');
+  expect(field(STARTED_LABEL).value).toBe(TODAY);
+  expect(field(ENDED_LABEL).value).toBe('');
+  expect(form.getByRole('button', { name: SAVE_LABEL })).toBeTruthy();
+});
+
+test('a pick fills Product and shows the Long Road dose as written with its source and "Use this dose"; the copy fills Dose; editing Product clears the pick but never a typed Dose', async () => {
+  routes([]);
+  await ready();
+  fireEvent.click(screen.getByRole('button', { name: ADD_LABEL }));
+  fireEvent.change(field(PICK_LABEL), { target: { value: 'Caffeine' } });
+  expect(field(PRODUCT_LABEL).value).toBe('Caffeine');
+  const info = within(screen.getByTestId('long-road-dose'));
+  expect(info.getByText(`${LONG_ROAD_DOSE_LINE}: 3–6 mg/kg, 45–60 min pre-competition`)).toBeTruthy();
+  expect(field(DOSE_LABEL).value).toBe('');
+  fireEvent.click(info.getByRole('button', { name: USE_THIS_DOSE_LABEL }));
+  expect(field(DOSE_LABEL).value).toBe('3–6 mg/kg, 45–60 min pre-competition');
+  fireEvent.change(field(DOSE_LABEL), { target: { value: 'my own words' } });
+  fireEvent.change(field(PRODUCT_LABEL), { target: { value: 'Caffeine gum' } });
+  expect(screen.queryByTestId('long-road-dose')).toBeNull();
+  expect((field(PICK_LABEL) as unknown as HTMLSelectElement).value).toBe('');
+  expect(field(DOSE_LABEL).value).toBe('my own words');
+});
+
+test('a typed product is never matched to a row, even when the words agree: no dose information, no pick sent', async () => {
+  routes([], () => respond(200, { entry: entry('u-1', { product: 'Caffeine', dose_text: null }) }));
+  await ready();
+  fireEvent.click(screen.getByRole('button', { name: ADD_LABEL }));
+  fireEvent.change(field(PRODUCT_LABEL), { target: { value: 'Caffeine' } });
+  expect(screen.queryByTestId('long-road-dose')).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: SAVE_LABEL })); });
+  await waitFor(() => expect(posts()).toHaveLength(1));
+  expect(posts()[0]).not.toHaveProperty('long_road_pick');
+});
+
+test('Save sends only what was filled (trimmed) with today as the start; the saved entry shows "Not reported" for blanks and the picked row\'s Long Road dose beside it', async () => {
+  routes([], () => respond(200, { entry: entry('u-1', { product: 'Caffeine', long_road_pick: 'Caffeine', dose_text: '200 mg', timing: 'before', started_on: TODAY }) }));
+  await ready();
+  fireEvent.click(screen.getByRole('button', { name: ADD_LABEL }));
+  fireEvent.change(field(PICK_LABEL), { target: { value: 'Caffeine' } });
+  fireEvent.change(field(DOSE_LABEL), { target: { value: '  200 mg  ' } });
+  fireEvent.change(field(WHEN_LABEL), { target: { value: 'before' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: SAVE_LABEL })); });
+  await waitFor(() => expect(screen.getByTestId('supplement-entry')).toBeTruthy());
+  expect(posts()[0]).toEqual({ product: 'Caffeine', dose_text: '200 mg', timing: 'before', long_road_pick: 'Caffeine', started_on: TODAY });
+  const saved = within(screen.getByTestId('supplement-entry'));
+  expect(saved.getByText(`${PRODUCT_LABEL}: Caffeine`)).toBeTruthy();
+  expect(saved.getByText(`${DOSE_LABEL}: 200 mg`)).toBeTruthy();
+  expect(saved.getByText(`${LONG_ROAD_DOSE_LINE}: 3–6 mg/kg, 45–60 min pre-competition`)).toBeTruthy();
+  expect(saved.getByText(`${WHEN_LABEL}: Before training`)).toBeTruthy();
+  expect(saved.getByText(`${BATCH_LABEL}: ${NOT_REPORTED}`)).toBeTruthy();
+  expect(saved.getByText(`${ENDED_LABEL}: ${NOT_REPORTED}`)).toBeTruthy();
+  expect(saved.getByText(`${SUPPLEMENT_NOTE_LABEL}: ${NOT_REPORTED}`)).toBeTruthy();
+  expect(screen.getByText('Saved.')).toBeTruthy();
+});
+
+test('Fix opens the form with what was saved, sends the whole entry with corrects_use_id, and the new row replaces the shown one in place', async () => {
+  const first = entry('u-1', { product: 'Creatine monohydrate', dose_text: '3 g', timing: 'after', batch_number: 'B1', ended_on: '2026-11-09', note: 'with water' });
+  routes([first], () => respond(200, { entry: entry('u-2', { product: 'Creatine monohydrate', dose_text: '5 g', timing: 'after', batch_number: 'B1', ended_on: '2026-11-09', note: 'with water', supersedes_use_id: 'u-1' }) }));
+  await ready();
+  fireEvent.click(screen.getByRole('button', { name: 'Fix' }));
+  expect(field(DOSE_LABEL).value).toBe('3 g');
+  expect(field(ENDED_LABEL).value).toBe('2026-11-09');
+  fireEvent.change(field(DOSE_LABEL), { target: { value: '5 g' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: SAVE_LABEL })); });
+  await waitFor(() => expect(screen.getByText(`${DOSE_LABEL}: 5 g`)).toBeTruthy());
+  expect(posts()[0]).toEqual({ product: 'Creatine monohydrate', batch_number: 'B1', dose_text: '5 g', note: 'with water', timing: 'after', started_on: '2026-11-01', ended_on: '2026-11-09', corrects_use_id: 'u-1' });
+  expect(screen.getAllByTestId('supplement-entry')).toHaveLength(1);
+});
+
+test('when the chart cannot be read: one line says so, there is no picker and no dose line, and the athlete can still add by typing', async () => {
+  routes([], () => respond(200, { entry: entry('u-1', { product: 'Zinc' }) }), null);
+  await ready();
+  fireEvent.click(screen.getByRole('button', { name: ADD_LABEL }));
+  expect(screen.getByTestId('chart-unavailable').textContent).toBe(CHART_UNAVAILABLE_LINE);
+  expect(screen.queryByLabelText(PICK_LABEL)).toBeNull();
+  fireEvent.change(field(PRODUCT_LABEL), { target: { value: 'Zinc' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: SAVE_LABEL })); });
+  await waitFor(() => expect(posts()).toHaveLength(1));
+});
+
+test('a first read that fails says so with "Try again: Supplements" and NO form; trying again loads it', async () => {
+  fetchMock.mockImplementation(async (url: string) => (String(url).includes('/nutrition-information') ? respond(200, CHART) : respond(500, {})));
+  render(<AthleteSupplements />);
+  expect(await screen.findByText('Couldn\'t load your supplements.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: ADD_LABEL })).toBeNull();
+  routes([entry('u-1', { product: 'Zinc' })]);
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again: Supplements' })); });
+  expect(await screen.findByText(`${PRODUCT_LABEL}: Zinc`)).toBeTruthy();
+});
+
+test('an entry a COACH wrote says "Corrected by your coach on <date>" with "See what you wrote" (the athlete\'s own earlier words); an athlete entry never says Corrected', async () => {
+  routes([
+    entry('c-1', { product: 'Coach product', written_by: 'staff', athlete_version: { product: 'My product', batch_number: null, started_on: '2026-11-01', ended_on: null, dose_text: null, timing: null, note: null, long_road_pick: null } }),
+    entry('a-1', { product: 'Mine' }),
+  ]);
+  await ready();
+  expect(screen.getAllByTestId('corrected-by-coach')).toHaveLength(1);
+  expect(screen.queryByTestId('what-you-wrote')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'See what you wrote' }));
+  expect(within(screen.getByTestId('what-you-wrote')).getByText(`${PRODUCT_LABEL}: My product`)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Hide what you wrote' }));
+  expect(screen.queryByTestId('what-you-wrote')).toBeNull();
+});
+
+test('an entry that does not say who wrote it, or says something unreadable, fails the read: never shown as the athlete\'s own', async () => {
+  const { written_by: _drop, ...noWriter } = entry('x-1');
+  void _drop;
+  fetchMock.mockImplementation(async (url: string) => (String(url).includes('/nutrition-information') ? respond(200, CHART) : respond(200, { entries: [noWriter], more: false })));
+  render(<AthleteSupplements />);
+  expect(await screen.findByText('Couldn\'t load your supplements.')).toBeTruthy();
+  expect(screen.queryByText(/Creatine/)).toBeNull();
+});
+
+test('a refused save shows the server\'s words and keeps what was typed', async () => {
+  routes([], () => respond(400, { error: 'product is required.' }));
+  await ready();
+  fireEvent.click(screen.getByRole('button', { name: ADD_LABEL }));
+  fireEvent.change(field(BATCH_LABEL), { target: { value: 'B-77' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: SAVE_LABEL })); });
+  expect((await screen.findByRole('alert')).textContent).toBe('product is required.');
+  expect(field(BATCH_LABEL).value).toBe('B-77');
+});
+
+test('409 on a Fix of an entry since replaced: the form is re-pointed at the entry that replaced it, the typing kept, and the next Save corrects THAT one', async () => {
+  let current: Entry[] = [entry('u-1', { dose_text: '3 g' })];
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      const body = JSON.parse(String(init.body));
+      if (body.corrects_use_id === 'u-1') {
+        current = [entry('u-2', { dose_text: '4 g', supersedes_use_id: 'u-1' })];
+        return respond(409, { error: 'This entry was already corrected. Reload it and correct the newest one.' });
+      }
+      return respond(200, { entry: entry('u-3', { dose_text: '5 g', supersedes_use_id: 'u-2' }) });
+    }
+    return String(url).includes('/nutrition-information') ? respond(200, CHART) : respond(200, { entries: current, more: false });
+  });
+  await ready();
+  fireEvent.click(screen.getByRole('button', { name: 'Fix' }));
+  fireEvent.change(field(DOSE_LABEL), { target: { value: '5 g' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: SAVE_LABEL })); });
+  expect((await screen.findByRole('alert')).textContent).toMatch(/already corrected/);
+  await act(async () => { await Promise.resolve(); });
+  expect(field(DOSE_LABEL).value).toBe('5 g');
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: SAVE_LABEL })); });
+  await waitFor(() => expect(posts()).toHaveLength(2));
+  expect(posts()[1]).toMatchObject({ dose_text: '5 g', corrects_use_id: 'u-2' });
+});
+
+test('a save the server accepted but whose answer cannot be read says Saved and reads again, never "Couldn\'t save"', async () => {
+  let gets = 0;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') return respond(200, { entry: { use_id: 'u-1' } });
+    if (String(url).includes('/nutrition-information')) return respond(200, CHART);
+    gets += 1;
+    return respond(200, { entries: gets === 1 ? [] : [entry('u-1', { product: 'Zinc' })], more: false });
+  });
+  await ready();
+  fireEvent.click(screen.getByRole('button', { name: ADD_LABEL }));
+  fireEvent.change(field(PRODUCT_LABEL), { target: { value: 'Zinc' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: SAVE_LABEL })); });
+  expect(await screen.findByText(`${PRODUCT_LABEL}: Zinc`)).toBeTruthy();
+  expect(screen.queryByText('Couldn\'t save. Try again.')).toBeNull();
+});
+
+test('two taps on Save in one moment send ONE request', async () => {
+  routes([], () => respond(200, { entry: entry('u-1', { product: 'Zinc' }) }));
+  await ready();
+  fireEvent.click(screen.getByRole('button', { name: ADD_LABEL }));
+  fireEvent.change(field(PRODUCT_LABEL), { target: { value: 'Zinc' } });
+  const save = screen.getByRole('button', { name: SAVE_LABEL });
+  await act(async () => { fireEvent.click(save); fireEvent.click(save); });
+  expect(posts()).toHaveLength(1);
+});
+
+test('it is words only: no calorie, score, band, ready or warning word, and no calculation from body mass', async () => {
+  routes([entry('u-1', { product: 'Caffeine', long_road_pick: 'Caffeine', dose_text: '2 mg/kg' })]);
+  const view = await ready();
+  fireEvent.click(screen.getByRole('button', { name: ADD_LABEL }));
+  expect(view.container.textContent).not.toMatch(/calor|kcal|macro|score|band|ready|warning|limit|safe|kg of body|your weight/i);
+});
