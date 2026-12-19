@@ -242,52 +242,6 @@ const ATHLETE_INTAKE_LOG_TIER: FieldTierEntry = {
  */
 const ATHLETE_NUTRITION_TARGET_TIER: FieldTierEntry = {
   tier: 'athlete_record',
-  enforcedBy: ['nutritionTargetsNoReaderYet.test.ts#MAY_NAME_THE_TABLES'],
-  note:
-    'A coach-set target for one athlete: energy (kcal a day), protein, carbohydrate and fat (g per kg a day) and fluid (ml a day), a min and a max, '
-    + 'how it was set and its source and reason. Health data of a possibly minor athlete. '
-    + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its runner, its suite and this registry '
-    + 'names the table. The reader and writer (plan PRs N2-6a and N2-6b) go through requireRole and assertActorCanAccessAthlete and must '
-    + 'name their gate here when they land; a parent reads a youth\'s plan only through N2-13 (OD-2026-12-16-005, NUTRI-2 section 3). '
-    + 'Append-only: the newest row (the *_seq column) is in force; a change or a clear is a new row. Deleted with the athlete (ON DELETE CASCADE). '
-    + 'Coach-set (OD-2026-12-19-001: the owner built targets into the app); typing-slip bounds only, not policy.'
-};
-
-/**
- * A coach-written meal plan, pilot.athlete_meal_plans (NUTRI-2 N2-1). One entry, shared by its fields.
- */
-const ATHLETE_MEAL_PLAN_TIER: FieldTierEntry = {
-  tier: 'athlete_record',
-  enforcedBy: ['nutritionTargetsNoReaderYet.test.ts#MAY_NAME_THE_TABLES'],
-  note:
-    'A coach-written meal plan for one athlete as text with dates (no AI drafting, OD-2026-12-16-005). Health data of a possibly minor athlete. '
-    + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its runner, its suite and this registry '
-    + 'names the table. The reader and writer (plan PRs N2-6a and N2-6b) go through requireRole and assertActorCanAccessAthlete and must '
-    + 'name their gate here when they land; a parent reads a youth\'s plan only through N2-13 (OD-2026-12-16-005, NUTRI-2 section 3). '
-    + 'Append-only: the newest row (the *_seq column) is in force; a change or a clear is a new row. Deleted with the athlete (ON DELETE CASCADE). '
-    + 'Coach-set (OD-2026-12-19-001: the owner built targets into the app); typing-slip bounds only, not policy.'
-};
-
-/**
- * A coach-set sleep target, pilot.athlete_sleep_targets (NUTRI-2 N2-1). One entry, shared by its fields.
- */
-const ATHLETE_SLEEP_TARGET_TIER: FieldTierEntry = {
-  tier: 'athlete_record',
-  enforcedBy: ['nutritionTargetsNoReaderYet.test.ts#MAY_NAME_THE_TABLES'],
-  note:
-    'A coach-set sleep target for one athlete as hours a night (min and max), with its source and reason. Health data of a possibly minor athlete. '
-    + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its runner, its suite and this registry '
-    + 'names the table. The reader and writer (plan PRs N2-6a and N2-6b) go through requireRole and assertActorCanAccessAthlete and must '
-    + 'name their gate here when they land; NO PARENT READ PATH: parents do not read a sleep target or sleep alerts (NUTRI-2 section 3; they do not read sleep hours, OD-2026-12-16-005 ruling 2). '
-    + 'Append-only: the newest row (the *_seq column) is in force; a change or a clear is a new row. Deleted with the athlete (ON DELETE CASCADE). '
-    + 'Coach-set (OD-2026-12-19-001: the owner built targets into the app); typing-slip bounds only, not policy.'
-};
-
-/**
- * A coach-set nutrition target, pilot.athlete_nutrition_targets (NUTRI-2 N2-1). One entry, shared by its fields.
- */
-const ATHLETE_NUTRITION_TARGET_TIER: FieldTierEntry = {
-  tier: 'athlete_record',
   enforcedBy: [
     'nutritionTargetsNoReaderYet.test.ts#MAY_NAME_THE_TARGET_AND_PLAN_TABLES',
     'athleteNutritionTargets.ts#assertTargetAccess',
