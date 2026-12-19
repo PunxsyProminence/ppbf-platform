@@ -202,7 +202,7 @@ const ATHLETE_SUPPLEMENT_USE_TIER: FieldTierEntry = {
     + 'then assertActorCanAccessAthlete (any live athlete of the caller\'s own gym) to READ; only a COACH '
     + 'corrects (never creates; the organization admin and admin do not), with a new row and the original '
     + 'kept. A linked parent\'s read of a youth\'s entries comes in PR 10 (OD-2026-12-16-005 ruling 1), '
-    + 'to name its own gate here when it lands. No board, platform or SHADOW read. Words only: never a dose number, a calorie, a band or a readiness input.',
+    + 'to name its own gate here when it lands. The one other reader is athleteDoseAmounts.ts (NUTRI-2 N2-7 part b), which reads only an entry\'s id and its supersedes link, to find the current version of the entry a dose belongs to, never a words column. No board, platform or SHADOW read. Words only: never a dose number, a calorie, a band or a readiness input.',
 };
 
 /**
@@ -226,13 +226,15 @@ const ATHLETE_INTAKE_AMOUNT_TIER: FieldTierEntry = {
  */
 const ATHLETE_SUPPLEMENT_DOSE_TIER: FieldTierEntry = {
   tier: 'athlete_record',
-  enforcedBy: ['athleteNutritionAmountsNoReaderYet.test.ts#MAY_NAME_THE_TABLES'],
+  enforcedBy: ['athleteNutritionAmountsNoReaderYet.test.ts#MAY_NAME_THE_TABLES', 'access.ts#assertActorCanAccessAthlete', 'athleteNutritionTargets.ts#assertTargetAccess'],
   note:
     'The amount an athlete typed for one of their supplement uses: amount, unit, per dose or day, and whether it is split. '
-    + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its runner, its suite and this registry '
-    + 'names the table. The reader and writer (plan PRs N2-6b and N2-7) go through requireRole and assertActorCanAccessAthlete and must name their gate here '
-    + 'when they land. Append-only. Deleted with the athlete (ON DELETE CASCADE). OD-2026-12-19-001 (the owner built calories, macros and the Long Road dose into the app). '
-    + 'A typed fact: nothing here scores, compares or alerts by itself. A parent reads none of it here: a parent sees an athlete\'s own amounts only through the later parent reader (NUTRI-2 section 3).'
+    + 'Read and written only through athleteDoseAmounts.ts, which only two routes import (the guard named here fails for any other file that names the table or the module), each gated before it is called: '
+    + '/api/pilot/athlete/supplement-doses runs requireRole(athlete), bound to the athlete id on the athlete\'s own sign-in (never from the request), then assertActorCanAccessAthlete (live record), and the entry must be the athlete\'s own; '
+    + '/api/pilot/coach/athlete-supplement-doses (NUTRI-2 N2-7 part b) runs requireRole(coach, organization_admin, admin) then, inside the module, assertTargetAccess (an active staff membership in the caller\'s gym, then any live athlete of that gym) to READ, and only a COACH corrects '
+    + '(never creates; the organization admin and admin do not), with a new row and the original kept. Append-only: no update or delete path exists. Each row says who wrote it (athlete or staff). '
+    + 'Deleted with the athlete (ON DELETE CASCADE). OD-2026-12-19-001 (the owner built calories, macros and the Long Road dose into the app). '
+    + 'A typed fact: nothing here scores, compares or alerts by itself (the dose check is a later part and takes the warn path only while Question 1 is open). A parent reads none of it here: a parent sees an athlete\'s own amounts only through the later parent reader (NUTRI-2 section 3).'
 };
 
 /**

@@ -1,0 +1,461 @@
+// Real PostgreSQL test for NUTRI-2 N2-7 part b: athleteDoseAmounts.ts and its two routes, /api/pilot/athlete/supplement-doses (GET, POST) and
+// /api/pilot/coach/athlete-supplement-doses (GET, POST), on top of migration M4 (pilot.athlete_supplement_dose_amounts).
+//
+// WHAT IS REAL AND WHAT IS FAKED. requirePrincipal is faked (there is no session store; a faked principal is why this suite can build an "ended membership"
+// that the real session layer would never resolve), and './db' is routed into a disposable embedded Postgres. Everything between is the shipped code: the route
+// handlers, the real requireRole and assertActorCanAccessAthlete, the module's SQL, the real audit writer and the real jsonError. What it proves: the role
+// matrix (only an athlete uses the athlete route, bound to their own id and their own entries; the gym's coaches, the organization admin and admin READ on the
+// coach route; only a COACH corrects, and never creates a first dose); a dose is append-only (a second save is a correction, the original kept); a dose typed
+// for an older version of an entry still applies to the corrected entry, and a new dose on the newer entry starts its own chain; a replaced entry is a 409;
+// bounds, units and types; the audit rows carry ids only. It never connects to production or staging.
+
+import { type ChildProcessByStdio, spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import readline from 'node:readline';
+import type { Readable } from 'node:stream';
+import { pathToFileURL } from 'node:url';
+
+import { NextRequest } from 'next/server';
+import { Client } from 'pg';
+
+let activeClient: Client | null = null;
+
+jest.mock('./db', () => ({
+  query: jest.fn(async (text: string, params: unknown[] = []) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    return (await activeClient.query(text, params)).rows;
+  }),
+  queryOne: jest.fn(async (text: string, params: unknown[] = []) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    return (await activeClient.query(text, params)).rows[0] ?? null;
+  }),
+  withTransaction: jest.fn(async (fn: (client: unknown) => Promise<unknown>) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    const client = activeClient;
+    await client.query('BEGIN');
+    try {
+      const result = await fn({ query: (text: string, values: unknown[]) => client.query(text, values) });
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    }
+  }),
+}));
+
+jest.mock('./http', () => {
+  const actual = jest.requireActual('./http');
+  return { ...actual, requirePrincipal: jest.fn() };
+});
+
+import { GET as ownGet, POST as ownPost } from '../../../app/api/pilot/athlete/supplement-doses/route';
+import { GET as staffGet, POST as staffPost } from '../../../app/api/pilot/coach/athlete-supplement-doses/route';
+import type { PilotPrincipal } from './auth';
+import type { PilotRole } from './contracts';
+import { requirePrincipal } from './http';
+
+jest.setTimeout(180_000);
+const STARTUP_TIMEOUT_MS = 300_000;
+
+const PG_USER = 'postgres';
+const PG_PASSWORD = 'postgres';
+const DATA_DIR = path.join(os.tmpdir(), `ppbf-athlete-dose-amount-routes-pg-test-${Date.now()}`);
+const SERVER_SCRIPT_PATH = path.resolve(__dirname, '../../../scripts/test-embedded-pg-server.mjs');
+const INFRA_DIR = path.resolve(__dirname, '../../../../../infra/azure');
+const FULL_SCHEMA_HELPER_PATH = path.resolve(__dirname, '../../../scripts/lib/full-schema.mjs');
+
+const nativeDynamicImport = new Function('specifier', 'return import(specifier)') as (
+  specifier: string,
+) => Promise<Record<string, unknown>>;
+
+const ORG = 'org-dose';
+const OTHER_ORG = 'org-dose-other';
+const ATHLETE_A = 'ath-da-a';
+const ATHLETE_B = 'ath-da-b';
+const DELETED_ATHLETE = 'ath-da-deleted';
+const RECORD_COACH_PREFIX = 'acct-da-record-coach-';
+const PARENT_ACCOUNT = 'acct-da-parent';
+
+const mockRequirePrincipal = requirePrincipal as jest.Mock;
+
+function principal(role: PilotRole, accountId: string, organizationId = ORG, athleteId: string | null = null): PilotPrincipal {
+  return { accountId, role, organizationId, athleteId, sessionToken: 'test', authProvider: 'microsoft' };
+}
+
+// A coach reaches the whole gym (issue #1480): these are not the coach of record of anyone.
+const COACH = principal('coach', 'acct-da-coach');
+const OTHER_COACH = principal('coach', 'acct-da-coach-2');
+const ORG_ADMIN = principal('organization_admin', 'acct-da-org-admin');
+const ADMIN = principal('admin', 'acct-da-admin');
+const INACTIVE_COACH = principal('coach', 'acct-da-inactive-coach');
+const AS_A = principal('athlete', 'acct-da-a', ORG, ATHLETE_A);
+const AS_B = principal('athlete', 'acct-da-b', ORG, ATHLETE_B);
+const OTHER_GYM_COACH = principal('coach', 'acct-da-other-coach', OTHER_ORG);
+const OTHER_GYM_ADMIN = principal('organization_admin', 'acct-da-other-admin', OTHER_ORG);
+const NO_ACCESS: Array<[string, PilotPrincipal]> = [
+  ['athlete', AS_A],
+  ['parent', principal('parent', PARENT_ACCOUNT)],
+  ['platform_owner', principal('platform_owner', 'acct-da-owner')],
+  ['board', principal('board', 'acct-da-board')],
+  ['volunteer', principal('volunteer', 'acct-da-volunteer')],
+  ['staff', principal('staff', 'acct-da-staff')],
+  ['coach whose membership is inactive', INACTIVE_COACH],
+];
+
+let PG_PORT: number;
+let serverProcess: ChildProcessByStdio<null, Readable, Readable>;
+let applyFullSchema: (client: Client, opts?: { infraDir?: string }) => Promise<unknown>;
+
+function connectionStringFor(database: string): string {
+  return `postgres://${PG_USER}:${PG_PASSWORD}@localhost:${PG_PORT}/${database}`;
+}
+
+async function findFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      if (address && typeof address === 'object') {
+        const { port } = address;
+        server.close(() => resolve(port));
+      } else {
+        server.close(() => reject(new Error('Could not determine a free port')));
+      }
+    });
+  });
+}
+
+async function addAthlete(client: Client, org: string, athleteId: string, dob: string | null = '2012-03-04', deleted = false): Promise<void> {
+  await client.query(
+    `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status,
+       emergency_contact, active_flag, coach_id, created_at, updated_at, deleted_at)
+     values ($1, $2, 'Dose Athlete', $3, 'fly', 'active', 'contact', true, $4, now(), now(), $5)`,
+    [org, athleteId, dob, `${RECORD_COACH_PREFIX}${org}`, deleted ? new Date() : null],
+  );
+}
+
+async function useFreshDatabase(name: string): Promise<Client> {
+  const admin = new Client({ connectionString: connectionStringFor('postgres') });
+  await admin.connect();
+  await admin.query(`drop database if exists ${name} with (force)`);
+  await admin.query(`create database ${name}`);
+  await admin.end();
+  const client = new Client({ connectionString: connectionStringFor(name) });
+  await client.connect();
+  activeClient = client;
+  await applyFullSchema(client, { infraDir: INFRA_DIR });
+  for (const org of [ORG, OTHER_ORG]) {
+    await client.query(
+      `insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'active')`,
+      [org],
+    );
+    await client.query(
+      `insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, 'coach', $2, 'microsoft')`,
+      [`${RECORD_COACH_PREFIX}${org}`, org],
+    );
+  }
+  for (const [account, org, role] of [
+    [COACH.accountId, ORG, 'coach'], [OTHER_COACH.accountId, ORG, 'coach'], [ORG_ADMIN.accountId, ORG, 'organization_admin'], [ADMIN.accountId, ORG, 'admin'],
+    [INACTIVE_COACH.accountId, ORG, 'coach'], [OTHER_GYM_COACH.accountId, OTHER_ORG, 'coach'], [OTHER_GYM_ADMIN.accountId, OTHER_ORG, 'organization_admin'],
+  ] as const) {
+    await client.query(`insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, $2, $3, 'microsoft')`, [account, role, org]);
+    await client.query(
+      `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, $3, $4)`,
+      [account, org, role, account !== INACTIVE_COACH.accountId],
+    );
+  }
+  await addAthlete(client, ORG, ATHLETE_A);
+  await addAthlete(client, ORG, ATHLETE_B, '2008-01-01');
+  await addAthlete(client, ORG, DELETED_ATHLETE, '2012-03-04', true);
+  await addAthlete(client, OTHER_ORG, ATHLETE_A);
+  // The athletes' own sign-in accounts: written_by reads the writer's account, so these carry the athlete id.
+  for (const [account, athlete] of [[AS_A.accountId, ATHLETE_A], [AS_B.accountId, ATHLETE_B]] as const) {
+    await client.query(
+      `insert into pilot.accounts (account_id, role, organization_id, auth_provider, athlete_id) values ($1, 'athlete', $2, 'microsoft', $3)`,
+      [account, ORG, athlete],
+    );
+  }
+  // The parent is ATHLETE_A's linked guardian, so assertActorCanAccessAthlete alone would admit them: the refusal is requireRole's.
+  await client.query(
+    `insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, 'parent', $2, 'microsoft')`,
+    [PARENT_ACCOUNT, ORG],
+  );
+  await client.query(
+    `insert into pilot.parents (organization_id, parent_id, account_id, full_name) values ($1, 'parent-da-1', $2, 'Linked Guardian')`,
+    [ORG, PARENT_ACCOUNT],
+  );
+  await client.query(
+    `insert into pilot.guardian_links (organization_id, parent_id, athlete_id, relationship_to_athlete) values ($1, 'parent-da-1', $2, 'parent')`,
+    [ORG, ATHLETE_A],
+  );
+  return client;
+}
+
+
+interface Answer {
+  status: number;
+  body: Record<string, unknown>;
+  cacheControl: string | null;
+}
+
+async function answer(response: Response): Promise<Answer> {
+  return { status: response.status, body: await response.json(), cacheControl: response.headers.get('cache-control') };
+}
+
+const OWN = 'http://localhost/api/pilot/athlete/supplement-doses';
+const STAFF = 'http://localhost/api/pilot/coach/athlete-supplement-doses';
+async function ownPostAs(as: PilotPrincipal, body: unknown): Promise<Answer> {
+  mockRequirePrincipal.mockResolvedValue(as);
+  return answer(await ownPost(new NextRequest(OWN, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } })));
+}
+async function ownGetAs(as: PilotPrincipal): Promise<Answer> {
+  mockRequirePrincipal.mockResolvedValue(as);
+  return answer(await ownGet(new NextRequest(OWN)));
+}
+async function staffPostAs(as: PilotPrincipal, body: unknown): Promise<Answer> {
+  mockRequirePrincipal.mockResolvedValue(as);
+  return answer(await staffPost(new NextRequest(STAFF, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } })));
+}
+async function staffGetAs(as: PilotPrincipal, athleteId: string | null): Promise<Answer> {
+  mockRequirePrincipal.mockResolvedValue(as);
+  const query = athleteId === null ? '' : `?athlete_id=${encodeURIComponent(athleteId)}`;
+  return answer(await staffGet(new NextRequest(`${STAFF}${query}`)));
+}
+type Dose = { dose_id: string; use_id: string; typed_for_use_id: string | null; amount: number; unit: string; per: string; split: boolean; supersedes_dose_id: string | null; written_by: string };
+const doses = (a: Answer) => a.body.doses as Dose[];
+const DOSE = { amount: 5, unit: 'g', per: 'day', split: false };
+async function count(): Promise<number> {
+  return Number((await activeClient!.query('select count(*)::int as n from pilot.athlete_supplement_dose_amounts')).rows[0].n);
+}
+/** A supplement entry as the words module would have written it; supersedes makes it the correction of an older one. */
+async function addUse(client: Client, useId: string, athleteId: string, supersedes: string | null = null, org = ORG): Promise<void> {
+  await client.query(
+    `insert into pilot.athlete_supplement_uses (organization_id, use_id, athlete_id, product, started_on, supersedes_use_id, created_by_account_id, created_at)
+     values ($1, $2, $3, 'Creatine', '2026-12-01', $4, 'seed', now())`,
+    [org, useId, athleteId, supersedes],
+  );
+}
+
+beforeAll(async () => {
+  PG_PORT = await findFreePort();
+  serverProcess = spawn(process.execPath, [SERVER_SCRIPT_PATH, DATA_DIR, String(PG_PORT)], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stderrOutput = '';
+  serverProcess.stderr.on('data', (chunk) => {
+    stderrOutput += chunk.toString();
+  });
+  await new Promise<void>((resolve, reject) => {
+    const rl = readline.createInterface({ input: serverProcess.stdout });
+    const timeout = setTimeout(() => {
+      rl.close();
+      reject(new Error(`Embedded Postgres did not become ready in time. stderr:\n${stderrOutput}`));
+    }, STARTUP_TIMEOUT_MS);
+    rl.on('line', (line) => {
+      if (line.includes('EMBEDDED_PG_READY')) {
+        clearTimeout(timeout);
+        rl.close();
+        resolve();
+      }
+    });
+    serverProcess.once('exit', (code) => {
+      clearTimeout(timeout);
+      reject(new Error(`Embedded Postgres process exited early (code ${code}). stderr:\n${stderrOutput}`));
+    });
+  });
+  const fullSchema = await nativeDynamicImport(pathToFileURL(FULL_SCHEMA_HELPER_PATH).href);
+  applyFullSchema = fullSchema.applyFullSchema as typeof applyFullSchema;
+}, STARTUP_TIMEOUT_MS + 30_000);
+
+afterEach(async () => {
+  if (activeClient) {
+    await activeClient.end();
+    activeClient = null;
+  }
+  mockRequirePrincipal.mockReset();
+});
+
+afterAll(async () => {
+  await new Promise<void>((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(safetyTimer);
+      resolve();
+    };
+    const safetyTimer = setTimeout(finish, 15_000);
+    safetyTimer.unref();
+    serverProcess.once('exit', finish);
+    serverProcess.kill('SIGTERM');
+  });
+  await fs.rm(DATA_DIR, { recursive: true, force: true }).catch(() => {});
+});
+
+
+
+describe('athlete supplement dose amounts, through the athlete route and the coach route', () => {
+  test('the athlete route: only an athlete, for their own entries; every other role is refused', async () => {
+    const client = await useFreshDatabase('da_own_roles');
+    await addUse(client, 'use-a', ATHLETE_A);
+    await addUse(client, 'use-b', ATHLETE_B);
+    expect((await ownPostAs(AS_A, { use_id: 'use-a', ...DOSE })).status).toBe(200);
+    expect(doses(await ownGetAs(AS_A))).toHaveLength(1);
+    expect((await ownGetAs(AS_A)).cacheControl).toBe('private, no-store');
+    // Another athlete never sees it, and cannot dose it: an entry that is not theirs is not found (the athlete id is the sign-in's, never the body's).
+    expect(doses(await ownGetAs(AS_B))).toHaveLength(0);
+    expect((await ownPostAs(AS_B, { use_id: 'use-a', ...DOSE })).status).toBe(404);
+    expect((await ownPostAs(AS_B, { use_id: 'use-a', athlete_id: ATHLETE_A, ...DOSE })).status).toBe(404);
+    expect((await ownPostAs(AS_A, { use_id: 'use-b', ...DOSE })).status).toBe(404);
+    expect((await ownPostAs(AS_A, { use_id: 'no-such-use', ...DOSE })).status).toBe(404);
+    for (const who of [COACH, ORG_ADMIN, ADMIN, principal('parent', PARENT_ACCOUNT), principal('platform_owner', 'acct-da-owner'), principal('volunteer', 'acct-da-volunteer')]) {
+      const reading = await ownGetAs(who);
+      const writing = await ownPostAs(who, { use_id: 'use-a', ...DOSE });
+      expect({ role: who.role, read: reading.status, write: writing.status }).toEqual({ role: who.role, read: 403, write: 403 });
+    }
+    expect(await count()).toBe(1);
+  });
+
+  test('the coach route: the gym\'s coaches, the organization admin and admin read; only a coach corrects; everyone else and every unreachable athlete is refused', async () => {
+    const client = await useFreshDatabase('da_staff_roles');
+    await addUse(client, 'use-a', ATHLETE_A);
+    await ownPostAs(AS_A, { use_id: 'use-a', ...DOSE });
+    for (const who of [COACH, OTHER_COACH, ORG_ADMIN, ADMIN]) {
+      const read = await staffGetAs(who, ATHLETE_A);
+      expect({ who: who.accountId, status: read.status, doses: doses(read).length }).toEqual({ who: who.accountId, status: 200, doses: 1 });
+      expect(read.cacheControl).toBe('private, no-store');
+    }
+    const fix = { athlete_id: ATHLETE_A, use_id: 'use-a', ...DOSE, amount: 4 };
+    for (const [label, who] of NO_ACCESS) {
+      expect({ label, read: (await staffGetAs(who, ATHLETE_A)).status }).toEqual({ label, read: 403 });
+      expect({ label, write: (await staffPostAs(who, fix)).status }).toEqual({ label, write: 403 });
+    }
+    for (const who of [ORG_ADMIN, ADMIN]) expect((await staffPostAs(who, fix)).status).toBe(403);
+    const messages = new Set<string>();
+    for (const [who, athlete] of [[OTHER_GYM_COACH, ATHLETE_B], [OTHER_GYM_ADMIN, ATHLETE_B], [COACH, DELETED_ATHLETE], [COACH, 'no-such-athlete']] as const) {
+      const read = await staffGetAs(who, athlete);
+      expect({ who: who.accountId, athlete, status: read.status }).toEqual({ who: who.accountId, athlete, status: 403 });
+      messages.add(String(read.body.error));
+      const write = await staffPostAs(who, { ...fix, athlete_id: athlete });
+      expect(write.status).toBe(403);
+      if (who.role === 'coach') messages.add(String(write.body.error));
+    }
+    expect(messages.size).toBe(1);
+    expect(doses(await staffGetAs(OTHER_GYM_COACH, ATHLETE_A))).toHaveLength(0);
+    expect((await staffGetAs(COACH, null)).status).toBe(400);
+    expect(await count()).toBe(1);
+  });
+
+  test('a dose is append-only: the second save corrects, the original stays, a coach\'s correction reads back as staff, and a coach never creates a first dose', async () => {
+    const client = await useFreshDatabase('da_chain');
+    await addUse(client, 'use-a', ATHLETE_A);
+    const none = await staffPostAs(COACH, { athlete_id: ATHLETE_A, use_id: 'use-a', ...DOSE });
+    expect(none.status).toBe(400);
+    expect(String(none.body.error)).toMatch(/corrects an existing dose/);
+    const first = await ownPostAs(AS_A, { use_id: 'use-a', amount: 3.5, unit: 'g', per: 'day', split: false });
+    expect(first.status).toBe(200);
+    expect(first.body.dose).toMatchObject({ use_id: 'use-a', typed_for_use_id: null, amount: 3.5, unit: 'g', per: 'day', split: false, supersedes_dose_id: null, written_by: 'athlete' });
+    const second = await ownPostAs(AS_A, { use_id: 'use-a', amount: 5, unit: 'g', per: 'day', split: true });
+    expect(second.status).toBe(200);
+    expect(second.body.dose).toMatchObject({ amount: 5, split: true, supersedes_dose_id: (first.body.dose as Dose).dose_id, written_by: 'athlete' });
+    const coach = await staffPostAs(COACH, { athlete_id: ATHLETE_A, use_id: 'use-a', amount: 4, unit: 'g', per: 'day', split: false });
+    expect(coach.status).toBe(200);
+    expect(coach.body.dose).toMatchObject({ amount: 4, supersedes_dose_id: (second.body.dose as Dose).dose_id, written_by: 'staff' });
+    expect(await count()).toBe(3);
+    expect(doses(await ownGetAs(AS_A)).map((d) => [d.amount, d.written_by])).toEqual([[4, 'staff']]);
+    const stored = (await client.query('select amount::float8 as amount, split from pilot.athlete_supplement_dose_amounts where dose_id = $1', [(first.body.dose as Dose).dose_id])).rows[0];
+    expect(stored).toEqual({ amount: 3.5, split: false });
+  });
+
+  test('a dose typed for an older version of an entry still applies to the corrected entry; a replaced entry is a 409', async () => {
+    const client = await useFreshDatabase('da_carry');
+    await addUse(client, 'use-1', ATHLETE_A);
+    const first = (await ownPostAs(AS_A, { use_id: 'use-1', ...DOSE })).body.dose as Dose;
+    // The athlete corrects the entry's words: a new use_id that replaces use-1.
+    await addUse(client, 'use-2', ATHLETE_A, 'use-1');
+    const carried = doses(await ownGetAs(AS_A));
+    expect(carried).toHaveLength(1);
+    expect(carried[0]).toMatchObject({ dose_id: first.dose_id, use_id: 'use-2', typed_for_use_id: 'use-1', amount: 5 });
+    // The old entry is replaced: no new dose can be put on it.
+    expect((await ownPostAs(AS_A, { use_id: 'use-1', ...DOSE })).status).toBe(409);
+    // A coach corrects the carried dose: a new row on the CURRENT entry (the old one is not rewritten).
+    const fixed = await staffPostAs(COACH, { athlete_id: ATHLETE_A, use_id: 'use-2', amount: 4, unit: 'g', per: 'day', split: false });
+    expect(fixed.status).toBe(200);
+    expect(fixed.body.dose).toMatchObject({ use_id: 'use-2', typed_for_use_id: null, amount: 4, supersedes_dose_id: null, written_by: 'staff' });
+    expect(await count()).toBe(2);
+    expect(doses(await ownGetAs(AS_A)).map((d) => [d.use_id, d.amount, d.typed_for_use_id])).toEqual([['use-2', 4, null]]);
+    // The athlete changes it again: now a correction of the dose typed for this entry.
+    const again = await ownPostAs(AS_A, { use_id: 'use-2', amount: 3, unit: 'g', per: 'day', split: false });
+    expect(again.body.dose).toMatchObject({ amount: 3, supersedes_dose_id: (fixed.body.dose as Dose).dose_id });
+    const old = (await client.query('select amount::float8 as amount from pilot.athlete_supplement_dose_amounts where dose_id = $1', [first.dose_id])).rows[0];
+    expect(old).toEqual({ amount: 5 });
+  });
+
+  test('an entry corrected twice: the dose follows the chain to the nearest version that has one, and a dose typed on the middle version wins over the oldest', async () => {
+    const client = await useFreshDatabase('da_two_step');
+    await addUse(client, 'use-1', ATHLETE_A);
+    const oldest = (await ownPostAs(AS_A, { use_id: 'use-1', ...DOSE })).body.dose as Dose;
+    await addUse(client, 'use-2', ATHLETE_A, 'use-1');
+    await addUse(client, 'use-3', ATHLETE_A, 'use-2');
+    // Two corrections later the oldest dose still applies, to the newest entry only (one row, not three).
+    const carried = doses(await ownGetAs(AS_A));
+    expect(carried).toHaveLength(1);
+    expect(carried[0]).toMatchObject({ dose_id: oldest.dose_id, use_id: 'use-3', typed_for_use_id: 'use-1' });
+    // Neither replaced entry can take a dose.
+    expect((await ownPostAs(AS_A, { use_id: 'use-1', ...DOSE })).status).toBe(409);
+    expect((await ownPostAs(AS_A, { use_id: 'use-2', ...DOSE })).status).toBe(409);
+    // A fresh chain: a dose typed on the middle version, then the entry corrected again.
+    await addUse(client, 'chain-1', ATHLETE_B);
+    expect((await ownPostAs(AS_B, { use_id: 'chain-1', amount: 1, unit: 'g', per: 'day', split: false })).status).toBe(200);
+    await addUse(client, 'chain-2', ATHLETE_B, 'chain-1');
+    expect((await ownPostAs(AS_B, { use_id: 'chain-2', amount: 2, unit: 'g', per: 'day', split: false })).status).toBe(200);
+    await addUse(client, 'chain-3', ATHLETE_B, 'chain-2');
+    const middle = doses(await ownGetAs(AS_B));
+    expect(middle).toHaveLength(1);
+    expect(middle[0]).toMatchObject({ use_id: 'chain-3', typed_for_use_id: 'chain-2', amount: 2 });
+    expect(await count()).toBe(3);
+  });
+
+  test('amount, unit, per and split are all required, typed and bounded; a refused body writes nothing', async () => {
+    const client = await useFreshDatabase('da_validation');
+    await addUse(client, 'use-a', ATHLETE_A);
+    const ok = { use_id: 'use-a', ...DOSE };
+    const drop = (key: string) => { const body: Record<string, unknown> = { ...ok }; delete body[key]; return body; };
+    const bad: Array<[string, unknown]> = [
+      ['no use_id', drop('use_id')], ['no amount', drop('amount')], ['no unit', drop('unit')], ['no per', drop('per')], ['no split', drop('split')],
+      ['amount over the bound', { ...ok, amount: 100001 }], ['negative amount', { ...ok, amount: -1 }], ['four decimals', { ...ok, amount: 1.2345 }],
+      ['a string amount', { ...ok, amount: '5' }], ['a bad unit', { ...ok, unit: 'kg' }], ['a bad per', { ...ok, per: 'week' }], ['a string split', { ...ok, split: 'yes' }],
+      ['a numeric use_id', { ...ok, use_id: 12 }], ['not an object', 'x'],
+    ];
+    for (const [label, body] of bad) expect({ label, status: (await ownPostAs(AS_A, body)).status }).toEqual({ label, status: 400 });
+    expect(await count()).toBe(0);
+    for (const unit of ['g', 'mg', 'mmol', 'g_per_kg', 'mg_per_kg']) {
+      expect({ unit, status: (await ownPostAs(AS_A, { ...ok, unit, amount: 0.001 })).status }).toEqual({ unit, status: 200 });
+    }
+    expect((await ownPostAs(AS_A, { ...ok, amount: 100000, per: 'dose' })).body.dose).toMatchObject({ amount: 100000, per: 'dose' });
+  });
+
+  test('each save records an audit row naming the actor, with ids only, in the same transaction', async () => {
+    const client = await useFreshDatabase('da_audit');
+    await addUse(client, 'use-a', ATHLETE_A);
+    await ownPostAs(AS_A, { use_id: 'use-a', amount: 4321, unit: 'mg', per: 'day', split: false });
+    await staffPostAs(COACH, { athlete_id: ATHLETE_A, use_id: 'use-a', amount: 8765, unit: 'mg', per: 'day', split: false });
+    const rows = (await client.query(
+      `select event_type, actor_role, organization_id, details from pilot.audit_events where entity_type = 'athlete_supplement_dose' order by created_at`,
+    )).rows;
+    expect(rows.map((r) => [r.event_type, r.actor_role])).toEqual([['create', 'athlete'], ['update', 'coach']]);
+    for (const row of rows) {
+      expect(row.organization_id).toBe(ORG);
+      expect(JSON.stringify(row.details)).not.toMatch(/4321|8765|\bmg\b/);
+      expect(Object.keys(row.details).sort()).toEqual(['athlete_id', 'dose_id', 'supersedes_dose_id', 'use_id']);
+    }
+    expect((await ownPostAs(AS_A, { use_id: 'use-a', amount: -5, unit: 'mg', per: 'day', split: false })).status).toBe(400);
+    expect((await client.query(`select count(*)::int as n from pilot.audit_events where entity_type = 'athlete_supplement_dose'`)).rows[0].n).toBe(2);
+  });
+});

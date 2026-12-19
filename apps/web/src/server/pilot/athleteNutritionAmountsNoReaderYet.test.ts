@@ -4,8 +4,7 @@
  *
  * NUTRI-2 N2-3 (docs/current/NUTRI2_PLAN.md section 5) created the three tables with no reader. The intake amount table
  * (pilot.athlete_intake_amounts) has its one reader and writer since N2-7 part a, athleteIntakeAmounts.ts, with its own list below. The DOSE amount
- * table (pilot.athlete_supplement_dose_amounts) still has none, and its list is exactly as it was written; when its module and routes land (N2-7 part b)
- * it widens on purpose, in review, and its registry entries must stop saying nothing reads the table. The RANGE table
+ * table (pilot.athlete_supplement_dose_amounts) has its one reader and writer since N2-7 part b, athleteDoseAmounts.ts, with its own list below. The RANGE table
  * (pilot.athlete_supplement_dose_ranges) has its one reader and writer since N2-6b part 3, athleteDoseRanges.ts, and has its own list below. Any
  * other file that names a table fails here: a route,
  * an export, a research or SHADOW job, a board or wall query, a readiness, hold or formula module, a parent read, or another migration (a view,
@@ -25,10 +24,7 @@ const AMOUNT_TABLES = /athlete_supplement_dose_amounts\b/;
 const INTAKE_TABLE = /athlete_intake_amounts\b/;
 const RANGE_TABLE = /athlete_supplement_dose_ranges\b/;
 
-/** The dose-amount list as this guard was first written (NUTRI-2 N2-3, no reader), without the intake-amount files that left it in N2-7 part a. Widening it must also change the claim. */
-const AS_WRITTEN = 7;
-
-/** The only files that may name the DOSE AMOUNT table. (The range table is named in its migration files too, so they appear in both lists.) */
+/** The only files that may name the DOSE AMOUNT table (NUTRI-2 N2-7 part b): its migration files, the registry, the one module and the suite that drives it through its two routes. (The range table is named in the same migration files, so they appear in both lists.) */
 export const MAY_NAME_THE_TABLES = new Set([
   'infra/azure/pilot_slice_postgres_athlete_supplement_doses_migration.sql',
   'apps/web/scripts/pilot-apply-athlete-supplement-doses-migration.mjs',
@@ -37,7 +33,21 @@ export const MAY_NAME_THE_TABLES = new Set([
   'apps/web/src/server/pilot/privacyTiers.ts',
   'apps/web/src/server/pilot/privacyTiers.test.ts',
   'apps/web/src/server/pilot/profileIdentity.privacy.test.ts',
+  'apps/web/src/server/pilot/athleteDoseAmounts.ts',
+  'apps/web/src/server/pilot/athleteDoseAmountsRoutes.pg.test.ts',
 ]);
+
+/** The only files that may import athleteDoseAmounts.ts (NUTRI-2 N2-7 part b): its two gated routes and its own unit test. N2-7 part c and N2-8a widen it on purpose. */
+export const MAY_IMPORT_THE_DOSE_AMOUNTS_MODULE = new Set([
+  'apps/web/app/api/pilot/athlete/supplement-doses/route.ts',
+  'apps/web/app/api/pilot/coach/athlete-supplement-doses/route.ts',
+  'apps/web/src/server/pilot/athleteDoseAmounts.test.ts',
+  // Names the module's path as a string in its list of files that may import the targets module; imports nothing from it.
+  'apps/web/src/server/pilot/nutritionTargetsNoReaderYet.test.ts',
+  // Names the module's path as a string in its list of files that may name the supplement-uses table; imports nothing from it.
+  'apps/web/src/server/pilot/athleteNutritionLogsNoReaderYet.test.ts',
+]);
+const DOSE_MODULE_IMPORT = /['"`][^'"`\n]*\/athleteDoseAmounts(?:\.[cm]?[jt]sx?)?['"`]/;
 
 /** The only files that may name the INTAKE AMOUNT table (NUTRI-2 N2-7 part a): its migration files, the registry, the one module and the suite that drives it through its two routes. */
 export const MAY_NAME_THE_INTAKE_TABLE = new Set([
@@ -112,6 +122,18 @@ describe('the NUTRI-2 amount tables have no reader yet, and the range table only
     expect([...MAY_NAME_THE_TABLES].filter((file) => !found.includes(file))).toEqual([]);
   });
 
+  it('the dose amounts module is imported only by its two gated routes and its own unit test', () => {
+    const importing = files
+      .filter((file) => file !== 'apps/web/src/server/pilot/athleteNutritionAmountsNoReaderYet.test.ts')
+      .filter((file) => DOSE_MODULE_IMPORT.test(fs.readFileSync(path.join(REPO_ROOT, file), 'utf8')));
+    expect(importing.filter((file) => !MAY_IMPORT_THE_DOSE_AMOUNTS_MODULE.has(file))).toEqual([]);
+    expect([...MAY_IMPORT_THE_DOSE_AMOUNTS_MODULE].filter((file) => !importing.includes(file))).toEqual([]);
+  });
+
+  it('the dose amount table is never named by a route', () => {
+    expect(naming(AMOUNT_TABLES).filter((file) => file.startsWith('apps/web/app/'))).toEqual([]);
+  });
+
   it('the intake amount table is named only by its migration files, the registry and athleteIntakeAmounts.ts with its suite, never by a route', () => {
     const found = naming(INTAKE_TABLE);
     expect(found.filter((file) => !MAY_NAME_THE_INTAKE_TABLE.has(file))).toEqual([]);
@@ -161,13 +183,11 @@ describe('the NUTRI-2 amount tables have no reader yet, and the range table only
     ].sort());
     for (const [field, entry] of amountEntries) {
       expect({ field, tier: entry.tier }).toEqual({ field, tier: 'athlete_record' });
-      if (MAY_NAME_THE_TABLES.size === AS_WRITTEN) {
-        expect({ field, enforcedBy: entry.enforcedBy })
-          .toEqual({ field, enforcedBy: ['athleteNutritionAmountsNoReaderYet.test.ts#MAY_NAME_THE_TABLES'] });
-      } else {
-        expect({ field, saysUnread: (entry.note ?? '').includes('NO CODE READS IT YET') }).toEqual({ field, saysUnread: false });
-        expect({ field, onlyThisGuard: entry.enforcedBy.length === 1 }).toEqual({ field, onlyThisGuard: false });
-      }
+      // The claim is no longer "nothing reads it": it names the one module, the gate its two routes run, and this guard.
+      expect({ field, enforcedBy: entry.enforcedBy })
+        .toEqual({ field, enforcedBy: ['athleteNutritionAmountsNoReaderYet.test.ts#MAY_NAME_THE_TABLES', 'access.ts#assertActorCanAccessAthlete', 'athleteNutritionTargets.ts#assertTargetAccess'] });
+      expect({ field, saysUnread: (entry.note ?? '').includes('NO CODE READS IT YET') }).toEqual({ field, saysUnread: false });
+      expect({ field, namesModule: (entry.note ?? '').includes('athleteDoseAmounts.ts') }).toEqual({ field, namesModule: true });
     }
     for (const [field, entry] of intakeEntries) {
       expect({ field, tier: entry.tier }).toEqual({ field, tier: 'athlete_record' });
