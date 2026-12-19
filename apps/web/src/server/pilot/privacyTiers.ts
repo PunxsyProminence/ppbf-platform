@@ -246,6 +246,51 @@ const NUTRITION_RECOVERY_ATHLETE_RULE_TIER: FieldTierEntry = {
 };
 
 /**
+ * An alert the nutrition and recovery rules raised, pilot.nutrition_recovery_alerts (NUTRI-2 N2-2b). One entry, shared by its fields.
+ */
+const NUTRITION_RECOVERY_ALERT_TIER: FieldTierEntry = {
+  tier: 'athlete_record',
+  enforcedBy: ['nutritionRecoveryAlertsNoReaderYet.test.ts#MAY_NAME_THE_TABLES'],
+  note:
+    'An alert for one athlete: the rule, the value that was outside its band, the band\'s threshold, unit, window and source, and the setting that set the band. '
+    + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its runner, its suite and this registry '
+    + 'names the table. The reader and writer (plan PRs N2-8a and N2-8b) go through requireRole and assertActorCanAccessAthlete and must name their gate here '
+    + 'when they land. Append-only. Deleted with the athlete (ON DELETE CASCADE). OD-2026-12-19-001 (the owner built alerts and readiness and hold inputs into the app). '
+    + 'An alert states a fact (a value outside a band) and never names a condition. A parent reads none of it here: parent alerts come only through the N2-13 reader, '
+    + 'behind a switch that ships off until the owner answers Question 4 (NUTRI-2 section 3).'
+};
+
+/**
+ * What a coach did about an alert, pilot.nutrition_recovery_alert_actions (NUTRI-2 N2-2b). One entry, shared by its fields.
+ */
+const NUTRITION_RECOVERY_ALERT_ACTION_TIER: FieldTierEntry = {
+  tier: 'athlete_record',
+  enforcedBy: ['nutritionRecoveryAlertsNoReaderYet.test.ts#MAY_NAME_THE_TABLES'],
+  note:
+    'A coach\'s action on an alert: acknowledged, overridden with a reason, or hold_placed with the id of the hold the coach placed through the existing hold path (the app never places a hold itself). '
+    + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its runner, its suite and this registry '
+    + 'names the table. The reader and writer (plan PRs N2-8a and N2-8b) go through requireRole and assertActorCanAccessAthlete and must name their gate here '
+    + 'when they land. Append-only. Deleted with the athlete (ON DELETE CASCADE). OD-2026-12-19-001 (the owner built alerts and readiness and hold inputs into the app). '
+    + 'An alert states a fact (a value outside a band) and never names a condition. A parent reads none of it here: parent alerts come only through the N2-13 reader, '
+    + 'behind a switch that ships off until the owner answers Question 4 (NUTRI-2 section 3).'
+};
+
+/**
+ * The rule-run log, pilot.nutrition_recovery_rule_runs (NUTRI-2 N2-2b). One entry, shared by its fields.
+ */
+const NUTRITION_RECOVERY_RULE_RUN_TIER: FieldTierEntry = {
+  tier: 'athlete_record',
+  enforcedBy: ['nutritionRecoveryAlertsNoReaderYet.test.ts#MAY_NAME_THE_TABLES'],
+  note:
+    'One run of the rules for one athlete: ok or failed with an error class, so a screen can say alerts could not be checked. '
+    + 'NO CODE READS IT YET: the guard named here fails if any file other than the migration, its runner, its suite and this registry '
+    + 'names the table. The reader and writer (plan PRs N2-8a and N2-8b) go through requireRole and assertActorCanAccessAthlete and must name their gate here '
+    + 'when they land. Append-only. Deleted with the athlete (ON DELETE CASCADE). OD-2026-12-19-001 (the owner built alerts and readiness and hold inputs into the app). '
+    + 'An alert states a fact (a value outside a band) and never names a condition. A parent reads none of it here: parent alerts come only through the N2-13 reader, '
+    + 'behind a switch that ships off until the owner answers Question 4 (NUTRI-2 section 3).'
+};
+
+/**
  * Field-level sensitivity -- the registry that did not exist anywhere until
  * #200. Before this map, the platform's only field-level statements were
  * two denylists inside wall test files, scoped to the wall. A guardian
@@ -893,6 +938,22 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
   'nutrition_recovery_athlete_rule_settings.drafts_hold': NUTRITION_RECOVERY_ATHLETE_RULE_TIER,
   'nutrition_recovery_athlete_rule_settings.source_key': NUTRITION_RECOVERY_ATHLETE_RULE_TIER,
   'nutrition_recovery_athlete_rule_settings.reason': NUTRITION_RECOVERY_ATHLETE_RULE_TIER,
+  // Nutrition and recovery alerts, actions and the rule-run log (NUTRI-2 N2-2b). One rule per table.
+  'nutrition_recovery_alerts.rule_key': NUTRITION_RECOVERY_ALERT_TIER,
+  'nutrition_recovery_alerts.observed_value': NUTRITION_RECOVERY_ALERT_TIER,
+  'nutrition_recovery_alerts.threshold_value': NUTRITION_RECOVERY_ALERT_TIER,
+  'nutrition_recovery_alerts.unit': NUTRITION_RECOVERY_ALERT_TIER,
+  'nutrition_recovery_alerts.window_start': NUTRITION_RECOVERY_ALERT_TIER,
+  'nutrition_recovery_alerts.window_end': NUTRITION_RECOVERY_ALERT_TIER,
+  'nutrition_recovery_alerts.source_key': NUTRITION_RECOVERY_ALERT_TIER,
+  'nutrition_recovery_alerts.raised_at': NUTRITION_RECOVERY_ALERT_TIER,
+  'nutrition_recovery_alert_actions.action': NUTRITION_RECOVERY_ALERT_ACTION_TIER,
+  'nutrition_recovery_alert_actions.reason': NUTRITION_RECOVERY_ALERT_ACTION_TIER,
+  'nutrition_recovery_alert_actions.hold_id': NUTRITION_RECOVERY_ALERT_ACTION_TIER,
+  'nutrition_recovery_rule_runs.status': NUTRITION_RECOVERY_RULE_RUN_TIER,
+  'nutrition_recovery_rule_runs.error_class': NUTRITION_RECOVERY_RULE_RUN_TIER,
+  'nutrition_recovery_rule_runs.started_at': NUTRITION_RECOVERY_RULE_RUN_TIER,
+  'nutrition_recovery_rule_runs.finished_at': NUTRITION_RECOVERY_RULE_RUN_TIER,
   'session_staff_notes.note': {
     tier: 'organization',
     enforcedBy: ['sessionStaffNotes.ts#assertStaffNoteAccess'],
@@ -1082,6 +1143,10 @@ export const PUBLIC_SURFACE_FORBIDDEN_TABLES: readonly string[] = [
   // Coach-set nutrition and recovery rule settings (NUTRI-2 N2-2a).
   'pilot.nutrition_recovery_gym_rule_settings',
   'pilot.nutrition_recovery_athlete_rule_settings',
+  // Nutrition and recovery alerts, actions and the rule-run log (NUTRI-2 N2-2b).
+  'pilot.nutrition_recovery_alerts',
+  'pilot.nutrition_recovery_alert_actions',
+  'pilot.nutrition_recovery_rule_runs',
   // An athlete's own food, fluid and tolerance notes for a gym day (NUTRI-1 PR 6b).
   'pilot.athlete_intake_logs',
   // Which children a coach marked present in one session run (F-067). Staff only.
