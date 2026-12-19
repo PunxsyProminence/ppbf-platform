@@ -19386,7 +19386,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Staff read of one athlete's numbers for each gym day (NUTRI-2 N2-7 part a, pilot.athlete_intake_amounts), the current row of each day newest first, with who wrote it (athlete or staff, for \"Corrected by your coach\"); nothing derived. Same gate and refusals as athlete-intake-logs. The gate is assertTargetAccess (an active staff membership in the gym, then the athlete), not the plain access check, so a coach whose membership has ended is refused.",
+    "notes": "Staff read of one athlete's numbers for each gym day (NUTRI-2 N2-7 part a, pilot.athlete_intake_amounts), the current row of each day newest first, with who wrote it (athlete or staff, for \"Corrected by your coach\"); nothing derived. Same gate and refusals as athlete-intake-logs. The gate is assertTargetAccess (an active staff membership checked again at the data, then the athlete); the session already drops an ended membership.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
