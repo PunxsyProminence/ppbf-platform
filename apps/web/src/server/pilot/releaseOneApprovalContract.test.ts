@@ -241,9 +241,11 @@ const COPIES: Copy[] = [
   fromStaging('Capture Staging Image Digest'),
   fromStaging('Upload Staging Digest Artifact'),
   fromStaging('Validate Staging AI Configuration'),
+  fromStaging('Put The Startup Check On The Serving Version'),
   fromStaging('Deploy to Azure Container App', [[STAGING_DIGEST_FROM_BUILD, STAGING_DIGEST_IN_JOB]]),
   fromStaging('Verify Staging AI Secret Reference'),
   fromStaging('Wait For New Revision To Take Traffic'),
+  fromStaging('Verify The Startup Check On The New Version'),
   fromStaging('Resolve Staging API Base URL'),
   fromStaging('Resolve Staging Database Connection For Gate'),
   fromStaging('Resolve Staging Default Organization For Gate'),
@@ -299,11 +301,13 @@ const COPIES: Copy[] = [
     [PROBE_LINE, ''],
   ]),
   fromProduction(SHADOW_QUEUE),
+  fromProduction('Put The Startup Check On The Serving Version'),
   fromProduction('Deploy Tested Digest to Azure Container App (Production)', [
     [DIGEST_INPUT, DIGEST_OUTPUT],
     [SHA_INPUT, FROZEN_SHA],
   ]),
   fromProduction('Wait For Promoted Revision To Take Traffic', [[DIGEST_INPUT, DIGEST_OUTPUT]]),
+  fromProduction('Verify The Startup Check On The New Version'),
   fromProduction('Resolve Production Base URL'),
   fromProduction('Pilot API Smoke Checks'),
 ];
@@ -354,13 +358,6 @@ const OMITTED: Record<SourceFile, Record<string, string>> = {
     'Report Gate Athlete Fixture Still Live':
       'Replaced by "Refuse Promotion While The Gate Athlete Fixture May Be Live", which fails the job '
       + 'instead of reporting, so production is never offered while a gate credential may be live.',
-    // HEALTH-1 PR 1 (#2846; App Overwatch's GO on #2845, condition 2): the startup check goes to staging first.
-    'Put The Startup Check On The Serving Version':
-      'HEALTH-1 PR 1 puts the repo\'s startup check on staging only, until the staging proof (proof 6) has passed. '
-      + 'PR 2 brings it here; until then this workflow sends no check, and releaseProbes.test.ts pins that.',
-    'Verify The Startup Check On The New Version':
-      'The check on the new version is read back only where the step above sent it: staging, until proof 6 has passed '
-      + '(HEALTH-1 PR 2 copies both steps here).',
   },
   'deploy-production.yml': {
     // Lane GOBACK-1, PR c1 (OVERWATCH GO 7749264932, point 9).
@@ -463,7 +460,8 @@ const FROZEN: Record<string, string> = {
   'production: Verify The Staged Digest Was Handed On': 'be2771b43627ff52c12b39f1da879377162e582852816d7f12ad8550751c0caf',
   'production: Verify The Checkout Is The Frozen Commit': '7d97d51267ee66fb7109f05a7c20457250d0ca82647ca3b315e617b564b5d7a8',
   'production: Apply Production Migrations': '09d034ab01c0a7d64cc0e670b73c6d19bf6758e6c56f5dc6581c8466aa52a519',
-  'production: Report What Production Now Runs': '4d4976186939a489a093009064c1c5b7bbd7f11e014cb5997eb237a225905744',
+  // HEALTH-1 PR 2: was 4d497618...; adds the startup-check step's outcome (env, one line, one branch ahead of the deploy branch, saying the schema may be ahead because migrations ran earlier in the same run).
+  'production: Report What Production Now Runs': 'a1adc4168cabff70f7151e296291ca6332233e429cf3fe8a46e0254725e09451',
 };
 
 const GUARD = 'Refuse A Re-Run, A Wrong Ref Or A Wrong Commit';
@@ -928,6 +926,21 @@ describe('release-one-approval: production refuses before it writes', () => {
     expect(step(production, DEPLOY).text).toMatch(/^ {8}id: deploy-production$/m);
     expect(step(production, 'Pilot API Smoke Checks').text).toMatch(/^ {8}id: smoke$/m);
   });
+
+  test('the final report knows the startup-check step: a PATCH that was sent and then stopped is not called "nothing was written"', () => {
+    const report = production[production.length - 1].text;
+    expect(step(production, 'Put The Startup Check On The Serving Version').text).toMatch(/^ {8}id: startup-check-production$/m);
+    expect(report).toMatch(/STARTUP_CHECK_OUTCOME: \$\{\{ steps\.startup-check-production\.outcome \}\}/);
+    // Its branch comes before the deploy branch and before the read-only-refusal line.
+    const startupBranch = report.indexOf('"$STARTUP_CHECK_OUTCOME" = "failure"');
+    expect(startupBranch).toBeGreaterThan(-1);
+    expect(startupBranch).toBeLessThan(report.indexOf('"$DEPLOY_OUTCOME" = "failure"'));
+    expect(startupBranch).toBeLessThan(report.indexOf('Nothing was written to production'));
+    expect(report).toContain('a version of the SAME image with the startup check may have been made');
+    expect(report).toContain('compare the latest and the latest ready version');
+    // A stop here comes AFTER the migrations ran in the same run, so the schema-ahead warning must not be hidden by this branch.
+    expect(report).toContain('Production migrations ran in this run if the migrations line above says success: the database may now be AHEAD of the running app');
+  });
 });
 
 describe('release-one-approval: migrations come from the one reader', () => {
@@ -1067,6 +1080,7 @@ describe('release-one-approval: every copied step equals its source', () => {
       'Deploy Tested Digest to Azure Container App (Production) | id: deploy-production',
       'Mint Ephemeral Gate Athlete PIN | id: mint-gate-pin',
       'Pilot API Smoke Checks | id: smoke',
+      'Put The Startup Check On The Serving Version | id: startup-check-production',
     ]);
   });
 });

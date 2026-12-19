@@ -13,7 +13,8 @@ import path from 'node:path';
  *   not set = one PATCH carrying the probes and the container otherwise as read, and a wait; a version that never
  *   becomes healthy stops the deploy before the image goes out;
  * - the staging deploy puts the check before the image and verifies it after the wait;
- * - STAGING ONLY: deploy-production and release-one-approval do not mention the check (condition 2);
+ * - the same step, byte for byte apart from the app name, runs in all four places (deploy-staging, deploy-production,
+ *   release-one-approval's staging half and its production job); each is tested with the same stand-in az (PR 2);
  * - /login stays a page that answers 200 with no cookie: no middleware or proxy, no redirects in next.config,
  *   no redirect or cookie read in the page (the check's address).
  * NOT SHOWN: that Azure keeps the check across `az containerapp update --image` (read from the CLI source, to be
@@ -22,7 +23,6 @@ import path from 'node:path';
 const REPO = path.resolve(__dirname, '../../../../..');
 const SCRIPT = path.join(REPO, 'scripts/release-probes.mjs');
 const REPO_PROBES = path.join(REPO, 'deploy/containerapp-probes.json');
-const STAGING = path.join(REPO, '.github/workflows/deploy-staging.yml');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'probes-'));
 afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -85,6 +85,25 @@ describe('scripts/release-probes.mjs', () => {
     expect(r.stdout).toContain('exactly the repo');
   });
 
+  it.each([
+    ['none', [container({ probes: [] })], 0],
+    ['no probes field', [container()], 0],
+    ['only the repo\'s own check (Azure adds fields)', [container({ probes: livePrefixed })], 0],
+    ['the repo\'s type with other timings (the repo owns them)', [container({ probes: [{ ...wanted[0], timeoutSeconds: 1 }] })], 0],
+    ['a hand-set liveness check', [container({ probes: [wanted[0], { type: 'Liveness', httpGet: { path: '/up', port: 3000 } }] })], 1],
+    ['a startup check on another path', [container({ probes: [{ ...wanted[0], httpGet: { ...wanted[0].httpGet, path: '/health' } }] })], 1],
+    ['a startup check of another kind', [container({ probes: [{ type: 'Startup', tcpSocket: { port: 3000 } }] })], 1],
+  ])('foreign: %s -> exit %i', (_label, live, code) => {
+    expect(run('foreign', live).status).toBe(code);
+  });
+
+  it('foreign names each probe it would drop (type path port) on stderr', () => {
+    const r = run('foreign', [container({ probes: [wanted[0], { type: 'Readiness', httpGet: { path: '/ready', port: 8080 } }, { type: 'Liveness', tcpSocket: { port: 3000 } }] })]);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('Readiness /ready 8080');
+    expect(r.stderr).toContain('Liveness - 3000');
+  });
+
   it('refuses a missing, unreadable or empty input (exit 2), never "same"', () => {
     expect(run('same', 'not json').status).toBe(2);
     expect(run('same', [container()], write('empty.json', '[]')).status).toBe(2);
@@ -96,10 +115,10 @@ describe('scripts/release-probes.mjs', () => {
 // The workflow read as lines, as releaseGoBack.test.ts does (no YAML dependency): a step starts at
 // `      - name:` inside the job, and its `run: |` body is indented ten spaces.
 type Step = { name: string; run?: string };
-function stagingSteps(): Step[] {
-  const lines = fs.readFileSync(STAGING, 'utf8').split('\n');
-  const start = lines.indexOf('  deploy-and-gate:');
-  if (start === -1) throw new Error('no deploy-and-gate job');
+function stepsOfJob(file: string, job: string): Step[] {
+  const lines = fs.readFileSync(path.join(REPO, '.github/workflows', file), 'utf8').split('\n');
+  const start = lines.indexOf(`  ${job}:`);
+  if (start === -1) throw new Error(`no ${job} job in ${file}`);
   const steps: Step[] = [];
   for (let i = start + 1; i < lines.length; i += 1) {
     if (/^ {2}[A-Za-z]/.test(lines[i])) break; // the next job
@@ -121,19 +140,27 @@ function stagingSteps(): Step[] {
   }
   return steps;
 }
-const stepNamed = (name: string) => {
-  const found = stagingSteps().find((step) => step.name === name);
-  if (!found?.run) throw new Error(`no step ${name}`);
+const stepNamed = (name: string, file = 'deploy-staging.yml', job = 'deploy-and-gate') => {
+  const found = stepsOfJob(file, job).find((step) => step.name === name);
+  if (!found?.run) throw new Error(`no step ${name} in ${file} ${job}`);
   return found.run;
 };
 
-describe('deploy-staging: the startup check goes out before the image and is verified after', () => {
+// The four places the step lives. `app` is what the PATCH url must name; `env` is what the step reads.
+const PLACES = [
+  { label: 'deploy-staging', file: 'deploy-staging.yml', job: 'deploy-and-gate', app: 'app-ppbf-staging', env: { RESOURCE_GROUP: 'rg-test' } },
+  { label: 'deploy-production', file: 'deploy-production.yml', job: 'build-and-deploy', app: 'app-test-production', env: { RESOURCE_GROUP: 'rg-test', CONTAINER_APP_NAME: 'app-test-production' } },
+  { label: 'release-one-approval (staging half)', file: 'release-one-approval.yml', job: 'staging', app: 'app-ppbf-staging', env: { RESOURCE_GROUP: 'rg-test' } },
+  { label: 'release-one-approval (production job)', file: 'release-one-approval.yml', job: 'production', app: 'app-test-production', env: { RESOURCE_GROUP: 'rg-test', CONTAINER_APP_NAME: 'app-test-production' } },
+] as const;
+
+describe.each(PLACES)('$label: the startup check goes out before the image and is verified after', (place) => {
   const NAME = 'Put The Startup Check On The Serving Version';
 
   // A stand-in az: logs every call. `show` answers from LIVE_FILE; latestRevisionName is the OLD name for the first
   // STALE_READS reads (counting the read before the PATCH), then the NEW one; `revision show` answers the health
   // from REVISION_READ and the containers from what the PATCH sent (or STALE_CONTAINERS when set).
-  function stage(opts: { live: unknown; revisionRead: string; staleReads?: number; newVersionContainers?: unknown; readyIsOld?: boolean; provisioningStale?: number }) {
+  function stage(opts: { live: unknown; revisionRead: string; staleReads?: number; newVersionContainers?: unknown; readyIsOld?: boolean; provisioningStale?: number; queueExit?: number }) {
     const bin = fs.mkdtempSync(path.join(tmp, 'bin-'));
     const log = path.join(bin, 'calls.log');
     const bodyCopy = path.join(bin, 'sent-body.json');
@@ -161,16 +188,28 @@ describe('deploy-staging: the startup check goes out before the image and is ver
       '      *) echo "$REVISION_READ" | tr " " "\\n" ;;',
       '    esac ;;',
       '  "account show") echo sub-1 ;;',
+      '  "containerapp secret") echo postgres://stand-in ;;',
       'esac',
       'if [ "$1" = rest ]; then for a in "$@"; do case "$a" in @*) cp "${a#@}" "' + bodyCopy + '" ;; esac; done; fi',
       'exit 0',
     ].join('\n');
     fs.writeFileSync(path.join(bin, 'az'), az, { mode: 0o755 });
     fs.writeFileSync(path.join(bin, 'sleep'), '#!/bin/bash\nexit 0\n', { mode: 0o755 });
-    const r = spawnSync('bash', ['-e', '-c', stepNamed(NAME)], {
+    // The SHADOW queue check (production copies only) is a node script that needs a database: this stands in for it.
+    // QUEUE_EXIT is what it answers (0 = nothing waiting); the repo's own release-probes.mjs runs for real.
+    const realNode = process.execPath.replace(/\\/g, '/');
+    fs.writeFileSync(path.join(bin, 'node'), [
+      '#!/bin/bash',
+      `echo "node $*" >> "${log}"`,
+      'case "$1" in',
+      '  apps/web/scripts/pilot-check-shadow-job-queue.mjs) exit "${QUEUE_EXIT:-0}" ;;',
+      'esac',
+      `exec "${realNode}" "$@"`,
+    ].join('\n'), { mode: 0o755 });
+    const r = spawnSync('bash', ['-e', '-c', stepNamed(NAME, place.file, place.job)], {
       cwd: REPO,
       encoding: 'utf8',
-      env: { PATH: `${bin}${path.delimiter}${process.env.PATH}`, RESOURCE_GROUP: 'rg-test', RUNNER_TEMP: bin, LIVE_FILE: path.join(bin, 'live.json'), REVISION_READ: opts.revisionRead, STALE_READS: String(opts.staleReads ?? 1), READY_IS_OLD: opts.readyIsOld === false ? 'no' : 'yes', PROV_STALE: String(opts.provisioningStale ?? 0) } as unknown as NodeJS.ProcessEnv,
+      env: { PATH: `${bin}${path.delimiter}${process.env.PATH}`, ...place.env, RUNNER_TEMP: bin, LIVE_FILE: path.join(bin, 'live.json'), REVISION_READ: opts.revisionRead, STALE_READS: String(opts.staleReads ?? 1), READY_IS_OLD: opts.readyIsOld === false ? 'no' : 'yes', PROV_STALE: String(opts.provisioningStale ?? 0), QUEUE_EXIT: String(opts.queueExit ?? 0) } as unknown as NodeJS.ProcessEnv,
     });
     const calls = fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '';
     return { r, calls, sent: fs.existsSync(bodyCopy) ? JSON.parse(fs.readFileSync(bodyCopy, 'utf8')) : null };
@@ -188,7 +227,7 @@ describe('deploy-staging: the startup check goes out before the image and is ver
     const { r, calls, sent } = stage({ live, revisionRead: 'Running 100 Healthy' });
     expect(r.status).toBe(0);
     expect(calls.match(/az rest --method PATCH/g)).toHaveLength(1);
-    expect(calls).toContain('Microsoft.App/containerApps/app-ppbf-staging');
+    expect(calls).toContain(`Microsoft.App/containerApps/${place.app}`);
     expect(sent).toEqual({ properties: { template: { containers: [{ ...live[0], probes: wanted }] } } });
     expect(r.stdout).toContain('Waiting for a new revision after app--0000000');
     expect(r.stdout).toContain('app--0000001 Running 100 Healthy');
@@ -224,7 +263,43 @@ describe('deploy-staging: the startup check goes out before the image and is ver
     const { r, calls } = stage({ live: [container({ probes: [] })], revisionRead: 'Running 100 Healthy', readyIsOld: false });
     expect(r.status).toBe(1);
     expect(r.stdout + r.stderr).toContain('is not the latest ready one');
+    // The stop names the public section that says what to do, and that section exists.
+    expect(r.stdout + r.stderr).toContain('docs/AI_DELIVERY_PIPELINE.md, section Startup check recovery');
+    expect(fs.readFileSync(path.join(REPO, 'docs/AI_DELIVERY_PIPELINE.md'), 'utf8')).toContain('## Startup check recovery');
     expect(calls).not.toContain('az rest');
+  });
+
+  it('where it restarts a production app it first refuses while SHADOW jobs are waiting, and only then writes', () => {
+    const production = place.app !== 'app-ppbf-staging';
+    const waiting = stage({ live: [container({ probes: [] })], revisionRead: 'Running 100 Healthy', queueExit: 1 });
+    if (production) {
+      expect(waiting.r.status).toBe(1);
+      expect(waiting.r.stdout + waiting.r.stderr).toContain('SHADOW background jobs are still pending or running');
+      expect(waiting.calls).not.toContain('az rest');
+      const clear = stage({ live: [container({ probes: [] })], revisionRead: 'Running 100 Healthy', queueExit: 0 });
+      expect(clear.r.status).toBe(0);
+      expect(clear.calls.indexOf('pilot-check-shadow-job-queue.mjs')).toBeGreaterThan(-1);
+      expect(clear.calls.indexOf('pilot-check-shadow-job-queue.mjs')).toBeLessThan(clear.calls.indexOf('az rest'));
+    } else {
+      expect(waiting.r.status).toBe(0); // staging has no SHADOW refusal of its own to mirror
+      expect(waiting.calls).not.toContain('pilot-check-shadow-job-queue');
+    }
+  });
+
+  it('stops for a person, changing nothing, when the serving version carries a health check the repo does not send', () => {
+    const live = [container({ probes: [{ type: 'Liveness', httpGet: { path: '/up', port: 3000 } }] })];
+    const { r, calls } = stage({ live, revisionRead: 'Running 100 Healthy' });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('Liveness /up 3000');
+    expect(r.stdout + r.stderr).toContain('Nothing was changed; a person decides first');
+    expect(calls).not.toContain('az rest');
+    expect(calls).not.toContain('pilot-check-shadow-job-queue');
+  });
+
+  it('does not ask the SHADOW queue when the serving version already carries the check (no restart, nothing to cut off)', () => {
+    const { r, calls } = stage({ live: [container({ probes: livePrefixed })], revisionRead: 'Running 100 Healthy', queueExit: 1 });
+    expect(r.status).toBe(0);
+    expect(calls).not.toContain('pilot-check-shadow-job-queue');
   });
 
   it('stops the deploy, naming the serving version, when the version with the check never becomes healthy', () => {
@@ -233,21 +308,48 @@ describe('deploy-staging: the startup check goes out before the image and is ver
     expect(r.stdout + r.stderr).toContain('keeps serving; nothing new was deployed');
   });
 
-  it('runs before the deploy step; the verify step runs after the wait and before the gate', () => {
-    const names = stagingSteps().map((step) => step.name);
+  // What comes before and after, per place (the step names differ between the staging and production jobs).
+  const AROUND = place.job === 'build-and-deploy' || place.job === 'production'
+    ? { deploy: 'Deploy Tested Digest to Azure Container App (Production)', wait: 'Wait For Promoted Revision To Take Traffic', next: 'Resolve Production Base URL' }
+    : { deploy: 'Deploy to Azure Container App', wait: 'Wait For New Revision To Take Traffic', next: 'Resolve Staging API Base URL' };
+
+  it('runs before the deploy step; the verify step runs after the wait and before the next step', () => {
+    const names = stepsOfJob(place.file, place.job).map((step) => step.name);
     const put = names.indexOf(NAME);
     expect(put).toBeGreaterThan(-1);
-    expect(put).toBeLessThan(names.indexOf('Deploy to Azure Container App'));
-    expect(names.indexOf('Wait For New Revision To Take Traffic')).toBeLessThan(names.indexOf('Verify The Startup Check On The New Version'));
-    expect(names.indexOf('Verify The Startup Check On The New Version')).toBeLessThan(names.indexOf('Resolve Staging API Base URL'));
-    expect(stepNamed('Verify The Startup Check On The New Version')).toContain('release-probes.mjs check');
+    expect(put).toBeLessThan(names.indexOf(AROUND.deploy));
+    expect(names.indexOf(AROUND.wait)).toBeLessThan(names.indexOf('Verify The Startup Check On The New Version'));
+    expect(names.indexOf('Verify The Startup Check On The New Version')).toBeLessThan(names.indexOf(AROUND.next));
+    expect(stepNamed('Verify The Startup Check On The New Version', place.file, place.job)).toContain('release-probes.mjs check');
+  });
+
+  it('on a production job the refusal to deploy while SHADOW jobs are waiting stays the step directly before the update, and this step comes before it', () => {
+    if (place.app === 'app-ppbf-staging') return;
+    const names = stepsOfJob(place.file, place.job).map((step) => step.name);
+    const refusal = names.indexOf('Refuse To Deploy While SHADOW Jobs Are Waiting');
+    expect(refusal).toBeGreaterThan(-1);
+    expect(refusal).toBe(names.indexOf(AROUND.deploy) - 1);
+    expect(names.indexOf(NAME)).toBeLessThan(refusal);
   });
 });
 
-describe('staging only until proof 6 passes (condition 2)', () => {
-  it.each(['deploy-production.yml', 'release-one-approval.yml'])('%s does not send or read the startup check', (file) => {
-    const text = fs.readFileSync(path.join(REPO, '.github/workflows', file), 'utf8');
-    expect(text).not.toMatch(/release-probes|containerapp-probes|startup check/i);
+describe('the production copies are the staging step with only the app name (and the recovery pointer) changed', () => {
+  const stagingText = (name: string) => stepNamed(name);
+  const normalise = (text: string) => text
+    .replace(/# The PATCH below makes a new version[\s\S]*?\nfi\n/, '')
+    .replaceAll('"$CONTAINER_APP_NAME"', 'APP').replaceAll('$CONTAINER_APP_NAME', 'APP').replaceAll('app-ppbf-staging', 'APP')
+    .replace(/ The steps (in|are in) docs\/AI_DELIVERY_PIPELINE\.md[^"]*"/, '"');
+  it.each(['Put The Startup Check On The Serving Version', 'Verify The Startup Check On The New Version'])('%s', (name) => {
+    const reference = normalise(stagingText(name));
+    expect(normalise(stepNamed(name, 'deploy-production.yml', 'build-and-deploy'))).toBe(reference);
+    expect(normalise(stepNamed(name, 'release-one-approval.yml', 'production'))).toBe(reference);
+    expect(stepNamed(name, 'release-one-approval.yml', 'staging')).toBe(stagingText(name));
+  });
+
+  it('the production copy points a stop at the recovery section, run with the production names by a person', () => {
+    const text = stepNamed('Put The Startup Check On The Serving Version', 'deploy-production.yml', 'build-and-deploy');
+    expect(text).toContain('cover this app');
+    expect(text).toContain('by App Overwatch');
   });
 });
 

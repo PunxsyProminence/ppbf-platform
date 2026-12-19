@@ -302,6 +302,74 @@ jobs:
             *) echo "AZURE_AI_ENDPOINT '$AZURE_AI_ENDPOINT' is not the approved SHADOW endpoint."; exit 1 ;;
           esac
 
+      - name: Put The Startup Check On The Serving Version
+        run: |
+          set -euo pipefail
+          LIVE="$RUNNER_TEMP/live-containers.json"
+          az containerapp show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
+            --query properties.template.containers -o json > "$LIVE"
+          if node scripts/release-probes.mjs same "$LIVE" deploy/containerapp-probes.json; then
+            echo "The serving version already carries the repo's startup check."
+            exit 0
+          fi
+          BODY="$RUNNER_TEMP/probes-body.json"
+          node scripts/release-probes.mjs body "$LIVE" deploy/containerapp-probes.json > "$BODY"
+          # `az rest` does not wait for Azure to finish the change, so the new version may not exist
+          # yet when it returns. Remember the version that serves now, and wait for a DIFFERENT one.
+          OLD="$(az containerapp show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
+            --query properties.latestRevisionName -o tsv)"
+          test -n "$OLD"
+          # The check is put on a copy of the LATEST template. That is the serving one only when the
+          # latest version is also the latest READY one; after a failed deploy it is not, and the copy
+          # would carry the failed version's image.
+          READY="$(az containerapp show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
+            --query properties.latestReadyRevisionName -o tsv)"
+          if [ "$READY" != "$OLD" ]; then
+            echo "::error::The latest version ($OLD) is not the latest ready one (${READY:-<unread>}): a deploy failed after it. Read back what serves and put it right before this step runs; nothing was changed. The steps are in docs/AI_DELIVERY_PIPELINE.md, section Startup check recovery."
+            exit 1
+          fi
+          # `body` replaces the WHOLE set of probes. A health check on the serving version that this release
+          # does not send (set by hand: a liveness or readiness check) would be dropped without a word, so a
+          # person decides first. Nothing has been changed when this stops.
+          if ! node scripts/release-probes.mjs foreign "$LIVE" deploy/containerapp-probes.json; then
+            echo "::error::The serving version carries health checks this release does not send (listed above). Putting the repo's startup check on it would drop them. Nothing was changed; a person decides first."
+            exit 1
+          fi
+          SUBSCRIPTION="$(az account show --query id -o tsv)"
+          az rest --method PATCH \
+            --url "https://management.azure.com/subscriptions/$SUBSCRIPTION/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.App/containerApps/app-ppbf-staging?api-version=2024-03-01" \
+            --body "@$BODY" --output none
+          echo "Waiting for a new revision after $OLD (same image, with the startup check)"
+          for i in $(seq 1 60); do
+            LATEST="$(az containerapp show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
+              --query properties.latestRevisionName -o tsv)"
+            if [ -z "$LATEST" ] || [ "$LATEST" = "$OLD" ]; then
+              echo "  $i: no new revision yet (latest is ${LATEST:-<unread>})"
+              sleep 5
+              continue
+            fi
+            READ="$(az containerapp revision show --name app-ppbf-staging \
+              --resource-group "$RESOURCE_GROUP" --revision "$LATEST" \
+              --query "[properties.runningState, properties.trafficWeight, properties.healthState]" -o tsv | tr '\n' ' ')"
+            echo "  $i: $LATEST $READ"
+            case "$READ" in
+              "Running 100 Healthy"*)
+                # Azure must also be done with the change, or the deploy step could meet it half-made.
+                PROVISIONING="$(az containerapp show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
+                  --query properties.provisioningState -o tsv)"
+                if [ "$PROVISIONING" = "Succeeded" ]; then
+                  az containerapp revision show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
+                    --revision "$LATEST" --query properties.template.containers -o json > "$RUNNER_TEMP/probe-revision-containers.json"
+                  node scripts/release-probes.mjs check "$RUNNER_TEMP/probe-revision-containers.json" deploy/containerapp-probes.json
+                  exit 0
+                fi
+                echo "  $i: healthy, but the app is still '$PROVISIONING', not Succeeded" ;;
+            esac
+            sleep 5
+          done
+          echo "::error::No new revision of the serving image with the startup check became Running/100% traffic and Healthy within 5 minutes (it was $OLD before; latest now ${LATEST:-<unread>}). The version that served before keeps serving; nothing new was deployed."
+          exit 1
+
       - name: Deploy to Azure Container App
         env:
           # The release label and this run's own mark (lane GOBACK-1, PR a).
@@ -498,6 +566,16 @@ jobs:
           done
           echo "::error::Revision $LATEST did not reach Running/100% traffic and Healthy within 5 minutes."
           exit 1
+
+      - name: Verify The Startup Check On The New Version
+        run: |
+          set -euo pipefail
+          LATEST="$(az containerapp show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
+            --query properties.latestRevisionName -o tsv)"
+          test -n "$LATEST"
+          az containerapp revision show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
+            --revision "$LATEST" --query properties.template.containers -o json > "$RUNNER_TEMP/new-containers.json"
+          node scripts/release-probes.mjs check "$RUNNER_TEMP/new-containers.json" deploy/containerapp-probes.json
 
       - name: Resolve Staging API Base URL
         run: |
@@ -1233,6 +1311,90 @@ jobs:
             exit 1
           fi
 
+      - name: Put The Startup Check On The Serving Version
+        id: startup-check-production
+        run: |
+          set -euo pipefail
+          LIVE="$RUNNER_TEMP/live-containers.json"
+          az containerapp show --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" \
+            --query properties.template.containers -o json > "$LIVE"
+          if node scripts/release-probes.mjs same "$LIVE" deploy/containerapp-probes.json; then
+            echo "The serving version already carries the repo's startup check."
+            exit 0
+          fi
+          BODY="$RUNNER_TEMP/probes-body.json"
+          node scripts/release-probes.mjs body "$LIVE" deploy/containerapp-probes.json > "$BODY"
+          # `az rest` does not wait for Azure to finish the change, so the new version may not exist
+          # yet when it returns. Remember the version that serves now, and wait for a DIFFERENT one.
+          OLD="$(az containerapp show --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" \
+            --query properties.latestRevisionName -o tsv)"
+          test -n "$OLD"
+          # The check is put on a copy of the LATEST template. That is the serving one only when the
+          # latest version is also the latest READY one; after a failed deploy it is not, and the copy
+          # would carry the failed version's image.
+          READY="$(az containerapp show --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" \
+            --query properties.latestReadyRevisionName -o tsv)"
+          if [ "$READY" != "$OLD" ]; then
+            echo "::error::The latest version ($OLD) is not the latest ready one (${READY:-<unread>}): a deploy failed after it. Read back what serves and put it right before this step runs; nothing was changed. The steps in docs/AI_DELIVERY_PIPELINE.md, section Startup check recovery, cover this app: they are run with the production names (RG and APP) by App Overwatch, before any release goes out."
+            exit 1
+          fi
+          # `body` replaces the WHOLE set of probes. A health check on the serving version that this release
+          # does not send (set by hand: a liveness or readiness check) would be dropped without a word, so a
+          # person decides first. Nothing has been changed when this stops.
+          if ! node scripts/release-probes.mjs foreign "$LIVE" deploy/containerapp-probes.json; then
+            echo "::error::The serving version carries health checks this release does not send (listed above). Putting the repo's startup check on it would drop them. Nothing was changed; a person decides first."
+            exit 1
+          fi
+          # The PATCH below makes a new version, and the app restarting cuts off a SHADOW job it is running.
+          # Same refusal as "Refuse To Deploy While SHADOW Jobs Are Waiting" (owner ruling 2026-09-26: nothing
+          # is real if anything is waiting), asked here because this step restarts the app BEFORE that one runs
+          # (that step stays the one directly before the update). Only a run that must PATCH gets here.
+          CONN="$(az containerapp secret show \
+            --name "$CONTAINER_APP_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --secret-name azure-postgres-connection-string \
+            --query value -o tsv)"
+          test -n "$CONN"
+          echo "::add-mask::$CONN"
+          if ! AZURE_POSTGRES_CONNECTION_STRING="$CONN" node apps/web/scripts/pilot-check-shadow-job-queue.mjs; then
+            echo "::error::SHADOW background jobs are still pending or running. Putting the startup check on the serving version restarts it, which would cut them off. Let the worker drain (it ticks every 30 seconds) and run again. Nothing was changed."
+            exit 1
+          fi
+          SUBSCRIPTION="$(az account show --query id -o tsv)"
+          az rest --method PATCH \
+            --url "https://management.azure.com/subscriptions/$SUBSCRIPTION/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.App/containerApps/$CONTAINER_APP_NAME?api-version=2024-03-01" \
+            --body "@$BODY" --output none
+          echo "Waiting for a new revision after $OLD (same image, with the startup check)"
+          for i in $(seq 1 60); do
+            LATEST="$(az containerapp show --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" \
+              --query properties.latestRevisionName -o tsv)"
+            if [ -z "$LATEST" ] || [ "$LATEST" = "$OLD" ]; then
+              echo "  $i: no new revision yet (latest is ${LATEST:-<unread>})"
+              sleep 5
+              continue
+            fi
+            READ="$(az containerapp revision show --name "$CONTAINER_APP_NAME" \
+              --resource-group "$RESOURCE_GROUP" --revision "$LATEST" \
+              --query "[properties.runningState, properties.trafficWeight, properties.healthState]" -o tsv | tr '\n' ' ')"
+            echo "  $i: $LATEST $READ"
+            case "$READ" in
+              "Running 100 Healthy"*)
+                # Azure must also be done with the change, or the deploy step could meet it half-made.
+                PROVISIONING="$(az containerapp show --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" \
+                  --query properties.provisioningState -o tsv)"
+                if [ "$PROVISIONING" = "Succeeded" ]; then
+                  az containerapp revision show --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" \
+                    --revision "$LATEST" --query properties.template.containers -o json > "$RUNNER_TEMP/probe-revision-containers.json"
+                  node scripts/release-probes.mjs check "$RUNNER_TEMP/probe-revision-containers.json" deploy/containerapp-probes.json
+                  exit 0
+                fi
+                echo "  $i: healthy, but the app is still '$PROVISIONING', not Succeeded" ;;
+            esac
+            sleep 5
+          done
+          echo "::error::No new revision of the serving image with the startup check became Running/100% traffic and Healthy within 5 minutes (it was $OLD before; latest now ${LATEST:-<unread>}). The version that served before keeps serving; nothing new was deployed."
+          exit 1
+
       - name: Refuse To Deploy While SHADOW Jobs Are Waiting
         run: |
           CONN="$(az containerapp secret show \
@@ -1475,6 +1637,16 @@ jobs:
           echo "::error::Revision $LATEST did not reach Running/100% traffic and Healthy within 5 minutes."
           exit 1
 
+      - name: Verify The Startup Check On The New Version
+        run: |
+          set -euo pipefail
+          LATEST="$(az containerapp show --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" \
+            --query properties.latestRevisionName -o tsv)"
+          test -n "$LATEST"
+          az containerapp revision show --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" \
+            --revision "$LATEST" --query properties.template.containers -o json > "$RUNNER_TEMP/new-containers.json"
+          node scripts/release-probes.mjs check "$RUNNER_TEMP/new-containers.json" deploy/containerapp-probes.json
+
       - name: Resolve Production Base URL
         run: |
           FQDN="$(az containerapp show --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" --query properties.configuration.ingress.fqdn -o tsv)"
@@ -1513,6 +1685,7 @@ jobs:
         env:
           RELEASE_DIGEST: ${{ needs.staging.outputs.digest }}
           MIGRATE_OUTCOME: ${{ steps.migrate-production.outcome }}
+          STARTUP_CHECK_OUTCOME: ${{ steps.startup-check-production.outcome }}
           DEPLOY_OUTCOME: ${{ steps.deploy-production.outcome }}
           SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
         run: |
@@ -1523,6 +1696,7 @@ jobs:
             echo "- commit: \`$GITHUB_SHA\`"
             echo "- digest: \`$RELEASE_DIGEST\`"
             echo "- production migrations: \`${MIGRATE_OUTCOME:-not reached}\`"
+            echo "- startup check: \`${STARTUP_CHECK_OUTCOME:-not reached}\`"
             echo "- production deploy: \`${DEPLOY_OUTCOME:-not reached}\`"
             echo "- smoke checks: \`${SMOKE_OUTCOME:-not reached}\`"
             echo ''
@@ -1530,6 +1704,8 @@ jobs:
               echo 'Production runs this commit and this digest.'
             elif [ "$DEPLOY_OUTCOME" = "success" ]; then
               echo '**The image was updated but the run did not finish green.** Read the failed step before calling this deployed.'
+            elif [ "$STARTUP_CHECK_OUTCOME" = "failure" ] || [ "$STARTUP_CHECK_OUTCOME" = "cancelled" ]; then
+              echo '**The startup-check step stopped before the deploy.** If it stopped at a refusal, nothing was changed. If it had sent its change, a version of the SAME image with the startup check may have been made and production may be left with its latest version not ready: compare the latest and the latest ready version before anything else, and do not release again until a person has put it right. Production migrations ran in this run if the migrations line above says success: the database may now be AHEAD of the running app.'
             elif [ "$DEPLOY_OUTCOME" = "failure" ] || [ "$DEPLOY_OUTCOME" = "cancelled" ]; then
               echo '**The deploy step did not finish, and whether production changed is NOT known from this run.** If it stopped before the update command, nothing changed; if the update was sent, Azure may still roll the new revision out. Production migrations were applied. Read back the running image digest and PPBF_RELEASE_SHA before doing anything else.'
             elif [ -n "$MIGRATE_OUTCOME" ] && [ "$MIGRATE_OUTCOME" != "skipped" ]; then
