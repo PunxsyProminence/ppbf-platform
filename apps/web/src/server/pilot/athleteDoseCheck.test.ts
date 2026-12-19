@@ -11,13 +11,13 @@ const TABLE = longRoadRulesFrom([{ groups: [{ blocks: [{ type: 'table', rows: [
 ] }] }] }]);
 
 const dose = (over: Partial<DoseCheckInput['dose']> = {}): DoseCheckInput['dose'] => ({ amount: 4, unit: 'g', per: 'day', split: false, typed_for_use_id: null, ...over });
-const use = (pick: string | null, over: Partial<NonNullable<DoseCheckInput['use']>> = {}): DoseCheckInput['use'] => ({ long_road_pick: pick, started_on: '2026-12-01', ended_on: null, ...over });
+const entryOf = (pick: string | null, over: Partial<NonNullable<DoseCheckInput['use']>> = {}): DoseCheckInput['use'] => ({ long_road_pick: pick, started_on: '2026-12-01', ended_on: null, ...over });
 const coachRange = (over: Partial<DoseRangeRow> = {}): DoseRangeRow => ({
   range_id: 'r1', athlete_id: 'a', long_road_pick: 'Creatine monohydrate', range_low: 2, range_high: 3, unit: 'g', per: 'day', reason: 'x',
   set_by_account_id: 'c', set_by_role: 'coach', set_at: '2026-12-01T00:00:00Z', ...over,
 });
 const input = (over: Partial<DoseCheckInput> = {}): DoseCheckInput => ({
-  dose: dose(), use: use('Creatine monohydrate'), isAdult: true, bodyMassKg: null, longRoad: TABLE, coachRange: null, ...over,
+  dose: dose(), use: entryOf('Creatine monohydrate'), isAdult: true, bodyMassKg: null, longRoad: TABLE, coachRange: null, ...over,
 });
 const check = (over: Partial<DoseCheckInput> = {}): DoseCheckView => decideDoseCheck(input(over));
 
@@ -36,28 +36,28 @@ describe('an adult, against the Long Road', () => {
   });
 
   it('allows creatine loading only on a short closed entry, counting both end days', () => {
-    expect(check({ dose: dose({ amount: 20 }), use: use('Creatine monohydrate', { started_on: '2026-12-01', ended_on: '2026-12-07' }) }).status).toBe('inside');
-    expect(check({ dose: dose({ amount: 20 }), use: use('Creatine monohydrate', { started_on: '2026-12-01', ended_on: '2026-12-08' }) }).status).toBe('outside');
+    expect(check({ dose: dose({ amount: 20 }), use: entryOf('Creatine monohydrate', { started_on: '2026-12-01', ended_on: '2026-12-07' }) }).status).toBe('inside');
+    expect(check({ dose: dose({ amount: 20 }), use: entryOf('Creatine monohydrate', { started_on: '2026-12-01', ended_on: '2026-12-08' }) }).status).toBe('outside');
     expect(check({ dose: dose({ amount: 20 }) }).status).toBe('outside');
   });
 
   it('matches the pick the way the plan says: trimmed, any case', () => {
-    expect(check({ use: use('  caffeine ') , dose: dose({ amount: 4, unit: 'mg_per_kg', per: 'dose' }) }).status).toBe('inside');
+    expect(check({ use: entryOf('  caffeine ') , dose: dose({ amount: 4, unit: 'mg_per_kg', per: 'dose' }) }).status).toBe('inside');
   });
 
   it('needs a weigh-in for a per-kg range and says so when there is none', () => {
     const mgOfCaffeine = dose({ amount: 300, unit: 'mg', per: 'dose' });
-    const none = check({ use: use('Caffeine'), dose: mgOfCaffeine });
+    const none = check({ use: entryOf('Caffeine'), dose: mgOfCaffeine });
     expect(none).toMatchObject({ status: 'not_checked', reason: 'no_recent_weighin', line: 'No recent weigh-in: ask the coach' });
-    expect(check({ use: use('Caffeine'), dose: mgOfCaffeine, bodyMassKg: 75 })).toMatchObject({ status: 'inside', compared: { value: 4, unit: 'mg_per_kg', body_mass_kg: 75 } });
+    expect(check({ use: entryOf('Caffeine'), dose: mgOfCaffeine, bodyMassKg: 75 })).toMatchObject({ status: 'inside', compared: { value: 4, unit: 'mg_per_kg', body_mass_kg: 75 } });
   });
 
   it('does not check a split bicarbonate dose, or a pick with no numeric row, or an unmatched pick', () => {
-    expect(check({ use: use('Sodium bicarbonate'), dose: dose({ amount: 0.25, unit: 'g_per_kg', per: 'dose', split: true }) })).toMatchObject({ status: 'not_checked', reason: 'split_not_checked' });
-    expect(check({ use: use('Vitamin D') })).toMatchObject({ status: 'not_checked', reason: 'no_rule_for_row' });
-    expect(check({ use: use('Mystery powder') })).toMatchObject({ status: 'not_checked', reason: 'no_rule_for_row' });
-    expect(check({ use: use(null) })).toMatchObject({ status: 'not_checked', reason: 'no_pick' });
-    expect(check({ use: use('   ') })).toMatchObject({ status: 'not_checked', reason: 'no_pick' });
+    expect(check({ use: entryOf('Sodium bicarbonate'), dose: dose({ amount: 0.25, unit: 'g_per_kg', per: 'dose', split: true }) })).toMatchObject({ status: 'not_checked', reason: 'split_not_checked' });
+    expect(check({ use: entryOf('Vitamin D') })).toMatchObject({ status: 'not_checked', reason: 'no_rule_for_row' });
+    expect(check({ use: entryOf('Mystery powder') })).toMatchObject({ status: 'not_checked', reason: 'no_rule_for_row' });
+    expect(check({ use: entryOf(null) })).toMatchObject({ status: 'not_checked', reason: 'no_pick' });
+    expect(check({ use: entryOf('   ') })).toMatchObject({ status: 'not_checked', reason: 'no_pick' });
     expect(check({ use: null })).toMatchObject({ status: 'not_checked', reason: 'no_pick' });
   });
 
@@ -88,7 +88,7 @@ describe('a coach\'s range', () => {
 
   it('is the only range for a minor, and loading gets no exemption there', () => {
     expect(check({ isAdult: false, coachRange: coachRange(), dose: dose({ amount: 2.5 }) }).status).toBe('inside');
-    expect(check({ isAdult: false, coachRange: coachRange({ range_low: 3, range_high: 5 }), dose: dose({ amount: 20 }), use: use('Creatine monohydrate', { ended_on: '2026-12-03' }) }).status).toBe('outside');
+    expect(check({ isAdult: false, coachRange: coachRange({ range_low: 3, range_high: 5 }), dose: dose({ amount: 20 }), use: entryOf('Creatine monohydrate', { ended_on: '2026-12-03' }) }).status).toBe('outside');
   });
 
   it('ignores a cleared range (any null) and falls back', () => {
@@ -118,9 +118,9 @@ describe('the words', () => {
   it('never carry a tick, a green or an OK, and every not-checked line says what to do or why', () => {
     const views: DoseCheckView[] = [
       check(), check({ dose: dose({ amount: 1 }) }), check({ dose: dose({ amount: 30 }) }), check({ isAdult: false }),
-      check({ use: use(null) }), check({ use: use('Vitamin D') }), check({ longRoad: { available: false, reason: 'ambiguous_table' } }),
+      check({ use: entryOf(null) }), check({ use: entryOf('Vitamin D') }), check({ longRoad: { available: false, reason: 'ambiguous_table' } }),
       check({ coachRange: coachRange(), dose: dose({ amount: 2.5 }) }), check({ dose: dose({ typed_for_use_id: 'x' }) }),
-      check({ use: use('Caffeine'), dose: dose({ unit: 'mg', per: 'dose', amount: 300 }) }),
+      check({ use: entryOf('Caffeine'), dose: dose({ unit: 'mg', per: 'dose', amount: 300 }) }),
     ];
     for (const view of views) {
       expect(view.line).not.toMatch(/\bOK\b|✓|✔|✅|green|\bsafe\b|recommend/i);
