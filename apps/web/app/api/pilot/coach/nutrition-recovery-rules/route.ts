@@ -64,7 +64,9 @@ export async function GET(request: NextRequest) {
   try {
     const principal = await requirePrincipal(request);
     requireRole(principal, [...RULE_SETTING_ROLES]);
-    const athleteId = request.nextUrl.searchParams.get('athlete_id')?.trim() || null;
+    const raw = request.nextUrl.searchParams.get('athlete_id');
+    const athleteId = raw === null ? null : raw.trim();
+    if (athleteId === '') throw new ValidationError('athlete_id cannot be blank (leave it out for the gym defaults)');
     const reading = await readRuleSettings(actorOf(principal), athleteId);
 
     const everyRow = [

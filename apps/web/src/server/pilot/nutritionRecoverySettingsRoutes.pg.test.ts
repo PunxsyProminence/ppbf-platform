@@ -372,8 +372,8 @@ describe('the coach route for the nutrition and recovery rule settings', () => {
     reading = (await get(COACH, ATHLETE_A)).body as unknown as Reading;
     expect(reading.athlete!.overrides.sleep_below_target).toBeNull();
     expect(effectiveOf(reading, 'sleep_below_target')).toMatchObject({ origin: 'gym', setting: { min_days: 7 } });
-    await setGym(COACH, { min_days: 9 });
-    expect(effectiveOf((await get(COACH, ATHLETE_A)).body as unknown as Reading, 'sleep_below_target')).toMatchObject({ origin: 'gym', setting: { min_days: 9 } });
+    await setGym(COACH, { min_days: 6 });
+    expect(effectiveOf((await get(COACH, ATHLETE_A)).body as unknown as Reading, 'sleep_below_target')).toMatchObject({ origin: 'gym', setting: { min_days: 6 } });
     // An override switched off wins too: this athlete has the rule off while the gym has it on.
     await setAthlete(COACH, ATHLETE_A, { enabled: false, min_days: null, drafts_hold: false, reason: 'Injured' });
     expect(effectiveOf((await get(COACH, ATHLETE_A)).body as unknown as Reading, 'sleep_below_target')).toMatchObject({ origin: 'athlete', setting: { enabled: false } });
@@ -393,6 +393,7 @@ describe('the coach route for the nutrition and recovery rule settings', () => {
       ['threshold over the bound', { threshold: 100001 }], ['negative threshold', { threshold: -1 }], ['four decimals', { threshold: 1.2345 }],
       ['min_days zero', { min_days: 0 }], ['min_days 61', { min_days: 61 }], ['min_days a fraction', { min_days: 2.5 }],
       ['a day-count rule switched on with no day count', { min_days: null }],
+      ['a day count above the 7-day window', { min_days: 8 }],
       ['a coach-band rule switched on with no threshold', { rule_key: 'checkin_soreness_band', threshold: null, min_days: null }],
       ['unknown action', { action: 'delete' }], ['no action', { action: undefined }],
     ];
@@ -407,6 +408,7 @@ describe('the coach route for the nutrition and recovery rule settings', () => {
       ['a removal with no reason', { enabled: null, threshold: null, min_days: null, drafts_hold: null, reason: ' ' }],
       ['a removal with a field left out', { enabled: null, threshold: null, min_days: null, drafts_hold: undefined }],
       ['a day-count rule switched on with no day count', { min_days: null }],
+      ['a day count above the 7-day window', { min_days: 8 }],
     ];
     for (const [label, over] of athleteBad) {
       const body: Record<string, unknown> = { action: 'set_athlete_rule', athlete_id: ATHLETE_A, rule_key: 'sleep_below_target', enabled: true, threshold: null, min_days: 2, drafts_hold: true, reason: 'ok', ...over };
@@ -414,6 +416,8 @@ describe('the coach route for the nutrition and recovery rule settings', () => {
       expect({ label, status: (await post(COACH, body)).status }).toEqual({ label, status: 400 });
     }
     expect((await post(COACH, 'not an object')).status).toBe(400);
+    // A blank athlete_id on a read is a mistake, not a request for the gym view.
+    expect((await get(COACH, '')).status).toBe(400);
     expect(await count('nutrition_recovery_gym_rule_settings')).toBe(0);
     expect(await count('nutrition_recovery_athlete_rule_settings')).toBe(0);
   });
@@ -432,8 +436,8 @@ describe('the coach route for the nutrition and recovery rule settings', () => {
 
   test('each write records an audit row naming the actor, in the same transaction, with ids and flags only', async () => {
     const client = await useFreshDatabase('rs_audit');
-    await setGym(COACH, { reason: 'private gym reason words', min_days: 11 });
-    await setAthlete(ORG_ADMIN, ATHLETE_A, { reason: 'private athlete reason words', min_days: 13 });
+    await setGym(COACH, { reason: 'private gym reason words', min_days: 4 });
+    await setAthlete(ORG_ADMIN, ATHLETE_A, { reason: 'private athlete reason words', min_days: 6 });
     await setAthlete(COACH, ATHLETE_A, { enabled: null, threshold: null, min_days: null, drafts_hold: null, reason: 'zzz-removal-reason' });
     const rows = (await client.query(
       `select event_type, actor_account_id, actor_role, organization_id, entity_type, details
@@ -444,7 +448,7 @@ describe('the coach route for the nutrition and recovery rule settings', () => {
     ]);
     for (const row of rows) {
       expect(row).toMatchObject({ event_type: 'create', organization_id: ORG });
-      expect(JSON.stringify(row.details)).not.toMatch(/private|zzz|\b11\b|\b13\b/);
+      expect(JSON.stringify(row.details)).not.toMatch(/private|zzz|\b4\b|\b6\b/);
       expect(Object.keys(row.details).sort()).toEqual(row.entity_type === 'nutrition_recovery_gym_rule_setting' ? ['enabled', 'rule_key'] : ['athlete_id', 'removed', 'rule_key']);
     }
     expect(rows.filter((r: { actor_role: string }) => r.actor_role === 'organization_admin')).toHaveLength(1);

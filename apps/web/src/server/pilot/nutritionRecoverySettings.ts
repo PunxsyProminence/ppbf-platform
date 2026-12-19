@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { isRuleKey, RULE_KEYS, RULE_NEEDS, type RuleKey } from '@/src/shared/nutritionRecoveryRuleKeys';
+import { isRuleKey, RULE_KEYS, RULE_NEEDS, RULE_WINDOW_DAYS, type RuleKey } from '@/src/shared/nutritionRecoveryRuleKeys';
 
 import { type ActorIdentity } from './access';
 import { assertTargetAccess, NUTRITION_TARGET_ROLES, targetRoleInOrganization, type NutritionTargetRole } from './athleteNutritionTargets';
@@ -20,7 +20,7 @@ import { ForbiddenError, ValidationError } from './errors';
  * RULES. The key must be one of RULE_KEYS (the table checks shape only). A rule that fires on a coach-set day count or check-in count (the two intake
  * rules and the sleep rule) needs min_days to be switched on; a rule whose band only a coach can give (fatigue, soreness, energy scale, session quality)
  * needs a threshold. See nutritionRecoveryRuleKeys.ts. Typing-slip bounds only, not policy: a threshold 0 to 100000 with at most three decimals, a day
- * count a whole number 1 to 60. A reason (1 to 500 characters after trimming) is required for every change. The source key is always "coach".
+ * count a whole number 1 to 60 (and, for the three day-count rules, not above the 7 days they look at). A reason (1 to 500 characters after trimming) is required for every change. The source key is always "coach".
  *
  * GYM DEFAULT AND ATHLETE OVERRIDE. A gym row always carries a real setting (enabled and drafts_hold set). An athlete row is either
  *   - an OVERRIDE: enabled and drafts_hold set. It REPLACES THE WHOLE SETTING for that athlete and rule, so a null threshold or day count in it means
@@ -112,6 +112,10 @@ function shapeCommon(input: RuleSettingInput): string | null {
 }
 
 function needsError(input: RuleSettingInput): string | null {
+  // A day count above the window the rule looks at could never fire, whether the rule is on now or later.
+  if (RULE_NEEDS[input.ruleKey].minDays && input.minDays !== null && input.minDays > RULE_WINDOW_DAYS) {
+    return `${input.ruleKey} looks at the last ${RULE_WINDOW_DAYS} days, so min_days cannot be more than ${RULE_WINDOW_DAYS}`;
+  }
   if (input.enabled !== true) return null;
   const needs = RULE_NEEDS[input.ruleKey];
   if (needs.minDays && input.minDays === null) return `${input.ruleKey} needs min_days (the number of days the coach sets) before it can be switched on`;

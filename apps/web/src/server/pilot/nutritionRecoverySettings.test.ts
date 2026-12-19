@@ -40,6 +40,15 @@ describe('a gym default is checked before anything is written', () => {
     for (const [label, over] of bad) expect({ label, error: gymRuleShapeError(input(over)) }).toEqual({ label, error: expect.any(String) });
   });
 
+  it('a day count above the window the rule looks at is refused, on or off, naming the window; other rules keep the table bounds', () => {
+    for (const ruleKey of ['intake_kcal_below_target', 'intake_protein_below_target', 'sleep_below_target'] as const) {
+      expect(gymRuleShapeError(input({ ruleKey, threshold: null, minDays: 7 }))).toBeNull();
+      for (const enabled of [true, false]) expect(gymRuleShapeError(input({ ruleKey, enabled, threshold: null, minDays: 8 }))).toMatch(/last 7 days/);
+      expect(athleteRuleShapeError(input({ ruleKey, threshold: null, minDays: 8 }))).toMatch(/last 7 days/);
+    }
+    expect(gymRuleShapeError(input({ ruleKey: 'body_mass_unplanned_loss', minDays: 60 }))).toBeNull();
+  });
+
   it('a rule that needs a day count or a band edge cannot be switched on without it, but can be switched off', () => {
     for (const ruleKey of ['intake_kcal_below_target', 'intake_protein_below_target', 'sleep_below_target'] as const) {
       expect(gymRuleShapeError(input({ ruleKey, threshold: null, minDays: null }))).toMatch(/needs min_days/);

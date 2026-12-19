@@ -1,4 +1,4 @@
-import { isRuleKey, RULE_KEYS, RULE_NEEDS } from './nutritionRecoveryRuleKeys';
+import { isRuleKey, RULE_KEYS, RULE_NEEDS, RULE_WINDOW_DAYS } from './nutritionRecoveryRuleKeys';
 
 describe('the nutrition and recovery rule keys', () => {
   it('are lower-case words and underscores, the shape the settings tables check, and never the bare word energy', () => {
@@ -18,6 +18,10 @@ describe('the nutrition and recovery rule keys', () => {
       'intake_protein_below_target', 'session_quality_band', 'sleep_below_target',
     ]);
     for (const key of RULE_KEYS) expect(RULE_NEEDS[key].threshold && RULE_NEEDS[key].minDays).toBe(false);
+  });
+
+  it('the window the day-count rules look at is the plan\'s proposed 7 days', () => {
+    expect(RULE_WINDOW_DAYS).toBe(7);
   });
 
   it('accepts only the listed keys', () => {

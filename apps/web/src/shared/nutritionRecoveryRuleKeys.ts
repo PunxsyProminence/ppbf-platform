@@ -10,6 +10,9 @@
  *   plan 2.1 and 2.4) needs min_days;
  * - a rule whose band "comes only from a coach" (fatigue, soreness, the energy scale and session quality; "no source read gives one", plan 2.3) needs
  *   a threshold, because there is nothing else to compare against.
+ * A day count can never exceed the window the rule looks at: the three day-count rules read the last 7 days (plan 2.1, 2.2 and 2.4: "days in the last 7", the
+ * 7-day average), so min_days above RULE_WINDOW_DAYS would give a rule that is switched on and can never fire, and "unknown is never shown as clear" (plan 2.2).
+ * That is refused, with the window named, not left to the coach to discover. The window is the plan's PROPOSED 7 days: change it here with the rule.
  * Every other rule may be switched on with neither: its limit is the plan's, the athlete's target or the Long Road range, which the rules module
  * (N2-8b) reads, not this list. What a null threshold or day count MEANS for those rules is that module's call.
  */
@@ -30,6 +33,9 @@ export const RULE_KEYS = [
   'session_quality_band',
 ] as const;
 export type RuleKey = (typeof RULE_KEYS)[number];
+
+/** The window, in days, that the day-count rules look at (plan 2.2: PROPOSED, a display choice). */
+export const RULE_WINDOW_DAYS = 7;
 
 export interface RuleNeeds {
   readonly threshold: boolean;
