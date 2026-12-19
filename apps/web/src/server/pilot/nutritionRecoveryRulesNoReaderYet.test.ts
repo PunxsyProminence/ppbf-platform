@@ -45,6 +45,8 @@ const MIGRATION_SIDE_FILES = [
 
 /** The only files that may read or write a setting: the one module, and the real-database suite that drives it through its route. */
 export const MAY_NAME_THE_TABLES = new Set([
+  // N2-8a part 2b: the rules loader's suite seeds gym and athlete rule settings to prove what is read.
+  'apps/web/src/server/pilot/nutritionRecoveryRulesLoader.pg.test.ts',
   ...MIGRATION_SIDE_FILES,
   'apps/web/src/server/pilot/nutritionRecoverySettings.ts',
   'apps/web/src/server/pilot/nutritionRecoverySettingsRoutes.pg.test.ts',

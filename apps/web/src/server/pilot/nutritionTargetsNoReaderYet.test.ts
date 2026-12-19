@@ -34,7 +34,7 @@ const MIGRATION_SIDE_FILES = [
 /** The only files that may name the nutrition-target, meal-plan and sleep-target tables: the migration's own files, the registry, and the one module. */
 export const MAY_NAME_THE_TARGET_AND_PLAN_TABLES = new Set([
   // N2-8a part 2b: the rules loader's suite seeds targets and sleep bands.
-  'apps/web/src/server/pilot/nutritionRecoveryRules.pg.test.ts',
+  'apps/web/src/server/pilot/nutritionRecoveryRulesLoader.pg.test.ts',
   ...MIGRATION_SIDE_FILES,
   'apps/web/src/server/pilot/athleteNutritionTargets.ts',
   'apps/web/src/server/pilot/athleteNutritionTargetRoutes.pg.test.ts',

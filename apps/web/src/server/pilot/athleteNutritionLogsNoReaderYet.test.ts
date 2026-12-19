@@ -29,7 +29,7 @@ const AS_WRITTEN = 16;
 /** The only files that may name the tables. */
 export const MAY_NAME_THE_TABLES = new Set([
   // N2-8a part 2b: the rules loader's suite seeds supplement entries to prove the dose reading.
-  'apps/web/src/server/pilot/nutritionRecoveryRules.pg.test.ts',
+  'apps/web/src/server/pilot/nutritionRecoveryRulesLoader.pg.test.ts',
   'infra/azure/pilot_slice_postgres_athlete_nutrition_supplements_migration.sql',
   'apps/web/scripts/pilot-apply-athlete-nutrition-supplements-migration.mjs',
   'apps/web/src/server/pilot/athleteNutritionSupplements.pg.test.ts',
