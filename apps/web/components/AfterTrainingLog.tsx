@@ -1,6 +1,7 @@
 'use client';
 
 import type { EndedSessionLog, SessionLogAnswers } from './useEndedSessionLogs';
+import { RECOVERY_SEEN_BY_CARD_LINE } from '@/src/shared/recoverySeenByLines';
 import {
   FIRST_SLIP_QUESTION,
   NEXT_TIME_QUESTION,
@@ -20,11 +21,14 @@ export default function AfterTrainingLog({
   onEdit,
   onSend,
   onClose,
+  showSeenByLine = false,
 }: {
   readonly entry: EndedSessionLog;
   readonly onEdit: (sessionId: string, change: Partial<SessionLogAnswers>) => void;
   readonly onSend: (sessionId: string) => void;
   readonly onClose: (sessionId: string) => void;
+  /** The "who can see this" line (NUTRI-1 PR 11a): shown for an athlete not known to be an adult. */
+  readonly showSeenByLine?: boolean;
 }) {
   const sending = entry.status === 'sending';
   const saved = entry.status === 'saved';
@@ -38,6 +42,7 @@ export default function AfterTrainingLog({
       aria-busy={sending}
     >
       <p className="t-label">Your after-training notes</p>
+      {showSeenByLine ? <p className="t-data" data-seen-by-line="after_training">{RECOVERY_SEEN_BY_CARD_LINE}</p> : null}
       {sending ? <p role="status">Saving your notes...</p> : null}
       {saved ? <p role="status">Saved.</p> : null}
       {!sending && !saved ? (
