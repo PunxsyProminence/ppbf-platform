@@ -33,6 +33,8 @@ const MIGRATION_SIDE_FILES = [
 
 /** The only files that may name the nutrition-target, meal-plan and sleep-target tables: the migration's own files, the registry, and the one module. */
 export const MAY_NAME_THE_TARGET_AND_PLAN_TABLES = new Set([
+  // N2-8a part 2b: the rules loader's suite seeds targets and sleep bands.
+  'apps/web/src/server/pilot/nutritionRecoveryRules.pg.test.ts',
   ...MIGRATION_SIDE_FILES,
   'apps/web/src/server/pilot/athleteNutritionTargets.ts',
   'apps/web/src/server/pilot/athleteNutritionTargetRoutes.pg.test.ts',
@@ -40,6 +42,8 @@ export const MAY_NAME_THE_TARGET_AND_PLAN_TABLES = new Set([
 
 /** The only files that may import athleteNutritionTargets.ts (NUTRI-2 N2-6a): the one gated coach route, the module's own unit test and the role-check guard that names its path. N2-8a and N2-10 widen it on purpose. */
 export const MAY_IMPORT_THE_TARGETS_MODULE = new Set([
+  // N2-8a part 2b: the rules loader reads the targets through readRuleTargetFacts.
+  'apps/web/src/server/pilot/nutritionRecoveryRules.ts',
   'apps/web/app/api/pilot/coach/athlete-nutrition-targets/route.ts',
   'apps/web/src/server/pilot/athleteNutritionTargets.test.ts',
   // N2-6b part 3: the dose-range module reuses the staff gate (assertTargetAccess) from here.

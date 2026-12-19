@@ -346,6 +346,52 @@ export async function readNutritionPlan(actor: ActorIdentity, athleteId: string,
   };
 }
 
+export interface RuleTargetFacts {
+  /** The LOWER end of the energy target in kcal a day ("below target" means below it); null = none set. */
+  readonly energyKcalMin: number | null;
+  /** The lower end of the protein target in grams per kg a day; null = none set. */
+  readonly proteinGPerKgMin: number | null;
+  /** The athlete's newest sleep-target row (a cleared row included: the caller treats both-null as none), or null. */
+  readonly sleepTarget: SleepTargetRow | null;
+}
+
+/**
+ * The target values the nutrition and recovery rules compare with, for a LIST of athletes (NUTRI-2 N2-8a part 2b). NO gate of its own: it is called only by the rules
+ * loader, whose caller has already run its own gate and passes only the athletes that caller may reach. Every query is scoped by organization and by the ids passed.
+ * Only the energy and protein targets and the sleep target are read, never the history, the reasons or the meal plan. An athlete with no row has all null.
+ */
+export async function readRuleTargetFacts(organizationId: string, athleteIds: readonly string[]): Promise<Map<string, RuleTargetFacts>> {
+  const facts = new Map<string, RuleTargetFacts>();
+  for (const id of athleteIds) facts.set(id, { energyKcalMin: null, proteinGPerKgMin: null, sleepTarget: null });
+  if (athleteIds.length === 0) return facts;
+  const [targets, sleep] = await Promise.all([
+    query<NutritionTargetRow & { athlete_id: string }>(
+      `select distinct on (athlete_id, kind) ${TARGET_FIELDS} from pilot.athlete_nutrition_targets
+        where organization_id = $1 and athlete_id = any($2::text[]) and kind in ('energy_kcal_day', 'protein_g_kg_day')
+        order by athlete_id, kind, target_seq desc`,
+      [organizationId, athleteIds],
+    ),
+    query<SleepTargetRow>(
+      `select distinct on (athlete_id) ${SLEEP_FIELDS} from pilot.athlete_sleep_targets
+        where organization_id = $1 and athlete_id = any($2::text[])
+        order by athlete_id, target_seq desc`,
+      [organizationId, athleteIds],
+    ),
+  ]);
+  const mutable = facts as Map<string, { energyKcalMin: number | null; proteinGPerKgMin: number | null; sleepTarget: SleepTargetRow | null }>;
+  for (const row of targets) {
+    const entry = mutable.get(row.athlete_id);
+    if (!entry || !isTargetSet(row)) continue;
+    if (row.kind === 'energy_kcal_day') entry.energyKcalMin = row.value_min;
+    if (row.kind === 'protein_g_kg_day') entry.proteinGPerKgMin = row.value_min;
+  }
+  for (const row of sleep) {
+    const entry = mutable.get(row.athlete_id);
+    if (entry) entry.sleepTarget = row;
+  }
+  return facts;
+}
+
 /**
  * Records a target of one kind for one athlete (or clears it: both values null). Appends; never edits a past row. The audit row is written
  * on the same transaction. Returns the row written.

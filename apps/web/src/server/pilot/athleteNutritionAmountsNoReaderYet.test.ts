@@ -26,6 +26,8 @@ const RANGE_TABLE = /athlete_supplement_dose_ranges\b/;
 
 /** The only files that may name the DOSE AMOUNT table (NUTRI-2 N2-7 part b): its migration files, the registry, the one module and the suite that drives it through its two routes. (The range table is named in the same migration files, so they appear in both lists.) */
 export const MAY_NAME_THE_TABLES = new Set([
+  // N2-8a part 2b: the rules loader's suite seeds dose entries to prove the dose reading.
+  'apps/web/src/server/pilot/nutritionRecoveryRules.pg.test.ts',
   'infra/azure/pilot_slice_postgres_athlete_supplement_doses_migration.sql',
   'apps/web/scripts/pilot-apply-athlete-supplement-doses-migration.mjs',
   'apps/web/src/server/pilot/athleteSupplementDoses.pg.test.ts',
@@ -39,6 +41,8 @@ export const MAY_NAME_THE_TABLES = new Set([
 
 /** The only files that may import athleteDoseAmounts.ts (NUTRI-2 N2-7 part b): its two gated routes and its own unit test. N2-7 part c and N2-8a widen it on purpose. */
 export const MAY_IMPORT_THE_DOSE_AMOUNTS_MODULE = new Set([
+  // N2-8a part 2b: the rules loader lists the doses in force through the dose module (ungated: its caller has already run its own gate).
+  'apps/web/src/server/pilot/nutritionRecoveryRules.ts',
   'apps/web/app/api/pilot/athlete/supplement-doses/route.ts',
   'apps/web/app/api/pilot/coach/athlete-supplement-doses/route.ts',
   'apps/web/src/server/pilot/athleteDoseAmounts.test.ts',
@@ -55,6 +59,8 @@ const DOSE_MODULE_IMPORT = /['"`][^'"`\n]*\/athleteDoseAmounts(?:\.[cm]?[jt]sx?)
 
 /** The only files that may name the INTAKE AMOUNT table (NUTRI-2 N2-7 part a): its migration files, the registry, the one module and the suite that drives it through its two routes. */
 export const MAY_NAME_THE_INTAKE_TABLE = new Set([
+  // N2-8a part 2b: the rules loader's suite seeds intake amounts.
+  'apps/web/src/server/pilot/nutritionRecoveryRules.pg.test.ts',
   'infra/azure/pilot_slice_postgres_athlete_intake_amounts_migration.sql',
   'apps/web/scripts/pilot-apply-athlete-intake-amounts-migration.mjs',
   'apps/web/src/server/pilot/athleteIntakeAmounts.pg.test.ts',
@@ -68,6 +74,8 @@ export const MAY_NAME_THE_INTAKE_TABLE = new Set([
 
 /** The only files that may import athleteIntakeAmounts.ts (NUTRI-2 N2-7 part a): its two gated routes and its own unit test. N2-8a widens it on purpose. */
 export const MAY_IMPORT_THE_INTAKE_MODULE = new Set([
+  // N2-8a part 2b: the rules loader lists an athlete's intake days through the intake module (ungated: its caller has already run its own gate).
+  'apps/web/src/server/pilot/nutritionRecoveryRules.ts',
   'apps/web/app/api/pilot/athlete/intake-amounts/route.ts',
   'apps/web/app/api/pilot/coach/athlete-intake-amounts/route.ts',
   'apps/web/src/server/pilot/athleteIntakeAmounts.test.ts',

@@ -1,12 +1,8 @@
-// Real PostgreSQL contract test for pilot_slice_postgres_nutrition_recovery_rules_migration.sql (lane NUTRI-2, N2-2a:
-// pilot.nutrition_recovery_gym_rule_settings and pilot.nutrition_recovery_athlete_rule_settings).
-//
-// What needs a real database to prove: the rule-key shape (not a list), the typing-slip bounds, the roles, the two required booleans;
-// that a gym setting has no athlete at all (no key runs over a null) while an athlete setting keys to pilot.athletes; the row in
-// force decided by the identity column even for two rows written in one transaction; the cascade with the athlete; a re-run that
-// converges and leaves stored rows untouched; nothing destructive in the file; and the runner's readiness refusing each object it
-// did not produce. Spins up the disposable local embedded Postgres the other migration suites use. It never connects to
-// production or staging.
+// Real PostgreSQL test for NUTRI-2 N2-8a part 2b: loadRecoveryInputs (nutritionRecoveryRules.ts) and the two batch readers it uses (readRuleTargetFacts in the targets
+// module, readEffectiveSettingsForRules in the settings module). It proves what is READ and from WHOM: the last 7 gym days oldest first, only the athletes passed, only this
+// organization; the effective settings (override, gym default, removal); the targets and the sleep band; the dose, body-mass and intake facts; and that a read that fails
+// is UNKNOWN (an empty series, null) with its name in failedReads, never zero or clear. The decisions are nutritionRecoveryRuleEngine.test.ts. './db' is routed into a
+// disposable embedded Postgres; it never connects to production or staging.
 
 import { type ChildProcessByStdio, spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
@@ -19,40 +15,52 @@ import { pathToFileURL } from 'node:url';
 
 import { Client } from 'pg';
 
+let activeClient: Client | null = null;
+
+jest.mock('./db', () => ({
+  query: jest.fn(async (text: string, params: unknown[] = []) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    return (await activeClient.query(text, params)).rows;
+  }),
+  queryOne: jest.fn(async (text: string, params: unknown[] = []) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    return (await activeClient.query(text, params)).rows[0] ?? null;
+  }),
+  withTransaction: jest.fn(async (fn: (client: unknown) => Promise<unknown>) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    const client = activeClient;
+    await client.query('BEGIN');
+    try {
+      const result = await fn({ query: (text: string, values: unknown[]) => client.query(text, values) });
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    }
+  }),
+}));
+
+
 jest.setTimeout(180_000);
-// initdb alone has taken ~170 s on a loaded Windows laptop (2026-10-18); CI starts in seconds.
 const STARTUP_TIMEOUT_MS = 300_000;
 
 const PG_USER = 'postgres';
 const PG_PASSWORD = 'postgres';
-const DATA_DIR = path.join(os.tmpdir(), `ppbf-nutrition-recovery-rules-pg-test-${Date.now()}`);
+const DATA_DIR = path.join(os.tmpdir(), `ppbf-recovery-loader-pg-test-${Date.now()}`);
 const SERVER_SCRIPT_PATH = path.resolve(__dirname, '../../../scripts/test-embedded-pg-server.mjs');
 const INFRA_DIR = path.resolve(__dirname, '../../../../../infra/azure');
-const RUNNER_PATH = path.resolve(__dirname, '../../../scripts/pilot-apply-nutrition-recovery-rules-migration.mjs');
 const FULL_SCHEMA_HELPER_PATH = path.resolve(__dirname, '../../../scripts/lib/full-schema.mjs');
-const MIGRATION_FILE = 'pilot_slice_postgres_nutrition_recovery_rules_migration.sql';
 
-const ORG = 'org-rules';
-const OTHER_ORG = 'org-rules-other';
-const COACH = 'acct-rules-coach';
-const OTHER_COACH = 'acct-rules-coach-other';
-const ATHLETE = 'ATH-RULES-1';
-const OTHER_ATHLETE = 'ATH-RULES-2';
-
-const CHECK_VIOLATION = '23514';
-const FK_VIOLATION = '23503';
-
-type Apply = (client: Client, sql: string) => Promise<void>;
 
 const nativeDynamicImport = new Function('specifier', 'return import(specifier)') as (
   specifier: string,
 ) => Promise<Record<string, unknown>>;
 
+
 let PG_PORT: number;
 let serverProcess: ChildProcessByStdio<null, Readable, Readable>;
 let applyFullSchema: (client: Client, opts?: { infraDir?: string }) => Promise<unknown>;
-let applyRunner: Apply;
-let migrationSql: string;
 
 function connectionStringFor(database: string): string {
   return `postgres://${PG_USER}:${PG_PASSWORD}@localhost:${PG_PORT}/${database}`;
@@ -65,17 +73,106 @@ async function findFreePort(): Promise<number> {
     server.on('error', reject);
     server.listen(0, '127.0.0.1', () => {
       const address = server.address();
-      if (address === null || typeof address === 'string') {
-        reject(new Error('Could not determine a free port'));
-        return;
+      if (address && typeof address === 'object') {
+        const { port } = address;
+        server.close(() => resolve(port));
+      } else {
+        server.close(() => reject(new Error('Could not determine a free port')));
       }
-      const { port } = address;
-      server.close(() => resolve(port));
     });
   });
 }
 
-async function freshDatabase(name: string): Promise<Client> {
+
+
+const ORG = 'org-rl';
+const OTHER_ORG = 'org-rl-other';
+const A = 'ath-rl-a'; // an adult
+const B = 'ath-rl-b'; // a minor
+const OTHER = 'ath-rl-other-gym';
+const NOW = new Date();
+
+import { gymDayIso } from '@/src/lib/gymTime';
+import { evaluateRules, labelFor } from './nutritionRecoveryRuleEngine';
+import { loadRecoveryInputs, windowDays } from './nutritionRecoveryRules';
+
+const day = (back: number): string => windowDays(NOW)[6 - back];
+
+async function addAthlete(client: Client, org: string, athleteId: string, dob: string | null): Promise<void> {
+  await client.query(
+    `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)
+     values ($1, $2, 'Loader Athlete', $3, 'fly', 'active', 'contact', true, $4, now(), now())`,
+    [org, athleteId, dob, `coach-of-${org}`],
+  );
+}
+
+let nextId = 1;
+const id = (prefix: string): string => `${prefix}-${nextId++}`;
+
+async function checkIn(client: Client, athleteId: string, on: string, over: { sleep?: number | null; fatigue?: number | null; soreness?: number | null; energy?: number | null } = {}, org = ORG): Promise<void> {
+  await client.query(
+    `insert into pilot.athlete_check_ins (organization_id, check_in_id, athlete_id, checked_in_on, energy, soreness, sleep_hours, fatigue)
+     values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [org, id('ci'), athleteId, on, over.energy ?? null, over.soreness ?? null, over.sleep ?? null, over.fatigue ?? null],
+  );
+}
+
+async function sessionLog(client: Client, athleteId: string, on: string, quality: number): Promise<void> {
+  const sessionId = id('sess');
+  await client.query(
+    `insert into pilot.sessions (organization_id, session_id, athlete_id, date, rpe, rpe_method, notes, completed_flag, created_at, updated_at)
+     values ($1, $2, $3, $4, 5, 'athlete_post_session_self_report', '', true, now(), now())`,
+    [ORG, sessionId, athleteId, on],
+  );
+  await client.query(
+    `insert into pilot.athlete_session_logs (organization_id, session_id, athlete_id, session_quality, created_at, updated_at) values ($1, $2, $3, $4, $5, $5)`,
+    [ORG, sessionId, athleteId, quality, new Date(`${on}T15:00:00Z`)],
+  );
+}
+
+async function gymRule(client: Client, ruleKey: string, enabled: boolean, threshold: number | null, minDays: number | null, draftsHold = false): Promise<void> {
+  await client.query(
+    `insert into pilot.nutrition_recovery_gym_rule_settings (organization_id, setting_id, rule_key, enabled, threshold, min_days, drafts_hold, source_key, set_by_account_id, set_by_role, set_at)
+     values ($1, $2, $3, $4, $5, $6, $7, 'coach', 'acct', 'coach', now())`,
+    [ORG, id('gs'), ruleKey, enabled, threshold, minDays, draftsHold],
+  );
+}
+
+async function athleteRule(client: Client, athleteId: string, ruleKey: string, row: { enabled: boolean | null; threshold: number | null; min_days: number | null; drafts_hold: boolean | null }): Promise<void> {
+  await client.query(
+    `insert into pilot.nutrition_recovery_athlete_rule_settings (organization_id, setting_id, athlete_id, rule_key, enabled, threshold, min_days, drafts_hold, source_key, set_by_account_id, set_by_role, set_at)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, 'coach', 'acct', 'coach', now())`,
+    [ORG, id('as'), athleteId, ruleKey, row.enabled, row.threshold, row.min_days, row.drafts_hold],
+  );
+}
+
+async function target(client: Client, athleteId: string, kind: string, min: number | null, max: number | null): Promise<void> {
+  await client.query(
+    `insert into pilot.athlete_nutrition_targets (organization_id, target_id, athlete_id, kind, value_min, value_max, method, source_key, set_by_account_id, set_by_role, set_at)
+     values ($1, $2, $3, $4, $5, $6, 'coach_entered', 'coach', 'acct', 'coach', now())`,
+    [ORG, id('tg'), athleteId, kind, min, max],
+  );
+}
+
+async function sleepTarget(client: Client, athleteId: string, min: number | null, max: number | null): Promise<void> {
+  await client.query(
+    `insert into pilot.athlete_sleep_targets (organization_id, target_id, athlete_id, min_hours, max_hours, source_key, set_by_account_id, set_by_role, set_at)
+     values ($1, $2, $3, $4, $5, 'coach', 'acct', 'coach', now())`,
+    [ORG, id('st'), athleteId, min, max],
+  );
+}
+
+async function weighIn(client: Client, athleteId: string, daysAgo: number, kg: number): Promise<void> {
+  const at = new Date(NOW.getTime() - daysAgo * 86_400_000);
+  const key = id('wi');
+  await client.query(
+    `insert into pilot.shadow_formula_observations (observation_id, organization_id, athlete_id, context_id, observation_kind, numeric_value, unit, dimensions, observed_at, source_type, source_quality, source_reference_id, idempotency_key)
+     values ($1, $2, $3, $1, 'body_weight', $4, 'kilograms', '{}'::jsonb, $5, 'manual', 'moderate', $1, $1)`,
+    [key, ORG, athleteId, kg, at],
+  );
+}
+
+async function useFreshDatabase(name: string): Promise<Client> {
   const admin = new Client({ connectionString: connectionStringFor('postgres') });
   await admin.connect();
   await admin.query(`drop database if exists ${name} with (force)`);
@@ -83,64 +180,18 @@ async function freshDatabase(name: string): Promise<Client> {
   await admin.end();
   const client = new Client({ connectionString: connectionStringFor(name) });
   await client.connect();
-  // The whole schema in the `all` order, which includes this migration.
+  activeClient = client;
   await applyFullSchema(client, { infraDir: INFRA_DIR });
-  for (const [org, coach] of [[ORG, COACH], [OTHER_ORG, OTHER_COACH]]) {
-    await client.query(
-      `insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'active')`,
-      [org],
-    );
-    await client.query(
-      `insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, 'coach', $2, 'microsoft')`,
-      [coach, org],
-    );
-    // The same athlete id in a second gym: the keys must still keep the gyms apart.
-    await client.query(
-      `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status,
-         emergency_contact, active_flag, coach_id, created_at, updated_at)
-       values ($1, $2, 'Rules Athlete', '2012-03-04', 'fly', 'active', 'contact', true, $3, now(), now())`,
-      [org, ATHLETE, coach],
-    );
+  for (const org of [ORG, OTHER_ORG]) {
+    await client.query(`insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'active')`, [org]);
+    await client.query(`insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, 'coach', $2, 'microsoft')`, [`coach-of-${org}`, org]);
   }
-  await client.query(
-    `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status,
-       emergency_contact, active_flag, coach_id, created_at, updated_at)
-     values ($1, $2, 'Other Athlete', '2011-05-06', 'fly', 'active', 'contact', true, $3, now(), now())`,
-    [ORG, OTHER_ATHLETE, COACH],
-  );
+  await addAthlete(client, ORG, A, '1995-06-01');
+  await addAthlete(client, ORG, B, '2012-03-04');
+  await addAthlete(client, OTHER_ORG, OTHER, '1995-06-01');
   return client;
 }
 
-
-const GYM = 'nutrition_recovery_gym_rule_settings';
-const ATH = 'nutrition_recovery_athlete_rule_settings';
-
-interface SettingValues {
-  id: string; org?: string; athlete?: string; rule?: unknown; enabled?: unknown; threshold?: unknown; days?: unknown; hold?: unknown;
-  source?: unknown; reason?: unknown; role?: string;
-}
-
-function addSetting(client: Client, table: typeof GYM | typeof ATH, v: SettingValues) {
-  const athlete = table === ATH;
-  return client.query(
-    `insert into pilot.${table} (organization_id, setting_id, ${athlete ? 'athlete_id, ' : ''}rule_key, enabled, threshold, min_days, drafts_hold,
-       source_key, reason, set_by_account_id, set_by_role, set_at)
-     values ($1, $2, ${athlete ? '$3, ' : ''}$${athlete ? 4 : 3}, $${athlete ? 5 : 4}, $${athlete ? 6 : 5}, $${athlete ? 7 : 6}, $${athlete ? 8 : 7},
-       $${athlete ? 9 : 8}, $${athlete ? 10 : 9}, $${athlete ? 11 : 10}, $${athlete ? 12 : 11}, now())`,
-    [
-      v.org ?? ORG, v.id, ...(athlete ? [v.athlete ?? ATHLETE] : []),
-      v.rule ?? 'sleep_below_target', v.enabled === undefined ? true : v.enabled, v.threshold === undefined ? 7 : v.threshold, v.days === undefined ? 3 : v.days,
-      v.hold === undefined ? false : v.hold, v.source === undefined ? 'S3' : v.source, v.reason === undefined ? null : v.reason, COACH, v.role ?? 'coach',
-    ],
-  );
-}
-
-async function refusal(promise: Promise<unknown>): Promise<{ code?: string; constraint?: string } | null> {
-  return promise.then(
-    () => null,
-    (error: { code?: string; constraint?: string }) => ({ code: error.code, constraint: error.constraint }),
-  );
-}
 
 beforeAll(async () => {
   PG_PORT = await findFreePort();
@@ -169,12 +220,16 @@ beforeAll(async () => {
       reject(new Error(`Embedded Postgres process exited early (code ${code}). stderr:\n${stderrOutput}`));
     });
   });
-
   const fullSchema = await nativeDynamicImport(pathToFileURL(FULL_SCHEMA_HELPER_PATH).href);
   applyFullSchema = fullSchema.applyFullSchema as typeof applyFullSchema;
-  applyRunner = (await nativeDynamicImport(pathToFileURL(RUNNER_PATH).href)).applyMigrationTransaction as Apply;
-  migrationSql = await fs.readFile(path.join(INFRA_DIR, MIGRATION_FILE), 'utf8');
 }, STARTUP_TIMEOUT_MS + 30_000);
+
+afterEach(async () => {
+  if (activeClient) {
+    await activeClient.end();
+    activeClient = null;
+  }
+});
 
 afterAll(async () => {
   await new Promise<void>((resolve) => {
@@ -193,161 +248,178 @@ afterAll(async () => {
   await fs.rm(DATA_DIR, { recursive: true, force: true }).catch(() => {});
 });
 
-describe('nutrition recovery rule settings migration (NUTRI-2 N2-2a)', () => {
-  test('applies on top of the full schema; re-applying through the runner is a no-op and keeps stored rows', async () => {
-    const client = await freshDatabase('nr_rerun');
-    try {
-      await addSetting(client, GYM, { id: 'g1', reason: 'gym default' });
-      await addSetting(client, ATH, { id: 'a1', rule: 'checkin_fatigue_band', threshold: 4 });
-      const snapshot = async () => ({
-        gym: (await client.query(`select * from pilot.${GYM} order by setting_id`)).rows,
-        athlete: (await client.query(`select * from pilot.${ATH} order by setting_id`)).rows,
-      });
-      const before = await snapshot();
-      await applyRunner(client, migrationSql);
-      await applyRunner(client, migrationSql);
-      expect(await snapshot()).toEqual(before);
-      const counts = await client.query(
-        `select c.relname, count(*)::int as n from pg_constraint k join pg_class c on c.oid = k.conrelid
-          where c.relnamespace = to_regnamespace('pilot') and c.relname in ('${GYM}', '${ATH}') and k.contype in ('p', 'u', 'f', 'c', 'x', 't')
-          group by c.relname order by c.relname`,
-      );
-      expect(counts.rows).toEqual([{ relname: ATH, n: 10 }, { relname: GYM, n: 8 }]);
-    } finally {
-      await client.end();
+
+
+describe('loadRecoveryInputs', () => {
+  test('the window is the last 7 gym days, oldest first, by calendar arithmetic', () => {
+    const days = windowDays(NOW);
+    expect(days).toHaveLength(7);
+    expect(days[6]).toBe(gymDayIso(NOW));
+    for (let i = 1; i < days.length; i += 1) expect((Date.parse(`${days[i]}T00:00:00Z`) - Date.parse(`${days[i - 1]}T00:00:00Z`)) / 86_400_000).toBe(1);
+    // Across a clock change the days still step by exactly one calendar day.
+    for (const instant of ['2026-03-09T12:00:00Z', '2026-03-08T12:00:00Z', '2026-11-02T12:00:00Z', '2026-11-01T12:00:00Z']) {
+      const span = windowDays(new Date(instant));
+      for (let i = 1; i < span.length; i += 1) expect((Date.parse(`${span[i]}T00:00:00Z`) - Date.parse(`${span[i - 1]}T00:00:00Z`)) / 86_400_000).toBe(1);
     }
   });
 
-  test('the file is additive: it drops, truncates and deletes nothing, and a gym setting has no athlete column', () => {
-    const code = migrationSql.split('\n').filter((line) => !line.trim().startsWith('--')).join('\n');
-    expect(code).not.toMatch(/\bdrop\s+(table|column|constraint|index)\b/i);
-    expect(code).not.toMatch(/\b(truncate|delete\s+from)\b/i);
-    expect(code).not.toMatch(/^\s*(begin|commit)\s*;/im);
-    const gymTable = code.slice(code.indexOf(`pilot.${GYM} (`), code.indexOf(`pilot.${ATH} (`));
-    expect(gymTable).not.toMatch(/athlete_id/);
+  test('an empty list reads nothing, and an invalid time throws before any read (never read as "no date of birth")', async () => {
+    await useFreshDatabase('rl_empty');
+    expect((await loadRecoveryInputs(ORG, [], NOW)).size).toBe(0);
+    await expect(loadRecoveryInputs(ORG, [A], new Date(Number.NaN))).rejects.toThrow(RangeError);
   });
 
-  test.each([[GYM], [ATH]] as Array<[typeof GYM | typeof ATH]>)('%s: shape, bounds, roles and required values', async (table) => {
-    const client = await freshDatabase(`nr_checks_${table === GYM ? 'gym' : 'ath'}`);
-    const ck = (name: string) => `pilot_${table}_${name}`;
-    try {
-      await addSetting(client, table, { id: 'ok' });
-      // Optional values stay null; switching a rule off is a row with enabled false.
-      await addSetting(client, table, { id: 'off', enabled: false, threshold: null, days: null, reason: null });
-      await addSetting(client, table, { id: 'edge-hi', threshold: 100000, days: 60 });
-      await addSetting(client, table, { id: 'edge-lo', threshold: 0, days: 1, rule: 'abc' });
-      await addSetting(client, table, { id: 'long-key', rule: `a${'b'.repeat(59)}` });
-      const bad: Array<[string, Partial<SettingValues>, string]> = [
-        ['upper-case key', { rule: 'Sleep_Below' }, 'rule_key_check'],
-        ['key with a space', { rule: 'sleep below' }, 'rule_key_check'],
-        ['key too short', { rule: 'ab' }, 'rule_key_check'],
-        ['key too long', { rule: `a${'b'.repeat(60)}` }, 'rule_key_check'],
-        ['key starts with a digit', { rule: '1sleep' }, 'rule_key_check'],
-        ['threshold below 0', { threshold: -1 }, 'threshold_check'],
-        ['threshold over the bound', { threshold: 100001 }, 'threshold_check'],
-        ['days 0', { days: 0 }, 'min_days_check'],
-        ['days 61', { days: 61 }, 'min_days_check'],
-        ['blank source', { source: '  ' }, 'source_key_check'],
-        ['source too long', { source: 's'.repeat(81) }, 'source_key_check'],
-        ['reason too long', { reason: 'r'.repeat(501) }, 'reason_check'],
-        ['athlete as the setter', { role: 'athlete' }, 'role_check'],
-      ];
-      for (const [label, values, check] of bad) {
-        expect({ label, ...(await refusal(addSetting(client, table, { id: `bad-${label}`, ...values }))) })
-          .toEqual({ label, code: CHECK_VIOLATION, constraint: ck(check) });
-      }
-      // The source is required on both. A gym default is always a real setting (both booleans required); an athlete row may instead
-      // remove the override (all four null), and a half-null athlete row is refused by the inherit check.
-      expect((await refusal(addSetting(client, table, { id: 'n3', source: null })))?.code).toBe('23502');
-      if (table === GYM) {
-        expect((await refusal(addSetting(client, table, { id: 'n1', enabled: null })))?.code).toBe('23502');
-        expect((await refusal(addSetting(client, table, { id: 'n2', hold: null })))?.code).toBe('23502');
-      } else {
-        expect(await refusal(addSetting(client, table, { id: 'n1', enabled: null, threshold: 5 }))).toEqual({ code: CHECK_VIOLATION, constraint: ck('inherit_check') });
-        expect(await refusal(addSetting(client, table, { id: 'n2', hold: null }))).toEqual({ code: CHECK_VIOLATION, constraint: ck('inherit_check') });
-        expect(await refusal(addSetting(client, table, { id: 'n4', enabled: null, threshold: null, days: 3, hold: null }))).toEqual({ code: CHECK_VIOLATION, constraint: ck('inherit_check') });
-        // Remove the override: all four null (the rule key and the source stay as the row's own words).
-        await addSetting(client, table, { id: 'inherit', enabled: null, threshold: null, days: null, hold: null, reason: 'back to the gym default' });
-      }
-    } finally {
-      await client.end();
+  test('reads the check-in answers into 7-day series, oldest first, null for a missing day, and only for the athletes passed in this organization', async () => {
+    const client = await useFreshDatabase('rl_checkins');
+    await checkIn(client, A, day(0), { sleep: 6.5, fatigue: 4, soreness: 3, energy: 2 });
+    await checkIn(client, A, day(2), { sleep: 8, fatigue: null, soreness: 5, energy: 4 });
+    await checkIn(client, A, day(6), { sleep: 7 });
+    await checkIn(client, A, windowDays(new Date(NOW.getTime() - 9 * 86_400_000))[0], { sleep: 1, fatigue: 1, soreness: 1, energy: 1 }); // outside the window
+    await checkIn(client, B, day(0), { sleep: 9, fatigue: 5 }); // not passed
+    await checkIn(client, OTHER, day(0), { sleep: 2 }, OTHER_ORG); // another gym
+    const read = await loadRecoveryInputs(ORG, [A], NOW);
+    expect([...read.keys()]).toEqual([A]);
+    const facts = read.get(A)!.facts;
+    expect(facts.sleepHours).toEqual([7, null, null, null, 8, null, 6.5]);
+    expect(facts.fatigue).toEqual([null, null, null, null, null, null, 4]);
+    expect(facts.soreness).toEqual([null, null, null, null, 5, null, 3]);
+    expect(facts.energy).toEqual([null, null, null, null, 4, null, 2]);
+    expect(read.get(A)!.failedReads).toEqual([]);
+    // The athlete passed with no rows reads empty series, not an error; an id that is not a live athlete here reads as nothing known.
+    const other = await loadRecoveryInputs(ORG, [B, OTHER, 'no-such'], NOW);
+    expect(other.get(B)!.facts.sleepHours).toEqual([null, null, null, null, null, null, 9]);
+    for (const unknown of [OTHER, 'no-such']) {
+      expect(other.get(unknown)!.facts.sleepHours).toEqual([null, null, null, null, null, null, null]);
+      expect(other.get(unknown)!.facts.sleepTargetLow).toBeNull();
     }
   });
 
-  test('the row in force is the newest by the identity column, even for two rows written in one transaction; the identity cannot be set by hand', async () => {
-    const client = await freshDatabase('nr_seq');
-    try {
-      await client.query('begin');
-      await addSetting(client, ATH, { id: 'first', threshold: 6 });
-      await addSetting(client, ATH, { id: 'second', threshold: 7 });
-      await addSetting(client, GYM, { id: 'g-first', threshold: 6 });
-      await addSetting(client, GYM, { id: 'g-second', threshold: 7 });
-      await client.query('commit');
-      expect((await client.query(
-        `select setting_id from pilot.${ATH} where organization_id = $1 and athlete_id = $2 and rule_key = 'sleep_below_target' order by setting_seq desc limit 1`, [ORG, ATHLETE],
-      )).rows).toEqual([{ setting_id: 'second' }]);
-      expect((await client.query(
-        `select setting_id from pilot.${GYM} where organization_id = $1 and rule_key = 'sleep_below_target' order by setting_seq desc limit 1`, [ORG],
-      )).rows).toEqual([{ setting_id: 'g-second' }]);
-      expect((await client.query(`select count(distinct set_at)::int as n from pilot.${ATH}`)).rows[0].n).toBe(1);
-      expect((await refusal(client.query(
-        `insert into pilot.${GYM} (organization_id, setting_id, rule_key, enabled, drafts_hold, source_key, set_by_account_id, set_by_role, set_at, setting_seq)
-         values ($1, 'forced', 'abc', true, false, 'S1', 'x', 'coach', now(), 1)`, [ORG],
-      )))?.code).toBe('428C9');
-    } finally {
-      await client.end();
-    }
+  test('session quality is the mean of each gym day\'s logs', async () => {
+    const client = await useFreshDatabase('rl_sessions');
+    await sessionLog(client, A, day(1), 2);
+    await sessionLog(client, A, day(1), 4);
+    await sessionLog(client, A, day(3), 5);
+    const facts = (await loadRecoveryInputs(ORG, [A], NOW)).get(A)!.facts;
+    expect(facts.sessionQuality).toEqual([null, null, null, 5, null, 3, null]);
   });
 
-  test('keys: a gym setting needs a real organization; an athlete setting needs an athlete of that gym; a delete removes only that athlete\'s rows', async () => {
-    const client = await freshDatabase('nr_keys');
-    try {
-      expect((await refusal(addSetting(client, GYM, { id: 'x', org: 'no-such-org' })))?.code).toBe(FK_VIOLATION);
-      expect(await refusal(addSetting(client, ATH, { id: 'x', athlete: 'ATH-NOT-THERE' }))).toEqual({ code: FK_VIOLATION, constraint: `pilot_${ATH}_athlete_fk` });
-      expect(await refusal(addSetting(client, ATH, { id: 'x', org: OTHER_ORG, athlete: OTHER_ATHLETE }))).toEqual({ code: FK_VIOLATION, constraint: `pilot_${ATH}_athlete_fk` });
-      await addSetting(client, ATH, { id: 'a' }); await addSetting(client, ATH, { id: 'b', athlete: OTHER_ATHLETE }); await addSetting(client, GYM, { id: 'g' });
-      await client.query('delete from pilot.athletes where organization_id = $1 and athlete_id = $2', [ORG, ATHLETE]);
-      expect((await client.query(`select setting_id from pilot.${ATH} order by 1`)).rows).toEqual([{ setting_id: 'b' }]);
-      expect((await client.query(`select setting_id from pilot.${GYM} order by 1`)).rows).toEqual([{ setting_id: 'g' }]);
-    } finally {
-      await client.end();
-    }
+  test('the effective settings: the athlete\'s override replaces the whole gym setting, a removal follows the gym again, and no setting is absent', async () => {
+    const client = await useFreshDatabase('rl_settings');
+    await gymRule(client, 'checkin_fatigue_band', true, 3, null, true);
+    await gymRule(client, 'sleep_below_target', true, null, 3);
+    await gymRule(client, 'sleep_below_target', false, null, 3); // the newest gym row wins
+    await athleteRule(client, A, 'checkin_fatigue_band', { enabled: true, threshold: 4, min_days: null, drafts_hold: false });
+    await athleteRule(client, B, 'checkin_fatigue_band', { enabled: null, threshold: null, min_days: null, drafts_hold: null }); // a removal
+    const read = await loadRecoveryInputs(ORG, [A, B], NOW);
+    expect(read.get(A)!.settings.checkin_fatigue_band).toEqual({ enabled: true, threshold: 4, min_days: null, drafts_hold: false });
+    expect(read.get(B)!.settings.checkin_fatigue_band).toEqual({ enabled: true, threshold: 3, min_days: null, drafts_hold: true });
+    expect(read.get(A)!.settings.sleep_below_target).toMatchObject({ enabled: false });
+    expect(read.get(A)!.settings.checkin_soreness_band).toBeUndefined();
   });
 
-  test('the runner refuses an object it did not produce', async () => {
-    const weakened: Array<[string, string, string, string]> = [
-      ['a rule-key check that admits any text', GYM, `pilot_${GYM}_rule_key_check`, 'check (char_length(rule_key) > 0)'],
-      ['a threshold bound at 10 million', ATH, `pilot_${ATH}_threshold_check`, 'check (threshold is null or threshold >= 0)'],
-      ['a role check that admits the athlete', ATH, `pilot_${ATH}_role_check`, "check (set_by_role in ('coach', 'organization_admin', 'admin', 'athlete'))"],
-    ];
-    for (const [label, table, name, replacement] of weakened) {
-      const client = await freshDatabase('nr_ready');
-      try {
-        await client.query(`alter table pilot.${table} drop constraint ${name}`);
-        await client.query(`alter table pilot.${table} add constraint ${name} ${replacement}`);
-        const outcome = await applyRunner(client, migrationSql).then(() => 'accepted', (error: Error) => error.message);
-        expect({ label, outcome: outcome.slice(0, 40) }).toEqual({ label, outcome: expect.stringMatching(/^NUTRITION_RECOVERY_RULES_NOT_READY/) });
-        expect({ label, rows: (await client.query(`select 1 from pilot.${table}`)).rowCount }).toEqual({ label, rows: 0 });
-      } finally {
-        await client.end();
-      }
-    }
-    for (const table of [GYM, ATH]) {
-      const plain = await freshDatabase('nr_ready_identity');
-      try {
-        await plain.query(`alter table pilot.${table} alter column setting_seq drop identity`);
-        await expect(applyRunner(plain, migrationSql)).rejects.toThrow(/_setting_seq_column_ready/);
-      } finally {
-        await plain.end();
-      }
-    }
-    const client = await freshDatabase('nr_ready_index');
-    try {
-      await client.query(`drop index pilot.idx_${ATH.replace('nutrition_recovery_athlete_rule_settings', 'nutrition_recovery_athlete_rule_settings')}_seq`);
-      await client.query(`create index idx_nutrition_recovery_athlete_rule_settings_seq on pilot.${ATH} (organization_id, athlete_id, rule_key, setting_seq)`);
-      await expect(applyRunner(client, migrationSql)).rejects.toThrow(/idx_nutrition_recovery_athlete_rule_settings_seq_ready/);
-    } finally {
-      await client.end();
-    }
+  test('the targets and the sleep band: the lower ends, the coach\'s sleep band over the age default, none for a young child', async () => {
+    const client = await useFreshDatabase('rl_targets');
+    await target(client, A, 'energy_kcal_day', 2400, 2800);
+    await target(client, A, 'protein_g_kg_day', 1.6, 2);
+    await target(client, A, 'fluid_ml_day', 2000, 3000); // never read
+    await target(client, A, 'energy_kcal_day', null, null); // the newest row clears it
+    await target(client, A, 'energy_kcal_day', 2500, 2900);
+    const read = await loadRecoveryInputs(ORG, [A, B], NOW);
+    expect(read.get(A)!.facts.kcalTarget).toBe(2500);
+    expect(read.get(B)!.facts.kcalTarget).toBeNull();
+    // Adult default 8 h; the minor (born 2012) is 14: the 13 to 17 default is 8 too, until a coach sets a band.
+    expect(read.get(A)!.facts.sleepTargetLow).toBe(8);
+    await sleepTarget(client, B, 9, 11);
+    expect((await loadRecoveryInputs(ORG, [B], NOW)).get(B)!.facts.sleepTargetLow).toBe(9);
+    await sleepTarget(client, B, null, null); // cleared: the age default again
+    expect((await loadRecoveryInputs(ORG, [B], NOW)).get(B)!.facts.sleepTargetLow).toBe(8);
+  });
+
+  test('body mass: the loss from the unrounded weigh-ins, and the protein target needs a weigh-in inside the window', async () => {
+    const client = await useFreshDatabase('rl_mass');
+    await target(client, A, 'protein_g_kg_day', 1.5, 2);
+    expect((await loadRecoveryInputs(ORG, [A], NOW)).get(A)!.facts).toMatchObject({ weeklyLossPercent: null, proteinTargetG: null });
+    await weighIn(client, A, 7, 80);
+    await weighIn(client, A, 0, 78);
+    const facts = (await loadRecoveryInputs(ORG, [A], NOW)).get(A)!.facts;
+    expect(facts.weeklyLossPercent).toBeCloseTo(2.5, 6);
+    expect(facts.proteinTargetG).toBeCloseTo(117, 6); // 1.5 g/kg x the latest 78 kg
+    // The plan facts are unknown until N2-9a.
+    expect(facts).toMatchObject({ planActive: null, planCeilingPercent: null, planTargetKg: null, planMinimumKg: null });
+  });
+
+  test('intake: the logged kcal and protein by gym day', async () => {
+    const client = await useFreshDatabase('rl_intake');
+    await client.query(
+      `insert into pilot.athlete_intake_amounts (organization_id, amount_id, athlete_id, logged_on, energy_kcal, protein_g, created_by_account_id, created_at)
+       values ($1, 'ia-1', $2, $3, 2100, 130.5, 'acct', now()), ($1, 'ia-2', $2, $4, 2600, null, 'acct', now())`,
+      [ORG, A, day(1), day(4)],
+    );
+    const facts = (await loadRecoveryInputs(ORG, [A], NOW)).get(A)!.facts;
+    expect(facts.intakeKcal).toEqual([null, null, 2600, null, null, 2100, null]);
+    expect(facts.intakeProteinG).toEqual([null, null, null, null, null, 130.5, null]);
+  });
+
+  test('doses: no entries is 0; an entry that cannot be judged (no Long Road number) is not applicable; one that should have been checked and was not is unknown', async () => {
+    const client = await useFreshDatabase('rl_doses');
+    expect((await loadRecoveryInputs(ORG, [A], NOW)).get(A)!.facts.dosesOutsideRange).toBe(0); // a successful read with no entries
+    const use = async (useId: string, pick: string | null) => client.query(
+      `insert into pilot.athlete_supplement_uses (organization_id, use_id, athlete_id, product, started_on, long_road_pick, created_by_account_id, created_at)
+       values ($1, $2, $3, 'Powder', '2026-12-01', $4, 'acct', now())`,
+      [ORG, useId, A, pick],
+    );
+    const dose = async (doseId: string, useId: string) => client.query(
+      `insert into pilot.athlete_supplement_dose_amounts (organization_id, dose_id, athlete_id, use_id, amount, unit, per, split, created_by_account_id, created_at)
+       values ($1, $2, $3, $4, 4, 'g', 'day', false, 'acct', now())`,
+      [ORG, doseId, A, useId],
+    );
+    await use('u-nopick', null);
+    await dose('d-nopick', 'u-nopick');
+    expect((await loadRecoveryInputs(ORG, [A], NOW)).get(A)!.facts.dosesOutsideRange).toBe(0); // no_pick: nothing to be outside of
+    await use('u-creatine', 'Creatine monohydrate');
+    await dose('d-creatine', 'u-creatine');
+    // An adult, a pick, but no Long Road table: long_road_unavailable is UNKNOWN, never clear.
+    expect((await loadRecoveryInputs(ORG, [A], NOW)).get(A)!.facts.dosesOutsideRange).toBeNull();
+  });
+
+  test('a read that fails is UNKNOWN, never clear: its facts are empty or null and its name is in failedReads; the other reads are unaffected', async () => {
+    const client = await useFreshDatabase('rl_fail');
+    await checkIn(client, A, day(0), { sleep: 6, fatigue: 5 });
+    await target(client, A, 'energy_kcal_day', 2500, 2800);
+    await client.query('alter table pilot.athlete_check_ins rename to athlete_check_ins_gone');
+    const read = (await loadRecoveryInputs(ORG, [A], NOW)).get(A)!;
+    expect(read.failedReads).toEqual(['check_ins']);
+    expect(read.facts.sleepHours).toEqual([null, null, null, null, null, null, null]);
+    expect(read.facts.fatigue).toEqual([null, null, null, null, null, null, null]);
+    expect(read.facts.kcalTarget).toBe(2500); // the targets read did not fail
+    await client.query('alter table pilot.athlete_check_ins_gone rename to athlete_check_ins');
+    await client.query('alter table pilot.athlete_nutrition_targets rename to athlete_nutrition_targets_gone');
+    const second = (await loadRecoveryInputs(ORG, [A], NOW)).get(A)!;
+    expect(second.failedReads).toContain('targets');
+    expect(second.facts.kcalTarget).toBeNull();
+    expect(second.facts.sleepTargetLow).toBeNull(); // no targets read: the sleep band is unknown, not a default
+    expect(second.facts.fatigue[6]).toBe(5);
+  });
+
+  test('end to end with the engine: a fatigued athlete reads "Check first", an unset one "Not set up"', async () => {
+    const client = await useFreshDatabase('rl_engine');
+    await gymRule(client, 'checkin_fatigue_band', true, 3, null);
+    await checkIn(client, A, day(0), { fatigue: 5 });
+    await checkIn(client, B, day(0), { fatigue: 1 });
+    const read = await loadRecoveryInputs(ORG, [A, B], NOW);
+    expect(labelFor(evaluateRules(read.get(A)!.settings, read.get(A)!.facts)).text).toBe('Check first: tiredness');
+    expect(labelFor(evaluateRules(read.get(B)!.settings, read.get(B)!.facts)).text).toBe('Ready');
+    const none = await loadRecoveryInputs(ORG, [A], NOW);
+    expect(labelFor(evaluateRules({}, none.get(A)!.facts)).text).toBe('Not set up');
+  });
+
+  test('the check-in reader names exactly the columns it needs and never select *', () => {
+    const fs = jest.requireActual('node:fs') as typeof import('node:fs');
+    const source = fs.readFileSync(path.resolve(__dirname, './nutritionRecoveryRules.ts'), 'utf8');
+    const reader = source.slice(source.indexOf("from pilot.athlete_check_ins") - 200, source.indexOf("from pilot.athlete_check_ins") + 200);
+    expect(reader).toContain('sleep_hours::float8 as sleep_hours, fatigue, soreness, energy');
+    expect(source).not.toMatch(/sleep_opportunity/);
+    expect(source).not.toMatch(/select\s+\*/i);
+    expect(source.match(/pilot\.athlete_check_ins/g)?.length).toBe(1);
   });
 });

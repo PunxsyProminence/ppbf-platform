@@ -7,7 +7,7 @@ import { assertTargetAccess, NUTRITION_TARGET_ROLES, targetRoleInOrganization, t
 import { writePilotAuditEvent } from './audit';
 import { query, withTransaction } from './db';
 import { ForbiddenError, ValidationError } from './errors';
-import { bandThresholdRange } from './nutritionRecoveryRuleEngine';
+import { bandThresholdRange, type EffectiveRuleSetting } from './nutritionRecoveryRuleEngine';
 
 /**
  * A gym's defaults and one athlete's overrides for the nutrition and recovery rules (NUTRI-2 N2-6b part 2, docs/current/NUTRI2_PLAN.md sections 2.2, 2.3
@@ -206,6 +206,49 @@ export async function readRuleSettings(actor: ActorIdentity, athleteId: string |
     gym_history: gymHistory,
     athlete_history: history,
   };
+}
+
+/**
+ * The effective setting of every rule for a LIST of athletes, as the rules engine takes it (NUTRI-2 N2-8a part 2b): the athlete's override, else the gym's default, else
+ * nothing (the rule is then not set up). NO gate of its own: it is called only by the rules loader, whose caller has already run its own gate and passes only the athletes
+ * that caller may reach. Every query is scoped by organization and by the ids passed. A removal row follows the gym's setting (effectiveRule).
+ */
+export async function readEffectiveSettingsForRules(
+  organizationId: string,
+  athleteIds: readonly string[],
+): Promise<Map<string, Partial<Record<RuleKey, EffectiveRuleSetting>>>> {
+  const result = new Map<string, Partial<Record<RuleKey, EffectiveRuleSetting>>>();
+  for (const id of athleteIds) result.set(id, {});
+  if (athleteIds.length === 0) return result;
+  const gymRows = await query<RuleSettingRow>(
+    `select distinct on (rule_key) ${FIELDS} from pilot.nutrition_recovery_gym_rule_settings
+      where organization_id = $1 order by rule_key, setting_seq desc`,
+    [organizationId],
+  );
+  const athleteRows = await query<AthleteRuleSettingRow>(
+    `select distinct on (athlete_id, rule_key) athlete_id, ${FIELDS} from pilot.nutrition_recovery_athlete_rule_settings
+      where organization_id = $1 and athlete_id = any($2::text[]) order by athlete_id, rule_key, setting_seq desc`,
+    [organizationId, athleteIds],
+  );
+  const gym = emptyByRule<RuleSettingRow>();
+  for (const row of gymRows) if (isRuleKey(row.rule_key)) gym[row.rule_key] = row;
+  const overrides = new Map<string, Record<RuleKey, AthleteRuleSettingRow | null>>();
+  for (const row of athleteRows) {
+    if (!isRuleKey(row.rule_key)) continue;
+    const entry = overrides.get(row.athlete_id) ?? emptyByRule<AthleteRuleSettingRow>();
+    entry[row.rule_key] = row;
+    overrides.set(row.athlete_id, entry);
+  }
+  for (const id of athleteIds) {
+    const settings: Partial<Record<RuleKey, EffectiveRuleSetting>> = {};
+    for (const key of RULE_KEYS) {
+      const { setting } = effectiveRule(key, gym[key], overrides.get(id)?.[key] ?? null);
+      if (setting === null) continue;
+      settings[key] = { enabled: setting.enabled === true, threshold: setting.threshold, min_days: setting.min_days, drafts_hold: setting.drafts_hold === true };
+    }
+    result.set(id, settings);
+  }
+  return result;
 }
 
 /** Records the gym's default for one rule. Appends; the audit row is written on the same transaction. */

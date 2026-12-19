@@ -1,0 +1,192 @@
+import { gymDayIso } from '@/src/lib/gymTime';
+import { RULE_WINDOW_DAYS, type RuleKey } from '@/src/shared/nutritionRecoveryRuleKeys';
+
+import { BODY_MASS_WINDOW_DAYS, summarizeBodyMass } from './athleteBodyMass';
+import { listDoseAmounts } from './athleteDoseAmounts';
+import { withDoseChecksSoft } from './athleteDoseCheck';
+import { listIntakeAmountDays } from './athleteIntakeAmounts';
+import { readRuleTargetFacts, type RuleTargetFacts } from './athleteNutritionTargets';
+import { query } from './db';
+import {
+  type DaySeries,
+  type EffectiveRuleSetting,
+  type RuleFacts,
+} from './nutritionRecoveryRuleEngine';
+import { PLAN_FACTS_UNKNOWN, dosesOutsideRangeFrom, sleepTargetLowFrom, weeklyLossPercentFrom } from './nutritionRecoveryFacts';
+import { readEffectiveSettingsForRules } from './nutritionRecoverySettings';
+
+/**
+ * The loader of the nutrition and recovery rules (lane NUTRI-2, N2-8a part 2b; docs/current/NUTRI2_PLAN.md 2.2, 2.4 and 4.3; App Overwatch's rulings of 2026-12-19). It
+ * READS what the rules engine needs for a LIST of athletes and hands it over as settings and facts. It decides nothing (nutritionRecoveryRuleEngine.ts does) and WRITES
+ * nothing (the alert writer and run log are N2-8a part 2c).
+ *
+ * WHO. The caller has already run its own gate and passes only the athletes it may reach (the coach board's roster, or the one athlete whose input was just saved).
+ * Every query here is scoped by the organization the caller passes and by the athlete ids it passes; nothing is read for anyone else.
+ *
+ * A FAILED READ IS UNKNOWN, NEVER CLEAR. Each family of reads runs on its own: if it throws, that family's facts become the unknown value (an empty series, null) and the
+ * read's name is added to `failedReads` (static names, never data) for the run log; the other families are not affected. A failed read never turns into 0, "none" or an
+ * inside. The one exception is an invalid `now`, which is a caller bug and throws before any read (a RangeError must not be read as "no date of birth").
+ *
+ * THE CHECK-IN READER names exactly the columns it needs: sleep_hours, fatigue, soreness and energy, with the athlete and the day. It does not read
+ * the sleep-opportunity answer (the sleep rule compares the hours slept, plan 2.4), a note, or any other answer, and never a wildcard select. Session quality comes from the athlete's
+ * after-training log (its own column); intake from the amounts module; doses from the dose module and its check; the body mass from the body-mass summary.
+ *
+ * DAYS. The window is the last RULE_WINDOW_DAYS gym days ending today, OLDEST FIRST, by calendar arithmetic on the gym's day (never 24-hour steps). A day with no answer is
+ * null. Session quality is the mean of the day's logs (a day can have several sessions).
+ *
+ * PLAN FACTS ARE ALL UNKNOWN until N2-9a's plan module lands (PLAN_FACTS_UNKNOWN; one reader per table). CARRY-FORWARD for N2-9a: switch this loader to that module's reader.
+ *
+ * PROTEIN. The protein target is in grams per kg, the log in grams, so the loader needs a body mass: the athlete's latest weigh-in INSIDE the 7-day window
+ * (BODY_MASS_WINDOW_DAYS); with none, the protein target is unknown (null), never a guess.
+ */
+
+export interface RecoveryInputs {
+  readonly settings: Partial<Record<RuleKey, EffectiveRuleSetting>>;
+  readonly facts: RuleFacts;
+  /** Names of the read families that failed (static names, never data); empty when everything was read. */
+  readonly failedReads: readonly string[];
+}
+
+const DAY_MS = 86_400_000;
+
+/** The last RULE_WINDOW_DAYS gym days ending on `now`'s gym day, oldest first, as YYYY-MM-DD. Calendar arithmetic, so a clock change cannot repeat or skip a day. */
+export function windowDays(now: Date): string[] {
+  const today = gymDayIso(now);
+  if (!today) throw new RangeError('windowDays: not a valid time');
+  const [year, month, day] = today.split('-').map(Number);
+  const end = Date.UTC(year, month - 1, day);
+  const days: string[] = [];
+  for (let back = RULE_WINDOW_DAYS - 1; back >= 0; back -= 1) days.push(new Date(end - back * DAY_MS).toISOString().slice(0, 10));
+  return days;
+}
+
+const seriesOf = (days: readonly string[], byDay: ReadonlyMap<string, number>): DaySeries => days.map((day) => byDay.get(day) ?? null);
+
+async function attempt<T>(name: string, failed: string[], read: () => Promise<T>, unknown: T): Promise<T> {
+  try {
+    return await read();
+  } catch {
+    failed.push(name);
+    return unknown;
+  }
+}
+
+interface CheckInRow {
+  athlete_id: string;
+  day: string;
+  sleep_hours: number | null;
+  fatigue: number | null;
+  soreness: number | null;
+  energy: number | null;
+}
+
+interface SessionRow {
+  athlete_id: string;
+  session_quality: number | null;
+  created_at: string | Date;
+}
+
+interface AthleteRow {
+  athlete_id: string;
+  dob: string | null;
+}
+
+/**
+ * The settings and facts for each athlete passed. `athleteIds` are the roster the caller may reach; an id that is not a live athlete of this organization gets
+ * settings and facts as if nothing is known (every series empty, every number null), never an error.
+ */
+export async function loadRecoveryInputs(
+  organizationId: string,
+  athleteIds: readonly string[],
+  now: Date = new Date(),
+): Promise<Map<string, RecoveryInputs>> {
+  if (Number.isNaN(now.getTime())) throw new RangeError('loadRecoveryInputs: not a valid time');
+  const ids = [...new Set(athleteIds)];
+  const out = new Map<string, RecoveryInputs>();
+  if (ids.length === 0) return out;
+  const days = windowDays(now);
+  const first = days[0];
+  const last = days[days.length - 1];
+  const failed: string[] = [];
+
+  const [settings, checkIns, sessions, targets, athletes] = await Promise.all([
+    attempt('settings', failed, () => readEffectiveSettingsForRules(organizationId, ids), new Map<string, Partial<Record<RuleKey, EffectiveRuleSetting>>>()),
+    attempt('check_ins', failed, () => query<CheckInRow>(
+      `select athlete_id, checked_in_on::text as day, sleep_hours::float8 as sleep_hours, fatigue, soreness, energy
+         from pilot.athlete_check_ins
+        where organization_id = $1 and athlete_id = any($2::text[]) and checked_in_on between $3::date and $4::date`,
+      [organizationId, ids, first, last],
+    ), null as CheckInRow[] | null),
+    attempt('session_logs', failed, () => query<SessionRow>(
+      `select athlete_id, session_quality, created_at
+         from pilot.athlete_session_logs
+        where organization_id = $1 and athlete_id = any($2::text[]) and session_quality is not null and created_at >= $3::timestamptz`,
+      [organizationId, ids, new Date(Date.parse(`${first}T00:00:00Z`) - DAY_MS).toISOString()],
+    ), null as SessionRow[] | null),
+    attempt('targets', failed, () => readRuleTargetFacts(organizationId, ids), null as Map<string, RuleTargetFacts> | null),
+    attempt('athletes', failed, () => query<AthleteRow>(
+      `select athlete_id, to_char(dob, 'YYYY-MM-DD') as dob from pilot.athletes where organization_id = $1 and athlete_id = any($2::text[]) and deleted_at is null`,
+      [organizationId, ids],
+    ), null as AthleteRow[] | null),
+  ]);
+  const dobById = new Map((athletes ?? []).map((row) => [row.athlete_id, row.dob]));
+
+  for (const id of ids) {
+    const mine: string[] = [...failed];
+    const checkRows = (checkIns ?? []).filter((row) => row.athlete_id === id);
+    const column = (field: 'sleep_hours' | 'fatigue' | 'soreness' | 'energy'): DaySeries =>
+      seriesOf(days, new Map(checkRows.flatMap((row) => (row[field] === null ? [] : [[row.day, row[field] as number] as const]))));
+
+    // Session quality: the mean of each gym day's logs.
+    const perDay = new Map<string, number[]>();
+    for (const row of (sessions ?? []).filter((candidate) => candidate.athlete_id === id)) {
+      const day = gymDayIso(new Date(row.created_at));
+      if (!day || day < first || day > last || row.session_quality === null) continue;
+      perDay.set(day, [...(perDay.get(day) ?? []), row.session_quality]);
+    }
+    const sessionQuality = seriesOf(days, new Map([...perDay].map(([day, values]) => [day, values.reduce((sum, value) => sum + value, 0) / values.length])));
+
+    const intake = await attempt('intake_amounts', mine, async () => {
+      const list = await listIntakeAmountDays(organizationId, id);
+      return list.days;
+    }, null);
+    const kcalByDay = new Map<string, number>();
+    const proteinByDay = new Map<string, number>();
+    for (const row of intake ?? []) {
+      if (row.energy_kcal !== null) kcalByDay.set(row.logged_on, row.energy_kcal);
+      if (row.protein_g !== null) proteinByDay.set(row.logged_on, row.protein_g);
+    }
+
+    const mass = await attempt('body_mass', mine, () => summarizeBodyMass(organizationId, id, now), null);
+    const latest = mass?.latest ?? null;
+    const age = latest ? now.getTime() - Date.parse(latest.observed_at) : null;
+    const bodyMassKg = latest && age !== null && age >= 0 && age <= BODY_MASS_WINDOW_DAYS * DAY_MS ? latest.kilograms : null;
+
+    const doseChecks = await attempt('doses', mine, async () => {
+      const list = await listDoseAmounts(organizationId, id);
+      const checked = await withDoseChecksSoft(organizationId, id, list.doses, now);
+      return checked.doses.map((dose) => dose.check);
+    }, null);
+
+    const target = targets?.get(id) ?? null;
+    const dob = dobById.get(id) ?? null;
+    const facts: RuleFacts = {
+      fatigue: column('fatigue'),
+      soreness: column('soreness'),
+      energy: column('energy'),
+      sessionQuality,
+      sleepHours: column('sleep_hours'),
+      // No targets read, or no live athlete row, is unknown: the sleep rule reads "not enough data", never a made-up band.
+      sleepTargetLow: target && athletes && dobById.has(id) ? sleepTargetLowFrom({ dob, override: target.sleepTarget, now }) : null,
+      intakeKcal: seriesOf(days, kcalByDay),
+      kcalTarget: target?.energyKcalMin ?? null,
+      intakeProteinG: seriesOf(days, proteinByDay),
+      proteinTargetG: target?.proteinGPerKgMin != null && bodyMassKg !== null ? target.proteinGPerKgMin * bodyMassKg : null,
+      weeklyLossPercent: mass ? weeklyLossPercentFrom(mass.change) : null,
+      ...PLAN_FACTS_UNKNOWN,
+      dosesOutsideRange: dosesOutsideRangeFrom(doseChecks),
+    };
+    out.set(id, { settings: settings.get(id) ?? {}, facts, failedReads: [...new Set(mine)] });
+  }
+  return out;
+}

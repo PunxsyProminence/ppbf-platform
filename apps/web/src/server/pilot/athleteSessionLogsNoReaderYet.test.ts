@@ -30,6 +30,9 @@ const AS_WRITTEN = 7;
 
 /** The only files that may name the table. */
 export const MAY_NAME_THE_TABLE = new Set([
+  // N2-8a part 2b: the rules loader reads session_quality and the time only (the after-training words never), for the band rule.
+  'apps/web/src/server/pilot/nutritionRecoveryRules.ts',
+  'apps/web/src/server/pilot/nutritionRecoveryRules.pg.test.ts',
   'infra/azure/pilot_slice_postgres_athlete_session_logs_migration.sql',
   'apps/web/scripts/pilot-apply-athlete-session-logs-migration.mjs',
   'apps/web/src/server/pilot/athleteSessionLogs.pg.test.ts',
