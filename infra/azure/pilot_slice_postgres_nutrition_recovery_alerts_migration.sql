@@ -150,7 +150,7 @@ begin
   ) then
     alter table pilot.nutrition_recovery_alerts
       add constraint pilot_nutrition_recovery_alerts_values_check
-      check (observed_value between -999999999 and 999999999 and (threshold_value is null or threshold_value between -999999999 and 999999999));
+      check (abs(observed_value) <= 999999999 and (threshold_value is null or abs(threshold_value) <= 999999999));
   end if;
 
   if not exists (

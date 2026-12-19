@@ -95,7 +95,7 @@ const READINESS_QUERY = `
     ${constraintIs('pilot.nutrition_recovery_alerts', 'pilot_nutrition_recovery_alerts_rule_key_check', 'c',
       "CHECK ((rule_key ~ '^[a-z][a-z0-9_]{2,59}$'::text))")} as t0_rule_key_check_ready,
     ${constraintIs('pilot.nutrition_recovery_alerts', 'pilot_nutrition_recovery_alerts_values_check', 'c',
-      "CHECK ((((observed_value >= ('-999999999'::integer)::numeric) AND (observed_value <= (999999999)::numeric)) AND ((threshold_value IS NULL) OR ((threshold_value >= ('-999999999'::integer)::numeric) AND (threshold_value <= (999999999)::numeric)))))")} as t0_values_check_ready,
+      "CHECK (((abs(observed_value) <= (999999999)::numeric) AND ((threshold_value IS NULL) OR (abs(threshold_value) <= (999999999)::numeric))))")} as t0_values_check_ready,
     ${constraintIs('pilot.nutrition_recovery_alerts', 'pilot_nutrition_recovery_alerts_unit_check', 'c',
       "CHECK (((char_length(btrim(unit)) >= 1) AND (char_length(unit) <= 40)))")} as t0_unit_check_ready,
     ${constraintIs('pilot.nutrition_recovery_alerts', 'pilot_nutrition_recovery_alerts_window_check', 'c',
