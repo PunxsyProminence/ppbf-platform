@@ -206,7 +206,7 @@ async function targetRoleInOrganization(actor: ActorIdentity): Promise<Nutrition
  * refusals ("Forbidden: ...") become this refusal; any other failure (the database down, a timeout) is rethrown, so an outage is never
  * reported to a coach as "you may not see this child's plan".
  */
-async function assertTargetAccess(actor: ActorIdentity, athleteId: string): Promise<NutritionTargetRole> {
+export async function assertTargetAccess(actor: ActorIdentity, athleteId: string): Promise<NutritionTargetRole> {
   const role = await targetRoleInOrganization(actor);
   if (role) {
     try {
