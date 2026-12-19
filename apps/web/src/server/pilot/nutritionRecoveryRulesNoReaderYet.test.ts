@@ -23,6 +23,16 @@ const TABLE = /nutrition_recovery_(?:gym|athlete)_rule_settings\b/;
 /** The list as this guard was first written (NUTRI-2 N2-2a, no reader). Widening it must also change the claim. */
 const AS_WRITTEN = 7;
 
+/**
+ * Files that name the tables only because a foreign key points at them: the alerts' migration, runner and suite (NUTRI-2 N2-2b).
+ * They read nothing. Kept apart from MAY_NAME_THE_TABLES so that list, and the registry's "no reader" claim that rests on it, stay as written.
+ */
+export const MAY_NAME_THE_TABLES_BY_FOREIGN_KEY = new Set([
+  'infra/azure/pilot_slice_postgres_nutrition_recovery_alerts_migration.sql',
+  'apps/web/scripts/pilot-apply-nutrition-recovery-alerts-migration.mjs',
+  'apps/web/src/server/pilot/nutritionRecoveryAlerts.pg.test.ts',
+]);
+
 /** The only files that may name the tables. */
 export const MAY_NAME_THE_TABLES = new Set([
   'infra/azure/pilot_slice_postgres_nutrition_recovery_rules_migration.sql',
@@ -54,9 +64,9 @@ describe('the NUTRI-2 rule-settings tables have no reader yet', () => {
 
   it('are named only by their migration, runner, suite and the privacy registry', () => {
     const naming = files.filter((file) => TABLE.test(fs.readFileSync(path.join(REPO_ROOT, file), 'utf8')));
-    expect(naming.filter((file) => !MAY_NAME_THE_TABLES.has(file))).toEqual([]);
+    expect(naming.filter((file) => !MAY_NAME_THE_TABLES.has(file) && !MAY_NAME_THE_TABLES_BY_FOREIGN_KEY.has(file))).toEqual([]);
     // Every listed file exists and names a table, so the list cannot go stale and widen silently.
-    expect([...MAY_NAME_THE_TABLES].filter((file) => !naming.includes(file))).toEqual([]);
+    expect([...MAY_NAME_THE_TABLES, ...MAY_NAME_THE_TABLES_BY_FOREIGN_KEY].filter((file) => !naming.includes(file))).toEqual([]);
   });
 
   it('the privacy registry rests on this guard exactly while the list is as written', () => {
