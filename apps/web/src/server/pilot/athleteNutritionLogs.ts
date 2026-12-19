@@ -418,7 +418,7 @@ async function writeSupplementEntry(
 ): Promise<SupplementEntry> {
   const organizationId = actor.organizationId;
   const useId = randomUUID();
-  return withTransaction(async (client: PoolClient) => {
+  const written = await withTransaction(async (client: PoolClient) => {
     await assertLiveAthlete(client, organizationId, athleteId, noSuchEntry);
     let originalStart: string | null = null;
     if (correctsUseId !== null) {
@@ -473,9 +473,11 @@ async function writeSupplementEntry(
       details: { athlete_id: athleteId, use_id: useId, supersedes_use_id: correctsUseId },
       shadow_mirror: false,
     }, client);
-    // Only the athlete saves here (saveOwn...), so the row is theirs and has no earlier version of theirs to point to.
-    return { ...row, athlete_version: null };
+    return row;
   });
+  // Saved rows carry the same fields the readers give. A COACH's correction is a staff row, so it points to the athlete's own earlier version, as the list would.
+  // Read after the commit: the chain it walks is append-only, so the answer is the one the next list read gives.
+  return (await SUPPLEMENT_VERSION(organizationId, athleteId)([written]))[0];
 }
 
 /**
@@ -491,7 +493,7 @@ async function writeIntakeRow(
 ): Promise<IntakeRow> {
   const organizationId = actor.organizationId;
   const intakeId = randomUUID();
-  return withTransaction(async (client: PoolClient) => {
+  const written = await withTransaction(async (client: PoolClient) => {
     await assertLiveAthlete(client, organizationId, athleteId, noSuchDay);
     let loggedOn: string;
     if (correctsIntakeId !== null) {
@@ -543,9 +545,9 @@ async function writeIntakeRow(
       details: { athlete_id: athleteId, intake_id: intakeId, supersedes_intake_id: correctsIntakeId },
       shadow_mirror: false,
     }, client);
-    // Only the athlete saves here (saveOwn...), so the row is theirs and has no earlier version of theirs to point to.
-    return { ...row, athlete_version: null };
+    return row;
   });
+  return (await INTAKE_VERSION(organizationId, athleteId)([written]))[0];
 }
 
 /** The athlete's own save: adds an entry, or corrects one of their own current entries. */

@@ -431,6 +431,28 @@ describe('POST /api/pilot/coach/athlete-supplements', () => {
 });
 
 describe('POST /api/pilot/coach/athlete-intake-logs', () => {
+  test('the coach\'s POST answers as the list will: written_by staff and the athlete\'s own earlier words in athlete_version (plan 2.7)', async () => {
+    await useFreshDatabase('cn_int_version');
+    const client = activeClient as Client;
+    await client.query(
+      `insert into pilot.accounts (account_id, role, organization_id, auth_provider, athlete_id) values ('acct-cn-ath-cn-a', 'athlete', $1, 'microsoft', $2)`,
+      [ORG, ATHLETE_A],
+    );
+    await client.query(
+      `insert into pilot.athlete_intake_logs (organization_id, intake_id, athlete_id, logged_on, intake_before, body_mass_coach_note, created_by_account_id, created_at)
+       values ($1, 'mine', $2, '2026-11-02', 'my toast', 'my note', 'acct-cn-ath-cn-a', now() - interval '1 minute')`,
+      [ORG, ATHLETE_A],
+    );
+    const fixed = await postIntake(COACH, { athlete_id: ATHLETE_A, corrects_intake_id: 'mine', intake_before: 'coach words' });
+    expect(fixed.status).toBe(200);
+    expect(fixed.body.day).toMatchObject({
+      written_by: 'staff', intake_before: 'coach words',
+      athlete_version: { intake_id: 'mine', intake_before: 'my toast', body_mass_coach_note: 'my note' },
+    });
+    const listed = (await getIntake(COACH, ATHLETE_A)).body.days as Array<{ written_by: string; athlete_version: { intake_id: string } | null }>;
+    expect(listed[0]).toMatchObject({ written_by: 'staff', athlete_version: { intake_id: 'mine' } });
+  });
+
   test('a coach corrects any day with a new row for the same day; the coach note round-trips; the original stays', async () => {
     const client = await useFreshDatabase('cn_int_fix');
     await client.query(
