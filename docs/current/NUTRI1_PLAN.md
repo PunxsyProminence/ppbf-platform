@@ -304,7 +304,7 @@ compares against the track's copy: the screen must show the rows the check uses.
 reason code and no table. The evidence NOTE (the paragraph before the pipe table) and the anti-doping text still come from the two stage-defaults rows, one copy each.
 A test reads both seed files and fails if their tables ever differ row for row.
 
-BUILT (lane S2c, App Overwatch's ruling of 2026-12-19): the same response also carries `nutrition_readings`, the nutrition track's own text (`trk_2df60b2c5aec82`) group by group, read from the same track row. The group whose section is LR-160 is left out: its introduction is the evidence note, its table is the table and its 2.7.1 part is the anti-doping text, each shown once from its own place ("Learn more", 4.3: readings, then table, then the anti-doping text once). Unavailable with a code (`no_current_track`, `ambiguous_track`, `unrecognised`), never a part of a track.
+BUILT (lane S2c, App Overwatch's ruling of 2026-12-19): the same response also carries `nutrition_readings`, the nutrition track's own text (`trk_2df60b2c5aec82`) group by group, read from the same track row. The group that holds the table block (by structure, not by label) is left out: its introduction is the evidence note, its table is the table and its 2.7.1 part is the anti-doping text, each shown once from its own place ("Learn more", 4.3: readings, then table, then the anti-doping text once). Unavailable with a code (`no_current_track`, `ambiguous_track`, `unrecognised`), never a part of a track.
 
 The coach check-in route needs no change: it returns the row as the reader
 returns it (`coach/athlete-check-in/route.ts:46-50`), so the two new columns go

@@ -34,7 +34,7 @@ describe('nutritionReadingsFrom: the nutrition track\'s own text, group by group
     });
   });
 
-  it('leaves out the group that carries the table (section LR-160): the table, evidence note and anti-doping text are shown once, from their own places', () => {
+  it('leaves out the group that carries the table (by structure, whatever its label): the table, evidence note and anti-doping text are shown once, from their own places', () => {
     const read = nutritionReadingsFrom([track(
       group(1, 'LR-154', 'Energy', [{ type: 'text', text: 'kept' }]),
       group(3, 'LR-160', '2.7 Supplementation', [{ type: 'text', text: 'intro' }, { type: 'table', rows: [] }, { type: 'subheading', text: '2.7.1 Contamination' }, { type: 'text', text: 'anti-doping words' }]),
@@ -43,9 +43,9 @@ describe('nutritionReadingsFrom: the nutrition track\'s own text, group by group
     expect(JSON.stringify(read)).not.toMatch(/intro|anti-doping|Contamination/);
   });
 
-  it('a table block inside another group is skipped, and blank blocks are dropped', () => {
-    const read = nutritionReadingsFrom([track(group(1, 'LR-154', 'Energy', [{ type: 'table', rows: [] }, { type: 'text', text: '   ' }, { type: 'text', text: 'kept' }]))]);
-    expect(read).toMatchObject({ available: true, sections: [{ blocks: [{ kind: 'text', text: 'kept' }] }] });
+  it('a group labelled LR-160 that holds no table is NOT hidden (the rule is the table, not the label), and blank blocks are dropped', () => {
+    const read = nutritionReadingsFrom([track(group(1, 'LR-160', 'Not the table group', [{ type: 'text', text: '   ' }, { type: 'text', text: 'kept' }]))]);
+    expect(read).toMatchObject({ available: true, sections: [{ heading: 'Not the table group', blocks: [{ kind: 'text', text: 'kept' }] }] });
   });
 
   it('says why there is nothing, and never shows part of a track: none, several, an unknown block type, a group without heading or source, or nothing left', () => {
@@ -69,13 +69,32 @@ describe('nutritionReadingsFrom: the nutrition track\'s own text, group by group
     const read = nutritionReadingsFrom([raw]);
     expect(read.available).toBe(true);
     if (!read.available) return;
-    const expected = raw.groups.filter((candidate) => candidate.section !== 'LR-160');
+    const expected = raw.groups.filter((candidate) => !candidate.blocks.some((block) => block.type === 'table'));
     expect(read.sections.map((section) => section.heading)).toEqual(expected.map((candidate) => candidate.heading));
     expect(read.sections).toHaveLength(4);
     for (const [i, section] of read.sections.entries()) {
       expect(section.blocks.map((block) => block.text)).toEqual(expected[i].blocks.filter((block) => block.type !== 'table').map((block) => block.text));
     }
     expect(JSON.stringify(read)).not.toMatch(/Informed Sport|2\.7\.1/);
+  });
+
+  it('the group left out is shown once elsewhere: its text blocks equal the evidence note followed by the anti-doping text (drift would silently drop or stale track text)', () => {
+    const seed = (...parts: string[]) => path.resolve(__dirname, '../../../seed-data', ...parts);
+    const tracks = readCsv(fs.readFileSync(seed('training-tracks', 'seed_training_tracks.csv'), 'utf8'));
+    const record = tracks.records.find((candidate) => candidate.cells[tracks.header.indexOf('track_id')] === 'trk_2df60b2c5aec82');
+    const raw = JSON.parse(record!.cells[tracks.header.indexOf('details')]) as { groups: Array<{ blocks: Array<{ type: string; text?: string }> }> };
+    const carrying = raw.groups.filter((candidate) => candidate.blocks.some((block) => block.type === 'table'));
+    expect(carrying).toHaveLength(1);
+    const pathway = readCsv(fs.readFileSync(seed('pathway-catalog', 'seed_pathway_stage_defaults.csv'), 'utf8'));
+    const textOf = (key: string): string => {
+      const found = pathway.records.find((candidate) => candidate.cells[pathway.header.indexOf('default_key')] === key);
+      return found?.cells[pathway.header.indexOf('display_text')] ?? '';
+    };
+    const squash = (text: string) => text.replace(/\s+/g, ' ').trim();
+    const shownElsewhere = [...(evidenceNoteLines(textOf(EVIDENCE_KEY)) ?? []), ...textLines(textOf(ANTI_DOPING_KEY))].map(squash);
+    const inTheGroup = carrying[0].blocks.filter((block) => block.type === 'text').map((block) => squash(block.text ?? ''));
+    expect(shownElsewhere.length).toBeGreaterThan(3);
+    expect(inTheGroup).toEqual(shownElsewhere);
   });
 });
 

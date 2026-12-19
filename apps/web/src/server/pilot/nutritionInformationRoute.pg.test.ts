@@ -346,7 +346,7 @@ describe('GET /api/pilot/nutrition-information', () => {
     expect(withQuery.body).toEqual(read.body);
   });
 
-  test('the nutrition track\'s readings come from the same track row, the table group left out, and never from another gym', async () => {
+  test('the nutrition track\'s readings come from the same track row, the table-carrying group left out, and never from another gym', async () => {
     const client = await useFreshDatabase('ni_readings');
     const details = (heading: string, text: string) => JSON.stringify({ groups: [
       { order: 2, section: 'LR-160', heading: '2.7 Supplementation', source: 'LR-160 (x)', blocks: [{ type: 'text', text: 'supplement intro' }, { type: 'table', header: COLUMNS, rows: tableRows() }] },
