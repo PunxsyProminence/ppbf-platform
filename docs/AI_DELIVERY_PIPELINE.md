@@ -373,7 +373,7 @@ A release operator does not repair product code as part of the release.
 
 What the steps do: put the repo's GOOD check on a copy of the latest template (same image as the serving version; only the probe differs) and wait for that new version to become the ready one. Nothing else changes. The script stops (exit 1) before any write if the checkout, the image or the app's state is not what it expects.
 
-Needs: `bash`, `node` and `az` on the PATH, `az` signed in to the subscription that holds the app, and (production only) read access to the app's database connection secret. Run it **as a saved script** (`bash recover.sh`), never pasted line by line: the guards stop with `exit 1`, which only stops a script. Run it from a CLEAN checkout of main that contains the merge of #2846 (`7e0ab9148d9e6c3cfddd67223bad9daf1309b7ce`), on STAGING by default. Production sends the startup check too (HEALTH-1 PR 2), and a failed first release there leaves the same state; the same script recovers it with the production names, run by App Overwatch only, and before it writes it refuses while SHADOW jobs are waiting (the PATCH restarts the app). The deploy steps' production stop message points here.
+Needs: `bash`, `node` and `az` on the PATH, `az` signed in to the subscription that holds the app, and (production only) read access to the app's database connection secret and `npm ci` run in the checkout (the SHADOW queue script imports `pg`). Run it **as a saved script** (`bash recover.sh`), never pasted line by line: the guards stop with `exit 1`, which only stops a script. Run it from a CLEAN checkout of main that contains the merge of #2846 (`7e0ab9148d9e6c3cfddd67223bad9daf1309b7ce`), on STAGING by default. Production sends the startup check too (HEALTH-1 PR 2), and a failed first release there leaves the same state; the same script recovers it with the production names, run by App Overwatch only, and before it writes it refuses while SHADOW jobs are waiting (the PATCH restarts the app). The deploy steps' production stop message points here.
 
 ```bash
 set -euo pipefail
@@ -403,8 +403,10 @@ B=$(az containerapp revision show -g $RG -n $APP --revision "$READY" --query "pr
 [ -n "$A" ] && [ "$A" = "$B" ] || { echo "latest image ($A) != serving image ($B): a failed NEW image, not a probe failure; stop and ask"; exit 1; }
 # 3. the PATCH body: the latest containers as read, with the repo's probes (only probes change)
 az containerapp show -g $RG -n $APP --query properties.template.containers -o json > $W/live.json
-# a health check on the app that the repo's file does not name would be dropped by the PATCH: stop for a person (same guard as the deploy steps)
-node scripts/release-probes.mjs foreign $W/live.json deploy/containerapp-probes.json || { echo "the app carries a health check this repo's file does not name (listed above): nothing was changed; a person decides first"; exit 1; }
+# a health check on the app that the repo's file does not name would be dropped by the PATCH: stop for a person (same guard as the deploy steps).
+# It reads the SERVING version's template ($READY), not the latest: the latest is the failed version, which carries the very wrong-path check this script repairs.
+az containerapp revision show -g $RG -n $APP --revision "$READY" --query properties.template.containers -o json > $W/ready.json
+node scripts/release-probes.mjs foreign $W/ready.json deploy/containerapp-probes.json || { echo "the app carries a health check this repo's file does not name (listed above): nothing was changed; a person decides first"; exit 1; }
 node scripts/release-probes.mjs body $W/live.json deploy/containerapp-probes.json > $W/body.json
 [ -s $W/body.json ] || { echo "empty body (wrong directory?)"; exit 1; }
 # 4. nothing moved since step 1, then (production only) no SHADOW job may be waiting: the PATCH restarts the app
