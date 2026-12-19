@@ -18900,7 +18900,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Reads a coach's nutrition targets (energy, protein, carbohydrate, fat, fluid) and meal plan for one athlete, the athlete's minor flag by dob, and the histories; reach enforced in athleteNutritionTargets.ts assertTargetAccess via membership role + assertActorCanAccessAthlete. Coach-set data only: nothing is calculated or compared here. NUTRI-2 N2-6a, OD-2026-12-19-001.",
+    "notes": "Reads a coach's nutrition targets (energy, protein, carbohydrate, fat, fluid) and meal plan and sleep target for one athlete, the athlete's minor flag by dob, and the histories; reach enforced in athleteNutritionTargets.ts assertTargetAccess via membership role + assertActorCanAccessAthlete. Coach-set data only: nothing is calculated or compared here. NUTRI-2 N2-6a and N2-6b, OD-2026-12-19-001.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -18929,7 +18929,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Sets or clears one target kind (reason required; both values present, null to clear) or records or withdraws a meal plan for an athlete (append-only, audit row in the same transaction, ids only); the module runs assertTargetAccess and chooses the source key from the method. NUTRI-2 N2-6a.",
+    "notes": "Sets or clears one target kind (reason required; both values present, null to clear) or records or withdraws a meal plan, or sets or clears the sleep band in hours a night (both hours present, null to clear), for an athlete (append-only, audit row in the same transaction, ids only); the module runs assertTargetAccess and chooses the source key from the method. NUTRI-2 N2-6a and N2-6b.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
