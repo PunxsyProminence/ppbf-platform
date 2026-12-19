@@ -161,6 +161,21 @@ describe('the fact rules', () => {
     expect(state('plan_target_below_minimum_weight', setting, facts({ planTargetKg: 54, planMinimumKg: null }))).toBe('not_enough_data');
   });
 
+  it('an athlete KNOWN to have no plan reads inside on both plan rules; an unknown plan status stays not enough data', () => {
+    const setting = on();
+    for (const key of ['body_mass_descent_above_plan', 'plan_target_below_minimum_weight'] as const) {
+      expect({ key, state: state(key, setting, facts({ planActive: false })) }).toEqual({ key, state: 'inside' });
+      expect({ key, state: state(key, setting, facts({ planActive: null })) }).toEqual({ key, state: 'not_enough_data' });
+    }
+    // A plan that is active but missing its ceiling or minimum is still unknown, never clear.
+    expect(state('body_mass_descent_above_plan', setting, facts({ planActive: true, weeklyLossPercent: 2, planCeilingPercent: null }))).toBe('not_enough_data');
+    expect(state('plan_target_below_minimum_weight', setting, facts({ planActive: true, planTargetKg: 54, planMinimumKg: null }))).toBe('not_enough_data');
+    // An active plan still fires on its facts.
+    expect(state('plan_target_below_minimum_weight', setting, facts({ planActive: true, planTargetKg: 54, planMinimumKg: 55 }))).toBe('outside');
+    // With both plan rules inside and nothing else on, the label can be Ready.
+    expect(labelFor(evaluateRules({ body_mass_descent_above_plan: setting, plan_target_below_minimum_weight: setting }, facts({ planActive: false }))).text).toBe('Ready');
+  });
+
   it('a dose outside its range only raises an alert: any dose outside is outside; no check result is not enough data', () => {
     const setting = on();
     expect(state('dose_outside_range', setting, facts({ dosesOutsideRange: 1 }))).toBe('outside');

@@ -26,7 +26,9 @@ import { nutritionValue } from '@/src/shared/nutritionRecoverySources';
  *
  * FACT RULES (need nothing, run on facts; missing facts are not_enough_data): body_mass_descent_above_plan (weekly loss above the plan's ceiling),
  * body_mass_unplanned_loss (weekly loss above the Long Road's about 1% with no active plan; with an active plan the rule does not apply and reads inside),
- * plan_target_below_minimum_weight, dose_outside_range (any dose in force outside its range: the dose check's results, a warning, nothing refused).
+ * plan_target_below_minimum_weight (both read inside when the athlete is KNOWN to have no plan, planActive === false; unknown stays not enough data),
+ * dose_outside_range (any dose in force outside its range: the dose check's results, a warning, nothing refused; 0 only when no entries or every check is inside, null when any
+ * entry could not be checked).
  *
  * WHAT THIS DOES NOT DECIDE (Jason's open questions): what a dose outside its range does to a save (Question 1; the rule only raises an alert), weight cuts for under-18s
  * (Question 3; it evaluates only the plan facts it is given, nothing minor-specific), whether a parent sees an alert (Question 4; there is no parent path here).
@@ -46,7 +48,7 @@ export interface EffectiveRuleSetting {
   readonly drafts_hold: boolean;
 }
 
-/** Per-day values for the last RULE_WINDOW_DAYS days; null is a skipped or missing day and is left out. */
+/** Per-day values, OLDEST FIRST, for the last RULE_WINDOW_DAYS days (a longer series is cut to its newest days); null is a skipped or missing day and is left out. */
 export type DaySeries = readonly (number | null)[];
 
 export interface RuleFacts {
@@ -65,11 +67,15 @@ export interface RuleFacts {
   readonly weeklyLossPercent: number | null;
   /** The plan's weekly ceiling in percent per week; null = no plan. */
   readonly planCeilingPercent: number | null;
-  /** Whether a weight-cut plan is active; null = unknown. */
+  /** Whether a weight-cut plan is active; false = known to have none; null = unknown. */
   readonly planActive: boolean | null;
   readonly planTargetKg: number | null;
   readonly planMinimumKg: number | null;
-  /** How many doses in force are outside their range; null = no dose check result (no doses, or the check could not run). */
+  /**
+   * How many doses in force are outside their range. 0 = the athlete has NO dose entries in the window (read from a query that succeeded) or every entry's check is
+   * inside; null = UNKNOWN: any entry whose check is not_checked or unavailable (no coach range for a minor, the Long Road table unavailable, the check failed), or
+   * the query did not succeed. A dose nobody could check is unknown, and unknown is never clear (App Overwatch, 2026-12-19).
+   */
   readonly dosesOutsideRange: number | null;
 }
 
@@ -178,6 +184,8 @@ export function evaluateRule(key: RuleKey, setting: EffectiveRuleSetting | undef
       return result(key, setting, below + unlogged >= minDays ? 'not_enough_data' : 'inside', below, target);
     }
     case 'body_mass_descent_above_plan':
+      // No plan is a KNOWN fact (read from a query that succeeded): nothing to be above, so inside. An unknown plan status (null) stays not enough data.
+      if (facts.planActive === false) return result(key, setting, 'inside', null, null);
       if (facts.weeklyLossPercent === null || facts.planCeilingPercent === null) return result(key, setting, 'not_enough_data', facts.weeklyLossPercent, facts.planCeilingPercent);
       return result(key, setting, facts.weeklyLossPercent > facts.planCeilingPercent ? 'outside' : 'inside', facts.weeklyLossPercent, facts.planCeilingPercent);
     case 'body_mass_unplanned_loss':
@@ -185,6 +193,8 @@ export function evaluateRule(key: RuleKey, setting: EffectiveRuleSetting | undef
       if (facts.planActive) return result(key, setting, 'inside', facts.weeklyLossPercent, UNPLANNED_LOSS_PERCENT);
       return result(key, setting, facts.weeklyLossPercent > UNPLANNED_LOSS_PERCENT ? 'outside' : 'inside', facts.weeklyLossPercent, UNPLANNED_LOSS_PERCENT);
     case 'plan_target_below_minimum_weight':
+      // No plan is a known fact: there is no target to be below the minimum. Unknown (null) stays not enough data.
+      if (facts.planActive === false) return result(key, setting, 'inside', null, null);
       if (facts.planTargetKg === null || facts.planMinimumKg === null) return result(key, setting, 'not_enough_data', facts.planTargetKg, facts.planMinimumKg);
       return result(key, setting, facts.planTargetKg < facts.planMinimumKg ? 'outside' : 'inside', facts.planTargetKg, facts.planMinimumKg);
     case 'dose_outside_range':
