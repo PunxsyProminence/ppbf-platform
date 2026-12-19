@@ -1,0 +1,200 @@
+'use client';
+
+import { useId, useRef, useState } from 'react';
+
+import { apiBase } from '@/lib/apiBase';
+import { nutritionValue } from '@/src/shared/nutritionRecoverySources';
+import {
+  ADD_DOSE_AMOUNT_LABEL,
+  AIS_CAFFEINE_SOURCE_LINE,
+  CANCEL_LABEL,
+  CHOOSE_LABEL,
+  DOSE_AMOUNT_FIELD_LABELS,
+  DOSE_AMOUNT_LABEL,
+  DOSE_CHECK_LABEL,
+  DOSE_PER_WORDS,
+  DOSE_UNIT_WORDS,
+  FIX_DOSE_AMOUNT_LABEL,
+  SAVE_FAILED_LINE,
+  SAVE_LABEL,
+  SAVING_LABEL,
+  SPLIT_DOSE_LABEL,
+  aisCaffeineAdultLine,
+  aisCaffeineYouthLine,
+  type DosePerKey,
+  type DoseUnitKey,
+} from '@/src/shared/nutritionLogLines';
+
+// The dose AMOUNT under one saved supplement entry (NUTRI-2 N2-11a, lane S3b; docs/current/NUTRI2_PLAN.md 2.5 and 4.4), over the live route GET and POST
+// /api/pilot/athlete/supplement-doses. A number, a unit, "per dose" or "per day", and whether the dose was split: typed and shown as given, never calculated here. THE CHECK IS THE
+// SERVER'S: `check.line` is shown VERBATIM under "Dose check" (App Overwatch 2026-12-19) and nothing is added to it: it only warns, it never blocks a save, and for an athlete not
+// known to be an adult it compares with the coach's range only and never with the Long Road (the server guarantees it; this file never reads the Long Road table). For a
+// Caffeine entry the two AIS lines from the pinned values are shown as information, the one for the athlete's age. The amount is saved on its own, after the entry: nothing is
+// saved half. A value that is not a number is sent as typed so the server's own words say so.
+
+export interface DoseCheck {
+  readonly status: 'inside' | 'outside' | 'not_checked' | 'unavailable';
+  readonly line: string;
+}
+
+export interface Dose {
+  readonly dose_id: string;
+  readonly use_id: string;
+  readonly amount: number;
+  readonly unit: DoseUnitKey;
+  readonly per: DosePerKey;
+  readonly split: boolean;
+  readonly written_by: 'athlete' | 'staff';
+  readonly check: DoseCheck;
+}
+
+const isUnit = (value: unknown): value is DoseUnitKey => typeof value === 'string' && value in DOSE_UNIT_WORDS;
+const isPer = (value: unknown): value is DosePerKey => typeof value === 'string' && value in DOSE_PER_WORDS;
+
+/** One dose from the route, or null when it is not exactly what the route promises (a dose that cannot be shown whole is never shown in part). */
+export function asDose(value: unknown): Dose | null {
+  if (value === null || typeof value !== 'object') return null;
+  const row = value as Record<string, unknown>;
+  const check = row.check as Record<string, unknown> | null | undefined;
+  if (typeof row.dose_id !== 'string' || typeof row.use_id !== 'string' || typeof row.amount !== 'number' || !Number.isFinite(row.amount)) return null;
+  if (!isUnit(row.unit) || !isPer(row.per) || typeof row.split !== 'boolean') return null;
+  if (row.written_by !== 'athlete' && row.written_by !== 'staff') return null;
+  if (!check || typeof check !== 'object' || typeof check.line !== 'string' || check.line === '') return null;
+  if (check.status !== 'inside' && check.status !== 'outside' && check.status !== 'not_checked' && check.status !== 'unavailable') return null;
+  return { dose_id: row.dose_id, use_id: row.use_id, amount: row.amount, unit: row.unit, per: row.per, split: row.split, written_by: row.written_by, check: { status: check.status, line: check.line } };
+}
+
+const BODY = { fontSize: 'var(--t-md)' } as const;
+const isCaffeine = (pick: string | null): boolean => (pick ?? '').trim().replace(/\s+/g, ' ').toLowerCase() === 'caffeine';
+
+/** The AIS caffeine line for this athlete's age, from the pinned values; null when the values are not there (nothing is made up). */
+function caffeineLine(isAdult: boolean): string | null {
+  if (isAdult) {
+    const value = nutritionValue('CAFFEINE_ADULT_REF')?.value as { mgAtOneTimeAtMost?: number; mgPerDayAllSourcesAtMost?: number } | undefined;
+    return value && typeof value.mgAtOneTimeAtMost === 'number' && typeof value.mgPerDayAllSourcesAtMost === 'number' ? aisCaffeineAdultLine(value.mgAtOneTimeAtMost, value.mgPerDayAllSourcesAtMost) : null;
+  }
+  const value = nutritionValue('CAFFEINE_YOUTH_REF')?.value as { mgPerKgDayBelow?: number } | undefined;
+  return value && typeof value.mgPerKgDayBelow === 'number' ? aisCaffeineYouthLine(value.mgPerKgDayBelow) : null;
+}
+
+export default function AthleteDoseAmount({ useId: entryUseId, longRoadPick, isAdult, dose, onSaved, onRefused }: {
+  useId: string;
+  longRoadPick: string | null;
+  isAdult: boolean;
+  dose: Dose | null;
+  onSaved: (dose: Dose) => void;
+  /** A refused save: the server's words, and whether it was a 409 (the entry was corrected since: the caller re-reads). */
+  onRefused: (words: string, conflict: boolean) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [amount, setAmount] = useState('');
+  const [unit, setUnit] = useState<'' | DoseUnitKey>('');
+  const [per, setPer] = useState<'' | DosePerKey>('');
+  const [split, setSplit] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const inFlight = useRef(false);
+  const idPrefix = useId();
+
+  const openForm = () => {
+    setAmount(dose ? String(dose.amount) : '');
+    setUnit(dose ? dose.unit : '');
+    setPer(dose ? dose.per : '');
+    setSplit(dose ? dose.split : false);
+    setOpen(true);
+  };
+
+  const save = async () => {
+    if (inFlight.current || unit === '' || per === '' || amount.trim() === '') return;
+    inFlight.current = true;
+    setSaving(true);
+    const text = amount.trim();
+    // As typed: a value that is not a number goes to the server as it is, so the server's own words say so.
+    const body = { use_id: entryUseId, amount: /^\d+(\.\d+)?$/.test(text) ? Number(text) : text, unit, per, split };
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/athlete/supplement-doses`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const payload = (await response.json().catch(() => null)) as { dose?: unknown; error?: unknown } | null;
+      const saved = response.ok ? asDose(payload?.dose) : null;
+      if (saved) {
+        setOpen(false);
+        onSaved(saved);
+      } else if (response.ok) {
+        // Saved, but the answer cannot be read here: close and let the caller read again, never "couldn't save" (a retry would write a second row).
+        setOpen(false);
+        onRefused('', true);
+      } else {
+        onRefused(typeof payload?.error === 'string' && payload.error !== '' ? payload.error : SAVE_FAILED_LINE, response.status === 409);
+      }
+    } catch {
+      onRefused(SAVE_FAILED_LINE, false);
+    } finally {
+      inFlight.current = false;
+      setSaving(false);
+    }
+  };
+
+  const ais = isCaffeine(longRoadPick) ? caffeineLine(isAdult) : null;
+  return (
+    <div className="space-y-[var(--s2)]" data-testid="dose-amount">
+      {dose ? (
+        <DoseShown dose={dose} />
+      ) : null}
+      {ais ? (
+        <div className="space-y-[var(--s1)]" data-testid="ais-caffeine">
+          <p className="t-data" style={BODY}>{ais}</p>
+          <p className="t-data" style={{ fontSize: 'var(--t-md)', color: 'var(--bone-400)' }}>{AIS_CAFFEINE_SOURCE_LINE}</p>
+        </div>
+      ) : null}
+      {open ? (
+        <div className="space-y-[var(--s3)]" data-testid="dose-amount-form">
+          <div className="space-y-[var(--s2)]">
+            <label className="t-label block" htmlFor={`${idPrefix}-amount`}>{DOSE_AMOUNT_FIELD_LABELS.amount}</label>
+            <input id={`${idPrefix}-amount`} inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} className="input input--kiosk" />
+          </div>
+          <div className="space-y-[var(--s2)]">
+            <label className="t-label block" htmlFor={`${idPrefix}-unit`}>{DOSE_AMOUNT_FIELD_LABELS.unit}</label>
+            <select id={`${idPrefix}-unit`} value={unit} onChange={(event) => setUnit(event.target.value as '' | DoseUnitKey)} className="input input--kiosk">
+              <option value="">{CHOOSE_LABEL}</option>
+              {(Object.keys(DOSE_UNIT_WORDS) as DoseUnitKey[]).map((key) => <option key={key} value={key}>{DOSE_UNIT_WORDS[key]}</option>)}
+            </select>
+          </div>
+          <div className="space-y-[var(--s2)]">
+            <label className="t-label block" htmlFor={`${idPrefix}-per`}>{DOSE_AMOUNT_FIELD_LABELS.per}</label>
+            <select id={`${idPrefix}-per`} value={per} onChange={(event) => setPer(event.target.value as '' | DosePerKey)} className="input input--kiosk">
+              <option value="">{CHOOSE_LABEL}</option>
+              {(Object.keys(DOSE_PER_WORDS) as DosePerKey[]).map((key) => <option key={key} value={key}>{DOSE_PER_WORDS[key]}</option>)}
+            </select>
+          </div>
+          <label className="t-label flex items-center gap-[var(--s2)]" htmlFor={`${idPrefix}-split`}>
+            <input id={`${idPrefix}-split`} type="checkbox" checked={split} onChange={(event) => setSplit(event.target.checked)} />
+            {SPLIT_DOSE_LABEL}
+          </label>
+          <div className="flex gap-[var(--s3)]">
+            <button type="button" onClick={() => void save()} disabled={saving || amount.trim() === '' || unit === '' || per === ''} className="btn btn--kiosk disabled:opacity-50 disabled:grayscale">
+              {saving ? SAVING_LABEL : SAVE_LABEL}
+            </button>
+            <button type="button" onClick={() => setOpen(false)} disabled={saving} className="btn btn--kiosk btn--ghost disabled:opacity-50">{CANCEL_LABEL}</button>
+          </div>
+        </div>
+      ) : (
+        <button type="button" className="btn btn--kiosk btn--ghost" onClick={openForm}>{dose ? FIX_DOSE_AMOUNT_LABEL : ADD_DOSE_AMOUNT_LABEL}</button>
+      )}
+    </div>
+  );
+}
+
+function DoseShown({ dose }: { dose: Dose }) {
+  return (
+    <div className="space-y-[var(--s2)]">
+      <p className="t-data" style={BODY}>
+        {DOSE_AMOUNT_LABEL}: {dose.amount} {DOSE_UNIT_WORDS[dose.unit]} {DOSE_PER_WORDS[dose.per].toLowerCase()}{dose.split ? `, ${SPLIT_DOSE_LABEL.toLowerCase()}` : ''}
+      </p>
+      <p className="t-label">{DOSE_CHECK_LABEL}</p>
+      <p className="t-data" style={BODY} data-testid="dose-check-line">{dose.check.line}</p>
+    </div>
+  );
+}

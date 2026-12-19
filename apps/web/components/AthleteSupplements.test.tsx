@@ -56,6 +56,11 @@ const CHART = {
   },
 };
 
+const doseRow = (useId: string, over: Record<string, unknown> = {}) => ({
+  dose_id: `d-${useId}`, use_id: useId, amount: 4, unit: 'g', per: 'day', split: false, written_by: 'athlete', check: { status: 'inside', line: 'Inside the Long Road range. This compares numbers; it is not advice to take it.' }, ...over,
+});
+const DOSE_AFTER_POST = doseRow('u-1', { amount: 5, check: { status: 'outside', line: 'Above the Long Road range (3–5 g/day). This compares numbers; ask your coach.' } });
+
 const respond = (status: number, body: unknown): Response => ({ ok: status >= 200 && status < 300, status, json: async () => body }) as Response;
 const fetchMock = jest.fn();
 beforeEach(() => {
@@ -64,8 +69,12 @@ beforeEach(() => {
 });
 
 /** GET supplements -> entries; GET nutrition-information -> `chart` (or a failure); POST -> onPost. */
-function routes(entries: Entry[], onPost: (body: Record<string, unknown>) => Response | Promise<Response> = () => respond(500, {}), chart: unknown | null = CHART) {
+function routes(entries: Entry[], onPost: (body: Record<string, unknown>) => Response | Promise<Response> = () => respond(500, {}), chart: unknown | null = CHART, doses: unknown[] | null = []) {
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (String(url).includes('/supplement-doses')) {
+      if (init?.method === 'POST') return respond(200, { dose: DOSE_AFTER_POST, long_road: null });
+      return doses === null ? respond(500, {}) : respond(200, { doses, long_road: null, more: false });
+    }
     if (init?.method === 'POST') return onPost(JSON.parse(String(init.body)));
     if (String(url).includes('/nutrition-information')) return chart === null ? respond(500, {}) : respond(200, chart);
     return respond(200, { entries, more: false });
@@ -324,6 +333,49 @@ test('two taps on Save in one moment send ONE request', async () => {
   const save = screen.getByRole('button', { name: SAVE_LABEL });
   await act(async () => { fireEvent.click(save); fireEvent.click(save); });
   expect(posts()).toHaveLength(1);
+});
+
+test('S3b: each saved entry carries its dose amount control and the server\'s check line verbatim; an entry with no dose offers "Add dose amount"', async () => {
+  routes([entry('u-1'), entry('u-2', { product: 'Caffeine', long_road_pick: 'Caffeine' })], undefined, CHART, [doseRow('u-1')]);
+  await ready();
+  const rows = screen.getAllByTestId('supplement-entry');
+  expect(within(rows[0]).getByTestId('dose-check-line').textContent).toBe('Inside the Long Road range. This compares numbers; it is not advice to take it.');
+  expect(within(rows[0]).getByRole('button', { name: 'Fix dose amount' })).toBeTruthy();
+  expect(within(rows[1]).queryByTestId('dose-check-line')).toBeNull();
+  expect(within(rows[1]).getByRole('button', { name: 'Add dose amount' })).toBeTruthy();
+  expect(within(rows[1]).getByTestId('ais-caffeine').textContent).toContain('AIS: no more than 200 mg');
+});
+
+test('S3b: saving a dose amount shows it with the server\'s check line at once, and the form closes', async () => {
+  routes([entry('u-1')], undefined, CHART, []);
+  await ready();
+  fireEvent.click(screen.getByRole('button', { name: 'Add dose amount' }));
+  fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '5' } });
+  fireEvent.change(screen.getByLabelText('Unit'), { target: { value: 'g' } });
+  fireEvent.change(screen.getByLabelText('Per'), { target: { value: 'day' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: SAVE_LABEL })); });
+  expect(await screen.findByText('Above the Long Road range (3–5 g/day). This compares numbers; ask your coach.')).toBeTruthy();
+  expect(screen.getByText('Dose amount: 5 g per day')).toBeTruthy();
+});
+
+test('S3b: when the dose amounts cannot be read: one line says so and no amount form is offered over unseen doses; the entries still show', async () => {
+  routes([entry('u-1')], undefined, CHART, null);
+  await ready();
+  expect(await screen.findByTestId('doses-failed')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Add dose amount' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Fix dose amount' })).toBeNull();
+  expect(screen.getByText(`${PRODUCT_LABEL}: Creatine monohydrate`)).toBeTruthy();
+});
+
+test('S3b: correcting an entry reads the dose amounts again (a dose follows the corrected entry)', async () => {
+  routes([entry('u-1', { dose_text: '3 g' })], () => respond(200, { entry: entry('u-2', { dose_text: '5 g', supersedes_use_id: 'u-1' }) }), CHART, [doseRow('u-1')]);
+  await ready();
+  const dosesReads = () => fetchMock.mock.calls.filter(([url, init]) => String(url).includes('/supplement-doses') && init?.method !== 'POST').length;
+  const before = dosesReads();
+  fireEvent.click(screen.getByRole('button', { name: 'Fix' }));
+  fireEvent.change(field(DOSE_LABEL), { target: { value: '5 g' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: SAVE_LABEL })); });
+  await waitFor(() => expect(dosesReads()).toBe(before + 1));
 });
 
 test('it is words only: no calorie, score, band, ready or warning word, and no calculation from body mass', async () => {

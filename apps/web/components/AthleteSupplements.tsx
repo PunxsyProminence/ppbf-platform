@@ -17,6 +17,7 @@ import {
   BATCH_LABEL,
   CANCEL_LABEL,
   CHART_UNAVAILABLE_LINE,
+  DOSES_LOAD_FAILED_LINE,
   DOSE_LABEL,
   ENDED_LABEL,
   ENTRY_CHANGED_AGAIN_LINE,
@@ -47,6 +48,7 @@ import {
 
 import { RECOVERY_SEEN_BY_CARD_LINE } from '@/src/shared/recoverySeenByLines';
 
+import AthleteDoseAmount, { asDose, type Dose } from './AthleteDoseAmount';
 import { useRereadOnReturn } from './useRereadOnReturn';
 
 // The athlete's "Supplements" part of the Food and supplements card (NUTRI-1 PR 9, lane S2b; docs/current/NUTRI1_PLAN.md 4.3), over the live routes GET and POST
@@ -209,7 +211,7 @@ function Words({ words, chart }: { words: EntryWords; chart: ChartState }) {
   );
 }
 
-function SavedEntry({ entry, chart, onFix }: { entry: Entry; chart: ChartState; onFix: () => void }) {
+function SavedEntry({ entry, chart, onFix, doseControl }: { entry: Entry; chart: ChartState; onFix: () => void; doseControl: React.ReactNode }) {
   const [showOwn, setShowOwn] = useState(false);
   const wroteOn = entry.written_by === 'staff' ? gymDayIso(new Date(entry.written_at)) : null;
   return (
@@ -231,6 +233,7 @@ function SavedEntry({ entry, chart, onFix }: { entry: Entry; chart: ChartState; 
           ) : null}
         </div>
       ) : null}
+      {doseControl}
       <button type="button" className="btn btn--kiosk btn--ghost" onClick={onFix}>{FIX_LABEL}</button>
     </li>
   );
@@ -247,6 +250,9 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
   const [savedLine, setSavedLine] = useState('');
   // The entry being fixed was changed again and can no longer be found to correct (a 409 whose re-read shows nothing that replaced it directly).
   const [staleFix, setStaleFix] = useState(false);
+  // The dose AMOUNTS (N2-11a, S3b): their own route and read, keyed by entry. Never shown in part: a failed read says so and offers no amount form over unseen doses.
+  const [doses, setDoses] = useState<{ readonly state: 'loading' } | { readonly state: 'failed' } | { readonly state: 'ready'; readonly byUse: ReadonlyMap<string, Dose> }>({ state: 'loading' });
+  const newestDoses = useRef(0);
   const newest = useRef(0);
   const newestChart = useRef(0);
   const loadedOnce = useRef(false);
@@ -302,6 +308,27 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
     }
   }, []);
   useRereadOnReturn(readChart);
+
+  const readDoses = useCallback(async (signal: AbortSignal) => {
+    const mine = ++newestDoses.current;
+    const fail = () => {
+      if (!signal.aborted && mine === newestDoses.current) setDoses((shown) => (shown.state === 'ready' ? shown : { state: 'failed' }));
+    };
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/athlete/supplement-doses`, { method: 'GET', credentials: 'include', signal });
+      if (signal.aborted || mine !== newestDoses.current) return;
+      if (!response?.ok) return fail();
+      const payload = (await response.json()) as { doses?: unknown };
+      if (signal.aborted || mine !== newestDoses.current) return;
+      if (!Array.isArray(payload?.doses)) return fail();
+      const parsed = payload.doses.map(asDose);
+      if (parsed.some((dose) => dose === null)) return fail();
+      setDoses({ state: 'ready', byUse: new Map((parsed as Dose[]).map((dose) => [dose.use_id, dose])) });
+    } catch {
+      fail();
+    }
+  }, []);
+  const readDosesNow = useRereadOnReturn(readDoses);
 
   if (read.state === 'loading') return <p className="t-data" role="status">{SUPPLEMENTS_LOADING_LINE}</p>;
   if (read.state === 'failed') {
@@ -389,6 +416,8 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
         setFixing(null);
         setFields(null);
         setSavedLine(SAVED_LINE);
+        // A dose typed for the older version of an entry follows it to the corrected one: read the doses again.
+        if (fixing) readDosesNow();
       } else if (response.ok) {
         // Saved, but the answer cannot be read here: say saved and read again, never "couldn't save" (a retry would write a second entry).
         setFixing(null);
@@ -482,13 +511,38 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
       {/* At the part's level, not inside the form: a refusal's words must stay readable when a re-read changes what shows. */}
       {saveError !== '' && <p className="t-data" role="alert">{saveError}</p>}
       {staleFix ? <p className="t-data" role="alert" data-testid="entry-changed-again">{ENTRY_CHANGED_AGAIN_LINE}</p> : null}
+      {doses.state === 'failed' ? <p className="t-data" role="status" data-testid="doses-failed">{DOSES_LOAD_FAILED_LINE}</p> : null}
       {read.entries.length === 0 && !form ? <p className="t-data">{NO_SUPPLEMENTS_LINE}</p> : null}
       {read.entries.length > 0 ? (
         <ul className="space-y-[var(--s4)]">
           {read.entries.map((entry) => (
             fields && fixing?.use_id === entry.use_id
               ? <li key={entry.use_id}>{form}</li>
-              : <SavedEntry key={entry.use_id} entry={entry} chart={chart} onFix={() => openFix(entry)} />
+              : (
+                <SavedEntry
+                  key={entry.use_id}
+                  entry={entry}
+                  chart={chart}
+                  onFix={() => openFix(entry)}
+                  doseControl={doses.state === 'ready' ? (
+                    <AthleteDoseAmount
+                      useId={entry.use_id}
+                      longRoadPick={entry.long_road_pick}
+                      isAdult={isAdult}
+                      dose={doses.byUse.get(entry.use_id) ?? null}
+                      onSaved={(saved) => {
+                        setSaveError('');
+                        setDoses((shown) => (shown.state === 'ready' ? { state: 'ready', byUse: new Map(shown.byUse).set(saved.use_id, saved) } : shown));
+                      }}
+                      onRefused={(words, conflict) => {
+                        // The server's words at the part's level (the entry may be replaced by the re-read); a 409, or a saved-but-unreadable answer, reads both lists again.
+                        setSaveError(words);
+                        if (conflict) { readNow(); readDosesNow(); }
+                      }}
+                    />
+                  ) : null}
+                />
+              )
           ))}
         </ul>
       ) : null}
