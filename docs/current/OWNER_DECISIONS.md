@@ -803,10 +803,18 @@ and should not try to.
 
 ## OD-2026-12-19-001 -- NUTRI-2: the nutrition and recovery log is built into the app (calories and macros, targets and warnings, readiness and hold inputs, a sleep target, the Long Road dose as a rule), "B"
 
-**Provenance: RECONSTRUCTED.** Jason typed both messages in App Overwatch's own session on 2026-12-19, about 03:05 to 03:12 UTC; App Overwatch received them directly and quoted them to this session (OBSERVED by App Overwatch, REPORTED to the session that wrote this entry, which did not read the originals). Its record of the ruling is also in `STATUS.md` (OneDrive `PPBF-overwatch`, line stamped `Sat, 19 Dec 2026 03:12:03 GMT`, "JASON RULING (NUTRI-2)", OBSERVED when read for this entry). New; edits no earlier entry.
+**Provenance: RECONSTRUCTED.** Jason typed both messages in App Overwatch's own session on 2026-12-19, about 03:05 to 03:12 UTC; App Overwatch received them directly (OBSERVED by App Overwatch). This session did not receive them: the words below are App Overwatch's character-for-character record of them, kept with their line breaks in `STATUS.md` (OneDrive `PPBF-overwatch`, the block headed "2026-12-19 JASON VERBATIM", OBSERVED when read for this entry), and its earlier one-line summary of the ruling in the same file (line stamped `Sat, 19 Dec 2026 03:12:03 GMT`, "JASON RULING (NUTRI-2)"). New; edits no earlier entry.
 
-**His words, with the question as posted:**
-- Message 1, verbatim with his typing, as App Overwatch quoted it: *"I d o want these in there • no calories, macros, meal plans, diet rules or weight-cut tactics; • no averages, scores, targets, bands, "ready" labels, warnings or alerts; • none of it feeds readiness, training holds or limits; • no sleep target; • the Long Road dose stays information and a default, never a rule"*.
+**His words, with the question as posted** (message 1 verbatim, with its five lines; the bullet is his "•"):
+
+```text
+I d o want these in there • no calories, macros, meal plans, diet rules or weight-cut tactics;
+• no averages, scores, targets, bands, "ready" labels, warnings or alerts;
+• none of it feeds readiness, training holds or limits;
+• no sleep target;
+• the Long Road dose stays information and a default, never a rule
+```
+
 - App Overwatch then asked: A, keep these as rules; B, build these into the app (reversing D-PK74-3 and D-PK74-4 and the tracking-only rows); C, some of them.
 - Message 2, verbatim: *"B"*.
 
