@@ -1,0 +1,40 @@
+// The words on the athlete's "Food and supplements" card (NUTRI-1 PR 9 / lane S2; docs/current/NUTRI1_PLAN.md 4.3; App Overwatch 2026-12-19). ALL PROPOSED copy, in ONE file so
+// Jason can change the words at his signed-in staging look (the recoverySeenByLines.ts pattern). The plan's own wording is marked PLAN; the rest is plain-language copy
+// App Overwatch approved as PROPOSED.
+
+/** PLAN (4.3): the card. */
+export const NUTRITION_CARD_TITLE = 'Food and supplements';
+
+/** PLAN (4.3): the day's log. */
+export const FOOD_LOG_HEADING = 'Today\'s food and fluid log';
+
+/** PROPOSED (App Overwatch 2026-12-19, fits plan 3's "Pre / during / post intake, hydration note, tolerance"): the five boxes, in the plan's order. */
+export const INTAKE_BOX_LABELS = {
+  intake_before: 'Before training: what you ate and drank',
+  intake_during: 'During training',
+  intake_after: 'After training',
+  hydration_note: 'Hydration',
+  tolerance_note: 'How it sat with you',
+} as const;
+
+export type IntakeBoxKey = keyof typeof INTAKE_BOX_LABELS;
+export const INTAKE_BOX_KEYS = Object.keys(INTAKE_BOX_LABELS) as IntakeBoxKey[];
+
+/** PLAN (4.3, ruling 3a): the optional box for the coach. */
+export const BODY_MASS_NOTE_LABEL = 'Note for the coach about body mass';
+
+/** PLAN (4.3): what a blank stored box reads, the save button and the fix button. */
+export const NOT_REPORTED = 'Not reported';
+export const SAVE_LABEL = 'Save';
+export const FIX_LABEL = 'Fix';
+export const CANCEL_LABEL = 'Cancel';
+
+/** PROPOSED: the heading over the short list of earlier days ("earlier days open from a short list by date", 4.3), and the generic states the check-in card already uses. */
+export const EARLIER_DAYS_HEADING = 'Earlier days';
+export const SAVING_LABEL = 'Saving…';
+export const SAVED_LINE = 'Saved.';
+export const LOADING_LINE = 'Loading your food and fluid log…';
+export const LOAD_FAILED_LINE = 'Couldn\'t load your food and fluid log.';
+export const TRY_AGAIN_LABEL = 'Try again';
+export const SAVE_FAILED_LINE = 'Couldn\'t save. Try again.';
+export const MORE_DAYS_LINE = 'Older days are not listed here.';
