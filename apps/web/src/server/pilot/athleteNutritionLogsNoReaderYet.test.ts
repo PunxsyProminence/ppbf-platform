@@ -3,7 +3,8 @@
  * athlete_record entries for them a true claim rather than a hope.
  *
  * NUTRI-1 PR 6a (docs/current/NUTRI1_PR6_10_PLAN.md) creates pilot.athlete_supplement_uses with no
- * reader, and this guard says so. PR 6b adds pilot.athlete_intake_logs to the same pattern and list.
+ * reader, and this guard says so. PR 6b adds pilot.athlete_intake_logs to the same pattern and list
+ * (both tables, ten files).
  * When PR 7 adds the module and routes, the list widens on purpose, in review, and the registry
  * entries must stop saying nothing reads the table and name the reader's own gate, or the last test
  * here fails. Any other file that names a table fails here: a route, an export, a research or SHADOW
@@ -20,16 +21,19 @@ const REPO_ROOT = path.resolve(__dirname, '../../../../..');
 const SCANNED_ROOTS = ['apps', 'packages', 'scripts', 'infra', '.github'];
 const SKIPPED_DIRS = new Set(['node_modules', '.next', 'coverage', 'dist', 'build', 'out', 'test-results', 'playwright-report']);
 const SOURCE = /\.(?:[cm]?[jt]sx?|sql|ps1|py|sh|ya?ml)$/;
-const TABLE = /athlete_supplement_uses\b/;
+const TABLE = /athlete_(?:supplement_uses|intake_logs)\b/;
 
-/** The list as this guard was first written (NUTRI-1 PR 6a, no reader). Widening it must also change the claim. */
-const AS_WRITTEN = 7;
+/** The list as this guard was first written (NUTRI-1 PR 6a and 6b, no reader). Widening it must also change the claim. */
+const AS_WRITTEN = 10;
 
 /** The only files that may name the tables. */
 export const MAY_NAME_THE_TABLES = new Set([
   'infra/azure/pilot_slice_postgres_athlete_nutrition_supplements_migration.sql',
   'apps/web/scripts/pilot-apply-athlete-nutrition-supplements-migration.mjs',
   'apps/web/src/server/pilot/athleteNutritionSupplements.pg.test.ts',
+  'infra/azure/pilot_slice_postgres_athlete_nutrition_intake_migration.sql',
+  'apps/web/scripts/pilot-apply-athlete-nutrition-intake-migration.mjs',
+  'apps/web/src/server/pilot/athleteNutritionIntake.pg.test.ts',
   'apps/web/src/server/pilot/athleteNutritionLogsNoReaderYet.test.ts',
   'apps/web/src/server/pilot/privacyTiers.ts',
   'apps/web/src/server/pilot/privacyTiers.test.ts',
@@ -62,8 +66,17 @@ describe('the food and supplements log tables have no reader yet', () => {
   });
 
   it('the privacy registry rests on this guard exactly while the list is as written', () => {
-    const entries = Object.entries(FIELD_TIERS).filter(([field]) => field.startsWith('athlete_supplement_uses.'));
+    const entries = Object.entries(FIELD_TIERS)
+      .filter(([field]) => field.startsWith('athlete_supplement_uses.') || field.startsWith('athlete_intake_logs.'));
     expect(entries.map(([field]) => field).sort()).toEqual([
+      'athlete_intake_logs.body_mass_coach_note',
+      'athlete_intake_logs.hydration_note',
+      'athlete_intake_logs.intake_after',
+      'athlete_intake_logs.intake_before',
+      'athlete_intake_logs.intake_during',
+      'athlete_intake_logs.logged_on',
+      'athlete_intake_logs.supersedes_intake_id',
+      'athlete_intake_logs.tolerance_note',
       'athlete_supplement_uses.batch_number',
       'athlete_supplement_uses.dose_text',
       'athlete_supplement_uses.ended_on',
