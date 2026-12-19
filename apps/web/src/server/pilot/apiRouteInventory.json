@@ -18943,6 +18943,64 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/athlete-dose-ranges/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/athlete-dose-ranges",
+    "gate": "requirePrincipal + requireRole(coach, organization_admin, admin) + assertTargetAccess in readDoseRanges",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Reads the dose ranges a coach set for one athlete (the range in force per Long Road pick, and the history); reach enforced in athleteDoseRanges.ts via assertTargetAccess (membership role + assertActorCanAccessAthlete). Coach-set data only: no dose is checked and nothing is compared here. NUTRI-2 N2-6b, OD-2026-12-19-001.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/athlete-dose-ranges/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/coach/athlete-dose-ranges",
+    "gate": "requirePrincipal + requireRole(coach, organization_admin, admin) + assertTargetAccess and a coach-only check in setDoseRange",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Sets or clears one dose range (a Long Road pick with low, high, unit and per; all four null clears; a reason required; append-only, audit row in the same transaction with ids and a flag only). Only a coach may set one; the organization admin and admin read. The module runs assertTargetAccess. NUTRI-2 N2-6b.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/parent/athlete-recovery/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/parent/athlete-recovery",

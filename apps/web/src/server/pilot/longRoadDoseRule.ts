@@ -90,10 +90,14 @@ export function parseLongRoadTable(cells: readonly LongRoadCell[]): readonly Lon
 /** Match a free-text pick to a Long Road row name: trimmed, case-insensitive, Unicode-normalised, whole name only. Null for no match. */
 export function matchLongRoadPick(pick: string | null | undefined, supplements: readonly string[]): string | null {
   if (typeof pick !== 'string') return null;
-  const normalise = (text: string) => text.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
-  const wanted = normalise(pick);
+  const wanted = normaliseLongRoadPick(pick);
   if (wanted === '') return null;
-  return supplements.find((name) => normalise(name) === wanted) ?? null;
+  return supplements.find((name) => normaliseLongRoadPick(name) === wanted) ?? null;
+}
+
+/** The one way a pick is compared with a name or another pick: Unicode-normalised, trimmed, inner spaces collapsed, lower-cased. */
+export function normaliseLongRoadPick(text: string): string {
+  return text.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
 /** What an entry says. Amounts are plain numbers in the entry's own unit. */
