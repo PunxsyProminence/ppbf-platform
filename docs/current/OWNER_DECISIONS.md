@@ -803,19 +803,19 @@ and should not try to.
 
 ## OD-2026-12-19-001 -- NUTRI-2: the nutrition and recovery log is built into the app (calories and macros, targets and warnings, readiness and hold inputs, a sleep target, the Long Road dose as a rule), "B"
 
-**Provenance: RECONSTRUCTED.** Jason answered App Overwatch's question about the five "never" rules for the nutrition log on 2026-12-19 at about 03:10 UTC. This session did not read his message: the words below are as App Overwatch recorded them in `STATUS.md` (OneDrive `PPBF-overwatch`, line stamped `Sat, 19 Dec 2026 03:12:03 GMT`, "JASON RULING (NUTRI-2)", OBSERVED when read for this entry) and as it relayed them in its OVERWATCH message that gave GO for NUTRI-2 (REPORTED). New; edits no earlier entry.
+**Provenance: RECONSTRUCTED.** Jason typed both messages in App Overwatch's own session on 2026-12-19, about 03:05 to 03:12 UTC; App Overwatch received them directly and quoted them to this session (OBSERVED by App Overwatch, REPORTED to the session that wrote this entry, which did not read the originals). Its record of the ruling is also in `STATUS.md` (OneDrive `PPBF-overwatch`, line stamped `Sat, 19 Dec 2026 03:12:03 GMT`, "JASON RULING (NUTRI-2)", OBSERVED when read for this entry). New; edits no earlier entry.
 
 **His words, with the question as posted:**
-- The question: whether the nutrition log keeps five "never" rules (A), builds them into the app (B), or keeps some of them (C). The five: no calories, macros, meal plans, diet rules or weight-cut tactics; no averages, scores, targets, bands, ready labels, warnings or alerts; none of it feeds readiness, holds or limits; no sleep target; the Long Road dose stays information and a default.
-- Before answering, per App Overwatch's relay: *"I d o want these in there"* (spelled as relayed).
-- His answer: *"B"*.
+- Message 1, verbatim with his typing, as App Overwatch quoted it: *"I d o want these in there • no calories, macros, meal plans, diet rules or weight-cut tactics; • no averages, scores, targets, bands, "ready" labels, warnings or alerts; • none of it feeds readiness, training holds or limits; • no sleep target; • the Long Road dose stays information and a default, never a rule"*.
+- App Overwatch then asked: A, keep these as rules; B, build these into the app (reversing D-PK74-3 and D-PK74-4 and the tracking-only rows); C, some of them.
+- Message 2, verbatim: *"B"*.
 
 **Ruling** (the plain reading; his words govern): the app builds in what the five rules forbade, for the nutrition and recovery log: calories, macros, meal plans, diet rules and weight-cut tactics; averages, scores, targets, bands, ready labels, warnings and alerts; nutrition and recovery data feeding readiness, training holds and limits; a sleep target; and the Long Road dose as a rule rather than only information and a default.
-- This reverses, for the nutrition and recovery log: D-PK74-3 and D-PK74-4 (`docs/backbone/DECISION_REGISTER.json`), and the tracking-only lines of seed rows W-PHYS-05-A and W-PHYS-06-A (`apps/web/seed-data/training-tracks/seed_training_tracks.csv`), as `docs/current/NUTRI2_PLAN.md` section 0 states.
+- This reverses, for the nutrition and recovery log, and so also the NUTRI-1 doctrine, screens and evidence row A5-057 that restate them (their superseded notes come in plan PR N2-14): D-PK74-3 and D-PK74-4 (`docs/backbone/DECISION_REGISTER.json`), and the tracking-only lines of seed rows W-PHYS-05-A and W-PHYS-06-A (`apps/web/seed-data/training-tracks/seed_training_tracks.csv`), as `docs/current/NUTRI2_PLAN.md` section 0 states.
 - The cost was stated to him once, before he answered (App Overwatch, `STATUS.md` same line), and is not re-argued here.
 - How it is built is `docs/current/NUTRI2_PLAN.md` (merged as 2e8d5ecd; both review lanes passed it; App Overwatch gave GO to build). Its questions 1 to 4 to Jason are still open, and each "until you answer" default in that plan applies.
 
-**Not ruled here:** anything on a youth's weight cut (plan PR N2-9b); alerts a parent could see (the plan's Question 4: they stay off until answered); the exact screens, words, thresholds and sources of any number; parents reading the older check-in answers; any change to who reads the log (OD-2026-12-16-005 still binds who reads and corrects).
+**Not ruled here:** anything on a youth's weight cut (plan PR N2-9b, Question 3); alerts a parent could see (Question 4: they stay off until answered); whether a dose outside its range is refused or only warned (Question 1); the sleep target for ages 8 to 12 (Question 2); the exact screens, words, thresholds and sources of any number; parents reading the older check-in answers; any change to who reads the log (OD-2026-12-16-005 still binds who reads and corrects).
 
 **Status:** recorded 2026-12-19 by PR (N2-0), a records-only change.
 
