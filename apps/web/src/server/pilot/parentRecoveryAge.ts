@@ -11,7 +11,8 @@ export type RecoveryAgeState = 'under_18' | 'adult' | 'no_date_of_birth';
 
 export function recoveryAgeState(dob: string | null | undefined, now: Date): RecoveryAgeState {
   const age = ageInYears(dob, now);
-  if (age === null) return 'no_date_of_birth';
+  // A date of birth in the future is not a date of birth on file: it fails closed like a missing one (lane B, #2940).
+  if (age === null || age < 0) return 'no_date_of_birth';
   return age < ADULT_AGE_YEARS ? 'under_18' : 'adult';
 }
 

@@ -11,6 +11,8 @@ describe('recoveryAgeState', () => {
     ['an empty string', '', 'no_date_of_birth'],
     ['text that is not a date', 'unknown', 'no_date_of_birth'],
     ['a month out of range', '2012-13-01', 'no_date_of_birth'],
+    ['a date of birth in the future', '2027-01-01', 'no_date_of_birth'],
+    ['born today (age 0)', '2026-12-21', 'under_18'],
     ['a youth', '2012-03-04', 'under_18'],
     ['the day before the 18th birthday', '2008-12-22', 'under_18'],
     ['the 18th birthday itself', '2008-12-21', 'adult'],
