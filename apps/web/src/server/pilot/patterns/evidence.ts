@@ -65,7 +65,7 @@ function sortKey(observation: BehaviourObservation): string {
   return `${observation.observedAt}|${observation.observationId}`;
 }
 
-function scopeFailure(scope: ObservationScope, observation: BehaviourObservation): PatternReasonCode | null {
+export function scopeFailure(scope: ObservationScope, observation: BehaviourObservation): PatternReasonCode | null {
   if (observation.organizationId !== scope.organizationId) return 'ORGANIZATION_SCOPE_MISMATCH';
   if (observation.athleteId !== scope.athleteId) return 'ATHLETE_SCOPE_MISMATCH';
   if (observation.behaviourKey !== scope.behaviourKey) return 'BEHAVIOUR_KEY_MISMATCH';

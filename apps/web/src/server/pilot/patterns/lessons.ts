@@ -17,7 +17,7 @@
 
 import { deterministicKey } from '../formulas/identity';
 import { collapseToEpisodes, episodeKeyOf } from './episodes';
-import { admitObservations } from './evidence';
+import { admitObservations, scopeFailure } from './evidence';
 import type {
   BehaviourObservation,
   InterventionOutcomeReview,
@@ -373,24 +373,42 @@ export function evaluateValidatedAthleteLesson(
   // elsewhere (NO_INTERVENTION, or the intervention's own exclusion).
   const boundaryMs = intervention ? Date.parse(intervention.startedAt) : Number.NaN;
 
-  // Two versions of one reading, either side of the start (ChatGPT review
-  // F6). Admission refuses a second record with the same id; checked first,
-  // the phase rule would quietly drop one version and let the other through.
-  // So an id whose copies (in either list) fall on both sides of the start is
-  // refused whole, as a duplicate. Identical copies share one time, never
-  // split, and are left to admission as before.
-  const splitIds = new Set<string>();
-  if (Number.isFinite(boundaryMs)) {
+  // What can speak to the boundary at all (ChatGPT review F9, F10): this
+  // athlete's own readings of this behaviour, with a readable time no later
+  // than asOf, not a failed capture -- taken from BOTH lists, by timestamp,
+  // before any phase rule removes anything. Another athlete's record, or one
+  // not made yet, has no standing to change how this one is counted.
+  const visible = Number.isFinite(boundaryMs)
+    ? [...input.postObservations, ...(input.preObservations ?? [])].filter((reading) => (
+      scopeFailure(scope, reading) === null
+      && Date.parse(reading.observedAt) <= asOfMs
+      && reading.source.quality !== 'failed'
+    ))
+    : [];
+  const afterStart = (reading: BehaviourObservation): boolean => Date.parse(reading.observedAt) >= boundaryMs;
+  const bothSides = (keyOf: (reading: BehaviourObservation) => string): Set<string> => {
     const sides = new Map<string, Set<boolean>>();
-    for (const reading of [...input.postObservations, ...(input.preObservations ?? [])]) {
-      const observedMs = Date.parse(reading.observedAt);
-      if (!Number.isFinite(observedMs) || observedMs > asOfMs) continue;
-      const seen = sides.get(reading.observationId) ?? new Set<boolean>();
-      seen.add(observedMs >= boundaryMs);
-      sides.set(reading.observationId, seen);
+    for (const reading of visible) {
+      const seen = sides.get(keyOf(reading)) ?? new Set<boolean>();
+      seen.add(afterStart(reading));
+      sides.set(keyOf(reading), seen);
     }
-    for (const [id, seen] of sides) if (seen.size > 1) splitIds.add(id);
-  }
+    return new Set([...sides].filter(([, seen]) => seen.size > 1).map(([key]) => key));
+  };
+
+  // Two versions of one reading, either side of the start (review F6).
+  // Admission refuses a second record with the same id; checked first, the
+  // phase rule would quietly drop one version and let the other through. So
+  // such an id is refused whole, as a duplicate. Identical copies share one
+  // time, never split, and are left to admission as before.
+  const splitIds = bothSides((reading) => reading.observationId);
+  // One attempt, one phase (review F2, F7, F10): an attempt read either side
+  // of the start -- in whichever list each reading came -- opens no gate. It
+  // is in neither single-case series and counts for neither transfer nor
+  // retention. It can still close one: regression reads it.
+  const straddling = bothSides(episodeKeyOf);
+  // One session, one phase (D25; review F10): see the single-case block.
+  const splitSessions = bothSides((reading) => reading.sessionId);
 
   const phaseExcluded: LessonExclusion[] = [];
   const inPhase = (
@@ -426,16 +444,6 @@ export function evaluateValidatedAthleteLesson(
     ? admitObservations(scope, inPhase(input.preObservations, (ms) => ms < boundaryMs), asOf)
     : null;
 
-  // One attempt, one phase (ChatGPT review F2, F7). Two coaches can report
-  // the same rep with times either side of the start. Such an attempt is in
-  // neither single-case series, and it opens no gate: it counts for neither
-  // transfer nor retention. It can still close one: regression reads every
-  // admitted reading after the start, as it always has.
-  const straddling = new Set<string>();
-  if (preAdmission && Number.isFinite(boundaryMs)) {
-    const preKeys = new Set(preAdmission.admitted.map(episodeKeyOf));
-    for (const key of postAdmission.admitted.map(episodeKeyOf)) if (preKeys.has(key)) straddling.add(key);
-  }
   // Counted per attempt (episodes.ts): two coaches reporting the same rep
   // after the lesson are one piece of transfer or retention, not two.
   const postObservations = collapseToEpisodes(
@@ -537,7 +545,13 @@ export function evaluateValidatedAthleteLesson(
     // the fault come back in is regression to be looked at, even when another
     // coach read the same rep the other way (episodes.ts drops that rep from
     // the counts, and nothing in a lesson would otherwise say so).
-    const regressed = postAdmission.admitted.some(
+    // A split id's copies after the start are refused as evidence, but they
+    // can still show a fault came back (review F9): refusing a record must
+    // never erase the counterevidence it carried.
+    const regressed = [
+      ...postAdmission.admitted,
+      ...visible.filter((reading) => splitIds.has(reading.observationId) && afterStart(reading)),
+    ].some(
       (observation) => observation.polarity === 'occurrence'
         && observation.taskContextKey === intervention.trainedTaskContextKey
         && Date.parse(observation.observedAt) >= regressionFromMs,
@@ -577,16 +591,12 @@ export function evaluateValidatedAthleteLesson(
         // Straddling attempts (above) are in neither series, and neither is a
         // session under way when the intervention began (D25: decided by AI
         // on 2026-12-20 under Jason's overnight delegation, awaiting his
-        // confirmation; ChatGPT review). The series counts one point per
-        // session (drift.ts buildSessionRateSeries), so a session with
-        // readings on both sides would be a point in each phase. Left out of
-        // both, it can only make a comparison abstain, never pass. Every
-        // straddling attempt is in such a session; transfer, retention and
-        // regression are unchanged by this rule.
-        const preSessions = new Set(preAdmission.admitted.map((reading) => reading.sessionId));
-        const splitSessions = new Set(
-          postAdmission.admitted.map((reading) => reading.sessionId).filter((sessionId) => preSessions.has(sessionId)),
-        );
+        // confirmation; agreed by ChatGPT's review). The series counts one
+        // point per session (drift.ts buildSessionRateSeries), so a session
+        // with readings on both sides would be a point in each phase. Which
+        // sessions are left out is decided by time alone, never by what
+        // leaving them out does to the result -- which can go either way.
+        // Transfer, retention and regression are unchanged by this rule.
         const oneSide = (readings: readonly BehaviourObservation[]): BehaviourObservation[] => readings.filter((reading) => {
           if (!straddling.has(episodeKeyOf(reading)) && !splitSessions.has(reading.sessionId)) return true;
           excluded.push(outsidePhase(reading));
