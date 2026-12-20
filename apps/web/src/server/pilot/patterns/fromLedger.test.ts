@@ -4,7 +4,7 @@
  */
 
 import { evaluateValidatedAthleteLesson, type AthleteLessonPolicy } from './lessons';
-import { isoOrNull, lessonInputsFromLedger, type LedgerExecutionFacts, type LedgerReviewFacts } from './fromLedger';
+import { isoOrNull, ledgerTime, lessonInputsFromLedger, type LedgerExecutionFacts, type LedgerReviewFacts } from './fromLedger';
 
 const execution: LedgerExecutionFacts = {
   organizationId: 'org-1',
@@ -76,6 +76,23 @@ describe('lessonInputsFromLedger', () => {
     for (const adherence of ['delivered_as_planned', 'under_delivered', 'not_delivered', 'unknown'] as const) {
       expect(lessonInputsFromLedger({ ...execution, adherence }, null).intervention?.adherence).toBe(adherence);
     }
+  });
+
+  test('an unreadable end is a named gap, never "still running" (review F4)', () => {
+    // Postgres allows 'infinity'; node-postgres hands it over as Infinity.
+    expect(ledgerTime(Number.POSITIVE_INFINITY)).toBe('Infinity');
+    expect(ledgerTime('infinity')).toBe('infinity');
+    expect(ledgerTime(null)).toBeNull();
+    expect(ledgerTime(new Date('2026-06-20T00:00:00.000Z'))).toBe('2026-06-20T00:00:00.000Z');
+    for (const end of [ledgerTime(Number.POSITIVE_INFINITY), ledgerTime('infinity'), 'not a time']) {
+      const result = lessonInputsFromLedger({ ...execution, actualEnd: end }, null);
+      expect([end, result.intervention, result.gaps]).toEqual([end, null, ['UNREADABLE_ACTUAL_END']]);
+    }
+    // A genuinely absent end is unchanged: the intervention is still running.
+    expect(lessonInputsFromLedger({ ...execution, actualEnd: null }, null).intervention?.endedAt).toBeNull();
+    // A readable end is passed on.
+    expect(lessonInputsFromLedger({ ...execution, actualEnd: '2026-06-20T00:00:00.000Z' }, null).intervention?.endedAt)
+      .toBe('2026-06-20T00:00:00.000Z');
   });
 
   test('a review of another execution, or of another organization, is not handed on', () => {

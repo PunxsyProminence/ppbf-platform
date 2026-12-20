@@ -67,7 +67,8 @@ export type LedgerGap =
   | 'EXECUTION_SUPERSEDED'
   | 'NO_BEHAVIOUR_KEY'
   | 'NO_TRAINED_TASK_CONTEXT'
-  | 'NO_ACTUAL_START';
+  | 'NO_ACTUAL_START'
+  | 'UNREADABLE_ACTUAL_END';
 
 export interface LedgerLessonInputs {
   /** Null whenever any gap is listed. */
@@ -93,6 +94,18 @@ export function isoOrNull(value: unknown): string | null {
   return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
 }
 
+/**
+ * A database time for the mapper: ISO when readable, null only when the
+ * column was null, and otherwise the raw value as text (ChatGPT review F4 on
+ * #2919). An unreadable end -- Postgres allows 'infinity' -- must not look
+ * like "still running", or the engine would read retention from the start.
+ * The mapper turns raw text into a named gap.
+ */
+export function ledgerTime(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  return isoOrNull(value) ?? String(value);
+}
+
 export function lessonInputsFromLedger(
   execution: LedgerExecutionFacts,
   review: LedgerReviewFacts | null,
@@ -102,6 +115,7 @@ export function lessonInputsFromLedger(
   if (!present(execution.protocolBehaviourKey)) gaps.push('NO_BEHAVIOUR_KEY');
   if (!present(execution.trainedTaskContextKey)) gaps.push('NO_TRAINED_TASK_CONTEXT');
   if (!present(execution.actualStart) || !Number.isFinite(Date.parse(execution.actualStart))) gaps.push('NO_ACTUAL_START');
+  if (execution.actualEnd !== null && !Number.isFinite(Date.parse(execution.actualEnd))) gaps.push('UNREADABLE_ACTUAL_END');
 
   // A review of another execution, or of another organization's execution
   // with the same id, is not this one's.

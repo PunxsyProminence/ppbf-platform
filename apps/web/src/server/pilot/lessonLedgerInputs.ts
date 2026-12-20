@@ -10,6 +10,7 @@
 import { queryOne } from './db';
 import {
   isoOrNull,
+  ledgerTime,
   lessonInputsFromLedger,
   type LedgerExecutionFacts,
   type LedgerLessonInputs,
@@ -80,8 +81,8 @@ export async function readLessonLedgerInputs(
     protocolTitle: row.protocol_title,
     protocolBehaviourKey: row.protocol_behaviour_key,
     trainedTaskContextKey: row.trained_task_context_key,
-    actualStart: isoOrNull(row.actual_start),
-    actualEnd: isoOrNull(row.actual_end),
+    actualStart: ledgerTime(row.actual_start),
+    actualEnd: ledgerTime(row.actual_end),
     status: row.status,
     adherence: row.adherence,
   };
