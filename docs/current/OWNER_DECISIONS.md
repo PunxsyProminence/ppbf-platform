@@ -22,11 +22,15 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-20-007 | 2026-12-20 | An AI call, not Jason's words: the Overflow list is bounded to requests that got through the chat and chat_daily limits (reconciling OD-2026-09-30-005 with OD-2026-12-20-002) | AI |  | yes |
+| OD-2026-12-20-006 | 2026-12-20 | "open as many lanes as needed to build the safe and efficient review with chat gpy and get it released AI make the decisions" | RECONSTRUCTED |  | yes |
+| OD-2026-12-20-005 | 2026-12-20 | The signed-in staging look is waived for Release H and Release I: "Yes, skip the look", "skip the look for Release I too" | RECONSTRUCTED |  | yes |
 | OD-2026-12-20-004 | 2026-12-20 | SHADOW algorithm lane: AI calls D1, D2, D3, D4, D5, D23, D24, D25 and merge authority, made under OD-2026-12-11-005 and OD-2026-12-20-003 | AI |  | yes |
 | OD-2026-12-20-003 | 2026-12-20 | "all deciesions are left to AI" / "all decisions ger reviewed by two AI reviewers are good to be made": OD-2026-12-11-005 applies to SHADOW algorithm decisions | PRIMARY |  | yes |
 | OD-2026-12-20-002 | 2026-12-20 | Human-review overflow "b": rows past the allowance go to a staff-visible Overflow list that notifies nobody; the allowance is unchanged | REPORTED |  | yes |
 | OD-2026-12-20-001 | 2026-12-20 | Verdict test C: a suggestion or lesson "worked" only when the conservative dual criterion and the Mann-Whitney + NAP test both say so | REPORTED |  | yes |
 | OD-2026-12-19-001 | 2026-12-19 | NUTRI-2: the nutrition and recovery log is built into the app (calories and macros, targets and warnings, readiness and hold inputs, a sleep target, the Long Road dose as a rule), "B" | RECONSTRUCTED |  | yes |
+| OD-2026-12-18-001 | 2026-12-18 | Roles and AI release authority: App Overwatch takes over the personal account's role, two third-party review lanes and a building lane, "this will be AI driven you do not need my approval to release" | RECONSTRUCTED |  | yes |
 | OD-2026-12-16-005 | 2026-12-16 | NUTRI-1's three questions: a youth logs their own food and supplements, parents see the new recovery fields, and nutrition education and advice go into the app | PRIMARY |  | yes |
 | OD-2026-12-16-004 | 2026-12-16 | "when things are ready release them, we can change it later if i dont like it" | PRIMARY |  |  |
 | OD-2026-12-16-003 | 2026-12-16 | VIS-1 picks A1, B1, C1 ("go with your recomendations") | PRIMARY |  |  |
@@ -807,6 +811,48 @@ and should not try to.
 
 ---
 
+## OD-2026-12-20-007 -- An AI call, not Jason's words: the Overflow list is bounded to requests that got through the chat and chat_daily limits (reconciling OD-2026-09-30-005 with OD-2026-12-20-002)
+
+**Provenance: AI call (App Overwatch, reviewed by the third-party review lanes A and B), not Jason's words.** Made by App Overwatch on 2026-12-20 under OD-2026-12-11-005 and OD-2026-12-20-003, and listed for Jason's end-of-build review. Recorded here from App Overwatch's message to the build lane; the bound is in PR #2933 (OBSERVED: open, 2026-12-20).
+
+**The call:** the two earlier rulings point different ways: OD-2026-09-30-005 gives the review-queue write its own bound, and OD-2026-12-20-002 ("b") sends rows past the allowance to a staff-visible Overflow list. They are reconciled like this: Overflow rows are written only for a request that got through the chat and chat_daily limits, and only for worker job types behind those limits. Film Study, and a request the limits refuse, keep the log line.
+
+**Not ruled here:** any change to the allowance numbers; anything for Jason to decide at his end-of-build review beyond listing this call.
+
+**Status:** recorded 2026-12-20 by PR.
+
+---
+
+## OD-2026-12-20-006 -- "open as many lanes as needed to build the safe and efficient review with chat gpy and get it released AI make the decisions"
+
+**Provenance: RECONSTRUCTED.** Typed by Jason on 2026-12-20 at 18:20 UTC; checked by App Overwatch in its own transcript (OBSERVED by App Overwatch, who relayed it to the build lane). The build lane did not receive it directly. The words are App Overwatch's character-for-character record.
+
+**Jason (2026-12-20 18:20 UTC):** *"ok get this built open as many lanes as needed to build the safe and efficient review with chat gpy and get it released AI make the decisions"*
+
+**Ruling:** as many lanes as needed may be opened to build the review, with ChatGPT, and to release it; the AI makes the decisions. His spelling is kept ("gpy").
+
+**Not ruled here:** no new limit on, and no relaxation of, what OD-2026-12-11-005 keeps; the content of the review itself.
+
+**Status:** recorded 2026-12-20 by PR.
+
+---
+
+## OD-2026-12-20-005 -- The signed-in staging look is waived for Release H and Release I: "Yes, skip the look", "skip the look for Release I too"
+
+**Provenance: RECONSTRUCTED.** Typed by Jason on 2026-12-20; checked by App Overwatch in its own transcript (OBSERVED by App Overwatch, who relayed both to the build lane). The build lane did not receive them directly. The words are App Overwatch's character-for-character record.
+
+**Jason (2026-12-20 16:07 UTC), for Release H:** *"Yes, skip the look"*
+
+**Jason (2026-12-20 18:08 UTC), for Release I:** *"skip the look for Release I too"*
+
+**Ruling:** for Release H and for Release I, the look is skipped. The look is the step OD-2026-12-16-002 (Releases, as it stands on `main`) puts before a release: "for sign-in, minors' data or safety screens, Jason has done his signed-in staging check". Skipping it for these two releases is Jason's word; the other conditions in that entry (two AI reviewers say SHIP, staging passes) are not waived by it.
+
+**Not ruled here:** any later release; the other checks before a release.
+
+**Status:** recorded 2026-12-20 by PR.
+
+---
+
 ## OD-2026-12-20-004 -- SHADOW algorithm lane: AI calls D1, D2, D3, D4, D5, D23, D24, D25 and merge authority, made under OD-2026-12-11-005 and OD-2026-12-20-003
 
 **Provenance: AI calls (the SHADOW algorithm lane in Claude chat, with ChatGPT as the second reviewer), not Jason's words.** Settled under OD-2026-12-11-005 and OD-2026-12-20-003: a decision is made once two AI reviewers agree. Picks and the options they were chosen from are in the lane's reconciliation doc ("SHADOW algorithm lane — reconciled state", section (d)). ChatGPT reviewed D1, D3, D4 and D23 in its first 2026-12-20 review of that doc and agreed with the picks, D3 and D4(a) with changes; its conditions are in that review (REPORTED from its chat in Jason's account, "SHADOW Reconciliation Review"). Its re-check of this entry at 15:44 UTC could not establish the exact form of that first D23 agreement, so it confirmed D23 directly in its round-2 review of this PR at 15:53 UTC: "D23: Confirmed now. Only a current `established` snapshot under an in-force bar qualifies." (REPORTED, same chat). It agreed with D2, D5, D24 and merge authority in a second review the same day, with the qualifications written into each call below. D25 was raised by ChatGPT in its round-2 code review of #2910 and agreed in round 3. Every pick is listed for Jason's end-of-build review.
@@ -897,6 +943,26 @@ I d o want these in there • no calories, macros, meal plans, diet rules or wei
 **Not ruled here:** anything on a youth's weight cut (plan PR N2-9b, Question 3); alerts a parent could see (Question 4: they stay off until answered); whether a dose outside its range is refused or only warned (Question 1); the sleep target for ages 8 to 12 (Question 2); the exact screens, words, thresholds and sources of any number; parents reading the older check-in answers; any change to who reads the log (OD-2026-12-16-005 still binds who reads and corrects).
 
 **Status:** recorded 2026-12-19 by PR (N2-0), a records-only change.
+
+---
+
+## OD-2026-12-18-001 -- Roles and AI release authority: App Overwatch takes over the personal account's role, two third-party review lanes and a building lane, "this will be AI driven you do not need my approval to release"
+
+**Provenance: RECONSTRUCTED.** Typed by Jason on 2026-12-18; checked by App Overwatch in its own transcript (OBSERVED by App Overwatch, who relayed them to the build lane, with UTC times). The build lane did not receive them directly. The words are App Overwatch's character-for-character record. **One change, on purpose:** account handles in his words are replaced by [account]; no email addresses are recorded here.
+
+**Jason (2026-12-18 16:35 UTC, logged by App Overwatch):** *"you are going to take over for the personal ultra account its udage is low"*
+
+**Jason (2026-12-18 16:39 UTC):** *"yes yo can open [account] in the in app browser and chat gpt as well when ever we need them to review and help validate things"*
+
+**Jason (2026-12-18 17:55 UTC):** *"claude in the app, chat gpt in chrome"*
+
+**Jason (2026-12-18 17:58 UTC):** *"i want two lanes going thirdparty review, and a lane to keep building the app, using efficient small changes, this will be AI driven you do not need my approval to release, i will be reviwing the live app( not in public use) to look for usability and bugs, validat using primarysorces if the is a good set up, 2 lanes is not a hard rule, as long as accuracey and efficientcey is maintained"*
+
+**Ruling:** App Overwatch takes over the personal account's role, because that account's usage is low. [account] and ChatGPT may be opened whenever they are needed to review and help validate. Claude runs in the app, ChatGPT in Chrome. Two lanes do third-party review and one keeps building, in efficient small changes; two lanes is not a hard rule while accuracy and efficiency are kept. The work is AI-driven and releases do not need his approval. He reviews the live app, not yet in public use, for usability and bugs. Validation uses primary sources where there is a good set-up.
+
+**Not ruled here:** which account runs which lane from day to day; the standing limits OD-2026-12-11-005 keeps.
+
+**Status:** recorded 2026-12-20 by PR.
 
 ---
 
