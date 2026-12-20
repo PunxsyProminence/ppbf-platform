@@ -59,6 +59,8 @@ const isText = (value: unknown): value is string | null => value === null || typ
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isDay = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
 const isTime = (value: unknown): value is string => typeof value === 'string' && !Number.isNaN(Date.parse(value));
+// OWN keys only: `in` would let an inherited name ("constructor", "toString") pass as a timing, unit or per (lane A, ChatGPT check).
+const hasOwn = (table: object, key: string): boolean => Object.prototype.hasOwnProperty.call(table, key);
 const isWriter = (value: unknown): value is 'athlete' | 'staff' => value === 'athlete' || value === 'staff';
 
 /** One part's read: its own request, tagged so another athlete or a retry reads as loading until its own answer lands. */
@@ -148,7 +150,7 @@ function entryWordsOf(raw: Record<string, unknown>): EntryWords | null {
   for (const key of ['batch_number', 'dose_text', 'note']) if (raw[key] !== undefined && !isText(raw[key])) return null;
   if (raw.ended_on !== undefined && raw.ended_on !== null && !isDay(raw.ended_on)) return null;
   const timing = raw.timing;
-  if (timing !== undefined && timing !== null && !(typeof timing === 'string' && timing in TIMING_LABELS)) return null;
+  if (timing !== undefined && timing !== null && !(typeof timing === 'string' && hasOwn(TIMING_LABELS, timing))) return null;
   const text = (key: string): string | null => (typeof raw[key] === 'string' ? (raw[key] as string) : null);
   return { product: raw.product, batch_number: text('batch_number'), started_on: raw.started_on, ended_on: typeof raw.ended_on === 'string' ? raw.ended_on : null, dose_text: text('dose_text'), timing: typeof timing === 'string' ? (timing as keyof typeof TIMING_LABELS) : null, note: text('note') };
 }
@@ -178,7 +180,7 @@ function parseDoses(payload: unknown): Map<string, DoseRow> | null {
   const byUse = new Map<string, DoseRow>();
   for (const raw of payload.doses) {
     if (!isRecord(raw) || typeof raw.use_id !== 'string' || typeof raw.amount !== 'number' || !Number.isFinite(raw.amount) || typeof raw.split !== 'boolean') return null;
-    if (typeof raw.unit !== 'string' || !(raw.unit in COACH_DOSE_UNIT_WORDS) || typeof raw.per !== 'string' || !(raw.per in COACH_DOSE_PER_WORDS)) return null;
+    if (typeof raw.unit !== 'string' || !hasOwn(COACH_DOSE_UNIT_WORDS, raw.unit) || typeof raw.per !== 'string' || !hasOwn(COACH_DOSE_PER_WORDS, raw.per)) return null;
     if (!isWriter(raw.written_by) || !isTime(raw.written_at) || !isRecord(raw.check) || typeof raw.check.line !== 'string' || raw.check.line === '') return null;
     byUse.set(raw.use_id, { use_id: raw.use_id, amount: raw.amount, unit: raw.unit as DoseRow['unit'], per: raw.per as DoseRow['per'], split: raw.split, written_by: raw.written_by, written_at: raw.written_at, check: { line: raw.check.line } });
   }

@@ -184,6 +184,22 @@ test('a part that is not exactly what its route promises is refused whole (a row
   expect(screen.getByText('Product: Creatine monohydrate')).toBeTruthy();
 });
 
+test('only OWN keys count as a timing, unit or per: an inherited name ("constructor", "toString") makes that part unreadable, never shown', async () => {
+  serve({ entries: ok('entries', [entry('u1', { timing: 'constructor' })]) });
+  const first = await show();
+  expect(screen.queryByText('Product: Creatine monohydrate')).toBeNull();
+  expect(screen.getByText(COACH_READ_FAILED)).toBeTruthy();
+  first.unmount();
+  for (const bad of [{ unit: 'toString' }, { per: 'hasOwnProperty' }]) {
+    serve({ entries: ok('entries', [entry('u1')]), doses: respond(200, { doses: [dose('u1', bad)], long_road: null, more: false }) });
+    const view = await show();
+    expect(screen.getByText('Product: Creatine monohydrate')).toBeTruthy();
+    expect(screen.getByText('The dose amounts could not be loaded.')).toBeTruthy();
+    expect(screen.queryByTestId('coach-dose')).toBeNull();
+    view.unmount();
+  }
+});
+
 test('a different athlete is never shown the previous athlete\'s answer: it reads as loading until its own answer lands', async () => {
   let release: (value: Response) => void = () => undefined;
   serve({ days: ok('days', [day('d1', '2026-11-03', { intake_before: 'Sam\'s oats' })]) });
