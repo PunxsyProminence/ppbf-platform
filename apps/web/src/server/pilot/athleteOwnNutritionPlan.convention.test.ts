@@ -2,7 +2,7 @@
  * readOwnNutritionPlan (athleteNutritionTargets.ts) is an UNGATED reader: it carries no staff check and trusts its caller to pass the athlete's OWN id, from the athlete's own sign-in
  * (the athlete route runs requireRole(athlete) and assertActorCanAccessAthlete first). The importer guards govern whole modules, not function names, and athleteNutritionTargets.ts is
  * imported by the coach route and several other modules, so any of them could call it with someone else's athlete id and read a minor's targets, supervision words and sleep band with
- * no check. This pins the NAME: it appears only in its definition, the athlete route, its own database suite, this guard and the registry notes that name it. A new caller is a change
+ * no check. This pins the NAME: it appears only in its definition, the athlete route, this guard and the registry notes that name it. A new caller is a change
  * somebody makes on purpose, here, in review (NUTRI-2 N2-11a; lane A on #2894, the same pin as the batch readers' convention test).
  */
 
@@ -20,7 +20,6 @@ const ATHLETE_ROUTE = 'apps/web/app/api/pilot/athlete/nutrition-plan/route.ts';
 export const MAY_NAME_THE_OWN_PLAN_READER = new Set([
   'apps/web/src/server/pilot/athleteNutritionTargets.ts',
   ATHLETE_ROUTE,
-  'apps/web/src/server/pilot/athleteNutritionPlanRoute.pg.test.ts',
   'apps/web/src/server/pilot/athleteOwnNutritionPlan.convention.test.ts',
   // Names it in the registry notes (who reads these tables); calls nothing.
   'apps/web/src/server/pilot/privacyTiers.ts',
@@ -47,7 +46,7 @@ describe('the athlete\'s own-plan reader has one caller', () => {
     .map((file) => path.relative(REPO_ROOT, file).split(path.sep).join('/'));
   const naming = files.filter((file) => NAME.test(fs.readFileSync(path.join(REPO_ROOT, file), 'utf8')));
 
-  it('is named only by its definition, the athlete route, its suite, this guard and the registry notes', () => {
+  it('is named only by its definition, the athlete route, this guard and the notes that name it', () => {
     expect(naming.filter((file) => !MAY_NAME_THE_OWN_PLAN_READER.has(file))).toEqual([]);
     // Every listed file exists and names the reader, so the list cannot go stale and widen silently.
     expect([...MAY_NAME_THE_OWN_PLAN_READER].filter((file) => !naming.includes(file))).toEqual([]);

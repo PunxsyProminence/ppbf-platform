@@ -49,6 +49,8 @@ export const MAY_IMPORT_THE_TARGETS_MODULE = new Set([
   // N2-8a part 2b: the rules loader reads the targets through readRuleTargetFacts.
   'apps/web/src/server/pilot/nutritionRecoveryRules.ts',
   'apps/web/app/api/pilot/coach/athlete-nutrition-targets/route.ts',
+  // Names the module's path as a string (the guard that pins readOwnNutritionPlan to its route); imports nothing from it.
+  'apps/web/src/server/pilot/athleteOwnNutritionPlan.convention.test.ts',
   // NUTRI-2 N2-11a: the athlete's own read of their plan (readOwnNutritionPlan), the one athlete door to these tables.
   'apps/web/app/api/pilot/athlete/nutrition-plan/route.ts',
   'apps/web/src/server/pilot/athleteNutritionTargets.test.ts',
