@@ -5,6 +5,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
 import { formatGymDateNumeric, gymDayIso } from '@/src/lib/gymTime';
+import { typedNumberOrText } from '@/src/shared/typedNumber';
 import {
   CLEAR_SLEEP_TARGET_LABEL,
   CLEAR_TARGET_LABEL,
@@ -197,12 +198,8 @@ function useWrite(athleteId: string, onDone: () => void) {
   return { saving, error, saved, run, clear: () => { setError(''); setSaved(false); } };
 }
 
-/** As typed: a plain decimal goes as a number, anything else as the text so the server's own words say so; blank is null. */
-const typed = (text: string): number | string | null => {
-  const value = text.trim();
-  if (value === '') return null;
-  return /^\d+(\.\d+)?$/.test(value) ? Number(value) : value;
-};
+/** As typed (one parse for every number box): a plain decimal, ".5" and "5." included, goes as a number, anything else as the text so the server's own words say so; blank is null. */
+const typed = (text: string): number | string | null => (text.trim() === '' ? null : typedNumberOrText(text));
 
 const WHEN = (time: string): string => formatGymDateNumeric(gymDayIso(new Date(time)) ?? '') ?? '';
 const ROW = 'rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s3)] space-y-[var(--s2)]';
