@@ -359,6 +359,65 @@ test('Cancel after a 409 whose re-read failed: a later read does not pop the for
   expect(screen.getByRole('button', { name: FIX_LABEL })).toBeTruthy();
 });
 
+/** The words form's Save: the FIRST Save on the card (later steps add other Saves below it). */
+const firstSave = () => screen.getAllByRole('button', { name: SAVE_LABEL })[0];
+
+test('after a 409 the WINNING day is shown ("Saved now:") with its writer line before the next Save, the typing is kept and Save says it replaces it; Save waits for the winner; a failed re-read does not hold Save', async () => {
+  let current: Row[] = [];
+  let gets = 0;
+  let hold = true;
+  let release: (value: Response) => void = () => undefined;
+  fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+    if (String(url).includes('/intake-log') && init?.method === 'POST') {
+      const body = JSON.parse(String(init.body));
+      if (body.corrects_intake_id === undefined) {
+        current = [row('coach-day', TODAY, { intake_before: 'Coach words', written_by: 'staff' })];
+        return Promise.resolve(respond(409, { error: 'This day already has an entry. Reload it and correct it.' }));
+      }
+      return Promise.resolve(respond(200, { day: row('i-2', TODAY, { intake_after: 'Pasta', supersedes_intake_id: 'coach-day' }) }));
+    }
+    if (String(url).includes('/intake-log')) {
+      gets += 1;
+      if (gets === 1) return Promise.resolve(respond(200, { days: [], more: false }));
+      if (hold) return new Promise<Response>((resolve) => { release = resolve; });
+      return Promise.resolve(respond(200, { days: current, more: false }));
+    }
+    return Promise.resolve(respond(200, { entries: [], days: [], doses: [], more: false }));
+  });
+  await ready(<AthleteNutritionLog isAdult />);
+  fireEvent.change(box('intake_after'), { target: { value: 'Pasta' } });
+  await act(async () => { fireEvent.click(firstSave()); });
+  await screen.findByRole('alert');
+  expect((firstSave() as HTMLButtonElement).disabled).toBe(true);
+  hold = false;
+  await act(async () => { release(respond(200, { days: current, more: false })); });
+  const winning = within(await screen.findByTestId('winning-day'));
+  expect(winning.getByText('Saved now:')).toBeTruthy();
+  expect(winning.getByText(`${INTAKE_BOX_LABELS.intake_before}: Coach words`)).toBeTruthy();
+  expect(winning.getByTestId('corrected-by-coach')).toBeTruthy();
+  expect(winning.getByText('Save will replace this with what you typed here.')).toBeTruthy();
+  expect(box('intake_after').value).toBe('Pasta');
+  expect((firstSave() as HTMLButtonElement).disabled).toBe(false);
+});
+
+test('a re-read after a 409 that FAILS leaves Save usable and shows no winner', async () => {
+  let gets = 0;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (String(url).includes('/intake-log') && init?.method === 'POST') return respond(409, { error: 'This day already has an entry. Reload it and correct it.' });
+    if (String(url).includes('/intake-log')) {
+      gets += 1;
+      return gets === 1 ? respond(200, { days: [], more: false }) : respond(500, {});
+    }
+    return respond(200, { entries: [], days: [], doses: [], more: false });
+  });
+  await ready(<AthleteNutritionLog isAdult />);
+  fireEvent.change(box('intake_after'), { target: { value: 'Pasta' } });
+  await act(async () => { fireEvent.click(firstSave()); });
+  await screen.findByRole('alert');
+  await waitFor(() => expect((firstSave() as HTMLButtonElement).disabled).toBe(false));
+  expect(screen.queryByTestId('winning-day')).toBeNull();
+});
+
 test('two taps on Save in one moment send ONE request', async () => {
   const posts: unknown[] = [];
   fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {

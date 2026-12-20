@@ -45,6 +45,7 @@ import {
   correctedByCoachLine,
 } from '@/src/shared/nutritionLogLines';
 
+import { WINNER_LEAD, WINNER_REPLACE_LINE } from '@/src/shared/conflictLines';
 import { RECOVERY_SEEN_BY_CARD_LINE } from '@/src/shared/recoverySeenByLines';
 
 import { useRereadOnReturn } from './useRereadOnReturn';
@@ -253,12 +254,18 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
   const inFlight = useRef(false);
   // A refused save (409: the entry was corrected since this screen read it) re-reads, and the next read re-points the form at the entry that replaced it, typing kept.
   const conflictOn = useRef<string | null>(null);
+  // After a 409 the entry that REPLACED the one being fixed is shown before the next Save and Save waits until it is (App Overwatch 2026-12-19).
+  const [winnerEntry, setWinnerEntry] = useState<Entry | null>(null);
+  const [awaitingWinner, setAwaitingWinner] = useState(false);
   const idPrefix = useId();
 
   const readAgain = useCallback(async (signal: AbortSignal) => {
     const mine = ++newest.current;
     const fail = () => {
-      if (!signal.aborted && mine === newest.current && !loadedOnce.current) setRead({ state: 'failed' });
+      if (signal.aborted || mine !== newest.current) return;
+      if (!loadedOnce.current) setRead({ state: 'failed' });
+      // The re-read after a refused save failed: do not hold Save forever (the refusal's words stay on screen).
+      if (conflictOn.current !== null) setAwaitingWinner(false);
     };
     try {
       const response = await fetch(`${apiBase()}/api/pilot/athlete/supplements`, { method: 'GET', credentials: 'include', signal });
@@ -275,8 +282,11 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
         const fixingId = conflictOn.current;
         const successor = (entries as Entry[]).find((entry) => entry.supersedes_use_id === fixingId) ?? null;
         conflictOn.current = null;
-        if (successor) setFixing(successor);
-        else if (!(entries as Entry[]).some((entry) => entry.use_id === fixingId)) setStaleFix(true);
+        if (successor) {
+          setFixing(successor);
+          setWinnerEntry(successor);
+        } else if (!(entries as Entry[]).some((entry) => entry.use_id === fixingId)) setStaleFix(true);
+        setAwaitingWinner(false);
       }
     } catch {
       fail();
@@ -322,6 +332,8 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
 
   const openAdd = () => {
     conflictOn.current = null;
+    setWinnerEntry(null);
+    setAwaitingWinner(false);
     setStaleFix(false);
     setFixing(null);
     setFields({ pick: '', product: '', dose: '', timing: '', batch: '', startedOn: today, endedOn: '', note: '' });
@@ -330,6 +342,8 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
   };
   const openFix = (entry: Entry) => {
     conflictOn.current = null;
+    setWinnerEntry(null);
+    setAwaitingWinner(false);
     setStaleFix(false);
     setFixing(entry);
     setFields(fieldsOf(entry));
@@ -338,6 +352,8 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
   };
   const closeForm = () => {
     conflictOn.current = null;
+    setWinnerEntry(null);
+    setAwaitingWinner(false);
     setStaleFix(false);
     setFixing(null);
     setFields(null);
@@ -356,7 +372,7 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
   };
 
   const save = async () => {
-    if (!fields || inFlight.current || staleFix) return;
+    if (!fields || inFlight.current || staleFix || awaitingWinner) return;
     inFlight.current = true;
     setSaving(true);
     setSaveError('');
@@ -388,17 +404,21 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
         });
         setFixing(null);
         setFields(null);
+        setWinnerEntry(null);
         setSavedLine(SAVED_LINE);
       } else if (response.ok) {
         // Saved, but the answer cannot be read here: say saved and read again, never "couldn't save" (a retry would write a second entry).
         setFixing(null);
         setFields(null);
+        setWinnerEntry(null);
         setSavedLine(SAVED_LINE);
         readNow();
       } else {
         setSaveError(typeof payload?.error === 'string' && payload.error !== '' ? payload.error : SAVE_FAILED_LINE);
         if (response.status === 409 && fixing) {
           conflictOn.current = fixing.use_id;
+          setWinnerEntry(null);
+          setAwaitingWinner(true);
           readNow();
         }
       }
@@ -412,6 +432,13 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
 
   const form = fields ? (
     <div className="space-y-[var(--s4)]" data-testid="supplement-form">
+      {winnerEntry ? (
+        <div className="space-y-[var(--s2)]" data-testid="winning-entry">
+          <p className="t-label">{WINNER_LEAD}</p>
+          <Words words={winnerEntry} chart={chart} />
+          <p className="t-data">{WINNER_REPLACE_LINE}</p>
+        </div>
+      ) : null}
       {chart.state === 'ready' && rows.length > 0 ? (
         <div className="space-y-[var(--s2)]">
           <label className="t-label block" htmlFor={`${idPrefix}-pick`}>{PICK_LABEL}</label>
@@ -464,7 +491,7 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
         <textarea id={`${idPrefix}-note`} value={fields.note} onChange={(event) => set({ note: event.target.value })} maxLength={SUPPLEMENT_NOTE_MAX} rows={2} className="input input--kiosk" />
       </div>
       <div className="flex gap-[var(--s3)]">
-        <button type="button" onClick={() => void save()} disabled={saving || staleFix} className="btn btn--kiosk disabled:opacity-50 disabled:grayscale">
+        <button type="button" onClick={() => void save()} disabled={saving || staleFix || awaitingWinner} className="btn btn--kiosk disabled:opacity-50 disabled:grayscale">
           {saving ? SAVING_LABEL : SAVE_LABEL}
         </button>
         <button type="button" onClick={closeForm} disabled={saving} className="btn btn--kiosk btn--ghost disabled:opacity-50">{CANCEL_LABEL}</button>

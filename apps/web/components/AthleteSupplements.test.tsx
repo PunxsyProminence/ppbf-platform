@@ -238,6 +238,37 @@ test('a refused save shows the server\'s words and keeps what was typed', async 
   expect(field(BATCH_LABEL).value).toBe('B-77');
 });
 
+test('after a 409 the entry that REPLACED the one being fixed is shown ("Saved now:") with its writer line before the next Save; Save waits for it; the typing is kept', async () => {
+  let current: Entry[] = [entry('u-1', { dose_text: '3 g' })];
+  let release: (value: Response) => void = () => undefined;
+  let held = false;
+  fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+    const u = String(url);
+    if (init?.method === 'POST') {
+      current = [entry('u-2', { product: 'Coach product', dose_text: '4 g', supersedes_use_id: 'u-1', written_by: 'staff' })];
+      held = true;
+      return Promise.resolve(respond(409, { error: 'This entry was already corrected. Reload it and correct the newest one.' }));
+    }
+    if (u.includes('/nutrition-information')) return Promise.resolve(respond(200, CHART));
+    if (held) return new Promise<Response>((resolve) => { release = resolve; });
+    return Promise.resolve(respond(200, { entries: current, more: false }));
+  });
+  await ready();
+  fireEvent.click(screen.getByRole('button', { name: 'Fix' }));
+  fireEvent.change(field(DOSE_LABEL), { target: { value: '5 g' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: SAVE_LABEL })); });
+  await screen.findByRole('alert');
+  expect((screen.getByRole('button', { name: SAVE_LABEL }) as HTMLButtonElement).disabled).toBe(true);
+  await act(async () => { release(respond(200, { entries: current, more: false })); });
+  const winning = within(await screen.findByTestId('winning-entry'));
+  expect(winning.getByText('Saved now:')).toBeTruthy();
+  expect(winning.getByText(`${PRODUCT_LABEL}: Coach product`)).toBeTruthy();
+  expect(winning.getByText(`${DOSE_LABEL}: 4 g`)).toBeTruthy();
+  expect(winning.getByText('Save will replace this with what you typed here.')).toBeTruthy();
+  expect(field(DOSE_LABEL).value).toBe('5 g');
+  expect((screen.getByRole('button', { name: SAVE_LABEL }) as HTMLButtonElement).disabled).toBe(false);
+});
+
 test('409 on a Fix of an entry since replaced: the form is re-pointed at the entry that replaced it, the typing kept, and the next Save corrects THAT one', async () => {
   let current: Entry[] = [entry('u-1', { dose_text: '3 g' })];
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
