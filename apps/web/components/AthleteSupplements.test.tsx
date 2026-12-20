@@ -264,6 +264,7 @@ test('after a 409 the entry that REPLACED the one being fixed is shown ("Saved n
   expect(winning.getByText('Saved now:')).toBeTruthy();
   expect(winning.getByText(`${PRODUCT_LABEL}: Coach product`)).toBeTruthy();
   expect(winning.getByText(`${DOSE_LABEL}: 4 g`)).toBeTruthy();
+  expect(winning.getByTestId('corrected-by-coach').textContent).toMatch(/^Corrected by your coach on /);
   expect(winning.getByText('Save will replace this with what you typed here.')).toBeTruthy();
   expect(field(DOSE_LABEL).value).toBe('5 g');
   expect((screen.getByRole('button', { name: SAVE_LABEL }) as HTMLButtonElement).disabled).toBe(false);

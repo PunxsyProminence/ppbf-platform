@@ -435,6 +435,9 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
       {winnerEntry ? (
         <div className="space-y-[var(--s2)]" data-testid="winning-entry">
           <p className="t-label">{WINNER_LEAD}</p>
+          {winnerEntry.written_by === 'staff' ? (
+            <p className="t-label" data-testid="corrected-by-coach">{correctedByCoachLine(dateLine(gymDayIso(new Date(winnerEntry.written_at)) ?? ''))}</p>
+          ) : null}
           <Words words={winnerEntry} chart={chart} />
           <p className="t-data">{WINNER_REPLACE_LINE}</p>
         </div>
