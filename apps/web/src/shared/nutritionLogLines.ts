@@ -84,6 +84,22 @@ export const SUPPLEMENTS_LOAD_FAILED_LINE = 'Couldn\'t load your supplements.';
 /** PROPOSED (lane B finding): said when the entry being fixed was changed again and can no longer be found to correct: the typed words stay on screen, Save is off, and the athlete closes the form and presses Fix on the entry as it shows now. */
 export const ENTRY_CHANGED_AGAIN_LINE = 'This entry changed again. Close this and press Fix on it as it shows now. What you typed stays here until you close it.';
 
+// ---- The "Learn more" part of the card (NUTRI-1 PR 9, lane S2c screen; NUTRI1_PLAN 4.3). Library text only. PLAN = the plan's own name; PROPOSED = approved by App Overwatch 2026-12-19 for Jason's staging look. ----
+
+/** PLAN (4.3): the part's name, as the fold button; PROPOSED: "Hide" when open. Collapsed by default, aria-expanded (the app's other fold buttons do the same). */
+export const LEARN_MORE_LABEL = 'Learn more';
+export const LEARN_MORE_HIDE_LABEL = 'Hide';
+
+/** PROPOSED: headings the data does not carry. The readings' headings and sources come as stored. */
+export const CHART_HEADING = 'Long Road supplement chart';
+export const ANTI_DOPING_HEADING = 'Contamination and anti-doping';
+
+/** PROPOSED (App Overwatch S1 approval): any part of the library text that cannot be read, said for every reason; the reason code is never shown. */
+export const SECTION_UNAVAILABLE_LINE = 'This section isn\'t available right now.';
+
+/** PLAN/PROPOSED: a source named as "Source: <as stored>". */
+export const sourceLine = (source: string): string => `Source: ${source}`;
+
 // ---- The "Numbers" under a food day (NUTRI-2 N2-11a, lane S3a; NUTRI2_PLAN 4.4). PROPOSED (App Overwatch 2026-12-19). The units are the units the route stores and validates:
 // athleteIntakeAmounts.ts IntakeAmountValues, energy_kcal (kcal), protein_g, carbohydrate_g, fat_g (g, one decimal) and fluid_ml (ml). ----
 
