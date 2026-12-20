@@ -179,6 +179,24 @@ test('an answer about ANOTHER entry is not shown under this one: it is treated a
   expect(onRefused).toHaveBeenCalledWith('', true);
 });
 
+test('Save is released when the re-read asked for at the 409 has FINISHED, even if it failed or found the same dose: no winner is shown, the 409 words stay, and Save works again (lane B/A nit on #2893)', async () => {
+  fetchMock.mockImplementation(async () => respond(409, { error: 'This entry changed. Read it again.' }));
+  const onRefused = jest.fn();
+  const same = dose({ dose_id: 'd-same', amount: 3 });
+  const view = render(<AthleteDoseAmount useId="u-1" longRoadPick="Creatine monohydrate" isAdult dose={same} readTick={0} onSaved={jest.fn()} onRefused={onRefused} />);
+  fireEvent.click(screen.getByRole('button', { name: /dose amount/i }));
+  fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '4' } });
+  pick('Unit', 'g');
+  pick('Per', 'day');
+  await act(async () => { fireEvent.click(save()); });
+  expect(save().disabled).toBe(true);
+  // The re-read finished (the caller bumps the tick) and the dose is the same one (or the read failed): Save is back, nothing claims a winner.
+  view.rerender(<AthleteDoseAmount useId="u-1" longRoadPick="Creatine monohydrate" isAdult dose={same} readTick={1} onSaved={jest.fn()} onRefused={onRefused} />);
+  expect(save().disabled).toBe(false);
+  expect(screen.queryByTestId('dose-saved-now')).toBeNull();
+  expect((screen.getByLabelText('Amount') as HTMLInputElement).value).toBe('4');
+});
+
 test('after a 409 the SAVED dose is shown ("Saved now:") before the next Save, which waits until it has changed on screen, with the typing kept and a line saying Save replaces it', async () => {
   fetchMock.mockImplementation(async () => respond(409, { error: 'This entry changed. Read it again.' }));
   const onSaved = jest.fn();
@@ -197,6 +215,8 @@ test('after a 409 the SAVED dose is shown ("Saved now:") before the next Save, w
   // The caller has read the lists again and the winner (a coach's dose) arrives as the dose in force.
   view.rerender(<AthleteDoseAmount useId="u-1" longRoadPick="Creatine monohydrate" isAdult dose={dose({ dose_id: 'd-winner', amount: 6, written_by: 'staff' })} onSaved={onSaved} onRefused={onRefused} />);
   expect(screen.getByTestId('dose-saved-now').textContent).toBe('Saved now:');
+  // The winner and its lead are one live region (a screen reader announces what Save is held for).
+  expect(screen.getByTestId('dose-saved-now-block').getAttribute('role')).toBe('status');
   expect(screen.getByText('Dose amount: 6 g per day')).toBeTruthy();
   expect(screen.getByTestId('corrected-by-coach')).toBeTruthy();
   expect(screen.getByText('Save will replace this with what you typed here.')).toBeTruthy();

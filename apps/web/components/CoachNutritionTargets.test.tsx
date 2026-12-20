@@ -171,6 +171,20 @@ test('".5" and "5." are numbers (one parse for every number box) in a target and
   expect(posts[1]).toMatchObject({ min_hours: 7.5, max_hours: '9,5' });
 });
 
+test('the section-level "Saved." is cleared by the next interaction (a click or typing), so it never sits beside a later error or an old row', async () => {
+  serve(plan());
+  await show();
+  fireEvent.click(kindBox('fat_g_kg_day').getByRole('button', { name: /^Set target/ }));
+  const form = within(screen.getByTestId('coach-target-form-fat_g_kg_day'));
+  fireEvent.change(form.getByLabelText('Minimum'), { target: { value: '1' } });
+  fireEvent.change(form.getByLabelText('Reason (required)'), { target: { value: 'r' } });
+  const save = form.getAllByRole('button', { name: 'Set target' }).find((button) => !button.className.includes('ghost')) as HTMLButtonElement;
+  await act(async () => { fireEvent.click(save); });
+  expect((await screen.findByTestId('coach-targets-saved')).textContent).toBe('Saved.');
+  fireEvent.click(kindBox('protein_g_kg_day').getByRole('button', { name: /^Set target/ }));
+  expect(screen.queryByTestId('coach-targets-saved')).toBeNull();
+});
+
 test('the five Set target buttons are told apart by their accessible names (the kind is in the name)', async () => {
   serve(plan());
   await show();

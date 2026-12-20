@@ -476,7 +476,7 @@ export default function CoachNutritionTargets({ athleteId, athleteName }: { athl
   const [savedLine, setSavedLine] = useState('');
   const done = useCallback(() => { setSavedLine(COACH_SAVED_LINE); reload(); }, [reload]);
   return (
-    <section aria-labelledby="coach-targets-heading" className="md:col-span-2 mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]" data-testid="coach-targets-section">
+    <section onClickCapture={() => { if (savedLine !== '') setSavedLine(''); }} onInputCapture={() => { if (savedLine !== '') setSavedLine(''); }} aria-labelledby="coach-targets-heading" className="md:col-span-2 mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]" data-testid="coach-targets-section">
       <h3 id="coach-targets-heading" className="t-eyebrow">{coachTargetsTitle(athleteName)}</h3>
       {savedLine !== '' ? <p className="t-muted" role="status" data-testid="coach-targets-saved">{savedLine}</p> : null}
       {read.status === 'loading' ? <p className="t-muted">Loading the targets...</p> : null}

@@ -193,6 +193,8 @@ test('after a 409 the WINNING numbers are shown ("Saved now:") with their writer
   fireEvent.change(box('protein_g'), { target: { value: '90' } });
   await act(async () => { fireEvent.click(save()); });
   const shown = await screen.findByTestId('winning-numbers');
+  // A live region, so a screen reader announces the winner Save is held for (lane A).
+  expect(shown.getAttribute('role')).toBe('status');
   const winning = within(shown);
   expect(winning.getByText('Saved now:')).toBeTruthy();
   expect(winning.getByText(`${NUMBER_BOX_LABELS.energy_kcal}: 2400`)).toBeTruthy();

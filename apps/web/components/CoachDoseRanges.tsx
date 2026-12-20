@@ -36,6 +36,7 @@ import {
   doseRangeAisAdultLine,
   doseRangeAisYouthLine,
   doseRangeChangedByLine,
+  doseRangeExistingLine,
   doseRangeReasonLine,
   doseRangeSetByLine,
   doseRangeWords,
@@ -150,6 +151,8 @@ function Editor({ editing, reading, chart, athleteId, onDone, onCancel }: { edit
   const clearing = editing.mode === 'clear';
   const chartRow = chart.state === 'ready' && pick !== '' ? chart.rows.find((row) => norm(row.supplement) === norm(pick)) ?? null : null;
   const caffeine = norm(pick).includes('caffeine');
+  // Picking a supplement that already has a range in force: say so (Save would replace it; the form is not filled from it).
+  const existingForPick = pick !== '' ? reading.ranges.find((candidate) => norm(candidate.long_road_pick) === norm(pick)) ?? null : null;
   const canSave = pick !== '' && reason.trim() !== '' && (clearing || (low.trim() !== '' && high.trim() !== '' && unit !== '' && per !== ''));
 
   const save = async () => {
@@ -210,6 +213,7 @@ function Editor({ editing, reading, chart, athleteId, onDone, onCancel }: { edit
           </select>
         </div>
       )}
+      {editing.mode === 'set' && existingForPick ? <p className="t-body" data-testid="coach-dose-range-existing">{doseRangeExistingLine(words(existingForPick))}</p> : null}
       {chartRow ? (
         <div className="space-y-[var(--s1)]" data-testid="coach-dose-range-reference">
           <p className="t-label">{DOSE_RANGE_ADULT_REFERENCE_LINE}</p>
@@ -290,7 +294,7 @@ export default function CoachDoseRanges({ athleteId, athleteName }: { athleteId:
 
   const reading = result?.kind === 'ok' ? result.reading : null;
   return (
-    <section aria-labelledby="coach-dose-ranges-heading" className="md:col-span-2 mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]" data-testid="coach-dose-ranges-section">
+    <section onClickCapture={() => { if (savedLine !== '') setSavedLine(''); }} onInputCapture={() => { if (savedLine !== '') setSavedLine(''); }} aria-labelledby="coach-dose-ranges-heading" className="md:col-span-2 mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]" data-testid="coach-dose-ranges-section">
       <h3 id="coach-dose-ranges-heading" className="t-eyebrow">{coachDoseRangesTitle(athleteName)}</h3>
       {savedLine !== '' ? <p className="t-muted" role="status" data-testid="coach-dose-ranges-saved">{savedLine}</p> : null}
       {result === null ? <p className="t-muted">Loading the dose ranges...</p> : null}

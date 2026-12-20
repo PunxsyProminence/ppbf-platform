@@ -356,7 +356,7 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
   const form = (
     <div className="space-y-[var(--s4)]">
       {winnerDay ? (
-        <div className="space-y-[var(--s2)]" data-testid="winning-day">
+        <div className="space-y-[var(--s2)]" role="status" data-testid="winning-day">
           <p className="t-label">{WINNER_LEAD}</p>
           <SavedDay key={winnerDay.intake_id} day={winnerDay} />
           <p className="t-data">{WINNER_REPLACE_LINE}</p>

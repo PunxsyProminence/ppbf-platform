@@ -252,6 +252,8 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
   // The entry being fixed was changed again and can no longer be found to correct (a 409 whose re-read shows nothing that replaced it directly).
   const [staleFix, setStaleFix] = useState(false);
   // The dose AMOUNTS (N2-11a, S3b): their own route and read, keyed by entry. Never shown in part: a failed read says so and offers no amount form over unseen doses.
+  // Counts every finished read of the doses (landed or failed): the dose form waits for the winner after a 409 only until the re-read it asked for has finished (#2893 nit).
+  const [doseReadTick, setDoseReadTick] = useState(0);
   const [doses, setDoses] = useState<{ readonly state: 'loading' } | { readonly state: 'failed' } | { readonly state: 'ready'; readonly byUse: ReadonlyMap<string, Dose> }>({ state: 'loading' });
   const newestDoses = useRef(0);
   const newest = useRef(0);
@@ -322,7 +324,9 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
   const readDoses = useCallback(async (signal: AbortSignal) => {
     const mine = ++newestDoses.current;
     const fail = () => {
-      if (!signal.aborted && mine === newestDoses.current) setDoses((shown) => (shown.state === 'ready' ? shown : { state: 'failed' }));
+      if (signal.aborted || mine !== newestDoses.current) return;
+      setDoses((shown) => (shown.state === 'ready' ? shown : { state: 'failed' }));
+      setDoseReadTick((n) => n + 1);
     };
     try {
       const response = await fetch(`${apiBase()}/api/pilot/athlete/supplement-doses`, { method: 'GET', credentials: 'include', signal });
@@ -334,6 +338,7 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
       const parsed = payload.doses.map(asDose);
       if (parsed.some((dose) => dose === null)) return fail();
       setDoses({ state: 'ready', byUse: new Map((parsed as Dose[]).map((dose) => [dose.use_id, dose])) });
+      setDoseReadTick((n) => n + 1);
     } catch {
       fail();
     }
@@ -462,7 +467,7 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
   const form = fields ? (
     <div className="space-y-[var(--s4)]" data-testid="supplement-form">
       {winnerEntry ? (
-        <div className="space-y-[var(--s2)]" data-testid="winning-entry">
+        <div className="space-y-[var(--s2)]" role="status" data-testid="winning-entry">
           <p className="t-label">{WINNER_LEAD}</p>
           {winnerEntry.written_by === 'staff' ? (
             <p className="t-label" data-testid="corrected-by-coach">{correctedByCoachLine(dateLine(gymDayIso(new Date(winnerEntry.written_at)) ?? ''))}</p>
@@ -560,6 +565,7 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
                       longRoadPick={entry.long_road_pick}
                       isAdult={isAdult}
                       dose={doses.byUse.get(entry.use_id) ?? null}
+                      readTick={doseReadTick}
                       onSaved={(saved) => {
                         setSaveError('');
                         setDoses((shown) => (shown.state === 'ready' ? { state: 'ready', byUse: new Map(shown.byUse).set(saved.use_id, saved) } : shown));
