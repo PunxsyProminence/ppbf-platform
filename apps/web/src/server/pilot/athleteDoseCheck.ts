@@ -1,7 +1,7 @@
 import { isMinor } from '@/src/lib/minorAge';
 
 import { summarizeBodyMass, BODY_MASS_WINDOW_DAYS } from './athleteBodyMass';
-import type { DoseAmountRow } from './athleteDoseAmounts';
+import type { DoseAmountBase } from './athleteDoseAmounts';
 import { type DoseRangeRow, readDoseRangesInForce } from './athleteDoseRanges';
 import { query } from './db';
 import {
@@ -62,7 +62,7 @@ export interface DoseCheckView {
   line: string;
 }
 
-export interface CheckedDose extends DoseAmountRow {
+export interface CheckedDose extends DoseAmountBase {
   check: DoseCheckView;
 }
 
@@ -125,7 +125,7 @@ function viewOf(check: DoseCheck, reference: DoseReference): DoseCheckView {
 }
 
 export interface DoseCheckInput {
-  readonly dose: Pick<DoseAmountRow, 'amount' | 'unit' | 'per' | 'split' | 'typed_for_use_id'>;
+  readonly dose: Pick<DoseAmountBase, 'amount' | 'unit' | 'per' | 'split' | 'typed_for_use_id'>;
   readonly use: { readonly long_road_pick: string | null; readonly started_on: string | null; readonly ended_on: string | null } | null;
   readonly isAdult: boolean;
   /** The latest weigh-in INSIDE the 7-day window, in kg, or null. */
@@ -165,7 +165,7 @@ const DAY_MS = 86_400_000;
 export async function withDoseChecks(
   organizationId: string,
   athleteId: string,
-  doses: readonly DoseAmountRow[],
+  doses: readonly DoseAmountBase[],
   now: Date = new Date(),
 ): Promise<{ doses: CheckedDose[]; long_road: LongRoadReading | null }> {
   if (doses.length === 0) return { doses: [], long_road: null };
@@ -222,7 +222,7 @@ export async function withDoseChecks(
 export async function withDoseChecksSoft(
   organizationId: string,
   athleteId: string,
-  doses: readonly DoseAmountRow[],
+  doses: readonly DoseAmountBase[],
   now: Date = new Date(),
 ): Promise<{ doses: CheckedDose[]; long_road: LongRoadReading | null }> {
   try {
