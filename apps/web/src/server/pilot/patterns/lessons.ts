@@ -574,9 +574,21 @@ export function evaluateValidatedAthleteLesson(
 
       // No boundary, no comparison: singleCase stays null (see inPhase above).
       if (Number.isFinite(boundaryMs)) {
-        // Straddling attempts (above) are in neither series, and are reported.
+        // Straddling attempts (above) are in neither series, and neither is a
+        // session under way when the intervention began (D25: decided by AI
+        // on 2026-12-20 under Jason's overnight delegation, awaiting his
+        // confirmation; ChatGPT review). The series counts one point per
+        // session (drift.ts buildSessionRateSeries), so a session with
+        // readings on both sides would be a point in each phase. Left out of
+        // both, it can only make a comparison abstain, never pass. Every
+        // straddling attempt is in such a session; transfer, retention and
+        // regression are unchanged by this rule.
+        const preSessions = new Set(preAdmission.admitted.map((reading) => reading.sessionId));
+        const splitSessions = new Set(
+          postAdmission.admitted.map((reading) => reading.sessionId).filter((sessionId) => preSessions.has(sessionId)),
+        );
         const oneSide = (readings: readonly BehaviourObservation[]): BehaviourObservation[] => readings.filter((reading) => {
-          if (!straddling.has(episodeKeyOf(reading))) return true;
+          if (!straddling.has(episodeKeyOf(reading)) && !splitSessions.has(reading.sessionId)) return true;
           excluded.push(outsidePhase(reading));
           return false;
         });

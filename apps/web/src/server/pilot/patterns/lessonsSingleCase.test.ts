@@ -451,6 +451,21 @@ describe('the intervention start divides the two phases, on both sides (M2)', ()
     expect(result.blockers).toContain('POST_INTERVENTION_REGRESSION');
   });
 
+  test('a session under way when the intervention began counts in neither phase (D25, decided by AI, awaiting Jason)', () => {
+    const pre = steadyBaseline.filter((reading) => reading.sessionId !== 'session-pre-4' && reading.sessionId !== 'session-pre-5');
+    const post = postObservations.slice(0, 3);
+    // Two different reps of one session, one before the start and one after:
+    // the session is the unit the series counts, so it may not be a point on
+    // both sides.
+    const repBefore = { ...observation('shared-1', 'session-shared', '2026-05-31T23:00:00.000Z', 'occurrence'), opportunityKey: 'rep-1' };
+    const repAfter = { ...observation('shared-2', 'session-shared', '2026-06-01T01:00:00.000Z', 'counterexample'), opportunityKey: 'rep-2' };
+    const result = evaluateWith([...pre, repBefore], [...post, repAfter]);
+
+    expect(outsidePhase(result)).toEqual(['shared-1', 'shared-2']);
+    expect(result.blockers).toContain('SCD_PHASE_TOO_SHORT');
+    expect(result.eligible).toBe(false);
+  });
+
   test('a start nobody can place: no comparison is made, and the lesson is refused', () => {
     const result = evaluateWith(steadyBaseline, postObservations, {
       intervention: { ...intervention, startedAt: 'not a date' },
