@@ -386,7 +386,13 @@ export function conservativeDualCriterion(
   const none = { pointsBeyondBothLines: 0, afterPoints: after.length, pValue: null, immediacy: null };
   // The screen compares the last three baseline points with the earlier ones,
   // so a baseline shorter than four cannot be screened at all.
-  if (baseline.length < Math.max(rule.baselinePoints, 4) || after.length < rule.afterPoints) {
+  // The immediacy rule compares the last and first `immediacyFirstPoints`
+  // points: a phase with fewer is too few, never a quietly smaller check
+  // (ChatGPT review F8, 2026-12-20).
+  if (
+    baseline.length < Math.max(rule.baselinePoints, 4, rule.immediacyFirstPoints)
+    || after.length < Math.max(rule.afterPoints, rule.immediacyFirstPoints)
+  ) {
     return Object.freeze({ verdict: 'too_few_points' as const, ...none, baselineTrendNap: null });
   }
   const trendNap = nonoverlapOfAllPairs(baseline.slice(0, -3), baseline.slice(-3), direction).nap;

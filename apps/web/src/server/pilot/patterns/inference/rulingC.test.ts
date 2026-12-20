@@ -176,6 +176,32 @@ describe('ruling C: both tests must agree', () => {
     expect(() => assertDualCriterionRule(cdc)).not.toThrow();
   });
 
+  test('a rule asking for more immediacy points than a phase has is too few points, not a smaller check (review F8)', () => {
+    // Six immediacy points asked for, five on each side: the check must not
+    // quietly shrink to five.
+    const wantsSix = { ...cdc, immediacyFirstPoints: 6 };
+    const result = assessRulingC({ baseline, treatment: dropped, direction: 'decrease' }, scd, wantsSix);
+    expect(result.singleCase.verdict).toBe('effect_supported');
+    expect(result.dualCriterion.verdict).toBe('too_few_points');
+    expect(result.verdict).toBe('insufficient_evidence');
+    expect(result.reasons).toEqual(['CDC_TOO_FEW_POINTS']);
+    // With six points a side the same rule can run.
+    const six = assessRulingC(
+      { baseline: [...baseline, 1], treatment: [...dropped, 0.25], direction: 'decrease' },
+      scd,
+      wantsSix,
+    );
+    expect(six.dualCriterion.verdict).not.toBe('too_few_points');
+    // Enough after the lesson is not enough: the baseline side needs them too.
+    const shortBaseline = assessRulingC(
+      { baseline, treatment: [...dropped, 0.25], direction: 'decrease' },
+      scd,
+      wantsSix,
+    );
+    expect(shortBaseline.dualCriterion.verdict).toBe('too_few_points');
+    expect(shortBaseline.verdict).toBe('insufficient_evidence');
+  });
+
   test('on 2,000 seeded random series, an effect is claimed exactly when both tests claim one', () => {
     // A small deterministic generator, so a failure names a reproducible case.
     let state = 20261220;
