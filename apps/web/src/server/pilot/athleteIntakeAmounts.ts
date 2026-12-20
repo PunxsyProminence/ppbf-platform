@@ -53,12 +53,24 @@ export interface IntakeAmountValues {
   fluid_ml: number | null;
 }
 
-export interface IntakeAmountRow extends IntakeAmountValues {
+/** The row as the table holds it: no athlete_version (that is a derived read, below). */
+export interface IntakeAmountBase extends IntakeAmountValues {
   amount_id: string;
   logged_on: string;
   supersedes_amount_id: string | null;
   written_by: 'athlete' | 'staff';
   written_at: string;
+}
+
+/** The athlete's own earlier numbers behind a coach's correction ("See what you wrote", docs/current/NUTRI2_PLAN.md 2.7): the row, its numbers and when the athlete wrote them. */
+export interface IntakeAmountVersion extends IntakeAmountValues {
+  amount_id: string;
+  written_at: string;
+}
+
+/** What the screens read: the row, plus (only when staff wrote it) the athlete's own latest earlier version from the same chain, else null. */
+export interface IntakeAmountRow extends IntakeAmountBase {
+  athlete_version: IntakeAmountVersion | null;
 }
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -126,12 +138,73 @@ const COLUMNS = `i.amount_id, i.logged_on::text as logged_on, i.energy_kcal, i.p
   i.created_at as written_at`;
 const WRITER_JOIN = `left join pilot.accounts w on w.organization_id = i.organization_id and w.account_id = i.created_by_account_id`;
 
-/** The athlete's days, the current row of each (nothing replaces it), newest day first. */
-export async function listIntakeAmountDays(
+/**
+ * For each row a STAFF member wrote, the athlete's own latest earlier version in its supersedes_amount_id chain (docs/current/NUTRI2_PLAN.md 2.7, "See what you wrote");
+ * null when staff wrote the first row too, and null for every row the athlete wrote (no query then). One query per list, however many rows. A row whose writer account cannot
+ * be found reads 'staff' (the safe side, as written_by does) and so also gets its earlier athlete version. Its own module, not athleteNutritionLogs.ts (this module imports
+ * nothing from that one; the same rule, written again for these numbers).
+ */
+async function withAthleteVersions(rows: IntakeAmountBase[], organizationId: string, athleteId: string): Promise<IntakeAmountRow[]> {
+  const staffIds = rows.filter((row) => row.written_by === 'staff').map((row) => row.amount_id);
+  const versions = new Map<string, IntakeAmountVersion>();
+  if (staffIds.length > 0) {
+    const found = await query<IntakeAmountBase & { start_id: string }>(
+      `with recursive chain(start_id, cur_id, depth) as (
+         select i.amount_id, i.supersedes_amount_id, 1
+           from pilot.athlete_intake_amounts i
+          where i.organization_id = $1 and i.athlete_id = $2 and i.amount_id = any($3::text[])
+         union all
+         select c.start_id, p.supersedes_amount_id, c.depth + 1
+           from chain c
+           join pilot.athlete_intake_amounts p on p.organization_id = $1 and p.athlete_id = $2 and p.amount_id = c.cur_id
+       )
+       select distinct on (c.start_id) c.start_id, ${COLUMNS}
+         from chain c
+         join pilot.athlete_intake_amounts i on i.organization_id = $1 and i.athlete_id = $2 and i.amount_id = c.cur_id
+         ${WRITER_JOIN}
+        where w.athlete_id is not distinct from i.athlete_id
+        order by c.start_id, c.depth`,
+      [organizationId, athleteId, staffIds],
+    );
+    for (const row of found) {
+      versions.set(row.start_id, {
+        amount_id: row.amount_id, energy_kcal: row.energy_kcal, protein_g: row.protein_g, carbohydrate_g: row.carbohydrate_g,
+        fat_g: row.fat_g, fluid_ml: row.fluid_ml, written_at: row.written_at,
+      });
+    }
+  }
+  return rows.map((row) => ({ ...row, athlete_version: row.written_by === 'staff' ? versions.get(row.amount_id) ?? null : null }));
+}
+
+/**
+ * For a row that was just SAVED: the same shape the reader gives, but never an error. The save has committed; a failed derived read must not come back as a 500 (the client
+ * would send it again and write a second correction: the rule of withAthleteVersionSoft in athleteNutritionLogs.ts). On failure the row comes back with athlete_version null and
+ * the failure is logged with ids only (the error's name, never its message).
+ */
+async function withAthleteVersionSoft(organizationId: string, athleteId: string, saved: IntakeAmountBase): Promise<IntakeAmountRow> {
+  try {
+    return (await withAthleteVersions([saved], organizationId, athleteId))[0];
+  } catch (error) {
+    console.error('athlete version read failed after a save', { kind: 'intake_amount', organization_id: organizationId, athlete_id: athleteId, error: error instanceof Error ? error.name : 'unknown' });
+    return { ...saved, athlete_version: null };
+  }
+}
+
+/** The athlete's days with the athlete's own earlier version behind each staff correction: what the athlete's and the coach's screens read. */
+export async function listIntakeAmountDaysWithVersions(
   organizationId: string,
   athleteId: string,
 ): Promise<{ days: IntakeAmountRow[]; more: boolean }> {
-  const rows = await query<IntakeAmountRow>(
+  const list = await listIntakeAmountDays(organizationId, athleteId);
+  return { days: await withAthleteVersions(list.days, organizationId, athleteId), more: list.more };
+}
+
+/** The athlete's days, the current row of each (nothing replaces it), newest day first. Without athlete_version: the rules module reads this and needs no versions. */
+export async function listIntakeAmountDays(
+  organizationId: string,
+  athleteId: string,
+): Promise<{ days: IntakeAmountBase[]; more: boolean }> {
+  const rows = await query<IntakeAmountBase>(
     `select ${COLUMNS}
        from pilot.athlete_intake_amounts i
        ${WRITER_JOIN}
@@ -172,7 +245,7 @@ async function writeIntakeAmounts(
   correctsAmountId: string | null,
   values: IntakeAmountValues,
   now: Date,
-): Promise<IntakeAmountRow> {
+): Promise<IntakeAmountBase> {
   const organizationId = actor.organizationId;
   const amountId = randomUUID();
   return withTransaction(async (client: PoolClient) => {
@@ -212,7 +285,7 @@ async function writeIntakeAmounts(
       if (isUniqueViolation(error, 'idx_athlete_intake_amounts_successor')) throw staleDay();
       throw error;
     }
-    const saved = await client.query<IntakeAmountRow>(
+    const saved = await client.query<IntakeAmountBase>(
       `select ${COLUMNS}
          from pilot.athlete_intake_amounts i
          ${WRITER_JOIN}
@@ -236,14 +309,14 @@ async function writeIntakeAmounts(
 }
 
 /** The athlete's own save: today's first row, or a correction of one of their own days. The athlete id is the one the route bound from the sign-in. */
-export function saveOwnIntakeAmounts(
+export async function saveOwnIntakeAmounts(
   actor: ActorIdentity,
   athleteId: string,
   correctsAmountId: string | null,
   values: IntakeAmountValues,
   now: Date = new Date(),
 ): Promise<IntakeAmountRow> {
-  return writeIntakeAmounts(actor, athleteId, correctsAmountId, values, now);
+  return withAthleteVersionSoft(actor.organizationId, athleteId, await writeIntakeAmounts(actor, athleteId, correctsAmountId, values, now));
 }
 
 /** The account that wrote each of these rows, for the COACH reader's writer names only (coachWriterNames.ts); never returned to a client. */
@@ -262,7 +335,7 @@ export async function listIntakeAmountDaysAsStaff(
   athleteId: string,
 ): Promise<{ days: IntakeAmountRow[]; more: boolean }> {
   await assertTargetAccess(actor, athleteId);
-  return listIntakeAmountDays(actor.organizationId, athleteId);
+  return listIntakeAmountDaysWithVersions(actor.organizationId, athleteId);
 }
 
 /**
@@ -282,5 +355,5 @@ export async function correctIntakeAmountsAsCoach(
   if (correctsAmountId === null) {
     throw new ValidationError('A coach corrects an existing day; name it with corrects_amount_id.', 'ATHLETE_INTAKE_AMOUNT_INVALID');
   }
-  return writeIntakeAmounts(actor, athleteId, correctsAmountId, values, now);
+  return withAthleteVersionSoft(actor.organizationId, athleteId, await writeIntakeAmounts(actor, athleteId, correctsAmountId, values, now));
 }
