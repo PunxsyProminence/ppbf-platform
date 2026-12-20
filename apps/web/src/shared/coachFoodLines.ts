@@ -15,6 +15,8 @@ export const COACH_OLDER_NOT_SHOWN = 'Older entries are not shown here.';
 /** Who wrote the row the coach is reading. Plan 2.7 says "Corrected by <name> on <date>"; the coach readers return no name yet, so it says "a coach" (App Overwatch S4 C1; the name is a PENDING follow-up). */
 export const WRITTEN_BY_THE_ATHLETE = 'Written by the athlete';
 export const correctedByACoachLine = (date: string): string => `Corrected by a coach on ${date}`;
+/** Plan 2.7: "Corrected by <name> on <date>" when the server named the writer (written_by_name), else the unnamed form above. */
+export const correctedByLine = (name: string | null, date: string): string => (name ? `Corrected by ${name} on ${date}` : correctedByACoachLine(date));
 
 /** PROPOSED: the athlete's own earlier words under a coach's correction. */
 export const seeWhatAthleteWroteLabel = (name: string): string => `See what ${name} wrote`;

@@ -221,6 +221,31 @@ test('more than 14 days: the newest 14 are listed and the older ones are said to
   expect(screen.getByText('Older entries are not shown here.')).toBeTruthy();
 });
 
+test('who corrected: a staff row the server NAMED reads "Corrected by <name> on <date>" on every part (day, numbers, entry, dose); a staff row with no name (null or absent) reads "a coach"; the athlete\'s own row is unchanged; a name of the wrong type refuses that part', async () => {
+  serve({
+    days: ok('days', [day('d1', '2026-11-03', { written_by: 'staff', written_by_name: 'Coach Jordan Rivera' }), day('d2', '2026-11-02', { written_by: 'staff', written_by_name: null }), day('d3', '2026-11-01')]),
+    amounts: ok('days', [amounts('a1', '2026-11-03', { written_by: 'staff', written_by_name: 'Coach Jordan Rivera' })]),
+    entries: ok('entries', [entry('u1', { written_by: 'staff', written_by_name: 'Coach Sam Ortiz' })]),
+    doses: respond(200, { doses: [dose('u1', { written_by: 'staff', written_by_name: 'Coach Pat Lee' })], long_road: null, more: false }),
+  });
+  await show();
+  const days = screen.getAllByTestId('coach-food-day');
+  expect(within(days[0]).getByTestId('corrected-by-a-coach').textContent).toMatch(/^Corrected by Coach Jordan Rivera on /);
+  expect(within(days[1]).getByTestId('corrected-by-a-coach').textContent).toMatch(/^Corrected by a coach on /);
+  expect(within(days[2]).getByTestId('written-by-athlete').textContent).toBe('Written by the athlete');
+  expect(within(screen.getByTestId('coach-numbers-day')).getByTestId('corrected-by-a-coach').textContent).toMatch(/^Corrected by Coach Jordan Rivera on /);
+  const supplement = within(screen.getByTestId('coach-supplement-entry'));
+  expect(supplement.getAllByTestId('corrected-by-a-coach')[0].textContent).toMatch(/^Corrected by Coach Sam Ortiz on /);
+  expect(supplement.getByTestId('dose-corrected-by-a-coach').textContent).toMatch(/^Corrected by Coach Pat Lee on /);
+});
+
+test('a written_by_name of the wrong type means that part is not what the route promises: it is refused, never shown in part', async () => {
+  serve({ days: ok('days', [day('d1', '2026-11-03', { written_by: 'staff', written_by_name: 5 })]) });
+  await show();
+  expect(screen.getAllByText(COACH_READ_FAILED).length).toBeGreaterThan(0);
+  expect(screen.queryAllByTestId('coach-food-day')).toHaveLength(0);
+});
+
 test('it only READS until a coach presses Correct: the one control is a Correct button per food day, per numbers day, per entry and per dose, no text box, and every request is a GET', async () => {
   serve({
     days: ok('days', [day('d1', '2026-11-03', { intake_before: 'x' })]),

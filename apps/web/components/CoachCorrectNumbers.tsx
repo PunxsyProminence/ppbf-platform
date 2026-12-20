@@ -7,6 +7,7 @@ import { formatCalendarDay } from '@/lib/calendarDay';
 import { COACH_CORRECT_EMPTY_CLEARED_LINE } from '@/src/shared/coachCorrectLines';
 import { COACH_DOSE_AMOUNT_LABEL, COACH_NUMBER_KEYS, COACH_NUMBER_LABELS, COACH_SPLIT_DOSE_WORD, type CoachNumberKey } from '@/src/shared/coachFoodLines';
 import { DOSE_AMOUNT_FIELD_LABELS, DOSE_PER_WORDS, DOSE_UNIT_WORDS, NOT_REPORTED, SPLIT_DOSE_LABEL } from '@/src/shared/nutritionLogLines';
+import { readWriterName } from '@/src/shared/coachWriterName';
 import { typedNumberOrText } from '@/src/shared/typedNumber';
 
 import { Buttons, type Found, Notes, type Now, useCorrect } from './CoachCorrectWords';
@@ -20,6 +21,8 @@ import { Buttons, type Found, Notes, type Now, useCorrect } from './CoachCorrect
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const hasOwn = (table: object, key: string): boolean => Object.prototype.hasOwnProperty.call(table, key);
 const isWriter = (value: unknown): value is 'athlete' | 'staff' => value === 'athlete' || value === 'staff';
+/** The writer's name on a re-read row, by the one rule (coachWriterName.ts): a non-empty string, else null ("a coach"). */
+const nameOf = (row: Record<string, unknown>): string | null => { const writer = readWriterName(row); return writer.ok ? writer.name : null; };
 const readable = (row: Record<string, unknown>): boolean => isWriter(row.written_by) && typeof row.written_at === 'string' && !Number.isNaN(Date.parse(row.written_at));
 
 // ---- A day's numbers ----
@@ -37,7 +40,7 @@ async function readCurrentNumbers(athleteId: string, loggedOn: string): Promise<
     for (const raw of payload.days) if (!isRecord(raw) || typeof raw.amount_id !== 'string' || typeof raw.logged_on !== 'string' || !readable(raw)) return null;
     const row = (payload.days as Array<Record<string, unknown>>).find((candidate) => candidate.logged_on === loggedOn);
     if (!row) return null;
-    return { id: row.amount_id as string, changed: { by: row.written_by as 'athlete' | 'staff', at: row.written_at as string, lines: numberLines(row) } } satisfies Found;
+    return { id: row.amount_id as string, changed: { by: row.written_by as 'athlete' | 'staff', name: nameOf(row), at: row.written_at as string, lines: numberLines(row) } } satisfies Found;
   } catch {
     return null;
   }
@@ -96,7 +99,7 @@ async function readCurrentDose(athleteId: string, doseId: string, useId: string,
     if (!row) return 'lost';
     // The save goes to the entry the dose is NOW on (a corrected entry has a new id).
     useIdOf.current = row.use_id as string;
-    return { id: row.dose_id as string, changed: { by: row.written_by as 'athlete' | 'staff', at: row.written_at as string, lines: doseLines(row) } };
+    return { id: row.dose_id as string, changed: { by: row.written_by as 'athlete' | 'staff', name: nameOf(row), at: row.written_at as string, lines: doseLines(row) } };
   } catch {
     return null;
   }

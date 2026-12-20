@@ -134,6 +134,20 @@ test('numbers: a day changed meanwhile sends nothing, shows "Changed by the athl
   expect(posts[0].body).toMatchObject({ corrects_amount_id: 'a9', fat_g: 65, energy_kcal: 2400 });
 });
 
+test('numbers and dose changed meanwhile by a coach the server NAMED read "Changed by <name> on <date>:"; with no name, "a coach"', async () => {
+  serve({ numbers: [amounts('a1', '2026-11-03')], entries: [entry('u1')], doses: [dose('d1', 'u1')] });
+  await show();
+  openNumbers();
+  numberDays = [amounts('a9', '2026-11-03', { written_by: 'staff', written_by_name: 'Coach Jordan Rivera' })];
+  await act(async () => { fireEvent.click(saveCorrection()); });
+  expect(await screen.findByText(/^Changed by Coach Jordan Rivera on .*:$/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  openDose();
+  doses = [dose('d9', 'u1', { written_by: 'staff', written_by_name: null })];
+  await act(async () => { fireEvent.click(saveCorrection()); });
+  expect(await screen.findByText(/^Changed by a coach on .*:$/)).toBeTruthy();
+});
+
 test('numbers: a re-read that FAILS sends nothing and says it could not save', async () => {
   serve({ numbers: [amounts('a1', '2026-11-03')] });
   await show();
