@@ -198,7 +198,11 @@ async function record(fields: Record<string, unknown> = {}, as = COACH, body = p
   const response = await post(body(fields));
   expect(response.status).toBe(201);
   expectNoStore(response);
-  return ((await response.json()) as { physical: PhysicalJson }).physical;
+  const answer = (await response.json()) as { physical: PhysicalJson };
+  // The staff account ids (recorded, rescinded or voided by) never leave the server; the role stays.
+  expect(JSON.stringify(answer)).not.toMatch(/_by_account_id/);
+  expect(answer.physical).toHaveProperty('recorded_by_role');
+  return answer.physical;
 }
 
 async function list(athleteId = ATHLETE_ID): Promise<{ today: string; physicals: PhysicalJson[]; reading: Reading }> {
@@ -206,7 +210,9 @@ async function list(athleteId = ATHLETE_ID): Promise<{ today: string; physicals:
   const response = await get(`?athlete_id=${athleteId}`);
   expect(response.status).toBe(200);
   expectNoStore(response);
-  return (await response.json()) as { today: string; physicals: PhysicalJson[]; reading: Reading };
+  const answer = (await response.json()) as { today: string; physicals: PhysicalJson[]; reading: Reading };
+  expect(JSON.stringify(answer)).not.toMatch(/_by_account_id/);
+  return answer;
 }
 
 async function auditRows() {
@@ -419,7 +425,8 @@ test('rescind: once, on a live cleared outcome, from the exam date to today', as
   expect(response.status).toBe(200);
   expectNoStore(response);
   const body = (await response.json()) as { physical: PhysicalJson; reading: Reading; today: string };
-  expect(body.physical).toMatchObject({ rescinded_on: examDate, rescinded_by_account_id: COACH_ID, outcome: 'cleared_without_restriction' });
+  expect(body.physical).toMatchObject({ rescinded_on: examDate, outcome: 'cleared_without_restriction' });
+  expect(JSON.stringify(body)).not.toMatch(/_by_account_id/);
   expect(body.today).toBe(today);
   // The latest athlete-form record is notCleared (same exam day, recorded later), so the reading stays
   // not_cleared; the rescission shows on its own row.
@@ -460,7 +467,8 @@ test('void: a gym admin only, refused to a coach before the row is read; a reaso
   expect(voided.status).toBe(200);
   expectNoStore(voided);
   const body = (await voided.json()) as { physical: PhysicalJson; reading: Reading };
-  expect(body.physical).toMatchObject({ void_reason: 'Wrong member', voided_by_account_id: ADMIN_ID, voided_by_role: 'organization_admin' });
+  expect(body.physical).toMatchObject({ void_reason: 'Wrong member', voided_by_role: 'organization_admin' });
+  expect(JSON.stringify(body)).not.toMatch(/_by_account_id/);
   expect(body.reading.usab_athlete).toMatchObject({ status: 'none', current: false });
   // Takes nothing more: no second void, no rescission.
   const again = await post({ action: 'void', physical_id: physical.physical_id, reason: 'again' });
