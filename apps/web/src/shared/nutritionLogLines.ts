@@ -60,6 +60,10 @@ export const NUMBER_BOX_LABELS: Record<NumberBoxKey, string> = {
 };
 export const NUMBERS_LOAD_FAILED_LINE = 'Couldn\'t load your numbers.';
 
+/** PROPOSED (App Overwatch 2026-12-19): after a refused save because the day's numbers were saved meanwhile, the saved numbers are shown before the next Save, and Save says what it will do. */
+export const NUMBERS_WINNER_LEAD = 'Saved now:';
+export const NUMBERS_REPLACE_LINE = 'Save will replace these with what you typed here.';
+
 // ---- The Supplements part of the card (NUTRI-1 PR 9, lane S2b; NUTRI1_PLAN 4.3). PLAN = the plan's own words; PROPOSED = approved by App Overwatch 2026-12-19 as PROPOSED. ----
 
 /** PLAN (4.3, "Supplements"): the part's heading, its empty state and the buttons. */

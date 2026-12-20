@@ -11,6 +11,8 @@ import {
   NOT_REPORTED,
   NUMBERS_HEADING,
   NUMBERS_LOAD_FAILED_LINE,
+  NUMBERS_REPLACE_LINE,
+  NUMBERS_WINNER_LEAD,
   NUMBER_BOX_KEYS,
   NUMBER_BOX_LABELS,
   SAVED_LINE,
@@ -88,6 +90,9 @@ export default function AthleteIntakeNumbers({ loggedOn, isToday }: { loggedOn: 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [savedLine, setSavedLine] = useState('');
+  // After a 409 (the day's numbers were saved meanwhile) the WINNING row is shown before the next Save, and Save waits until it is (App Overwatch 2026-12-19: Save must not go out until the athlete has seen the winner).
+  const [winner, setWinner] = useState<Amount | null>(null);
+  const [awaitingWinner, setAwaitingWinner] = useState(false);
   const newest = useRef(0);
   const loadedOnce = useRef(false);
   const inFlight = useRef(false);
@@ -97,7 +102,10 @@ export default function AthleteIntakeNumbers({ loggedOn, isToday }: { loggedOn: 
   const readAgain = useCallback(async (signal: AbortSignal) => {
     const mine = ++newest.current;
     const fail = () => {
-      if (!signal.aborted && mine === newest.current && !loadedOnce.current) setRead({ state: 'failed' });
+      if (signal.aborted || mine !== newest.current) return;
+      if (!loadedOnce.current) setRead({ state: 'failed' });
+      // The re-read after a refused save failed: do not hold Save forever (the 409 words stay on screen and a later read can still show the winner).
+      if (conflict.current) setAwaitingWinner(false);
     };
     try {
       const response = await fetch(`${apiBase()}/api/pilot/athlete/intake-amounts`, { method: 'GET', credentials: 'include', signal });
@@ -112,8 +120,12 @@ export default function AthleteIntakeNumbers({ loggedOn, isToday }: { loggedOn: 
       setRead({ state: 'ready', days: days as Amount[] });
       if (conflict.current) {
         conflict.current = false;
-        const winner = (days as Amount[]).find((day) => day.logged_on === loggedOn) ?? null;
-        if (winner) setFixing(winner);
+        const won = (days as Amount[]).find((day) => day.logged_on === loggedOn) ?? null;
+        if (won) {
+          setFixing(won);
+          setWinner(won);
+        }
+        setAwaitingWinner(false);
       }
     } catch {
       fail();
@@ -142,6 +154,8 @@ export default function AthleteIntakeNumbers({ loggedOn, isToday }: { loggedOn: 
 
   const openFix = (amount: Amount) => {
     conflict.current = false;
+    setWinner(null);
+    setAwaitingWinner(false);
     setFixing(amount);
     setFields(fieldsOf(amount));
     setSaveError('');
@@ -149,6 +163,8 @@ export default function AthleteIntakeNumbers({ loggedOn, isToday }: { loggedOn: 
   };
   const close = () => {
     conflict.current = false;
+    setWinner(null);
+    setAwaitingWinner(false);
     setFixing(null);
     setFields(null);
     setSaveError('');
@@ -156,7 +172,7 @@ export default function AthleteIntakeNumbers({ loggedOn, isToday }: { loggedOn: 
   const set = (key: NumberBoxKey, value: string) => setFields({ ...shownFields, [key]: value });
 
   const save = async () => {
-    if (inFlight.current) return;
+    if (inFlight.current || awaitingWinner) return;
     inFlight.current = true;
     setSaving(true);
     setSaveError('');
@@ -187,6 +203,7 @@ export default function AthleteIntakeNumbers({ loggedOn, isToday }: { loggedOn: 
         });
         setFixing(null);
         setFields(null);
+        setWinner(null);
         setSavedLine(SAVED_LINE);
       } else if (response.ok) {
         // Saved, but the answer cannot be read here: say saved and read again, never "couldn't save" (a retry would write a second row).
@@ -198,6 +215,8 @@ export default function AthleteIntakeNumbers({ loggedOn, isToday }: { loggedOn: 
         setSaveError(typeof payload?.error === 'string' && payload.error !== '' ? payload.error : SAVE_FAILED_LINE);
         if (response.status === 409) {
           conflict.current = true;
+          setWinner(null);
+          setAwaitingWinner(true);
           readNow();
         }
       }
@@ -216,6 +235,13 @@ export default function AthleteIntakeNumbers({ loggedOn, isToday }: { loggedOn: 
       {saveError !== '' && <p className="t-data" role="alert" style={BODY}>{saveError}</p>}
       {formOpen ? (
         <div className="space-y-[var(--s3)]">
+          {winner ? (
+            <div className="space-y-[var(--s2)]" data-testid="winning-numbers">
+              <p className="t-label">{NUMBERS_WINNER_LEAD}</p>
+              <Saved key={winner.amount_id} amount={winner} />
+              <p className="t-data" style={BODY}>{NUMBERS_REPLACE_LINE}</p>
+            </div>
+          ) : null}
           {NUMBER_BOX_KEYS.map((key) => (
             <div key={key} className="space-y-[var(--s2)]">
               <label className="t-label block" htmlFor={`${idPrefix}-${key}`}>{NUMBER_BOX_LABELS[key]}</label>
@@ -223,7 +249,7 @@ export default function AthleteIntakeNumbers({ loggedOn, isToday }: { loggedOn: 
             </div>
           ))}
           <div className="flex gap-[var(--s3)]">
-            <button type="button" onClick={() => void save()} disabled={saving} className="btn btn--kiosk disabled:opacity-50 disabled:grayscale">{saving ? SAVING_LABEL : SAVE_LABEL}</button>
+            <button type="button" onClick={() => void save()} disabled={saving || awaitingWinner} className="btn btn--kiosk disabled:opacity-50 disabled:grayscale">{saving ? SAVING_LABEL : SAVE_LABEL}</button>
             {fields !== null ? <button type="button" onClick={close} disabled={saving} className="btn btn--kiosk btn--ghost disabled:opacity-50">{CANCEL_LABEL}</button> : null}
           </div>
         </div>

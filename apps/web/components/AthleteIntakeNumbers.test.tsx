@@ -9,7 +9,7 @@
  * with the typing kept, a saved-but-unreadable answer saying Saved, one request per double tap, and nothing added up, compared or targeted.
  */
 
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { gymDayIso } from '@/src/lib/gymTime';
 import { NOT_REPORTED, NUMBER_BOX_LABELS, NUMBERS_HEADING, SAVE_LABEL } from '@/src/shared/nutritionLogLines';
@@ -174,6 +174,72 @@ test('a first-row form that was started before numbers arrived (a coach or anoth
   expect(posts()).toHaveLength(1);
   expect(posts()[0]).toEqual({ protein_g: 90 });
   expect((await screen.findByRole('alert')).textContent).toMatch(/already has numbers/);
+});
+
+test('after a 409 the WINNING numbers are shown ("Saved now:") with their writer line and the typing kept, and Save says it replaces them; the winner is on screen before the second Save', async () => {
+  let current: Row[] = [];
+  fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      const body = JSON.parse(String(init.body));
+      if (body.corrects_amount_id === undefined) {
+        current = [row('coach-row', TODAY, { energy_kcal: 2400, fluid_ml: 3000, written_by: 'staff' })];
+        return respond(409, { error: 'This day already has numbers. Correct them instead.' });
+      }
+      return respond(200, { day: row('a-2', TODAY, { protein_g: 90, supersedes_amount_id: 'coach-row' }) });
+    }
+    return respond(200, { days: current, more: false });
+  });
+  await ready(<AthleteIntakeNumbers loggedOn={TODAY} isToday />);
+  fireEvent.change(box('protein_g'), { target: { value: '90' } });
+  await act(async () => { fireEvent.click(save()); });
+  const shown = await screen.findByTestId('winning-numbers');
+  const winning = within(shown);
+  expect(winning.getByText('Saved now:')).toBeTruthy();
+  expect(winning.getByText(`${NUMBER_BOX_LABELS.energy_kcal}: 2400`)).toBeTruthy();
+  expect(winning.getByText(`${NUMBER_BOX_LABELS.fluid_ml}: 3000`)).toBeTruthy();
+  expect(winning.getByTestId('corrected-by-coach')).toBeTruthy();
+  expect(winning.getByText('Save will replace these with what you typed here.')).toBeTruthy();
+  expect(box('protein_g').value).toBe('90');
+  expect(posts()).toHaveLength(1);
+  await act(async () => { fireEvent.click(save()); });
+  await waitFor(() => expect(posts()).toHaveLength(2));
+  expect(posts()[1]).toEqual({ protein_g: 90, corrects_amount_id: 'coach-row' });
+  await waitFor(() => expect(screen.queryByTestId('winning-numbers')).toBeNull());
+});
+
+test('Save waits for the winner: after a 409 it is OFF until the re-read has landed and the winner is shown; a re-read that FAILS does not hold Save forever', async () => {
+  let release: (value: Response) => void = () => undefined;
+  let gets = 0;
+  fetchMock.mockImplementation((_url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') return Promise.resolve(respond(409, { error: 'This day already has numbers. Correct them instead.' }));
+    gets += 1;
+    if (gets === 1) return Promise.resolve(respond(200, { days: [], more: false }));
+    if (gets === 2) return new Promise<Response>((resolve) => { release = resolve; });
+    return Promise.resolve(respond(500, {}));
+  });
+  await ready(<AthleteIntakeNumbers loggedOn={TODAY} isToday />);
+  fireEvent.change(box('protein_g'), { target: { value: '90' } });
+  await act(async () => { fireEvent.click(save()); });
+  await screen.findByRole('alert');
+  expect((save() as HTMLButtonElement).disabled).toBe(true);
+  await act(async () => { release(respond(200, { days: [row('w', TODAY, { energy_kcal: 1000 })], more: false })); });
+  expect(await screen.findByTestId('winning-numbers')).toBeTruthy();
+  expect((save() as HTMLButtonElement).disabled).toBe(false);
+});
+
+test('a re-read after a 409 that FAILS leaves Save usable (the 409 words stay)', async () => {
+  let gets = 0;
+  fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') return respond(409, { error: 'This day already has numbers. Correct them instead.' });
+    gets += 1;
+    return gets === 1 ? respond(200, { days: [], more: false }) : respond(500, {});
+  });
+  await ready(<AthleteIntakeNumbers loggedOn={TODAY} isToday />);
+  fireEvent.change(box('protein_g'), { target: { value: '90' } });
+  await act(async () => { fireEvent.click(save()); });
+  await screen.findByRole('alert');
+  await waitFor(() => expect((save() as HTMLButtonElement).disabled).toBe(false));
+  expect(screen.queryByTestId('winning-numbers')).toBeNull();
 });
 
 test('409 on a FIX of a row since replaced: the next Save corrects the NEWEST row with the typing kept', async () => {
