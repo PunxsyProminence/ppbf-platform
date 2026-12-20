@@ -239,6 +239,9 @@ function installFetch(
     if (url.includes('/api/pilot/coach/barrier-reports')) {
       return jsonResponse({ ok: true, barrierReports: [], truncated: false });
     }
+    // NUTRI-2 N2-11a (S4c): the selected athlete's dose ranges section reads its route and the Long Road list; nothing set here.
+    if (url.includes('/api/pilot/coach/athlete-dose-ranges')) return jsonResponse({ ok: true, units: [], pers: [], ranges: [], history: [] });
+    if (url.includes('/api/pilot/nutrition-information')) return jsonResponse({ supplement_table: { available: false } });
     if (url.includes('/api/pilot/escalations')) return jsonResponse({ ok: true, escalations: [] });
     // Map items 20 and 10: the selected athlete's sleep trend and bout history.
     if (url.includes('/api/pilot/coach/athlete-sleep-trend')) return jsonResponse({ items: [] });

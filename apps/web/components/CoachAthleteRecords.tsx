@@ -8,6 +8,7 @@ import { formatCalendarDay } from '@/lib/calendarDay';
 import BoutRecordsPanel from './BoutRecordsPanel';
 import CoachLearningDays from './CoachLearningDays';
 import SleepTrend, { type SleepTrendItem } from './SleepTrend';
+import CoachDoseRanges from './CoachDoseRanges';
 
 // The views of ONE athlete the coach has deliberately selected in
 // CoachWorkspace (map items 20 and 10, and bout records, P8). Each fetches its
@@ -260,6 +261,8 @@ export function CoachAthleteHistory({ athleteId, athleteName }: { athleteId: str
       <CoachAfterTraining athleteId={athleteId} athleteName={athleteName} />
       <CoachBoutHistory athleteId={athleteId} athleteName={athleteName} />
       <BoutRecordsPanel key={athleteId} athleteId={athleteId} athleteName={athleteName} />
+      {/* NUTRI-2 N2-11a (S4c): the per-athlete dose ranges a coach sets against the Long Road list. */}
+      <CoachDoseRanges key={`dose-ranges-${athleteId}`} athleteId={athleteId} athleteName={athleteName} />
     </>
   );
 }
