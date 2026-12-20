@@ -266,3 +266,88 @@ describe('single-case design inside the lesson gate', () => {
     expect(evaluate(steadyBaseline).humanReviewRequired).toBe(true);
   });
 });
+
+describe('the intervention start divides the two phases, on both sides (M2)', () => {
+  function evaluateWith(
+    preObservations: readonly BehaviourObservation[],
+    post: readonly BehaviourObservation[] = postObservations,
+    overrides: Partial<Parameters<typeof evaluateValidatedAthleteLesson>[0]> = {},
+  ) {
+    return evaluateValidatedAthleteLesson({
+      organizationId: ORG,
+      athleteId: ATHLETE,
+      behaviourKey: BEHAVIOUR,
+      patternState: 'ESTABLISHED_IN_CONTEXT',
+      intervention,
+      outcome,
+      postObservations: post,
+      policy,
+      asOf: AS_OF,
+      preObservations,
+      singleCaseDesignPolicy: scdPolicy,
+      improvementDirection: 'decrease',
+      ...overrides,
+    });
+  }
+  const outsidePhase = (result: ReturnType<typeof evaluateWith>) => result.excluded
+    .filter((entry) => entry.reason === 'OBSERVATION_OUTSIDE_PHASE')
+    .map((entry) => entry.id)
+    .sort();
+
+  test('a "before" reading taken after the start is excluded from the baseline and reported', () => {
+    // Folded into baseline session 5, this clean rep would pull its rate off
+    // 4/4 and change the comparison.
+    const late = observation('pre-late', 'session-pre-5', '2026-06-10T10:00:00.000Z', 'counterexample');
+    const clean = evaluateWith(steadyBaseline);
+    const result = evaluateWith([...steadyBaseline, late]);
+
+    expect(outsidePhase(result)).toEqual(['pre-late']);
+    expect({ ...result, excluded: [] }).toEqual({ ...clean, excluded: [] });
+  });
+
+  test('an "after" reading taken before the start is excluded from the treatment series and reported', () => {
+    // Folded into treatment session 1, this fault would put an occurrence in
+    // the "after" series and change the comparison.
+    const early = observation('post-early', 'session-post-1', '2026-05-25T10:00:00.000Z', 'occurrence', 'task-sparring');
+    const clean = evaluateWith(steadyBaseline);
+    const result = evaluateWith(steadyBaseline, [...postObservations, early]);
+
+    expect(outsidePhase(result)).toEqual(['post-early']);
+    expect({ ...result, excluded: [] }).toEqual({ ...clean, excluded: [] });
+    expect((result.singleCase as { verdict: string }).verdict).toBe('effect_supported');
+  });
+
+  test('a reading supplied in both lists counts in exactly one phase', () => {
+    const baselineRep = steadyBaseline[0];
+    const treatmentRep = postObservations[0];
+    const clean = evaluateWith(steadyBaseline);
+    const result = evaluateWith([...steadyBaseline, treatmentRep], [...postObservations, baselineRep]);
+
+    // Each is kept in the phase its own timestamp puts it in, and reported
+    // from the list it did not belong to.
+    expect(outsidePhase(result)).toEqual([baselineRep.observationId, treatmentRep.observationId].sort());
+    expect({ ...result, excluded: [] }).toEqual({ ...clean, excluded: [] });
+  });
+
+  test('a reading taken exactly at the start is treatment, not baseline', () => {
+    const atStart = observation('pre-at-start', 'session-pre-5', STARTED_AT, 'counterexample');
+    const result = evaluateWith([...steadyBaseline, atStart]);
+    expect(outsidePhase(result)).toEqual(['pre-at-start']);
+  });
+
+  test('no intervention to divide the phases: no comparison is made, and the lesson is refused', () => {
+    const result = evaluateWith(steadyBaseline, postObservations, { intervention: null, outcome: null });
+    expect(result.singleCase).toBeNull();
+    expect(result.blockers).toContain('NO_INTERVENTION');
+    expect(result.eligible).toBe(false);
+  });
+
+  test('a start nobody can place: no comparison is made, and the lesson is refused', () => {
+    const result = evaluateWith(steadyBaseline, postObservations, {
+      intervention: { ...intervention, startedAt: 'not a date' },
+    });
+    expect(result.singleCase).toBeNull();
+    expect(result.excluded).toContainEqual(expect.objectContaining({ kind: 'intervention', reason: 'INVALID_TIMESTAMP' }));
+    expect(result.eligible).toBe(false);
+  });
+});

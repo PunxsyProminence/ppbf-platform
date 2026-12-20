@@ -489,16 +489,49 @@ export function evaluateValidatedAthleteLesson(
     }
     const preAdmission = admitObservations(scope, input.preObservations, asOf);
     excluded.push(...preAdmission.excluded.map(observationExclusion));
-    const baseline = buildSessionRateSeries(collapseToEpisodes(preAdmission.admitted).episodes).map((point) => point.rate);
-    const treatment = buildSessionRateSeries(postObservations).map((point) => point.rate);
-    singleCase = assessSingleCaseDesign(
-      { baseline, treatment, direction: input.improvementDirection },
-      input.singleCaseDesignPolicy,
-    );
 
-    if (singleCase.verdict === 'insufficient_evidence') blockers.push('SCD_PHASE_TOO_SHORT');
-    if (singleCase.verdict === 'baseline_unstable') blockers.push('SCD_BASELINE_UNSTABLE');
-    if (singleCase.verdict === 'no_effect_detected') blockers.push('SCD_NO_EFFECT_DETECTED');
+    // The intervention start divides the two phases, on BOTH sides (M2,
+    // SHADOW algorithm-lane reconciliation 2026-12-20; ChatGPT review A13).
+    // The caller's split used to be trusted: a "before" reading taken after
+    // the start sat in the baseline, and an "after" reading taken before it
+    // sat in the treatment series. Now each reading is checked against the
+    // start: before it is baseline, at or after it is treatment, the same
+    // boundary transfer uses. A reading on the wrong side for the list it came
+    // in is excluded and reported, never moved -- and because one reading has
+    // one timestamp, it can never count in both phases.
+    //
+    // No boundary, no comparison: with no admitted intervention (or one whose
+    // start nobody can place) singleCase stays null. Such a lesson is already
+    // refused by NO_INTERVENTION or by the intervention's own exclusion.
+    const boundaryMs = intervention ? Date.parse(intervention.startedAt) : Number.NaN;
+    if (Number.isFinite(boundaryMs)) {
+      const inPhase = (
+        readings: readonly BehaviourObservation[],
+        belongs: (observedMs: number) => boolean,
+      ): BehaviourObservation[] => readings.filter((reading) => {
+        const keep = belongs(Date.parse(reading.observedAt));
+        if (!keep) {
+          excluded.push(Object.freeze({
+            kind: 'observation' as const,
+            id: reading.observationId,
+            reason: 'OBSERVATION_OUTSIDE_PHASE' as const,
+          }));
+        }
+        return keep;
+      });
+      const before = inPhase(preAdmission.admitted, (observedMs) => observedMs < boundaryMs);
+      const after = inPhase(postAdmission.admitted, (observedMs) => observedMs >= boundaryMs);
+      const baseline = buildSessionRateSeries(collapseToEpisodes(before).episodes).map((point) => point.rate);
+      const treatment = buildSessionRateSeries(collapseToEpisodes(after).episodes).map((point) => point.rate);
+      singleCase = assessSingleCaseDesign(
+        { baseline, treatment, direction: input.improvementDirection },
+        input.singleCaseDesignPolicy,
+      );
+
+      if (singleCase.verdict === 'insufficient_evidence') blockers.push('SCD_PHASE_TOO_SHORT');
+      if (singleCase.verdict === 'baseline_unstable') blockers.push('SCD_BASELINE_UNSTABLE');
+      if (singleCase.verdict === 'no_effect_detected') blockers.push('SCD_NO_EFFECT_DETECTED');
+    }
   }
 
   return Object.freeze({

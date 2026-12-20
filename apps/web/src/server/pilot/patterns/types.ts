@@ -239,6 +239,13 @@ export type PatternReasonCode =
   | 'EVIDENCE_STALE'
   | 'NO_RECENT_EVIDENCE'
   | 'OBSERVATION_SPAN_TOO_SHORT'
+  /**
+   * A reading on the wrong side of the intervention start for the series it
+   * was supplied in: a "before" reading taken at or after the start, or an
+   * "after" reading taken before it. Excluded from the single-case comparison
+   * and reported, never moved to the other phase (M2).
+   */
+  | 'OBSERVATION_OUTSIDE_PHASE'
   // --- integrity -----------------------------------------------------------
   | 'ORGANIZATION_SCOPE_MISMATCH'
   | 'ATHLETE_SCOPE_MISMATCH'
