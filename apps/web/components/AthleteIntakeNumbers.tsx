@@ -251,7 +251,7 @@ export default function AthleteIntakeNumbers({ loggedOn, isToday, ownPlan }: { l
           {winner ? (
             <div className="space-y-[var(--s2)]" data-testid="winning-numbers">
               <p className="t-label">{NUMBERS_WINNER_LEAD}</p>
-              <Saved key={winner.amount_id} amount={winner} />
+              <Saved key={winner.amount_id} amount={winner} targetBeside={targetBeside} />
               <p className="t-data" style={BODY}>{NUMBERS_REPLACE_LINE}</p>
             </div>
           ) : null}
