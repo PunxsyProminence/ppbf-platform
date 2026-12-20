@@ -470,28 +470,31 @@ the code differs.
 Classes: **RP** ratified policy; **UH** uncalibrated decision heuristic;
 **BF** benchmark-fitted heuristic; **EV** empirically validated threshold;
 **OL** operational resource limit; **DC** derived implementation constraint.
-No constant in these areas is EV.
+No audited constant is established as EV.
 
 | Area | Constant (location) | Class | Safety | Note or data needed |
 |---|---|---|---|---|
-| 1 | `FACT_INCLUSION_WEIGHT` 0.6, `FACT_TIER_WEIGHT` 0.7 (`shadowProfiling.ts:14, 26`); completeness +0.5 / +0.5 (`:135-136`); `shadowUserProfile.ts:10` says "A HAND-PICKED HEURISTIC WEIGHT. NOT A PROBABILITY, NOT A CONFIDENCE." | UH | yes | facts about minors never decay or get superseded (open design D2); audit downstream consumers |
+| 1 | `FACT_INCLUSION_WEIGHT` 0.6, `FACT_TIER_WEIGHT` 0.7 (`shadowProfiling.ts:14, 26`); completeness +0.5 / +0.5 (`:135-136`); `shadowUserProfile.ts:10` says "A HAND-PICKED HEURISTIC WEIGHT. NOT A PROBABILITY, NOT A CONFIDENCE." | UH | yes | no automatic time decay and no evidence-driven supersession of facts, minors' included (open design D2); a person can already correct, replace or forget a fact (`shadowUserProfile.ts:141-175, 209-235`); audit downstream consumers |
 | 2 | `SEMANTIC_SCORE_FLOOR` 0.15 (`shadowLibrary.ts:39`) | UH | moderate | needs a human-labelled relevance set |
 | 2 | `SEMANTIC_RELEVANCE_BAR` 0.3 (`:50`) | UH | yes | decides what answers can cite |
 | 2 | `SEMANTIC_HIGH_CONFIDENCE` 0.5; `KEYWORD_RELEVANCE_BAR` 0.6; `KEYWORD_HIGH_CONFIDENCE` 0.8 (`:51-53`) | UH | moderate | display labels already say "close/partial match" |
 | 2 | `SEMANTIC_CANDIDATE_BATCH_SIZE` 500 (`:57`) | OL | low | |
-| 2 | `SEMANTIC_MAX_CHUNKS_PER_SOURCE` 1 (`:67`) | UH | low | |
+| 2 | `SEMANTIC_MAX_CHUNKS_PER_SOURCE` 1 (`:67`) | BF | yes | chosen from a cached benchmark with an AI-judged key (GPU-RETRIEVAL-BENCHMARK-2026-10-18, `:59-66`); the comment records that it decides whether a concussion removal-from-play passage reaches the delivered results |
 | 2 | `SCORE_GAP_TOP_K` 10; `SEMANTIC_GAP_BAR` 0.049 for `text-embedding-3-small` (`:1721, 1731-1732`) | BF | yes | fitted in study SHADOW-NO-ANSWER-2026-10-22 on synthetic questions with an AI-judged key (`:1723`); not validated on real searches |
 | 2 | Non-owned excerpt budget: 20 chunks / 30,000 characters per source (`:1302-1303`) | RP (rights, OD-2026-10-05-024 item 7) | low | |
-| 2 | Evidence bundle: 4 items / 900 characters each / 3,600 characters in all (`shadowEvidence.ts:15-21`) | DC | moderate | the bundle must hold every item's full excerpt (pinned by `shadowEvidence.test.ts`) |
+| 2 | Evidence bundle: 4 items and 900 characters each (`shadowEvidence.ts:15-16`) | OL | moderate | design and resource limits |
+| 2 | Evidence bundle total 3,600 characters (`shadowEvidence.ts:21`) | DC | moderate | derived: the bundle must hold every item's full excerpt (pinned by `shadowEvidence.test.ts`) |
 | 2 | Learning-loop literals 0.8 / 0.6 / 0.75 / 0.7 (`shadowLearningLoop.ts:785, 794, 803`); the file says at `:762` "THESE NUMBERS ARE NOT CONFIDENCES" | UH | moderate | must not promote knowledge or validate lessons; library changes already go to human review |
 | 2 | Effectiveness bands: promote at 0.75 or more, below 0.4 (`:836-838`) | UH | moderate | same |
-| 2 | Outcome-signal scores: thumbs_up 1.0, followed_advice 0.9, asked_followup 0.7, session_ended 0.5, ignored_advice 0.3, thumbs_down 0.1, escalated_to_human 0.0, default 0.5 (`:1031-1040`) | UH, mostly unreachable | moderate | the feedback route sends only thumbs_up or thumbs_down (`app/api/pilot/shadow/feedback/route.ts:152`), so only 1.0 and 0.1 are reached. Document as inactive; remove the dead logic only in a separate reviewed PR after a reachability check |
-| 3 | `SESSION_RUN_IDLE_LIMIT_SECONDS` 3 h (`sessionScriptRuns.ts:178`); `SWEEP_FAILURE_LOG_INTERVAL_MS` 60 s (`:344`) | OL | low | no other top-level numeric constants in `assessmentProtocols.ts` or `sessionScripts.ts`; inline literals not audited |
-| 4 | Film study: frame interval 2 s; at most 90 frames per job (`shadowFilmStudy.ts:28-29`); thumbnail window 60 frames; 3 x 3 tiles; scene threshold 30% (`:141-144`) | OL / UH | yes | footage left out of the sample stays missing evidence, never evidence that something did not happen |
+| 2 | Outcome-signal scores: thumbs_up 1.0, followed_advice 0.9, asked_followup 0.7, session_ended 0.5, ignored_advice 0.3, thumbs_down 0.1, escalated_to_human 0.0, default 0.5 (`:1031-1040`) | UH | moderate | new submissions send only thumbs_up or thumbs_down (`app/api/pilot/shadow/feedback/route.ts:152`), so new feedback produces only 1.0 and 0.1. Stored feedback is read with all seven signals (`shadowFeedback.ts:359-362`), so the other scores can be reached from rows stored another way; whether any exist is UNVERIFIED. Run a reachability check before calling any of them inactive, and remove nothing except in a separate reviewed PR |
+| 3 | `SESSION_RUN_IDLE_LIMIT_SECONDS` 3 h (`sessionScriptRuns.ts:178`) | OL | moderate | settling an idle run also closes its open sampled observation windows (`:171-177`), so it bounds what evidence is collected, not only resources |
+| 3 | `SWEEP_FAILURE_LOG_INTERVAL_MS` 60 s (`sessionScriptRuns.ts:344`) | OL | low | no other top-level numeric constants in `assessmentProtocols.ts` or `sessionScripts.ts`; inline literals not audited |
+| 4 | Film study live sampling: frame interval 2 s; at most 90 frames per job (`shadowFilmStudy.ts:28-29`) | OL / UH | yes | footage left out of the sample stays missing evidence, never evidence that something did not happen |
+| 4 | Film study alternative strategies: thumbnail window 60 frames; 3 x 3 tiles; scene threshold 30% (`:141-144`) | UH (diagnostic only) | low | they power only the diagnostic until the owner picks a strategy on #103 (`:127-131`); they do not control live sampling |
 | 4 | The feedback route emits only thumbs_up or thumbs_down (`feedback/route.ts:152`) | structural gap | low | owner pick D6 (trim the unused signals or build follow-through capture) |
 | 4 | Near misses (`shadowNearMisses.ts`) | none at top level | | no top-level numeric constants; inline literals not audited |
-| 5 | Human-review allowance: `safety_review` 3 per hour and `safety_review_critical` 3 per hour per account (`shadowRateLimit.ts:119-138`, values at `:136-137`; OD-2026-09-30-005, OD-2026-10-01-006; deliberately not tunable by environment) | RP | yes | when exhausted, the review row is not written and only a server log line records it (`shadowJobProcessor.ts:369-382`). Ruled to change: OD-2026-12-20-002 (overflow B) |
-| 5 | `BOARD_MINIMUM_COHORT_SIZE` 5 (`boardSummary.ts:5`) | RP | yes | audit overlapping filters, repeated queries and report differencing, with no change to the minimum |
+| 5 | Human-review allowance: `safety_review` 3 per hour and `safety_review_critical` 3 per hour per account (`shadowRateLimit.ts:119-138`, values at `:136-137`; OD-2026-09-30-005, OD-2026-10-01-006; deliberately not tunable by environment) | RP | yes | when exhausted, the review row is not written and only a server log line records it (`shadowJobProcessor.ts:369-382`). Ruled to change by overflow B, recorded as OD-2026-12-20-002 in #2916 (not yet merged) |
+| 5 | `BOARD_MINIMUM_COHORT_SIZE` 5 (`boardSummary.ts:5`; `ORGANIZATION_ROLE_MODEL.md:109-113`) | RP | yes | audit overlapping filters, repeated queries and report differencing, with no change to the minimum |
 | 5 | The minor rule (owner ruling) | RP | yes | |
 | 5 | Knowledge projection default limit 100 events (`shadowReadModels.ts:1159`) | OL (display only) | low | the tier engine does not read this stream |
 
