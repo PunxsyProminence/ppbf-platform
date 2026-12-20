@@ -393,7 +393,9 @@ test('after a 409 the WINNING day is shown ("Saved now:") with its writer line b
   expect((firstSave() as HTMLButtonElement).disabled).toBe(true);
   hold = false;
   await act(async () => { release(respond(200, { days: current, more: false })); });
-  expect((await screen.findByTestId('winning-day')).getAttribute('role')).toBe('status');
+  const region = screen.getByTestId('winning-day-region');
+  expect(region.getAttribute('role')).toBe('status');
+  expect(region.contains(await screen.findByTestId('winning-day'))).toBe(true);
   const winning = within(await screen.findByTestId('winning-day'));
   expect(winning.getByText('Saved now:')).toBeTruthy();
   expect(winning.getByText(`${INTAKE_BOX_LABELS.intake_before}: Coach words`)).toBeTruthy();
@@ -476,6 +478,29 @@ test('step 5: the card passes the age state down: an adult whose plan is ready b
   expect(screen.queryByTestId('supervision-line')).toBeNull();
   view.rerender(<AthleteNutritionLog isAdult isAdultKnown />);
   expect(screen.queryByTestId('supervision-line')).toBeNull();
+});
+
+test('the "who can see this" lines wait for the age read like the supervision lines: an adult never sees one while it loads; a minor sees all three once it is known (the F flash, App Overwatch)', async () => {
+  fetchMock.mockImplementation(async (url: string) => {
+    const u = String(url);
+    if (u.includes('/nutrition-plan')) {
+      return respond(200, {
+        targets: { energy_kcal_day: null, protein_g_kg_day: null, carbohydrate_g_kg_day: null, fat_g_kg_day: null, fluid_ml_day: null },
+        meal_plan: null, meal_plan_ended: false, meal_plan_not_started: false, sleep_target: null, supervision: null,
+      });
+    }
+    if (u.includes('/intake-amounts')) return respond(200, { days: [], more: false });
+    if (u.includes('/supplement-doses')) return respond(200, { doses: [], long_road: null, more: false });
+    if (u.includes('/supplements')) return respond(200, { entries: [], more: false });
+    return respond(200, { days: [], more: false });
+  });
+  const view = await ready(<AthleteNutritionLog isAdult={false} isAdultKnown={false} />);
+  await screen.findByTestId('supplements-part');
+  expect(view.container.querySelectorAll('[data-seen-by-line]')).toHaveLength(0);
+  view.rerender(<AthleteNutritionLog isAdult isAdultKnown />);
+  expect(view.container.querySelectorAll('[data-seen-by-line]')).toHaveLength(0);
+  view.rerender(<AthleteNutritionLog isAdult={false} isAdultKnown />);
+  expect(view.container.querySelectorAll('[data-seen-by-line]')).toHaveLength(3);
 });
 
 test('it is words only: a saved day shows its labels and the athlete\'s own text, and no calorie, score, band or colour word', async () => {
