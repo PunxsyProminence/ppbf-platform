@@ -9,7 +9,7 @@
  * words and its 409 passed up, and one request per double tap.
  */
 
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { DOSE_PER_WORDS, DOSE_UNIT_WORDS, SAVE_LABEL } from '@/src/shared/nutritionLogLines';
 
@@ -129,6 +129,34 @@ test('a dose amount a COACH wrote says "Corrected by your coach on <date>" above
   coach.unmount();
   mount({ dose: dose() });
   expect(screen.queryByTestId('corrected-by-coach')).toBeNull();
+});
+
+test('a dose a COACH wrote carries "See what you wrote": it opens the athlete\'s own earlier dose under "What you wrote" (no check on it) and hides again; a coach dose with none, an athlete dose even when a version is sent, and an older server show no button', () => {
+  const version = { amount: 3.5, unit: 'g', per: 'day', split: true };
+  const coach = mount({ dose: dose({ written_by: 'staff', amount: 6, athlete_version: version }) });
+  expect(screen.queryByTestId('what-you-wrote-dose')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'See what you wrote' }));
+  const own = within(screen.getByTestId('what-you-wrote-dose'));
+  expect(own.getByText('What you wrote')).toBeTruthy();
+  expect(own.getByText('Dose amount: 3.5 g per day, split dose')).toBeTruthy();
+  // The old dose is shown as typed and never judged: the only check line on screen is the dose in force's.
+  expect(screen.getAllByTestId('dose-check-line')).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Hide what you wrote' }));
+  expect(screen.queryByTestId('what-you-wrote-dose')).toBeNull();
+  coach.unmount();
+  for (const over of [{ written_by: 'staff', athlete_version: null }, { written_by: 'staff' }, { written_by: 'athlete', athlete_version: version }]) {
+    const view = mount({ dose: dose(over) });
+    expect(screen.queryByRole('button', { name: 'See what you wrote' })).toBeNull();
+    view.unmount();
+  }
+});
+
+test('a version that is not a whole dose (an empty object, a missing unit, an unknown per, a text amount, a list) refuses the dose', () => {
+  const version = { amount: 3.5, unit: 'g', per: 'day', split: false };
+  expect(asDose(doseRow({ written_by: 'staff', athlete_version: version }))).not.toBeNull();
+  for (const bad of [{}, { ...version, unit: undefined }, { ...version, per: 'week' }, { ...version, amount: '3.5' }, { ...version, split: 'yes' }, [version]]) {
+    expect(asDose(doseRow({ written_by: 'staff', athlete_version: bad }))).toBeNull();
+  }
 });
 
 test('a dose that cannot be shown whole is refused: no check line, an unknown unit, an unknown per, a non-number amount, no writer', () => {
