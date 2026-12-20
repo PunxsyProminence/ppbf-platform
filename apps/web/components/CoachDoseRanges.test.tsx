@@ -164,6 +164,32 @@ test('the form is shown to everyone who can read; a non-coach gets the SERVER\'s
   expect(screen.getByText('100–200 g a day')).toBeTruthy();
 });
 
+test('picking a supplement that already has a range says so and that Save replaces it; the form stays blank', async () => {
+  serve(reading([row('r-1', 'Creatine monohydrate', 3, 5)]));
+  await show();
+  const form = await openSet();
+  expect(screen.queryByTestId('coach-dose-range-existing')).toBeNull();
+  fill(form, { pick: 'Caffeine' });
+  expect(screen.queryByTestId('coach-dose-range-existing')).toBeNull();
+  fill(form, { pick: 'Creatine monohydrate' });
+  expect(screen.getByTestId('coach-dose-range-existing').textContent).toBe('A range is already set for this supplement: 3–5 g a day. Save replaces it.');
+  expect((form.getByLabelText('Lowest dose') as HTMLInputElement).value).toBe('');
+});
+
+test('the section-level "Saved." is cleared by the next interaction', async () => {
+  serve(reading(), () => {
+    current = reading([row('r-new', 'Creatine monohydrate', 3, 5)]);
+    return respond(200, { ok: true });
+  });
+  await show();
+  const form = await openSet();
+  fill(form, { pick: 'Creatine monohydrate', low: '3', high: '5', unit: 'g', per: 'day', reason: 'r' });
+  await act(async () => { fireEvent.click(saveButton(form)); });
+  expect((await screen.findByTestId('coach-dose-ranges-saved')).textContent).toBe('Saved.');
+  fireEvent.click(screen.getByRole('button', { name: 'History' }));
+  expect(screen.queryByTestId('coach-dose-ranges-saved')).toBeNull();
+});
+
 test('Change opens the form filled from the STORED range (not from the Long Road) with the supplement fixed; Clear needs a reason and posts all four null', async () => {
   serve(reading([row('r-1', 'Creatine monohydrate', 3, 5)]));
   await show();

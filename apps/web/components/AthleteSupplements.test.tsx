@@ -269,6 +269,7 @@ test('after a 409 the entry that REPLACED the one being fixed is shown ("Saved n
   await screen.findByRole('alert');
   expect((screen.getByRole('button', { name: SAVE_LABEL }) as HTMLButtonElement).disabled).toBe(true);
   await act(async () => { release(respond(200, { entries: current, more: false })); });
+  expect((await screen.findByTestId('winning-entry')).getAttribute('role')).toBe('status');
   const winning = within(await screen.findByTestId('winning-entry'));
   expect(winning.getByText('Saved now:')).toBeTruthy();
   expect(winning.getByText(`${PRODUCT_LABEL}: Coach product`)).toBeTruthy();

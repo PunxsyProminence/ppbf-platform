@@ -53,6 +53,8 @@ export const DOSE_RANGE_PER_WORDS: Record<string, string> = { dose: 'per dose', 
 
 /** A stored range as stored (numbers as the route returns them, nothing rounded or converted). */
 export const doseRangeWords = (low: number, high: number, unit: string, per: string): string => `${low}–${high} ${DOSE_RANGE_UNIT_WORDS[unit] ?? unit} ${DOSE_RANGE_PER_WORDS[per] ?? per}`;
+/** Picking a supplement that already has a range in force: the form opens blank, so say what is there and that Save replaces it (lane A/B nit on #2899; PROPOSED). */
+export const doseRangeExistingLine = (current: string): string => `A range is already set for this supplement: ${current}. Save replaces it.`;
 export const doseRangeSetByLine = (name: string, date: string): string => `Set by ${name} on ${date}`;
 export const doseRangeReasonLine = (reason: string): string => `Reason: ${reason}`;
 /** Shown INSTEAD of saving when the range in force for this supplement is not the one the form was filled from (App Overwatch 2026-12-19). */

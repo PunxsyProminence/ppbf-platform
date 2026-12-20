@@ -87,11 +87,13 @@ function caffeineLine(isAdult: boolean): string | null {
   return value && typeof value.mgPerKgDayBelow === 'number' ? aisCaffeineYouthLine(value.mgPerKgDayBelow) : null;
 }
 
-export default function AthleteDoseAmount({ useId: entryUseId, longRoadPick, isAdult, dose, onSaved, onRefused }: {
+export default function AthleteDoseAmount({ useId: entryUseId, longRoadPick, isAdult, dose, readTick = 0, onSaved, onRefused }: {
   useId: string;
   longRoadPick: string | null;
   isAdult: boolean;
   dose: Dose | null;
+  /** Bumped by the caller each time a read of the doses has finished (landed or failed): after a 409 the wait for the winner ends with the next finished read. */
+  readTick?: number;
   onSaved: (dose: Dose) => void;
   /** A refused save: the server's words, and whether it was a 409 (the entry was corrected since: the caller re-reads). */
   onRefused: (words: string, conflict: boolean) => void;
@@ -104,10 +106,13 @@ export default function AthleteDoseAmount({ useId: entryUseId, longRoadPick, isA
   const [saving, setSaving] = useState(false);
   // After a 409 (the dose was saved meanwhile) the SAVED dose is shown before the next Save and Save waits until it has changed on screen (App Overwatch 2026-12-19: Save must not go out until the athlete has seen the winner).
   const [conflictFrom, setConflictFrom] = useState<string | null>(null);
+  const [conflictTick, setConflictTick] = useState(0);
   const inFlight = useRef(false);
   const idPrefix = useId();
-  const awaitingWinner = conflictFrom !== null && (dose?.dose_id ?? 'none') === conflictFrom;
-  const winnerShown = conflictFrom !== null && !awaitingWinner && dose !== null;
+  // The wait ends when the dose on screen is a different one, or when the re-read asked for at the 409 has finished (even if it failed or found the same dose): Save is never held until Cancel.
+  const awaitingWinner = conflictFrom !== null && (dose?.dose_id ?? 'none') === conflictFrom && readTick === conflictTick;
+  // "Saved now" only when the dose on screen is a DIFFERENT one from the one at the 409 (a failed or unchanged re-read shows no winner).
+  const winnerShown = conflictFrom !== null && dose !== null && dose.dose_id !== conflictFrom;
 
   const openForm = () => {
     setConflictFrom(null);
@@ -144,7 +149,10 @@ export default function AthleteDoseAmount({ useId: entryUseId, longRoadPick, isA
         setOpen(false);
         onRefused('', true);
       } else {
-        if (response.status === 409) setConflictFrom(dose?.dose_id ?? 'none');
+        if (response.status === 409) {
+          setConflictFrom(dose?.dose_id ?? 'none');
+          setConflictTick(readTick);
+        }
         onRefused(typeof payload?.error === 'string' && payload.error !== '' ? payload.error : SAVE_FAILED_LINE, response.status === 409);
       }
     } catch {
@@ -158,8 +166,12 @@ export default function AthleteDoseAmount({ useId: entryUseId, longRoadPick, isA
   const ais = isCaffeine(longRoadPick) ? caffeineLine(isAdult) : null;
   return (
     <div className="space-y-[var(--s2)]" data-testid="dose-amount">
-      {open && winnerShown ? <p className="t-label" data-testid="dose-saved-now">{DOSE_WINNER_LEAD}</p> : null}
-      {dose ? (
+      {open && winnerShown && dose ? (
+        <div className="space-y-[var(--s1)]" role="status" data-testid="dose-saved-now-block">
+          <p className="t-label" data-testid="dose-saved-now">{DOSE_WINNER_LEAD}</p>
+          <DoseShown dose={dose} />
+        </div>
+      ) : dose ? (
         <DoseShown dose={dose} />
       ) : null}
       {ais ? (

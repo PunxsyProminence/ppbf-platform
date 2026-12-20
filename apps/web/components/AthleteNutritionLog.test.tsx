@@ -393,6 +393,7 @@ test('after a 409 the WINNING day is shown ("Saved now:") with its writer line b
   expect((firstSave() as HTMLButtonElement).disabled).toBe(true);
   hold = false;
   await act(async () => { release(respond(200, { days: current, more: false })); });
+  expect((await screen.findByTestId('winning-day')).getAttribute('role')).toBe('status');
   const winning = within(await screen.findByTestId('winning-day'));
   expect(winning.getByText('Saved now:')).toBeTruthy();
   expect(winning.getByText(`${INTAKE_BOX_LABELS.intake_before}: Coach words`)).toBeTruthy();
