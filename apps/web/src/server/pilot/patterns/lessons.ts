@@ -372,6 +372,26 @@ export function evaluateValidatedAthleteLesson(
   // can place: no boundary, nothing is filtered, and the lesson is refused
   // elsewhere (NO_INTERVENTION, or the intervention's own exclusion).
   const boundaryMs = intervention ? Date.parse(intervention.startedAt) : Number.NaN;
+
+  // Two versions of one reading, either side of the start (ChatGPT review
+  // F6). Admission refuses a second record with the same id; checked first,
+  // the phase rule would quietly drop one version and let the other through.
+  // So an id whose copies (in either list) fall on both sides of the start is
+  // refused whole, as a duplicate. Identical copies share one time, never
+  // split, and are left to admission as before.
+  const splitIds = new Set<string>();
+  if (Number.isFinite(boundaryMs)) {
+    const sides = new Map<string, Set<boolean>>();
+    for (const reading of [...input.postObservations, ...(input.preObservations ?? [])]) {
+      const observedMs = Date.parse(reading.observedAt);
+      if (!Number.isFinite(observedMs) || observedMs > asOfMs) continue;
+      const seen = sides.get(reading.observationId) ?? new Set<boolean>();
+      seen.add(observedMs >= boundaryMs);
+      sides.set(reading.observationId, seen);
+    }
+    for (const [id, seen] of sides) if (seen.size > 1) splitIds.add(id);
+  }
+
   const phaseExcluded: LessonExclusion[] = [];
   const inPhase = (
     readings: readonly BehaviourObservation[],
@@ -382,21 +402,45 @@ export function evaluateValidatedAthleteLesson(
       const observedMs = Date.parse(reading.observedAt);
       // Left to admission: an unreadable time (INVALID_TIMESTAMP) and a
       // reading made after asOf (not reported at all).
-      if (!Number.isFinite(observedMs) || observedMs > asOfMs || belongs(observedMs)) return true;
+      if (!Number.isFinite(observedMs) || observedMs > asOfMs) return true;
+      if (splitIds.has(reading.observationId)) {
+        phaseExcluded.push(Object.freeze({ kind: 'observation' as const, id: reading.observationId, reason: 'DUPLICATE_OBSERVATION_ID' as const }));
+        return false;
+      }
+      if (belongs(observedMs)) return true;
       phaseExcluded.push(outsidePhase(reading));
       return false;
     });
   };
 
   const postAdmission = admitObservations(scope, inPhase(input.postObservations, (ms) => ms >= boundaryMs), asOf);
-  // Counted per attempt (episodes.ts): two coaches reporting the same rep
-  // after the lesson are one piece of transfer or retention, not two.
-  const postObservations = collapseToEpisodes(postAdmission.admitted).episodes;
   const excluded: LessonExclusion[] = [
     ...postAdmission.excluded.map(observationExclusion),
     ...phaseExcluded.splice(0),
     ...interventionExcluded,
   ];
+
+  // The baseline list, read only when a single-case comparison is asked for
+  // (its exclusions are reported with the comparison, below).
+  const preAdmission = input.singleCaseDesignPolicy && input.preObservations
+    ? admitObservations(scope, inPhase(input.preObservations, (ms) => ms < boundaryMs), asOf)
+    : null;
+
+  // One attempt, one phase (ChatGPT review F2, F7). Two coaches can report
+  // the same rep with times either side of the start. Such an attempt is in
+  // neither single-case series, and it opens no gate: it counts for neither
+  // transfer nor retention. It can still close one: regression reads every
+  // admitted reading after the start, as it always has.
+  const straddling = new Set<string>();
+  if (preAdmission && Number.isFinite(boundaryMs)) {
+    const preKeys = new Set(preAdmission.admitted.map(episodeKeyOf));
+    for (const key of postAdmission.admitted.map(episodeKeyOf)) if (preKeys.has(key)) straddling.add(key);
+  }
+  // Counted per attempt (episodes.ts): two coaches reporting the same rep
+  // after the lesson are one piece of transfer or retention, not two.
+  const postObservations = collapseToEpisodes(
+    postAdmission.admitted.filter((reading) => !straddling.has(episodeKeyOf(reading))),
+  ).episodes;
   const outcome = admitOutcome(input.outcome, input.intervention, intervention, asOfMs, excluded);
 
   if (!intervention) {
@@ -525,36 +569,30 @@ export function evaluateValidatedAthleteLesson(
         + 'A post-intervention series with no baseline is not a comparison.',
       );
     }
-    const preAdmission = admitObservations(scope, inPhase(input.preObservations, (ms) => ms < boundaryMs), asOf);
-    excluded.push(...preAdmission.excluded.map(observationExclusion), ...phaseExcluded.splice(0));
+    if (preAdmission) {
+      excluded.push(...preAdmission.excluded.map(observationExclusion), ...phaseExcluded.splice(0));
 
-    // No boundary, no comparison: singleCase stays null (see inPhase above).
-    if (Number.isFinite(boundaryMs)) {
-      // One attempt, one phase (ChatGPT review F2). Two coaches can report the
-      // same rep with times either side of the start; counted in both series,
-      // one rep would make up a short phase on both sides at once. An attempt
-      // with readings in both phases is in neither comparison series, and its
-      // readings are reported. (Regression still reads every admitted reading
-      // after the start, as it always has.)
-      const preKeys = new Set(preAdmission.admitted.map(episodeKeyOf));
-      const straddling = new Set(postAdmission.admitted.map(episodeKeyOf).filter((key) => preKeys.has(key)));
-      const oneSide = (readings: readonly BehaviourObservation[]): BehaviourObservation[] => readings.filter((reading) => {
-        if (!straddling.has(episodeKeyOf(reading))) return true;
-        excluded.push(outsidePhase(reading));
-        return false;
-      });
-      const before = oneSide(preAdmission.admitted);
-      const after = oneSide(postAdmission.admitted);
-      const baseline = buildSessionRateSeries(collapseToEpisodes(before).episodes).map((point) => point.rate);
-      const treatment = buildSessionRateSeries(collapseToEpisodes(after).episodes).map((point) => point.rate);
-      singleCase = assessSingleCaseDesign(
-        { baseline, treatment, direction: input.improvementDirection },
-        input.singleCaseDesignPolicy,
-      );
+      // No boundary, no comparison: singleCase stays null (see inPhase above).
+      if (Number.isFinite(boundaryMs)) {
+        // Straddling attempts (above) are in neither series, and are reported.
+        const oneSide = (readings: readonly BehaviourObservation[]): BehaviourObservation[] => readings.filter((reading) => {
+          if (!straddling.has(episodeKeyOf(reading))) return true;
+          excluded.push(outsidePhase(reading));
+          return false;
+        });
+        const before = oneSide(preAdmission.admitted);
+        const after = oneSide(postAdmission.admitted);
+        const baseline = buildSessionRateSeries(collapseToEpisodes(before).episodes).map((point) => point.rate);
+        const treatment = buildSessionRateSeries(collapseToEpisodes(after).episodes).map((point) => point.rate);
+        singleCase = assessSingleCaseDesign(
+          { baseline, treatment, direction: input.improvementDirection },
+          input.singleCaseDesignPolicy,
+        );
 
-      if (singleCase.verdict === 'insufficient_evidence') blockers.push('SCD_PHASE_TOO_SHORT');
-      if (singleCase.verdict === 'baseline_unstable') blockers.push('SCD_BASELINE_UNSTABLE');
-      if (singleCase.verdict === 'no_effect_detected') blockers.push('SCD_NO_EFFECT_DETECTED');
+        if (singleCase.verdict === 'insufficient_evidence') blockers.push('SCD_PHASE_TOO_SHORT');
+        if (singleCase.verdict === 'baseline_unstable') blockers.push('SCD_BASELINE_UNSTABLE');
+        if (singleCase.verdict === 'no_effect_detected') blockers.push('SCD_NO_EFFECT_DETECTED');
+      }
     }
   }
 

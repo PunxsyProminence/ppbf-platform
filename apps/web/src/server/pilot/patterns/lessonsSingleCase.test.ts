@@ -398,6 +398,59 @@ describe('the intervention start divides the two phases, on both sides (M2)', ()
     expect(result.blockers).not.toContain('POST_INTERVENTION_REGRESSION');
   });
 
+  test('two versions of one reading either side of the start are both refused as duplicates (review F6)', () => {
+    // Before the phase check existed, admission refused the second copy. The
+    // phase check must not quietly remove one copy and let the other through.
+    const early = observation('post-dup', 'session-post-9', '2026-05-25T10:00:00.000Z', 'occurrence');
+    const late = observation('post-dup', 'session-post-9', '2026-06-15T10:00:00.000Z', 'counterexample', 'task-sparring');
+    const clean = evaluateWith(steadyBaseline);
+    const result = evaluateWith(steadyBaseline, [...postObservations, early, late]);
+
+    expect(result.excluded.filter((entry) => entry.id === 'post-dup')).toEqual([
+      { kind: 'observation', id: 'post-dup', reason: 'DUPLICATE_OBSERVATION_ID' },
+      { kind: 'observation', id: 'post-dup', reason: 'DUPLICATE_OBSERVATION_ID' },
+    ]);
+    expect({ ...result, excluded: [] }).toEqual({ ...clean, excluded: [] });
+  });
+
+  test('an attempt left out of both phases cannot count as transfer either (review F7)', () => {
+    // Every rep after the lesson is in the trained context: no transfer.
+    const trainedOnly = postObservations.map((reading) => ({ ...reading, taskContextKey: 'task-mitts' }));
+    const without = evaluateWith(steadyBaseline, trainedOnly);
+    expect(without.transfer.distinctTaskContexts).toBe(0);
+    expect(without.blockers).toContain('NO_TRANSFER_EVIDENCE');
+
+    // One rep in an untrained context, read either side of the start.
+    const shared = { sessionId: 'session-shared', taskContextKey: 'task-sparring', opportunityKey: 'rep-shared' };
+    const coachA = { ...observation('shared-a', 'session-shared', '2026-05-31T23:59:00.000Z', 'counterexample'), ...shared };
+    const coachB = {
+      ...observation('shared-b', 'session-shared', '2026-06-01T00:01:00.000Z', 'counterexample'),
+      ...shared,
+      observerAccountId: 'coach-b',
+    };
+    const result = evaluateWith([...steadyBaseline, coachA], [...trainedOnly, coachB]);
+
+    expect(outsidePhase(result)).toEqual(['shared-a', 'shared-b']);
+    expect(result.transfer.distinctTaskContexts).toBe(0);
+    expect(result.blockers).toContain('NO_TRANSFER_EVIDENCE');
+    expect(result.eligible).toBe(false);
+  });
+
+  test('an attempt left out of both phases can still show regression', () => {
+    // Uncertain evidence cannot open a gate; counterevidence can still close one.
+    const shared = { sessionId: 'session-shared', taskContextKey: 'task-mitts', opportunityKey: 'rep-shared' };
+    const coachA = { ...observation('shared-a', 'session-shared', '2026-05-31T23:59:00.000Z', 'occurrence'), ...shared };
+    const coachB = {
+      ...observation('shared-b', 'session-shared', '2026-06-01T00:01:00.000Z', 'occurrence'),
+      ...shared,
+      observerAccountId: 'coach-b',
+    };
+    const result = evaluateWith([...steadyBaseline, coachA], [...postObservations, coachB]);
+
+    expect(outsidePhase(result)).toEqual(['shared-a', 'shared-b']);
+    expect(result.blockers).toContain('POST_INTERVENTION_REGRESSION');
+  });
+
   test('a start nobody can place: no comparison is made, and the lesson is refused', () => {
     const result = evaluateWith(steadyBaseline, postObservations, {
       intervention: { ...intervention, startedAt: 'not a date' },

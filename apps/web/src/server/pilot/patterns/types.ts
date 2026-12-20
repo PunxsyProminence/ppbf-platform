@@ -245,7 +245,8 @@ export type PatternReasonCode =
    * start, or an "after" reading taken before it -- left out before admission,
    * so it can supersede nothing and is never moved to the other phase -- or a
    * reading of an attempt that has readings on both sides of the start, which
-   * is left out of both single-case series (regression still reads it).
+   * is left out of both single-case series and counts for neither transfer
+   * nor retention (regression still reads it).
    */
   | 'OBSERVATION_OUTSIDE_PHASE'
   // --- integrity -----------------------------------------------------------
