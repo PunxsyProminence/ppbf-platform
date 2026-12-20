@@ -10,6 +10,7 @@ import {
   COACH_CORRECT_CHANGED_AGAIN_LINE,
   COACH_CORRECT_EMPTY_CLEARED_LINE,
   COACH_CORRECT_FAILED_LINE,
+  COACH_CORRECT_LONG_ROAD_LABEL,
   COACH_CORRECT_PICK_CLEARED_LINE,
   COACH_CORRECT_SAVE_LABEL,
   COACH_CORRECT_SAVING_LABEL,
@@ -58,13 +59,16 @@ export interface EntryToCorrect {
 }
 
 interface Changed { by: 'athlete' | 'staff'; at: string; lines: Array<[string, string]> }
+/** The row now in force. For an entry, `pick` is ITS Long Road match: after a retarget the correction carries that one, never the stale pick the form was filled with. */
+type Found = { id: string; changed: Changed; pick?: string | null };
 
 /** The coach's one POST with its own gate: re-read, compare, send. `check` returns the row now in force (its id, and what changed), or null when it cannot be read. */
-type Now = { id: string; changed: Changed } | 'lost' | null;
-function useCorrect(post: (targetId: string) => Promise<Response>, check: () => Promise<Now>, firstId: string, onDone: () => void) {
+type Now = Found | 'lost' | null;
+function useCorrect(post: (targetId: string, retargetedPick: string | null | undefined) => Promise<Response>, check: (targetId: string) => Promise<Now>, firstId: string, onDone: () => void) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [changed, setChanged] = useState<Changed | null>(null);
+  const [pick, setPick] = useState<string | null | undefined>(undefined);
   const inFlight = useRef(false);
   const target = useRef(firstId);
   const save = async () => {
@@ -74,7 +78,8 @@ function useCorrect(post: (targetId: string) => Promise<Response>, check: () => 
     setError('');
     setChanged(null);
     try {
-      const now = await check();
+      // The search is for the row the form NOW targets (after one retarget it is the newer row), so a second change by someone else is followed too.
+      const now = await check(target.current);
       if (now === 'lost') {
         setError(COACH_CORRECT_CHANGED_AGAIN_LINE);
         return;
@@ -85,10 +90,11 @@ function useCorrect(post: (targetId: string) => Promise<Response>, check: () => 
       }
       if (now.id !== target.current) {
         target.current = now.id;
+        if (now.pick !== undefined) setPick(now.pick);
         setChanged(now.changed);
         return;
       }
-      const response = await post(target.current);
+      const response = await post(target.current, pick);
       const payload = (await response.json().catch(() => null)) as { error?: unknown } | null;
       if (response.ok) {
         onDone();
@@ -102,7 +108,7 @@ function useCorrect(post: (targetId: string) => Promise<Response>, check: () => 
       setSaving(false);
     }
   };
-  return { saving, error, changed, save };
+  return { saving, error, changed, save, pick };
 }
 
 function Notes({ changed, error }: { changed: Changed | null; error: string }) {
@@ -134,7 +140,7 @@ function dayLines(row: Record<string, unknown>): Array<[string, string]> {
   return DAY_KEYS.map((key) => [dayLabel(key), text(row[key]) ?? NOT_REPORTED]);
 }
 
-async function readCurrentDay(athleteId: string, loggedOn: string): Promise<{ id: string; changed: Changed } | null> {
+async function readCurrentDay(athleteId: string, loggedOn: string): Promise<Found | null> {
   try {
     const response = await fetch(`${apiBase()}/api/pilot/coach/athlete-intake-logs?athlete_id=${encodeURIComponent(athleteId)}`, { method: 'GET', credentials: 'include' });
     if (!response.ok) return null;
@@ -171,7 +177,7 @@ export function CorrectDayForm({ athleteId, day, onDone, onCancel }: { athleteId
       {DAY_KEYS.map((key) => (
         <div key={key} className="space-y-[var(--s1)]">
           <label className="t-label block" htmlFor={`${id}-${key}`}>{dayLabel(key)}</label>
-          <textarea id={`${id}-${key}`} rows={2} className="input" value={values[key]} onChange={(event) => setValues((current) => ({ ...current, [key]: event.target.value }))} />
+          <textarea id={`${id}-${key}`} rows={2} className="input" disabled={saving} value={values[key]} onChange={(event) => setValues((current) => ({ ...current, [key]: event.target.value }))} />
         </div>
       ))}
       <p className="t-muted">{COACH_CORRECT_EMPTY_CLEARED_LINE}</p>
@@ -193,6 +199,7 @@ function entryLines(row: Record<string, unknown>): Array<[string, string]> {
     [STARTED_LABEL, text(row.started_on) ? formatCalendarDay(row.started_on as string) : NOT_REPORTED],
     [ENDED_LABEL, text(row.ended_on) ? formatCalendarDay(row.ended_on as string) : NOT_REPORTED],
     [SUPPLEMENT_NOTE_LABEL, text(row.note) ?? NOT_REPORTED],
+    ...(text(row.long_road_pick) ? ([[COACH_CORRECT_LONG_ROAD_LABEL, text(row.long_road_pick) as string]] as Array<[string, string]>) : []),
   ];
 }
 
@@ -209,7 +216,7 @@ async function readCurrentEntry(athleteId: string, useId: string): Promise<Now> 
     const entries = payload.entries as Array<Record<string, unknown>>;
     const row = entries.find((candidate) => candidate.use_id === useId) ?? entries.find((candidate) => candidate.supersedes_use_id === useId);
     if (!row) return 'lost';
-    return { id: row.use_id as string, changed: { by: row.written_by as 'athlete' | 'staff', at: row.written_at as string, lines: entryLines(row) } };
+    return { id: row.use_id as string, pick: text(row.long_road_pick), changed: { by: row.written_by as 'athlete' | 'staff', at: row.written_at as string, lines: entryLines(row) } };
   } catch {
     return null;
   }
@@ -225,36 +232,39 @@ export function CorrectEntryForm({ athleteId, entry, onDone, onCancel }: { athle
   const [ended, setEnded] = useState(entry.ended_on ?? '');
   const [note, setNote] = useState(entry.note ?? '');
   const norm = (value: string): string => value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
-  const pickStillMatches = entry.long_road_pick !== null && norm(product) === norm(entry.long_road_pick);
+  const matches = (candidate: string | null): string | null => (candidate !== null && norm(product) === norm(candidate) ? candidate : null);
   const blank = (value: string): string | null => (value.trim() === '' ? null : value);
-  const { saving, error, changed, save } = useCorrect(
-    async (targetId) => fetch(`${apiBase()}/api/pilot/coach/athlete-supplements`, {
+  const { saving, error, changed, save, pick } = useCorrect(
+    async (targetId, retargetedPick) => fetch(`${apiBase()}/api/pilot/coach/athlete-supplements`, {
       method: 'POST',
       credentials: 'include',
       headers: { 'content-type': 'application/json' },
       // The Long Road pick is carried through only while the product still IS that Long Road name (the athlete form's rule: a pick means the product is the name); a changed product sends no pick, so the words and the dose check never disagree.
-      body: JSON.stringify({ athlete_id: athleteId, corrects_use_id: targetId, product, batch_number: blank(batch), dose_text: blank(dose), timing: blank(timing), started_on: blank(started), ended_on: blank(ended), note: blank(note), long_road_pick: pickStillMatches ? entry.long_road_pick : null }),
+      body: JSON.stringify({ athlete_id: athleteId, corrects_use_id: targetId, product, batch_number: blank(batch), dose_text: blank(dose), timing: blank(timing), started_on: blank(started), ended_on: blank(ended), note: blank(note), long_road_pick: matches(retargetedPick === undefined ? entry.long_road_pick : retargetedPick) }),
     }),
-    () => readCurrentEntry(athleteId, entry.use_id),
+    (targetId) => readCurrentEntry(athleteId, targetId),
     entry.use_id,
     onDone,
   );
+  // The pick is the one of the row the form corrects: the entry it was filled from, or (after a "Changed by" retarget) the newer row's.
+  const pickNow = pick === undefined ? entry.long_road_pick : pick;
+  const pickStillMatches = pickNow !== null && matches(pickNow) !== null;
   const box = (key: string, label: string, value: string, set: (next: string) => void, kind: 'text' | 'date' | 'area' = 'text') => (
     <div className="space-y-[var(--s1)]">
       <label className="t-label block" htmlFor={`${id}-${key}`}>{label}</label>
       {kind === 'area'
-        ? <textarea id={`${id}-${key}`} rows={2} className="input" value={value} onChange={(event) => set(event.target.value)} />
-        : <input id={`${id}-${key}`} type={kind} className="input" value={value} onChange={(event) => set(event.target.value)} />}
+        ? <textarea id={`${id}-${key}`} rows={2} className="input" disabled={saving} value={value} onChange={(event) => set(event.target.value)} />
+        : <input id={`${id}-${key}`} type={kind} className="input" disabled={saving} value={value} onChange={(event) => set(event.target.value)} />}
     </div>
   );
   return (
     <div className="space-y-[var(--s2)]" data-testid="coach-correct-entry-form">
       {box('product', PRODUCT_LABEL, product, setProduct)}
-      {entry.long_road_pick !== null && !pickStillMatches ? <p className="t-muted" data-testid="coach-correct-pick-cleared">{COACH_CORRECT_PICK_CLEARED_LINE}</p> : null}
+      {pickNow !== null && !pickStillMatches ? <p className="t-muted" data-testid="coach-correct-pick-cleared">{COACH_CORRECT_PICK_CLEARED_LINE}</p> : null}
       {box('dose', DOSE_LABEL, dose, setDose)}
       <div className="space-y-[var(--s1)]">
         <label className="t-label block" htmlFor={`${id}-timing`}>{WHEN_LABEL}</label>
-        <select id={`${id}-timing`} className="input" value={timing} onChange={(event) => setTiming(event.target.value)}>
+        <select id={`${id}-timing`} className="input" disabled={saving} value={timing} onChange={(event) => setTiming(event.target.value)}>
           <option value="" />
           {(Object.keys(TIMING_LABELS) as Array<keyof typeof TIMING_LABELS>).map((key) => <option key={key} value={key}>{TIMING_LABELS[key]}</option>)}
         </select>

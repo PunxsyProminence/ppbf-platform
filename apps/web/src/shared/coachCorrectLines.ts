@@ -6,6 +6,8 @@ export const COACH_CORRECT_SAVE_LABEL = 'Save correction';
 export const COACH_CORRECT_CANCEL_LABEL = 'Cancel';
 export const COACH_CORRECT_SAVING_LABEL = 'Saving…';
 export const COACH_CORRECT_EMPTY_CLEARED_LINE = 'Boxes left empty are cleared.';
+/** The entry's Long Road match, shown in the "Changed by" words because a correction posts it too. */
+export const COACH_CORRECT_LONG_ROAD_LABEL = 'Long Road match';
 export const COACH_CORRECT_SAVED_LINE = 'Saved.';
 export const COACH_CORRECT_FAILED_LINE = 'Couldn\'t save. Try again.';
 /** The entry was changed more than once while the form was open, so it cannot be followed (nothing was sent). */

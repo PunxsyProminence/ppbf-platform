@@ -196,11 +196,42 @@ test('changing the product clears the Long Road match: the pick is sent only whi
   expect(posts[1].body).toMatchObject({ product: 'Brand X creatine', long_road_pick: null });
 });
 
-test('an entry corrected twice meanwhile cannot be followed: nothing is sent and the line says it changed again and what to do', async () => {
+test('an entry changed meanwhile by someone who also changed its Long Road match: after the retarget the correction carries the NEW row\'s pick (never the stale one), and the changed words show the match', async () => {
   serve([], [entry('u1')]);
   await show();
   fireEvent.click(screen.getByRole('button', { name: 'Correct: Creatine monohydrate' }));
-  entries = [entry('u3', { supersedes_use_id: 'u2', written_by: 'staff' })];
+  entries = [entry('u2', { product: 'Caffeine', long_road_pick: 'Caffeine', supersedes_use_id: 'u1' })];
+  await act(async () => { fireEvent.click(saveCorrection()); });
+  const changed = within(await screen.findByTestId('coach-correct-changed'));
+  expect(changed.getByText('Long Road match: Caffeine')).toBeTruthy();
+  fireEvent.change(entryForm().getByLabelText('Product'), { target: { value: 'Caffeine' } });
+  await act(async () => { fireEvent.click(saveCorrection()); });
+  await waitFor(() => expect(posts).toHaveLength(1));
+  expect(posts[0].body).toMatchObject({ corrects_use_id: 'u2', product: 'Caffeine', long_road_pick: 'Caffeine' });
+});
+
+test('a second change after the retarget is followed too: A replaced by B (Changed by), then B replaced by C (Changed by again), and the next Save goes to C', async () => {
+  serve([], [entry('u1')]);
+  await show();
+  fireEvent.click(screen.getByRole('button', { name: 'Correct: Creatine monohydrate' }));
+  entries = [entry('u2', { dose_text: '4 g', supersedes_use_id: 'u1', written_by: 'staff' })];
+  await act(async () => { fireEvent.click(saveCorrection()); });
+  expect(await screen.findByText('Dose: 4 g')).toBeTruthy();
+  entries = [entry('u3', { dose_text: '5 g', supersedes_use_id: 'u2' })];
+  await act(async () => { fireEvent.click(saveCorrection()); });
+  expect(await screen.findByText('Dose: 5 g')).toBeTruthy();
+  expect(screen.queryByText(/changed again while you were editing/)).toBeNull();
+  expect(posts).toHaveLength(0);
+  await act(async () => { fireEvent.click(saveCorrection()); });
+  await waitFor(() => expect(posts).toHaveLength(1));
+  expect(posts[0].body).toMatchObject({ corrects_use_id: 'u3' });
+});
+
+test('an entry whose chain cannot be followed at all (neither it nor a successor is listed) sends nothing and says what to do', async () => {
+  serve([], [entry('u1')]);
+  await show();
+  fireEvent.click(screen.getByRole('button', { name: 'Correct: Creatine monohydrate' }));
+  entries = [entry('u9', { supersedes_use_id: 'u8', written_by: 'staff' })];
   await act(async () => { fireEvent.click(saveCorrection()); });
   expect(await screen.findByText(/changed again while you were editing/)).toBeTruthy();
   expect(posts).toHaveLength(0);
