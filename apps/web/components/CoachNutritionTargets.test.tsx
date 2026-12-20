@@ -90,7 +90,7 @@ test('what is in force: each range as stored in its own units (a decimal stays a
 test('"Set target" opens a BLANK form (no number is proposed); Save needs a reason AND at least one number; it posts coach_entered with the typed numbers, then reads again', async () => {
   serve(plan());
   await show();
-  fireEvent.click(kindBox('protein_g_kg_day').getByRole('button', { name: 'Set target' }));
+  fireEvent.click(kindBox('protein_g_kg_day').getByRole('button', { name: /^Set target/ }));
   const form = within(screen.getByTestId('coach-target-form-protein_g_kg_day'));
   expect((form.getByLabelText('Minimum') as HTMLInputElement).value).toBe('');
   expect((form.getByLabelText('Maximum') as HTMLInputElement).value).toBe('');
@@ -113,7 +113,7 @@ test('"Set target" opens a BLANK form (no number is proposed); Save needs a reas
 test('a blank form can never clear a target: with both numbers blank Save stays off; CLEARING is only the explicit "Clear target" with a reason, posting both null', async () => {
   serve(plan({ targets: { ...plan().targets, energy_kcal_day: target('energy_kcal_day', 2200, 2600) } }));
   await show();
-  fireEvent.click(kindBox('energy_kcal_day').getByRole('button', { name: 'Set target' }));
+  fireEvent.click(kindBox('energy_kcal_day').getByRole('button', { name: /^Set target/ }));
   const setForm = within(screen.getByTestId('coach-target-form-energy_kcal_day'));
   fireEvent.change(setForm.getByLabelText('Minimum'), { target: { value: '' } });
   fireEvent.change(setForm.getByLabelText('Maximum'), { target: { value: '' } });
@@ -121,7 +121,7 @@ test('a blank form can never clear a target: with both numbers blank Save stays 
   const saveButtons = setForm.getAllByRole('button', { name: 'Set target' });
   expect(saveButtons.every((button) => (button as HTMLButtonElement).disabled || button.className.includes('ghost'))).toBe(true);
   fireEvent.click(setForm.getByRole('button', { name: 'Cancel' }));
-  fireEvent.click(kindBox('energy_kcal_day').getByRole('button', { name: 'Clear target' }));
+  fireEvent.click(kindBox('energy_kcal_day').getByRole('button', { name: /^Clear target/ }));
   const clear = within(screen.getByTestId('coach-target-form-energy_kcal_day'));
   expect(clear.queryByLabelText('Minimum')).toBeNull();
   const confirm = () => clear.getAllByRole('button', { name: 'Clear target' }).find((button) => !button.className.includes('ghost')) as HTMLButtonElement;
@@ -135,7 +135,7 @@ test('a blank form can never clear a target: with both numbers blank Save stays 
 test('a refusal shows the SERVER\'s words verbatim and keeps the typing; a value that is not a plain number goes to the server as typed', async () => {
   serve(plan(), () => respond(400, { error: 'value_min must be a number, or null' }));
   await show();
-  fireEvent.click(kindBox('fat_g_kg_day').getByRole('button', { name: 'Set target' }));
+  fireEvent.click(kindBox('fat_g_kg_day').getByRole('button', { name: /^Set target/ }));
   const form = within(screen.getByTestId('coach-target-form-fat_g_kg_day'));
   fireEvent.change(form.getByLabelText('Minimum'), { target: { value: '1,2' } });
   fireEvent.change(form.getByLabelText('Reason (required)'), { target: { value: 'Because' } });
@@ -150,7 +150,7 @@ test('a refusal shows the SERVER\'s words verbatim and keeps the typing; a value
 test('".5" and "5." are numbers (one parse for every number box) in a target and the sleep band; "1,2" still goes as typed text', async () => {
   serve(plan());
   await show();
-  fireEvent.click(kindBox('fat_g_kg_day').getByRole('button', { name: 'Set target' }));
+  fireEvent.click(kindBox('fat_g_kg_day').getByRole('button', { name: /^Set target/ }));
   const form = within(screen.getByTestId('coach-target-form-fat_g_kg_day'));
   fireEvent.change(form.getByLabelText('Minimum'), { target: { value: '.5' } });
   fireEvent.change(form.getByLabelText('Maximum'), { target: { value: '1.' } });
@@ -166,6 +166,31 @@ test('".5" and "5." are numbers (one parse for every number box) in a target and
   await act(async () => { fireEvent.click(sleep.getByRole('button', { name: 'Save sleep target' })); });
   await waitFor(() => expect(posts).toHaveLength(2));
   expect(posts[1]).toMatchObject({ min_hours: 7.5, max_hours: '9,5' });
+});
+
+test('the five Set target buttons are told apart by their accessible names (the kind is in the name)', async () => {
+  serve(plan());
+  await show();
+  const names = screen.getAllByRole('button', { name: /^Set target/ }).map((button) => button.getAttribute('aria-label'));
+  expect(names).toEqual(['Set target: Energy (kcal a day)', 'Set target: Protein (g/kg a day)', 'Set target: Carbohydrate (g/kg a day)', 'Set target: Fat (g/kg a day)', 'Set target: Fluid (ml a day)']);
+});
+
+test('the "Saved." confirmation lives at the SECTION level and survives the re-read that remounts the saved row\'s form; a quiet re-read that FAILS after a save keeps the view (the save went through)', async () => {
+  serve(plan());
+  await show();
+  fireEvent.click(kindBox('fat_g_kg_day').getByRole('button', { name: /^Set target/ }));
+  const form = within(screen.getByTestId('coach-target-form-fat_g_kg_day'));
+  fireEvent.change(form.getByLabelText('Minimum'), { target: { value: '1' } });
+  fireEvent.change(form.getByLabelText('Reason (required)'), { target: { value: 'r' } });
+  const save = form.getAllByRole('button', { name: 'Set target' }).find((button) => !button.className.includes('ghost')) as HTMLButtonElement;
+  // The re-read after the save FAILS.
+  fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => (init?.method === 'POST' ? respond(200, { ok: true }) : respond(500, {})));
+  await act(async () => { fireEvent.click(save); });
+  expect((await screen.findByTestId('coach-targets-saved')).textContent).toBe('Saved.');
+  await act(async () => { await Promise.resolve(); });
+  expect(screen.queryByText(COACH_READ_FAILED)).toBeNull();
+  expect(screen.getAllByText('No target set').length).toBeGreaterThan(0);
+  expect(screen.getByTestId('coach-targets-saved')).toBeTruthy();
 });
 
 test('the meal plan: the current text with its dates and who set it, an ended plan says so, and Save posts the trimmed text with its dates; Withdraw posts null text and keeps the start date', async () => {
@@ -277,7 +302,7 @@ test('two taps on a Save in one moment send ONE request', async () => {
 test('it proposes and calculates nothing: no equation helper, no suggested number, no body-mass or comparison word', async () => {
   serve(plan());
   const view = await show();
-  fireEvent.click(kindBox('energy_kcal_day').getByRole('button', { name: 'Set target' }));
+  fireEvent.click(kindBox('energy_kcal_day').getByRole('button', { name: /^Set target/ }));
   expect(view.container.textContent).not.toMatch(/equation|suggest|recommend|calculate|body mass|weight class|kg of|bmr|rmr|mifflin|cunningham|athlete logged|above|below|on track/i);
   expect(view.container.querySelectorAll('input[value]:not([value=""]):not([type="date"])')).toHaveLength(0);
 });

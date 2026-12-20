@@ -134,7 +134,7 @@ function usePlanRead(athleteId: string): { read: Read; reload: () => void; retry
   const [answer, setAnswer] = useState<{ key: string; read: Read } | null>(null);
   const read: Read = answer && answer.key === key ? answer.read : { status: 'loading' };
   const newest = useRef(0);
-  const load = useCallback(async (signal: AbortSignal, tag: string) => {
+  const load = useCallback(async (signal: AbortSignal, tag: string, quiet = false) => {
     const mine = ++newest.current;
     const set = (value: Read) => { if (!signal.aborted && mine === newest.current) setAnswer({ key: tag, read: value }); };
     try {
@@ -148,7 +148,8 @@ function usePlanRead(athleteId: string): { read: Read; reload: () => void; retry
     } catch (error) {
       if (signal.aborted) return;
       console.error({ event: 'coach-targets-read-failed', error });
-      set({ status: 'unavailable' });
+      // A quiet re-read after a save that FAILS keeps what is on screen (the save went through; the section does not flip to "could not be loaded").
+      if (!quiet) set({ status: 'unavailable' });
     }
   }, [athleteId]);
   useEffect(() => {
@@ -156,7 +157,7 @@ function usePlanRead(athleteId: string): { read: Read; reload: () => void; retry
     void load(controller.signal, key);
     return () => controller.abort();
   }, [load, key]);
-  const reload = useCallback(() => { void load(new AbortController().signal, key); }, [load, key]);
+  const reload = useCallback(() => { void load(new AbortController().signal, key, true); }, [load, key]);
   return { read, reload, retry: () => setAttempt((n) => n + 1) };
 }
 
@@ -267,8 +268,8 @@ function TargetItem({ kind, row, athleteId, onDone }: { kind: CoachTargetKind; r
       ) : <p className="t-muted">{NO_TARGET_SET}</p>}
       {mode === null ? (
         <div className="flex gap-[var(--s3)]">
-          <button type="button" className="btn btn--ghost" onClick={() => open('set')}>{SET_TARGET_LABEL}</button>
-          {row && range ? <button type="button" className="btn btn--ghost" onClick={() => open('clear')}>{CLEAR_TARGET_LABEL}</button> : null}
+          <button type="button" className="btn btn--ghost" aria-label={`${SET_TARGET_LABEL}: ${COACH_TARGET_KIND_LABELS[kind]}`} onClick={() => open('set')}>{SET_TARGET_LABEL}</button>
+          {row && range ? <button type="button" className="btn btn--ghost" aria-label={`${CLEAR_TARGET_LABEL}: ${COACH_TARGET_KIND_LABELS[kind]}`} onClick={() => open('clear')}>{CLEAR_TARGET_LABEL}</button> : null}
         </div>
       ) : (
         <div className="space-y-[var(--s2)]" data-testid={`coach-target-form-${kind}`}>
@@ -412,9 +413,13 @@ function History({ plan }: { plan: Plan }) {
 
 export default function CoachNutritionTargets({ athleteId, athleteName }: { athleteId: string; athleteName: string }) {
   const { read, reload, retry } = usePlanRead(athleteId);
+  // The confirmation lives at the SECTION's level: the saved row remounts its form under a new id after the re-read, which would drop a line kept inside the form.
+  const [savedLine, setSavedLine] = useState('');
+  const done = useCallback(() => { setSavedLine(COACH_SAVED_LINE); reload(); }, [reload]);
   return (
     <section aria-labelledby="coach-targets-heading" className="md:col-span-2 mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]" data-testid="coach-targets-section">
       <h3 id="coach-targets-heading" className="t-eyebrow">{coachTargetsTitle(athleteName)}</h3>
+      {savedLine !== '' ? <p className="t-muted" role="status" data-testid="coach-targets-saved">{savedLine}</p> : null}
       {read.status === 'loading' ? <p className="t-muted">Loading the targets...</p> : null}
       {read.status === 'no_access' ? <p className="t-body">{COACH_NO_ACCESS}</p> : null}
       {read.status === 'unavailable' ? (
@@ -428,11 +433,11 @@ export default function CoachNutritionTargets({ athleteId, athleteName }: { athl
           <div className="space-y-[var(--s2)]">
             <h4 className="t-label">{COACH_TARGETS_HEADING}</h4>
             <ul className="space-y-[var(--s3)]">
-              {COACH_TARGET_KINDS.map((kind) => <TargetItem key={`${kind}-${read.plan.targets[kind]?.target_id ?? 'none'}`} kind={kind} row={read.plan.targets[kind]} athleteId={athleteId} onDone={reload} />)}
+              {COACH_TARGET_KINDS.map((kind) => <TargetItem key={`${kind}-${read.plan.targets[kind]?.target_id ?? 'none'}`} kind={kind} row={read.plan.targets[kind]} athleteId={athleteId} onDone={done} />)}
             </ul>
           </div>
-          <MealPlanPart key={`plan-${read.plan.mealPlan?.plan_id ?? 'none'}`} plan={read.plan} athleteId={athleteId} onDone={reload} />
-          <SleepPart key={`sleep-${read.plan.sleep?.target_id ?? 'none'}`} plan={read.plan} athleteId={athleteId} onDone={reload} />
+          <MealPlanPart key={`plan-${read.plan.mealPlan?.plan_id ?? 'none'}`} plan={read.plan} athleteId={athleteId} onDone={done} />
+          <SleepPart key={`sleep-${read.plan.sleep?.target_id ?? 'none'}`} plan={read.plan} athleteId={athleteId} onDone={done} />
           <History plan={read.plan} />
         </>
       ) : null}
