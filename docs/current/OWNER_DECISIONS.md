@@ -829,7 +829,7 @@ and should not try to.
 
 **Jason (2026-12-20 18:20 UTC):** *"ok get this built open as many lanes as needed to build the safe and efficient review with chat gpy and get it released AI make the decisions"*
 
-**What "this" is:** the SHADOW algorithm lane's handoff that Jason pasted into App Overwatch's session at 2026-12-20T18:13:53Z (6,732 characters, headed "APP OVERWATCH — SHADOW algorithm lane handoff (2026-12-20, main b4b90b9)"), seven minutes before he typed these words; the review is the safe and efficient review built with ChatGPT in that handoff's work. This is not a standing authorization to open lanes for other work.
+**What "this" is:** the SHADOW algorithm lane's handoff that Jason pasted into App Overwatch's session at 2026-12-20T18:13:53Z (6,732 characters, headed "APP OVERWATCH — SHADOW algorithm lane handoff (2026-12-20, main b4b90b9)"), seven minutes before he typed these words; App Overwatch reads "the safe and efficient review" as the review built with ChatGPT in that handoff's work (its reading, supported by the handoff's content; Jason did not say it in those words). This is not a standing authorization to open lanes for other work.
 
 **Ruling:** as many lanes as needed may be opened to build that review, with ChatGPT, and to release it; the AI makes the decisions. His spelling is kept ("gpy").
 
