@@ -1,10 +1,39 @@
 # VIDREVIEW-1 PR b plan: the two lists that stop at 50
 
-STATUS: WAITING-FOR-OVERWATCH (plan only; nothing is built until "OVERWATCH: GO")
+STATUS: AMENDED 2026-12-20 after App Overwatch's GO with option C (see "Amendments" below, which supersede the text under them where they differ). Plan only: build after HEALTH-1 and HOLDREAD-1. HIGH (consent on minors' video): both review lanes review every PR.
 
 Brief: VIDREVIEW-1, PR b (items 5-7), in `docs/lane-briefs/WAVE6_2026-12-14.md` (branch `overwatch/lane-briefs`), with "Every lane" (WAVE3) and "Every lane, added" (WAVE5). PR a merged as `a5df624d` (#2784).
 
 Base: origin/main `a5df624d`. Paths are under `apps/web`. OBSERVED = read in the code at that file:line.
+
+## Amendments (App Overwatch GO, option C, 2026-12-20)
+
+Decision: **C, cursor paging, so every waiting publication is reachable and each GET stays small** (App Overwatch, combining lane B's outside-source pass and ChatGPT's independent pass; both favour A or C over B, and C wins because every waiting publication must be reachable). The two passes are `research/plan-validation/VIDREVIEW-1b-2026-12-20.md` and `VIDREVIEW-1b-chatgpt-2026-12-20.md` (outside the repo, in the overwatch notes). Facts below were re-read at `origin/main` `a90b73f1` on 2026-12-20 (the plan's own line numbers were read at `a5df624d`): the compliance GET still reads `pending_review` and `draft` with no limit (`app/api/pilot/admin/video-compliance/route.ts`, the first two `getOrganizationPublications` calls); `getOrganizationPublications` still orders `created_at desc` and cuts at `filters?.limit || 50` (`src/server/pilot/publication.ts:688-689`); the video list route still defaults `limit` to 50 (`app/api/pilot/video/list/route.ts:125`) and still refuses a cursor from an athlete (`:172`); My Film still reads the list once in a mount effect (`app/athlete/video-analysis/page.tsx`, about `:129-140`).
+
+**Split.** Option C adds the compliance console's first paging, so this is two PRs, each about 400 changed lines or fewer outside tests, each reviewed by both lanes:
+- **PR b1 (items 6 and 7): My Film.** The video list route's athlete branch and `app/athlete/video-analysis/page.tsx`.
+- **PR b2 (item 5): the compliance queue.** `app/api/pilot/admin/video-compliance/route.ts` (GET), `app/admin/video-compliance/page.tsx`, and `getOrganizationPublications` in `src/server/pilot/publication.ts` (an `oldestFirst` option and a cursor; the answer to the plan's second question is yes).
+No migration in either (see point 5).
+
+**Item 5 under option C (compliance queue).** The two waiting lists (`pending_review` and `draft`) are each read **oldest first by `created_at`, then publication id**, a page of at most **50** with one extra row read to learn `has_more`. Published and retracted keep the newest 500, as now. Each list has its own "Show more" that reads the next 50 from an explicit cursor. The extra row is dropped **before** the consent checks and playback links are built, so a page makes at most 50 consent-checked links. Naming the timestamp: `created_at` is when the publication row was made, not when it entered review (the table has no "submitted for review" time), so the page says "oldest first" and never "waited longest".
+- **A read is good only if every part validates:** both arrays (`items`, `drafts`) are arrays and both flags (`items_more`, `drafts_more`) are booleans, and each cursor, when present, has the right types. A missing array or flag is a failed read ("The queue could not be loaded"), never "Nothing pending", and never a silent return to a cut list. A body that is not JSON is a failed read too (tested apart from missing arrays).
+- **Separate warnings** for waiting and drafts, each driven by its own flag.
+- **After a decision or a reword, the list is read again** (the earlier "deciding them brings the next in" now has a mechanism), and the cost per GET is stated per list: at most 50 consent-checked links and 250 reads per waiting page (the plan's own 5 reads per row), and, as the plan's own table already says, only waiting rows make a link.
+
+**Item 6 under the amendments (My Film paging), cursor rules** (applies to both lists): the answer carries `has_more` (a boolean, required) and an explicit **`next_cursor` built from the last row actually returned**, never from the extra row read to learn `has_more`; the client sends `before_at` and `before_id` back, both or neither; the server validates their types (a timestamp that parses, a non-empty id) and refuses a malformed or partial one with a 400; ordering is descending on both keys with a strict `<`; a failed older read keeps the previous cursor and `has_more`.
+
+**Item 7 under the amendments (read again on return).** Lane B and ChatGPT found problems in how the plan placed a fresh page in front of the rows already shown; the rule is now:
+1. **The loaded list stays continuous.** If the refreshed first page does not overlap what is loaded (no row of it is already shown), the list is rebuilt from page 1 (the older pages are dropped; `has_more` and the cursor come from the fresh answer). If it overlaps, the fresh page is **authoritative for the range it covers**: a loaded row inside that range that the fresh page no longer contains (tagged, or no longer ready) disappears, and the rows older than the fresh page's last row are kept as they are. Once the list has reached its end (`has_more` false), a refresh never brings "Show older" back unless it rebuilt the list. Tests: more than one page of new clips arriving while away; a clip becoming ineligible while shown; a refresh after everything is loaded.
+2. **Separate request ids** for the refresh and for "Show older", plus one **list generation** that a rebuild bumps. A late answer is applied only if its generation and its id are current. The loading state of each is released on every finish, failure or discard. Tested in both completion orders (refresh lands then older; older lands then refresh) and when the page unmounts (the listeners are removed).
+3. **Freshness criterion: "fresh on return".** `visibilitychange` and `pageshow` do not refresh a page that stays visible, so the page also has a manual "Check for new film" button; overlapping return events are coalesced into one read.
+
+**Messages and focus (WCAG 2.2 SC 4.1.3, status messages).** `role="status"` for the appended and end states ("Older film added.", "That is all of your film.", "Loading…") and for the compliance queue's "more waiting" lines; `role="alert"` for errors ("Older film could not be read. Try again.", "Your film could not be checked just now.", "The queue could not be loaded"). When the "Show older" or "Show more" button disappears, focus stays in the list (on the first added row, or the list heading if none was added), never on the document body; tested by keyboard.
+
+**The server-work claim, corrected.** The plan said "one indexed query, at most 51 rows" for My Film. Lane B's reading of PostgreSQL's docs: the existing indexes are `idx_video_sessions_...(organization_id, athlete_id, created_at desc)` (video_sessions migration lines 85-86) and `idx_video_publications_status(organization_id, status, created_at desc)` (publications migration line 95); the planned order is by `date_trunc('milliseconds', created_at)` and the id, so the index filters and the rows may be sorted afterwards, and `LIMIT` bounds the rows returned, not the rows examined. **The build runs `EXPLAIN (ANALYZE, BUFFERS)` on the first page and on a deep page for each list, against a LOCAL TEST database (never production), puts the plans in the PR body, and replaces the "one indexed query" claim with what they show. No new index** (that would need a migration, which is out of scope); an expression index is named only as a possible later option if the plans show a problem.
+
+**Tests added to the plan's list.** 99, 100 and 101 waiting and drafts independently; 49, 50, 51 and 100 My Film clips; more than 50 clips in one millisecond; equal timestamps ordered by id in both directions; malformed flags, cursors and drafts; an athlete sending a cursor with `athlete_id`; a failed quiet read after an empty read; duplicate return events and unmount; keyboard focus after the button disappears. Each test fails against `origin/main`'s source first.
+
+**Rules that stay** (unchanged from below): who may review and decide; consent before every playback link; no link made by the video list; the parent list still refuses a cursor.
 
 ## Brief header
 
@@ -126,7 +155,7 @@ That is above the brief's 120, mostly from the My Film page, which needs the pag
 
 Two fresh-context reviewer subagents on the build: one for the fix; one for roles, consent and what each answer now carries.
 
-## Questions
+## Questions (ANSWERED by App Overwatch, 2026-12-20: reach = option C; `publication.ts` yes)
 
 **QUESTION FOR App Overwatch: how far should the compliance queue's waiting lists reach, and may `publication.ts` be added for the order?**
 - A (recommended): oldest first, each list cut at 100 with a "more than" line. A decision brings the next one in. This bounds the per-load links and reads at twice today's, and the oldest is never hidden.
