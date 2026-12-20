@@ -26,6 +26,7 @@ jest.mock('@/src/server/pilot/http', () => {
 
 jest.mock('@/src/server/pilot/achievements', () => ({
   getCoachDisplayName: jest.fn(async (_org: string, accountId: string) => `Coach ${accountId}`),
+  getCoachDisplayNameOrNull: jest.fn(async (_org: string, accountId: string) => (accountId === 'acct-unnamed' ? null : `Coach ${accountId}`)),
 }));
 
 jest.mock('@/src/server/pilot/athleteMinorLimits', () => {
@@ -112,6 +113,20 @@ describe('roles that can never hold a limit are refused before the module runs',
 });
 
 describe('GET', () => {
+  it('a setter who cannot be named reads null, never the floor phrase', async () => {
+    mockPrincipal.mockResolvedValue(COACH);
+    const unnamed = { ...HEAT, limit_id: 'lim-unnamed', set_by_account_id: 'acct-unnamed' };
+    mockRead.mockResolvedValue({
+      athlete_is_minor: true,
+      limits: { ...EMPTY_LIMITS, heat_exposure_minutes_per_session: unnamed },
+      history: [unnamed, HEAT],
+    });
+    const body = await (await get('?athlete_id=ath-1')).json();
+    expect(body.limits.heat_exposure_minutes_per_session.set_by_name).toBeNull();
+    expect(body.history.map((row: { set_by_name: string | null }) => row.set_by_name)).toEqual([null, 'Coach acct-coach']);
+    expect(JSON.stringify(body)).not.toMatch(/A coach|Your coach/);
+  });
+
   it('needs an athlete_id', async () => {
     mockPrincipal.mockResolvedValue(COACH);
     expect((await get('')).status).toBe(400);

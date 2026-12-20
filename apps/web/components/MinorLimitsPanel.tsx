@@ -57,7 +57,7 @@ interface LimitRow {
   value_number: number | null;
   value_text: string | null;
   note: string;
-  set_by_name: string | null;
+  set_by_name?: string | null;
   set_at: string;
 }
 

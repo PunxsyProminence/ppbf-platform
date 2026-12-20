@@ -345,6 +345,20 @@ describe('the coach route for the nutrition and recovery rule settings', () => {
       [ORG, COACH.accountId],
     );
     expect(((await get(COACH, null)).body as unknown as Reading).gym.dose_outside_range).toMatchObject({ drafts_hold: true });
+    // A setter nobody can name (no membership) reads null in the history, never the floor phrase; a named setter reads their name.
+    await activeClient!.query(
+      `insert into pilot.nutrition_recovery_gym_rule_settings (organization_id, setting_id, rule_key, enabled, threshold, min_days, drafts_hold, source_key, reason, set_by_account_id, set_by_role, set_at)
+       values ($1, 'unnamed-1', 'dose_outside_range', true, null, null, false, 'coach', 'unnamed setter', 'acct-rs-unnamed', 'coach', '2026-12-19T13:00:00Z')`,
+      [ORG],
+    );
+    await activeClient!.query(
+      `insert into pilot.account_profiles (organization_id, account_id, staff_display_name) values ($2, $1, 'Jordan Rivera')`,
+      [COACH.accountId, ORG],
+    );
+    const named = ((await get(COACH, null)).body as unknown as { gym_history: Array<{ set_by_account_id: string; set_by_name: string | null }> }).gym_history;
+    expect(named.find((row) => row.set_by_account_id === 'acct-rs-unnamed')?.set_by_name).toBeNull();
+    expect(named.find((row) => row.set_by_account_id === COACH.accountId)?.set_by_name).toBe('Coach Jordan Rivera');
+    expect(JSON.stringify(named)).not.toMatch(/A coach|Your coach/);
     // Another gym sees none of this.
     expect(Object.values(((await get(OTHER_GYM_COACH, null)).body as unknown as Reading).gym).every((row) => row === null)).toBe(true);
   });

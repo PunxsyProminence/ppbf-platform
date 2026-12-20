@@ -29,6 +29,7 @@ jest.mock('@/src/server/pilot/http', () => {
 
 jest.mock('@/src/server/pilot/achievements', () => ({
   getCoachDisplayName: jest.fn(async (_org: string, accountId: string) => `Coach ${accountId}`),
+  getCoachDisplayNameOrNull: jest.fn(async (_org: string, accountId: string) => (accountId === 'acct-unnamed' ? null : `Coach ${accountId}`)),
 }));
 
 jest.mock('@/src/server/pilot/adultPathway', () => {
@@ -170,6 +171,22 @@ describe('the read', () => {
     expect(res.headers.get('cache-control')).toBe('no-store');
     expect(await res.json()).toEqual({ ok: true, stages: STAGES });
     expect(mockGet).not.toHaveBeenCalled();
+  });
+
+  it('a setter or confirmer who cannot be named reads null; the ender keeps its own rule', async () => {
+    mockGet.mockResolvedValue({
+      ageBasis: 'no_date_of_birth',
+      stages: STAGES,
+      current: { placement_id: 'pl-1', stage_key: 'T1', lane: 'standard', set_by_account_id: 'acct-unnamed', ended_by_account_id: 'acct-unnamed' },
+      history: [],
+      checkpoints: [{ goal_key: 'footwork', confirmed_by_account_id: 'acct-unnamed' }],
+      gates: [],
+    });
+    const body = await (await get('?athlete_id=ath-1')).json();
+    expect(body.current.set_by_name).toBeNull();
+    expect(body.checkpoints[0].confirmed_by_name).toBeNull();
+    // ended_by_name is untouched by this change: getCoachDisplayName's answer, or "A coach".
+    expect(body.current.ended_by_name).toBe('Coach acct-unnamed');
   });
 
   it('names people instead of returning account ids alone', async () => {

@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { type ActorIdentity, requireRole } from '@/src/server/pilot/access';
-import { getCoachDisplayName } from '@/src/server/pilot/achievements';
+import { getCoachDisplayName, getCoachDisplayNameOrNull } from '@/src/server/pilot/achievements';
 import {
   PATHWAY_WRITE_ROLES,
   confirmPathwayCheckpoint,
@@ -67,6 +67,16 @@ function text(body: Record<string, unknown>, key: string, required: boolean): st
   return value;
 }
 
+/** set_by_name and confirmed_by_name: null when nobody can be named (the screen says "a coach"). ended_by_name keeps its own rule (namer below). */
+async function namerOrNull(organizationId: string) {
+  const cache = new Map<string, string | null>();
+  return async (accountId: string | null): Promise<string | null> => {
+    if (!accountId) return null;
+    if (!cache.has(accountId)) cache.set(accountId, await getCoachDisplayNameOrNull(organizationId, accountId));
+    return cache.get(accountId) ?? null;
+  };
+}
+
 async function namer(organizationId: string) {
   const cache = new Map<string, string>();
   return async (accountId: string | null): Promise<string | null> => {
@@ -91,9 +101,10 @@ export async function GET(request: NextRequest) {
 
     const pathway = await getAthletePathway(actorOf(principal), athleteId);
     const name = await namer(principal.organizationId);
+    const nameOrNull = await namerOrNull(principal.organizationId);
     const placement = async <T extends { set_by_account_id: string; ended_by_account_id: string | null }>(row: T) => ({
       ...row,
-      set_by_name: await name(row.set_by_account_id),
+      set_by_name: await nameOrNull(row.set_by_account_id),
       ended_by_name: await name(row.ended_by_account_id),
     });
 
@@ -106,7 +117,7 @@ export async function GET(request: NextRequest) {
         current: pathway.current ? await placement(pathway.current) : null,
         history: await Promise.all(pathway.history.map(placement)),
         checkpoints: await Promise.all(
-          pathway.checkpoints.map(async (c) => ({ ...c, confirmed_by_name: await name(c.confirmed_by_account_id) })),
+          pathway.checkpoints.map(async (c) => ({ ...c, confirmed_by_name: await nameOrNull(c.confirmed_by_account_id) })),
         ),
       },
       { headers: { 'Cache-Control': 'no-store' } },

@@ -38,7 +38,7 @@ interface CapRow {
   highest_allowed_stage: string | null;
   max_hard_open_sessions_per_7_days: number | null;
   note: string;
-  set_by_name: string | null;
+  set_by_name?: string | null;
   set_at: string;
 }
 
