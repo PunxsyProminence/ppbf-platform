@@ -40,6 +40,7 @@ import {
   SAVE_SLEEP_TARGET_LABEL,
   SET_TARGET_LABEL,
   WITHDRAW_MEAL_PLAN_LABEL,
+  changedByLine,
   coachRangeWords,
   coachTargetsTitle,
   endedOnLine,
@@ -127,6 +128,17 @@ function parsePlan(payload: unknown): Plan | null {
   return { targets, targetHistory, mealPlan, mealEnded: payload.meal_plan_ended, mealNotStarted: payload.meal_plan_not_started, planHistory, sleep, sleepHistory };
 }
 
+/** One plain read of the athlete's plan, for the check just before a save (null when it cannot be read). */
+async function readPlanOnce(athleteId: string): Promise<Plan | null> {
+  try {
+    const response = await fetch(`${apiBase()}/api/pilot/coach/athlete-nutrition-targets?athlete_id=${encodeURIComponent(athleteId)}`, { method: 'GET', credentials: 'include' });
+    if (!response.ok) return null;
+    return parsePlan(await response.json());
+  } catch {
+    return null;
+  }
+}
+
 /** The read of one athlete's plan, tagged by athlete so another athlete reads as loading; `reload` re-reads quietly after a save. */
 function usePlanRead(athleteId: string): { read: Read; reload: () => void; retry: () => void } {
   const [attempt, setAttempt] = useState(0);
@@ -161,19 +173,40 @@ function usePlanRead(athleteId: string): { read: Read; reload: () => void; retry
   return { read, reload, retry: () => setAttempt((n) => n + 1) };
 }
 
-/** One write: its own POST, the server's own words on a refusal, one request per double tap. */
+/** The row in force for ONE part, as the form was filled from it and as a fresh read has it (App Overwatch 2026-12-19: no server change; re-read just before the POST). */
+interface InForce { id: string | null; name: string; at: string; words: string }
+type Guard = { loadedId: string | null; inForce: (plan: Plan) => InForce };
+
+/** One write: its own POST, the server's own words on a refusal, one request per double tap. With a guard: the athlete's rows are read again just before the POST; if the row in force for this part is not the one
+ * the form was filled from, NOTHING is sent: "Changed by <name> on <date>: <value>" is shown, the typing is kept, and the next Save (with that row still the one in force) goes through. A re-read that fails sends nothing. */
 function useWrite(athleteId: string, onDone: () => void) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
+  const [changed, setChanged] = useState('');
   const inFlight = useRef(false);
-  const run = async (body: Record<string, unknown>): Promise<boolean> => {
+  const seen = useRef<string | null | undefined>(undefined);
+  const run = async (body: Record<string, unknown>, guard?: Guard): Promise<boolean> => {
     if (inFlight.current) return false;
     inFlight.current = true;
     setSaving(true);
     setError('');
+    setChanged('');
     setSaved(false);
     try {
+      if (guard) {
+        const fresh = await readPlanOnce(athleteId);
+        if (!fresh) {
+          setError(COACH_SAVE_FAILED_LINE);
+          return false;
+        }
+        const now = guard.inForce(fresh);
+        if (now.id !== guard.loadedId && now.id !== seen.current) {
+          seen.current = now.id;
+          setChanged(changedByLine(now.name, WHEN(now.at), now.words));
+          return false;
+        }
+      }
       const response = await fetch(`${apiBase()}/api/pilot/coach/athlete-nutrition-targets`, {
         method: 'POST',
         credentials: 'include',
@@ -196,7 +229,7 @@ function useWrite(athleteId: string, onDone: () => void) {
       setSaving(false);
     }
   };
-  return { saving, error, saved, run, clear: () => { setError(''); setSaved(false); } };
+  return { saving, error, saved, changed, run, clear: () => { setError(''); setSaved(false); setChanged(''); seen.current = undefined; } };
 }
 
 /** As typed (one parse for every number box): a plain decimal, ".5" and "5." included, goes as a number, anything else as the text so the server's own words say so; blank is null. */
@@ -232,14 +265,25 @@ function ReasonField({ id, value, onChange }: { id: string; value: string; onCha
   );
 }
 
-function WriteNote({ w }: { w: { error: string; saved: boolean } }) {
+function WriteNote({ w }: { w: { error: string; saved: boolean; changed: string } }) {
   return (
     <>
+      {w.changed !== '' ? <p className="t-body" role="alert" data-testid="coach-changed">{w.changed}</p> : null}
       {w.error !== '' ? <p className="t-body" role="alert">{w.error}</p> : null}
       {w.saved ? <p className="t-muted" role="status">{COACH_SAVED_LINE}</p> : null}
     </>
   );
 }
+
+const targetInForce = (row: TargetRow | null, kind: CoachTargetKind): InForce => {
+  if (!row) return { id: null, name: '', at: '', words: NO_TARGET_SET };
+  const range = coachRangeWords(row.value_min, row.value_max);
+  return { id: row.target_id, name: row.set_by_name, at: row.set_at, words: range ? `${range} ${COACH_TARGET_UNIT_WORDS[kind]}` : COACH_CLEARED_WORD };
+};
+const mealInForce = (row: PlanRow | null): InForce => (row ? { id: row.plan_id, name: row.set_by_name, at: row.set_at, words: row.plan_text ?? COACH_WITHDRAWN_WORD } : { id: null, name: '', at: '', words: NO_MEAL_PLAN });
+const sleepInForce = (row: SleepRow | null): InForce => (row
+  ? { id: row.target_id, name: row.set_by_name, at: row.set_at, words: row.min_hours !== null && row.max_hours !== null ? sleepBandWords(row.min_hours, row.max_hours) : COACH_CLEARED_WORD }
+  : { id: null, name: '', at: '', words: NO_SLEEP_TARGET_COACH_LINE });
 
 function TargetItem({ kind, row, athleteId, onDone }: { kind: CoachTargetKind; row: TargetRow | null; athleteId: string; onDone: () => void }) {
   const [mode, setMode] = useState<null | 'set' | 'clear'>(null);
@@ -287,7 +331,7 @@ function TargetItem({ kind, row, athleteId, onDone }: { kind: CoachTargetKind; r
               type="button"
               className="btn"
               disabled={w.saving || !canSave}
-              onClick={() => void w.run({ action: 'set_target', kind, value_min: mode === 'clear' ? null : typed(min), value_max: mode === 'clear' ? null : typed(max), method: 'coach_entered', reason: reason.trim() })}
+              onClick={() => void w.run({ action: 'set_target', kind, value_min: mode === 'clear' ? null : typed(min), value_max: mode === 'clear' ? null : typed(max), method: 'coach_entered', reason: reason.trim() }, { loadedId: row?.target_id ?? null, inForce: (fresh) => targetInForce(fresh.targets[kind], kind) })}
             >
               {w.saving ? COACH_SAVING_LABEL : mode === 'set' ? SET_TARGET_LABEL : CLEAR_TARGET_LABEL}
             </button>
@@ -307,6 +351,7 @@ function MealPlanPart({ plan, athleteId, onDone }: { plan: Plan; athleteId: stri
   const [endsOn, setEndsOn] = useState(current?.ends_on ?? '');
   const w = useWrite(athleteId, onDone);
   const id = useId();
+  const mealGuard: Guard = { loadedId: current?.plan_id ?? null, inForce: (fresh) => mealInForce(fresh.mealPlan) };
   return (
     <div className="space-y-[var(--s2)]" data-testid="coach-meal-plan">
       <h4 className="t-label">{COACH_MEAL_PLAN_HEADING}</h4>
@@ -327,11 +372,11 @@ function MealPlanPart({ plan, athleteId, onDone }: { plan: Plan; athleteId: stri
       <Field id={`${id}-ends`} label={COACH_ENDS_ON_LABEL} value={endsOn} onChange={setEndsOn} type="date" />
       <WriteNote w={w} />
       <div className="flex gap-[var(--s3)]">
-        <button type="button" className="btn" disabled={w.saving || text.trim() === '' || startsOn === ''} onClick={() => void w.run({ action: 'set_meal_plan', plan_text: text.trim(), starts_on: startsOn, ends_on: endsOn === '' ? null : endsOn })}>
+        <button type="button" className="btn" disabled={w.saving || text.trim() === '' || startsOn === ''} onClick={() => void w.run({ action: 'set_meal_plan', plan_text: text.trim(), starts_on: startsOn, ends_on: endsOn === '' ? null : endsOn }, mealGuard)}>
           {w.saving ? COACH_SAVING_LABEL : SAVE_MEAL_PLAN_LABEL}
         </button>
         {current ? (
-          <button type="button" className="btn btn--ghost" disabled={w.saving} onClick={() => void w.run({ action: 'set_meal_plan', plan_text: null, starts_on: current.starts_on, ends_on: null })}>
+          <button type="button" className="btn btn--ghost" disabled={w.saving} onClick={() => void w.run({ action: 'set_meal_plan', plan_text: null, starts_on: current.starts_on, ends_on: null }, mealGuard)}>
             {WITHDRAW_MEAL_PLAN_LABEL}
           </button>
         ) : null}
@@ -347,6 +392,7 @@ function SleepPart({ plan, athleteId, onDone }: { plan: Plan; athleteId: string;
   const [reason, setReason] = useState('');
   const w = useWrite(athleteId, () => { setReason(''); onDone(); });
   const id = useId();
+  const sleepGuard: Guard = { loadedId: plan.sleep?.target_id ?? null, inForce: (fresh) => sleepInForce(fresh.sleep) };
   return (
     <div className="space-y-[var(--s2)]" data-testid="coach-sleep">
       <h4 className="t-label">{COACH_SLEEP_HEADING}</h4>
@@ -361,11 +407,11 @@ function SleepPart({ plan, athleteId, onDone }: { plan: Plan; athleteId: string;
       <ReasonField id={`${id}-reason`} value={reason} onChange={setReason} />
       <WriteNote w={w} />
       <div className="flex gap-[var(--s3)]">
-        <button type="button" className="btn" disabled={w.saving || reason.trim() === '' || min.trim() === '' || max.trim() === ''} onClick={() => void w.run({ action: 'set_sleep_target', min_hours: typed(min), max_hours: typed(max), reason: reason.trim() })}>
+        <button type="button" className="btn" disabled={w.saving || reason.trim() === '' || min.trim() === '' || max.trim() === ''} onClick={() => void w.run({ action: 'set_sleep_target', min_hours: typed(min), max_hours: typed(max), reason: reason.trim() }, sleepGuard)}>
           {w.saving ? COACH_SAVING_LABEL : SAVE_SLEEP_TARGET_LABEL}
         </button>
         {current ? (
-          <button type="button" className="btn btn--ghost" disabled={w.saving || reason.trim() === ''} onClick={() => void w.run({ action: 'set_sleep_target', min_hours: null, max_hours: null, reason: reason.trim() })}>
+          <button type="button" className="btn btn--ghost" disabled={w.saving || reason.trim() === ''} onClick={() => void w.run({ action: 'set_sleep_target', min_hours: null, max_hours: null, reason: reason.trim() }, sleepGuard)}>
             {CLEAR_SLEEP_TARGET_LABEL}
           </button>
         ) : null}

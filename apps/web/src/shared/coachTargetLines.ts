@@ -44,6 +44,8 @@ export const CLEAR_SLEEP_TARGET_LABEL = 'Clear sleep target';
 export const COACH_CANCEL_LABEL = 'Cancel';
 export const COACH_SAVING_LABEL = 'Saving…';
 export const COACH_SAVED_LINE = 'Saved.';
+/** PROPOSED (App Overwatch 2026-12-19): shown INSTEAD of saving when the row in force changed since the form was filled; one explicit Save after it goes through. */
+export const changedByLine = (name: string, date: string, value: string): string => `Changed by ${name} on ${date}: ${value}`;
 export const COACH_SAVE_FAILED_LINE = 'Couldn\'t save. Try again.';
 
 export const NO_TARGET_SET = 'No target set';

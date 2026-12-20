@@ -88,7 +88,10 @@ test('what is in force: each range as stored in its own units (a decimal stays a
 });
 
 test('"Set target" opens a BLANK form (no number is proposed); Save needs a reason AND at least one number; it posts coach_entered with the typed numbers, then reads again', async () => {
-  serve(plan());
+  serve(plan(), () => {
+    current = plan({ targets: { ...plan().targets, protein_g_kg_day: target('protein_g_kg_day', 1.6, null, { reason: 'Weight class plan' }) } });
+    return respond(200, { ok: true });
+  });
   await show();
   fireEvent.click(kindBox('protein_g_kg_day').getByRole('button', { name: /^Set target/ }));
   const form = within(screen.getByTestId('coach-target-form-protein_g_kg_day'));
@@ -100,12 +103,12 @@ test('"Set target" opens a BLANK form (no number is proposed); Save needs a reas
   expect(save().disabled).toBe(true);
   fireEvent.change(form.getByLabelText('Minimum'), { target: { value: '1.6' } });
   expect(save().disabled).toBe(false);
-  current = plan({ targets: { ...plan().targets, protein_g_kg_day: target('protein_g_kg_day', 1.6, null, { reason: 'Weight class plan' }) } });
   const before = gets();
   await act(async () => { fireEvent.click(save()); });
   await waitFor(() => expect(posts).toHaveLength(1));
   expect(posts[0]).toEqual({ action: 'set_target', kind: 'protein_g_kg_day', value_min: 1.6, value_max: null, method: 'coach_entered', reason: 'Weight class plan', athlete_id: 'ath-1' });
-  await waitFor(() => expect(gets()).toBe(before + 1));
+  // One read just before the save (the changed-row check) and one after it.
+  await waitFor(() => expect(gets()).toBe(before + 2));
   expect(await screen.findByTestId('coach-target-range-protein_g_kg_day')).toBeTruthy();
   expect(screen.getByTestId('coach-target-range-protein_g_kg_day').textContent).toBe('at least 1.6 g/kg a day');
 });
@@ -184,13 +187,88 @@ test('the "Saved." confirmation lives at the SECTION level and survives the re-r
   fireEvent.change(form.getByLabelText('Reason (required)'), { target: { value: 'r' } });
   const save = form.getAllByRole('button', { name: 'Set target' }).find((button) => !button.className.includes('ghost')) as HTMLButtonElement;
   // The re-read after the save FAILS.
-  fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => (init?.method === 'POST' ? respond(200, { ok: true }) : respond(500, {})));
+  let posted = false;
+  fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') { posted = true; return respond(200, { ok: true }); }
+    return posted ? respond(500, {}) : respond(200, current);
+  });
   await act(async () => { fireEvent.click(save); });
   expect((await screen.findByTestId('coach-targets-saved')).textContent).toBe('Saved.');
   await act(async () => { await Promise.resolve(); });
   expect(screen.queryByText(COACH_READ_FAILED)).toBeNull();
   expect(screen.getAllByText('No target set').length).toBeGreaterThan(0);
   expect(screen.getByTestId('coach-targets-saved')).toBeTruthy();
+});
+
+describe('the row in force changed since the form was filled (App Overwatch 2026-12-19: re-read just before the POST; nothing is sent; "Changed by <name> on <date>: <value>"; the typing kept; one explicit Save after it goes through)', () => {
+  const CHANGED = /^Changed by Coach Lee on /;
+
+  test('a target: another coach set it meanwhile', async () => {
+    serve(plan({ targets: { ...plan().targets, protein_g_kg_day: target('protein_g_kg_day', 1.6, 2.2) } }));
+    await show();
+    fireEvent.click(kindBox('protein_g_kg_day').getByRole('button', { name: /^Set target/ }));
+    const form = within(screen.getByTestId('coach-target-form-protein_g_kg_day'));
+    fireEvent.change(form.getByLabelText('Minimum'), { target: { value: '1.8' } });
+    fireEvent.change(form.getByLabelText('Reason (required)'), { target: { value: 'Mine' } });
+    current = plan({ targets: { ...plan().targets, protein_g_kg_day: target('protein_g_kg_day', 2, 2.4, { set_by_name: 'Coach Lee', target_id: 'newer' }) } });
+    const save = () => form.getAllByRole('button', { name: 'Set target' }).find((button) => !button.className.includes('ghost')) as HTMLButtonElement;
+    await act(async () => { fireEvent.click(save()); });
+    const line = await screen.findByTestId('coach-changed');
+    expect(line.textContent).toMatch(CHANGED);
+    expect(line.textContent).toMatch(/: 2–2\.4 g\/kg a day$/);
+    expect(posts).toHaveLength(0);
+    expect((form.getByLabelText('Minimum') as HTMLInputElement).value).toBe('1.8');
+    expect((form.getByLabelText('Reason (required)') as HTMLTextAreaElement).value).toBe('Mine');
+    await act(async () => { fireEvent.click(save()); });
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toMatchObject({ kind: 'protein_g_kg_day', value_min: 1.8 });
+  });
+
+  test('the meal plan: another coach saved or withdrew one meanwhile', async () => {
+    serve(plan({ meal_plan: mealRow('m-1', 'Old plan', '2026-02-01', null) }));
+    await show();
+    const box = within(screen.getByTestId('coach-meal-plan'));
+    fireEvent.change(box.getByLabelText('Meal plan'), { target: { value: 'My plan' } });
+    current = plan({ meal_plan: { ...mealRow('m-2', 'Their plan', '2026-02-01', null), set_by_name: 'Coach Lee' } });
+    await act(async () => { fireEvent.click(box.getByRole('button', { name: 'Save meal plan' })); });
+    expect((await screen.findByTestId('coach-changed')).textContent).toMatch(/^Changed by Coach Lee on .*: Their plan$/);
+    expect(posts).toHaveLength(0);
+    expect((box.getByLabelText('Meal plan') as HTMLTextAreaElement).value).toBe('My plan');
+    await act(async () => { fireEvent.click(box.getByRole('button', { name: 'Save meal plan' })); });
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toMatchObject({ action: 'set_meal_plan', plan_text: 'My plan' });
+  });
+
+  test('the sleep target: another coach set it meanwhile', async () => {
+    serve(plan());
+    await show();
+    const box = within(screen.getByTestId('coach-sleep'));
+    fireEvent.change(box.getByLabelText('Minimum hours'), { target: { value: '8' } });
+    fireEvent.change(box.getByLabelText('Maximum hours'), { target: { value: '9' } });
+    fireEvent.change(box.getByLabelText('Reason (required)'), { target: { value: 'Mine' } });
+    current = plan({ sleep_target: { ...sleepRow('s-2', 9, 10), set_by_name: 'Coach Lee' } });
+    await act(async () => { fireEvent.click(box.getByRole('button', { name: 'Save sleep target' })); });
+    expect((await screen.findByTestId('coach-changed')).textContent).toMatch(/^Changed by Coach Lee on .*: /);
+    expect(posts).toHaveLength(0);
+    expect((box.getByLabelText('Minimum hours') as HTMLInputElement).value).toBe('8');
+    await act(async () => { fireEvent.click(box.getByRole('button', { name: 'Save sleep target' })); });
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toMatchObject({ action: 'set_sleep_target', min_hours: 8, max_hours: 9 });
+  });
+
+  test('a row that did NOT change saves at once; a re-read that fails sends nothing and says it could not save', async () => {
+    serve(plan());
+    await show();
+    const box = within(screen.getByTestId('coach-sleep'));
+    fireEvent.change(box.getByLabelText('Minimum hours'), { target: { value: '8' } });
+    fireEvent.change(box.getByLabelText('Maximum hours'), { target: { value: '9' } });
+    fireEvent.change(box.getByLabelText('Reason (required)'), { target: { value: 'r' } });
+    fetchMock.mockImplementation(async () => respond(500, {}));
+    await act(async () => { fireEvent.click(box.getByRole('button', { name: 'Save sleep target' })); });
+    expect(await screen.findByText("Couldn't save. Try again.")).toBeTruthy();
+    expect(posts).toHaveLength(0);
+    expect(screen.queryByTestId('coach-changed')).toBeNull();
+  });
 });
 
 test('the meal plan: the current text with its dates and who set it, an ended plan says so, and Save posts the trimmed text with its dates; Withdraw posts null text and keeps the start date', async () => {
