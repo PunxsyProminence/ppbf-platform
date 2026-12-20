@@ -29,6 +29,7 @@ import {
   correctedByCoachLine,
   type IntakeBoxKey,
 } from '@/src/shared/nutritionLogLines';
+import { WINNER_LEAD, WINNER_REPLACE_LINE } from '@/src/shared/conflictLines';
 import { RECOVERY_SEEN_BY_CARD_LINE } from '@/src/shared/recoverySeenByLines';
 
 import AthleteLearnMore from './AthleteLearnMore';
@@ -194,6 +195,9 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
   // A refused save (409: the day was changed since this screen read it) re-reads, and when a read lands after that the form is re-pointed at the newest row of the
   // same day, keeping what was typed, so the next Save is a correction of the newest row instead of the same refusal again.
   const conflictDay = useRef<string | null>(null);
+  // After a 409 the WINNING day is shown before the next Save and Save waits until it is (App Overwatch 2026-12-19: Save must not go out until the athlete has seen the winner).
+  const [winnerDay, setWinnerDay] = useState<IntakeDay | null>(null);
+  const [awaitingWinner, setAwaitingWinner] = useState(false);
   const inFlight = useRef(false);
   const newest = useRef(0);
   const loadedOnce = useRef(false);
@@ -202,7 +206,10 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
   const readAgain = useCallback(async (signal: AbortSignal) => {
     const mine = ++newest.current;
     const fail = () => {
-      if (!signal.aborted && mine === newest.current && !loadedOnce.current) setRead({ state: 'failed' });
+      if (signal.aborted || mine !== newest.current) return;
+      if (!loadedOnce.current) setRead({ state: 'failed' });
+      // The re-read after a refused save failed: do not hold Save forever (the refusal's words stay on screen).
+      if (conflictDay.current !== null) setAwaitingWinner(false);
     };
     try {
       const response = await fetch(`${apiBase()}/api/pilot/athlete/intake-log`, { method: 'GET', credentials: 'include', signal });
@@ -221,7 +228,9 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
         if (winner) {
           setFixing(winner);
           setOpening(true);
+          setWinnerDay(winner);
         }
+        setAwaitingWinner(false);
       }
     } catch {
       fail();
@@ -260,6 +269,8 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
 
   const openFix = (day: IntakeDay) => {
     conflictDay.current = null;
+    setWinnerDay(null);
+    setAwaitingWinner(false);
     setFixing(day);
     setOpening(true);
     setFields(fieldsOf(day));
@@ -269,6 +280,8 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
   const closeForm = () => {
     // A re-point still waiting for a read must not pop the form open again, empty, after Cancel.
     conflictDay.current = null;
+    setWinnerDay(null);
+    setAwaitingWinner(false);
     setFixing(null);
     setOpening(false);
     setFields(BLANK);
@@ -276,7 +289,7 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
   };
 
   const save = async () => {
-    if (inFlight.current) return;
+    if (inFlight.current || awaitingWinner) return;
     inFlight.current = true;
     setSaving(true);
     setSaveError('');
@@ -309,6 +322,7 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
         setOpening(false);
         setViewing(null);
         setFields(BLANK);
+        setWinnerDay(null);
         setSavedLine(SAVED_LINE);
       } else if (response.ok) {
         // The server SAVED it but the answer cannot be read here (an older server, or a changed shape): say saved and read the days again, never "couldn't save",
@@ -317,6 +331,7 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
         setOpening(false);
         setViewing(null);
         setFields(BLANK);
+        setWinnerDay(null);
         setSavedLine(SAVED_LINE);
         readNow();
       } else {
@@ -324,6 +339,8 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
         setSaveError(typeof payload?.error === 'string' && payload.error !== '' ? payload.error : SAVE_FAILED_LINE);
         if (response.status === 409) {
           conflictDay.current = target?.logged_on ?? today ?? null;
+          setWinnerDay(null);
+          setAwaitingWinner(true);
           readNow();
         }
       }
@@ -338,6 +355,13 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
   const setField = (key: keyof Fields, value: string) => setFields((current) => ({ ...current, [key]: value }));
   const form = (
     <div className="space-y-[var(--s4)]">
+      {winnerDay ? (
+        <div className="space-y-[var(--s2)]" data-testid="winning-day">
+          <p className="t-label">{WINNER_LEAD}</p>
+          <SavedDay key={winnerDay.intake_id} day={winnerDay} />
+          <p className="t-data">{WINNER_REPLACE_LINE}</p>
+        </div>
+      ) : null}
       {INTAKE_BOX_KEYS.map((key) => (
         <div key={key} className="space-y-[var(--s2)]">
           <label className="t-label block" htmlFor={`${idPrefix}-${key}`}>{INTAKE_BOX_LABELS[key]}</label>
@@ -366,7 +390,7 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
         {!isAdult ? <p className="t-data" data-seen-by-line="body_mass_note">{RECOVERY_SEEN_BY_CARD_LINE}</p> : null}
       </div>
       <div className="flex gap-[var(--s3)]">
-        <button type="button" onClick={() => void save()} disabled={saving} className="btn btn--kiosk disabled:opacity-50 disabled:grayscale">
+        <button type="button" onClick={() => void save()} disabled={saving || awaitingWinner} className="btn btn--kiosk disabled:opacity-50 disabled:grayscale">
           {saving ? SAVING_LABEL : SAVE_LABEL}
         </button>
         {opening ? (
