@@ -369,10 +369,14 @@ export function evaluateValidatedAthleteLesson(
   if (intervention?.adherence === 'not_delivered') {
     blockers.push('INTERVENTION_NOT_DELIVERED');
   }
-  // The ledger's own "unknown" -- delivery never recorded -- is not proof the
-  // lesson was given (approved bar W6: delivery recorded). A caller that
-  // passes no adherence at all is the legacy path, and is left as it was.
-  if (intervention?.adherence === 'unknown') {
+  // Delivery never recorded is not proof the lesson was given (approved bar
+  // W6, `requireDeliveryRecorded: true` in learningPolicyApprovedV1.ts). That
+  // covers the ledger's own "unknown" AND a caller that passes no adherence at
+  // all: an absent value is an unrecorded one, never a delivered one (M3,
+  // SHADOW algorithm-lane reconciliation 2026-12-20). There was a "legacy
+  // path" here that let a missing value through; nothing outside tests ever
+  // called this evaluator, so closing it changes no live result.
+  if (intervention && (intervention.adherence == null || intervention.adherence === 'unknown')) {
     blockers.push('INTERVENTION_DELIVERY_UNRECORDED');
   }
 
