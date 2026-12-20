@@ -1,4 +1,4 @@
-import type { PersonalGoal } from './achievements';
+import { MILESTONE_UNDO_WINDOW_MINUTES, RECOGNITION_PAGE_MAX, type PersonalGoal } from './achievements';
 import { writePilotAuditEvent } from './audit';
 import type { PilotRole } from './contracts';
 import { query, withTransaction } from './db';
@@ -7,28 +7,26 @@ import { CONSISTENCY_THRESHOLDS } from '@/src/shared/achievementPaths';
 
 /**
  * THE ATHLETE'S OWN CHOICES ON THEIR LOCKER (lane FLOORCARD, FC-2b; plan
- * docs/current/FLOORCARD_PLAN.md section 3; App Overwatch comment 7896013464 on
- * PR 2408, under OD-2026-12-11-005). Tables: FC-2a's earned_choices migration.
+ * docs/current/FLOORCARD_PLAN.md section 3; App Overwatch comments 7896013464
+ * and 7896095822 on PR 2408). Tables: FC-2a's earned_choices migration.
  *
  * Per earned item, out or in the bag; one locker finish; one pinned own-words
- * goal. "You choose what is on display; you do not choose what you have" (the
- * design mock), and everyone who may open the Locker sees the same Locker.
+ * goal. Everyone who may open the Locker sees the same Locker. A choice affects
+ * display only while its award is live, and resumes if the same award returns
+ * (change 6): the read applies it to live items only, and nothing is deleted.
+ * An item is its award record's own key, per athlete and kind.
  *
- * A choice affects display only while its award is live, and resumes if the
- * same award returns (change 6): the read applies it only to the live items
- * it returns, and nothing is deleted when an award goes. An item is its award
- * record's own key, per athlete and per kind (FC-2a's primary key).
- *
- * One field per write (changes 1 to 4), never the whole set, so two tabs
- * cannot undo each other. Each write is one statement that checks and writes
- * together; anything not live, earned, unlocked or this athlete's own is one
- * plain 404. Only a change writes an audit event, naming only the field.
+ * One field per write (changes 1 to 4), in one statement that checks and
+ * writes together; anything not live, earned, unlocked or this athlete's own
+ * is one plain 404. Only a change writes an audit event, naming only the
+ * field. No row means the defaults (FC-2a: out, plank, no pin), so writing a
+ * default where no row exists stores nothing and is no change.
  */
 
 export const EARNED_ITEM_KINDS = ['session_seal', 'milestone', 'recognition', 'goal', 'one_percent_club'] as const;
 export type EarnedItemKind = (typeof EARNED_ITEM_KINDS)[number];
 
-/** In ladder order. FC-2a's CHECK holds the same four. */
+/** FC-2a's fixed list. The order ranks nothing: finishes look equal (7896095822). */
 export const LOCKER_FINISHES = ['plank', 'canvas', 'hide', 'brass'] as const;
 export type LockerFinish = (typeof LOCKER_FINISHES)[number];
 
@@ -51,6 +49,8 @@ export interface StoredChoices {
   pinnedGoalId: string | null;
   /** On display or not, by displayKey(kind, key). */
   display: Map<string, boolean>;
+  /** The finishes unlocked now, by FINISH_UNLOCKED. */
+  unlocked: LockerFinish[];
 }
 
 /** The pinned goal as every reader gets it: the athlete's words, never why it matters. */
@@ -70,8 +70,9 @@ function hasExactly(value: Record<string, unknown>, keys: readonly string[]): bo
   return own.length === keys.length && keys.every((key) => own.includes(key));
 }
 
+/** No control characters: Postgres refuses a NUL in text, which would be a 500, not a 400. */
 function isKey(value: unknown): value is string {
-  return typeof value === 'string' && value.length >= 1 && value.length <= KEY_MAX;
+  return typeof value === 'string' && value.length >= 1 && value.length <= KEY_MAX && !/\p{Cc}/u.test(value);
 }
 
 function refusal(detail: string): ValidationError {
@@ -120,21 +121,14 @@ export function parseChoiceWrite(body: unknown): ChoiceWrite {
 }
 
 /**
- * Ladder A (App Overwatch, 2026-12-20): each finish with the first live award
- * of one kind already on the page, and no counts. Only unlocked finishes are
- * returned; a locked one is never shown, and never as "next".
+ * The finish as every reader gets it: the stored one while it is unlocked,
+ * otherwise plank, with no loss message. The stored choice is kept, and
+ * `finish_waiting` lets the picker say it comes back when its award does,
+ * without naming a locked finish. Only unlocked finishes are sent.
  */
-export function unlockedFinishes(held: { milestones: number; recognitions: number; memberships: number }): LockerFinish[] {
-  const unlocked: LockerFinish[] = ['plank'];
-  if (held.milestones > 0) unlocked.push('canvas');
-  if (held.recognitions > 0) unlocked.push('hide');
-  if (held.memberships > 0) unlocked.push('brass');
-  return unlocked;
-}
-
-/** The stored finish while it is unlocked; otherwise plank. The stored choice is kept either way. */
-export function finishShown(stored: string | null, unlocked: readonly LockerFinish[]): LockerFinish {
-  return unlocked.find((finish) => finish === stored) ?? 'plank';
+export function finishOf(stored: StoredChoices): { finish: LockerFinish; finishes_unlocked: LockerFinish[]; finish_waiting: boolean } {
+  const finish = stored.unlocked.find((candidate) => candidate === stored.finish) ?? 'plank';
+  return { finish, finishes_unlocked: [...stored.unlocked], finish_waiting: stored.finish !== null && stored.finish !== finish };
 }
 
 function displayKey(kind: string, key: string): string {
@@ -152,40 +146,24 @@ export function pinnedGoalOf(goals: readonly PersonalGoal[], pinnedGoalId: strin
   return { goal_id: goal.goal_id, title: goal.title, reached: goal.reached_at !== null && goal.reached_at !== undefined };
 }
 
-export async function readStoredChoices(organizationId: string, athleteId: string): Promise<StoredChoices> {
-  const [choices, display] = await Promise.all([
-    query<{ finish: string; pinned_goal_id: string | null }>(
-      `select finish, pinned_goal_id from pilot.athlete_earned_choices
-       where organization_id = $1 and athlete_id = $2`,
-      [organizationId, athleteId],
-    ),
-    query<{ item_kind: string; item_key: string; on_display: boolean }>(
-      `select item_kind, item_key, on_display from pilot.athlete_earned_item_display
-       where organization_id = $1 and athlete_id = $2`,
-      [organizationId, athleteId],
-    ),
-  ]);
-  return {
-    finish: choices[0]?.finish ?? null,
-    pinnedGoalId: choices[0]?.pinned_goal_id ?? null,
-    display: new Map(display.map((row) => [displayKey(row.item_kind, row.item_key), row.on_display])),
-  };
-}
-
 /* Every statement below takes $1 organization and $2 athlete from the session. */
 
 const ATHLETE_LIVE = `exists (select 1 from pilot.athletes a
   where a.organization_id = $1::text and a.athlete_id = $2::text and a.deleted_at is null)`;
 
+const COMPLETED_SESSIONS = `(select count(*) from pilot.sessions s
+  where s.organization_id = $1::text and s.athlete_id = $2::text and s.completed_flag = true)`;
+
 /** When an item is live: the rule the read lists it by (earnedItems.ts). $4 is the item's key. */
 const ITEM_LIVE: Record<EarnedItemKind, string> = {
-  session_seal: `(select count(*) from pilot.sessions s
-    where s.organization_id = $1::text and s.athlete_id = $2::text and s.completed_flag = true) >= ($4::text)::int`,
+  session_seal: `${COMPLETED_SESSIONS} >= ($4::text)::int`,
   milestone: `exists (select 1 from pilot.athlete_milestones m
     where m.organization_id = $1::text and m.athlete_id = $2::text and m.milestone_key = $4::text
       and m.undone_at is null)`,
-  recognition: `exists (select 1 from pilot.recognitions r
-    where r.organization_id = $1::text and r.athlete_id = $2::text and r.recognition_id = $4::text)`,
+  // The newest page only: the read gives no older recognition a choice.
+  recognition: `$4::text in (select r.recognition_id from pilot.recognitions r
+    where r.organization_id = $1::text and r.athlete_id = $2::text
+    order by r.created_at desc, r.recognition_id desc limit ${RECOGNITION_PAGE_MAX})`,
   goal: `exists (select 1 from pilot.goals g
     where g.organization_id = $1::text and g.athlete_id = $2::text and g.goal_id = $4::text
       and g.goal_kind = 'own_words' and g.reached_at is not null)`,
@@ -194,15 +172,24 @@ const ITEM_LIVE: Record<EarnedItemKind, string> = {
       and n.status = 'confirmed')`,
 };
 
-/** Ladder A, from the same live records the read counts. */
+const [FIRST_SEAL, SECOND_SEAL, THIRD_SEAL] = CONSISTENCY_THRESHOLDS;
+
+/**
+ * The finishes (comment 7896095822): plank from the start; canvas with the
+ * first seal or milestone; hide with the second seal or a coach recognition;
+ * brass with the third seal or a confirmed 1% Club membership. One item is
+ * enough. A milestone counts once it can no longer be taken back: only the
+ * athlete's own mark can be, inside its undo window (undoSelfMilestone).
+ */
 const FINISH_UNLOCKED: Record<LockerFinish, string> = {
   plank: 'true',
-  canvas: `exists (select 1 from pilot.athlete_milestones m
-    where m.organization_id = $1::text and m.athlete_id = $2::text and m.undone_at is null)`,
-  hide: `exists (select 1 from pilot.recognitions r
-    where r.organization_id = $1::text and r.athlete_id = $2::text)`,
-  brass: `exists (select 1 from pilot.one_percent_nominations n
-    where n.organization_id = $1::text and n.athlete_id = $2::text and n.status = 'confirmed')`,
+  canvas: `(${COMPLETED_SESSIONS} >= ${FIRST_SEAL} or exists (select 1 from pilot.athlete_milestones m
+    where m.organization_id = $1::text and m.athlete_id = $2::text and m.undone_at is null
+      and (m.awarded_by_role <> 'self' or m.awarded_at < now() - ${MILESTONE_UNDO_WINDOW_MINUTES} * interval '1 minute')))`,
+  hide: `(${COMPLETED_SESSIONS} >= ${SECOND_SEAL} or exists (select 1 from pilot.recognitions r
+    where r.organization_id = $1::text and r.athlete_id = $2::text))`,
+  brass: `(${COMPLETED_SESSIONS} >= ${THIRD_SEAL} or exists (select 1 from pilot.one_percent_nominations n
+    where n.organization_id = $1::text and n.athlete_id = $2::text and n.status = 'confirmed'))`,
 };
 
 /** $3 is the goal id, or null to unpin. */
@@ -213,16 +200,40 @@ const PIN_ALLOWED = `($3::text is null or exists (select 1 from pilot.goals g
 const ITEM_UPSERT = `insert into pilot.athlete_earned_item_display
     (organization_id, athlete_id, item_kind, item_key, on_display, updated_at)
   select $1::text, $2::text, $3::text, $4::text, $5::boolean, now() from eligible
+  where $5::boolean <> ${ITEM_DEFAULT_OUT} or exists (select 1 from pilot.athlete_earned_item_display d
+    where d.organization_id = $1::text and d.athlete_id = $2::text and d.item_kind = $3::text and d.item_key = $4::text)
   on conflict (organization_id, athlete_id, item_kind, item_key) do update
     set on_display = excluded.on_display, updated_at = excluded.updated_at
     where pilot.athlete_earned_item_display.on_display is distinct from excluded.on_display`;
 
-function choicesUpsert(column: 'finish' | 'pinned_goal_id'): string {
+/** `fallback` is the column's value when no row exists. */
+function choicesUpsert(column: 'finish' | 'pinned_goal_id', fallback: string): string {
   return `insert into pilot.athlete_earned_choices (organization_id, athlete_id, ${column}, updated_at)
   select $1::text, $2::text, $3::text, now() from eligible
+  where $3::text is distinct from ${fallback} or exists (select 1 from pilot.athlete_earned_choices c
+    where c.organization_id = $1::text and c.athlete_id = $2::text)
   on conflict (organization_id, athlete_id) do update
     set ${column} = excluded.${column}, updated_at = excluded.updated_at
     where pilot.athlete_earned_choices.${column} is distinct from excluded.${column}`;
+}
+
+/** The stored choices, and the finishes unlocked now by the same SQL the write checks. */
+export async function readStoredChoices(organizationId: string, athleteId: string): Promise<StoredChoices> {
+  const who = [organizationId, athleteId];
+  const [choices, display, unlocked] = await Promise.all([
+    query<{ finish: string; pinned_goal_id: string | null }>(
+      'select finish, pinned_goal_id from pilot.athlete_earned_choices where organization_id = $1 and athlete_id = $2', who),
+    query<{ item_kind: string; item_key: string; on_display: boolean }>(
+      'select item_kind, item_key, on_display from pilot.athlete_earned_item_display where organization_id = $1 and athlete_id = $2', who),
+    query<Record<LockerFinish, boolean>>(
+      `select ${LOCKER_FINISHES.map((finish) => `${FINISH_UNLOCKED[finish]} as ${finish}`).join(', ')}`, who),
+  ]);
+  return {
+    finish: choices[0]?.finish ?? null,
+    pinnedGoalId: choices[0]?.pinned_goal_id ?? null,
+    display: new Map(display.map((row) => [displayKey(row.item_kind, row.item_key), row.on_display])),
+    unlocked: LOCKER_FINISHES.filter((finish) => unlocked[0]?.[finish] === true),
+  };
 }
 
 /**
@@ -243,10 +254,10 @@ function statementFor(write: ChoiceWrite, organizationId: string, athleteId: str
     return { text, values: [...who, write.kind, write.key, write.out], column: 'on_display' };
   }
   if (write.field === 'finish') {
-    const text = checkedWrite(FINISH_UNLOCKED[write.finish], choicesUpsert('finish'));
+    const text = checkedWrite(FINISH_UNLOCKED[write.finish], choicesUpsert('finish', "'plank'"));
     return { text, values: [...who, write.finish], column: 'finish' };
   }
-  return { text: checkedWrite(PIN_ALLOWED, choicesUpsert('pinned_goal_id')), values: [...who, write.goalId], column: 'pinned_goal_id' };
+  return { text: checkedWrite(PIN_ALLOWED, choicesUpsert('pinned_goal_id', 'null')), values: [...who, write.goalId], column: 'pinned_goal_id' };
 }
 
 /** One choice, for the athlete the route took from the session. Returns whether a row changed. */

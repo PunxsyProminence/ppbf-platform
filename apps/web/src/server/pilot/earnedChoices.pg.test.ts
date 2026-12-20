@@ -10,10 +10,16 @@
 //      a change writes one, field names only (change 1);
 //   4. THE READ FOLLOWS THE AWARD: a choice affects display only while its
 //      award is live, and resumes if the same award returns (change 6);
-//   5. LADDER A: plank from the start; canvas, hide and brass each with the
-//      first live award of their kind; re-checked on the write (change 3);
+//   5. THE FINISHES (comment 7896095822): plank from the start; canvas with
+//      the first seal or milestone, hide with the second seal or a coach
+//      recognition, brass with the third seal or a confirmed 1% Club
+//      membership; a milestone only once its undo window has closed; only
+//      this athlete's own, in this gym; read and re-checked on the write by
+//      the same SQL (change 3); a finish whose award goes waits, kept;
 //   6. THE PIN: one of this athlete's own-words goals, reached or not, or none
-//      (change 3, call (c)); the guardian gets its words, never why it matters.
+//      (change 3, call (c)); the guardian gets its words, never why it matters;
+//   7. NO ROW MEANS THE DEFAULTS (FC-2a): writing a default stores nothing;
+//   8. TWO REQUESTS AT ONCE, on two connections: one change, one audit event.
 //
 // Spins up the same disposable, local-only embedded Postgres the other suites
 // use. It NEVER connects to production or staging.
@@ -30,6 +36,8 @@ import { pathToFileURL } from 'node:url';
 import { Client } from 'pg';
 
 let activeClient: Client | null = null;
+/** Connections the next transactions take, in order; otherwise the test's own. */
+const transactionClients: Client[] = [];
 
 jest.mock('./db', () => ({
   query: jest.fn(async (text: string, params: unknown[] = []) => {
@@ -43,20 +51,22 @@ jest.mock('./db', () => ({
     return result.rows[0] ?? null;
   }),
   withTransaction: jest.fn(async (fn: (client: Client) => Promise<unknown>) => {
-    if (!activeClient) throw new Error('test bug: no active embedded client');
-    await activeClient.query('begin');
+    const client = transactionClients.shift() ?? activeClient;
+    if (!client) throw new Error('test bug: no active embedded client');
+    await client.query('begin');
     try {
-      const result = await fn(activeClient);
-      await activeClient.query('commit');
+      const result = await fn(client);
+      await client.query('commit');
       return result;
     } catch (error) {
-      await activeClient.query('rollback');
+      await client.query('rollback');
       throw error;
     }
   }),
 }));
 
 import {
+  RECOGNITION_PAGE_MAX,
   awardMilestone,
   createPersonalGoal,
   createRecognition,
@@ -175,15 +185,44 @@ async function withDatabase(run: (client: Client) => Promise<void>): Promise<voi
   }
 }
 
-async function completedSessions(client: Client, athleteId: string, count: number, organizationId = ORG) {
+/** Brings the athlete's completed sessions up to `count` (sessions already there are kept). */
+async function completedSessions(client: Client, athleteId: string, count: number, organizationId = ORG, completed = true) {
   for (let n = 1; n <= count; n += 1) {
     await client.query(
       `insert into pilot.sessions (organization_id, session_id, athlete_id, date, rpe, rpe_method, notes,
          completed_flag, created_at, updated_at)
-       values ($1, $2, $3, $4, 5, 'athlete_post_session_self_report', '', true, now(), now())`,
-      [organizationId, `${athleteId}-s-${n}`, athleteId, new Date(Date.UTC(2026, 8, n)).toISOString().slice(0, 10)],
+       values ($1, $2, $3, $4, 5, 'athlete_post_session_self_report', '', $5, now(), now())
+       on conflict do nothing`,
+      [
+        organizationId,
+        `${athleteId}-${completed ? 's' : 'open'}-${n}`,
+        athleteId,
+        new Date(Date.UTC(completed ? 2026 : 2025, 8, n)).toISOString().slice(0, 10),
+        completed,
+      ],
     );
   }
+}
+
+/** Moves a milestone mark back in time, as if it had been made `minutes` ago. */
+async function markedAgo(client: Client, milestoneKey: string, minutes: number, athleteId = ATHLETE, organizationId = ORG) {
+  await client.query(
+    `update pilot.athlete_milestones set awarded_at = now() - $4 * interval '1 minute'
+     where organization_id = $1 and athlete_id = $2 and milestone_key = $3`,
+    [organizationId, athleteId, milestoneKey, minutes],
+  );
+}
+
+/** Tries canvas, hide and brass in turn (one connection: one at a time); true where the write was taken. */
+async function writeFinishes(): Promise<Array<true | 'not found'>> {
+  const taken: Array<true | 'not found'> = [];
+  for (const finish of ['canvas', 'hide', 'brass'] as const) {
+    taken.push(await write({ field: 'finish', finish }).then(() => true as const, (error: unknown) => {
+      if (error instanceof NotFoundError) return 'not found' as const;
+      throw error;
+    }));
+  }
+  return taken;
 }
 
 async function nomination(
@@ -347,8 +386,11 @@ describe('the Locker choices against the real schema (FLOORCARD FC-2b)', () => {
 
   test('anything that is not a live, earned item of this athlete is one plain 404 and stores nothing', async () => {
     await withDatabase(async (client) => {
-      await completedSessions(client, ATHLETE, 5);
+      await completedSessions(client, ATHLETE, 12);
+      // Sessions that must not count toward this athlete's thirteenth: not completed, another athlete's, another gym's.
+      await completedSessions(client, ATHLETE, 1, ORG, false);
       await completedSessions(client, OTHER_ATHLETE, 40);
+      await completedSessions(client, ATHLETE, 40, OTHER_ORG);
       await awardMilestone({ organizationId: ORG, athleteId: ATHLETE, milestoneKey: MILE, awardedByRole: 'self', awardedByAccountId: ATHLETE_ACCOUNT });
       await undoSelfMilestone({ organizationId: ORG, athleteId: ATHLETE, milestoneKey: MILE, actorAccountId: ATHLETE_ACCOUNT });
       await awardMilestone({ organizationId: ORG, athleteId: OTHER_ATHLETE, milestoneKey: WRAPS, awardedByRole: 'coach', awardedByAccountId: COACH });
@@ -372,8 +414,8 @@ describe('the Locker choices against the real schema (FLOORCARD FC-2b)', () => {
       await nomination(client, { id: 'nom-other-gym', status: 'confirmed', organizationId: OTHER_ORG });
 
       for (const choice of [
-        item('session_seal', '13', false), // not crossed: 5 sessions
-        item('session_seal', '34', false), // crossed by the other athlete only
+        item('session_seal', '13', false), // not crossed: 12 completed sessions here
+        item('session_seal', '34', false), // crossed by the other athlete, and by the other gym's child, only
         item('session_seal', '6', false), // no rung of the ladder
         item('milestone', MILE, false), // taken back
         item('milestone', WRAPS, false), // another athlete's
@@ -397,6 +439,25 @@ describe('the Locker choices against the real schema (FLOORCARD FC-2b)', () => {
     });
   });
 
+  test('a recognition older than the page the read gives choices to takes none', async () => {
+    await withDatabase(async (client) => {
+      await client.query(
+        `insert into pilot.recognitions
+           (organization_id, recognition_id, athlete_id, coach_account_id, coach_display_name, kind, note, created_at)
+         select $1, 'rec-' || lpad(i::text, 3, '0'), $2, $3, 'Coach Choices', 'good_partner', '',
+                timestamptz '2026-01-01 00:00:00+00' + (i * interval '1 second')
+         from generate_series(0, $4::int) as i`,
+        [ORG, ATHLETE, COACH, RECOGNITION_PAGE_MAX],
+      );
+      const earned = await read();
+      expect(earned.recognitions).toHaveLength(RECOGNITION_PAGE_MAX);
+      expect(earned.recognitions.map((entry) => entry.recognition_id)).not.toContain('rec-000');
+      await refusedWith404(write(item('recognition', 'rec-000', false)));
+      await expect(write(item('recognition', 'rec-001', false))).resolves.toEqual({ changed: true });
+      expect((await read()).recognitions.at(-1)).toMatchObject({ recognition_id: 'rec-001', out: false });
+    });
+  });
+
   test('a deleted athlete\'s record takes no write, even with a live award', async () => {
     await withDatabase(async (client) => {
       const recognitionId = await recognition();
@@ -413,22 +474,52 @@ describe('the Locker choices against the real schema (FLOORCARD FC-2b)', () => {
       const recognitionId = await recognition();
       const goal = await createPersonalGoal({ organizationId: ORG, athleteId: ATHLETE, ownWords: 'Skip for five minutes', setByRole: 'athlete' });
 
+      // No row means the defaults: writing one stores nothing and is no change.
+      await expect(write(item('recognition', recognitionId, true))).resolves.toEqual({ changed: false });
+      await expect(write({ field: 'finish', finish: 'plank' })).resolves.toEqual({ changed: false });
+      await expect(write({ field: 'pinned_goal_id', goalId: null })).resolves.toEqual({ changed: false });
+      expect(await storedRows(client)).toEqual({ display: 0, choices: 0 });
+
       await expect(write(item('recognition', recognitionId, false))).resolves.toEqual({ changed: true });
       await expect(write(item('recognition', recognitionId, false))).resolves.toEqual({ changed: false });
       await expect(write({ field: 'finish', finish: 'hide' })).resolves.toEqual({ changed: true });
       await expect(write({ field: 'finish', finish: 'hide' })).resolves.toEqual({ changed: false });
       await expect(write({ field: 'pinned_goal_id', goalId: goal.goal_id })).resolves.toEqual({ changed: true });
       await expect(write({ field: 'pinned_goal_id', goalId: goal.goal_id })).resolves.toEqual({ changed: false });
+      // Once a row exists, a default is a change like any other.
+      await expect(write(item('recognition', recognitionId, true))).resolves.toEqual({ changed: true });
+      await expect(write({ field: 'pinned_goal_id', goalId: null })).resolves.toEqual({ changed: true });
 
       expect(await auditRows(client)).toEqual([
         { entity_id: ATHLETE, details: { athlete_id: ATHLETE, fields: ['on_display'] } },
         { entity_id: ATHLETE, details: { athlete_id: ATHLETE, fields: ['finish'] } },
         { entity_id: ATHLETE, details: { athlete_id: ATHLETE, fields: ['pinned_goal_id'] } },
+        { entity_id: ATHLETE, details: { athlete_id: ATHLETE, fields: ['on_display'] } },
+        { entity_id: ATHLETE, details: { athlete_id: ATHLETE, fields: ['pinned_goal_id'] } },
       ]);
 
       // The finish and the pin are separate fields: neither write touches the other.
       const row = await client.query(`select finish, pinned_goal_id from pilot.athlete_earned_choices`);
-      expect(row.rows).toEqual([{ finish: 'hide', pinned_goal_id: goal.goal_id }]);
+      expect(row.rows).toEqual([{ finish: 'hide', pinned_goal_id: null }]);
+    });
+  });
+
+  test('two identical requests at once, on two connections: one change, one audit event, no error', async () => {
+    await withDatabase(async (client) => {
+      const recognitionId = await recognition();
+      const second = new Client({ connectionString: connectionStringFor(client.database as string) });
+      await second.connect();
+      try {
+        for (const choice of [item('recognition', recognitionId, false), { field: 'finish', finish: 'hide' } as ChoiceWrite]) {
+          transactionClients.push(client, second);
+          const results = await Promise.all([write(choice), write(choice)]);
+          expect(results.map((result) => result.changed).sort()).toEqual([false, true]);
+        }
+      } finally {
+        transactionClients.length = 0;
+        await second.end();
+      }
+      expect((await auditRows(client)).map((row) => row.details.fields)).toEqual([['on_display'], ['finish']]);
     });
   });
 
@@ -436,28 +527,18 @@ describe('the Locker choices against the real schema (FLOORCARD FC-2b)', () => {
     await withDatabase(async (client) => {
       await awardMilestone({ organizationId: ORG, athleteId: ATHLETE, milestoneKey: MILE, awardedByRole: 'self', awardedByAccountId: ATHLETE_ACCOUNT });
       await write(item('milestone', MILE, false));
-      await write({ field: 'finish', finish: 'canvas' });
-      expect((await read()).finish).toBe('canvas');
 
       await undoSelfMilestone({ organizationId: ORG, athleteId: ATHLETE, milestoneKey: MILE, actorAccountId: ATHLETE_ACCOUNT });
-      const undone = await read();
-      expect(undone.milestones).toEqual([]);
-      // The finish it unlocked falls back on display; the stored choices stay.
-      expect(undone.finish).toBe('plank');
-      expect(undone.finishes_unlocked).toEqual(['plank']);
-      const stored = await client.query(
-        `select (select on_display from pilot.athlete_earned_item_display) as on_display,
-                (select finish from pilot.athlete_earned_choices) as finish`,
-      );
-      expect(stored.rows).toEqual([{ on_display: false, finish: 'canvas' }]);
+      expect((await read()).milestones).toEqual([]);
+      // The stored choice stays.
+      const stored = await client.query(`select on_display from pilot.athlete_earned_item_display`);
+      expect(stored.rows).toEqual([{ on_display: false }]);
       // No new choice for an award that is not live.
       await refusedWith404(write(item('milestone', MILE, true)));
 
       // The same award comes back (a coach's mark brings the same row back).
       await awardMilestone({ organizationId: ORG, athleteId: ATHLETE, milestoneKey: MILE, awardedByRole: 'coach', awardedByAccountId: COACH });
-      const back = await read();
-      expect(back.milestones.map((entry) => [entry.milestone_key, entry.out])).toEqual([[MILE, false]]);
-      expect(back.finish).toBe('canvas');
+      expect((await read()).milestones.map((entry) => [entry.milestone_key, entry.out])).toEqual([[MILE, false]]);
     });
   });
 
@@ -473,41 +554,84 @@ describe('the Locker choices against the real schema (FLOORCARD FC-2b)', () => {
       await client.query(`insert into pilot.athlete_earned_choices (organization_id, athlete_id, finish) values ($1, $2, 'brass')`, [ORG, ATHLETE]);
       const earned = await read();
       expect(earned.goals_reached).toEqual([]);
-      expect(earned.finish).toBe('plank');
-      expect(earned.finishes_unlocked).toEqual(['plank']);
+      expect([earned.finish, earned.finishes_unlocked, earned.finish_waiting]).toEqual(['plank', ['plank'], true]);
     });
   });
 
-  test('ladder A: each finish is chosen only once the first live award of its kind is there', async () => {
+  test('the seals: the first, second and third unlock canvas, hide and brass; a finish whose seal goes waits, kept', async () => {
     await withDatabase(async (client) => {
       expect((await read()).finishes_unlocked).toEqual(['plank']);
-      await expect(write({ field: 'finish', finish: 'plank' })).resolves.toEqual({ changed: true });
-      for (const finish of ['canvas', 'hide', 'brass'] as const) {
-        await refusedWith404(write({ field: 'finish', finish }));
-      }
+      expect(await writeFinishes()).toEqual(['not found', 'not found', 'not found']);
 
-      // An open nomination and another athlete's awards unlock nothing here.
-      await nomination(client, { id: 'nom-open', status: 'open' });
+      for (const [sessions, unlocked] of [
+        [1, ['plank', 'canvas']],
+        [4, ['plank', 'canvas']],
+        [5, ['plank', 'canvas', 'hide']],
+        [12, ['plank', 'canvas', 'hide']],
+        [13, ['plank', 'canvas', 'hide', 'brass']],
+      ] as const) {
+        await completedSessions(client, ATHLETE, sessions);
+        expect((await read()).finishes_unlocked).toEqual(unlocked);
+        expect(await writeFinishes()).toEqual(['canvas', 'hide', 'brass'].map((finish) => (unlocked as readonly string[]).includes(finish) || 'not found'));
+      }
+      expect((await read('parent')).finish).toBe('brass');
+
+      // The thirteenth session is no longer a completed one: plank shows, no new finish, the choice is kept.
+      await client.query(`update pilot.sessions set completed_flag = false where organization_id = $1 and session_id = $2`, [ORG, `${ATHLETE}-s-13`]);
+      const fell = await read();
+      expect([fell.finish, fell.finishes_unlocked, fell.finish_waiting]).toEqual(['plank', ['plank', 'canvas', 'hide'], true]);
+      expect((await client.query(`select finish from pilot.athlete_earned_choices`)).rows).toEqual([{ finish: 'brass' }]);
+
+      await client.query(`update pilot.sessions set completed_flag = true where organization_id = $1 and session_id = $2`, [ORG, `${ATHLETE}-s-13`]);
+      const back = await read();
+      expect([back.finish, back.finish_waiting]).toEqual(['brass', false]);
+    });
+  });
+
+  test('the awards: a milestone once its undo window has closed, a coach recognition, a confirmed 1% Club membership', async () => {
+    await withDatabase(async (client) => {
+      // Nothing of this athlete's own, in this gym, unlocks anything.
+      await completedSessions(client, ATHLETE, 1, ORG, false);
+      await completedSessions(client, OTHER_ATHLETE, 13);
+      await completedSessions(client, ATHLETE, 13, OTHER_ORG);
       await awardMilestone({ organizationId: ORG, athleteId: OTHER_ATHLETE, milestoneKey: WRAPS, awardedByRole: 'coach', awardedByAccountId: COACH });
+      await awardMilestone({ organizationId: OTHER_ORG, athleteId: ATHLETE, milestoneKey: WRAPS, awardedByRole: 'coach', awardedByAccountId: OTHER_ORG_COACH });
       await recognition(OTHER_ATHLETE);
       await recognition(ATHLETE, OTHER_ORG);
+      await nomination(client, { id: 'nom-others', status: 'confirmed', athleteId: OTHER_ATHLETE });
       await nomination(client, { id: 'nom-other-gym', status: 'confirmed', organizationId: OTHER_ORG });
-      expect((await read()).finishes_unlocked).toEqual(['plank']);
-      await refusedWith404(write({ field: 'finish', finish: 'brass' }));
+      await nomination(client, { id: 'nom-open', status: 'open' });
+      await nomination(client, { id: 'nom-withdrawn', status: 'withdrawn' });
+      // A mark of the athlete's own, taken back inside its window, then aged: still taken back.
+      await awardMilestone({ organizationId: ORG, athleteId: ATHLETE, milestoneKey: WRAPS, awardedByRole: 'self', awardedByAccountId: ATHLETE_ACCOUNT });
+      await undoSelfMilestone({ organizationId: ORG, athleteId: ATHLETE, milestoneKey: WRAPS, actorAccountId: ATHLETE_ACCOUNT });
+      await markedAgo(client, WRAPS, 60);
+      expect((await read('coach')).finishes_unlocked).toEqual(['plank']);
+      expect(await writeFinishes()).toEqual(['not found', 'not found', 'not found']);
 
-      await awardMilestone({ organizationId: ORG, athleteId: ATHLETE, milestoneKey: WRAPS, awardedByRole: 'coach', awardedByAccountId: COACH });
+      // The athlete's own mark counts only once it can no longer be taken back.
+      await awardMilestone({ organizationId: ORG, athleteId: ATHLETE, milestoneKey: MILE, awardedByRole: 'self', awardedByAccountId: ATHLETE_ACCOUNT });
+      expect((await read()).milestones.map((entry) => entry.milestone_key)).toEqual([MILE]);
+      expect((await read()).finishes_unlocked).toEqual(['plank']);
+      await markedAgo(client, MILE, 9);
+      expect(await writeFinishes()).toEqual(['not found', 'not found', 'not found']);
+      await markedAgo(client, MILE, 11);
       expect((await read()).finishes_unlocked).toEqual(['plank', 'canvas']);
-      await expect(write({ field: 'finish', finish: 'canvas' })).resolves.toEqual({ changed: true });
+      expect(await writeFinishes()).toEqual([true, 'not found', 'not found']);
 
       await recognition();
       expect((await read()).finishes_unlocked).toEqual(['plank', 'canvas', 'hide']);
-      await expect(write({ field: 'finish', finish: 'hide' })).resolves.toEqual({ changed: true });
-
       await nomination(client, { id: 'nom-confirmed', status: 'confirmed' });
-      const all = await read('parent');
-      expect(all.finishes_unlocked).toEqual(['plank', 'canvas', 'hide', 'brass']);
-      await expect(write({ field: 'finish', finish: 'brass' })).resolves.toEqual({ changed: true });
-      expect((await read('parent')).finish).toBe('brass');
+      expect((await read('parent')).finishes_unlocked).toEqual(['plank', 'canvas', 'hide', 'brass']);
+      expect(await writeFinishes()).toEqual([true, true, true]);
+    });
+  });
+
+  test('a coach\'s milestone counts at once: only the athlete\'s own mark can be taken back', async () => {
+    await withDatabase(async () => {
+      await awardMilestone({ organizationId: ORG, athleteId: ATHLETE, milestoneKey: WRAPS, awardedByRole: 'coach', awardedByAccountId: COACH });
+      expect((await read()).finishes_unlocked).toEqual(['plank', 'canvas']);
+      await expect(write({ field: 'finish', finish: 'canvas' })).resolves.toEqual({ changed: true });
     });
   });
 
@@ -550,18 +674,26 @@ describe('the Locker choices against the real schema (FLOORCARD FC-2b)', () => {
     });
   });
 
-  test('another gym\'s choices for the same athlete id never reach this Locker', async () => {
+  test('another athlete\'s choices, or another gym\'s for the same athlete id, never reach this Locker', async () => {
     await withDatabase(async (client) => {
+      await completedSessions(client, ATHLETE, 1);
       const recognitionId = await recognition();
-      await client.query(
-        `insert into pilot.athlete_earned_item_display (organization_id, athlete_id, item_kind, item_key, on_display)
-         values ($1, $2, 'recognition', $3, false)`,
-        [OTHER_ORG, ATHLETE, recognitionId],
-      );
-      await client.query(`insert into pilot.athlete_earned_choices (organization_id, athlete_id, finish) values ($1, $2, 'hide')`, [OTHER_ORG, ATHLETE]);
+      for (const [organizationId, athleteId] of [[OTHER_ORG, ATHLETE], [ORG, OTHER_ATHLETE]]) {
+        await client.query(
+          `insert into pilot.athlete_earned_item_display (organization_id, athlete_id, item_kind, item_key, on_display)
+           values ($1, $2, 'recognition', $3, false), ($1, $2, 'session_seal', '1', false)`,
+          [organizationId, athleteId, recognitionId],
+        );
+        await client.query(
+          `insert into pilot.athlete_earned_choices (organization_id, athlete_id, finish, pinned_goal_id) values ($1, $2, 'hide', 'goal-x')`,
+          [organizationId, athleteId],
+        );
+      }
       const earned = await read();
       expect(earned.recognitions.map((entry) => entry.out)).toEqual([true]);
-      expect(earned.finish).toBe('plank');
+      expect(earned.session_seals.map((seal) => [seal.sessions, seal.out])).toEqual([[1, true]]);
+      // Hide is unlocked here too (a recognition), and still the other rows' 'hide' is not this athlete's choice.
+      expect([earned.finish, earned.finishes_unlocked, earned.finish_waiting, earned.pinned_goal]).toEqual(['plank', ['plank', 'canvas', 'hide'], false, null]);
     });
   });
 });

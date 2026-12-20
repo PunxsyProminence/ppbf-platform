@@ -15,9 +15,13 @@ export const runtime = 'nodejs';
  * the request, and the own-id arm of assertActorCanAccessAthlete checks the
  * record is live. A coach or guardian reads these choices and never sets them.
  *
- * Cross-site requests: the session cookie is SameSite=Lax (every sign-in route
- * sets it), so a cross-site PATCH arrives with no session and is refused. Lax
- * does send it on a cross-site link, which is a GET: so PATCH only here.
+ * Cross-site requests (change 5): every route that sets the session cookie
+ * sets it SameSite=Lax, so a browser leaves it off a PATCH from another site,
+ * and that request is refused for want of a session. Lax does send it on a
+ * link from another site, which is a GET: so PATCH only here. A page on
+ * another origin of this same site would get the cookie, but a PATCH from
+ * another origin needs a CORS preflight first, and the app answers none with
+ * Access-Control-Allow-*.
  */
 
 const CHOICE_WRITER_ROLES = ['athlete'] as const;

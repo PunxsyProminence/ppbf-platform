@@ -53,6 +53,7 @@ function stored(overrides: Partial<StoredChoices> & { bagged?: Array<[string, st
     finish: overrides.finish ?? null,
     pinnedGoalId: overrides.pinnedGoalId ?? null,
     display: new Map((overrides.bagged ?? []).map(([kind, key]) => [JSON.stringify([kind, key]), false])),
+    unlocked: overrides.unlocked ?? ['plank'],
   };
 }
 
@@ -230,6 +231,7 @@ describe('readEarnedItems: only what is earned, from named fields', () => {
     expect(Object.keys(earned).sort()).toEqual([
       'athlete_id',
       'finish',
+      'finish_waiting',
       'finishes_unlocked',
       'goals_reached',
       'milestones',
@@ -345,21 +347,20 @@ describe('the athlete\'s choices, as the read applies them (FC-2b)', () => {
     }
   });
 
-  test('ladder A from the live lists: a finish shows only while it is unlocked, and only unlocked ones are sent', async () => {
-    mockStored.mockResolvedValue(stored({ finish: 'hide' }));
+  test('the finish comes from the stored choice and the unlock statement, not from the lists on the page', async () => {
+    mockStored.mockResolvedValue(stored({ finish: 'hide', unlocked: ['plank', 'canvas', 'hide', 'brass'] }));
     const all = await readEarnedItems({ organizationId: ORG, athleteId: ATHLETE, readerRole: 'parent' });
-    expect(all.finishes_unlocked).toEqual(['plank', 'canvas', 'hide', 'brass']);
-    expect(all.finish).toBe('hide');
+    expect([all.finish, all.finishes_unlocked, all.finish_waiting]).toEqual(['hide', ['plank', 'canvas', 'hide', 'brass'], false]);
 
+    // No recognition on the page, yet hide stays unlocked: the second seal unlocks it too.
     mockRecognitions.mockResolvedValue({ items: [], next: null });
-    mockMemberships.mockResolvedValue([]);
-    const fewer = await readEarnedItems({ organizationId: ORG, athleteId: ATHLETE, readerRole: 'athlete' });
-    expect(fewer.finishes_unlocked).toEqual(['plank', 'canvas']);
-    expect(fewer.finish).toBe('plank');
+    mockStored.mockResolvedValue(stored({ finish: 'hide', unlocked: ['plank', 'hide'] }));
+    expect((await readEarnedItems({ organizationId: ORG, athleteId: ATHLETE, readerRole: 'athlete' })).finish).toBe('hide');
 
-    mockAwards.mockResolvedValue([]);
-    expect((await readEarnedItems({ organizationId: ORG, athleteId: ATHLETE, readerRole: 'athlete' })).finishes_unlocked)
-      .toEqual(['plank']);
+    // Its award went: plank shows, the choice is kept, and the picker is told it is waiting.
+    mockStored.mockResolvedValue(stored({ finish: 'hide', unlocked: ['plank', 'canvas'] }));
+    const fewer = await readEarnedItems({ organizationId: ORG, athleteId: ATHLETE, readerRole: 'athlete' });
+    expect([fewer.finish, fewer.finishes_unlocked, fewer.finish_waiting]).toEqual(['plank', ['plank', 'canvas'], true]);
   });
 
   test('the pin carries the goal\'s own words and whether it is reached, to every reader, never why it matters', async () => {

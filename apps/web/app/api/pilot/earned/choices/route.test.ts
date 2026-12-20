@@ -147,11 +147,13 @@ describe('PATCH /api/pilot/earned/choices', () => {
 });
 
 // CROSS-SITE REQUESTS (change 5). The app's defence is the session cookie's
-// SameSite=Lax, set by every sign-in route (auth/login/route.ts and the
-// others; their tests pin the attribute): a browser does not send it on a
-// cross-site PATCH, so such a request arrives with no session. Lax does send
-// it on a cross-site link that opens a page, which is a GET -- so this route
-// must have no GET, and nothing else here may answer one.
+// SameSite=Lax, which every route that sets the cookie uses (the magic-link
+// and password sign-in tests pin the attribute; the PIN, activation and
+// Microsoft sign-in tests do not): a browser does not send it on a PATCH from
+// another site, so such a request arrives with no session. Lax does send it on
+// a link from another site that opens a page, which is a GET -- so this route
+// must have no GET. A PATCH from another origin of the same site needs a CORS
+// preflight, which nothing here answers.
 describe('cross-site requests', () => {
   test('the route answers PATCH only: no GET, HEAD or any other method that could write', () => {
     const methods = Object.keys(routeModule).filter((name) => /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/.test(name));
@@ -173,5 +175,13 @@ describe('cross-site requests', () => {
     const request = patch({ finish: 'plank' });
     await PATCH(request);
     expect(mockRequirePrincipal).toHaveBeenCalledWith(request);
+  });
+
+  test('no answer invites another origin in: no OPTIONS handler, no Access-Control-Allow-* header', async () => {
+    expect(Object.keys(routeModule)).not.toContain('OPTIONS');
+    mockRequirePrincipal.mockResolvedValue(principal('athlete'));
+    const response = await PATCH(patch({ finish: 'plank' }));
+    expect(response.status).toBe(200);
+    expect([...response.headers.keys()].filter((name) => name.startsWith('access-control-'))).toEqual([]);
   });
 });

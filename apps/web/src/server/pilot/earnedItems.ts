@@ -10,15 +10,7 @@ import {
 } from './achievements';
 import type { PilotRole } from './contracts';
 import { query } from './db';
-import {
-  finishShown,
-  isOut,
-  pinnedGoalOf,
-  readStoredChoices,
-  unlockedFinishes,
-  type EarnedPin,
-  type LockerFinish,
-} from './earnedChoices';
+import { finishOf, isOut, pinnedGoalOf, readStoredChoices, type EarnedPin, type LockerFinish } from './earnedChoices';
 import { readsFullGoals } from './goalProjection';
 import { listConfirmedMembershipsForAthlete, type ConfirmedMembership } from './onePercentClub';
 import { CONSISTENCY_THRESHOLDS, earnedMilestoneKeys } from '@/src/shared/achievementPaths';
@@ -134,10 +126,12 @@ export interface EarnedItems {
   recognitions_next: RecognitionCursor | null;
   goals_reached: Array<EarnedGoal & OnDisplay>;
   one_percent_club: Array<ConfirmedMembership & OnDisplay>;
-  /** Ladder A: the stored finish while it is unlocked, otherwise plank. */
+  /** The stored finish while it is unlocked, otherwise plank. */
   finish: LockerFinish;
-  /** The unlocked finishes only, in ladder order; a locked one is never sent. */
+  /** The unlocked finishes only, in FC-2a's fixed order; a locked one is never sent. */
   finishes_unlocked: LockerFinish[];
+  /** The athlete's chosen finish is kept while its award is gone, and comes back with it. */
+  finish_waiting: boolean;
   pinned_goal: EarnedPin | null;
 }
 
@@ -236,12 +230,6 @@ export async function readEarnedItems(params: {
     awardedKeys: awards.map((award) => award.milestone_key),
   }));
 
-  const unlocked = unlockedFinishes({
-    milestones: awards.length,
-    recognitions: recognitions.items.length,
-    memberships: memberships.length,
-  });
-
   return {
     athlete_id: athleteId,
     session_seals: seals.map((seal) => ({
@@ -280,8 +268,7 @@ export async function readEarnedItems(params: {
       decided_at: membership.decided_at,
       out: isOut(stored, 'one_percent_club', membership.nomination_id),
     })),
-    finish: finishShown(stored.finish, unlocked),
-    finishes_unlocked: unlocked,
+    ...finishOf(stored),
     pinned_goal: pinnedGoalOf(goals, stored.pinnedGoalId),
   };
 }

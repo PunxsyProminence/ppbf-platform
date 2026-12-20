@@ -480,6 +480,7 @@ describe('readEarnedItems against the real schema (FLOORCARD FC-1a)', () => {
         // FC-2b: nothing earned unlocks nothing past the starting finish, and nothing is pinned.
         finish: 'plank',
         finishes_unlocked: ['plank'],
+        finish_waiting: false,
         pinned_goal: null,
       });
     });
@@ -500,6 +501,7 @@ describe('readEarnedItems against the real schema (FLOORCARD FC-1a)', () => {
         // FC-2b: nothing earned unlocks nothing past the starting finish, and nothing is pinned.
         finish: 'plank',
         finishes_unlocked: ['plank'],
+        finish_waiting: false,
         pinned_goal: null,
       });
     });

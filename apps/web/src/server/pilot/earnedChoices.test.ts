@@ -1,20 +1,22 @@
 // The athlete's own choices on their Locker (lane FLOORCARD, FC-2b; plan
 // docs/current/FLOORCARD_PLAN.md section 3, App Overwatch comment 7896013464 on
-// PR 2408). This file holds the parts that need no database: the request's
-// strict shape (change 2), ladder A, which finish shows, and that a write
-// audits once per change with field names only (change 1). The statements
-// themselves are proved against the real schema in earnedChoices.pg.test.ts.
+// PR 2408; the finish ladder in comment 7896095822). This file holds the parts
+// that need no database: the request's strict shape (change 2), which finish
+// shows and whether the chosen one is waiting, and that a write audits once per
+// change with field names only (change 1). The statements themselves, the
+// ladder's SQL included, are proved against the real schema in
+// earnedChoices.pg.test.ts.
 
 import { writePilotAuditEvent } from './audit';
-import { withTransaction } from './db';
+import { query, withTransaction } from './db';
 import {
   ITEM_DEFAULT_OUT,
   LOCKER_FINISHES,
-  finishShown,
+  finishOf,
   isOut,
   parseChoiceWrite,
   pinnedGoalOf,
-  unlockedFinishes,
+  readStoredChoices,
   writeEarnedChoice,
   type ChoiceWrite,
   type StoredChoices,
@@ -25,6 +27,7 @@ import type { PersonalGoal } from './achievements';
 jest.mock('./db', () => ({ query: jest.fn(), queryOne: jest.fn(), withTransaction: jest.fn() }));
 jest.mock('./audit', () => ({ writePilotAuditEvent: jest.fn() }));
 
+const mockQuery = query as jest.Mock;
 const mockWithTransaction = withTransaction as jest.Mock;
 const mockAudit = writePilotAuditEvent as jest.Mock;
 const clientQuery = jest.fn();
@@ -83,6 +86,10 @@ describe('parseChoiceWrite: one field per request, nothing unknown (changes 1 an
     ['an empty pin', { pinned_goal_id: '' }],
     ['a pin that is not text', { pinned_goal_id: 7 }],
     ['a pin over 200 characters', { pinned_goal_id: 'g'.repeat(201) }],
+    // Postgres refuses a NUL in text: it would be a 500, not a 400.
+    ['an item key with a NUL', { item: { kind: 'goal', key: 'goal\u0000', out: true } }],
+    ['an item key with a line break', { item: { kind: 'milestone', key: 'craft.wraps\n', out: true } }],
+    ['a pin with a NUL', { pinned_goal_id: 'a\u0000' }],
   ])('%s is a 400', (_label, body) => {
     const error = refused(body);
     expect(error).toBeInstanceOf(ValidationError);
@@ -95,25 +102,33 @@ describe('parseChoiceWrite: one field per request, nothing unknown (changes 1 an
   });
 });
 
-describe('ladder A: one kind of item per finish, no counts (decided 2026-12-20)', () => {
-  test('plank from the start; canvas, hide and brass each with the first of their kind', () => {
-    expect(unlockedFinishes({ milestones: 0, recognitions: 0, memberships: 0 })).toEqual(['plank']);
-    expect(unlockedFinishes({ milestones: 1, recognitions: 0, memberships: 0 })).toEqual(['plank', 'canvas']);
-    expect(unlockedFinishes({ milestones: 0, recognitions: 1, memberships: 0 })).toEqual(['plank', 'hide']);
-    expect(unlockedFinishes({ milestones: 0, recognitions: 0, memberships: 1 })).toEqual(['plank', 'brass']);
-    expect(unlockedFinishes({ milestones: 3, recognitions: 2, memberships: 1 })).toEqual([...LOCKER_FINISHES]);
+describe('the finish as the read sends it (comment 7896095822)', () => {
+  function stored(finish: string | null, unlocked: StoredChoices['unlocked']): StoredChoices {
+    return { finish, pinnedGoalId: null, display: new Map(), unlocked };
+  }
+
+  test('the stored finish while it is unlocked; plank otherwise, with the choice kept and said to be waiting', () => {
+    expect(finishOf(stored(null, ['plank']))).toEqual({ finish: 'plank', finishes_unlocked: ['plank'], finish_waiting: false });
+    expect(finishOf(stored('hide', ['plank', 'hide'])))
+      .toEqual({ finish: 'hide', finishes_unlocked: ['plank', 'hide'], finish_waiting: false });
+    expect(finishOf(stored('plank', [...LOCKER_FINISHES])))
+      .toEqual({ finish: 'plank', finishes_unlocked: [...LOCKER_FINISHES], finish_waiting: false });
+    // Its award went: plank shows, no loss message, and no locked finish is named.
+    expect(finishOf(stored('hide', ['plank', 'canvas'])))
+      .toEqual({ finish: 'plank', finishes_unlocked: ['plank', 'canvas'], finish_waiting: true });
   });
 
-  test('no count to chase: one of a kind unlocks what fifty do', () => {
-    expect(unlockedFinishes({ milestones: 50, recognitions: 50, memberships: 50 }))
-      .toEqual(unlockedFinishes({ milestones: 1, recognitions: 1, memberships: 1 }));
-  });
-
-  test('the finish shown is the stored one while it is unlocked, and plank otherwise', () => {
-    expect(finishShown(null, ['plank'])).toBe('plank');
-    expect(finishShown('hide', ['plank', 'hide'])).toBe('hide');
-    expect(finishShown('hide', ['plank', 'canvas'])).toBe('plank');
-    expect(finishShown('gold', [...LOCKER_FINISHES])).toBe('plank');
+  test('the unlocked list is the unlock statement\'s own answer, asked once for the session\'s athlete', async () => {
+    mockQuery.mockImplementation(async (sql: string) => {
+      if (sql.includes('athlete_earned_choices')) return [{ finish: 'brass', pinned_goal_id: null }];
+      if (sql.includes('athlete_earned_item_display')) return [];
+      return [{ plank: true, canvas: false, hide: true, brass: false }];
+    });
+    const read = await readStoredChoices('org-a', 'ath-1');
+    expect(read.unlocked).toEqual(['plank', 'hide']);
+    expect(finishOf(read)).toEqual({ finish: 'plank', finishes_unlocked: ['plank', 'hide'], finish_waiting: true });
+    expect(mockQuery).toHaveBeenCalledTimes(3);
+    for (const [, params] of mockQuery.mock.calls) expect(params).toEqual(['org-a', 'ath-1']);
   });
 });
 
@@ -122,6 +137,7 @@ describe('out or in the bag, and the pin, as the read applies them', () => {
     finish: null,
     pinnedGoalId: null,
     display: new Map([[JSON.stringify(['milestone', 'craft.wraps_own_hands']), false]]),
+    unlocked: ['plank'],
   };
 
   test('an item with no stored choice is out (call (b)); a stored choice is applied to its own kind and key only', () => {
