@@ -162,6 +162,30 @@ test('a read that fails says so with a way to try again; trying again loads it',
   expect(await screen.findByTestId('learn-more-body')).toBeTruthy();
 });
 
+test('the chart is accepted ONLY when the route\'s columns equal the five expected headings in order: a reordered or renamed list hides the chart, never labels a cell with the wrong heading', async () => {
+  serve(info({ supplement_table: { ...INFO.supplement_table, columns: ['Supplement', 'Evidence', 'Dosing', 'Boxing relevance', 'Practical notes'] } }));
+  const view = await open();
+  expect(within(view).getByText(CHART_UNAVAILABLE_LINE)).toBeTruthy();
+  expect(within(view).queryByText(/Dosing: /)).toBeNull();
+  expect(within(view).queryByText(/Creatine/)).toBeNull();
+});
+
+test('the fold button names what it controls once open (aria-controls points at an element that exists, in the loading state too) and not before; the loading state is in words', async () => {
+  let release: (value: Response) => void = () => undefined;
+  fetchMock.mockImplementation(() => new Promise<Response>((resolve) => { release = resolve; }));
+  render(<AthleteLearnMore />);
+  const button = screen.getByRole('button', { name: 'Learn more' });
+  expect(button.getAttribute('aria-controls')).toBeNull();
+  await act(async () => { fireEvent.click(button); });
+  const controlled = screen.getByRole('button', { name: 'Hide' }).getAttribute('aria-controls');
+  expect(controlled).toBeTruthy();
+  expect(document.getElementById(controlled as string)).toBeTruthy();
+  expect(screen.getByText('Loading…')).toBeTruthy();
+  await act(async () => { release(respond(200, INFO)); });
+  expect(await screen.findByTestId('learn-more-body')).toBeTruthy();
+  expect(document.getElementById(controlled as string)).toBeTruthy();
+});
+
 test('it is library text only: no warning, disclaimer, score, ready or athlete number is added to what the library says', async () => {
   serve(info({
     nutrition_readings: { available: true, sections: [{ heading: 'Plain', source: 'S', blocks: [{ kind: 'text', text: 'Plain words.' }] }] },
