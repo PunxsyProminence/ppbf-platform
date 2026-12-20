@@ -342,6 +342,62 @@ describe('the intervention start divides the two phases, on both sides (M2)', ()
     expect(result.eligible).toBe(false);
   });
 
+  test('one attempt reported on both sides of the start counts in neither phase (review F2)', () => {
+    // Three sessions a side is one short of the test policy's four...
+    const pre = steadyBaseline.filter((reading) => reading.sessionId !== 'session-pre-4' && reading.sessionId !== 'session-pre-5');
+    const post = postObservations.slice(0, 3);
+    expect(evaluateWith(pre, post).blockers).toContain('SCD_PHASE_TOO_SHORT');
+    // ...and one rep, read by two coaches whose times straddle the start, must
+    // not make up the shortfall on both sides at once.
+    const shared = { sessionId: 'session-shared', taskContextKey: 'task-mitts', opportunityKey: 'rep-shared' };
+    const coachA = { ...observation('shared-a', 'session-shared', '2026-05-31T23:59:00.000Z', 'occurrence'), ...shared };
+    const coachB = {
+      ...observation('shared-b', 'session-shared', '2026-06-01T00:01:00.000Z', 'counterexample'),
+      ...shared,
+      observerAccountId: 'coach-b',
+    };
+    const result = evaluateWith([...pre, coachA], [...post, coachB]);
+
+    expect(outsidePhase(result)).toEqual(['shared-a', 'shared-b']);
+    expect(result.blockers).toContain('SCD_PHASE_TOO_SHORT');
+    expect(result.eligible).toBe(false);
+  });
+
+  test('a revision on the wrong side of the start cannot erase a fault after it (review F3)', () => {
+    const fault = { ...observation('post-fault', 'session-post-x', '2026-06-20T10:00:00.000Z', 'occurrence'), opportunityKey: 'rep-x' };
+    expect(evaluateWith(steadyBaseline, [...postObservations, fault]).blockers).toContain('POST_INTERVENTION_REGRESSION');
+
+    // Same coach, naming the fault as the call it revises, but dated before the
+    // intervention began: out of phase, so it never gets to supersede anything.
+    const misplaced = {
+      ...observation('revision-early', 'session-post-x', '2026-05-30T10:00:00.000Z', 'counterexample'),
+      opportunityKey: 'rep-x',
+      supersedesObservationId: 'post-fault',
+    };
+    const result = evaluateWith(steadyBaseline, [...postObservations, fault, misplaced]);
+
+    expect(outsidePhase(result)).toEqual(['revision-early']);
+    expect(result.excluded).not.toContainEqual(expect.objectContaining({ id: 'post-fault' }));
+    expect(result.blockers).toContain('POST_INTERVENTION_REGRESSION');
+    expect(result.eligible).toBe(false);
+  });
+
+  test('a revision of the same moment still corrects the call (legitimate supersession is kept)', () => {
+    // The store gives every report of a moment that moment's time
+    // (behaviourObservations.ts), so a real revision sits on the same side.
+    const fault = { ...observation('post-fault', 'session-post-x', '2026-06-20T10:00:00.000Z', 'occurrence'), opportunityKey: 'rep-x' };
+    const revision = {
+      ...observation('revision-same-moment', 'session-post-x', '2026-06-20T10:00:00.000Z', 'counterexample'),
+      opportunityKey: 'rep-x',
+      supersedesObservationId: 'post-fault',
+    };
+    const result = evaluateWith(steadyBaseline, [...postObservations, fault, revision]);
+
+    expect(outsidePhase(result)).toEqual([]);
+    expect(result.excluded).toContainEqual(expect.objectContaining({ id: 'post-fault', reason: 'SUPERSEDED_OBSERVATION' }));
+    expect(result.blockers).not.toContain('POST_INTERVENTION_REGRESSION');
+  });
+
   test('a start nobody can place: no comparison is made, and the lesson is refused', () => {
     const result = evaluateWith(steadyBaseline, postObservations, {
       intervention: { ...intervention, startedAt: 'not a date' },

@@ -16,7 +16,7 @@
  */
 
 import { deterministicKey } from '../formulas/identity';
-import { collapseToEpisodes } from './episodes';
+import { collapseToEpisodes, episodeKeyOf } from './episodes';
 import { admitObservations } from './evidence';
 import type {
   BehaviourObservation,
@@ -126,6 +126,11 @@ function observationExclusion(
  * by asOf is absent silently: it did not exist yet, so a later start cannot
  * change an earlier lesson.
  */
+/** A reading kept out of the single-case phases (M2): see OBSERVATION_OUTSIDE_PHASE. */
+function outsidePhase(reading: BehaviourObservation): LessonExclusion {
+  return Object.freeze({ kind: 'observation' as const, id: reading.observationId, reason: 'OBSERVATION_OUTSIDE_PHASE' as const });
+}
+
 function admitIntervention(
   intervention: PatternIntervention | null,
   scope: { readonly organizationId: string; readonly athleteId: string; readonly behaviourKey: string },
@@ -351,14 +356,47 @@ export function evaluateValidatedAthleteLesson(
     athleteId: input.athleteId,
     behaviourKey: input.behaviourKey,
   };
-  const postAdmission = admitObservations(scope, input.postObservations, asOf);
+  const asOfMs = Date.parse(asOf);
+  const interventionExcluded: LessonExclusion[] = [];
+  const intervention = admitIntervention(input.intervention, scope, asOfMs, interventionExcluded);
+
+  // The intervention start divides before from after, on BOTH sides (M2,
+  // SHADOW algorithm-lane reconciliation 2026-12-20; ChatGPT review A13, F3).
+  // Each reading is checked against the start BEFORE admission: before it is
+  // baseline, at or after it is treatment, the same boundary transfer uses. A
+  // reading on the wrong side for the list it came in is excluded and
+  // reported, never moved -- and because it is gone before admission, it can
+  // never supersede a reading that is in phase. (A real revision carries the
+  // moment's own time, behaviourObservations.ts, so it is always on the same
+  // side as the call it revises.) No admitted intervention, or a start nobody
+  // can place: no boundary, nothing is filtered, and the lesson is refused
+  // elsewhere (NO_INTERVENTION, or the intervention's own exclusion).
+  const boundaryMs = intervention ? Date.parse(intervention.startedAt) : Number.NaN;
+  const phaseExcluded: LessonExclusion[] = [];
+  const inPhase = (
+    readings: readonly BehaviourObservation[],
+    belongs: (observedMs: number) => boolean,
+  ): readonly BehaviourObservation[] => {
+    if (!Number.isFinite(boundaryMs)) return readings;
+    return readings.filter((reading) => {
+      const observedMs = Date.parse(reading.observedAt);
+      // Left to admission: an unreadable time (INVALID_TIMESTAMP) and a
+      // reading made after asOf (not reported at all).
+      if (!Number.isFinite(observedMs) || observedMs > asOfMs || belongs(observedMs)) return true;
+      phaseExcluded.push(outsidePhase(reading));
+      return false;
+    });
+  };
+
+  const postAdmission = admitObservations(scope, inPhase(input.postObservations, (ms) => ms >= boundaryMs), asOf);
   // Counted per attempt (episodes.ts): two coaches reporting the same rep
   // after the lesson are one piece of transfer or retention, not two.
   const postObservations = collapseToEpisodes(postAdmission.admitted).episodes;
-  const excluded: LessonExclusion[] = postAdmission.excluded.map(observationExclusion);
-
-  const asOfMs = Date.parse(asOf);
-  const intervention = admitIntervention(input.intervention, scope, asOfMs, excluded);
+  const excluded: LessonExclusion[] = [
+    ...postAdmission.excluded.map(observationExclusion),
+    ...phaseExcluded.splice(0),
+    ...interventionExcluded,
+  ];
   const outcome = admitOutcome(input.outcome, input.intervention, intervention, asOfMs, excluded);
 
   if (!intervention) {
@@ -487,40 +525,26 @@ export function evaluateValidatedAthleteLesson(
         + 'A post-intervention series with no baseline is not a comparison.',
       );
     }
-    const preAdmission = admitObservations(scope, input.preObservations, asOf);
-    excluded.push(...preAdmission.excluded.map(observationExclusion));
+    const preAdmission = admitObservations(scope, inPhase(input.preObservations, (ms) => ms < boundaryMs), asOf);
+    excluded.push(...preAdmission.excluded.map(observationExclusion), ...phaseExcluded.splice(0));
 
-    // The intervention start divides the two phases, on BOTH sides (M2,
-    // SHADOW algorithm-lane reconciliation 2026-12-20; ChatGPT review A13).
-    // The caller's split used to be trusted: a "before" reading taken after
-    // the start sat in the baseline, and an "after" reading taken before it
-    // sat in the treatment series. Now each reading is checked against the
-    // start: before it is baseline, at or after it is treatment, the same
-    // boundary transfer uses. A reading on the wrong side for the list it came
-    // in is excluded and reported, never moved -- and because one reading has
-    // one timestamp, it can never count in both phases.
-    //
-    // No boundary, no comparison: with no admitted intervention (or one whose
-    // start nobody can place) singleCase stays null. Such a lesson is already
-    // refused by NO_INTERVENTION or by the intervention's own exclusion.
-    const boundaryMs = intervention ? Date.parse(intervention.startedAt) : Number.NaN;
+    // No boundary, no comparison: singleCase stays null (see inPhase above).
     if (Number.isFinite(boundaryMs)) {
-      const inPhase = (
-        readings: readonly BehaviourObservation[],
-        belongs: (observedMs: number) => boolean,
-      ): BehaviourObservation[] => readings.filter((reading) => {
-        const keep = belongs(Date.parse(reading.observedAt));
-        if (!keep) {
-          excluded.push(Object.freeze({
-            kind: 'observation' as const,
-            id: reading.observationId,
-            reason: 'OBSERVATION_OUTSIDE_PHASE' as const,
-          }));
-        }
-        return keep;
+      // One attempt, one phase (ChatGPT review F2). Two coaches can report the
+      // same rep with times either side of the start; counted in both series,
+      // one rep would make up a short phase on both sides at once. An attempt
+      // with readings in both phases is in neither comparison series, and its
+      // readings are reported. (Regression still reads every admitted reading
+      // after the start, as it always has.)
+      const preKeys = new Set(preAdmission.admitted.map(episodeKeyOf));
+      const straddling = new Set(postAdmission.admitted.map(episodeKeyOf).filter((key) => preKeys.has(key)));
+      const oneSide = (readings: readonly BehaviourObservation[]): BehaviourObservation[] => readings.filter((reading) => {
+        if (!straddling.has(episodeKeyOf(reading))) return true;
+        excluded.push(outsidePhase(reading));
+        return false;
       });
-      const before = inPhase(preAdmission.admitted, (observedMs) => observedMs < boundaryMs);
-      const after = inPhase(postAdmission.admitted, (observedMs) => observedMs >= boundaryMs);
+      const before = oneSide(preAdmission.admitted);
+      const after = oneSide(postAdmission.admitted);
       const baseline = buildSessionRateSeries(collapseToEpisodes(before).episodes).map((point) => point.rate);
       const treatment = buildSessionRateSeries(collapseToEpisodes(after).episodes).map((point) => point.rate);
       singleCase = assessSingleCaseDesign(

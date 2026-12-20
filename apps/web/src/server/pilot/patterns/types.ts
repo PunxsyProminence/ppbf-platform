@@ -240,10 +240,12 @@ export type PatternReasonCode =
   | 'NO_RECENT_EVIDENCE'
   | 'OBSERVATION_SPAN_TOO_SHORT'
   /**
-   * A reading on the wrong side of the intervention start for the series it
-   * was supplied in: a "before" reading taken at or after the start, or an
-   * "after" reading taken before it. Excluded from the single-case comparison
-   * and reported, never moved to the other phase (M2).
+   * A reading that belongs to neither side of the intervention start for the
+   * list it was supplied in (M2): a "before" reading taken at or after the
+   * start, or an "after" reading taken before it -- left out before admission,
+   * so it can supersede nothing and is never moved to the other phase -- or a
+   * reading of an attempt that has readings on both sides of the start, which
+   * is left out of both single-case series (regression still reads it).
    */
   | 'OBSERVATION_OUTSIDE_PHASE'
   // --- integrity -----------------------------------------------------------
