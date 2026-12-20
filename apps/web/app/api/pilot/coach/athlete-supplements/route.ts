@@ -5,7 +5,9 @@ import {
   correctSupplementEntryAsCoach,
   listSupplementEntries,
   parseSupplementBody,
+  readSupplementWriterIds,
 } from '@/src/server/pilot/athleteNutritionLogs';
+import { withWriterNames } from '@/src/server/pilot/coachWriterNames';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 
@@ -44,7 +46,9 @@ export async function GET(request: NextRequest) {
     await assertActorCanAccessAthlete(principal, athleteId);
 
     const list = await listSupplementEntries(principal.organizationId, athleteId);
-    return NextResponse.json({ entries: list.entries, more: list.more }, { headers: NO_STORE });
+    // Who wrote each row a coach corrected, by name (never by account id): the same name source as the targets route.
+    const entries = await withWriterNames(principal.organizationId, list.entries, (entry) => entry.use_id, await readSupplementWriterIds(principal.organizationId, athleteId, list.entries.map((entry) => entry.use_id)));
+    return NextResponse.json({ entries, more: list.more }, { headers: NO_STORE });
   } catch (error) {
     return jsonError(error);
   }

@@ -404,6 +404,27 @@ export async function listIntakeDays(
   return { days: await INTAKE_VERSION(organizationId, athleteId)(rows.slice(0, NUTRITION_LIST_LIMIT)), more: rows.length > NUTRITION_LIST_LIMIT };
 }
 
+
+/** The account that wrote each of these rows, for the COACH readers' writer names only (coachWriterNames.ts); never returned to a client. */
+export async function readSupplementWriterIds(organizationId: string, athleteId: string, ids: readonly string[]): Promise<Map<string, string | null>> {
+  if (ids.length === 0) return new Map();
+  const rows = await query<{ id: string; writer: string | null }>(
+    `select use_id as id, created_by_account_id as writer from pilot.athlete_supplement_uses where organization_id = $1 and athlete_id = $2 and use_id = any($3::text[])`,
+    [organizationId, athleteId, [...ids]],
+  );
+  return new Map(rows.map((row) => [row.id, row.writer]));
+}
+
+/** The account that wrote each of these rows, for the COACH readers' writer names only (coachWriterNames.ts); never returned to a client. */
+export async function readIntakeWriterIds(organizationId: string, athleteId: string, ids: readonly string[]): Promise<Map<string, string | null>> {
+  if (ids.length === 0) return new Map();
+  const rows = await query<{ id: string; writer: string | null }>(
+    `select intake_id as id, created_by_account_id as writer from pilot.athlete_intake_logs where organization_id = $1 and athlete_id = $2 and intake_id = any($3::text[])`,
+    [organizationId, athleteId, [...ids]],
+  );
+  return new Map(rows.map((row) => [row.id, row.writer]));
+}
+
 function isUniqueViolation(error: unknown, index: string): boolean {
   const failure = error as { code?: string; constraint?: string } | null;
   return failure?.code === UNIQUE_VIOLATION && failure.constraint === index;

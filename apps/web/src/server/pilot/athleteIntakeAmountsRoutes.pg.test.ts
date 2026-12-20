@@ -379,6 +379,34 @@ describe('athlete intake amounts, through the athlete route and the coach route'
     expect(stored).toEqual({ energy_kcal: 2400, protein_g: 150.5 });
   });
 
+  test('the coach reader names who wrote a staff row (written_by_name, the targets route\'s name source); the athlete\'s own rows and the athlete route carry no name and no account id', async () => {
+    const client = await useFreshDatabase('ia_names');
+    // The typed name is read only for an active membership here in a role that may carry a name (storedStaffNameSql); COACH is named, OTHER_COACH is not.
+    await client.query(`insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true) on conflict do nothing`, [COACH.accountId, ORG]);
+    await client.query(`insert into pilot.account_profiles (organization_id, account_id, staff_display_name) values ($1, $2, 'Jordan Rivera') on conflict do nothing`, [ORG, COACH.accountId]);
+    expect((await ownPostAs(AS_A, DAY)).status).toBe(200);
+    const mine = days(await ownGetAs(AS_A))[0];
+    for (const who of [COACH, ORG_ADMIN, ADMIN]) expect((days(await staffGetAs(who, ATHLETE_A))[0] as Record<string, unknown>)).toMatchObject({ written_by: 'athlete', written_by_name: null });
+    expect((await staffPostAs(COACH, { athlete_id: ATHLETE_A, corrects_amount_id: mine.amount_id, energy_kcal: 2600 })).status).toBe(200);
+    const next = days(await ownGetAs(AS_A))[0];
+    expect((await staffPostAs(OTHER_COACH, { athlete_id: ATHLETE_A, corrects_amount_id: next.amount_id, energy_kcal: 2700 })).status).toBe(200);
+    const staffRows = days(await staffGetAs(ORG_ADMIN, ATHLETE_A)) as Array<Record<string, unknown>>;
+    expect(staffRows).toEqual([expect.objectContaining({ written_by: 'staff', written_by_name: 'Your coach', energy_kcal: 2700 })]);
+    // Name the second writer too: the typed name shows, one lookup per distinct account.
+    await client.query(`insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true) on conflict do nothing`, [OTHER_COACH.accountId, ORG]);
+    await client.query(`insert into pilot.account_profiles (organization_id, account_id, staff_display_name) values ($1, $2, 'Sam Ortiz') on conflict do nothing`, [ORG, OTHER_COACH.accountId]);
+    expect((days(await staffGetAs(COACH, ATHLETE_A))[0] as Record<string, unknown>).written_by_name).toBe('Coach Sam Ortiz');
+    const staffText = JSON.stringify((await staffGetAs(ORG_ADMIN, ATHLETE_A)).body);
+    const ownText = JSON.stringify((await ownGetAs(AS_A)).body);
+    for (const text of [staffText, ownText]) {
+      expect(text).not.toContain('created_by_account_id');
+      expect(text).not.toContain(COACH.accountId);
+      expect(text).not.toContain(OTHER_COACH.accountId);
+    }
+    expect(ownText).not.toContain('written_by_name');
+    expect(ownText).not.toContain('Jordan');
+  });
+
   test('a coach corrects any day, never creates one, and never reaches another athlete\'s row', async () => {
     const client = await useFreshDatabase('ia_coach_any_day');
     await client.query(

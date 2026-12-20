@@ -58,6 +58,8 @@ jest.mock('./http', () => {
 
 import { GET as intakeGet, POST as intakePost } from '../../../app/api/pilot/coach/athlete-intake-logs/route';
 import { GET as supplementsGet, POST as supplementsPost } from '../../../app/api/pilot/coach/athlete-supplements/route';
+import { GET as athleteIntakeGet } from '../../../app/api/pilot/athlete/intake-log/route';
+import { GET as athleteSupplementsGet } from '../../../app/api/pilot/athlete/supplements/route';
 import { saveOwnIntakeRow, saveOwnSupplementEntry } from './athleteNutritionLogs';
 import type { PilotPrincipal } from './auth';
 import type { PilotRole } from './contracts';
@@ -357,6 +359,85 @@ describe('GET /api/pilot/coach/athlete-supplements and athlete-intake-logs', () 
     }
     expect((await getSupplements(COACH, null)).status).toBe(400);
     expect((await getIntake(COACH, null)).status).toBe(400);
+  });
+});
+
+describe('the writer\'s display name on the coach readers (NUTRI-2 N2-11a; plan 2.7 "Corrected by <name> on <date>")', () => {
+  const NAMED_COACH = principal('coach', 'acct-cn-named-coach');
+  const UNNAMED_COACH = principal('coach', 'acct-cn-unnamed-coach');
+
+  async function seedWriters(client: Client): Promise<void> {
+    for (const [id, org] of [[NAMED_COACH.accountId, ORG], [UNNAMED_COACH.accountId, ORG], ['acct-cn-other-gym-writer', OTHER_ORG]] as const) {
+      await client.query(`insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, 'coach', $2, 'microsoft')`, [id, org]);
+    }
+    // The typed name is read only for an active membership here in a role that may carry a name (storedStaffNameSql).
+    await client.query(`insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true)`, [NAMED_COACH.accountId, ORG]);
+    await client.query(`insert into pilot.account_profiles (organization_id, account_id, staff_display_name) values ($1, $2, 'Jordan Rivera')`, [ORG, NAMED_COACH.accountId]);
+    // The athlete's own account, so a row the athlete wrote reads as the athlete's.
+    await client.query(`insert into pilot.accounts (account_id, role, organization_id, auth_provider, athlete_id) values ($1, 'athlete', $2, 'microsoft', $3)`, [`acct-cn-${ATHLETE_A}`, ORG, ATHLETE_A]);
+  }
+
+  test('a row a coach corrected carries the coach\'s name (the name source of the targets route); a row the athlete wrote has none; no account id is in either response', async () => {
+    const client = await useFreshDatabase('cn_names');
+    await seedWriters(client);
+    const entry = await athleteAdds(ATHLETE_A, ORG, { product: 'creatine' });
+    await athleteAdds(ATHLETE_A, ORG, { product: 'caffeine', started_on: '2026-12-05' });
+    const day = await athleteSavesDay(ATHLETE_A, { intake_before: 'oats' });
+    expect((await postSupplement(NAMED_COACH, { athlete_id: ATHLETE_A, corrects_use_id: entry.use_id, product: 'creatine', started_on: '2026-12-01' })).status).toBe(200);
+    expect((await postIntake(NAMED_COACH, { athlete_id: ATHLETE_A, corrects_intake_id: day.intake_id, intake_before: 'oats and eggs' })).status).toBe(200);
+    for (const who of [COACH, ORG_ADMIN, ADMIN]) {
+      const supplements = (await getSupplements(who, ATHLETE_A)).body.entries as Array<Record<string, unknown>>;
+      expect(supplements.find((row) => row.product === 'creatine')).toMatchObject({ written_by: 'staff', written_by_name: 'Coach Jordan Rivera' });
+      expect(supplements.find((row) => row.product === 'caffeine')).toMatchObject({ written_by: 'athlete', written_by_name: null });
+      const days = (await getIntake(who, ATHLETE_A)).body.days as Array<Record<string, unknown>>;
+      expect(days).toEqual([expect.objectContaining({ written_by: 'staff', written_by_name: 'Coach Jordan Rivera' })]);
+      const text = JSON.stringify([supplements, days]);
+      expect(text).not.toContain('created_by_account_id');
+      expect(text).not.toContain('writer');
+      expect(text).not.toContain(NAMED_COACH.accountId);
+      expect(text).not.toContain(`acct-cn-${ATHLETE_A}`);
+    }
+  });
+
+  test('a writer with no typed name and no login reads "Your coach" (what coachDisplayNameFor gives for nobody), never an account id or any part of an email', async () => {
+    const client = await useFreshDatabase('cn_names_unnamed');
+    await seedWriters(client);
+    const entry = await athleteAdds(ATHLETE_A, ORG, { product: 'creatine' });
+    await postSupplement(UNNAMED_COACH, { athlete_id: ATHLETE_A, corrects_use_id: entry.use_id, product: 'creatine', started_on: '2026-12-01' });
+    const rows = (await getSupplements(COACH, ATHLETE_A)).body.entries as Array<Record<string, unknown>>;
+    expect(rows).toEqual([expect.objectContaining({ written_by: 'staff', written_by_name: 'Your coach' })]);
+    expect(JSON.stringify(rows)).not.toContain(UNNAMED_COACH.accountId);
+    expect(JSON.stringify(rows)).not.toContain('@');
+  });
+
+  test('another gym\'s account that wrote a row never resolves to a name here (tenancy: the lookup is by the asking gym)', async () => {
+    const client = await useFreshDatabase('cn_names_tenancy');
+    await seedWriters(client);
+    await client.query(`insert into pilot.account_profiles (organization_id, account_id, staff_display_name) values ($1, 'acct-cn-other-gym-writer', 'Elsewhere Person')`, [OTHER_ORG]);
+    const entry = await athleteAdds(ATHLETE_A, ORG, { product: 'creatine' });
+    await client.query(`update pilot.athlete_supplement_uses set created_by_account_id = 'acct-cn-other-gym-writer' where use_id = $1`, [entry.use_id]);
+    const rows = (await getSupplements(COACH, ATHLETE_A)).body.entries as Array<Record<string, unknown>>;
+    expect(rows).toEqual([expect.objectContaining({ written_by: 'staff', written_by_name: 'Your coach' })]);
+    expect(JSON.stringify(rows)).not.toContain('Elsewhere');
+  });
+
+  test('the ATHLETE\'s own routes are unchanged: no written_by_name and no account id in either response', async () => {
+    const client = await useFreshDatabase('cn_names_athlete');
+    await seedWriters(client);
+    const entry = await athleteAdds(ATHLETE_A, ORG, { product: 'creatine' });
+    await postSupplement(NAMED_COACH, { athlete_id: ATHLETE_A, corrects_use_id: entry.use_id, product: 'creatine', started_on: '2026-12-01' });
+    const day = await athleteSavesDay(ATHLETE_A);
+    await postIntake(NAMED_COACH, { athlete_id: ATHLETE_A, corrects_intake_id: day.intake_id, intake_before: 'x' });
+    mockRequirePrincipal.mockResolvedValue(AS_A);
+    const supplements = await (await athleteSupplementsGet(new NextRequest('http://localhost/api/pilot/athlete/supplements'))).text();
+    const days = await (await athleteIntakeGet(new NextRequest('http://localhost/api/pilot/athlete/intake-log'))).text();
+    for (const text of [supplements, days]) {
+      expect(text).toContain('"written_by":"staff"');
+      expect(text).not.toContain('written_by_name');
+      expect(text).not.toContain('Jordan');
+      expect(text).not.toContain(NAMED_COACH.accountId);
+      expect(text).not.toContain('created_by_account_id');
+    }
   });
 });
 

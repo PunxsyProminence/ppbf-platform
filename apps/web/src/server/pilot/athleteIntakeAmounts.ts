@@ -246,6 +246,16 @@ export function saveOwnIntakeAmounts(
   return writeIntakeAmounts(actor, athleteId, correctsAmountId, values, now);
 }
 
+/** The account that wrote each of these rows, for the COACH reader's writer names only (coachWriterNames.ts); never returned to a client. */
+export async function readIntakeAmountWriterIds(organizationId: string, athleteId: string, ids: readonly string[]): Promise<Map<string, string | null>> {
+  if (ids.length === 0) return new Map();
+  const rows = await query<{ id: string; writer: string | null }>(
+    `select amount_id as id, created_by_account_id as writer from pilot.athlete_intake_amounts where organization_id = $1 and athlete_id = $2 and amount_id = any($3::text[])`,
+    [organizationId, athleteId, [...ids]],
+  );
+  return new Map(rows.map((row) => [row.id, row.writer]));
+}
+
 /** Staff read of one athlete's days: the targets module's gate first (active staff membership in this gym, and the athlete reachable), then the same list. */
 export async function listIntakeAmountDaysAsStaff(
   actor: ActorIdentity,

@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { assertActorCanAccessAthlete, requireRole } from '@/src/server/pilot/access';
-import { correctIntakeRowAsCoach, listIntakeDays, parseIntakeBody } from '@/src/server/pilot/athleteNutritionLogs';
+import { correctIntakeRowAsCoach, listIntakeDays, parseIntakeBody, readIntakeWriterIds } from '@/src/server/pilot/athleteNutritionLogs';
+import { withWriterNames } from '@/src/server/pilot/coachWriterNames';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 
@@ -39,7 +40,9 @@ export async function GET(request: NextRequest) {
     await assertActorCanAccessAthlete(principal, athleteId);
 
     const list = await listIntakeDays(principal.organizationId, athleteId);
-    return NextResponse.json({ days: list.days, more: list.more }, { headers: NO_STORE });
+    // Who wrote each row a coach corrected, by name (never by account id): the same name source as the targets route.
+    const days = await withWriterNames(principal.organizationId, list.days, (day) => day.intake_id, await readIntakeWriterIds(principal.organizationId, athleteId, list.days.map((day) => day.intake_id)));
+    return NextResponse.json({ days, more: list.more }, { headers: NO_STORE });
   } catch (error) {
     return jsonError(error);
   }
