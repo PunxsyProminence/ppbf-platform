@@ -279,7 +279,7 @@ describe('CoachAthleteHistory', () => {
     expect(await screen.findByText('No bout recorded for this athlete.')).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Sleep Trend' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Bout History: Marisol' })).toBeTruthy();
-    expect(fetchMock.mock.calls.map(([url]) => String(url)).every((url) => url.endsWith('athlete_id=ath-1'))).toBe(true);
+    expect(fetchMock.mock.calls.map(([url]) => String(url)).every((url) => url.endsWith('athlete_id=ath-1') || url.endsWith('/api/pilot/nutrition-information'))).toBe(true);
   });
 
   test('mounts the bout records for the same athlete (P8, BB2-9a)', async () => {

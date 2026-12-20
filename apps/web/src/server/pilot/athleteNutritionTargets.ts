@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { gymDayIso } from '@/src/lib/gymTime';
+import { resolveSleepBand } from '@/src/shared/nutritionRecoveryBands';
 
 import { type ActorIdentity, assertActorCanAccessAthlete } from './access';
 import { writePilotAuditEvent } from './audit';
@@ -293,6 +294,89 @@ export function mealPlanTiming(plan: Pick<MealPlanRow, 'starts_on' | 'ends_on'> 
   if (plan === null) return { ended: false, notStarted: false };
   const today = gymDayIso(now) ?? now.toISOString().slice(0, 10);
   return { ended: plan.ends_on !== null && plan.ends_on < today, notStarted: plan.starts_on > today };
+}
+
+/**
+ * What the ATHLETE reads of their own plan (NUTRI-2 N2-11a, GET /api/pilot/athlete/nutrition-plan; App Overwatch's rulings of 2026-12-19). COACH-SET DATA AS STORED, nothing converted
+ * or calculated: the target in force per kind in its own units (per-kg for protein, carbohydrate and fat), the newest meal plan with text and its timing flags, the EFFECTIVE sleep band
+ * (a coach's override with source 'coach', else the age default of plan 2.4 with source 'default', else null), and the coach's supervision words. NOT returned: any history, reason,
+ * method, source key, setter id, role or name, date of birth, or whether the athlete is a minor. Every query is scoped by organization and athlete; the caller has already run the
+ * athlete's own gate. Staff read the same tables through readNutritionPlan above; this is the athlete's door and carries no staff check.
+ */
+export interface OwnNutritionPlan {
+  targets: Record<NutritionTargetKind, { value_min: number | null; value_max: number | null; set_at: string } | null>;
+  meal_plan: { plan_text: string; starts_on: string; ends_on: string | null; set_at: string } | null;
+  meal_plan_ended: boolean;
+  meal_plan_not_started: boolean;
+  /** The band in force: the SAME resolution the recovery rules use (resolveSleepBand), so the screen and the rules cannot disagree. null = ask the coach. */
+  sleep_target: { min_hours: number; max_hours: number; source: 'coach' | 'default'; set_at: string | null; gaps: string[] } | null;
+  supervision: { text: string; set_at: string } | null;
+}
+
+export async function readOwnNutritionPlan(organizationId: string, athleteId: string, now: Date = new Date()): Promise<OwnNutritionPlan> {
+  const [athlete, current, plans, sleep, supervision] = await Promise.all([
+    queryOne<{ dob: string | null }>(
+      `select to_char(dob, 'YYYY-MM-DD') as dob from pilot.athletes where organization_id = $1 and athlete_id = $2 and deleted_at is null`,
+      [organizationId, athleteId],
+    ),
+    query<{ kind: NutritionTargetKind; value_min: number | null; value_max: number | null; set_at: string }>(
+      `select distinct on (kind) kind, value_min::float8 as value_min, value_max::float8 as value_max, set_at
+         from pilot.athlete_nutrition_targets
+        where organization_id = $1 and athlete_id = $2
+        order by kind, target_seq desc`,
+      [organizationId, athleteId],
+    ),
+    query<{ plan_text: string | null; starts_on: string; ends_on: string | null; set_at: string }>(
+      `select plan_text, to_char(starts_on, 'YYYY-MM-DD') as starts_on, to_char(ends_on, 'YYYY-MM-DD') as ends_on, set_at
+         from pilot.athlete_meal_plans
+        where organization_id = $1 and athlete_id = $2
+        order by plan_seq desc
+        limit 1`,
+      [organizationId, athleteId],
+    ),
+    query<{ min_hours: number | null; max_hours: number | null; set_at: string }>(
+      `select min_hours::float8 as min_hours, max_hours::float8 as max_hours, set_at
+         from pilot.athlete_sleep_targets
+        where organization_id = $1 and athlete_id = $2
+        order by target_seq desc
+        limit 1`,
+      [organizationId, athleteId],
+    ),
+    // The coach-set SUPERVISION words (pilot.athlete_minor_limits, limit_type 'supervision', athleteMinorLimits.ts): words and time only, no setter, note or id. That module stays untouched
+    // (the SHADOW context fingerprint lists it); this is one scoped read.
+    queryOne<{ value_text: string | null; set_at: string }>(
+      `select value_text, set_at from pilot.athlete_minor_limits
+        where organization_id = $1 and athlete_id = $2 and limit_type = 'supervision'
+        order by limit_seq desc
+        limit 1`,
+      [organizationId, athleteId],
+    ),
+  ]);
+  // A row gone between the access check and this read is no athlete at all: refuse rather than answer for nobody.
+  if (!athlete) throw new ForbiddenError('This athlete record is not available.', 'NUTRITION_PLAN_NOT_AVAILABLE');
+
+  const targets = Object.fromEntries(NUTRITION_TARGET_KINDS.map((kind) => [kind, null])) as OwnNutritionPlan['targets'];
+  for (const row of current) {
+    if (row.value_min !== null || row.value_max !== null) targets[row.kind] = { value_min: row.value_min, value_max: row.value_max, set_at: row.set_at };
+  }
+  const newest = plans[0] ?? null;
+  const mealPlan = newest !== null && newest.plan_text !== null ? { plan_text: newest.plan_text, starts_on: newest.starts_on, ends_on: newest.ends_on, set_at: newest.set_at } : null;
+  const timing = mealPlanTiming(mealPlan, now);
+
+  const override = sleep[0] ?? null;
+  const coach = override !== null && override.min_hours !== null && override.max_hours !== null ? { min: override.min_hours, max: override.max_hours } : null;
+  const resolved = resolveSleepBand(coach, athlete.dob, now);
+  const sleepTarget: OwnNutritionPlan['sleep_target'] = resolved.status === 'band'
+    ? { min_hours: resolved.band.low, max_hours: resolved.band.high, source: resolved.band.origin, set_at: resolved.band.origin === 'coach' ? override?.set_at ?? null : null, gaps: [...resolved.gaps] }
+    : null;
+
+  // Supervision words are a coach's limits "for a minor" (athleteMinorLimits.ts; NUTRI2 2.5: the minor's coach-set supervision words): the athlete reads them only WHILE they are a minor by the one age rule
+  // (isMinor: an unknown date of birth reads as a minor), so an athlete who has turned 18, or an adult a coach once typed words for, never reads old supervision words on their own screen (lane A, ChatGPT check).
+  // No minor flag is returned: the words are simply null.
+  const supervisionWords = isMinor(athlete.dob, now) && supervision !== null && supervision.value_text !== null && supervision.value_text.trim() !== ''
+    ? { text: supervision.value_text, set_at: supervision.set_at }
+    : null;
+  return { targets, meal_plan: mealPlan, meal_plan_ended: timing.ended, meal_plan_not_started: timing.notStarted, sleep_target: sleepTarget, supervision: supervisionWords };
 }
 
 /** Everything a coach screen needs for one athlete: the target in force per kind (null = none set), the meal plan and sleep target in force, and the recent history. */

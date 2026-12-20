@@ -239,7 +239,18 @@ function installFetch(
     if (url.includes('/api/pilot/coach/barrier-reports')) {
       return jsonResponse({ ok: true, barrierReports: [], truncated: false });
     }
+    // NUTRI-2 N2-11a (S4c): the selected athlete's dose ranges section reads its route and the Long Road list; nothing set here.
+    if (url.includes('/api/pilot/coach/athlete-dose-ranges')) return jsonResponse({ ok: true, units: [], pers: [], ranges: [], history: [] });
+    if (url.includes('/api/pilot/nutrition-information')) return jsonResponse({ supplement_table: { available: false } });
     if (url.includes('/api/pilot/escalations')) return jsonResponse({ ok: true, escalations: [] });
+    // NUTRI-2 N2-11a (S4b): the selected athlete's targets and meal plan section reads one route; nothing set here.
+    if (url.includes('/api/pilot/coach/athlete-nutrition-targets')) {
+      return jsonResponse({
+        ok: true, athlete_is_minor: false, target_kinds: [], target_methods: [],
+        targets: { energy_kcal_day: null, protein_g_kg_day: null, carbohydrate_g_kg_day: null, fat_g_kg_day: null, fluid_ml_day: null },
+        target_history: [], meal_plan: null, meal_plan_ended: false, meal_plan_not_started: false, meal_plan_history: [], sleep_target: null, sleep_target_history: [],
+      });
+    }
     // Map items 20 and 10: the selected athlete's sleep trend and bout history.
     if (url.includes('/api/pilot/coach/athlete-sleep-trend')) return jsonResponse({ items: [] });
     if (url.includes('/api/pilot/coach/athlete-competition-history')) return jsonResponse({ items: [] });

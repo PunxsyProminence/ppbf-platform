@@ -17,6 +17,7 @@ import {
   BATCH_LABEL,
   CANCEL_LABEL,
   CHART_UNAVAILABLE_LINE,
+  DOSES_LOAD_FAILED_LINE,
   DOSE_LABEL,
   ENDED_LABEL,
   ENTRY_CHANGED_AGAIN_LINE,
@@ -45,8 +46,10 @@ import {
   correctedByCoachLine,
 } from '@/src/shared/nutritionLogLines';
 
+import { WINNER_LEAD, WINNER_REPLACE_LINE } from '@/src/shared/conflictLines';
 import { RECOVERY_SEEN_BY_CARD_LINE } from '@/src/shared/recoverySeenByLines';
 
+import AthleteDoseAmount, { asDose, type Dose } from './AthleteDoseAmount';
 import { useRereadOnReturn } from './useRereadOnReturn';
 
 // The athlete's "Supplements" part of the Food and supplements card (NUTRI-1 PR 9, lane S2b; docs/current/NUTRI1_PLAN.md 4.3), over the live routes GET and POST
@@ -209,7 +212,7 @@ function Words({ words, chart }: { words: EntryWords; chart: ChartState }) {
   );
 }
 
-function SavedEntry({ entry, chart, onFix }: { entry: Entry; chart: ChartState; onFix: () => void }) {
+function SavedEntry({ entry, chart, onFix, doseControl }: { entry: Entry; chart: ChartState; onFix: () => void; doseControl: React.ReactNode }) {
   const [showOwn, setShowOwn] = useState(false);
   const wroteOn = entry.written_by === 'staff' ? gymDayIso(new Date(entry.written_at)) : null;
   return (
@@ -231,6 +234,7 @@ function SavedEntry({ entry, chart, onFix }: { entry: Entry; chart: ChartState; 
           ) : null}
         </div>
       ) : null}
+      {doseControl}
       <button type="button" className="btn btn--kiosk btn--ghost" onClick={onFix}>{FIX_LABEL}</button>
     </li>
   );
@@ -247,18 +251,27 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
   const [savedLine, setSavedLine] = useState('');
   // The entry being fixed was changed again and can no longer be found to correct (a 409 whose re-read shows nothing that replaced it directly).
   const [staleFix, setStaleFix] = useState(false);
+  // The dose AMOUNTS (N2-11a, S3b): their own route and read, keyed by entry. Never shown in part: a failed read says so and offers no amount form over unseen doses.
+  const [doses, setDoses] = useState<{ readonly state: 'loading' } | { readonly state: 'failed' } | { readonly state: 'ready'; readonly byUse: ReadonlyMap<string, Dose> }>({ state: 'loading' });
+  const newestDoses = useRef(0);
   const newest = useRef(0);
   const newestChart = useRef(0);
   const loadedOnce = useRef(false);
   const inFlight = useRef(false);
   // A refused save (409: the entry was corrected since this screen read it) re-reads, and the next read re-points the form at the entry that replaced it, typing kept.
   const conflictOn = useRef<string | null>(null);
+  // After a 409 the entry that REPLACED the one being fixed is shown before the next Save and Save waits until it is (App Overwatch 2026-12-19).
+  const [winnerEntry, setWinnerEntry] = useState<Entry | null>(null);
+  const [awaitingWinner, setAwaitingWinner] = useState(false);
   const idPrefix = useId();
 
   const readAgain = useCallback(async (signal: AbortSignal) => {
     const mine = ++newest.current;
     const fail = () => {
-      if (!signal.aborted && mine === newest.current && !loadedOnce.current) setRead({ state: 'failed' });
+      if (signal.aborted || mine !== newest.current) return;
+      if (!loadedOnce.current) setRead({ state: 'failed' });
+      // The re-read after a refused save failed: do not hold Save forever (the refusal's words stay on screen).
+      if (conflictOn.current !== null) setAwaitingWinner(false);
     };
     try {
       const response = await fetch(`${apiBase()}/api/pilot/athlete/supplements`, { method: 'GET', credentials: 'include', signal });
@@ -275,8 +288,11 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
         const fixingId = conflictOn.current;
         const successor = (entries as Entry[]).find((entry) => entry.supersedes_use_id === fixingId) ?? null;
         conflictOn.current = null;
-        if (successor) setFixing(successor);
-        else if (!(entries as Entry[]).some((entry) => entry.use_id === fixingId)) setStaleFix(true);
+        if (successor) {
+          setFixing(successor);
+          setWinnerEntry(successor);
+        } else if (!(entries as Entry[]).some((entry) => entry.use_id === fixingId)) setStaleFix(true);
+        setAwaitingWinner(false);
       }
     } catch {
       fail();
@@ -303,6 +319,27 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
   }, []);
   useRereadOnReturn(readChart);
 
+  const readDoses = useCallback(async (signal: AbortSignal) => {
+    const mine = ++newestDoses.current;
+    const fail = () => {
+      if (!signal.aborted && mine === newestDoses.current) setDoses((shown) => (shown.state === 'ready' ? shown : { state: 'failed' }));
+    };
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/athlete/supplement-doses`, { method: 'GET', credentials: 'include', signal });
+      if (signal.aborted || mine !== newestDoses.current) return;
+      if (!response?.ok) return fail();
+      const payload = (await response.json()) as { doses?: unknown };
+      if (signal.aborted || mine !== newestDoses.current) return;
+      if (!Array.isArray(payload?.doses)) return fail();
+      const parsed = payload.doses.map(asDose);
+      if (parsed.some((dose) => dose === null)) return fail();
+      setDoses({ state: 'ready', byUse: new Map((parsed as Dose[]).map((dose) => [dose.use_id, dose])) });
+    } catch {
+      fail();
+    }
+  }, []);
+  const readDosesNow = useRereadOnReturn(readDoses);
+
   if (read.state === 'loading') return <p className="t-data" role="status">{SUPPLEMENTS_LOADING_LINE}</p>;
   if (read.state === 'failed') {
     return (
@@ -322,6 +359,8 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
 
   const openAdd = () => {
     conflictOn.current = null;
+    setWinnerEntry(null);
+    setAwaitingWinner(false);
     setStaleFix(false);
     setFixing(null);
     setFields({ pick: '', product: '', dose: '', timing: '', batch: '', startedOn: today, endedOn: '', note: '' });
@@ -330,6 +369,8 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
   };
   const openFix = (entry: Entry) => {
     conflictOn.current = null;
+    setWinnerEntry(null);
+    setAwaitingWinner(false);
     setStaleFix(false);
     setFixing(entry);
     setFields(fieldsOf(entry));
@@ -338,6 +379,8 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
   };
   const closeForm = () => {
     conflictOn.current = null;
+    setWinnerEntry(null);
+    setAwaitingWinner(false);
     setStaleFix(false);
     setFixing(null);
     setFields(null);
@@ -356,7 +399,7 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
   };
 
   const save = async () => {
-    if (!fields || inFlight.current || staleFix) return;
+    if (!fields || inFlight.current || staleFix || awaitingWinner) return;
     inFlight.current = true;
     setSaving(true);
     setSaveError('');
@@ -388,17 +431,23 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
         });
         setFixing(null);
         setFields(null);
+        setWinnerEntry(null);
         setSavedLine(SAVED_LINE);
+        // A dose typed for the older version of an entry follows it to the corrected one: read the doses again.
+        if (fixing) readDosesNow();
       } else if (response.ok) {
         // Saved, but the answer cannot be read here: say saved and read again, never "couldn't save" (a retry would write a second entry).
         setFixing(null);
         setFields(null);
+        setWinnerEntry(null);
         setSavedLine(SAVED_LINE);
         readNow();
       } else {
         setSaveError(typeof payload?.error === 'string' && payload.error !== '' ? payload.error : SAVE_FAILED_LINE);
         if (response.status === 409 && fixing) {
           conflictOn.current = fixing.use_id;
+          setWinnerEntry(null);
+          setAwaitingWinner(true);
           readNow();
         }
       }
@@ -412,6 +461,16 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
 
   const form = fields ? (
     <div className="space-y-[var(--s4)]" data-testid="supplement-form">
+      {winnerEntry ? (
+        <div className="space-y-[var(--s2)]" data-testid="winning-entry">
+          <p className="t-label">{WINNER_LEAD}</p>
+          {winnerEntry.written_by === 'staff' ? (
+            <p className="t-label" data-testid="corrected-by-coach">{correctedByCoachLine(dateLine(gymDayIso(new Date(winnerEntry.written_at)) ?? ''))}</p>
+          ) : null}
+          <Words words={winnerEntry} chart={chart} />
+          <p className="t-data">{WINNER_REPLACE_LINE}</p>
+        </div>
+      ) : null}
       {chart.state === 'ready' && rows.length > 0 ? (
         <div className="space-y-[var(--s2)]">
           <label className="t-label block" htmlFor={`${idPrefix}-pick`}>{PICK_LABEL}</label>
@@ -464,7 +523,7 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
         <textarea id={`${idPrefix}-note`} value={fields.note} onChange={(event) => set({ note: event.target.value })} maxLength={SUPPLEMENT_NOTE_MAX} rows={2} className="input input--kiosk" />
       </div>
       <div className="flex gap-[var(--s3)]">
-        <button type="button" onClick={() => void save()} disabled={saving || staleFix} className="btn btn--kiosk disabled:opacity-50 disabled:grayscale">
+        <button type="button" onClick={() => void save()} disabled={saving || staleFix || awaitingWinner} className="btn btn--kiosk disabled:opacity-50 disabled:grayscale">
           {saving ? SAVING_LABEL : SAVE_LABEL}
         </button>
         <button type="button" onClick={closeForm} disabled={saving} className="btn btn--kiosk btn--ghost disabled:opacity-50">{CANCEL_LABEL}</button>
@@ -482,13 +541,38 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
       {/* At the part's level, not inside the form: a refusal's words must stay readable when a re-read changes what shows. */}
       {saveError !== '' && <p className="t-data" role="alert">{saveError}</p>}
       {staleFix ? <p className="t-data" role="alert" data-testid="entry-changed-again">{ENTRY_CHANGED_AGAIN_LINE}</p> : null}
+      {doses.state === 'failed' ? <p className="t-data" role="status" data-testid="doses-failed">{DOSES_LOAD_FAILED_LINE}</p> : null}
       {read.entries.length === 0 && !form ? <p className="t-data">{NO_SUPPLEMENTS_LINE}</p> : null}
       {read.entries.length > 0 ? (
         <ul className="space-y-[var(--s4)]">
           {read.entries.map((entry) => (
             fields && fixing?.use_id === entry.use_id
               ? <li key={entry.use_id}>{form}</li>
-              : <SavedEntry key={entry.use_id} entry={entry} chart={chart} onFix={() => openFix(entry)} />
+              : (
+                <SavedEntry
+                  key={entry.use_id}
+                  entry={entry}
+                  chart={chart}
+                  onFix={() => openFix(entry)}
+                  doseControl={doses.state === 'ready' ? (
+                    <AthleteDoseAmount
+                      useId={entry.use_id}
+                      longRoadPick={entry.long_road_pick}
+                      isAdult={isAdult}
+                      dose={doses.byUse.get(entry.use_id) ?? null}
+                      onSaved={(saved) => {
+                        setSaveError('');
+                        setDoses((shown) => (shown.state === 'ready' ? { state: 'ready', byUse: new Map(shown.byUse).set(saved.use_id, saved) } : shown));
+                      }}
+                      onRefused={(words, conflict) => {
+                        // The server's words at the part's level (the entry may be replaced by the re-read); a 409, or a saved-but-unreadable answer, reads both lists again.
+                        setSaveError(words);
+                        if (conflict) { readNow(); readDosesNow(); }
+                      }}
+                    />
+                  ) : null}
+                />
+              )
           ))}
         </ul>
       ) : null}

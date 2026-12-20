@@ -72,6 +72,8 @@ async function ready(ui: React.ReactElement) {
   return view;
 }
 
+/** The words form's Save: the first Save on the card (the numbers under it have their own). */
+const wordsSave = () => screen.getAllByRole('button', { name: SAVE_LABEL })[0];
 const box = (key: (typeof INTAKE_BOX_KEYS)[number]) => screen.getByLabelText(INTAKE_BOX_LABELS[key]) as HTMLTextAreaElement;
 
 test('the words are the plan\'s: the card, the day\'s log, the five boxes in order, the body-mass note, Save, Not reported and Fix', () => {
@@ -86,10 +88,10 @@ test('with nothing saved today: the log shows, the five boxes then the note then
   routes([]);
   await ready(<AthleteNutritionLog isAdult />);
   expect(screen.getByText(FOOD_LOG_HEADING)).toBeTruthy();
-  const labels = screen.getAllByRole('textbox').map((element) => (element as HTMLTextAreaElement).labels?.[0]?.textContent);
+  const labels = screen.getAllByRole('textbox').filter((element) => element.tagName === 'TEXTAREA').map((element) => (element as HTMLTextAreaElement).labels?.[0]?.textContent);
   expect(labels).toEqual([...INTAKE_BOX_KEYS.map((key) => INTAKE_BOX_LABELS[key]), BODY_MASS_NOTE_LABEL]);
-  for (const element of screen.getAllByRole('textbox')) expect((element as HTMLTextAreaElement).value).toBe('');
-  expect(screen.getByRole('button', { name: SAVE_LABEL })).toBeTruthy();
+  for (const element of screen.getAllByRole('textbox').filter((candidate) => candidate.tagName === 'TEXTAREA')) expect((element as HTMLTextAreaElement).value).toBe('');
+  expect(wordsSave()).toBeTruthy();
   expect(screen.queryByRole('button', { name: FIX_LABEL })).toBeNull();
 });
 
@@ -122,7 +124,7 @@ test('Save sends only the boxes with words (trimmed), no correction id, with the
   await ready(<AthleteNutritionLog isAdult />);
   fireEvent.change(box('intake_before'), { target: { value: '  Oats and a banana  ' } });
   fireEvent.change(box('hydration_note'), { target: { value: '2 litres' } });
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: SAVE_LABEL })); });
+  await act(async () => { fireEvent.click(wordsSave()); });
   await waitFor(() => expect(screen.getByRole('button', { name: FIX_LABEL })).toBeTruthy());
   expect(sent).toEqual({ intake_before: 'Oats and a banana', hydration_note: '2 litres' });
   const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST');
@@ -131,18 +133,18 @@ test('Save sends only the boxes with words (trimmed), no correction id, with the
   expect(screen.getByText(`${INTAKE_BOX_LABELS.intake_during}: ${NOT_REPORTED}`)).toBeTruthy();
   expect(screen.getByText(`${BODY_MASS_NOTE_LABEL}: ${NOT_REPORTED}`)).toBeTruthy();
   expect(screen.getByText('Saved.')).toBeTruthy();
-  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(screen.queryAllByRole('textbox').filter((element) => element.tagName === 'TEXTAREA')).toHaveLength(0);
 });
 
 test('a refused save shows the server\'s own words and keeps what was typed; a bare failure says it could not save', async () => {
   routes([], () => respond(400, { error: 'Write something in at least one box before saving the day.' }));
   await ready(<AthleteNutritionLog isAdult />);
   fireEvent.change(box('tolerance_note'), { target: { value: 'Felt heavy' } });
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: SAVE_LABEL })); });
+  await act(async () => { fireEvent.click(wordsSave()); });
   expect((await screen.findByRole('alert')).textContent).toBe('Write something in at least one box before saving the day.');
   expect(box('tolerance_note').value).toBe('Felt heavy');
   routes([], () => { throw new Error('offline'); });
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: SAVE_LABEL })); });
+  await act(async () => { fireEvent.click(wordsSave()); });
   await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Couldn\'t save. Try again.'));
   expect(box('tolerance_note').value).toBe('Felt heavy');
 });
@@ -162,7 +164,7 @@ test('Fix on today\'s day opens the form with what was saved, saves a NEW row th
   expect(screen.getByText(`${INTAKE_BOX_LABELS.intake_before}: Porridge`)).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: FIX_LABEL }));
   fireEvent.change(box('intake_before'), { target: { value: 'Porridge and eggs' } });
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: SAVE_LABEL })); });
+  await act(async () => { fireEvent.click(wordsSave()); });
   await waitFor(() => expect(screen.getByText(`${INTAKE_BOX_LABELS.intake_before}: Porridge and eggs`)).toBeTruthy());
   expect(sent).toEqual({ intake_before: 'Porridge and eggs', corrects_intake_id: 'i-1' });
   expect(screen.queryByText(`${INTAKE_BOX_LABELS.intake_before}: Porridge`)).toBeNull();
@@ -201,7 +203,7 @@ test('a first read that fails says so with "Try again" and NO form (no way to sa
   fetchMock.mockImplementationOnce(async () => respond(500, {}));
   render(<AthleteNutritionLog isAdult />);
   expect(await screen.findByText('Couldn\'t load your food and fluid log.')).toBeTruthy();
-  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(screen.queryAllByRole('textbox').filter((element) => element.tagName === 'TEXTAREA')).toHaveLength(0);
   routes([row('i-1', TODAY, { intake_before: 'Toast' })]);
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again: Food and supplements' })); });
   expect(await screen.findByText(`${INTAKE_BOX_LABELS.intake_before}: Toast`)).toBeTruthy();
@@ -257,7 +259,7 @@ test('a save the server accepted but whose answer cannot be read says Saved and 
   });
   await ready(<AthleteNutritionLog isAdult />);
   fireEvent.change(box('intake_before'), { target: { value: 'Toast' } });
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: SAVE_LABEL })); });
+  await act(async () => { fireEvent.click(wordsSave()); });
   expect(await screen.findByText(`${INTAKE_BOX_LABELS.intake_before}: Toast`)).toBeTruthy();
   expect(screen.queryByText('Couldn\'t save. Try again.')).toBeNull();
 });
@@ -301,10 +303,10 @@ test('409 on a FIRST row (the day was started on another device): the server\'s 
   });
   await ready(<AthleteNutritionLog isAdult />);
   fireEvent.change(box('intake_after'), { target: { value: 'Pasta' } });
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: SAVE_LABEL })); });
+  await act(async () => { fireEvent.click(wordsSave()); });
   expect((await screen.findByRole('alert')).textContent).toBe('This day already has an entry. Reload it and correct it.');
   await waitFor(() => expect(box('intake_after').value).toBe('Pasta'));
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: SAVE_LABEL })); });
+  await act(async () => { fireEvent.click(wordsSave()); });
   await waitFor(() => expect(posts).toHaveLength(2));
   expect(posts[1]).toEqual({ intake_after: 'Pasta', corrects_intake_id: 'other-device' });
   await waitFor(() => expect(screen.getByText(`${INTAKE_BOX_LABELS.intake_after}: Pasta`)).toBeTruthy());
@@ -328,11 +330,11 @@ test('409 on a FIX of a row since replaced (a coach or another device): the next
   await ready(<AthleteNutritionLog isAdult />);
   fireEvent.click(screen.getByRole('button', { name: FIX_LABEL }));
   fireEvent.change(box('intake_before'), { target: { value: 'Porridge and eggs' } });
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: SAVE_LABEL })); });
+  await act(async () => { fireEvent.click(wordsSave()); });
   expect((await screen.findByRole('alert')).textContent).toMatch(/already corrected/);
   await act(async () => { await Promise.resolve(); });
   expect(box('intake_before').value).toBe('Porridge and eggs');
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: SAVE_LABEL })); });
+  await act(async () => { fireEvent.click(wordsSave()); });
   await waitFor(() => expect(posts).toHaveLength(2));
   expect(posts[1]).toEqual({ intake_before: 'Porridge and eggs', corrects_intake_id: 'i-2' });
 });
@@ -345,7 +347,7 @@ test('Cancel after a 409 whose re-read failed: a later read does not pop the for
   });
   await ready(<AthleteNutritionLog isAdult />);
   fireEvent.click(screen.getByRole('button', { name: FIX_LABEL }));
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: SAVE_LABEL })); });
+  await act(async () => { fireEvent.click(wordsSave()); });
   await screen.findByRole('alert');
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   failReads = false;
@@ -355,8 +357,67 @@ test('Cancel after a 409 whose re-read failed: a later read does not pop the for
   await act(async () => { window.dispatchEvent(new Event('focus')); });
   clock.mockRestore();
   await act(async () => { await Promise.resolve(); });
-  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(screen.queryAllByRole('textbox').filter((element) => element.tagName === 'TEXTAREA')).toHaveLength(0);
   expect(screen.getByRole('button', { name: FIX_LABEL })).toBeTruthy();
+});
+
+/** The words form's Save: the FIRST Save on the card (later steps add other Saves below it). */
+const firstSave = () => screen.getAllByRole('button', { name: SAVE_LABEL })[0];
+
+test('after a 409 the WINNING day is shown ("Saved now:") with its writer line before the next Save, the typing is kept and Save says it replaces it; Save waits for the winner; a failed re-read does not hold Save', async () => {
+  let current: Row[] = [];
+  let gets = 0;
+  let hold = true;
+  let release: (value: Response) => void = () => undefined;
+  fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+    if (String(url).includes('/intake-log') && init?.method === 'POST') {
+      const body = JSON.parse(String(init.body));
+      if (body.corrects_intake_id === undefined) {
+        current = [row('coach-day', TODAY, { intake_before: 'Coach words', written_by: 'staff' })];
+        return Promise.resolve(respond(409, { error: 'This day already has an entry. Reload it and correct it.' }));
+      }
+      return Promise.resolve(respond(200, { day: row('i-2', TODAY, { intake_after: 'Pasta', supersedes_intake_id: 'coach-day' }) }));
+    }
+    if (String(url).includes('/intake-log')) {
+      gets += 1;
+      if (gets === 1) return Promise.resolve(respond(200, { days: [], more: false }));
+      if (hold) return new Promise<Response>((resolve) => { release = resolve; });
+      return Promise.resolve(respond(200, { days: current, more: false }));
+    }
+    return Promise.resolve(respond(200, { entries: [], days: [], doses: [], more: false }));
+  });
+  await ready(<AthleteNutritionLog isAdult />);
+  fireEvent.change(box('intake_after'), { target: { value: 'Pasta' } });
+  await act(async () => { fireEvent.click(firstSave()); });
+  await screen.findByRole('alert');
+  expect((firstSave() as HTMLButtonElement).disabled).toBe(true);
+  hold = false;
+  await act(async () => { release(respond(200, { days: current, more: false })); });
+  const winning = within(await screen.findByTestId('winning-day'));
+  expect(winning.getByText('Saved now:')).toBeTruthy();
+  expect(winning.getByText(`${INTAKE_BOX_LABELS.intake_before}: Coach words`)).toBeTruthy();
+  expect(winning.getByTestId('corrected-by-coach')).toBeTruthy();
+  expect(winning.getByText('Save will replace this with what you typed here.')).toBeTruthy();
+  expect(box('intake_after').value).toBe('Pasta');
+  expect((firstSave() as HTMLButtonElement).disabled).toBe(false);
+});
+
+test('a re-read after a 409 that FAILS leaves Save usable and shows no winner', async () => {
+  let gets = 0;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (String(url).includes('/intake-log') && init?.method === 'POST') return respond(409, { error: 'This day already has an entry. Reload it and correct it.' });
+    if (String(url).includes('/intake-log')) {
+      gets += 1;
+      return gets === 1 ? respond(200, { days: [], more: false }) : respond(500, {});
+    }
+    return respond(200, { entries: [], days: [], doses: [], more: false });
+  });
+  await ready(<AthleteNutritionLog isAdult />);
+  fireEvent.change(box('intake_after'), { target: { value: 'Pasta' } });
+  await act(async () => { fireEvent.click(firstSave()); });
+  await screen.findByRole('alert');
+  await waitFor(() => expect((firstSave() as HTMLButtonElement).disabled).toBe(false));
+  expect(screen.queryByTestId('winning-day')).toBeNull();
 });
 
 test('two taps on Save in one moment send ONE request', async () => {
@@ -367,7 +428,7 @@ test('two taps on Save in one moment send ONE request', async () => {
   });
   await ready(<AthleteNutritionLog isAdult />);
   fireEvent.change(box('intake_before'), { target: { value: 'Toast' } });
-  const save = screen.getByRole('button', { name: SAVE_LABEL });
+  const save = wordsSave();
   await act(async () => { fireEvent.click(save); fireEvent.click(save); });
   expect(posts).toHaveLength(1);
 });

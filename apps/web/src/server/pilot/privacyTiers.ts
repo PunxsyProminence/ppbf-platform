@@ -356,7 +356,8 @@ const ATHLETE_NUTRITION_TARGET_TIER: FieldTierEntry = {
     + 'how it was set and its source and reason. Health data of a possibly minor athlete. '
     + 'READ AND WRITTEN ONLY BY athleteNutritionTargets.ts (NUTRI-2 N2-6a): the guard named here fails if any other file names the targets table. '
     + 'Its gate is assertTargetAccess: an active coach, organization_admin or admin membership in this organization plus assertActorCanAccessAthlete, one refusal message, '
-    + 'reached only through /api/pilot/coach/athlete-nutrition-targets (requireRole first). Athletes, guardians, volunteers, board and platform owner get nothing from it; '
+    + 'staff reach it through /api/pilot/coach/athlete-nutrition-targets (requireRole first). Guardians, volunteers, board and platform owner get nothing from it; '
+    + 'THE ATHLETE reads their OWN targets (the row in force per kind, value min and max and when set; no method, source, reason or setter) through /api/pilot/athlete/nutrition-plan, readOwnNutritionPlan in this module (athlete role only, the athlete id from their own sign-in, assertActorCanAccessAthlete); '
     + 'a parent reads a youth\'s plan only through N2-13 (OD-2026-12-16-005, NUTRI-2 section 3). '
     + 'Append-only: the newest row (the *_seq column) is in force; a change or a clear is a new row. Deleted with the athlete (ON DELETE CASCADE). '
     + 'Coach-set (OD-2026-12-19-001: the owner built targets into the app); typing-slip bounds only, not policy.'
@@ -376,7 +377,8 @@ const ATHLETE_MEAL_PLAN_TIER: FieldTierEntry = {
     'A coach-written meal plan for one athlete as text with dates (no AI drafting, OD-2026-12-16-005). Health data of a possibly minor athlete. '
     + 'READ AND WRITTEN ONLY BY athleteNutritionTargets.ts (NUTRI-2 N2-6a): the guard named here fails if any other file names the meal plan table. '
     + 'Its gate is assertTargetAccess: an active coach, organization_admin or admin membership in this organization plus assertActorCanAccessAthlete, one refusal message, '
-    + 'reached only through /api/pilot/coach/athlete-nutrition-targets (requireRole first). Athletes, guardians, volunteers, board and platform owner get nothing from it; '
+    + 'staff reach it through /api/pilot/coach/athlete-nutrition-targets (requireRole first). Guardians, volunteers, board and platform owner get nothing from it; '
+    + 'THE ATHLETE reads their OWN meal plan (the newest plan with text, its dates and when set; no setter) through /api/pilot/athlete/nutrition-plan, readOwnNutritionPlan in this module (athlete role only, the athlete id from their own sign-in, assertActorCanAccessAthlete); '
     + 'a parent reads a youth\'s plan only through N2-13 (OD-2026-12-16-005, NUTRI-2 section 3). '
     + 'Append-only: the newest row (the *_seq column) is in force; a change or a clear is a new row. Deleted with the athlete (ON DELETE CASCADE). '
     + 'Coach-set (OD-2026-12-19-001: the owner built targets into the app); typing-slip bounds only, not policy.'
@@ -395,7 +397,8 @@ const ATHLETE_SLEEP_TARGET_TIER: FieldTierEntry = {
     'A coach-set sleep target for one athlete as hours a night (min and max), with its source and reason. Health data of a possibly minor athlete. '
     + 'READ AND WRITTEN ONLY BY athleteNutritionTargets.ts (NUTRI-2 N2-6b): the guard named here fails if any other file names the sleep-target table. '
     + 'Its gate is assertTargetAccess: an active coach, organization_admin or admin membership in this organization plus assertActorCanAccessAthlete, one refusal message '
-    + 'for every refusal; reached only through /api/pilot/coach/athlete-nutrition-targets (requireRole first). Athletes, guardians, volunteers, board and platform owner get nothing from it. '
+    + 'for every refusal; staff reach it through /api/pilot/coach/athlete-nutrition-targets (requireRole first). Guardians, volunteers, board and platform owner get nothing from it. '
+    + 'THE ATHLETE reads the band in force for themselves through /api/pilot/athlete/nutrition-plan (readOwnNutritionPlan: a coach override with its time, else the plan 2.4 age default resolved by the same resolveSleepBand the rules use; no reason or setter). '
     + 'NO PARENT READ PATH: parents do not read a sleep target or sleep alerts (NUTRI-2 section 3; they do not read sleep hours, OD-2026-12-16-005 ruling 2). '
     + 'Append-only: the newest row (the *_seq column) is in force; a change or a clear is a new row. Deleted with the athlete (ON DELETE CASCADE). '
     + 'Coach-set (OD-2026-12-19-001: the owner built targets into the app); typing-slip bounds only, not policy.'
@@ -955,7 +958,7 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
   'athlete_minor_limits.value_text': {
     tier: 'organization',
     enforcedBy: ['athleteMinorLimits.ts#assertLimitAccess'],
-    note: 'The supervision a coach requires for one child, in the coach\'s words; same staff-only gate.',
+    note: 'The supervision a coach requires for one child, in the coach\'s words; the staff gate for staff reads. THE ATHLETE reads the newest supervision words (words and time only, no note or setter) about themselves, ONLY WHILE they are a minor by the one age rule (an adult reads null), through /api/pilot/athlete/nutrition-plan (readOwnNutritionPlan in athleteNutritionTargets.ts, athlete role only, own sign-in, assertActorCanAccessAthlete).',
   },
   'athlete_minor_limits.note': {
     tier: 'organization',

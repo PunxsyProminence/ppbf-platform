@@ -1,8 +1,9 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { requireRole } from '@/src/server/pilot/access';
-import { correctDoseAmountAsCoach, listDoseAmountsAsStaff, parseDoseAmountBody } from '@/src/server/pilot/athleteDoseAmounts';
+import { correctDoseAmountAsCoach, listDoseAmountsAsStaff, parseDoseAmountBody, readDoseWriterIds } from '@/src/server/pilot/athleteDoseAmounts';
 import { withDoseChecksSoft } from '@/src/server/pilot/athleteDoseCheck';
+import { withWriterNames } from '@/src/server/pilot/coachWriterNames';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 
@@ -37,7 +38,9 @@ export async function GET(request: NextRequest) {
 
     const list = await listDoseAmountsAsStaff(principal, athleteId);
     const checked = await withDoseChecksSoft(principal.organizationId, athleteId, list.doses);
-    return NextResponse.json({ doses: checked.doses, long_road: checked.long_road, more: list.more }, { headers: NO_STORE });
+    // Who wrote each row a coach corrected, by name (never by account id): the same name source as the targets route.
+    const doses = await withWriterNames(principal.organizationId, checked.doses, (dose) => dose.dose_id, await readDoseWriterIds(principal.organizationId, athleteId, checked.doses.map((dose) => dose.dose_id)));
+    return NextResponse.json({ doses, long_road: checked.long_road, more: list.more }, { headers: NO_STORE });
   } catch (error) {
     return jsonError(error);
   }
