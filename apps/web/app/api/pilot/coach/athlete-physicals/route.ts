@@ -23,6 +23,7 @@ import { gymToday } from '@/src/server/pilot/competenceCohorts';
 import { ForbiddenError, NotFoundError, ValidationError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import { parseDay } from '@/src/server/pilot/medicalRestrictions';
+import { withoutRecordKeeperAccountIds } from '@/src/server/pilot/withoutRecordKeeperAccountIds';
 
 export const runtime = 'nodejs';
 
@@ -103,7 +104,8 @@ function optionalText(value: unknown, field: string, max: number, lines = false)
 async function physicalsOf(organizationId: string, athleteId: string) {
   const today = gymToday();
   const physicals = await listPhysicals(organizationId, athleteId);
-  return { today, physicals, reading: physicalReading(physicals, today) };
+  // The reading is made from the whole rows; what is SENT has no staff account id (recorded, rescinded or voided by): the screen reads the roles, dates and reason.
+  return { today, physicals: physicals.map(withoutRecordKeeperAccountIds), reading: physicalReading(physicals, today) };
 }
 
 /** The row, if it exists in this organization AND the caller has standing on its member; otherwise one 404. */
@@ -192,7 +194,7 @@ export async function POST(request: NextRequest) {
     }
     if (!row) throw new NotFoundError('Not found: no such physical');
     const { today, reading } = await physicalsOf(principal.organizationId, row.athlete_id);
-    return NextResponse.json({ ok: true, today, physical: row, reading }, { status: action === 'record' ? 201 : 200, headers: NO_STORE });
+    return NextResponse.json({ ok: true, today, physical: withoutRecordKeeperAccountIds(row), reading }, { status: action === 'record' ? 201 : 200, headers: NO_STORE });
   } catch (error) {
     return jsonError(error);
   }

@@ -15,7 +15,7 @@ import ClusterNav from '@/components/ClusterNav';
 import { formatGymDayShort } from '@/src/lib/gymTime';
 
 // Read-only rollup over data the gym already records: session logs and RPE
-// (pilot.sessions), readiness check-ins (pilot.readiness), go-forward
+// (pilot.sessions), readiness scores gym staff entered (pilot.readiness), go-forward
 // training-day evidence (the reconciled class register,
 // pilot.attendance_reconciled), and the progression loop.
 // Numbers are labeled by their actual source -- "training days" counts
@@ -491,7 +491,7 @@ export default function PerformanceAnalyticsPage() {
           <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Who to See First</h1>
           <ClusterNav cluster="who-needs-me" />
           <p className="mt-[var(--s3)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">
-            Session logs, readiness check-ins, training days, and drill work over the window you pick, one card
+            Session logs, readiness scores gym staff entered, training days, and drill work over the window you pick, one card
             per athlete, the ones asking for you at the top. Drill completion averages the drills given in that
             window; the active count and open gaps are as of today. Read-only, and every number comes from
             records the gym already keeps.
@@ -611,7 +611,7 @@ export default function PerformanceAnalyticsPage() {
                       {formatNumber(item.avg_readiness)}
                       {item.readiness_count > 0 ? (
                         <span className="ml-[var(--s2)] text-[length:var(--t-xs)] text-[color:var(--bone-300)]">
-                          ({item.readiness_count} check-ins)
+                          ({item.readiness_count} scores)
                         </span>
                       ) : null}
                     </Figure>

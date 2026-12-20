@@ -707,18 +707,31 @@ describe('the staff route against real rows', () => {
       mockPrincipal.mockResolvedValue(COACH);
       const created = await post(RECORD_BODY);
       expect(created.status).toBe(201);
-      const { restriction } = await created.json();
-      expect(restriction).toMatchObject({ athlete_id: ATHLETE_ID, recorded_by_account_id: COACH_ID });
+      const createdJson = await created.json();
+      const { restriction } = createdJson;
+      expect(restriction).toMatchObject({ athlete_id: ATHLETE_ID, recorded_by_role: 'coach' });
+      // Who recorded the restriction never leaves the server; the role stays.
+      expect(JSON.stringify(createdJson)).not.toMatch(/_by_account_id/);
 
       mockPrincipal.mockResolvedValue(ADMIN);
       const read = await get(`?athlete_id=${ATHLETE_ID}`);
       expect(read.status).toBe(200);
       expect(read.headers.get('cache-control')).toContain('no-store');
-      expect((await read.json()).restrictions).toHaveLength(1);
+      const readJson = await read.json();
+      expect(readJson.restrictions).toHaveLength(1);
+      expect(JSON.stringify(readJson)).not.toMatch(/_by_account_id/);
 
       mockPrincipal.mockResolvedValue(COACH);
       const released = await post({ action: 'release', restriction_id: restriction.restriction_id, release_signed_on: '2026-10-31' });
       expect(released.status).toBe(200);
+      const releasedJson = await released.json();
+      expect(releasedJson.restriction).toMatchObject({ release_signed_on: '2026-10-31', release_recorded_by_role: 'coach' });
+      expect(JSON.stringify(releasedJson)).not.toMatch(/_by_account_id/);
+      const lbc = await post({ action: 'lbc_informed', restriction_id: restriction.restriction_id, lbc_informed_on: '2026-10-31' });
+      expect(lbc.status).toBe(200);
+      const lbcJson = await lbc.json();
+      expect(lbcJson.restriction).toMatchObject({ lbc_informed_on: '2026-10-31' });
+      expect(JSON.stringify(lbcJson)).not.toMatch(/_by_account_id/);
       const again = await post({ action: 'release', restriction_id: restriction.restriction_id, release_signed_on: '2026-11-01' });
       expect(again.status).toBe(409);
     } finally {
@@ -808,7 +821,19 @@ describe('the staff route against real rows', () => {
       // The sources that database takes still save, the same key included.
       const saved = await post({ ...RECORD_BODY, request_key: KEY });
       expect(saved.status).toBe(201);
-      expect((await saved.json()).replayed).toBeUndefined();
+      const savedJson = await saved.json();
+      expect(savedJson.replayed).toBeUndefined();
+      expect(JSON.stringify(savedJson)).not.toMatch(/_by_account_id/);
+      expect(await counts()).toEqual({ rows: 1, audits: 1 });
+
+      // The same key sent again (the panel's retry) is answered with the first restriction, replayed: true, writes nothing more, and its answer carries no staff account id either.
+      const again = await post({ ...RECORD_BODY, request_key: KEY });
+      expect(again.status).toBe(201);
+      const againJson = await again.json();
+      expect(againJson.replayed).toBe(true);
+      expect(againJson.restriction.restriction_id).toBe(savedJson.restriction.restriction_id);
+      expect(againJson.restriction.recorded_by_role).toBe('coach');
+      expect(JSON.stringify(againJson)).not.toMatch(/_by_account_id/);
       expect(await counts()).toEqual({ rows: 1, audits: 1 });
     } finally {
       await client.end();
@@ -826,7 +851,10 @@ describe('the staff route against real rows', () => {
       expect((await post({ action: 'void', restriction_id: id })).status).toBe(400);
       const voided = await post({ action: 'void', restriction_id: id, reason: 'wrong member' });
       expect(voided.status).toBe(200);
-      expect((await voided.json()).restriction.state).toBe('voided');
+      const voidedJson = await voided.json();
+      expect(voidedJson.restriction.state).toBe('voided');
+      expect(voidedJson.restriction).toMatchObject({ voided_by_role: 'organization_admin', void_reason: 'wrong member' });
+      expect(JSON.stringify(voidedJson)).not.toMatch(/_by_account_id/);
       const { rows: after } = await client.query('select count(*)::int as n from pilot.medical_restrictions where voided_at is not null');
       expect(after[0].n).toBe(1);
     } finally {

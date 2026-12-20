@@ -211,11 +211,16 @@ function post(body: unknown) {
   );
 }
 
+/** The staff account ids (recorded, voided, or any later step recorded by) never leave the server; the roles, dates and notes stay. */
+const NO_ACCOUNT_IDS = /_by_account_id/;
+
 async function recordIncident(exposureId: string, fields: Record<string, unknown> = {}) {
   mockPrincipal.mockResolvedValue(COACH);
   const response = await post({ action: 'record', exposure_id: exposureId, incident_type: 'H1_harder_than_agreed', involved: 'athlete', ...fields });
   expect(response.status).toBe(201);
-  return (await response.json()) as { incident: { incident_id: string; notes: Array<{ key: string }> } & Record<string, unknown> };
+  const answer = (await response.json()) as { incident: { incident_id: string; notes: Array<{ key: string }> } & Record<string, unknown> };
+  expect(JSON.stringify(answer)).not.toMatch(NO_ACCOUNT_IDS);
+  return answer;
 }
 
 beforeAll(async () => {
@@ -289,7 +294,7 @@ describe('sparring incidents: who records, and the notes', () => {
       expect(body.incident.notes.map((note) => note.key)).toEqual(keys);
       expect(body.incident).toMatchObject({
         exposure_id: seg.exposure_id, athlete_id: ATHLETE_ID, partner_athlete_id: PARTNER_ID, incident_type: type,
-        recorded_by_account_id: COACH_ID, recorded_by_role: 'coach', days_lost: { status: 'not_recorded' },
+        recorded_by_role: 'coach', days_lost: { status: 'not_recorded' },
         days_lost_count_against: 'athlete',
       });
     }
@@ -359,9 +364,10 @@ describe('sparring incidents: follow-up, the report tap, void, the list', () => 
     const { incident: after } = await response.json();
     expect(after).toMatchObject({
       days_lost: { status: 'returned', days: 7, ioc_band: '1-7' },
-      time_loss_recorded_by_account_id: COACH_ID, return_recorded_by_account_id: COACH_ID,
-      follow_up_recorded_by_account_id: COACH_ID, follow_up_note: 'cleared by the doctor',
+      follow_up_note: 'cleared by the doctor',
     });
+    // Who recorded the time lost, the return and the follow-up never leaves the server.
+    expect(JSON.stringify(after)).not.toMatch(NO_ACCOUNT_IDS);
     for (const again of [
       { time_loss_from: addDays(today, -8) },
       { fully_available_on: addDays(today, -1) },
@@ -387,7 +393,8 @@ describe('sparring incidents: follow-up, the report tap, void, the list', () => 
     const first = (await recordIncident(seg.exposure_id, { incident_type: 'H2_knockdown_or_count' })).incident.incident_id;
     mockPrincipal.mockResolvedValue(COACH);
     const tapped = await (await post({ action: 'usab_report', incident_id: first })).json();
-    expect(tapped.incident).toMatchObject({ usab_report_filed_on: today, usab_report_recorded_by_account_id: COACH_ID });
+    expect(tapped.incident).toMatchObject({ usab_report_filed_on: today });
+    expect(JSON.stringify(tapped)).not.toMatch(NO_ACCOUNT_IDS);
     expect((await post({ action: 'usab_report', incident_id: first, usab_report_filed_on: today })).status).toBe(409);
     const second = (await recordIncident(seg.exposure_id, { incident_type: 'H2_knockdown_or_count' })).incident.incident_id;
     expect((await post({ action: 'usab_report', incident_id: second, usab_report_filed_on: addDays(today, -6) })).status).toBe(400);
@@ -409,9 +416,10 @@ describe('sparring incidents: follow-up, the report tap, void, the list', () => 
     expect((await post({ action: 'void', incident_id: id, reason: 'x'.repeat(501) })).status).toBe(400);
     const voided = await (await post({ action: 'void', incident_id: id, reason: 'wrong member' })).json();
     expect(voided.incident).toMatchObject({
-      voided_by_account_id: ADMIN_ID, voided_by_role: 'organization_admin', void_reason: 'wrong member',
+      voided_by_role: 'organization_admin', void_reason: 'wrong member',
       days_lost: { status: 'voided' }, days_lost_count_against: null,
     });
+    expect(JSON.stringify(voided)).not.toMatch(NO_ACCOUNT_IDS);
     expect((await post({ action: 'void', incident_id: id, reason: 'again' })).status).toBe(409);
     expect((await post({ action: 'follow_up', incident_id: id, follow_up_note: 'late' })).status).toBe(409);
     expect((await post({ action: 'usab_report', incident_id: id })).status).toBe(409);
@@ -432,6 +440,7 @@ describe('sparring incidents: follow-up, the report tap, void, the list', () => 
     expect(sides(listed.incidents)).toEqual([[bothRow, 'athlete', false], [partnerRow, 'athlete', false], [athleteRow, 'athlete', true]]);
     // Each listed incident carries its notes, so a reloaded page still shows the report tap.
     expect(listed.incidents.every((row: { notes: unknown[] }) => Array.isArray(row.notes))).toBe(true);
+    expect(JSON.stringify(listed)).not.toMatch(NO_ACCOUNT_IDS);
     // The partner's list shows the rounds where the partner was hurt (partner
     // or both), not the athlete's own injury; the partner's days are theirs.
     expect(sides((await (await get(`?athlete_id=${PARTNER_ID}`)).json()).incidents)).toEqual([

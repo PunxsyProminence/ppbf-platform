@@ -1,4 +1,4 @@
-import { withoutWriterAccountIds } from './withoutWriterAccountIds';
+import { withoutSparringAccountIds, withoutWriterAccountIds } from './withoutWriterAccountIds';
 
 describe('withoutWriterAccountIds', () => {
   it('removes the three writer account ids and keeps everything else, the role included', () => {
@@ -17,5 +17,18 @@ describe('withoutWriterAccountIds', () => {
 
   it('leaves a row with none of those keys as it was', () => {
     expect(withoutWriterAccountIds({ a: 1 })).toEqual({ a: 1 });
+  });
+});
+
+describe('withoutSparringAccountIds', () => {
+  it('removes who voided an entry and who supervised it, and keeps the role, the date and the reason', () => {
+    const row = {
+      exposure_id: 'e1', supervising_coach_account_id: 'a', voided_by_account_id: 'b', voided_by_role: 'organization_admin',
+      voided_at: '2026-10-02T10:00:00.000Z', void_reason: 'Wrong member', set_by_account_id: 'c',
+    };
+    expect(withoutSparringAccountIds(row)).toEqual({
+      exposure_id: 'e1', voided_by_role: 'organization_admin', voided_at: '2026-10-02T10:00:00.000Z', void_reason: 'Wrong member', set_by_account_id: 'c',
+    });
+    expect(row.supervising_coach_account_id).toBe('a');
   });
 });

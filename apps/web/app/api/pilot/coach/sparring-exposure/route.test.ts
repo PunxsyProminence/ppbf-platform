@@ -367,6 +367,21 @@ describe('GET /api/pilot/coach/sparring-exposure', () => {
       expect((await GET(getRequest('athlete_id=ath-kid&day=2025-10-04'))).status).toBe(200);
     });
 
+    test('no entry carries who voided it or who supervised it: the window and the day read send neither account id, and keep the role and the reason', async () => {
+      mockRequirePrincipal.mockResolvedValue(COACH_OF_RECORD);
+      const entry = {
+        exposure_id: 'e1', sparring_day: '2026-10-01', segment_number: 1, supervising_coach_account_id: 'acct-sup',
+        voided_at: '2026-10-02T10:00:00.000Z', voided_by_account_id: 'acct-admin', voided_by_role: 'organization_admin', void_reason: 'Wrong member',
+      };
+      mockList.mockResolvedValue([entry]);
+      const windowed = await (await GET(getRequest('athlete_id=ath-kid'))).json();
+      const day = await (await GET(getRequest('athlete_id=ath-kid&day=2026-10-01'))).json();
+      for (const body of [windowed, day]) {
+        expect(body.entries[0]).toMatchObject({ exposure_id: 'e1', voided_by_role: 'organization_admin', void_reason: 'Wrong member' });
+        expect(JSON.stringify(body)).not.toMatch(/_by_account_id|supervising_coach_account_id/);
+      }
+    });
+
     test('an athlete with more than 100 entries: the window stops at 100, the day read still reaches an older segment', async () => {
       mockRequirePrincipal.mockResolvedValue(COACH_OF_RECORD);
       mockList.mockImplementation(async (_org: string, filter: { sinceDay: string; untilDay?: string }) => (filter.untilDay
@@ -741,11 +756,13 @@ describe('cap check (map item 15): warn only, after the save', () => {
     mockRequirePrincipal.mockResolvedValue(COACH_OF_RECORD);
     mockReadCap.mockResolvedValue({ state: 'set', cap: CAP });
     mockCountDays.mockResolvedValue(2);
-    savedAs({ contact_stage: 'open_sparring', sparring_type: 'hard' });
+    savedAs({ contact_stage: 'open_sparring', sparring_type: 'hard', supervising_coach_account_id: 'acct-sup', voided_by_account_id: null, voided_by_role: null });
     const response = await POST(postRequest(OPEN_ENTRY));
     expect(response.status).toBe(201);
     expect(mockRecord.mock.calls[0][0].contactStage).toBe('open_sparring');
-    const { cap_check: check } = await response.json();
+    const posted = await response.json();
+    expect(JSON.stringify(posted)).not.toMatch(/_by_account_id|supervising_coach_account_id/);
+    const { cap_check: check } = posted;
     expect(check.cap_state).toBe('set');
     expect(JSON.stringify(check)).not.toMatch(/_by_account_id/);
     expect(check.warnings.map((w: { kind: string }) => w.kind)).toEqual(['stage_above_cap', 'hard_open_days_over_cap']);
@@ -1061,6 +1078,9 @@ describe('PATCH /api/pilot/coach/sparring-exposure (void)', () => {
       mockRequirePrincipal.mockResolvedValue(who);
       const response = await PATCH(patchRequest({ exposure_id: 'e1', reason: '  Wrong member  ' }));
       expect(response.status).toBe(200);
+      mockVoid.mockResolvedValueOnce({ exposure_id: 'e1', voided_at: 'now', voided_by_account_id: who.accountId, voided_by_role: role });
+      const answered = await (await PATCH(patchRequest({ exposure_id: 'e1', reason: 'again' }))).json();
+      expect(answered.entry).toEqual({ exposure_id: 'e1', voided_at: 'now', voided_by_role: role });
       expect(mockAthleteOf).toHaveBeenCalledWith(ORG, 'e1');
       expect(mockVoid).toHaveBeenCalledWith({
         organizationId: ORG, exposureId: 'e1', reason: 'Wrong member', actorAccountId: who.accountId, actorRole: role,

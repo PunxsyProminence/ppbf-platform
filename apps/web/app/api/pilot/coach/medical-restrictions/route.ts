@@ -4,6 +4,7 @@ import { assertActorCanAccessAthlete, isOrganizationAdminRole, requireRole } fro
 import { gymToday } from '@/src/server/pilot/competenceCohorts';
 import { ForbiddenError, NotFoundError, ValidationError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
+import { withoutRestrictionAccountIds } from '@/src/server/pilot/withoutRestrictionAccountIds';
 import {
   INCIDENT_ID_MAX,
   LOSS_OF_CONSCIOUSNESS_VALUES,
@@ -116,8 +117,9 @@ function pastOrToday(day: string, field: string): string {
   return day;
 }
 
+/** The row with its state. What is SENT has no staff account id (recorded, release recorded, LBC recorded or voided by): the screen reads the roles, dates, note and void reason. */
 function withState(row: MedicalRestrictionRow, today: string) {
-  return { ...row, state: restrictionState(row, today) };
+  return { ...withoutRestrictionAccountIds(row), state: restrictionState(row, today) };
 }
 
 /** The row, if it exists in this organization AND the caller has standing on its athlete; otherwise one 404. */

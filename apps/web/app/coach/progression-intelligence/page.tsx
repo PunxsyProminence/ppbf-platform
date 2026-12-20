@@ -120,11 +120,11 @@ interface GapJustificationItem {
 
 const JUSTIFICATION_FIELD_LABEL: Record<string, string> = {
   avg_readiness: 'Average readiness',
-  readiness_count: 'Check-ins',
+  readiness_count: 'Readiness scores entered',
   readiness_early_avg: 'Readiness, early window',
   readiness_late_avg: 'Readiness, late window',
-  readiness_early_count: 'Check-ins, early window',
-  readiness_late_count: 'Check-ins, late window',
+  readiness_early_count: 'Readiness scores entered, early window',
+  readiness_late_count: 'Readiness scores entered, late window',
   training_days: 'Training days',
   training_days_early: 'Training days, early window',
   training_days_late: 'Training days, late window',
@@ -1270,7 +1270,7 @@ export default function CoachProgressionIntelligencePage() {
           <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
             <h2 className="t-command text-[length:var(--t-lg)]">Suggested Gaps</h2>
             <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]" style={{ fontSize: 'var(--t-sm)' }}>
-              Deterministic rules over records the gym already keeps — readiness check-ins, training days,
+              Deterministic rules over records the gym already keeps — readiness scores gym staff entered, training days,
               overdue assignments, and session load. Training load jumped means the last 7 days&apos; session load
               (RPE × minutes) is at least twice the athlete&apos;s usual week over the 4 weeks before; it is a prompt
               to look, not a limit or a diagnosis. Load up, wellness down is that same jump while, over the same
