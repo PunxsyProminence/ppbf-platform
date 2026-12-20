@@ -144,6 +144,41 @@ test('a dose that cannot be shown whole is refused: no check line, an unknown un
   expect(asDose(doseRow({ written_at: undefined }))).toBeNull();
 });
 
+test('only OWN keys count as a unit or a per: an inherited name ("constructor", "toString") refuses the dose', () => {
+  expect(asDose(doseRow({ unit: 'constructor' }))).toBeNull();
+  expect(asDose(doseRow({ unit: 'toString' }))).toBeNull();
+  expect(asDose(doseRow({ per: 'toString' }))).toBeNull();
+  expect(asDose(doseRow({ per: 'hasOwnProperty' }))).toBeNull();
+  expect(asDose(doseRow({ unit: 'mg', per: 'dose' }))).not.toBeNull();
+});
+
+test('".5" and "5." are numbers (one parse for every number box); "3,5" still goes as typed text', async () => {
+  fetchMock.mockImplementation(async () => respond(200, { dose: doseRow() }));
+  mount();
+  for (const [typedText, sent] of [['.5', 0.5], ['5.', 5], ['3,5', '3,5']] as const) {
+    fetchMock.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Add dose amount' }));
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: typedText } });
+    pick('Unit', 'g');
+    pick('Per', 'day');
+    await act(async () => { fireEvent.click(save()); });
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]).toMatchObject({ amount: sent });
+  }
+});
+
+test('an answer about ANOTHER entry is not shown under this one: it is treated as unreadable (saved, read again)', async () => {
+  fetchMock.mockImplementation(async () => respond(200, { dose: doseRow({ use_id: 'u-other' }) }));
+  const { onRefused, onSaved } = mount();
+  fireEvent.click(screen.getByRole('button', { name: 'Add dose amount' }));
+  fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '4' } });
+  pick('Unit', 'g');
+  pick('Per', 'day');
+  await act(async () => { fireEvent.click(save()); });
+  expect(onSaved).not.toHaveBeenCalled();
+  expect(onRefused).toHaveBeenCalledWith('', true);
+});
+
 test('a save the server accepted but whose answer cannot be read closes the form and asks the caller to read again, never "couldn\'t save"', async () => {
   fetchMock.mockImplementation(async () => respond(200, { dose: { dose_id: 'x' } }));
   const { onRefused, onSaved } = mount();

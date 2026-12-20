@@ -5,6 +5,7 @@ import { useId, useRef, useState } from 'react';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateNumeric, gymDayIso } from '@/src/lib/gymTime';
 import { nutritionValue } from '@/src/shared/nutritionRecoverySources';
+import { typedNumberOrText } from '@/src/shared/typedNumber';
 import {
   ADD_DOSE_AMOUNT_LABEL,
   AIS_CAFFEINE_SOURCE_LINE,
@@ -52,8 +53,10 @@ export interface Dose {
   readonly check: DoseCheck;
 }
 
-const isUnit = (value: unknown): value is DoseUnitKey => typeof value === 'string' && value in DOSE_UNIT_WORDS;
-const isPer = (value: unknown): value is DosePerKey => typeof value === 'string' && value in DOSE_PER_WORDS;
+// OWN keys only: `in` would let an inherited name ("constructor", "toString") pass as a unit or a per (lane A, ChatGPT check).
+const hasOwn = (table: object, key: string): boolean => Object.prototype.hasOwnProperty.call(table, key);
+const isUnit = (value: unknown): value is DoseUnitKey => typeof value === 'string' && hasOwn(DOSE_UNIT_WORDS, value);
+const isPer = (value: unknown): value is DosePerKey => typeof value === 'string' && hasOwn(DOSE_PER_WORDS, value);
 
 /** One dose from the route, or null when it is not exactly what the route promises (a dose that cannot be shown whole is never shown in part). */
 export function asDose(value: unknown): Dose | null {
@@ -112,9 +115,8 @@ export default function AthleteDoseAmount({ useId: entryUseId, longRoadPick, isA
     if (inFlight.current || unit === '' || per === '' || amount.trim() === '') return;
     inFlight.current = true;
     setSaving(true);
-    const text = amount.trim();
-    // As typed: a value that is not a number goes to the server as it is, so the server's own words say so.
-    const body = { use_id: entryUseId, amount: /^\d+(\.\d+)?$/.test(text) ? Number(text) : text, unit, per, split };
+    // As typed: a plain decimal (".5" and "5." included) goes as a number; anything else goes as the typed text, so the server's own words say so (one parse for every number box).
+    const body = { use_id: entryUseId, amount: typedNumberOrText(amount), unit, per, split };
     try {
       const response = await fetch(`${apiBase()}/api/pilot/athlete/supplement-doses`, {
         method: 'POST',
@@ -123,7 +125,9 @@ export default function AthleteDoseAmount({ useId: entryUseId, longRoadPick, isA
         body: JSON.stringify(body),
       });
       const payload = (await response.json().catch(() => null)) as { dose?: unknown; error?: unknown } | null;
-      const saved = response.ok ? asDose(payload?.dose) : null;
+      const answered = response.ok ? asDose(payload?.dose) : null;
+      // An answer about ANOTHER entry is not an answer to this save: treated as unreadable (saved, read again), never put under this entry.
+      const saved = answered && answered.use_id === entryUseId ? answered : null;
       if (saved) {
         setOpen(false);
         onSaved(saved);
