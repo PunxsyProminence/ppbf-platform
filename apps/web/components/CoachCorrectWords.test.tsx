@@ -178,6 +178,34 @@ test('an entry corrected meanwhile (the list now holds the entry that replaced i
   expect(posts[0].body).toMatchObject({ corrects_use_id: 'u2', batch_number: 'MINE' });
 });
 
+test('changing the product clears the Long Road match: the pick is sent only while the product still is that Long Road name (normalised), and the form says so', async () => {
+  serve([], [entry('u1')]);
+  await show();
+  fireEvent.click(screen.getByRole('button', { name: 'Correct: Creatine monohydrate' }));
+  expect(screen.queryByTestId('coach-correct-pick-cleared')).toBeNull();
+  fireEvent.change(entryForm().getByLabelText('Product'), { target: { value: '  CREATINE   monohydrate ' } });
+  expect(screen.queryByTestId('coach-correct-pick-cleared')).toBeNull();
+  await act(async () => { fireEvent.click(saveCorrection()); });
+  await waitFor(() => expect(posts).toHaveLength(1));
+  expect(posts[0].body.long_road_pick).toBe('Creatine monohydrate');
+  fireEvent.click(await screen.findByRole('button', { name: 'Correct: Creatine monohydrate' }));
+  fireEvent.change(entryForm().getByLabelText('Product'), { target: { value: 'Brand X creatine' } });
+  expect(screen.getByTestId('coach-correct-pick-cleared').textContent).toBe('Changing the product clears its Long Road match.');
+  await act(async () => { fireEvent.click(saveCorrection()); });
+  await waitFor(() => expect(posts).toHaveLength(2));
+  expect(posts[1].body).toMatchObject({ product: 'Brand X creatine', long_road_pick: null });
+});
+
+test('an entry corrected twice meanwhile cannot be followed: nothing is sent and the line says it changed again and what to do', async () => {
+  serve([], [entry('u1')]);
+  await show();
+  fireEvent.click(screen.getByRole('button', { name: 'Correct: Creatine monohydrate' }));
+  entries = [entry('u3', { supersedes_use_id: 'u2', written_by: 'staff' })];
+  await act(async () => { fireEvent.click(saveCorrection()); });
+  expect(await screen.findByText(/changed again while you were editing/)).toBeTruthy();
+  expect(posts).toHaveLength(0);
+});
+
 test('an emptied product goes as null so the SERVER\'s words refuse it; the form stays', async () => {
   serve([], [entry('u1')]);
   onPost = () => respond(400, { error: 'product is required.' });

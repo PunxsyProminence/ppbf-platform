@@ -8,5 +8,9 @@ export const COACH_CORRECT_SAVING_LABEL = 'Saving…';
 export const COACH_CORRECT_EMPTY_CLEARED_LINE = 'Boxes left empty are cleared.';
 export const COACH_CORRECT_SAVED_LINE = 'Saved.';
 export const COACH_CORRECT_FAILED_LINE = 'Couldn\'t save. Try again.';
+/** The entry was changed more than once while the form was open, so it cannot be followed (nothing was sent). */
+export const COACH_CORRECT_CHANGED_AGAIN_LINE = 'This entry was changed again while you were editing. Nothing was saved. Close this form and press Correct on the entry as it shows now.';
+/** The athlete's form keeps "a Long Road pick means the product is that Long Road name": changing the product clears the match (and with it the dose check and any coach range for the pick). */
+export const COACH_CORRECT_PICK_CLEARED_LINE = 'Changing the product clears its Long Road match.';
 /** Shown INSTEAD of saving when the day or entry was changed since the form was filled (App Overwatch 2026-12-19). The words now in force follow it; one explicit Save after it goes through. The coach readers return no writer name yet, so "a coach". */
 export const coachChangedByLine = (by: 'athlete' | 'staff', date: string): string => `Changed by ${by === 'athlete' ? 'the athlete' : 'a coach'} on ${date}:`;

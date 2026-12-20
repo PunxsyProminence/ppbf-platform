@@ -7,8 +7,10 @@ import { formatCalendarDay } from '@/lib/calendarDay';
 import { formatGymDateNumeric, gymDayIso } from '@/src/lib/gymTime';
 import {
   COACH_CORRECT_CANCEL_LABEL,
+  COACH_CORRECT_CHANGED_AGAIN_LINE,
   COACH_CORRECT_EMPTY_CLEARED_LINE,
   COACH_CORRECT_FAILED_LINE,
+  COACH_CORRECT_PICK_CLEARED_LINE,
   COACH_CORRECT_SAVE_LABEL,
   COACH_CORRECT_SAVING_LABEL,
   coachChangedByLine,
@@ -58,7 +60,8 @@ export interface EntryToCorrect {
 interface Changed { by: 'athlete' | 'staff'; at: string; lines: Array<[string, string]> }
 
 /** The coach's one POST with its own gate: re-read, compare, send. `check` returns the row now in force (its id, and what changed), or null when it cannot be read. */
-function useCorrect(post: (targetId: string) => Promise<Response>, check: () => Promise<{ id: string; changed: Changed } | null>, firstId: string, onDone: () => void) {
+type Now = { id: string; changed: Changed } | 'lost' | null;
+function useCorrect(post: (targetId: string) => Promise<Response>, check: () => Promise<Now>, firstId: string, onDone: () => void) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [changed, setChanged] = useState<Changed | null>(null);
@@ -72,6 +75,10 @@ function useCorrect(post: (targetId: string) => Promise<Response>, check: () => 
     setChanged(null);
     try {
       const now = await check();
+      if (now === 'lost') {
+        setError(COACH_CORRECT_CHANGED_AGAIN_LINE);
+        return;
+      }
       if (!now) {
         setError(COACH_CORRECT_FAILED_LINE);
         return;
@@ -190,7 +197,7 @@ function entryLines(row: Record<string, unknown>): Array<[string, string]> {
 }
 
 /** The entry's id as it stands now: the same id while it is current, else the entry that replaced it (the list holds only current entries). Null when it cannot be told. */
-async function readCurrentEntry(athleteId: string, useId: string): Promise<{ id: string; changed: Changed } | null> {
+async function readCurrentEntry(athleteId: string, useId: string): Promise<Now> {
   try {
     const response = await fetch(`${apiBase()}/api/pilot/coach/athlete-supplements?athlete_id=${encodeURIComponent(athleteId)}`, { method: 'GET', credentials: 'include' });
     if (!response.ok) return null;
@@ -201,7 +208,7 @@ async function readCurrentEntry(athleteId: string, useId: string): Promise<{ id:
     }
     const entries = payload.entries as Array<Record<string, unknown>>;
     const row = entries.find((candidate) => candidate.use_id === useId) ?? entries.find((candidate) => candidate.supersedes_use_id === useId);
-    if (!row) return null;
+    if (!row) return 'lost';
     return { id: row.use_id as string, changed: { by: row.written_by as 'athlete' | 'staff', at: row.written_at as string, lines: entryLines(row) } };
   } catch {
     return null;
@@ -217,14 +224,16 @@ export function CorrectEntryForm({ athleteId, entry, onDone, onCancel }: { athle
   const [started, setStarted] = useState(entry.started_on);
   const [ended, setEnded] = useState(entry.ended_on ?? '');
   const [note, setNote] = useState(entry.note ?? '');
+  const norm = (value: string): string => value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+  const pickStillMatches = entry.long_road_pick !== null && norm(product) === norm(entry.long_road_pick);
   const blank = (value: string): string | null => (value.trim() === '' ? null : value);
   const { saving, error, changed, save } = useCorrect(
     async (targetId) => fetch(`${apiBase()}/api/pilot/coach/athlete-supplements`, {
       method: 'POST',
       credentials: 'include',
       headers: { 'content-type': 'application/json' },
-      // The Long Road pick is carried through unchanged (a correction posts the WHOLE entry; leaving it out would clear it). It is not editable here: no free text.
-      body: JSON.stringify({ athlete_id: athleteId, corrects_use_id: targetId, product, batch_number: blank(batch), dose_text: blank(dose), timing: blank(timing), started_on: blank(started), ended_on: blank(ended), note: blank(note), long_road_pick: entry.long_road_pick }),
+      // The Long Road pick is carried through only while the product still IS that Long Road name (the athlete form's rule: a pick means the product is the name); a changed product sends no pick, so the words and the dose check never disagree.
+      body: JSON.stringify({ athlete_id: athleteId, corrects_use_id: targetId, product, batch_number: blank(batch), dose_text: blank(dose), timing: blank(timing), started_on: blank(started), ended_on: blank(ended), note: blank(note), long_road_pick: pickStillMatches ? entry.long_road_pick : null }),
     }),
     () => readCurrentEntry(athleteId, entry.use_id),
     entry.use_id,
@@ -241,6 +250,7 @@ export function CorrectEntryForm({ athleteId, entry, onDone, onCancel }: { athle
   return (
     <div className="space-y-[var(--s2)]" data-testid="coach-correct-entry-form">
       {box('product', PRODUCT_LABEL, product, setProduct)}
+      {entry.long_road_pick !== null && !pickStillMatches ? <p className="t-muted" data-testid="coach-correct-pick-cleared">{COACH_CORRECT_PICK_CLEARED_LINE}</p> : null}
       {box('dose', DOSE_LABEL, dose, setDose)}
       <div className="space-y-[var(--s1)]">
         <label className="t-label block" htmlFor={`${id}-timing`}>{WHEN_LABEL}</label>
