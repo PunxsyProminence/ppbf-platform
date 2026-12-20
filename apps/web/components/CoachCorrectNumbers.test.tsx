@@ -239,6 +239,53 @@ test('dose: a dose that cannot be found any more sends nothing and says what to 
   expect(posts).toHaveLength(0);
 });
 
+test('dose: when the ENTRY and its DOSE were both replaced meanwhile, the dose now in force on the entry that replaced it is shown, nothing is sent, and the next Save goes to that entry', async () => {
+  serve({ entries: [entry('u1')], doses: [dose('d1', 'u1')] });
+  await show();
+  openDose();
+  fireEvent.change(doseForm().getByLabelText('Amount'), { target: { value: '5' } });
+  entries = [entry('u2', { supersedes_use_id: 'u1' })];
+  doses = [dose('d9', 'u2', { amount: 6, written_by: 'staff' })];
+  await act(async () => { fireEvent.click(saveCorrection()); });
+  const changed = within(await screen.findByTestId('coach-correct-changed'));
+  expect(changed.getByText(/^Changed by a coach on .*:$/)).toBeTruthy();
+  expect(changed.getByText('Dose amount: 6 g per day')).toBeTruthy();
+  expect(screen.queryByText(/changed again while you were editing/)).toBeNull();
+  expect(posts).toHaveLength(0);
+  expect((doseForm().getByLabelText('Amount') as HTMLInputElement).value).toBe('5');
+  await act(async () => { fireEvent.click(saveCorrection()); });
+  await waitFor(() => expect(posts).toHaveLength(1));
+  expect(posts[0].body).toMatchObject({ use_id: 'u2', amount: 5 });
+});
+
+test('dose: an entry replaced twice is followed to the entry in force; a chain that does not reach a dose says "changed again" and sends nothing', async () => {
+  serve({ entries: [entry('u1')], doses: [dose('d1', 'u1')] });
+  await show();
+  openDose();
+  entries = [entry('u3', { supersedes_use_id: 'u2' }), entry('u2x', { supersedes_use_id: 'u1' })];
+  doses = [dose('d9', 'u3', { amount: 7, written_by: 'staff' })];
+  await act(async () => { fireEvent.click(saveCorrection()); });
+  // u1 -> u2x is the only link from u1; u2x has no successor, so the walk ends there and u3's dose is not guessed to be ours.
+  expect(await screen.findByText(/changed again while you were editing/)).toBeTruthy();
+  expect(posts).toHaveLength(0);
+  entries = [entry('u3', { supersedes_use_id: 'u2' }), entry('u2', { supersedes_use_id: 'u1' })];
+  await act(async () => { fireEvent.click(saveCorrection()); });
+  expect(await screen.findByText('Dose amount: 7 g per day')).toBeTruthy();
+  expect(posts).toHaveLength(0);
+});
+
+test('dose: when the entries cannot be read to follow a replaced entry, nothing is sent and the failed line shows', async () => {
+  serve({ entries: [entry('u1')], doses: [dose('d1', 'u1')] });
+  await show();
+  openDose();
+  doses = [dose('d9', 'u2')];
+  const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => (String(url).includes('athlete-supplements') ? respond(500, {}) : base(url, init)));
+  await act(async () => { fireEvent.click(saveCorrection()); });
+  expect(await screen.findByText("Couldn't save. Try again.")).toBeTruthy();
+  expect(posts).toHaveLength(0);
+});
+
 test('two taps on Save correction in one moment send ONE request', async () => {
   serve({ numbers: [amounts('a1', '2026-11-03')] });
   let release: (value: Response) => void = () => undefined;
