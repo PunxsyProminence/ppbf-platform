@@ -52,7 +52,7 @@ jest.mock('./db', () => ({
   }),
 }));
 
-import { getCoachDisplayName, getStaffDisplayName } from './achievements';
+import { getCoachDisplayName, getCoachDisplayNameOrNull, getStaffDisplayName } from './achievements';
 
 jest.setTimeout(180_000);
 
@@ -263,6 +263,34 @@ describe('naming a coach in the organization asking', () => {
     // one-directional.
     expect(await getCoachDisplayName(OTHER_ORG, VISITING_COACH)).toBe('Coach M Okafor');
     expect(await getCoachDisplayName(OTHER_ORG, LOCAL_COACH)).toBe('Your coach');
+  });
+});
+
+describe('getCoachDisplayNameOrNull (the coach readers\' writer name): one read, and null exactly when nobody can be named', () => {
+  let client: Client;
+
+  beforeEach(async () => { client = await seededDatabase('coach_display_name_or_null'); });
+  afterEach(async () => { await client.end(); });
+
+  test('for every account and both gyms it equals getCoachDisplayName when someone can be named, and is null exactly when getStaffDisplayName is null (the floor phrase is never returned)', async () => {
+    await client.query(`insert into pilot.account_profiles (organization_id, account_id, staff_display_name) values ($1, $2, 'Jordan Rivera')`, [HOME_ORG, LOCAL_COACH]);
+    for (const org of [HOME_ORG, OTHER_ORG]) {
+      for (const accountId of [LOCAL_COACH, VISITING_COACH, LAPSED_COACH, STRANGER, DELETED_COACH, UNADDRESSED_COACH, 'acct-no-such-account']) {
+        const orNull = await getCoachDisplayNameOrNull(org, accountId);
+        const staff = await getStaffDisplayName(org, accountId);
+        expect(orNull === null).toBe(staff === null);
+        if (orNull === null) expect(await getCoachDisplayName(org, accountId)).toBe('Your coach');
+        else expect(orNull).toBe(await getCoachDisplayName(org, accountId));
+      }
+    }
+  });
+
+  test('named and unnamed examples: a typed name is "Coach <name>"; an account with nothing to name it by, a stranger and a deleted account are null', async () => {
+    await client.query(`insert into pilot.account_profiles (organization_id, account_id, staff_display_name) values ($1, $2, 'Jordan Rivera')`, [HOME_ORG, LOCAL_COACH]);
+    expect(await getCoachDisplayNameOrNull(HOME_ORG, LOCAL_COACH)).toBe('Coach Jordan Rivera');
+    expect(await getCoachDisplayNameOrNull(HOME_ORG, UNADDRESSED_COACH)).toBeNull();
+    expect(await getCoachDisplayNameOrNull(HOME_ORG, STRANGER)).toBeNull();
+    expect(await getCoachDisplayNameOrNull(HOME_ORG, DELETED_COACH)).toBeNull();
   });
 });
 

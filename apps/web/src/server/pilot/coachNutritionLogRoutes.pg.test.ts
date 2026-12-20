@@ -399,13 +399,13 @@ describe('the writer\'s display name on the coach readers (NUTRI-2 N2-11a; plan 
     }
   });
 
-  test('a writer with no typed name and no login reads "Your coach" (what coachDisplayNameFor gives for nobody), never an account id or any part of an email', async () => {
+  test('a writer with no typed name and no login has NO name (null): the screens say "a coach", never "Your coach", an account id or any part of an email', async () => {
     const client = await useFreshDatabase('cn_names_unnamed');
     await seedWriters(client);
     const entry = await athleteAdds(ATHLETE_A, ORG, { product: 'creatine' });
     await postSupplement(UNNAMED_COACH, { athlete_id: ATHLETE_A, corrects_use_id: entry.use_id, product: 'creatine', started_on: '2026-12-01' });
     const rows = (await getSupplements(COACH, ATHLETE_A)).body.entries as Array<Record<string, unknown>>;
-    expect(rows).toEqual([expect.objectContaining({ written_by: 'staff', written_by_name: 'Your coach' })]);
+    expect(rows).toEqual([expect.objectContaining({ written_by: 'staff', written_by_name: null })]);
     expect(JSON.stringify(rows)).not.toContain(UNNAMED_COACH.accountId);
     expect(JSON.stringify(rows)).not.toContain('@');
   });
@@ -417,7 +417,7 @@ describe('the writer\'s display name on the coach readers (NUTRI-2 N2-11a; plan 
     const entry = await athleteAdds(ATHLETE_A, ORG, { product: 'creatine' });
     await client.query(`update pilot.athlete_supplement_uses set created_by_account_id = 'acct-cn-other-gym-writer' where use_id = $1`, [entry.use_id]);
     const rows = (await getSupplements(COACH, ATHLETE_A)).body.entries as Array<Record<string, unknown>>;
-    expect(rows).toEqual([expect.objectContaining({ written_by: 'staff', written_by_name: 'Your coach' })]);
+    expect(rows).toEqual([expect.objectContaining({ written_by: 'staff', written_by_name: null })]);
     expect(JSON.stringify(rows)).not.toContain('Elsewhere');
   });
 

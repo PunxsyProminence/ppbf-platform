@@ -391,7 +391,7 @@ describe('athlete intake amounts, through the athlete route and the coach route'
     const next = days(await ownGetAs(AS_A))[0];
     expect((await staffPostAs(OTHER_COACH, { athlete_id: ATHLETE_A, corrects_amount_id: next.amount_id, energy_kcal: 2700 })).status).toBe(200);
     const staffRows = days(await staffGetAs(ORG_ADMIN, ATHLETE_A)) as Array<Record<string, unknown>>;
-    expect(staffRows).toEqual([expect.objectContaining({ written_by: 'staff', written_by_name: 'Your coach', energy_kcal: 2700 })]);
+    expect(staffRows).toEqual([expect.objectContaining({ written_by: 'staff', written_by_name: null, energy_kcal: 2700 })]);
     // Name the second writer too: the typed name shows, one lookup per distinct account.
     await client.query(`insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true) on conflict do nothing`, [OTHER_COACH.accountId, ORG]);
     await client.query(`insert into pilot.account_profiles (organization_id, account_id, staff_display_name) values ($1, $2, 'Sam Ortiz') on conflict do nothing`, [ORG, OTHER_COACH.accountId]);
