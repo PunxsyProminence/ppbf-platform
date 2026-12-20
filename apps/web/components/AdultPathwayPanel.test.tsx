@@ -74,6 +74,15 @@ describe('AdultPathwayPanel', () => {
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
+  it.each([['null', null], ['absent', undefined]])('a goal ticked by a writer the server could not name (%s) reads "a coach"', async (_label, name) => {
+    const tick: Record<string, unknown> = { stage_key: 'foundation', goal_key: 'footwork', confirmed_by_name: name, confirmed_at: '2026-10-02T15:00:00Z' };
+    if (name === undefined) delete tick.confirmed_by_name;
+    serve({ ...ADULT, checkpoints: [tick] } as unknown as Reading);
+    await openPanel();
+    expect(screen.getByText(/Confirmed by a coach on/)).toBeInTheDocument();
+    expect(screen.queryByText(/null|undefined/)).toBeNull();
+  });
+
   it('reads this athlete, by id', async () => {
     serve(ADULT);
     await openPanel();

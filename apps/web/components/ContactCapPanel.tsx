@@ -38,7 +38,7 @@ interface CapRow {
   highest_allowed_stage: string | null;
   max_hard_open_sessions_per_7_days: number | null;
   note: string;
-  set_by_name: string;
+  set_by_name: string | null;
   set_at: string;
 }
 
@@ -59,12 +59,19 @@ function describeCap(cap: CapRow): string[] {
   return parts.length > 0 ? parts : ['Cap cleared'];
 }
 
+/** The writer's name: a non-empty string is the name; null, absent or blank means the
+ *  server could not name them, so the screen says "a coach". Any other type is a
+ *  malformed row (the parser refuses it); a string is never matched against a phrase. */
+function writerName(value: string | null | undefined): string {
+  return typeof value === 'string' && value.trim() !== '' ? value : 'a coach';
+}
+
 function isCapRow(value: unknown): value is CapRow {
   if (!value || typeof value !== 'object') return false;
   const row = value as Record<string, unknown>;
   return typeof row.cap_id === 'string'
     && typeof row.set_at === 'string'
-    && typeof row.set_by_name === 'string'
+    && (row.set_by_name === undefined || row.set_by_name === null || typeof row.set_by_name === 'string')
     && typeof row.note === 'string'
     && (row.highest_allowed_stage === null
       || (typeof row.highest_allowed_stage === 'string'
@@ -299,7 +306,7 @@ export default function ContactCapPanel({ athleteId, athleteName, openAtStart = 
                       <p className="t-body mt-[var(--s1)]" style={{ fontSize: 'var(--t-md)' }}>{reading.cap.note}</p>
                     ) : null}
                     <p className="t-data mt-[var(--s1)]" style={{ fontSize: 'var(--t-md)' }}>
-                      Set by {reading.cap.set_by_name} on {formatGymDateNumeric(reading.cap.set_at)}
+                      Set by {writerName(reading.cap.set_by_name)} on {formatGymDateNumeric(reading.cap.set_at)}
                     </p>
                   </>
                 ) : checked?.retry ? (
@@ -412,7 +419,7 @@ export default function ContactCapPanel({ athleteId, athleteName, openAtStart = 
                   <ul className="mt-[var(--s2)] space-y-[var(--s1)]">
                     {reading.history.map((row) => (
                       <li key={row.cap_id} className="t-data" style={{ fontSize: 'var(--t-md)' }}>
-                        {formatGymDateNumeric(row.set_at)} · {row.set_by_name} · {describeCap(row).join(' · ')}
+                        {formatGymDateNumeric(row.set_at)} · {writerName(row.set_by_name)} · {describeCap(row).join(' · ')}
                         {row.note ? ` · ${row.note}` : ''}
                       </li>
                     ))}
