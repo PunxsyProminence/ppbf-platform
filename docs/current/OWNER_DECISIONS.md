@@ -22,6 +22,10 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-20-011 | 2026-12-20 | Applied rulings (App Overwatch, not Jason's words): NUTRI-1 11b, a parent reads a youth's recovery log only when a date of birth is on file and shows under 18 | APPLIED |  | yes |
+| OD-2026-12-20-010 | 2026-12-20 | An AI call, not Jason's words: PMD-1 Q1 = A (a family thread's text may go to the SHADOW AI service, names and ids stripped, coaches only, nothing stored) | AI |  | yes |
+| OD-2026-12-20-009 | 2026-12-20 | Applied rulings (App Overwatch, not Jason's words): the signed-in staging look for Release J is skipped | APPLIED |  | yes |
+| OD-2026-12-20-008 | 2026-12-20 | "keep two": every plan and decision is validated twice (Claude from outside primary sources, ChatGPT independently), compared and reviewed; AI decides everything; Jason reviews the app in depth at the end | PRIMARY |  | yes |
 | OD-2026-12-20-007 | 2026-12-20 | An AI call, not Jason's words: the Overflow list is bounded to requests that got through the chat and chat_daily limits (reconciling OD-2026-09-30-005 with OD-2026-12-20-002) | AI |  | yes |
 | OD-2026-12-20-006 | 2026-12-20 | "open as many lanes as needed to build the safe and efficient review with chat gpy and get it released AI make the decisions" | RECONSTRUCTED |  | yes |
 | OD-2026-12-20-005 | 2026-12-20 | The signed-in staging look is waived for Release H and Release I: "Yes, skip the look", "skip the look for Release I too" | RECONSTRUCTED |  | yes |
@@ -808,6 +812,58 @@ written to fix in two other files.
 What this file can shorten is only the first shape: a session about to assert a
 policy can now check whether one has been ruled. It cannot prevent the second,
 and should not try to.
+
+---
+
+## OD-2026-12-20-011 -- Applied rulings (App Overwatch, not Jason's words): NUTRI-1 11b, a parent reads a youth's recovery log only when a date of birth is on file and shows under 18
+
+**Provenance: APPLIED (REPORTED by App Overwatch).** This is App Overwatch's application of OD-2026-12-16-005 ruling 2 (a linked parent sees a youth's recovery fields "read-only, for youth only"). It is not Jason's words and not a new ruling.
+
+**Applied:** the authorization for that parent read fails closed on age: the read is allowed only when a date of birth is on file and shows under 18; a missing date of birth refuses the read, no recovery query runs, and the parent card says the gym has no date of birth on file and to ask the gym to add it. The app's isMinor(null) = true (missing means minor) stays for safety limits everywhere else; it does not grant disclosure. App Overwatch confirmed `pilot.athletes.dob` is `date not null` (infra/azure/pilot_slice_postgres.sql:88), so this is defence in depth. It is built in #2940 (draft, in review when this was written).
+
+**Not ruled here:** any change to isMinor or to safety limits; the athlete-side "who can see this" line.
+
+**Status:** recorded 2026-12-20 by PR.
+
+---
+
+## OD-2026-12-20-010 -- An AI call, not Jason's words: PMD-1 Q1 = A (a family thread's text may go to the SHADOW AI service, names and ids stripped, coaches only, nothing stored)
+
+**Provenance: AI call (App Overwatch, with lane B's research and ChatGPT's independent pass), not Jason's words.** Made by App Overwatch on 2026-12-20 under OD-2026-12-11-005, OD-2026-12-20-003 and OD-2026-12-20-008, and listed for Jason's end-of-build review. Recorded from App Overwatch's message to the build lane.
+
+**The call (PMD-1 Q1, option A):** the text of a family thread may go to the SHADOW AI service, with names and ids stripped from what goes with it, for a coach only, with nothing stored. Reasons App Overwatch gave: the same provider already receives athletes' and parents' SHADOW messages (OD-2026-10-10-006), and Microsoft does not train on prompts without the customer's permission or instruction (lane B and review lane A, Microsoft Learn, "Data, privacy, and security for Foundry Models sold by Azure", read 2026-12-20). That is not the same as nothing being stored or seen: the same page says prompts and completions are evaluated in real time for harmful content and that abuse monitoring exists (abuse monitoring may still apply; not checked for this deployment). The server flag for the feature stays OFF until the build pull requests have passed both review lanes; App Overwatch turns it on in a release. The app's privacy notice is to be checked for a line saying messages may be processed by the AI service, and one plain line added in the PMD-1 build if it is missing. The earlier ruling that the AI's help is marked for coaches only stays.
+
+**Not ruled here:** the words the free text of a thread and the coach's note carry out (they go as written, not scrubbed); anything for a minor's or a parent's own messaging; turning the flag on.
+
+**Status:** recorded 2026-12-20 by PR.
+
+---
+
+## OD-2026-12-20-009 -- Applied rulings (App Overwatch, not Jason's words): the signed-in staging look for Release J is skipped
+
+**Provenance: APPLIED (REPORTED by App Overwatch).** This is App Overwatch's application of rulings Jason already made. It is not Jason's words and not a new ruling. The build lane has no transcript line for the Release J decision itself; what follows is App Overwatch's statement to it on 2026-12-20, and its time is not recorded here.
+
+**Applied:** the signed-in staging look that OD-2026-12-16-002 asks for before a release touching sign-in, minors' data or safety screens is skipped for Release J, under OD-2026-12-20-008 (and in line with OD-2026-12-20-005, which skipped it for Releases H and I in his own words, "Yes, skip the look" and "skip the look for Release I too").
+
+**Not ruled here:** any release after J; the other conditions of OD-2026-12-16-002 (two AI reviewers say SHIP, staging passes), which are not waived by this.
+
+**Status:** recorded 2026-12-20 by PR.
+
+---
+
+## OD-2026-12-20-008 -- "keep two": every plan and decision is validated twice (Claude from outside primary sources, ChatGPT independently), compared and reviewed; AI decides everything; Jason reviews the app in depth at the end
+
+**Provenance: PRIMARY.** Typed by Jason in App Overwatch's own session and read by script from that session's transcript (`~/.claude/projects/C--Dev/97c3ed18-453f-4a8b-b26d-8d9f56872909.jsonl`, line 36847: a human-origin user message, enqueued 2026-12-20T22:40:24.360Z, 70 seconds after App Overwatch's message about the JURISRC-1 decision). App Overwatch's note to the build lane gave the time as "about 23:00Z"; the transcript says 22:40:24Z, and that is the time recorded here. The spelling is his ("every this decide").
+
+**Jason (2026-12-20 22:40:24 UTC):** *"Ok well keep two, remember the new rule is that you and chat gpt validate and use outside primary sources compared and review, every this decide by AI, I will review the app in depth once we are finished"*
+
+**What "two" is:** the message does not say. App Overwatch reads it as the two review lanes (A and B), with no extra pair; that is its reading, not his words.
+
+**Ruling, as App Overwatch applies it:** every plan and decision is validated twice, by Claude from outside primary sources and by ChatGPT independently, then compared and reviewed; the AI decides everything; Jason reviews the app in depth when the build is finished. Two review lanes, no extra pair. It extends OD-2026-12-11-005 and OD-2026-12-20-003.
+
+**Not ruled here:** the limits OD-2026-12-11-005 keeps; which lane does which check; what "in depth" covers at his review.
+
+**Status:** recorded 2026-12-20 by PR.
 
 ---
 
