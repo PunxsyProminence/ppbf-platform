@@ -466,11 +466,46 @@ export interface RulingCAssessment {
   readonly dualCriterion: DualCriterionResult;
 }
 
+/**
+ * Refuses a dual-criterion rule that is missing or cannot mean anything
+ * (ChatGPT review F4). These are the bounds of the arithmetic, not policy:
+ * which values to use is the ratified bar's to say, and nothing here supplies
+ * one. alpha outside (0, 1) passes every tail or none; a negative or infinite
+ * shift moves the criterion lines the wrong way or off the chart; point
+ * counts must be whole and positive (immediacy averages over its first points,
+ * so none divides by zero); NAP is a proportion, so its screen lies in [0, 1].
+ */
+export function assertDualCriterionRule(rule: DualCriterionRule): void {
+  if (!rule || typeof rule !== 'object') {
+    throw new TypeError('CDC_RULE_INVALID: a dual-criterion rule is required.');
+  }
+  for (const [name, value] of [
+    ['baselinePoints', rule.baselinePoints],
+    ['afterPoints', rule.afterPoints],
+    ['immediacyFirstPoints', rule.immediacyFirstPoints],
+  ] as const) {
+    if (!Number.isInteger(value) || value < 1) {
+      throw new TypeError(`CDC_RULE_INVALID: ${name} must be a whole number of points, at least 1.`);
+    }
+  }
+  if (!Number.isFinite(rule.alpha) || rule.alpha <= 0 || rule.alpha >= 1) {
+    throw new TypeError('CDC_RULE_INVALID: alpha must be strictly between 0 and 1.');
+  }
+  if (!Number.isFinite(rule.shiftSd) || rule.shiftSd < 0) {
+    throw new TypeError('CDC_RULE_INVALID: shiftSd must be a finite number of standard deviations, not negative.');
+  }
+  if (!Number.isFinite(rule.baselineTrendScreenMaxNap) || rule.baselineTrendScreenMaxNap < 0 || rule.baselineTrendScreenMaxNap > 1) {
+    throw new TypeError('CDC_RULE_INVALID: baselineTrendScreenMaxNap is a NAP, so it must lie between 0 and 1.');
+  }
+}
+
 export function assessRulingC(
   input: { baseline: readonly number[]; treatment: readonly number[]; direction: ImprovementDirection },
   singleCasePolicy: SingleCaseDesignPolicy,
   dualCriterionRule: DualCriterionRule,
 ): RulingCAssessment {
+  // A verdict from a rule that cannot mean anything is not half of an effect.
+  assertDualCriterionRule(dualCriterionRule);
   const singleCase = assessSingleCaseDesign(input, singleCasePolicy);
   const dualCriterion = conservativeDualCriterion(input.baseline, input.treatment, input.direction, dualCriterionRule);
 

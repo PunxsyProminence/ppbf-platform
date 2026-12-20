@@ -145,6 +145,7 @@ export type { PatternInferenceReport } from './promotion';
 
 // ── Single-case design (n=1 intervention evaluation) ────────────────────────
 export {
+  assertDualCriterionRule,
   assertSingleCaseDesignPolicy,
   assessRulingC,
   assessSingleCaseDesign,

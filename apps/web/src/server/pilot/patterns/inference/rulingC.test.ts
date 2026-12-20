@@ -10,6 +10,7 @@
  */
 
 import {
+  assertDualCriterionRule,
   assessRulingC,
   assessSingleCaseDesign,
   conservativeDualCriterion,
@@ -106,6 +107,75 @@ describe('ruling C: both tests must agree', () => {
     expect(result.reasons).toEqual(['SCD_BASELINE_UNSTABLE', 'CDC_BASELINE_ALREADY_IMPROVING']);
   });
 
+  test('a baseline the exact test cannot use, and too few points for the dual criterion: too few wins, both reasons kept (review F5)', () => {
+    const improving = [1, 1, 0.5, 0.25, 0];
+    const result = assessRulingC(
+      { baseline: improving, treatment: [0, 0.25, 0, 0.25], direction: 'decrease' },
+      { ...scd, minimumTreatmentObservations: 4 },
+      cdc,
+    );
+    expect(result.singleCase.verdict).toBe('baseline_unstable');
+    expect(result.dualCriterion.verdict).toBe('too_few_points');
+    expect(result.verdict).toBe('insufficient_evidence');
+    expect(result.reasons).toEqual(['SCD_BASELINE_UNSTABLE', 'CDC_TOO_FEW_POINTS']);
+  });
+
+  test('too few points for the exact test, and a baseline already improving for the dual criterion: too few wins, both reasons kept (review F5)', () => {
+    const improving = [1, 1, 0.5, 0.25, 0];
+    const result = assessRulingC(
+      { baseline: improving, treatment: dropped, direction: 'decrease' },
+      { ...scd, minimumBaselineObservations: 6 },
+      cdc,
+    );
+    expect(result.singleCase.verdict).toBe('insufficient_evidence');
+    expect(result.dualCriterion.verdict).toBe('baseline_already_improving');
+    expect(result.verdict).toBe('insufficient_evidence');
+    expect(result.reasons).toEqual(['SCD_PHASE_TOO_SHORT', 'CDC_BASELINE_ALREADY_IMPROVING']);
+  });
+
+  test('neither test finds an effect: no effect detected, and no split is claimed (review F5)', () => {
+    const result = assessRulingC({ baseline, treatment: baseline, direction: 'decrease' }, scd, cdc);
+    expect(result.singleCase.verdict).toBe('no_effect_detected');
+    expect(result.dualCriterion.verdict).toBe('no_effect');
+    expect(result.verdict).toBe('no_effect_detected');
+    expect(result.reasons).toContain('CDC_NO_EFFECT');
+    expect(result.reasons).not.toContain('SCD_TESTS_DISAGREE');
+  });
+
+  test('a dual-criterion rule that is missing or makes no sense is refused, never scored (review F4)', () => {
+    // Reproduction: with alpha 1 every binomial tail passes, and the split in
+    // the case above would come back as an effect.
+    const split = { baseline, treatment: [0, 0.25, 0, 0.25, 0.9], direction: 'decrease' as const };
+    expect(() => assessRulingC(split, scd, { ...cdc, alpha: 1 })).toThrow(/CDC_RULE_INVALID/);
+
+    const broken: [string, unknown][] = [
+      ['missing rule', undefined],
+      ['alpha 0', { ...cdc, alpha: 0 }],
+      ['alpha not a number', { ...cdc, alpha: Number.NaN }],
+      ['negative shift', { ...cdc, shiftSd: -0.25 }],
+      ['infinite shift', { ...cdc, shiftSd: Number.POSITIVE_INFINITY }],
+      ['fractional baseline points', { ...cdc, baselinePoints: 4.5 }],
+      ['no after points', { ...cdc, afterPoints: 0 }],
+      ['no immediacy points (divides by zero)', { ...cdc, immediacyFirstPoints: 0 }],
+      ['NAP screen above 1', { ...cdc, baselineTrendScreenMaxNap: 1.5 }],
+      ['NAP screen missing', { ...cdc, baselineTrendScreenMaxNap: undefined }],
+    ];
+    for (const [label, rule] of broken) {
+      const outcome = (run: () => unknown): string => {
+        try {
+          run();
+          return 'accepted';
+        } catch (error) {
+          return /^CDC_RULE_INVALID/.test((error as Error).message) ? 'refused' : String(error);
+        }
+      };
+      expect([label, outcome(() => assertDualCriterionRule(rule as DualCriterionRule))]).toEqual([label, 'refused']);
+      expect([label, outcome(() => assessRulingC({ baseline, treatment: dropped, direction: 'decrease' }, scd, rule as DualCriterionRule))])
+        .toEqual([label, 'refused']);
+    }
+    expect(() => assertDualCriterionRule(cdc)).not.toThrow();
+  });
+
   test('on 2,000 seeded random series, an effect is claimed exactly when both tests claim one', () => {
     // A small deterministic generator, so a failure names a reproducible case.
     let state = 20261220;
@@ -135,11 +205,16 @@ describe('ruling C: both tests must agree', () => {
       const abstained = mw.verdict === 'insufficient_evidence' || mw.verdict === 'baseline_unstable'
         || dc.verdict === 'too_few_points' || dc.verdict === 'baseline_already_improving';
 
+      // The rule, stated independently of the code under test (review F5):
+      // too few points from either, then a baseline either cannot use, then
+      // an effect only when both say so.
+      const expected = mw.verdict === 'insufficient_evidence' || dc.verdict === 'too_few_points'
+        ? 'insufficient_evidence'
+        : mw.verdict === 'baseline_unstable' || dc.verdict === 'baseline_already_improving'
+          ? 'baseline_unstable'
+          : mwEffect && dcEffect ? 'effect_supported' : 'no_effect_detected';
+      expect([label, joint.verdict]).toEqual([label, expected]);
       expect([label, joint.verdict === 'effect_supported']).toEqual([label, mwEffect && dcEffect]);
-      if (abstained) {
-        expect([label, joint.verdict === 'insufficient_evidence' || joint.verdict === 'baseline_unstable'])
-          .toEqual([label, true]);
-      }
       expect([label, joint.reasons.includes('SCD_TESTS_DISAGREE')])
         .toEqual([label, !abstained && mwEffect !== dcEffect]);
 
