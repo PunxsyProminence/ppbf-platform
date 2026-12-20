@@ -16,8 +16,8 @@
  */
 
 import { deterministicKey } from '../formulas/identity';
-import { collapseToEpisodes } from './episodes';
-import { admitObservations } from './evidence';
+import { collapseToEpisodes, episodeKeyOf } from './episodes';
+import { admitObservations, scopeFailure } from './evidence';
 import type {
   BehaviourObservation,
   InterventionAdherence,
@@ -129,6 +129,40 @@ function observationExclusion(
   entry: { readonly observationId: string; readonly reason: PatternReasonCode },
 ): LessonExclusion {
   return Object.freeze({ kind: 'observation' as const, id: entry.observationId, reason: entry.reason });
+}
+
+/**
+ * Whether a fault reading was corrected (ChatGPT review F12, F13): only by a
+ * revision naming this reading's id, from the same observer, of the same
+ * moment and attempt -- same session, task, opportunity key and time. Nothing
+ * else -- another copy of the id, a revision matching some other copy, a
+ * second coach's contrary call -- can clear a fault.
+ *
+ * This is stricter than the store: a revision keeps its moment's time, but
+ * takes its session and task context from its own report
+ * (behaviourObservations.ts), and the table's guard checks only episode and
+ * observer. So a revision filed under a different session or drill clears the
+ * fault in admission but not here. That errs on the safe side: the fault still
+ * counts as regression.
+ */
+function correctedBy(fault: BehaviourObservation, readings: readonly BehaviourObservation[]): boolean {
+  return readings.some((revision) => (
+    revision !== fault
+    && revision.observationId !== fault.observationId
+    && revision.supersedesObservationId === fault.observationId
+    && typeof fault.observerAccountId === 'string'
+    && fault.observerAccountId.length > 0
+    && revision.observerAccountId === fault.observerAccountId
+    && revision.sessionId === fault.sessionId
+    && revision.taskContextKey === fault.taskContextKey
+    && (revision.opportunityKey ?? null) === (fault.opportunityKey ?? null)
+    && Date.parse(revision.observedAt) === Date.parse(fault.observedAt)
+  ));
+}
+
+/** A reading kept out of the single-case phases (M2): see OBSERVATION_OUTSIDE_PHASE. */
+function outsidePhase(reading: BehaviourObservation): LessonExclusion {
+  return Object.freeze({ kind: 'observation' as const, id: reading.observationId, reason: 'OBSERVATION_OUTSIDE_PHASE' as const });
 }
 
 /**
@@ -364,14 +398,99 @@ export function evaluateValidatedAthleteLesson(
     athleteId: input.athleteId,
     behaviourKey: input.behaviourKey,
   };
-  const postAdmission = admitObservations(scope, input.postObservations, asOf);
+  const asOfMs = Date.parse(asOf);
+  const interventionExcluded: LessonExclusion[] = [];
+  const intervention = admitIntervention(input.intervention, scope, asOfMs, interventionExcluded);
+
+  // The intervention start divides before from after, on BOTH sides (M2,
+  // SHADOW algorithm-lane reconciliation 2026-12-20; ChatGPT review A13, F3).
+  // Each reading is checked against the start BEFORE admission: before it is
+  // baseline, at or after it is treatment, the same boundary transfer uses. A
+  // reading on the wrong side for the list it came in is excluded and
+  // reported, never moved -- and because it is gone before admission, it can
+  // never supersede a reading that is in phase. (A real revision carries the
+  // moment's own time, behaviourObservations.ts, so it is always on the same
+  // side as the call it revises.) No admitted intervention, or a start nobody
+  // can place: no boundary, nothing is filtered, and the lesson is refused
+  // elsewhere (NO_INTERVENTION, or the intervention's own exclusion).
+  const boundaryMs = intervention ? Date.parse(intervention.startedAt) : Number.NaN;
+
+  // What can speak to the boundary at all (ChatGPT review F9, F10): this
+  // athlete's own readings of this behaviour, with a readable time no later
+  // than asOf, not a failed capture -- taken from BOTH lists, by timestamp,
+  // before any phase rule removes anything. Another athlete's record, or one
+  // not made yet, has no standing to change how this one is counted.
+  const visible = Number.isFinite(boundaryMs)
+    ? [...input.postObservations, ...(input.preObservations ?? [])].filter((reading) => (
+      scopeFailure(scope, reading) === null
+      && Date.parse(reading.observedAt) <= asOfMs
+      && reading.source.quality !== 'failed'
+    ))
+    : [];
+  const afterStart = (reading: BehaviourObservation): boolean => Date.parse(reading.observedAt) >= boundaryMs;
+  const bothSides = (keyOf: (reading: BehaviourObservation) => string): Set<string> => {
+    const sides = new Map<string, Set<boolean>>();
+    for (const reading of visible) {
+      const seen = sides.get(keyOf(reading)) ?? new Set<boolean>();
+      seen.add(afterStart(reading));
+      sides.set(keyOf(reading), seen);
+    }
+    return new Set([...sides].filter(([, seen]) => seen.size > 1).map(([key]) => key));
+  };
+
+  // Two versions of one reading, either side of the start (review F6).
+  // Admission refuses a second record with the same id; checked first, the
+  // phase rule would quietly drop one version and let the other through. So
+  // such an id is refused whole, as a duplicate. Identical copies share one
+  // time, never split, and are left to admission as before.
+  const splitIds = bothSides((reading) => reading.observationId);
+  // One attempt, one phase (review F2, F7, F10): an attempt read either side
+  // of the start -- in whichever list each reading came -- opens no gate. It
+  // is in neither single-case series and counts for neither transfer nor
+  // retention. It can still close one: regression reads it.
+  const straddling = bothSides(episodeKeyOf);
+  // One session, one phase (D25; review F10): see the single-case block.
+  const splitSessions = bothSides((reading) => reading.sessionId);
+
+  const phaseExcluded: LessonExclusion[] = [];
+  const inPhase = (
+    readings: readonly BehaviourObservation[],
+    belongs: (observedMs: number) => boolean,
+  ): readonly BehaviourObservation[] => {
+    if (!Number.isFinite(boundaryMs)) return readings;
+    return readings.filter((reading) => {
+      const observedMs = Date.parse(reading.observedAt);
+      // Left to admission: an unreadable time (INVALID_TIMESTAMP) and a
+      // reading made after asOf (not reported at all).
+      if (!Number.isFinite(observedMs) || observedMs > asOfMs) return true;
+      if (splitIds.has(reading.observationId)) {
+        phaseExcluded.push(Object.freeze({ kind: 'observation' as const, id: reading.observationId, reason: 'DUPLICATE_OBSERVATION_ID' as const }));
+        return false;
+      }
+      if (belongs(observedMs)) return true;
+      phaseExcluded.push(outsidePhase(reading));
+      return false;
+    });
+  };
+
+  const postAdmission = admitObservations(scope, inPhase(input.postObservations, (ms) => ms >= boundaryMs), asOf);
+  const excluded: LessonExclusion[] = [
+    ...postAdmission.excluded.map(observationExclusion),
+    ...phaseExcluded.splice(0),
+    ...interventionExcluded,
+  ];
+
+  // The baseline list, read only when a single-case comparison is asked for
+  // (its exclusions are reported with the comparison, below).
+  const preAdmission = input.singleCaseDesignPolicy && input.preObservations
+    ? admitObservations(scope, inPhase(input.preObservations, (ms) => ms < boundaryMs), asOf)
+    : null;
+
   // Counted per attempt (episodes.ts): two coaches reporting the same rep
   // after the lesson are one piece of transfer or retention, not two.
-  const postObservations = collapseToEpisodes(postAdmission.admitted).episodes;
-  const excluded: LessonExclusion[] = postAdmission.excluded.map(observationExclusion);
-
-  const asOfMs = Date.parse(asOf);
-  const intervention = admitIntervention(input.intervention, scope, asOfMs, excluded);
+  const postObservations = collapseToEpisodes(
+    postAdmission.admitted.filter((reading) => !straddling.has(episodeKeyOf(reading))),
+  ).episodes;
   const outcome = admitOutcome(input.outcome, input.intervention, intervention, asOfMs, excluded);
 
   if (!intervention) {
@@ -480,7 +599,18 @@ export function evaluateValidatedAthleteLesson(
     // the fault come back in is regression to be looked at, even when another
     // coach read the same rep the other way (episodes.ts drops that rep from
     // the counts, and nothing in a lesson would otherwise say so).
-    const regressed = postAdmission.admitted.some(
+    // Each of this athlete's own readings after the start, from either list,
+    // judged one by one (review F9, F11, F12, F13): no record-keeping -- a
+    // split id, a fault filed in the baseline list, another copy of its id --
+    // can hide that a fault came back. Only a same-observer revision of that
+    // very moment clears it (correctedBy). A revision dated before the start
+    // is not in this set, so it clears nothing. Nothing here is moved into
+    // the single-case series, and admission itself is unchanged.
+    const afterStartReadings = visible.filter(afterStart);
+    const regressionReadings = Number.isFinite(boundaryMs)
+      ? afterStartReadings.filter((reading) => !correctedBy(reading, afterStartReadings))
+      : postAdmission.admitted;
+    const regressed = regressionReadings.some(
       (observation) => observation.polarity === 'occurrence'
         && observation.taskContextKey === intervention.trainedTaskContextKey
         && Date.parse(observation.observedAt) >= regressionFromMs,
@@ -512,18 +642,39 @@ export function evaluateValidatedAthleteLesson(
         + 'A post-intervention series with no baseline is not a comparison.',
       );
     }
-    const preAdmission = admitObservations(scope, input.preObservations, asOf);
-    excluded.push(...preAdmission.excluded.map(observationExclusion));
-    const baseline = buildSessionRateSeries(collapseToEpisodes(preAdmission.admitted).episodes).map((point) => point.rate);
-    const treatment = buildSessionRateSeries(postObservations).map((point) => point.rate);
-    singleCase = assessSingleCaseDesign(
-      { baseline, treatment, direction: input.improvementDirection },
-      input.singleCaseDesignPolicy,
-    );
+    if (preAdmission) {
+      excluded.push(...preAdmission.excluded.map(observationExclusion), ...phaseExcluded.splice(0));
 
-    if (singleCase.verdict === 'insufficient_evidence') blockers.push('SCD_PHASE_TOO_SHORT');
-    if (singleCase.verdict === 'baseline_unstable') blockers.push('SCD_BASELINE_UNSTABLE');
-    if (singleCase.verdict === 'no_effect_detected') blockers.push('SCD_NO_EFFECT_DETECTED');
+      // No boundary, no comparison: singleCase stays null (see inPhase above).
+      if (Number.isFinite(boundaryMs)) {
+        // Straddling attempts (above) are in neither series, and neither is a
+        // session under way when the intervention began (D25: decided by AI
+        // on 2026-12-20 under Jason's overnight delegation, awaiting his
+        // confirmation; agreed by ChatGPT's review). The series counts one
+        // point per session (drift.ts buildSessionRateSeries), so a session
+        // with readings on both sides would be a point in each phase. Which
+        // sessions are left out is decided by time alone, never by what
+        // leaving them out does to the result -- which can go either way.
+        // Transfer, retention and regression are unchanged by this rule.
+        const oneSide = (readings: readonly BehaviourObservation[]): BehaviourObservation[] => readings.filter((reading) => {
+          if (!straddling.has(episodeKeyOf(reading)) && !splitSessions.has(reading.sessionId)) return true;
+          excluded.push(outsidePhase(reading));
+          return false;
+        });
+        const before = oneSide(preAdmission.admitted);
+        const after = oneSide(postAdmission.admitted);
+        const baseline = buildSessionRateSeries(collapseToEpisodes(before).episodes).map((point) => point.rate);
+        const treatment = buildSessionRateSeries(collapseToEpisodes(after).episodes).map((point) => point.rate);
+        singleCase = assessSingleCaseDesign(
+          { baseline, treatment, direction: input.improvementDirection },
+          input.singleCaseDesignPolicy,
+        );
+
+        if (singleCase.verdict === 'insufficient_evidence') blockers.push('SCD_PHASE_TOO_SHORT');
+        if (singleCase.verdict === 'baseline_unstable') blockers.push('SCD_BASELINE_UNSTABLE');
+        if (singleCase.verdict === 'no_effect_detected') blockers.push('SCD_NO_EFFECT_DETECTED');
+      }
+    }
   }
 
   return Object.freeze({

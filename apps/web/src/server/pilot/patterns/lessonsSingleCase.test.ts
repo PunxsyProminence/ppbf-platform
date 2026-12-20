@@ -268,3 +268,346 @@ describe('single-case design inside the lesson gate', () => {
     expect(evaluate(steadyBaseline).humanReviewRequired).toBe(true);
   });
 });
+
+describe('the intervention start divides the two phases, on both sides (M2)', () => {
+  function evaluateWith(
+    preObservations: readonly BehaviourObservation[],
+    post: readonly BehaviourObservation[] = postObservations,
+    overrides: Partial<Parameters<typeof evaluateValidatedAthleteLesson>[0]> = {},
+  ) {
+    return evaluateValidatedAthleteLesson({
+      organizationId: ORG,
+      athleteId: ATHLETE,
+      behaviourKey: BEHAVIOUR,
+      patternState: 'ESTABLISHED_IN_CONTEXT',
+      intervention,
+      outcome,
+      postObservations: post,
+      policy,
+      asOf: AS_OF,
+      preObservations,
+      singleCaseDesignPolicy: scdPolicy,
+      improvementDirection: 'decrease',
+      ...overrides,
+    });
+  }
+  const outsidePhase = (result: ReturnType<typeof evaluateWith>) => result.excluded
+    .filter((entry) => entry.reason === 'OBSERVATION_OUTSIDE_PHASE')
+    .map((entry) => entry.id)
+    .sort();
+
+  test('a "before" reading taken after the start is excluded from the baseline and reported', () => {
+    // A clean rep in the baseline list would change the comparison. (Its own
+    // session, so only the wrong-side rule is at work; one that shares a
+    // session with in-phase reps also splits that session, tested below.)
+    const late = observation('pre-late', 'session-pre-late', '2026-06-10T10:00:00.000Z', 'counterexample');
+    const clean = evaluateWith(steadyBaseline);
+    const result = evaluateWith([...steadyBaseline, late]);
+
+    expect(outsidePhase(result)).toEqual(['pre-late']);
+    expect({ ...result, excluded: [] }).toEqual({ ...clean, excluded: [] });
+  });
+
+  test('an "after" reading taken before the start is excluded from the treatment series and reported', () => {
+    // Folded into treatment session 1, this fault would put an occurrence in
+    // the "after" series and change the comparison.
+    const early = observation('post-early', 'session-post-early', '2026-05-25T10:00:00.000Z', 'occurrence', 'task-sparring');
+    const clean = evaluateWith(steadyBaseline);
+    const result = evaluateWith(steadyBaseline, [...postObservations, early]);
+
+    expect(outsidePhase(result)).toEqual(['post-early']);
+    expect({ ...result, excluded: [] }).toEqual({ ...clean, excluded: [] });
+    expect((result.singleCase as { verdict: string }).verdict).toBe('effect_supported');
+  });
+
+  test('a reading supplied in both lists counts in exactly one phase', () => {
+    const baselineRep = steadyBaseline[0];
+    const treatmentRep = postObservations[0];
+    const clean = evaluateWith(steadyBaseline);
+    const result = evaluateWith([...steadyBaseline, treatmentRep], [...postObservations, baselineRep]);
+
+    // Each is kept in the phase its own timestamp puts it in, and reported
+    // from the list it did not belong to.
+    expect(outsidePhase(result)).toEqual([baselineRep.observationId, treatmentRep.observationId].sort());
+    expect({ ...result, excluded: [] }).toEqual({ ...clean, excluded: [] });
+  });
+
+  test('a reading taken exactly at the start is treatment, not baseline', () => {
+    const atStart = observation('pre-at-start', 'session-at-start', STARTED_AT, 'counterexample');
+    const result = evaluateWith([...steadyBaseline, atStart]);
+    expect(outsidePhase(result)).toEqual(['pre-at-start']);
+  });
+
+  test('no intervention to divide the phases: no comparison is made, and the lesson is refused', () => {
+    const result = evaluateWith(steadyBaseline, postObservations, { intervention: null, outcome: null });
+    expect(result.singleCase).toBeNull();
+    expect(result.blockers).toContain('NO_INTERVENTION');
+    expect(result.eligible).toBe(false);
+  });
+
+  test('one attempt reported on both sides of the start counts in neither phase (review F2)', () => {
+    // Three sessions a side is one short of the test policy's four...
+    const pre = steadyBaseline.filter((reading) => reading.sessionId !== 'session-pre-4' && reading.sessionId !== 'session-pre-5');
+    const post = postObservations.slice(0, 3);
+    expect(evaluateWith(pre, post).blockers).toContain('SCD_PHASE_TOO_SHORT');
+    // ...and one rep, read by two coaches whose times straddle the start, must
+    // not make up the shortfall on both sides at once.
+    const shared = { sessionId: 'session-shared', taskContextKey: 'task-mitts', opportunityKey: 'rep-shared' };
+    const coachA = { ...observation('shared-a', 'session-shared', '2026-05-31T23:59:00.000Z', 'occurrence'), ...shared };
+    const coachB = {
+      ...observation('shared-b', 'session-shared', '2026-06-01T00:01:00.000Z', 'counterexample'),
+      ...shared,
+      observerAccountId: 'coach-b',
+    };
+    const result = evaluateWith([...pre, coachA], [...post, coachB]);
+
+    expect(outsidePhase(result)).toEqual(['shared-a', 'shared-b']);
+    expect(result.blockers).toContain('SCD_PHASE_TOO_SHORT');
+    expect(result.eligible).toBe(false);
+  });
+
+  test('a revision on the wrong side of the start cannot erase a fault after it (review F3)', () => {
+    const fault = { ...observation('post-fault', 'session-post-x', '2026-06-20T10:00:00.000Z', 'occurrence'), opportunityKey: 'rep-x' };
+    expect(evaluateWith(steadyBaseline, [...postObservations, fault]).blockers).toContain('POST_INTERVENTION_REGRESSION');
+
+    // Same coach, naming the fault as the call it revises, but dated before the
+    // intervention began: out of phase, so it never gets to supersede anything.
+    const misplaced = {
+      ...observation('revision-early', 'session-post-x', '2026-05-30T10:00:00.000Z', 'counterexample'),
+      opportunityKey: 'rep-x',
+      supersedesObservationId: 'post-fault',
+    };
+    const result = evaluateWith(steadyBaseline, [...postObservations, fault, misplaced]);
+
+    // The revision is out of phase; it names the fault's own rep, so that rep
+    // now has a reading either side and is left out of the comparison (F10)
+    // -- but it is never superseded, and it still shows regression.
+    expect(outsidePhase(result)).toEqual(['post-fault', 'revision-early']);
+    expect(result.excluded).not.toContainEqual(expect.objectContaining({ id: 'post-fault', reason: 'SUPERSEDED_OBSERVATION' }));
+    expect(result.blockers).toContain('POST_INTERVENTION_REGRESSION');
+    expect(result.eligible).toBe(false);
+  });
+
+  test('a revision of the same moment still corrects the call (legitimate supersession is kept)', () => {
+    // The store gives every report of a moment that moment's time
+    // (behaviourObservations.ts), so a real revision sits on the same side.
+    const fault = { ...observation('post-fault', 'session-post-x', '2026-06-20T10:00:00.000Z', 'occurrence'), opportunityKey: 'rep-x' };
+    const revision = {
+      ...observation('revision-same-moment', 'session-post-x', '2026-06-20T10:00:00.000Z', 'counterexample'),
+      opportunityKey: 'rep-x',
+      supersedesObservationId: 'post-fault',
+    };
+    const result = evaluateWith(steadyBaseline, [...postObservations, fault, revision]);
+
+    expect(outsidePhase(result)).toEqual([]);
+    expect(result.excluded).toContainEqual(expect.objectContaining({ id: 'post-fault', reason: 'SUPERSEDED_OBSERVATION' }));
+    expect(result.blockers).not.toContain('POST_INTERVENTION_REGRESSION');
+  });
+
+  test('two versions of one reading either side of the start are both refused as duplicates (review F6)', () => {
+    // Before the phase check existed, admission refused the second copy. The
+    // phase check must not quietly remove one copy and let the other through.
+    const early = observation('post-dup', 'session-post-9', '2026-05-25T10:00:00.000Z', 'occurrence');
+    const late = observation('post-dup', 'session-post-9', '2026-06-15T10:00:00.000Z', 'counterexample', 'task-sparring');
+    const clean = evaluateWith(steadyBaseline);
+    const result = evaluateWith(steadyBaseline, [...postObservations, early, late]);
+
+    expect(result.excluded.filter((entry) => entry.id === 'post-dup')).toEqual([
+      { kind: 'observation', id: 'post-dup', reason: 'DUPLICATE_OBSERVATION_ID' },
+      { kind: 'observation', id: 'post-dup', reason: 'DUPLICATE_OBSERVATION_ID' },
+    ]);
+    expect({ ...result, excluded: [] }).toEqual({ ...clean, excluded: [] });
+  });
+
+  test('an attempt left out of both phases cannot count as transfer either (review F7)', () => {
+    // Every rep after the lesson is in the trained context: no transfer.
+    const trainedOnly = postObservations.map((reading) => ({ ...reading, taskContextKey: 'task-mitts' }));
+    const without = evaluateWith(steadyBaseline, trainedOnly);
+    expect(without.transfer.distinctTaskContexts).toBe(0);
+    expect(without.blockers).toContain('NO_TRANSFER_EVIDENCE');
+
+    // One rep in an untrained context, read either side of the start.
+    const shared = { sessionId: 'session-shared', taskContextKey: 'task-sparring', opportunityKey: 'rep-shared' };
+    const coachA = { ...observation('shared-a', 'session-shared', '2026-05-31T23:59:00.000Z', 'counterexample'), ...shared };
+    const coachB = {
+      ...observation('shared-b', 'session-shared', '2026-06-01T00:01:00.000Z', 'counterexample'),
+      ...shared,
+      observerAccountId: 'coach-b',
+    };
+    const result = evaluateWith([...steadyBaseline, coachA], [...trainedOnly, coachB]);
+
+    expect(outsidePhase(result)).toEqual(['shared-a', 'shared-b']);
+    expect(result.transfer.distinctTaskContexts).toBe(0);
+    expect(result.blockers).toContain('NO_TRANSFER_EVIDENCE');
+    expect(result.eligible).toBe(false);
+  });
+
+  test('an attempt left out of both phases can still show regression', () => {
+    // Uncertain evidence cannot open a gate; counterevidence can still close one.
+    const shared = { sessionId: 'session-shared', taskContextKey: 'task-mitts', opportunityKey: 'rep-shared' };
+    const coachA = { ...observation('shared-a', 'session-shared', '2026-05-31T23:59:00.000Z', 'occurrence'), ...shared };
+    const coachB = {
+      ...observation('shared-b', 'session-shared', '2026-06-01T00:01:00.000Z', 'occurrence'),
+      ...shared,
+      observerAccountId: 'coach-b',
+    };
+    const result = evaluateWith([...steadyBaseline, coachA], [...postObservations, coachB]);
+
+    expect(outsidePhase(result)).toEqual(['shared-a', 'shared-b']);
+    expect(result.blockers).toContain('POST_INTERVENTION_REGRESSION');
+  });
+
+  test('a session under way when the intervention began counts in neither phase (D25, decided by AI, awaiting Jason)', () => {
+    const pre = steadyBaseline.filter((reading) => reading.sessionId !== 'session-pre-4' && reading.sessionId !== 'session-pre-5');
+    const post = postObservations.slice(0, 3);
+    // Two different reps of one session, one before the start and one after:
+    // the session is the unit the series counts, so it may not be a point on
+    // both sides.
+    const repBefore = { ...observation('shared-1', 'session-shared', '2026-05-31T23:00:00.000Z', 'occurrence'), opportunityKey: 'rep-1' };
+    const repAfter = { ...observation('shared-2', 'session-shared', '2026-06-01T01:00:00.000Z', 'counterexample'), opportunityKey: 'rep-2' };
+    const result = evaluateWith([...pre, repBefore], [...post, repAfter]);
+
+    expect(outsidePhase(result)).toEqual(['shared-1', 'shared-2']);
+    expect(result.blockers).toContain('SCD_PHASE_TOO_SHORT');
+    expect(result.eligible).toBe(false);
+  });
+
+  test('refusing a split id never erases the fault it carried (review F9)', () => {
+    const fault = { ...observation('post-fault', 'session-post-x', '2026-06-20T10:00:00.000Z', 'occurrence'), opportunityKey: 'rep-x' };
+    // A conflicting earlier copy of the same id: both copies are refused as
+    // duplicates, but the fault after the start still shows regression.
+    const earlierCopy = { ...fault, observedAt: '2026-05-25T10:00:00.000Z', polarity: 'counterexample' as const };
+    const conflicted = evaluateWith(steadyBaseline, [...postObservations, fault, earlierCopy]);
+    expect(conflicted.excluded.filter((entry) => entry.id === 'post-fault').map((entry) => entry.reason))
+      .toEqual(['DUPLICATE_OBSERVATION_ID', 'DUPLICATE_OBSERVATION_ID']);
+    expect(conflicted.blockers).toContain('POST_INTERVENTION_REGRESSION');
+    expect(conflicted.eligible).toBe(false);
+
+    // Another athlete's record with the same id has no standing to split it:
+    // the fault is admitted as usual and still blocks.
+    const otherAthlete = { ...earlierCopy, athleteId: 'athlete-2' };
+    const scoped = evaluateWith(steadyBaseline, [...postObservations, fault, otherAthlete]);
+    expect(scoped.excluded).not.toContainEqual(expect.objectContaining({ id: 'post-fault', reason: 'DUPLICATE_OBSERVATION_ID' }));
+    expect(scoped.blockers).toContain('POST_INTERVENTION_REGRESSION');
+  });
+
+  test('a reading filed in the wrong list still reveals a split session or attempt (review F10)', () => {
+    const pre = steadyBaseline.filter((reading) => reading.sessionId !== 'session-pre-4' && reading.sessionId !== 'session-pre-5');
+    const post = postObservations.slice(0, 3);
+    // The session's before-start rep is misfiled in the "after" list.
+    const repBefore = { ...observation('shared-1', 'session-shared', '2026-05-31T23:00:00.000Z', 'occurrence'), opportunityKey: 'rep-1' };
+    const repAfter = { ...observation('shared-2', 'session-shared', '2026-06-01T01:00:00.000Z', 'counterexample'), opportunityKey: 'rep-2' };
+    const misfiledSession = evaluateWith(pre, [...post, repBefore, repAfter]);
+    expect(misfiledSession.blockers).toContain('SCD_PHASE_TOO_SHORT');
+    expect(misfiledSession.eligible).toBe(false);
+
+    // One untrained-context rep read either side of the start, both readings
+    // filed in the "after" list: still no transfer.
+    const trainedOnly = postObservations.map((reading) => ({ ...reading, taskContextKey: 'task-mitts' }));
+    const shared = { sessionId: 'session-shared', taskContextKey: 'task-sparring', opportunityKey: 'rep-shared' };
+    const coachA = { ...observation('shared-a', 'session-shared', '2026-05-31T23:59:00.000Z', 'counterexample'), ...shared };
+    const coachB = { ...observation('shared-b', 'session-shared', '2026-06-01T00:01:00.000Z', 'counterexample'), ...shared, observerAccountId: 'coach-b' };
+    const misfiledAttempt = evaluateWith(steadyBaseline, [...trainedOnly, coachA, coachB]);
+    expect(misfiledAttempt.transfer.distinctTaskContexts).toBe(0);
+    expect(misfiledAttempt.blockers).toContain('NO_TRANSFER_EVIDENCE');
+  });
+
+  test('a fault after the start shows regression whichever list it came in (review F11)', () => {
+    // Misfiled in the baseline list, in a session of its own...
+    const ownSession = observation('late-fault', 'session-late', '2026-06-20T10:00:00.000Z', 'occurrence');
+    const alone = evaluateWith([...steadyBaseline, ownSession]);
+    expect(alone.blockers).toContain('POST_INTERVENTION_REGRESSION');
+    expect(alone.eligible).toBe(false);
+    // ...or in a baseline session it now splits: never moved into the
+    // treatment series, but never hidden from regression either.
+    const inBaselineSession = observation('late-fault', 'session-pre-5', '2026-06-20T10:00:00.000Z', 'occurrence');
+    const split = evaluateWith([...steadyBaseline, inBaselineSession]);
+    expect(split.blockers).toContain('POST_INTERVENTION_REGRESSION');
+    expect(split.eligible).toBe(false);
+  });
+
+  test('no other record can push a fault after the start out of the regression check (review F12)', () => {
+    const fault = { ...observation('post-fault', 'session-post-x', '2026-06-20T10:00:00.000Z', 'occurrence'), opportunityKey: 'rep-x' };
+    const sameIdEarlier = { ...fault, observedAt: '2026-06-10T10:00:00.000Z', polarity: 'counterexample' as const };
+    const intruders: [string, BehaviourObservation][] = [
+      ['another athlete', { ...sameIdEarlier, athleteId: 'athlete-2' }],
+      ['another organization', { ...sameIdEarlier, organizationId: 'org-2' }],
+      ['another behaviour', { ...sameIdEarlier, behaviourKey: 'other_behaviour' }],
+      ['a failed capture', { ...sameIdEarlier, source: { ...sameIdEarlier.source, quality: 'failed' } }],
+      ['a conflicting copy of the same id', sameIdEarlier],
+      // Same polarity, so no conflict to resolve: only the scope rule stops
+      // these from taking the id first.
+      ['another athlete, agreeing', { ...sameIdEarlier, polarity: 'occurrence', athleteId: 'athlete-2' }],
+      ['a failed capture, agreeing', { ...sameIdEarlier, polarity: 'occurrence', source: { ...sameIdEarlier.source, quality: 'failed' } }],
+      ['a revision of a different moment', {
+        ...observation('revision-elsewhere', 'session-post-y', '2026-06-10T10:00:00.000Z', 'counterexample'),
+        opportunityKey: 'rep-y',
+        supersedesObservationId: 'post-fault',
+      }],
+    ];
+    for (const [label, intruder] of intruders) {
+      const result = evaluateWith([...steadyBaseline, intruder], [...postObservations, fault]);
+      expect([label, result.blockers.includes('POST_INTERVENTION_REGRESSION')]).toEqual([label, true]);
+      expect([label, result.eligible]).toEqual([label, false]);
+    }
+  });
+
+  test('each fault is judged as its own reading, not by whichever copy of its id came first (review F13)', () => {
+    const fault = { ...observation('post-fault', 'session-post-x', '2026-06-20T10:00:00.000Z', 'occurrence'), opportunityKey: 'rep-x' };
+    // A same-id, same-polarity copy in an untrained context, earlier.
+    const untrainedCopy = { ...fault, taskContextKey: 'task-sparring', observedAt: '2026-06-10T10:00:00.000Z' };
+    const shadowed = evaluateWith([...steadyBaseline, untrainedCopy], [...postObservations, fault]);
+    expect(shadowed.blockers).toContain('POST_INTERVENTION_REGRESSION');
+
+    // A revision that matches a conflicting copy's moment, not the fault's.
+    const conflictingCopy = { ...fault, sessionId: 'session-post-y', opportunityKey: 'rep-y', observedAt: '2026-06-10T10:00:00.000Z', polarity: 'counterexample' as const };
+    const revisionOfCopy = {
+      ...observation('revision-of-copy', 'session-post-y', '2026-06-10T10:00:00.000Z', 'counterexample'),
+      opportunityKey: 'rep-y',
+      supersedesObservationId: 'post-fault',
+    };
+    const misaimed = evaluateWith([...steadyBaseline, conflictingCopy], [...postObservations, fault, revisionOfCopy]);
+    expect(misaimed.blockers).toContain('POST_INTERVENTION_REGRESSION');
+
+    // A second coach's contrary call is a second reading, not a correction.
+    const otherCoach = {
+      ...observation('revision-other-coach', 'session-post-x', '2026-06-20T10:00:00.000Z', 'counterexample'),
+      opportunityKey: 'rep-x',
+      supersedesObservationId: 'post-fault',
+      observerAccountId: 'coach-b',
+    };
+    expect(evaluateWith(steadyBaseline, [...postObservations, fault, otherCoach]).blockers).toContain('POST_INTERVENTION_REGRESSION');
+
+    // Same coach, same time and task, but another session's rep: not this moment.
+    const sameTimeOtherRep = {
+      ...observation('revision-other-rep', 'session-post-z', '2026-06-20T10:00:00.000Z', 'counterexample'),
+      opportunityKey: 'rep-z',
+      supersedesObservationId: 'post-fault',
+    };
+    expect(evaluateWith(steadyBaseline, [...postObservations, fault, sameTimeOtherRep]).blockers).toContain('POST_INTERVENTION_REGRESSION');
+
+    // A perfect same-moment revision, but not this athlete's record, or a
+    // failed capture: no standing to clear the fault.
+    const sameMoment = {
+      ...observation('revision-same-moment', 'session-post-x', '2026-06-20T10:00:00.000Z', 'counterexample'),
+      opportunityKey: 'rep-x',
+      supersedesObservationId: 'post-fault',
+    };
+    for (const [label, revision] of [
+      ['another athlete', { ...sameMoment, athleteId: 'athlete-2' }],
+      ['a failed capture', { ...sameMoment, source: { ...sameMoment.source, quality: 'failed' as const } }],
+    ] as const) {
+      const result = evaluateWith(steadyBaseline, [...postObservations, fault, revision]);
+      expect([label, result.blockers.includes('POST_INTERVENTION_REGRESSION')]).toEqual([label, true]);
+    }
+  });
+
+  test('a start nobody can place: no comparison is made, and the lesson is refused', () => {
+    const result = evaluateWith(steadyBaseline, postObservations, {
+      intervention: { ...intervention, startedAt: 'not a date' },
+    });
+    expect(result.singleCase).toBeNull();
+    expect(result.excluded).toContainEqual(expect.objectContaining({ kind: 'intervention', reason: 'INVALID_TIMESTAMP' }));
+    expect(result.eligible).toBe(false);
+  });
+});

@@ -239,6 +239,17 @@ export type PatternReasonCode =
   | 'EVIDENCE_STALE'
   | 'NO_RECENT_EVIDENCE'
   | 'OBSERVATION_SPAN_TOO_SHORT'
+  /**
+   * A reading that belongs to neither side of the intervention start for the
+   * list it was supplied in (M2): a "before" reading taken at or after the
+   * start, or an "after" reading taken before it -- left out before admission,
+   * so it can supersede nothing and is never moved to the other phase -- or a
+   * reading of an attempt that has readings on both sides of the start, which
+   * is left out of both single-case series and counts for neither transfer
+   * nor retention (regression still reads it), or a reading from a session
+   * with readings on both sides, left out of both single-case series only.
+   */
+  | 'OBSERVATION_OUTSIDE_PHASE'
   // --- integrity -----------------------------------------------------------
   | 'ORGANIZATION_SCOPE_MISMATCH'
   | 'ATHLETE_SCOPE_MISMATCH'
