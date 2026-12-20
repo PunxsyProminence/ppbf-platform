@@ -11,7 +11,8 @@
 
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
-import { DOSE_RANGE_NO_ACCESS, DOSE_RANGE_READ_FAILED } from '@/src/shared/coachDoseRangeLines';
+import { DOSE_RANGE_NO_ACCESS, DOSE_RANGE_READ_FAILED, doseRangeAisAdultLine, doseRangeAisYouthLine } from '@/src/shared/coachDoseRangeLines';
+import { nutritionValue } from '@/src/shared/nutritionRecoverySources';
 
 import CoachDoseRanges from './CoachDoseRanges';
 
@@ -110,6 +111,14 @@ test('the supplement is chosen ONLY from the Long Road rows that have a dose (no
   fill(form, { pick: 'Caffeine' });
   expect(within(screen.getByTestId('coach-dose-range-reference')).getAllByText(/^Australian Institute of Sport/)).toHaveLength(2);
   expect(screen.queryByText(/not advice|in range|inside|cap/i)).toBeNull();
+});
+
+test('the two AIS caffeine lines are built from the PINNED values (the same ones the athlete side uses), so the numbers cannot drift apart', () => {
+  const adult = nutritionValue('CAFFEINE_ADULT_REF')?.value as { mgAtOneTimeAtMost: number; mgPerDayAllSourcesAtMost: number };
+  const youth = nutritionValue('CAFFEINE_YOUTH_REF')?.value as { mgPerKgDayBelow: number };
+  expect(doseRangeAisAdultLine()).toBe(`Australian Institute of Sport, adults: no more than ${adult.mgPerDayAllSourcesAtMost} mg a day from all sources and no more than ${adult.mgAtOneTimeAtMost} mg at any one time.`);
+  expect(doseRangeAisYouthLine()).toBe(`Australian Institute of Sport, under 18s: advised to keep caffeine below ${youth.mgPerKgDayBelow} mg/kg a day.`);
+  expect(`${doseRangeAisAdultLine()} ${doseRangeAisYouthLine()}`).toMatch(/400 mg.*200 mg.*2\.5 mg\/kg/);
 });
 
 test('Save needs a supplement, both ends, a unit, a per and a reason; it posts all fields with the numbers as typed, then reads again and says Saved at the section level', async () => {

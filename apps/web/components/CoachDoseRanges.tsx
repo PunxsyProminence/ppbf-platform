@@ -9,8 +9,6 @@ import {
   CLEAR_DOSE_RANGE_LABEL,
   CONFIRM_CLEAR_DOSE_RANGE_LABEL,
   DOSE_RANGE_ADULT_REFERENCE_LINE,
-  DOSE_RANGE_AIS_ADULT_LINE,
-  DOSE_RANGE_AIS_YOUTH_LINE,
   DOSE_RANGE_CANCEL_LABEL,
   DOSE_RANGE_CLEARED_WORD,
   DOSE_RANGE_HEADING,
@@ -35,6 +33,8 @@ import {
   SAVE_DOSE_RANGE_LABEL,
   SET_DOSE_RANGE_LABEL,
   coachDoseRangesTitle,
+  doseRangeAisAdultLine,
+  doseRangeAisYouthLine,
   doseRangeChangedByLine,
   doseRangeReasonLine,
   doseRangeSetByLine,
@@ -148,7 +148,7 @@ function Editor({ editing, reading, chart, athleteId, onDone, onCancel }: { edit
   const inFlight = useRef(false);
   const seen = useRef<string | null | undefined>(undefined);
   const clearing = editing.mode === 'clear';
-  const chartRow = chart.state === 'ready' && pick !== '' ? chart.rows.find((row) => row.supplement === pick) ?? null : null;
+  const chartRow = chart.state === 'ready' && pick !== '' ? chart.rows.find((row) => norm(row.supplement) === norm(pick)) ?? null : null;
   const caffeine = norm(pick).includes('caffeine');
   const canSave = pick !== '' && reason.trim() !== '' && (clearing || (low.trim() !== '' && high.trim() !== '' && unit !== '' && per !== ''));
 
@@ -214,8 +214,8 @@ function Editor({ editing, reading, chart, athleteId, onDone, onCancel }: { edit
         <div className="space-y-[var(--s1)]" data-testid="coach-dose-range-reference">
           <p className="t-label">{DOSE_RANGE_ADULT_REFERENCE_LINE}</p>
           <p className="t-data">{chartRow.dosing}</p>
-          {caffeine ? <p className="t-muted">{DOSE_RANGE_AIS_ADULT_LINE}</p> : null}
-          {caffeine ? <p className="t-muted">{DOSE_RANGE_AIS_YOUTH_LINE}</p> : null}
+          {caffeine && doseRangeAisAdultLine() ? <p className="t-muted">{doseRangeAisAdultLine()}</p> : null}
+          {caffeine && doseRangeAisYouthLine() ? <p className="t-muted">{doseRangeAisYouthLine()}</p> : null}
         </div>
       ) : null}
       {clearing ? null : (

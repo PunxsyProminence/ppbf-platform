@@ -1,6 +1,8 @@
 // The words of the COACH's "Dose ranges" section for the selected athlete (NUTRI-2 N2-11a, lane S4c; docs/current/NUTRI2_PLAN.md 2.5, App Overwatch 2026-12-19: one 'Long Road dose (adult reference)' label for every
 // athlete on the coach setter). PROPOSED for Jason's staging look; one file of its own. Nothing here proposes, caps or compares a number: a range is exactly what a coach typed, and a refusal is the SERVER's own words.
 
+import { nutritionValue } from './nutritionRecoverySources';
+
 export const coachDoseRangesTitle = (name: string): string => `Dose ranges: ${name}`;
 
 export const DOSE_RANGE_HEADING = 'Dose ranges the athlete is checked against';
@@ -30,8 +32,17 @@ export const DOSE_RANGE_REASON_LABEL = 'Reason (required)';
 export const DOSE_RANGE_ADULT_REFERENCE_LINE = 'Long Road dose (adult reference). Source: LR-160';
 
 /** Caffeine only (NUTRI2_PLAN 2.5, S27: Australian Institute of Sport, paraphrased). */
-export const DOSE_RANGE_AIS_ADULT_LINE = 'Australian Institute of Sport, adults: no more than 400 mg a day from all sources and no more than 200 mg at any one time.';
-export const DOSE_RANGE_AIS_YOUTH_LINE = 'Australian Institute of Sport, under 18s: advised to keep caffeine below 2.5 mg/kg a day.';
+// The numbers come from the PINNED values (CAFFEINE_ADULT_REF, CAFFEINE_YOUTH_REF in nutritionRecoverySources.ts), the same ones the athlete side builds its lines from, so the two screens can never say different numbers;
+// null when a pinned value is missing (nothing is made up).
+export function doseRangeAisAdultLine(): string | null {
+  const value = nutritionValue('CAFFEINE_ADULT_REF')?.value as { mgAtOneTimeAtMost?: number; mgPerDayAllSourcesAtMost?: number } | undefined;
+  if (typeof value?.mgPerDayAllSourcesAtMost !== 'number' || typeof value.mgAtOneTimeAtMost !== 'number') return null;
+  return `Australian Institute of Sport, adults: no more than ${value.mgPerDayAllSourcesAtMost} mg a day from all sources and no more than ${value.mgAtOneTimeAtMost} mg at any one time.`;
+}
+export function doseRangeAisYouthLine(): string | null {
+  const value = nutritionValue('CAFFEINE_YOUTH_REF')?.value as { mgPerKgDayBelow?: number } | undefined;
+  return typeof value?.mgPerKgDayBelow === 'number' ? `Australian Institute of Sport, under 18s: advised to keep caffeine below ${value.mgPerKgDayBelow} mg/kg a day.` : null;
+}
 
 export const DOSE_RANGE_NAMES_UNAVAILABLE = 'The Long Road list could not be read, so a dose range cannot be set right now. Try again in a minute.';
 export const DOSE_RANGE_READ_FAILED = 'This could not be loaded. That is not a statement that nothing is recorded -- try again in a minute.';
