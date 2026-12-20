@@ -35,6 +35,7 @@ import {
 import { RECOVERY_SEEN_BY_CARD_LINE } from '@/src/shared/recoverySeenByLines';
 
 import AthleteSupplements from './AthleteSupplements';
+import type { OwnPlanRead } from './useOwnNutritionPlan';
 
 const TODAY = gymDayIso(new Date()) as string;
 
@@ -331,4 +332,43 @@ test('it is words only: no calorie, score, band, ready or warning word, and no c
   const view = await ready();
   fireEvent.click(screen.getByRole('button', { name: ADD_LABEL }));
   expect(view.container.textContent).not.toMatch(/calor|kcal|macro|score|band|ready|warning|limit|safe|kg of body|your weight/i);
+});
+
+// ---- Step 5: the coach-set supervision words, for an athlete not known to be an adult (NUTRI-2 N2-11a) ----
+
+const planWith = (supervision: { text: string } | null): OwnPlanRead => ({
+  state: 'ready',
+  plan: { targets: { energy_kcal_day: null, protein_g_kg_day: null, carbohydrate_g_kg_day: null, fat_g_kg_day: null, fluid_ml_day: null }, supervision },
+});
+
+test('step 5: a youth sees the coach\'s supervision words verbatim under the seen-by line; none set reads "No supervision set: ask the coach"; an adult sees neither', async () => {
+  routes([]);
+  const set = render(<AthleteSupplements isAdult={false} ownPlan={planWith({ text: 'A coach is on the floor for every round.\nNo sparring without me.' })} />);
+  await screen.findByTestId('supplements-part');
+  expect(screen.getByTestId('supervision-line').textContent).toBe('Supervision your coach set: A coach is on the floor for every round.\nNo sparring without me.');
+  const seen = set.container.querySelector('[data-seen-by-line]') as HTMLElement;
+  expect(seen.compareDocumentPosition(screen.getByTestId('supervision-line')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  set.unmount();
+  const none = render(<AthleteSupplements isAdult={false} ownPlan={planWith(null)} />);
+  await screen.findByTestId('supplements-part');
+  expect(screen.getByTestId('supervision-line').textContent).toBe('No supervision set: ask the coach');
+  none.unmount();
+  render(<AthleteSupplements isAdult ownPlan={planWith({ text: 'x' })} />);
+  await screen.findByTestId('supplements-part');
+  expect(screen.queryByTestId('supervision-line')).toBeNull();
+});
+
+test('step 5: when the plan read failed a youth is told in words; while loading, or with no plan passed, nothing', async () => {
+  routes([]);
+  const failed = render(<AthleteSupplements isAdult={false} ownPlan={{ state: 'failed' }} />);
+  await screen.findByTestId('supplements-part');
+  expect(screen.getByTestId('supervision-line').textContent).toBe('Supervision isn\'t available right now.');
+  failed.unmount();
+  const loading = render(<AthleteSupplements isAdult={false} ownPlan={{ state: 'loading' }} />);
+  await screen.findByTestId('supplements-part');
+  expect(screen.queryByTestId('supervision-line')).toBeNull();
+  loading.unmount();
+  render(<AthleteSupplements isAdult={false} />);
+  await screen.findByTestId('supplements-part');
+  expect(screen.queryByTestId('supervision-line')).toBeNull();
 });

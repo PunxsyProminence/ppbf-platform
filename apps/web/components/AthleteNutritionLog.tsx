@@ -34,6 +34,7 @@ import { RECOVERY_SEEN_BY_CARD_LINE } from '@/src/shared/recoverySeenByLines';
 import AthleteLearnMore from './AthleteLearnMore';
 import AthleteIntakeNumbers from './AthleteIntakeNumbers';
 import AthleteSupplements from './AthleteSupplements';
+import { useOwnNutritionPlan } from './useOwnNutritionPlan';
 import { useRereadOnReturn } from './useRereadOnReturn';
 
 // The athlete's "Food and supplements" card, part 1: TODAY'S FOOD AND FLUID LOG (NUTRI-1 PR 9, lane S2a; docs/current/NUTRI1_PLAN.md 4.3). Over the routes that are
@@ -228,6 +229,8 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
     }
   }, []);
   const readNow = useRereadOnReturn(readAgain);
+  // The athlete's own coach-set plan (targets beside the numbers, supervision for a youth): ONE read for the whole card, passed down.
+  const ownPlan = useOwnNutritionPlan();
 
   const today = gymDayIso(new Date());
 
@@ -243,7 +246,7 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
         <button type="button" className="btn btn--kiosk" aria-label={`${TRY_AGAIN_LABEL}: ${NUTRITION_CARD_TITLE}`} onClick={() => { setRead({ state: 'loading' }); readNow(); }}>
           {TRY_AGAIN_LABEL}
         </button>
-        <AthleteSupplements isAdult={isAdult} />
+        <AthleteSupplements isAdult={isAdult} ownPlan={ownPlan} />
         <AthleteLearnMore />
       </div>
     );
@@ -394,7 +397,7 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
           </div>
         ) : null}
         {/* The day's numbers under its words (NUTRI-2 N2-11a, plan 4.4): their own file and reads. A first row is for today only. */}
-        {today ? <AthleteIntakeNumbers key={today} loggedOn={today} isToday /> : null}
+        {today ? <AthleteIntakeNumbers key={today} loggedOn={today} isToday ownPlan={ownPlan} /> : null}
       </div>
       {earlier.length > 0 && (
         <div className="space-y-[var(--s3)]">
@@ -431,7 +434,7 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
         </div>
       )}
       {/* PART 2 of the card (NUTRI1_PLAN 4.3): its own file, its own reads. */}
-      <AthleteSupplements isAdult={isAdult} />
+      <AthleteSupplements isAdult={isAdult} ownPlan={ownPlan} />
       <AthleteLearnMore />
     </div>
   );

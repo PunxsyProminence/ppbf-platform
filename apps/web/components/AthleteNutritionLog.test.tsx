@@ -374,6 +374,28 @@ test('two taps on Save in one moment send ONE request', async () => {
   expect(posts).toHaveLength(1);
 });
 
+test('step 5: the card reads the athlete\'s own plan ONCE and passes it down: the coach\'s target beside today\'s Numbers and, for a youth, the supervision words in the Supplements part', async () => {
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') return respond(500, {});
+    const u = String(url);
+    if (u.includes('/nutrition-plan')) {
+      return respond(200, {
+        targets: { energy_kcal_day: null, protein_g_kg_day: { value_min: 1.6, value_max: 2.2, set_at: 'x' }, carbohydrate_g_kg_day: null, fat_g_kg_day: null, fluid_ml_day: null },
+        meal_plan: null, meal_plan_ended: false, meal_plan_not_started: false, sleep_target: null, supervision: { text: 'A coach is on the floor', set_at: 'x' },
+      });
+    }
+    if (u.includes('/intake-amounts')) return respond(200, { days: [], more: false });
+    if (u.includes('/supplement-doses')) return respond(200, { doses: [], long_road: null, more: false });
+    if (u.includes('/supplements')) return respond(200, { entries: [], more: false });
+    return respond(200, { days: [], more: false });
+  });
+  await ready(<AthleteNutritionLog isAdult={false} />);
+  expect((await screen.findByTestId('target-protein_g')).textContent).toBe('Your coach\'s target: 1.6–2.2 g/kg a day');
+  expect((await screen.findByTestId('supervision-line')).textContent).toBe('Supervision your coach set: A coach is on the floor');
+  const planReads = fetchMock.mock.calls.filter(([url]) => String(url).includes('/nutrition-plan')).length;
+  expect(planReads).toBe(1);
+});
+
 test('it is words only: a saved day shows its labels and the athlete\'s own text, and no calorie, score, band or colour word', async () => {
   routes([row('i-1', TODAY, { intake_before: 'Rice', tolerance_note: 'Fine' })]);
   const view = await ready(<AthleteNutritionLog isAdult={false} />);
