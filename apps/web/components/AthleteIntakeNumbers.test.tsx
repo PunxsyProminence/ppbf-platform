@@ -79,6 +79,17 @@ test('a value that is not a number goes to the server as typed, the SERVER\'s wo
   expect(box('fat_g').value).toBe('12,5');
 });
 
+test('".5" and "5." are numbers (one parse for every number box): they go as numbers, never answered with "not a number"; "1,5" still goes as typed text', async () => {
+  routes([], () => respond(200, { day: row('a-1', TODAY, { protein_g: 0.5, fat_g: 5 }) }));
+  await ready(<AthleteIntakeNumbers loggedOn={TODAY} isToday />);
+  fireEvent.change(box('protein_g'), { target: { value: '.5' } });
+  fireEvent.change(box('fat_g'), { target: { value: '5.' } });
+  fireEvent.change(box('fluid_ml'), { target: { value: '1,5' } });
+  await act(async () => { fireEvent.click(save()); });
+  await waitFor(() => expect(posts()).toHaveLength(1));
+  expect(posts()[0]).toEqual({ protein_g: 0.5, fat_g: 5, fluid_ml: '1,5' });
+});
+
 test('Fix opens the form with what was saved, sends the WHOLE day (a blank box is cleared) with corrects_amount_id, and the new row replaces the shown one', async () => {
   routes([row('a-1', TODAY, { energy_kcal: 2400, fluid_ml: 3000 })], () => respond(200, { day: row('a-2', TODAY, { energy_kcal: 2500, supersedes_amount_id: 'a-1' }) }));
   await ready(<AthleteIntakeNumbers loggedOn={TODAY} isToday />);

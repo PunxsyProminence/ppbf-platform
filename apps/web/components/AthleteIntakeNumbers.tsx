@@ -4,6 +4,7 @@ import { useCallback, useId, useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateNumeric, gymDayIso } from '@/src/lib/gymTime';
+import { typedNumberOrText } from '@/src/shared/typedNumber';
 import {
   CANCEL_LABEL,
   FIX_LABEL,
@@ -164,9 +165,8 @@ export default function AthleteIntakeNumbers({ loggedOn, isToday }: { loggedOn: 
     for (const key of NUMBER_BOX_KEYS) {
       const text = shownFields[key].trim();
       if (text === '') continue;
-      const number = Number(text);
-      // As typed: a value that is not a number goes to the server as it is, so the server's own words say so.
-      body[key] = Number.isFinite(number) && /^-?\d+(\.\d+)?$/.test(text) ? number : text;
+      // As typed: a plain decimal (".5" and "5." included) goes as a number; anything else goes as the typed text, so the server's own words say so (one parse for every number box).
+      body[key] = typedNumberOrText(text);
     }
     if (target) body.corrects_amount_id = target.amount_id;
     try {
