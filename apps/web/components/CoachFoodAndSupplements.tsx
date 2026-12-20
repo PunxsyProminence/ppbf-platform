@@ -183,7 +183,19 @@ function parseEntries(payload: unknown): { entries: Entry[]; more: boolean } | n
   return { entries, more: payload.more === true };
 }
 
-interface DoseRow { dose_id: string; use_id: string; amount: number; unit: keyof typeof COACH_DOSE_UNIT_WORDS; per: keyof typeof COACH_DOSE_PER_WORDS; split: boolean; written_by: 'athlete' | 'staff'; written_by_name: string | null; written_at: string; check: { line: string } }
+interface DoseRow { dose_id: string; use_id: string; amount: number; unit: keyof typeof COACH_DOSE_UNIT_WORDS; per: keyof typeof COACH_DOSE_PER_WORDS; split: boolean; written_by: 'athlete' | 'staff'; written_by_name: string | null; written_at: string; check: { line: string }; athlete_version: DoseWords | null }
+
+/** A dose as the athlete typed it: the four things a dose is. */
+interface DoseWords { amount: number; unit: keyof typeof COACH_DOSE_UNIT_WORDS; per: keyof typeof COACH_DOSE_PER_WORDS; split: boolean }
+
+/** The four words of a dose, or null unless every one is exactly what the route promises (a half dose is never shown). */
+function doseWordsOf(raw: Record<string, unknown>): DoseWords | null {
+  if (typeof raw.amount !== 'number' || !Number.isFinite(raw.amount) || typeof raw.split !== 'boolean') return null;
+  if (typeof raw.unit !== 'string' || !hasOwn(COACH_DOSE_UNIT_WORDS, raw.unit) || typeof raw.per !== 'string' || !hasOwn(COACH_DOSE_PER_WORDS, raw.per)) return null;
+  return { amount: raw.amount, unit: raw.unit as DoseWords['unit'], per: raw.per as DoseWords['per'], split: raw.split };
+}
+
+const coachDoseLine = (dose: DoseWords): string => `${COACH_DOSE_AMOUNT_LABEL}: ${dose.amount} ${COACH_DOSE_UNIT_WORDS[dose.unit]} ${COACH_DOSE_PER_WORDS[dose.per]}${dose.split ? `, ${COACH_SPLIT_DOSE_WORD}` : ''}`;
 
 function parseDoses(payload: unknown): Map<string, DoseRow> | null {
   if (!isRecord(payload) || !Array.isArray(payload.doses)) return null;
@@ -194,7 +206,14 @@ function parseDoses(payload: unknown): Map<string, DoseRow> | null {
     if (!isWriter(raw.written_by) || !isTime(raw.written_at) || !isRecord(raw.check) || typeof raw.check.line !== 'string' || raw.check.line === '') return null;
     const writer = readWriterName(raw);
     if (!writer.ok) return null;
-    byUse.set(raw.use_id, { dose_id: raw.dose_id, use_id: raw.use_id, amount: raw.amount, unit: raw.unit as DoseRow['unit'], per: raw.per as DoseRow['per'], split: raw.split, written_by: raw.written_by, written_by_name: writer.name, written_at: raw.written_at, check: { line: raw.check.line } });
+    // The athlete's own earlier dose behind a staff dose (plan 2.7; S2): absent or null on an older server and on every athlete dose; a wrong shape refuses the part, as a wrong amount does.
+    let version: DoseWords | null = null;
+    if (raw.athlete_version !== null && raw.athlete_version !== undefined) {
+      if (!isRecord(raw.athlete_version)) return null;
+      version = doseWordsOf(raw.athlete_version);
+      if (version === null) return null;
+    }
+    byUse.set(raw.use_id, { dose_id: raw.dose_id, use_id: raw.use_id, amount: raw.amount, unit: raw.unit as DoseRow['unit'], per: raw.per as DoseRow['per'], split: raw.split, written_by: raw.written_by, written_by_name: writer.name, written_at: raw.written_at, check: { line: raw.check.line }, athlete_version: raw.written_by === 'staff' ? version : null });
   }
   return byUse;
 }
@@ -262,6 +281,7 @@ function DayView({ day, name, athleteId, onCorrected }: { day: Day; name: string
 
 function EntryView({ entry, dose, dosesRead, name, athleteId, onCorrected }: { entry: Entry; dose: DoseRow | null; dosesRead: Read<unknown>; name: string; athleteId: string; onCorrected: () => void }) {
   const [own, setOwn] = useState(false);
+  const [ownDose, setOwnDose] = useState(false);
   const [correcting, setCorrecting] = useState(false);
   const [correctingDose, setCorrectingDose] = useState(false);
   const lines = (words: EntryWords): Array<[string, string]> => [
@@ -280,9 +300,20 @@ function EntryView({ entry, dose, dosesRead, name, athleteId, onCorrected }: { e
       {dose ? (
         <div className="space-y-[var(--s1)]" data-testid="coach-dose">
           {dose.written_by === 'staff' ? <p className="t-muted" data-testid="dose-corrected-by-a-coach">{correctedByLine(dose.written_by_name, WHEN(dose.written_at))}</p> : null}
-          <p className="t-body">{COACH_DOSE_AMOUNT_LABEL}: {dose.amount} {COACH_DOSE_UNIT_WORDS[dose.unit]} {COACH_DOSE_PER_WORDS[dose.per]}{dose.split ? `, ${COACH_SPLIT_DOSE_WORD}` : ''}</p>
+          <p className="t-body">{coachDoseLine(dose)}</p>
           <p className="t-label">{COACH_DOSE_CHECK_LABEL}</p>
           <p className="t-body" data-testid="coach-dose-check-line">{dose.check.line}</p>
+          {dose.athlete_version ? (
+            <div className="space-y-[var(--s1)]">
+              <button type="button" className="btn btn--ghost" aria-expanded={ownDose} onClick={() => setOwnDose((shown) => !shown)}>{ownDose ? hideWhatAthleteWroteLabel(name) : seeWhatAthleteWroteLabel(name)}</button>
+              {ownDose ? (
+                <div className="space-y-[var(--s1)]" data-testid="what-athlete-wrote-dose">
+                  <p className="t-label">{whatAthleteWroteHeading(name)}</p>
+                  <p className="t-body">{coachDoseLine(dose.athlete_version)}</p>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           {correctingDose ? (
             <CorrectDoseForm athleteId={athleteId} dose={dose} onDone={onCorrected} onCancel={() => setCorrectingDose(false)} />
           ) : (

@@ -19,10 +19,13 @@ import {
   DOSE_PER_WORDS,
   DOSE_UNIT_WORDS,
   FIX_DOSE_AMOUNT_LABEL,
+  HIDE_WHAT_YOU_WROTE_LABEL,
   SAVE_FAILED_LINE,
   SAVE_LABEL,
   SAVING_LABEL,
+  SEE_WHAT_YOU_WROTE_LABEL,
   SPLIT_DOSE_LABEL,
+  WHAT_YOU_WROTE_HEADING,
   aisCaffeineAdultLine,
   aisCaffeineYouthLine,
   correctedByCoachLine,
@@ -53,12 +56,32 @@ export interface Dose {
   /** When the row was written (a parseable time, or the dose is refused). */
   readonly written_at: string;
   readonly check: DoseCheck;
+  /** The athlete's own earlier dose behind a coach's correction (docs/current/NUTRI2_PLAN.md 2.7, "See what you wrote"); null when there is none, or the server sent none. It is never checked: the check judges only the dose in force. */
+  readonly athlete_version: DoseWords | null;
+}
+
+/** A dose as the athlete typed it: the four things a dose is. */
+export interface DoseWords {
+  readonly amount: number;
+  readonly unit: DoseUnitKey;
+  readonly per: DosePerKey;
+  readonly split: boolean;
 }
 
 // OWN keys only: `in` would let an inherited name ("constructor", "toString") pass as a unit or a per (lane A, ChatGPT check).
 const hasOwn = (table: object, key: string): boolean => Object.prototype.hasOwnProperty.call(table, key);
 const isUnit = (value: unknown): value is DoseUnitKey => typeof value === 'string' && hasOwn(DOSE_UNIT_WORDS, value);
 const isPer = (value: unknown): value is DosePerKey => typeof value === 'string' && hasOwn(DOSE_PER_WORDS, value);
+
+/** The four words of a dose, or null unless every one is exactly what the route promises (a half dose is never shown). */
+function wordsOf(row: Record<string, unknown>): DoseWords | null {
+  if (typeof row.amount !== 'number' || !Number.isFinite(row.amount) || !isUnit(row.unit) || !isPer(row.per) || typeof row.split !== 'boolean') return null;
+  return { amount: row.amount, unit: row.unit, per: row.per, split: row.split };
+}
+
+/** The line a dose reads as on this screen (the same words for the dose in force and for the athlete's own earlier one). */
+const doseLine = (dose: DoseWords): string =>
+  `${DOSE_AMOUNT_LABEL}: ${dose.amount} ${DOSE_UNIT_WORDS[dose.unit]} ${DOSE_PER_WORDS[dose.per].toLowerCase()}${dose.split ? `, ${SPLIT_DOSE_LABEL.toLowerCase()}` : ''}`;
 
 /** One dose from the route, or null when it is not exactly what the route promises (a dose that cannot be shown whole is never shown in part). */
 export function asDose(value: unknown): Dose | null {
@@ -71,7 +94,14 @@ export function asDose(value: unknown): Dose | null {
   if (typeof row.written_at !== 'string' || Number.isNaN(Date.parse(row.written_at))) return null;
   if (!check || typeof check !== 'object' || typeof check.line !== 'string' || check.line === '') return null;
   if (check.status !== 'inside' && check.status !== 'outside' && check.status !== 'not_checked' && check.status !== 'unavailable') return null;
-  return { dose_id: row.dose_id, use_id: row.use_id, amount: row.amount, unit: row.unit, per: row.per, split: row.split, written_by: row.written_by, written_at: row.written_at, check: { status: check.status, line: check.line } };
+  // The key is absent or null on an older server and on every dose the athlete wrote; a wrong shape refuses the dose, as a wrong amount does. Only a staff dose shows it.
+  let athleteVersion: DoseWords | null = null;
+  if (row.athlete_version !== null && row.athlete_version !== undefined) {
+    if (typeof row.athlete_version !== 'object' || Array.isArray(row.athlete_version)) return null;
+    athleteVersion = wordsOf(row.athlete_version as Record<string, unknown>);
+    if (athleteVersion === null) return null;
+  }
+  return { dose_id: row.dose_id, use_id: row.use_id, amount: row.amount, unit: row.unit, per: row.per, split: row.split, written_by: row.written_by, written_at: row.written_at, check: { status: check.status, line: check.line }, athlete_version: row.written_by === 'staff' ? athleteVersion : null };
 }
 
 const BODY = { fontSize: 'var(--t-md)' } as const;
@@ -220,8 +250,9 @@ export default function AthleteDoseAmount({ useId: entryUseId, longRoadPick, isA
 }
 
 function DoseShown({ dose }: { dose: Dose }) {
-  // A dose amount a coach wrote reads "Corrected by your coach on <date>" (plan 2.7): never as the athlete's own number, which the check then judges. There is no "See what you wrote"
-  // here yet: the dose reader returns no athlete version (a server item, as #2888 did for the entries).
+  // A dose amount a coach wrote reads "Corrected by your coach on <date>" (plan 2.7): never as the athlete's own number, which the check then judges. "See what you wrote" opens the
+  // athlete's own earlier dose when the server sent one (S2); that old dose is shown as typed and is NEVER checked.
+  const [showOwn, setShowOwn] = useState(false);
   const wroteOn = dose.written_by === 'staff' ? gymDayIso(new Date(dose.written_at)) : null;
   return (
     <div className="space-y-[var(--s2)]">
@@ -231,6 +262,19 @@ function DoseShown({ dose }: { dose: Dose }) {
       </p>
       <p className="t-label">{DOSE_CHECK_LABEL}</p>
       <p className="t-data" style={BODY} data-testid="dose-check-line">{dose.check.line}</p>
+      {dose.written_by === 'staff' && dose.athlete_version ? (
+        <div className="space-y-[var(--s2)]">
+          <button type="button" className="btn btn--kiosk btn--ghost" aria-expanded={showOwn} onClick={() => setShowOwn((shown) => !shown)}>
+            {showOwn ? HIDE_WHAT_YOU_WROTE_LABEL : SEE_WHAT_YOU_WROTE_LABEL}
+          </button>
+          {showOwn ? (
+            <div className="space-y-[var(--s2)]" data-testid="what-you-wrote-dose">
+              <h4 className="t-label">{WHAT_YOU_WROTE_HEADING}</h4>
+              <p className="t-data" style={BODY}>{doseLine(dose.athlete_version)}</p>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

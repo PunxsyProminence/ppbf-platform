@@ -132,6 +132,38 @@ test('the supplements: the stored words, the dose amount and the SERVER\'S check
   expect(within(second).getByText('Dose: Not reported')).toBeTruthy();
 });
 
+test('a dose a coach wrote carries the athlete\'s own earlier dose one press away ("See what Sam wrote"), with no check on it; a staff dose with none, and an athlete dose, show no button; a version that is not a whole dose refuses the part', async () => {
+  const version = { amount: 3.5, unit: 'g', per: 'day', split: true };
+  serve({
+    entries: ok('entries', [entry('u1'), entry('u2', { product: 'Caffeine' }), entry('u3', { product: 'Zinc' })]),
+    doses: respond(200, { doses: [
+      dose('u1', { amount: 6, written_by: 'staff', athlete_version: version }),
+      dose('u2', { amount: 2, written_by: 'staff', athlete_version: null }),
+      dose('u3', { amount: 1, athlete_version: version }),
+    ], long_road: null, more: false }),
+  });
+  await show();
+  expect(screen.getAllByRole('button', { name: 'See what Sam wrote' })).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: 'See what Sam wrote' }));
+  const own = within(screen.getByTestId('what-athlete-wrote-dose'));
+  expect(own.getByText('What Sam wrote')).toBeTruthy();
+  expect(own.getByText('Dose amount: 3.5 g per day, split dose')).toBeTruthy();
+  expect(screen.getAllByTestId('coach-dose-check-line')).toHaveLength(3);
+  fireEvent.click(screen.getByRole('button', { name: 'Hide what Sam wrote' }));
+  expect(screen.queryByTestId('what-athlete-wrote-dose')).toBeNull();
+});
+
+test('a dose version of the wrong type or shape refuses the dose part whole, and the entries still show', async () => {
+  serve({
+    entries: ok('entries', [entry('u1')]),
+    doses: respond(200, { doses: [dose('u1', { written_by: 'staff', athlete_version: {} })], long_road: null, more: false }),
+  });
+  await show();
+  expect(screen.getByTestId('coach-supplement-entry')).toBeTruthy();
+  expect(screen.queryByTestId('coach-dose')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'See what Sam wrote' })).toBeNull();
+});
+
 test('an entry a coach wrote carries the athlete\'s own earlier entry one press away', async () => {
   serve({
     entries: ok('entries', [entry('u1', {
