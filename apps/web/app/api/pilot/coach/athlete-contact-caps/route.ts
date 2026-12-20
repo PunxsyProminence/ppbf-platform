@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { type ActorIdentity, requireRole } from '@/src/server/pilot/access';
 import { getCoachDisplayNameOrNull } from '@/src/server/pilot/achievements';
+import { withoutWriterAccountIds } from '@/src/server/pilot/withoutWriterAccountIds';
 import {
   CONTACT_CAP_ROLES,
   CONTACT_STAGES,
@@ -59,7 +60,7 @@ async function withNames(organizationId: string, rows: AthleteContactCapRow[]) {
   for (const id of new Set(rows.map((row) => row.set_by_account_id))) {
     names.set(id, await getCoachDisplayNameOrNull(organizationId, id));
   }
-  return rows.map((row) => ({ ...row, set_by_name: names.get(row.set_by_account_id) ?? null }));
+  return rows.map((row) => ({ ...withoutWriterAccountIds(row), set_by_name: names.get(row.set_by_account_id) ?? null }));
 }
 
 function stageOrNull(value: unknown): ContactStage | null {
@@ -95,7 +96,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(
       {
         ok: true,
-        cap: isCapSet(current) ? current : null,
+        cap: isCapSet(history[0] ?? null) ? current : null,
         history: named,
       },
       { headers: { 'Cache-Control': 'no-store' } },

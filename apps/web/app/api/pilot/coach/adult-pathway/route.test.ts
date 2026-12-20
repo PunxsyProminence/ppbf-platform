@@ -173,6 +173,31 @@ describe('the read', () => {
     expect(mockGet).not.toHaveBeenCalled();
   });
 
+  it('no account id of a writer leaves the server: not in a read, not in the place or confirm answers', async () => {
+    mockGet.mockResolvedValue({
+      ageBasis: 'no_date_of_birth',
+      stages: STAGES,
+      current: { placement_id: 'pl-1', stage_key: 'T1', lane: 'standard', set_by_role: 'coach', set_by_account_id: 'acct-a', ended_by_account_id: null },
+      history: [{ placement_id: 'pl-0', stage_key: 'T1', lane: 'standard', set_by_account_id: 'acct-a', ended_by_account_id: 'acct-b' }],
+      checkpoints: [{ goal_key: 'footwork', confirmed_by_account_id: 'acct-b', confirmed_by_role: 'coach' }],
+      gates: [],
+    });
+    const body = await (await get('?athlete_id=ath-1')).json();
+    expect(body.current).toMatchObject({ set_by_name: 'Coach acct-a', set_by_role: 'coach' });
+    expect(body.history[0]).toMatchObject({ set_by_name: 'Coach acct-a', ended_by_name: 'Coach acct-b' });
+    expect(body.checkpoints[0]).toMatchObject({ confirmed_by_name: 'Coach acct-b', confirmed_by_role: 'coach' });
+    expect(JSON.stringify(body)).not.toMatch(/_by_account_id/);
+
+    mockPlace.mockResolvedValueOnce({ placement_id: 'pl-2', set_by_account_id: 'acct-a', set_by_role: 'coach', ended_by_account_id: null });
+    const placed = await (await post({ action: 'place', athlete_id: 'ath-1', stage_key: 'T1' })).json();
+    expect(placed.placement).toMatchObject({ placement_id: 'pl-2', set_by_role: 'coach' });
+    expect(JSON.stringify(placed)).not.toMatch(/_by_account_id/);
+
+    (confirmPathwayCheckpoint as jest.Mock).mockResolvedValueOnce({ confirmation_id: 'c-2', confirmed_by_account_id: 'acct-a' });
+    const confirmed = await (await post({ action: 'confirm', athlete_id: 'ath-1', stage_key: 'T1', goal_key: 'footwork' })).json();
+    expect(confirmed.checkpoint).toEqual({ confirmation_id: 'c-2' });
+  });
+
   it('a setter or confirmer who cannot be named reads null; the ender keeps its own rule', async () => {
     mockGet.mockResolvedValue({
       ageBasis: 'no_date_of_birth',

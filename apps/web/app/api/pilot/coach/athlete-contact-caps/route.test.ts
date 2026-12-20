@@ -116,7 +116,9 @@ describe('GET', () => {
     expect(mockHistory).toHaveBeenCalledTimes(1);
     expect(mockHistory).toHaveBeenCalledWith(actor, 'ath-1');
     const body = await response.json();
-    expect(body.cap).toEqual({ ...ROW, set_by_name: 'Coach acct-coach' });
+    const onTheWire = Object.fromEntries(Object.entries(ROW).filter(([key]) => key !== 'set_by_account_id'));
+    expect(body.cap).toEqual({ ...onTheWire, set_by_name: 'Coach acct-coach' });
+    expect(JSON.stringify(body)).not.toMatch(/_by_account_id/);
     expect(body.history).toHaveLength(1);
   });
 
@@ -164,7 +166,9 @@ describe('POST', () => {
       maxHardOpenSessionsPer7Days: 1,
       note: 'Only with Coach present',
     });
-    expect((await response.json()).cap.set_by_name).toBe('Coach acct-coach');
+    const written = await response.json();
+    expect(written.cap.set_by_name).toBe('Coach acct-coach');
+    expect(JSON.stringify(written)).not.toMatch(/_by_account_id/);
   });
 
   it('empty values clear a limit, and both empty answers cap: null', async () => {
