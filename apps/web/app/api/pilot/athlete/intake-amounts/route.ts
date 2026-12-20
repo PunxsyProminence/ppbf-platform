@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { assertActorCanAccessAthlete, requireRole } from '@/src/server/pilot/access';
-import { listIntakeAmountDays, parseIntakeAmountsBody, saveOwnIntakeAmounts } from '@/src/server/pilot/athleteIntakeAmounts';
+import { listIntakeAmountDaysWithVersions, parseIntakeAmountsBody, saveOwnIntakeAmounts } from '@/src/server/pilot/athleteIntakeAmounts';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 
@@ -34,7 +34,7 @@ async function ownAthleteId(request: NextRequest) {
 export async function GET(request: NextRequest) {
   try {
     const { principal, athleteId } = await ownAthleteId(request);
-    const list = await listIntakeAmountDays(principal.organizationId, athleteId);
+    const list = await listIntakeAmountDaysWithVersions(principal.organizationId, athleteId);
     return NextResponse.json({ days: list.days, more: list.more }, { headers: NO_STORE });
   } catch (error) {
     return jsonError(error);
