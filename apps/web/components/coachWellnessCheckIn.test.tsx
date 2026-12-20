@@ -244,6 +244,11 @@ function installFetch(
     if (url.includes('/api/pilot/coach/athlete-sleep-trend')) return jsonResponse({ items: [] });
     if (url.includes('/api/pilot/coach/athlete-competition-history')) return jsonResponse({ items: [] });
     if (url.includes('/api/pilot/coach/athlete-session-logs')) return jsonResponse({ logs: [], more: false });
+    // NUTRI-1 PR 9 / NUTRI-2 N2-11a (S4a): the selected athlete's food and supplements section reads four routes; nothing recorded here.
+    if (url.includes('/api/pilot/coach/athlete-intake-logs')) return jsonResponse({ days: [], more: false });
+    if (url.includes('/api/pilot/coach/athlete-intake-amounts')) return jsonResponse({ days: [], more: false });
+    if (url.includes('/api/pilot/coach/athlete-supplement-doses')) return jsonResponse({ doses: [], long_road: null, more: false });
+    if (url.includes('/api/pilot/coach/athlete-supplements')) return jsonResponse({ entries: [], more: false });
     if (url.includes('/api/pilot/coach/learning-days')) return jsonResponse({ from: '2026-10-05', to: '2026-10-18', check_ins: [], attempts: [], attempts_truncated: false, independent: [] });
     if (url.includes('/api/pilot/coach/athlete-attendance')) {
       const athleteId = new URL(url, 'http://localhost').searchParams.get('athlete_id') ?? '';

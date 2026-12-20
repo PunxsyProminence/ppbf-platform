@@ -6,6 +6,7 @@ import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
 
 import BoutRecordsPanel from './BoutRecordsPanel';
+import CoachFoodAndSupplements from './CoachFoodAndSupplements';
 import CoachLearningDays from './CoachLearningDays';
 import SleepTrend, { type SleepTrendItem } from './SleepTrend';
 
@@ -258,6 +259,8 @@ export function CoachAthleteHistory({ athleteId, athleteName }: { athleteId: str
       {/* READY-1 (CAP-J-013): each day's check-in answers beside what was recorded for learning. */}
       <CoachLearningDays athleteId={athleteId} athleteName={athleteName} />
       <CoachAfterTraining athleteId={athleteId} athleteName={athleteName} />
+      {/* NUTRI-1 PR 9 / NUTRI-2 N2-11a (S4a): what was logged on the food and supplements card, read only. */}
+      <CoachFoodAndSupplements athleteId={athleteId} athleteName={athleteName} />
       <CoachBoutHistory athleteId={athleteId} athleteName={athleteName} />
       <BoutRecordsPanel key={athleteId} athleteId={athleteId} athleteName={athleteName} />
     </>
