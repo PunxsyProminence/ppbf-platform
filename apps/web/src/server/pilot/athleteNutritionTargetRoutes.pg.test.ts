@@ -354,6 +354,26 @@ describe('the coach route for nutrition targets, the meal plan and the sleep tar
     expect((await get(COACH, ATHLETE_B)).body).toMatchObject({ athlete_is_minor: false });
   });
 
+  test('set_by_name on targets, the meal plan and the sleep target: a typed name reads "Coach Jordan Rivera"; a setter nobody can name reads NULL (never "Your coach")', async () => {
+    const client = await useFreshDatabase('nt_names');
+    const named = principal('coach', 'acct-name-named');
+    const unnamed = principal('coach', 'acct-name-unnamed');
+    for (const who of [named, unnamed]) await client.query(`insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, 'coach', $2, 'microsoft')`, [who.accountId, ORG]);
+    // The typed name is read only for an active membership here in a role that may carry a name; both coaches are active staff here (a write needs it); only the first has a typed name, the other has neither a typed name nor a login.
+    for (const who of [named, unnamed]) await client.query(`insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true) on conflict do nothing`, [who.accountId, ORG]);
+    await client.query(`insert into pilot.account_profiles (organization_id, account_id, staff_display_name) values ($1, $2, 'Jordan Rivera')`, [ORG, named.accountId]);
+    await setTarget(named, ATHLETE_A);
+    await setTarget(unnamed, ATHLETE_A, { kind: 'protein_g_kg_day', value_min: 1.6, value_max: 2.2 });
+    await setSleep(unnamed, ATHLETE_A);
+    for (const who of [COACH, ORG_ADMIN]) {
+      const body = (await get(who, ATHLETE_A)).body as unknown as { targets: Record<string, { set_by_name: string | null } | null>; sleep_target: { set_by_name: string | null } | null };
+      expect(body.targets.energy_kcal_day?.set_by_name).toBe('Coach Jordan Rivera');
+      expect(body.targets.protein_g_kg_day?.set_by_name).toBeNull();
+      expect(body.sleep_target?.set_by_name).toBeNull();
+      expect(JSON.stringify(body)).not.toContain('Your coach');
+    }
+  });
+
   test('refuses a body that is incomplete or wrong, and writes nothing', async () => {
     await useFreshDatabase('nt_validation');
     const bad: Array<[string, Record<string, unknown>]> = [

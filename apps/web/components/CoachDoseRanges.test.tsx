@@ -190,6 +190,28 @@ test('the section-level "Saved." is cleared by the next interaction', async () =
   expect(screen.queryByTestId('coach-dose-ranges-saved')).toBeNull();
 });
 
+test('a setter the server could not name (set_by_name null) reads "Set by a coach on <date>" in the list and the history, and "Changed by a coach" in the guard; a name of the wrong type refuses the read', async () => {
+  serve(reading([row('r-1', 'Creatine monohydrate', 3, 5, { set_by_name: null })]));
+  await show();
+  expect(within(screen.getAllByTestId('coach-dose-range-row')[0]).getByText(/^Set by a coach on /)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'History' }));
+  expect(within(screen.getByTestId('coach-dose-ranges-history')).getByText(/^Set by a coach on /)).toBeTruthy();
+  expect(screen.queryByText(/Your coach/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Change: Creatine monohydrate' }));
+  const form = within(screen.getByTestId('coach-dose-range-form'));
+  fill(form, { high: '6', reason: 'Mine' });
+  current = reading([row('r-2', 'Creatine monohydrate', 4, 6, { set_by_name: null })]);
+  await act(async () => { fireEvent.click(saveButton(form)); });
+  expect((await screen.findByTestId('coach-dose-range-changed')).textContent).toMatch(/^Changed by a coach on .*: 4–6 g a day$/);
+  expect(posts).toHaveLength(0);
+});
+
+test('a dose-range set_by_name of the wrong type refuses the read', async () => {
+  serve(reading([row('r-1', 'Caffeine', 100, 200, { set_by_name: 7 })]));
+  render(<CoachDoseRanges athleteId="ath-1" athleteName="Sam" />);
+  expect(await screen.findByText(DOSE_RANGE_READ_FAILED)).toBeTruthy();
+});
+
 test('Change opens the form filled from the STORED range (not from the Long Road) with the supplement fixed; Clear needs a reason and posts all four null', async () => {
   serve(reading([row('r-1', 'Creatine monohydrate', 3, 5)]));
   await show();

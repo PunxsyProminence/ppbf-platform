@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { type ActorIdentity, requireRole } from '@/src/server/pilot/access';
-import { getCoachDisplayName } from '@/src/server/pilot/achievements';
+import { getCoachDisplayNameOrNull } from '@/src/server/pilot/achievements';
 import {
   DOSE_PERS,
   DOSE_UNITS,
@@ -35,12 +35,13 @@ function actorOf(principal: ActorIdentity): ActorIdentity {
   return { accountId: principal.accountId, role: principal.role, organizationId: principal.organizationId, athleteId: principal.athleteId };
 }
 
-type Named = DoseRangeRow & { set_by_name: string };
+/** set_by_name is null when nobody can be named (never the floor phrase "Your coach"): the screen says "a coach" (App Overwatch 2026-12-20). */
+type Named = DoseRangeRow & { set_by_name: string | null };
 
 async function withNames(organizationId: string, rows: DoseRangeRow[]): Promise<Named[]> {
-  const names = new Map<string, string>();
-  for (const id of new Set(rows.map((row) => row.set_by_account_id))) names.set(id, (await getCoachDisplayName(organizationId, id)) ?? 'A coach');
-  return rows.map((row) => ({ ...row, set_by_name: names.get(row.set_by_account_id) ?? 'A coach' }));
+  const names = new Map<string, string | null>();
+  for (const id of new Set(rows.map((row) => row.set_by_account_id))) names.set(id, await getCoachDisplayNameOrNull(organizationId, id));
+  return rows.map((row) => ({ ...row, set_by_name: names.get(row.set_by_account_id) ?? null }));
 }
 
 function present(body: Record<string, unknown>, field: string): unknown {

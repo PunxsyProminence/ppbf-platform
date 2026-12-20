@@ -57,7 +57,7 @@ interface RangeRow {
   unit: string | null;
   per: string | null;
   reason: string;
-  set_by_name: string;
+  set_by_name: string | null;
   set_at: string;
 }
 interface Reading { ranges: RangeRow[]; history: RangeRow[]; units: string[]; pers: string[] }
@@ -76,7 +76,7 @@ const ROW = 'rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)
 
 function rangeRow(raw: unknown): RangeRow | null {
   if (!isRecord(raw) || typeof raw.range_id !== 'string' || typeof raw.long_road_pick !== 'string' || !numOrNull(raw.range_low) || !numOrNull(raw.range_high)) return null;
-  if (!textOrNull(raw.unit) || !textOrNull(raw.per) || typeof raw.reason !== 'string' || typeof raw.set_by_name !== 'string' || typeof raw.set_at !== 'string' || Number.isNaN(Date.parse(raw.set_at))) return null;
+  if (!textOrNull(raw.unit) || !textOrNull(raw.per) || typeof raw.reason !== 'string' || !(raw.set_by_name === null || typeof raw.set_by_name === 'string') || typeof raw.set_at !== 'string' || Number.isNaN(Date.parse(raw.set_at))) return null;
   return { range_id: raw.range_id, long_road_pick: raw.long_road_pick, range_low: raw.range_low, range_high: raw.range_high, unit: raw.unit, per: raw.per, reason: raw.reason, set_by_name: raw.set_by_name, set_at: raw.set_at };
 }
 function rows(raw: unknown): RangeRow[] | null {
@@ -171,7 +171,7 @@ function Editor({ editing, reading, chart, athleteId, onDone, onCancel }: { edit
       const now = newestFor(fresh.reading, pick);
       if ((now?.range_id ?? null) !== loadedId && (now?.range_id ?? null) !== seen.current) {
         seen.current = now?.range_id ?? null;
-        setChanged(doseRangeChangedByLine(now?.set_by_name ?? '', now ? WHEN(now.set_at) : '', now ? words(now) : DOSE_RANGE_CLEARED_WORD));
+        setChanged(doseRangeChangedByLine(now?.set_by_name ?? null, now ? WHEN(now.set_at) : '', now ? words(now) : DOSE_RANGE_CLEARED_WORD));
         return;
       }
       const response = await fetch(`${apiBase()}/api/pilot/coach/athlete-dose-ranges`, {

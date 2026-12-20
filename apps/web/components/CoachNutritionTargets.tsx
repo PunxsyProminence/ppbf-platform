@@ -59,9 +59,9 @@ import {
 // A target is SET only with at least one number, and CLEARED only by the explicit "Clear target" with a reason, so a blank form can never clear a target by accident. The read shows who set each row and
 // why, as the route returns it. A 403 keeps the siblings' sentence and shows no form; a failed read is never "no target set".
 
-interface TargetRow { target_id: string; kind: CoachTargetKind; value_min: number | null; value_max: number | null; reason: string | null; set_by_name: string; set_at: string }
-interface PlanRow { plan_id: string; plan_text: string | null; starts_on: string; ends_on: string | null; set_by_name: string; set_at: string }
-interface SleepRow { target_id: string; min_hours: number | null; max_hours: number | null; reason: string | null; set_by_name: string; set_at: string }
+interface TargetRow { target_id: string; kind: CoachTargetKind; value_min: number | null; value_max: number | null; reason: string | null; set_by_name: string | null; set_at: string }
+interface PlanRow { plan_id: string; plan_text: string | null; starts_on: string; ends_on: string | null; set_by_name: string | null; set_at: string }
+interface SleepRow { target_id: string; min_hours: number | null; max_hours: number | null; reason: string | null; set_by_name: string | null; set_at: string }
 interface Plan {
   targets: Record<CoachTargetKind, TargetRow | null>;
   targetHistory: TargetRow[];
@@ -78,22 +78,24 @@ const isRecord = (value: unknown): value is Record<string, unknown> => value !==
 const isTime = (value: unknown): value is string => typeof value === 'string' && !Number.isNaN(Date.parse(value));
 const isDay = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
 const numOrNull = (value: unknown): value is number | null => value === null || (typeof value === 'number' && Number.isFinite(value));
+/** The setter's name as the route sends it: a string, or null when nobody could be named (any other type refuses the row). */
+const isNameOrNull = (value: unknown): value is string | null => value === null || typeof value === 'string';
 const textOrNull = (value: unknown): value is string | null => value === null || typeof value === 'string';
 const isKind = (value: unknown): value is CoachTargetKind => typeof value === 'string' && (COACH_TARGET_KINDS as readonly string[]).includes(value);
 
 function targetRow(raw: unknown): TargetRow | null {
   if (!isRecord(raw) || typeof raw.target_id !== 'string' || !isKind(raw.kind) || !numOrNull(raw.value_min) || !numOrNull(raw.value_max)) return null;
-  if (!textOrNull(raw.reason) || typeof raw.set_by_name !== 'string' || !isTime(raw.set_at)) return null;
+  if (!textOrNull(raw.reason) || !isNameOrNull(raw.set_by_name) || !isTime(raw.set_at)) return null;
   return { target_id: raw.target_id, kind: raw.kind, value_min: raw.value_min, value_max: raw.value_max, reason: raw.reason, set_by_name: raw.set_by_name, set_at: raw.set_at };
 }
 function planRow(raw: unknown): PlanRow | null {
   if (!isRecord(raw) || typeof raw.plan_id !== 'string' || !textOrNull(raw.plan_text) || !isDay(raw.starts_on) || !(raw.ends_on === null || isDay(raw.ends_on))) return null;
-  if (typeof raw.set_by_name !== 'string' || !isTime(raw.set_at)) return null;
+  if (!isNameOrNull(raw.set_by_name) || !isTime(raw.set_at)) return null;
   return { plan_id: raw.plan_id, plan_text: raw.plan_text, starts_on: raw.starts_on, ends_on: raw.ends_on, set_by_name: raw.set_by_name, set_at: raw.set_at };
 }
 function sleepRow(raw: unknown): SleepRow | null {
   if (!isRecord(raw) || typeof raw.target_id !== 'string' || !numOrNull(raw.min_hours) || !numOrNull(raw.max_hours) || !textOrNull(raw.reason)) return null;
-  if (typeof raw.set_by_name !== 'string' || !isTime(raw.set_at)) return null;
+  if (!isNameOrNull(raw.set_by_name) || !isTime(raw.set_at)) return null;
   return { target_id: raw.target_id, min_hours: raw.min_hours, max_hours: raw.max_hours, reason: raw.reason, set_by_name: raw.set_by_name, set_at: raw.set_at };
 }
 function listOf<T>(raw: unknown, parse: (value: unknown) => T | null): T[] | null {
@@ -174,7 +176,7 @@ function usePlanRead(athleteId: string): { read: Read; reload: () => void; retry
 }
 
 /** The row in force for ONE part, as the form was filled from it and as a fresh read has it (App Overwatch 2026-12-19: no server change; re-read just before the POST). */
-interface InForce { id: string | null; name: string; at: string; words: string }
+interface InForce { id: string | null; name: string | null; at: string; words: string }
 type Guard = { loadedId: string | null; inForce: (plan: Plan) => InForce };
 
 /** One write: its own POST, the server's own words on a refusal, one request per double tap. With a guard: the athlete's rows are read again just before the POST; if the row in force for this part is not the one
@@ -238,7 +240,7 @@ const typed = (text: string): number | string | null => (text.trim() === '' ? nu
 const WHEN = (time: string): string => formatGymDateNumeric(gymDayIso(new Date(time)) ?? '') ?? '';
 const ROW = 'rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s3)] space-y-[var(--s2)]';
 
-function Provenance({ name, at, reason }: { name: string; at: string; reason: string | null }) {
+function Provenance({ name, at, reason }: { name: string | null; at: string; reason: string | null }) {
   return (
     <>
       <p className="t-muted">{setByLine(name, WHEN(at))}</p>
@@ -280,7 +282,7 @@ const targetInForce = (fresh: Plan, kind: CoachTargetKind): InForce => {
   const row = fresh.targets[kind];
   if (!row) {
     const last = fresh.targetHistory.find((candidate) => candidate.kind === kind);
-    return { id: null, name: last?.set_by_name ?? '', at: last?.set_at ?? '', words: last ? COACH_CLEARED_WORD : NO_TARGET_SET };
+    return { id: null, name: last?.set_by_name ?? null, at: last?.set_at ?? '', words: last ? COACH_CLEARED_WORD : NO_TARGET_SET };
   }
   const range = coachRangeWords(row.value_min, row.value_max);
   return { id: row.target_id, name: row.set_by_name, at: row.set_at, words: range ? `${range} ${COACH_TARGET_UNIT_WORDS[kind]}` : COACH_CLEARED_WORD };
@@ -289,13 +291,13 @@ const mealInForce = (fresh: Plan): InForce => {
   const row = fresh.mealPlan;
   if (row) return { id: row.plan_id, name: row.set_by_name, at: row.set_at, words: row.plan_text ?? COACH_WITHDRAWN_WORD };
   const last = fresh.planHistory[0];
-  return { id: null, name: last?.set_by_name ?? '', at: last?.set_at ?? '', words: last ? COACH_WITHDRAWN_WORD : NO_MEAL_PLAN };
+  return { id: null, name: last?.set_by_name ?? null, at: last?.set_at ?? '', words: last ? COACH_WITHDRAWN_WORD : NO_MEAL_PLAN };
 };
 const sleepInForce = (fresh: Plan): InForce => {
   const row = fresh.sleep;
   if (row) return { id: row.target_id, name: row.set_by_name, at: row.set_at, words: row.min_hours !== null && row.max_hours !== null ? sleepBandWords(row.min_hours, row.max_hours) : COACH_CLEARED_WORD };
   const last = fresh.sleepHistory[0];
-  return { id: null, name: last?.set_by_name ?? '', at: last?.set_at ?? '', words: last ? COACH_CLEARED_WORD : NO_SLEEP_TARGET_COACH_LINE };
+  return { id: null, name: last?.set_by_name ?? null, at: last?.set_at ?? '', words: last ? COACH_CLEARED_WORD : NO_SLEEP_TARGET_COACH_LINE };
 };
 
 function TargetItem({ kind, row, athleteId, onDone }: { kind: CoachTargetKind; row: TargetRow | null; athleteId: string; onDone: () => void }) {
