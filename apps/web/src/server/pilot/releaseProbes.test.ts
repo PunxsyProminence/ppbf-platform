@@ -44,6 +44,9 @@ describe('deploy/containerapp-probes.json', () => {
   it('is one startup check on /login, port 3000, about 100 s of room (the tenth attempt starts at 100 s), inside Azure limits', () => {
     expect(wanted).toHaveLength(1);
     expect(wanted[0]).toMatchObject({ type: 'Startup', httpGet: { path: '/login', port: 3000, scheme: 'HTTP' }, initialDelaySeconds: 10, periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 10 });
+    // The tenth (last) attempt STARTS at 10 + 9 x 10 = 100 s (about 105 s if it times out); 110 s is the round budget the formula
+    // initialDelay + period x failureThreshold gives, kept as the upper bound (docs/AI_DELIVERY_PIPELINE.md, "The startup window").
+    expect(wanted[0].initialDelaySeconds + (wanted[0].failureThreshold - 1) * wanted[0].periodSeconds).toBe(100);
     expect(wanted[0].initialDelaySeconds + wanted[0].periodSeconds * wanted[0].failureThreshold).toBe(110);
     expect(wanted[0].initialDelaySeconds).toBeLessThanOrEqual(60);
     expect(wanted[0].failureThreshold).toBeLessThanOrEqual(10);
