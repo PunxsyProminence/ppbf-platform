@@ -248,18 +248,21 @@ export default function AthleteIntakeNumbers({ loggedOn, isToday, ownPlan }: { l
       {saveError !== '' && <p className="t-data" role="alert" style={BODY}>{saveError}</p>}
       {formOpen ? (
         <div className="space-y-[var(--s3)]">
-          {winner ? (
-            <div className="space-y-[var(--s2)]" role="status" data-testid="winning-numbers">
-              <p className="t-label">{NUMBERS_WINNER_LEAD}</p>
-              <Saved key={winner.amount_id} amount={winner} targetBeside={targetBeside} />
-              <p className="t-data" style={BODY}>{NUMBERS_REPLACE_LINE}</p>
-            </div>
-          ) : null}
+          {/* An always-mounted live region: some screen readers announce a role="status" container only when its content changes after it is mounted. */}
+          <div role="status" data-testid="winning-numbers-region">
+            {winner ? (
+              <div className="space-y-[var(--s2)]" data-testid="winning-numbers">
+                <p className="t-label">{NUMBERS_WINNER_LEAD}</p>
+                <Saved key={winner.amount_id} amount={winner} targetBeside={targetBeside} />
+                <p className="t-data" style={BODY}>{NUMBERS_REPLACE_LINE}</p>
+              </div>
+            ) : null}
+          </div>
           {NUMBER_BOX_KEYS.map((key) => (
             <div key={key} className="space-y-[var(--s2)]">
               <label className="t-label block" htmlFor={`${idPrefix}-${key}`}>{NUMBER_BOX_LABELS[key]}</label>
-              <input id={`${idPrefix}-${key}`} inputMode="decimal" value={shownFields[key]} onChange={(event) => set(key, event.target.value)} className="input input--kiosk" />
-              {targetBeside(key) ? <p className="t-data" style={BODY} data-testid={`target-${key}`}>{targetBeside(key)}</p> : null}
+              <input id={`${idPrefix}-${key}`} inputMode="decimal" value={shownFields[key]} onChange={(event) => set(key, event.target.value)} aria-describedby={targetBeside(key) ? `${idPrefix}-${key}-target` : undefined} className="input input--kiosk" />
+              {targetBeside(key) ? <p id={`${idPrefix}-${key}-target`} className="t-data" style={BODY} data-testid={`target-${key}`}>{targetBeside(key)}</p> : null}
             </div>
           ))}
           <div className="flex gap-[var(--s3)]">

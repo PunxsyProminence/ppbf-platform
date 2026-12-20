@@ -246,6 +246,8 @@ const intervention: PatternIntervention = {
   decisionId: 'decision-1',
   startedAt: STARTED_AT,
   trainedTaskContextKey: 'task-mitts',
+  // Delivery recorded, as the approved bar requires (W6); a missing value blocks (M3).
+  adherence: 'delivered_as_planned',
   description: 'Recall cue on the jab return.',
 };
 
@@ -399,10 +401,38 @@ describe('lessons', () => {
     const unrecorded = evaluateLesson({ intervention: { ...intervention, adherence: 'unknown' } });
     expect(unrecorded.blockers).toContain('INTERVENTION_DELIVERY_UNRECORDED');
     expect(unrecorded.eligible).toBe(false);
-    // No adherence passed at all: the legacy path, unchanged.
+    // A recorded delivery validates (the fixture records one).
     expect(evaluateLesson().eligible).toBe(true);
-    expect(evaluateLesson({ intervention: { ...intervention, adherence: 'under_delivered' } }).blockers)
-      .not.toContain('INTERVENTION_NOT_DELIVERED');
+    // No adherence at all, or a null one, is delivery nobody recorded: it blocks
+    // exactly like "unknown" (M3; approved bar W6, requireDeliveryRecorded).
+    // There used to be a "legacy path" that let an absent value validate.
+    const { adherence: _omitted, ...withoutAdherence } = intervention;
+    void _omitted;
+    const omitted = evaluateLesson({ intervention: withoutAdherence });
+    expect(omitted.blockers).toContain('INTERVENTION_DELIVERY_UNRECORDED');
+    expect(omitted.eligible).toBe(false);
+    const nulled = evaluateLesson({ intervention: { ...intervention, adherence: null } });
+    expect(nulled.blockers).toContain('INTERVENTION_DELIVERY_UNRECORDED');
+    expect(nulled.eligible).toBe(false);
+    // Partial delivery is recorded delivery: neither refusal applies to it.
+    const partial = evaluateLesson({ intervention: { ...intervention, adherence: 'under_delivered' } });
+    expect(partial.blockers).not.toContain('INTERVENTION_NOT_DELIVERED');
+    expect(partial.blockers).not.toContain('INTERVENTION_DELIVERY_UNRECORDED');
+    // A value outside the ledger's own words is not a delivery record either
+    // (ChatGPT review F1, 2026-12-20): the type is not enforced at run time, so
+    // anything unrecognized blocks exactly like "unknown".
+    for (const garbled of ['', 'delivered', 'DELIVERED_AS_PLANNED', 'yes'] as const) {
+      const unrecognized = evaluateLesson({
+        intervention: { ...intervention, adherence: garbled as unknown as PatternIntervention['adherence'] },
+      });
+      expect([garbled, unrecognized.blockers]).toEqual([garbled, expect.arrayContaining(['INTERVENTION_DELIVERY_UNRECORDED'])]);
+      expect([garbled, unrecognized.eligible]).toEqual([garbled, false]);
+    }
+    // Each recorded delivery in the ledger's words still validates.
+    for (const recorded of ['delivered_as_planned', 'delivered_with_deviations', 'under_delivered'] as const) {
+      expect([recorded, evaluateLesson({ intervention: { ...intervention, adherence: recorded } }).blockers])
+        .toEqual([recorded, expect.not.arrayContaining(['INTERVENTION_DELIVERY_UNRECORDED', 'INTERVENTION_NOT_DELIVERED'])]);
+    }
   });
 
   test('two coaches reporting one retained rep are one piece of retention', () => {

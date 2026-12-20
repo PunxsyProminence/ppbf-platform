@@ -16,11 +16,11 @@ describe('asOwnPlan', () => {
   });
   it('no supervision is null', () => {
     expect(asOwnPlan(body())?.supervision).toBeNull();
-    expect(asOwnPlan({ targets: TARGETS })?.supervision).toBeNull();
   });
   it.each([
     ['no body', null],
     ['no targets', { supervision: null }],
+    ['no supervision key at all (the route always sends it; a body without it is not the plan, so it is never read as "no supervision set")', { targets: TARGETS }],
     ['a kind missing', { targets: { ...TARGETS, fat_g_kg_day: undefined } }],
     ['a target that is not an object', { targets: { ...TARGETS, energy_kcal_day: 5 } }],
     ['a target value that is text', { targets: { ...TARGETS, energy_kcal_day: { value_min: '2200', value_max: null } } }],

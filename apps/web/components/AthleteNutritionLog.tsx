@@ -358,13 +358,16 @@ export default function AthleteNutritionLog({ isAdult, isAdultKnown = true }: { 
   const setField = (key: keyof Fields, value: string) => setFields((current) => ({ ...current, [key]: value }));
   const form = (
     <div className="space-y-[var(--s4)]">
-      {winnerDay ? (
-        <div className="space-y-[var(--s2)]" role="status" data-testid="winning-day">
-          <p className="t-label">{WINNER_LEAD}</p>
-          <SavedDay key={winnerDay.intake_id} day={winnerDay} />
-          <p className="t-data">{WINNER_REPLACE_LINE}</p>
-        </div>
-      ) : null}
+      {/* An always-mounted live region: some screen readers announce a role="status" container only when its content changes after it is mounted. */}
+      <div role="status" data-testid="winning-day-region">
+        {winnerDay ? (
+          <div className="space-y-[var(--s2)]" data-testid="winning-day">
+            <p className="t-label">{WINNER_LEAD}</p>
+            <SavedDay key={winnerDay.intake_id} day={winnerDay} />
+            <p className="t-data">{WINNER_REPLACE_LINE}</p>
+          </div>
+        ) : null}
+      </div>
       {INTAKE_BOX_KEYS.map((key) => (
         <div key={key} className="space-y-[var(--s2)]">
           <label className="t-label block" htmlFor={`${idPrefix}-${key}`}>{INTAKE_BOX_LABELS[key]}</label>
@@ -390,7 +393,7 @@ export default function AthleteNutritionLog({ isAdult, isAdultKnown = true }: { 
           className="input input--kiosk"
         />
         <p style={{ fontSize: 'var(--t-md)', color: 'var(--bone-400)' }}>{fields.body_mass_coach_note.length}/{INTAKE_COACH_NOTE_MAX}</p>
-        {!isAdult ? <p className="t-data" data-seen-by-line="body_mass_note">{RECOVERY_SEEN_BY_CARD_LINE}</p> : null}
+        {!isAdult && isAdultKnown ? <p className="t-data" data-seen-by-line="body_mass_note">{RECOVERY_SEEN_BY_CARD_LINE}</p> : null}
       </div>
       <div className="flex gap-[var(--s3)]">
         <button type="button" onClick={() => void save()} disabled={saving || awaitingWinner} className="btn btn--kiosk disabled:opacity-50 disabled:grayscale">
@@ -410,7 +413,7 @@ export default function AthleteNutritionLog({ isAdult, isAdultKnown = true }: { 
       <h3 className="t-label">{NUTRITION_CARD_TITLE}</h3>
       <div className="space-y-[var(--s4)]">
         <h4 className="t-label">{FOOD_LOG_HEADING}</h4>
-        {!isAdult ? <p className="t-data" data-seen-by-line="food_log">{RECOVERY_SEEN_BY_CARD_LINE}</p> : null}
+        {!isAdult && isAdultKnown ? <p className="t-data" data-seen-by-line="food_log">{RECOVERY_SEEN_BY_CARD_LINE}</p> : null}
         {savedLine !== '' && <p className="t-data" role="status">{savedLine}</p>}
         {/* At card level, not inside the form: a refusal's words must stay readable when the re-read changes which form (or saved day) shows. */}
         {saveError !== '' && <p className="t-data" role="alert">{saveError}</p>}

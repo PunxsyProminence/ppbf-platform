@@ -468,16 +468,19 @@ export default function AthleteSupplements({ isAdult, isAdultKnown = true, ownPl
 
   const form = fields ? (
     <div className="space-y-[var(--s4)]" data-testid="supplement-form">
-      {winnerEntry ? (
-        <div className="space-y-[var(--s2)]" role="status" data-testid="winning-entry">
-          <p className="t-label">{WINNER_LEAD}</p>
-          {winnerEntry.written_by === 'staff' ? (
-            <p className="t-label" data-testid="corrected-by-coach">{correctedByCoachLine(dateLine(gymDayIso(new Date(winnerEntry.written_at)) ?? ''))}</p>
-          ) : null}
-          <Words words={winnerEntry} chart={chart} />
-          <p className="t-data">{WINNER_REPLACE_LINE}</p>
-        </div>
-      ) : null}
+      {/* An always-mounted live region: some screen readers announce a role="status" container only when its content changes after it is mounted. */}
+      <div role="status" data-testid="winning-entry-region">
+        {winnerEntry ? (
+          <div className="space-y-[var(--s2)]" data-testid="winning-entry">
+            <p className="t-label">{WINNER_LEAD}</p>
+            {winnerEntry.written_by === 'staff' ? (
+              <p className="t-label" data-testid="corrected-by-coach">{correctedByCoachLine(dateLine(gymDayIso(new Date(winnerEntry.written_at)) ?? ''))}</p>
+            ) : null}
+            <Words words={winnerEntry} chart={chart} />
+            <p className="t-data">{WINNER_REPLACE_LINE}</p>
+          </div>
+        ) : null}
+      </div>
       {chart.state === 'ready' && rows.length > 0 ? (
         <div className="space-y-[var(--s2)]">
           <label className="t-label block" htmlFor={`${idPrefix}-pick`}>{PICK_LABEL}</label>
@@ -543,7 +546,7 @@ export default function AthleteSupplements({ isAdult, isAdultKnown = true, ownPl
       <h4 className="t-label">{SUPPLEMENTS_HEADING}</h4>
       {/* The same "who can see this" line as the food log, once above this part, for an athlete not known to be an adult (App Overwatch 2026-12-19: NUTRI1_PLAN's role table gives a
           linked parent read access to a youth's entries, supplements included). The parent route (PR 10) is not built yet, so today it names more readers than can see: the safe side. */}
-      {!isAdult ? <p className="t-data" data-seen-by-line="supplements">{RECOVERY_SEEN_BY_CARD_LINE}</p> : null}
+      {!isAdult && isAdultKnown ? <p className="t-data" data-seen-by-line="supplements">{RECOVERY_SEEN_BY_CARD_LINE}</p> : null}
       {/* The coach-set supervision words, for an athlete not known to be an adult only (NUTRI2 2.5: the minor's area), from the athlete's own plan read; verbatim. Failed = said in words, never silence. */}
       {!isAdult && isAdultKnown && ownPlan && ownPlan.state === 'ready' ? (
         <p className="t-data whitespace-pre-wrap" data-testid="supervision-line">

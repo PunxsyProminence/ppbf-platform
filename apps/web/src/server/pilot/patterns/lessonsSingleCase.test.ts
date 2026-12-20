@@ -57,6 +57,8 @@ const intervention: PatternIntervention = {
   decisionId: 'decision-1',
   startedAt: STARTED_AT,
   trainedTaskContextKey: 'task-mitts',
+  // Delivery recorded, as the approved bar requires (W6); a missing value blocks (M3).
+  adherence: 'delivered_as_planned',
   description: 'Recall cue on the jab return, mitt work, three sessions per week.',
 };
 

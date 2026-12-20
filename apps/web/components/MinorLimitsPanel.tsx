@@ -57,7 +57,7 @@ interface LimitRow {
   value_number: number | null;
   value_text: string | null;
   note: string;
-  set_by_name: string;
+  set_by_name: string | null;
   set_at: string;
 }
 
@@ -79,6 +79,13 @@ function isLimitType(value: unknown): value is LimitType {
   return typeof value === 'string' && (LIMIT_TYPES as readonly string[]).includes(value);
 }
 
+/** The writer's name: a non-empty string is the name; null, absent or blank means the
+ *  server could not name them, so the screen says "a coach". Any other type is a
+ *  malformed row (the parser refuses it); a string is never matched against a phrase. */
+function writerName(value: string | null | undefined): string {
+  return typeof value === 'string' && value.trim() !== '' ? value : 'a coach';
+}
+
 function isLimitRow(value: unknown): value is LimitRow {
   if (!value || typeof value !== 'object') return false;
   const row = value as Record<string, unknown>;
@@ -87,7 +94,7 @@ function isLimitRow(value: unknown): value is LimitRow {
     && (row.value_number === null || typeof row.value_number === 'number')
     && (row.value_text === null || typeof row.value_text === 'string')
     && typeof row.note === 'string'
-    && typeof row.set_by_name === 'string'
+    && (row.set_by_name === undefined || row.set_by_name === null || typeof row.set_by_name === 'string')
     && typeof row.set_at === 'string';
 }
 
@@ -424,7 +431,7 @@ export default function MinorLimitsPanel({ athleteId, athleteName, openAtStart =
                         {check?.retry ? <p className="t-body">As last read, before your save:</p> : null}
                         <p className="t-body font-semibold">{describeLimit(row)}</p>
                         {row.note ? <p className="t-body mt-[var(--s1)]">Reason: {row.note}</p> : null}
-                        <p className="t-data mt-[var(--s1)]">Set by {row.set_by_name} on {formatGymDateNumeric(row.set_at)}</p>
+                        <p className="t-data mt-[var(--s1)]">Set by {writerName(row.set_by_name)} on {formatGymDateNumeric(row.set_at)}</p>
                       </>
                     ) : check?.retry ? (
                       <p className="t-body">When last read, before your save, no limit was set.</p>
@@ -506,7 +513,7 @@ export default function MinorLimitsPanel({ athleteId, athleteName, openAtStart =
                   <ul className="mt-[var(--s2)] space-y-[var(--s1)]">
                     {reading.history.map((item) => (
                       <li key={item.limit_id} className="t-data">
-                        {formatGymDateNumeric(item.set_at)} · {item.set_by_name} · {describeLimit(item)}{item.note ? ` · ${item.note}` : ''}
+                        {formatGymDateNumeric(item.set_at)} · {writerName(item.set_by_name)} · {describeLimit(item)}{item.note ? ` · ${item.note}` : ''}
                       </li>
                     ))}
                   </ul>
