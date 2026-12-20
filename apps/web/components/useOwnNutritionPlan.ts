@@ -40,6 +40,8 @@ export function asOwnPlan(payload: unknown): OwnPlan | null {
     if (!isNumberOrNull(valueMin) || !isNumberOrNull(valueMax)) return null;
     targets[kind] = { value_min: valueMin, value_max: valueMax };
   }
+  // The route always sends the key: a response without it is not the plan, so the whole read fails rather than reading as "no supervision set".
+  if (!('supervision' in body)) return null;
   const rawSupervision = body.supervision;
   let supervision: OwnPlan['supervision'] = null;
   if (rawSupervision !== null && rawSupervision !== undefined) {

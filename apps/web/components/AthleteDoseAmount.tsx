@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateNumeric, gymDayIso } from '@/src/lib/gymTime';
@@ -107,6 +107,9 @@ export default function AthleteDoseAmount({ useId: entryUseId, longRoadPick, isA
   // After a 409 (the dose was saved meanwhile) the SAVED dose is shown before the next Save and Save waits until it has changed on screen (App Overwatch 2026-12-19: Save must not go out until the athlete has seen the winner).
   const [conflictFrom, setConflictFrom] = useState<string | null>(null);
   const [conflictTick, setConflictTick] = useState(0);
+  // The LATEST finished-read count, kept in a ref: a read that finishes between the Save click and the 409's answer must not be taken as the re-read the 409 asked for (#2902 nit).
+  const latestTick = useRef(readTick);
+  useEffect(() => { latestTick.current = readTick; });
   const inFlight = useRef(false);
   const idPrefix = useId();
   // The wait ends when the dose on screen is a different one, or when the re-read asked for at the 409 has finished (even if it failed or found the same dose): Save is never held until Cancel.
@@ -151,7 +154,7 @@ export default function AthleteDoseAmount({ useId: entryUseId, longRoadPick, isA
       } else {
         if (response.status === 409) {
           setConflictFrom(dose?.dose_id ?? 'none');
-          setConflictTick(readTick);
+          setConflictTick(latestTick.current);
         }
         onRefused(typeof payload?.error === 'string' && payload.error !== '' ? payload.error : SAVE_FAILED_LINE, response.status === 409);
       }
@@ -166,14 +169,11 @@ export default function AthleteDoseAmount({ useId: entryUseId, longRoadPick, isA
   const ais = isCaffeine(longRoadPick) ? caffeineLine(isAdult) : null;
   return (
     <div className="space-y-[var(--s2)]" data-testid="dose-amount">
-      {open && winnerShown && dose ? (
-        <div className="space-y-[var(--s1)]" role="status" data-testid="dose-saved-now-block">
-          <p className="t-label" data-testid="dose-saved-now">{DOSE_WINNER_LEAD}</p>
-          <DoseShown dose={dose} />
-        </div>
-      ) : dose ? (
-        <DoseShown dose={dose} />
-      ) : null}
+      {/* An always-mounted live region holding the dose in force: when a 409 brings in the winner it is announced with its lead. */}
+      <div className="space-y-[var(--s1)]" role="status" data-testid="dose-saved-now-block">
+        {open && winnerShown && dose ? <p className="t-label" data-testid="dose-saved-now">{DOSE_WINNER_LEAD}</p> : null}
+        {dose ? <DoseShown dose={dose} /> : null}
+      </div>
       {ais ? (
         <div className="space-y-[var(--s1)]" data-testid="ais-caffeine">
           <p className="t-data" style={BODY}>{ais}</p>
