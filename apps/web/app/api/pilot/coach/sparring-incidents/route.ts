@@ -6,6 +6,7 @@ import { gymToday } from '@/src/server/pilot/competenceCohorts';
 import { ForbiddenError, NotFoundError, ValidationError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import { parseDay } from '@/src/server/pilot/medicalRestrictions';
+import { withoutIncidentAccountIds } from '@/src/server/pilot/withoutIncidentAccountIds';
 import {
   BODY_AREAS,
   type BodyArea,
@@ -102,13 +103,13 @@ function optionalDay(value: unknown, field: string): string | undefined {
   return value === undefined || value === null ? undefined : parseDay(value, field);
 }
 
-/** The row with what staff read from it: days lost, whose days they are, and its notes. */
+/** The row with what staff read from it: days lost, whose days they are, and its notes. What is SENT has no staff account id (recorded, voided, or any later step recorded by). */
 function withReadings<T extends Pick<SparringIncidentRow, 'time_loss_from' | 'fully_available_on' | 'voided_at' | 'involved' | 'incident_type'>>(
   row: T,
   today: string,
 ) {
   return {
-    ...row,
+    ...withoutIncidentAccountIds(row),
     days_lost: readDaysLost(row, today),
     days_lost_count_against: daysLostCountAgainst(row),
     notes: notesForIncident(row.incident_type),
