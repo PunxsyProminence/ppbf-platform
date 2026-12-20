@@ -244,6 +244,14 @@ function installFetch(
     if (url.includes('/api/pilot/coach/athlete-sleep-trend')) return jsonResponse({ items: [] });
     if (url.includes('/api/pilot/coach/athlete-competition-history')) return jsonResponse({ items: [] });
     if (url.includes('/api/pilot/coach/athlete-session-logs')) return jsonResponse({ logs: [], more: false });
+    // NUTRI-2 N2-11a (S4b): the selected athlete's targets and meal plan section reads one route; nothing set here.
+    if (url.includes('/api/pilot/coach/athlete-nutrition-targets')) {
+      return jsonResponse({
+        ok: true, athlete_is_minor: false, target_kinds: [], target_methods: [],
+        targets: { energy_kcal_day: null, protein_g_kg_day: null, carbohydrate_g_kg_day: null, fat_g_kg_day: null, fluid_ml_day: null },
+        target_history: [], meal_plan: null, meal_plan_ended: false, meal_plan_not_started: false, meal_plan_history: [], sleep_target: null, sleep_target_history: [],
+      });
+    }
     if (url.includes('/api/pilot/coach/learning-days')) return jsonResponse({ from: '2026-10-05', to: '2026-10-18', check_ins: [], attempts: [], attempts_truncated: false, independent: [] });
     if (url.includes('/api/pilot/coach/athlete-attendance')) {
       const athleteId = new URL(url, 'http://localhost').searchParams.get('athlete_id') ?? '';

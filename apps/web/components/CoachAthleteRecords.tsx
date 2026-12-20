@@ -7,6 +7,7 @@ import { formatCalendarDay } from '@/lib/calendarDay';
 
 import BoutRecordsPanel from './BoutRecordsPanel';
 import CoachLearningDays from './CoachLearningDays';
+import CoachNutritionTargets from './CoachNutritionTargets';
 import SleepTrend, { type SleepTrendItem } from './SleepTrend';
 
 // The views of ONE athlete the coach has deliberately selected in
@@ -259,6 +260,8 @@ export function CoachAthleteHistory({ athleteId, athleteName }: { athleteId: str
       <CoachLearningDays athleteId={athleteId} athleteName={athleteName} />
       <CoachAfterTraining athleteId={athleteId} athleteName={athleteName} />
       <CoachBoutHistory athleteId={athleteId} athleteName={athleteName} />
+      {/* NUTRI-2 N2-11a (S4b): the athlete's targets, meal plan and sleep target: what a coach set, and the forms to set them. */}
+      <CoachNutritionTargets athleteId={athleteId} athleteName={athleteName} />
       <BoutRecordsPanel key={athleteId} athleteId={athleteId} athleteName={athleteName} />
     </>
   );
