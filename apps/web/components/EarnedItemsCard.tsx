@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 import { formatCalendarDay } from '@/lib/calendarDay';
 import { formatGymDateShort } from '@/src/lib/gymTime';
 import type { AdultCardPart, AdultEarnedItems } from '@/src/server/pilot/adultEarnedItems';
+import type { EarnedItemKind, LockerFinish } from '@/src/server/pilot/earnedChoices';
 import { milestoneByKey, recognitionPhrase } from '@/src/shared/achievementPaths';
 import {
   RecognitionReadError,
@@ -35,8 +36,14 @@ import {
  * to hear. "Why it matters" on a goal is drawn when the server sent it, and the
  * server sends it only to the athlete and the coach (OD-2026-10-12-011).
  *
- * FLOOR MINIMUMS. No text under --t-md (19.1px). The card has no control; the
- * page around it carries the 55px taps.
+ * FLOOR MINIMUMS. No text under --t-md (19.1px); every control is a 55px tap.
+ *
+ * THE LOCKER'S CHOICES (FC-2c; plan section 7; App Overwatch comments
+ * 7896013464 and 7896095822 on PR 2408). Every reader sees each item out or in
+ * the bag, the finish and the pin, the same way. Only the athlete's own page
+ * passes `choices`, which draws the controls; the coach's and guardian's pages
+ * pass none. The finishes are drawn by name, in name order, never in the order
+ * they unlock: they look equal.
  */
 
 /** The page's name and path segment, held here once. Jason named it "Locker" (App Overwatch on PR 2415, 2026-12-04). */
@@ -54,18 +61,23 @@ export const ADULT_EARNED_PAGE_SLUG = 'earned';
 
 export type EarnedAudience = 'athlete' | 'family';
 
+/** Out on the Locker, or in the bag (FC-2b). No stored choice is out (call (b)). */
+interface Chosen {
+  out?: boolean;
+}
+
 export interface EarnedItemsPayload {
   /** The athlete these were read for; the route always sends it. Without it, "Show older" is not offered. */
   athlete_id?: string;
-  session_seals: ReadonlyArray<{ sessions: number; earned_on: string }>;
-  milestones: ReadonlyArray<{
+  session_seals: ReadonlyArray<{ sessions: number; earned_on: string } & Chosen>;
+  milestones: ReadonlyArray<Chosen & {
     milestone_key: string;
     awarded_by_role: string;
     coach_display_name: string | null;
     note: string;
     awarded_at: string;
   }>;
-  recognitions: ReadonlyArray<{
+  recognitions: ReadonlyArray<Chosen & {
     recognition_id: string;
     coach_display_name: string;
     kind: string;
@@ -75,13 +87,50 @@ export interface EarnedItemsPayload {
   recognitions_capped: boolean;
   /** Where "Show older" starts (the recognition route's `before_` pair); null when nothing is older. */
   recognitions_next?: RecognitionCursor | null;
-  goals_reached: ReadonlyArray<{ goal_id: string; title: string; reached_at: string; why_it_matters?: string }>;
-  one_percent_club: ReadonlyArray<{
+  goals_reached: ReadonlyArray<{ goal_id: string; title: string; reached_at: string; why_it_matters?: string } & Chosen>;
+  one_percent_club: ReadonlyArray<Chosen & {
     nomination_id: string;
     source: string;
     milestone_key: string | null;
     decided_at: string | null;
   }>;
+  /** FC-2b: the finish shown, the unlocked finishes only, whether the chosen one waits for its award, the pin. */
+  finish?: LockerFinish;
+  finishes_unlocked?: ReadonlyArray<LockerFinish>;
+  finish_waiting?: boolean;
+  pinned_goal?: PinnableGoal | null;
+}
+
+/** One of the athlete's own-words goals, as the pin carries it: its words and whether it is reached. */
+export interface PinnableGoal {
+  goal_id: string;
+  title: string;
+  reached: boolean;
+}
+
+/** What the athlete's own page hands the card to draw its controls (FC-2c). */
+export interface LockerChoiceControls {
+  /** The athlete's own-words goals, reached or not; null while they are not read. */
+  readonly pinnable: ReadonlyArray<PinnableGoal> | null;
+  readonly onItem: (kind: EarnedItemKind, key: string, out: boolean) => void;
+  readonly onFinish: (finish: LockerFinish) => void;
+  readonly onPin: (goalId: string | null) => void;
+}
+
+/** The finishes by name. PROPOSED wording. */
+export const FINISH_NAMES: Readonly<Record<LockerFinish, string>> = { plank: 'Plank', canvas: 'Canvas', hide: 'Hide', brass: 'Brass' };
+
+/** One item's choice, by its kind and its own key (FC-2b's), in a new payload. */
+export function withItemOut(earned: EarnedItemsPayload, kind: EarnedItemKind, key: string, out: boolean): EarnedItemsPayload {
+  const set = <T extends Chosen>(items: ReadonlyArray<T>, keyOf: (item: T) => string) =>
+    items.map((item) => (keyOf(item) === key ? { ...item, out } : item));
+  switch (kind) {
+    case 'session_seal': return { ...earned, session_seals: set(earned.session_seals, (seal) => String(seal.sessions)) };
+    case 'milestone': return { ...earned, milestones: set(earned.milestones, (milestone) => milestone.milestone_key) };
+    case 'recognition': return { ...earned, recognitions: set(earned.recognitions, (recognition) => recognition.recognition_id) };
+    case 'goal': return { ...earned, goals_reached: set(earned.goals_reached, (goal) => goal.goal_id) };
+    default: return { ...earned, one_percent_club: set(earned.one_percent_club, (membership) => membership.nomination_id) };
+  }
 }
 
 /** How a membership started, in the 1% Club screen's own words (app/coach/one-percent-club/page.tsx SOURCE_LABEL). */
@@ -96,6 +145,104 @@ const HEADING = 't-command text-[length:var(--t-lg)]';
 const ITEM =
   'rounded-[var(--r-md)] border-2 border-[color:var(--brass-600)] bg-[rgba(0,0,0,.3)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-100)]';
 const DETAIL = 'mt-[var(--s1)] block text-[length:var(--t-md)] text-[color:var(--bone-300)]';
+const CONTROL =
+  'mt-[var(--s2)] flex min-h-[var(--tap)] cursor-pointer items-center gap-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-100)]';
+const TICK = 'h-[28px] w-[28px] shrink-0 accent-[color:var(--brass-600)]';
+
+/**
+ * An item with its choice. `out` undefined means the item takes no choice (an
+ * older recognition read by "Show older": the read gives choices to the newest
+ * page only), so it says neither.
+ */
+function ChosenItem({ out, onFlip, recognitionId, children }: {
+  readonly out: boolean | undefined;
+  readonly onFlip?: (out: boolean) => void;
+  readonly recognitionId?: string;
+  readonly children: ReactNode;
+}) {
+  const id = useId();
+  return (
+    <li className={ITEM} data-recognition-id={recognitionId} tabIndex={recognitionId ? -1 : undefined}>
+      <span id={`${id}-what`}>{children}</span>
+      {out === undefined ? null : <span className={DETAIL}>{out ? 'Out' : 'In the bag'}</span>}
+      {out !== undefined && onFlip ? (
+        <label className={CONTROL}>
+          <input
+            type="checkbox"
+            role="switch"
+            className={TICK}
+            checked={out}
+            aria-labelledby={`${id}-what ${id}-switch`}
+            onChange={() => onFlip(!out)}
+          />
+          <span id={`${id}-switch`}>Out on your Locker</span>
+        </label>
+      ) : null}
+    </li>
+  );
+}
+
+/** The finish and the pin, for every reader; with `choices`, the athlete's pickers. Words PROPOSED. */
+function LockerPart({ earned, isFamily, choices }: {
+  readonly earned: EarnedItemsPayload;
+  readonly isFamily: boolean;
+  readonly choices?: LockerChoiceControls;
+}) {
+  const id = useId();
+  const finish = earned.finish ?? 'plank';
+  const pin = earned.pinned_goal ?? null;
+  const pinnable = choices?.pinnable ?? null;
+  const pinOptions = pinnable && pin && !pinnable.some((goal) => goal.goal_id === pin.goal_id) ? [...pinnable, pin] : pinnable ?? [];
+  const byName = [...(earned.finishes_unlocked ?? ['plank'])].sort((a, b) => FINISH_NAMES[a].localeCompare(FINISH_NAMES[b]));
+  return (
+    <section className={SECTION} aria-labelledby={`${id}-locker`}>
+      <h2 id={`${id}-locker`} className={HEADING}>{isFamily ? 'Their Locker' : 'Your Locker'}</h2>
+      <p className={DETAIL}>{`Locker finish: ${FINISH_NAMES[finish]}`}</p>
+      {pin ? <p className={DETAIL}>{`${pin.reached ? 'Pinned goal' : 'Working toward'}: ${pin.title}`}</p> : null}
+      {choices ? (
+        <>
+          <p className={DETAIL}>
+            These change only how your Locker looks. Everything you earned stays here, and anyone who can open your
+            Locker sees it the same way.
+          </p>
+          <fieldset role="radiogroup" aria-labelledby={`${id}-finish`}>
+            <legend id={`${id}-finish`} className={HEADING}>Locker finish</legend>
+            {byName.map((option) => (
+              <label key={option} className={CONTROL}>
+                <input
+                  type="radio"
+                  className={TICK}
+                  name={`${id}-finish-choice`}
+                  value={option}
+                  checked={finish === option}
+                  onChange={() => choices.onFinish(option)}
+                />
+                {FINISH_NAMES[option]}
+              </label>
+            ))}
+            {earned.finish_waiting ? <p className={DETAIL}>Comes back if the award it needs is restored.</p> : null}
+          </fieldset>
+          {pinnable === null ? null : pinOptions.length === 0 ? (
+            <p className={DETAIL}>No goal in your own words to pin yet.</p>
+          ) : (
+            <div>
+              <label htmlFor={`${id}-pin`} className={HEADING}>Pinned goal</label>
+              <select
+                id={`${id}-pin`}
+                className="mt-[var(--s2)] block min-h-[var(--tap)] w-full rounded-[var(--r-md)] bg-[rgba(0,0,0,.3)] px-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-100)]"
+                value={pin?.goal_id ?? ''}
+                onChange={(event) => choices.onPin(event.target.value || null)}
+              >
+                <option value="">No pinned goal</option>
+                {pinOptions.map((goal) => <option key={goal.goal_id} value={goal.goal_id}>{goal.title}</option>)}
+              </select>
+            </div>
+          )}
+        </>
+      ) : null}
+    </section>
+  );
+}
 
 /** An instant (a mark, a recognition) as the gym's calendar day. */
 function instantDay(value: string | null): string {
@@ -146,9 +293,12 @@ export default function EarnedItemsCard({
   earned,
   audience,
   onRefused,
+  choices,
 }: {
   readonly earned: EarnedItemsPayload;
   readonly audience: EarnedAudience;
+  /** The athlete's own page only: draws the Locker's controls (FC-2c). */
+  readonly choices?: LockerChoiceControls;
   /**
    * Called when "Show older" is refused (401, 403, 404: signed out, no longer allowed, gone). The
    * page around the card decides what a refusal does to the card (a guardian whose link was
@@ -234,17 +384,29 @@ export default function EarnedItemsCard({
     && earned.goals_reached.length === 0
     && earned.one_percent_club.length === 0;
 
+  // Only the newest page of recognitions takes a choice; an older row read by "Show older" says neither.
+  const choosable = new Set(earned.recognitions.map((recognition) => recognition.recognition_id));
+  const flip = (kind: EarnedItemKind, key: string) => (choices ? (out: boolean) => choices.onItem(kind, key, out) : undefined);
+
   if (nothingYet) {
-    return (
+    const line = (
       <p className="text-[length:var(--t-md)] text-[color:var(--bone-300)]">
         {/* PROPOSED wording. */}
         {isFamily ? 'Nothing here yet.' : 'Nothing here yet. What you earn in this gym shows up here.'}
       </p>
     );
+    if (!choices) return line;
+    return (
+      <div className="space-y-[var(--s5)]">
+        <LockerPart earned={earned} isFamily={isFamily} choices={choices} />
+        {line}
+      </div>
+    );
   }
 
   return (
     <div className="space-y-[var(--s5)]">
+      <LockerPart earned={earned} isFamily={isFamily} choices={choices} />
       {view.items.length > 0 && (
         <section className={SECTION} aria-labelledby="earned-recognitions">
           {/* What a coach said comes first: the one thing here a person said to them (AthleteAchievements). */}
@@ -256,13 +418,18 @@ export default function EarnedItemsCard({
             {view.items.map((recognition) => {
               const phrase = recognitionPhrase(recognition.kind);
               return (
-                <li key={recognition.recognition_id} data-recognition-id={recognition.recognition_id} tabIndex={-1} className={ITEM}>
+                <ChosenItem
+                  key={recognition.recognition_id}
+                  recognitionId={recognition.recognition_id}
+                  out={choosable.has(recognition.recognition_id) ? recognition.out ?? true : undefined}
+                  onFlip={flip('recognition', recognition.recognition_id)}
+                >
                   {isFamily ? phrase?.family ?? recognition.kind : phrase?.said ?? recognition.kind}
                   {recognition.note ? <span className={DETAIL}>“{recognition.note}”</span> : null}
                   <span className={DETAIL}>
                     — {recognition.coach_display_name}, {instantDay(recognition.created_at)}
                   </span>
-                </li>
+                </ChosenItem>
               );
             })}
           </ul>
@@ -292,7 +459,7 @@ export default function EarnedItemsCard({
           <h2 id="earned-one-percent" className={HEADING}>1% Club</h2>
           <ul className="space-y-[var(--s2)]" role="list">
             {earned.one_percent_club.map((membership) => (
-              <li key={membership.nomination_id} className={ITEM}>
+              <ChosenItem key={membership.nomination_id} out={membership.out ?? true} onFlip={flip('one_percent_club', membership.nomination_id)}>
                 1% Club
                 <span className={DETAIL}>
                   {joined(
@@ -301,7 +468,7 @@ export default function EarnedItemsCard({
                     instantDay(membership.decided_at),
                   )}
                 </span>
-              </li>
+              </ChosenItem>
             ))}
           </ul>
         </section>
@@ -312,11 +479,11 @@ export default function EarnedItemsCard({
           <h2 id="earned-goals" className={HEADING}>Goals reached</h2>
           <ul className="space-y-[var(--s2)]" role="list">
             {earned.goals_reached.map((goal) => (
-              <li key={goal.goal_id} className={ITEM}>
+              <ChosenItem key={goal.goal_id} out={goal.out ?? true} onFlip={flip('goal', goal.goal_id)}>
                 {goal.title}
                 {goal.why_it_matters ? <span className={DETAIL}>{goal.why_it_matters}</span> : null}
                 <span className={DETAIL}>{instantDay(goal.reached_at)}</span>
-              </li>
+              </ChosenItem>
             ))}
           </ul>
         </section>
@@ -327,7 +494,7 @@ export default function EarnedItemsCard({
           <h2 id="earned-milestones" className={HEADING}>Milestones</h2>
           <ul className="space-y-[var(--s2)]" role="list">
             {milestones.map((milestone) => (
-              <li key={milestone.milestone_key} className={ITEM}>
+              <ChosenItem key={milestone.milestone_key} out={milestone.out ?? true} onFlip={flip('milestone', milestone.milestone_key)}>
                 {milestoneWords(milestone.milestone_key, audience)}
                 {milestone.note ? <span className={DETAIL}>“{milestone.note}”</span> : null}
                 <span className={DETAIL}>
@@ -336,7 +503,7 @@ export default function EarnedItemsCard({
                     instantDay(milestone.awarded_at),
                   )}
                 </span>
-              </li>
+              </ChosenItem>
             ))}
           </ul>
         </section>
@@ -347,10 +514,10 @@ export default function EarnedItemsCard({
           <h2 id="earned-sessions" className={HEADING}>Sessions</h2>
           <ul className="space-y-[var(--s2)]" role="list">
             {earned.session_seals.map((seal) => (
-              <li key={seal.sessions} className={ITEM}>
+              <ChosenItem key={seal.sessions} out={seal.out ?? true} onFlip={flip('session_seal', String(seal.sessions))}>
                 {sealWords(seal.sessions, audience)}
                 <span className={DETAIL}>{formatCalendarDay(seal.earned_on)}</span>
-              </li>
+              </ChosenItem>
             ))}
           </ul>
         </section>

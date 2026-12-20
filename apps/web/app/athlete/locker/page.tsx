@@ -1,8 +1,15 @@
 'use client';
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
-import EarnedItemsCard, { EARNED_PAGE_NAME, EARNED_PAGE_SLUG, type EarnedItemsPayload } from '@/components/EarnedItemsCard';
+import EarnedItemsCard, {
+  EARNED_PAGE_NAME,
+  EARNED_PAGE_SLUG,
+  withItemOut,
+  type EarnedItemsPayload,
+  type LockerChoiceControls,
+  type PinnableGoal,
+} from '@/components/EarnedItemsCard';
 import { EarnedReadError, readEarnedFor, wasRefused } from '@/components/earnedRead';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { apiBase } from '@/lib/apiBase';
@@ -26,9 +33,29 @@ import { useRereadOnReturn } from '@/components/useRereadOnReturn';
  * "The Locker" is a different thing and keeps its name. The <h1> stays a literal because the door
  * label test reads it (components/doorLabelsMatchTitles.test.ts); page.test.tsx
  * holds the h1, the door label, the constant and the directory equal.
+ *
+ * THE ATHLETE'S CHOICES (FC-2c): out or in the bag, the finish and the pin,
+ * each sent as one PATCH of one field to /api/pilot/earned/choices (FC-2b),
+ * one at a time and in order. A change shows at once; one that fails goes back
+ * to where it was and says so. The goals to pin are the athlete's own, from
+ * the goals route they already read.
  */
 
 type LoadState = 'loading' | 'loaded' | 'failed';
+type SaveState = 'idle' | 'saved' | 'failed';
+type Change = (earned: EarnedItemsPayload) => EarnedItemsPayload;
+
+/** The athlete's own-words goals, reached or not, from GET /api/pilot/goals/personal (which checks the reader). */
+async function readPinnable(athleteId: string, signal: AbortSignal): Promise<PinnableGoal[]> {
+  const response = await fetch(`${apiBase()}/api/pilot/goals/personal?athlete_id=${encodeURIComponent(athleteId)}`, {
+    method: 'GET',
+    credentials: 'include',
+    signal,
+  });
+  const body = (await response.json()) as { items?: Array<{ goal_id: string; title: string; reached_at?: string | null }> };
+  if (!response.ok || !Array.isArray(body.items)) throw new Error('goals');
+  return body.items.map((goal) => ({ goal_id: goal.goal_id, title: goal.title, reached: Boolean(goal.reached_at) }));
+}
 
 async function readOwnEarned(signal?: AbortSignal): Promise<EarnedItemsPayload> {
   const sessionResponse = await fetch(`${apiBase()}/api/pilot/auth/session`, {
@@ -47,6 +74,64 @@ async function readOwnEarned(signal?: AbortSignal): Promise<EarnedItemsPayload> 
 export default function AthleteEarnedPage() {
   const [earned, setEarned] = useState<EarnedItemsPayload | null>(null);
   const [state, setState] = useState<LoadState>('loading');
+  const [pinnable, setPinnable] = useState<PinnableGoal[] | null>(null);
+  const [saveState, setSaveState] = useState<SaveState>('idle');
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const pending = useRef(0);
+  const failed = useRef(false);
+
+  const athleteId = earned?.athlete_id;
+  useEffect(() => {
+    if (!athleteId) return;
+    const controller = new AbortController();
+    // A failed read leaves the pin out, rather than say there is no goal to pin.
+    readPinnable(athleteId, controller.signal).then(
+      (goals) => {
+        if (!controller.signal.aborted) setPinnable(goals);
+      },
+      () => {},
+    );
+    return () => controller.abort();
+  }, [athleteId]);
+
+  /** Shows the change at once, then sends it after every change before it; a failure puts it back. */
+  function send(body: object, apply: Change, undo: Change) {
+    setEarned((current) => (current ? apply(current) : current));
+    setSaveState('idle');
+    pending.current += 1;
+    queue.current = queue.current.then(async () => {
+      const saved = await fetch(`${apiBase()}/api/pilot/earned/choices`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      }).then((response) => response.ok, () => false);
+      if (!saved) {
+        failed.current = true;
+        setEarned((current) => (current ? undo(current) : current));
+      }
+      pending.current -= 1;
+      if (pending.current > 0) return;
+      setSaveState(failed.current ? 'failed' : 'saved');
+      failed.current = false;
+    });
+  }
+
+  const choices: LockerChoiceControls | undefined = earned
+    ? {
+      pinnable,
+      onItem: (kind, key, out) => send({ item: { kind, key, out } }, (e) => withItemOut(e, kind, key, out), (e) => withItemOut(e, kind, key, !out)),
+      onFinish: (finish) => {
+        const before = { finish: earned.finish, finish_waiting: earned.finish_waiting };
+        send({ finish }, (e) => ({ ...e, finish, finish_waiting: false }), (e) => ({ ...e, ...before }));
+      },
+      onPin: (goalId) => {
+        const before = earned.pinned_goal ?? null;
+        const goal = pinnable?.find((each) => each.goal_id === goalId) ?? null;
+        send({ pinned_goal_id: goalId }, (e) => ({ ...e, pinned_goal: goal }), (e) => ({ ...e, pinned_goal: before }));
+      },
+    }
+    : undefined;
 
   /** The retry: reads again and shows the result. */
   async function show() {
@@ -122,7 +207,14 @@ export default function AthleteEarnedPage() {
           )}
           {state === 'loaded' && earned && (
             // A refused "Show older" (signed out, no longer allowed) drops the card, as a refused read does.
-            <EarnedItemsCard earned={earned} audience="athlete" onRefused={() => setState('failed')} />
+            <EarnedItemsCard earned={earned} audience="athlete" onRefused={() => setState('failed')} choices={choices} />
+          )}
+          {/* PROPOSED wording. */}
+          {saveState === 'saved' && <p role="status" className="mt-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-300)]">Saved</p>}
+          {saveState === 'failed' && (
+            <p role="alert" className="mt-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-100)]">
+              Could not save. It is back as it was.
+            </p>
           )}
         </section>
       </div>

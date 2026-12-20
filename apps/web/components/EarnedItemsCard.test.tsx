@@ -164,10 +164,12 @@ describe('only what is earned', () => {
   test('a kind with nothing in it is left out, not drawn empty', () => {
     // Each render leaves every kind but one empty, so each kind's guard is met from both sides.
     const { unmount } = render(<EarnedItemsCard earned={{ ...EMPTY, goals_reached: FULL.goals_reached }} audience="athlete" />);
-    expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(['Goals reached']);
+    // FC-2c: the Locker's finish and pin come first, for every reader.
+    expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(['Your Locker', 'Goals reached']);
     unmount();
     render(<EarnedItemsCard earned={{ ...EMPTY, session_seals: FULL.session_seals }} audience="athlete" />);
-    expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(['Sessions']);
+    // FC-2c: the Locker's finish and pin come first, for every reader.
+    expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(['Your Locker', 'Sessions']);
   });
 
   test('nothing is counted, totalled, ranked or shown as still to earn', () => {

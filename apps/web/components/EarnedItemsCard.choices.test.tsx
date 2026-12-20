@@ -21,7 +21,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
 import EarnedItemsCard, { withItemOut, type EarnedItemsPayload, type LockerChoiceControls } from './EarnedItemsCard';
 
@@ -88,7 +88,8 @@ describe('every reader sees the same Locker', () => {
   });
 
   test('a reply from before FC-2b reads as plank, everything out, no pin', () => {
-    const { finish: _f, finishes_unlocked: _u, finish_waiting: _w, pinned_goal: _p, ...older } = LOCKER;
+    const fc2b = ['finish', 'finishes_unlocked', 'finish_waiting', 'pinned_goal'];
+    const older = Object.fromEntries(Object.entries(LOCKER).filter(([key]) => !fc2b.includes(key))) as EarnedItemsPayload;
     render(<EarnedItemsCard earned={older} audience="athlete" />);
     expect(screen.getByText('Locker finish: Plank')).toBeTruthy();
     expect(document.body.textContent).not.toContain('Working toward');
@@ -116,7 +117,7 @@ describe('the athlete\'s controls', () => {
 
     fireEvent.click(screen.getByRole('switch', { name: /Ran a mile without stopping.*Out on your Locker/i }));
     expect(choice.onItem).toHaveBeenLastCalledWith('milestone', 'conditioning.mile_unbroken', false);
-    fireEvent.click(screen.getByRole('switch', { name: /Coach J\..*Out on your Locker/ }));
+    fireEvent.click(screen.getByRole('switch', { name: /— Coach J\..*Out on your Locker/ }));
     expect(choice.onItem).toHaveBeenLastCalledWith('recognition', 'rec-1', true);
     fireEvent.click(screen.getByRole('switch', { name: /Skip rope for five minutes.*Out on your Locker/ }));
     expect(choice.onItem).toHaveBeenLastCalledWith('goal', 'g-1', true);
@@ -202,6 +203,37 @@ describe('the athlete\'s controls', () => {
     const { container } = render(<EarnedItemsCard earned={{ ...LOCKER, finish_waiting: true }} audience="athlete" choices={controls()} />);
     expect(container.innerHTML).not.toMatch(/--t-(xs|sm)\b/);
     expect(container.innerHTML).not.toMatch(/\bt-label\b|\btcard-sub\b|\bt-muted\b/);
+  });
+});
+
+describe('an older recognition read by "Show older"', () => {
+  test('takes no choice: it says neither out nor in the bag, and has no switch (the read gives choices to the newest page only)', async () => {
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ok: true,
+        items: [{ recognition_id: 'rec-old', coach_display_name: 'Coach K.', kind: 'good_partner', note: '', created_at: '2026-01-02T18:00:00.000Z' }],
+        next: null,
+      }),
+    })) as unknown as typeof fetch;
+    render(
+      <EarnedItemsCard
+        earned={{ ...LOCKER, recognitions_capped: true, recognitions_next: { created_at: '2026-11-22 18:00:00+00', recognition_id: 'rec-1' } }}
+        audience="athlete"
+        choices={controls()}
+      />,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Show older' }));
+    });
+    const older = document.querySelector('[data-recognition-id="rec-old"]') as HTMLElement;
+    expect(older).toBeTruthy();
+    expect(within(older).queryByRole('switch')).toBeNull();
+    expect(within(older).queryByText('Out')).toBeNull();
+    expect(within(older).queryByText('In the bag')).toBeNull();
+    const newest = document.querySelector('[data-recognition-id="rec-1"]') as HTMLElement;
+    expect(within(newest).getByRole('switch')).toBeTruthy();
   });
 });
 
