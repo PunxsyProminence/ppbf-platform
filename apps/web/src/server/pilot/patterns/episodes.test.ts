@@ -418,6 +418,21 @@ describe('lessons', () => {
     const partial = evaluateLesson({ intervention: { ...intervention, adherence: 'under_delivered' } });
     expect(partial.blockers).not.toContain('INTERVENTION_NOT_DELIVERED');
     expect(partial.blockers).not.toContain('INTERVENTION_DELIVERY_UNRECORDED');
+    // A value outside the ledger's own words is not a delivery record either
+    // (ChatGPT review F1, 2026-12-20): the type is not enforced at run time, so
+    // anything unrecognized blocks exactly like "unknown".
+    for (const garbled of ['', 'delivered', 'DELIVERED_AS_PLANNED', 'yes'] as const) {
+      const unrecognized = evaluateLesson({
+        intervention: { ...intervention, adherence: garbled as unknown as PatternIntervention['adherence'] },
+      });
+      expect([garbled, unrecognized.blockers]).toEqual([garbled, expect.arrayContaining(['INTERVENTION_DELIVERY_UNRECORDED'])]);
+      expect([garbled, unrecognized.eligible]).toEqual([garbled, false]);
+    }
+    // Each recorded delivery in the ledger's words still validates.
+    for (const recorded of ['delivered_as_planned', 'delivered_with_deviations', 'under_delivered'] as const) {
+      expect([recorded, evaluateLesson({ intervention: { ...intervention, adherence: recorded } }).blockers])
+        .toEqual([recorded, expect.not.arrayContaining(['INTERVENTION_DELIVERY_UNRECORDED', 'INTERVENTION_NOT_DELIVERED'])]);
+    }
   });
 
   test('two coaches reporting one retained rep are one piece of retention', () => {

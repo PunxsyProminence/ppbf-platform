@@ -20,6 +20,7 @@ import { collapseToEpisodes } from './episodes';
 import { admitObservations } from './evidence';
 import type {
   BehaviourObservation,
+  InterventionAdherence,
   InterventionOutcomeReview,
   LessonExclusion,
   PatternEpistemicState,
@@ -39,6 +40,18 @@ import {
 
 
 const MILLISECONDS_PER_DAY = 86_400_000;
+
+/**
+ * The intervention ledger's words for a delivery that happened
+ * (pilot.intervention_executions.adherence; types.ts InterventionAdherence).
+ * Anything else -- "not_delivered", "unknown", absent, or not a ledger word at
+ * all -- is not a record that the lesson was given.
+ */
+const RECORDED_DELIVERY: ReadonlySet<string> = new Set<InterventionAdherence>([
+  'delivered_as_planned',
+  'delivered_with_deviations',
+  'under_delivered',
+]);
 
 export interface AthleteLessonPolicy {
   readonly policyVersion: string;
@@ -370,13 +383,21 @@ export function evaluateValidatedAthleteLesson(
     blockers.push('INTERVENTION_NOT_DELIVERED');
   }
   // Delivery never recorded is not proof the lesson was given (approved bar
-  // W6, `requireDeliveryRecorded: true` in learningPolicyApprovedV1.ts). That
-  // covers the ledger's own "unknown" AND a caller that passes no adherence at
-  // all: an absent value is an unrecorded one, never a delivered one (M3,
-  // SHADOW algorithm-lane reconciliation 2026-12-20). There was a "legacy
-  // path" here that let a missing value through; nothing outside tests ever
-  // called this evaluator, so closing it changes no live result.
-  if (intervention && (intervention.adherence == null || intervention.adherence === 'unknown')) {
+  // W6, `requireDeliveryRecorded: true` in learningPolicyApprovedV1.ts). Only
+  // the ledger's own words for a delivery count as a record: the ledger's
+  // "unknown", a caller that passes no adherence at all, and any value outside
+  // the ledger's vocabulary (the type is not enforced at run time) are all
+  // unrecorded, never delivered (M3, SHADOW algorithm-lane reconciliation
+  // 2026-12-20; ChatGPT review F1). There was a "legacy path" here that let a
+  // missing value through; nothing outside tests ever called this evaluator,
+  // so closing it changes no live result. "under_delivered" and
+  // "delivered_with_deviations" record that something was delivered, not that
+  // it went as planned; that distinction is the policy converter's to keep.
+  if (
+    intervention
+    && intervention.adherence !== 'not_delivered'
+    && !RECORDED_DELIVERY.has(intervention.adherence as string)
+  ) {
     blockers.push('INTERVENTION_DELIVERY_UNRECORDED');
   }
 
