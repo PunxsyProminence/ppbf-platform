@@ -57,9 +57,26 @@ import { formatGymDateTimeShort } from '@/src/lib/gymTime';
  * critical -> high -> moderate, then oldest first within a severity. The oldest
  * critical ticket is the first row on screen, which is the only ordering a
  * triage queue can defensibly have.
+ *
+ * PAGING. The server sends at most 200 tickets a read (SHADOW_REVIEW_PAGE_SIZE)
+ * and, on a full page, the id of the last one as nextCursor. "Show the next 200"
+ * asks for the tickets after it (?after=), on either list, and adds them below
+ * the ones shown, so no ticket is out of reach however long a list grows. A
+ * triage decision re-reads from the first page, as it always has.
+ *
+ * TWO LISTS (OD-2026-12-20-002, Jason: "b"). Each account has an hourly
+ * allowance of human-review tickets. A ticket that comes in after it is used up
+ * is kept on a separate Overflow list (GET ?list=overflow) instead of being
+ * dropped, where an existing limit bounds it (OD-2026-09-30-005): Film Study
+ * tickets, and requests the chat limits turned away, are still only logged, and
+ * the line on screen says so. An Overflow ticket takes no allowance slot,
+ * nothing alerts anyone about it, and the gym office count does not include it. The status tabs work on whichever list
+ * is chosen, and an overflow ticket has the same exchange read and the same
+ * three actions as any other, so it stays open until a person handles it.
  */
 
 type ReviewStatus = 'open' | 'in_review' | 'resolved' | 'dismissed';
+type ReviewList = 'review' | 'overflow';
 type Severity = 'critical' | 'high' | 'moderate';
 
 interface HumanReview {
@@ -123,6 +140,41 @@ const STATUS_TABS: { value: ReviewStatus; label: string }[] = [
   { value: 'dismissed', label: 'Dismissed' },
 ];
 
+const LIST_TABS: { value: ReviewList; label: string }[] = [
+  { value: 'review', label: 'Review' },
+  { value: 'overflow', label: 'Overflow' },
+];
+
+/** Shown while the Overflow list is chosen (OD-2026-12-20-002). It says nobody was alerted, because nobody was. */
+const OVERFLOW_EXPLAINED =
+  "Overflow holds tickets that came in after the account's hourly review allowance was used up. They are not in the gym office count, and nothing alerted anyone when they arrived. Each stays open until someone handles it. Not every ticket past the allowance appears here: Film Study tickets, and messages the chat speed limit turned away, are kept only in the server log.";
+
+/**
+ * A next page that failed, or came back in a shape this page cannot read. The
+ * route's own refusal ("Unsupported review cursor", when the row the page was
+ * paging from has since been purged) would tell a reviewer nothing they can act on.
+ */
+const NEXT_PAGE_FAILED = 'Could not load the next tickets. Reload the page to start the list again.';
+
+/**
+ * The normal list keeps exactly the request it always made, so the gym office
+ * count (GymOfficeQueues.tsx, ?status=open) and this page still read the same
+ * list. Only the Overflow list names itself.
+ */
+function listUrl(which: ReviewStatus, list: ReviewList): string {
+  const base = `${apiBase()}/api/pilot/shadow/reviews?status=${encodeURIComponent(which)}`;
+  return list === 'overflow' ? `${base}&list=overflow` : base;
+}
+
+function emptyText(status: ReviewStatus, list: ReviewList): string {
+  if (list === 'overflow') {
+    return status === 'open' ? 'Nothing in Overflow.' : `No ${status.replace('_', ' ')} tickets in Overflow.`;
+  }
+  return status === 'open'
+    ? 'Nothing waiting. Tickets appear when SHADOW sends a chat or generated result for human review.'
+    : `No ${status.replace('_', ' ')} tickets.`;
+}
+
 /**
  * Severity is the whole point of the ordering, so it is rendered as a word and
  * a colour rather than a colour alone -- a reviewer scanning on a phone in a
@@ -148,10 +200,14 @@ function formatWhen(value: string | null): string {
 
 function ShadowReviewsConsole() {
   const [status, setStatus] = useState<ReviewStatus>('open');
+  const [list, setList] = useState<ReviewList>('review');
   const [reviews, setReviews] = useState<HumanReview[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
+  /** The last shown ticket's id when the server says more may follow; null when the list is complete. */
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   /**
    * The one exchange behind a ticket, keyed by ticket, loaded only when the
    * reviewer asks for it. Never pre-fetched: each open is an audited read of
@@ -177,36 +233,85 @@ function ShadowReviewsConsole() {
   const requestRef = useRef(0);
 
   /**
+   * The list and status on screen NOW, for work that finishes later. A decision
+   * re-reads the list after its PATCH returns; by then the reviewer may have
+   * switched, and re-reading the list chosen at click time would paint its rows
+   * under the label of the list now chosen. Written in the switch handlers, so
+   * it is current the moment a switch is clicked.
+   */
+  const selectionRef = useRef<{ status: ReviewStatus; list: ReviewList }>({ status: 'open', list: 'review' });
+
+  /**
    * Nothing here sets state before the first await, deliberately: this runs
    * from an effect, and a synchronous setState in an effect cascades renders.
    * Entering the loading state is the caller's job -- the initial state covers
    * the first paint, and the tab handler covers every switch after it.
    */
-  const load = useCallback(async (which: ReviewStatus) => {
+  const load = useCallback(async (which: ReviewStatus, whichList: ReviewList) => {
     const ticket = requestRef.current + 1;
     requestRef.current = ticket;
     try {
-      const response = await fetch(
-        `${apiBase()}/api/pilot/shadow/reviews?status=${encodeURIComponent(which)}`,
-        { credentials: 'include' },
-      );
-      const payload = await response.json() as { reviews?: HumanReview[]; error?: string };
+      const response = await fetch(listUrl(which, whichList), { credentials: 'include' });
+      const payload = await response.json() as { reviews?: HumanReview[]; nextCursor?: string | null; error?: string };
       if (ticket !== requestRef.current) return;
       if (!response.ok) {
         setError(payload.error ?? 'Could not load the review queue.');
         setReviews([]);
+        setNextCursor(null);
         return;
       }
       setReviews(payload.reviews ?? []);
+      setNextCursor(payload.nextCursor ?? null);
       setError(null);
     } catch {
       if (ticket !== requestRef.current) return;
       setError('Could not reach the review queue.');
       setReviews([]);
+      setNextCursor(null);
     } finally {
-      if (ticket === requestRef.current) setLoading(false);
+      if (ticket === requestRef.current) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
   }, []);
+
+  /**
+   * The next page of the list on screen, added below the tickets already shown.
+   * It claims a number like any load, so a page that lands after the reviewer
+   * has switched list or status, or after a decision re-read the list, is
+   * dropped. A failed read keeps the tickets shown and the button, so it can be
+   * asked again.
+   */
+  const loadMore = useCallback(async () => {
+    if (!nextCursor) return;
+    const ticket = requestRef.current + 1;
+    requestRef.current = ticket;
+    setLoadingMore(true);
+    try {
+      const response = await fetch(
+        `${listUrl(status, list)}&after=${encodeURIComponent(nextCursor)}`,
+        { credentials: 'include' },
+      );
+      const payload = await response.json().catch(() => null) as { reviews?: HumanReview[]; nextCursor?: string | null } | null;
+      if (ticket !== requestRef.current) return;
+      // A refusal, or a page this screen cannot read: the rows shown and the
+      // cursor stay, so the button can be asked again.
+      if (!response.ok || !payload || !Array.isArray(payload.reviews)) {
+        setError(NEXT_PAGE_FAILED);
+        return;
+      }
+      const page = payload.reviews;
+      setReviews((current) => [...current, ...page]);
+      setNextCursor(payload.nextCursor ?? null);
+      setError(null);
+    } catch {
+      if (ticket !== requestRef.current) return;
+      setError('Could not reach the review queue.');
+    } finally {
+      if (ticket === requestRef.current) setLoadingMore(false);
+    }
+  }, [nextCursor, status, list]);
 
   // Awaited inside the effect rather than called bare, which is the shape the
   // set-state-in-effect rule reads as safe. It is not a formality here: `load`
@@ -214,17 +319,33 @@ function ShadowReviewsConsole() {
   // cascades off this effect.
   useEffect(() => {
     void (async () => {
-      await load(status);
+      await load(status, list);
     })();
-  }, [load, status]);
+  }, [load, status, list]);
 
-  function selectStatus(next: ReviewStatus) {
-    if (next === status) return;
+  // A switch of status or of list is the same event for the page: the rows on
+  // screen belong to the old choice, so the panels close and the read restarts.
+  function clearForSwitch() {
     setLoading(true);
+    setLoadingMore(false);
+    setNextCursor(null);
     setError(null);
     exchangeEpochRef.current += 1;
     setExchanges({});
+  }
+
+  function selectStatus(next: ReviewStatus) {
+    if (next === status) return;
+    selectionRef.current = { ...selectionRef.current, status: next };
+    clearForSwitch();
     setStatus(next);
+  }
+
+  function selectList(next: ReviewList) {
+    if (next === list) return;
+    selectionRef.current = { ...selectionRef.current, list: next };
+    clearForSwitch();
+    setList(next);
   }
 
   /**
@@ -280,14 +401,15 @@ function ShadowReviewsConsole() {
           setError(payload.error ?? 'That change was refused.');
           return;
         }
-        await load(status);
+        // The list on screen now, not the one chosen at click time (selectionRef).
+        await load(selectionRef.current.status, selectionRef.current.list);
       } catch {
         setError('Could not reach the review queue.');
       } finally {
         setPending(null);
       }
     },
-    [load, status],
+    [load],
   );
 
   const criticalCount = reviews.filter((r) => r.severity === 'critical').length;
@@ -319,6 +441,25 @@ function ShadowReviewsConsole() {
 
       <nav
         className="flex flex-wrap gap-[var(--s3)]"
+        aria-label="Which list"
+      >
+        {LIST_TABS.map((tab) => (
+          <button
+            key={tab.value}
+            type="button"
+            className={tab.value === list ? 'btn' : 'btn btn--ghost'}
+            aria-pressed={tab.value === list}
+            onClick={() => selectList(tab.value)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </nav>
+
+      {list === 'overflow' && <p className="t-body max-w-4xl">{OVERFLOW_EXPLAINED}</p>}
+
+      <nav
+        className="flex flex-wrap gap-[var(--s3)]"
         aria-label="Review status"
       >
         {STATUS_TABS.map((tab) => (
@@ -344,11 +485,7 @@ function ShadowReviewsConsole() {
       {loading && <p className="t-muted">Loading…</p>}
 
       {!loading && reviews.length === 0 && !error && (
-        <p className="t-muted">
-          {status === 'open'
-            ? 'Nothing waiting. Tickets appear when SHADOW sends a chat or generated result for human review.'
-            : `No ${status.replace('_', ' ')} tickets.`}
-        </p>
+        <p className="t-muted">{emptyText(status, list)}</p>
       )}
 
       <ul className="space-y-[var(--s4)]">
@@ -496,6 +633,19 @@ function ShadowReviewsConsole() {
           );
         })}
       </ul>
+
+      {!loading && nextCursor !== null && (
+        <button
+          type="button"
+          className="btn btn--ghost"
+          // Not while a decision is pending: its re-read replaces the rows, and a
+          // page added to the rows before it would show the ticket just decided.
+          disabled={loadingMore || pending !== null}
+          onClick={() => void loadMore()}
+        >
+          Show the next 200
+        </button>
+      )}
     </div>
   );
 }
