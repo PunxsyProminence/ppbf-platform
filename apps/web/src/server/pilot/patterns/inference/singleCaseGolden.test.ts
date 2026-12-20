@@ -280,14 +280,15 @@ describe('single-case verdict golden vectors', () => {
   const text = buildGolden();
   const cases = (JSON.parse(text) as { cases: Array<{ id: string; fn: string; expected?: Record<string, unknown>; error?: string }> }).cases;
 
-  if (process.env.PPBF_WRITE_GOLDEN === '1') {
-    fs.mkdirSync(path.dirname(GOLDEN_FILE), { recursive: true });
-    fs.writeFileSync(GOLDEN_FILE, text);
-  }
-
   it('the committed golden file matches what the TypeScript computes', () => {
     const committed = fs.existsSync(GOLDEN_FILE) ? fs.readFileSync(GOLDEN_FILE, 'utf8').replace(/\r\n/g, '\n') : '';
-    // On a deliberate change to singleCase.ts, regenerate (see header) and re-run the Python twins.
+    // On a deliberate change to singleCase.ts, regenerate (see header) and re-run the Python twins. The committed file is read BEFORE anything is written, so the comparison below
+    // is always made against what was committed, and regeneration is off whenever CI is set: a stray PPBF_WRITE_GOLDEN there cannot make this test pass by rewriting its own answer.
+    if (process.env.PPBF_WRITE_GOLDEN === '1' && !process.env.CI) {
+      fs.mkdirSync(path.dirname(GOLDEN_FILE), { recursive: true });
+      fs.writeFileSync(GOLDEN_FILE, text);
+      return;
+    }
     expect(committed).toBe(text);
   });
 

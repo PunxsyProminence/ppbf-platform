@@ -821,7 +821,19 @@ describe('the staff route against real rows', () => {
       // The sources that database takes still save, the same key included.
       const saved = await post({ ...RECORD_BODY, request_key: KEY });
       expect(saved.status).toBe(201);
-      expect((await saved.json()).replayed).toBeUndefined();
+      const savedJson = await saved.json();
+      expect(savedJson.replayed).toBeUndefined();
+      expect(JSON.stringify(savedJson)).not.toMatch(/_by_account_id/);
+      expect(await counts()).toEqual({ rows: 1, audits: 1 });
+
+      // The same key sent again (the panel's retry) is answered with the first restriction, replayed: true, writes nothing more, and its answer carries no staff account id either.
+      const again = await post({ ...RECORD_BODY, request_key: KEY });
+      expect(again.status).toBe(201);
+      const againJson = await again.json();
+      expect(againJson.replayed).toBe(true);
+      expect(againJson.restriction.restriction_id).toBe(savedJson.restriction.restriction_id);
+      expect(againJson.restriction.recorded_by_role).toBe('coach');
+      expect(JSON.stringify(againJson)).not.toMatch(/_by_account_id/);
       expect(await counts()).toEqual({ rows: 1, audits: 1 });
     } finally {
       await client.end();
