@@ -545,13 +545,16 @@ export function evaluateValidatedAthleteLesson(
     // the fault come back in is regression to be looked at, even when another
     // coach read the same rep the other way (episodes.ts drops that rep from
     // the counts, and nothing in a lesson would otherwise say so).
-    // A split id's copies after the start are refused as evidence, but they
-    // can still show a fault came back (review F9): refusing a record must
-    // never erase the counterevidence it carried.
-    const regressed = [
-      ...postAdmission.admitted,
-      ...visible.filter((reading) => splitIds.has(reading.observationId) && afterStart(reading)),
-    ].some(
+    // Every reading after the start, from either list, admitted together
+    // (review F9, F11): refusing a record as evidence -- a split id, or a
+    // fault filed in the baseline list -- must never hide that the fault came
+    // back. Admitted together, a same-moment revision still corrects its call;
+    // a revision dated before the start is not in this set, so it supersedes
+    // nothing. Nothing here is moved into the single-case series.
+    const regressionReadings = Number.isFinite(boundaryMs)
+      ? admitObservations(scope, [...input.postObservations, ...(input.preObservations ?? [])].filter(afterStart), asOf).admitted
+      : postAdmission.admitted;
+    const regressed = regressionReadings.some(
       (observation) => observation.polarity === 'occurrence'
         && observation.taskContextKey === intervention.trainedTaskContextKey
         && Date.parse(observation.observedAt) >= regressionFromMs,

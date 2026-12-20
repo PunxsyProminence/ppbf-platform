@@ -510,6 +510,20 @@ describe('the intervention start divides the two phases, on both sides (M2)', ()
     expect(misfiledAttempt.blockers).toContain('NO_TRANSFER_EVIDENCE');
   });
 
+  test('a fault after the start shows regression whichever list it came in (review F11)', () => {
+    // Misfiled in the baseline list, in a session of its own...
+    const ownSession = observation('late-fault', 'session-late', '2026-06-20T10:00:00.000Z', 'occurrence');
+    const alone = evaluateWith([...steadyBaseline, ownSession]);
+    expect(alone.blockers).toContain('POST_INTERVENTION_REGRESSION');
+    expect(alone.eligible).toBe(false);
+    // ...or in a baseline session it now splits: never moved into the
+    // treatment series, but never hidden from regression either.
+    const inBaselineSession = observation('late-fault', 'session-pre-5', '2026-06-20T10:00:00.000Z', 'occurrence');
+    const split = evaluateWith([...steadyBaseline, inBaselineSession]);
+    expect(split.blockers).toContain('POST_INTERVENTION_REGRESSION');
+    expect(split.eligible).toBe(false);
+  });
+
   test('a start nobody can place: no comparison is made, and the lesson is refused', () => {
     const result = evaluateWith(steadyBaseline, postObservations, {
       intervention: { ...intervention, startedAt: 'not a date' },
