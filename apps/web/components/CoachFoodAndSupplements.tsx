@@ -32,6 +32,7 @@ import {
   seeWhatAthleteWroteLabel,
   whatAthleteWroteHeading,
 } from '@/src/shared/coachFoodLines';
+import { CorrectDoseForm, CorrectNumbersForm } from './CoachCorrectNumbers';
 import { CorrectDayForm, CorrectEntryForm } from './CoachCorrectWords';
 import {
   BATCH_LABEL,
@@ -175,16 +176,16 @@ function parseEntries(payload: unknown): { entries: Entry[]; more: boolean } | n
   return { entries, more: payload.more === true };
 }
 
-interface DoseRow { use_id: string; amount: number; unit: keyof typeof COACH_DOSE_UNIT_WORDS; per: keyof typeof COACH_DOSE_PER_WORDS; split: boolean; written_by: 'athlete' | 'staff'; written_at: string; check: { line: string } }
+interface DoseRow { dose_id: string; use_id: string; amount: number; unit: keyof typeof COACH_DOSE_UNIT_WORDS; per: keyof typeof COACH_DOSE_PER_WORDS; split: boolean; written_by: 'athlete' | 'staff'; written_at: string; check: { line: string } }
 
 function parseDoses(payload: unknown): Map<string, DoseRow> | null {
   if (!isRecord(payload) || !Array.isArray(payload.doses)) return null;
   const byUse = new Map<string, DoseRow>();
   for (const raw of payload.doses) {
-    if (!isRecord(raw) || typeof raw.use_id !== 'string' || typeof raw.amount !== 'number' || !Number.isFinite(raw.amount) || typeof raw.split !== 'boolean') return null;
+    if (!isRecord(raw) || typeof raw.dose_id !== 'string' || typeof raw.use_id !== 'string' || typeof raw.amount !== 'number' || !Number.isFinite(raw.amount) || typeof raw.split !== 'boolean') return null;
     if (typeof raw.unit !== 'string' || !hasOwn(COACH_DOSE_UNIT_WORDS, raw.unit) || typeof raw.per !== 'string' || !hasOwn(COACH_DOSE_PER_WORDS, raw.per)) return null;
     if (!isWriter(raw.written_by) || !isTime(raw.written_at) || !isRecord(raw.check) || typeof raw.check.line !== 'string' || raw.check.line === '') return null;
-    byUse.set(raw.use_id, { use_id: raw.use_id, amount: raw.amount, unit: raw.unit as DoseRow['unit'], per: raw.per as DoseRow['per'], split: raw.split, written_by: raw.written_by, written_at: raw.written_at, check: { line: raw.check.line } });
+    byUse.set(raw.use_id, { dose_id: raw.dose_id, use_id: raw.use_id, amount: raw.amount, unit: raw.unit as DoseRow['unit'], per: raw.per as DoseRow['per'], split: raw.split, written_by: raw.written_by, written_at: raw.written_at, check: { line: raw.check.line } });
   }
   return byUse;
 }
@@ -253,6 +254,7 @@ function DayView({ day, name, athleteId, onCorrected }: { day: Day; name: string
 function EntryView({ entry, dose, dosesRead, name, athleteId, onCorrected }: { entry: Entry; dose: DoseRow | null; dosesRead: Read<unknown>; name: string; athleteId: string; onCorrected: () => void }) {
   const [own, setOwn] = useState(false);
   const [correcting, setCorrecting] = useState(false);
+  const [correctingDose, setCorrectingDose] = useState(false);
   const lines = (words: EntryWords): Array<[string, string]> => [
     [PRODUCT_LABEL, words.product],
     [DOSE_LABEL, words.dose_text ?? NOT_REPORTED],
@@ -272,6 +274,11 @@ function EntryView({ entry, dose, dosesRead, name, athleteId, onCorrected }: { e
           <p className="t-body">{COACH_DOSE_AMOUNT_LABEL}: {dose.amount} {COACH_DOSE_UNIT_WORDS[dose.unit]} {COACH_DOSE_PER_WORDS[dose.per]}{dose.split ? `, ${COACH_SPLIT_DOSE_WORD}` : ''}</p>
           <p className="t-label">{COACH_DOSE_CHECK_LABEL}</p>
           <p className="t-body" data-testid="coach-dose-check-line">{dose.check.line}</p>
+          {correctingDose ? (
+            <CorrectDoseForm athleteId={athleteId} dose={dose} onDone={onCorrected} onCancel={() => setCorrectingDose(false)} />
+          ) : (
+            <button type="button" className="btn btn--ghost" aria-label={`${COACH_CORRECT_LABEL}: ${COACH_DOSE_AMOUNT_LABEL} ${entry.product}`} onClick={() => setCorrectingDose(true)}>{COACH_CORRECT_LABEL}</button>
+          )}
         </div>
       ) : dosesRead.status === 'unavailable' ? <p className="t-muted">{COACH_DOSES_UNAVAILABLE}</p> : null}
       {entry.athlete_version ? (
@@ -289,6 +296,22 @@ function EntryView({ entry, dose, dosesRead, name, athleteId, onCorrected }: { e
         <CorrectEntryForm athleteId={athleteId} entry={entry} onDone={onCorrected} onCancel={() => setCorrecting(false)} />
       ) : (
         <button type="button" className="btn btn--ghost" aria-label={`${COACH_CORRECT_LABEL}: ${entry.product}`} onClick={() => setCorrecting(true)}>{COACH_CORRECT_LABEL}</button>
+      )}
+    </li>
+  );
+}
+
+function NumbersDayView({ day, athleteId, onCorrected }: { day: AmountDay; athleteId: string; onCorrected: () => void }) {
+  const [correcting, setCorrecting] = useState(false);
+  return (
+    <li className={ROW} data-testid="coach-numbers-day">
+      <p className="t-data">{formatCalendarDay(day.logged_on)}</p>
+      <Writer by={day.written_by} at={day.written_at} />
+      {COACH_NUMBER_KEYS.map((key) => <p key={key} className="t-body">{COACH_NUMBER_LABELS[key]}: {day[key] === null ? NOT_REPORTED : day[key]}</p>)}
+      {correcting ? (
+        <CorrectNumbersForm athleteId={athleteId} day={day} onDone={onCorrected} onCancel={() => setCorrecting(false)} />
+      ) : (
+        <button type="button" className="btn btn--ghost" aria-label={`${COACH_CORRECT_LABEL}: ${COACH_NUMBERS_HEADING} ${formatCalendarDay(day.logged_on)}`} onClick={() => setCorrecting(true)}>{COACH_CORRECT_LABEL}</button>
       )}
     </li>
   );
@@ -330,13 +353,7 @@ export default function CoachFoodAndSupplements({ athleteId, athleteName }: { at
             : (
               <>
                 <ul className="space-y-[var(--s3)]">
-                  {numbers.value.days.slice(0, SHOWN).map((day) => (
-                    <li key={day.amount_id} className={ROW} data-testid="coach-numbers-day">
-                      <p className="t-data">{formatCalendarDay(day.logged_on)}</p>
-                      <Writer by={day.written_by} at={day.written_at} />
-                      {COACH_NUMBER_KEYS.map((key) => <p key={key} className="t-body">{COACH_NUMBER_LABELS[key]}: {day[key] === null ? NOT_REPORTED : day[key]}</p>)}
-                    </li>
-                  ))}
+                  {numbers.value.days.slice(0, SHOWN).map((day) => <NumbersDayView key={day.amount_id} day={day} athleteId={athleteId} onCorrected={corrected} />)}
                 </ul>
                 {numbers.value.more || numbers.value.days.length > SHOWN ? <p className="t-muted">{COACH_OLDER_NOT_SHOWN}</p> : null}
               </>

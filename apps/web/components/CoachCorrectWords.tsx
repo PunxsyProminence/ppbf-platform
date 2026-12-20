@@ -38,7 +38,7 @@ import {
 
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const text = (value: unknown): string | null => (typeof value === 'string' ? value : null);
-const WHEN = (time: string): string => formatGymDateNumeric(gymDayIso(new Date(time)) ?? '') ?? '';
+export const WHEN = (time: string): string => formatGymDateNumeric(gymDayIso(new Date(time)) ?? '') ?? '';
 const hasOwn = (table: object, key: string): boolean => Object.prototype.hasOwnProperty.call(table, key);
 
 type DayKey = (typeof INTAKE_BOX_KEYS)[number] | 'body_mass_coach_note';
@@ -58,13 +58,13 @@ export interface EntryToCorrect {
   long_road_pick: string | null;
 }
 
-interface Changed { by: 'athlete' | 'staff'; at: string; lines: Array<[string, string]> }
+export interface Changed { by: 'athlete' | 'staff'; at: string; lines: Array<[string, string]> }
 /** The row now in force. For an entry, `pick` is ITS Long Road match: after a retarget the correction carries that one, never the stale pick the form was filled with. */
-type Found = { id: string; changed: Changed; pick?: string | null };
+export type Found = { id: string; changed: Changed; pick?: string | null };
 
 /** The coach's one POST with its own gate: re-read, compare, send. `check` returns the row now in force (its id, and what changed), or null when it cannot be read. */
-type Now = Found | 'lost' | null;
-function useCorrect(post: (targetId: string, retargetedPick: string | null | undefined) => Promise<Response>, check: (targetId: string) => Promise<Now>, firstId: string, onDone: () => void) {
+export type Now = Found | 'lost' | null;
+export function useCorrect(post: (targetId: string, retargetedPick: string | null | undefined) => Promise<Response>, check: (targetId: string) => Promise<Now>, firstId: string, onDone: () => void) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [changed, setChanged] = useState<Changed | null>(null);
@@ -111,7 +111,7 @@ function useCorrect(post: (targetId: string, retargetedPick: string | null | und
   return { saving, error, changed, save, pick };
 }
 
-function Notes({ changed, error }: { changed: Changed | null; error: string }) {
+export function Notes({ changed, error }: { changed: Changed | null; error: string }) {
   return (
     <>
       {changed ? (
@@ -125,10 +125,10 @@ function Notes({ changed, error }: { changed: Changed | null; error: string }) {
   );
 }
 
-function Buttons({ saving, onSave, onCancel }: { saving: boolean; onSave: () => void; onCancel: () => void }) {
+export function Buttons({ saving, onSave, onCancel, saveBlocked = false }: { saving: boolean; onSave: () => void; onCancel: () => void; saveBlocked?: boolean }) {
   return (
     <div className="flex gap-[var(--s3)]">
-      <button type="button" className="btn" disabled={saving} onClick={onSave}>{saving ? COACH_CORRECT_SAVING_LABEL : COACH_CORRECT_SAVE_LABEL}</button>
+      <button type="button" className="btn" disabled={saving || saveBlocked} onClick={onSave}>{saving ? COACH_CORRECT_SAVING_LABEL : COACH_CORRECT_SAVE_LABEL}</button>
       <button type="button" className="btn btn--ghost" disabled={saving} onClick={onCancel}>{COACH_CORRECT_CANCEL_LABEL}</button>
     </div>
   );
