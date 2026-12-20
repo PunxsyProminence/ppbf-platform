@@ -129,23 +129,37 @@ function parseDays(payload: unknown): { days: Day[]; more: boolean } | null {
 }
 
 type Amounts = Record<CoachNumberKey, number | null>;
-interface AmountDay extends Amounts { amount_id: string; logged_on: string; written_by: 'athlete' | 'staff'; written_by_name: string | null; written_at: string }
+interface AmountDay extends Amounts { amount_id: string; logged_on: string; written_by: 'athlete' | 'staff'; written_by_name: string | null; written_at: string; athlete_version: Amounts | null }
+
+/** The five numbers of a row, each a finite number, null or absent; null when any is something else. */
+function amountsOf(raw: Record<string, unknown>): Amounts | null {
+  const numbers = {} as Amounts;
+  for (const key of COACH_NUMBER_KEYS) {
+    const value = raw[key];
+    if (value === undefined || value === null) numbers[key] = null;
+    else if (typeof value === 'number' && Number.isFinite(value)) numbers[key] = value;
+    else return null;
+  }
+  return numbers;
+}
 
 function parseAmounts(payload: unknown): { days: AmountDay[]; more: boolean } | null {
   if (!isRecord(payload) || !Array.isArray(payload.days)) return null;
   const days: AmountDay[] = [];
   for (const raw of payload.days) {
     if (!isRecord(raw) || typeof raw.amount_id !== 'string' || !isDay(raw.logged_on) || !isWriter(raw.written_by) || !isTime(raw.written_at)) return null;
-    const numbers = {} as Amounts;
-    for (const key of COACH_NUMBER_KEYS) {
-      const value = raw[key];
-      if (value === undefined || value === null) numbers[key] = null;
-      else if (typeof value === 'number' && Number.isFinite(value)) numbers[key] = value;
-      else return null;
-    }
+    const numbers = amountsOf(raw);
+    if (numbers === null) return null;
     const writer = readWriterName(raw);
     if (!writer.ok) return null;
-    days.push({ ...numbers, amount_id: raw.amount_id, logged_on: raw.logged_on, written_by: raw.written_by, written_by_name: writer.name, written_at: raw.written_at });
+    // The athlete's own latest earlier numbers behind a staff row (plan 2.7): absent or null on an older server and on every athlete row; a wrong shape refuses the read, as a wrong number does.
+    let version: Amounts | null = null;
+    if (raw.athlete_version !== null && raw.athlete_version !== undefined) {
+      if (!isRecord(raw.athlete_version)) return null;
+      version = amountsOf(raw.athlete_version);
+      if (version === null) return null;
+    }
+    days.push({ ...numbers, amount_id: raw.amount_id, logged_on: raw.logged_on, written_by: raw.written_by, written_by_name: writer.name, written_at: raw.written_at, athlete_version: raw.written_by === 'staff' ? version : null });
   }
   return { days, more: payload.more === true };
 }
@@ -310,13 +324,25 @@ function EntryView({ entry, dose, dosesRead, name, athleteId, onCorrected }: { e
   );
 }
 
-function NumbersDayView({ day, athleteId, onCorrected }: { day: AmountDay; athleteId: string; onCorrected: () => void }) {
+function NumbersDayView({ day, name, athleteId, onCorrected }: { day: AmountDay; name: string; athleteId: string; onCorrected: () => void }) {
   const [correcting, setCorrecting] = useState(false);
+  const [own, setOwn] = useState(false);
   return (
     <li className={ROW} data-testid="coach-numbers-day">
       <p className="t-data">{formatCalendarDay(day.logged_on)}</p>
       <Writer by={day.written_by} name={day.written_by_name} at={day.written_at} />
       {COACH_NUMBER_KEYS.map((key) => <p key={key} className="t-body">{COACH_NUMBER_LABELS[key]}: {day[key] === null ? NOT_REPORTED : day[key]}</p>)}
+      {day.athlete_version ? (
+        <div className="space-y-[var(--s1)]">
+          <button type="button" className="btn btn--ghost" aria-expanded={own} onClick={() => setOwn((shown) => !shown)}>{own ? hideWhatAthleteWroteLabel(name) : seeWhatAthleteWroteLabel(name)}</button>
+          {own ? (
+            <div className="space-y-[var(--s1)]" data-testid="what-athlete-wrote-numbers">
+              <p className="t-label">{whatAthleteWroteHeading(name)}</p>
+              {COACH_NUMBER_KEYS.map((key) => <p key={key} className="t-body">{COACH_NUMBER_LABELS[key]}: {day.athlete_version?.[key] ?? NOT_REPORTED}</p>)}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       {correcting ? (
         <CorrectNumbersForm athleteId={athleteId} day={day} onDone={onCorrected} onCancel={() => setCorrecting(false)} />
       ) : (
@@ -362,7 +388,7 @@ export default function CoachFoodAndSupplements({ athleteId, athleteName }: { at
             : (
               <>
                 <ul className="space-y-[var(--s3)]">
-                  {numbers.value.days.slice(0, SHOWN).map((day) => <NumbersDayView key={day.amount_id} day={day} athleteId={athleteId} onCorrected={corrected} />)}
+                  {numbers.value.days.slice(0, SHOWN).map((day) => <NumbersDayView key={day.amount_id} day={day} name={athleteName} athleteId={athleteId} onCorrected={corrected} />)}
                 </ul>
                 {numbers.value.more || numbers.value.days.length > SHOWN ? <p className="t-muted">{COACH_OLDER_NOT_SHOWN}</p> : null}
               </>

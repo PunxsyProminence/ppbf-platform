@@ -8,6 +8,7 @@ import { typedNumberOrText } from '@/src/shared/typedNumber';
 import {
   CANCEL_LABEL,
   FIX_LABEL,
+  HIDE_WHAT_YOU_WROTE_LABEL,
   NOT_REPORTED,
   NUMBERS_HEADING,
   NUMBERS_LOAD_FAILED_LINE,
@@ -19,7 +20,9 @@ import {
   SAVE_FAILED_LINE,
   SAVE_LABEL,
   SAVING_LABEL,
+  SEE_WHAT_YOU_WROTE_LABEL,
   TRY_AGAIN_LABEL,
+  WHAT_YOU_WROTE_HEADING,
   correctedByCoachLine,
   type NumberBoxKey,
 } from '@/src/shared/nutritionLogLines';
@@ -47,6 +50,8 @@ interface Amount {
   fluid_ml: number | null;
   written_by: 'athlete' | 'staff';
   written_at: string;
+  /** The athlete's own latest earlier numbers behind a coach's correction (docs/current/NUTRI2_PLAN.md 2.7, "See what you wrote"); null when there are none, or the server sent none. */
+  athlete_version: Record<NumberBoxKey, number | null> | null;
 }
 
 type ReadState = { readonly state: 'loading' } | { readonly state: 'failed' } | { readonly state: 'ready'; readonly days: readonly Amount[] };
@@ -55,10 +60,8 @@ type Fields = Record<NumberBoxKey, string>;
 const BLANK: Fields = { energy_kcal: '', protein_g: '', carbohydrate_g: '', fat_g: '', fluid_ml: '' };
 const BODY = { fontSize: 'var(--t-md)' } as const;
 
-function asAmount(value: unknown): Amount | null {
-  if (value === null || typeof value !== 'object') return null;
-  const row = value as Record<string, unknown>;
-  if (typeof row.amount_id !== 'string' || typeof row.logged_on !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(row.logged_on)) return null;
+/** The five numbers of a row, each a finite number, null or absent; null when any is something else. */
+function numbersOf(row: Record<string, unknown>): Record<NumberBoxKey, number | null> | null {
   const numbers = {} as Record<NumberBoxKey, number | null>;
   for (const key of NUMBER_BOX_KEYS) {
     const raw = row[key];
@@ -66,14 +69,31 @@ function asAmount(value: unknown): Amount | null {
     else if (typeof raw === 'number' && Number.isFinite(raw)) numbers[key] = raw;
     else return null;
   }
+  return numbers;
+}
+
+function asAmount(value: unknown): Amount | null {
+  if (value === null || typeof value !== 'object') return null;
+  const row = value as Record<string, unknown>;
+  if (typeof row.amount_id !== 'string' || typeof row.logged_on !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(row.logged_on)) return null;
+  const numbers = numbersOf(row);
+  if (numbers === null) return null;
   if (row.written_by !== 'athlete' && row.written_by !== 'staff') return null;
   if (typeof row.written_at !== 'string' || Number.isNaN(Date.parse(row.written_at))) return null;
-  return { amount_id: row.amount_id, logged_on: row.logged_on, ...numbers, written_by: row.written_by, written_at: row.written_at };
+  // The key is absent or null on an older server and on every row the athlete wrote; a wrong shape refuses the row, as a wrong number does. Only a staff row shows it.
+  let athleteVersion: Record<NumberBoxKey, number | null> | null = null;
+  if (row.athlete_version !== null && row.athlete_version !== undefined) {
+    if (typeof row.athlete_version !== 'object' || Array.isArray(row.athlete_version)) return null;
+    athleteVersion = numbersOf(row.athlete_version as Record<string, unknown>);
+    if (athleteVersion === null) return null;
+  }
+  return { amount_id: row.amount_id, logged_on: row.logged_on, ...numbers, written_by: row.written_by, written_at: row.written_at, athlete_version: row.written_by === 'staff' ? athleteVersion : null };
 }
 
 const fieldsOf = (amount: Amount): Fields => Object.fromEntries(NUMBER_BOX_KEYS.map((key) => [key, amount[key] === null ? '' : String(amount[key])])) as Fields;
 
 function Saved({ amount, targetBeside }: { amount: Amount; targetBeside: (key: NumberBoxKey) => string | null }) {
+  const [showOwn, setShowOwn] = useState(false);
   const wroteOn = amount.written_by === 'staff' ? gymDayIso(new Date(amount.written_at)) : null;
   return (
     <div className="space-y-[var(--s2)]" data-testid="saved-numbers">
@@ -84,6 +104,19 @@ function Saved({ amount, targetBeside }: { amount: Amount; targetBeside: (key: N
           {targetBeside(key) ? <p className="t-data" style={BODY} data-testid={`target-${key}`}>{targetBeside(key)}</p> : null}
         </div>
       ))}
+      {amount.written_by === 'staff' && amount.athlete_version ? (
+        <div className="space-y-[var(--s2)]">
+          <button type="button" className="btn btn--kiosk btn--ghost" aria-expanded={showOwn} onClick={() => setShowOwn((shown) => !shown)}>
+            {showOwn ? HIDE_WHAT_YOU_WROTE_LABEL : SEE_WHAT_YOU_WROTE_LABEL}
+          </button>
+          {showOwn ? (
+            <div className="space-y-[var(--s2)]" data-testid="what-you-wrote-numbers">
+              <h4 className="t-label">{WHAT_YOU_WROTE_HEADING}</h4>
+              {NUMBER_BOX_KEYS.map((key) => <p key={key} className="t-data" style={BODY}>{NUMBER_BOX_LABELS[key]}: {amount.athlete_version?.[key] ?? NOT_REPORTED}</p>)}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
