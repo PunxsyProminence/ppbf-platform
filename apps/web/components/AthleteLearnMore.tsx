@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useCallback, useRef, useState } from 'react';
+import { Fragment, useCallback, useId, useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import {
@@ -9,6 +9,8 @@ import {
   CHART_UNAVAILABLE_LINE,
   LEARN_MORE_HIDE_LABEL,
   LEARN_MORE_LABEL,
+  LEARN_MORE_LOADING_LINE,
+  LONG_ROAD_CHART_COLUMNS,
   SECTION_UNAVAILABLE_LINE,
   TRY_AGAIN_LABEL,
   sourceLine,
@@ -58,7 +60,7 @@ function readingsOf(value: unknown): Part<readonly ReadingSection[]> {
 }
 
 function chartOf(value: unknown): Part<ChartTable> {
-  if (!isRecord(value) || value.available !== true || !isStrings(value.columns) || value.columns.length !== CELLS.length || typeof value.source !== 'string' || !Array.isArray(value.rows)) return NO;
+  if (!isRecord(value) || value.available !== true || !isStrings(value.columns) || value.columns.length !== CELLS.length || !value.columns.every((heading, i) => heading === LONG_ROAD_CHART_COLUMNS[i]) || typeof value.source !== 'string' || !Array.isArray(value.rows)) return NO;
   const rows: string[][] = [];
   for (const row of value.rows) {
     if (!isRecord(row)) return NO;
@@ -164,7 +166,7 @@ function LearnMoreBody() {
   }, []);
   const readNow = useRereadOnReturn(readAgain);
 
-  if (read.state === 'loading') return <p className="t-data" role="status">…</p>;
+  if (read.state === 'loading') return <p className="t-data" role="status" style={BODY}>{LEARN_MORE_LOADING_LINE}</p>;
   if (read.state === 'failed') {
     return (
       <div className="space-y-[var(--s3)]">
@@ -195,12 +197,14 @@ function LearnMoreBody() {
 
 export default function AthleteLearnMore() {
   const [open, setOpen] = useState(false);
+  const bodyId = useId();
   return (
     <div className="space-y-[var(--s4)]" data-testid="learn-more-part">
-      <button type="button" className="btn btn--kiosk btn--ghost" aria-expanded={open} onClick={() => setOpen((shown) => !shown)}>
+      <button type="button" className="btn btn--kiosk btn--ghost" aria-expanded={open} aria-controls={open ? bodyId : undefined} onClick={() => setOpen((shown) => !shown)}>
         {open ? LEARN_MORE_HIDE_LABEL : LEARN_MORE_LABEL}
       </button>
-      {open ? <LearnMoreBody /> : null}
+      {/* The id is on the wrapper, so aria-controls points at something that exists in every state (loading, failed, ready). */}
+      {open ? <div id={bodyId}><LearnMoreBody /></div> : null}
     </div>
   );
 }

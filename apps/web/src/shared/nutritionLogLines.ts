@@ -97,5 +97,14 @@ export const ANTI_DOPING_HEADING = 'Contamination and anti-doping';
 /** PROPOSED (App Overwatch S1 approval): any part of the library text that cannot be read, said for every reason; the reason code is never shown. */
 export const SECTION_UNAVAILABLE_LINE = 'This section isn\'t available right now.';
 
+/** PROPOSED (App Overwatch 2026-12-19): the loading line of the part, in words. */
+export const LEARN_MORE_LOADING_LINE = 'Loading…';
+
+/**
+ * The five headings the Long Road supplement chart has, in order: the screen accepts the chart ONLY when the route's \`columns\` equal these exactly, so a later reorder on the server can
+ * never put a heading over another column's cells. Pinned equal to the server's LONG_ROAD_TABLE_COLUMNS (longRoadSupplementTable.ts) by longRoadChartColumns.test.ts.
+ */
+export const LONG_ROAD_CHART_COLUMNS = ['Supplement', 'Evidence', 'Boxing relevance', 'Dosing', 'Practical notes'] as const;
+
 /** PLAN/PROPOSED: a source named as "Source: <as stored>". */
 export const sourceLine = (source: string): string => `Source: ${source}`;
