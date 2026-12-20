@@ -125,6 +125,8 @@ export const PG_SUITE_DEPENDENCIES = [
   'apps/web/src/shared/fatigueAnchors.ts',
   // The food and supplements log's limits; athleteNutritionLogs.ts imports it, so its pg suite reaches it (NUTRI-1 PR 7).
   'apps/web/src/shared/nutritionLogLimits.ts',
+  // The sleep band resolution the rules use; the athlete's own plan read (athleteNutritionTargets.ts) imports it, so its pg suite reaches it (NUTRI-2 N2-11a).
+  'apps/web/src/shared/nutritionRecoveryBands.ts',
   // The recovery-rule keys; nutritionRecoverySettings.ts imports it, so its pg suite reaches it (NUTRI-2 N2-6b).
   'apps/web/src/shared/nutritionRecoveryRuleKeys.ts',
   // The sourced values (UNPLANNED_LOSS and the rest); the rules engine reads one, and the settings module imports the engine, so its pg suite reaches it (NUTRI-2 N2-8a part 1).
