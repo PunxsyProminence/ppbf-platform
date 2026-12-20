@@ -240,10 +240,6 @@ function installFetch(
       return jsonResponse({ ok: true, barrierReports: [], truncated: false });
     }
     if (url.includes('/api/pilot/escalations')) return jsonResponse({ ok: true, escalations: [] });
-    // Map items 20 and 10: the selected athlete's sleep trend and bout history.
-    if (url.includes('/api/pilot/coach/athlete-sleep-trend')) return jsonResponse({ items: [] });
-    if (url.includes('/api/pilot/coach/athlete-competition-history')) return jsonResponse({ items: [] });
-    if (url.includes('/api/pilot/coach/athlete-session-logs')) return jsonResponse({ logs: [], more: false });
     // NUTRI-2 N2-11a (S4b): the selected athlete's targets and meal plan section reads one route; nothing set here.
     if (url.includes('/api/pilot/coach/athlete-nutrition-targets')) {
       return jsonResponse({
@@ -252,6 +248,10 @@ function installFetch(
         target_history: [], meal_plan: null, meal_plan_ended: false, meal_plan_not_started: false, meal_plan_history: [], sleep_target: null, sleep_target_history: [],
       });
     }
+    // Map items 20 and 10: the selected athlete's sleep trend and bout history.
+    if (url.includes('/api/pilot/coach/athlete-sleep-trend')) return jsonResponse({ items: [] });
+    if (url.includes('/api/pilot/coach/athlete-competition-history')) return jsonResponse({ items: [] });
+    if (url.includes('/api/pilot/coach/athlete-session-logs')) return jsonResponse({ logs: [], more: false });
     if (url.includes('/api/pilot/coach/learning-days')) return jsonResponse({ from: '2026-10-05', to: '2026-10-18', check_ins: [], attempts: [], attempts_truncated: false, independent: [] });
     if (url.includes('/api/pilot/coach/athlete-attendance')) {
       const athleteId = new URL(url, 'http://localhost').searchParams.get('athlete_id') ?? '';
