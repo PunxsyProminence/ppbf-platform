@@ -216,20 +216,28 @@ function boutBody(fields: Record<string, unknown> = {}) {
   };
 }
 
+/** The staff account ids (recorded, voided, restriction answered or linked by) never leave the server; the roles and the restriction fields stay. */
+const NO_ACCOUNT_IDS = /_by_account_id/;
+
 type BoutJson = { bout_id: string; third_knockout: null | { status: string; ko_losses: number; ko_result_not_recorded: number; figures: unknown[] } } & Record<string, unknown>;
 
 async function record(fields: Record<string, unknown> = {}, as = COACH): Promise<BoutJson> {
   mockPrincipal.mockResolvedValue(as);
   const response = await post(boutBody(fields));
   expect(response.status).toBe(201);
-  return ((await response.json()) as { bout: BoutJson }).bout;
+  const answer = (await response.json()) as { bout: BoutJson };
+  expect(JSON.stringify(answer)).not.toMatch(NO_ACCOUNT_IDS);
+  expect(answer.bout).toHaveProperty('recorded_by_role');
+  return answer.bout;
 }
 
 async function list(): Promise<BoutJson[]> {
   mockPrincipal.mockResolvedValue(COACH);
   const response = await get(`?athlete_id=${ATHLETE_ID}`);
   expect(response.status).toBe(200);
-  return ((await response.json()) as { bouts: BoutJson[] }).bouts;
+  const answer = (await response.json()) as { bouts: BoutJson[] };
+  expect(JSON.stringify(answer)).not.toMatch(NO_ACCOUNT_IDS);
+  return answer.bouts;
 }
 
 beforeAll(async () => {
@@ -367,6 +375,9 @@ test('answer, link and void through the route; void is a gym admin\'s, refused t
   expect((await post({ action: 'answer_restriction', bout_id: ko.bout_id, restriction_issued: 'unknown' })).status).toBe(400);
   const answered = await post({ action: 'answer_restriction', bout_id: ko.bout_id, restriction_issued: 'yes' });
   expect(answered.status).toBe(200);
+  const answeredJson = (await answered.json()) as { bout: BoutJson };
+  expect(answeredJson.bout).toMatchObject({ restriction_issued: 'yes' });
+  expect(JSON.stringify(answeredJson)).not.toMatch(NO_ACCOUNT_IDS);
   expect((await post({ action: 'answer_restriction', bout_id: ko.bout_id, restriction_issued: 'no' })).status).toBe(409);
   // Not asked on a points bout: the request is refused (400), not a conflict.
   const points = await record();
@@ -376,7 +387,9 @@ test('answer, link and void through the route; void is a gym admin\'s, refused t
   const restrictionId = await restriction({ startDaysAgo: 10 });
   const linked = await post({ action: 'link_restriction', bout_id: ko.bout_id, restriction_id: restrictionId });
   expect(linked.status).toBe(200);
-  expect(((await linked.json()) as { bout: BoutJson }).bout).toMatchObject({ restriction_id: restrictionId, restriction_issued: 'yes' });
+  const linkedJson = (await linked.json()) as { bout: BoutJson };
+  expect(linkedJson.bout).toMatchObject({ restriction_id: restrictionId, restriction_issued: 'yes' });
+  expect(JSON.stringify(linkedJson)).not.toMatch(NO_ACCOUNT_IDS);
   for (const id of [ko.bout_id, randomUUID()]) {
     expect((await post({ action: 'void', bout_id: id, reason: 'Wrong member' })).status).toBe(403);
   }
@@ -385,7 +398,9 @@ test('answer, link and void through the route; void is a gym admin\'s, refused t
   expect((await post({ action: 'void', bout_id: ko.bout_id, reason: 'x'.repeat(501) })).status).toBe(400);
   const voided = await post({ action: 'void', bout_id: ko.bout_id, reason: 'Wrong member' });
   expect(voided.status).toBe(200);
-  expect(((await voided.json()) as { bout: BoutJson }).bout).toMatchObject({ void_reason: 'Wrong member', third_knockout: null });
+  const voidedJson = (await voided.json()) as { bout: BoutJson };
+  expect(voidedJson.bout).toMatchObject({ void_reason: 'Wrong member', third_knockout: null, voided_by_role: 'organization_admin' });
+  expect(JSON.stringify(voidedJson)).not.toMatch(NO_ACCOUNT_IDS);
   expect((await post({ action: 'void', bout_id: ko.bout_id, reason: 'again' })).status).toBe(409);
 });
 

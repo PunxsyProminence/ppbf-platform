@@ -32,6 +32,7 @@ import {
 import { ForbiddenError, NotFoundError, ValidationError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import { parseDay } from '@/src/server/pilot/medicalRestrictions';
+import { withoutBoutAccountIds } from '@/src/server/pilot/withoutBoutAccountIds';
 
 export const runtime = 'nodejs';
 
@@ -114,14 +115,14 @@ function optionalInteger(value: unknown, field: string, min: number, max: number
   return value as number;
 }
 
-/** The bouts with the reading staff need from them. */
+/** The bouts with the reading staff need from them. What is SENT has no staff account id (recorded, voided, restriction answered or linked by): the screen reads the roles, dates and restriction fields. */
 function withReadings(rows: BoutRecordRow[]) {
-  return rows.map((row) => ({ ...row, third_knockout: readThirdKnockout(row, rows) }));
+  return rows.map((row) => ({ ...withoutBoutAccountIds(row), third_knockout: readThirdKnockout(row, rows) }));
 }
 
 async function readingsFor(organizationId: string, row: BoutRecordRow) {
   const rows = await listBouts(organizationId, row.athlete_id);
-  return withReadings(rows).find((bout) => bout.bout_id === row.bout_id) ?? { ...row, third_knockout: null };
+  return withReadings(rows).find((bout) => bout.bout_id === row.bout_id) ?? { ...withoutBoutAccountIds(row), third_knockout: null };
 }
 
 /** The row, if it exists in this organization AND the caller has standing on its member; otherwise one 404. */
