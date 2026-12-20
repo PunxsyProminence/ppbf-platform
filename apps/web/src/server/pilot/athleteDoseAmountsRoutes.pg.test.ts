@@ -453,6 +453,33 @@ describe('athlete supplement dose amounts, through the athlete route and the coa
     expect(version(s3.body.dose)).toMatchObject({ dose_id: a2.dose_id, amount: 2 });
     await addUse(client, 'use-5', ATHLETE_A, 'use-4');
     expect(doses(await ownGetAs(AS_A))[0]).toMatchObject({ dose_id: (s3.body.dose as Dose).dose_id, use_id: 'use-5', typed_for_use_id: 'use-4', athlete_version: { dose_id: a2.dose_id, amount: 2 } });
+    // A coach corrects his own replacement again on the same entry (athlete 5, coach 4, coach 3.5): the athlete's dose is still shown (the chain's root replaced the carry).
+    await addUse(client, 'use-c1', ATHLETE_A);
+    const c0 = (await ownPostAs(AS_A, { use_id: 'use-c1', amount: 5, unit: 'g', per: 'day', split: false })).body.dose as Dose;
+    await addUse(client, 'use-c2', ATHLETE_A, 'use-c1');
+    const k1 = await staffPostAs(COACH, { athlete_id: ATHLETE_A, use_id: 'use-c2', amount: 4, unit: 'g', per: 'day', split: false });
+    expect(version(k1.body.dose)).toMatchObject({ dose_id: c0.dose_id, amount: 5 });
+    const k2 = await staffPostAs(COACH, { athlete_id: ATHLETE_A, use_id: 'use-c2', amount: 3.5, unit: 'g', per: 'day', split: false });
+    expect(k2.body.dose).toMatchObject({ supersedes_dose_id: (k1.body.dose as Dose).dose_id, athlete_version: { dose_id: c0.dose_id, amount: 5 } });
+    for (const read of [await ownGetAs(AS_A), await staffGetAs(COACH, ATHLETE_A)]) {
+      const mine = (doses(read) as Array<Dose & { athlete_version: V }>).find((d) => d.dose_id === (k2.body.dose as Dose).dose_id);
+      expect(mine?.athlete_version).toMatchObject({ dose_id: c0.dose_id, amount: 5 });
+    }
+    // The entry is corrected again (use-c3): the coach chain (k1 -> k2) is carried, and a coach replaces the carry. The chain holds no athlete dose, but its root replaced the carry
+    // from use-c1, so the athlete's 5 g is still found.
+    await addUse(client, 'use-c3', ATHLETE_A, 'use-c2');
+    const k3 = await staffPostAs(COACH, { athlete_id: ATHLETE_A, use_id: 'use-c3', amount: 3, unit: 'g', per: 'day', split: false });
+    expect(k3.body.dose).toMatchObject({ supersedes_dose_id: null, athlete_version: { dose_id: c0.dose_id, amount: 5 } });
+    // A long coach-only chain with nothing behind it reads null.
+    await addUse(client, 'use-n1', ATHLETE_A);
+    await client.query(
+      `insert into pilot.athlete_supplement_dose_amounts (organization_id, dose_id, athlete_id, use_id, amount, unit, per, split, supersedes_dose_id, created_by_account_id, created_at)
+       values ($1, 'n-root', $2, 'use-n1', 2, 'g', 'day', false, null, 'acct-da-coach', now() - interval '3 minutes'),
+              ($1, 'n-next', $2, 'use-n1', 3, 'g', 'day', false, 'n-root', 'acct-da-coach', now() - interval '2 minutes')`,
+      [ORG, ATHLETE_A],
+    );
+    const nothing = (doses(await staffGetAs(COACH, ATHLETE_A)) as Array<Dose & { athlete_version: V }>).find((d) => d.dose_id === 'n-next');
+    expect(nothing).toMatchObject({ written_by: 'staff', athlete_version: null });
     // (3b) Nothing further back: a coach dose seeded as the first dose of an entry, the entry corrected, a coach replaces it: no athlete dose anywhere, so null.
     await addUse(client, 'use-s1', ATHLETE_A);
     await client.query(

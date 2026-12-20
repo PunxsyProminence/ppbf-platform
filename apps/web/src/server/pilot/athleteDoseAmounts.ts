@@ -206,8 +206,8 @@ async function carriedDoseOf(
  * The athlete's own dose behind a coach dose that REPLACED A CARRIED DOSE (S2b; App Overwatch 2026-12-20, amending the S2 rule). Such a dose starts its own chain (a carry leaves
  * supersedes_dose_id null), so its own chain holds no athlete dose; the value to keep visible is the one the athlete had typed on the older entry:
  *   - the carried dose was written by the athlete: that dose;
- *   - the carried dose was a coach's: the athlete's latest earlier dose in THAT dose's own chain, and, if its chain began with a carry too, whatever its own carried dose gives,
- *     further back along the older entries (bounded); null when no athlete dose exists anywhere back there.
+ *   - the carried dose was a coach's: the athlete's latest earlier dose in THAT dose's own chain, and, if its chain holds none, whatever the carry behind its chain's root gives,
+ *     further back along the older entries (bounded at 12 hops, then null); null when no athlete dose exists anywhere back there.
  * A carried dose that nobody replaced is not asked about here (it is not a coach's replacement): it keeps only the version from its own chain.
  */
 async function carriedVersion(useId: string, organizationId: string, athleteId: string): Promise<DoseAmountVersion | null> {
@@ -218,7 +218,8 @@ async function carriedVersion(useId: string, organizationId: string, athleteId: 
     if (carried.written_by === 'athlete') return { dose_id: carried.dose_id, amount: carried.amount, unit: carried.unit, per: carried.per, split: carried.split, written_at: carried.written_at };
     const own = (await chainVersions([carried.dose_id], organizationId, athleteId)).get(carried.dose_id);
     if (own) return own;
-    if (carried.supersedes_dose_id !== null) return null;
+    // No athlete dose in that coach dose's own chain: the chain lives on ONE entry (carried.use_id) and its root, a coach dose, replaced a carry or was a seed, so the next
+    // older version of that entry is the next place to look (a seed with nothing behind it ends the walk at the top of this loop).
     at = carried.use_id;
   }
   return null;
@@ -235,9 +236,11 @@ async function carriedVersion(useId: string, organizationId: string, athleteId: 
 async function withAthleteVersions(rows: DoseAmountBase[], organizationId: string, athleteId: string): Promise<DoseAmountRow[]> {
   const staff = rows.filter((row) => row.written_by === 'staff');
   const versions = await chainVersions(staff.map((row) => row.dose_id), organizationId, athleteId);
-  // A coach dose typed for THIS entry that starts its own chain replaced a carried dose (typed_for_use_id null and supersedes null are exactly what writeDoseAmount writes for it).
+  // A coach dose typed for THIS entry (typed_for_use_id null) whose chain holds no athlete dose: its chain's root replaced a carried dose (or was a seed), however many times a coach
+  // has corrected it since (the whole chain sits on this entry), so the athlete's dose is found the same way, from this entry. A carried coach dose (typed_for_use_id set) is not
+  // asked: nobody replaced it on this entry.
   for (const row of staff) {
-    if (versions.has(row.dose_id) || row.supersedes_dose_id !== null || row.typed_for_use_id !== null) continue;
+    if (versions.has(row.dose_id) || row.typed_for_use_id !== null) continue;
     const carried = await carriedVersion(row.use_id, organizationId, athleteId);
     if (carried) versions.set(row.dose_id, carried);
   }
