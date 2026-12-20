@@ -106,3 +106,19 @@ export type DosePerKey = keyof typeof DOSE_PER_WORDS;
 export const AIS_CAFFEINE_SOURCE_LINE = 'Source: AIS caffeine page';
 export const aisCaffeineAdultLine = (atOneTime: number, perDay: number): string => `AIS: no more than ${atOneTime} mg at any one time and ${perDay} mg a day from all sources.`;
 export const aisCaffeineYouthLine = (perKgPerDay: number): string => `AIS: under 18s are advised to keep caffeine below ${perKgPerDay} mg/kg a day.`;
+
+// ---- The "Learn more" part of the card (NUTRI-1 PR 9, lane S2c screen; NUTRI1_PLAN 4.3). Library text only. PLAN = the plan's own name; PROPOSED = approved by App Overwatch 2026-12-19 for Jason's staging look. ----
+
+/** PLAN (4.3): the part's name, as the fold button; PROPOSED: "Hide" when open. Collapsed by default, aria-expanded (the app's other fold buttons do the same). */
+export const LEARN_MORE_LABEL = 'Learn more';
+export const LEARN_MORE_HIDE_LABEL = 'Hide';
+
+/** PROPOSED: headings the data does not carry. The readings' headings and sources come as stored. */
+export const CHART_HEADING = 'Long Road supplement chart';
+export const ANTI_DOPING_HEADING = 'Contamination and anti-doping';
+
+/** PROPOSED (App Overwatch S1 approval): any part of the library text that cannot be read, said for every reason; the reason code is never shown. */
+export const SECTION_UNAVAILABLE_LINE = 'This section isn\'t available right now.';
+
+/** PLAN/PROPOSED: a source named as "Source: <as stored>". */
+export const sourceLine = (source: string): string => `Source: ${source}`;
