@@ -115,6 +115,34 @@ test('the numbers: the five labelled in the route\'s units, "Not reported" for a
   expect(within(days[1]).getByTestId('corrected-by-a-coach').textContent).toMatch(/^Corrected by a coach on /);
 });
 
+test('a numbers day a coach wrote carries the athlete\'s own earlier numbers one press away ("See what Sam wrote"); a staff day with none, and an athlete day, show no button; a version that is not the five numbers refuses the part', async () => {
+  serve({
+    amounts: ok('days', [
+      amounts('a1', '2026-11-03', { energy_kcal: 2600, written_by: 'staff', athlete_version: { amount_id: 'a0', energy_kcal: 2500, protein_g: 155, carbohydrate_g: null, fat_g: null, fluid_ml: 3500, written_at: '2026-11-03T10:00:00.000Z' } }),
+      amounts('a2', '2026-11-02', { energy_kcal: 1900, written_by: 'staff', athlete_version: null }),
+      amounts('a3', '2026-11-01', { energy_kcal: 1800 }),
+    ]),
+  });
+  await show();
+  expect(screen.getAllByRole('button', { name: 'See what Sam wrote' })).toHaveLength(1);
+  expect(screen.queryByTestId('what-athlete-wrote-numbers')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'See what Sam wrote' }));
+  const own = within(screen.getByTestId('what-athlete-wrote-numbers'));
+  expect(own.getByText('What Sam wrote')).toBeTruthy();
+  expect(own.getByText('Energy (kcal): 2500')).toBeTruthy();
+  expect(own.getByText('Protein (g): 155')).toBeTruthy();
+  expect(own.getByText('Carbohydrate (g): Not reported')).toBeTruthy();
+  expect(own.getByText('Fluid (ml): 3500')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Hide what Sam wrote' }));
+  expect(screen.queryByTestId('what-athlete-wrote-numbers')).toBeNull();
+});
+
+test('a numbers version of the wrong type is refused whole, never shown in part', async () => {
+  serve({ amounts: ok('days', [amounts('a1', '2026-11-03', { written_by: 'staff', athlete_version: { energy_kcal: 'lots' } })]) });
+  await show();
+  expect(screen.queryByTestId('coach-numbers-day')).toBeNull();
+});
+
 test('the supplements: the stored words, the dose amount and the SERVER\'S check line verbatim under "Dose check", and a coach-written dose says so', async () => {
   serve({
     entries: ok('entries', [entry('u1', { dose_text: '3 g', timing: 'before', batch_number: 'B-7', ended_on: '2026-11-09', note: 'with water' }), entry('u2', { product: 'Caffeine' })]),
