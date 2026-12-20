@@ -16,6 +16,7 @@ import {
   COACH_CORRECT_SAVING_LABEL,
   coachChangedByLine,
 } from '@/src/shared/coachCorrectLines';
+import { readWriterName } from '@/src/shared/coachWriterName';
 import {
   BATCH_LABEL,
   BODY_MASS_NOTE_LABEL,
@@ -37,6 +38,8 @@ import {
 // shown, the typing is kept, the form now corrects THAT row, and the next Save goes through. A re-read that fails sends nothing. No reason box (neither route has one), no number or dose here (that is S4e).
 
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
+/** The writer's name on a re-read row, by the one rule (coachWriterName.ts): a non-empty string, else null ("a coach"). */
+const nameOf = (row: Record<string, unknown>): string | null => { const writer = readWriterName(row); return writer.ok ? writer.name : null; };
 const text = (value: unknown): string | null => (typeof value === 'string' ? value : null);
 export const WHEN = (time: string): string => formatGymDateNumeric(gymDayIso(new Date(time)) ?? '') ?? '';
 const hasOwn = (table: object, key: string): boolean => Object.prototype.hasOwnProperty.call(table, key);
@@ -58,7 +61,7 @@ export interface EntryToCorrect {
   long_road_pick: string | null;
 }
 
-export interface Changed { by: 'athlete' | 'staff'; at: string; lines: Array<[string, string]> }
+export interface Changed { by: 'athlete' | 'staff'; name?: string | null; at: string; lines: Array<[string, string]> }
 /** The row now in force. For an entry, `pick` is ITS Long Road match: after a retarget the correction carries that one, never the stale pick the form was filled with. */
 export type Found = { id: string; changed: Changed; pick?: string | null };
 
@@ -116,7 +119,7 @@ export function Notes({ changed, error }: { changed: Changed | null; error: stri
     <>
       {changed ? (
         <div className="space-y-[var(--s1)]" role="alert" data-testid="coach-correct-changed">
-          <p className="t-label">{coachChangedByLine(changed.by, WHEN(changed.at))}</p>
+          <p className="t-label">{coachChangedByLine(changed.by, WHEN(changed.at), changed.name ?? null)}</p>
           {changed.lines.map(([label, value]) => <p key={label} className="t-body whitespace-pre-wrap">{label}: {value}</p>)}
         </div>
       ) : null}
@@ -151,7 +154,7 @@ async function readCurrentDay(athleteId: string, loggedOn: string): Promise<Foun
     }
     const row = (payload.days as Array<Record<string, unknown>>).find((candidate) => candidate.logged_on === loggedOn);
     if (!row) return null;
-    return { id: row.intake_id as string, changed: { by: row.written_by as 'athlete' | 'staff', at: row.written_at as string, lines: dayLines(row) } };
+    return { id: row.intake_id as string, changed: { by: row.written_by as 'athlete' | 'staff', name: nameOf(row), at: row.written_at as string, lines: dayLines(row) } };
   } catch {
     return null;
   }
@@ -216,7 +219,7 @@ async function readCurrentEntry(athleteId: string, useId: string): Promise<Now> 
     const entries = payload.entries as Array<Record<string, unknown>>;
     const row = entries.find((candidate) => candidate.use_id === useId) ?? entries.find((candidate) => candidate.supersedes_use_id === useId);
     if (!row) return 'lost';
-    return { id: row.use_id as string, pick: text(row.long_road_pick), changed: { by: row.written_by as 'athlete' | 'staff', at: row.written_at as string, lines: entryLines(row) } };
+    return { id: row.use_id as string, pick: text(row.long_road_pick), changed: { by: row.written_by as 'athlete' | 'staff', name: nameOf(row), at: row.written_at as string, lines: entryLines(row) } };
   } catch {
     return null;
   }

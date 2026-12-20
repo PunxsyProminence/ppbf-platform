@@ -126,6 +126,20 @@ test('a day changed meanwhile: nothing is sent, "Changed by the athlete on <date
   expect(posts[0].body).toMatchObject({ corrects_intake_id: 'd9', intake_after: 'Pasta', intake_before: 'Oats' });
 });
 
+test('a day or entry changed meanwhile by a coach the server NAMED reads "Changed by <name> on <date>:" (an unnamed coach stays "a coach")', async () => {
+  serve([day('d1', '2026-11-03', { intake_before: 'Oats' })], [entry('u1')]);
+  await show();
+  fireEvent.click(screen.getAllByRole('button', { name: /^Correct: / })[0]);
+  days = [day('d2', '2026-11-03', { written_by: 'staff', written_by_name: 'Coach Jordan Rivera' })];
+  await act(async () => { fireEvent.click(saveCorrection()); });
+  expect(await screen.findByText(/^Changed by Coach Jordan Rivera on .*:$/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Correct: Creatine monohydrate' }));
+  entries = [entry('u2', { supersedes_use_id: 'u1', written_by: 'staff', written_by_name: 'Coach Sam Ortiz' })];
+  await act(async () => { fireEvent.click(saveCorrection()); });
+  expect(await screen.findByText(/^Changed by Coach Sam Ortiz on .*:$/)).toBeTruthy();
+});
+
 test('a day corrected by a coach meanwhile reads "Changed by a coach"; a re-read that FAILS sends nothing and says it could not save', async () => {
   serve([day('d1', '2026-11-03', { intake_before: 'Oats' })], []);
   await show();

@@ -6,6 +6,7 @@ import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
 import { formatGymDateNumeric, gymDayIso } from '@/src/lib/gymTime';
 import { COACH_CORRECT_LABEL, COACH_CORRECT_SAVED_LINE } from '@/src/shared/coachCorrectLines';
+import { readWriterName } from '@/src/shared/coachWriterName';
 import {
   COACH_DOSE_AMOUNT_LABEL,
   COACH_DOSE_CHECK_LABEL,
@@ -26,7 +27,7 @@ import {
   bodyMassNoteAthleteLabel,
   bodyMassNoteCorrectedLabel,
   coachFoodTitle,
-  correctedByACoachLine,
+  correctedByLine,
   type CoachNumberKey,
   hideWhatAthleteWroteLabel,
   seeWhatAthleteWroteLabel,
@@ -99,7 +100,7 @@ function useCoachRead<T>(path: string, athleteId: string, attempt: number, parse
 // ---- The four reads, strictly parsed: anything not exactly what the route promises makes that PART unreadable, never shown in part ----
 
 interface DayWords { intake_before: string | null; intake_during: string | null; intake_after: string | null; hydration_note: string | null; tolerance_note: string | null; body_mass_coach_note: string | null }
-interface Day extends DayWords { intake_id: string; logged_on: string; written_by: 'athlete' | 'staff'; written_at: string; athlete_version: DayWords | null }
+interface Day extends DayWords { intake_id: string; logged_on: string; written_by: 'athlete' | 'staff'; written_by_name: string | null; written_at: string; athlete_version: DayWords | null }
 
 function dayWordsOf(row: Record<string, unknown>): DayWords | null {
   for (const key of [...INTAKE_BOX_KEYS, 'body_mass_coach_note']) if (row[key] !== undefined && !isText(row[key])) return null;
@@ -120,13 +121,15 @@ function parseDays(payload: unknown): { days: Day[]; more: boolean } | null {
       version = dayWordsOf(raw.athlete_version);
       if (!version) return null;
     }
-    days.push({ ...words, intake_id: raw.intake_id, logged_on: raw.logged_on, written_by: raw.written_by, written_at: raw.written_at, athlete_version: raw.written_by === 'staff' ? version : null });
+    const writer = readWriterName(raw);
+    if (!writer.ok) return null;
+    days.push({ ...words, intake_id: raw.intake_id, logged_on: raw.logged_on, written_by: raw.written_by, written_by_name: writer.name, written_at: raw.written_at, athlete_version: raw.written_by === 'staff' ? version : null });
   }
   return { days, more: payload.more === true };
 }
 
 type Amounts = Record<CoachNumberKey, number | null>;
-interface AmountDay extends Amounts { amount_id: string; logged_on: string; written_by: 'athlete' | 'staff'; written_at: string }
+interface AmountDay extends Amounts { amount_id: string; logged_on: string; written_by: 'athlete' | 'staff'; written_by_name: string | null; written_at: string }
 
 function parseAmounts(payload: unknown): { days: AmountDay[]; more: boolean } | null {
   if (!isRecord(payload) || !Array.isArray(payload.days)) return null;
@@ -140,13 +143,15 @@ function parseAmounts(payload: unknown): { days: AmountDay[]; more: boolean } | 
       else if (typeof value === 'number' && Number.isFinite(value)) numbers[key] = value;
       else return null;
     }
-    days.push({ ...numbers, amount_id: raw.amount_id, logged_on: raw.logged_on, written_by: raw.written_by, written_at: raw.written_at });
+    const writer = readWriterName(raw);
+    if (!writer.ok) return null;
+    days.push({ ...numbers, amount_id: raw.amount_id, logged_on: raw.logged_on, written_by: raw.written_by, written_by_name: writer.name, written_at: raw.written_at });
   }
   return { days, more: payload.more === true };
 }
 
 interface EntryWords { product: string; batch_number: string | null; started_on: string; ended_on: string | null; dose_text: string | null; timing: keyof typeof TIMING_LABELS | null; note: string | null; long_road_pick: string | null }
-interface Entry extends EntryWords { use_id: string; written_by: 'athlete' | 'staff'; written_at: string; athlete_version: EntryWords | null }
+interface Entry extends EntryWords { use_id: string; written_by: 'athlete' | 'staff'; written_by_name: string | null; written_at: string; athlete_version: EntryWords | null }
 
 function entryWordsOf(raw: Record<string, unknown>): EntryWords | null {
   if (typeof raw.product !== 'string' || !isDay(raw.started_on)) return null;
@@ -171,12 +176,14 @@ function parseEntries(payload: unknown): { entries: Entry[]; more: boolean } | n
       version = entryWordsOf(raw.athlete_version);
       if (!version) return null;
     }
-    entries.push({ ...words, use_id: raw.use_id, written_by: raw.written_by, written_at: raw.written_at, athlete_version: raw.written_by === 'staff' ? version : null });
+    const writer = readWriterName(raw);
+    if (!writer.ok) return null;
+    entries.push({ ...words, use_id: raw.use_id, written_by: raw.written_by, written_by_name: writer.name, written_at: raw.written_at, athlete_version: raw.written_by === 'staff' ? version : null });
   }
   return { entries, more: payload.more === true };
 }
 
-interface DoseRow { dose_id: string; use_id: string; amount: number; unit: keyof typeof COACH_DOSE_UNIT_WORDS; per: keyof typeof COACH_DOSE_PER_WORDS; split: boolean; written_by: 'athlete' | 'staff'; written_at: string; check: { line: string } }
+interface DoseRow { dose_id: string; use_id: string; amount: number; unit: keyof typeof COACH_DOSE_UNIT_WORDS; per: keyof typeof COACH_DOSE_PER_WORDS; split: boolean; written_by: 'athlete' | 'staff'; written_by_name: string | null; written_at: string; check: { line: string } }
 
 function parseDoses(payload: unknown): Map<string, DoseRow> | null {
   if (!isRecord(payload) || !Array.isArray(payload.doses)) return null;
@@ -185,7 +192,9 @@ function parseDoses(payload: unknown): Map<string, DoseRow> | null {
     if (!isRecord(raw) || typeof raw.dose_id !== 'string' || typeof raw.use_id !== 'string' || typeof raw.amount !== 'number' || !Number.isFinite(raw.amount) || typeof raw.split !== 'boolean') return null;
     if (typeof raw.unit !== 'string' || !hasOwn(COACH_DOSE_UNIT_WORDS, raw.unit) || typeof raw.per !== 'string' || !hasOwn(COACH_DOSE_PER_WORDS, raw.per)) return null;
     if (!isWriter(raw.written_by) || !isTime(raw.written_at) || !isRecord(raw.check) || typeof raw.check.line !== 'string' || raw.check.line === '') return null;
-    byUse.set(raw.use_id, { dose_id: raw.dose_id, use_id: raw.use_id, amount: raw.amount, unit: raw.unit as DoseRow['unit'], per: raw.per as DoseRow['per'], split: raw.split, written_by: raw.written_by, written_at: raw.written_at, check: { line: raw.check.line } });
+    const writer = readWriterName(raw);
+    if (!writer.ok) return null;
+    byUse.set(raw.use_id, { dose_id: raw.dose_id, use_id: raw.use_id, amount: raw.amount, unit: raw.unit as DoseRow['unit'], per: raw.per as DoseRow['per'], split: raw.split, written_by: raw.written_by, written_by_name: writer.name, written_at: raw.written_at, check: { line: raw.check.line } });
   }
   return byUse;
 }
@@ -209,8 +218,8 @@ function PartState({ read, onRetry, label }: { read: Read<unknown>; onRetry: () 
   return null;
 }
 
-function Writer({ by, at }: { by: 'athlete' | 'staff'; at: string }) {
-  return <p className="t-muted" data-testid={by === 'staff' ? 'corrected-by-a-coach' : 'written-by-athlete'}>{by === 'staff' ? correctedByACoachLine(WHEN(at)) : WRITTEN_BY_THE_ATHLETE}</p>;
+function Writer({ by, name, at }: { by: 'athlete' | 'staff'; name: string | null; at: string }) {
+  return <p className="t-muted" data-testid={by === 'staff' ? 'corrected-by-a-coach' : 'written-by-athlete'}>{by === 'staff' ? correctedByLine(name, WHEN(at)) : WRITTEN_BY_THE_ATHLETE}</p>;
 }
 
 function DayView({ day, name, athleteId, onCorrected }: { day: Day; name: string; athleteId: string; onCorrected: () => void }) {
@@ -220,7 +229,7 @@ function DayView({ day, name, athleteId, onCorrected }: { day: Day; name: string
   return (
     <li className={ROW} data-testid="coach-food-day">
       <p className="t-data">{formatCalendarDay(day.logged_on)}</p>
-      <Writer by={day.written_by} at={day.written_at} />
+      <Writer by={day.written_by} name={day.written_by_name} at={day.written_at} />
       {INTAKE_BOX_KEYS.map((key) => <p key={key} className="t-body whitespace-pre-wrap">{INTAKE_BOX_LABELS[key]}: {day[key] ?? NOT_REPORTED}</p>)}
       {day.athlete_version ? (
         <>
@@ -266,11 +275,11 @@ function EntryView({ entry, dose, dosesRead, name, athleteId, onCorrected }: { e
   ];
   return (
     <li className={ROW} data-testid="coach-supplement-entry">
-      <Writer by={entry.written_by} at={entry.written_at} />
+      <Writer by={entry.written_by} name={entry.written_by_name} at={entry.written_at} />
       {lines(entry).map(([label, value]) => <p key={label} className="t-body whitespace-pre-wrap">{label}: {value}</p>)}
       {dose ? (
         <div className="space-y-[var(--s1)]" data-testid="coach-dose">
-          {dose.written_by === 'staff' ? <p className="t-muted" data-testid="dose-corrected-by-a-coach">{correctedByACoachLine(WHEN(dose.written_at))}</p> : null}
+          {dose.written_by === 'staff' ? <p className="t-muted" data-testid="dose-corrected-by-a-coach">{correctedByLine(dose.written_by_name, WHEN(dose.written_at))}</p> : null}
           <p className="t-body">{COACH_DOSE_AMOUNT_LABEL}: {dose.amount} {COACH_DOSE_UNIT_WORDS[dose.unit]} {COACH_DOSE_PER_WORDS[dose.per]}{dose.split ? `, ${COACH_SPLIT_DOSE_WORD}` : ''}</p>
           <p className="t-label">{COACH_DOSE_CHECK_LABEL}</p>
           <p className="t-body" data-testid="coach-dose-check-line">{dose.check.line}</p>
@@ -306,7 +315,7 @@ function NumbersDayView({ day, athleteId, onCorrected }: { day: AmountDay; athle
   return (
     <li className={ROW} data-testid="coach-numbers-day">
       <p className="t-data">{formatCalendarDay(day.logged_on)}</p>
-      <Writer by={day.written_by} at={day.written_at} />
+      <Writer by={day.written_by} name={day.written_by_name} at={day.written_at} />
       {COACH_NUMBER_KEYS.map((key) => <p key={key} className="t-body">{COACH_NUMBER_LABELS[key]}: {day[key] === null ? NOT_REPORTED : day[key]}</p>)}
       {correcting ? (
         <CorrectNumbersForm athleteId={athleteId} day={day} onDone={onCorrected} onCancel={() => setCorrecting(false)} />

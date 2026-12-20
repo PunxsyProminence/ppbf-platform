@@ -15,4 +15,4 @@ export const COACH_CORRECT_CHANGED_AGAIN_LINE = 'This entry was changed again wh
 /** The athlete's form keeps "a Long Road pick means the product is that Long Road name": changing the product clears the match (and with it the dose check and any coach range for the pick). */
 export const COACH_CORRECT_PICK_CLEARED_LINE = 'Changing the product clears its Long Road match.';
 /** Shown INSTEAD of saving when the day or entry was changed since the form was filled (App Overwatch 2026-12-19). The words now in force follow it; one explicit Save after it goes through. The coach readers return no writer name yet, so "a coach". */
-export const coachChangedByLine = (by: 'athlete' | 'staff', date: string): string => `Changed by ${by === 'athlete' ? 'the athlete' : 'a coach'} on ${date}:`;
+export const coachChangedByLine = (by: 'athlete' | 'staff', date: string, name: string | null = null): string => `Changed by ${by === 'athlete' ? 'the athlete' : name ?? 'a coach'} on ${date}:`;
