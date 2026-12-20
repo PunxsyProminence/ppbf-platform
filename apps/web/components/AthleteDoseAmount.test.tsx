@@ -179,6 +179,31 @@ test('an answer about ANOTHER entry is not shown under this one: it is treated a
   expect(onRefused).toHaveBeenCalledWith('', true);
 });
 
+test('after a 409 the SAVED dose is shown ("Saved now:") before the next Save, which waits until it has changed on screen, with the typing kept and a line saying Save replaces it', async () => {
+  fetchMock.mockImplementation(async () => respond(409, { error: 'This entry changed. Read it again.' }));
+  const onSaved = jest.fn();
+  const onRefused = jest.fn();
+  const view = render(<AthleteDoseAmount useId="u-1" longRoadPick="Creatine monohydrate" isAdult dose={null} onSaved={onSaved} onRefused={onRefused} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Add dose amount' }));
+  fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '4' } });
+  pick('Unit', 'g');
+  pick('Per', 'day');
+  await act(async () => { fireEvent.click(save()); });
+  expect(onRefused).toHaveBeenCalledWith('This entry changed. Read it again.', true);
+  // Waiting for the winner: Save is off, the typing is kept, nothing says "Saved now" yet.
+  expect(save().disabled).toBe(true);
+  expect((screen.getByLabelText('Amount') as HTMLInputElement).value).toBe('4');
+  expect(screen.queryByTestId('dose-saved-now')).toBeNull();
+  // The caller has read the lists again and the winner (a coach's dose) arrives as the dose in force.
+  view.rerender(<AthleteDoseAmount useId="u-1" longRoadPick="Creatine monohydrate" isAdult dose={dose({ dose_id: 'd-winner', amount: 6, written_by: 'staff' })} onSaved={onSaved} onRefused={onRefused} />);
+  expect(screen.getByTestId('dose-saved-now').textContent).toBe('Saved now:');
+  expect(screen.getByText('Dose amount: 6 g per day')).toBeTruthy();
+  expect(screen.getByTestId('corrected-by-coach')).toBeTruthy();
+  expect(screen.getByText('Save will replace this with what you typed here.')).toBeTruthy();
+  expect((screen.getByLabelText('Amount') as HTMLInputElement).value).toBe('4');
+  expect(save().disabled).toBe(false);
+});
+
 test('a save the server accepted but whose answer cannot be read closes the form and asks the caller to read again, never "couldn\'t save"', async () => {
   fetchMock.mockImplementation(async () => respond(200, { dose: { dose_id: 'x' } }));
   const { onRefused, onSaved } = mount();

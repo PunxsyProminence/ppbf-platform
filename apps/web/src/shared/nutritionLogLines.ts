@@ -96,6 +96,10 @@ export const CHOOSE_LABEL = 'Choose';
 export const DOSE_CHECK_LABEL = 'Dose check';
 export const DOSES_LOAD_FAILED_LINE = 'Couldn\'t load your dose amounts.';
 
+/** PROPOSED (App Overwatch 2026-12-19): after a refused save because the dose was saved meanwhile, the saved dose is shown before the next Save, and Save says what it will do. */
+export const DOSE_WINNER_LEAD = 'Saved now:';
+export const DOSE_REPLACE_LINE = 'Save will replace this with what you typed here.';
+
 /** The units the dose route stores and validates (athleteDoseAmounts.ts UNITS), in the words the server's own check lines use (athleteDoseCheck.ts UNIT_WORDS). */
 export const DOSE_UNIT_WORDS = { g: 'g', mg: 'mg', mmol: 'mmol', g_per_kg: 'g/kg', mg_per_kg: 'mg/kg' } as const;
 export type DoseUnitKey = keyof typeof DOSE_UNIT_WORDS;

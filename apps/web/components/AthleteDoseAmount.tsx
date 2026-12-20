@@ -14,6 +14,8 @@ import {
   DOSE_AMOUNT_FIELD_LABELS,
   DOSE_AMOUNT_LABEL,
   DOSE_CHECK_LABEL,
+  DOSE_REPLACE_LINE,
+  DOSE_WINNER_LEAD,
   DOSE_PER_WORDS,
   DOSE_UNIT_WORDS,
   FIX_DOSE_AMOUNT_LABEL,
@@ -100,10 +102,15 @@ export default function AthleteDoseAmount({ useId: entryUseId, longRoadPick, isA
   const [per, setPer] = useState<'' | DosePerKey>('');
   const [split, setSplit] = useState(false);
   const [saving, setSaving] = useState(false);
+  // After a 409 (the dose was saved meanwhile) the SAVED dose is shown before the next Save and Save waits until it has changed on screen (App Overwatch 2026-12-19: Save must not go out until the athlete has seen the winner).
+  const [conflictFrom, setConflictFrom] = useState<string | null>(null);
   const inFlight = useRef(false);
   const idPrefix = useId();
+  const awaitingWinner = conflictFrom !== null && (dose?.dose_id ?? 'none') === conflictFrom;
+  const winnerShown = conflictFrom !== null && !awaitingWinner && dose !== null;
 
   const openForm = () => {
+    setConflictFrom(null);
     setAmount(dose ? String(dose.amount) : '');
     setUnit(dose ? dose.unit : '');
     setPer(dose ? dose.per : '');
@@ -112,7 +119,7 @@ export default function AthleteDoseAmount({ useId: entryUseId, longRoadPick, isA
   };
 
   const save = async () => {
-    if (inFlight.current || unit === '' || per === '' || amount.trim() === '') return;
+    if (inFlight.current || awaitingWinner || unit === '' || per === '' || amount.trim() === '') return;
     inFlight.current = true;
     setSaving(true);
     // As typed: a plain decimal (".5" and "5." included) goes as a number; anything else goes as the typed text, so the server's own words say so (one parse for every number box).
@@ -130,12 +137,14 @@ export default function AthleteDoseAmount({ useId: entryUseId, longRoadPick, isA
       const saved = answered && answered.use_id === entryUseId ? answered : null;
       if (saved) {
         setOpen(false);
+        setConflictFrom(null);
         onSaved(saved);
       } else if (response.ok) {
         // Saved, but the answer cannot be read here: close and let the caller read again, never "couldn't save" (a retry would write a second row).
         setOpen(false);
         onRefused('', true);
       } else {
+        if (response.status === 409) setConflictFrom(dose?.dose_id ?? 'none');
         onRefused(typeof payload?.error === 'string' && payload.error !== '' ? payload.error : SAVE_FAILED_LINE, response.status === 409);
       }
     } catch {
@@ -149,6 +158,7 @@ export default function AthleteDoseAmount({ useId: entryUseId, longRoadPick, isA
   const ais = isCaffeine(longRoadPick) ? caffeineLine(isAdult) : null;
   return (
     <div className="space-y-[var(--s2)]" data-testid="dose-amount">
+      {open && winnerShown ? <p className="t-label" data-testid="dose-saved-now">{DOSE_WINNER_LEAD}</p> : null}
       {dose ? (
         <DoseShown dose={dose} />
       ) : null}
@@ -160,6 +170,7 @@ export default function AthleteDoseAmount({ useId: entryUseId, longRoadPick, isA
       ) : null}
       {open ? (
         <div className="space-y-[var(--s3)]" data-testid="dose-amount-form">
+          {winnerShown ? <p className="t-data" style={BODY}>{DOSE_REPLACE_LINE}</p> : null}
           <div className="space-y-[var(--s2)]">
             <label className="t-label block" htmlFor={`${idPrefix}-amount`}>{DOSE_AMOUNT_FIELD_LABELS.amount}</label>
             <input id={`${idPrefix}-amount`} inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} className="input input--kiosk" />
@@ -183,10 +194,10 @@ export default function AthleteDoseAmount({ useId: entryUseId, longRoadPick, isA
             {SPLIT_DOSE_LABEL}
           </label>
           <div className="flex gap-[var(--s3)]">
-            <button type="button" onClick={() => void save()} disabled={saving || amount.trim() === '' || unit === '' || per === ''} className="btn btn--kiosk disabled:opacity-50 disabled:grayscale">
+            <button type="button" onClick={() => void save()} disabled={saving || awaitingWinner || amount.trim() === '' || unit === '' || per === ''} className="btn btn--kiosk disabled:opacity-50 disabled:grayscale">
               {saving ? SAVING_LABEL : SAVE_LABEL}
             </button>
-            <button type="button" onClick={() => setOpen(false)} disabled={saving} className="btn btn--kiosk btn--ghost disabled:opacity-50">{CANCEL_LABEL}</button>
+            <button type="button" onClick={() => { setOpen(false); setConflictFrom(null); }} disabled={saving} className="btn btn--kiosk btn--ghost disabled:opacity-50">{CANCEL_LABEL}</button>
           </div>
         </div>
       ) : (
