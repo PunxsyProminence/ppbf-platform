@@ -87,9 +87,10 @@ const doseLines = (row: Record<string, unknown>): Array<[string, string]> => {
 };
 
 /**
- * The dose now in force for an entry that was REPLACED (corrected) after the form opened, when the dose was replaced too: neither the dose id nor the old entry id is on
- * the list any more (the list holds only current entries). The entries list says which entry replaced which, so follow that chain forward to the entry in force and take
- * ITS dose. Undefined when the entry was not replaced or the entry in force has no dose (the caller says "changed again"); null when the entries cannot be read (the caller
+ * The dose now in force for an entry that was REPLACED (corrected) once after the form opened, when the dose was replaced too: neither the dose id nor the old entry id is on
+ * the list any more (the list holds only current entries). The entries list says which entry replaced which: the entry in force names the one it replaced, so find it and take
+ * ITS dose. The walk follows more links if the list holds them, but in production the list holds only current entries, so a SECOND replacement leaves no link from the old entry
+ * and ends in "changed again" (nothing sent). Undefined when the entry was not replaced or the entry in force has no dose (the caller says "changed again"); null when the entries cannot be read (the caller
  * says "Couldn't save"). Nothing is guessed: a link that is not in the list ends the walk.
  */
 async function doseOnReplacedEntry(athleteId: string, useId: string, doses: Array<Record<string, unknown>>): Promise<Record<string, unknown> | undefined | null> {

@@ -258,7 +258,7 @@ test('dose: when the ENTRY and its DOSE were both replaced meanwhile, the dose n
   expect(posts[0].body).toMatchObject({ use_id: 'u2', amount: 5 });
 });
 
-test('dose: an entry replaced twice is followed to the entry in force; a chain that does not reach a dose says "changed again" and sends nothing', async () => {
+test('dose: a chain that does not reach a dose says "changed again" and sends nothing (the walk follows every link the list holds; the real list holds only the entry in force, so a second replacement ends here too)', async () => {
   serve({ entries: [entry('u1')], doses: [dose('d1', 'u1')] });
   await show();
   openDose();
