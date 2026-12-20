@@ -825,11 +825,13 @@ and should not try to.
 
 ## OD-2026-12-20-006 -- "open as many lanes as needed to build the safe and efficient review with chat gpy and get it released AI make the decisions"
 
-**Provenance: RECONSTRUCTED.** Typed by Jason on 2026-12-20 at 18:20 UTC; checked by App Overwatch in its own transcript (OBSERVED by App Overwatch, who relayed it to the build lane). The build lane did not receive it directly. The words are App Overwatch's character-for-character record.
+**Provenance: RECONSTRUCTED.** Typed by Jason on 2026-12-20 at 18:20:21 UTC; checked by App Overwatch in its own transcript (OBSERVED by App Overwatch, who relayed it to the build lane). The build lane did not receive it directly. The words are App Overwatch's character-for-character record, re-read verbatim against that transcript (`~/.claude/projects/C--Dev/97c3ed18-453f-4a8b-b26d-8d9f56872909.jsonl`) by review lane A on 2026-12-20; the build lane read the 18:13:53Z paste there.
 
 **Jason (2026-12-20 18:20 UTC):** *"ok get this built open as many lanes as needed to build the safe and efficient review with chat gpy and get it released AI make the decisions"*
 
-**Ruling:** as many lanes as needed may be opened to build the review, with ChatGPT, and to release it; the AI makes the decisions. His spelling is kept ("gpy").
+**What "this" is:** the SHADOW algorithm lane's handoff that Jason pasted into App Overwatch's session at 2026-12-20T18:13:53Z (6,732 characters, headed "APP OVERWATCH — SHADOW algorithm lane handoff (2026-12-20, main b4b90b9)"), seven minutes before he typed these words; the review is the safe and efficient review built with ChatGPT in that handoff's work. This is not a standing authorization to open lanes for other work.
+
+**Ruling:** as many lanes as needed may be opened to build that review, with ChatGPT, and to release it; the AI makes the decisions. His spelling is kept ("gpy").
 
 **Not ruled here:** no new limit on, and no relaxation of, what OD-2026-12-11-005 keeps; the content of the review itself.
 
@@ -948,9 +950,9 @@ I d o want these in there • no calories, macros, meal plans, diet rules or wei
 
 ## OD-2026-12-18-001 -- Roles and AI release authority: App Overwatch takes over the personal account's role, two third-party review lanes and a building lane, "this will be AI driven you do not need my approval to release"
 
-**Provenance: RECONSTRUCTED.** Typed by Jason on 2026-12-18; checked by App Overwatch in its own transcript (OBSERVED by App Overwatch, who relayed them to the build lane, with UTC times). The build lane did not receive them directly. The words are App Overwatch's character-for-character record. **One change, on purpose:** account handles in his words are replaced by [account]; no email addresses are recorded here.
+**Provenance: RECONSTRUCTED.** Typed by Jason on 2026-12-18; checked by App Overwatch in its own transcript (OBSERVED by App Overwatch, who relayed them to the build lane, with UTC times). The build lane did not receive them directly. The words are App Overwatch's character-for-character record, and they were re-read verbatim against App Overwatch's own transcript (`~/.claude/projects/C--Dev/97c3ed18-453f-4a8b-b26d-8d9f56872909.jsonl`) by review lane A on 2026-12-20 (all four; the first was typed 2026-12-18T16:34:12Z; the others 16:39:03Z, 17:55:02Z and 17:58:21Z) and, for the first quote, by the build lane. **One change, on purpose:** account handles in his words are replaced by [account]; no email addresses are recorded here.
 
-**Jason (2026-12-18 16:35 UTC, logged by App Overwatch):** *"you are going to take over for the personal ultra account its udage is low"*
+**Jason (2026-12-18 16:34 UTC; App Overwatch quoted it whole and acted on it at 16:35):** *"you are going to take over for the personal ultra account its udage is low, if you need to talk to it we can log in to it in the browser idf yo havequuestions for it"*
 
 **Jason (2026-12-18 16:39 UTC):** *"yes yo can open [account] in the in app browser and chat gpt as well when ever we need them to review and help validate things"*
 
@@ -958,7 +960,7 @@ I d o want these in there • no calories, macros, meal plans, diet rules or wei
 
 **Jason (2026-12-18 17:58 UTC):** *"i want two lanes going thirdparty review, and a lane to keep building the app, using efficient small changes, this will be AI driven you do not need my approval to release, i will be reviwing the live app( not in public use) to look for usability and bugs, validat using primarysorces if the is a good set up, 2 lanes is not a hard rule, as long as accuracey and efficientcey is maintained"*
 
-**Ruling:** App Overwatch takes over the personal account's role, because that account's usage is low. [account] and ChatGPT may be opened whenever they are needed to review and help validate. Claude runs in the app, ChatGPT in Chrome. Two lanes do third-party review and one keeps building, in efficient small changes; two lanes is not a hard rule while accuracy and efficiency are kept. The work is AI-driven and releases do not need his approval. He reviews the live app, not yet in public use, for usability and bugs. Validation uses primary sources where there is a good set-up.
+**Ruling:** App Overwatch takes over the personal account's role, because that account's usage is low. If App Overwatch has questions for the personal account, he offers to log in to it in the browser; [account] and ChatGPT may be opened whenever they are needed to review and help validate. Claude runs in the app, ChatGPT in Chrome. Two lanes do third-party review and one keeps building, in efficient small changes; two lanes is not a hard rule while accuracy and efficiency are kept. The work is AI-driven and releases do not need his approval. He reviews the live app, not yet in public use, for usability and bugs. Validation uses primary sources where there is a good set-up.
 
 **Not ruled here:** which account runs which lane from day to day; the standing limits OD-2026-12-11-005 keeps.
 
