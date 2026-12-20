@@ -126,6 +126,40 @@ function observationExclusion(
  * by asOf is absent silently: it did not exist yet, so a later start cannot
  * change an earlier lesson.
  */
+/**
+ * Prepares the readings after the start that the regression check admits
+ * (ChatGPT review F12). `readings` are already this athlete's own, readable,
+ * as-of-visible and not failed, so nothing out of scope can take an id first.
+ * Then two rules keep a fault from being pushed out by record-keeping alone:
+ * copies of one id that disagree keep the occurrence (ordering cannot erase
+ * it), and a revision supersedes only a reading of the same moment and
+ * attempt -- same session, task, opportunity key and time, as the store
+ * writes a real revision (behaviourObservations.ts). Any other "revision" is
+ * read as an ordinary reading.
+ */
+function regressionCandidates(readings: readonly BehaviourObservation[]): BehaviourObservation[] {
+  const byId = new Map<string, BehaviourObservation[]>();
+  for (const reading of readings) byId.set(reading.observationId, [...(byId.get(reading.observationId) ?? []), reading]);
+  const sameMoment = (left: BehaviourObservation, right: BehaviourObservation): boolean => (
+    left.sessionId === right.sessionId
+    && left.taskContextKey === right.taskContextKey
+    && (left.opportunityKey ?? null) === (right.opportunityKey ?? null)
+    && Date.parse(left.observedAt) === Date.parse(right.observedAt)
+  );
+  return readings
+    .filter((reading) => {
+      const copies = byId.get(reading.observationId) ?? [];
+      const conflicting = new Set(copies.map((copy) => copy.polarity)).size > 1;
+      return !conflicting || reading.polarity === 'occurrence';
+    })
+    .map((reading) => {
+      const target = reading.supersedesObservationId;
+      if (typeof target !== 'string' || target.length === 0) return reading;
+      const revisesThisMoment = (byId.get(target) ?? []).some((original) => sameMoment(original, reading));
+      return revisesThisMoment ? reading : Object.freeze({ ...reading, supersedesObservationId: null });
+    });
+}
+
 /** A reading kept out of the single-case phases (M2): see OBSERVATION_OUTSIDE_PHASE. */
 function outsidePhase(reading: BehaviourObservation): LessonExclusion {
   return Object.freeze({ kind: 'observation' as const, id: reading.observationId, reason: 'OBSERVATION_OUTSIDE_PHASE' as const });
@@ -545,14 +579,14 @@ export function evaluateValidatedAthleteLesson(
     // the fault come back in is regression to be looked at, even when another
     // coach read the same rep the other way (episodes.ts drops that rep from
     // the counts, and nothing in a lesson would otherwise say so).
-    // Every reading after the start, from either list, admitted together
-    // (review F9, F11): refusing a record as evidence -- a split id, or a
-    // fault filed in the baseline list -- must never hide that the fault came
-    // back. Admitted together, a same-moment revision still corrects its call;
-    // a revision dated before the start is not in this set, so it supersedes
-    // nothing. Nothing here is moved into the single-case series.
+    // Every one of this athlete's own readings after the start, from either
+    // list (review F9, F11, F12; see regressionCandidates): refusing a record
+    // as evidence -- a split id, or a fault filed in the baseline list -- must
+    // never hide that the fault came back. A revision dated before the start
+    // is not in this set, so it supersedes nothing. Nothing here is moved
+    // into the single-case series.
     const regressionReadings = Number.isFinite(boundaryMs)
-      ? admitObservations(scope, [...input.postObservations, ...(input.preObservations ?? [])].filter(afterStart), asOf).admitted
+      ? admitObservations(scope, regressionCandidates(visible.filter(afterStart)), asOf).admitted
       : postAdmission.admitted;
     const regressed = regressionReadings.some(
       (observation) => observation.polarity === 'occurrence'

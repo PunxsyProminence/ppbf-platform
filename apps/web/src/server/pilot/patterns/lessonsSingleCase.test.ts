@@ -524,6 +524,32 @@ describe('the intervention start divides the two phases, on both sides (M2)', ()
     expect(split.eligible).toBe(false);
   });
 
+  test('no other record can push a fault after the start out of the regression check (review F12)', () => {
+    const fault = { ...observation('post-fault', 'session-post-x', '2026-06-20T10:00:00.000Z', 'occurrence'), opportunityKey: 'rep-x' };
+    const sameIdEarlier = { ...fault, observedAt: '2026-06-10T10:00:00.000Z', polarity: 'counterexample' as const };
+    const intruders: [string, BehaviourObservation][] = [
+      ['another athlete', { ...sameIdEarlier, athleteId: 'athlete-2' }],
+      ['another organization', { ...sameIdEarlier, organizationId: 'org-2' }],
+      ['another behaviour', { ...sameIdEarlier, behaviourKey: 'other_behaviour' }],
+      ['a failed capture', { ...sameIdEarlier, source: { ...sameIdEarlier.source, quality: 'failed' } }],
+      ['a conflicting copy of the same id', sameIdEarlier],
+      // Same polarity, so no conflict to resolve: only the scope rule stops
+      // these from taking the id first.
+      ['another athlete, agreeing', { ...sameIdEarlier, polarity: 'occurrence', athleteId: 'athlete-2' }],
+      ['a failed capture, agreeing', { ...sameIdEarlier, polarity: 'occurrence', source: { ...sameIdEarlier.source, quality: 'failed' } }],
+      ['a revision of a different moment', {
+        ...observation('revision-elsewhere', 'session-post-y', '2026-06-10T10:00:00.000Z', 'counterexample'),
+        opportunityKey: 'rep-y',
+        supersedesObservationId: 'post-fault',
+      }],
+    ];
+    for (const [label, intruder] of intruders) {
+      const result = evaluateWith([...steadyBaseline, intruder], [...postObservations, fault]);
+      expect([label, result.blockers.includes('POST_INTERVENTION_REGRESSION')]).toEqual([label, true]);
+      expect([label, result.eligible]).toEqual([label, false]);
+    }
+  });
+
   test('a start nobody can place: no comparison is made, and the lesson is refused', () => {
     const result = evaluateWith(steadyBaseline, postObservations, {
       intervention: { ...intervention, startedAt: 'not a date' },
