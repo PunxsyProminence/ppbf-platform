@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
 import { formatGymDateNumeric, gymDayIso } from '@/src/lib/gymTime';
+import { COACH_CORRECT_LABEL, COACH_CORRECT_SAVED_LINE } from '@/src/shared/coachCorrectLines';
 import {
   COACH_DOSE_AMOUNT_LABEL,
   COACH_DOSE_CHECK_LABEL,
@@ -31,6 +32,7 @@ import {
   seeWhatAthleteWroteLabel,
   whatAthleteWroteHeading,
 } from '@/src/shared/coachFoodLines';
+import { CorrectDayForm, CorrectEntryForm } from './CoachCorrectWords';
 import {
   BATCH_LABEL,
   BODY_MASS_NOTE_LABEL,
@@ -50,8 +52,8 @@ import {
 // routes athlete-intake-logs, athlete-intake-amounts, athlete-supplements and athlete-supplement-doses. Like its siblings in CoachAthleteRecords.tsx: each part fetches its own route, which decides
 // server-side whether this staff member may see this athlete; a 403 keeps its own sentence and a failed read is never shown as "nothing recorded". What it shows is what was stored, as stored:
 // "Not reported" for a blank, the dose check's words VERBATIM (the server's, reviewed in #2882), who wrote each row ("Written by the athlete", or "Corrected by a coach on <date>" with the athlete's own
-// earlier words one press away, and the body-mass note with the athlete's words first and the correction under them: plan 2.7). NOTHING is added up, scored or compared, and no form is here: corrections
-// and settings are later steps (S4b to S4e). The writer's NAME is a pending follow-up (the coach readers return none yet).
+// earlier words one press away, and the body-mass note with the athlete's words first and the correction under them: plan 2.7). NOTHING is added up, scored or compared. The only forms here are the coach's
+// "Correct" forms for the athlete's WORDS (S4d, CoachCorrectWords.tsx); settings and numbers are other steps. The writer's NAME is a pending follow-up (the coach readers return none yet).
 
 type Read<T> = { readonly status: 'loading' } | { readonly status: 'no_access' } | { readonly status: 'unavailable' } | { readonly status: 'loaded'; readonly value: T };
 
@@ -142,17 +144,17 @@ function parseAmounts(payload: unknown): { days: AmountDay[]; more: boolean } | 
   return { days, more: payload.more === true };
 }
 
-interface EntryWords { product: string; batch_number: string | null; started_on: string; ended_on: string | null; dose_text: string | null; timing: keyof typeof TIMING_LABELS | null; note: string | null }
+interface EntryWords { product: string; batch_number: string | null; started_on: string; ended_on: string | null; dose_text: string | null; timing: keyof typeof TIMING_LABELS | null; note: string | null; long_road_pick: string | null }
 interface Entry extends EntryWords { use_id: string; written_by: 'athlete' | 'staff'; written_at: string; athlete_version: EntryWords | null }
 
 function entryWordsOf(raw: Record<string, unknown>): EntryWords | null {
   if (typeof raw.product !== 'string' || !isDay(raw.started_on)) return null;
-  for (const key of ['batch_number', 'dose_text', 'note']) if (raw[key] !== undefined && !isText(raw[key])) return null;
+  for (const key of ['batch_number', 'dose_text', 'note', 'long_road_pick']) if (raw[key] !== undefined && !isText(raw[key])) return null;
   if (raw.ended_on !== undefined && raw.ended_on !== null && !isDay(raw.ended_on)) return null;
   const timing = raw.timing;
   if (timing !== undefined && timing !== null && !(typeof timing === 'string' && hasOwn(TIMING_LABELS, timing))) return null;
   const text = (key: string): string | null => (typeof raw[key] === 'string' ? (raw[key] as string) : null);
-  return { product: raw.product, batch_number: text('batch_number'), started_on: raw.started_on, ended_on: typeof raw.ended_on === 'string' ? raw.ended_on : null, dose_text: text('dose_text'), timing: typeof timing === 'string' ? (timing as keyof typeof TIMING_LABELS) : null, note: text('note') };
+  return { product: raw.product, batch_number: text('batch_number'), started_on: raw.started_on, ended_on: typeof raw.ended_on === 'string' ? raw.ended_on : null, dose_text: text('dose_text'), timing: typeof timing === 'string' ? (timing as keyof typeof TIMING_LABELS) : null, note: text('note'), long_road_pick: text('long_road_pick') };
 }
 
 function parseEntries(payload: unknown): { entries: Entry[]; more: boolean } | null {
@@ -210,8 +212,9 @@ function Writer({ by, at }: { by: 'athlete' | 'staff'; at: string }) {
   return <p className="t-muted" data-testid={by === 'staff' ? 'corrected-by-a-coach' : 'written-by-athlete'}>{by === 'staff' ? correctedByACoachLine(WHEN(at)) : WRITTEN_BY_THE_ATHLETE}</p>;
 }
 
-function DayView({ day, name }: { day: Day; name: string }) {
+function DayView({ day, name, athleteId, onCorrected }: { day: Day; name: string; athleteId: string; onCorrected: () => void }) {
   const [own, setOwn] = useState(false);
+  const [correcting, setCorrecting] = useState(false);
   const note = (words: DayWords) => words.body_mass_coach_note ?? NOT_REPORTED;
   return (
     <li className={ROW} data-testid="coach-food-day">
@@ -238,12 +241,18 @@ function DayView({ day, name }: { day: Day; name: string }) {
           ) : null}
         </div>
       ) : null}
+      {correcting ? (
+        <CorrectDayForm athleteId={athleteId} day={day} onDone={onCorrected} onCancel={() => setCorrecting(false)} />
+      ) : (
+        <button type="button" className="btn btn--ghost" aria-label={`${COACH_CORRECT_LABEL}: ${formatCalendarDay(day.logged_on)}`} onClick={() => setCorrecting(true)}>{COACH_CORRECT_LABEL}</button>
+      )}
     </li>
   );
 }
 
-function EntryView({ entry, dose, dosesRead, name }: { entry: Entry; dose: DoseRow | null; dosesRead: Read<unknown>; name: string }) {
+function EntryView({ entry, dose, dosesRead, name, athleteId, onCorrected }: { entry: Entry; dose: DoseRow | null; dosesRead: Read<unknown>; name: string; athleteId: string; onCorrected: () => void }) {
   const [own, setOwn] = useState(false);
+  const [correcting, setCorrecting] = useState(false);
   const lines = (words: EntryWords): Array<[string, string]> => [
     [PRODUCT_LABEL, words.product],
     [DOSE_LABEL, words.dose_text ?? NOT_REPORTED],
@@ -276,6 +285,11 @@ function EntryView({ entry, dose, dosesRead, name }: { entry: Entry; dose: DoseR
           ) : null}
         </div>
       ) : null}
+      {correcting ? (
+        <CorrectEntryForm athleteId={athleteId} entry={entry} onDone={onCorrected} onCancel={() => setCorrecting(false)} />
+      ) : (
+        <button type="button" className="btn btn--ghost" aria-label={`${COACH_CORRECT_LABEL}: ${entry.product}`} onClick={() => setCorrecting(true)}>{COACH_CORRECT_LABEL}</button>
+      )}
     </li>
   );
 }
@@ -285,6 +299,9 @@ const SHOWN = 14;
 export default function CoachFoodAndSupplements({ athleteId, athleteName }: { athleteId: string; athleteName: string }) {
   const [attempt, setAttempt] = useState(0);
   const retry = () => setAttempt((n) => n + 1);
+  // The confirmation lives at the SECTION's level (a saved correction re-reads the parts, which remounts the rows and their forms).
+  const [savedLine, setSavedLine] = useState('');
+  const corrected = () => { setSavedLine(COACH_CORRECT_SAVED_LINE); retry(); };
   const words = useCoachRead('/api/pilot/coach/athlete-intake-logs', athleteId, attempt, parseDays);
   const numbers = useCoachRead('/api/pilot/coach/athlete-intake-amounts', athleteId, attempt, parseAmounts);
   const entries = useCoachRead('/api/pilot/coach/athlete-supplements', athleteId, attempt, parseEntries);
@@ -292,6 +309,7 @@ export default function CoachFoodAndSupplements({ athleteId, athleteName }: { at
   return (
     <section aria-labelledby="coach-food-heading" className="md:col-span-2 mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]" data-testid="coach-food-section">
       <h3 id="coach-food-heading" className="t-eyebrow">{coachFoodTitle(athleteName)}</h3>
+      {savedLine !== '' ? <p className="t-muted" role="status" data-testid="coach-food-saved">{savedLine}</p> : null}
 
       <div className="space-y-[var(--s2)]">
         <h4 className="t-label">{COACH_WORDS_HEADING}</h4>
@@ -299,7 +317,7 @@ export default function CoachFoodAndSupplements({ athleteId, athleteName }: { at
           : words.value.days.length === 0 ? <p className="t-muted">{COACH_NOTHING_RECORDED}</p>
             : (
               <>
-                <ul className="space-y-[var(--s3)]">{words.value.days.slice(0, SHOWN).map((day) => <DayView key={day.intake_id} day={day} name={athleteName} />)}</ul>
+                <ul className="space-y-[var(--s3)]">{words.value.days.slice(0, SHOWN).map((day) => <DayView key={day.intake_id} day={day} name={athleteName} athleteId={athleteId} onCorrected={corrected} />)}</ul>
                 {words.value.more || words.value.days.length > SHOWN ? <p className="t-muted">{COACH_OLDER_NOT_SHOWN}</p> : null}
               </>
             )}
@@ -333,7 +351,7 @@ export default function CoachFoodAndSupplements({ athleteId, athleteName }: { at
               <>
                 <ul className="space-y-[var(--s3)]">
                   {entries.value.entries.slice(0, SHOWN).map((entry) => (
-                    <EntryView key={entry.use_id} entry={entry} dose={doses.status === 'loaded' ? doses.value.get(entry.use_id) ?? null : null} dosesRead={doses} name={athleteName} />
+                    <EntryView key={entry.use_id} entry={entry} dose={doses.status === 'loaded' ? doses.value.get(entry.use_id) ?? null : null} dosesRead={doses} name={athleteName} athleteId={athleteId} onCorrected={corrected} />
                   ))}
                 </ul>
                 {entries.value.more || entries.value.entries.length > SHOWN ? <p className="t-muted">{COACH_OLDER_NOT_SHOWN}</p> : null}

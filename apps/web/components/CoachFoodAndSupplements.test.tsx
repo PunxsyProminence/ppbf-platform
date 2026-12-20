@@ -221,7 +221,7 @@ test('more than 14 days: the newest 14 are listed and the older ones are said to
   expect(screen.getByText('Older entries are not shown here.')).toBeTruthy();
 });
 
-test('it is READ ONLY: no Save, Fix, Add or Correct button, and no text box', async () => {
+test('it only READS until a coach presses Correct: the one control is a Correct button per day and per entry, no text box, and every request is a GET', async () => {
   serve({
     days: ok('days', [day('d1', '2026-11-03', { intake_before: 'x' })]),
     amounts: ok('days', [amounts('a1', '2026-11-03', { energy_kcal: 1 })]),
@@ -229,7 +229,7 @@ test('it is READ ONLY: no Save, Fix, Add or Correct button, and no text box', as
     doses: respond(200, { doses: [dose('u1')], long_road: null, more: false }),
   });
   await show();
-  expect(screen.queryAllByRole('button')).toHaveLength(0);
+  expect(screen.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual([expect.stringMatching(/^Correct: /), 'Correct: Creatine monohydrate']);
   expect(screen.queryAllByRole('textbox')).toHaveLength(0);
   expect(fetchMock.mock.calls.every(([, init]) => init?.method === 'GET')).toBe(true);
 });
