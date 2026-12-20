@@ -1470,10 +1470,14 @@ export default function AthleteWorkspace() {
   // consent (is_adult). Missing, failed or not yet read counts as a minor, so
   // the guardian clause stays (OD-2026-10-04-010).
   const [isAdultAthlete, setIsAdultAthlete] = useState(false);
+  // A THIRD state for the same read: has the age answer finished (landed or failed)? Lines that are only true for a minor (the supervision words) wait for it, so an adult never sees one while it loads. The rule itself
+  // is unchanged: no answer still counts as a minor.
+  const [isAdultKnown, setIsAdultKnown] = useState(false);
   useEffect(() => {
     let live = true;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setIsAdultAthlete(false);
+    setIsAdultKnown(false);
     if (!backendAthleteId) return undefined;
     void (async () => {
       try {
@@ -1482,6 +1486,8 @@ export default function AthleteWorkspace() {
         if (live && response.ok && payload?.is_adult === true) setIsAdultAthlete(true);
       } catch {
         // Stays a minor.
+      } finally {
+        if (live) setIsAdultKnown(true);
       }
     })();
     return () => {
@@ -3961,7 +3967,7 @@ export default function AthleteWorkspace() {
 
   /* FOOD AND SUPPLEMENTS (NUTRI-1 PR 9, docs/current/NUTRI1_PLAN.md 4.3): beside the check-in, in its own file. It reads and writes the athlete's own routes; the youth
      "who can see this" line shows when the athlete is not known to be an adult, the same rule as the check-in's lines. */
-  const nutritionLogCard = <AthleteNutritionLog isAdult={isAdultAthlete} />;
+  const nutritionLogCard = <AthleteNutritionLog isAdult={isAdultAthlete} isAdultKnown={isAdultKnown} />;
 
   return (
     /* Gym-floor kiosk surface: ink ground with the floor room's brick wall

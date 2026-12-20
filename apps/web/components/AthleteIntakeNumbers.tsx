@@ -24,6 +24,9 @@ import {
   type NumberBoxKey,
 } from '@/src/shared/nutritionLogLines';
 
+import { coachTargetLine, NUMBER_BOX_TARGET_KIND, TARGETS_UNAVAILABLE_LINE } from '@/src/shared/ownPlanLines';
+
+import type { OwnPlanRead } from './useOwnNutritionPlan';
 import { useRereadOnReturn } from './useRereadOnReturn';
 
 // The athlete's NUMBERS under one food day (NUTRI-2 N2-11a, lane S3a; docs/current/NUTRI2_PLAN.md 4.4: "optional number boxes under each day's words"), over the live routes
@@ -70,20 +73,23 @@ function asAmount(value: unknown): Amount | null {
 
 const fieldsOf = (amount: Amount): Fields => Object.fromEntries(NUMBER_BOX_KEYS.map((key) => [key, amount[key] === null ? '' : String(amount[key])])) as Fields;
 
-function Saved({ amount }: { amount: Amount }) {
+function Saved({ amount, targetBeside }: { amount: Amount; targetBeside: (key: NumberBoxKey) => string | null }) {
   const wroteOn = amount.written_by === 'staff' ? gymDayIso(new Date(amount.written_at)) : null;
   return (
     <div className="space-y-[var(--s2)]" data-testid="saved-numbers">
       {amount.written_by === 'staff' ? <p className="t-label" data-testid="corrected-by-coach">{correctedByCoachLine(formatGymDateNumeric(wroteOn ?? '') ?? wroteOn ?? '')}</p> : null}
       {NUMBER_BOX_KEYS.map((key) => (
-        <p key={key} className="t-data" style={BODY}>{NUMBER_BOX_LABELS[key]}: {amount[key] === null ? NOT_REPORTED : amount[key]}</p>
+        <div key={key} className="space-y-[var(--s1)]">
+          <p className="t-data" style={BODY}>{NUMBER_BOX_LABELS[key]}: {amount[key] === null ? NOT_REPORTED : amount[key]}</p>
+          {targetBeside(key) ? <p className="t-data" style={BODY} data-testid={`target-${key}`}>{targetBeside(key)}</p> : null}
+        </div>
       ))}
     </div>
   );
 }
 
 /** The numbers under ONE food day. `loggedOn` is the gym day; `isToday` says whether a first row may be added (the server allows a first row for today only). */
-export default function AthleteIntakeNumbers({ loggedOn, isToday }: { loggedOn: string; isToday: boolean }) {
+export default function AthleteIntakeNumbers({ loggedOn, isToday, ownPlan }: { loggedOn: string; isToday: boolean; ownPlan?: OwnPlanRead }) {
   const [read, setRead] = useState<ReadState>({ state: 'loading' });
   const [fields, setFields] = useState<Fields | null>(null);
   const [fixing, setFixing] = useState<Amount | null>(null);
@@ -151,6 +157,12 @@ export default function AthleteIntakeNumbers({ loggedOn, isToday }: { loggedOn: 
   // A Save corrects ONLY the row a Fix was opened on (or that a 409 re-pointed at). A first-row form keeps posting a first row even if numbers have arrived since: the server
   // then answers 409 with its words, and only then is the form re-pointed. It never silently becomes a correction of a row the athlete has not seen (lane B).
   const target = fixing;
+  // The coach's target beside a box, TODAY only (the target in force now is not the target of a past day), exactly as stored and in its own units; nothing when none is set; never compared.
+  const targetBeside = (key: NumberBoxKey): string | null => {
+    if (!isToday || !ownPlan || ownPlan.state !== 'ready') return null;
+    const stored = ownPlan.plan.targets[NUMBER_BOX_TARGET_KIND[key]];
+    return stored ? coachTargetLine(NUMBER_BOX_TARGET_KIND[key], stored.value_min, stored.value_max) : null;
+  };
 
   const openFix = (amount: Amount) => {
     conflict.current = false;
@@ -231,6 +243,7 @@ export default function AthleteIntakeNumbers({ loggedOn, isToday }: { loggedOn: 
   return (
     <div className="space-y-[var(--s3)]" data-testid="intake-numbers">
       <h5 className="t-label">{NUMBERS_HEADING}</h5>
+      {isToday && ownPlan?.state === 'failed' ? <p className="t-data" role="status" style={BODY} data-testid="targets-unavailable">{TARGETS_UNAVAILABLE_LINE}</p> : null}
       {savedLine !== '' && <p className="t-data" role="status" style={BODY}>{savedLine}</p>}
       {saveError !== '' && <p className="t-data" role="alert" style={BODY}>{saveError}</p>}
       {formOpen ? (
@@ -238,7 +251,7 @@ export default function AthleteIntakeNumbers({ loggedOn, isToday }: { loggedOn: 
           {winner ? (
             <div className="space-y-[var(--s2)]" role="status" data-testid="winning-numbers">
               <p className="t-label">{NUMBERS_WINNER_LEAD}</p>
-              <Saved key={winner.amount_id} amount={winner} />
+              <Saved key={winner.amount_id} amount={winner} targetBeside={targetBeside} />
               <p className="t-data" style={BODY}>{NUMBERS_REPLACE_LINE}</p>
             </div>
           ) : null}
@@ -246,6 +259,7 @@ export default function AthleteIntakeNumbers({ loggedOn, isToday }: { loggedOn: 
             <div key={key} className="space-y-[var(--s2)]">
               <label className="t-label block" htmlFor={`${idPrefix}-${key}`}>{NUMBER_BOX_LABELS[key]}</label>
               <input id={`${idPrefix}-${key}`} inputMode="decimal" value={shownFields[key]} onChange={(event) => set(key, event.target.value)} className="input input--kiosk" />
+              {targetBeside(key) ? <p className="t-data" style={BODY} data-testid={`target-${key}`}>{targetBeside(key)}</p> : null}
             </div>
           ))}
           <div className="flex gap-[var(--s3)]">
@@ -255,7 +269,7 @@ export default function AthleteIntakeNumbers({ loggedOn, isToday }: { loggedOn: 
         </div>
       ) : current ? (
         <div className="space-y-[var(--s3)]">
-          <Saved key={current.amount_id} amount={current} />
+          <Saved key={current.amount_id} amount={current} targetBeside={targetBeside} />
           <button type="button" className="btn btn--kiosk btn--ghost" onClick={() => openFix(current)}>{FIX_LABEL}</button>
         </div>
       ) : (

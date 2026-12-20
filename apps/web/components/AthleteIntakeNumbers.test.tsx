@@ -15,6 +15,7 @@ import { gymDayIso } from '@/src/lib/gymTime';
 import { NOT_REPORTED, NUMBER_BOX_LABELS, NUMBERS_HEADING, SAVE_LABEL } from '@/src/shared/nutritionLogLines';
 
 import AthleteIntakeNumbers from './AthleteIntakeNumbers';
+import type { OwnPlanRead } from './useOwnNutritionPlan';
 
 const TODAY = gymDayIso(new Date()) as string;
 type Row = Record<string, unknown>;
@@ -296,4 +297,58 @@ test('it adds nothing: no total, target, band, score, ready or warning word besi
   routes([row('a-1', TODAY, { energy_kcal: 2400, protein_g: 150, carbohydrate_g: 300, fat_g: 70, fluid_ml: 3000 })]);
   const view = await ready(<AthleteIntakeNumbers loggedOn={TODAY} isToday />);
   expect(view.container.textContent).not.toMatch(/total|target|goal|band|score|ready|warning|limit|inside|outside|low|high|good|%/i);
+});
+
+// ---- Step 5: the coach's target beside each box (NUTRI-2 N2-11a) ----
+
+const PLAN = (targets: Record<string, { value_min: number | null; value_max: number | null } | null> = {}): OwnPlanRead => ({
+  state: 'ready',
+  plan: {
+    targets: { energy_kcal_day: null, protein_g_kg_day: null, carbohydrate_g_kg_day: null, fat_g_kg_day: null, fluid_ml_day: null, ...targets },
+    supervision: null,
+  },
+});
+const FAILED: OwnPlanRead = { state: 'failed' };
+const LOADING: OwnPlanRead = { state: 'loading' };
+
+test('step 5: under each box the coach\'s target, exactly as stored and in its own units, today only: decimals stay decimals, one end reads at least / up to, none set shows nothing', async () => {
+  routes([]);
+  await ready(<AthleteIntakeNumbers loggedOn={TODAY} isToday ownPlan={PLAN({
+    energy_kcal_day: { value_min: 2200, value_max: 2600 },
+    protein_g_kg_day: { value_min: 1.6, value_max: 2.2 },
+    fluid_ml_day: { value_min: 3000, value_max: null },
+  })} />);
+  expect(screen.getByTestId('target-energy_kcal').textContent).toBe('Your coach\'s target: 2200–2600 kcal a day');
+  expect(screen.getByTestId('target-protein_g').textContent).toBe('Your coach\'s target: 1.6–2.2 g/kg a day');
+  expect(screen.getByTestId('target-fluid_ml').textContent).toBe('Your coach\'s target: at least 3000 ml a day');
+  expect(screen.queryByTestId('target-carbohydrate_g')).toBeNull();
+  expect(screen.queryByTestId('target-fat_g')).toBeNull();
+});
+
+test('step 5: the target also shows beside the SAVED numbers, and typing a number never changes or compares with it', async () => {
+  routes([row('a-1', TODAY, { protein_g: 150 })]);
+  await ready(<AthleteIntakeNumbers loggedOn={TODAY} isToday ownPlan={PLAN({ protein_g_kg_day: { value_min: 1.6, value_max: 2.2 } })} />);
+  expect(screen.getByTestId('target-protein_g').textContent).toBe('Your coach\'s target: 1.6–2.2 g/kg a day');
+  expect(screen.getByText(`${NUMBER_BOX_LABELS.protein_g}: 150`)).toBeTruthy();
+  const view = screen.getByTestId('intake-numbers');
+  expect(view.textContent).not.toMatch(/above|below|under|over|on track|met|reached|inside|outside/i);
+});
+
+test('step 5: an EARLIER day shows no targets (the target in force today is not the target of that day)', async () => {
+  routes([row('e-1', '2026-11-02', { energy_kcal: 1800 })]);
+  await ready(<AthleteIntakeNumbers loggedOn="2026-11-02" isToday={false} ownPlan={PLAN({ energy_kcal_day: { value_min: 2200, value_max: 2600 } })} />);
+  expect(screen.queryByTestId('target-energy_kcal')).toBeNull();
+  expect(screen.queryByText(/Your coach's target/)).toBeNull();
+});
+
+test('step 5: when the plan read FAILED, today says so in words (never silence); while it loads, or for an earlier day, nothing', async () => {
+  routes([]);
+  const failed = await ready(<AthleteIntakeNumbers loggedOn={TODAY} isToday ownPlan={FAILED} />);
+  expect(screen.getByTestId('targets-unavailable').textContent).toBe('Targets aren\'t available right now.');
+  failed.unmount();
+  const loading = await ready(<AthleteIntakeNumbers loggedOn={TODAY} isToday ownPlan={LOADING} />);
+  expect(screen.queryByTestId('targets-unavailable')).toBeNull();
+  loading.unmount();
+  await ready(<AthleteIntakeNumbers loggedOn="2026-11-02" isToday={false} ownPlan={FAILED} />);
+  expect(screen.queryByTestId('targets-unavailable')).toBeNull();
 });
