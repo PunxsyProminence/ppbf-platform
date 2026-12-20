@@ -100,3 +100,26 @@ def test_the_comparison_itself_catches_drift():
     assert _mismatch({"a": 1}, {"a": 1, "b": 2})
     assert _mismatch(None, 0)
     assert _mismatch(0.1, 0.1 + 1e-15) is None
+
+
+def test_whole_float_counts_behave_as_integers():
+    # JavaScript has one number type, so a rule or size of 3.0 is 3 (ChatGPT review F2).
+    rule = {"baselinePoints": 5, "afterPoints": 5, "shiftSd": 0.25, "alpha": 0.05,
+            "immediacyFirstPoints": 3, "baselineTrendScreenMaxNap": 0.75}
+    as_floats = {**rule, "baselinePoints": 5.0, "afterPoints": 5.0, "immediacyFirstPoints": 3.0}
+    series = ([6, 7, 6, 7, 6, 7], [2, 3, 2, 2, 3], "decrease")
+    assert sc.conservative_dual_criterion(*series, as_floats) == sc.conservative_dual_criterion(*series, rule)
+    assert sc.exact_mann_whitney_p(3.0, 3.0, 9) == sc.exact_mann_whitney_p(3, 3, 9)
+    assert sc.binomial_upper_tail(4, 5.0) == sc.binomial_upper_tail(4, 5)
+
+
+@pytest.mark.parametrize("stamp,readable", [
+    ("2026-01-01T00:00:00Z", True),
+    ("2026-01-01T00:00:00.123+05:30", True),
+    ("20260101", False),             # Python's fromisoformat reads it; JavaScript refuses it
+    ("2026-01-01", False),           # JavaScript reads it; the twin asks for a full date-time
+    ("2026-02-30T00:00:00Z", False), # not a real day
+    ("2026-01-01T24:00:00Z", False),
+])
+def test_ratified_at_is_a_full_date_time(stamp, readable):
+    assert sc._readable_timestamp(stamp) is readable

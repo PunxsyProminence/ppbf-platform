@@ -53,13 +53,28 @@ python3 -m pytest research/sim
 
 Words, flags and shape must match exactly. Numbers must match within the
 tolerance the golden file states (1e-12); on 2026-12-20 every number matched
-bit for bit.
+bit for bit, and 20,000 seeded random ruling C cases agreed in every field.
+
+**The parity suite must pass before any simulation run** (item 8 and later)
+uses the twins, at the commit the run pins.
+
+Twin rules learned the hard way (ChatGPT review of #2925):
+
+- Write squares as `d * d`. V8's `d ** 2` equals `d * d`; CPython's `d ** 2`
+  can differ in the last bit, which flips a point that sits on a criterion
+  line. Never add an epsilon to a comparison: that changes the algorithm.
+- Sum with explicit left-to-right loops, never `sum()` (compensated in 3.12+).
+- Treat whole floats (`3.0`) as integers, as JavaScript does.
 
 ## Known gaps
 
 - The Python suite is not in CI yet; run it by hand with any twin change.
-- `ratifiedAt` is read as ISO 8601 by the twin. JavaScript's `Date.parse` also
-  accepts some other formats.
+- The twin reads `ratifiedAt` only as a full ECMAScript date-time
+  (`YYYY-MM-DDTHH:MM:SS[.sss](Z|+HH:MM)`) naming a real calendar time.
+  JavaScript's `Date.parse` accepts all of those and more (a date alone,
+  `2026-02-30`, `24:00`, free text). So the twin refuses some dates the app
+  accepts, and never accepts one the app refuses. `20260101` is refused by
+  both (Python's own `fromisoformat` would read it).
 
 ## Still to come (item 7, later slices)
 

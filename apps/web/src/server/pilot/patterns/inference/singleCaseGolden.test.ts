@@ -109,6 +109,15 @@ const CASES: readonly GoldenCase[] = [
   { id: 'scd-ties-floor', fn: 'assessSingleCaseDesign', covers: 'tied pairs, floored U', input: { ...series([3, 3, 3], [3, 1, 1], 'decrease'), policy: POLICY } },
   { id: 'scd-increase', fn: 'assessSingleCaseDesign', covers: 'increase direction effect', input: { ...series([2, 3, 2, 3], [7, 8, 7, 8], 'increase'), policy: POLICY } },
   { id: 'scd-no-effect', fn: 'assessSingleCaseDesign', covers: 'SCD_NOT_SIGNIFICANT and SCD_NONOVERLAP_BELOW_POLICY', input: { ...series([3, 5, 4, 3], [4, 3, 5, 4], 'decrease'), policy: POLICY } },
+  { id: 'scd-nap-below-bar', fn: 'assessSingleCaseDesign', covers: 'significant, but NAP below the bar: that reason alone', input: { ...series([5, 5, 5, 5, 5], [1, 1, 1, 1, 1, 1, 1, 1, 9, 9], 'decrease'), policy: { ...POLICY, minimumNonoverlap: 0.9 } } },
+  { id: 'scd-no-policy', fn: 'assessSingleCaseDesign', covers: 'refuses a missing policy', input: { ...series([3, 3, 3], [1, 1, 1], 'decrease'), policy: null } },
+  { id: 'scd-no-version', fn: 'assessSingleCaseDesign', covers: 'refuses a blank policyVersion', input: { ...series([3, 3, 3], [1, 1, 1], 'decrease'), policy: { ...POLICY, policyVersion: '  ' } } },
+  { id: 'scd-no-ratifier', fn: 'assessSingleCaseDesign', covers: 'refuses a policy nobody ratified', input: { ...series([3, 3, 3], [1, 1, 1], 'decrease'), policy: { ...POLICY, ratifiedByAccountId: '' } } },
+  { id: 'scd-compact-date', fn: 'assessSingleCaseDesign', covers: 'refuses a compact date both languages read differently', input: { ...series([3, 3, 3], [1, 1, 1], 'decrease'), policy: { ...POLICY, ratifiedAt: '20260101' } } },
+  { id: 'scd-bad-treatment-minimum', fn: 'assessSingleCaseDesign', covers: 'refuses a two-point treatment minimum', input: { ...series([3, 3, 3], [1, 1, 1], 'decrease'), policy: { ...POLICY, minimumTreatmentObservations: 2 } } },
+  { id: 'scd-bad-nap', fn: 'assessSingleCaseDesign', covers: 'refuses a NAP bar of 1', input: { ...series([3, 3, 3], [1, 1, 1], 'decrease'), policy: { ...POLICY, minimumNonoverlap: 1 } } },
+  { id: 'scd-bad-trend', fn: 'assessSingleCaseDesign', covers: 'refuses a trend bound of 0', input: { ...series([3, 3, 3], [1, 1, 1], 'decrease'), policy: { ...POLICY, maximumBaselineTrend: 0 } } },
+  { id: 'scd-bad-series', fn: 'assessSingleCaseDesign', covers: 'refuses a series that is not a list', input: { baseline: 'x', treatment: [1, 1, 1], direction: 'decrease', policy: POLICY } },
   { id: 'scd-bad-policy', fn: 'assessSingleCaseDesign', covers: 'refuses a two-point baseline policy', input: { ...series([3, 3, 3], [1, 1, 1], 'decrease'), policy: { ...POLICY, minimumBaselineObservations: 2 } } },
   { id: 'scd-bad-date', fn: 'assessSingleCaseDesign', covers: 'refuses an unreadable ratifiedAt', input: { ...series([3, 3, 3], [1, 1, 1], 'decrease'), policy: { ...POLICY, ratifiedAt: 'not-a-date' } } },
   { id: 'scd-bad-direction', fn: 'assessSingleCaseDesign', covers: 'refuses an unknown direction', input: { baseline: [3, 3, 3], treatment: [1, 1, 1], direction: 'sideways', policy: POLICY } },
@@ -126,6 +135,14 @@ const CASES: readonly GoldenCase[] = [
   { id: 'cdc-immediacy-last-points', fn: 'conservativeDualCriterion', covers: 'immediacy compares with the LAST baseline points, not the first', input: { ...series([8, 8, 8, 5, 5, 5], [6, 6, 6, 6, 6], 'decrease'), rule: { ...RULE, baselineTrendScreenMaxNap: 1 } } },
   { id: 'cdc-on-the-line', fn: 'conservativeDualCriterion', covers: 'a point on the line is not beyond it', input: { ...series([5, 5, 5, 5, 5], [5, 5, 5, 4, 4], 'decrease'), rule: { ...RULE, shiftSd: 0 } } },
   { id: 'cdc-sample-sd', fn: 'conservativeDualCriterion', covers: 'sample SD (n-1): a point between the sample and population lines is not beyond', input: { ...series([4, 6, 4, 6, 4, 6], [3.95, 3.95, 3.95, 3.95, 3.95], 'decrease'), rule: { ...RULE, shiftSd: 1 } } },
+  { id: 'cdc-p-at-alpha', fn: 'conservativeDualCriterion', covers: 'p exactly at alpha counts', input: { ...series([6, 7, 6, 7, 6, 7], [2, 3, 2, 2, 3], 'decrease'), rule: { ...RULE, alpha: 0.03125 } } },
+  { id: 'cdc-immediacy-equal', fn: 'conservativeDualCriterion', covers: 'immediacy exactly equal is not an improvement, though p passes', input: { ...series([10, 10, 10, 0, 10, 10, 10], [10, 10, 10, 10, 10], 'increase'), rule: RULE } },
+  { id: 'cdc-baseline-below-immediacy', fn: 'conservativeDualCriterion', covers: 'too_few_points from the immediacy requirement alone (baseline)', input: { ...series([5, 5, 5, 5], [1, 1, 1, 1, 1], 'decrease'), rule: { ...RULE, baselinePoints: 4, immediacyFirstPoints: 5 } } },
+  { id: 'cdc-after-below-afterpoints', fn: 'conservativeDualCriterion', covers: 'too_few_points from afterPoints alone', input: { ...series([5, 5, 5, 5, 5], [1, 1, 1, 1, 1], 'decrease'), rule: { ...RULE, afterPoints: 6 } } },
+  // Squaring parity (ChatGPT review F1): each sits on the criterion line to the last bit, so a twin that rounds a square differently flips the count.
+  { id: 'cdc-square-rounding-1', fn: 'conservativeDualCriterion', covers: 'a point at the line to the last bit (reported by ChatGPT)', input: { ...series([0.04285627082733434, 0.26956198926946784, 0.5038634760523555, 0.15736640928522416, 0.956649642039193, 0.2828968236855822], [0.04268166879137819, 0.04268166879137819, 0.04268166879137819, 0.04268166879137819, 0.04268166879137819], 'decrease'), rule: { ...RULE, shiftSd: 1 } } },
+  { id: 'cdc-square-rounding-2', fn: 'conservativeDualCriterion', covers: 'a point at the line to the last bit, not beyond', input: { ...series([0.07545046155388835, 0.38390668031450104, 0.5157095153189991, 0.5246645168968292, 0.7636409741880719, 0.7910226945686091], [0.24514053907893785, 0.24514053907893785, 0.24514053907893785, 0.24514053907893785, 0.24514053907893785], 'decrease'), rule: { ...RULE, shiftSd: 1 } } },
+  { id: 'cdc-square-rounding-3', fn: 'conservativeDualCriterion', covers: 'a point one bit beyond the line', input: { ...series([0.1384768290821392, 0.3275163346414802, 0.5450607207612442, 0.6254395050569149, 0.8069444101706802, 0.8631065949144672], [0.27230233652806696, 0.27230233652806696, 0.27230233652806696, 0.27230233652806696, 0.27230233652806696], 'decrease'), rule: { ...RULE, shiftSd: 1 } } },
   { id: 'cdc-increase', fn: 'conservativeDualCriterion', covers: 'increase direction effect', input: { ...series([2, 3, 2, 3, 2], [7, 8, 7, 8, 7], 'increase'), rule: RULE } },
 
   // ── ruling C (both tests must agree) ──
@@ -137,6 +154,14 @@ const CASES: readonly GoldenCase[] = [
   { id: 'c-scd-unstable', fn: 'assessRulingC', covers: 'SCD baseline unstable', input: { ...series([9, 8, 7, 6, 5], [1, 1, 1, 1, 1], 'decrease'), policy: POLICY, rule: { ...RULE, baselineTrendScreenMaxNap: 1 } } },
   { id: 'c-cdc-improving', fn: 'assessRulingC', covers: 'CDC baseline already improving, SCD stable', input: { ...series([9, 9, 8, 2, 1, 1], [0, 0, 0, 0, 0], 'decrease'), policy: { ...POLICY, maximumBaselineTrend: 0.99 }, rule: RULE } },
   { id: 'c-neither', fn: 'assessRulingC', covers: 'neither says effect: no disagreement', input: { ...series([3, 5, 4, 3, 4], [4, 3, 5, 4, 4], 'decrease'), policy: POLICY, rule: RULE } },
+  { id: 'c-scd-short-only', fn: 'assessRulingC', covers: 'SCD too short while the CDC says effect: insufficient', input: { ...series([6, 7, 6, 7, 6, 7], [2, 3, 2, 2, 3], 'decrease'), policy: { ...POLICY, minimumBaselineObservations: 7 }, rule: RULE } },
+  { id: 'c-scd-short-cdc-improving', fn: 'assessRulingC', covers: 'SCD too short, CDC baseline improving: too few is read first', input: { ...series([9, 9, 8, 2, 1, 1], [0, 0, 0, 0, 0], 'decrease'), policy: { ...POLICY, minimumBaselineObservations: 7 }, rule: RULE } },
+  { id: 'c-scd-unstable-cdc-short', fn: 'assessRulingC', covers: 'SCD baseline unstable, CDC too few: too few is read first', input: { ...series([9, 8, 7, 6], [1, 1, 1, 1, 1], 'decrease'), policy: POLICY, rule: RULE } },
+  { id: 'c-square-rounding', fn: 'assessRulingC', covers: 'the squaring case through ruling C', input: { ...series([0.04285627082733434, 0.26956198926946784, 0.5038634760523555, 0.15736640928522416, 0.956649642039193, 0.2828968236855822], [0.04268166879137819, 0.04268166879137819, 0.04268166879137819, 0.04268166879137819, 0.04268166879137819], 'decrease'), policy: POLICY, rule: { ...RULE, shiftSd: 1 } } },
+  { id: 'c-no-rule', fn: 'assessRulingC', covers: 'refuses a missing rule', input: { ...series([6, 7, 6, 7, 6], [2, 3, 2, 2, 3], 'decrease'), policy: POLICY, rule: null } },
+  { id: 'c-bad-shift', fn: 'assessRulingC', covers: 'refuses a negative shift', input: { ...series([6, 7, 6, 7, 6], [2, 3, 2, 2, 3], 'decrease'), policy: POLICY, rule: { ...RULE, shiftSd: -1 } } },
+  { id: 'c-bad-screen', fn: 'assessRulingC', covers: 'refuses a screen above 1', input: { ...series([6, 7, 6, 7, 6], [2, 3, 2, 2, 3], 'decrease'), policy: POLICY, rule: { ...RULE, baselineTrendScreenMaxNap: 1.5 } } },
+  { id: 'c-fractional-points', fn: 'assessRulingC', covers: 'refuses a fractional point count', input: { ...series([6, 7, 6, 7, 6], [2, 3, 2, 2, 3], 'decrease'), policy: POLICY, rule: { ...RULE, baselinePoints: 2.5 } } },
   { id: 'c-bad-rule', fn: 'assessRulingC', covers: 'refuses a rule with alpha 1', input: { ...series([6, 7, 6, 7, 6], [2, 3, 2, 2, 3], 'decrease'), policy: POLICY, rule: { ...RULE, alpha: 1 } } },
   { id: 'c-bad-both', fn: 'assessRulingC', covers: 'rule is checked before the policy', input: { ...series([6, 7, 6, 7, 6], [2, 3, 2, 2, 3], 'decrease'), policy: { ...POLICY, significanceLevel: 0 }, rule: { ...RULE, immediacyFirstPoints: 0 } } },
 ];
@@ -146,7 +171,12 @@ const INTENDED: Readonly<Record<string, string>> = {
   'scd-short-baseline': 'insufficient_evidence', 'scd-short-treatment': 'insufficient_evidence',
   'scd-unstable': 'baseline_unstable', 'scd-trend-at-bound': 'effect_supported', 'scd-effect': 'effect_supported',
   'scd-p-at-alpha': 'effect_supported', 'scd-nap-at-bar': 'effect_supported', 'scd-increase': 'effect_supported',
-  'scd-no-effect': 'no_effect_detected',
+  'scd-no-effect': 'no_effect_detected', 'scd-nap-below-bar': 'no_effect_detected',
+  'cdc-p-at-alpha': 'effect', 'cdc-immediacy-equal': 'no_effect', 'cdc-baseline-below-immediacy': 'too_few_points',
+  'cdc-after-below-afterpoints': 'too_few_points', 'cdc-square-rounding-1': 'no_effect', 'cdc-square-rounding-2': 'no_effect',
+  'cdc-square-rounding-3': 'effect',
+  'c-scd-short-only': 'insufficient_evidence', 'c-scd-short-cdc-improving': 'insufficient_evidence',
+  'c-scd-unstable-cdc-short': 'insufficient_evidence', 'c-square-rounding': 'no_effect_detected',
   'cdc-short-baseline': 'too_few_points', 'cdc-below-four': 'too_few_points', 'cdc-short-immediacy': 'too_few_points',
   'cdc-already-improving': 'baseline_already_improving', 'cdc-flat-screen-at-bound': 'effect', 'cdc-effect': 'effect',
   'cdc-p-fails': 'no_effect', 'cdc-immediacy-fails': 'no_effect', 'cdc-immediacy-last-points': 'no_effect', 'cdc-on-the-line': 'no_effect', 'cdc-sample-sd': 'no_effect', 'cdc-increase': 'effect',
@@ -160,6 +190,49 @@ const INTENDED_PARTS: Readonly<Record<string, readonly [string, string]>> = {
   'c-cdc-only': ['no_effect_detected', 'effect'], 'c-scd-short': ['insufficient_evidence', 'too_few_points'],
   'c-cdc-short': ['effect_supported', 'too_few_points'], 'c-scd-unstable': ['baseline_unstable', 'no_effect'],
   'c-cdc-improving': ['effect_supported', 'baseline_already_improving'], 'c-neither': ['no_effect_detected', 'no_effect'],
+  'c-scd-short-only': ['insufficient_evidence', 'effect'],
+  'c-scd-short-cdc-improving': ['insufficient_evidence', 'baseline_already_improving'],
+  'c-scd-unstable-cdc-short': ['baseline_unstable', 'too_few_points'], 'c-square-rounding': ['effect_supported', 'no_effect'],
+};
+/** The boundary each named case claims, pinned to the number (ChatGPT review F4). */
+type Out = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+const PINNED: Readonly<Record<string, (e: Out) => unknown>> = {
+  'scd-trend-at-bound': (e) => e.baselineTrend === POLICY.maximumBaselineTrend,
+  'scd-p-at-alpha': (e) => e.exactP === POLICY.significanceLevel,
+  'scd-nap-at-bar': (e) => e.nonoverlap.nap === POLICY.minimumNonoverlap,
+  'scd-nap-below-bar': (e) => e.exactP <= POLICY.significanceLevel && e.reasons.join() === 'SCD_NONOVERLAP_BELOW_POLICY',
+  'scd-ties-floor': (e) => e.nonoverlap.improvedPairs === 7.5 && e.exactP === exactMannWhitneyP(3, 3, 7),
+  'cdc-flat-screen-at-bound': (e) => e.baselineTrendNap === 0.5,
+  'cdc-p-at-alpha': (e) => e.pValue === 0.03125,
+  'cdc-immediacy-equal': (e) => e.immediacy === false && e.pointsBeyondBothLines === 5 && e.pValue <= RULE.alpha,
+  'cdc-immediacy-fails': (e) => e.immediacy === false && e.pValue <= RULE.alpha,
+  'cdc-immediacy-last-points': (e) => e.immediacy === false,
+  'cdc-on-the-line': (e) => e.pointsBeyondBothLines === 2,
+  'cdc-sample-sd': (e) => e.pointsBeyondBothLines === 0,
+  'cdc-square-rounding-1': (e) => e.pointsBeyondBothLines === 0,
+  'cdc-square-rounding-2': (e) => e.pointsBeyondBothLines === 0,
+  'cdc-square-rounding-3': (e) => e.pointsBeyondBothLines === 5,
+};
+/** Each refusal, with the start of the message it must give. */
+const REFUSALS: Readonly<Record<string, string>> = {
+  'scd-bad-policy': 'minimumBaselineObservations must be at least 3',
+  'scd-bad-date': 'Single-case design policy requires a valid ratifiedAt',
+  'scd-compact-date': 'Single-case design policy requires a valid ratifiedAt',
+  'scd-bad-direction': 'assessSingleCaseDesign requires an explicit improvement direction',
+  'scd-nan': 'Series values must be finite numbers',
+  'scd-no-policy': 'SCD_POLICY_MISSING',
+  'scd-no-version': 'Single-case design policy requires a policyVersion',
+  'scd-no-ratifier': 'Single-case design policy requires ratifiedByAccountId',
+  'scd-bad-treatment-minimum': 'minimumTreatmentObservations must be at least 3',
+  'scd-bad-nap': 'minimumNonoverlap must be strictly between 0 and 1',
+  'scd-bad-trend': 'maximumBaselineTrend must be strictly between 0 and 1',
+  'scd-bad-series': 'assessSingleCaseDesign requires baseline and treatment series',
+  'c-no-rule': 'CDC_RULE_INVALID: a dual-criterion rule is required',
+  'c-bad-rule': 'CDC_RULE_INVALID: alpha',
+  'c-bad-both': 'CDC_RULE_INVALID: immediacyFirstPoints',
+  'c-bad-shift': 'CDC_RULE_INVALID: shiftSd',
+  'c-bad-screen': 'CDC_RULE_INVALID: baselineTrendScreenMaxNap',
+  'c-fractional-points': 'CDC_RULE_INVALID: baselinePoints',
 };
 
 function run(fn: string, a: Args): unknown {
@@ -231,8 +304,15 @@ describe('single-case verdict golden vectors', () => {
         | undefined;
       expect({ id, parts: [e?.singleCase?.verdict, e?.dualCriterion?.verdict] }).toEqual({ id, parts: [...parts] });
     }
-    for (const c of cases.filter((x) => /bad|nan/.test(x.id))) {
-      expect({ id: c.id, threw: typeof c.error === 'string' }).toEqual({ id: c.id, threw: true });
+    for (const [id, pin] of Object.entries(PINNED)) {
+      const e = cases.find((c) => c.id === id)?.expected as Out | undefined;
+      expect({ id, pinned: e ? pin(e) : 'missing' }).toEqual({ id, pinned: true });
+    }
+    for (const c of cases) {
+      const prefix = REFUSALS[c.id];
+      // A refusal is listed with its message; nothing else may throw.
+      expect({ id: c.id, refusal: typeof c.error === 'string' ? c.error.startsWith(prefix ?? '\u0000') : 'none' })
+        .toEqual({ id: c.id, refusal: prefix ? true : 'none' });
     }
   });
 

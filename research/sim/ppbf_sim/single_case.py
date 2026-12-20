@@ -13,18 +13,29 @@ Parity details that matter:
   would drift from the TypeScript in the last bits.
 * Return values are dicts with the TypeScript field names (camelCase), so the
   golden comparison is a plain structural compare.
+* Squares are written ``d * d``. V8 computes ``d ** 2`` as ``d * d``;
+  CPython's ``d ** 2`` can differ from that in the last bit, and a point that
+  sits on a criterion line to the last bit then lands on the other side
+  (ChatGPT review F1; pinned by the ``*-square-rounding*`` vectors).
+* Point counts that arrive as whole floats (3.0) are used as integers, as
+  JavaScript does; Python refuses a float slice index or range bound.
 * Refusals raise ``TypeError`` with the TypeScript message, word for word.
 
-Known difference: ``ratifiedAt`` is checked with ``datetime.fromisoformat``
-(ISO 8601). JavaScript's ``Date.parse`` also accepts some other formats, so a
-non-ISO date the TypeScript accepts is refused here. Policies in this lane use
-ISO timestamps.
+Known difference: ``ratifiedAt`` must be a full ECMAScript date-time string
+(``YYYY-MM-DDTHH:MM:SS[.sss](Z|+HH:MM)``) naming a real calendar time.
+JavaScript's ``Date.parse`` accepts every such string and also others (a date
+alone, ``2026-02-30``, ``24:00``, free text), so the twin refuses some dates
+the TypeScript accepts and never accepts one it refuses. Policies in this lane
+use full UTC timestamps.
 """
 
 from __future__ import annotations
 
 import math
+import re
 from datetime import datetime
+
+_ES_DATE_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})")
 
 
 def _is_finite_number(value) -> bool:
@@ -33,6 +44,11 @@ def _is_finite_number(value) -> bool:
 
 def _is_integer(value) -> bool:
     return _is_finite_number(value) and float(value).is_integer()
+
+
+def _count(value):
+    # JavaScript has one number type: 3.0 is 3. Python needs an int to index or loop.
+    return int(value) if isinstance(value, float) and value.is_integer() else value
 
 
 def _sign(value: float) -> int:
@@ -51,7 +67,7 @@ def _non_empty_string(value) -> bool:
 
 
 def _readable_timestamp(value) -> bool:
-    if not isinstance(value, str):
+    if not isinstance(value, str) or not _ES_DATE_TIME.fullmatch(value):
         return False
     try:
         datetime.fromisoformat(value)
@@ -135,6 +151,7 @@ def tau_u(baseline, treatment, direction) -> float:
 
 
 def exact_mann_whitney_p(baseline_size, treatment_size, improved_pairs) -> float:
+    baseline_size, treatment_size = _count(baseline_size), _count(treatment_size)
     if baseline_size == 0 or treatment_size == 0:
         return 1
     maximum = baseline_size * treatment_size
@@ -205,6 +222,7 @@ def assess_single_case_design(inputs: dict, policy: dict) -> dict:
 
 
 def binomial_upper_tail(successes, trials) -> float:
+    trials = _count(trials)
     tail = 0
     coefficient = 1
     for k in range(trials + 1):
@@ -230,9 +248,9 @@ def conservative_dual_criterion(baseline, after, direction, rule: dict) -> dict:
 
     n = len(baseline)
     mean = _total(baseline) / n
-    sd = math.sqrt(_total((value - mean) ** 2 for value in baseline) / (n - 1))
+    sd = math.sqrt(_total((value - mean) * (value - mean) for value in baseline) / (n - 1))
     x_mean = (n - 1) / 2
-    sxx = _total((x - x_mean) ** 2 for x in range(n))
+    sxx = _total((x - x_mean) * (x - x_mean) for x in range(n))
     slope = _total((x - x_mean) * (value - mean) for x, value in enumerate(baseline)) / sxx
     shift = (-1 if direction == "decrease" else 1) * rule["shiftSd"] * sd
 
@@ -246,7 +264,7 @@ def conservative_dual_criterion(baseline, after, direction, rule: dict) -> dict:
             points_beyond_both_lines += 1
     p_value = binomial_upper_tail(points_beyond_both_lines, len(after))
 
-    k = min(rule["immediacyFirstPoints"], len(after), n)
+    k = _count(min(rule["immediacyFirstPoints"], len(after), n))
     last_baseline = _mean(baseline[-k:])
     first_after = _mean(after[:k])
     immediacy = beyond(first_after, last_baseline)
