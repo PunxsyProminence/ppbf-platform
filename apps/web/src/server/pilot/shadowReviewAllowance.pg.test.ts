@@ -383,6 +383,12 @@ describe('SHADOW review allowance migration (Overflow B PR 1)', () => {
       await client.query(`alter table pilot.shadow_human_review_queue drop constraint ${ALLOWANCE_CHECK};
         alter table pilot.shadow_human_review_queue add constraint ${ALLOWANCE_CHECK}
           check (review_allowance in ('within', 'overflow')) not valid`);
+      // PostgreSQL prints the NOT VALID into the definition, so the readiness text comparison
+      // refuses this on its own; `convalidated` is the second, redundant lock on the same door.
+      expect((await client.query(
+        `select pg_get_constraintdef(oid) as def from pg_constraint where conname = $1`,
+        [ALLOWANCE_CHECK],
+      )).rows[0].def).toMatch(/ NOT VALID$/);
       await expect(applyRunner(client, migrationSql))
         .rejects.toThrow('SHADOW_REVIEW_ALLOWANCE_NOT_READY: review_allowance_check_ready');
     } finally {
