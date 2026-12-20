@@ -60,7 +60,7 @@ describe('parseDoseAmountBody', () => {
 });
 
 // The derived read behind a dose save never fails the save (S2 #2922; lane B's gap): the save has committed, so a failed "athlete's own earlier dose" read comes back as
-// athlete_version null and a log line with ids only, never a thrown error. (The carry read across a corrected entry is S2b #2924's: its soft-failure test goes in once that lands.)
+// athlete_version null and a log line with ids only, never a thrown error.
 describe('soft derived read after a save', () => {
   const ORG = 'org-1';
   const ATHLETE = 'ath-1';
@@ -81,6 +81,23 @@ describe('soft derived read after a save', () => {
     expect(saved).toMatchObject({ dose_id: 'd-2', written_by: 'staff', athlete_version: null });
     // The derived query ran and failed (once), and exactly these ids were logged: an exact match, so logging the Error object itself (whose message and stack JSON.stringify hides) fails here.
     expect(mockQuery).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith('athlete version read failed after a save', { kind: 'supplement_dose', organization_id: ORG, athlete_id: ATHLETE, error: 'Error' });
+    log.mockRestore();
+  });
+
+  // S2b's carry read (#2924) is a second query after the chain read, for a coach dose typed for THIS entry whose chain holds no athlete dose. It is inside the same soft wrapper.
+  test.each([
+    ['a coach dose with no earlier dose of its own', null],
+    ['a coach dose that itself replaced an earlier coach dose (supersedes_dose_id set)', 'd-1'],
+  ])('the carry read failing after a coach correction (%s) returns the saved dose with athlete_version null, and logs ids only', async (_name, supersedes) => {
+    mockWithTransaction.mockResolvedValue({ ...coachRow, supersedes_dose_id: supersedes });
+    // The chain read answers (nothing found), so the carry read runs, and it is the one that fails.
+    mockQuery.mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('secret detail that must not be logged'));
+    const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const saved = await correctDoseAmountAsCoach(COACH, ATHLETE, 'u-2', VALUES);
+    expect(saved).toMatchObject({ dose_id: 'd-2', written_by: 'staff', athlete_version: null });
+    expect(mockQuery).toHaveBeenCalledTimes(2);
     expect(log).toHaveBeenCalledTimes(1);
     expect(log).toHaveBeenCalledWith('athlete version read failed after a save', { kind: 'supplement_dose', organization_id: ORG, athlete_id: ATHLETE, error: 'Error' });
     log.mockRestore();
