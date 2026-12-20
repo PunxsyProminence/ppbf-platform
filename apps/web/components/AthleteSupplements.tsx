@@ -47,9 +47,11 @@ import {
 } from '@/src/shared/nutritionLogLines';
 
 import { WINNER_LEAD, WINNER_REPLACE_LINE } from '@/src/shared/conflictLines';
+import { NO_SUPERVISION_SET_LINE, SUPERVISION_LEAD, SUPERVISION_UNAVAILABLE_LINE } from '@/src/shared/ownPlanLines';
 import { RECOVERY_SEEN_BY_CARD_LINE } from '@/src/shared/recoverySeenByLines';
 
 import AthleteDoseAmount, { asDose, type Dose } from './AthleteDoseAmount';
+import type { OwnPlanRead } from './useOwnNutritionPlan';
 import { useRereadOnReturn } from './useRereadOnReturn';
 
 // The athlete's "Supplements" part of the Food and supplements card (NUTRI-1 PR 9, lane S2b; docs/current/NUTRI1_PLAN.md 4.3), over the live routes GET and POST
@@ -240,7 +242,7 @@ function SavedEntry({ entry, chart, onFix, doseControl }: { entry: Entry; chart:
   );
 }
 
-export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
+export default function AthleteSupplements({ isAdult, ownPlan }: { isAdult: boolean; ownPlan?: OwnPlanRead }) {
   const [read, setRead] = useState<ReadState>({ state: 'loading' });
   const [chart, setChart] = useState<ChartState>({ state: 'loading' });
   const [fields, setFields] = useState<Fields | null>(null);
@@ -537,6 +539,13 @@ export default function AthleteSupplements({ isAdult }: { isAdult: boolean }) {
       {/* The same "who can see this" line as the food log, once above this part, for an athlete not known to be an adult (App Overwatch 2026-12-19: NUTRI1_PLAN's role table gives a
           linked parent read access to a youth's entries, supplements included). The parent route (PR 10) is not built yet, so today it names more readers than can see: the safe side. */}
       {!isAdult ? <p className="t-data" data-seen-by-line="supplements">{RECOVERY_SEEN_BY_CARD_LINE}</p> : null}
+      {/* The coach-set supervision words, for an athlete not known to be an adult only (NUTRI2 2.5: the minor's area), from the athlete's own plan read; verbatim. Failed = said in words, never silence. */}
+      {!isAdult && ownPlan && ownPlan.state === 'ready' ? (
+        <p className="t-data whitespace-pre-wrap" data-testid="supervision-line">
+          {ownPlan.plan.supervision ? `${SUPERVISION_LEAD} ${ownPlan.plan.supervision.text}` : NO_SUPERVISION_SET_LINE}
+        </p>
+      ) : null}
+      {!isAdult && ownPlan && ownPlan.state === 'failed' ? <p className="t-data" role="status" data-testid="supervision-line">{SUPERVISION_UNAVAILABLE_LINE}</p> : null}
       {savedLine !== '' && <p className="t-data" role="status">{savedLine}</p>}
       {/* At the part's level, not inside the form: a refusal's words must stay readable when a re-read changes what shows. */}
       {saveError !== '' && <p className="t-data" role="alert">{saveError}</p>}
