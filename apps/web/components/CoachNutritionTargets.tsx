@@ -275,15 +275,28 @@ function WriteNote({ w }: { w: { error: string; saved: boolean; changed: string 
   );
 }
 
-const targetInForce = (row: TargetRow | null, kind: CoachTargetKind): InForce => {
-  if (!row) return { id: null, name: '', at: '', words: NO_TARGET_SET };
+// When the row in force is NONE (another coach cleared the target, withdrew the plan or cleared the band) the server returns null for it, but the history already read carries who did it and when: the newest history row of the part.
+const targetInForce = (fresh: Plan, kind: CoachTargetKind): InForce => {
+  const row = fresh.targets[kind];
+  if (!row) {
+    const last = fresh.targetHistory.find((candidate) => candidate.kind === kind);
+    return { id: null, name: last?.set_by_name ?? '', at: last?.set_at ?? '', words: last ? COACH_CLEARED_WORD : NO_TARGET_SET };
+  }
   const range = coachRangeWords(row.value_min, row.value_max);
   return { id: row.target_id, name: row.set_by_name, at: row.set_at, words: range ? `${range} ${COACH_TARGET_UNIT_WORDS[kind]}` : COACH_CLEARED_WORD };
 };
-const mealInForce = (row: PlanRow | null): InForce => (row ? { id: row.plan_id, name: row.set_by_name, at: row.set_at, words: row.plan_text ?? COACH_WITHDRAWN_WORD } : { id: null, name: '', at: '', words: NO_MEAL_PLAN });
-const sleepInForce = (row: SleepRow | null): InForce => (row
-  ? { id: row.target_id, name: row.set_by_name, at: row.set_at, words: row.min_hours !== null && row.max_hours !== null ? sleepBandWords(row.min_hours, row.max_hours) : COACH_CLEARED_WORD }
-  : { id: null, name: '', at: '', words: NO_SLEEP_TARGET_COACH_LINE });
+const mealInForce = (fresh: Plan): InForce => {
+  const row = fresh.mealPlan;
+  if (row) return { id: row.plan_id, name: row.set_by_name, at: row.set_at, words: row.plan_text ?? COACH_WITHDRAWN_WORD };
+  const last = fresh.planHistory[0];
+  return { id: null, name: last?.set_by_name ?? '', at: last?.set_at ?? '', words: last ? COACH_WITHDRAWN_WORD : NO_MEAL_PLAN };
+};
+const sleepInForce = (fresh: Plan): InForce => {
+  const row = fresh.sleep;
+  if (row) return { id: row.target_id, name: row.set_by_name, at: row.set_at, words: row.min_hours !== null && row.max_hours !== null ? sleepBandWords(row.min_hours, row.max_hours) : COACH_CLEARED_WORD };
+  const last = fresh.sleepHistory[0];
+  return { id: null, name: last?.set_by_name ?? '', at: last?.set_at ?? '', words: last ? COACH_CLEARED_WORD : NO_SLEEP_TARGET_COACH_LINE };
+};
 
 function TargetItem({ kind, row, athleteId, onDone }: { kind: CoachTargetKind; row: TargetRow | null; athleteId: string; onDone: () => void }) {
   const [mode, setMode] = useState<null | 'set' | 'clear'>(null);
@@ -331,7 +344,7 @@ function TargetItem({ kind, row, athleteId, onDone }: { kind: CoachTargetKind; r
               type="button"
               className="btn"
               disabled={w.saving || !canSave}
-              onClick={() => void w.run({ action: 'set_target', kind, value_min: mode === 'clear' ? null : typed(min), value_max: mode === 'clear' ? null : typed(max), method: 'coach_entered', reason: reason.trim() }, { loadedId: row?.target_id ?? null, inForce: (fresh) => targetInForce(fresh.targets[kind], kind) })}
+              onClick={() => void w.run({ action: 'set_target', kind, value_min: mode === 'clear' ? null : typed(min), value_max: mode === 'clear' ? null : typed(max), method: 'coach_entered', reason: reason.trim() }, { loadedId: row?.target_id ?? null, inForce: (fresh) => targetInForce(fresh, kind) })}
             >
               {w.saving ? COACH_SAVING_LABEL : mode === 'set' ? SET_TARGET_LABEL : CLEAR_TARGET_LABEL}
             </button>
@@ -351,7 +364,7 @@ function MealPlanPart({ plan, athleteId, onDone }: { plan: Plan; athleteId: stri
   const [endsOn, setEndsOn] = useState(current?.ends_on ?? '');
   const w = useWrite(athleteId, onDone);
   const id = useId();
-  const mealGuard: Guard = { loadedId: current?.plan_id ?? null, inForce: (fresh) => mealInForce(fresh.mealPlan) };
+  const mealGuard: Guard = { loadedId: current?.plan_id ?? null, inForce: (fresh) => mealInForce(fresh) };
   return (
     <div className="space-y-[var(--s2)]" data-testid="coach-meal-plan">
       <h4 className="t-label">{COACH_MEAL_PLAN_HEADING}</h4>
@@ -392,7 +405,7 @@ function SleepPart({ plan, athleteId, onDone }: { plan: Plan; athleteId: string;
   const [reason, setReason] = useState('');
   const w = useWrite(athleteId, () => { setReason(''); onDone(); });
   const id = useId();
-  const sleepGuard: Guard = { loadedId: plan.sleep?.target_id ?? null, inForce: (fresh) => sleepInForce(fresh.sleep) };
+  const sleepGuard: Guard = { loadedId: plan.sleep?.target_id ?? null, inForce: (fresh) => sleepInForce(fresh) };
   return (
     <div className="space-y-[var(--s2)]" data-testid="coach-sleep">
       <h4 className="t-label">{COACH_SLEEP_HEADING}</h4>

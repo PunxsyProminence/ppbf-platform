@@ -256,6 +256,39 @@ describe('the row in force changed since the form was filled (App Overwatch 2026
     expect(posts[0]).toMatchObject({ action: 'set_sleep_target', min_hours: 8, max_hours: 9 });
   });
 
+  test('CLEARED by another coach: a target, the meal plan and the sleep band each say who and when (from the history), never an empty name', async () => {
+    serve(plan({
+      targets: { ...plan().targets, protein_g_kg_day: target('protein_g_kg_day', 1.6, 2.2) },
+      meal_plan: mealRow('m-1', 'Old plan', '2026-02-01', null),
+      sleep_target: sleepRow('s-1', 8, 9),
+    }));
+    await show();
+    // The target.
+    fireEvent.click(kindBox('protein_g_kg_day').getByRole('button', { name: /^Set target/ }));
+    const form = within(screen.getByTestId('coach-target-form-protein_g_kg_day'));
+    fireEvent.change(form.getByLabelText('Minimum'), { target: { value: '1.8' } });
+    fireEvent.change(form.getByLabelText('Reason (required)'), { target: { value: 'Mine' } });
+    // The meal plan and the sleep band.
+    const meal = within(screen.getByTestId('coach-meal-plan'));
+    fireEvent.change(meal.getByLabelText('Meal plan'), { target: { value: 'My plan' } });
+    const sleep = within(screen.getByTestId('coach-sleep'));
+    fireEvent.change(sleep.getByLabelText('Minimum hours'), { target: { value: '8' } });
+    fireEvent.change(sleep.getByLabelText('Reason (required)'), { target: { value: 'Mine' } });
+    current = plan({
+      target_history: [target('protein_g_kg_day', null, null, { set_by_name: 'Coach Lee', target_id: 'clr' })],
+      meal_plan_history: [{ ...mealRow('m-clr', null, '2026-02-01', null), set_by_name: 'Coach Kim' }],
+      sleep_target_history: [{ ...sleepRow('s-clr', null, null), set_by_name: 'Coach Ray' }],
+    });
+    const save = () => form.getAllByRole('button', { name: 'Set target' }).find((button) => !button.className.includes('ghost')) as HTMLButtonElement;
+    await act(async () => { fireEvent.click(save()); });
+    expect((await screen.findByTestId('coach-changed')).textContent).toMatch(/^Changed by Coach Lee on \d.*: Cleared$/);
+    await act(async () => { fireEvent.click(meal.getByRole('button', { name: 'Save meal plan' })); });
+    await waitFor(() => expect(within(screen.getByTestId('coach-meal-plan')).getByTestId('coach-changed').textContent).toMatch(/^Changed by Coach Kim on \d.*: Withdrawn$/));
+    await act(async () => { fireEvent.click(sleep.getByRole('button', { name: 'Save sleep target' })); });
+    await waitFor(() => expect(within(screen.getByTestId('coach-sleep')).getByTestId('coach-changed').textContent).toMatch(/^Changed by Coach Ray on \d.*: Cleared$/));
+    expect(posts).toHaveLength(0);
+  });
+
   test('a row that did NOT change saves at once; a re-read that fails sends nothing and says it could not save', async () => {
     serve(plan());
     await show();
