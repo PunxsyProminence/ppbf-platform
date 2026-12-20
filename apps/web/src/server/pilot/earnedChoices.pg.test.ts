@@ -474,11 +474,21 @@ describe('the Locker choices against the real schema (FLOORCARD FC-2b)', () => {
       const recognitionId = await recognition();
       const goal = await createPersonalGoal({ organizationId: ORG, athleteId: ATHLETE, ownWords: 'Skip for five minutes', setByRole: 'athlete' });
 
+      // Rows of another athlete here, and of this athlete id in another gym: none is this athlete's row.
+      for (const [organizationId, athleteId] of [[ORG, OTHER_ATHLETE], [OTHER_ORG, ATHLETE]]) {
+        await client.query(
+          `insert into pilot.athlete_earned_item_display (organization_id, athlete_id, item_kind, item_key, on_display)
+           values ($1, $2, 'recognition', $3, false)`,
+          [organizationId, athleteId, recognitionId],
+        );
+        await client.query(`insert into pilot.athlete_earned_choices (organization_id, athlete_id) values ($1, $2)`, [organizationId, athleteId]);
+      }
+
       // No row means the defaults: writing one stores nothing and is no change.
       await expect(write(item('recognition', recognitionId, true))).resolves.toEqual({ changed: false });
       await expect(write({ field: 'finish', finish: 'plank' })).resolves.toEqual({ changed: false });
       await expect(write({ field: 'pinned_goal_id', goalId: null })).resolves.toEqual({ changed: false });
-      expect(await storedRows(client)).toEqual({ display: 0, choices: 0 });
+      expect(await storedRows(client)).toEqual({ display: 2, choices: 2 });
 
       await expect(write(item('recognition', recognitionId, false))).resolves.toEqual({ changed: true });
       await expect(write(item('recognition', recognitionId, false))).resolves.toEqual({ changed: false });
@@ -499,7 +509,10 @@ describe('the Locker choices against the real schema (FLOORCARD FC-2b)', () => {
       ]);
 
       // The finish and the pin are separate fields: neither write touches the other.
-      const row = await client.query(`select finish, pinned_goal_id from pilot.athlete_earned_choices`);
+      const row = await client.query(
+        `select finish, pinned_goal_id from pilot.athlete_earned_choices where organization_id = $1 and athlete_id = $2`,
+        [ORG, ATHLETE],
+      );
       expect(row.rows).toEqual([{ finish: 'hide', pinned_goal_id: null }]);
     });
   });
