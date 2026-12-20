@@ -141,6 +141,18 @@ test('a row a COACH wrote carries "See what you wrote": it opens the athlete\'s 
   expect(screen.queryByTestId('what-you-wrote-numbers')).toBeNull();
 });
 
+test('an athlete-written row on the SHOWN day carries no button even when the server sends a version, and an empty {} version fails the read', async () => {
+  const version = { amount_id: 'x', energy_kcal: 1, protein_g: null, carbohydrate_g: null, fat_g: null, fluid_ml: null, written_at: `${TODAY}T10:00:00.000Z` };
+  routes([row('a-1', TODAY, { energy_kcal: 1800, athlete_version: version })]);
+  const view = await ready(<AthleteIntakeNumbers loggedOn={TODAY} isToday />);
+  expect(screen.getByTestId('saved-numbers')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'See what you wrote' })).toBeNull();
+  view.unmount();
+  fetchMock.mockImplementation(async () => respond(200, { days: [row('c-1', TODAY, { written_by: 'staff', athlete_version: {} })], more: false }));
+  render(<AthleteIntakeNumbers loggedOn={TODAY} isToday />);
+  expect(await screen.findByText('Couldn\'t load your numbers.')).toBeTruthy();
+});
+
 test('an older server (no athlete_version key) and a null both read as before, with no button; a version that is not the five numbers fails the read', async () => {
   routes([row('c-1', TODAY, { energy_kcal: 2600, written_by: 'staff' })]);
   await ready(<AthleteIntakeNumbers loggedOn={TODAY} isToday />);

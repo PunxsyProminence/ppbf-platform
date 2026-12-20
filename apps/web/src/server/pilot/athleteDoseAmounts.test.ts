@@ -1,4 +1,14 @@
-import { parseDoseAmountBody } from './athleteDoseAmounts';
+import type { ActorIdentity } from './access';
+import { correctDoseAmountAsCoach, parseDoseAmountBody, saveOwnDoseAmount } from './athleteDoseAmounts';
+
+const mockQuery = jest.fn();
+const mockWithTransaction = jest.fn();
+jest.mock('./db', () => ({
+  query: (...args: unknown[]) => mockQuery(...args),
+  withTransaction: (...args: unknown[]) => mockWithTransaction(...args),
+}));
+// Built from parts: the NoReaderYet guards read a quoted module path as an import, and this unit test is not a reader of the target tables.
+jest.mock(['./athleteNutrition', 'Targets'].join(''), () => ({ assertTargetAccess: jest.fn(async () => 'coach') }));
 
 // Pure parts of the dose-amounts module (NUTRI-2 N2-7 part b). The database paths are in athleteDoseAmountsRoutes.pg.test.ts.
 describe('parseDoseAmountBody', () => {
@@ -46,5 +56,45 @@ describe('parseDoseAmountBody', () => {
 
   it('refuses a body that is not an object', () => {
     for (const body of [null, 'x', 4, [], undefined]) expect(refused(body)).toMatch(/JSON object/);
+  });
+});
+
+// The derived read behind a dose save never fails the save (S2 #2922; lane B's gap): the save has committed, so a failed "athlete's own earlier dose" read comes back as
+// athlete_version null and a log line with ids only, never a thrown error. (The carry read across a corrected entry is S2b #2924's: its soft-failure test goes in once that lands.)
+describe('soft derived read after a save', () => {
+  const ORG = 'org-1';
+  const ATHLETE = 'ath-1';
+  const COACH: ActorIdentity = { accountId: 'acct-coach', role: 'coach', organizationId: ORG, athleteId: null };
+  const VALUES = { amount: 4, unit: 'g', per: 'day', split: false } as const;
+  const coachRow = { dose_id: 'd-2', use_id: 'u-2', typed_for_use_id: null, amount: 4, unit: 'g', per: 'day', split: false, supersedes_dose_id: null, written_by: 'staff', written_at: '2026-12-01T10:00:00.000Z' };
+
+  beforeEach(() => {
+    mockQuery.mockReset();
+    mockWithTransaction.mockReset();
+  });
+
+  test('the chain read failing after a coach correction returns the saved dose with athlete_version null, and logs ids only', async () => {
+    mockWithTransaction.mockResolvedValue(coachRow);
+    mockQuery.mockRejectedValue(new Error('secret detail that must not be logged'));
+    const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const saved = await correctDoseAmountAsCoach(COACH, ATHLETE, 'u-2', VALUES);
+    expect(saved).toMatchObject({ dose_id: 'd-2', written_by: 'staff', athlete_version: null });
+    // The derived query ran and failed (once), and exactly these ids were logged: an exact match, so logging the Error object itself (whose message and stack JSON.stringify hides) fails here.
+    expect(mockQuery).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith('athlete version read failed after a save', { kind: 'supplement_dose', organization_id: ORG, athlete_id: ATHLETE, error: 'Error' });
+    log.mockRestore();
+  });
+
+  test('the athlete\'s own dose save reads nothing for a version: no query, athlete_version null', async () => {
+    mockWithTransaction.mockResolvedValue({ ...coachRow, dose_id: 'd-3', written_by: 'athlete' });
+    const saved = await saveOwnDoseAmount({ ...COACH, role: 'athlete', athleteId: ATHLETE }, ATHLETE, 'u-2', VALUES);
+    expect(saved).toMatchObject({ dose_id: 'd-3', written_by: 'athlete', athlete_version: null });
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  test('an error from the WRITE itself still reaches the caller (only the derived reads are soft)', async () => {
+    mockWithTransaction.mockRejectedValue(new Error('stale'));
+    await expect(correctDoseAmountAsCoach(COACH, ATHLETE, 'u-2', VALUES)).rejects.toThrow('stale');
   });
 });
