@@ -388,6 +388,26 @@ describe('athlete supplement dose amounts, through the athlete route and the coa
     expect(stored).toEqual({ amount: 3.5, split: false });
   });
 
+  test('the coach reader names who wrote a staff dose (written_by_name, the targets route\'s name source); the athlete\'s own dose and the athlete route carry no name and no account id', async () => {
+    const client = await useFreshDatabase('da_names');
+    // The typed name is read only for an active membership here in a role that may carry a name (storedStaffNameSql); COACH is named, OTHER_COACH is not.
+    await client.query(`insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true) on conflict do nothing`, [COACH.accountId, ORG]);
+    await client.query(`insert into pilot.account_profiles (organization_id, account_id, staff_display_name) values ($1, $2, 'Jordan Rivera') on conflict do nothing`, [ORG, COACH.accountId]);
+    await addUse(client, 'use-a', ATHLETE_A);
+    expect((await ownPostAs(AS_A, { use_id: 'use-a', ...DOSE })).status).toBe(200);
+    for (const who of [COACH, ORG_ADMIN, ADMIN]) expect((doses(await staffGetAs(who, ATHLETE_A))[0] as Record<string, unknown>)).toMatchObject({ written_by: 'athlete', written_by_name: null });
+    expect((await staffPostAs(COACH, { athlete_id: ATHLETE_A, use_id: 'use-a', amount: 4, unit: 'g', per: 'day', split: false })).status).toBe(200);
+    for (const who of [COACH, ORG_ADMIN, ADMIN]) expect((doses(await staffGetAs(who, ATHLETE_A))[0] as Record<string, unknown>)).toMatchObject({ written_by: 'staff', written_by_name: 'Coach Jordan Rivera', amount: 4 });
+    const staffText = JSON.stringify((await staffGetAs(ORG_ADMIN, ATHLETE_A)).body);
+    const ownText = JSON.stringify((await ownGetAs(AS_A)).body);
+    for (const text of [staffText, ownText]) {
+      expect(text).not.toContain('created_by_account_id');
+      expect(text).not.toContain(COACH.accountId);
+    }
+    expect(ownText).not.toContain('written_by_name');
+    expect(ownText).not.toContain('Jordan');
+  });
+
   test('a dose typed for an older version of an entry still applies to the corrected entry; a replaced entry is a 409', async () => {
     const client = await useFreshDatabase('da_carry');
     await addUse(client, 'use-1', ATHLETE_A);
