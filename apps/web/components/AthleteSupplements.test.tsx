@@ -442,6 +442,24 @@ test('step 5: a youth sees the coach\'s supervision words verbatim under the see
   expect(screen.queryByTestId('supervision-line')).toBeNull();
 });
 
+test('step 5: an ADULT never sees a supervision line, not even while the age read is still loading: the plan is ready BEFORE the age is known, and the line waits for it (App Overwatch on #2903)', async () => {
+  routes([]);
+  const view = render(<AthleteSupplements isAdult={false} isAdultKnown={false} ownPlan={planWith(null)} />);
+  await screen.findByTestId('supplements-part');
+  // Plan ready, age still loading: nothing about supervision, ready or failed.
+  expect(screen.queryByTestId('supervision-line')).toBeNull();
+  view.rerender(<AthleteSupplements isAdult={false} isAdultKnown={false} ownPlan={{ state: 'failed' } as never} />);
+  expect(screen.queryByTestId('supervision-line')).toBeNull();
+  // The age answers: an adult, so none, ever.
+  view.rerender(<AthleteSupplements isAdult isAdultKnown ownPlan={planWith(null)} />);
+  expect(screen.queryByTestId('supervision-line')).toBeNull();
+  view.unmount();
+  // No answer counts as a minor once the read has FINISHED (the rule is unchanged): the line shows.
+  render(<AthleteSupplements isAdult={false} isAdultKnown ownPlan={planWith(null)} />);
+  await screen.findByTestId('supplements-part');
+  expect(screen.getByTestId('supervision-line').textContent).toBe('No supervision set: ask the coach');
+});
+
 test('step 5: when the plan read failed a youth is told in words; while loading, or with no plan passed, nothing', async () => {
   routes([]);
   const failed = render(<AthleteSupplements isAdult={false} ownPlan={{ state: 'failed' }} />);

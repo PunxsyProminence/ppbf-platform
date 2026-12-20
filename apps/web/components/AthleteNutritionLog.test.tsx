@@ -455,6 +455,28 @@ test('step 5: the card reads the athlete\'s own plan ONCE and passes it down: th
   expect(planReads).toBe(1);
 });
 
+test('step 5: the card passes the age state down: an adult whose plan is ready before the age is known sees no supervision line at any point', async () => {
+  fetchMock.mockImplementation(async (url: string) => {
+    const u = String(url);
+    if (u.includes('/nutrition-plan')) {
+      return respond(200, {
+        targets: { energy_kcal_day: null, protein_g_kg_day: null, carbohydrate_g_kg_day: null, fat_g_kg_day: null, fluid_ml_day: null },
+        meal_plan: null, meal_plan_ended: false, meal_plan_not_started: false, sleep_target: null, supervision: null,
+      });
+    }
+    if (u.includes('/intake-amounts')) return respond(200, { days: [], more: false });
+    if (u.includes('/supplement-doses')) return respond(200, { doses: [], long_road: null, more: false });
+    if (u.includes('/supplements')) return respond(200, { entries: [], more: false });
+    return respond(200, { days: [], more: false });
+  });
+  const view = await ready(<AthleteNutritionLog isAdult={false} isAdultKnown={false} />);
+  await screen.findByTestId('supplements-part');
+  await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/nutrition-plan'))).toBe(true));
+  expect(screen.queryByTestId('supervision-line')).toBeNull();
+  view.rerender(<AthleteNutritionLog isAdult isAdultKnown />);
+  expect(screen.queryByTestId('supervision-line')).toBeNull();
+});
+
 test('it is words only: a saved day shows its labels and the athlete\'s own text, and no calorie, score, band or colour word', async () => {
   routes([row('i-1', TODAY, { intake_before: 'Rice', tolerance_note: 'Fine' })]);
   const view = await ready(<AthleteNutritionLog isAdult={false} />);

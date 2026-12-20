@@ -183,7 +183,7 @@ function SavedDay({ day }: { day: IntakeDay }) {
   );
 }
 
-export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
+export default function AthleteNutritionLog({ isAdult, isAdultKnown = true }: { isAdult: boolean; isAdultKnown?: boolean }) {
   const [read, setRead] = useState<ReadState>({ state: 'loading' });
   const [fields, setFields] = useState<Fields>(BLANK);
   // The row being fixed (a new row replaces it), or null for today's first row. `open` is whether the form shows.
@@ -255,7 +255,7 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
         <button type="button" className="btn btn--kiosk" aria-label={`${TRY_AGAIN_LABEL}: ${NUTRITION_CARD_TITLE}`} onClick={() => { setRead({ state: 'loading' }); readNow(); }}>
           {TRY_AGAIN_LABEL}
         </button>
-        <AthleteSupplements isAdult={isAdult} ownPlan={ownPlan} />
+        <AthleteSupplements isAdult={isAdult} isAdultKnown={isAdultKnown} ownPlan={ownPlan} />
         <AthleteLearnMore />
       </div>
     );
@@ -458,7 +458,7 @@ export default function AthleteNutritionLog({ isAdult }: { isAdult: boolean }) {
         </div>
       )}
       {/* PART 2 of the card (NUTRI1_PLAN 4.3): its own file, its own reads. */}
-      <AthleteSupplements isAdult={isAdult} ownPlan={ownPlan} />
+      <AthleteSupplements isAdult={isAdult} isAdultKnown={isAdultKnown} ownPlan={ownPlan} />
       <AthleteLearnMore />
     </div>
   );
