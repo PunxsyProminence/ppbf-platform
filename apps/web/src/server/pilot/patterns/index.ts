@@ -146,12 +146,14 @@ export type { PatternInferenceReport } from './promotion';
 // ── Single-case design (n=1 intervention evaluation) ────────────────────────
 export {
   assertSingleCaseDesignPolicy,
+  assessRulingC,
   assessSingleCaseDesign,
   binomialUpperTail,
   conservativeDualCriterion,
   type DualCriterionResult,
   type DualCriterionRule,
   type DualCriterionVerdict,
+  type RulingCAssessment,
   exactMannWhitneyP,
   kendallTau,
   nonoverlapOfAllPairs,

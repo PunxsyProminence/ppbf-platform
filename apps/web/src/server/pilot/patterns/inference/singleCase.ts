@@ -423,3 +423,80 @@ export function conservativeDualCriterion(
     baselineTrendNap: trendNap,
   });
 }
+
+// ── Ruling C: both tests must agree (Jason, 2026-12-20) ─────────────────────
+//
+// Owner ruling C, 2026-12-20 ("i choose C", relayed from the SHADOW
+// algorithm-lane chat; to be recorded in docs/current/OWNER_DECISIONS.md):
+// a suggestion or lesson "worked" only when the conservative dual criterion
+// AND the Mann-Whitney + NAP test both say so. If they disagree, no effect is
+// claimed.
+//
+// WHAT THIS IS. A composition of the two existing tests over the SAME series.
+// It adds no new number and no new verdict word: the combined verdict is one
+// of the existing SingleCaseVerdict values, and both tests' full results are
+// kept beside it so a reviewer sees each one's answer and why.
+//
+//   - Either test abstains -> the combination abstains. "Too few points"
+//     from either is insufficient_evidence; a baseline either test cannot use
+//     (unstable trend, or already improving) is baseline_unstable. Too few
+//     points is read first, as in assessSingleCaseDesign.
+//   - Both say effect -> effect_supported. Nothing else is.
+//   - Otherwise -> no_effect_detected. When exactly one of them said effect,
+//     the reasons say SCD_TESTS_DISAGREE: no effect is CLAIMED, which is not
+//     the same as one being ruled out.
+//
+// WHAT THIS IS NOT. A calibrated error rate. Requiring both to agree cannot
+// raise the false-positive rate above either test's own on these inputs, and
+// cannot add power (an intersection-union test); because both read the same
+// points, the joint rate is NOT the product of the two. What the joint rate
+// actually is on PPBF-style data, including under autocorrelation, is for the
+// simulation lane to measure. The CDC here is the PPBF adaptation of Fisher,
+// Kelley & Lomas (2003): least-squares trend, a baseline NAP screen and an
+// immediacy rule (see conservativeDualCriterion above).
+
+export interface RulingCAssessment {
+  /** The combined verdict, in the existing single-case vocabulary. */
+  readonly verdict: SingleCaseVerdict;
+  /** Every reason either test gave, plus SCD_TESTS_DISAGREE when they split. */
+  readonly reasons: readonly string[];
+  /** Mann-Whitney + NAP, exactly as assessSingleCaseDesign returned it. */
+  readonly singleCase: SingleCaseAssessment;
+  /** The conservative dual criterion, exactly as conservativeDualCriterion returned it. */
+  readonly dualCriterion: DualCriterionResult;
+}
+
+export function assessRulingC(
+  input: { baseline: readonly number[]; treatment: readonly number[]; direction: ImprovementDirection },
+  singleCasePolicy: SingleCaseDesignPolicy,
+  dualCriterionRule: DualCriterionRule,
+): RulingCAssessment {
+  const singleCase = assessSingleCaseDesign(input, singleCasePolicy);
+  const dualCriterion = conservativeDualCriterion(input.baseline, input.treatment, input.direction, dualCriterionRule);
+
+  const reasons: string[] = [...singleCase.reasons];
+  if (dualCriterion.verdict === 'too_few_points') reasons.push('CDC_TOO_FEW_POINTS');
+  if (dualCriterion.verdict === 'baseline_already_improving') reasons.push('CDC_BASELINE_ALREADY_IMPROVING');
+  if (dualCriterion.verdict === 'no_effect') reasons.push('CDC_NO_EFFECT');
+
+  let verdict: SingleCaseVerdict;
+  if (singleCase.verdict === 'insufficient_evidence' || dualCriterion.verdict === 'too_few_points') {
+    verdict = 'insufficient_evidence';
+  } else if (singleCase.verdict === 'baseline_unstable' || dualCriterion.verdict === 'baseline_already_improving') {
+    verdict = 'baseline_unstable';
+  } else if (singleCase.verdict === 'effect_supported' && dualCriterion.verdict === 'effect') {
+    verdict = 'effect_supported';
+  } else {
+    verdict = 'no_effect_detected';
+    if (singleCase.verdict === 'effect_supported' || dualCriterion.verdict === 'effect') {
+      reasons.push('SCD_TESTS_DISAGREE');
+    }
+  }
+
+  return Object.freeze({
+    verdict,
+    reasons: Object.freeze(reasons),
+    singleCase,
+    dualCriterion,
+  });
+}
