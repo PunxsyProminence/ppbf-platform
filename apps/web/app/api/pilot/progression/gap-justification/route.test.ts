@@ -129,7 +129,7 @@ describe('GET /api/pilot/progression/gap-justification', () => {
 
     expect(byGap.get('gap-readiness')).toEqual({
       gap_id: 'gap-readiness',
-      explanation: 'The readiness scores your coaches entered for you have been lower lately than they were earlier in the month. Your coach is keeping an eye on it.',
+      explanation: 'The readiness scores your gym staff entered for you have been lower lately than they were earlier in the month. Your coach is keeping an eye on it.',
     });
     expect(byGap.get('gap-training')).toEqual({
       gap_id: 'gap-training',
@@ -162,7 +162,7 @@ describe('GET /api/pilot/progression/gap-justification', () => {
     expect(payload.items).toHaveLength(1);
     expect(payload.items[0]).toEqual({
       gap_id: 'gap-readiness',
-      explanation: 'The readiness scores your coaches entered for you have been lower lately than they were earlier in the month. Your coach is keeping an eye on it.',
+      explanation: 'The readiness scores your gym staff entered for you have been lower lately than they were earlier in the month. Your coach is keeping an eye on it.',
     });
     expect(JSON.stringify(payload)).not.toContain('5.5');
   });
