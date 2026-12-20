@@ -174,6 +174,28 @@ test.each([['.5', 0.5], ['5.', 5], ['007', 7], ['2.50', 2.5]])('accepts %s as a 
   expect(bodies[0].value).toBe(sent);
 });
 
+test.each([['null', null], ['absent', undefined], ['blank', '   ']])('a writer the server could not name (%s) reads "a coach" in force and in history', async (_label, name) => {
+  const row = { ...HEAT, set_by_name: name };
+  if (name === undefined) delete (row as Partial<typeof HEAT>).set_by_name;
+  serve({
+    limits: () => respond({ ok: true, athlete_is_minor: false, limits: { ...NONE, heat_exposure_minutes_per_session: row }, history: [row] }),
+  });
+  openPanel();
+  await screen.findByText(/Adult — limits are recorded/);
+  expect(screen.getByText(/Set by a coach on/)).toBeTruthy();
+  expect(screen.queryByText(/null|undefined/)).toBeNull();
+});
+
+test.each([['a number', 7], ['an object', {}], ['a boolean', false]])('a writer name that is %s is unreadable, never "a coach"', async (_label, name) => {
+  const row = { ...HEAT, set_by_name: name };
+  serve({
+    limits: () => respond({ ok: true, athlete_is_minor: false, limits: { ...NONE, heat_exposure_minutes_per_session: row }, history: [HEAT] }),
+  });
+  openPanel();
+  await waitFor(() => expect(screen.queryByText(/Adult — limits are recorded/)).toBeNull());
+  expect(screen.queryByText(/a coach on/)).toBeNull();
+});
+
 test('the contact cap is shown read-only with a link to its own page, and is never set here', async () => {
   serve({
     caps: () => respond({ ok: true, cap: { cap_id: 'cap-1', highest_allowed_stage: 'controlled_sparring', max_hard_open_sessions_per_7_days: 1 }, history: [] }),

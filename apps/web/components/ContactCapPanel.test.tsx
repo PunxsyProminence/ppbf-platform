@@ -153,6 +153,24 @@ test.each([
   expect(screen.queryByText(/No cap set/)).toBeNull();
 });
 
+test.each([['null', null], ['absent', undefined], ['blank', '   ']])('a writer the server could not name (%s) reads "a coach" in force and in history', async (_label, name) => {
+  const row = { ...CAP, set_by_name: name };
+  if (name === undefined) delete (row as Partial<typeof CAP>).set_by_name;
+  serve(() => respond({ ok: true, cap: row, history: [row] }));
+  openPanel();
+  expect(await screen.findByText(/Set by a coach on/)).toBeTruthy();
+  fireEvent.click(screen.getByText('Cap history (1)'));
+  expect(screen.getAllByText(/ · a coach · /)).toHaveLength(1);
+  expect(screen.queryByText(/null|undefined/)).toBeNull();
+});
+
+test.each([['a number', 7], ['an object', {}], ['a boolean', false]])('a writer name that is %s is unreadable, never "a coach"', async (_label, name) => {
+  serve(() => respond({ ok: true, cap: { ...CAP, set_by_name: name }, history: [CAP] }));
+  openPanel();
+  expect(await screen.findByText(/could not be read just now\. Unknown is not “no cap”/)).toBeTruthy();
+  expect(screen.queryByText(/a coach on/)).toBeNull();
+});
+
 test('"Check again" reads again and can recover', async () => {
   let first = true;
   serve(() => {
