@@ -151,7 +151,9 @@ describe('GET', () => {
       'weight_cut_max_percent_body_weight',
       'supervision',
     ]);
-    expect(body.limits.heat_exposure_minutes_per_session).toEqual({ ...HEAT, set_by_name: 'Coach acct-coach' });
+    const heatOnTheWire = Object.fromEntries(Object.entries(HEAT).filter(([key]) => key !== 'set_by_account_id'));
+    expect(body.limits.heat_exposure_minutes_per_session).toEqual({ ...heatOnTheWire, set_by_name: 'Coach acct-coach' });
+    expect(JSON.stringify(body)).not.toMatch(/_by_account_id/);
     expect(body.limits.supervision.value_text).toBe(SUPERVISION.value_text);
     // No limit set reads as null, never as a number the app chose.
     expect(body.limits.weight_cut_max_percent_body_weight).toBeNull();
@@ -199,6 +201,7 @@ describe('POST', () => {
     });
     const body = await response.json();
     expect(body.limit.set_by_name).toBe('Coach acct-coach');
+    expect(JSON.stringify(body)).not.toMatch(/_by_account_id/);
     expect(body.written.limit_id).toBe('lim-1');
   });
 

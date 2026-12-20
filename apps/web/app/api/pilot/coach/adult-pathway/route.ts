@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { type ActorIdentity, requireRole } from '@/src/server/pilot/access';
 import { getCoachDisplayName, getCoachDisplayNameOrNull } from '@/src/server/pilot/achievements';
+import { withoutWriterAccountIds } from '@/src/server/pilot/withoutWriterAccountIds';
 import {
   PATHWAY_WRITE_ROLES,
   confirmPathwayCheckpoint,
@@ -103,7 +104,7 @@ export async function GET(request: NextRequest) {
     const name = await namer(principal.organizationId);
     const nameOrNull = await namerOrNull(principal.organizationId);
     const placement = async <T extends { set_by_account_id: string; ended_by_account_id: string | null }>(row: T) => ({
-      ...row,
+      ...withoutWriterAccountIds(row),
       set_by_name: await nameOrNull(row.set_by_account_id),
       ended_by_name: await name(row.ended_by_account_id),
     });
@@ -117,7 +118,7 @@ export async function GET(request: NextRequest) {
         current: pathway.current ? await placement(pathway.current) : null,
         history: await Promise.all(pathway.history.map(placement)),
         checkpoints: await Promise.all(
-          pathway.checkpoints.map(async (c) => ({ ...c, confirmed_by_name: await nameOrNull(c.confirmed_by_account_id) })),
+          pathway.checkpoints.map(async (c) => ({ ...withoutWriterAccountIds(c), confirmed_by_name: await nameOrNull(c.confirmed_by_account_id) })),
         ),
       },
       { headers: { 'Cache-Control': 'no-store' } },
@@ -162,13 +163,13 @@ export async function POST(request: NextRequest) {
           lane: text(body, 'lane', false),
           note: text(body, 'note', false),
         });
-        return NextResponse.json({ ok: true, placement });
+        return NextResponse.json({ ok: true, placement: withoutWriterAccountIds(placement) });
       }
       case 'confirm': {
         const checkpoint = await confirmPathwayCheckpoint({
           actor, athleteId, stageKey: text(body, 'stage_key', true), goalKey: text(body, 'goal_key', true),
         });
-        return NextResponse.json({ ok: true, checkpoint });
+        return NextResponse.json({ ok: true, checkpoint: withoutWriterAccountIds(checkpoint) });
       }
       default:
         await withdrawPathwayCheckpoint({ actor, athleteId, goalKey: text(body, 'goal_key', true) });

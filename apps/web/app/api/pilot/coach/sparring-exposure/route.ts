@@ -22,6 +22,7 @@ import { ConflictError, NotFoundError, ValidationError } from '@/src/server/pilo
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import { medicalRestrictionNote } from '@/src/server/pilot/medicalRestrictions';
 import { type LinkedClip, listLinkedClipsForExposures } from '@/src/server/pilot/videoClipTags';
+import { type WriterAccountIdKey, withoutWriterAccountIds } from '@/src/server/pilot/withoutWriterAccountIds';
 import {
   type AthletePresentation,
   type CoachObservedHeadContact,
@@ -155,7 +156,7 @@ function actorOf(principal: { accountId: string; role: ActorIdentity['role']; or
 
 interface CapCheck {
   cap_state: CapReading['state'];
-  cap: CapReading['cap'];
+  cap: (CapReading['cap'] extends infer C ? (C extends object ? Omit<C, WriterAccountIdKey> : C) : never);
   /** Raw count; sessions = gym days. Null = could not be counted (never shown as 0). */
   hard_open_days_in_7: number | null;
   /** The last of those 7 gym days. */
@@ -202,7 +203,7 @@ async function capCheck(
   ]);
   const check: CapCheck = {
     cap_state: reading.state,
-    cap: reading.cap,
+    cap: reading.cap ? withoutWriterAccountIds(reading.cap) : null,
     hard_open_days_in_7: days,
     through_day: throughDay,
   };

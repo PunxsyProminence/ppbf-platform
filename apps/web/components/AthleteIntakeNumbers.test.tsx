@@ -122,6 +122,35 @@ test('a row a COACH wrote says "Corrected by your coach on <date>"', async () =>
   expect(screen.getByTestId('corrected-by-coach').textContent).toMatch(/^Corrected by your coach on \S+/);
 });
 
+test('a row a COACH wrote carries "See what you wrote": it opens the athlete\'s own earlier numbers under "What you wrote" and hides again; a coach row with none, and a row the athlete wrote, show no button', async () => {
+  routes([
+    row('c-1', TODAY, { energy_kcal: 2600, protein_g: 160, written_by: 'staff', athlete_version: { amount_id: 'a-0', energy_kcal: 2500, protein_g: 155, carbohydrate_g: null, fat_g: null, fluid_ml: 3500, written_at: `${TODAY}T10:00:00.000Z` } }),
+    row('c-2', '2026-01-01', { energy_kcal: 1900, written_by: 'staff', athlete_version: null }),
+    row('a-1', '2026-01-02', { energy_kcal: 1800, athlete_version: { amount_id: 'x', energy_kcal: 1, protein_g: null, carbohydrate_g: null, fat_g: null, fluid_ml: null, written_at: '2026-01-02T10:00:00.000Z' } }),
+  ]);
+  await ready(<AthleteIntakeNumbers loggedOn={TODAY} isToday />);
+  expect(screen.queryByTestId('what-you-wrote-numbers')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'See what you wrote' }));
+  const own = within(screen.getByTestId('what-you-wrote-numbers'));
+  expect(own.getByText('What you wrote')).toBeTruthy();
+  expect(own.getByText(`${NUMBER_BOX_LABELS.energy_kcal}: 2500`)).toBeTruthy();
+  expect(own.getByText(`${NUMBER_BOX_LABELS.protein_g}: 155`)).toBeTruthy();
+  expect(own.getByText(`${NUMBER_BOX_LABELS.carbohydrate_g}: ${NOT_REPORTED}`)).toBeTruthy();
+  expect(own.getByText(`${NUMBER_BOX_LABELS.fluid_ml}: 3500`)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Hide what you wrote' }));
+  expect(screen.queryByTestId('what-you-wrote-numbers')).toBeNull();
+});
+
+test('an older server (no athlete_version key) and a null both read as before, with no button; a version that is not the five numbers fails the read', async () => {
+  routes([row('c-1', TODAY, { energy_kcal: 2600, written_by: 'staff' })]);
+  await ready(<AthleteIntakeNumbers loggedOn={TODAY} isToday />);
+  expect(screen.queryByRole('button', { name: 'See what you wrote' })).toBeNull();
+  expect(screen.getByTestId('corrected-by-coach')).toBeTruthy();
+  fetchMock.mockImplementation(async () => respond(200, { days: [row('c-1', TODAY, { written_by: 'staff', athlete_version: { energy_kcal: 'lots' } })], more: false }));
+  render(<AthleteIntakeNumbers loggedOn={TODAY} isToday />);
+  expect(await screen.findByText('Couldn\'t load your numbers.')).toBeTruthy();
+});
+
 test('a row that does not say who wrote it, or has a value that is not a number, fails the read: no form that could save over unseen numbers; Try again loads it', async () => {
   fetchMock.mockImplementation(async () => respond(200, { days: [{ amount_id: 'x', logged_on: TODAY, energy_kcal: 100 }], more: false }));
   render(<AthleteIntakeNumbers loggedOn={TODAY} isToday />);

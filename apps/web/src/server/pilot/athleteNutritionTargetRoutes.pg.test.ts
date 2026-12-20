@@ -363,14 +363,18 @@ describe('the coach route for nutrition targets, the meal plan and the sleep tar
     for (const who of [named, unnamed]) await client.query(`insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true) on conflict do nothing`, [who.accountId, ORG]);
     await client.query(`insert into pilot.account_profiles (organization_id, account_id, staff_display_name) values ($1, $2, 'Jordan Rivera')`, [ORG, named.accountId]);
     await setTarget(named, ATHLETE_A);
-    await setTarget(unnamed, ATHLETE_A, { kind: 'protein_g_kg_day', value_min: 1.6, value_max: 2.2 });
-    await setSleep(unnamed, ATHLETE_A);
+    const wrote = await setTarget(unnamed, ATHLETE_A, { kind: 'protein_g_kg_day', value_min: 1.6, value_max: 2.2 });
+    const wroteSleep = await setSleep(unnamed, ATHLETE_A);
+    // The writer's account id never leaves the server: not in the answer to a write, not in a read.
+    expect(JSON.stringify(wrote.body)).not.toMatch(/_by_account_id/);
+    expect(JSON.stringify(wroteSleep.body)).not.toMatch(/_by_account_id/);
     for (const who of [COACH, ORG_ADMIN]) {
       const body = (await get(who, ATHLETE_A)).body as unknown as { targets: Record<string, { set_by_name: string | null } | null>; sleep_target: { set_by_name: string | null } | null };
       expect(body.targets.energy_kcal_day?.set_by_name).toBe('Coach Jordan Rivera');
       expect(body.targets.protein_g_kg_day?.set_by_name).toBeNull();
       expect(body.sleep_target?.set_by_name).toBeNull();
       expect(JSON.stringify(body)).not.toContain('Your coach');
+      expect(JSON.stringify(body)).not.toMatch(/_by_account_id/);
     }
   });
 

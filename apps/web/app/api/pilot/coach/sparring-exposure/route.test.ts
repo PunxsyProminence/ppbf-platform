@@ -726,7 +726,10 @@ describe('cap check (map item 15): warn only, after the save', () => {
     mockReadCap.mockResolvedValue({ state: 'set', cap: CAP });
     mockCountDays.mockResolvedValue(2);
     const body = await (await GET(getRequest('athlete_id=ath-kid'))).json();
-    expect(body.cap_check).toEqual({ cap_state: 'set', cap: CAP, hard_open_days_in_7: 2, through_day: GYM_DAY });
+    const capOnTheWire = Object.fromEntries(Object.entries(CAP).filter(([key]) => key !== 'set_by_account_id'));
+    expect(body.cap_check).toEqual({ cap_state: 'set', cap: capOnTheWire, hard_open_days_in_7: 2, through_day: GYM_DAY });
+    // The cap's writer account id never leaves the server (the rest of the response is other records' own columns, decided apart).
+    expect(JSON.stringify(body.cap_check)).not.toMatch(/_by_account_id/);
     expect(mockReadCap).toHaveBeenCalledWith(
       { accountId: 'coach-record', role: 'coach', organizationId: ORG, athleteId: null },
       'ath-kid',
@@ -744,6 +747,7 @@ describe('cap check (map item 15): warn only, after the save', () => {
     expect(mockRecord.mock.calls[0][0].contactStage).toBe('open_sparring');
     const { cap_check: check } = await response.json();
     expect(check.cap_state).toBe('set');
+    expect(JSON.stringify(check)).not.toMatch(/_by_account_id/);
     expect(check.warnings.map((w: { kind: string }) => w.kind)).toEqual(['stage_above_cap', 'hard_open_days_over_cap']);
     expect(check.warnings[1].message).toContain('sessions = gym days');
     expect(check.warnings[1].message).toContain('the coach-set most is 1');

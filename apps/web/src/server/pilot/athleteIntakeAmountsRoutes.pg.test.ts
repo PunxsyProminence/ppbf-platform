@@ -379,6 +379,52 @@ describe('athlete intake amounts, through the athlete route and the coach route'
     expect(stored).toEqual({ energy_kcal: 2400, protein_g: 150.5 });
   });
 
+  test('athlete_version: a staff row carries the athlete\'s own latest earlier numbers from its chain (never another staff row\'s), on the athlete route, the coach route and the coach\'s save answer; every other row says null', async () => {
+    const client = await useFreshDatabase('ia_version');
+    // One day, one chain: the athlete's first numbers, the athlete's own correction, then two coach corrections.
+    const first = await ownPostAs(AS_A, DAY);
+    expect(first.body.day).toMatchObject({ written_by: 'athlete', athlete_version: null });
+    const firstId = (first.body.day as Day).amount_id;
+    const own = await ownPostAs(AS_A, { corrects_amount_id: firstId, energy_kcal: 2500, protein_g: 155, fluid_ml: 3500 });
+    expect((own.body.day as { athlete_version: unknown }).athlete_version).toBeNull();
+    const ownId = (own.body.day as Day).amount_id;
+    const c1 = await staffPostAs(COACH, { athlete_id: ATHLETE_A, corrects_amount_id: ownId, energy_kcal: 2600 });
+    // The coach's save answer carries it too: the athlete's latest numbers are the second row (a1 is older).
+    expect(c1.body.day).toMatchObject({ written_by: 'staff', athlete_version: { amount_id: ownId, energy_kcal: 2500, protein_g: 155, carbohydrate_g: null, fat_g: null, fluid_ml: 3500 } });
+    const c1Id = (c1.body.day as Day).amount_id;
+    const c2 = await staffPostAs(COACH, { athlete_id: ATHLETE_A, corrects_amount_id: c1Id, energy_kcal: 2700, protein_g: 170 });
+    // A second coach correction still points at the athlete's own numbers, not at the first coach row.
+    expect((c2.body.day as { athlete_version: { amount_id: string } }).athlete_version.amount_id).toBe(ownId);
+    for (const read of [await ownGetAs(AS_A), await staffGetAs(COACH, ATHLETE_A), await staffGetAs(ORG_ADMIN, ATHLETE_A)]) {
+      const rows = read.body.days as Array<Day & { athlete_version: Record<string, unknown> | null }>;
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ written_by: 'staff', energy_kcal: 2700, athlete_version: { amount_id: ownId, energy_kcal: 2500, protein_g: 155, fluid_ml: 3500 } });
+      expect(Object.keys(rows[0].athlete_version!).sort()).toEqual(['amount_id', 'carbohydrate_g', 'energy_kcal', 'fat_g', 'fluid_ml', 'protein_g', 'written_at']);
+    }
+    // Rows the athlete wrote, a day staff wrote first, and a writer whose account is gone (reads staff, keeps the athlete's earlier numbers).
+    await client.query(
+      `insert into pilot.athlete_intake_amounts (organization_id, amount_id, athlete_id, logged_on, energy_kcal, supersedes_amount_id, created_by_account_id, created_at)
+       values ($1, 'mine', $2, '2026-10-01', 2000, null, 'acct-ia-a', '2026-10-01 08:00+00'),
+              ($1, 'staff-first', $2, '2026-10-02', 1900, null, 'acct-ia-coach', '2026-10-02 08:00+00'),
+              ($1, 'gone-1', $2, '2026-10-03', 1800, null, 'acct-ia-a', '2026-10-03 08:00+00'),
+              ($1, 'gone-2', $2, '2026-10-03', 1700, 'gone-1', 'acct-ia-nobody', '2026-10-03 09:00+00')`,
+      [ORG, ATHLETE_A],
+    );
+    // Another athlete's chain never leaks into this one (same id shape, different athlete).
+    await client.query(
+      `insert into pilot.athlete_intake_amounts (organization_id, amount_id, athlete_id, logged_on, energy_kcal, supersedes_amount_id, created_by_account_id, created_at)
+       values ($1, 'b-mine', $2, '2026-10-01', 111, null, 'acct-ia-b', '2026-10-01 08:00+00'), ($1, 'b-coach', $2, '2026-10-01', 222, 'b-mine', 'acct-ia-coach', '2026-10-01 09:00+00')`,
+      [ORG, ATHLETE_B],
+    );
+    const byId = Object.fromEntries((days(await ownGetAs(AS_A)) as Array<Day & { athlete_version: { amount_id: string; energy_kcal: number } | null }>).map((d) => [d.amount_id, d]));
+    expect(byId.mine).toMatchObject({ written_by: 'athlete', athlete_version: null });
+    expect(byId['staff-first']).toMatchObject({ written_by: 'staff', athlete_version: null });
+    expect(byId['gone-2']).toMatchObject({ written_by: 'staff', energy_kcal: 1700, athlete_version: { amount_id: 'gone-1', energy_kcal: 1800 } });
+    const theirs = (await ownGetAs(AS_B)).body.days as Array<{ amount_id: string; athlete_version: { amount_id: string; energy_kcal: number } | null }>;
+    expect(theirs).toHaveLength(1);
+    expect(theirs[0]).toMatchObject({ amount_id: 'b-coach', athlete_version: { amount_id: 'b-mine', energy_kcal: 111 } });
+  });
+
   test('the coach reader names who wrote a staff row (written_by_name, the targets route\'s name source); the athlete\'s own rows and the athlete route carry no name and no account id', async () => {
     const client = await useFreshDatabase('ia_names');
     // The typed name is read only for an active membership here in a role that may carry a name (storedStaffNameSql); COACH is named, OTHER_COACH is not.
