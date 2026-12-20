@@ -27,6 +27,10 @@ Plan only, no code. Main read at `ee2fc79f0f2bfcd087f7023eef89d0d9d27d799b` (202
   - changes to FC-2c, in section 7;
   - three product calls, marked "call (a)" to "call (c)" in section 3.
 - Both of App Overwatch's review lanes review each build PR (FC-2b, FC-2c). That is in addition to this lane's two reviewers.
+- **The ladder is revised** (App Overwatch, this PR, comment 7896095822, after a second independent check). It replaces the ladder in comment 7896013464; the rest of that comment stands.
+  - App Overwatch's reason: under ladder A, hide and brass could be reached only through a coach's choice, so some athletes could never unlock them, and brass would mark a selective group. Now every finish has a route through the athlete's own attendance, using the seals already on the page (no new numbers).
+  - The ladder is in section 3.
+  - UNVERIFIED by me: the check it cites (`research/plan-validation/FLOORCARD-finish-ladder-chatgpt-2026-12-20.md`, and lane B's note citing the USOPC American Development Model) is not on main `a90b73f1`.
 
 ## 0. Sources
 
@@ -101,17 +105,22 @@ Plan only, no code. Main read at `ee2fc79f0f2bfcd087f7023eef89d0d9d27d799b` (202
   - An unreached goal shows as "Working toward:" with the athlete's own words, so it is never read as earned.
   - If that goal goes, the pin shows nothing.
   - For every reader, the pin carries the goal's title and whether it is reached, never "why it matters". This adds no reader: a guardian already reads own-words titles, reached or not (`goalProjection.ts` `toFamilyPersonalGoal`; `goals/personal/route.ts`, GOAL_ROLES includes parent).
-- **Locker finish: ladder A, decided 2026-12-20.**
-  - Each finish is tied to one kind of item already on the page, with no counts:
-    - plank from the start;
-    - canvas with the first milestone (a live row on the page's milestone list);
-    - hide with the first coach recognition;
-    - brass with a confirmed 1% Club membership.
-  - It is computed at read time from live awards. The read returns:
+- **Locker finish: the revised ladder** (App Overwatch, comment 7896095822, replacing ladder A).
+  - plank: the default finish, not an award.
+  - canvas: the first seal, or the first milestone.
+  - hide: the second seal, or the first coach recognition.
+  - brass: the third seal, or a confirmed 1% Club membership.
+  - The seals are the page's own ladder, `SESSION_SEAL_THRESHOLDS` (`earnedItems.ts`): the first, second and third are 1, 5 and 13 completed sessions. No new number.
+  - A single qualifying item unlocks a finish.
+  - A milestone unlocks a finish only once its undo window has closed, so nobody keeps a wrong mark to hold on to a finish.
+    - Only the athlete's own mark can be taken back, for 10 minutes, measured in the database as `awarded_at >= now() - 10 minutes` (`achievements.ts:753-757`).
+    - So a milestone counts when it is not the athlete's own mark, or its `awarded_at` is more than 10 minutes ago.
+  - It is computed at read time, and falls back when the item goes, with no loss message. The read returns:
     - the finish shown: the stored one if it is unlocked now, otherwise plank. The stored choice stays.
-    - the unlocked finishes, and only those.
-  - A locked finish is never shown, and never shown as "next".
-  - The write re-checks the unlock when a finish is chosen (change 3).
+    - the unlocked finishes, and only those;
+    - whether the athlete's chosen finish is waiting for its award, so the picker can say "Comes back if the award it needs is restored." without naming a locked finish.
+  - The write re-checks the unlock when a finish is chosen (change 3). The read and the write test the unlock with the same SQL, so they cannot disagree.
+  - Finishes look equal: no rarity labels, prestige order, "upgrade" wording, "next unlock" hints, streaks or time limits. A locked finish is never shown.
 - **Who writes, and how** (changes 1 to 5).
   - The athlete only, for their own record. A coach or guardian reads the choices and never sets them.
   - One route, `PATCH /api/pilot/earned/choices`, behind `requireRole(['athlete'])`.
@@ -197,7 +206,7 @@ Each new route gets its row in `apps/web/src/server/pilot/apiRouteInventory.json
 | ~~FC-6a~~ | Dropped (Q6 C): no adult recognitions migration | | | |
 | ~~FC-6b~~ | Dropped (Q6 C) | | | |
 
-Eight build PRs (FC-1a, 1b, 1c, 2a, 2b, 2c, 3a, 3b) and one migration (`earned-choices`), since Q6 is C. Q3 is decided (ladder A, 2026-12-20), so FC-2b is built now, and FC-2c follows it. The ruling put C at "2 or more lanes": FC-1 and FC-2 (athlete) and FC-3 (adults) share only `EarnedItemsCard.tsx` and the registration files. The GO kept one lane "for now" and leaves a second lane for FC-3 to App Overwatch after FC-1b merges.
+Eight build PRs (FC-1a, 1b, 1c, 2a, 2b, 2c, 3a, 3b) and one migration (`earned-choices`), since Q6 is C. Q3 is decided (2026-12-20; the ladder as revised in comment 7896095822), so FC-2b is built now, and FC-2c follows it. The ruling put C at "2 or more lanes": FC-1 and FC-2 (athlete) and FC-3 (adults) share only `EarnedItemsCard.tsx` and the registration files. The GO kept one lane "for now" and leaves a second lane for FC-3 to App Overwatch after FC-1b merges.
 
 **FC-2c changes** (App Overwatch, comment 7896013464):
 - Native labelled controls:
@@ -207,6 +216,9 @@ Eight build PRs (FC-1a, 1b, 1c, 2a, 2b, 2c, 3a, 3b) and one migration (`earned-c
 - `role=status` for "Saved". `role=alert` for "Could not save"; a failed switch goes back to where it was and says so.
 - Changes are sent one at a time, in order.
 - Empty states: nothing earned yet; no own-words goal to pin.
+- The finish picker (comment 7896095822):
+  - When the chosen finish is waiting for its award, the picker says "Comes back if the award it needs is restored." There is no loss message.
+  - Finishes look equal, with no rarity, prestige order, "upgrade" wording or "next unlock" hint.
 - The coach's and guardian's Locker pages show the same out and bag through the same card, with no controls. The control's words are written from what those pages show (call (a)).
 
 **Each build PR:** tests written first and seen red on main; two adversarial reviewers (fresh-context subagents given the brief and the diff), since every PR here touches minors' records or a permission line; CI green; the declaration block and `MIGRATIONS:` line; then READY-FOR-MERGE-CHECK. App Overwatch merges and applies migrations.
@@ -229,7 +241,7 @@ Official: (A) The athlete's own-words goals that have a recorded reached moment 
 Plain English: only own-words goals record when they were reached. A SMART goal's status is a word anyone with access can type, with no date.
 Checked, not answered in: OD-2026-10-12-011, OD-2026-10-17-003, OD-2026-10-09-004, the brief, docs/research, this PR's comments.
 
-**QUESTION FOR App Overwatch: Q3. What unlocks each locker finish?** Decided 2026-12-20: **A** (App Overwatch, comment 7896013464; see Answers).
+**QUESTION FOR App Overwatch: Q3. What unlocks each locker finish?** Decided 2026-12-20: **A** (App Overwatch, comment 7896013464), then replaced the same day by the revised ladder in section 3 (comment 7896095822; see Answers).
 Official: (A) Each finish is tied to one kind of item already on the page, no counts: plank from the start; canvas with the first milestone; hide with the first coach recognition; brass with a confirmed 1% Club membership; computed at read time so it follows the award (Recommended). (B) Jason sets the ladder (the mock shows "Plank · start", "Canvas duck · 30 days", hide and brass unearned, with no rule for the last two), asked of him through App Overwatch.
 Plain English: the ruling says the athlete picks a locker finish and the idea says extras are unlocked by real accomplishments. The mock does not say what unlocks hide or brass. A reuses things the athlete already earns, with no new number to chase.
 Checked, not answered in: OD-2026-09-29-003 item 7, the salvage capture (lists "which accomplishments unlock what" as open), `floor-card.html`, the brief, this PR's comments.
