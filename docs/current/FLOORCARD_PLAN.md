@@ -1,18 +1,32 @@
 # FLOORCARD: a personal "earned" page for every user (plan only)
 
-Plan only, no code. Main read at `ee2fc79f0f2bfcd087f7023eef89d0d9d27d799b` (2026-12-03 20:36 -0500). Labels: OBSERVED (read in code or file, with file:line), INFERRED, UNVERIFIED. Nothing here is built until "OVERWATCH: GO". Sizes in section 7 are my estimates (INFERRED).
+Plan only, no code. Main read at `ee2fc79f0f2bfcd087f7023eef89d0d9d27d799b` (2026-12-03 20:36 -0500). Labels: OBSERVED (read in code or file, with file:line), INFERRED, UNVERIFIED. Nothing here is built until "OVERWATCH: GO". Sizes in section 7 are my estimates (INFERRED). Updated 2026-12-20 for the Q3 decision (sections 3, 5, 7 and 9), against main `a90b73f19c5a0a858cf50676c8b7baf79160a833`.
 
 ## Answers (recorded 2026-12-04)
 
 - **GO** (App Overwatch, this PR, comment 7399447220): Q1 A, Q2 A, Q4 A (the person only), Q5 A (current certifications except the state-statutory ones), Q7 A, Q8 A.
 - **Q-W A** (App Overwatch on PR 2413): the first completed session shows as "Walked in".
 - **Jason, 2026-12-04** (App Overwatch, this PR, comment 7416015535):
-  - **Q3 B:** Jason sets the finish ladder. FC-2b waits for it, and nothing is built for the finishes until App Overwatch posts it here.
+  - **Q3 B:** Jason sets the finish ladder. FC-2b waits for it, and nothing is built for the finishes until App Overwatch posts it here. *Superseded 2026-12-20 by ladder A; see the 2026-12-20 answers below.*
   - **Q6 C:** no new adult recognition record. FC-6a and FC-6b are dropped, so the plan has one migration (`earned-choices`, FC-2a, merged). Adult cards carry existing records only, and a board member's card says only that nothing is on it yet. Under Q8 A, a parent's card is family goals met (no adult recognitions).
   - **Names:**
     - The athlete's page is **Locker**, at `/athlete/locker`, `/coach/locker` and `/parent/locker`. The coach's and guardian's doors carry the name too. The Room Map's room "The Locker" keeps its name.
     - An adult's own page is **What You Have Earned**, at `/earned`.
     - The reads stay under `/api/pilot/earned/` (`athlete` merged in FC-1a; `me` in FC-3a).
+
+## Answers (recorded 2026-12-20)
+
+- **Q3 is decided: ladder A** (App Overwatch, this PR, comment 7896013464). FC-2b and FC-2c may be built.
+  - Authority, as App Overwatch gives it: Jason's 2026-12-20 words in App Overwatch's chat, "every this decide by AI, I will review the app in depth once we are finished". They extend OD-2026-12-11-005, "B: AI will finish everything" (`OWNER_DECISIONS.md:1527`).
+  - This supersedes Q3 B above, which was asked once and never answered.
+  - UNVERIFIED by me, so this plan cites the comment:
+    - the 2026-12-20 words are not in `OWNER_DECISIONS.md` on main `a90b73f1`;
+    - the two validation files the comment names are not on main (`research/plan-validation/FLOORCARD-FC2b-FC2c-2026-12-20.md` and `FLOORCARD-FC2-chatgpt-2026-12-20.md`).
+- The comment also gives:
+  - six changes to FC-2b, marked "change 1" to "change 6" in sections 3 and 5;
+  - changes to FC-2c, in section 7;
+  - three product calls, marked "call (a)" to "call (c)" in section 3.
+- Both of App Overwatch's review lanes review each build PR (FC-2b, FC-2c). That is in addition to this lane's two reviewers.
 
 ## 0. Sources
 
@@ -66,10 +80,63 @@ Plan only, no code. Main read at `ee2fc79f0f2bfcd087f7023eef89d0d9d27d799b` (202
 ## 3. The athlete's display choices (FC-2, one migration)
 
 - **What is stored** (one migration, `pilot_slice_postgres_earned_choices_migration.sql`, working name): per athlete, one row: `finish` (a closed list, CHECK) and `pinned_goal_id` (nullable); and per item, whether it is "out" (on display) or "in the bag", keyed by kind and the item's own key (seal threshold, `milestone_key`, `recognition_id`, `goal_id`, `nomination_id`). `organization_id` on every row, composite foreign key to `pilot.athletes`, cascade with the athlete, no points, score, rank or count column. Idempotent, no `begin;/commit;` (runner convention), with its `pilot:apply-*` runner, registered in `apps/web/package.json`, `.github/workflows/apply-migrations.yml` and `migrationDispatchCoverage.test.ts`. I never apply it.
-- **A choice never outlives its award.** The read shows a choice only while the item it names is live. An undone milestone's choice is ignored, not deleted; a later real mark of the same milestone (the same row comes back, undo migration :12-15) shows with the choice the athlete made. You choose what is on display; you do not choose what you have (the mock's words).
-- **Pinned goal.** One of the athlete's own own-words goals (`goal_kind = 'own_words'`). If that goal goes, the pin shows nothing. The guardian sees the pinned goal's title, never "why it matters".
-- **Locker finish.** The athlete picks from the finishes they have unlocked. What unlocks each: Jason sets the ladder (Q3 B); FC-2b waits for it. Unlocks are computed at read time from live awards, so a finish unlocked by a mark that is undone falls back to the starting finish on display, and the stored choice stays.
-- **Who writes.** The athlete only, for their own record (a coach or guardian reads the choices, never sets them). New write route, `requireRole(['athlete'])` plus the own-id arm of `assertActorCanAccessAthlete`; one audit event per change, field names only.
+- **A choice affects display only while its award is live, and resumes if the same award returns** (change 6; this replaces "a choice never outlives its award").
+  - The read applies a stored choice only to an item it returns, and it returns only live items.
+  - An undone milestone's choice is ignored, not deleted. A later real mark of the same milestone brings the same row back (undo migration :12-15), and the choice with it.
+  - An item's identity is the award record's own key, per athlete and per kind (the FC-2a table's primary key):
+    - a seal's threshold;
+    - `milestone_key`, which is one row per athlete per milestone (`achievements_migration.sql:239`);
+    - `recognition_id`, `goal_id` and `nomination_id`, each made by the server when the award is made (`achievements.ts:492`, `:139`; `onePercentClub.ts:316`).
+  - So a different award cannot inherit a choice by reusing a key.
+  - The comment stored on the FC-2a table keeps its own words (Q9).
+  - "You choose what is on display; you do not choose what you have" (the mock's words).
+- **Out or in the bag.**
+  - Any item with no stored choice is out. That includes items earned before this ships (call (b)).
+  - Nothing is hidden from anyone. Everyone who may open the Locker sees the same Locker: what is out, and the bag of everything earned.
+    - The mock's closing note: "Everyone with access sees the same bay, so there is no second version of an athlete's own record".
+    - Its gear bag: "Everything earned, whether or not it is out on the bench".
+  - The athlete's control says plainly that it changes only what is out on the Locker. FC-2c writes those words from what the coach's and guardian's Locker pages then show, so that they are true (call (a)).
+- **Pinned goal** (change 3, call (c)).
+  - The pin is null, or one of the same athlete's own-words goals (`goal_kind = 'own_words'`), reached or not. Unpinning is supported.
+  - An unreached goal shows as "Working toward:" with the athlete's own words, so it is never read as earned.
+  - If that goal goes, the pin shows nothing.
+  - For every reader, the pin carries the goal's title and whether it is reached, never "why it matters". This adds no reader: a guardian already reads own-words titles, reached or not (`goalProjection.ts` `toFamilyPersonalGoal`; `goals/personal/route.ts`, GOAL_ROLES includes parent).
+- **Locker finish: ladder A, decided 2026-12-20.**
+  - Each finish is tied to one kind of item already on the page, with no counts:
+    - plank from the start;
+    - canvas with the first milestone (a live row on the page's milestone list);
+    - hide with the first coach recognition;
+    - brass with a confirmed 1% Club membership.
+  - It is computed at read time from live awards. The read returns:
+    - the finish shown: the stored one if it is unlocked now, otherwise plank. The stored choice stays.
+    - the unlocked finishes, and only those.
+  - A locked finish is never shown, and never shown as "next".
+  - The write re-checks the unlock when a finish is chosen (change 3).
+- **Who writes, and how** (changes 1 to 5).
+  - The athlete only, for their own record. A coach or guardian reads the choices and never sets them.
+  - One route, `PATCH /api/pilot/earned/choices`, behind `requireRole(['athlete'])`.
+    - The athlete is the session's own (`principal.athleteId`). The own-id arm of `assertActorCanAccessAthlete` checks that the record is live.
+    - The request names no athlete.
+  - Each request writes one field:
+    - one item's `out`, true or false, stated explicitly;
+    - or `finish`;
+    - or `pinned_goal_id`, a goal id or null.
+  - This replaces the whole-set PUT. Two tabs cannot revert each other, and no version column is needed (change 1).
+  - Strict schema (change 2):
+    - exactly one of `item` (`kind`, `key` and `out`, nothing else), `finish` or `pinned_goal_id`;
+    - any other field, a second field or a bad value is a 400;
+    - one item per request, so the cap is one.
+  - Every check is inside the write's own statement (change 2):
+    - an item key must name a live, earned item of this athlete, in this organization, of that kind;
+    - a finish must be unlocked now;
+    - a pin must be one of this athlete's own-words goals.
+    - Anything else gets the usual single 404, "Not found", whatever was wrong.
+  - An identical retry changes no row and writes no audit event. A change writes one audit event, in the same transaction, with field names only (change 1).
+  - An award undone between the check and the write: the write depends on the award in the same statement, and the read-time filter stays authoritative (change 4).
+  - Cross-site requests (change 5):
+    - The app's defence is the session cookie's `SameSite=Lax`, set by every sign-in route (for example `auth/login/route.ts:135-141`). A browser does not send that cookie on a cross-site PATCH.
+    - This route reads who is asking only from that cookie (`requirePrincipal`), and exports no GET. Under Lax, a cross-site link that opens a page does carry the cookie, so nothing here may write on GET.
+    - The route test shows that a request without the session is refused and writes nothing, and that the route has no GET.
 
 ## 4. Adults (FC-3)
 
@@ -101,7 +168,7 @@ No existing route or page changes its roles. New lines only:
 1. FC-1a: `GET /api/pilot/<slug>/athlete?athlete_id=`: `requireRole(['athlete', 'coach', 'parent'])` (plus the gym admin roles if Q1 is B), then `assertActorCanAccessAthlete`. It is the first athlete and guardian read of a confirmed 1% Club membership (option B puts it on the page; fields as in section 2).
 2. FC-1b: `/athlete/<slug>`: page gate `['athlete']`.
 3. FC-1c: `/parent/<slug>`: `['parent']`; `/coach/<slug>`: `['coach']` (plus `'admin'` if Q1 is B).
-4. FC-2b: `PUT /api/pilot/<slug>/choices`: `requireRole(['athlete'])`, own id only.
+4. FC-2b: `PATCH /api/pilot/earned/choices`: `requireRole(['athlete'])`; the session's own athlete only, with no athlete id in the request; one field per request (changes 1 and 2, section 3). This replaces the whole-set `PUT /api/pilot/<slug>/choices` named here before 2026-12-20.
 5. FC-3a: `GET /api/pilot/<slug>/me`: `requireRole` over coach, organization_admin, admin, staff, volunteer, board, parent; no id parameter; reads only `actor.accountId`'s rows.
 6. FC-3b: `/<slug>`: page gate, the same seven roles.
 7. ~~FC-6b: `POST /api/pilot/<slug>/adult-recognitions`~~: dropped (Q6 C). No such line.
@@ -123,14 +190,24 @@ Each new route gets its row in `apps/web/src/server/pilot/apiRouteInventory.json
 | FC-1b | Shared read-only card component; the athlete's page; its door | new `components/EarnedItemsCard.tsx` (working name); new `app/athlete/<slug>/page.tsx`; `components/buildingMap.ts` (+1 row); tests | ~280 | none |
 | FC-1c | The guardian's and the coach's pages; their doors | new `app/parent/<slug>/page.tsx`; new `app/coach/<slug>/page.tsx`; `components/buildingMap.ts` (+2 rows); `components/roomPlaces.ts` if a room lists them; tests | ~220 | none |
 | FC-2a | The choices migration and its runner | new `infra/azure/pilot_slice_postgres_earned_choices_migration.sql`; new `scripts/pilot-apply-earned-choices-migration.mjs`; `package.json`; `.github/workflows/apply-migrations.yml`; `migrationDispatchCoverage.test.ts`; new pg test | ~320 (the precedent runner alone is 185 lines) | `earned-choices` |
-| FC-2b | Server write and route for display, finish and pin; the read applies them | `earnedItems.ts`; new `app/api/pilot/<slug>/choices/route.ts`; `apiRouteInventory.json` (+1); tests | ~250 | none |
-| FC-2c | The athlete's controls (out or in the bag, finish, pin) | `components/EarnedItemsCard.tsx`; `app/athlete/<slug>/page.tsx`; tests | ~220 | none |
+| FC-2b | Server write and route for out or in the bag, finish and pin; the read applies them (section 3, changes 1 to 6) | new `src/server/pilot/earnedChoices.ts` (the writes, the ladder, reading the stored choices); `src/server/pilot/earnedItems.ts` (applies them); new `app/api/pilot/earned/choices/route.ts`; `apiRouteInventory.json` (+1); `package.json` (+1 `test:migrations:` line, registration exception); tests: new `earnedChoices.test.ts`, route test (roles, strict schema, cross-site), new `earnedChoices.pg.test.ts` (conditional and idempotent writes, one audit event per change, the read follows the award), `earnedItems.pg.test.ts` | ~300 | none |
+| FC-2c | The athlete's controls (out or in the bag, finish, pin); see the FC-2c changes below | `components/EarnedItemsCard.tsx`; `app/athlete/locker/page.tsx`; tests | ~250 | none |
 | FC-3a | Adult cards from existing records (coach, staff, volunteer, gym admin, parent, board): server read and route | new `src/server/pilot/adultEarnedItems.ts`; new `app/api/pilot/<slug>/me/route.ts`; `apiRouteInventory.json` (+1); tests, pg test wired as FC-1a | ~300 | none |
 | FC-3b | The adult card page and its door | new `app/<slug>/page.tsx`; `components/EarnedItemsCard.tsx` (adult kinds); `components/buildingMap.ts` (+1 row); tests | ~200 | none |
 | ~~FC-6a~~ | Dropped (Q6 C): no adult recognitions migration | | | |
 | ~~FC-6b~~ | Dropped (Q6 C) | | | |
 
-Eight build PRs (FC-1a, 1b, 1c, 2a, 2b, 2c, 3a, 3b) and one migration (`earned-choices`), since Q6 is C. FC-2b waits for Jason's finish ladder (Q3 B), and FC-2c follows FC-2b. The ruling put C at "2 or more lanes": FC-1 and FC-2 (athlete) and FC-3 (adults) share only `EarnedItemsCard.tsx` and the registration files. The GO kept one lane "for now" and leaves a second lane for FC-3 to App Overwatch after FC-1b merges.
+Eight build PRs (FC-1a, 1b, 1c, 2a, 2b, 2c, 3a, 3b) and one migration (`earned-choices`), since Q6 is C. Q3 is decided (ladder A, 2026-12-20), so FC-2b is built now, and FC-2c follows it. The ruling put C at "2 or more lanes": FC-1 and FC-2 (athlete) and FC-3 (adults) share only `EarnedItemsCard.tsx` and the registration files. The GO kept one lane "for now" and leaves a second lane for FC-3 to App Overwatch after FC-1b merges.
+
+**FC-2c changes** (App Overwatch, comment 7896013464):
+- Native labelled controls:
+  - a switch on each item for out or in the bag;
+  - a radiogroup for the finish, offering the unlocked finishes only, each with its name in text;
+  - the pin, with unpin.
+- `role=status` for "Saved". `role=alert` for "Could not save"; a failed switch goes back to where it was and says so.
+- Changes are sent one at a time, in order.
+- Empty states: nothing earned yet; no own-words goal to pin.
+- The coach's and guardian's Locker pages show the same out and bag through the same card, with no controls. The control's words are written from what those pages show (call (a)).
 
 **Each build PR:** tests written first and seen red on main; two adversarial reviewers (fresh-context subagents given the brief and the diff), since every PR here touches minors' records or a permission line; CI green; the declaration block and `MIGRATIONS:` line; then READY-FOR-MERGE-CHECK. App Overwatch merges and applies migrations.
 
@@ -152,7 +229,7 @@ Official: (A) The athlete's own-words goals that have a recorded reached moment 
 Plain English: only own-words goals record when they were reached. A SMART goal's status is a word anyone with access can type, with no date.
 Checked, not answered in: OD-2026-10-12-011, OD-2026-10-17-003, OD-2026-10-09-004, the brief, docs/research, this PR's comments.
 
-**QUESTION FOR App Overwatch: Q3. What unlocks each locker finish?**
+**QUESTION FOR App Overwatch: Q3. What unlocks each locker finish?** Decided 2026-12-20: **A** (App Overwatch, comment 7896013464; see Answers).
 Official: (A) Each finish is tied to one kind of item already on the page, no counts: plank from the start; canvas with the first milestone; hide with the first coach recognition; brass with a confirmed 1% Club membership; computed at read time so it follows the award (Recommended). (B) Jason sets the ladder (the mock shows "Plank · start", "Canvas duck · 30 days", hide and brass unearned, with no rule for the last two), asked of him through App Overwatch.
 Plain English: the ruling says the athlete picks a locker finish and the idea says extras are unlocked by real accomplishments. The mock does not say what unlocks hide or brass. A reuses things the athlete already earns, with no new number to chase.
 Checked, not answered in: OD-2026-09-29-003 item 7, the salvage capture (lists "which accomplishments unlock what" as open), `floor-card.html`, the brief, this PR's comments.
@@ -181,6 +258,11 @@ Checked, not answered in: OWNER_DECISIONS (coach development, sessions coached, 
 Official: (A) Family goals marked done for their children (the goals that guardian may read), plus adult recognitions if Q6 is A or B (Recommended). (B) Also parent tasks marked done.
 Plain English: family goals are what the household agreed to do to support the child. Parent tasks are errands a coach asked for ("bring gloves Thursday"), which read as chores, not accomplishments.
 Checked, not answered in: OWNER_DECISIONS (family goals, parent tasks), the family goals migration header, `parentTasks.ts` header, the brief, this PR's comments.
+
+**QUESTION FOR App Overwatch: Q9. Does change 6 also reword the comment stored on the FC-2a table?** (Asked 2026-12-20. It does not hold up FC-2b; FC-2b goes ahead on A unless you answer B.)
+Official: (A) No. The plan and the new code carry the new words. The comment already stored on `pilot.athlete_earned_item_display` stays (`earned_choices_migration.sql:172`: "A choice never outlives its award: it is shown only while the item is live, and kept, not shown, while it is undone"), because it says the same thing in substance. FC-2b and FC-2c then add no migration (Recommended). (B) Yes. A small follow-up to the `earned-choices` migration changes that one comment; its runner already rewrites a comment only when it differs. App Overwatch applies it.
+Plain English: change 6 quotes the plan's rule, and the same words are also stored in the database as a note on the table. Changing that stored note means changing a migration, which these two PRs otherwise do not need.
+Checked, not answered in: comment 7896013464, OWNER_DECISIONS (FLOORCARD, Locker, finish ladder, earned choices), docs/research (no FLOORCARD file), W4_SIZING (no section), the brief, this PR's comments.
 
 ## 10. Not in this plan
 
