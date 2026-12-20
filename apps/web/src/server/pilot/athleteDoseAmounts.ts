@@ -53,7 +53,8 @@ export interface DoseAmountValues {
   split: boolean;
 }
 
-export interface DoseAmountRow extends DoseAmountValues {
+/** The row as the table holds it: no athlete_version (a derived read, below). */
+export interface DoseAmountBase extends DoseAmountValues {
   dose_id: string;
   /** The supplement entry this dose applies to (the athlete's current entry; an older entry's dose carries forward). */
   use_id: string;
@@ -62,6 +63,17 @@ export interface DoseAmountRow extends DoseAmountValues {
   supersedes_dose_id: string | null;
   written_by: 'athlete' | 'staff';
   written_at: string;
+}
+
+/** The athlete's own earlier dose behind a coach's correction ("See what you wrote", docs/current/NUTRI2_PLAN.md 2.7): the dose row and when the athlete typed it. */
+export interface DoseAmountVersion extends DoseAmountValues {
+  dose_id: string;
+  written_at: string;
+}
+
+/** What the screens read: the row, plus (only when staff wrote it) the athlete's own latest earlier dose from its supersedes_dose_id chain, else null. */
+export interface DoseAmountRow extends DoseAmountBase {
+  athlete_version: DoseAmountVersion | null;
 }
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -132,10 +144,66 @@ const IN_FORCE_SQL = `
    order by f.created_at desc, f.dose_id desc
    limit ${DOSE_AMOUNT_LIST_LIMIT + 1}`;
 
-/** The doses in force for an athlete's current supplement entries, newest first. */
-export async function listDoseAmounts(organizationId: string, athleteId: string): Promise<{ doses: DoseAmountRow[]; more: boolean }> {
-  const rows = await query<DoseAmountRow>(IN_FORCE_SQL, [organizationId, athleteId, null]);
+/**
+ * For each dose a STAFF member wrote, the athlete's own latest earlier dose in ITS OWN supersedes_dose_id chain, and nothing else (App Overwatch 2026-12-20: "the dose
+ * definition is the supersedes_dose_id chain only, with nothing from carries"). A dose CARRIED forward from an older version of the entry is not a link in that chain
+ * (a carry leaves supersedes_dose_id null: writeDoseAmount starts the newer entry's own first row), so a coach's correction of a carried dose has NO athlete_version, even though
+ * the athlete typed the dose it carried from; and a carried athlete dose never takes a version from the older entry. null also when staff wrote the first row of the chain,
+ * and for every row the athlete wrote (no query then). One query per list. A writer whose account cannot be found reads 'staff' (the safe side, as written_by does). Its own
+ * module, not athleteNutritionLogs.ts (this module imports nothing from that one).
+ */
+async function withAthleteVersions(rows: DoseAmountBase[], organizationId: string, athleteId: string): Promise<DoseAmountRow[]> {
+  const staffIds = rows.filter((row) => row.written_by === 'staff').map((row) => row.dose_id);
+  const versions = new Map<string, DoseAmountVersion>();
+  if (staffIds.length > 0) {
+    const found = await query<DoseAmountVersion & { start_id: string }>(
+      `with recursive chain(start_id, cur_id, depth) as (
+         select d.dose_id, d.supersedes_dose_id, 1
+           from pilot.athlete_supplement_dose_amounts d
+          where d.organization_id = $1 and d.athlete_id = $2 and d.dose_id = any($3::text[])
+         union all
+         select c.start_id, p.supersedes_dose_id, c.depth + 1
+           from chain c
+           join pilot.athlete_supplement_dose_amounts p on p.organization_id = $1 and p.athlete_id = $2 and p.dose_id = c.cur_id
+       )
+       select distinct on (c.start_id) c.start_id, d.dose_id, d.amount::float8 as amount, d.unit, d.per, d.split, d.created_at as written_at
+         from chain c
+         join pilot.athlete_supplement_dose_amounts d on d.organization_id = $1 and d.athlete_id = $2 and d.dose_id = c.cur_id
+         left join pilot.accounts w on w.organization_id = d.organization_id and w.account_id = d.created_by_account_id
+        where w.athlete_id is not distinct from d.athlete_id
+        order by c.start_id, c.depth`,
+      [organizationId, athleteId, staffIds],
+    );
+    for (const row of found) {
+      versions.set(row.start_id, { dose_id: row.dose_id, amount: row.amount, unit: row.unit, per: row.per, split: row.split, written_at: row.written_at });
+    }
+  }
+  return rows.map((row) => ({ ...row, athlete_version: row.written_by === 'staff' ? versions.get(row.dose_id) ?? null : null }));
+}
+
+/**
+ * For a row that was just SAVED: the same shape the reader gives, but never an error. The save has committed; a failed derived read must not come back as a 500 (the client
+ * would send it again and write a second correction). On failure the row comes back with athlete_version null and the failure is logged with ids only.
+ */
+async function withAthleteVersionSoft(organizationId: string, athleteId: string, saved: DoseAmountBase): Promise<DoseAmountRow> {
+  try {
+    return (await withAthleteVersions([saved], organizationId, athleteId))[0];
+  } catch (error) {
+    console.error('athlete version read failed after a save', { kind: 'supplement_dose', organization_id: organizationId, athlete_id: athleteId, error: error instanceof Error ? error.name : 'unknown' });
+    return { ...saved, athlete_version: null };
+  }
+}
+
+/** The doses in force for an athlete's current supplement entries, newest first, without athlete_version: the rules module reads this and needs no versions. */
+export async function listDoseAmounts(organizationId: string, athleteId: string): Promise<{ doses: DoseAmountBase[]; more: boolean }> {
+  const rows = await query<DoseAmountBase>(IN_FORCE_SQL, [organizationId, athleteId, null]);
   return { doses: rows.slice(0, DOSE_AMOUNT_LIST_LIMIT), more: rows.length > DOSE_AMOUNT_LIST_LIMIT };
+}
+
+/** The same list with the athlete's own earlier dose behind each staff correction: what the athlete's and the coach's screens read. */
+export async function listDoseAmountsWithVersions(organizationId: string, athleteId: string): Promise<{ doses: DoseAmountRow[]; more: boolean }> {
+  const list = await listDoseAmounts(organizationId, athleteId);
+  return { doses: await withAthleteVersions(list.doses, organizationId, athleteId), more: list.more };
 }
 
 function isUniqueViolation(error: unknown, index: string): boolean {
@@ -154,7 +222,7 @@ async function writeDoseAmount(
   values: DoseAmountValues,
   coachCorrection: boolean,
   now: Date,
-): Promise<DoseAmountRow> {
+): Promise<DoseAmountBase> {
   const organizationId = actor.organizationId;
   const doseId = randomUUID();
   return withTransaction(async (client: PoolClient) => {
@@ -197,7 +265,7 @@ async function writeDoseAmount(
       ) throw staleEntry();
       throw error;
     }
-    const saved = await client.query<DoseAmountRow>(IN_FORCE_SQL, [organizationId, athleteId, useId]);
+    const saved = await client.query<DoseAmountBase>(IN_FORCE_SQL, [organizationId, athleteId, useId]);
     const row = saved.rows[0];
     if (!row) throw new Error('Athlete supplement dose insert returned no row');
     await writePilotAuditEvent({
@@ -216,14 +284,14 @@ async function writeDoseAmount(
 }
 
 /** The athlete's own save: sets the dose for one of their own current supplement entries. The athlete id is the one the route bound from the sign-in. */
-export function saveOwnDoseAmount(
+export async function saveOwnDoseAmount(
   actor: ActorIdentity,
   athleteId: string,
   useId: string,
   values: DoseAmountValues,
   now: Date = new Date(),
 ): Promise<DoseAmountRow> {
-  return writeDoseAmount(actor, athleteId, useId, values, false, now);
+  return withAthleteVersionSoft(actor.organizationId, athleteId, await writeDoseAmount(actor, athleteId, useId, values, false, now));
 }
 
 /** The account that wrote each of these rows, for the COACH reader's writer names only (coachWriterNames.ts); never returned to a client. */
@@ -239,7 +307,7 @@ export async function readDoseWriterIds(organizationId: string, athleteId: strin
 /** Staff read of one athlete's doses: the targets module's gate first (active staff membership in this gym, and the athlete reachable), then the same list. */
 export async function listDoseAmountsAsStaff(actor: ActorIdentity, athleteId: string): Promise<{ doses: DoseAmountRow[]; more: boolean }> {
   await assertTargetAccess(actor, athleteId);
-  return listDoseAmounts(actor.organizationId, athleteId);
+  return listDoseAmountsWithVersions(actor.organizationId, athleteId);
 }
 
 /**
@@ -255,5 +323,5 @@ export async function correctDoseAmountAsCoach(
 ): Promise<DoseAmountRow> {
   const role = await assertTargetAccess(actor, athleteId);
   if (role !== 'coach') throw new ForbiddenError('Only a coach may correct an athlete\'s dose.', 'ATHLETE_SUPPLEMENT_DOSE_COACH_ONLY');
-  return writeDoseAmount(actor, athleteId, useId, values, true, now);
+  return withAthleteVersionSoft(actor.organizationId, athleteId, await writeDoseAmount(actor, athleteId, useId, values, true, now));
 }

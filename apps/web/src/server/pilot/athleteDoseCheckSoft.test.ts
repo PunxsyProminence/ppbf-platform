@@ -1,4 +1,4 @@
-import type { DoseAmountRow } from './athleteDoseAmounts';
+import type { DoseAmountBase } from './athleteDoseAmounts';
 
 // The check can never fail a request that already saved a dose (NUTRI-2 N2-7 part c2; App Overwatch's rule: a saved dose must never come back as a 500, or the
 // client re-sends it and makes a second row). './db' is made to throw, as a database outage or a broken query would.
@@ -6,7 +6,7 @@ jest.mock('./db', () => ({ query: jest.fn(async () => { throw new Error('boom: s
 
 import { withDoseChecksSoft } from './athleteDoseCheck';
 
-const row = (id: string): DoseAmountRow => ({
+const row = (id: string): DoseAmountBase => ({
   dose_id: id, use_id: `use-${id}`, typed_for_use_id: null, amount: 4321, unit: 'g', per: 'day', split: false, supersedes_dose_id: null, written_by: 'athlete', written_at: '2026-12-19T00:00:00Z',
 });
 

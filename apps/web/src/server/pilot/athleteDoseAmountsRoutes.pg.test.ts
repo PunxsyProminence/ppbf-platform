@@ -388,6 +388,40 @@ describe('athlete supplement dose amounts, through the athlete route and the coa
     expect(stored).toEqual({ amount: 3.5, split: false });
   });
 
+  test('athlete_version for a dose: a staff dose carries the athlete\'s own latest earlier dose from ITS OWN chain (never a staff dose), on the athlete route, the coach route and the coach\'s save answer; athlete doses and a staff-first dose say null', async () => {
+    const client = await useFreshDatabase('da_version');
+    await addUse(client, 'use-a', ATHLETE_A);
+    const first = (await ownPostAs(AS_A, { use_id: 'use-a', amount: 3.5, unit: 'g', per: 'day', split: false })).body.dose as Dose & { athlete_version: unknown };
+    expect(first.athlete_version).toBeNull();
+    const second = (await ownPostAs(AS_A, { use_id: 'use-a', amount: 5, unit: 'g', per: 'day', split: true })).body.dose as Dose;
+    const c1 = await staffPostAs(COACH, { athlete_id: ATHLETE_A, use_id: 'use-a', amount: 4, unit: 'g', per: 'day', split: false });
+    expect(c1.body.dose).toMatchObject({ written_by: 'staff', athlete_version: { dose_id: second.dose_id, amount: 5, unit: 'g', per: 'day', split: true } });
+    const c2 = await staffPostAs(COACH, { athlete_id: ATHLETE_A, use_id: 'use-a', amount: 6, unit: 'g', per: 'day', split: false });
+    // A second coach correction still points at the athlete's own dose, not at the first coach dose.
+    expect((c2.body.dose as { athlete_version: { dose_id: string } }).athlete_version.dose_id).toBe(second.dose_id);
+    for (const read of [await ownGetAs(AS_A), await staffGetAs(COACH, ATHLETE_A), await staffGetAs(ORG_ADMIN, ATHLETE_A)]) {
+      const rows = doses(read) as Array<Dose & { athlete_version: Record<string, unknown> | null }>;
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ written_by: 'staff', amount: 6, athlete_version: { dose_id: second.dose_id, amount: 5, split: true } });
+      expect(Object.keys(rows[0].athlete_version!).sort()).toEqual(['amount', 'dose_id', 'per', 'split', 'unit', 'written_at']);
+    }
+    // A dose staff wrote first reads null, and another athlete's chain never enters this one.
+    await addUse(client, 'use-s', ATHLETE_A);
+    await addUse(client, 'use-b', ATHLETE_B);
+    await client.query(
+      `insert into pilot.athlete_supplement_dose_amounts (organization_id, dose_id, athlete_id, use_id, amount, unit, per, split, supersedes_dose_id, created_by_account_id, created_at)
+       values ($1, 'staff-first', $2, 'use-s', 2, 'g', 'day', false, null, 'acct-da-coach', now()),
+              ($1, 'b-1', $3, 'use-b', 1, 'g', 'day', false, null, 'acct-da-b', now() - interval '2 minutes'),
+              ($1, 'b-2', $3, 'use-b', 2, 'g', 'day', false, 'b-1', 'acct-da-coach', now() - interval '1 minute')`,
+      [ORG, ATHLETE_A, ATHLETE_B],
+    );
+    const mine = Object.fromEntries((doses(await ownGetAs(AS_A)) as Array<Dose & { athlete_version: unknown }>).map((d) => [d.dose_id, d]));
+    expect(mine['staff-first']).toMatchObject({ written_by: 'staff', athlete_version: null });
+    const theirs = doses(await ownGetAs(AS_B)) as Array<Dose & { athlete_version: { dose_id: string; amount: number } | null }>;
+    expect(theirs).toHaveLength(1);
+    expect(theirs[0]).toMatchObject({ dose_id: 'b-2', athlete_version: { dose_id: 'b-1', amount: 1 } });
+  });
+
   test('the coach reader names who wrote a staff dose (written_by_name, the targets route\'s name source); the athlete\'s own dose and the athlete route carry no name and no account id', async () => {
     const client = await useFreshDatabase('da_names');
     // The typed name is read only for an active membership here in a role that may carry a name (storedStaffNameSql); COACH is named, OTHER_COACH is not.
@@ -423,6 +457,11 @@ describe('athlete supplement dose amounts, through the athlete route and the coa
     const fixed = await staffPostAs(COACH, { athlete_id: ATHLETE_A, use_id: 'use-2', amount: 4, unit: 'g', per: 'day', split: false });
     expect(fixed.status).toBe(200);
     expect(fixed.body.dose).toMatchObject({ use_id: 'use-2', typed_for_use_id: null, amount: 4, supersedes_dose_id: null, written_by: 'staff' });
+    // athlete_version follows the supersedes_dose_id chain ONLY (App Overwatch 2026-12-20): the carried dose is the athlete's own and shows no version; a coach's correction of a
+    // carried dose starts its own chain (supersedes null), so it shows NO athlete_version either, though the athlete typed the dose it replaced on the older entry.
+    expect(carried[0]).toMatchObject({ written_by: 'athlete', athlete_version: null });
+    expect((fixed.body.dose as { athlete_version: unknown }).athlete_version).toBeNull();
+    expect(doses(await ownGetAs(AS_A))[0]).toMatchObject({ written_by: 'staff', athlete_version: null });
     expect(await count()).toBe(2);
     expect(doses(await ownGetAs(AS_A)).map((d) => [d.use_id, d.amount, d.typed_for_use_id])).toEqual([['use-2', 4, null]]);
     // The athlete changes it again: now a correction of the dose typed for this entry.
