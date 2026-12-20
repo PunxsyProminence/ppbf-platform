@@ -11,7 +11,7 @@ import '@testing-library/jest-dom';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 
 import { RECOVERY_PARENT_CARD_LINE } from '@/src/shared/recoverySeenByLines';
-import ParentRecoveryCard from './ParentRecoveryCard';
+import ParentRecoveryCard, { NO_DATE_OF_BIRTH_LINE } from './ParentRecoveryCard';
 
 const fetchMock = jest.fn();
 
@@ -52,6 +52,25 @@ describe('ParentRecoveryCard', () => {
     expect(card).toHaveTextContent('my jab dropped');
     // The blank after-training answer reads "Not reported", never an empty gap.
     expect(card.querySelector('[data-parent-recovery-logs]')).toHaveTextContent('Not reported');
+  });
+
+  it('a child with no date of birth on file: the card says so and to ask the gym, shows no answers, and is not an empty card', async () => {
+    fetchMock.mockReturnValue(answerWith(200, { recovery: null, withheld: 'no_date_of_birth' }));
+    render(<ParentRecoveryCard athleteId="child-1" />);
+    const card = await screen.findByTestId('parent-recovery');
+    expect(card).toHaveTextContent(NO_DATE_OF_BIRTH_LINE);
+    expect(card).toHaveTextContent(/no date of birth on file/);
+    expect(card).toHaveTextContent(/ask the gym to add it/);
+    expect(card.querySelector('[data-parent-recovery-check-ins], [data-parent-recovery-logs]')).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent(NO_DATE_OF_BIRTH_LINE);
+  });
+
+  it('an unknown withheld reason is not "no date of birth": it draws nothing, as for no data', async () => {
+    fetchMock.mockReturnValue(answerWith(200, { recovery: null, withheld: 'something_else' }));
+    const { container } = render(<ParentRecoveryCard athleteId="child-1" />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    await act(async () => { await Promise.resolve(); });
+    expect(container.querySelector('[data-testid="parent-recovery"]')).toBeNull();
   });
 
   it('draws nothing for no data, an adult child (null) and a read that is not this parent\'s (403)', async () => {
